@@ -20,6 +20,8 @@ ffl_woo_sync webhook), and are fulfilled here:
 """
 from __future__ import annotations
 
+import re
+
 import frappe
 from frappe import _
 from frappe.utils import flt, get_datetime, getdate, now_datetime, nowdate
@@ -1002,8 +1004,10 @@ def _ffl_status(o) -> tuple[object, bool]:
 	# Order page pops up a spurious "<code> is not a valid date string." for ATF
 	# expiration codes (e.g. "9C"). get_datetime() never throws into message_log;
 	# a non-date code raises a plain ParserError we swallow → unverified, log clean.
+	# Only a real date (it carries a four-digit year): an ATF code like "9H" would
+	# otherwise parse as a time of day and come back as today's date.
 	exp = None
-	if raw:
+	if re.search(r"\d{4}", raw):
 		try:
 			dt = get_datetime(raw)
 			exp = dt.date() if dt else None

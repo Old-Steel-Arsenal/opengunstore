@@ -134,6 +134,20 @@ class TestListPendingWebOrders(FrappeTestCase):
 			len(frappe.message_log), msgs_before,
 			"ATF expiration code must not append a date-parse error to message_log")
 
+	def test_an_expiration_code_is_never_read_as_today(self):
+		"""Regression: "9H" (August 2029) parsed as "9 o'clock today", so an unresolved
+		web order showed its FFL expiring today. A code is unknown; only a real date
+		counts."""
+		from ffl_woo_sync.woocommerce.fulfillment import _ffl_status
+		for code in ("9H", "9M", "9S", "9C", "9L"):
+			order = frappe._dict(atf_ffl_record="", ffl_expiration=code)
+			self.assertEqual(_ffl_status(order), (None, False), code)
+		order = frappe._dict(atf_ffl_record="", ffl_expiration="2027-04-30")
+		with patch("ffl_woo_sync.woocommerce.fulfillment.nowdate", return_value="2026-06-23"):
+			exp, expired = _ffl_status(order)
+		self.assertEqual(str(exp), "2027-04-30")
+		self.assertFalse(expired)
+
 	def test_excludes_unpaid_pending_woo_status(self):
 		"""The bug: a WooCommerce order in 'pending' (payment not received) reserves
 		its serial but must NOT enter the POS Pending Order queue — a gun cannot ship
