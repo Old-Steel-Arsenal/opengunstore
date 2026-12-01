@@ -958,6 +958,22 @@ class TestUnwoundOrders(_OrderCase):
 		orders._detect_unwound(fx.FakeDoc(gb_order_id="998877", gb_status=4))
 		self.assertEqual(self.alerts, [])
 
+	def test_a_cancellation_is_announced_once_across_polls(self):
+		# The poll re-reads a cancelled order on every pass; the second pass
+		# finds it already Cancelled and must neither release nor email again.
+		order = fx.FakeDoc(name="GB-ORD-1", gb_order_id="998877", gb_status=6,
+			order_status="Pending Fulfillment", sales_invoice=None)
+		order.append("serials", {"confirmed_serial": "SN-001"})
+		self._patch("frappe.db.get_value", return_value=frappe._dict(
+			{"gb_reserved": 1, "gb_order": "GB-ORD-1"}))
+		sent = []
+		self._patch_object(orders, "notify_admins",
+			side_effect=lambda s, m, **kw: sent.append(kw["dedup_key"]))
+		orders._detect_unwound(order)
+		orders._detect_unwound(order)   # next poll: order_status is now Cancelled
+		self.assertEqual(sent, ["gb_cancel_998877"])
+		self.assertEqual(self.returns, ["SN-001"])
+
 
 class TestSyncGate(_OrderCase):
 	def test_the_cron_entry_never_raises(self):
