@@ -464,5 +464,56 @@ class CleanupButtonIsManagerOnly(FrappeTestCase):
 			self.assertIn(role, body)
 
 
+
+class AbandonedAlertsCloseOnSubmit(Pending4473Fixtures, FrappeTestCase):
+	"""The order went through: its Abandoned-4473 alert ToDos close; a task a
+	person wrote on the same invoice stays open."""
+
+	def _todo(self, invoice: str, tag: str, description: str, user: str) -> str:
+		from frappe.utils import now_datetime
+		name = f"{invoice}-{tag}"[:140]
+		now = now_datetime()
+		frappe.db.delete("ToDo", {"name": name})
+		frappe.get_doc({
+			"doctype": "ToDo", "name": name, "status": "Open", "priority": "High",
+			"reference_type": "POS Invoice", "reference_name": invoice, "allocated_to": user,
+			"description": description, "assigned_by": "Administrator",
+			"creation": now, "modified": now, "owner": "Administrator", "modified_by": "Administrator",
+		}).db_insert()
+		return name
+
+	def test_alerts_close_and_a_person_task_stays(self):
+		from ffl_core.api import pending_4473
+		inv = self._draft_invoice("P4473-ACC")
+		alert = self._todo(inv, "a1", f"{pending_4473.ALERT_PREFIX}{inv} has held SN-1 since x", "Administrator")
+		wrapped = self._todo(inv, "a2", f"<p>{pending_4473.ALERT_PREFIX}{inv} has held SN-1</p>", "Guest")
+		person = self._todo(inv, "p1", f"<p>Stuck 4473 on {inv}: find out what happened</p>", "Guest")
+		pending_4473.close_abandoned_alerts(frappe.get_doc("POS Invoice", inv))
+		status = lambda n: frappe.db.get_value("ToDo", n, "status")  # noqa: E731
+		self.assertEqual(status(alert), "Closed")
+		self.assertEqual(status(wrapped), "Closed")
+		self.assertEqual(status(person), "Open")
+
+	def test_another_invoice_is_untouched(self):
+		from ffl_core.api import pending_4473
+		inv = self._draft_invoice("P4473-ACC")
+		other = self._draft_invoice("P4473-ACC")
+		theirs = self._todo(other, "a1", f"{pending_4473.ALERT_PREFIX}{other} has held X", "Guest")
+		pending_4473.close_abandoned_alerts(frappe.get_doc("POS Invoice", inv))
+		self.assertEqual(frappe.db.get_value("ToDo", theirs, "status"), "Open")
+
+	def test_a_failure_never_blocks_the_sale(self):
+		from ffl_core.api import pending_4473
+		with patch("frappe.get_all", side_effect=frappe.ValidationError("boom")), \
+			 patch("ffl_core.alerts.safe_log_error") as log:
+			pending_4473.close_abandoned_alerts(frappe._dict(doctype="POS Invoice", name="X"))
+		log.assert_called_once()
+
+	def test_wired_to_pos_invoice_submit(self):
+		from ffl_core import hooks
+		self.assertIn("ffl_core.api.pending_4473.close_abandoned_alerts",
+			hooks.doc_events["POS Invoice"]["on_submit"])
+
+
 if __name__ == "__main__":
 	unittest.main()

@@ -22,15 +22,33 @@ from frappe.utils.user import get_system_managers
 ALERT_ROLES = ("Stock Manager", "Sales Manager", "System Manager")
 
 
+def _split(raw: str | None) -> list[str]:
+	"""A comma / newline separated settings list, trimmed, blanks dropped."""
+	return [e.strip() for e in (raw or "").replace("\n", ",").split(",") if e.strip()]
+
+
 def alert_assignees(roles=ALERT_ROLES) -> list[str]:
 	"""Enabled human users holding any of ``roles`` — by default the inventory /
 	sales managers + system managers. Administrator and Guest are excluded (the
-	scheduler runs as Administrator; alerting itself helps nobody)."""
-	users = frappe.get_all(
+	scheduler runs as Administrator; alerting itself helps nobody).
+
+	For the default ``roles`` only, FFL Settings → Alert Assignees replaces the
+	role lookup when it names at least one enabled user, so a service account or
+	an accountant holding Stock Manager stops collecting every alert. A caller
+	that asks for its own roles (a counter bell for new orders) is unaffected."""
+	if set(roles) == set(ALERT_ROLES):
+		named = _enabled_users(
+			_split(frappe.db.get_single_value("FFL Settings", "alert_assignees")))
+		if named:
+			return named
+	return _enabled_users(frappe.get_all(
 		"Has Role",
 		filters={"role": ["in", list(roles)], "parenttype": "User"},
 		pluck="parent", distinct=True,
-	)
+	))
+
+
+def _enabled_users(users) -> list[str]:
 	out = []
 	for u in users:
 		if u in ("Administrator", "Guest"):
@@ -68,8 +86,7 @@ def alert_recipients() -> list[str]:
 	(comma / newline separated), else every enabled System Manager, so an alert is
 	never silently dropped. Not :func:`alert_assignees` — that is the desk-ToDo
 	rule (several roles, user names)."""
-	raw = frappe.db.get_single_value("FFL Settings", "alert_recipients") or ""
-	emails = [e.strip() for e in raw.replace("\n", ",").split(",") if e.strip()]
+	emails = _split(frappe.db.get_single_value("FFL Settings", "alert_recipients"))
 	return emails or get_system_managers(only_name=True)
 
 

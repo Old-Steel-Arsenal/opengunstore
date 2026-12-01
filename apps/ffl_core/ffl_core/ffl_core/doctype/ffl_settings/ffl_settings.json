@@ -9,6 +9,7 @@
   "section_store",
   "own_ffl_license",
   "alert_recipients",
+  "alert_assignees",
   "column_store",
   "receive_sources",
   "pending_order_age_alert_days",
@@ -69,6 +70,12 @@
    "fieldtype": "Small Text",
    "label": "Alert Recipients",
    "description": "Comma or newline separated; empty sends to all System Managers."
+  },
+  {
+   "fieldname": "alert_assignees",
+   "fieldtype": "Small Text",
+   "label": "Alert Assignees",
+   "description": "Users, comma or newline separated; empty assigns every Stock, Sales and System Manager."
   },
   {
    "fieldname": "column_store",

@@ -328,7 +328,7 @@ def check_perm_drift() -> None:
 				"purpose, apply ERPNext's rule in Role Permissions Manager. Close the ToDo once reviewed: "
 				"this difference is not reported again."),
 			description=f"{title}: see the Error Log of the same title.",
-			assignees=[u for u in alert_assignees() if "System Manager" in frappe.get_roles(u)],
+			assignees=alert_assignees(("System Manager",)),
 			dedupe_on_title=True,
 		)
 		seen.append(digest)

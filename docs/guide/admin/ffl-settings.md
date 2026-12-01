@@ -22,6 +22,7 @@ The form has three tabs: **Store**, **Compliance** and **FFL Verification**.
 |---|---|---|
 | **Our FFL Licence Number** | Blank | This store's own FFL |
 | **Alert Recipients** | Blank | Who gets the system's alert emails |
+| **Alert Assignees** | Blank | Who gets the tasks raised on stranded records |
 | **Receive Sources** | A standard list | The Source choices on Receive Goods |
 | **Default Consignment Commission %** | 20 | The store's cut on a consigned gun |
 | **Pending Order overdue after (days)** | 7 | When a queue row counts as overdue |
@@ -29,6 +30,10 @@ The form has three tabs: **Store**, **Compliance** and **FFL Verification**.
 **Our FFL Licence Number.** A web order that names this license as the receiving FFL is an in-store pickup, not a shipment. The buyer collects at the counter and completes a 4473 here, and the system refuses to book a transfer to the store itself. Blank changes nothing.
 
 **Alert Recipients.** Emails, separated by commas or new lines. Sync failures, stuck-record digests and the daily overdue-orders email land here. Empty sends them to every System Manager. See [What runs automatically](background-jobs.md).
+
+**Alert Assignees.** User names (their login emails), separated by commas or new lines. The tasks the system raises on a stranded record, such as an abandoned 4473 or a revenue booking that keeps failing, go to these users, and so do the A&D bell alerts.
+
+Empty assigns every Stock Manager, Sales Manager and System Manager, which includes service accounts and anyone else holding those roles. A disabled or misspelled name is skipped; if none is left, the roles are used.
 
 **Receive Sources.** One source per line. It fills the Source list on [Receive goods](../stock/receive-goods.md), on the FFL Acquisition form and on Purchase Receipt. The default list is RSR, Distributor, Individual (trade-in), Manufacturer, Consignment and Other. An edit shows the next time a form is refreshed.
 

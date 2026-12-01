@@ -13,6 +13,10 @@ This store's own FFL. A web order that names it as the receiving FFL is an in-st
 
 Comma- or newline-separated emails that receive operational alerts (sync failures). Empty → all System Managers.
 
+### Alert Assignees
+
+Comma- or newline-separated user names that get the alert tasks (`alerts.alert_once`) and the default-role bell alerts. Replaces the Stock / Sales / System Manager role lookup only when at least one named user is enabled; callers that pass their own roles are unaffected. Empty → the role lookup.
+
 ### Receive Sources
 
 One per line. Drives the Source dropdown on Receive Goods, the FFL Acquisition form, and the Purchase Receipt form. Edits take effect on the next form refresh — no app restart needed.
