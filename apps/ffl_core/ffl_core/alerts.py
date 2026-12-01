@@ -36,7 +36,7 @@ def alert_assignees(roles=ALERT_ROLES) -> list[str]:
 	role lookup when it names at least one enabled user, so a service account or
 	an accountant holding Stock Manager stops collecting every alert. A caller
 	that asks for its own roles (a counter bell for new orders) is unaffected."""
-	if tuple(roles) == ALERT_ROLES:
+	if set(roles) == set(ALERT_ROLES):
 		named = _enabled_users(
 			_split(frappe.db.get_single_value("FFL Settings", "alert_assignees")))
 		if named:

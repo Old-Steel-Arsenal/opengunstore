@@ -36,6 +36,7 @@ GRACE_BUSINESS_DAYS = 2
 # Starts the description of every alert ToDo this module raises; how
 # close_abandoned_alerts tells them from a task a person wrote on the invoice.
 ALERT_PREFIX = "Abandoned 4473 — "
+_CLOSE_SAVEPOINT = "close_abandoned_4473_alerts"
 
 
 def overdue_pending_4473(as_of=None) -> list[dict]:
@@ -121,6 +122,8 @@ def close_abandoned_alerts(doc, method=None) -> None:
 	Never blocks the sale: a failure is logged."""
 	from ffl_core.alerts import safe_log_error
 
+	# The sale's own transaction: a failure here rolls back only these ToDo writes.
+	frappe.db.savepoint(_CLOSE_SAVEPOINT)
 	try:
 		for name in frappe.get_all("ToDo", filters={
 			"reference_type": doc.doctype, "reference_name": doc.name, "status": "Open",
@@ -133,5 +136,6 @@ def close_abandoned_alerts(doc, method=None) -> None:
 			# manager from the invoice's _assign; assign_to.set_status would notify everyone.
 			todo.save(ignore_permissions=True)
 	except Exception:
+		frappe.db.rollback(save_point=_CLOSE_SAVEPOINT)
 		safe_log_error(f"Abandoned 4473 alerts not closed: {doc.doctype} {doc.name}",
 			frappe.get_traceback())

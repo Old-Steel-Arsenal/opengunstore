@@ -1504,6 +1504,10 @@
             "type": "string",
             "description": "Alert Recipients"
           },
+          "alert_assignees": {
+            "type": "string",
+            "description": "Alert Assignees"
+          },
           "receive_sources": {
             "type": "string",
             "description": "Receive Sources"
@@ -13814,7 +13818,7 @@
           "ffl_core"
         ],
         "summary": "Raise a manager ToDo for every counter order whose 4473 was abandoned.",
-        "description": "Scheduled daily. Alerts only — it never deletes a draft, never releases a\ngun and never calls FastBound: an abandoned 4473 leaves a pending\ndisposition in the bound book, and deleting one of those unattended is\nexactly the automation the owner refused.\n\nDeduped by ``ffl_core.alerts.alert_once``, so an order that stays abandoned\nis one ToDo on the invoice until a person closes it — not one per day.\n\n**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\n**Permissions:** Inventory roles (manual path; the scheduler runs as Administrator).\n\nSource: `apps/ffl_core/ffl_core/api/pending_4473.py:64`",
+        "description": "Scheduled daily. Alerts only — it never deletes a draft, never releases a\ngun and never calls FastBound: an abandoned 4473 leaves a pending\ndisposition in the bound book, and deleting one of those unattended is\nexactly the automation the owner refused.\n\nDeduped by ``ffl_core.alerts.alert_once``, so an order that stays abandoned\nis one ToDo on the invoice until a person closes it — not one per day.\n\n**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\n**Permissions:** Inventory roles (manual path; the scheduler runs as Administrator).\n\nSource: `apps/ffl_core/ffl_core/api/pending_4473.py:69`",
         "operationId": "ffl_core.api.pending_4473.alert_overdue_pending_4473",
         "responses": {
           "200": {

@@ -464,9 +464,6 @@ class CleanupButtonIsManagerOnly(FrappeTestCase):
 			self.assertIn(role, body)
 
 
-if __name__ == "__main__":
-	unittest.main()
-
 
 class AbandonedAlertsCloseOnSubmit(Pending4473Fixtures, FrappeTestCase):
 	"""The order went through: its Abandoned-4473 alert ToDos close; a task a
@@ -516,3 +513,7 @@ class AbandonedAlertsCloseOnSubmit(Pending4473Fixtures, FrappeTestCase):
 		from ffl_core import hooks
 		self.assertIn("ffl_core.api.pending_4473.close_abandoned_alerts",
 			hooks.doc_events["POS Invoice"]["on_submit"])
+
+
+if __name__ == "__main__":
+	unittest.main()

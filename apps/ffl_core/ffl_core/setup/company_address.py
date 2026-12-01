@@ -27,6 +27,6 @@ def ensure() -> None:
 				message=f"{company}: {problem} Until then, in-state / out-of-state sales tax "
 					"and freight tax cannot be decided.",
 				description=f"{TITLE}: see the Error Log of the same title.",
-				assignees=[u for u in alert_assignees() if "System Manager" in frappe.get_roles(u)])
+				assignees=alert_assignees(("System Manager",)))
 		except Exception:
 			frappe.log_error(title=f"{TITLE}: alert failed")
