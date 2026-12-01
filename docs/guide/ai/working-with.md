@@ -48,6 +48,7 @@ These work on the full connection unless marked read-only.
 | "Are there bound book mismatches I should look at?" | Reads the bound book check and explains each row |
 | "Start a stocktake count for ammunition only." | Tells you what count it will create, waits, then starts it |
 | "Close today's cash drawer. The count is $1,240." | Shows the expected amount and the difference, waits, then closes it |
+| "Return the selector switch from receipt ACC-PSINV-2026-00123. Keep a 15% restocking fee and refund the rest to the card." | Shows the refund and the fee, waits, then returns it and refunds the card. See [Return with a restocking fee](../manager/return-with-restocking-fee.md) |
 
 ## Examples for the bookkeeper
 
