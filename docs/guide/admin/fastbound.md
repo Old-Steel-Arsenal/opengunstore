@@ -100,7 +100,7 @@ A push failure does not lose the record. It parks it.
 
 **Review N not logged** opens **Not in the bound book yet**, listing each **Record**, its **State** (**Will retry** or **Needs a person**) and its **Last error**. The button shows only to someone who can read both acquisitions and dispositions.
 
-**Where you are told.** A push FastBound refuses for good rings the bell of every Stock Manager, Sales Manager and System Manager: "A&D book: FastBound refused <record type> <record> — <reason>". A daily digest also emails the alert recipients in [FFL Settings](ffl-settings.md), or every System Manager when that is blank:
+**Where you are told.** A push FastBound refuses for good rings the bell of the Alert Assignees in [FFL Settings](ffl-settings.md), or of every Stock Manager, Sales Manager and System Manager when that is blank: "A&D book: FastBound refused <record type> <record> — <reason>". A daily digest also emails the alert recipients in [FFL Settings](ffl-settings.md), or every System Manager when that is blank:
 
 ```
 [POS Alert] N FastBound record(s) stuck unsynced

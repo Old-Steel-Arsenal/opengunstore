@@ -33,6 +33,10 @@ FORM_4473_PENDING = "Pending"
 # queue rather than to a new constant nobody would keep in step with it.
 GRACE_BUSINESS_DAYS = 2
 
+# Starts the description of every alert ToDo this module raises; how
+# close_abandoned_alerts tells them from a task a person wrote on the invoice.
+ALERT_PREFIX = "Abandoned 4473 — "
+
 
 def overdue_pending_4473(as_of=None) -> list[dict]:
 	"""Draft POS Invoices whose 4473 has been Pending past its grace date.
@@ -103,8 +107,31 @@ def alert_overdue_pending_4473() -> dict:
 			"POS Invoice", invoice,
 			title=f"Abandoned 4473: POS Invoice {invoice}",
 			message=body,
-			description=_("Abandoned 4473 — {0} has held {1} since {2}").format(
+			description=ALERT_PREFIX + _("{0} has held {1} since {2}").format(
 				invoice, row.get("serials") or "?", row.get("parked_on")),
 		):
 			alerted += 1
 	return {"overdue": len(rows), "alerted": alerted}
+
+
+def close_abandoned_alerts(doc, method=None) -> None:
+	"""POS Invoice on_submit: the order went through, so its open Abandoned-4473
+	alerts are answered — close them. Only the alert this module raises (matched
+	by :data:`ALERT_PREFIX`); a task a person wrote on the same invoice stays open.
+	Never blocks the sale: a failure is logged."""
+	from ffl_core.alerts import safe_log_error
+
+	try:
+		for name in frappe.get_all("ToDo", filters={
+			"reference_type": doc.doctype, "reference_name": doc.name, "status": "Open",
+			# Anywhere in the text: the field is a Text Editor and may arrive wrapped in <p>.
+			"description": ["like", f"%{ALERT_PREFIX}%"],
+		}, pluck="name"):
+			todo = frappe.get_doc("ToDo", name)
+			todo.status = "Closed"
+			# A save, as pos_consolidate._close_healed_alerts: ToDo.on_update drops the
+			# manager from the invoice's _assign; assign_to.set_status would notify everyone.
+			todo.save(ignore_permissions=True)
+	except Exception:
+		safe_log_error(f"Abandoned 4473 alerts not closed: {doc.doctype} {doc.name}",
+			frappe.get_traceback())
