@@ -40,7 +40,7 @@ and attributes/categories are derived from POS master data.
 Canonical pieces reused rather than re-rolled: the SKU split
 is ``webhook._map_sku_to_pos`` (the same rule web orders resolve by), the
 echo guard is ``webhook.woo_site`` (BOTH inbound flags, save/restore), HTML
-flattening is ``frappe.core.utils.html_to_plain_text`` (script/style
+flattening is ``ffl_core.utils.html_to_plain_text`` (script/style
 stripped, blocks → newlines, inline stays inline), and the Item price lands
 through ``receive_goods._set_item_selling_price``.
 
@@ -56,9 +56,9 @@ import re
 import frappe
 import requests
 from frappe import _
-from frappe.core.utils import html_to_plain_text
 from frappe.utils import flt
 
+from ffl_core.utils import html_to_plain_text
 from ffl_woo_sync.woocommerce.mapping import listing_web_price
 
 # Import caps — a product gallery is a handful of photos, not an archive.
@@ -87,9 +87,9 @@ _EXT_BY_CTYPE = {
 
 
 def html_to_text(value: str | None) -> str:
-    """Flatten storefront HTML to plain text — frappe's converter, POS-tuned.
+    """Flatten storefront HTML to plain text — the shared converter, POS-tuned.
 
-    Delegates to :func:`frappe.core.utils.html_to_plain_text` (BeautifulSoup:
+    Delegates to :func:`ffl_core.utils.html_to_plain_text` (BeautifulSoup:
     ``script``/``style`` dropped, ``<br>`` and block tags become newlines,
     inline tags stay inline) with one preface: literal newlines in the source
     are HTML *whitespace*, not breaks, so they are flattened to spaces first.
@@ -98,7 +98,7 @@ def html_to_text(value: str | None) -> str:
     doubled every line into a blank line on the first pull.
     """
     flat = (value or "").replace("\r", " ").replace("\n", " ")
-    # frappe's converter adds newlines at block CLOSE only; bare text glued to
+    # the converter adds newlines at block CLOSE only; bare text glued to
     # a block OPEN tag ("A</p>B<div>C") would run together, and page-builder
     # markup is div-heavy — break before block opens too, then delegate.
     flat = _OPEN_BLOCK.sub("\n<", flat)

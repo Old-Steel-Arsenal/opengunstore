@@ -435,3 +435,31 @@ def probe_image_url(url: str | None, *, timeout: tuple[float, float] = (3, 5)) -
 			r.close()
 	except Exception:
 		return None
+
+
+_BLOCK_TAGS = ["p", "div", "tr", "li", "h1", "h2", "h3", "h4", "h5", "h6"]
+
+
+def html_to_plain_text(html: str | None) -> str:
+	"""HTML as plain text: script and style dropped, ``<br>`` and block tags end a line, inline tags stay on
+	it, runs of blank lines kept to one. What ``frappe.core.utils.html_to_plain_text`` did up to Frappe
+	16.60; from 16.62 it writes every link's and image's URL into the text and glues adjacent text runs
+	together ("A</p>B" became "AB"), which a product description pulled from the store (and pushed back),
+	or a mail read for a lead, must not gain. Frappe's own email text parts keep the new form."""
+	if not html:
+		return ""
+	from bs4 import BeautifulSoup
+
+	soup = BeautifulSoup(html, "html.parser")
+	for element in soup(["script", "style"]):
+		element.decompose()
+	for br in soup.find_all("br"):
+		br.replace_with("\n")
+	for block in soup.find_all(_BLOCK_TAGS):
+		block.append("\n")
+	text = soup.get_text(separator=" ")   # inline tags keep their words apart, never on a new line
+	cleaned: list[str] = []
+	for line in (line.strip() for line in text.splitlines()):
+		if line or (cleaned and cleaned[-1]):
+			cleaned.append(line)
+	return "\n".join(cleaned).strip()

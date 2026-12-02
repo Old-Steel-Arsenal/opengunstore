@@ -175,12 +175,15 @@ class Pending(AssignmentNoticeCase):
 		self.assertEqual(r["description"], "Count the .22 boxes & reorder")
 		self.assertIsNone(r["url"], "a desk document opens as its form")
 
-	def test_a_crm_lead_or_deal_opens_in_crm(self):
+	def test_a_crm_lead_or_deal_opens_at_its_emails_in_crm(self):
 		lead = frappe.get_doc({"doctype": "CRM Lead", "first_name": "Pat"}).insert(ignore_permissions=True)
-		deal = lead.convert_to_deal()
+		other = frappe.get_doc({"doctype": "CRM Lead", "first_name": "Sam"}).insert(ignore_permissions=True)
+		deal = other.convert_to_deal()
 		rows = an._rows([frappe._dict(name="t", assigned_by=BOSS, reference_type=dt, reference_name=dn)
-			for dt, dn in (("CRM Lead", lead.name), ("CRM Deal", deal))])
-		self.assertEqual([r["url"] for r in rows], [f"/crm/leads/{lead.name}", f"/crm/deals/{deal}"])
+			for dt, dn in (("CRM Lead", lead.name), ("CRM Deal", deal), ("CRM Lead", other.name))])
+		self.assertEqual([r["url"] for r in rows],
+			[f"/crm/leads/{lead.name}#emails", f"/crm/deals/{deal}#emails", f"/crm/deals/{deal}#emails"],
+			"a converted lead opens as its deal")
 
 	def test_title_is_plain_text(self):
 		note = _note("Smith & Wesson <b>case</b>")

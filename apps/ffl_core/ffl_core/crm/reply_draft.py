@@ -29,9 +29,9 @@ from html import escape
 
 import frappe
 from frappe import _
-from frappe.core.utils import html_to_plain_text
 from frappe.utils import cint, flt, get_datetime, parse_addr, split_emails
 
+from ffl_core.utils import html_to_plain_text
 from ffl_core.crm import TITLE, gunbroker, installed
 from ffl_core.crm.deal import SERIAL_FIELD
 from ffl_core.crm.deals import DEAL
@@ -174,8 +174,30 @@ def sender_for(user: str, addresses: list[str]) -> str:
 	return next((a for a in addresses if a in mine), mine[0])
 
 
-def _subject(doc) -> str:
-	"""CRM's composer's own subject for a record."""
+# CRM 16.5's per-user subject for a new mail (Profile › Email Settings): a User field per doctype, its
+# template rendered as CRM's front end does (frontend/src/composables/emailSubject.js).
+SUBJECT_FIELDS = {"CRM Lead": "crm_lead_email_subject", "CRM Deal": "crm_deal_email_subject"}
+_EMPTY = "\x00"   # where a field came out empty, so only the text around it is tidied
+_SEP = r"[\s\-–—|:·,]*"
+
+
+def _subject(doc, user: str | None = None) -> str:
+	"""CRM's composer's own subject for a record: the user's template for its doctype when set (CRM 16.5),
+	else CRM's fallback ``<name> (#<record>)``."""
+	field = SUBJECT_FIELDS.get(doc.doctype)
+	template = ""
+	if field and frappe.get_meta("User").has_field(field):
+		template = frappe.db.get_value("User", user or frappe.session.user, field) or ""
+	if template:
+		filled = re.sub(r"\{\{\s*(\w+)\s*\}\}",
+			lambda m: _EMPTY if doc.get(m.group(1)) in (None, "") else str(doc.get(m.group(1))), template)
+		if _EMPTY in filled:
+			filled = re.sub(rf"[(\[]\s*#?\s*{_EMPTY}\s*[)\]]", "", filled)
+			filled = re.sub(rf"^{_SEP}{_EMPTY}{_SEP}", "", filled)
+			filled = re.sub(rf"{_SEP}{_EMPTY}", "", filled)
+			filled = re.sub(r"\s{2,}", " ", filled)
+		if filled.strip():
+			return filled.strip()
 	prefix = doc.get("lead_name") or doc.get("organization") or ""
 	return f"{prefix} (#{doc.name})"
 

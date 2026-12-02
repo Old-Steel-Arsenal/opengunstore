@@ -27,7 +27,18 @@ A record is listed when its status is open or ongoing, it is not other mail, and
 | **Tasks** | The titles of the open tasks |
 | **Summary** | The summary from the customer's memory, when the record has one |
 
-The email's subject says how many customers are listed. Someone with nothing to answer gets no email.
+The email's subject says how many customers are listed.
+
+## Your own lists
+
+Under the table, each salesperson's email also has two short lists of their own:
+
+| List | Shows |
+|---|---|
+| **Newly assigned to you** | Leads and deals someone else assigned to you since yesterday's email, with who assigned them |
+| **Tasks due today** | Your open CRM tasks due today, with the overdue ones first and marked as overdue |
+
+A salesperson with something on either list gets the email even when no customer is waiting. Someone with nothing on any list gets no email.
 
 ## What happens next
 

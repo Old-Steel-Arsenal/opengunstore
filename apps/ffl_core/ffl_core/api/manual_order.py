@@ -42,8 +42,7 @@ from ffl_core.api.counter_pickup import (
 )
 from ffl_core.compliance import channel_invoice, cr_transfer, dealer_transfer, le_excise_exempt
 from ffl_core.compliance.firearm import is_awaiting_procurement_row
-from ffl_core.crm import holds as deal_holds
-from ffl_core.crm.orders import deal_for_order
+from ffl_core.crm import interface as crm
 from ffl_core.customer_name import refresh_customer_name_snapshots
 from ffl_core.firearm import (
 	available_serials_with_prices,
@@ -552,7 +551,7 @@ def _create_order(payload, *, shipping_tax_inclusive: int | None = None,
 	# broken invoice, and a pickup with a gun on it must never read as one.
 	si.ffl_pickup_in_store = 1 if pickup else 0
 	si.ffl_buyer_type = _BUYER_BUSINESS if is_business else _BUYER_INDIVIDUAL
-	si.ffl_crm_deal = deal_for_order(payload.get("crm_deal"), customer, keep=keep_deal)
+	si.ffl_crm_deal = crm.deal_for_order(payload.get("crm_deal"), customer, keep=keep_deal)
 	si.update(le_exemption)
 	si.ffl_shipping_amount = shipping_amount
 	si.ffl_shipping_tax_inclusive = shipping_tax_inclusive
@@ -3724,9 +3723,9 @@ def _serial_status(term, ctx: dict | None = None,
 	# (same "exempt the editing doc's own hold" concept in two rulebooks): this
 	# path matches on ref alone (any hold kind for Create Order / Edit); the POS
 	# picker gates its own-hold exemption to a kind='pos' hold. Keep them aligned.
-	if held and held.get("kind") == deal_holds.KIND:
+	if held and held.get("kind") == crm.DEAL_HOLD_KIND:
 		if not (customer and held.get("customer") == customer):
-			return None, deal_holds.HeldText(deal_holds.held_message(sn.name, held))
+			return None, crm.HeldText(crm.held_message(sn.name, held))
 	elif held and held.get("ref") != ignore_invoice:
 		return None, _("Serial {0} is already held by {1}.").format(
 			sn.name, held.get("ref") or held.get("source"))
@@ -3770,7 +3769,7 @@ def find_serial_for_order(serial: str, ignore_invoice: str | None = None,
 	data, reason = _serial_status(serial, ignore_invoice=(ignore_invoice or None),
 		customer=(customer or None))
 	if reason:
-		deal_holds.throw_reason(reason)
+		crm.throw_reason(reason)
 	return data
 
 
@@ -4747,7 +4746,7 @@ def _validate_serial(serial: str, item_code: str, serials_seen: set[str],
 			serial, sn.item_code, item_code))
 	_data, reason = _serial_status(serial, ctx, probe=False, customer=customer)
 	if reason:
-		deal_holds.throw_reason(reason)
+		crm.throw_reason(reason)
 	return sn.warehouse
 
 

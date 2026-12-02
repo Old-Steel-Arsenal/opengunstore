@@ -237,6 +237,8 @@ jobs:
           python3 apps/ffl_core/ffl_core/tests/test_no_store_residue.py --standalone
           # No retired or unlisted product identifier in the core (same: plain Python).
           python3 apps/ffl_core/ffl_core/tests/test_no_retired_product_ids.py --standalone
+          # Outside the CRM side, code reaches ffl_core.crm only through ffl_core.crm.interface (same: plain Python).
+          python3 apps/ffl_core/ffl_core/tests/test_crm_boundary.py --standalone
           # The user guide keeps its house style (docs/guide/STYLE.md): no Desk paths, no doc type names, short paragraphs.
           python3 scripts/docs/guide_lint.py
           make api-docs-check
@@ -405,10 +407,12 @@ jobs:
           print(f"image: Python {have} (frappe needs {need}), frappe {frappe.__version__}, erpnext {erpnext.__version__}, hrms {hrms.__version__}, crm {crm.__version__}")'
           # baked: exercise the copies inside the image (this commit), not a bind-mount
           EXT_TEST_BAKED=1 EXT_TEST_PLATFORM='' deploy/prod/tests/test_ext_replay.sh "$IMG"
+          EXT_TEST_PLATFORM='' deploy/prod/tests/test_frontend_template.sh "$IMG"
           deploy/prod/tests/test_ext_agent.sh
           deploy/prod/tests/test_mcp_deploy.sh
           deploy/prod/tests/test_prune_images.sh
           deploy/prod/tests/test_install_new_apps.sh
+          deploy/prod/tests/test_roll_backend.sh
 
       # A release PR's image (into main, from this repository; a fork's token cannot push) goes up
       # as candidate-<tree>: no deploy reads candidate-*, and it becomes tested-<tree> only

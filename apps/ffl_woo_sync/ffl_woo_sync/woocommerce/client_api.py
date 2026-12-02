@@ -536,7 +536,7 @@ def web_inquiry(kind: str, event_id: str, email: str, full_name: str = "", phone
 	    stored escaped.
 	"""
 	frappe.only_for(STOCK_ROLES)
-	from ffl_core.crm.inquiries import file_inquiry
+	from ffl_core.crm.interface import file_inquiry
 
 	return file_inquiry(kind, event_id, email, full_name=full_name, phone=phone, message=message, sku=sku,
 		url=url, details=frappe.parse_json(details) if details else None,

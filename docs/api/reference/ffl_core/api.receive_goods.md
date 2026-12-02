@@ -23,7 +23,7 @@ into the pending card.
 
 **Permissions:** Stock Manager / System Manager.
 
-<sub>`apps/ffl_core/ffl_core/api/receive_goods.py:899`</sub>
+<sub>`apps/ffl_core/ffl_core/api/receive_goods.py:900`</sub>
 
 ## `create_receive`
 
@@ -105,7 +105,7 @@ purchase pay nobody here, and a method sent for one is ignored.
 
 **Permissions:** Stock Manager / System Manager.
 
-<sub>`apps/ffl_core/ffl_core/api/receive_goods.py:132`</sub>
+<sub>`apps/ffl_core/ffl_core/api/receive_goods.py:133`</sub>
 
 ## `get_receive_sources`
 
@@ -121,7 +121,7 @@ Admin-edited in FFL Settings → Receive Sources (one per line).
 
 **Returns:** List of source strings, in configured order.
 
-<sub>`apps/ffl_core/ffl_core/api/receive_goods.py:1091`</sub>
+<sub>`apps/ffl_core/ffl_core/api/receive_goods.py:1092`</sub>
 
 ## `lookup_item`
 
@@ -139,7 +139,7 @@ Tries the Item Barcode child table first, then Item code.
 
 **Returns:** {found: bool, item_code, item_name, item_group, has_serial_no, is_firearm, is_antique, antique_locked, last_rate, stock_uom, standard_rate, uniform_sell_price, dealer_price, ...} plus, for firearms, the firearm detail fields (manufacturer, model_name, caliber, firearm_type, year_made — importer is never returned: it is a per-gun marking stated at receive, not an Item default).
 
-<sub>`apps/ffl_core/ffl_core/api/receive_goods.py:54`</sub>
+<sub>`apps/ffl_core/ffl_core/api/receive_goods.py:55`</sub>
 
 ## `search_items`
 
@@ -159,7 +159,7 @@ ranked by item_name. Disabled items excluded.
 
 **Returns:** Up to `limit` rows with the same shape as `lookup_item`'s successful response (minus the `found` flag), so the JS can hand a picked row directly to the pending-card builder.
 
-<sub>`apps/ffl_core/ffl_core/api/receive_goods.py:809`</sub>
+<sub>`apps/ffl_core/ffl_core/api/receive_goods.py:810`</sub>
 
 ## `seller_payment_preview`
 
@@ -177,4 +177,4 @@ what the receipt will book (the same rule and amount as create_receive).
 
 **Returns:** {pays, amount, methods}; pays is false when nobody is paid at receipt (a dealer, Consignment, Gunsmithing or transfer receipt, or nothing costs anything); methods are the ways a seller can be paid.
 
-<sub>`apps/ffl_core/ffl_core/api/receive_goods.py:743`</sub>
+<sub>`apps/ffl_core/ffl_core/api/receive_goods.py:744`</sub>

@@ -133,6 +133,10 @@ class TestDealNames(CRMTestCase):
 		chosen = _view(is_standard=1, user="Guest", columns=json.dumps(stock["columns"][:2]), rows="[]")
 		made = _view(label="_T My deals", public=1, columns=json.dumps(stock["columns"]), rows=json.dumps(stock["rows"]))
 		shared = _view(label=setup.FOLLOW_UPS, public=1, columns="[]", rows="[]", load_default_columns=1)
+		# As they were saved before the validate hook named new ones.
+		for view, columns in ((mine, stock["columns"]), (shared, [])):
+			frappe.db.set_value("CRM View Settings", view, {"columns": json.dumps(columns),
+				"rows": json.dumps(stock["rows"] if columns else [])}, update_modified=False)
 		frappe.db.set_global(setup.DEAL_COLUMNS_FLAG, "")
 		changed = setup.ensure_deal_name_columns()
 		self.assertEqual(set(changed) & {mine, chosen, made, shared}, {mine, shared})
@@ -143,6 +147,25 @@ class TestDealNames(CRMTestCase):
 		self.assertEqual(_keys(made), [c["key"] for c in stock["columns"]], "a view a user made is theirs")
 		frappe.db.set_value("CRM View Settings", mine, "columns", json.dumps(stock["columns"]))
 		self.assertEqual(setup.ensure_deal_name_columns(), [], "once per site")
+
+	def test_a_users_first_saved_deals_view_keeps_the_name(self):
+		from crm.fcrm.doctype.crm_deal.crm_deal import CRMDeal
+		from crm.fcrm.doctype.crm_view_settings.crm_view_settings import create_or_update_standard_view
+
+		frappe.db.delete("CRM View Settings", {"dt": "CRM Deal", "is_standard": 1, "user": "Administrator"})
+		# What CRM saves on a first filter change: no columns sent, so its own defaults.
+		view = create_or_update_standard_view({"doctype": "CRM Deal", "type": "list", "filters": {"status": "New"},
+			"load_default_columns": 1}).name
+		stock = [c["key"] for c in CRMDeal.default_list_data()["columns"]]
+		self.assertEqual(_keys(view), ["lead_name", *stock])
+		self.assertIn("lead_name", json.loads(frappe.db.get_value("CRM View Settings", view, "rows")))
+		# Columns the user chose stay as chosen.
+		chosen = [{"label": "Status", "type": "Link", "key": "status", "options": "CRM Deal Status"}]
+		create_or_update_standard_view({"doctype": "CRM Deal", "type": "list", "columns": chosen, "rows": ["status"]})
+		self.assertEqual(_keys(view), ["status"])
+		# Another list view a user made is theirs.
+		made = _view(label="_T Mine", public=0, user="Administrator", columns=json.dumps(CRMDeal.default_list_data()["columns"]))
+		self.assertEqual(_keys(made), stock)
 
 	def test_the_patch_names_blank_deals_keeps_named_ones_and_is_idempotent(self):
 		customer = _customer("_T Robin Vale")

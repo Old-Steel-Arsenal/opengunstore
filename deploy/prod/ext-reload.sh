@@ -24,14 +24,18 @@ die() { echo "ext-reload: ERROR: $*" >&2; exit 1; }
 grep -qa gunicorn /proc/1/cmdline 2>/dev/null || die "PID 1 is not gunicorn: $(tr '\0' ' ' < /proc/1/cmdline 2>/dev/null)"
 grep -q 'def post_fork' /etc/gunicorn.conf.py 2>/dev/null || die "/etc/gunicorn.conf.py has no post_fork: this image cannot reload in place"
 
-workers() {   # the master's children, one pid per line (no procps in the image: /proc)
+# The master's gunicorn children, one pid per line (no procps in the image: /proc). Only gunicorn
+# ones: frappe's master also has helpers that a HUP does not replace (the `flow serve` server
+# frappe starts), and waiting for those to exit ran into the timeout on every reload.
+is_worker() { [ "$(awk '{print $4}' "/proc/$1/stat" 2>/dev/null)" = 1 ] && tr '\0' ' ' < "/proc/$1/cmdline" 2>/dev/null | grep -q gunicorn; }
+workers() {
 	local p
 	for p in /proc/[0-9]*; do
-		[ "$(awk '{print $4}' "$p/stat" 2>/dev/null)" = 1 ] && echo "${p#/proc/}"
+		is_worker "${p#/proc/}" && echo "${p#/proc/}"
 	done
 	return 0
 }
-alive() { local p; for p in $1; do [ -d "/proc/$p" ] && [ "$(awk '{print $4}' "/proc/$p/stat" 2>/dev/null)" = 1 ] && echo "$p"; done; return 0; }
+alive() { local p; for p in $1; do [ -d "/proc/$p" ] && is_worker "$p" && echo "$p"; done; return 0; }
 
 old="$(workers)"
 n="$(wc -w <<<"$old")"

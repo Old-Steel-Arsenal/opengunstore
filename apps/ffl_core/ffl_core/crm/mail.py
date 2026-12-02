@@ -123,7 +123,6 @@ from html import escape
 
 import frappe
 from frappe import _
-from frappe.core.utils import html_to_plain_text
 from frappe.email.doctype.email_account.email_account import pull_from_email_account
 from frappe.email.receive import InboundMail, SentEmailInInboxError
 from frappe.integrations.doctype.connected_app.connected_app import has_token
@@ -135,7 +134,7 @@ from frappe.utils.synchronization import filelock
 from ffl_core.crm import TITLE, gunbroker, installed, team
 from ffl_core.crm.deal import add_product_row
 from ffl_core.crm.deals import DEAL, _split_name, is_closed, open_deal_for
-from ffl_core.utils import commit
+from ffl_core.utils import commit, html_to_plain_text
 
 SETTINGS = team.SETTINGS
 LEAD = "CRM Lead"

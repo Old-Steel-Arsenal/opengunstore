@@ -185,7 +185,7 @@ def counter_holds(item_code: str) -> dict:
 	# A gun held for a CRM deal (crm/holds.py), while the hold is live. After the counter's own
 	# orders: a gun on one of them cannot be held in the first place. Its entry also carries the
 	# deal and the deal's customer, whom the sale gates let through.
-	from ffl_core.crm.holds import counter_hold_rows
+	from ffl_core.crm.interface import counter_hold_rows
 
 	for serial, hold in counter_hold_rows(item_code).items():
 		out.setdefault(serial, hold)

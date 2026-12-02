@@ -264,6 +264,23 @@ class TestLatestMessage(ReplyCase):
 		self.assertEqual((out["to"], out["subject"], out["in_reply_to"], out["native_ok"]),
 			("sam@example.com", f"Sam Buyer (#{deal.name})", None, 1))
 
+	def test_an_inquiry_takes_the_users_own_subject(self):
+		# CRM 16.5: a user's subject format for new mail (Profile › Email Settings), as CRM's composer uses it.
+		from ffl_core.crm.reply_draft import SUBJECT_FIELDS
+
+		field = SUBJECT_FIELDS["CRM Deal"]
+		if not frappe.get_meta("User").has_field(field):
+			self.skipTest("this CRM has no subject format")
+		saved = frappe.db.get_value("User", frappe.session.user, field)
+		self.addCleanup(frappe.db.set_value, "User", frappe.session.user, field, saved)
+		deal = _deal(_contact("sam@example.com", first_name="Sam"), lead_name="Sam Buyer")
+		_note(deal, "<p>What is your best price?</p>", at=_ago(2), event=_token())
+		for template, subject in (("{{ lead_name }} - {{ organization }} [#{{ name }}]", f"Sam Buyer [#{deal.name}]"),
+				("Old Steel: {{ organization }}", "Old Steel"), ("{{ organization }}", f"Sam Buyer (#{deal.name})")):
+			frappe.db.set_value("User", frappe.session.user, field, template)
+			with drafting():
+				self.assertEqual(api.draft_reply("CRM Deal", deal.name)["subject"], subject, template)
+
 	def test_nothing_from_the_customer(self):
 		deal = _deal()
 		_mail(deal, "<p>Our mail</p>", received=False)

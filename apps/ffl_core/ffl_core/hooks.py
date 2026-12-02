@@ -296,7 +296,8 @@ doc_events = {
 		# Runs ahead of ERPNext's validate_barcode so a 13-digit GTIN entered in
 		# the single UPC field is re-typed to EAN before core rejects it as an
 		# invalid UPC.
-		"before_validate": "ffl_core.item_hooks.sync_upc_barcode",
+		# A default Serial No series ERPNext 16.62 would refuse takes the safe form (ffl_core.firearm).
+		"before_validate": ["ffl_core.item_hooks.sync_upc_barcode", "ffl_core.firearm.repair_serial_no_series"],
 		"validate": [
 			"ffl_core.item_hooks.sync_item_image_gallery",
 			# Block flagging an Item antique once it has bound-book firearms.
@@ -328,6 +329,8 @@ doc_events = {
 		"on_change": "ffl_core.crm.assignments.lead_changed",
 		# Its customer memory loses the key (ffl_core.crm.memory).
 		"on_trash": "ffl_core.crm.memory.lead_trashed"},
+	# A Deals list view saved on CRM's own columns shows the person's name first (ffl_core.crm.setup).
+	"CRM View Settings": {"validate": "ffl_core.crm.setup.name_column_on_validate"},
 	"CRM Deal": {
 		# The quote's lines priced; the value pinned to the deal's invoices (ffl_core.crm.orders).
 		# A deal with no title gets the person's name (ffl_core.crm.deals).

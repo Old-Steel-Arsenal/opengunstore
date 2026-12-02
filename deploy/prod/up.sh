@@ -35,4 +35,5 @@ exec docker compose \
   -f "$FD/overrides/compose.noproxy.yaml" \
   -f "$FD/overrides/compose.backup-cron.yaml" \
   -f "$HERE/compose.extensions.yaml" \
+  -f "$HERE/compose.frontend.yaml" \
   "$@"

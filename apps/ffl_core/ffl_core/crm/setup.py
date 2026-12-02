@@ -63,6 +63,10 @@ FOLLOW_UPS_FLAG = "ffl_crm_follow_ups_seeded"
 # My follow-ups (ensure_crm_views) lists the Open ones, so it needs both.
 FOLLOW_UP_SWITCHES = ("auto_mark_replied_on_response", "auto_reopen_on_new_communication")
 FOLLOW_UPS = "My follow-ups"
+# CRM's own morning email (FCRM Settings › enable_morning_digest, on by default since CRM 16.5): off once
+# per site, because crm.digest is the store's daily mail and redacts what it carries; CRM's does not.
+MORNING_DIGEST = "enable_morning_digest"
+MORNING_DIGEST_FLAG = "ffl_crm_morning_digest_off"
 # A deal is titled, listed first and searched by the person's name (lead_name, which crm.deals fills),
 # as a lead is; CRM's own Deal title is the organization, empty for a person. Kept on every migrate.
 DEAL_PROPERTIES = (
@@ -809,6 +813,7 @@ def ensure(backfill: bool = True) -> dict:
 		_as_administrator(ensure_deal_name_filter)
 		_as_administrator(ensure_sell_view)
 		_as_administrator(ensure_follow_up_status)
+		_as_administrator(ensure_morning_digest_off)
 		_as_administrator(take_over_lead_flags)
 		_as_administrator(ensure_contact_script)
 		_as_administrator(ensure_reply_scripts)
@@ -1025,26 +1030,53 @@ def deal_list_data() -> dict:
 	return {"columns": [dict(NAME_COLUMN), *data["columns"]], "rows": [*data["rows"], NAME_COLUMN["key"]]}
 
 
+def _deal_columns_named(view, stock: list[str]) -> dict | None:
+	"""The columns and rows that put the name first in a saved Deals list *view* showing CRM's own
+	columns (*stock*, their keys; none saved counts as those): a user's standard view (CRM saves one
+	on their first filter or sort change, from CRM's own columns) and the shared My follow-ups.
+	None for any other view, and for one whose columns someone chose."""
+	if view.get("dt") != DEAL or (view.get("type") or "list") != "list":
+		return None
+	if not (view.get("is_standard") or (view.get("public") and view.get("label") == FOLLOW_UPS)):
+		return None
+	if [c.get("key") for c in json.loads(view.get("columns") or "[]")] not in ([], stock):
+		return None
+	data = deal_list_data()
+	rows = json.loads(view.get("rows") or "[]") or data["rows"]
+	return {"columns": json.dumps(data["columns"]),
+		"rows": json.dumps(rows if NAME_COLUMN["key"] in rows else [*rows, NAME_COLUMN["key"]])}
+
+
+def _stock_deal_keys() -> list[str]:
+	from crm.fcrm.doctype.crm_deal.crm_deal import CRMDeal
+
+	return [c["key"] for c in CRMDeal.default_list_data()["columns"]]
+
+
+def name_column_on_validate(doc, method=None) -> None:
+	"""CRM View Settings validate: a Deals list view saved on CRM's own columns gets the name first,
+	so a user's first filter change never drops it (see :func:`_deal_columns_named`)."""
+	named = _deal_columns_named(doc, _stock_deal_keys())
+	if named:
+		doc.update(named)
+		doc.load_default_columns = 0
+
+
 def ensure_deal_name_columns() -> list[str]:
-	"""Once per site: saved Deals list views that show CRM's own columns (the POS's shared views, and
-	each user's standard view CRM saves on a filter change) get the name first. A view whose columns
+	"""Once per site: saved Deals list views made before :func:`name_column_on_validate` that show
+	CRM's own columns get the name first (see :func:`_deal_columns_named`). A view whose columns
 	someone chose, and every view a user made, is left alone. Returns the views changed."""
 	if frappe.db.get_global(DEAL_COLUMNS_FLAG):
 		return []
-	from crm.fcrm.doctype.crm_deal.crm_deal import CRMDeal
-
-	stock = [c["key"] for c in CRMDeal.default_list_data()["columns"]]
-	data = deal_list_data()
+	stock = _stock_deal_keys()
 	changed = []
 	for view in frappe.get_all("CRM View Settings", filters={"dt": DEAL, "type": "list"},
-			fields=["name", "label", "public", "is_standard", "columns"]):
-		if not (view.is_standard or (view.public and view.label == FOLLOW_UPS)):
+			fields=["name", "dt", "type", "label", "public", "is_standard", "columns", "rows"]):
+		named = _deal_columns_named(view, stock)
+		if not named:
 			continue
-		keys = [c.get("key") for c in json.loads(view.columns or "[]")]
-		if keys and keys != stock:
-			continue
-		frappe.db.set_value("CRM View Settings", view.name, {"columns": json.dumps(data["columns"]),
-			"rows": json.dumps(data["rows"]), "load_default_columns": 0}, update_modified=False)
+		frappe.db.set_value("CRM View Settings", view.name, {**named, "load_default_columns": 0},
+			update_modified=False)
 		changed.append(view.name)
 	frappe.db.set_global(DEAL_COLUMNS_FLAG, "1")
 	return changed
@@ -1080,6 +1112,23 @@ def ensure_sell_view() -> None:
 	_ensure_view(DEAL, "Deals", SELL_VIEW, {sell_requests.SELL: 1}, columns=columns,
 		rows=["name", "currency", *(c["key"] for c in columns)])
 	frappe.db.set_global(SELL_VIEW_FLAG, "1")
+
+
+def ensure_morning_digest_off() -> bool:
+	"""Once per site: CRM's morning digest off (:data:`MORNING_DIGEST`). It mails every sales user the
+	titles of their records, tasks and waiting replies unredacted, beside the store's own daily mail
+	(``crm.digest``, which puts them through ``crm.sensitive.redact``). Remembered with a site global, so
+	a manager who turns it on later keeps it on. A CRM without the switch is left alone and asked again
+	on the next migrate (CRM's own patch turns it on during the migrate that brings it, before this
+	runs). Returns whether it turned the digest off."""
+	if frappe.db.get_global(MORNING_DIGEST_FLAG) or not frappe.get_meta(FCRM_SETTINGS).has_field(MORNING_DIGEST):
+		return False
+	changed = bool(cint(frappe.db.get_single_value(FCRM_SETTINGS, MORNING_DIGEST)))
+	if changed:
+		frappe.db.set_single_value(FCRM_SETTINGS, MORNING_DIGEST, 0)
+		frappe.clear_document_cache(FCRM_SETTINGS, FCRM_SETTINGS)
+	frappe.db.set_global(MORNING_DIGEST_FLAG, "1")
+	return changed
 
 
 def ensure_follow_up_status() -> list[str]:

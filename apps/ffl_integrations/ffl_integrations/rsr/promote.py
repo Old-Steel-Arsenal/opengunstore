@@ -18,7 +18,7 @@ from ffl_core.accessory_groups import (
 	AMMO_RE_PISTOL as _AMMO_RE_PISTOL, AMMO_RE_RIFLE as _AMMO_RE_RIFLE,
 	AMMO_RE_RIMFIRE as _AMMO_RE_RIMFIRE, AMMO_RE_SHOTGUN as _AMMO_RE_SHOTGUN, ammo_group,
 )
-from ffl_core.firearm import ensure_brand as _ensure_brand, ensure_caliber as _ensure_caliber
+from ffl_core.firearm import ensure_brand as _ensure_brand, ensure_caliber as _ensure_caliber, serial_no_series_for
 from ffl_core.roles import STOCK_ROLES
 from ffl_integrations.distributor.util import legal_firearm
 
@@ -388,7 +388,7 @@ def _promote_to_item(payload) -> dict:
 		"listing_status": "Draft",
 	})
 	if has_serial_no and not doc.get("serial_no_series"):
-		doc.serial_no_series = f"{item_code}-.####"
+		doc.serial_no_series = serial_no_series_for(item_code)
 	if rsr.get("upc"):
 		doc.append("barcodes", {"barcode": rsr["upc"], "barcode_type": "UPC"})
 	# Seed image gallery with _1/_2/_3 variants; the CDN 404s missing ones

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Roll out a released image tag on the server. Whatever deploys the store calls it
 # over SSH (a deploy pipeline of your own, or a person); this repo runs no deploy job.
-# Pull the image first (`CUSTOM_TAG=<tag> ./deploy/prod/up.sh pull`) so a tag with no
+# Pull the image first (`CUSTOM_TAG=<tag> ./deploy/prod/up.sh pull backend`) so a tag with no
 # image stops before .env changes:
 #   ./deploy/prod/auto_deploy.sh <image-tag>
 # Only the CUSTOM_TAG line of .env is touched; secrets in .env are left alone.
@@ -28,8 +28,10 @@ stack_images() {
 KEEP_IMAGES="$(stack_images 2>/dev/null || true)"
 sed -i "s|^CUSTOM_TAG=.*|CUSTOM_TAG=${TAG}|" "$ENV_FILE"
 
-"$UP" pull
-"$UP" up -d
+# Only the POS image: `pull` with no service also pulls the floating mariadb / redis / ofelia tags,
+# and a new upstream build of one of them made `up -d` recreate the database (and empty the cache)
+# in the middle of a POS release. Those are upgraded on purpose, in a window of their own.
+"$UP" pull backend
 
 echo "==> waiting for db healthy"
 for _ in $(seq 1 24); do
@@ -49,36 +51,89 @@ wait_for_replay() {
 	"$UP" logs --tail=50 backend || true
 	return 1
 }
+
+# The extension layer is prepared by the NEW image while the old release keeps serving: the
+# configurator writes sites/apps.txt for the new image, then a one-off container of it runs the
+# entrypoint, whose replay compiles what the new core needs (a new ffl_core version rebuilds every
+# extension, ~40 s each) and writes the stamps. The containers `up -d` starts next find the
+# stamps current and take the cached pass (~3 s), so the site is down for a start, not a build.
+# `run` gives the container no service alias: nothing routes requests to it.
+echo "==> preparing the extension layer with the new image (old release still serving)"
+"$UP" up -d --no-deps configurator
+"$UP" run --rm --no-deps -T backend true
+
+# The backend is swapped, not stopped: a second backend container of the new image starts next
+# to the old one, and only once it answers is the old one stopped. The frontend resolves
+# `backend` through Docker's DNS per request (deploy/prod/nginx/frappe.conf.template) and retries
+# a refused connection on the other container, so requests keep being served throughout. Both
+# releases answer for those seconds, on the schema the old one left (the migrate comes after,
+# as it always did).
+roll_backend() {
+	local old new
+	old="$("$UP" ps -q backend 2>/dev/null || true)"
+	if [ "$(wc -w <<<"$old" | tr -d " ")" != 1 ]; then         # nothing to roll from (first start, or a mess): plain start
+		"$UP" up -d --no-deps backend
+		return
+	fi
+	"$UP" up -d --no-deps --no-recreate --scale backend=2 backend
+	new="$("$UP" ps -q backend | grep -vxF "$old" | head -n 1)"
+	[ -n "$new" ] || { echo "!! the new backend container did not start"; return 1; }
+	echo "==> new backend ${new:0:12} starting next to ${old:0:12}"
+	local ready=""
+	for _ in $(seq 1 300); do                         # its replay, then gunicorn answering this site (10 min)
+		if docker exec "$new" test -f /home/frappe/frappe-bench/.ext-replay.done 2>/dev/null &&
+			docker exec "$new" curl -sf -m 5 -H "Host: $SITE" http://127.0.0.1:8000/api/method/ping >/dev/null 2>&1; then
+			ready=1
+			break
+		fi
+		[ "$(docker inspect -f '{{.State.Running}}' "$new" 2>/dev/null)" = true ] || break
+		sleep 2
+	done
+	if [ -z "$ready" ]; then
+		echo "!! the new backend never answered; the old one keeps serving. Its last log lines:"
+		docker logs --tail=50 "$new" 2>&1 || true
+		docker rm -f "$new" >/dev/null 2>&1 || true
+		return 1
+	fi
+	# SIGTERM: gunicorn closes its socket and lets requests in flight finish (30 s graceful timeout).
+	docker stop -t 40 "$old" >/dev/null
+	docker rm "$old" >/dev/null
+	echo "==> backend swapped"
+}
+# Workers first: they serve no page, so recreating them costs no downtime, and once they run the
+# new image no process of the old release is left to write the old assets map back (below).
+# queue-catalog (local catalog) is an opt-in compose profile: named only when it runs, since
+# naming a service whose profile is off would start it.
+optional="$("$UP" ps --services --status running 2>/dev/null | grep -x queue-catalog || true)"
+"$UP" up -d --no-deps websocket queue-short queue-long scheduler $optional
+echo "==> swapping the backend"
+roll_backend
+# Then the frontend (it serves the new image's /assets, and its replay only links files). It is
+# the one restart left in a code release: nginx's port is published on the host, so the old
+# container must go before the new one can bind it (about a second; a proxy that retries refused
+# connections hides it, deploy/prod/Caddyfile.example).
+"$UP" up -d --no-deps frontend
+
+# A new image can have new asset hashes (bench build isn't deterministic). Each web process keeps
+# the merged assets.json in frappe.client_cache under the shared redis-cache key `assets_json`,
+# and a backend that started while the old one still served may hold the OLD map: its pages then
+# link CSS/JS the new frontend does not have. A redis DEL alone does not reach a gunicorn worker's
+# in-process copy (seen on this stack: neither DEL nor SET changed what workers rendered, for the
+# copy's 10-minute life). So: delete the key, then reload gunicorn in place (ext-reload.sh: HUP,
+# new workers forked, old ones finish their requests — no refused connection), and the new
+# workers read the new image's own file. This replaces a FLUSHALL plus a second restart of every
+# app container and of the frontend, which was a second outage.
+echo "==> refreshing the assets map (DEL assets_json + in-place gunicorn reload)"
+"$UP" exec -T redis-cache redis-cli DEL assets_json >/dev/null
+if ! "$UP" exec -T backend /usr/local/bin/ext-reload.sh 90; then
+	echo "!! in-place reload failed; restarting the backend container instead (a short outage)"
+	"$UP" exec -T backend rm -f /home/frappe/frappe-bench/.ext-replay.done >/dev/null 2>&1 || true
+	"$UP" restart backend
+fi
+# Whatever else the stack has (cron, a profile service started by hand): normally nothing to do.
+"$UP" up -d
 echo "==> waiting for the extension replay in backend"
 wait_for_replay
-
-# A new image can have new asset hashes (bench build isn't deterministic), and
-# the shared `assets_json` key is cached in redis-cache. `up -d` doesn't recreate
-# redis-cache, and a `restart` reloads its RDB snapshot — so the stale key
-# survives and the app serves old asset URLs that 404 against the new image's
-# files (broken CSS/JS). `bench clear-cache` doesn't purge that shared key, and a
-# restart isn't enough — FLUSH it, then bounce the app so it re-reads assets.json.
-echo "==> refreshing asset cache (flush redis-cache + bounce app + frontend)"
-"$UP" exec -T redis-cache redis-cli FLUSHALL
-sleep 2
-# queue-catalog (local catalog) is an opt-in compose profile: restarted only when
-# it runs, since restarting a service whose profile is off fails.
-optional="$("$UP" ps --services --status running 2>/dev/null | grep -x queue-catalog || true)"
-# `restart` keeps each container's writable layer, and with it the marker of its last start:
-# remove it first, or wait_for_replay below sees that one and goes on before this start's replay.
-for svc in backend websocket queue-short queue-long scheduler $optional; do
-	"$UP" exec -T "$svc" rm -f /home/frappe/frappe-bench/.ext-replay.done >/dev/null 2>&1 || true
-done
-"$UP" restart backend websocket queue-short queue-long scheduler $optional
-# restart re-runs the entrypoint (and its replay): wait again before frontend
-# resolves the backend and before install-app / migrate exec into it.
-echo "==> waiting for the extension replay after restart"
-wait_for_replay
-# The frontend nginx resolves the backend's container IP at its own startup.
-# We just restarted backend (new IP), so the frontend must also restart or it
-# 502s on a stale upstream IP. Restart it AFTER the backend has its new IP.
-"$UP" restart frontend
-sleep 4
 
 # Ensure newly-added apps are installed on the EXISTING site before migrate.
 # auto_deploy historically only migrated, but an app freshly baked into the image
@@ -113,7 +168,12 @@ install_new_apps
 # Extension switches must survive a migrate (run-3 qa-r2 saw one flip it could
 # not explain): snapshot before, assert (and restore + log) after.
 switches="$("$UP" exec -T backend bench --site "$SITE" execute ffl_core.extensions.registry.switch_snapshot 2>/dev/null | tail -n 1 || echo '{}')"
+# The new code has served the old schema since the backend swap; this is the window the plan for
+# releases that change the schema (docs/zero-downtime-deploys.md) puts behind maintenance mode,
+# so every deploy logs how long it is.
+migrate_t0=$SECONDS
 "$UP" exec -T backend bench --site "$SITE" migrate
+echo "==> migrate took $((SECONDS - migrate_t0)) s"
 "$UP" exec -T backend bench --site "$SITE" execute ffl_core.extensions.registry.assert_switches --args "[$(printf '%s' "$switches" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read().strip() or "{}"))')]" 2>/dev/null | tail -n 1 | grep -q '"restored": \[\]' || echo "!! extension switches changed by migrate and were restored — see Error Log on $SITE"
 "$UP" exec -T backend bench --site "$SITE" clear-cache
 echo "==> auto-deployed $TAG to $SITE"

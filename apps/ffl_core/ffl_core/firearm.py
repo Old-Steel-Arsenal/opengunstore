@@ -6,6 +6,8 @@ Keep that knowledge in one place.
 """
 from __future__ import annotations
 
+import re
+
 import frappe
 from frappe.utils import cint
 
@@ -412,7 +414,35 @@ def auto_set_is_firearm(doc, method: str | None = None) -> None:
 	if doc.get("has_serial_no") and not doc.get("serial_no_series"):
 		# Same default the Receive Goods / RSR promote creators use, so
 		# submit-time serial validation never nags for the missing series.
-		doc.serial_no_series = f"{doc.item_code or doc.name}-.####"
+		doc.serial_no_series = serial_no_series_for(doc.item_code or doc.name)
+
+
+# ERPNext 16.62 refuses an Item's Serial No series holding anything but letters, digits and "- /.#{}"
+# (erpnext.stock.doctype.item.item_series), on every save; "#", "{" and "}" are series syntax.
+_SERIES_UNSAFE = re.compile(r"[^\w\- /.]")
+
+
+def serial_no_series_for(item_code: str) -> str:
+	"""The default Serial No series of an Item (every creator of a serial-tracked Item sets it, so a
+	submit never asks for one): its code and a running number, each character ERPNext would refuse
+	turned into "-". A code ERPNext accepts keeps the series it always had."""
+	prefix = _SERIES_UNSAFE.sub("-", item_code or "")
+	if not any(char.isalnum() for char in prefix):
+		prefix = "SN"
+	return f"{prefix}-.####"
+
+
+def repair_serial_no_series(doc, method=None):
+	"""Item before_validate: a default series made from a code ERPNext 16.62 now refuses (S&W, "+",
+	brackets, "#") takes the safe form, so the Item saves again. Only our own default is touched: a
+	series typed by hand is left for ERPNext to judge."""
+	series = doc.get("serial_no_series")
+	if not series:
+		return
+	for code in (doc.get("item_code"), doc.name):
+		if code and series == f"{code}-.####":
+			doc.serial_no_series = serial_no_series_for(code)
+			return
 
 
 # NOTE: The legacy helpers `get_firearm_serial()` and `get_firearm_serials_bulk()`
@@ -560,7 +590,7 @@ def _pos_picker_excluded_serials(item_codes, current_invoice: str | None = None,
 	excludes it. `kept_for_customer`, when given, collects those serials so a
 	picker can label them."""
 	from ffl_core.compliance.channel_invoice import CHANNEL_INVOICE_LINKS
-	from ffl_core.crm.holds import KIND as DEAL_HOLD
+	from ffl_core.crm.interface import DEAL_HOLD_KIND as DEAL_HOLD
 	from ffl_core.reservations import channel_reserved_serials, counter_holds
 	from ffl_core.warehouses import consignment_warehouse_names, custody_warehouse_names
 
