@@ -572,7 +572,7 @@ def allocate_item(item_code: str, company: str) -> list[dict]:
 	could not place, or a cancelled pre-order gave back, goes out on the next trigger. Under the Item's
 	reservation lock (``reservations.lock_item_reservations``, the one a web order or a gun change
 	takes), so two runs never fill the same line twice. Returns [{doctype, name, serial | qty}]."""
-	from ffl_core.crm.holds import fire_changed
+	from ffl_core.crm.interface import fire_changed
 	from ffl_core.reservations import (committed_units, counter_holds, lock_item_reservations,
 		notify_channel_commitments_changed)
 	from ffl_core.storage import excluded_warehouses
@@ -672,7 +672,7 @@ def assign_serial(sales_order: str, row: str, serial: str) -> dict:
 	Returns:
 	    {"serial": the gun now put by, "was": the one it had or None}.
 	"""
-	from ffl_core.crm.holds import fire_changed
+	from ffl_core.crm.interface import fire_changed
 	from ffl_core.reservations import counter_holds, lock_item_reservations, notify_channel_commitments_changed
 	from ffl_core.storage import excluded_warehouses
 
@@ -1048,7 +1048,7 @@ def before_order_cancel(doc, method=None) -> None:
 def on_order_cancel(doc, method=None) -> None:
 	"""Sales Order on_cancel: a cancelled pre-order's quantities go back on its items, and what was
 	put by for it goes back on the shelf (no entry: it never left stock)."""
-	from ffl_core.crm.holds import fire_changed
+	from ffl_core.crm.interface import fire_changed
 	from ffl_core.reservations import notify_channel_commitments_changed
 
 	if not cint(doc.get(FLAG_FIELD)):

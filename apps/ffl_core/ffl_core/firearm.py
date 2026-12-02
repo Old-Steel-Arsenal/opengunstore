@@ -560,7 +560,7 @@ def _pos_picker_excluded_serials(item_codes, current_invoice: str | None = None,
 	excludes it. `kept_for_customer`, when given, collects those serials so a
 	picker can label them."""
 	from ffl_core.compliance.channel_invoice import CHANNEL_INVOICE_LINKS
-	from ffl_core.crm.holds import KIND as DEAL_HOLD
+	from ffl_core.crm.interface import DEAL_HOLD_KIND as DEAL_HOLD
 	from ffl_core.reservations import channel_reserved_serials, counter_holds
 	from ffl_core.warehouses import consignment_warehouse_names, custody_warehouse_names
 

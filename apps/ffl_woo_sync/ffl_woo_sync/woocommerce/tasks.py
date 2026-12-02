@@ -45,7 +45,7 @@ import frappe
 from frappe.utils import add_to_date, get_datetime, now_datetime, time_diff_in_seconds
 from rq.timeouts import JobTimeoutException
 
-from ffl_core.crm.holds import KIND as DEAL_HOLD
+from ffl_core.crm.interface import DEAL_HOLD_KIND as DEAL_HOLD
 from ffl_core.firearm import _is_firearm_row
 from ffl_core.reservations import (
     CHANNEL_WOO,

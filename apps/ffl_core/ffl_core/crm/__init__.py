@@ -18,6 +18,9 @@ Frappe CRM (app ``crm``) is installed, unmodified, on every site next to ffl_cor
 
 CRM's own Item → Product sync is skipped per save (``doc.flags.ignore_crm_sync``) and its
 Product → Item push is off (ERPNext CRM Settings › ``sync_products`` = 0): these hooks replace both.
+
+The rest of the POS uses this package only through ``interface`` (or by hooks); ``tests/test_crm_boundary.py``
+holds that line.
 """
 from __future__ import annotations
 

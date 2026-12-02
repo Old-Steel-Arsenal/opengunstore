@@ -36,7 +36,7 @@ from frappe.utils import flt
 from ffl_core.acquisition import TRADE_IN_SOURCE
 from ffl_core.api._helpers import coerce_payload
 from ffl_core.cash_drawer import PAYOUT_METHODS
-from ffl_core.crm.sell_requests import after_intake
+from ffl_core.crm.interface import after_intake
 from ffl_core.customer_name import split_display_name
 from ffl_core.firearm import ACCESSORY, AMMUNITION, PARTS, _is_firearm_row, is_per_serial_priced
 from ffl_core.roles import COUNTER_ROLES, STOCK_ROLES, TRADE_IN_ROLES
