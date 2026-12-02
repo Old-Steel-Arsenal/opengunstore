@@ -596,14 +596,20 @@ class SaleGate(_Base):
 
 		reship = self.invoice()
 		reship.items[0].serial_no = serial
+		reship.items[0].rate = 10
+		with self.assertRaises(agreements.AgreementRequired):   # paid for again (refund, buy-back): a new sale
+			agreements.refuse_missing_required(reship)
+		reship.items[0].rate = 0   # the re-ship goes out free
 		frame = len(frappe.local.message_log or [])
 		agreements.refuse_missing_required(reship)   # not refused
+		agreements.refuse_missing_required(frappe._dict(reship.as_dict(), woo_online_order="WOO-2"))   # a mirror: silent
 		self.assertIn(serial, str((frappe.local.message_log or [])[frame:]))
 		self.assertEqual(agreements.missing_requirements(reship), [])
 
 		self.assertEqual(agreements._channel_resold_serials(_customer().name, reship.items), {})   # another buyer
 		other = self.invoice()
 		other.items[0].serial_no = _uniq("NEW")
+		other.items[0].rate = 0
 		with self.assertRaises(agreements.AgreementRequired):   # a new gun is still gated
 			agreements.refuse_missing_required(other)
 

@@ -47,7 +47,7 @@ An **Agreement Template** holds the text (a range waiver, a rental agreement); a
   refuses to submit a counter sale (POS Invoice / Sales Invoice) until the customer
   has signed them. Returns, POS consolidation invoices and web / GunBroker sales
   booked after the fact are left alone, and so is a re-ship of a gun the customer already
-  bought on one (:func:`_channel_resold_serials`: a reminder, not a refusal). A counter order (``manual_order.create_order``)
+  bought on one and is sent again free (:func:`_channel_resold_serials`: a reminder, not a refusal). A counter order (``manual_order.create_order``)
   is booked unsigned instead: the links are emailed (:func:`email_sale_agreements`)
   and its Dispose on Pending Order waits for the signatures.
 """
@@ -343,12 +343,13 @@ def _transfer_serials(rows) -> set[str]:
 
 
 def _channel_resold_serials(customer: str | None, rows) -> dict[str, str]:
-	"""The serials on *rows* this customer already bought and paid for on a web or GunBroker
-	order: {serial: that order's invoice}. Selling one of them again is a re-ship (the
-	receiving dealer refused the gun and it came back), not a new sale, so no agreement is
-	asked for it; the gate reminds instead (:func:`refuse_missing_required`). A channel sale
-	that was returned (a submitted credit note against it) does not count."""
-	serials = {s for r in rows or [] if r.get("item_code") for s in _row_serials(r)}
+	"""The serials on *rows* sent again, free, to a customer who already bought them on a web or
+	GunBroker order: {serial: that order's invoice}. That is a re-ship (the receiving dealer
+	refused the gun and it came back), not a new sale, so no agreement is asked for it; the
+	gate reminds instead (:func:`refuse_missing_required`). Only a $0 line counts: a customer
+	who pays for the gun again (after a refund, or buying back a gun they traded in) is making a
+	new sale. A channel sale returned on a credit note does not count either."""
+	serials = {s for r in rows or [] if r.get("item_code") and not flt(r.get("rate")) for s in _row_serials(r)}
 	fields = [f for f in CHANNEL_INVOICE_FIELDS if frappe.db.has_column("Sales Invoice", f)]
 	if not customer or not serials or not fields:
 		return {}
@@ -531,6 +532,10 @@ def refuse_missing_required(doc, method=None) -> None:
 	customer = doc.get("customer")
 	if not customer or doc.get("is_return") or doc.get("is_consolidated"):
 		return
+	if frappe.flags.in_import or frappe.flags.in_patch or frappe.flags.in_migrate:
+		return
+	if is_channel_mirrored_invoice(doc):
+		return
 	resold = _channel_resold_serials(customer, doc.get("items"))
 	if resold:
 		frappe.msgprint(_("Re-ship: {0} already bought on {1}, so no agreement is asked for it.").format(
@@ -538,10 +543,6 @@ def refuse_missing_required(doc, method=None) -> None:
 			", ".join(escape_html(n) for n in sorted(set(resold.values())))),
 			alert=True, indicator="orange")
 	if doc.flags.get("ffl_defer_agreements"):
-		return
-	if frappe.flags.in_import or frappe.flags.in_patch or frappe.flags.in_migrate:
-		return
-	if is_channel_mirrored_invoice(doc):
 		return
 	missing = missing_requirements(doc)
 	if not missing:
