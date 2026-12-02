@@ -63,6 +63,10 @@ FOLLOW_UPS_FLAG = "ffl_crm_follow_ups_seeded"
 # My follow-ups (ensure_crm_views) lists the Open ones, so it needs both.
 FOLLOW_UP_SWITCHES = ("auto_mark_replied_on_response", "auto_reopen_on_new_communication")
 FOLLOW_UPS = "My follow-ups"
+# CRM's own morning email (FCRM Settings › enable_morning_digest, on by default since CRM 16.5): off once
+# per site, because crm.digest is the store's daily mail and redacts what it carries; CRM's does not.
+MORNING_DIGEST = "enable_morning_digest"
+MORNING_DIGEST_FLAG = "ffl_crm_morning_digest_off"
 # A deal is titled, listed first and searched by the person's name (lead_name, which crm.deals fills),
 # as a lead is; CRM's own Deal title is the organization, empty for a person. Kept on every migrate.
 DEAL_PROPERTIES = (
@@ -809,6 +813,7 @@ def ensure(backfill: bool = True) -> dict:
 		_as_administrator(ensure_deal_name_filter)
 		_as_administrator(ensure_sell_view)
 		_as_administrator(ensure_follow_up_status)
+		_as_administrator(ensure_morning_digest_off)
 		_as_administrator(take_over_lead_flags)
 		_as_administrator(ensure_contact_script)
 		_as_administrator(ensure_reply_scripts)
@@ -1107,6 +1112,23 @@ def ensure_sell_view() -> None:
 	_ensure_view(DEAL, "Deals", SELL_VIEW, {sell_requests.SELL: 1}, columns=columns,
 		rows=["name", "currency", *(c["key"] for c in columns)])
 	frappe.db.set_global(SELL_VIEW_FLAG, "1")
+
+
+def ensure_morning_digest_off() -> bool:
+	"""Once per site: CRM's morning digest off (:data:`MORNING_DIGEST`). It mails every sales user the
+	titles of their records, tasks and waiting replies unredacted, beside the store's own daily mail
+	(``crm.digest``, which puts them through ``crm.sensitive.redact``). Remembered with a site global, so
+	a manager who turns it on later keeps it on. A CRM without the switch is left alone and asked again
+	on the next migrate (CRM's own patch turns it on during the migrate that brings it, before this
+	runs). Returns whether it turned the digest off."""
+	if frappe.db.get_global(MORNING_DIGEST_FLAG) or not frappe.get_meta(FCRM_SETTINGS).has_field(MORNING_DIGEST):
+		return False
+	changed = bool(cint(frappe.db.get_single_value(FCRM_SETTINGS, MORNING_DIGEST)))
+	if changed:
+		frappe.db.set_single_value(FCRM_SETTINGS, MORNING_DIGEST, 0)
+		frappe.clear_document_cache(FCRM_SETTINGS, FCRM_SETTINGS)
+	frappe.db.set_global(MORNING_DIGEST_FLAG, "1")
+	return changed
 
 
 def ensure_follow_up_status() -> list[str]:

@@ -90,3 +90,42 @@ class FirearmSerialGuard(FrappeTestCase):
 		doc.save(ignore_permissions=True)
 		self.assertEqual(int(doc.has_serial_no), 0)
 		self.assertEqual(int(doc.is_firearm), 1)
+
+
+class DefaultSerialSeries(FrappeTestCase):
+	"""ERPNext 16.62 refuses a Serial No series with characters outside "- /.#{}", letters and digits, on
+	every Item save: the default series we make from an Item's code must stay one it accepts."""
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		item_groups.ensure()
+
+	def test_a_code_erpnext_accepts_keeps_its_series(self):
+		from ffl_core.firearm import serial_no_series_for
+
+		self.assertEqual(serial_no_series_for("UF-20261202-AB12 3/4.5"), "UF-20261202-AB12 3/4.5-.####")
+		self.assertEqual(serial_no_series_for("S&W 686+ (Used) #2"), "S-W 686- -Used- -2-.####")
+		self.assertEqual(serial_no_series_for("&+()"), "SN-.####")
+
+	def test_a_firearm_with_such_a_code_saves_again(self):
+		from ffl_core.firearm import serial_no_series_for
+
+		doc = _item("Pistol", item_code=f"S&W {frappe.generate_hash(length=6)} (#1)")
+		self.assertEqual(doc.serial_no_series, serial_no_series_for(doc.name))
+		doc.description = "saved again"
+		doc.save(ignore_permissions=True)
+
+	def test_a_stored_default_erpnext_now_refuses_is_repaired_on_save(self):
+		doc = _item("Pistol", item_code=f"SERGUARD-{frappe.generate_hash(length=6)}+&")
+		frappe.db.set_value("Item", doc.name, "serial_no_series", f"{doc.name}-.####")   # as an older release made it
+		doc.reload()
+		doc.description = "saved again"
+		doc.save(ignore_permissions=True)
+		self.assertEqual(doc.serial_no_series, f"{doc.name[:-2]}---.####")
+
+	def test_a_series_typed_by_hand_is_left_to_erpnext(self):
+		doc = _item("Pistol")
+		doc.serial_no_series = "GUN&.####"
+		with self.assertRaises(frappe.ValidationError):
+			doc.save(ignore_permissions=True)

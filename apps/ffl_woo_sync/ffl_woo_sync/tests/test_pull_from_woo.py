@@ -84,6 +84,13 @@ class TestHtmlToText(FrappeTestCase):
         before block OPENs too, or page-builder div soup runs together."""
         self.assertEqual(pull.html_to_text("A</p>B<div>C</div>"), "A B\nC")
 
+    def test_links_and_images_add_no_urls(self):
+        """Frappe 16.62's converter writes link and image URLs into the text; a description pulled from
+        the store keeps only what it reads, or each push / pull round trip would grow it."""
+        html = '<p>See <a href="https://example.com/spec">the spec</a><img src="https://example.com/a.jpg" alt="Gun"></p>'
+        text = pull.html_to_text(html)
+        self.assertEqual(text.split(), ["See", "the", "spec"])
+
     def test_script_is_stripped_and_inline_cells_stay_inline(self):
         html = "<table><tr><td>A</td><td>B</td></tr></table><script>evil()</script>"
         self.assertEqual(pull.html_to_text(html), "A B")

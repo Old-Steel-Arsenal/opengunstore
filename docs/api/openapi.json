@@ -14608,7 +14608,7 @@
           "ffl_core"
         ],
         "summary": "Quick-create an Item from the Receive Goods page, then return the",
-        "description": "same shape as `lookup_item` so the caller can drop the result straight\ninto the pending card.\n\n**Auth (derived from code):** Roles: Stock Manager / System Manager\n\n**Permissions:** Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/receive_goods.py:899`",
+        "description": "same shape as `lookup_item` so the caller can drop the result straight\ninto the pending card.\n\n**Auth (derived from code):** Roles: Stock Manager / System Manager\n\n**Permissions:** Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/receive_goods.py:900`",
         "operationId": "ffl_core.api.receive_goods.create_item",
         "responses": {
           "200": {
@@ -14655,7 +14655,7 @@
           "ffl_core"
         ],
         "summary": "Build + insert + submit a Purchase Receipt from the page's payload.",
-        "description": "`payload` arrives as a JSON string when called via frappe.call from the\nbrowser; accept dicts too for internal Python callers.\n\nSchema:\n        {\n                \"supplier\": \"ACME-FFL\",\n                \"source\": \"RSR\",                       # required — internal procurement channel\n                \"acquisition_type\": \"Purchase\",        # optional — FastBound bound-book acquisition type\n                \"posting_date\": \"2026-05-05\",          # optional, defaults to today\n                \"posting_time\": \"14:30:00\",            # optional, defaults to now\n                \"warehouse\": \"Main - GS\",              # optional, defaults to company default\n                \"notes\": \"...\",                        # optional\n                \"items\": [\n                        {\"item_code\": \"X\", \"qty\": 100, \"rate\": 0.50, \"serials\": [], \"service_need\": 0},\n                        {\"item_code\": \"FIREARM-A\", \"qty\": 1, \"rate\": 500, \"serials\": [\"A001\"],\n                         \"service_need\": 1, \"manufacturer\": \"Glock\", \"model_name\": \"19\",\n                         \"firearm_type\": \"Pistol\", \"caliber\": \"9mm\", \"importer\": \"\"},\n                        {\"item_code\": \"FIREARM-B\", \"qty\": 1, \"rate\": 0, \"serials\": [\"B001\"],\n                         \"zero_cost_confirmed\": 1, \"zero_cost_reason\": \"Supplier gift\",\n                         \"zero_cost_note\": \"\", \"manufacturer\": \"...\", \"model_name\": \"...\"}\n                ]\n        }\n\nAny line may carry ``storage_location`` (a Storage Location name): where the\nunits are put in the store. A firearm line with several serials fills that slot and\nthe next free ones in the same zone; ``serial_locations`` ({serial: location})\noverrides it per gun. A line with no location lands in \"unassigned\" on the\nStorage Locations page. Ignored for a customer-custody receive.\n\n`rate` is REQUIRED on every line except a customer-custody receipt\n(is_ffl_transfer, forced to 0 here) and a consignor's stock\n(acquisition_type=\"Consignment\", legitimately $0). A missing rate and a\nrate of 0 are NOT the same thing and neither is accepted silently: an\nacquisition that really was free must say so with `zero_cost_confirmed: 1`\nplus a `zero_cost_reason` from ffl_core.setup.zero_cost.ZERO_COST_REASONS\n(\"Supplier gift\" / \"Promotional item\" / \"Warranty replacement\" / \"Sample\" /\n\"Other\"), and \"Other\" additionally requires a free-text `zero_cost_note`.\nThe trio lands on the Purchase Receipt Item (ffl_-prefixed) and, for\nfirearms, on each Serial No.\n\nValidation here is minimal — server-side hooks (validate, on_submit)\nenforce the FFL gate + Used Firearm qty=1 + Acquisition creation.\n\nA purchase from a private seller (``acquisition_source`` \"Individual\")\nthat costs anything says how the seller was paid: ``seller_payment_method``\n(Cash / Zelle / Check / ACH) and, unless Cash, ``seller_payment_reference``\n(check number, Zelle confirmation, ACH reference). Whether and how much is\npaid is one decision (``cash_drawer.seller_payment_at_receipt``), the same\none ``seller_payment_preview`` gives the page before Submit. The payment is\nbooked in the receive's transaction BEFORE the bound-book push, and the\ndrawer lock is taken first, before any stock is written, with a bounded\nwait (the same lock order as a count, so the two never deadlock): nothing\nthat can fail runs after FastBound has the acquisition, and a push that\nfails rolls the payment back with the receipt. The amount booked must be\nthe amount the dialog showed, or the receive is refused before the push. Dr Stock Received But Not Billed / Cr Cash, or the bank account,\ndated today (``cash_drawer.record_goods_payout``). It covers every line, the guns\nincluded. Which receipts pay: ``cash_drawer.receipt_pays_seller`` (the\nacquisition type blank, \"Purchase\" or \"Individual\"); a Consignment,\nGunsmithing or transfer receipt, a customer-custody one and a dealer\npurchase pay nobody here, and a method sent for one is ignored.\n\n**Auth (derived from code):** Roles: Stock Manager / System Manager\n\n**Permissions:** Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/receive_goods.py:132`",
+        "description": "`payload` arrives as a JSON string when called via frappe.call from the\nbrowser; accept dicts too for internal Python callers.\n\nSchema:\n        {\n                \"supplier\": \"ACME-FFL\",\n                \"source\": \"RSR\",                       # required — internal procurement channel\n                \"acquisition_type\": \"Purchase\",        # optional — FastBound bound-book acquisition type\n                \"posting_date\": \"2026-05-05\",          # optional, defaults to today\n                \"posting_time\": \"14:30:00\",            # optional, defaults to now\n                \"warehouse\": \"Main - GS\",              # optional, defaults to company default\n                \"notes\": \"...\",                        # optional\n                \"items\": [\n                        {\"item_code\": \"X\", \"qty\": 100, \"rate\": 0.50, \"serials\": [], \"service_need\": 0},\n                        {\"item_code\": \"FIREARM-A\", \"qty\": 1, \"rate\": 500, \"serials\": [\"A001\"],\n                         \"service_need\": 1, \"manufacturer\": \"Glock\", \"model_name\": \"19\",\n                         \"firearm_type\": \"Pistol\", \"caliber\": \"9mm\", \"importer\": \"\"},\n                        {\"item_code\": \"FIREARM-B\", \"qty\": 1, \"rate\": 0, \"serials\": [\"B001\"],\n                         \"zero_cost_confirmed\": 1, \"zero_cost_reason\": \"Supplier gift\",\n                         \"zero_cost_note\": \"\", \"manufacturer\": \"...\", \"model_name\": \"...\"}\n                ]\n        }\n\nAny line may carry ``storage_location`` (a Storage Location name): where the\nunits are put in the store. A firearm line with several serials fills that slot and\nthe next free ones in the same zone; ``serial_locations`` ({serial: location})\noverrides it per gun. A line with no location lands in \"unassigned\" on the\nStorage Locations page. Ignored for a customer-custody receive.\n\n`rate` is REQUIRED on every line except a customer-custody receipt\n(is_ffl_transfer, forced to 0 here) and a consignor's stock\n(acquisition_type=\"Consignment\", legitimately $0). A missing rate and a\nrate of 0 are NOT the same thing and neither is accepted silently: an\nacquisition that really was free must say so with `zero_cost_confirmed: 1`\nplus a `zero_cost_reason` from ffl_core.setup.zero_cost.ZERO_COST_REASONS\n(\"Supplier gift\" / \"Promotional item\" / \"Warranty replacement\" / \"Sample\" /\n\"Other\"), and \"Other\" additionally requires a free-text `zero_cost_note`.\nThe trio lands on the Purchase Receipt Item (ffl_-prefixed) and, for\nfirearms, on each Serial No.\n\nValidation here is minimal — server-side hooks (validate, on_submit)\nenforce the FFL gate + Used Firearm qty=1 + Acquisition creation.\n\nA purchase from a private seller (``acquisition_source`` \"Individual\")\nthat costs anything says how the seller was paid: ``seller_payment_method``\n(Cash / Zelle / Check / ACH) and, unless Cash, ``seller_payment_reference``\n(check number, Zelle confirmation, ACH reference). Whether and how much is\npaid is one decision (``cash_drawer.seller_payment_at_receipt``), the same\none ``seller_payment_preview`` gives the page before Submit. The payment is\nbooked in the receive's transaction BEFORE the bound-book push, and the\ndrawer lock is taken first, before any stock is written, with a bounded\nwait (the same lock order as a count, so the two never deadlock): nothing\nthat can fail runs after FastBound has the acquisition, and a push that\nfails rolls the payment back with the receipt. The amount booked must be\nthe amount the dialog showed, or the receive is refused before the push. Dr Stock Received But Not Billed / Cr Cash, or the bank account,\ndated today (``cash_drawer.record_goods_payout``). It covers every line, the guns\nincluded. Which receipts pay: ``cash_drawer.receipt_pays_seller`` (the\nacquisition type blank, \"Purchase\" or \"Individual\"); a Consignment,\nGunsmithing or transfer receipt, a customer-custody one and a dealer\npurchase pay nobody here, and a method sent for one is ignored.\n\n**Auth (derived from code):** Roles: Stock Manager / System Manager\n\n**Permissions:** Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/receive_goods.py:133`",
         "operationId": "ffl_core.api.receive_goods.create_receive",
         "responses": {
           "200": {
@@ -14705,7 +14705,7 @@
           "ffl_core"
         ],
         "summary": "Source dropdown values for Receive Goods + FFL Acquisition + Purchase",
-        "description": "Receipt.\n\nAdmin-edited in FFL Settings → Receive Sources (one per line).\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/receive_goods.py:1091`",
+        "description": "Receipt.\n\nAdmin-edited in FFL Settings → Receive Sources (one per line).\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/receive_goods.py:1092`",
         "operationId": "ffl_core.api.receive_goods.get_receive_sources",
         "responses": {
           "200": {
@@ -14735,7 +14735,7 @@
           "ffl_core"
         ],
         "summary": "Resolve a barcode or item code → item info dict.",
-        "description": "Tries the Item Barcode child table first, then Item code.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/receive_goods.py:54`",
+        "description": "Tries the Item Barcode child table first, then Item code.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/receive_goods.py:55`",
         "operationId": "ffl_core.api.receive_goods.lookup_item",
         "responses": {
           "200": {
@@ -14783,7 +14783,7 @@
           "ffl_core"
         ],
         "summary": "Typeahead search across Item.barcode, Item.item_code (SKU), Item.item_name.",
-        "description": "Ordering: exact barcode / item_code matches first, then LIKE matches\nranked by item_name. Disabled items excluded.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/receive_goods.py:809`",
+        "description": "Ordering: exact barcode / item_code matches first, then LIKE matches\nranked by item_name. Disabled items excluded.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/receive_goods.py:810`",
         "operationId": "ffl_core.api.receive_goods.search_items",
         "responses": {
           "200": {
@@ -14836,7 +14836,7 @@
           "ffl_core"
         ],
         "summary": "What Submit will pay the private seller, before anything is written: the Pay the seller dialog shows exactly",
-        "description": "what the receipt will book (the same rule and amount as create_receive).\n\n**Auth (derived from code):** Roles: Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/receive_goods.py:743`",
+        "description": "what the receipt will book (the same rule and amount as create_receive).\n\n**Auth (derived from code):** Roles: Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/receive_goods.py:744`",
         "operationId": "ffl_core.api.receive_goods.seller_payment_preview",
         "responses": {
           "200": {
@@ -17072,7 +17072,7 @@
           "ffl_core"
         ],
         "summary": "Return {item_code: [in-stock serial, ...]} so the POS 4473 dialog can offer",
-        "description": "a pick-list of real on-hand serials instead of free-typing one.\n\nEvery firearm has has_serial_no=1 and its serials live in the Serial No\ntable — Item.firearm_serial fallback was removed when the Used Firearm\npath was unified. Codes with nothing on hand map to [] so the caller can\nwarn + block the sale.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/firearm.py:642`",
+        "description": "a pick-list of real on-hand serials instead of free-typing one.\n\nEvery firearm has has_serial_no=1 and its serials live in the Serial No\ntable — Item.firearm_serial fallback was removed when the Used Firearm\npath was unified. Codes with nothing on hand map to [] so the caller can\nwarn + block the sale.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/firearm.py:672`",
         "operationId": "ffl_core.firearm.available_serials_for_items",
         "responses": {
           "200": {
@@ -17138,7 +17138,7 @@
           "ffl_core"
         ],
         "summary": "Like available_serials_for_items but enriches each serial with sell_price",
-        "description": "and purchase_rate (cost), sorted by sell_price ascending so the POS picks\nthe cheapest in-stock unit by default. Used by the POS Item Details serial\npicker to render a price-first dropdown.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/firearm.py:1385`",
+        "description": "and purchase_rate (cost), sorted by sell_price ascending so the POS picks\nthe cheapest in-stock unit by default. Used by the POS Item Details serial\npicker to render a price-first dropdown.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/firearm.py:1415`",
         "operationId": "ffl_core.firearm.available_serials_with_prices",
         "responses": {
           "200": {
@@ -17204,7 +17204,7 @@
           "ffl_core"
         ],
         "summary": "Return the subset of item_codes that are REGULATED firearms (antiques excluded).",
-        "description": "Called from POS JS to decide whether to surface the 4473 button / whether\nthe submit gate applies. Antique firearms (GCA-exempt) need no 4473, so\nthey are filtered out here — an antique-only cart looks like an accessories\ncart to the POS and completes without the charge-then-hold flow.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/firearm.py:425`",
+        "description": "Called from POS JS to decide whether to surface the 4473 button / whether\nthe submit gate applies. Antique firearms (GCA-exempt) need no 4473, so\nthey are filtered out here — an antique-only cart looks like an accessories\ncart to the POS and completes without the charge-then-hold flow.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/firearm.py:455`",
         "operationId": "ffl_core.firearm.firearm_items_in",
         "responses": {
           "200": {
@@ -17252,7 +17252,7 @@
           "ffl_core"
         ],
         "summary": "POS transfer-dialog config: the fee item + default per-firearm fee.",
-        "description": "Lazily creates the TRANSFER-FEE service item on first use — by the time the POS\nis live the site's UOM/Item-Group masters exist, unlike at install/migrate time\n(a fresh install runs hooks/patches before ERPNext's setup wizard). Mirrors\nreceive_goods.get_receive_sources for reading FFL Settings.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/firearm.py:1527`",
+        "description": "Lazily creates the TRANSFER-FEE service item on first use — by the time the POS\nis live the site's UOM/Item-Group masters exist, unlike at install/migrate time\n(a fresh install runs hooks/patches before ERPNext's setup wizard). Mirrors\nreceive_goods.get_receive_sources for reading FFL Settings.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/firearm.py:1557`",
         "operationId": "ffl_core.firearm.get_transfer_config",
         "responses": {
           "200": {
@@ -17282,7 +17282,7 @@
           "ffl_core"
         ],
         "summary": "Every in-stock firearm serial, for the POS customer-transfer picker.",
-        "description": "The two cart-driven pickers (available_serials_for_items, firearm_items_in)\nneed item_codes up front; a transfer starts before any gun is in the cart,\nso this returns the whole in-stock firearm set instead. Price is informational\n(picker label) — reuses the uniform/per-serial logic of\navailable_serials_with_prices; the transfer always adds the gun at $0.\n\nCustody guns are deliberately NOT excluded here (exclude_custody=False),\nunlike in the two SALE pickers. This dialog is how a customer's gun goes\nhome: hiding custody guns from it would strand every gun the custody\nwarehouse receives, which is the opposite of the point.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/firearm.py:1586`",
+        "description": "The two cart-driven pickers (available_serials_for_items, firearm_items_in)\nneed item_codes up front; a transfer starts before any gun is in the cart,\nso this returns the whole in-stock firearm set instead. Price is informational\n(picker label) — reuses the uniform/per-serial logic of\navailable_serials_with_prices; the transfer always adds the gun at $0.\n\nCustody guns are deliberately NOT excluded here (exclude_custody=False),\nunlike in the two SALE pickers. This dialog is how a customer's gun goes\nhome: hiding custody guns from it would strand every gun the custody\nwarehouse receives, which is the opposite of the point.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/firearm.py:1616`",
         "operationId": "ffl_core.firearm.in_stock_firearm_serials",
         "responses": {
           "200": {
@@ -17334,7 +17334,7 @@
           "ffl_core"
         ],
         "summary": "Per-item POS pricing summary — the single data source for the POS card",
-        "description": "price range, the add-to-cart rate seed, the picker's auto-pick decision and\nthe checkout gate.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/firearm.py:1479`",
+        "description": "price range, the add-to-cart rate seed, the picker's auto-pick decision and\nthe checkout gate.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/firearm.py:1509`",
         "operationId": "ffl_core.firearm.pos_pricing_summary",
         "responses": {
           "200": {
@@ -17382,7 +17382,7 @@
           "ffl_core"
         ],
         "summary": "Flip Serial No.needs_service AND keep the gunsmith ToDo queue in sync.",
-        "description": "Used by the Service Needed pill on the Item form's Serial Numbers tab.\nGoes through this single helper (instead of raw db.set_value on the client)\nso the ToDo create/close stays glued to the flag — toggling on creates a\nToDo, toggling off closes the matching Open ones.\n\nPermission gate: the helpers below elevate via flags.ignore_permissions /\nraw db.set_value to bypass ToDo/Serial No DocPerms (managers vs cashiers).\nWithout this gate, any logged-in user could flip needs_service on any\nserial — including silently closing a gunsmith's Open ToDo queue. Restrict\nto roles that already own Serial No writes.\n\n**Auth (derived from code):** Requires write permission on Serial No (Frappe DocType permission check).\n\n**Permissions:** Frappe write permission on Serial No (a DocType permission check, not a fixed role list — whichever roles carry Serial No write).\n\nSource: `apps/ffl_core/ffl_core/firearm.py:739`",
+        "description": "Used by the Service Needed pill on the Item form's Serial Numbers tab.\nGoes through this single helper (instead of raw db.set_value on the client)\nso the ToDo create/close stays glued to the flag — toggling on creates a\nToDo, toggling off closes the matching Open ones.\n\nPermission gate: the helpers below elevate via flags.ignore_permissions /\nraw db.set_value to bypass ToDo/Serial No DocPerms (managers vs cashiers).\nWithout this gate, any logged-in user could flip needs_service on any\nserial — including silently closing a gunsmith's Open ToDo queue. Restrict\nto roles that already own Serial No writes.\n\n**Auth (derived from code):** Requires write permission on Serial No (Frappe DocType permission check).\n\n**Permissions:** Frappe write permission on Serial No (a DocType permission check, not a fixed role list — whichever roles carry Serial No write).\n\nSource: `apps/ffl_core/ffl_core/firearm.py:769`",
         "operationId": "ffl_core.firearm.toggle_serial_service_need",
         "responses": {
           "200": {

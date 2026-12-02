@@ -268,6 +268,43 @@ class TestFollowUpStatus(CRMTestCase):
 		ensure.assert_called_once()
 
 
+class TestMorningDigestOff(CRMTestCase):
+	"""CRM's morning digest mails record titles unredacted; the store has its own daily mail: off once per site."""
+
+	def setUp(self):
+		super().setUp()
+		if not frappe.get_meta(setup.FCRM_SETTINGS).has_field(setup.MORNING_DIGEST):
+			self.skipTest("this CRM has no morning digest")
+		saved = frappe.db.get_single_value(setup.FCRM_SETTINGS, setup.MORNING_DIGEST)
+		flag = frappe.db.get_global(setup.MORNING_DIGEST_FLAG)
+		self.addCleanup(frappe.db.set_global, setup.MORNING_DIGEST_FLAG, flag or "")
+		self.addCleanup(frappe.db.set_single_value, setup.FCRM_SETTINGS, setup.MORNING_DIGEST, saved)
+		frappe.db.set_single_value(setup.FCRM_SETTINGS, setup.MORNING_DIGEST, 1)
+		frappe.db.set_global(setup.MORNING_DIGEST_FLAG, "")
+
+	def _on(self) -> int:
+		return frappe.db.get_single_value(setup.FCRM_SETTINGS, setup.MORNING_DIGEST)
+
+	def test_off_once_and_a_manager_may_turn_it_back_on(self):
+		self.assertTrue(setup.ensure_morning_digest_off())
+		self.assertEqual(self._on(), 0)
+		self.assertEqual(frappe.get_cached_doc(setup.FCRM_SETTINGS).get(setup.MORNING_DIGEST), 0)
+		frappe.db.set_single_value(setup.FCRM_SETTINGS, setup.MORNING_DIGEST, 1)
+		self.assertFalse(setup.ensure_morning_digest_off())
+		self.assertEqual(self._on(), 1)
+
+	def test_a_crm_without_the_switch_is_asked_again_later(self):
+		with patch.object(setup, "MORNING_DIGEST", "no_such_switch"):
+			self.assertFalse(setup.ensure_morning_digest_off())
+		self.assertFalse(frappe.db.get_global(setup.MORNING_DIGEST_FLAG))
+		self.assertEqual(self._on(), 1)
+
+	def test_it_runs_with_the_setup(self):
+		with patch.object(setup, "ensure_morning_digest_off") as ensure, patch.object(setup, "enqueue_backfill"):
+			setup.ensure()
+		ensure.assert_called_once()
+
+
 class TestNoQuotes(FrappeTestCase):
 	def test_the_deal_page_shows_no_quote_controls(self):
 		from ffl_core.api.crm import deals_use_no_quotes

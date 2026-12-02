@@ -45,6 +45,7 @@ from ffl_core.firearm import (
 	log_transfer_type_near_miss,
 	sane_year_made,
 	serial_firearm_attr_updates,
+	serial_no_series_for,
 )
 from ffl_core.setup.zero_cost import OTHER_REASON, ZERO_COST_REASONS
 from ffl_core.utils import set_file_privacy
@@ -958,7 +959,7 @@ def create_item(payload) -> dict:
 	doc = frappe.get_doc(doc_dict)
 	if has_serial_no and not doc.get("serial_no_series"):
 		# Default series so submit-time serial validation does not nag.
-		doc.serial_no_series = f"{item_code}-.####"
+		doc.serial_no_series = serial_no_series_for(item_code)
 	doc.flags.ignore_permissions = True
 
 	if barcode:
