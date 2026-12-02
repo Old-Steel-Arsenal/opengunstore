@@ -12,8 +12,11 @@ the records' own mail and tasks and is never stored. What it carries is put thro
 
 Who gets what (:func:`send`, every day at 08:00 site time): a record's owner gets their own records; the
 addresses in Lead Mail Settings › ``crm_digest_recipients`` get every record, ownerless ones included.
-One mail per address, one plain table, from the default outgoing Email Account. Nobody with an empty
-list is mailed.
+Every Sales User / Sales Manager also gets two lists of their own, under the table: the leads and deals
+assigned to them by someone else since the last list (:func:`newly_assigned`; the closed assignments that
+share a team lead with everyone are not assignments), and their open CRM Tasks due today or overdue
+(:func:`tasks_due`). One mail per address, from the default outgoing Email Account. Nobody with all three
+empty is mailed.
 
 It is never filed back into CRM as customer mail:
 
@@ -41,7 +44,7 @@ import re
 
 import frappe
 from frappe import _
-from frappe.utils import date_diff, escape_html, formatdate, get_datetime, get_fullname, get_url, getdate, nowdate, parse_addr, validate_email_address
+from frappe.utils import add_to_date, date_diff, escape_html, formatdate, get_datetime, get_fullname, get_url, getdate, now_datetime, nowdate, parse_addr, validate_email_address
 
 from ffl_core.crm import TITLE, installed, memory, sensitive, team
 from ffl_core.crm.deals import DEAL, STATUS as DEAL_STATUS, person_name
@@ -54,6 +57,7 @@ LEAD_STATUS = "CRM Lead Status"
 TASK = "CRM Task"
 OPEN_STATUS_TYPES = ["Open", "Ongoing"]
 OPEN_TASK_STATUSES = ["Backlog", "Todo", "In Progress"]
+SALES_ROLES = ["Sales User", "Sales Manager"]
 PATH = {LEAD: "/crm/leads/", DEAL: "/crm/deals/"}
 MACHINE_HEADERS = {"Auto-Submitted": "auto-generated"}   # Frappe sends it as X-Auto-Submitted
 
@@ -210,11 +214,70 @@ def build(user: str | None = None) -> list[dict]:
 	return rows
 
 
+# ── one person's own lists ──
+
+def _record_title(doctype: str, name: str) -> str:
+	rec = frappe.db.get_value(doctype, name, ["name", "lead_name", "email", "organization"], as_dict=True)
+	return (rec and (rec.lead_name or rec.organization or rec.email)) or name
+
+
+def newly_assigned(user: str, since=None) -> list[dict]:
+	"""The open leads and deals someone else assigned to *user* after *since* (default: a day ago, the last
+	list), oldest first: ``doctype``, ``name``, ``link`` (its emails), ``customer``, ``assigned_by`` (full name), ``status``.
+	A closed assignment (how a team lead is shared with everyone) is not one, and a converted lead is left out."""
+	since = since or add_to_date(now_datetime(), days=-1)
+	out = []
+	for t in frappe.get_all("ToDo", filters={"allocated_to": user, "status": "Open", "reference_type": ["in", [LEAD, DEAL]],
+			"creation": [">", since]}, fields=["reference_type", "reference_name", "assigned_by", "owner"], order_by="creation asc"):
+		by = t.assigned_by or t.owner
+		rec = frappe.db.get_value(t.reference_type, t.reference_name,
+			["status", "converted"] if t.reference_type == LEAD else ["status"], as_dict=True)
+		if by == user or not rec or rec.get("converted"):
+			continue
+		if any(r["doctype"] == t.reference_type and r["name"] == t.reference_name for r in out):
+			continue
+		out.append({"doctype": t.reference_type, "name": t.reference_name, "link": PATH[t.reference_type] + t.reference_name + "#emails",
+			"customer": _record_title(t.reference_type, t.reference_name), "assigned_by": get_fullname(by),
+			"status": rec.status})
+	return out
+
+
+def tasks_due(user: str) -> list[dict]:
+	"""*user*'s open CRM Tasks due by the end of today (site time), overdue first: ``title`` (through
+	``crm.sensitive.redact``), ``due`` (datetime), ``overdue``, ``link`` (the record's tasks, else the task list)
+	and ``customer`` (the record's name, or "")."""
+	end = get_datetime(f"{nowdate()} 23:59:59")
+	start = get_datetime(nowdate())
+	out = []
+	for t in frappe.get_all(TASK, filters={"assigned_to": user, "status": ["in", OPEN_TASK_STATUSES],
+			"due_date": ["<=", end]}, fields=["title", "due_date", "reference_doctype", "reference_docname"],
+			order_by="due_date asc"):
+		linked = t.reference_doctype in PATH and t.reference_docname
+		out.append({"title": sensitive.redact(t.title or ""), "due": get_datetime(t.due_date),
+			"overdue": get_datetime(t.due_date) < start,
+			"link": PATH[t.reference_doctype] + t.reference_docname + "#tasks" if linked else "/crm/tasks",
+			"customer": _record_title(t.reference_doctype, t.reference_docname) if linked else ""})
+	return out
+
+
+def _sales_users() -> list[str]:
+	users = frappe.get_all("Has Role", filters={"parenttype": "User", "role": ["in", SALES_ROLES]}, pluck="parent", distinct=True)
+	return frappe.get_all("User", filters={"name": ["in", users or [""]], "enabled": 1, "user_type": "System User"},
+		pluck="name", order_by="name asc")
+
+
 # ── the mail ──
 
-def _subject(rows: list[dict]) -> str:
-	"""Counts the customers who wait; a list of open tasks only says so."""
+def _subject(rows: list[dict], assigned: list | None = None, due: list | None = None) -> str:
+	"""Counts the customers who wait; a list of open tasks only says so; without either, what is the person's own."""
 	count = sum(1 for r in rows if r["received"])
+	if not count and not rows:
+		parts = []
+		if due:
+			parts.append(_("1 task due today") if len(due) == 1 else _("{0} tasks due today").format(len(due)))
+		if assigned:
+			parts.append(_("1 newly assigned") if len(assigned) == 1 else _("{0} newly assigned").format(len(assigned)))
+		return ", ".join(parts)
 	if not count:
 		return _("{0} open CRM tasks").format(len(rows))
 	return _("1 customer waiting for a reply") if count == 1 else _("{0} customers waiting for a reply").format(count)
@@ -242,6 +305,35 @@ def table(rows: list[dict]) -> str:
 	return f'<table style="border-collapse:collapse;font-size:13px"><tr>{head}</tr>{"".join(body)}</table>'
 
 
+def _list(title: str, head: tuple, lines: list[tuple]) -> str:
+	"""A heading and a small table; *lines* hold already-escaped cell HTML."""
+	th = "".join(f'<th style="border:1px solid #ccc;padding:4px 8px;text-align:left">{escape_html(_(h))}</th>' for h in head)
+	body = "".join("<tr>" + "".join(_cell(c) for c in line) + "</tr>" for line in lines)
+	return (f'<h3 style="font-size:14px;margin:16px 0 6px">{escape_html(title)}</h3>'
+		f'<table style="border-collapse:collapse;font-size:13px"><tr>{th}</tr>{body}</table>')
+
+
+def _link(path: str, text: str) -> str:
+	return f'<a href="{escape_html(get_url(path))}">{escape_html(text)}</a>'
+
+
+def message(rows: list[dict], assigned: list[dict], due: list[dict]) -> str:
+	"""The email: the reply table, then the person's newly assigned records and tasks due today."""
+	parts = []
+	if rows:
+		parts.append(table(rows))
+	if assigned:
+		parts.append(_list(_("Newly assigned to you"), ("Customer", "Status", "Assigned by"),
+			[(_link(a["link"], a["customer"]) + f"<br>{escape_html(a['name'])}", escape_html(_(a["status"] or "")),
+				escape_html(a["assigned_by"])) for a in assigned]))
+	if due:
+		parts.append(_list(_("Tasks due today"), ("Task", "Customer", "Due"),
+			[(_link(t["link"], t["title"] or _("Task")), escape_html(t["customer"]),
+				escape_html(_("Overdue since {0}").format(formatdate(t["due"])) if t["overdue"] else t["due"].strftime("%H:%M")))
+				for t in due]))
+	return "".join(parts)
+
+
 def _plan(rows: list[dict]) -> dict[str, list[dict]]:
 	"""Address -> the rows that address gets: every row for the settings' recipients, an owner's own rows
 	for an enabled owner with an address (the settings' list wins when it holds them too)."""
@@ -255,15 +347,27 @@ def _plan(rows: list[dict]) -> dict[str, list[dict]]:
 
 
 def send() -> int:
-	"""Scheduler, 08:00 site time: queue the email for each address that has a non-empty list. A failure
-	for one address is logged and the others still go. Returns how many were queued."""
+	"""Scheduler, 08:00 site time: queue the email for each address with a reply list, newly assigned records
+	or tasks due. A failure for one address is logged and the others still go. Returns how many were queued."""
 	if not on():
 		return 0
+	plan = _plan(build())
+	teams = _team_addresses()
+	own: dict[str, tuple[list, list]] = {}
+	for user in _sales_users():
+		address = (frappe.db.get_value("User", user, "email") or "").strip().lower()
+		if not address or address in teams:
+			continue
+		assigned, due = newly_assigned(user), tasks_due(user)
+		if assigned or due:
+			own[address] = (assigned, due)
 	sent = 0
-	for address, rows in _plan(build()).items():
+	for address in [*plan, *(a for a in own if a not in plan)]:
+		rows = plan.get(address, [])
+		assigned, due = own.get(address, ([], []))
 		try:
-			frappe.sendmail(recipients=[address], subject=_subject(rows), message=table(rows), delayed=True,
-				email_headers=MACHINE_HEADERS)
+			frappe.sendmail(recipients=[address], subject=_subject(rows, assigned, due),
+				message=message(rows, assigned, due), delayed=True, email_headers=MACHINE_HEADERS)
 			sent += 1
 		except Exception:
 			frappe.log_error(title=f"[{TITLE}] Daily reply list not queued: {address}", message=frappe.get_traceback())
