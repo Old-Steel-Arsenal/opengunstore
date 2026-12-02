@@ -3011,7 +3011,8 @@ frappe.provide('frappe.ui.form');
 			return [{
 				fieldtype: 'Check', fieldname: 'charged_outside',
 				label: __('Already charged on Virtual Terminal'),
-				depends_on: sw.cardProcessorEnabled() ? 'eval:doc.mode==' + card : 'eval:false',
+				// Hidden while "Key in card number" is ticked: the two are alternatives.
+				depends_on: sw.cardProcessorEnabled() ? 'eval:doc.mode==' + card + ' && !doc.keyed' : 'eval:false',
 				description: __('Records the card payment without running the terminal.'),
 			}, ref];
 		},
@@ -3031,7 +3032,7 @@ frappe.provide('frappe.ui.form');
 			// Write only on a real change: a Check's onchange also fires when the
 			// dialog renders, and an unconditional set re-fires it forever.
 			var clear = function (f) {
-				if (fd[f] && dialog.get_value(f)) dialog.set_value(f, f === 'charged_outside' ? 0 : '');
+				if (fd[f] && dialog.get_value(f)) dialog.set_value(f, f === 'transaction_number' ? '' : 0);
 			};
 			var prev = fd.mode.df.onchange;
 			fd.mode.df.onchange = function () {
@@ -3040,6 +3041,7 @@ frappe.provide('frappe.ui.form');
 				// otherwise a reference the new mode still needs is kept.
 				var wasVt = terminal && !!dialog.get_value('charged_outside');
 				clear('charged_outside');
+				clear('keyed');   // a keyed tick would keep the VT box hidden on the way back to card
 				if (wasVt || !needsRef(dialog.get_value('mode'))) clear('transaction_number');
 			};
 			if (terminal) {
@@ -3723,7 +3725,7 @@ frappe.provide('frappe.ui.form');
 		},
 		field() {
 			return { fieldtype: 'Check', fieldname: 'keyed', label: __('Key in card number (no terminal)'),
-				description: __('For a card that will not read or a phone order: type it on the {0} payment page. Card-not-present rates apply.',
+				description: __('For a phone order, or a card the reader will not take. Opens a {0} page where you type the card number, expiry and CVV.',
 					[cardLabel()]) };
 		},
 	};
