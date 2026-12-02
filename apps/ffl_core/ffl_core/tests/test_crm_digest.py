@@ -98,7 +98,7 @@ class TestQueue(DigestCase):
 		frappe.db.set_value("CRM Lead", lead, memory.SUMMARY, "Wants a 9mm carry pistol", update_modified=False)
 		_task("CRM Lead", lead, "Check the safe")
 		(row,) = [r for r in digest.build() if r["name"] == lead]
-		self.assertEqual((row["doctype"], row["link"], row["owner"]), ("CRM Lead", f"/crm/leads/{lead}", OWNER_A))
+		self.assertEqual((row["doctype"], row["link"], row["owner"]), ("CRM Lead", f"/crm/leads/{lead}#emails", OWNER_A))
 		self.assertEqual((row["customer"], row["days"], row["messages"]), ("Pat Buyer", 1, 2))
 		self.assertEqual((row["tasks"], row["summary"]), (["Check the safe"], "Wants a 9mm carry pistol"))
 		self.assertEqual(row["subject"], "Is it in stock?")
@@ -119,7 +119,7 @@ class TestQueue(DigestCase):
 		_mail("CRM Deal", deal.name, ago=2)
 		(row,) = [r for r in digest.build() if r["name"] == deal.name]
 		self.assertEqual((row["doctype"], row["link"], row["customer"], row["owner"], row["days"]),
-			("CRM Deal", f"/crm/deals/{deal.name}", "Dana", OWNER_B, 2))
+			("CRM Deal", f"/crm/deals/{deal.name}#emails", "Dana", OWNER_B, 2))
 
 	def test_answered_other_mail_converted_closed_and_automated_are_left_out(self):
 		answered = _lead()
@@ -333,7 +333,7 @@ class TestTheMail(DigestCase):
 			"subject": "<script>x</script> & more", "tasks": ["<b>call</b>"], "summary": "\"quoted\" <u>"}
 		html = digest.table([row])
 		self.assertEqual(html.count("<table"), 1)
-		self.assertIn(f'href="{frappe.utils.get_url(f"/crm/leads/{lead}")}"', html)
+		self.assertIn(f'href="{frappe.utils.get_url(f"/crm/leads/{lead}#emails")}"', html)
 		for raw in ("<script>", "<i>", "<b>call", "<u>"):
 			self.assertNotIn(raw, html)
 		self.assertIn("&lt;script&gt;x&lt;/script&gt; &amp; more", html)

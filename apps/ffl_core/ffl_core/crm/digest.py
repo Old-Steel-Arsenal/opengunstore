@@ -173,7 +173,7 @@ def _row(doctype: str, rec, mails: list, tasks: list) -> dict | None:
 			break
 		since_sent += not is_automated(_address(m.sender))
 	received = get_datetime(newest.communication_date or newest.creation) if waiting else None
-	return {"doctype": doctype, "name": rec.name, "link": PATH[doctype] + rec.name,
+	return {"doctype": doctype, "name": rec.name, "link": PATH[doctype] + rec.name + "#emails",
 		"customer": _customer(doctype, rec), "owner": rec.get(OWNER_FIELD[doctype]),
 		"subject": sensitive.redact(newest.subject or "") if waiting else "", "received": received,
 		"days": date_diff(nowdate(), getdate(received)) if waiting else None, "messages": since_sent if waiting else 0,
@@ -184,7 +184,7 @@ def _row(doctype: str, rec, mails: list, tasks: list) -> dict | None:
 def build(user: str | None = None) -> list[dict]:
 	"""The queue, longest waiting first (a record with only an open task follows, oldest task first).
 	*user*: only the records that user owns. Each row has ``doctype``, ``name``, ``link`` (the CRM page's
-	path), ``customer``, ``owner`` (a user or None), ``subject`` and ``received`` of the waiting message
+	path, opening at its emails), ``customer``, ``owner`` (a user or None), ``subject`` and ``received`` of the waiting message
 	(None when only a task keeps the record here), ``days`` waiting, ``messages`` from the customer since
 	the store's last mail, ``tasks`` (the open tasks' titles) and ``summary``."""
 	if not installed():
