@@ -112,8 +112,11 @@ def _can_read(user: str, doctype: str, name: str) -> bool:
 
 
 def _notices() -> int:
-	"""Assignment notices of both kinds: Frappe's (bell and email) and CRM's own."""
-	return frappe.db.count("Notification Log", {"type": "Assignment"}) + frappe.db.count("CRM Notification")
+	"""Assignment notices of both kinds: Frappe's (bell and email) and CRM's own. Only CRM's Assignment
+	type: from CRM 16.5 a customer's newer email on a record with an owner also rings the owner (type
+	Reply), which is not an assignment."""
+	return frappe.db.count("Notification Log", {"type": "Assignment"}) + \
+		frappe.db.count("CRM Notification", {"type": "Assignment"})
 
 
 def _customer_contact(email: str) -> str:
