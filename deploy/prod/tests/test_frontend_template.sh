@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# The frontend's nginx template (deploy/prod/nginx/frappe.conf.template, mounted by
+# deploy/prod/compose.frontend.yaml) against an image — no stack, under a minute.
+#   deploy/prod/tests/test_frontend_template.sh <image>
+# · the committed template is exactly the image's frappe_docker template run through
+#   render-template.py (an upstream change to the template fails here, not in production)
+# · rendered with the frontend's environment it passes `nginx -t`, and backend / websocket are
+#   resolved per request (no upstream block left, Docker's resolver set)
+set -euo pipefail
+IMAGE="${1:?usage: test_frontend_template.sh <image>}"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+NGX="$(cd "$HERE/../nginx" && pwd)"
+PLATFORM="${EXT_TEST_PLATFORM---platform linux/amd64}"
+T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
+pass=0; fail=0
+ok()  { pass=$((pass + 1)); echo "  ✔ $*"; }
+bad() { fail=$((fail + 1)); echo "  ✘ $*"; }
+
+echo "== the committed template is the image's, rendered"
+docker run --rm $PLATFORM --entrypoint cat "$IMAGE" /templates/nginx/frappe.conf.template > "$T/upstream"
+if python3 "$NGX/render-template.py" < "$T/upstream" > "$T/rendered" 2> "$T/err"; then
+	diff -u "$NGX/frappe.conf.template" "$T/rendered" > "$T/diff" && ok "identical" \
+		|| bad "differs — regenerate: docker run --rm --entrypoint cat <image> /templates/nginx/frappe.conf.template | deploy/prod/nginx/render-template.py > deploy/prod/nginx/frappe.conf.template"$'\n'"$(cat "$T/diff")"
+else
+	bad "render-template.py refused the image's template: $(cat "$T/err")"
+fi
+grep -q '^upstream ' "$NGX/frappe.conf.template" && bad "an upstream block is left (resolved once at start)" || ok "no upstream block"
+grep -q '^resolver 127.0.0.11 ' "$NGX/frappe.conf.template" && ok "Docker's resolver" || bad "no resolver line"
+[ "$(grep -c 'proxy_pass  *http://\$' "$NGX/frappe.conf.template")" = 2 ] && ok "both proxy_pass go through a variable" || bad "proxy_pass lines: $(grep proxy_pass "$NGX/frappe.conf.template")"
+
+echo "== rendered by the image's nginx-entrypoint.sh, nginx -t accepts it"
+# The entrypoint ends in `exec nginx -g ...`; stop short of that and test the config it wrote.
+# Docker's resolver only answers on a compose network, so the names are left to the variable.
+out="$(docker run --rm $PLATFORM -v "$NGX/frappe.conf.template:/templates/nginx/frappe.conf.template:ro" \
+	-e BACKEND=backend:8000 -e SOCKETIO=websocket:9000 -e FRAPPE_SITE_NAME_HEADER=pos.example.com \
+	--entrypoint bash "$IMAGE" -c 'sed "s/^exec nginx .*/nginx -t \&\& echo NGINX_T_OK/" /usr/local/bin/nginx-entrypoint.sh > /tmp/e.sh && bash /tmp/e.sh && grep -c "set \$backend_upstream backend:8000;" /etc/nginx/conf.d/frappe.conf' 2>&1)" || true
+grep -q NGINX_T_OK <<<"$out" && ok "nginx -t" || bad "nginx -t failed: $out"
+grep -qx 1 <<<"$out" && ok "BACKEND substituted into the variable" || bad "BACKEND not substituted: $out"
+
+echo; echo "passed $pass, failed $fail"
+[ "$fail" = 0 ]

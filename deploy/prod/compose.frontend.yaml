@@ -1,0 +1,12 @@
+# The frontend nginx with frappe_docker's template, except that the backend and websocket are
+# looked up through Docker's DNS per request instead of once at start (deploy/prod/nginx/), so a
+# deploy that recreates them needs no frontend restart. Paths are relative to deploy/frappe_docker,
+# the project directory (the first compose file's).
+services:
+  frontend:
+    volumes:
+      - ../prod/nginx/frappe.conf.template:/templates/nginx/frappe.conf.template:ro
+    environment:
+      # ext-replay.sh: link the extensions' built files and skip the lock and bench build when
+      # every stamp is current (nginx needs neither assets.json nor sites/apps.txt).
+      EXT_REPLAY_STATIC: "1"
