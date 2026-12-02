@@ -29,9 +29,9 @@ from html import escape
 
 import frappe
 from frappe import _
-from frappe.core.utils import html_to_plain_text
 from frappe.utils import cint, flt, get_datetime, parse_addr, split_emails
 
+from ffl_core.utils import html_to_plain_text
 from ffl_core.crm import TITLE, gunbroker, installed
 from ffl_core.crm.deal import SERIAL_FIELD
 from ffl_core.crm.deals import DEAL

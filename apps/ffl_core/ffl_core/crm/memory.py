@@ -35,14 +35,13 @@ from datetime import timedelta
 
 import frappe
 from frappe import _
-from frappe.core.utils import html_to_plain_text
 from frappe.utils import add_days, add_to_date, cint, escape_html, flt, fmt_money, get_datetime, getdate, now_datetime, nowdate
 from frappe.utils.synchronization import filelock
 
 from ffl_core.crm import TITLE, installed, sensitive, wants
 from ffl_core.crm.deals import DEAL, STATUS, is_closed
 from ffl_core.crm.mail import LEAD, OTHER_MAIL, is_automated
-from ffl_core.utils import commit
+from ffl_core.utils import commit, html_to_plain_text
 
 MEMORY = "CRM Customer Memory"
 READY_HOOK = "gunshop_crm_memory_ready"

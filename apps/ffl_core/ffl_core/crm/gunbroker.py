@@ -19,8 +19,8 @@ from __future__ import annotations
 import re
 
 import frappe
-from frappe.core.utils import html_to_plain_text
 
+from ffl_core.utils import html_to_plain_text
 from ffl_core.crm import TITLE
 
 SENDER = "members@members.gunbroker.com"
