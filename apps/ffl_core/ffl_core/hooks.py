@@ -296,7 +296,8 @@ doc_events = {
 		# Runs ahead of ERPNext's validate_barcode so a 13-digit GTIN entered in
 		# the single UPC field is re-typed to EAN before core rejects it as an
 		# invalid UPC.
-		"before_validate": "ffl_core.item_hooks.sync_upc_barcode",
+		# A default Serial No series ERPNext 16.62 would refuse takes the safe form (ffl_core.firearm).
+		"before_validate": ["ffl_core.item_hooks.sync_upc_barcode", "ffl_core.firearm.repair_serial_no_series"],
 		"validate": [
 			"ffl_core.item_hooks.sync_item_image_gallery",
 			# Block flagging an Item antique once it has bound-book firearms.

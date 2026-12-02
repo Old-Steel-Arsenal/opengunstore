@@ -189,7 +189,9 @@ class TestCRMContract(CRMTestCase):
 		self.assertIn("frappe.db.rollback()", handler)
 		self.assertNotIn("log_error", handler)
 		self.assertIn("flags.in_receive = True", inspect.getsource(InboundMail._build_communication_doc))
-		self.assertIn("after_rollback.run()", inspect.getsource(Database.rollback))
+		# Frappe 16.62 runs them through run_after_transaction_callbacks, which logs a failing one and goes on.
+		self.assertRegex(inspect.getsource(Database.rollback),
+			r"after_rollback\.run\(\)|run_after_transaction_callbacks\(self\.after_rollback\)")
 		max_uid = inspect.getsource(get_max_email_uid)
 		self.assertIn('"email_account": email_account', max_uid)
 		self.assertNotIn("communication_type", max_uid, "the marker is an Automated Message")

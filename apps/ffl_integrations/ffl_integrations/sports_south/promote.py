@@ -18,6 +18,7 @@ import frappe
 from frappe import _
 from frappe.utils import cint
 
+from ffl_core.firearm import serial_no_series_for
 from ffl_integrations.distributor import remote_catalog
 from ffl_integrations.distributor.ss_provider import (
 	AMMO_CATEGORIES, DISTRIBUTOR_CODE, FIREARM_CATEGORIES, FIREARM_TYPE_BY_CATEGORY,
@@ -120,7 +121,7 @@ def promote_catalog_row(code: str, label: str, sku: str, opts: dict | None, *,
 		"listing_status": "Draft",
 	})
 	if has_serial_no and not doc.get("serial_no_series"):
-		doc.serial_no_series = f"{item_code}-.####"
+		doc.serial_no_series = serial_no_series_for(item_code)
 	if upc:
 		doc.append("barcodes", {"barcode": upc, "barcode_type": "UPC"})
 	doc.flags.ignore_permissions = True
