@@ -1496,6 +1496,11 @@ class PendingDispositionsApp {
 					fieldtype: 'Select', fieldname: 'mode', label: __('Payment Method'),
 					options: 'Cash\nCredit Card\nZelle\nACH\nCheck/Money Order', default: 'Cash', reqd: 1,
 				},
+				// Keyed entry (managers, payment page set up): the card number is typed on the
+				// card processor's payment page instead of the terminal.
+				...(window.ffl && window.ffl.keyedCard && window.ffl.keyedCard.available()
+					? [Object.assign(window.ffl.keyedCard.field(), {
+						depends_on: "eval:doc.mode=='Credit Card' && !doc.charged_outside" })] : []),
 				// Shared desk definition (ffl_core.bundle window.ffl.tenderReference):
 				// Zelle/ACH/Check/Money Order always need their reference; the card tender
 				// needs its approval code on a standalone terminal with the rule on,
@@ -1512,11 +1517,6 @@ class PendingDispositionsApp {
 				},
 				...(saveOffer ? [Object.assign(cof.field(), {
 					depends_on: "eval:doc.mode=='Credit Card' && !doc.charged_outside && !doc.keyed" })] : []),
-				// Keyed entry (managers, payment page set up): the card number is typed on the
-				// card processor's payment page instead of the terminal.
-				...(window.ffl && window.ffl.keyedCard && window.ffl.keyedCard.available()
-					? [Object.assign(window.ffl.keyedCard.field(), {
-						depends_on: "eval:doc.mode=='Credit Card' && !doc.charged_outside" })] : []),
 				{
 					// The day the money arrived, not the day it was typed in — a
 					// payment logged late books on its real date. The server owns

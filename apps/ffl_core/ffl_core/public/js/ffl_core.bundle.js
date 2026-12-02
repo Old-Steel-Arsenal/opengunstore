@@ -3011,7 +3011,8 @@ frappe.provide('frappe.ui.form');
 			return [{
 				fieldtype: 'Check', fieldname: 'charged_outside',
 				label: __('Already charged on Virtual Terminal'),
-				depends_on: sw.cardProcessorEnabled() ? 'eval:doc.mode==' + card : 'eval:false',
+				// Hidden while "Key in card number" is ticked: the two are alternatives.
+				depends_on: sw.cardProcessorEnabled() ? 'eval:doc.mode==' + card + ' && !doc.keyed' : 'eval:false',
 				description: __('Records the card payment without running the terminal.'),
 			}, ref];
 		},
@@ -3723,7 +3724,7 @@ frappe.provide('frappe.ui.form');
 		},
 		field() {
 			return { fieldtype: 'Check', fieldname: 'keyed', label: __('Key in card number (no terminal)'),
-				description: __('For a card that will not read or a phone order: type it on the {0} payment page. Card-not-present rates apply.',
+				description: __('For a phone order, or a card the reader will not take. Opens a {0} page where you type the card number, expiry and CVV.',
 					[cardLabel()]) };
 		},
 	};
