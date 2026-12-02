@@ -3032,7 +3032,7 @@ frappe.provide('frappe.ui.form');
 			// Write only on a real change: a Check's onchange also fires when the
 			// dialog renders, and an unconditional set re-fires it forever.
 			var clear = function (f) {
-				if (fd[f] && dialog.get_value(f)) dialog.set_value(f, f === 'charged_outside' ? 0 : '');
+				if (fd[f] && dialog.get_value(f)) dialog.set_value(f, f === 'transaction_number' ? '' : 0);
 			};
 			var prev = fd.mode.df.onchange;
 			fd.mode.df.onchange = function () {
@@ -3041,6 +3041,7 @@ frappe.provide('frappe.ui.form');
 				// otherwise a reference the new mode still needs is kept.
 				var wasVt = terminal && !!dialog.get_value('charged_outside');
 				clear('charged_outside');
+				clear('keyed');   // a keyed tick would keep the VT box hidden on the way back to card
 				if (wasVt || !needsRef(dialog.get_value('mode'))) clear('transaction_number');
 			};
 			if (terminal) {

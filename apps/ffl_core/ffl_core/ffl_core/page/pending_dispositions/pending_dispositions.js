@@ -1548,6 +1548,7 @@ class PendingDispositionsApp {
 					if (res && res.skip) {
 						frappe.msgprint({ title: __('Terminal not configured'), indicator: 'orange',
 							message: __('The {0} device is not set up on this store. Take the card on the Virtual Terminal or your standalone terminal first, then tick "Already charged on Virtual Terminal" and enter its approval code.', [(card && card.label) || __('card processor')]) });
+						if (keyed) d.set_value('keyed', 0);   // keyed hides the box the message points to
 						d.show();
 						return;
 					}
