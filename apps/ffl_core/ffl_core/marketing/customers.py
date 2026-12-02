@@ -165,7 +165,7 @@ def _guarded(what: str, fn, *args) -> None:
 def resolve_customer(email, exclude: str | None = None) -> str | None:
 	"""The one Customer *email* belongs to, or None for none or for several. *exclude* is a customer
 	about to be deleted (the source of a merge), which owns nothing any more."""
-	from ffl_core.crm.customer import _customers_by_contact_email
+	from ffl_core.crm.interface import customers_by_contact_email as _customers_by_contact_email
 	from ffl_core.customer_profile import ALIAS_EMAIL, _alias_owner, find_customer_by_email
 
 	address = normalize_email(email)

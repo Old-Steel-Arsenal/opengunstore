@@ -35,13 +35,13 @@ from frappe.utils import flt
 
 from ffl_core.alerts import safe_log_error
 from ffl_core.compliance.ffl_number import FFL_NUMBER_RE, is_cr_license
-from ffl_core.crm.customer import auto_link_after_commit
-from ffl_core.crm.web_orders import (
+from ffl_core.crm.interface import (
 	CANCELLED,
 	PLACED,
 	REFUNDED,
 	TRANSFERRED,
-	after_commit as crm_after_commit,
+	auto_link_after_commit,
+	web_order_after_commit as crm_after_commit,
 	note_web_order,
 	payment_failed,
 	payment_recovered,
