@@ -316,6 +316,44 @@ def _returned_lines(order_doc) -> dict[str, dict]:
 	return out
 
 
+def _refund_may_cover_serials(order, serials: set[str]) -> bool:
+	"""Whether recorded refunds cover a unit, or cannot yet be assigned to lines."""
+	if not serials or total_refunded(order) <= _TOTAL_TOLERANCE:
+		return False
+	if target_net(order) <= _TOTAL_TOLERANCE:
+		return True
+	for refund in order.refunds or []:
+		if flt(refund.refund_amount) <= 0:
+			continue
+		if refund.get("breakdown_status") != _FETCHED or not refund.get("returned_lines"):
+			return True
+		goods = flt(refund.refund_amount) - flt(refund.get("tax_refunded")) - flt(refund.get("shipping_refunded"))
+		if goods > _TOTAL_TOLERANCE and not json.loads(refund.returned_lines):
+			return True
+	from ffl_woo_sync.woocommerce.revenue import _line_serials
+
+	lines = _line_serials(order)
+	if not serials.issubset({s for units in lines.values() for s in units}):
+		return True
+	return any(refund["qty"] > 0 and serials.intersection(lines.get(line, ()))
+		for line, refund in _returned_lines(order).items())
+
+
+def _in_transit_refund_blocker(order) -> str:
+	"""Keep a shipped unit's refund on its credit note, even after it is resolved."""
+	if not frappe.db.has_column("FFL Disposition", "return_stock_entry"):
+		return ""
+	disposition = frappe.qb.DocType("FFL Disposition")
+	rows = (frappe.qb.from_(disposition).select(disposition.serial)
+		.where((disposition.woo_online_order == order.name)
+			& (disposition.docstatus == 2)
+			& (disposition.return_stock_entry != ""))
+		.for_update().run())
+	if _refund_may_cover_serials(order, {serial for (serial,) in rows}):
+		return str(_("A unit was returned in transit. Reconcile its refund against a credit note on the original invoice."))
+	return ""
+
+
 def _line_plan(si_items, order_doc) -> tuple[list, float, float, list[str]]:
 	"""(rows to take off the invoice, value of every line refunded in full, the part
 	of that value already off this invoice, reasons to hold) for the order lines
@@ -555,6 +593,9 @@ def _reconcile(order) -> dict:
 	remove, _value, absent, line_held = _line_plan(frappe.get_all("Sales Invoice Item",
 		filters={"parent": existing.get("name"), "parenttype": "Sales Invoice"},
 		fields=["item_code", "qty", "rate", "serial_no"], order_by="idx asc"), order)
+	in_transit_blocker = _in_transit_refund_blocker(order)
+	if in_transit_blocker:
+		line_held.append(in_transit_blocker)
 	ship_move = 0.0 if new_ship is None else flt(existing.get("ffl_shipping_amount")) - new_ship
 	if (abs(flt(existing.get("grand_total")) - target) <= _TOTAL_TOLERANCE
 			and abs(tax_move) <= _TOTAL_TOLERANCE and abs(ship_move) <= _TOTAL_TOLERANCE

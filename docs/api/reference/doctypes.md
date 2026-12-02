@@ -433,6 +433,10 @@ app: `ffl_core` · module: FFL Core · submittable · roles: Stock Manager, Stoc
 | `override_by` | Link | Override By |  | User |
 | `fastbound_id` | Data | FastBound ID |  |  |
 | `fastbound_synced_at` | Datetime | Last Synced |  |  |
+| `return_reship_disposition` | Link | Replacement Disposition |  | FFL Disposition |
+| `return_credit_note` | Link | Return Credit Note |  | Sales Invoice |
+| `reship_tracking_number` | Data | Replacement Tracking Number |  |  |
+| `reship_carrier` | Data | Replacement Carrier |  |  |
 | `notes` | Small Text | Notes |  |  |
 
 ## FFL Settings

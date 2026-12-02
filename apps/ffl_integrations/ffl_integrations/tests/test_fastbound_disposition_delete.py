@@ -33,6 +33,8 @@ AVAILABLE_ITEM = {"id": "fbitem-1", "status": {"name": "Available"}, "dispositio
 
 
 def _db_get_value(doctype, name, fieldname, *args, **kwargs):
+	if doctype == "FFL Disposition" and fieldname == "fastbound_id":
+		return "fb-gone"
 	if doctype == "FFL Disposition" and fieldname == "serial":
 		return "SN-75314"
 	if doctype == "Serial No" and fieldname == "fastbound_item_id":
@@ -90,12 +92,31 @@ class DeleteVerifiesUndisposed(FrappeTestCase):
 				patch.object(client, "get_item") as get_item, \
 				patch.object(client, "undispose_item") as undo, \
 				patch.object(FastBoundClient, "from_settings", return_value=client), \
-				patch("frappe.db.get_value", return_value=None), \
+				patch("frappe.db.get_value", side_effect=[
+					"fb-gone", None
+				]), \
 				patch("frappe.db.set_value"):
 			tasks.delete_disposition_from_fastbound(
 				"DISP-T-1", "fb-gone", _retries=0, _commit=False)
 		get_item.assert_not_called()
 		undo.assert_not_called()
+
+	def test_stale_delete_does_not_contact_fastbound(self):
+		with patch.object(FastBoundClient, "from_settings") as client, \
+				patch("frappe.db.get_value", return_value=""):
+			tasks.delete_disposition_from_fastbound(
+				"DISP-T-1", "fb-gone", _retries=0, _commit=False)
+		client.assert_not_called()
+
+	def test_does_not_undispose_a_different_remote_disposition(self):
+		client = _client()
+		replacement = dict(DISPOSED_ITEM, dispositionId="fb-replacement")
+		with patch.object(client, "delete_disposition"), \
+				patch.object(client, "get_item", return_value=replacement), \
+				patch.object(client, "undispose_item") as undo:
+			set_value = self._run(client)
+		undo.assert_not_called()
+		self.assertIn("different FastBound disposition", set_value.call_args.args[3])
 
 
 class UndisposeItemClient(FrappeTestCase):

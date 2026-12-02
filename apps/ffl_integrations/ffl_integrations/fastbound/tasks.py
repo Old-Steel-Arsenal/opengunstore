@@ -574,7 +574,9 @@ def push_disposition_to_fastbound(
 	already synced or not a pushable type). Retries on FastBoundError."""
 	if not fastbound_enabled():
 		return  # switched off — the record stays local (see module header)
-	doc = frappe.get_doc("FFL Disposition", disposition_name)
+	# Hold the disposition row until its remote ID is recorded. If Return in
+	# Transit races an in-flight push, its cancel must see that ID and reverse it.
+	doc = frappe.get_doc("FFL Disposition", disposition_name, for_update=True)
 	# Submit-then-cancel race: enqueue_after_commit means the push runs AFTER
 	# the on_submit commit. A fast Cancel in between leaves the doc at
 	# docstatus=2 by the time the worker dequeues — pushing then would stamp
@@ -651,12 +653,18 @@ def delete_disposition_from_fastbound(
 	fastbound_sync_error AND are retried daily by reconcile_failed_deletes()."""
 	if not fastbound_enabled():
 		return  # switched off — the record stays local (see module header)
+	# A duplicate job may arrive after a replacement shipment. It must not
+	# undispose the serial again once the original remote ID has been cleared.
+	current_id = frappe.db.get_value("FFL Disposition",
+		{"name": disposition_name, "docstatus": 2}, "fastbound_id", for_update=True)
+	if not current_id or current_id != fastbound_id:
+		return
 	last_error: str | None = None
 	for attempt in range(max(1, _retries) + 1):
 		try:
 			client = FastBoundClient.from_settings()
 			client.delete_disposition(fastbound_id)
-			_ensure_undisposed(client, disposition_name)
+			_ensure_undisposed(client, disposition_name, fastbound_id)
 			frappe.db.set_value("FFL Disposition", disposition_name, {
 				"fastbound_id": "",
 				"fastbound_sync_error": "",
@@ -677,7 +685,7 @@ def delete_disposition_from_fastbound(
 		frappe.db.commit()
 
 
-def _ensure_undisposed(client, disposition_name: str) -> None:
+def _ensure_undisposed(client, disposition_name: str, fastbound_id: str) -> None:
 	"""FastBound's DELETE /Dispositions/{id} removes the disposition record but
 	can leave its item status=Disposed with a dangling dispositionId (observed
 	2026-07-07: DISP-2026-00986). Verify the item landed back in inventory and
@@ -693,6 +701,9 @@ def _ensure_undisposed(client, disposition_name: str) -> None:
 		return
 	item = client.get_item(item_id)
 	if item and client._item_is_disposed(item):
+		linked = item.get("dispositionId")
+		if linked and linked != fastbound_id:
+			raise FastBoundError(_("The item is attached to a different FastBound disposition."))
 		client.undispose_item(item_id, note=(
 			f"POS disposition {disposition_name} cancelled — "
 			"returning item to inventory."))

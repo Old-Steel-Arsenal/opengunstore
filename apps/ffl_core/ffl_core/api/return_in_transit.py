@@ -28,16 +28,19 @@ The sale side, per what the disposition shipped:
   creates a new one;
 * a sale that moved the stock itself (Sales Invoice with Update Stock, Delivery
   Note): refused; bringing that gun back is a return of the sale (credit note);
-* a web or GunBroker order: refused; reopening a Transferred channel order whose
-  revenue is booked is not built.
+* a web or GunBroker order: keep the revenue booked and hold just the returned
+  serial for its order. A manager can re-ship that unit or reconcile its refund.
 """
 from __future__ import annotations
 
+from typing import NamedTuple
+
 import frappe
 from frappe import _
-from frappe.utils import flt
+from frappe.utils import cint, flt
 
-from ffl_core.firearm import serialized_receipt_row
+from ffl_core.firearm import NOT_IN_BOOK_PREFIX, serialized_receipt_row
+from ffl_core.reservations import channel_reservations, lock_item_reservations
 from ffl_core.roles import RETURN_IN_TRANSIT_ROLES
 from ffl_core.serials import serials_for_line
 
@@ -45,11 +48,19 @@ from ffl_core.serials import serials_for_line
 # 4473 sales never travel.
 SHIPPED_TYPES = frozenset({"FFL Transfer", "Dealer Transfer", "Return"})
 
-# Channel orders whose sale side this action cannot put back (see the module docstring).
-_CHANNEL_LINKS = (
-	("woo_online_order", "web order"),
-	("gunbroker_order", "GunBroker order"),
-)
+class ChannelOrder(NamedTuple):
+	doctype: str
+	reserved_field: str
+	order_field: str
+	adapter: str
+
+
+_CHANNELS = {
+	"woo_online_order": ChannelOrder("Woo Online Order", "woo_reserved", "woo_order",
+		"ffl_woo_sync.woocommerce.return_in_transit"),
+	"gunbroker_order": ChannelOrder("GunBroker Order", "gb_reserved", "gb_order",
+		"ffl_integrations.gunbroker.return_in_transit"),
+}
 
 
 @frappe.whitelist(methods=["POST"])
@@ -68,25 +79,34 @@ def return_in_transit(disposition: str) -> dict:
 	Returns:
 	    {"ok": True, "disposition", "serial", "stock_entry" (the receipt),
 	    "issue" (the original Material Issue), "fastbound": "undispose_queued" |
-	    "not_pushed" | "disabled", "sale": {"doctype", "name"} | None, "next_step": str | None}.
-	    next_step says what the linked sale still needs (a counter order is back on
-	    the Pending Order queue).
+	    "not_pushed" | "disabled", "sale": {"doctype", "name"} | None,
+	    "sales_invoice": str | None, "next_step": str | None}.
+	    next_step says what the linked sale still needs. sales_invoice names the
+	    submitted channel revenue invoice when the caller can read it.
 
 	Raises:
 	    frappe.ValidationError: Not a submitted shipped transfer; the gun left on the
-	        sale's own invoice or delivery note (book a credit note instead); a web or
-	        GunBroker order; the gun is already back in stock; or the bound book has a
-	        later entry for the serial.
+	        sale's own invoice or delivery note (book a credit note instead); the gun
+	        is already back in stock or has a conflicting hold; or the bound book has
+	        a later entry for the serial. Channel orders also need submitted
+	        revenue and a reversible FastBound disposition.
 
 	Permissions:
 	    Managers only.
 	"""
 	frappe.only_for(RETURN_IN_TRANSIT_ROLES)
-	# Row lock: a double-click must not post two receipts.
-	if not frappe.db.get_value("FFL Disposition", disposition, "name", for_update=True):
-		frappe.throw(_("FFL Disposition {0} not found.").format(disposition))
-	doc = frappe.get_doc("FFL Disposition", disposition)
+	doc, link, order = _lock_return(disposition)
 	issue = _check_returnable(doc)
+	invoice = None
+	if order:
+		if order.order_status not in ("Transferred", "Cancelled"):
+			frappe.throw(_("Order {0} is not a transferred or cancelled channel order.").format(order.name))
+		_check_channel_hold(doc, link, order)
+		if doc.fastbound_id and _fastbound_outcome(doc) == "disabled":
+			frappe.throw(_("Enable FastBound before returning this unit so its disposition can be reversed."))
+		if not doc.fastbound_id and _fastbound_error_needs_review(doc):
+			frappe.throw(_("Resolve the original disposition's FastBound sync error before returning this unit."))
+		invoice = _require_revenue_invoice(link, order.name)
 
 	receipt = _receive_back(doc, issue)
 	frappe.db.set_value("FFL Disposition", doc.name, "return_stock_entry", receipt,
@@ -99,7 +119,17 @@ def return_in_transit(disposition: str) -> dict:
 		"received back on {2} (reverses {3}).").format(
 		esc(frappe.session.user), esc(doc.serial), esc(receipt), esc(issue.name)))
 
-	sale, next_step = _sale_side(doc)
+	if order:
+		_channel_call(link, "hold", doc.serial, order)
+		_require_returned_hold(doc, link, order)
+		sale = {"doctype": order.doctype, "name": order.name}
+		next_step = _("Serial {0} is back on hold for {1}. Open this disposition to re-ship "
+			"the returned unit or resolve its refund.").format(doc.serial, order.name)
+		order.add_comment("Comment", _("Serial {0} returned in transit and is held for this order. "
+			"Open FFL Disposition {1} to re-ship it or resolve the refund.").format(
+			esc(doc.serial), esc(doc.name)))
+	else:
+		sale, next_step = _sale_side(doc)
 	return {
 		"ok": True,
 		"disposition": doc.name,
@@ -108,8 +138,269 @@ def return_in_transit(disposition: str) -> dict:
 		"issue": issue.name,
 		"fastbound": _fastbound_outcome(doc),
 		"sale": sale,
+		"sales_invoice": invoice if invoice and frappe.has_permission("Sales Invoice", "read", doc=invoice) else None,
 		"next_step": next_step,
 	}
+
+
+@frappe.whitelist(methods=["POST"])
+def reship_returned_unit(disposition: str, tracking_number: str, carrier: str = "") -> dict:
+	"""Book a replacement disposition for one returned marketplace serial.
+
+	Args:
+	    disposition: Cancelled FFL Disposition that received the returned serial.
+	    tracking_number: Tracking number for the replacement shipment.
+	    carrier: Optional carrier name.
+
+	Returns:
+	    The replacement disposition name. The channel order and invoice remain
+	    booked. Staff enter the new tracking on the marketplace separately.
+
+	Permissions:
+	    Managers only.
+	"""
+	frappe.only_for(RETURN_IN_TRANSIT_ROLES)
+	doc, link, order = _lock_return(disposition)
+	_require_channel_return(doc, order)
+	if doc.return_reship_disposition:
+		return {"ok": True, "disposition": doc.return_reship_disposition}
+	_require_unresolved_return(doc, link, order)
+	tracking_number, carrier = (tracking_number or "").strip(), (carrier or "").strip()
+	if not tracking_number or len(tracking_number) > 140 or len(carrier) > 140:
+		frappe.throw(_("Enter a tracking number and optional carrier of at most 140 characters each."))
+
+	invoice = _require_revenue_invoice(link, order.name)
+	if _serial_credit_exists(invoice, doc):
+		frappe.throw(_("Serial {0} may already have been credited. Review the credit note before re-shipping.").format(
+			doc.serial))
+	_channel_call(link, "validate_reship", doc.serial, order)
+	destination = _channel_call(link, "destination", order)
+	if destination != doc.destination_ffl:
+		frappe.throw(_("The receiving FFL changed since the original shipment. Review the order before re-shipping."))
+
+	from ffl_core.compliance.dealer_transfer import book_disposition
+
+	replacement = book_disposition(serial=doc.serial, item=doc.item, link_field=link,
+		link_name=order.name, destination=destination, disposition_type=doc.disposition_type,
+		company=doc.company, notes=_("Replacement shipment for returned disposition {0}.").format(doc.name))
+	if not replacement or not frappe.db.get_value("FFL Disposition", replacement, "stock_entry"):
+		frappe.throw(_("A replacement stock issue could not be booked for serial {0}.").format(doc.serial))
+	tracking = {
+		"reship_tracking_number": tracking_number, "reship_carrier": carrier,
+	}
+	# The original disposition may have been explicitly marked outside the bound book.
+	if (doc.fastbound_sync_error or "").startswith(NOT_IN_BOOK_PREFIX):
+		tracking["fastbound_sync_error"] = doc.fastbound_sync_error
+	frappe.db.set_value("FFL Disposition", replacement, tracking, update_modified=False)
+	frappe.db.set_value("FFL Disposition", doc.name, "return_reship_disposition", replacement,
+		update_modified=False)
+	channel = _CHANNELS[link]
+	frappe.db.set_value("Serial No", doc.serial, {
+		channel.reserved_field: 0, channel.order_field: "",
+	}, update_modified=False)
+	esc = frappe.utils.escape_html
+	order.add_comment("Comment", _("Returned serial {0} re-shipped on disposition {1}.").format(
+		esc(doc.serial), esc(replacement)))
+	return {"ok": True, "disposition": replacement, "next_step": _(
+		"Replacement disposition {0} booked. Update the tracking number on the sales channel.").format(replacement)}
+
+
+@frappe.whitelist(methods=["POST"])
+def resolve_returned_unit_refund(disposition: str, credit_note: str) -> dict:
+	"""Release a returned marketplace serial after its credit note is submitted.
+
+	Args:
+	    disposition: Cancelled FFL Disposition that received the returned serial.
+	    credit_note: Submitted return against the order revenue invoice, naming
+	        the serial on a credited line, with Update Stock turned off.
+
+	Returns:
+	    The credit note that resolved the return.
+
+	Permissions:
+	    Managers only.
+	"""
+	frappe.only_for(RETURN_IN_TRANSIT_ROLES)
+	doc, link, order = _lock_return(disposition)
+	_require_channel_return(doc, order)
+	if credit_note and doc.return_credit_note == credit_note:
+		return {"ok": True, "credit_note": credit_note}
+	_require_unresolved_return(doc, link, order)
+	invoice = _require_revenue_invoice(link, order.name)
+	frappe.has_permission("Sales Invoice", "read", doc=invoice, throw=True)
+	if not credit_note:
+		frappe.throw(_("Select a submitted credit note against {0}.").format(invoice))
+	credit = frappe.get_doc("Sales Invoice", credit_note, for_update=True)
+	credit.check_permission("read")
+	if credit.docstatus != 1 or not credit.is_return or credit.return_against != invoice or credit.update_stock:
+		frappe.throw(_("Select a submitted credit note against {0} with Update Stock turned off.").format(invoice))
+	if not _has_serial_line(frappe.get_doc("Sales Invoice", invoice), doc, 1) or not _has_serial_line(credit, doc, -1):
+		frappe.throw(_("The invoice and credit note must both name serial {0} on the matching item line.").format(
+			doc.serial))
+
+	frappe.db.set_value("FFL Disposition", doc.name, "return_credit_note", credit.name, update_modified=False)
+	_channel_call(link, "release", doc.serial, order)
+	if channel_reservations(doc.serial, row=_locked_serial(doc)):
+		frappe.throw(_("The channel hold on {0} could not be released.").format(doc.serial))
+	esc = frappe.utils.escape_html
+	order.add_comment("Comment", _("Released returned serial {0} after credit note {1}.").format(
+		esc(doc.serial), esc(credit.name)))
+	return {"ok": True, "credit_note": credit.name, "next_step": _("Returned serial {0} released.").format(doc.serial)}
+
+
+@frappe.whitelist(methods=["GET"])
+def returned_unit_invoice(disposition: str) -> dict:
+	"""Find the current revenue invoice to credit for a returned marketplace unit.
+
+	Args:
+	    disposition: Cancelled FFL Disposition that received the returned serial.
+
+	Returns:
+	    {"sales_invoice": the channel order's submitted revenue invoice or None}.
+
+	Permissions:
+	    Managers only.
+	"""
+	frappe.only_for(RETURN_IN_TRANSIT_ROLES)
+	doc = frappe.get_doc("FFL Disposition", disposition)
+	link = _channel_link(doc)
+	order = doc.get(link) if link else None
+	_require_channel_return(doc, order)
+	doc.check_permission("read")
+	invoice = _revenue_invoice(link, order)
+	if invoice:
+		frappe.has_permission("Sales Invoice", "read", doc=invoice, throw=True)
+	return {"sales_invoice": invoice}
+
+
+def _channel_link(doc) -> str | None:
+	links = [field for field in _CHANNELS if doc.get(field)]
+	if len(links) > 1:
+		frappe.throw(_("Disposition {0} links to more than one channel order.").format(doc.name))
+	return links[0] if links else None
+
+
+def _lock_return(disposition: str):
+	"""Lock in reservation order: Item, channel order, disposition, then serial."""
+	hint = frappe.get_doc("FFL Disposition", disposition)
+	link = _channel_link(hint)
+	order = None
+	if link:
+		lock_item_reservations(hint.item)
+		order = frappe.get_doc(_CHANNELS[link].doctype, hint.get(link), for_update=True)
+	doc = frappe.get_doc("FFL Disposition", disposition, for_update=True)
+	if (_channel_link(doc), doc.item, doc.serial) != (link, hint.item, hint.serial) or (
+			order and doc.get(link) != order.name):
+		frappe.throw(_("The disposition changed while the return was being opened. Reload it and try again."))
+	if order:
+		doc.check_permission("read")
+		_locked_serial(doc)
+	return doc, link, order
+
+
+def unresolved_return_serials(link_field: str, order_name: str) -> set[str]:
+	"""Current read under the channel order lock, for cancellation and refund writers."""
+	if link_field not in _CHANNELS or not frappe.db.has_column("FFL Disposition", "return_credit_note"):
+		return set()
+	disp = frappe.qb.DocType("FFL Disposition")
+	rows = (frappe.qb.from_(disp).select(disp.serial)
+		.where((disp[link_field] == order_name) & (disp.docstatus == 2)
+			& (disp.return_stock_entry != "")
+			& ((disp.return_reship_disposition == "") | disp.return_reship_disposition.isnull())
+			& ((disp.return_credit_note == "") | disp.return_credit_note.isnull()))
+		.for_update().run())
+	return {serial for serial, in rows}
+
+
+def _locked_serial(doc):
+	from ffl_core.reservations import channel_reserve_columns
+
+	row = frappe.db.get_value("Serial No", doc.serial,
+		["item_code", "status", "warehouse", *channel_reserve_columns()], as_dict=True, for_update=True)
+	if not row or row.item_code != doc.item:
+		frappe.throw(_("Serial {0} no longer belongs to item {1}.").format(doc.serial, doc.item))
+	return row
+
+
+def _check_channel_hold(doc, link: str, order):
+	row = _locked_serial(doc)
+	channel = _CHANNELS[link]
+	if any(hold["field"] != channel.reserved_field or hold["ref"] != order.name
+			for hold in channel_reservations(doc.serial, row=row)):
+		frappe.throw(_("Serial {0} is already held for another sale.").format(doc.serial))
+	return row
+
+
+def _require_returned_hold(doc, link: str, order) -> None:
+	row = _check_channel_hold(doc, link, order)
+	channel = _CHANNELS[link]
+	if (row.status != "Active" or not row.warehouse or not cint(row.get(channel.reserved_field))
+			or row.get(channel.order_field) != order.name):
+		frappe.throw(_("Serial {0} is not in stock and held for {1}.").format(doc.serial, order.name))
+
+
+def _require_channel_return(doc, order) -> None:
+	if not order or doc.docstatus != 2 or not doc.return_stock_entry:
+		frappe.throw(_("This disposition does not have a marketplace return in transit."))
+
+
+def _require_unresolved_return(doc, link: str, order) -> None:
+	if doc.return_reship_disposition or doc.return_credit_note:
+		frappe.throw(_("This return has already been resolved."))
+	if frappe.db.get_value("Stock Entry", doc.return_stock_entry, "docstatus", for_update=True) != 1:
+		frappe.throw(_("The return receipt is no longer submitted."))
+	if doc.fastbound_id or _fastbound_error_needs_review(doc):
+		frappe.throw(_("The original disposition has not finished reversing in FastBound. Check its sync status."))
+	if _later_book_entry(doc):
+		frappe.throw(_("The bound book already has a later entry for serial {0}.").format(doc.serial))
+	_require_returned_hold(doc, link, order)
+
+
+def _fastbound_error_needs_review(doc) -> bool:
+	error = doc.fastbound_sync_error or ""
+	return bool(error and not error.startswith(NOT_IN_BOOK_PREFIX))
+
+
+def _channel_call(link: str, method: str, *args):
+	return frappe.get_attr(f"{_CHANNELS[link].adapter}.{method}")(*args)
+
+
+def _revenue_invoice(link: str, order: str, *, lock: bool = False) -> str | None:
+	return frappe.db.get_value("Sales Invoice",
+		{link: order, "docstatus": 1, "is_return": 0}, "name", for_update=lock)
+
+
+def _require_revenue_invoice(link: str, order: str) -> str:
+	invoice = _revenue_invoice(link, order, lock=True)
+	if not invoice:
+		frappe.throw(_("There is no submitted revenue invoice for {0}. Ask accounting to review this order.").format(
+			order))
+	return invoice
+
+
+def _has_serial_line(invoice, doc, direction: int) -> bool:
+	for row in invoice.items:
+		if row.item_code != doc.item or direction * flt(row.qty) < 1:
+			continue
+		serials = serials_for_line(row)
+		if doc.serial in serials and direction * flt(row.qty) == len(set(serials)):
+			return True
+	return False
+
+
+def _serial_credit_exists(invoice: str, doc) -> bool:
+	si = frappe.qb.DocType("Sales Invoice")
+	credits = (frappe.qb.from_(si).select(si.name)
+		.where((si.return_against == invoice) & (si.docstatus == 1) & (si.is_return == 1))
+		.for_update().run())
+	for name, in credits:
+		credit = frappe.get_doc("Sales Invoice", name, for_update=True)
+		for row in credit.items:
+			if row.item_code == doc.item and flt(row.qty) < 0:
+				serials = serials_for_line(row)
+				if not serials or doc.serial in serials:
+					return True
+	return False
 
 
 def _check_returnable(doc):
@@ -120,14 +411,6 @@ def _check_returnable(doc):
 		frappe.throw(_("{0} is a {1} disposition. Return in transit is for a gun shipped "
 			"to another licensee (FFL Transfer, Dealer Transfer or Return).").format(
 			doc.name, doc.disposition_type), title=_("Not a Shipment"))
-	for field, label in _CHANNEL_LINKS:
-		link = (doc.get(field) or "").strip()
-		if link:
-			frappe.throw(_("{0} shipped {1} {2}. Return in transit cannot reopen a web or "
-				"GunBroker order yet: the order and its revenue would still claim the sale. "
-				"Leave the disposition as it is and set the gun aside for the office.").format(
-				doc.name, label, link), title=_("Channel Order"))
-
 	se_name = (doc.get("stock_entry") or "").strip()
 	if not se_name:
 		frappe.throw(_no_issue_message(doc), title=_("Return the Sale Instead"))
@@ -143,7 +426,7 @@ def _check_returnable(doc):
 			"sent back is a new acquisition from that dealer.").format(
 			_(later[0]), later[1], doc.serial), title=_("Later Bound-Book Entry"))
 
-	sn = frappe.db.get_value("Serial No", doc.serial, ["status", "warehouse"], as_dict=True)
+	sn = frappe.db.get_value("Serial No", doc.serial, ["status", "warehouse"], as_dict=True, for_update=True)
 	if sn and sn.status == "Active" and sn.warehouse:
 		frappe.throw(_("{0} is already back in stock ({1}). If a manual receipt brought it "
 			"back, cancel that receipt first, then run Return in transit again.").format(
