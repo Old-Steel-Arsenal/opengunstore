@@ -443,7 +443,7 @@ class TestOwnLists(DigestCase):
 		rows = digest.newly_assigned(OWNER_A)
 		self.assertEqual([r["name"] for r in rows if r["name"] in {fresh, own, old, shared, done, converted}], [fresh])
 		(row,) = [r for r in rows if r["name"] == fresh]
-		self.assertEqual((row["doctype"], row["link"], row["status"]), ("CRM Lead", f"/crm/leads/{fresh}", "New"))
+		self.assertEqual((row["doctype"], row["link"], row["status"]), ("CRM Lead", f"/crm/leads/{fresh}#emails", "New"))
 		self.assertEqual(row["assigned_by"], frappe.utils.get_fullname("Administrator"))
 
 	def test_tasks_due_today_overdue_first_and_redacted(self):
@@ -459,7 +459,7 @@ class TestOwnLists(DigestCase):
 		self.assertEqual(rows[0]["title"], "Send the photos")
 		self.assertEqual((rows[0]["link"], rows[0]["customer"]), ("/crm/tasks", ""))
 		self.assertNotIn("4111", rows[1]["title"])
-		self.assertEqual(rows[1]["link"], f"/crm/leads/{lead}")
+		self.assertEqual(rows[1]["link"], f"/crm/leads/{lead}#tasks")
 		self.assertTrue(later and overdue)
 
 	def test_someone_with_only_their_own_lists_is_mailed_and_an_owner_gets_one_mail_with_all(self):

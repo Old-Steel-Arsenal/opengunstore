@@ -223,7 +223,7 @@ def _record_title(doctype: str, name: str) -> str:
 
 def newly_assigned(user: str, since=None) -> list[dict]:
 	"""The open leads and deals someone else assigned to *user* after *since* (default: a day ago, the last
-	list), oldest first: ``doctype``, ``name``, ``link``, ``customer``, ``assigned_by`` (full name), ``status``.
+	list), oldest first: ``doctype``, ``name``, ``link`` (its emails), ``customer``, ``assigned_by`` (full name), ``status``.
 	A closed assignment (how a team lead is shared with everyone) is not one, and a converted lead is left out."""
 	since = since or add_to_date(now_datetime(), days=-1)
 	out = []
@@ -236,7 +236,7 @@ def newly_assigned(user: str, since=None) -> list[dict]:
 			continue
 		if any(r["doctype"] == t.reference_type and r["name"] == t.reference_name for r in out):
 			continue
-		out.append({"doctype": t.reference_type, "name": t.reference_name, "link": PATH[t.reference_type] + t.reference_name,
+		out.append({"doctype": t.reference_type, "name": t.reference_name, "link": PATH[t.reference_type] + t.reference_name + "#emails",
 			"customer": _record_title(t.reference_type, t.reference_name), "assigned_by": get_fullname(by),
 			"status": rec.status})
 	return out
@@ -244,7 +244,7 @@ def newly_assigned(user: str, since=None) -> list[dict]:
 
 def tasks_due(user: str) -> list[dict]:
 	"""*user*'s open CRM Tasks due by the end of today (site time), overdue first: ``title`` (through
-	``crm.sensitive.redact``), ``due`` (datetime), ``overdue``, ``link`` (the record's page, else the task list)
+	``crm.sensitive.redact``), ``due`` (datetime), ``overdue``, ``link`` (the record's tasks, else the task list)
 	and ``customer`` (the record's name, or "")."""
 	end = get_datetime(f"{nowdate()} 23:59:59")
 	start = get_datetime(nowdate())
@@ -255,7 +255,7 @@ def tasks_due(user: str) -> list[dict]:
 		linked = t.reference_doctype in PATH and t.reference_docname
 		out.append({"title": sensitive.redact(t.title or ""), "due": get_datetime(t.due_date),
 			"overdue": get_datetime(t.due_date) < start,
-			"link": PATH[t.reference_doctype] + t.reference_docname if linked else "/crm/tasks",
+			"link": PATH[t.reference_doctype] + t.reference_docname + "#tasks" if linked else "/crm/tasks",
 			"customer": _record_title(t.reference_doctype, t.reference_docname) if linked else ""})
 	return out
 
