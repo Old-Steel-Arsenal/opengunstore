@@ -406,3 +406,85 @@ class TestReplyQueueEndpoint(DigestCase):
 				api.reply_queue()
 		finally:
 			frappe.set_user("Administrator")
+
+
+def _assign(doctype: str, name: str, to: str, by: str = "Administrator", status: str = "Open", ago_hours: int = 0) -> str:
+	todo = frappe.get_doc({"doctype": "ToDo", "allocated_to": to, "reference_type": doctype, "reference_name": name,
+		"assigned_by": by, "status": status, "description": f"Assignment for {name}"}).insert(ignore_permissions=True)
+	if ago_hours:
+		frappe.db.set_value("ToDo", todo.name, "creation", now_datetime() - timedelta(hours=ago_hours), update_modified=False)
+	return todo.name
+
+
+def _due_task(to: str, due, title: str = "Call back", status: str = "Todo", doctype: str | None = None,
+		name: str | None = None) -> str:
+	return frappe.get_doc({"doctype": "CRM Task", "title": title, "status": status, "assigned_to": to, "due_date": due,
+		"reference_doctype": doctype, "reference_docname": name}).insert(ignore_permissions=True).name
+
+
+def _clear_queue(*addresses: str) -> None:
+	"""Drop what was queued for *addresses* before the list goes out (Frappe's own assignment notices)."""
+	for address in addresses:
+		for row in _queued(address):
+			frappe.delete_doc("Email Queue", row.name, force=True, ignore_permissions=True)
+
+
+class TestOwnLists(DigestCase):
+	def test_newly_assigned_is_open_from_someone_else_in_the_last_day(self):
+		fresh, own, old, shared, done = (_lead() for _ in range(5))
+		converted = _lead()
+		_assign("CRM Lead", fresh, OWNER_A)
+		_assign("CRM Lead", own, OWNER_A, by=OWNER_A)
+		_assign("CRM Lead", old, OWNER_A, ago_hours=30)
+		_assign("CRM Lead", shared, OWNER_A, status="Closed")   # how a team lead is shared with everyone
+		_assign("CRM Lead", done, OWNER_B)
+		_assign("CRM Lead", converted, OWNER_A)
+		frappe.db.set_value("CRM Lead", converted, "converted", 1, update_modified=False)
+		rows = digest.newly_assigned(OWNER_A)
+		self.assertEqual([r["name"] for r in rows if r["name"] in {fresh, own, old, shared, done, converted}], [fresh])
+		(row,) = [r for r in rows if r["name"] == fresh]
+		self.assertEqual((row["doctype"], row["link"], row["status"]), ("CRM Lead", f"/crm/leads/{fresh}", "New"))
+		self.assertEqual(row["assigned_by"], frappe.utils.get_fullname("Administrator"))
+
+	def test_tasks_due_today_overdue_first_and_redacted(self):
+		lead = _lead()
+		today = now_datetime().replace(hour=15, minute=0, second=0, microsecond=0)
+		later = _due_task(OWNER_A, today, "Card 4111 1111 1111 1111 on file", doctype="CRM Lead", name=lead)
+		overdue = _due_task(OWNER_A, add_days(today, -2), "Send the photos")
+		_due_task(OWNER_A, add_days(today, 1), "Tomorrow's call")
+		_due_task(OWNER_A, today, "Already done", status="Done")
+		_due_task(OWNER_B, today, "Someone else's")
+		rows = digest.tasks_due(OWNER_A)
+		self.assertEqual([r["overdue"] for r in rows], [True, False])
+		self.assertEqual(rows[0]["title"], "Send the photos")
+		self.assertEqual((rows[0]["link"], rows[0]["customer"]), ("/crm/tasks", ""))
+		self.assertNotIn("4111", rows[1]["title"])
+		self.assertEqual(rows[1]["link"], f"/crm/leads/{lead}")
+		self.assertTrue(later and overdue)
+
+	def test_someone_with_only_their_own_lists_is_mailed_and_an_owner_gets_one_mail_with_all(self):
+		_settings(crm_digest_recipients="")
+		waiting = _lead(owner=OWNER_A)
+		_mail("CRM Lead", waiting)
+		other = _lead()
+		_assign("CRM Lead", other, OWNER_A)
+		_due_task(OWNER_B, now_datetime(), "Call <b>Pat</b> back")
+		_clear_queue(OWNER_A, OWNER_B)
+		digest.send()
+		(a,) = _queued(OWNER_A)
+		self.assertIn(waiting, a.message)
+		self.assertIn("Newly assigned to you", a.message)
+		self.assertIn(other, a.message)
+		(b,) = _queued(OWNER_B)
+		self.assertIn("Tasks due today", b.message)
+		self.assertIn("Call &lt;b&gt;Pat&lt;/b&gt; back", b.message)
+		self.assertNotIn("Waiting message", b.message)
+		self.assertEqual(digest._subject([], [], [{}]), "1 task due today")
+		self.assertEqual(digest._subject([], [{}, {}], [{}]), "1 task due today, 2 newly assigned")
+
+	def test_a_user_without_a_crm_role_gets_no_own_lists(self):
+		outsider = user("digest-outsider@example.com", "Website Manager")
+		_due_task(outsider, now_datetime(), "Not a salesperson")
+		_clear_queue(outsider)
+		digest.send()
+		self.assertEqual(_queued(outsider), [])
