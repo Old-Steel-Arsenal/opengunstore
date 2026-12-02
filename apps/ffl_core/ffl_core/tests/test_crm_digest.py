@@ -422,6 +422,15 @@ def _due_task(to: str, due, title: str = "Call back", status: str = "Todo", doct
 		"reference_doctype": doctype, "reference_docname": name}).insert(ignore_permissions=True).name
 
 
+def _html(queued) -> str:
+	"""The HTML part of a queued mail, decoded: the raw message is quoted-printable, which may break a
+	phrase across a soft line break."""
+	for part in message_from_string(queued.message).walk():
+		if part.get_content_type() == "text/html":
+			return part.get_payload(decode=True).decode(part.get_content_charset() or "utf-8")
+	return ""
+
+
 def _clear_queue(*addresses: str) -> None:
 	"""Drop what was queued for *addresses* before the list goes out (Frappe's own assignment notices)."""
 	for address in addresses:
@@ -471,14 +480,14 @@ class TestOwnLists(DigestCase):
 		_due_task(OWNER_B, now_datetime(), "Call <b>Pat</b> back")
 		_clear_queue(OWNER_A, OWNER_B)
 		digest.send()
-		(a,) = _queued(OWNER_A)
-		self.assertIn(waiting, a.message)
-		self.assertIn("Newly assigned to you", a.message)
-		self.assertIn(other, a.message)
-		(b,) = _queued(OWNER_B)
-		self.assertIn("Tasks due today", b.message)
-		self.assertIn("Call &lt;b&gt;Pat&lt;/b&gt; back", b.message)
-		self.assertNotIn("Waiting message", b.message)
+		(a,) = (_html(q) for q in _queued(OWNER_A))
+		self.assertIn(waiting, a)
+		self.assertIn("Newly assigned to you", a)
+		self.assertIn(other, a)
+		(b,) = (_html(q) for q in _queued(OWNER_B))
+		self.assertIn("Tasks due today", b)
+		self.assertIn("Call &lt;b&gt;Pat&lt;/b&gt; back", b)
+		self.assertNotIn("Waiting message", b)
 		self.assertEqual(digest._subject([], [], [{}]), "1 task due today")
 		self.assertEqual(digest._subject([], [{}, {}], [{}]), "1 task due today, 2 newly assigned")
 
