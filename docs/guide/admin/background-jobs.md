@@ -144,7 +144,11 @@ Every two hours, five jobs share one tick:
 
 **Email** goes to **Alert Recipients** in [FFL Settings](ffl-settings.md), or to every System Manager when that field is empty. Subjects start with `[POS Alert]`. Repeats are throttled per kind of problem, so something failing every fifteen minutes sends one message, not ninety-six.
 
-A task is raised on the record itself when something is stranded: a stock leg that could not be issued, a revenue booking that keeps failing, an invoice stuck in draft, an abandoned 4473. It goes to the stock, sales and system managers, once, and stays open until a person closes it. Closing the task records that someone dealt with it.
+A task is raised on the record itself when something is stranded: a stock leg that could not be issued, a revenue booking that keeps failing, an invoice stuck in draft, an abandoned 4473.
+
+It goes to **Alert Assignees** in [FFL Settings](ffl-settings.md), or to the stock, sales and system managers when that is empty, once, and stays open until a person closes it. Closing the task records that someone dealt with it.
+
+Two close on their own: a stuck invoice's task once the invoice posts, and an abandoned-4473 task once that order is submitted.
 
 **The bell** in the app rings as things happen. It is never emailed.
 

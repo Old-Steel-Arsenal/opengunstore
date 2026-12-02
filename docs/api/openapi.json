@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "OpenGunstore API",
-    "version": "1.8.1",
+    "version": "1.8.2",
     "description": "RPC API of the OpenGunstore custom apps (Frappe/ERPNext v16): ffl_core, ffl_integrations, ffl_woo_sync.\n\nAll endpoints are Frappe *whitelisted methods* invoked as `/api/method/<dotted.path>`. Unless an endpoint declares explicit HTTP verbs, it is documented here as POST (Frappe also accepts GET for read-only calls; always POST mutations). Arguments may be sent as JSON body, form data, or query string — JSON body is recommended.\n\nEvery operation carries an **Auth (derived from code)** line statically resolved from the role gate the function actually executes; the prose Permissions note adds semantics the machine can't infer.\n\nStandard CRUD on DocTypes is served by Frappe's REST layer (`/api/resource/<DocType>`) — see docs/api/frappe-rest.md; the custom DocTypes are modelled under components.schemas and listed in reference/doctypes.md."
   },
   "servers": [
@@ -1503,6 +1503,10 @@
           "alert_recipients": {
             "type": "string",
             "description": "Alert Recipients"
+          },
+          "alert_assignees": {
+            "type": "string",
+            "description": "Alert Assignees"
           },
           "receive_sources": {
             "type": "string",
@@ -13814,7 +13818,7 @@
           "ffl_core"
         ],
         "summary": "Raise a manager ToDo for every counter order whose 4473 was abandoned.",
-        "description": "Scheduled daily. Alerts only — it never deletes a draft, never releases a\ngun and never calls FastBound: an abandoned 4473 leaves a pending\ndisposition in the bound book, and deleting one of those unattended is\nexactly the automation the owner refused.\n\nDeduped by ``ffl_core.alerts.alert_once``, so an order that stays abandoned\nis one ToDo on the invoice until a person closes it — not one per day.\n\n**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\n**Permissions:** Inventory roles (manual path; the scheduler runs as Administrator).\n\nSource: `apps/ffl_core/ffl_core/api/pending_4473.py:64`",
+        "description": "Scheduled daily. Alerts only — it never deletes a draft, never releases a\ngun and never calls FastBound: an abandoned 4473 leaves a pending\ndisposition in the bound book, and deleting one of those unattended is\nexactly the automation the owner refused.\n\nDeduped by ``ffl_core.alerts.alert_once``, so an order that stays abandoned\nis one ToDo on the invoice until a person closes it — not one per day.\n\n**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\n**Permissions:** Inventory roles (manual path; the scheduler runs as Administrator).\n\nSource: `apps/ffl_core/ffl_core/api/pending_4473.py:69`",
         "operationId": "ffl_core.api.pending_4473.alert_overdue_pending_4473",
         "responses": {
           "200": {
@@ -28846,7 +28850,7 @@
           "ffl_woo_sync"
         ],
         "summary": "Dispose the firearms on a paid Woo Online Order (web Dispose action).",
-        "description": "No ShipStation push here: the store's own ShipStation WooCommerce\nplugin creates the shipment. Books one submitted \"FFL Transfer\"\ndisposition per not-yet-disposed firearm serial; each disposition's own\non_submit issues the stock-out and enqueues the FastBound push. No\nSales Invoice is created. Idempotent via the {serial, woo_online_order}\nguard.\n\nRefuses an in-store pickup — an order whose receiving FFL is this store's own\nlicence (``FFL Settings.own_ffl_license``). There is no far-end dealer to\ntransfer to; the buyer collects at the counter under a retail 4473, and\nbooking it here would write a disposition to ourselves into the bound book.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Counter roles.\n\nSource: `apps/ffl_woo_sync/ffl_woo_sync/woocommerce/fulfillment.py:634`",
+        "description": "No ShipStation push here: the store's own ShipStation WooCommerce\nplugin creates the shipment. Books one submitted \"FFL Transfer\"\ndisposition per not-yet-disposed firearm serial; each disposition's own\non_submit issues the stock-out and enqueues the FastBound push. No\nSales Invoice is created. Idempotent via the {serial, woo_online_order}\nguard.\n\nRefuses an in-store pickup — an order whose receiving FFL is this store's own\nlicence (``FFL Settings.own_ffl_license``). There is no far-end dealer to\ntransfer to; the buyer collects at the counter under a retail 4473, and\nbooking it here would write a disposition to ourselves into the bound book.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Counter roles.\n\nSource: `apps/ffl_woo_sync/ffl_woo_sync/woocommerce/fulfillment.py:636`",
         "operationId": "ffl_woo_sync.woocommerce.fulfillment.dispose_web_order",
         "responses": {
           "200": {
@@ -28900,7 +28904,7 @@
           "ffl_woo_sync"
         ],
         "summary": "The loose-stock lines of a web order and where in the store each can be taken",
-        "description": "from, for the \"where did these come from?\" step of Dispose.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_woo_sync/ffl_woo_sync/woocommerce/fulfillment.py:587`",
+        "description": "from, for the \"where did these come from?\" step of Dispose.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_woo_sync/ffl_woo_sync/woocommerce/fulfillment.py:589`",
         "operationId": "ffl_woo_sync.woocommerce.fulfillment.get_dispose_stock_lines",
         "responses": {
           "200": {
@@ -28948,7 +28952,7 @@
           "ffl_woo_sync"
         ],
         "summary": "Rows for the Pending Order page: paid Woo Online Orders still awaiting",
-        "description": "fulfillment. Shaped to match ffl_core.api.manual_order.list_pending_dispositions\nso the page renders both sources uniformly (these carry source=\"woo\").\n\nAn order POS cannot act on is omitted — no firearm serial row, no procure-to-store\nleg, nothing left to order from a distributor, and positive proof that no line is a regulated\nfirearm (see the guard in the loop). An order that merely LOOKS actionless because\nwe failed to recognise its firearm line stays listed and is logged.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Counter roles.\n\nSource: `apps/ffl_woo_sync/ffl_woo_sync/woocommerce/fulfillment.py:302`",
+        "description": "fulfillment. Shaped to match ffl_core.api.manual_order.list_pending_dispositions\nso the page renders both sources uniformly (these carry source=\"woo\").\n\nAn order POS cannot act on is omitted — no firearm serial row, no procure-to-store\nleg, nothing left to order from a distributor, and positive proof that no line is a regulated\nfirearm (see the guard in the loop). An order that merely LOOKS actionless because\nwe failed to recognise its firearm line stays listed and is logged.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Counter roles.\n\nSource: `apps/ffl_woo_sync/ffl_woo_sync/woocommerce/fulfillment.py:304`",
         "operationId": "ffl_woo_sync.woocommerce.fulfillment.list_pending_web_orders",
         "responses": {
           "200": {
@@ -28978,7 +28982,7 @@
           "ffl_woo_sync"
         ],
         "summary": "Web-order hold registry for one Item's in-stock serials.",
-        "description": "Serials held by a Woo Online Order still in 'Pending Fulfillment':\nconfirmed_serial (kind=\"woo_assigned\") and stock_hold_serial\n(kind=\"woo_held\"). Drives the 'Pending' pill on the Item form Serial\nNumbers tab.\n\n**Auth (derived from code):** Role-filtered: callers without Roles Sales User / Sales Manager / Stock Manager / System Manager receive an EMPTY result instead of an error.\n\n**Permissions:** Canonical shipping roles (passive read, same gate as reserved_counter_serials). A caller WITHOUT the role gets an empty {} back silently — no error is raised — so an empty result is not proof of \"no holds\".\n\nSource: `apps/ffl_woo_sync/ffl_woo_sync/woocommerce/fulfillment.py:1018`",
+        "description": "Serials held by a Woo Online Order still in 'Pending Fulfillment':\nconfirmed_serial (kind=\"woo_assigned\") and stock_hold_serial\n(kind=\"woo_held\"). Drives the 'Pending' pill on the Item form Serial\nNumbers tab.\n\n**Auth (derived from code):** Role-filtered: callers without Roles Sales User / Sales Manager / Stock Manager / System Manager receive an EMPTY result instead of an error.\n\n**Permissions:** Canonical shipping roles (passive read, same gate as reserved_counter_serials). A caller WITHOUT the role gets an empty {} back silently — no error is raised — so an empty result is not proof of \"no holds\".\n\nSource: `apps/ffl_woo_sync/ffl_woo_sync/woocommerce/fulfillment.py:1022`",
         "operationId": "ffl_woo_sync.woocommerce.fulfillment.reserved_web_serials",
         "responses": {
           "200": {

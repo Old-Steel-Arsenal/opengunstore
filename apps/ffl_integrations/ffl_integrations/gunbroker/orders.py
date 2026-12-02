@@ -1480,6 +1480,11 @@ def _detect_unwound(order) -> None:
 				refund_remarks_rule(order.gb_order_id)),
 			dedup_key=f"gb_refund_{order.gb_order_id}", window_minutes=1440)
 		return
+	if (order.order_status or "") == "Cancelled":
+		# Already released and announced on an earlier poll. The poll re-reads an
+		# order on every pass while it stays in the window, so only the transition
+		# into Cancelled is news; the cache throttle alone resent it every pass.
+		return
 	release_order_serials(order, order_status="Cancelled")
 	_announce_cancellation(order)
 

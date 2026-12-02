@@ -775,6 +775,8 @@ doc_events = {
 			"ffl_core.preorder.on_invoice_submit",
 			# A gun held for a deal, sold to its customer: the hold ends (never blocks; crm/holds.py).
 			"ffl_core.crm.holds.release_sold",
+			# The order went through: its Abandoned-4473 alerts are answered (api/pending_4473.py).
+			"ffl_core.api.pending_4473.close_abandoned_alerts",
 		],
 		# A negative trade-in ticket: the payout goes back to the drawer first,
 		# refused once a count relied on it (compliance/trade_in_settlement).

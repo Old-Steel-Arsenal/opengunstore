@@ -443,6 +443,7 @@ app: `ffl_core` · module: FFL Core · single · roles: System Manager
 |---|---|---|---|---|
 | `own_ffl_license` | Data | Our FFL Licence Number |  |  |
 | `alert_recipients` | Small Text | Alert Recipients |  |  |
+| `alert_assignees` | Small Text | Alert Assignees |  |  |
 | `receive_sources` | Small Text | Receive Sources |  |  |
 | `pending_order_age_alert_days` | Int | Pending Order overdue after (days) |  |  |
 | `counter_lock_minutes` | Int | Lock Idle Screen After (minutes) |  |  |

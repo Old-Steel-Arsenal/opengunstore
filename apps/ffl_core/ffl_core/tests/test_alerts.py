@@ -108,6 +108,51 @@ class TestAlertAssignees(FrappeTestCase):
 			self.assertEqual(alerts.alert_assignees(), ["mgr@x"])
 
 
+class TestAlertAssigneesSetting(FrappeTestCase):
+	"""FFL Settings → Alert Assignees replaces the default role lookup."""
+
+	def _assignees(self, setting, *, roles=alerts.ALERT_ROLES, by_role=("mgr@x", "svc@x")):
+		enabled = {"me@x": 1, "lance@x": 1, "mgr@x": 1, "svc@x": 1, "off@x": 0}
+		with patch("frappe.db.get_single_value", return_value=setting), \
+			 patch("frappe.get_all", return_value=list(by_role)) as role_lookup, \
+			 patch("frappe.db.get_value",
+				side_effect=lambda dt, name, field: enabled.get(name)):
+			return alerts.alert_assignees(roles), role_lookup
+
+	def test_named_users_replace_the_role_lookup(self):
+		out, role_lookup = self._assignees("me@x,\n lance@x ")
+		self.assertEqual(out, ["lance@x", "me@x"])
+		role_lookup.assert_not_called()
+
+	def test_disabled_and_unknown_names_are_dropped(self):
+		out, _ = self._assignees("me@x, off@x, typo@x")
+		self.assertEqual(out, ["me@x"])
+
+	def test_no_usable_name_falls_back_to_roles(self):
+		# A list of only disabled / mistyped users must not silence alerts.
+		out, role_lookup = self._assignees("off@x, typo@x")
+		self.assertEqual(out, ["mgr@x", "svc@x"])
+		role_lookup.assert_called_once()
+
+	def test_empty_setting_keeps_the_role_lookup(self):
+		out, _ = self._assignees("")
+		self.assertEqual(out, ["mgr@x", "svc@x"])
+
+	def test_a_caller_with_its_own_roles_ignores_the_setting(self):
+		out, role_lookup = self._assignees("me@x", roles=("Sales User",))
+		self.assertEqual(out, ["mgr@x", "svc@x"])
+		role_lookup.assert_called_once()
+
+	def test_alert_once_assigns_the_named_users(self):
+		with patch("frappe.db.exists", return_value=False), \
+			 patch("frappe.log_error"), \
+			 patch("frappe.db.get_single_value", return_value="me@x"), \
+			 patch("frappe.db.get_value", return_value=1), \
+			 patch("frappe.desk.form.assign_to.add") as add:
+			alerts.alert_once("POS Invoice", "PI-1", title="t", message="m", description="d")
+		self.assertEqual(add.call_args.args[0]["assign_to"], ["me@x"])
+
+
 class TestHardenedLog(FrappeTestCase):
 	"""alert_once runs in failure paths; its own logger must not raise."""
 

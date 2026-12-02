@@ -254,7 +254,10 @@ class SignUp(_Base):
 	def test_registration_only_on_the_first_membership_of_the_plan(self):
 		# A dropped sign-up never started: the next one still pays the fee.
 		m0, si0 = _sell(self.customer, self.plan.name)
-		ms.discard_membership(m0, "changed mind")
+		# Pin the clock to the invoice's month: a discard in a later month credits the invoice
+		# instead of cancelling it (void_invoice), which is not what this test is about.
+		with patch("ffl_core.membership.nowdate", return_value="2026-11-20"):
+			ms.discard_membership(m0, "changed mind")
 		self.assertEqual(frappe.db.get_value("Sales Invoice", si0, "docstatus"), 2)
 		m1, si1 = _sell(self.customer, self.plan.name)
 		self.assertEqual(len(frappe.get_doc("Sales Invoice", si1).items), 2)

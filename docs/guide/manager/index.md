@@ -9,6 +9,7 @@ Most manager work happens on the same screens the counter uses. A manager sees e
 | See what sold, what it cost and what we made | [Sales Report](sales-report.md) |
 | Find the right report for a question | [Reports](reports.md) |
 | Void a card charge or give card money back | [Card voids and refunds](card-refunds.md) |
+| Take back part of a sale and keep a restocking fee | [Return with a restocking fee](return-with-restocking-fee.md) |
 | Lay out zones, racks and safes on the store map | [Set up the store map](store-map.md) |
 | Change a store setting or connect an outside system | [Settings](settings.md) |
 | Sort mail that is not a customer inquiry | [Other mail](other-mail.md) |
