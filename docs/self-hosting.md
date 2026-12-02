@@ -272,11 +272,11 @@ Follows `docs/versions.md`.
 # 2) Merging the release PR into main builds the image; once tests and build pass, a new
 #    ffl_core version gets the tag v<x.y.z> (a version that is already tagged gets none).
 #    This repo deploys nothing: upgrade the store yourself, inside a maintenance window:
-CUSTOM_TAG=v<x.y.z> ./deploy/prod/up.sh pull     # a tag with no image stops here, .env untouched
-./deploy/prod/auto_deploy.sh v<x.y.z>            # rewrites CUSTOM_TAG, starts, migrates, flushes caches
+CUSTOM_TAG=v<x.y.z> ./deploy/prod/up.sh pull backend   # the POS image only; a tag with no image stops here, .env untouched
+./deploy/prod/auto_deploy.sh v<x.y.z>                  # rewrites CUSTOM_TAG, swaps the containers, migrates
 # 3) Smoke test (POS open shift -> take cash -> close shift): see "Verify a first sale"; on a store that is open use the Desk steps
 ```
-`auto_deploy.sh` runs on Linux (it uses GNU `sed -i`). `auto_deploy.sh <tag>` is the script a deploy pipeline calls: it pulls, starts the stack, waits for the extension replay, flushes the asset cache, restarts the app containers, migrates and asserts the extension switches. It ends by removing the images of the POS and MCP stacks that no container uses, except the ones the stacks ran before this deploy, so the disk does not fill up with old releases and rolling back one release needs no download. Whatever deploys your store should call it (or do the same steps) rather than only `up -d`.
+`auto_deploy.sh` runs on Linux (it uses GNU `sed -i`). `auto_deploy.sh <tag>` is the script a deploy pipeline calls: it pulls the POS image (only that one: the database, redis and cron images are updated on purpose, in a window of their own, with `up.sh pull db redis-cache redis-queue cron && up.sh up -d`), prepares the extension layer with the new image, recreates the workers, swaps the backend next to the running one, recreates the frontend, refreshes the asset map with an in-place gunicorn reload, migrates and asserts the extension switches. A code-only release is down for about a second; [Release downtime](zero-downtime-deploys.md) has the measurements and what is left. It ends by removing the images of the POS and MCP stacks that no container uses, except the ones the stacks ran before this deploy, so the disk does not fill up with old releases and rolling back one release needs no download. Whatever deploys your store should call it (or do the same steps) rather than only `up -d`.
 
 ### Post-upgrade checklist
 
@@ -328,7 +328,7 @@ Extensions are not baked into the image. Their code lives on the `apps-ext` volu
 - **One job at a time.** While any extension is installing, staged, upgrading or uninstalling, the page refuses new work.
 - **Upgrades** take a database backup (`sites/.ext-backups/<site>/<id>/`) and keep the previous tree (`apps-ext/.previous/<id>`). A failed upgrade blocks further uploads of that id until it is rolled back by hand.
 - **Replay failures stop the container** (a restart loop, `ERROR` lines under `ext-replay` in `up.sh logs backend`). Recovery is to put the files back, never to delete the manifest entry alone.
-- **Deploys:** `auto_deploy.sh` waits for replay, migrates and asserts that no extension switch changed.
+- **Deploys:** `auto_deploy.sh` prepares the extension layer with the new image before it replaces anything, swaps the backend without stopping the site, migrates and asserts that no extension switch changed ([release downtime](zero-downtime-deploys.md)).
 
 Everything else (the files on the volume, the agent's stages, manual install and uninstall, troubleshooting, the smoke test) is in the [Extensions runbook](extensions-runbook.md).
 

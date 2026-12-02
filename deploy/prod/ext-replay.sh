@@ -103,6 +103,7 @@ PY
 
 ids=""
 declare -A MANIFEST_VERSION=()
+declare -A CACHED_STAMP=()
 while IFS=$'\t' read -r id version; do
 	[ -n "$id" ] || continue
 	ids="${ids:+$ids$'\n'}$id"
@@ -199,6 +200,32 @@ for id in $ids; do
 	put_line "$PURELIB/zz-ext-deps-$id.pth" "$DEPS/$id"
 done
 
+# --- static fast path: EXT_REPLAY_STATIC=1 (compose.frontend.yaml) marks a container that only serves
+#     files. nginx needs sites/assets/<id> -> apps/<id>/<id>/public (the link bench build's
+#     make_asset_dirs would make) and the built dist — not assets.json, not sites/apps.txt, not the
+#     deps. When every stamp is current it links and is done without the lock: during a deploy the
+#     frontend no longer queues behind every worker's cached pass (it was the last to start, and the
+#     site was down until it did). Any stamp not current: the full replay below, lock and all.
+if [ "${EXT_REPLAY_STATIC:-}" = 1 ]; then
+	static_ok=1
+	for id in $ids; do
+		app="$EXT_DIR/$id"
+		stamp="${MANIFEST_VERSION[$id]}|$(src_hash "$app")|$CORE"
+		if [ "$(cat "$EXT_DIR/.built/$id" 2>/dev/null)" = "$stamp" ] && dist_matches_sources "$app/$id/public"; then
+			[ "$(readlink "sites/assets/$id" 2>/dev/null)" = "$BENCH/apps/$id/$id/public" ] || ln -sfn "$BENCH/apps/$id/$id/public" "sites/assets/$id"
+		else
+			static_ok=0
+			log "$id needs a build — full replay"
+			break
+		fi
+	done
+	if [ "$static_ok" = 1 ]; then
+		log "done (static) — $(wc -w <<<"$ids" | tr -d ' ') extension(s) linked"
+		: > "$DONE"
+		exit 0
+	fi
+fi
+
 # One container at a time from here: sites/apps.txt and the compiled assets are shared.
 exec 9>"$EXT_DIR/.lock"
 if ! flock -n 9; then
@@ -281,6 +308,13 @@ done
 
 # --- pass 2: assets. Needs pass 1 complete for ALL ids first: `bench build` imports every
 #     app in apps.txt (make_asset_dirs) before compiling any of them. --------------------
+# Compiles run under the lock (they write the shared dist and stamp). The cached pass only
+# fills this container's own assets.json (sites/assets is the image's directory) and clears
+# the redis key, so it runs after the lock is released: the containers a deploy starts
+# together no longer take ~3 s each, one after the other. (Two images at once — a container of
+# the old release restarting while the new one compiles — could see dist mid-rebuild; a deploy
+# replaces every container together, and the next start of that container repairs it.)
+cached_ids=""
 for id in $ids; do
 	t0=$SECONDS
 	app="$EXT_DIR/$id"
@@ -288,15 +322,76 @@ for id in $ids; do
 	stamp="${MANIFEST_VERSION[$id]}|$(src_hash "$app")|$CORE"
 	dist="$app/$id/public/dist"
 	if [ "$(cat "$EXT_DIR/.built/$id" 2>/dev/null)" = "$stamp" ] && dist_matches_sources "$app/$id/public"; then
-		bench_build "$id" --using-cached
-		log "$id $ext_version [$stamp] cached ($((SECONDS - t0))s)"
+		cached_ids="$cached_ids $id"
+		CACHED_STAMP[$id]="$stamp"
 	else
-		rm -rf "$dist" "$EXT_DIR/.built/$id"
+		# The release still serving keeps linking the bundles of the build being replaced (a deploy
+		# builds here, in a warm-up container, before the swap), so dist is built over, not removed
+		# first, and the previous build's files stay: hard-linked aside (esbuild's cleanup deletes
+		# outputs it did not write), put back after. One generation — .built/<id>.files lists what
+		# each build wrote (newer than the marker), only those are carried, anything older goes.
+		built="$EXT_DIR/.built"
+		keep="$built/$id.keep"
+		rm -rf "$keep" "$built/$id"
+		if [ -d "$dist" ]; then
+			{ cat "$built/$id.files" 2>/dev/null || (cd "$dist" && find . -type f); } | while IFS= read -r f; do
+				[ -f "$dist/$f" ] || continue
+				mkdir -p "$keep/$(dirname "$f")" && ln -f "$dist/$f" "$keep/$f"
+			done
+		fi
+		: > "$built/$id.t0"
 		bench_build "$id"
 		mkdir -p "$dist"                             # an extension without JS still counts as built
+		(cd "$dist" && find . -type f -newer "$built/$id.t0") > "$built/$id.files"
+		(cd "$dist" && find . -type f ! -newer "$built/$id.t0") | while IFS= read -r f; do
+			[ -e "$keep/$f" ] || rm -f "$dist/$f"     # older than the build being replaced
+		done
+		if [ -d "$keep" ]; then
+			(cd "$keep" && find . -type f) | while IFS= read -r f; do
+				[ -e "$dist/$f" ] || { mkdir -p "$dist/$(dirname "$f")" && ln "$keep/$f" "$dist/$f"; }
+			done
+		fi
+		rm -rf "$keep" "$built/$id.t0"
 		printf '%s\n' "$stamp" > "$EXT_DIR/.built/$id"
 		log "$id $ext_version [$stamp] built ($((SECONDS - t0))s)"
 	fi
+done
+# The cached pass registers every *.bundle.* file in dist, last one wins — and a rebuild leaves the
+# previous build there too (see pass 2). Point this container's assets.json at the build in
+# .built/<id>.files, by esbuild's key rule: name.bundle.HASH.ext -> name.bundle.ext (rtl_ for -rtl).
+pin_current_build() {
+	[ -f "$EXT_DIR/.built/$1.files" ] || return 0
+	"$PY" - "$1" "$EXT_DIR/.built/$1.files" sites/assets/assets.json sites/assets/assets-rtl.json <<'PY'
+import json, os, sys
+ext, listing, *paths = sys.argv[1:]
+current = {}
+with open(listing) as f:
+	for line in f:
+		rel = line.strip().removeprefix("./")
+		parts = os.path.basename(rel).split(".")
+		if len(parts) < 4 or parts[-1] not in ("js", "css") or "bundle" not in parts:
+			continue
+		key = ".".join(parts[:-2] + parts[-1:])
+		current[("rtl_" if "-rtl" in rel else "") + key] = f"/assets/{ext}/dist/{rel}"
+for path in paths:
+	if not os.path.exists(path):
+		continue
+	with open(path) as f:
+		data = json.load(f)
+	stale = {k: v for k, v in current.items() if k in data and data[k] != v}
+	if stale:
+		data.update(stale)
+		with open(path + ".tmp", "w") as f:
+			json.dump(data, f, indent=4)
+		os.replace(path + ".tmp", path)
+PY
+}
+flock -u 9
+for id in $cached_ids; do
+	t0=$SECONDS
+	bench_build "$id" --using-cached
+	pin_current_build "$id" || die "'$id': could not point assets.json at its current build"
+	log "$id $(py_version "$EXT_DIR/$id/$id/__init__.py") [${CACHED_STAMP[$id]}] cached ($((SECONDS - t0))s)"
 done
 log "done — $(wc -w <<<"$ids" | tr -d ' ') extension(s) linked"
 : > "$DONE"

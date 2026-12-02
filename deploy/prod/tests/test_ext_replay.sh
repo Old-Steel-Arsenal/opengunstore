@@ -177,6 +177,52 @@ EOF
 grep -q ' built ' <<<"$out" && ok "rebuilt on a source change" || bad "not rebuilt: $out"
 grep -q NEW_CODE_IN_DIST <<<"$out" && ok "dist holds the new code" || bad "dist is stale"
 
+step "deploy warm-up: a rebuild leaves the build it replaces in dist (the release still serving links it) — one generation, older ones go"
+out="$(in_image <<EOF
+echo '$(manifest '"ext_hello": {"version": "0.1.1"}')' > sites/extensions.json
+d=apps-ext/ext_hello/ext_hello/public/dist/js
+bundles() { ls \$d | grep -E '^ext_hello\.bundle\.[A-Z0-9]+\.js$' | sort | tr '\n' ' '; }
+current() { grep -o 'ext_hello\.bundle\.[A-Z0-9]*\.js' sites/assets/assets.json | head -n 1; }
+ext-replay.sh >/dev/null 2>&1; echo "CUR0=\$(current)"
+for gen in 1 2; do
+	echo "window.ext_hello_gen = \$gen;" >> apps-ext/ext_hello/ext_hello/public/js/ext_hello.bundle.js
+	ext-replay.sh >/dev/null 2>&1
+	echo "CUR\$gen=\$(current)"; echo "DIST\$gen=\$(bundles)"
+	grep -Eq "ext_hello_gen ?= ?\$gen" "\$d/\$(current)" && echo "NEW_CODE_\$gen"
+done
+ls apps-ext/.built/ | grep -E 'keep|t0' || echo NO_LEFTOVERS
+EOF
+)" || true
+v() { sed -n "s/^$1=//p" <<<"$out"; }
+c0="$(v CUR0)"; c1="$(v CUR1)"; c2="$(v CUR2)"
+[ -n "$c0" ] && [ -n "$c1" ] && [ -n "$c2" ] && [ "$c0" != "$c1" ] && [ "$c1" != "$c2" ] && ok "three builds, three bundles ($c0 → $c1 → $c2)" || bad "bundles: '$c0' '$c1' '$c2' — $out"
+grep -qx NEW_CODE_1 <<<"$out" && grep -qx NEW_CODE_2 <<<"$out" && ok "assets.json names the new build each time" || bad "assets.json not on the new code: $out"
+[ "$(v DIST1)" = "$(printf '%s\n' "$c0" "$c1" | sort | tr '\n' ' ')" ] && ok "after a rebuild dist holds the new bundle and the one it replaced" || bad "dist after rebuild 1: '$(v DIST1)' (want $c0 $c1)"
+[ "$(v DIST2)" = "$(printf '%s\n' "$c1" "$c2" | sort | tr '\n' ' ')" ] && ok "after the next only those two: the oldest is gone" || bad "dist after rebuild 2: '$(v DIST2)' (want $c1 $c2)"
+grep -qx NO_LEFTOVERS <<<"$out" && ok "no .keep / marker left in apps-ext/.built" || bad "leftovers: $out"
+
+step "static (EXT_REPLAY_STATIC=1, the frontend): stamps current → sites/assets/<id> linked with the lock held elsewhere, no bench build; a stale stamp → the full replay, which waits for the lock"
+out="$(in_image <<EOF
+echo '$(manifest '"ext_hello": {"version": "0.1.1"}')' > sites/extensions.json
+exec 8>apps-ext/.lock; flock -w 60 8 || echo LOCK_NOT_TAKEN
+EXT_REPLAY_STATIC=1 timeout 60 ext-replay.sh > /tmp/static.log 2>&1 && echo STATIC_EXIT_0
+grep -q 'done (static)' /tmp/static.log && echo STATIC_DONE
+[ "\$(readlink sites/assets/ext_hello)" = "$BENCH/apps/ext_hello/ext_hello/public" ] && echo ASSETS_LINKED
+ls sites/assets/ext_hello/dist/js/ext_hello.bundle.*.js >/dev/null && echo BUNDLE_REACHABLE
+grep -q ext_hello sites/assets/assets.json || echo NO_BENCH_BUILD
+[ -f $BENCH/.ext-replay.done ] && echo DONE_MARKER
+echo stale > apps-ext/.built/ext_hello
+( EXT_REPLAY_STATIC=1 timeout 600 ext-replay.sh > /tmp/static2.log 2>&1; echo DONE >> /tmp/static2.log ) &
+sleep 6
+grep -q DONE /tmp/static2.log && echo STALE_FINISHED_WHILE_LOCKED || echo STALE_BLOCKED
+flock -u 8; wait
+grep -q ' built ' /tmp/static2.log && echo STALE_REBUILT
+EOF
+)" || true
+for want in STATIC_EXIT_0 STATIC_DONE ASSETS_LINKED BUNDLE_REACHABLE NO_BENCH_BUILD DONE_MARKER STALE_BLOCKED STALE_REBUILT; do
+	grep -qx "$want" <<<"$out" && ok "$want" || bad "missing $want: $out"
+done
+
 step "AC7 __version__ not in the canonical double-quoted form → non-zero WITH a message (never a silent empty stamp)"
 out="$(in_image <<EOF
 echo '$(manifest '"ext_hello": {"version": "0.1.1"}')' > sites/extensions.json
