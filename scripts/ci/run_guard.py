@@ -9,6 +9,9 @@
 
 Before the run (any failure here stops it before a single test starts):
   * the base ref resolves, so "changed test files" can be worked out;
+  * the bench runs the framework deploy/prod/frappe-refs.env pins (frappe, erpnext, hrms, crm, read
+    from each app's __version__): tests on other versions miss what the release ships with. To test
+    another framework on purpose (make ci-upgrade-test), set RUN_GUARD_ANY_FRAMEWORK=1;
   * the container mounts THIS checkout: the guard writes a nonce under frappe-bench/logs and the
     probe must read the same nonce at /workspace/frappe-bench/logs inside the container.
 
@@ -42,6 +45,9 @@ sys.path.insert(0, str(HERE))
 import parallel_tests  # noqa: E402  (its discover() is the module walk Frappe and CI use)
 
 NONCE_FILE = "frappe-bench/logs/.run-guard"
+REFS_FILE = "deploy/prod/frappe-refs.env"
+PINNED_APPS = {"FRAPPE_REF": "frappe", "ERPNEXT_REF": "erpnext", "HRMS_REF": "hrms", "CRM_REF": "crm"}
+VERSION = re.compile(r"""^__version__\s*=\s*["']([^"']+)["']""", re.M)
 NONCE_IN_CONTAINER = "/workspace/" + NONCE_FILE
 MAX_NAMED = 12  # names listed in one message or summary before "+N more"
 
@@ -194,6 +200,46 @@ def summary(verdict, head, project, scan, expected):
 	return f"run-guard: {verdict} head={head[:9]} project={project} ran={ran} changed-test-files={changed}"
 
 
+# --- the framework the bench runs ---------------------------------------------------
+
+def pinned_refs(text):
+	"""{app: tag} from frappe-refs.env's KEY=value lines (comments and other keys ignored)."""
+	refs = {}
+	for line in text.splitlines():
+		key, _, value = line.strip().partition("=")
+		if key in PINNED_APPS and value:
+			refs[PINNED_APPS[key]] = value.strip()
+	return refs
+
+
+def framework_drift(repo):
+	"""What in this checkout's bench differs from the pins: ["frappe 16.60.2, pinned v16.62.1", ...]."""
+	refs_path = Path(repo) / REFS_FILE
+	if not refs_path.is_file():
+		return []
+	drift = []
+	for app, ref in sorted(pinned_refs(refs_path.read_text()).items()):
+		init = Path(repo) / "frappe-bench" / "apps" / app / app / "__init__.py"
+		found = VERSION.search(init.read_text()) if init.is_file() else None
+		have = found.group(1) if found else None
+		if have is None:
+			drift.append(f"{app} not in the bench, pinned {ref}")
+		elif ref not in (have, "v" + have):
+			drift.append(f"{app} {have}, pinned {ref}")
+	return drift
+
+
+def check_framework(repo):
+	if os.environ.get("RUN_GUARD_ANY_FRAMEWORK") == "1":
+		return
+	drift = framework_drift(repo)
+	if drift:
+		raise GuardError(f"this bench does not run the framework {REFS_FILE} pins ({'; '.join(drift)}), so the "
+			"tests would not see what the release ships with (a new Frappe / ERPNext / CRM behaviour would show "
+			"first on the release PR). Run make dev-pin to move the bench to the pins (it migrates the dev "
+			"site), then make test again. To test another framework on purpose, run with RUN_GUARD_ANY_FRAMEWORK=1.")
+
+
 # --- the run -----------------------------------------------------------------------
 
 def mount_source(container):
@@ -263,6 +309,7 @@ def main(argv=None):
 		discovered = parallel_tests.discover(repo / "apps", args.apps.split())
 		expected = changed_test_modules(changed_files(repo, args.base), discovered)
 		check_mount(repo, args)
+		check_framework(repo)
 		begin = snapshot(repo)
 	except GuardError as err:
 		print(f"run-guard: REFUSED before the run: {err}", file=sys.stderr)
