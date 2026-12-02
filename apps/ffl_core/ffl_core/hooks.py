@@ -328,6 +328,8 @@ doc_events = {
 		"on_change": "ffl_core.crm.assignments.lead_changed",
 		# Its customer memory loses the key (ffl_core.crm.memory).
 		"on_trash": "ffl_core.crm.memory.lead_trashed"},
+	# A Deals list view saved on CRM's own columns shows the person's name first (ffl_core.crm.setup).
+	"CRM View Settings": {"validate": "ffl_core.crm.setup.name_column_on_validate"},
 	"CRM Deal": {
 		# The quote's lines priced; the value pinned to the deal's invoices (ffl_core.crm.orders).
 		# A deal with no title gets the person's name (ffl_core.crm.deals).
