@@ -114,13 +114,15 @@ class DeleteVerifiesUndisposed(FrappeTestCase):
 		with patch.object(client, "delete_disposition"), \
 				patch.object(client, "get_item", return_value=replacement), \
 				patch.object(client, "undispose_item") as undo:
-			set_value = self._run(client)
+			with patch("frappe.get_doc") as get_doc, \
+					patch.object(tasks, "notify_admins") as notify:
+				set_value = self._run(client)
 		undo.assert_not_called()
 		written = set_value.call_args.args[2]
-		self.assertEqual(written["fastbound_id"], "", "the DELETE landed, so the id is cleared")
-		self.assertIn("disposed under another disposition", written["fastbound_sync_error"])
-		self.assertFalse(written["fastbound_sync_error"].startswith("DELETE failed"),
-			"a mismatch needs a person, not the daily re-DELETE")
+		self.assertEqual(written, {"fastbound_id": "", "fastbound_sync_error": ""},
+			"the DELETE landed; a sync error here would block the return with nothing to clear it")
+		self.assertIn("disposed under another disposition", notify.call_args.args[1])
+		get_doc.return_value.add_comment.assert_called_once()
 
 
 

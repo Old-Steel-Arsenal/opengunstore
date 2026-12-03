@@ -675,12 +675,18 @@ def delete_disposition_from_fastbound(
 			client.delete_disposition(fastbound_id)
 			review = _ensure_undisposed(client, disposition_name, fastbound_id)
 			# The DELETE landed, so the id goes either way. A mismatch is a person's
-			# call, not a retry: kept off the "DELETE failed" prefix so the daily
-			# reconcile does not re-DELETE a record that is already gone.
+			# call, not a retry, and not a sync error: nothing clears one on a
+			# cancelled record, so it would block the return for good. It is told
+			# instead; a re-shipment push or the in-stock diff scan shows the rest.
 			frappe.db.set_value("FFL Disposition", disposition_name, {
 				"fastbound_id": "",
-				"fastbound_sync_error": review or "",
+				"fastbound_sync_error": "",
 			}, update_modified=False)
+			if review:
+				frappe.get_doc("FFL Disposition", disposition_name).add_comment("Comment", review)
+				notify_admins(_("FastBound item still disposed after cancelling {0}").format(
+					disposition_name), review, dedup_key=f"fb_disp_mismatch_{disposition_name}",
+					window_minutes=1440)
 			if _commit:
 				frappe.db.commit()
 			return
