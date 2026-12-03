@@ -48,6 +48,11 @@ from ffl_core.serials import serials_for_line
 # 4473 sales never travel.
 SHIPPED_TYPES = frozenset({"FFL Transfer", "Dealer Transfer", "Return"})
 
+class ManualCreditRequired(frappe.ValidationError):
+	"""The channel's refund cannot be split onto this unit: the manager makes the
+	credit note by hand and resolves the return with it."""
+
+
 class ChannelOrder(NamedTuple):
 	doctype: str
 	reserved_field: str
@@ -227,16 +232,35 @@ def reship_returned_unit(disposition: str, tracking_number: str, carrier: str = 
 
 
 @frappe.whitelist(methods=["POST"])
-def resolve_returned_unit_refund(disposition: str, credit_note: str) -> dict:
-	"""Release a returned marketplace serial after its credit note is submitted.
+def resolve_returned_unit_refund(disposition: str, credit_note: str = "", goods=None, shipping=None,
+		tax=None, fee=None, refund_reference: str = "") -> dict:
+	"""Book the refund for a returned marketplace serial and release it.
+
+	Without credit_note the credit note is built and submitted here, from the
+	channel's refund (preview_returned_unit_refund shows the same figures), and the
+	refund payment is booked against it: a web order's from Woo Clearing on the
+	refund date; a GunBroker order's from the check deposit account when
+	refund_reference (the refund check number) is given. With credit_note, a
+	credit note already submitted by hand is checked and used instead.
 
 	Args:
 	    disposition: Cancelled FFL Disposition that received the returned serial.
-	    credit_note: Submitted return against the order revenue invoice, naming
-	        the serial on a credited line, with Update Stock turned off.
+	    credit_note: Optional submitted return against the order revenue invoice,
+	        naming the serial on a credited line, with Update Stock turned off.
+	    goods: GunBroker only: goods refunded for this unit (default: its line).
+	    shipping: GunBroker only: shipping refunded (default: all not yet credited).
+	    tax: GunBroker only: marketplace sales tax GunBroker refunded to the buyer.
+	    fee: GunBroker only: marketplace service fee GunBroker refunded to the buyer.
+	    refund_reference: GunBroker only: refund check number; books the payment.
 
 	Returns:
-	    The credit note that resolved the return.
+	    {"ok", "credit_note", "payment_entry" (or None), "next_step"}.
+
+	Raises:
+	    frappe.ValidationError: The unit is already resolved or not a channel
+	        return; a web order's refund is not recorded or its breakdown not read
+	        yet; or the credit would take back more than the invoice booked or
+	        than the channel refunded.
 
 	Permissions:
 	    Managers only.
@@ -245,32 +269,112 @@ def resolve_returned_unit_refund(disposition: str, credit_note: str) -> dict:
 	doc, link, order = _lock_return(disposition)
 	_require_channel_return(doc, order)
 	if credit_note and doc.return_credit_note == credit_note:
-		return {"ok": True, "credit_note": credit_note}
+		return {"ok": True, "credit_note": credit_note, "payment_entry": None}
+	if not credit_note and doc.return_credit_note:
+		return {"ok": True, "credit_note": doc.return_credit_note, "payment_entry": None}
 	_require_unresolved_return(doc, link, order)
 	invoice = _require_revenue_invoice(link, order.name)
 	frappe.has_permission("Sales Invoice", "read", doc=invoice, throw=True)
-	if not credit_note:
-		frappe.throw(_("Select a submitted credit note against {0}.").format(invoice))
-	credit = frappe.get_doc("Sales Invoice", credit_note, for_update=True)
-	credit.check_permission("read")
-	if credit.docstatus != 1 or not credit.is_return or credit.return_against != invoice or credit.update_stock:
-		frappe.throw(_("Select a submitted credit note against {0} with Update Stock turned off.").format(invoice))
 	original = frappe.get_doc("Sales Invoice", invoice)
-	if not _has_serial_line(original, doc, 1) or not _has_serial_line(credit, doc, -1):
-		frappe.throw(_("The invoice and credit note must both name serial {0} on the matching item line.").format(
-			doc.serial))
-	credits = _credits_against(original, credit)
-	_check_credit_charges(original, credits)
-	_channel_call(link, "validate_credit", order, credits)
+	if not _has_serial_line(original, doc, 1):
+		frappe.throw(_("Invoice {0} does not name serial {1} on the matching item line.").format(
+			invoice, doc.serial))
+
+	payment = None
+	if credit_note:
+		credit = frappe.get_doc("Sales Invoice", credit_note, for_update=True)
+		credit.check_permission("read")
+		if credit.docstatus != 1 or not credit.is_return or credit.return_against != invoice or credit.update_stock:
+			frappe.throw(_("Select a submitted credit note against {0} with Update Stock turned off.").format(invoice))
+		if not _has_serial_line(credit, doc, -1):
+			frappe.throw(_("The invoice and credit note must both name serial {0} on the matching item line.").format(
+				doc.serial))
+		_check_credits(link, order, original, _credits_against(original, credit))
+	else:
+		plan = _refund_plan(doc, link, order, original, goods=goods, shipping=shipping, tax=tax, fee=fee,
+			refund_reference=refund_reference)
+		credit = _build_credit(original, doc, plan)
+		_check_credits(link, order, original, _credits_against(original, credit))
+		credit.insert()
+		credit.submit()
+		if plan.get("payment"):
+			payment = _book_refund_payment(credit, plan["payment"])
+		_channel_call(link, "after_refund", order, credit, payment)
 
 	frappe.db.set_value("FFL Disposition", doc.name, "return_credit_note", credit.name, update_modified=False)
 	_channel_call(link, "release", doc.serial, order)
 	if channel_reservations(doc.serial, row=_locked_serial(doc)):
 		frappe.throw(_("The channel hold on {0} could not be released.").format(doc.serial))
 	esc = frappe.utils.escape_html
-	order.add_comment("Comment", _("Released returned serial {0} after credit note {1}.").format(
-		esc(doc.serial), esc(credit.name)))
-	return {"ok": True, "credit_note": credit.name, "next_step": _("Returned serial {0} released.").format(doc.serial)}
+	order.add_comment("Comment", _("Released returned serial {0} after credit note {1}{2}.").format(
+		esc(doc.serial), esc(credit.name), _(" and refund payment {0}").format(esc(payment)) if payment else ""))
+	next_step = _("Returned serial {0} released.").format(doc.serial)
+	if not credit_note and not payment:
+		next_step += " " + _("Record the refund payment against {0} when the refund is paid.").format(credit.name)
+	return {"ok": True, "credit_note": credit.name, "payment_entry": payment, "next_step": next_step}
+
+
+@frappe.whitelist(methods=["GET"])
+def preview_returned_unit_refund(disposition: str, goods=None, shipping=None, tax=None, fee=None,
+		refund_reference: str = "") -> dict:
+	"""Show the credit note and refund payment Resolve Refund would book, without booking.
+
+	Args:
+	    disposition: Cancelled FFL Disposition that received the returned serial.
+	    goods: GunBroker only: goods refunded for this unit.
+	    shipping: GunBroker only: shipping refunded.
+	    tax: GunBroker only: marketplace sales tax refunded to the buyer.
+	    fee: GunBroker only: marketplace service fee refunded to the buyer.
+	    refund_reference: GunBroker only: refund check number.
+
+	Returns:
+	    {"sales_invoice", "channel" ("woo" | "gunbroker"), "manual" (true when the
+	    refund cannot be split onto this unit: make the credit note by hand and pass
+	    it as credit_note; the reason is in notes), "editable" (whether
+	    goods / shipping / tax / fee may be entered), "posting_date", "lines":
+	    [{"label", "account", "amount"}] (goods first), "total", "payment":
+	    {"account", "amount", "posting_date", "reference"} or None, "notes": [str]}.
+
+	Permissions:
+	    Managers only.
+	"""
+	frappe.only_for(RETURN_IN_TRANSIT_ROLES)
+	doc = frappe.get_doc("FFL Disposition", disposition)
+	doc.check_permission("read")
+	link = _channel_link(doc)
+	order_name = doc.get(link) if link else None
+	_require_channel_return(doc, order_name)
+	if doc.return_credit_note or doc.return_reship_disposition:
+		frappe.throw(_("Disposition {0} has already been resolved.").format(doc.name))
+	order = frappe.get_doc(_CHANNELS[link].doctype, order_name)
+	invoice = _require_revenue_invoice(link, order.name)
+	frappe.has_permission("Sales Invoice", "read", doc=invoice, throw=True)
+	original = frappe.get_doc("Sales Invoice", invoice)
+	if not _has_serial_line(original, doc, 1):
+		frappe.throw(_("Invoice {0} does not name serial {1} on the matching item line.").format(
+			invoice, doc.serial))
+	try:
+		plan = _refund_plan(doc, link, order, original, goods=goods, shipping=shipping, tax=tax, fee=fee,
+			refund_reference=refund_reference)
+	except ManualCreditRequired as e:
+		frappe.clear_messages()
+		return {"sales_invoice": invoice, "channel": "woo" if link == "woo_online_order" else "gunbroker",
+			"manual": True, "editable": False, "posting_date": None, "lines": [], "total": None,
+			"payment": None, "notes": [str(e)]}
+	credit = _build_credit(original, doc, plan)
+	_check_credits(link, order, original, _credits_against(original, credit))
+	lines = [{"label": _("Goods"), "account": None, "amount": plan["goods"]}] + [
+		{"label": plan["labels"].get(a, a), "account": a, "amount": amt} for a, amt in plan["charges"].items()]
+	payment = plan.get("payment")
+	return {
+		"sales_invoice": invoice, "channel": "woo" if link == "woo_online_order" else "gunbroker",
+		"editable": bool(plan.get("editable")), "posting_date": str(plan["posting_date"]),
+		"lines": lines, "total": _plan_total(plan),
+		"payment": {"account": _payment_account(payment, original.company), "amount": _plan_total(plan),
+			"posting_date": str(payment.get("posting_date") or plan["posting_date"]),
+			"reference": payment.get("reference")} if payment else None,
+		"notes": plan.get("notes") or [],
+	}
 
 
 @frappe.whitelist(methods=["GET"])
@@ -413,6 +517,143 @@ def _has_serial_line(invoice, doc, direction: int) -> bool:
 		if doc.serial in serials and direction * flt(row.qty) == len(set(serials)):
 			return True
 	return False
+
+
+def _check_credits(link, order, original, credits) -> None:
+	_check_credit_charges(original, credits)
+	_channel_call(link, "validate_credit", order, credits)
+
+
+def _money(value, label: str):
+	"""A manager-entered amount: None stays None (use the default), else >= 0."""
+	if value in (None, ""):
+		return None
+	try:
+		amount = flt(float(str(value).replace(",", "").replace("$", "").strip()), 2)
+	except ValueError:
+		frappe.throw(_("{0} must be an amount.").format(label))
+	if amount < 0:
+		frappe.throw(_("{0} cannot be negative.").format(label))
+	return amount
+
+
+def _serial_line(invoice, doc):
+	for row in invoice.items:
+		if row.item_code == doc.item and flt(row.qty) > 0 and doc.serial in serials_for_line(row):
+			return row
+	return None
+
+
+def unit_net(invoice, doc) -> float:
+	"""The returned unit's share of its line's net amount (after any invoice discount)."""
+	row = _serial_line(invoice, doc)
+	return flt(flt(row.base_net_amount) / flt(row.qty), 2) if row and flt(row.qty) else 0.0
+
+
+def remaining_charges(original, credits) -> dict[str, float]:
+	"""{account: what the invoice books there and no credit note has taken back yet}."""
+	left = _charges_by_account(original, 1)
+	for credit in credits:
+		for account, amount in _charges_by_account(credit, -1).items():
+			left[account] = left.get(account, 0.0) - amount
+	return {a: flt(v, 2) for a, v in left.items()}
+
+
+def _refund_plan(doc, link, order, original, **entered) -> dict:
+	"""The channel's figures for this unit's credit note, checked for shape here.
+
+	A plan is {"goods", "charges": {account: amount}, "labels": {account: label},
+	"posting_date", "payment": {"mode", "reference", "remarks", "posting_date"} | None,
+	"editable", "notes"}. Amounts are positive: what the buyer got back."""
+	prior = [frappe.get_doc("Sales Invoice", n) for n in frappe.get_all("Sales Invoice", filters={
+		"return_against": original.name, "docstatus": 1, "is_return": 1}, pluck="name", order_by="name")]
+	values = {k: _money(entered.get(k), k.capitalize()) for k in ("goods", "shipping", "tax", "fee")}
+	plan = _channel_call(link, "refund_plan", order, doc, original, prior, values,
+		(entered.get("refund_reference") or "").strip())
+	plan["goods"] = flt(plan["goods"], 2)
+	plan["charges"] = {a: flt(v, 2) for a, v in plan["charges"].items() if flt(v, 2) > 0.005}
+	if plan["goods"] < -0.005:
+		frappe.throw(_("The refund leaves a negative goods amount for serial {0}. Review the order.").format(doc.serial))
+	if _plan_total(plan) <= 0.005:
+		frappe.throw(_("No refund is recorded for serial {0} that is not already on a credit note.").format(doc.serial),
+			title=_("No Refund Recorded"))
+	cap = unit_net(original, doc)
+	if plan["goods"] > cap + 0.005:
+		frappe.throw(_("Goods of {0} exceed what serial {1} sold for ({2}).").format(
+			flt(plan["goods"], 2), doc.serial, cap), title=_("Credit Note Charges"))
+	return plan
+
+
+def open_posting_date(company: str, date):
+	"""*date*, or today when *date* falls in a period the company has frozen."""
+	from frappe.utils import getdate, today
+
+	day = getdate(date or today())
+	frozen = frappe.db.get_value("Company", company, "accounts_frozen_till_date")
+	return getdate(today()) if frozen and day <= getdate(frozen) else day
+
+
+def _plan_total(plan) -> float:
+	return flt(plan["goods"] + sum(plan["charges"].values()), 2)
+
+
+def _build_credit(original, doc, plan):
+	"""A non-stock credit note for the one returned unit, carrying exactly the plan."""
+	from erpnext.controllers.sales_and_purchase_return import make_return_doc
+
+	credit = make_return_doc("Sales Invoice", original.name)
+	source = _serial_line(original, doc)
+	keep = next((r for r in credit.items if r.get("sales_invoice_item") == source.name), None) \
+		or next((r for r in credit.items if r.item_code == doc.item), None)
+	credit.set("items", [keep])
+	keep.idx = 1
+	keep.qty = keep.stock_qty = -1
+	keep.serial_no = doc.serial
+	keep.serial_and_batch_bundle = None
+	keep.use_serial_batch_fields = 1
+	keep.price_list_rate = keep.rate = plan["goods"]
+	keep.discount_percentage = keep.discount_amount = keep.margin_rate_or_amount = 0
+	credit.update_stock = 0
+	credit.discount_amount = credit.additional_discount_percentage = 0
+	credit.disable_rounded_total = 1
+	credit.is_pos = 0
+	credit.set("payments", [])
+	taxes = []
+	for row in credit.taxes:
+		amount = plan["charges"].get(row.account_head)
+		if amount and row.account_head not in {t.account_head for t in taxes}:
+			row.charge_type, row.tax_amount = "Actual", -amount
+			row.included_in_print_rate = 0
+			taxes.append(row)
+	missing = set(plan["charges"]) - {t.account_head for t in taxes}
+	if missing:
+		frappe.throw(_("Invoice {0} has no {1} row to credit.").format(original.name, ", ".join(sorted(missing))))
+	for idx, row in enumerate(taxes, start=1):
+		row.idx = idx
+	credit.set("taxes", taxes)
+	credit.taxes_and_charges = None
+	credit.posting_date = plan["posting_date"]
+	credit.set_posting_time = 1
+	credit.remarks = _("Refund for serial {0}, returned in transit on {1}.").format(doc.serial, doc.name)
+	credit.flags.ignore_permissions = True
+	credit.run_method("calculate_taxes_and_totals")
+	return credit
+
+
+def _payment_account(payment, company):
+	from ffl_core.api.manual_order import _mode_of_payment_account
+	return _mode_of_payment_account(payment["mode"], company) if payment else None
+
+
+def _book_refund_payment(credit, payment) -> str:
+	"""Pay the buyer back against the credit note, so it is not left outstanding."""
+	from ffl_core.api.manual_order import _book_payment_entry
+
+	credit.reload()
+	# amount None: get_payment_entry pays the credit note's whole (negative) outstanding as a Pay entry.
+	return _book_payment_entry(credit, payment["mode"], None,
+		payment.get("reference"), posting_date=payment.get("posting_date") or credit.posting_date,
+		remarks=payment.get("remarks"))
 
 
 def _credits_against(original, credit) -> list:

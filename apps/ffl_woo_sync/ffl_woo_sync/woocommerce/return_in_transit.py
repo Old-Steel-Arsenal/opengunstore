@@ -106,3 +106,81 @@ def validate_credit(order, credits: list) -> None:
 				"Enter only what the buyer got back.").format(order.name, flt(credited, 2), label, flt(limit, 2)),
 				title=_("Credit Note Charges"))
 
+
+def refund_plan(order, doc, original, prior: list, entered: dict, reference: str) -> dict:
+	"""What WooCommerce refunded and the invoice still books: the gap between the
+	invoice (less its credit notes) and the order's net after refunds. A refund the
+	automatic reconcile already netted off the invoice is not in the gap, so it is
+	never credited twice. Tax and freight come from the refund breakdown; without a
+	read breakdown everything is goods, the same rule the automatic reconcile uses.
+
+	When the gap is more than this unit sold for and another returned unit of the
+	order is still waiting (two returned guns refunded at once), this credit takes
+	the unit's goods and its share of the tax; the rest stays for the next unit's
+	credit. Otherwise (the refund also covered another line, or its breakdown was
+	not read) the split is unknown and the credit note must be made by hand."""
+	from ffl_core.api.return_in_transit import (
+		ManualCreditRequired,
+		open_posting_date,
+		remaining_charges,
+		unit_net,
+		unresolved_return_serials,
+	)
+	from ffl_core.setup.shipping_charge import shipping_account_name
+	from ffl_woo_sync.woocommerce.refunds import target_net
+	from ffl_woo_sync.woocommerce.revenue import _sales_tax_account
+
+	if any(v is not None for v in entered.values()) or reference:
+		frappe.throw(_("A web order's refund amounts come from WooCommerce and cannot be entered."))
+	if has_pending_breakdown(order):
+		frappe.throw(_("The refund breakdown for web order {0} has not been read from WooCommerce yet. "
+			"Try again after the next sync.").format(order.name), title=_("Refund Not Read Yet"))
+	if total_refunded(order) <= 0.005:
+		frappe.throw(_("Web order {0} has no refund recorded. Refund it on WooCommerce first.").format(order.name),
+			title=_("No Refund Recorded"))
+	company = original.company
+	tax_account, ship_account = _sales_tax_account(company), shipping_account_name(company)
+	booked_total = flt(original.grand_total) - sum(abs(flt(c.grand_total)) for c in prior)
+	gap = flt(booked_total - target_net(order), 2)
+	left = remaining_charges(original, prior)
+	tax = ship = 0.0
+	breakdown_read = all(r.get("breakdown_status") == "Fetched" for r in (order.refunds or []))
+	if breakdown_read:
+		tax_refunded, ship_refunded = refund_split(order) or (0.0, 0.0)
+		if left.get(tax_account):
+			tax = max(0.0, flt(left[tax_account] - max(0.0, flt(order.total_tax) - tax_refunded), 2))
+		if left.get(ship_account):
+			ship = max(0.0, flt(left[ship_account] - max(0.0, flt(order.shipping_total) - ship_refunded), 2))
+	goods = flt(gap - tax - ship, 2)
+	notes = []
+	cap = unit_net(original, doc)
+	if goods > cap + 0.005:
+		others = unresolved_return_serials("woo_online_order", order.name) - {doc.serial}
+		if not breakdown_read or not others:
+			frappe.throw(_("WooCommerce refunded {0} on web order {1}, more than serial {2} sold for ({3}) with "
+				"its tax and freight, and no other returned unit is waiting for the rest. Make the credit note "
+				"by hand and select it here.").format(flt(gap, 2), order.name, doc.serial, cap),
+				ManualCreditRequired, title=_("Refund Needs a Hand-Made Credit Note"))
+		share = cap / goods
+		notes.append(_("WooCommerce refunded {0} more than this unit; it stays for the next credit note.").format(
+			flt(gap - cap - tax * share, 2)))
+		goods, tax, ship = cap, flt(tax * share, 2), 0.0
+	recorded = max((r.recorded_on for r in (order.refunds or []) if r.get("recorded_on")), default=None)
+	posting_date = open_posting_date(company, recorded)
+	return {
+		"goods": goods, "charges": {tax_account: tax, ship_account: ship},
+		"labels": {tax_account: _("Sales tax"), ship_account: _("Shipping")},
+		"posting_date": posting_date, "editable": False, "notes": notes,
+		"payment": {"mode": _woo_mode(company), "posting_date": posting_date,
+			"reference": f"Woo #{order.woo_order_id} refund", "remarks": None},
+	}
+
+
+def _woo_mode(company: str) -> str:
+	from ffl_woo_sync.woocommerce.revenue import _ensure_mode_of_payment
+	return _ensure_mode_of_payment(company)
+
+
+def after_refund(order, credit, payment) -> None:
+	"""Nothing to stamp: the web order's refunds are its own record."""
+

@@ -74,3 +74,57 @@ def validate_credit(order, credits: list) -> None:
 	check already refuses the store's own sales tax on a GunBroker credit (the invoice
 	carries none); the rest follows the GunBroker refund procedure."""
 
+
+def refund_plan(order, doc, original, prior: list, entered: dict, reference: str) -> dict:
+	"""GunBroker's refund breakdown is not in POS: the manager enters what GunBroker
+	refunded (goods, shipping, its marketplace sales tax and service fee). Anything
+	left blank defaults to a full refund of this unit: its goods, and every charge the
+	invoice still books. The store's own sales tax is never on a GunBroker credit."""
+	from frappe.utils import today
+
+	from ffl_core.api.return_in_transit import open_posting_date, remaining_charges, unit_net
+	from ffl_core.setup.shipping_charge import shipping_account_name
+	from ffl_integrations.gunbroker.fulfillment import MODE_CARD, MODE_CHECK
+	from ffl_integrations.gunbroker.setup import MPF_TAX_ACCOUNT, MSF_ACCOUNT
+
+	company = original.company
+	left = remaining_charges(original, prior)
+	kinds = {}
+	for account in left:
+		name = frappe.db.get_value("Account", account, "account_name") or ""
+		if account == shipping_account_name(company):
+			kinds[account] = "shipping"
+		elif name == MPF_TAX_ACCOUNT:
+			kinds[account] = "tax"
+		elif name == MSF_ACCOUNT:
+			kinds[account] = "fee"
+	labels = {"shipping": _("Shipping"), "tax": _("GunBroker sales tax"), "fee": _("GunBroker service fee")}
+	charges = {}
+	for account, kind in kinds.items():
+		value = entered.get(kind)
+		charges[account] = max(0.0, left[account]) if value is None else value
+	for kind in ("shipping", "tax", "fee"):
+		if entered.get(kind) and kind not in kinds.values():
+			frappe.throw(_("Invoice {0} has no {1} to refund.").format(original.name, labels[kind]))
+	goods = entered.get("goods")
+	posting_date = open_posting_date(company, today())
+	mode = order.get("payment_mode_used") if order.get("payment_mode_used") in (MODE_CHECK, MODE_CARD) else MODE_CHECK
+	label = f"GunBroker Order #{order.get('gb_order_id') or order.name}"
+	return {
+		"goods": unit_net(original, doc) if goods is None else goods, "charges": charges,
+		"labels": {a: labels[k] for a, k in kinds.items()}, "posting_date": posting_date, "editable": True,
+		"notes": [] if reference else [_("Enter the refund check number to record the refund payment now.")],
+		"payment": {"mode": mode, "posting_date": posting_date, "reference": reference,
+			"remarks": (_("{0} refund, check {1}.") if mode == MODE_CHECK else _("{0} refund, {1}.")).format(
+				label, reference)} if reference else None,
+	}
+
+
+def after_refund(order, credit, payment) -> None:
+	"""The refund is finished once it is paid: the daily audit stops listing the order."""
+	if payment and frappe.db.has_column("GunBroker Order", "refund_handled_at"):
+		from frappe.utils import now_datetime
+
+		frappe.db.set_value("GunBroker Order", order.name, "refund_handled_at", now_datetime(),
+			update_modified=False)
+
