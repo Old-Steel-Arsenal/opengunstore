@@ -1705,8 +1705,8 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 	async function runRouteJob(job) {
 		if (job.ticket) {
 			const ok = await openRouteTicket(job.ticket);
-			if (!ok && ticketQueue) return nextQueuedTicket(window.cur_pos);   // paid already: on to the next
-			if (ticketQueue && ticketQueue.tickets.length > 1) {
+			if (ok === null && ticketQueue) return nextQueuedTicket(window.cur_pos, 1);   // no longer open: on to the next
+			if (ok && ticketQueue && ticketQueue.tickets.length > 1) {
 				frappe.show_alert({ indicator: 'blue', message: __('Ticket {0} of {1}', [1, ticketQueue.tickets.length]) }, 5);
 			}
 			return ok;
@@ -1722,7 +1722,8 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 		if (!row) return frappe.show_alert({ indicator: 'orange', message: __('{0} has nothing to do at the register.', [job.name]) });
 		return job.action === 'refund' ? refundAtRegister(row) : completeAtRegister(row, out.labor_item);
 	}
-	// Only a ticket still open goes into the cart: the name came in on a URL.
+	// Only a ticket still open goes into the cart: the name came in on a URL. null: it is not an open
+	// ticket; false: it is, but did not go into the cart (the clerk kept the sale there, or it failed).
 	async function openRouteTicket(name) {
 		let status = null;
 		try {
@@ -1731,7 +1732,7 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 		} catch (e) { /* not readable = not opened; the notice below says so */ }
 		if (status === 0 || status === '0') return openInRegister(name);
 		frappe.show_alert({ indicator: 'orange', message: __('{0} is not an open ticket.', [name]) });
-		return false;
+		return null;
 	}
 
 	// After a queued ticket's checkout the summary's New Order says what it does next, and does it.
@@ -1757,20 +1758,25 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 			return nextQueuedTicket(pos);
 		};
 	}
-	// The queue's next draft still open; none left: back to the page that sent them.
-	async function nextQueuedTicket(pos) {
+	// The queue's next draft still open; none left: back to the page that sent them. One that did not
+	// go into the cart stops the queue at it: opened by hand and checked out, the queue goes on.
+	async function nextQueuedTicket(pos, skipped = 0) {
 		while (ticketQueue && ticketQueue.at + 1 < ticketQueue.tickets.length) {
 			ticketQueue.at += 1;
 			const name = ticketQueue.tickets[ticketQueue.at];
-			if (await openRouteTicket(name)) {
+			const opened = await openRouteTicket(name);
+			if (opened) {
 				frappe.show_alert({ indicator: 'blue', message: __('Ticket {0} of {1}',
 					[ticketQueue.at + 1, ticketQueue.tickets.length]) }, 5);
 				return true;
 			}
+			if (opened === false) return false;
+			skipped += 1;
 		}
 		const back = ticketQueue && ticketQueue.back;
 		ticketQueue = null;
-		frappe.show_alert({ indicator: 'green', message: __('All tickets paid') }, 5);
+		// Passed-over tickets were not open (each said so): not "paid" for sure.
+		if (!skipped) frappe.show_alert({ indicator: 'green', message: __('All tickets paid') }, 5);
 		if (back) return frappe.set_route(back);
 		if (pos && typeof pos.make_new_invoice === 'function') {
 			await pos.make_new_invoice();
