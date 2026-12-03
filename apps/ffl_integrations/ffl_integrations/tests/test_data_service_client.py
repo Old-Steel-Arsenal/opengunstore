@@ -135,3 +135,84 @@ class TestConnectionButton(FrappeTestCase):
 			out = mod.test_connection()
 		self.assertFalse(out["checks"][0]["ok"])
 		self.assertIn("boom", frappe.db.get_single_value("Data Service Settings", "last_error"))
+
+
+class TestPooledConnection(FrappeTestCase):
+	"""Calls reuse one pooled connection. A connection that cannot be opened is
+	tried exactly once more (POST too, nothing was sent); a GET that gets a 503 is
+	asked once more; a POST is never re-sent."""
+
+	CONN = ("https://api.example", "cid", "sec")
+
+	def test_calls_share_one_session_per_thread(self):
+		self.assertIs(client._session(), client._session())
+
+	def test_a_worker_thread_gets_its_own_session(self):
+		import threading
+		seen = []
+		t = threading.Thread(target=lambda: seen.append(client._session()))
+		t.start()
+		t.join()
+		self.assertIsNot(seen[0], client._session())
+
+	def test_a_refused_connection_is_tried_once_more_then_reported(self):
+		import urllib3.util.connection as conn
+		with patch.object(client, "get_connection", return_value=self.CONN), \
+				patch.object(client.time, "sleep"), \
+				patch.object(conn, "create_connection",
+					side_effect=ConnectionRefusedError("refused")) as connect, \
+				self.assertRaises(client.DataServiceUnavailable):
+			client.post("/v1/catalog/rows", {"a": 1})
+		self.assertEqual(connect.call_count, 2)
+
+	def test_connect_timeout_is_capped_below_the_read_timeout(self):
+		with patch.object(client, "get_connection", return_value=self.CONN), \
+				patch.object(client.requests.Session, "get") as get:
+			get.return_value.status_code = 200
+			get.return_value.json.return_value = {}
+			client.get("/v1/catalog/health", timeout=15)
+			self.assertEqual(get.call_args.kwargs["timeout"], (5, 15))
+			client.get("/v1/ffl/search", timeout=3)
+			self.assertEqual(get.call_args.kwargs["timeout"], (3, 3))
+
+	def _serve(self, statuses):
+		"""A real local HTTP server answering ``statuses`` in turn; returns (url, hits)."""
+		import http.server
+		import threading
+		hits = []
+
+		class Handler(http.server.BaseHTTPRequestHandler):
+			def _answer(self):
+				hits.append(self.command)
+				self.rfile.read(int(self.headers.get("content-length") or 0))
+				body = b"{}"
+				self.send_response(statuses[min(len(hits), len(statuses)) - 1])
+				self.send_header("content-length", str(len(body)))
+				self.end_headers()
+				self.wfile.write(body)
+
+			do_GET = do_POST = _answer
+
+			def log_message(self, *args):
+				pass
+
+		server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+		threading.Thread(target=server.serve_forever, daemon=True).start()
+		self.addCleanup(server.server_close)
+		self.addCleanup(server.shutdown)
+		return f"http://127.0.0.1:{server.server_port}", hits
+
+	def test_a_get_that_gets_503_is_asked_once_more(self):
+		url, hits = self._serve([503, 200])
+		with patch.object(client, "get_connection", return_value=(url, "cid", "sec")), \
+				patch.object(client.time, "sleep"):
+			self.assertEqual(client.get("/v1/catalog/health"), {})
+		self.assertEqual(hits, ["GET", "GET"])
+
+	def test_a_post_that_gets_503_is_not_sent_again(self):
+		url, hits = self._serve([503, 200])
+		with patch.object(client, "get_connection", return_value=(url, "cid", "sec")), \
+				patch.object(client.time, "sleep"), \
+				self.assertRaises(client.DataServiceUnavailable):
+			client.post("/v1/catalog/rows", {"a": 1})
+		self.assertEqual(hits, ["POST"])
