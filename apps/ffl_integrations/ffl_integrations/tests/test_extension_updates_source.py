@@ -48,7 +48,7 @@ class OsaApiSource(FrappeTestCase):
 	def test_fetch_signs_the_path_streams_and_does_not_follow_redirects(self):
 		with patch.object(client, "get_connection", return_value=CONN), \
 				patch("ffl_integrations.data_service.client.time") as fake_time, \
-				patch.object(client.requests, "get", return_value=self._response()) as get:
+				patch.object(client.requests.Session, "get", return_value=self._response()) as get:
 			fake_time.time.return_value = 1753900000
 			fake_time.monotonic.return_value = 0
 			self.assertEqual(extension_updates.OsaApiSource().fetch("osa_consignment", "1.3.1"), b"PK-zip")
@@ -63,15 +63,15 @@ class OsaApiSource(FrappeTestCase):
 			for response, error in ((self._response(404), client.DataServiceUnavailable),
 					(self._response(403), client.DataServiceForbidden),
 					(self._response(302), client.DataServiceUnavailable)):
-				with patch.object(client.requests, "get", return_value=response), self.assertRaises(error):
+				with patch.object(client.requests.Session, "get", return_value=response), self.assertRaises(error):
 					extension_updates.OsaApiSource().fetch("osa_consignment", "9.9.9")
-			with patch.object(client.requests, "get", side_effect=client.requests.ConnectionError("down")), \
+			with patch.object(client.requests.Session, "get", side_effect=client.requests.ConnectionError("down")), \
 					self.assertRaises(client.DataServiceUnavailable):
 				extension_updates.OsaApiSource().fetch("osa_consignment", "1.3.1")
 
 	def test_a_download_past_the_cap_is_cut_off(self):
 		with patch.object(client, "get_connection", return_value=CONN), \
-				patch.object(client.requests, "get", return_value=self._response(chunks=(b"x" * 10, b"y" * 10))):
+				patch.object(client.requests.Session, "get", return_value=self._response(chunks=(b"x" * 10, b"y" * 10))):
 			with self.assertRaises(client.DataServiceUnavailable) as cm:
 				client.get_bytes("/v1/extensions/a/1/package", max_bytes=15)
 		self.assertIn("more than 15 bytes", str(cm.exception))
@@ -79,7 +79,7 @@ class OsaApiSource(FrappeTestCase):
 	def test_a_download_that_takes_too_long_in_all_is_cut_off(self):
 		with patch.object(client, "get_connection", return_value=CONN), \
 				patch("ffl_integrations.data_service.client.time") as fake_time, \
-				patch.object(client.requests, "get", return_value=self._response(chunks=(b"a", b"b", b"c"))):
+				patch.object(client.requests.Session, "get", return_value=self._response(chunks=(b"a", b"b", b"c"))):
 			fake_time.time.return_value = 1753900000
 			fake_time.monotonic.side_effect = [0, 1, 100]            # start, after chunk 1, after chunk 2
 			with self.assertRaises(client.DataServiceUnavailable) as cm:

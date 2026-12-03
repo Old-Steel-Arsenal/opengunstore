@@ -24,10 +24,6 @@ from datetime import date
 from typing import ClassVar
 from urllib.parse import quote, urlsplit
 
-# kept: existing tests patch this module's `requests.post` — `requests` is a
-# singleton, so patching it here also intercepts the shared client's calls.
-import requests
-
 from ffl_integrations.atf.ez_check import EZCheckResult, EZCheckUnavailable
 from ffl_integrations.data_service import client as service_client
 

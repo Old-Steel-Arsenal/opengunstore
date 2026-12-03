@@ -135,3 +135,41 @@ class TestConnectionButton(FrappeTestCase):
 			out = mod.test_connection()
 		self.assertFalse(out["checks"][0]["ok"])
 		self.assertIn("boom", frappe.db.get_single_value("Data Service Settings", "last_error"))
+
+
+class TestPooledConnection(FrappeTestCase):
+	"""Calls reuse one pooled connection, and a connection that cannot be opened is
+	tried exactly once more — for POST too, since nothing was sent on it."""
+
+	CONN = ("https://api.example", "cid", "sec")
+
+	def test_calls_share_one_session_per_thread(self):
+		self.assertIs(client._session(), client._session())
+
+	def test_a_worker_thread_gets_its_own_session(self):
+		import threading
+		seen = []
+		t = threading.Thread(target=lambda: seen.append(client._session()))
+		t.start()
+		t.join()
+		self.assertIsNot(seen[0], client._session())
+
+	def test_a_refused_connection_is_tried_once_more_then_reported(self):
+		import urllib3.util.connection as conn
+		with patch.object(client, "get_connection", return_value=self.CONN), \
+				patch.object(client.time, "sleep"), \
+				patch.object(conn, "create_connection",
+					side_effect=ConnectionRefusedError("refused")) as connect, \
+				self.assertRaises(client.DataServiceUnavailable):
+			client.post("/v1/catalog/rows", {"a": 1})
+		self.assertEqual(connect.call_count, 2)
+
+	def test_connect_timeout_is_capped_below_the_read_timeout(self):
+		with patch.object(client, "get_connection", return_value=self.CONN), \
+				patch.object(client.requests.Session, "get") as get:
+			get.return_value.status_code = 200
+			get.return_value.json.return_value = {}
+			client.get("/v1/catalog/health", timeout=15)
+			self.assertEqual(get.call_args.kwargs["timeout"], (5, 15))
+			client.get("/v1/ffl/search", timeout=3)
+			self.assertEqual(get.call_args.kwargs["timeout"], (3, 3))

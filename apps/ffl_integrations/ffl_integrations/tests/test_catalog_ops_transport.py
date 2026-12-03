@@ -252,7 +252,7 @@ class TestForbiddenIsItsOwnType(unittest.TestCase):
 	def _call(self, status_code):
 		with mock.patch.object(client, "get_connection",
 					return_value=("https://api.example", "cid", "sec")), \
-				mock.patch.object(client.requests, "get",
+				mock.patch.object(client.requests.Session, "get",
 					return_value=self._response(status_code)):
 			return client.get("/v1/catalog/ops/status")
 

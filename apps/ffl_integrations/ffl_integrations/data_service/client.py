@@ -7,12 +7,47 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import os
+import threading
 import time
 
 import frappe
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 DEFAULT_TIMEOUT_SECONDS = 15
+# A healthy service accepts a connection in well under a second; waiting the whole
+# read timeout for one only stalls the caller. With the one connect retry below,
+# a service that cannot be reached at all still fails inside the old 15 s.
+CONNECT_TIMEOUT_SECONDS = 5
+
+_local = threading.local()
+
+
+def _session() -> requests.Session:
+	"""This process's and thread's pooled session to the service.
+
+	Batch jobs call the service hundreds of times a minute; a fresh TCP + TLS
+	handshake per call is what a NAT or firewall in front of the service starts
+	dropping. A connection that is refused or times out is tried once more: no
+	request was sent on it, so that is safe for POST too. Nothing else is retried.
+	Per thread (a Session is not documented thread-safe) and per process (a forked
+	worker must not share the parent's sockets)."""
+	session = getattr(_local, "session", None)
+	if session is None or _local.pid != os.getpid():
+		session = requests.Session()
+		retry = Retry(total=1, connect=1, read=0, status=0, other=0, redirect=0,
+			backoff_factor=0.5, raise_on_status=False)
+		adapter = HTTPAdapter(max_retries=retry)
+		session.mount("https://", adapter)
+		session.mount("http://", adapter)
+		_local.session, _local.pid = session, os.getpid()
+	return session
+
+
+def _timeouts(timeout: float) -> tuple[float, float]:
+	return min(CONNECT_TIMEOUT_SECONDS, timeout), timeout
 
 
 class DataServiceUnavailable(RuntimeError):
@@ -113,15 +148,12 @@ def _request(method: str, path: str, *, params=None, payload=None, timeout: floa
 	headers = signed_headers(client_id, secret, method, path, body)
 	url = endpoint + path
 	try:
-		# Dispatch through requests.get/requests.post (rather than the generic
-		# requests.request) so callers that patch requests.get/.post — as the
-		# existing ATF provider tests do, via this module's `requests` alias,
-		# since it's the same singleton module object either way — keep working.
 		if method == "GET":
-			response = requests.get(url, params=params, headers=headers, timeout=timeout)
+			response = _session().get(url, params=params, headers=headers,
+				timeout=_timeouts(timeout))
 		else:
-			response = requests.post(url, params=params, data=body or None,
-				headers=headers, timeout=timeout)
+			response = _session().post(url, params=params, data=body or None,
+				headers=headers, timeout=_timeouts(timeout))
 	except requests.RequestException as exc:
 		raise DataServiceUnavailable(f"Data Service unreachable: {exc}") from exc
 	_raise_for_status(response, path)
@@ -154,8 +186,9 @@ def get_bytes(path: str, *, max_bytes: int, timeout: float = DEFAULT_TIMEOUT_SEC
 	endpoint, client_id, secret = get_connection()
 	deadline = time.monotonic() + timeout
 	try:
-		response = requests.get(endpoint + path, headers=signed_headers(client_id, secret, "GET", path, b""),
-			timeout=timeout, stream=True, allow_redirects=False)
+		response = _session().get(endpoint + path,
+			headers=signed_headers(client_id, secret, "GET", path, b""),
+			timeout=_timeouts(timeout), stream=True, allow_redirects=False)
 		with response:
 			_raise_for_status(response, path)
 			data = bytearray()
