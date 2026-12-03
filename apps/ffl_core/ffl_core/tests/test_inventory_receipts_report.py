@@ -229,6 +229,22 @@ class InventoryReceiptsReport(FrappeTestCase):
 		self.assertEqual(a["flags"], "")
 		self.assertEqual(self._mine(trade)[0]["receipt_class"], "Trade-in")
 
+	def test_return_in_transit_receipt_is_a_return_not_a_purchase(self):
+		# A gun shipped and brought back by the carrier comes in on a Material Receipt
+		# the cancelled FFL Disposition links as return_stock_entry. The receipt
+		# reverses COGS in the GL; counting it as Intake would book the cost twice.
+		receipt = self._material_receipt("IR-OPTIC", 1, 800)
+		plain = self._material_receipt("IR-OPTIC", 1, 800)
+		disp = frappe.get_doc({"doctype": "FFL Disposition", "name": f"IR-RIT-{self._tag}",
+			"docstatus": 2, "return_stock_entry": receipt})
+		disp.db_insert()
+		row = self._mine(receipt)[0]
+		self.assertEqual(row["receipt_class"], "Return")
+		self.assertEqual(row["source"], f"Return in transit · {disp.name}")
+		self.assertEqual(self._mine(plain)[0]["receipt_class"], "Intake",
+			"a receipt no disposition names stays an intake")
+		self.assertEqual(self._mine(receipt, receipt_class="Intake"), [])
+
 	def test_customer_return_and_stock_reconciliation(self):
 		# A fresh item so the moving average is exactly the receipt rate.
 		_ensure_item("IR-OPTIC-RET", item_group="Optic", has_serial_no=0)

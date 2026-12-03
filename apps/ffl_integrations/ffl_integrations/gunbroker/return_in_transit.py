@@ -67,3 +67,10 @@ def release(serial: str, order) -> None:
 		frappe.throw(_("GunBroker order {0} no longer holds serial {1}.").format(order.name, serial))
 	item = frappe.db.get_value("Serial No", serial, "item_code")
 	notify_channel_commitments_changed(item, source=CHANNEL_GUNBROKER)
+
+
+def validate_credit(order, credits: list) -> None:
+	"""Nothing to check against: GunBroker's refund breakdown is not in POS. The core
+	check already refuses the store's own sales tax on a GunBroker credit (the invoice
+	carries none); the rest follows the GunBroker refund procedure."""
+

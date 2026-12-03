@@ -293,15 +293,23 @@ def paid_not_disposed() -> list[str]:
 
 
 def status_conflict() -> list[str]:
-	"""Returned or refunded on GunBroker while the revenue is still booked."""
+	"""Returned or refunded on GunBroker while the revenue is still booked.
+
+	A refund booked as a credit note leaves the original invoice submitted (Return in
+	Transit's Resolve Refund does exactly that), so the order also leaves the list once
+	a submitted credit note stands against the invoice AND refund_handled_at says a
+	person finished the refund. A credit note alone is not enough: it may be partial."""
 	rows = frappe.get_all(
 		ORDER_DOCTYPE,
 		filters={"gb_status": ("in", (RETURNED_STATUS, REFUND_STATUS,
 			CANCELLED_STATUS)), "sales_invoice": ("is", "set")},
-		fields=["name", "gb_order_id", "gb_status_label", "sales_invoice"])
+		fields=["name", "gb_order_id", "gb_status_label", "sales_invoice", "refund_handled_at"])
 	out = []
 	for row in rows:
 		docstatus = frappe.db.get_value("Sales Invoice", row.sales_invoice, "docstatus")
+		if docstatus == 1 and row.get("refund_handled_at") and frappe.db.exists("Sales Invoice", {
+				"return_against": row.sales_invoice, "is_return": 1, "docstatus": 1}):
+			continue
 		if docstatus == 1:
 			line = f"{row.name} ({row.gb_status_label}, invoice {row.sales_invoice})"
 			if row.get("gb_order_id"):

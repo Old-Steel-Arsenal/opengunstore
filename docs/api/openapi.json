@@ -14946,7 +14946,7 @@
           "ffl_core"
         ],
         "summary": "Book a replacement disposition for one returned marketplace serial.",
-        "description": "**Auth (derived from code):** Roles: Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Managers only.\n\nSource: `apps/ffl_core/ffl_core/api/return_in_transit.py:147`",
+        "description": "**Auth (derived from code):** Roles: Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Managers only.\n\nSource: `apps/ffl_core/ffl_core/api/return_in_transit.py:168`",
         "operationId": "ffl_core.api.return_in_transit.reship_returned_unit",
         "responses": {
           "200": {
@@ -15004,7 +15004,7 @@
           "ffl_core"
         ],
         "summary": "Release a returned marketplace serial after its credit note is submitted.",
-        "description": "**Auth (derived from code):** Roles: Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Managers only.\n\nSource: `apps/ffl_core/ffl_core/api/return_in_transit.py:209`",
+        "description": "**Auth (derived from code):** Roles: Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Managers only.\n\nSource: `apps/ffl_core/ffl_core/api/return_in_transit.py:230`",
         "operationId": "ffl_core.api.return_in_transit.resolve_returned_unit_refund",
         "responses": {
           "200": {
@@ -15057,7 +15057,7 @@
           "ffl_core"
         ],
         "summary": "Undo a shipped transfer the carrier returned: cancel the disposition, receive the gun back.",
-        "description": "The FFL Disposition is cancelled (its on_cancel deletes the FastBound record and\nundisposes the item) and a Material Receipt dated today brings the gun back into\nthe warehouse it left, at the value and offset account of the disposition's\nMaterial Issue, with remarks naming both. The issue itself stays submitted.\n\n**Auth (derived from code):** Roles: Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Managers only.\n\nSource: `apps/ffl_core/ffl_core/api/return_in_transit.py:67`",
+        "description": "The FFL Disposition is cancelled (its on_cancel deletes the FastBound record and\nundisposes the item) and a Material Receipt dated today brings the gun back into\nthe warehouse it left, at the value and offset account of the disposition's\nMaterial Issue, with remarks naming both. The issue itself stays submitted.\n\n**Auth (derived from code):** Roles: Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Managers only.\n\nSource: `apps/ffl_core/ffl_core/api/return_in_transit.py:86`",
         "operationId": "ffl_core.api.return_in_transit.return_in_transit",
         "responses": {
           "200": {
@@ -15105,7 +15105,7 @@
           "ffl_core"
         ],
         "summary": "Find the current revenue invoice to credit for a returned marketplace unit.",
-        "description": "**Auth (derived from code):** Roles: Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Managers only.\n\nSource: `apps/ffl_core/ffl_core/api/return_in_transit.py:252`",
+        "description": "**Auth (derived from code):** Roles: Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Managers only.\n\nSource: `apps/ffl_core/ffl_core/api/return_in_transit.py:277`",
         "operationId": "ffl_core.api.return_in_transit.returned_unit_invoice",
         "responses": {
           "200": {
