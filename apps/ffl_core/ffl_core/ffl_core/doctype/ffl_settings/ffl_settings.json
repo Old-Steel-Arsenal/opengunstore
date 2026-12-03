@@ -13,6 +13,7 @@
   "column_store",
   "receive_sources",
   "pending_order_age_alert_days",
+  "extension_auto_update",
   "section_counter",
   "counter_lock_minutes",
   "require_price_approval",
@@ -94,6 +95,13 @@
    "label": "Pending Order overdue after (days)",
    "default": "7",
    "description": "Pending Orders waiting longer than this are marked overdue and listed in the managers' daily digest."
+  },
+  {
+   "default": "0",
+   "fieldname": "extension_auto_update",
+   "fieldtype": "Check",
+   "hidden": 1,
+   "label": "Auto-update Extensions"
   },
   {
    "fieldname": "section_counter",
@@ -294,7 +302,7 @@
   }
  ],
  "links": [],
- "modified": "2026-11-12 12:00:00.000000",
+ "modified": "2026-12-02 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "FFL Core",
  "name": "FFL Settings",

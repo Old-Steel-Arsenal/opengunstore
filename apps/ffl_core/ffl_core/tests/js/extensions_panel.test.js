@@ -21,7 +21,7 @@ const path = require('node:path');
 const PAGE = path.join(__dirname, '../../ffl_core/page/extensions/extensions.js');
 const {
 	xtCardState, xtBusyKind, xtRestartBanner, xtPaused, xtSplitBackup, xtFailedNote, xtAgentFailure, xtQuietPoll, xtOutage,
-	xtReviewMode, xtPermissionDiff, xtStagingSettled, xtTargetVersion, xtUpdateOffer,
+	xtReviewMode, xtPermissionDiff, xtStagingSettled, xtTargetVersion, xtUpdateOffer, xtAutoUpdateSwitch,
 } = require(PAGE);
 
 const BUSY = ['Installing', 'Staged', 'Uninstalling', 'Upgrading'];
@@ -446,4 +446,12 @@ test('the update service offer: a pill, and a button only when this POS can run 
 	const page = fs.readFileSync(PAGE, 'utf8');
 	assert.match(page, /__\('\{0\} available', \[e\(offer\.version\)\]\)/, 'the version is escaped');
 	assert.match(page, /this\.confirmUpgrade\(r, r\.app_id, \{ fromUpdate: true \}\)/, 'the page sends the id after its own confirm');
+});
+
+test('the Auto-update switch shows the stored state, only where an update service is set up', () => {
+	assert.deepStrictEqual(xtAutoUpdateSwitch({ update_service: true, auto_update: false }), { on: false });
+	assert.deepStrictEqual(xtAutoUpdateSwitch({ update_service: true, auto_update: true }), { on: true });
+	assert.strictEqual(xtAutoUpdateSwitch({ update_service: false, auto_update: true }), null, 'no service: it could never install anything');
+	assert.strictEqual(xtAutoUpdateSwitch({ update_service: true }), null, 'an older server has no switch');
+	assert.strictEqual(xtAutoUpdateSwitch(null), null);
 });

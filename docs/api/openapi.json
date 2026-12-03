@@ -1516,6 +1516,14 @@
             "type": "integer",
             "description": "Pending Order overdue after (days)"
           },
+          "extension_auto_update": {
+            "type": "integer",
+            "enum": [
+              0,
+              1
+            ],
+            "description": "Auto-update Extensions"
+          },
           "counter_lock_minutes": {
             "type": "integer",
             "description": "Lock Idle Screen After (minutes)"
@@ -2978,6 +2986,10 @@
           "job_message": {
             "type": "string",
             "description": "Job message"
+          },
+          "auto_update": {
+            "type": "string",
+            "description": "Auto-update"
           },
           "last_synced": {
             "type": "string",
@@ -10168,7 +10180,7 @@
           "ffl_core"
         ],
         "summary": "What turning this extension off will interrupt, in the extension's own words.",
-        "description": "**Auth (derived from code):** Roles: System Manager\n\nSource: `apps/ffl_core/ffl_core/api/extensions.py:125`",
+        "description": "**Auth (derived from code):** Roles: System Manager\n\nSource: `apps/ffl_core/ffl_core/api/extensions.py:146`",
         "operationId": "ffl_core.api.extensions.disable_notice",
         "responses": {
           "200": {
@@ -10197,7 +10209,7 @@
           "ffl_core"
         ],
         "summary": "Download the newer version the update service offers for an extension",
-        "description": "(the page's Update button), check it, and describe it like an upload.\n\nThe package must be what the service announced (``latest_sha256`` from\nextensions/updates.check), for this extension and version, and this POS\nmust be able to run it, and it must come from the publisher of the one\ninstalled (an id clash with a sideloaded fork is not an update);\n``install_upload(sha256, id)`` then upgrades.\n\n**Auth (derived from code):** Roles: System Manager\n\nSource: `apps/ffl_core/ffl_core/api/extensions.py:405`",
+        "description": "(the page's Update button), check it, and describe it like an upload.\n\nThe package must be what the service announced (``latest_sha256`` from\nextensions/updates.check), for this extension and version, and this POS\nmust be able to run it, and it must come from the publisher of the one\ninstalled (an id clash with a sideloaded fork is not an update);\n``install_upload(sha256, id)`` then upgrades.\n\n**Auth (derived from code):** Roles: System Manager\n\nSource: `apps/ffl_core/ffl_core/api/extensions.py:431`",
         "operationId": "ffl_core.api.extensions.fetch_update",
         "responses": {
           "200": {
@@ -10233,7 +10245,7 @@
           "ffl_core"
         ],
         "summary": "Clone a public git repository at a branch or tag, lint it, and describe it like an upload.",
-        "description": "The clone is shallow, over https only, with no credentials, and gives up\nafter 60 seconds; a private repository fails at once (download its zip\nand upload that instead). The tree is packed into an upload by its sha256,\nexactly as ``inspect_upload`` keeps a zip — ``install_upload`` installs or\nupgrades it.\n\n**Auth (derived from code):** Roles: System Manager\n\nSource: `apps/ffl_core/ffl_core/api/extensions.py:378`",
+        "description": "The clone is shallow, over https only, with no credentials, and gives up\nafter 60 seconds; a private repository fails at once (download its zip\nand upload that instead). The tree is packed into an upload by its sha256,\nexactly as ``inspect_upload`` keeps a zip — ``install_upload`` installs or\nupgrades it.\n\n**Auth (derived from code):** Roles: System Manager\n\nSource: `apps/ffl_core/ffl_core/api/extensions.py:404`",
         "operationId": "ffl_core.api.extensions.inspect_git",
         "responses": {
           "200": {
@@ -10274,7 +10286,7 @@
           "ffl_core"
         ],
         "summary": "Take an uploaded extension zip (multipart field ``file``), lint it, and describe it.",
-        "description": "Nothing is installed: the zip is kept under the site's private files by\nits sha256 until ``install_upload`` is called or it is replaced.\n\n**Auth (derived from code):** Roles: System Manager\n\nSource: `apps/ffl_core/ffl_core/api/extensions.py:343`",
+        "description": "Nothing is installed: the zip is kept under the site's private files by\nits sha256 until ``install_upload`` is called or it is replaced.\n\n**Auth (derived from code):** Roles: System Manager\n\nSource: `apps/ffl_core/ffl_core/api/extensions.py:369`",
         "operationId": "ffl_core.api.extensions.inspect_upload",
         "responses": {
           "200": {
@@ -10292,7 +10304,7 @@
           "ffl_core"
         ],
         "summary": "Install an extension that is on the bench but not on this site (background job).",
-        "description": "**Auth (derived from code):** Roles: System Manager\n\nSource: `apps/ffl_core/ffl_core/api/extensions.py:210`",
+        "description": "**Auth (derived from code):** Roles: System Manager\n\nSource: `apps/ffl_core/ffl_core/api/extensions.py:236`",
         "operationId": "ffl_core.api.extensions.install_on_site",
         "responses": {
           "200": {
@@ -10328,7 +10340,7 @@
           "ffl_core"
         ],
         "summary": "Stage an inspected upload and hand it to the store's agent (background job).",
-        "description": "**Auth (derived from code):** Roles: System Manager\n\nSource: `apps/ffl_core/ffl_core/api/extensions.py:471`",
+        "description": "**Auth (derived from code):** Roles: System Manager\n\nSource: `apps/ffl_core/ffl_core/api/extensions.py:502`",
         "operationId": "ffl_core.api.extensions.install_upload",
         "responses": {
           "200": {
@@ -10369,11 +10381,11 @@
           "ffl_core"
         ],
         "summary": "The registry as the Extensions page shows it.",
-        "description": "**Auth (derived from code):** Roles: System Manager\n\nSource: `apps/ffl_core/ffl_core/api/extensions.py:84`",
+        "description": "**Auth (derived from code):** Roles: System Manager\n\nSource: `apps/ffl_core/ffl_core/api/extensions.py:85`",
         "operationId": "ffl_core.api.extensions.list_extensions",
         "responses": {
           "200": {
-            "description": "dict: {\"core_version\": str, \"extensions\": [row...], \"incompatible\": int, \"busy\": int, \"busy_states\": [str], \"restart\": {\"pending\": dict | None, \"done\": dict | None}, \"update_service\": bool} — each row is a POS Extension with ``permissions`` / ``manifest`` decoded, ``high_risk`` (the permissions the page paints red) and ``effective`` (bool: switched on AND installed here AND compatible — what the extension actually does; ``enabled`` is only the store's switch) and ``update`` (None, or {\"version\", \"compatible\", \"reason\", \"requires_core\"}: the newer version the update service offers). ``busy_states``: the job states that lock a row. ``update_service``: an update source is set up on this site (else no update is ever offered)."
+            "description": "dict: {\"core_version\": str, \"extensions\": [row...], \"incompatible\": int, \"busy\": int, \"busy_states\": [str], \"restart\": {\"pending\": dict | None, \"done\": dict | None}, \"update_service\": bool, \"auto_update\": bool} — each row is a POS Extension with ``permissions`` / ``manifest`` decoded, ``high_risk`` (the permissions the page paints red) and ``effective`` (bool: switched on AND installed here AND compatible — what the extension actually does; ``enabled`` is only the store's switch) and ``update`` (None, or {\"version\", \"compatible\", \"reason\", \"requires_core\"}: the newer version the update service offers). ``busy_states``: the job states that lock a row. ``update_service``: an update source is set up on this site (else no update is ever offered). ``auto_update``: the store's Auto-update switch (set_auto_update)."
           },
           "default": {
             "$ref": "#/components/responses/FrappeError"
@@ -10387,7 +10399,7 @@
           "ffl_core"
         ],
         "summary": "Re-read the bench and the site (ffl_core.extensions.registry.sync), ask the",
-        "description": "update service what is newer (ffl_core.extensions.updates.check), then list.\n\n**Auth (derived from code):** Roles: System Manager\n\nSource: `apps/ffl_core/ffl_core/api/extensions.py:105`",
+        "description": "update service what is newer (ffl_core.extensions.updates.check), then list.\n\n**Auth (derived from code):** Roles: System Manager\n\nSource: `apps/ffl_core/ffl_core/api/extensions.py:107`",
         "operationId": "ffl_core.api.extensions.refresh",
         "responses": {
           "200": {
@@ -10405,7 +10417,7 @@
           "ffl_core"
         ],
         "summary": "The extension's own release notes (its change_log folder), newest first.",
-        "description": "**Auth (derived from code):** Roles: System Manager\n\nSource: `apps/ffl_core/ffl_core/api/extensions.py:269`",
+        "description": "**Auth (derived from code):** Roles: System Manager\n\nSource: `apps/ffl_core/ffl_core/api/extensions.py:295`",
         "operationId": "ffl_core.api.extensions.release_notes",
         "responses": {
           "200": {
@@ -10428,13 +10440,48 @@
         ]
       }
     },
+    "/api/method/ffl_core.api.extensions.set_auto_update": {
+      "post": {
+        "tags": [
+          "ffl_core"
+        ],
+        "summary": "Turn the store's extension Auto-update on or off.",
+        "description": "On, the hourly job (ffl_core.extensions.auto_update.tick) installs each newer\nversion the update service offers that this POS can run, one at a time, new\npermissions included, and tells the System Managers how each one went.\n\n**Auth (derived from code):** Roles: System Manager\n\nSource: `apps/ffl_core/ffl_core/api/extensions.py:127`",
+        "operationId": "ffl_core.api.extensions.set_auto_update",
+        "responses": {
+          "200": {
+            "description": "dict: {\"auto_update\": bool} — the switch as stored."
+          },
+          "default": {
+            "$ref": "#/components/responses/FrappeError"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "description": "1 to turn on, 0 to turn off."
+                  }
+                },
+                "required": [
+                  "enabled"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/method/ffl_core.api.extensions.set_enabled": {
       "post": {
         "tags": [
           "ffl_core"
         ],
         "summary": "Turn an installed extension on or off for this store.",
-        "description": "**Auth (derived from code):** Roles: System Manager\n\nSource: `apps/ffl_core/ffl_core/api/extensions.py:157`",
+        "description": "**Auth (derived from code):** Roles: System Manager\n\nSource: `apps/ffl_core/ffl_core/api/extensions.py:178`",
         "operationId": "ffl_core.api.extensions.set_enabled",
         "responses": {
           "200": {
@@ -10474,7 +10521,7 @@
           "ffl_core"
         ],
         "summary": "Back up the database, then remove the extension from this site (background job).",
-        "description": "The code stays on the bench (removing it is docs/self-hosting.md#extensions / the agent);\nthe extension's own before_uninstall hook cleans what it added to core.\n\n**Auth (derived from code):** Roles: System Manager\n\nSource: `apps/ffl_core/ffl_core/api/extensions.py:238`",
+        "description": "The code stays on the bench (removing it is docs/self-hosting.md#extensions / the agent);\nthe extension's own before_uninstall hook cleans what it added to core.\n\n**Auth (derived from code):** Roles: System Manager\n\nSource: `apps/ffl_core/ffl_core/api/extensions.py:264`",
         "operationId": "ffl_core.api.extensions.uninstall_from_site",
         "responses": {
           "200": {
@@ -10515,7 +10562,7 @@
           "ffl_core"
         ],
         "summary": "What uninstalling removes from this site, so the confirmation can say so.",
-        "description": "**Auth (derived from code):** Roles: System Manager\n\nSource: `apps/ffl_core/ffl_core/api/extensions.py:292`",
+        "description": "**Auth (derived from code):** Roles: System Manager\n\nSource: `apps/ffl_core/ffl_core/api/extensions.py:318`",
         "operationId": "ffl_core.api.extensions.uninstall_preview",
         "responses": {
           "200": {
@@ -10544,7 +10591,7 @@
           "ffl_core"
         ],
         "summary": "Why a staged upload failed where no registry row says so (the page shows it after Install / Upgrade).",
-        "description": "An install whose code never reached the registry has no row; an upgrade refused because the store\nwas busy, or because the id's last upgrade did not finish, leaves its row as it was.\n\n**Auth (derived from code):** Roles: System Manager\n\nSource: `apps/ffl_core/ffl_core/api/extensions.py:509`",
+        "description": "An install whose code never reached the registry has no row; an upgrade refused because the store\nwas busy, or because the id's last upgrade did not finish, leaves its row as it was.\n\n**Auth (derived from code):** Roles: System Manager\n\nSource: `apps/ffl_core/ffl_core/api/extensions.py:546`",
         "operationId": "ffl_core.api.extensions.upload_failure",
         "responses": {
           "200": {

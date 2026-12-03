@@ -16,7 +16,7 @@ from frappe.utils import cint
 
 from ffl_core.extensions import DOCTYPE, EXTENSIONS_DOC, clear_enabled_cache, effective
 from ffl_core.extensions.jobs import BUSY_STATES
-from ffl_core.extensions import updates
+from ffl_core.extensions import auto_update, updates
 from ffl_core.extensions.registry import check_compat, core_version, sync
 
 _ROW_FIELDS = (
@@ -77,6 +77,7 @@ def _payload() -> dict:
 		# Whether an update source is set up here (extensions/updates.source): the page's
 		# footer says "Update service not configured" when not.
 		"update_service": updates.source() is not None,
+		"auto_update": auto_update.enabled(),
 	}
 
 
@@ -87,7 +88,7 @@ def list_extensions():
 	Returns:
 	    dict: {"core_version": str, "extensions": [row...], "incompatible": int, "busy": int,
 	    "busy_states": [str], "restart": {"pending": dict | None, "done": dict | None},
-	    "update_service": bool}
+	    "update_service": bool, "auto_update": bool}
 	    — each row is a POS Extension with ``permissions`` / ``manifest``
 	    decoded, ``high_risk`` (the permissions the page paints red) and
 	    ``effective`` (bool: switched on AND installed here AND compatible —
@@ -96,6 +97,7 @@ def list_extensions():
 	    "requires_core"}: the newer version the update service offers).
 	    ``busy_states``: the job states that lock a row. ``update_service``: an
 	    update source is set up on this site (else no update is ever offered).
+	    ``auto_update``: the store's Auto-update switch (set_auto_update).
 	"""
 	frappe.only_for("System Manager")
 	return _payload()
@@ -119,6 +121,25 @@ def refresh():
 	payload["sync"] = summary
 	payload["updates"] = checked
 	return payload
+
+
+@frappe.whitelist(methods=["POST"])
+def set_auto_update(enabled: int | str):
+	"""Turn the store's extension Auto-update on or off.
+
+	On, the hourly job (ffl_core.extensions.auto_update.tick) installs each newer
+	version the update service offers that this POS can run, one at a time, new
+	permissions included, and tells the System Managers how each one went.
+
+	Args:
+	    enabled: 1 to turn on, 0 to turn off.
+
+	Returns:
+	    dict: {"auto_update": bool} — the switch as stored.
+	"""
+	frappe.only_for("System Manager")
+	frappe.db.set_single_value(*auto_update.SETTING, cint(enabled))
+	return {"auto_update": auto_update.enabled()}
 
 
 @frappe.whitelist(methods=["GET"])
@@ -190,6 +211,11 @@ def _refuse_while_busy() -> None:
 
 	if busy := pipeline_busy():
 		frappe.throw(busy, title=_("Busy"))
+
+
+def stage_job_id(app_id: str) -> str:
+	"""The RQ job id of an upload's staging job (one per extension: deduplicated)."""
+	return f"ext-stage:{app_id}"
 
 
 def _enqueue(doc, job: str, state: str) -> str:
@@ -420,6 +446,11 @@ def fetch_update(extension: str):
 	    plus ``source``: {"type": "update-service", "version"}.
 	"""
 	frappe.only_for("System Manager")
+	return fetch_offered_update(extension)
+
+
+def fetch_offered_update(extension: str) -> dict:
+	"""fetch_update without the role gate — the auto-update job's way in (extensions/auto_update.py)."""
 	import hashlib
 
 	from ffl_core.extensions.lint import MAX_ZIP_BYTES
@@ -487,6 +518,12 @@ def install_upload(sha256: str, confirm_id: str):
 	    removed, or the store is waiting to restart.
 	"""
 	frappe.only_for("System Manager")
+	return stage_inspected(sha256, confirm_id, user=frappe.session.user)
+
+
+def stage_inspected(sha256: str, confirm_id: str, *, user: str) -> dict:
+	"""install_upload without the role gate; ``user`` is who the install record names
+	(the auto-update job passes extensions.auto_update.BY)."""
 	from ffl_core.extensions.sideload import inspected
 
 	info = inspected(sha256)
@@ -501,7 +538,7 @@ def install_upload(sha256: str, confirm_id: str):
 	_refuse_while_busy()
 	mode = "upgrade" if upgrade else "install"
 	frappe.enqueue(f"ffl_core.extensions.sideload.{'stage_upgrade' if upgrade else 'stage'}", queue="long", timeout=1800,
-		job_id=f"ext-stage:{app_id}", deduplicate=True, sha256=sha256, app_id=app_id, user=frappe.session.user)
+		job_id=stage_job_id(app_id), deduplicate=True, sha256=sha256, app_id=app_id, user=user)
 	return {"extension": app_id, "job_state": "Staging", "mode": mode}
 
 
