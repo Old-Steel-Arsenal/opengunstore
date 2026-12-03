@@ -22,6 +22,10 @@ name: Build & push production image
 # Triggers:
 #   - PR to develop   -> light gate: api-docs + build only (image compiles, docs fresh; ~3 min).
 #                        Full tests on demand with the `ci:full` label. Draft PRs run nothing.
+#                        A PR that moves the framework pins (deploy/prod/frappe-refs.env or the
+#                        Dockerfile) runs tests + upgrade as if labelled ci:full + ci:upgrade
+#                        (framework-change), so what a new Frappe / ERPNext / CRM changes shows
+#                        on that PR, not first on the next release PR.
 #   - PR to main      -> full gate: api-docs + build + tests + upgrade smoke (the release PR).
 #                        From this repository (never a fork), the build also pushes its image
 #                        as candidate-<tree> after the smoke, and once EVERY gate of the run has
@@ -90,6 +94,31 @@ env:
   IMAGE: old-steel-arsenal/gunstore-pos
 
 jobs:
+  # Whether this PR moves the framework pins: then it runs the full suite and the upgrade
+  # regression (tests / upgrade below) and all-checks-pass requires them, as on a release PR.
+  # Fails closed: if the file list cannot be read, the job fails and so does all-checks-pass.
+  framework-change:
+    if: github.event_name == 'pull_request' && !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      pins: ${{ steps.files.outputs.pins }}
+    steps:
+      - name: Does the PR change deploy/prod/frappe-refs.env or deploy/prod/Dockerfile?
+        id: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          files="$(gh api "repos/$REPO/pulls/$PR/files" --paginate --jq '.[].filename')"
+          if grep -qxE 'deploy/prod/(frappe-refs\.env|Dockerfile)' <<<"$files"; then pins=true; else pins=false; fi
+          echo "pins=$pins" | tee -a "$GITHUB_OUTPUT"
+
   # App tests run in PARALLEL with the build — the image build doesn't need the
   # test result. `release` gates on both (needs: [tests, build]), so untested code
   # is never tagged.
@@ -100,8 +129,8 @@ jobs:
   # use_cache=true reuses a cached frappe+erpnext bench on this CD path; the
   # daily ci.yml run stays uncached so it keeps catching upstream drift.
   # Tests: every non-PR run except develop pushes (push main / dispatch — the release gate), PRs
-  # to main (the release PR), and any PR labelled `ci:full`. Plain develop PRs
-  # skip them — see the header.
+  # to main (the release PR), any PR labelled `ci:full`, and any PR that moves the framework
+  # pins (framework-change). Plain develop PRs skip them — see the header.
   # No extension leg here: first-party extensions are tested by the maintainers' deployment
   # pipeline, which calls this repo's _app-tests.yml with its own list and token
   # (inputs documented in _app-tests.yml; docs/extensions/testing.md, "First-party extensions").
@@ -110,13 +139,14 @@ jobs:
   # its bench and site. One self-hosted runner with 10 workers needs no shards.
   # A push to main that reuses a release PR's tested image (reuse-image) skips it.
   tests:
-    needs: [reuse-image]
+    needs: [reuse-image, framework-change]
     if: >-
       !cancelled() && needs.reuse-image.outputs.hit != 'true'
       && ((github.event_name != 'pull_request' && github.ref_name != 'develop')
           || (!github.event.pull_request.draft
               && (github.event.pull_request.base.ref == 'main'
-                  || contains(github.event.pull_request.labels.*.name, 'ci:full'))))
+                  || contains(github.event.pull_request.labels.*.name, 'ci:full')
+                  || needs.framework-change.outputs.pins == 'true')))
     uses: ./.github/workflows/_app-tests.yml
     with:
       use_cache: true
@@ -128,18 +158,20 @@ jobs:
       runner: ${{ ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNS_ON_TEST) || '"ubuntu-latest"' }}
       timeout_minutes: ${{ ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNS_ON_TEST) && 30 || 90 }}
 
-  # Upgrade regression on the release PR, and on a PR labelled `ci:upgrade`
-  # (e.g. one that adds a patch): the site is built on the PR's base — for a
+  # Upgrade regression on the release PR, on a PR labelled `ci:upgrade`
+  # (e.g. one that adds a patch), and on a PR that moves the framework pins (framework-change): the site is built on the PR's base — for a
   # release PR that is main, exactly what prod runs — then migrated to this
   # PR's head. The migrate is the check fresh-site tests cannot make; after it,
   # a smoke set of end-to-end modules proves the upgraded site still works. The
   # whole suite on an upgraded (and data-filled) site runs nightly (ci.yml).
   upgrade:
     name: upgrade from base
+    needs: [framework-change]
     if: >-
-      github.event_name == 'pull_request' && !github.event.pull_request.draft
+      !cancelled() && github.event_name == 'pull_request' && !github.event.pull_request.draft
       && (github.event.pull_request.base.ref == 'main'
-          || contains(github.event.pull_request.labels.*.name, 'ci:upgrade'))
+          || contains(github.event.pull_request.labels.*.name, 'ci:upgrade')
+          || needs.framework-change.outputs.pins == 'true')
     uses: ./.github/workflows/_app-tests.yml
     with:
       use_cache: true
@@ -413,6 +445,7 @@ jobs:
           deploy/prod/tests/test_prune_images.sh
           deploy/prod/tests/test_install_new_apps.sh
           deploy/prod/tests/test_roll_backend.sh
+          deploy/prod/tests/test_extensions_loaded.sh
 
       # A release PR's image (into main, from this repository; a fork's token cannot push) goes up
       # as candidate-<tree>: no deploy reads candidate-*, and it becomes tested-<tree> only
@@ -614,7 +647,7 @@ jobs:
   #   draft-time result can never be a skipped pass sitting on the commit.
   all-checks-pass:
     name: ${{ github.event_name == 'pull_request' && 'all-checks-pass' || format('all-checks-pass ({0})', github.event_name) }}
-    needs: [api-docs-freshness, build, release-version, tests, upgrade, reuse-image, stamp-tested]
+    needs: [api-docs-freshness, build, release-version, tests, upgrade, reuse-image, stamp-tested, framework-change]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -629,6 +662,8 @@ jobs:
           # means the gate condition broke, not that the tests passed. (GitHub
           # counts a skipped required job as passing, so this is the only guard.)
           TESTS_REQUIRED: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' }}
+          # A PR that moves the framework pins must run tests and upgrade (framework-change).
+          PINS: ${{ needs.framework-change.outputs.pins == 'true' }}
           DRAFT: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
           # A push to main that reused the release PR's tested image skips build and tests.
           REUSED: ${{ github.event_name == 'push' && needs.reuse-image.outputs.hit == 'true' }}

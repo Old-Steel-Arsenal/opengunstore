@@ -12,7 +12,7 @@ Some things happen without anyone clicking. Every job below runs on the server's
 | 23:00 daily | Automatic register close |
 | 00:05 daily | GunBroker sale-window price sweep |
 | Daily | Membership close-out, FastBound push and delete retries, FastBound list refresh, stuck-record digest, GunBroker audit, item quantity self-heal, sale price refresh, abandoned 4473 alert, pending-orders digest, card charge check, Sports South credit poll, extension update check |
-| Hourly | Stale trade-in draft alert, signed 4473 PDF copies, GunBroker listing sweep, distributor invoice pull, storage location sweep |
+| Hourly | Stale trade-in draft alert, signed 4473 PDF copies, GunBroker listing sweep, distributor invoice pull, storage location sweep, extension auto-update (when on) |
 | Every 30 minutes | Distributor order poll |
 | Every 15 minutes | Register consolidation safety net, feed staleness watchdog, category mirror, local catalog sync, GunBroker order poll, GunBroker end-listing confirmation, auction bid watch |
 | Every 10 minutes | GunBroker tracking poll, CRM spam folder check, CRM sent mail read |
@@ -139,6 +139,12 @@ Every two hours, five jobs share one tick:
 ## Extension updates
 
 **Daily.** The POS asks the update service which newer versions of its extensions exist, so the Extensions page can offer **Update**. It installs nothing.
+
+**Hourly, with Auto-update on.** The **Auto-update** switch next to the tabs on the Extensions page starts off, and only a System Manager can turn it on. On, the POS asks every hour and installs each newer version it can run, one extension at a time, with any new permissions the version asks for. A version that needs a newer POS is never installed.
+
+Every System Manager gets a notification for each update: the extension, the old and new versions, and its new permissions, high-risk ones marked. The card's **Installed** line says `auto-update`.
+
+A version that fails raises a task on the extension instead and is not tried again. Update it with **Update** once the cause is fixed, or wait for a newer version.
 
 ## Where alerts land
 

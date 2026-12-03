@@ -580,6 +580,47 @@ class SaleGate(_Base):
 				si.set(k, v)
 			agreements.refuse_missing_required(si)
 
+	def test_a_reship_of_a_gun_bought_online_is_reminded_not_refused(self):
+		"""The receiving dealer refused a web-order gun, it came back, and the store sends it
+		again on a counter invoice: no agreement is asked, the clerk is reminded."""
+		if not frappe.db.has_column("Sales Invoice", "woo_online_order"):
+			self.skipTest("no channel invoice field without ffl_woo_sync")
+		serial = _uniq("RESHIP")
+		web = _sales_invoice(self.cust.name)
+		web.items[0].serial_no = serial
+		web.insert()
+		# The mirror invoice of a paid web order (the order record itself is not needed here).
+		frappe.db.set_value("Sales Invoice", web.name, {"docstatus": 1, "woo_online_order": "WOO-RESHIP"})
+		self.assertEqual(agreements._channel_resold_serials(self.cust.name, [{"item_code": "x", "serial_no": serial}]),
+			{serial: web.name})
+
+		reship = self.invoice()
+		reship.items[0].serial_no = serial
+		reship.items[0].rate = 10
+		with self.assertRaises(agreements.AgreementRequired):   # paid for again (refund, buy-back): a new sale
+			agreements.refuse_missing_required(reship)
+		reship.items[0].rate = 0   # the re-ship goes out free
+		frame = len(frappe.local.message_log or [])
+		agreements.refuse_missing_required(reship)   # not refused
+		agreements.refuse_missing_required(frappe._dict(reship.as_dict(), woo_online_order="WOO-2"))   # a mirror: silent
+		self.assertIn(serial, str((frappe.local.message_log or [])[frame:]))
+		self.assertEqual(agreements.missing_requirements(reship), [])
+
+		self.assertEqual(agreements._channel_resold_serials(_customer().name, reship.items), {})   # another buyer
+		other = self.invoice()
+		other.items[0].serial_no = _uniq("NEW")
+		other.items[0].rate = 0
+		with self.assertRaises(agreements.AgreementRequired):   # a new gun is still gated
+			agreements.refuse_missing_required(other)
+
+		ret = frappe.get_doc({"doctype": "Sales Invoice", "company": web.company, "customer": self.cust.name,
+			"is_return": 1, "return_against": web.name, "items": [{"item_code": web.items[0].item_code, "qty": -1, "rate": 10}]})
+		ret.flags.ignore_permissions = True
+		ret.insert()
+		frappe.db.set_value("Sales Invoice", ret.name, "docstatus", 1)
+		with self.assertRaises(agreements.AgreementRequired):   # refunded online: a new sale again
+			agreements.refuse_missing_required(reship)
+
 	def test_switched_off_template_is_not_required(self):
 		frappe.db.set_value("Agreement Template", self.tpl.name, "active", 0)
 		agreements.refuse_missing_required(self.invoice())

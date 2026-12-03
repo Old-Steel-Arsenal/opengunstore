@@ -46,7 +46,8 @@ An **Agreement Template** holds the text (a range waiver, a rental agreement); a
   Agreements at Sale (on by default) switches the whole sale gate off. :func:`refuse_missing_required`
   refuses to submit a counter sale (POS Invoice / Sales Invoice) until the customer
   has signed them. Returns, POS consolidation invoices and web / GunBroker sales
-  booked after the fact are left alone. A counter order (``manual_order.create_order``)
+  booked after the fact are left alone, and so is a re-ship of a gun the customer already
+  bought on one and is sent again free (:func:`_channel_resold_serials`: a reminder, not a refusal). A counter order (``manual_order.create_order``)
   is booked unsigned instead: the links are emailed (:func:`email_sale_agreements`)
   and its Dispose on Pending Order waits for the signatures.
 """
@@ -67,7 +68,7 @@ from frappe.utils import add_days, cint, escape_html, flt, fmt_money, formatdate
 	getdate, now_datetime, nowdate, split_emails, strip_html
 from frappe.utils.html_utils import sanitize_html
 
-from ffl_core.compliance.channel_invoice import is_channel_mirrored_invoice
+from ffl_core.compliance.channel_invoice import CHANNEL_INVOICE_FIELDS, is_channel_mirrored_invoice
 from ffl_core.roles import COUNTER_ROLES, CUSTOMER_MANAGER_ROLES
 from ffl_core.store_identity import company_brand
 from ffl_core.utils import atomic, commit, guest_job_elevated, set_file_privacy, single_flag
@@ -341,6 +342,26 @@ def _transfer_serials(rows) -> set[str]:
 	return {name for name, wh, flagged in found if (wh and wh in whs) or (not wh and flagged)}
 
 
+def _channel_resold_serials(customer: str | None, rows) -> dict[str, str]:
+	"""The serials on *rows* sent again, free, to a customer who already bought them on a web or
+	GunBroker order: {serial: that order's invoice}. That is a re-ship (the receiving dealer
+	refused the gun and it came back), not a new sale, so no agreement is asked for it; the
+	gate reminds instead (:func:`refuse_missing_required`). Only a $0 line counts: a customer
+	who pays for the gun again (after a refund, or buying back a gun they traded in) is making a
+	new sale. A channel sale returned on a credit note does not count either."""
+	serials = {s for r in rows or [] if r.get("item_code") and not flt(r.get("rate")) for s in _row_serials(r)}
+	fields = [f for f in CHANNEL_INVOICE_FIELDS if frappe.db.has_column("Sales Invoice", f)]
+	if not customer or not serials or not fields:
+		return {}
+	channel = " or ".join(f"ifnull(si.`{f}`, '') != ''" for f in fields)
+	found = frappe.db.sql(f"""select si.name, sii.serial_no from `tabSales Invoice Item` sii
+		join `tabSales Invoice` si on si.name = sii.parent
+		where si.docstatus = 1 and si.is_return = 0 and si.customer = %(c)s and ({channel})
+		and not exists (select 1 from `tabSales Invoice` r where r.return_against = si.name and r.docstatus = 1)""",
+		{"c": customer})
+	return {s: name for name, text in found for s in _row_serials({"serial_no": text}) if s in serials}
+
+
 def sale_agreements_enforced() -> bool:
 	"""FFL Settings › Require Agreements at Sale (on unless a store turned it off).
 	Only the sale gate: requesting, signing, paper copies, Per document agreements and
@@ -373,6 +394,8 @@ def sale_requirements(doc, transfer: set[str] | None = None) -> list[dict]:
 		return []
 	if transfer is None:
 		transfer = _transfer_serials(doc.get("items"))
+	# A re-ship of a gun this customer already bought online is treated like a transfer gun.
+	transfer = transfer | set(_channel_resold_serials(doc.get("customer"), doc.get("items")))
 	rows = [r for r in doc.get("items") or [] if r.get("item_code")
 		and not (_row_serials(r) and set(_row_serials(r)) <= transfer)]
 	# An FFL dealer buying wholesale is not who a store-wide waiver or a retail buyer's
@@ -509,11 +532,17 @@ def refuse_missing_required(doc, method=None) -> None:
 	customer = doc.get("customer")
 	if not customer or doc.get("is_return") or doc.get("is_consolidated"):
 		return
-	if doc.flags.get("ffl_defer_agreements"):
-		return
 	if frappe.flags.in_import or frappe.flags.in_patch or frappe.flags.in_migrate:
 		return
 	if is_channel_mirrored_invoice(doc):
+		return
+	resold = _channel_resold_serials(customer, doc.get("items"))
+	if resold:
+		frappe.msgprint(_("Re-ship: {0} already bought on {1}, so no agreement is asked for it.").format(
+			", ".join(frappe.bold(escape_html(s)) for s in resold),
+			", ".join(escape_html(n) for n in sorted(set(resold.values())))),
+			alert=True, indicator="orange")
+	if doc.flags.get("ffl_defer_agreements"):
 		return
 	missing = missing_requirements(doc)
 	if not missing:
