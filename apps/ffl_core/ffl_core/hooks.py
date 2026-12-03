@@ -196,6 +196,9 @@ app_include_js = [
 	# Recent Orders › Work Orders: open gunsmith jobs and their Complete (ffl.gunsmithRegister in the
 	# bundle above); needs ffl.installClassHook from pos_tender_guard.js above.
 	_hashed("js/pos_work_orders.js"),
+	# Several draft tickets paid one after another (route options ffl_pos_queue / ffl_return_route);
+	# pure, Node-tested; the bundle's takeRouteJob drives it.
+	_hashed("js/pos_ticket_queue.js"),
 	# Cart "Charge exactly" row (tax-inclusive total → line rates); needs pos_tender_guard.js above.
 	_hashed("js/pos_charge_exactly.js"),
 	# Recent Orders draft chips (paid / entered / 4473); needs pos_tender_guard.js above.

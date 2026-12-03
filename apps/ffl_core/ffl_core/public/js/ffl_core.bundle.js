@@ -1675,26 +1675,42 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 	// in the URL — dropped once read, so a reload does not run them again):
 	// {ffl_work_order, ffl_work_order_action: 'complete' | 'refund'} — the Desk form's Pick up;
 	// {ffl_pos_invoice} — a draft ticket a page or an extension built (pos_ticket.open_ticket),
-	// opened in the cart as Recent Orders › Draft would;
+	// opened in the cart as Recent Orders › Draft would; with {ffl_pos_queue, ffl_return_route}
+	// more drafts follow it, each opened by New Order after a checkout, then back (pos_ticket_queue.js);
 	// {ffl_crm_deal} — a CRM sell request's Receive gun: the Trade-in dialog filled from the deal.
+	let ticketQueue = null;   // the drafts being paid one after another, while the clerk stays here
 	function takeRouteJob() {
 		const ro = frappe.route_options;
 		if (!ro || !(ro.ffl_work_order || ro.ffl_pos_invoice || ro.ffl_crm_deal)) return;
+		ticketQueue = ro.ffl_pos_invoice && window.ffl && ffl.ticketQueue ? ffl.ticketQueue.fromRoute(ro) : null;
 		const job = ro.ffl_pos_invoice ? { ticket: String(ro.ffl_pos_invoice) }
 			: ro.ffl_crm_deal ? { deal: String(ro.ffl_crm_deal) }
 			: { name: ro.ffl_work_order, action: ro.ffl_work_order_action };
 		frappe.route_options = null;
 		if (/ffl_work_order|ffl_pos_invoice|ffl_crm_deal/.test(location.search)) history.replaceState(history.state, '', location.pathname + location.hash);
-		// The register may still be opening (POS Opening Entry dialog, first load).
-		(function whenReady(left) {
+		// The register may still be opening (POS Opening Entry dialog, first load), or building itself
+		// again: coming back to it, ERPNext empties the page and makes a new app and a new empty sale
+		// (point_of_sale.js refresh → make_app). The job waits for the app on the page, not frozen.
+		setTimeout(function whenReady(left) {
 			const pos = window.cur_pos;
 			if (!isPosRoute()) return;   // the clerk left the register: the job goes with them
-			if (pos && pos.frm && pos.cart && pos.recent_order_list) return runRouteJob(job);
+			const onPage = pos && pos.$components_wrapper && document.body.contains(pos.$components_wrapper[0]);
+			if (onPage && !frappe.dom.freeze_count && pos.frm && pos.cart && pos.recent_order_list) {
+				if (ticketQueue) hookTicketQueue(pos);
+				return runRouteJob(job);
+			}
 			if (left > 0) setTimeout(() => whenReady(left - 1), 500);
-		})(240);
+		}, 300, 240);
 	}
 	async function runRouteJob(job) {
-		if (job.ticket) return openRouteTicket(job.ticket);
+		if (job.ticket) {
+			const ok = await openRouteTicket(job.ticket);
+			if (!ok && ticketQueue) return nextQueuedTicket(window.cur_pos);   // paid already: on to the next
+			if (ticketQueue && ticketQueue.tickets.length > 1) {
+				frappe.show_alert({ indicator: 'blue', message: __('Ticket {0} of {1}', [1, ticketQueue.tickets.length]) }, 5);
+			}
+			return ok;
+		}
 		if (job.deal) {
 			const r = await frappe.call({ method: 'ffl_core.api.crm.sell_gun_intake', args: { deal: job.deal } });
 			return r && r.message ? openTradeInDialog(r.message) : false;
@@ -1715,6 +1731,51 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 		} catch (e) { /* not readable = not opened; the notice below says so */ }
 		if (status === 0 || status === '0') return openInRegister(name);
 		frappe.show_alert({ indicator: 'orange', message: __('{0} is not an open ticket.', [name]) });
+		return false;
+	}
+
+	// After a queued ticket's checkout the summary's New Order says what it does next, and does it.
+	function hookTicketQueue(pos) {
+		const summary = pos.order_summary;
+		if (!summary || summary.__fflTicketQueue) return;
+		summary.__fflTicketQueue = true;
+		const load = summary.load_summary_of;
+		summary.load_summary_of = function (doc, afterSubmission) {
+			const out = load.apply(this, arguments);
+			const step = afterSubmission && doc && ffl.ticketQueue.after(ticketQueue, doc.name);
+			if (step) {
+				this.$summary_btns.find('.new-btn').text(step.next
+					? __('Next ticket ({0} of {1})', [step.n, step.of]) : __('Done'));
+			}
+			return out;
+		};
+		const newOrder = summary.events.new_order;
+		summary.events.new_order = function () {
+			const doc = pos.frm && pos.frm.doc;
+			const step = doc && doc.docstatus === 1 && ffl.ticketQueue.after(ticketQueue, doc.name);
+			if (!step) return newOrder.apply(this, arguments);
+			return nextQueuedTicket(pos);
+		};
+	}
+	// The queue's next draft still open; none left: back to the page that sent them.
+	async function nextQueuedTicket(pos) {
+		while (ticketQueue && ticketQueue.at + 1 < ticketQueue.tickets.length) {
+			ticketQueue.at += 1;
+			const name = ticketQueue.tickets[ticketQueue.at];
+			if (await openRouteTicket(name)) {
+				frappe.show_alert({ indicator: 'blue', message: __('Ticket {0} of {1}',
+					[ticketQueue.at + 1, ticketQueue.tickets.length]) }, 5);
+				return true;
+			}
+		}
+		const back = ticketQueue && ticketQueue.back;
+		ticketQueue = null;
+		frappe.show_alert({ indicator: 'green', message: __('All tickets paid') }, 5);
+		if (back) return frappe.set_route(back);
+		if (pos && typeof pos.make_new_invoice === 'function') {
+			await pos.make_new_invoice();
+			if (typeof pos.toggle_components === 'function') pos.toggle_components(true);
+		}
 		return false;
 	}
 
@@ -1810,6 +1871,7 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 		// because Frappe Desk is a SPA and route changes don't reload scripts.
 		frappe.router && frappe.router.on('change', () => {
 			if (isPosRoute()) { startObserver(); takeRouteJob(); }
+			else ticketQueue = null;   // the clerk left the register: the queue goes with them
 		});
 		if (isPosRoute()) { startObserver(); takeRouteJob(); }
 		injectPosTouchStyles();
