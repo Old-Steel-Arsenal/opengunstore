@@ -21,11 +21,11 @@ Show the credit note and refund payment Resolve Refund would book, without booki
 | `fee` | — | no | `None` | GunBroker only: marketplace service fee refunded to the buyer. |
 | `refund_reference` | string | no | `''` | GunBroker only: refund check number. |
 
-**Returns:** {"sales_invoice", "channel" ("woo" | "gunbroker"), "editable" (whether goods / shipping / tax / fee may be entered), "posting_date", "lines": [{"label", "account", "amount"}] (goods first), "total", "payment": {"account", "amount", "posting_date", "reference"} or None, "notes": [str]}.
+**Returns:** {"sales_invoice", "channel" ("woo" | "gunbroker"), "manual" (true when the refund cannot be split onto this unit: make the credit note by hand and pass it as credit_note; the reason is in notes), "editable" (whether goods / shipping / tax / fee may be entered), "posting_date", "lines": [{"label", "account", "amount"}] (goods first), "total", "payment": {"account", "amount", "posting_date", "reference"} or None, "notes": [str]}.
 
 **Permissions:** Managers only.
 
-<sub>`apps/ffl_core/ffl_core/api/return_in_transit.py:313`</sub>
+<sub>`apps/ffl_core/ffl_core/api/return_in_transit.py:318`</sub>
 
 ## `reship_returned_unit`
 
@@ -45,7 +45,7 @@ Book a replacement disposition for one returned marketplace serial.
 
 **Permissions:** Managers only.
 
-<sub>`apps/ffl_core/ffl_core/api/return_in_transit.py:168`</sub>
+<sub>`apps/ffl_core/ffl_core/api/return_in_transit.py:173`</sub>
 
 ## `resolve_returned_unit_refund`
 
@@ -78,7 +78,7 @@ credit note already submitted by hand is checked and used instead.
 
 **Permissions:** Managers only.
 
-<sub>`apps/ffl_core/ffl_core/api/return_in_transit.py:230`</sub>
+<sub>`apps/ffl_core/ffl_core/api/return_in_transit.py:235`</sub>
 
 ## `return_in_transit`
 
@@ -103,7 +103,7 @@ Material Issue, with remarks naming both. The issue itself stays submitted.
 
 **Permissions:** Managers only.
 
-<sub>`apps/ffl_core/ffl_core/api/return_in_transit.py:86`</sub>
+<sub>`apps/ffl_core/ffl_core/api/return_in_transit.py:91`</sub>
 
 ## `returned_unit_invoice`
 
@@ -121,4 +121,4 @@ Find the current revenue invoice to credit for a returned marketplace unit.
 
 **Permissions:** Managers only.
 
-<sub>`apps/ffl_core/ffl_core/api/return_in_transit.py:365`</sub>
+<sub>`apps/ffl_core/ffl_core/api/return_in_transit.py:381`</sub>

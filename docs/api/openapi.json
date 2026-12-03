@@ -14946,11 +14946,11 @@
           "ffl_core"
         ],
         "summary": "Show the credit note and refund payment Resolve Refund would book, without booking.",
-        "description": "**Auth (derived from code):** Roles: Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Managers only.\n\nSource: `apps/ffl_core/ffl_core/api/return_in_transit.py:313`",
+        "description": "**Auth (derived from code):** Roles: Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Managers only.\n\nSource: `apps/ffl_core/ffl_core/api/return_in_transit.py:318`",
         "operationId": "ffl_core.api.return_in_transit.preview_returned_unit_refund",
         "responses": {
           "200": {
-            "description": "{\"sales_invoice\", \"channel\" (\"woo\" | \"gunbroker\"), \"editable\" (whether goods / shipping / tax / fee may be entered), \"posting_date\", \"lines\": [{\"label\", \"account\", \"amount\"}] (goods first), \"total\", \"payment\": {\"account\", \"amount\", \"posting_date\", \"reference\"} or None, \"notes\": [str]}.",
+            "description": "{\"sales_invoice\", \"channel\" (\"woo\" | \"gunbroker\"), \"manual\" (true when the refund cannot be split onto this unit: make the credit note by hand and pass it as credit_note; the reason is in notes), \"editable\" (whether goods / shipping / tax / fee may be entered), \"posting_date\", \"lines\": [{\"label\", \"account\", \"amount\"}] (goods first), \"total\", \"payment\": {\"account\", \"amount\", \"posting_date\", \"reference\"} or None, \"notes\": [str]}.",
             "content": {
               "application/json": {
                 "schema": {
@@ -15032,7 +15032,7 @@
           "ffl_core"
         ],
         "summary": "Book a replacement disposition for one returned marketplace serial.",
-        "description": "**Auth (derived from code):** Roles: Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Managers only.\n\nSource: `apps/ffl_core/ffl_core/api/return_in_transit.py:168`",
+        "description": "**Auth (derived from code):** Roles: Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Managers only.\n\nSource: `apps/ffl_core/ffl_core/api/return_in_transit.py:173`",
         "operationId": "ffl_core.api.return_in_transit.reship_returned_unit",
         "responses": {
           "200": {
@@ -15090,7 +15090,7 @@
           "ffl_core"
         ],
         "summary": "Book the refund for a returned marketplace serial and release it.",
-        "description": "Without credit_note the credit note is built and submitted here, from the\nchannel's refund (preview_returned_unit_refund shows the same figures), and the\nrefund payment is booked against it: a web order's from Woo Clearing on the\nrefund date; a GunBroker order's from the check deposit account when\nrefund_reference (the refund check number) is given. With credit_note, a\ncredit note already submitted by hand is checked and used instead.\n\n**Auth (derived from code):** Roles: Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Managers only.\n\nSource: `apps/ffl_core/ffl_core/api/return_in_transit.py:230`",
+        "description": "Without credit_note the credit note is built and submitted here, from the\nchannel's refund (preview_returned_unit_refund shows the same figures), and the\nrefund payment is booked against it: a web order's from Woo Clearing on the\nrefund date; a GunBroker order's from the check deposit account when\nrefund_reference (the refund check number) is given. With credit_note, a\ncredit note already submitted by hand is checked and used instead.\n\n**Auth (derived from code):** Roles: Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Managers only.\n\nSource: `apps/ffl_core/ffl_core/api/return_in_transit.py:235`",
         "operationId": "ffl_core.api.return_in_transit.resolve_returned_unit_refund",
         "responses": {
           "200": {
@@ -15160,7 +15160,7 @@
           "ffl_core"
         ],
         "summary": "Undo a shipped transfer the carrier returned: cancel the disposition, receive the gun back.",
-        "description": "The FFL Disposition is cancelled (its on_cancel deletes the FastBound record and\nundisposes the item) and a Material Receipt dated today brings the gun back into\nthe warehouse it left, at the value and offset account of the disposition's\nMaterial Issue, with remarks naming both. The issue itself stays submitted.\n\n**Auth (derived from code):** Roles: Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Managers only.\n\nSource: `apps/ffl_core/ffl_core/api/return_in_transit.py:86`",
+        "description": "The FFL Disposition is cancelled (its on_cancel deletes the FastBound record and\nundisposes the item) and a Material Receipt dated today brings the gun back into\nthe warehouse it left, at the value and offset account of the disposition's\nMaterial Issue, with remarks naming both. The issue itself stays submitted.\n\n**Auth (derived from code):** Roles: Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Managers only.\n\nSource: `apps/ffl_core/ffl_core/api/return_in_transit.py:91`",
         "operationId": "ffl_core.api.return_in_transit.return_in_transit",
         "responses": {
           "200": {
@@ -15208,7 +15208,7 @@
           "ffl_core"
         ],
         "summary": "Find the current revenue invoice to credit for a returned marketplace unit.",
-        "description": "**Auth (derived from code):** Roles: Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Managers only.\n\nSource: `apps/ffl_core/ffl_core/api/return_in_transit.py:365`",
+        "description": "**Auth (derived from code):** Roles: Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Managers only.\n\nSource: `apps/ffl_core/ffl_core/api/return_in_transit.py:381`",
         "operationId": "ffl_core.api.return_in_transit.returned_unit_invoice",
         "responses": {
           "200": {

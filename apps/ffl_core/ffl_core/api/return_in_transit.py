@@ -48,6 +48,11 @@ from ffl_core.serials import serials_for_line
 # 4473 sales never travel.
 SHIPPED_TYPES = frozenset({"FFL Transfer", "Dealer Transfer", "Return"})
 
+class ManualCreditRequired(frappe.ValidationError):
+	"""The channel's refund cannot be split onto this unit: the manager makes the
+	credit note by hand and resolves the return with it."""
+
+
 class ChannelOrder(NamedTuple):
 	doctype: str
 	reserved_field: str
@@ -323,7 +328,9 @@ def preview_returned_unit_refund(disposition: str, goods=None, shipping=None, ta
 	    refund_reference: GunBroker only: refund check number.
 
 	Returns:
-	    {"sales_invoice", "channel" ("woo" | "gunbroker"), "editable" (whether
+	    {"sales_invoice", "channel" ("woo" | "gunbroker"), "manual" (true when the
+	    refund cannot be split onto this unit: make the credit note by hand and pass
+	    it as credit_note; the reason is in notes), "editable" (whether
 	    goods / shipping / tax / fee may be entered), "posting_date", "lines":
 	    [{"label", "account", "amount"}] (goods first), "total", "payment":
 	    {"account", "amount", "posting_date", "reference"} or None, "notes": [str]}.
@@ -343,8 +350,17 @@ def preview_returned_unit_refund(disposition: str, goods=None, shipping=None, ta
 	invoice = _require_revenue_invoice(link, order.name)
 	frappe.has_permission("Sales Invoice", "read", doc=invoice, throw=True)
 	original = frappe.get_doc("Sales Invoice", invoice)
-	plan = _refund_plan(doc, link, order, original, goods=goods, shipping=shipping, tax=tax, fee=fee,
-		refund_reference=refund_reference)
+	if not _has_serial_line(original, doc, 1):
+		frappe.throw(_("Invoice {0} does not name serial {1} on the matching item line.").format(
+			invoice, doc.serial))
+	try:
+		plan = _refund_plan(doc, link, order, original, goods=goods, shipping=shipping, tax=tax, fee=fee,
+			refund_reference=refund_reference)
+	except ManualCreditRequired as e:
+		frappe.clear_messages()
+		return {"sales_invoice": invoice, "channel": "woo" if link == "woo_online_order" else "gunbroker",
+			"manual": True, "editable": False, "posting_date": None, "lines": [], "total": None,
+			"payment": None, "notes": [str(e)]}
 	credit = _build_credit(original, doc, plan)
 	_check_credits(link, order, original, _credits_against(original, credit))
 	lines = [{"label": _("Goods"), "account": None, "amount": plan["goods"]}] + [
@@ -513,8 +529,8 @@ def _money(value, label: str):
 	if value in (None, ""):
 		return None
 	try:
-		amount = flt(value, 2)
-	except (TypeError, ValueError):
+		amount = flt(float(str(value).replace(",", "").replace("$", "").strip()), 2)
+	except ValueError:
 		frappe.throw(_("{0} must be an amount.").format(label))
 	if amount < 0:
 		frappe.throw(_("{0} cannot be negative.").format(label))

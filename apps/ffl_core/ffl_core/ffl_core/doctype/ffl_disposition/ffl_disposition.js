@@ -254,9 +254,15 @@ function _openDispositionRefund(frm, order) {
 			const escape = frappe.utils.escape_html;
 			const invoiceLink = frappe.utils.get_form_link('Sales Invoice', plan.sales_invoice,
 				true, escape(plan.sales_invoice));
-			const fields = [{fieldtype: 'HTML', options: __('Credit note against {0}, dated {1}', [
-				invoiceLink, frappe.datetime.str_to_user(plan.posting_date)])}];
-			if (plan.editable) {
+			const fields = [{fieldtype: 'HTML', options: plan.manual
+				? __('Credit note against {0}', [invoiceLink])
+				: __('Credit note against {0}, dated {1}', [invoiceLink, frappe.datetime.str_to_user(plan.posting_date)])}];
+			if (plan.manual) {
+				fields.push({fieldtype: 'Link', options: 'Sales Invoice', fieldname: 'credit_note',
+					label: __('Credit Note'), reqd: 1, get_query: () => ({filters: {
+						docstatus: 1, is_return: 1, update_stock: 0, return_against: plan.sales_invoice,
+					}})});
+			} else if (plan.editable) {
 				const amount = (label) => (plan.lines.find((l) => l.label === label) || {}).amount;
 				fields.push(
 					{fieldtype: 'Currency', fieldname: 'goods', label: __('Goods'), default: amount(__('Goods')), reqd: 1},

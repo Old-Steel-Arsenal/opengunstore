@@ -114,10 +114,18 @@ def refund_plan(order, doc, original, prior: list, entered: dict, reference: str
 	never credited twice. Tax and freight come from the refund breakdown; without a
 	read breakdown everything is goods, the same rule the automatic reconcile uses.
 
-	When the gap is more than this unit sold for (two returned guns refunded at
-	once, or a refund that also covered another line), this credit takes the unit's
-	goods and its share of the tax; the rest stays for the next unit's credit."""
-	from ffl_core.api.return_in_transit import open_posting_date, remaining_charges, unit_net
+	When the gap is more than this unit sold for and another returned unit of the
+	order is still waiting (two returned guns refunded at once), this credit takes
+	the unit's goods and its share of the tax; the rest stays for the next unit's
+	credit. Otherwise (the refund also covered another line, or its breakdown was
+	not read) the split is unknown and the credit note must be made by hand."""
+	from ffl_core.api.return_in_transit import (
+		ManualCreditRequired,
+		open_posting_date,
+		remaining_charges,
+		unit_net,
+		unresolved_return_serials,
+	)
 	from ffl_core.setup.shipping_charge import shipping_account_name
 	from ffl_woo_sync.woocommerce.refunds import target_net
 	from ffl_woo_sync.woocommerce.revenue import _sales_tax_account
@@ -136,7 +144,8 @@ def refund_plan(order, doc, original, prior: list, entered: dict, reference: str
 	gap = flt(booked_total - target_net(order), 2)
 	left = remaining_charges(original, prior)
 	tax = ship = 0.0
-	if all(r.get("breakdown_status") == "Fetched" for r in (order.refunds or [])):
+	breakdown_read = all(r.get("breakdown_status") == "Fetched" for r in (order.refunds or []))
+	if breakdown_read:
 		tax_refunded, ship_refunded = refund_split(order) or (0.0, 0.0)
 		if left.get(tax_account):
 			tax = max(0.0, flt(left[tax_account] - max(0.0, flt(order.total_tax) - tax_refunded), 2))
@@ -146,6 +155,12 @@ def refund_plan(order, doc, original, prior: list, entered: dict, reference: str
 	notes = []
 	cap = unit_net(original, doc)
 	if goods > cap + 0.005:
+		others = unresolved_return_serials("woo_online_order", order.name) - {doc.serial}
+		if not breakdown_read or not others:
+			frappe.throw(_("WooCommerce refunded {0} on web order {1}, more than serial {2} sold for ({3}) with "
+				"its tax and freight, and no other returned unit is waiting for the rest. Make the credit note "
+				"by hand and select it here.").format(flt(gap, 2), order.name, doc.serial, cap),
+				ManualCreditRequired, title=_("Refund Needs a Hand-Made Credit Note"))
 		share = cap / goods
 		notes.append(_("WooCommerce refunded {0} more than this unit; it stays for the next credit note.").format(
 			flt(gap - cap - tax * share, 2)))

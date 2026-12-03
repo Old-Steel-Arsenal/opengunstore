@@ -115,7 +115,8 @@ def refund_plan(order, doc, original, prior: list, entered: dict, reference: str
 		"labels": {a: labels[k] for a, k in kinds.items()}, "posting_date": posting_date, "editable": True,
 		"notes": [] if reference else [_("Enter the refund check number to record the refund payment now.")],
 		"payment": {"mode": mode, "posting_date": posting_date, "reference": reference,
-			"remarks": _("{0} refund, check {1}.").format(label, reference)} if reference else None,
+			"remarks": (_("{0} refund, check {1}.") if mode == MODE_CHECK else _("{0} refund, {1}.")).format(
+				label, reference)} if reference else None,
 	}
 
 

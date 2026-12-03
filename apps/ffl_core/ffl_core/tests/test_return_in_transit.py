@@ -580,6 +580,21 @@ class TestRefundBookedForTheManager(ReturnInTransitFixtures):
 		self.assertEqual({l["account"]: l["amount"] for l in preview["lines"]},
 			{None: 1000.0, tax_account: 82.5})
 
+	def test_a_web_refund_with_an_unread_breakdown_asks_for_a_hand_made_credit(self):
+		link = "woo_online_order"
+		disp, order = self._channel_shipment(link)
+		tax_account, _ship = self._accounts()
+		self._sale(link, order, disp.serial, charges=[(tax_account, 86.21)], shipping=45.0)
+		self._run(disp.name)
+		self._woo_refund(order, 1131.21, 0.0, 0.0, status="Rejected")
+
+		preview = rit.preview_returned_unit_refund(disp.name)
+		self.assertTrue(preview["manual"])
+		self.assertIn("by hand", preview["notes"][0])
+		with patch("frappe.enqueue"), self.assertRaises(rit.ManualCreditRequired):
+			rit.resolve_returned_unit_refund(disp.name)
+		self.assertEqual(rit.unresolved_return_serials(link, order.name), {disp.serial})
+
 	def test_no_web_refund_yet_is_refused(self):
 		link = "woo_online_order"
 		disp, order = self._channel_shipment(link)

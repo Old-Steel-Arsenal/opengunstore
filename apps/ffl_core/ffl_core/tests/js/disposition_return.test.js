@@ -66,6 +66,19 @@ test('only managers can resolve an unresolved channel return', () => {
 	assert.equal(form.dialog, undefined);
 });
 
+test('a refund that cannot be split asks for a hand-made credit note', () => {
+	const form = openForm({...returned, woo_online_order: 'WOO-1'});
+	form.buttons.get('Resolve Refund')();
+	form.requests.at(-1).callback({message: {sales_invoice: 'SI-1', manual: true, editable: false,
+		posting_date: null, total: null, lines: [], notes: ['Make the credit note by hand and select it here.']}});
+	const credit = form.dialog.fields.find(field => field.fieldname === 'credit_note');
+	assert.equal(credit.reqd, 1);
+	assert.deepEqual({...credit.get_query().filters}, {docstatus: 1, is_return: 1, update_stock: 0,
+		return_against: 'SI-1'});
+	form.dialog.primary_action({credit_note: 'CN-1'});
+	assert.deepEqual({...form.requests.at(-1).args}, {disposition: 'DISP-1', credit_note: 'CN-1'});
+});
+
 test('a web refund shows the synced amounts and books them as they are', () => {
 	const form = openForm({...returned, woo_online_order: 'WOO-1'});
 	form.buttons.get('Resolve Refund')();
