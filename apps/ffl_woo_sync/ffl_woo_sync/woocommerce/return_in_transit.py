@@ -20,6 +20,10 @@ def hold(serial: str, order) -> None:
 	"""Restore the order's hold on its returned serial."""
 	_reserve_serial(serial, order.name)
 	_enqueue_serial_or_item_push(serial, site=order.site or "retail")
+	# The receipt put the gun back on the shelf; GunBroker's item-level quantity is
+	# the shelf less the web's commitments, so it must hear about this one.
+	notify_channel_commitments_changed(
+		frappe.db.get_value("Serial No", serial, "item_code"), source=CHANNEL_WOO)
 
 
 def release(serial: str, order) -> None:

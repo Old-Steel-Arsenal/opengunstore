@@ -282,6 +282,8 @@ def _channel_link(doc) -> str | None:
 
 def _lock_return(disposition: str):
 	"""Lock in reservation order: Item, channel order, disposition, then serial."""
+	if not frappe.db.exists("FFL Disposition", disposition):
+		frappe.throw(_("FFL Disposition {0} not found.").format(disposition))
 	hint = frappe.get_doc("FFL Disposition", disposition)
 	link = _channel_link(hint)
 	order = None

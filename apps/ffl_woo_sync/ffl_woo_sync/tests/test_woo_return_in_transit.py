@@ -65,3 +65,15 @@ class TestWooReturnInTransit(FrappeTestCase):
 		):
 			self.assertFalse(webhook._reopen_if_revived(order, {"status": "processing"}))
 		self.assertEqual(order.order_status, "Cancelled")
+
+	def test_hold_tells_the_other_channels(self):
+		order = frappe._dict(name="WOO-TRANSIT-3", site="retail")
+		with (
+			patch.object(return_in_transit, "_reserve_serial") as reserve,
+			patch.object(return_in_transit, "_enqueue_serial_or_item_push"),
+			patch("frappe.db.get_value", return_value="ITEM-1"),
+			patch.object(return_in_transit, "notify_channel_commitments_changed") as notify,
+		):
+			return_in_transit.hold("RETURNED", order)
+		reserve.assert_called_once_with("RETURNED", "WOO-TRANSIT-3")
+		notify.assert_called_once_with("ITEM-1", source=return_in_transit.CHANNEL_WOO)

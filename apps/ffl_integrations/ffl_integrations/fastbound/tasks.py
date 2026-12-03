@@ -574,9 +574,7 @@ def push_disposition_to_fastbound(
 	already synced or not a pushable type). Retries on FastBoundError."""
 	if not fastbound_enabled():
 		return  # switched off — the record stays local (see module header)
-	# Hold the disposition row until its remote ID is recorded. If Return in
-	# Transit races an in-flight push, its cancel must see that ID and reverse it.
-	doc = frappe.get_doc("FFL Disposition", disposition_name, for_update=True)
+	doc = frappe.get_doc("FFL Disposition", disposition_name)
 	# Submit-then-cancel race: enqueue_after_commit means the push runs AFTER
 	# the on_submit commit. A fast Cancel in between leaves the doc at
 	# docstatus=2 by the time the worker dequeues — pushing then would stamp
@@ -597,11 +595,22 @@ def push_disposition_to_fastbound(
 		try:
 			client = FastBoundClient.from_settings()
 			fb_id = client.post_disposition(doc)
+			# No row lock across the HTTP call (a slow FastBound would hold it past the
+			# lock timeout). Instead re-read under lock: a cancel that landed while the
+			# push was in flight saw no id and enqueued no delete, so reverse it here.
+			docstatus = frappe.db.get_value("FFL Disposition", disposition_name,
+				"docstatus", for_update=True)
 			frappe.db.set_value("FFL Disposition", disposition_name, {
 				"fastbound_id": fb_id,
 				"fastbound_synced_at": now_datetime(),
 				"fastbound_sync_error": "",
 			}, update_modified=False)
+			if docstatus == 2:
+				frappe.enqueue(
+					"ffl_integrations.fastbound.tasks.delete_disposition_from_fastbound",
+					queue="long", disposition_name=disposition_name, fastbound_id=fb_id,
+					enqueue_after_commit=True,
+				)
 			if _commit:
 				frappe.db.commit()
 			return
@@ -664,10 +673,13 @@ def delete_disposition_from_fastbound(
 		try:
 			client = FastBoundClient.from_settings()
 			client.delete_disposition(fastbound_id)
-			_ensure_undisposed(client, disposition_name, fastbound_id)
+			review = _ensure_undisposed(client, disposition_name, fastbound_id)
+			# The DELETE landed, so the id goes either way. A mismatch is a person's
+			# call, not a retry: kept off the "DELETE failed" prefix so the daily
+			# reconcile does not re-DELETE a record that is already gone.
 			frappe.db.set_value("FFL Disposition", disposition_name, {
 				"fastbound_id": "",
-				"fastbound_sync_error": "",
+				"fastbound_sync_error": review or "",
 			}, update_modified=False)
 			if _commit:
 				frappe.db.commit()
@@ -685,13 +697,14 @@ def delete_disposition_from_fastbound(
 		frappe.db.commit()
 
 
-def _ensure_undisposed(client, disposition_name: str, fastbound_id: str) -> None:
+def _ensure_undisposed(client, disposition_name: str, fastbound_id: str) -> str | None:
 	"""FastBound's DELETE /Dispositions/{id} removes the disposition record but
 	can leave its item status=Disposed with a dangling dispositionId (observed
 	2026-07-07: DISP-2026-00986). Verify the item landed back in inventory and
 	undispose it if not. Raises FastBoundError on API failure so the caller's
 	retry loop + 'DELETE failed:' marker (reconcile_failed_deletes) cover this
-	leg exactly like the DELETE itself."""
+	leg exactly like the DELETE itself. Returns a review message, without
+	undisposing, when the item is disposed under a different FastBound record."""
 	serial = frappe.db.get_value("FFL Disposition", disposition_name, "serial")
 	if not serial:
 		return
@@ -703,7 +716,11 @@ def _ensure_undisposed(client, disposition_name: str, fastbound_id: str) -> None
 	if item and client._item_is_disposed(item):
 		linked = item.get("dispositionId")
 		if linked and linked != fastbound_id:
-			raise FastBoundError(_("The item is attached to a different FastBound disposition."))
+			# Disposed again under another record (entered in FastBound directly):
+			# undisposing would erase that entry. Returned for review instead.
+			return _("FastBound item {0} is disposed under another disposition ({1}); "
+				"check the bound book before re-shipping or releasing this serial.").format(
+				item_id, linked)
 		client.undispose_item(item_id, note=(
 			f"POS disposition {disposition_name} cancelled — "
 			"returning item to inventory."))

@@ -56,3 +56,30 @@ class TestGunBrokerReturnInTransit(FrappeTestCase):
 			return_in_transit.release("SN-RETURN", self.order)
 			release.assert_called_with("GB-RETURN", "SN-RETURN")
 			notify.assert_called_once_with("RETURN-ITEM", source="gunbroker")
+
+
+class TestReleaseKeepsUnresolvedReturns(FrappeTestCase):
+	"""Every GunBroker release path (unit dropped from a poll, serial swap, cancel)
+	goes through release_serial_if_held_by; a returned unit must survive all of them."""
+
+	def _release(self, unresolved):
+		held = {"gb_reserved": 1, "gb_order": "GB-RETURN"}
+		with (patch.object(frappe.db, "get_value", return_value=held),
+				patch.object(frappe.db, "set_value") as write,
+				patch("ffl_core.api.return_in_transit.unresolved_return_serials",
+					return_value=unresolved) as lookup,
+				patch.object(orders, "fire_serial_channel_return")):
+			released = orders.release_serial_if_held_by("GB-RETURN", "SN-RETURN")
+		lookup.assert_called_once_with("gunbroker_order", "GB-RETURN")
+		return released, write
+
+	def test_an_unresolved_return_keeps_its_hold(self):
+		released, write = self._release({"SN-RETURN"})
+		self.assertFalse(released)
+		write.assert_not_called()
+
+	def test_an_ordinary_hold_is_released(self):
+		released, write = self._release(set())
+		self.assertTrue(released)
+		write.assert_called_once_with("Serial No", "SN-RETURN",
+			{"gb_reserved": 0, "gb_order": ""}, update_modified=False)

@@ -1542,6 +1542,12 @@ def release_serial_if_held_by(order_name: str, serial: str) -> bool:
 	held = frappe.db.get_value("Serial No", serial, ["gb_reserved", "gb_order"],
 		as_dict=True) or {}
 	if held.get("gb_reserved") and (held.get("gb_order") or "") == order_name:
+		# A unit the carrier brought back stays held until Return in Transit re-ships
+		# it or records its credit note (which marks it resolved before releasing).
+		from ffl_core.api.return_in_transit import unresolved_return_serials
+
+		if serial in unresolved_return_serials("gunbroker_order", order_name):
+			return False
 		frappe.db.set_value("Serial No", serial,
 			{"gb_reserved": 0, "gb_order": ""}, update_modified=False)
 		fire_serial_channel_return(serial)

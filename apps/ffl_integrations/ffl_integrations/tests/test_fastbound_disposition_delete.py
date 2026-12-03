@@ -116,8 +116,44 @@ class DeleteVerifiesUndisposed(FrappeTestCase):
 				patch.object(client, "undispose_item") as undo:
 			set_value = self._run(client)
 		undo.assert_not_called()
-		self.assertIn("different FastBound disposition", set_value.call_args.args[3])
+		written = set_value.call_args.args[2]
+		self.assertEqual(written["fastbound_id"], "", "the DELETE landed, so the id is cleared")
+		self.assertIn("disposed under another disposition", written["fastbound_sync_error"])
+		self.assertFalse(written["fastbound_sync_error"].startswith("DELETE failed"),
+			"a mismatch needs a person, not the daily re-DELETE")
 
+
+
+class PushRacesCancel(FrappeTestCase):
+	"""A cancel that commits while the POST is in flight sees no id and enqueues no
+	DELETE; the push must reverse the record it just created."""
+
+	def _push(self, docstatus_after_post):
+		doc = MagicMock(docstatus=1, fastbound_id="", disposition_type="FFL Transfer")
+		client = MagicMock()
+		client.post_disposition.return_value = "fb-new"
+		with patch.object(tasks, "fastbound_enabled", return_value=True), \
+				patch.object(tasks, "_off_book", return_value=False), \
+				patch.object(tasks.frappe, "get_doc", return_value=doc) as get_doc, \
+				patch.object(tasks, "now_datetime", return_value="2026-12-02 12:00:00"), \
+				patch.object(FastBoundClient, "from_settings", return_value=client), \
+				patch("frappe.db.get_value", return_value=docstatus_after_post) as get_value, \
+				patch("frappe.db.set_value") as set_value, \
+				patch("frappe.enqueue") as enqueue:
+			tasks.push_disposition_to_fastbound("DISP-T-2", _retries=0, _commit=False)
+		self.assertNotIn("for_update", get_doc.call_args.kwargs, "no row lock across the HTTP call")
+		self.assertTrue(get_value.call_args.kwargs.get("for_update"))
+		self.assertEqual(set_value.call_args.args[2]["fastbound_id"], "fb-new")
+		return enqueue
+
+	def test_cancelled_mid_push_enqueues_the_delete(self):
+		enqueue = self._push(2)
+		enqueue.assert_called_once()
+		self.assertEqual(enqueue.call_args.kwargs["fastbound_id"], "fb-new")
+		self.assertEqual(enqueue.call_args.kwargs["disposition_name"], "DISP-T-2")
+
+	def test_still_submitted_records_the_id_only(self):
+		self._push(1).assert_not_called()
 
 class UndisposeItemClient(FrappeTestCase):
 	def test_puts_undispose_with_note(self):
