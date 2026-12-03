@@ -16,7 +16,7 @@ import random
 from unittest.mock import MagicMock, patch
 
 import frappe
-from frappe.utils import flt, getdate, nowdate
+from frappe.utils import add_days, flt, getdate, nowdate
 
 from ffl_core import preorder as counter
 from ffl_core.setup.preorder import ACCOUNT_TITLE, AVAILABLE_FIELD, ETA_FIELD
@@ -26,7 +26,8 @@ from ffl_woo_sync.woocommerce import mapping, preorder, revenue, webhook
 
 CLIENT = "ffl_woo_sync.woocommerce.client.WooCommerceClient.from_settings"
 FFL_META = [{"key": "_shipping_fflno", "value": "1-99-888-01-2D-09999"}]
-PAID_ON = "2026-11-02T10:15:00"
+# A few days back, so the report ages the deposit in its first bucket whatever day the suite runs.
+PAID_ON = f"{add_days(nowdate(), -2)}T10:15:00"
 
 
 def _gl(**filters) -> dict[str, float]:
