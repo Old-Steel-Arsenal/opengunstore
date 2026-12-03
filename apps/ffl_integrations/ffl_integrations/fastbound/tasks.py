@@ -595,11 +595,22 @@ def push_disposition_to_fastbound(
 		try:
 			client = FastBoundClient.from_settings()
 			fb_id = client.post_disposition(doc)
+			# No row lock across the HTTP call (a slow FastBound would hold it past the
+			# lock timeout). Instead re-read under lock: a cancel that landed while the
+			# push was in flight saw no id and enqueued no delete, so reverse it here.
+			docstatus = frappe.db.get_value("FFL Disposition", disposition_name,
+				"docstatus", for_update=True)
 			frappe.db.set_value("FFL Disposition", disposition_name, {
 				"fastbound_id": fb_id,
 				"fastbound_synced_at": now_datetime(),
 				"fastbound_sync_error": "",
 			}, update_modified=False)
+			if docstatus == 2:
+				frappe.enqueue(
+					"ffl_integrations.fastbound.tasks.delete_disposition_from_fastbound",
+					queue="long", disposition_name=disposition_name, fastbound_id=fb_id,
+					enqueue_after_commit=True,
+				)
 			if _commit:
 				frappe.db.commit()
 			return
@@ -651,16 +662,31 @@ def delete_disposition_from_fastbound(
 	fastbound_sync_error AND are retried daily by reconcile_failed_deletes()."""
 	if not fastbound_enabled():
 		return  # switched off — the record stays local (see module header)
+	# A duplicate job may arrive after a replacement shipment. It must not
+	# undispose the serial again once the original remote ID has been cleared.
+	current_id = frappe.db.get_value("FFL Disposition",
+		{"name": disposition_name, "docstatus": 2}, "fastbound_id", for_update=True)
+	if not current_id or current_id != fastbound_id:
+		return
 	last_error: str | None = None
 	for attempt in range(max(1, _retries) + 1):
 		try:
 			client = FastBoundClient.from_settings()
 			client.delete_disposition(fastbound_id)
-			_ensure_undisposed(client, disposition_name)
+			review = _ensure_undisposed(client, disposition_name, fastbound_id)
+			# The DELETE landed, so the id goes either way. A mismatch is a person's
+			# call, not a retry, and not a sync error: nothing clears one on a
+			# cancelled record, so it would block the return for good. It is told
+			# instead; a re-shipment push or the in-stock diff scan shows the rest.
 			frappe.db.set_value("FFL Disposition", disposition_name, {
 				"fastbound_id": "",
 				"fastbound_sync_error": "",
 			}, update_modified=False)
+			if review:
+				frappe.get_doc("FFL Disposition", disposition_name).add_comment("Comment", review)
+				notify_admins(_("FastBound item still disposed after cancelling {0}").format(
+					disposition_name), review, dedup_key=f"fb_disp_mismatch_{disposition_name}",
+					window_minutes=1440)
 			if _commit:
 				frappe.db.commit()
 			return
@@ -677,13 +703,14 @@ def delete_disposition_from_fastbound(
 		frappe.db.commit()
 
 
-def _ensure_undisposed(client, disposition_name: str) -> None:
+def _ensure_undisposed(client, disposition_name: str, fastbound_id: str) -> str | None:
 	"""FastBound's DELETE /Dispositions/{id} removes the disposition record but
 	can leave its item status=Disposed with a dangling dispositionId (observed
 	2026-07-07: DISP-2026-00986). Verify the item landed back in inventory and
 	undispose it if not. Raises FastBoundError on API failure so the caller's
 	retry loop + 'DELETE failed:' marker (reconcile_failed_deletes) cover this
-	leg exactly like the DELETE itself."""
+	leg exactly like the DELETE itself. Returns a review message, without
+	undisposing, when the item is disposed under a different FastBound record."""
 	serial = frappe.db.get_value("FFL Disposition", disposition_name, "serial")
 	if not serial:
 		return
@@ -693,6 +720,13 @@ def _ensure_undisposed(client, disposition_name: str) -> None:
 		return
 	item = client.get_item(item_id)
 	if item and client._item_is_disposed(item):
+		linked = item.get("dispositionId")
+		if linked and linked != fastbound_id:
+			# Disposed again under another record (entered in FastBound directly):
+			# undisposing would erase that entry. Returned for review instead.
+			return _("FastBound item {0} is disposed under another disposition ({1}); "
+				"check the bound book before re-shipping or releasing this serial.").format(
+				item_id, linked)
 		client.undispose_item(item_id, note=(
 			f"POS disposition {disposition_name} cancelled — "
 			"returning item to inventory."))

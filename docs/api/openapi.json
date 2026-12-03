@@ -1480,6 +1480,22 @@
             "type": "string",
             "description": "Last Synced"
           },
+          "return_reship_disposition": {
+            "type": "string",
+            "description": "Replacement Disposition (Link: FFL Disposition)"
+          },
+          "return_credit_note": {
+            "type": "string",
+            "description": "Return Credit Note (Link: Sales Invoice)"
+          },
+          "reship_tracking_number": {
+            "type": "string",
+            "description": "Replacement Tracking Number"
+          },
+          "reship_carrier": {
+            "type": "string",
+            "description": "Replacement Carrier"
+          },
           "notes": {
             "type": "string",
             "description": "Notes"
@@ -14924,17 +14940,128 @@
         }
       }
     },
+    "/api/method/ffl_core.api.return_in_transit.reship_returned_unit": {
+      "post": {
+        "tags": [
+          "ffl_core"
+        ],
+        "summary": "Book a replacement disposition for one returned marketplace serial.",
+        "description": "**Auth (derived from code):** Roles: Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Managers only.\n\nSource: `apps/ffl_core/ffl_core/api/return_in_transit.py:147`",
+        "operationId": "ffl_core.api.return_in_transit.reship_returned_unit",
+        "responses": {
+          "200": {
+            "description": "The replacement disposition name. The channel order and invoice remain booked. Staff enter the new tracking on the marketplace separately.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/FrappeError"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "disposition": {
+                    "type": "string",
+                    "description": "Cancelled FFL Disposition that received the returned serial."
+                  },
+                  "tracking_number": {
+                    "type": "string",
+                    "description": "Tracking number for the replacement shipment."
+                  },
+                  "carrier": {
+                    "type": "string",
+                    "description": "Optional carrier name.",
+                    "default": ""
+                  }
+                },
+                "required": [
+                  "disposition",
+                  "tracking_number"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/method/ffl_core.api.return_in_transit.resolve_returned_unit_refund": {
+      "post": {
+        "tags": [
+          "ffl_core"
+        ],
+        "summary": "Release a returned marketplace serial after its credit note is submitted.",
+        "description": "**Auth (derived from code):** Roles: Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Managers only.\n\nSource: `apps/ffl_core/ffl_core/api/return_in_transit.py:209`",
+        "operationId": "ffl_core.api.return_in_transit.resolve_returned_unit_refund",
+        "responses": {
+          "200": {
+            "description": "The credit note that resolved the return.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/FrappeError"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "disposition": {
+                    "type": "string",
+                    "description": "Cancelled FFL Disposition that received the returned serial."
+                  },
+                  "credit_note": {
+                    "type": "string",
+                    "description": "Submitted return against the order revenue invoice, naming the serial on a credited line, with Update Stock turned off."
+                  }
+                },
+                "required": [
+                  "disposition",
+                  "credit_note"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/method/ffl_core.api.return_in_transit.return_in_transit": {
       "post": {
         "tags": [
           "ffl_core"
         ],
         "summary": "Undo a shipped transfer the carrier returned: cancel the disposition, receive the gun back.",
-        "description": "The FFL Disposition is cancelled (its on_cancel deletes the FastBound record and\nundisposes the item) and a Material Receipt dated today brings the gun back into\nthe warehouse it left, at the value and offset account of the disposition's\nMaterial Issue, with remarks naming both. The issue itself stays submitted.\n\n**Auth (derived from code):** Roles: Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Managers only.\n\nSource: `apps/ffl_core/ffl_core/api/return_in_transit.py:56`",
+        "description": "The FFL Disposition is cancelled (its on_cancel deletes the FastBound record and\nundisposes the item) and a Material Receipt dated today brings the gun back into\nthe warehouse it left, at the value and offset account of the disposition's\nMaterial Issue, with remarks naming both. The issue itself stays submitted.\n\n**Auth (derived from code):** Roles: Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Managers only.\n\nSource: `apps/ffl_core/ffl_core/api/return_in_transit.py:67`",
         "operationId": "ffl_core.api.return_in_transit.return_in_transit",
         "responses": {
           "200": {
-            "description": "{\"ok\": True, \"disposition\", \"serial\", \"stock_entry\" (the receipt), \"issue\" (the original Material Issue), \"fastbound\": \"undispose_queued\" | \"not_pushed\" | \"disabled\", \"sale\": {\"doctype\", \"name\"} | None, \"next_step\": str | None}. next_step says what the linked sale still needs (a counter order is back on the Pending Order queue).",
+            "description": "{\"ok\": True, \"disposition\", \"serial\", \"stock_entry\" (the receipt), \"issue\" (the original Material Issue), \"fastbound\": \"undispose_queued\" | \"not_pushed\" | \"disabled\", \"sale\": {\"doctype\", \"name\"} | None, \"sales_invoice\": str | None, \"next_step\": str | None}. next_step says what the linked sale still needs. sales_invoice names the submitted channel revenue invoice when the caller can read it.",
             "content": {
               "application/json": {
                 "schema": {
@@ -14970,6 +15097,47 @@
             }
           }
         }
+      }
+    },
+    "/api/method/ffl_core.api.return_in_transit.returned_unit_invoice": {
+      "get": {
+        "tags": [
+          "ffl_core"
+        ],
+        "summary": "Find the current revenue invoice to credit for a returned marketplace unit.",
+        "description": "**Auth (derived from code):** Roles: Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Managers only.\n\nSource: `apps/ffl_core/ffl_core/api/return_in_transit.py:252`",
+        "operationId": "ffl_core.api.return_in_transit.returned_unit_invoice",
+        "responses": {
+          "200": {
+            "description": "{\"sales_invoice\": the channel order's submitted revenue invoice or None}.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/FrappeError"
+          }
+        },
+        "parameters": [
+          {
+            "name": "disposition",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Cancelled FFL Disposition that received the returned serial."
+          }
+        ]
       }
     },
     "/api/method/ffl_core.api.serial_correction.correct_serial": {
@@ -23765,7 +23933,7 @@
           "ffl_integrations"
         ],
         "summary": "Push a post-acquisition manufacturer / importer correction for ONE",
-        "description": "firearm to FastBound, editing the bound-book item in place (PUT /Items/{id})\n— no delete/recreate, FastBound audit-logs the edit.\n\nCalled synchronously from the Serial No form's \"sync to FastBound?\" confirm\nafter an operator edits a per-unit manufacturer / importer.\n\n**Auth (derived from code):** Requires write permission on Serial No (Frappe DocType permission check).\n\nSource: `apps/ffl_integrations/ffl_integrations/fastbound/tasks.py:720`",
+        "description": "firearm to FastBound, editing the bound-book item in place (PUT /Items/{id})\n— no delete/recreate, FastBound audit-logs the edit.\n\nCalled synchronously from the Serial No form's \"sync to FastBound?\" confirm\nafter an operator edits a per-unit manufacturer / importer.\n\n**Auth (derived from code):** Requires write permission on Serial No (Frappe DocType permission check).\n\nSource: `apps/ffl_integrations/ffl_integrations/fastbound/tasks.py:754`",
         "operationId": "ffl_integrations.fastbound.tasks.push_serial_to_fastbound",
         "responses": {
           "200": {
@@ -29232,7 +29400,7 @@
           "ffl_woo_sync"
         ],
         "summary": "Reconcile a web order's Sales Invoice to its Woo refunds.",
-        "description": "Manual/enqueued entry point.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Counter roles (same as the other web-order accounting actions).\n\nSource: `apps/ffl_woo_sync/ffl_woo_sync/woocommerce/refunds.py:622`",
+        "description": "Manual/enqueued entry point.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Counter roles (same as the other web-order accounting actions).\n\nSource: `apps/ffl_woo_sync/ffl_woo_sync/woocommerce/refunds.py:663`",
         "operationId": "ffl_woo_sync.woocommerce.refunds.reconcile_web_order_refund",
         "responses": {
           "200": {
@@ -29505,7 +29673,7 @@
           "webhooks"
         ],
         "summary": "Single WooCommerce webhook entry point (guest, HMAC-verified).",
-        "description": "**Auth (derived from code):** Guest — no session; the endpoint verifies the caller itself (HMAC signature, HTTP Basic credentials or a one-time token).\n\n**Payload:** WooCommerce's webhook JSON body; the X-WC-Webhook-Topic header selects the handler (order.created/updated, product.*, ...). The X-WC-Webhook-Signature header must carry a valid HMAC over the raw body (secret configured in Woo Sync Settings).\n\nSource: `apps/ffl_woo_sync/ffl_woo_sync/woocommerce/webhook.py:3089`",
+        "description": "**Auth (derived from code):** Guest — no session; the endpoint verifies the caller itself (HMAC signature, HTTP Basic credentials or a one-time token).\n\n**Payload:** WooCommerce's webhook JSON body; the X-WC-Webhook-Topic header selects the handler (order.created/updated, product.*, ...). The X-WC-Webhook-Signature header must carry a valid HMAC over the raw body (secret configured in Woo Sync Settings).\n\nSource: `apps/ffl_woo_sync/ffl_woo_sync/woocommerce/webhook.py:3107`",
         "operationId": "ffl_woo_sync.woocommerce.webhook.woo_event",
         "responses": {
           "200": {

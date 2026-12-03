@@ -119,29 +119,56 @@ frappe.ui.form.on('FFL Disposition', {
 		// a submitted shipped transfer whose own Material Issue took the gun out;
 		// the server (api/return_in_transit) re-checks everything and says what
 		// to do instead when it refuses.
+		const canManageReturns = frappe.user.has_role(FFL_DISPOSITION_RETURN_ROLES);
+		const channelOrder = _dispositionChannelOrder(frm.doc);
 		if (frm.doc.docstatus === 1 && frm.doc.stock_entry && !frm.doc.return_stock_entry
 				&& FFL_DISPOSITION_DESTINATION_TYPES.has(frm.doc.disposition_type)
-				&& frappe.user.has_role(FFL_DISPOSITION_RETURN_ROLES)) {
+				&& canManageReturns) {
 			frm.add_custom_button(__('Return in Transit'), () => {
+				const escape = frappe.utils.escape_html;
+				const names = [escape(frm.doc.name), escape(frm.doc.serial || '')];
 				frappe.confirm(
-					__('Cancel {0} and put {1} back in stock? Only for a gun the carrier returned before the receiving dealer took it in.',
-						[frm.doc.name, frappe.utils.escape_html(frm.doc.serial || '')]),
+					channelOrder
+						? __('Cancel {0} and receive {1} back on hold for {2}? Only for a gun the carrier returned before the receiving dealer took it in.',
+							[...names, escape(channelOrder.name)])
+						: __('Cancel {0} and put {1} back in stock? Only for a gun the carrier returned before the receiving dealer took it in.', names),
 					() => frappe.call({
 						method: 'ffl_core.api.return_in_transit.return_in_transit',
 						args: { disposition: frm.doc.name },
 						freeze: true,
 						callback(r) {
 							const m = r.message || {};
+							if (!m.ok) return;
 							frappe.show_alert({
-								message: __('Back in stock on {0}', [m.stock_entry]),
+								message: channelOrder
+									? __('Received on {0} and held for {1}', [escape(m.stock_entry), escape(channelOrder.name)])
+									: __('Back in stock on {0}', [escape(m.stock_entry)]),
 								indicator: 'green',
 							}, 10);
-							if (m.next_step) frappe.msgprint(m.next_step, __('Return in Transit'));
+							const details = [];
+							if (m.next_step) details.push(escape(m.next_step));
+							if (m.sales_invoice) {
+								const invoiceLink = frappe.utils.get_form_link('Sales Invoice', m.sales_invoice,
+									true, escape(m.sales_invoice));
+								details.push(__('Original revenue invoice {0}', [invoiceLink]));
+							}
+							if (details.length) frappe.msgprint(details.join('<br>'), __('Return in Transit'));
 							frm.reload_doc();
 						},
 					}),
 				);
 			});
+		}
+		if (canManageReturns && channelOrder && frm.doc.docstatus === 2 && frm.doc.return_stock_entry
+				&& !frm.doc.return_reship_disposition && !frm.doc.return_credit_note) {
+			frm.add_custom_button(__('Re-ship Returned Unit'), () => _resolveDispositionReturn(
+				frm, channelOrder, __('Re-ship Returned Unit'),
+				'ffl_core.api.return_in_transit.reship_returned_unit', [
+					{fieldtype: 'Data', fieldname: 'tracking_number', label: __('New Tracking Number'), reqd: 1,
+						description: __('Enter the replacement shipment’s tracking number. After booking, update tracking on the sales channel separately.')},
+					{fieldtype: 'Data', fieldname: 'carrier', label: __('Carrier')},
+				]));
+			frm.add_custom_button(__('Resolve Refund'), () => _openDispositionRefund(frm, channelOrder));
 		}
 	},
 
@@ -205,6 +232,72 @@ frappe.ui.form.on('FFL Disposition', {
 		});
 	},
 });
+
+function _dispositionChannelOrder(doc) {
+	if (doc.woo_online_order) return {doctype: 'Woo Online Order', name: doc.woo_online_order};
+	if (doc.gunbroker_order) return {doctype: 'GunBroker Order', name: doc.gunbroker_order};
+	return null;
+}
+
+function _openDispositionRefund(frm, order) {
+	const disposition = frm.doc.name;
+	const title = __('Resolve Refund');
+	frappe.call({
+		method: 'ffl_core.api.return_in_transit.returned_unit_invoice',
+		type: 'GET',
+		args: {disposition},
+		freeze: true,
+		callback(r) {
+			if (frm.doc.name !== disposition || r.exc) return;
+			const invoice = r.message?.sales_invoice;
+			if (!invoice) {
+				frappe.msgprint(__('This order has no submitted revenue invoice. Ask accounting to review it.'), title);
+				return;
+			}
+			const invoiceLink = frappe.utils.get_form_link('Sales Invoice', invoice,
+				true, frappe.utils.escape_html(invoice));
+			_resolveDispositionReturn(frm, order, title,
+				'ffl_core.api.return_in_transit.resolve_returned_unit_refund', [
+					{fieldtype: 'HTML', options: __('Original revenue invoice {0}', [invoiceLink])},
+					{fieldtype: 'Link', options: 'Sales Invoice', fieldname: 'credit_note', label: __('Credit Note'),
+						reqd: 1, get_query: () => ({filters: {
+							docstatus: 1, is_return: 1, update_stock: 0, return_against: invoice,
+						}}),
+						description: __('After refunding through the sales channel, select a submitted credit note that includes this serial and leaves Update Stock off.')},
+				]);
+		},
+	});
+}
+
+function _resolveDispositionReturn(frm, order, title, method, fields) {
+	const disposition = frm.doc.name;
+	const escape = frappe.utils.escape_html;
+	const orderLink = frappe.utils.get_form_link(order.doctype, order.name, true, escape(order.name));
+	const dialog = new frappe.ui.Dialog({
+		title,
+		fields: [
+			{fieldtype: 'HTML', options: __('Serial {0} is held for {1}.', [escape(frm.doc.serial), orderLink])},
+			...fields,
+		],
+		primary_action_label: title,
+		primary_action(values) {
+			frappe.call({
+				method,
+				args: {disposition, ...values},
+				btn: dialog.get_primary_btn(),
+				freeze: true,
+				callback(r) {
+					const m = r.message || {};
+					if (!m.ok) return;
+					dialog.hide();
+					if (m.next_step) frappe.msgprint(escape(m.next_step), title);
+					if (frm.doc.name === disposition) frm.reload_doc();
+				},
+			});
+		},
+	});
+	dialog.show();
+}
 
 function _openAtfLookupDialog(frm) {
 	const d = new frappe.ui.Dialog({

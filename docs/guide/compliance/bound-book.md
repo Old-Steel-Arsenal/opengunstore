@@ -111,6 +111,15 @@ Creating an override disposition needs Sales Manager or System Manager. With **P
 !!! warning "Federal recordkeeping"
     An override disposition satisfies the sale exactly like a FastBound-committed one. Every one lands on the [Hand-Asserted 4473 Dispositions](daily-checks.md#3-hand-asserted-4473-dispositions) report, which a manager reads back, and gets a [4473 record](4473-records.md) with Source `Paper / override` and no PDF.
 
+### A carrier brings a shipment back
+
+On the submitted **FFL Disposition**, a manager can use **Return in Transit** when the carrier brought the firearm back before the receiving dealer took it into their inventory. For a WooCommerce or GunBroker order, the returned serial stays reserved for that order.
+
+Open the cancelled disposition to choose what happens next.
+
+- **Re-ship Returned Unit** records a replacement disposition for that serial. Enter the new tracking number, then update the buyer's tracking on the marketplace.
+- **Resolve Refund** links to the order's revenue invoice. Have accounting submit a credit note against that invoice. The credited line must identify the returned serial, and **Update Stock** must be off because the return already posted the receipt. Select that credit note to release the serial.
+
 ## If submit is refused
 
 Most checks run when you submit, not when you save, so a draft can be staged. A manager can stage a transfer, look the receiving dealer up, then submit.

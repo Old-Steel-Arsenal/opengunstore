@@ -219,6 +219,108 @@ class TestCounterOrderComesBack(ReturnInTransitFixtures):
 			"reference_name": si.name, "content": ("like", "%returned in transit%")}))
 
 
+class TestChannelOrderComesBack(ReturnInTransitFixtures):
+	def _channel_shipment(self, link, *, status="Transferred"):
+		channel = rit._CHANNELS[link]
+		if not frappe.db.has_column("FFL Disposition", link):
+			self.skipTest(f"{channel.doctype} is not installed")
+		serial = self._stocked_serial(f"RIT-CH-{_uid()}")
+		disp = self._manual_transfer(serial)
+		order = frappe.get_doc({
+			"doctype": channel.doctype, "name": f"RIT-ORDER-{_uid()}", "order_status": status,
+		})
+		order.db_insert()
+		frappe.db.set_value("FFL Disposition", disp.name, link, order.name, update_modified=False)
+		return disp, order
+
+	def _invoice(self, link, order, serial, *, return_against=None, update_stock=0):
+		"""Use posted invoice snapshots to isolate the return's accounting checks."""
+		invoice = frappe.get_doc({
+			"doctype": "Sales Invoice", "name": f"RIT-SI-{_uid()}", "docstatus": 1,
+			"company": self.company, "is_return": int(bool(return_against)),
+			"return_against": return_against, "update_stock": update_stock,
+			"items": [{"item_code": "BO-GUN", "qty": -1 if return_against else 1, "serial_no": serial}],
+		})
+		if not return_against:
+			invoice.set(link, order.name)
+		invoice.db_insert()
+		for row in invoice.items:
+			row.docstatus = 1
+			row.db_insert()
+		return invoice.name
+
+	def test_reship_one_serial_keeps_the_other_unit_disposed_and_revenue_booked(self):
+		link = "woo_online_order"
+		disp, order = self._channel_shipment(link)
+		other = self._manual_transfer(self._stocked_serial(f"RIT-OTHER-{_uid()}"))
+		frappe.db.set_value("FFL Disposition", other.name, link, order.name, update_modified=False)
+		invoice = self._invoice(link, order, disp.serial)
+
+		out = self._run(disp.name)
+		self.assertEqual(out["sales_invoice"], invoice)
+		self.assertEqual(rit.unresolved_return_serials(link, order.name), {disp.serial})
+		from ffl_core.reservations import channel_reservation, serial_shelf_state
+		self.assertEqual(channel_reservation(disp.serial)["ref"], order.name)
+		self.assertFalse(serial_shelf_state(disp.serial)["sellable"])
+		from ffl_woo_sync.woocommerce import return_in_transit as woo_return
+		with patch("frappe.enqueue"), patch.object(woo_return, "validate_reship"), \
+				patch.object(woo_return, "destination", return_value=DEST_FFL):
+			result = rit.reship_returned_unit(disp.name, "RIT-TEST-TRACK", "Test Carrier")
+			retry = rit.reship_returned_unit(disp.name, "RIT-TEST-TRACK")
+
+		new = frappe.get_doc("FFL Disposition", result["disposition"])
+		self.assertEqual(retry["disposition"], new.name)
+		self.assertEqual((new.docstatus, new.serial, new.woo_online_order), (1, disp.serial, order.name))
+		self.assertEqual(new.reship_tracking_number, "RIT-TEST-TRACK")
+		self.assertTrue(new.stock_entry)
+		self.assertIsNone(channel_reservation(disp.serial))
+		self.assertEqual(rit.unresolved_return_serials(link, order.name), set())
+		self.assertEqual(frappe.db.get_value(order.doctype, order.name, "order_status"), "Transferred")
+		self.assertEqual(frappe.db.get_value("Sales Invoice", invoice, "docstatus"), 1)
+		self.assertEqual(frappe.db.get_value("FFL Disposition", other.name, "stock_entry"), other.stock_entry)
+		with self.assertRaisesRegex(frappe.ValidationError, "already been resolved"):
+			rit.resolve_returned_unit_refund(disp.name, "")
+
+	def test_refund_releases_only_after_a_matching_nonstock_credit(self):
+		link = "gunbroker_order"
+		disp, order = self._channel_shipment(link, status="Cancelled")
+		invoice = self._invoice(link, order, disp.serial)
+		self._run(disp.name)
+		self.assertEqual(rit.unresolved_return_serials(link, order.name), {disp.serial})
+		other_credit = self._invoice(link, order, "OTHER-SERIAL", return_against=invoice)
+		with self.assertRaisesRegex(frappe.ValidationError, "must both name serial"):
+			rit.resolve_returned_unit_refund(disp.name, other_credit)
+		stock_credit = self._invoice(link, order, disp.serial, return_against=invoice, update_stock=1)
+		with self.assertRaisesRegex(frappe.ValidationError, "Update Stock turned off"):
+			rit.resolve_returned_unit_refund(disp.name, stock_credit)
+
+		credit = self._invoice(link, order, disp.serial, return_against=invoice)
+		with patch("frappe.enqueue"):
+			resolved = rit.resolve_returned_unit_refund(disp.name, credit)
+			retry = rit.resolve_returned_unit_refund(disp.name, credit)
+		self.assertEqual((resolved["credit_note"], retry["credit_note"]), (credit, credit))
+		self.assertEqual(frappe.db.get_value("Serial No", disp.serial, ["gb_reserved", "gb_order"]), (0, ""))
+		self.assertEqual(frappe.db.get_value("Serial No", disp.serial, "status"), "Active")
+		self.assertEqual(rit.unresolved_return_serials(link, order.name), set())
+		with self.assertRaisesRegex(frappe.ValidationError, "already been resolved"):
+			rit.reship_returned_unit(disp.name, "RIT-TEST-TRACK")
+
+	def test_unreconciled_fastbound_error_leaves_the_disposition_submitted(self):
+		disp, _order = self._channel_shipment("woo_online_order")
+		frappe.db.set_value("FFL Disposition", disp.name, "fastbound_sync_error", "Could not confirm the push")
+		with self.assertRaisesRegex(frappe.ValidationError, "Resolve the original disposition"):
+			self._run(disp.name)
+		self.assertEqual(frappe.db.get_value("FFL Disposition", disp.name, "docstatus"), 1)
+		self.assertNotEqual(frappe.db.get_value("Serial No", disp.serial, "status"), "Active")
+
+	def test_missing_revenue_leaves_the_disposition_submitted(self):
+		disp, _order = self._channel_shipment("woo_online_order")
+		with self.assertRaisesRegex(frappe.ValidationError, "no submitted revenue invoice"):
+			self._run(disp.name)
+		self.assertEqual(frappe.db.get_value("FFL Disposition", disp.name, "docstatus"), 1)
+		self.assertFalse(frappe.db.get_value("FFL Disposition", disp.name, "return_stock_entry"))
+
+
 class TestRefusals(ReturnInTransitFixtures):
 
 	def _refused(self, name: str, *fragments: str, exc=frappe.ValidationError) -> None:
@@ -297,14 +399,14 @@ class TestRefusals(ReturnInTransitFixtures):
 			"creation": frappe.utils.add_to_date(disp.creation, seconds=5)}, update_modified=False)
 		self._refused(disp.name, later.name)
 
-	def test_web_order_is_refused(self):
+	def test_missing_web_order_is_refused(self):
 		serial = self._stocked_serial(f"RIT-W-{_uid()}")
 		disp = self._manual_transfer(serial)
 		if not frappe.db.has_column("FFL Disposition", "woo_online_order"):
 			self.skipTest("ffl_woo_sync not installed")
 		frappe.db.set_value("FFL Disposition", disp.name, "woo_online_order", "WOO-RIT-1",
 			update_modified=False)
-		self._refused(disp.name, "WOO-RIT-1")
+		self._refused(disp.name, "WOO-RIT-1", exc=frappe.DoesNotExistError)
 		self.assertEqual(frappe.db.get_value("FFL Disposition", disp.name, "docstatus"), 1)
 
 

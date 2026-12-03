@@ -2600,6 +2600,15 @@ def _reopen_if_revived(order, body: dict) -> bool:
 			| {(l.item_code or "").strip() for l in preorder.preorder_lines(order)}) - {""}):
 		_lock_item_reservations(item_code)
 
+	# A shipment can predate the revenue invoice. A revived payment must
+	# not run whole-order fulfillment again for a shipped order, including
+	# older orders without a transfer timestamp that now have an open return.
+	from ffl_core.api.return_in_transit import unresolved_return_serials
+
+	frappe.db.get_value("Woo Online Order", order.name, "name", for_update=True)
+	if order.get("transferred_at") or unresolved_return_serials("woo_online_order", order.name):
+		return False
+
 	order.order_status = "Pending Fulfillment"
 	# A revived pre-order takes its slots again (the cancel gave them back); too few
 	# left is recorded on the line, as at checkout.
@@ -2774,10 +2783,10 @@ def _handle_order_cancelled(body: dict) -> None:
 	"""Release soft-reserved serials when a Woo order is cancelled / deleted / refunded.
 
 	Looks up the ``Woo Online Order`` by ``woo_order_id``, marks it
-	``order_status="Cancelled"``, releases every ``Serial No`` reserved for it
+	``order_status="Cancelled"``, releases ordinary ``Serial No`` holds
 	(``woo_reserved=0``, ``woo_order=""``), and enqueues an outbound stock
 	re-push for each affected product so WooCommerce reflects the freed
-	availability.
+	availability. Returned-in-transit units stay held until refund reconciliation.
 
 	Without this, a cancelled/deleted Woo order leaves the POS soft-reserve
 	stuck — the physical firearm shows as unavailable forever (the phantom
@@ -2817,6 +2826,8 @@ def _handle_order_cancelled(body: dict) -> None:
 	# guns are released with the others below), its Items locked before anything
 	# else is written. Its money goes back by the queued pre-order sync.
 	preorder.on_order_cancelled(order_name)
+	# Serialize with Return in Transit before deciding which units may be released.
+	frappe.db.get_value("Woo Online Order", order_name, "name", for_update=True)
 
 	# D1: a terminal WC status (cancelled / trash / fully refunded) landing on an
 	# order whose sale was already booked must never be silent. Alert loudly —
@@ -2878,12 +2889,19 @@ def _handle_order_cancelled(body: dict) -> None:
 		{"order": order_name},
 	)
 
-	# Release every serial reserved against this order.
+	# The return and the credit note are separate steps. The marketplace event
+	# records the cancellation but cannot release a unit that still needs the
+	# store's credit note.
 	reserved = frappe.get_all(
 		"Serial No",
 		filters={"woo_order": order_name},
 		fields=["name", "item_code", pid_field],
 	)
+	if reserved:
+		from ffl_core.api.return_in_transit import unresolved_return_serials
+
+		returned = unresolved_return_serials("woo_online_order", order_name)
+		reserved = [sn for sn in reserved if sn["name"] not in returned]
 	for sn in reserved:
 		_clear_reservation(sn["name"])
 
