@@ -243,28 +243,40 @@ function _openDispositionRefund(frm, order) {
 	const disposition = frm.doc.name;
 	const title = __('Resolve Refund');
 	frappe.call({
-		method: 'ffl_core.api.return_in_transit.returned_unit_invoice',
+		method: 'ffl_core.api.return_in_transit.preview_returned_unit_refund',
 		type: 'GET',
 		args: {disposition},
 		freeze: true,
 		callback(r) {
 			if (frm.doc.name !== disposition || r.exc) return;
-			const invoice = r.message?.sales_invoice;
-			if (!invoice) {
-				frappe.msgprint(__('This order has no submitted revenue invoice. Ask accounting to review it.'), title);
-				return;
+			const plan = r.message || {};
+			const fmt = (v) => format_currency(v);
+			const escape = frappe.utils.escape_html;
+			const invoiceLink = frappe.utils.get_form_link('Sales Invoice', plan.sales_invoice,
+				true, escape(plan.sales_invoice));
+			const fields = [{fieldtype: 'HTML', options: __('Credit note against {0}, dated {1}', [
+				invoiceLink, frappe.datetime.str_to_user(plan.posting_date)])}];
+			if (plan.editable) {
+				const amount = (label) => (plan.lines.find((l) => l.label === label) || {}).amount;
+				fields.push(
+					{fieldtype: 'Currency', fieldname: 'goods', label: __('Goods'), default: amount(__('Goods')), reqd: 1},
+					{fieldtype: 'Currency', fieldname: 'shipping', label: __('Shipping'), default: amount(__('Shipping')) || 0},
+					{fieldtype: 'Currency', fieldname: 'tax', label: __('GunBroker sales tax'),
+						default: amount(__('GunBroker sales tax')) || 0},
+					{fieldtype: 'Currency', fieldname: 'fee', label: __('GunBroker service fee'),
+						default: amount(__('GunBroker service fee')) || 0},
+					{fieldtype: 'Data', fieldname: 'refund_reference', label: __('Refund Check Number')},
+				);
+			} else {
+				const rows = plan.lines.filter((l) => l.amount).map((l) =>
+					`<tr><td>${escape(l.label)}</td><td class="text-right">${fmt(l.amount)}</td></tr>`).join('');
+				fields.push({fieldtype: 'HTML', options: `<table class="table table-sm">${rows}
+					<tr><th>${__('Refund')}</th><th class="text-right">${fmt(plan.total)}</th></tr></table>`});
 			}
-			const invoiceLink = frappe.utils.get_form_link('Sales Invoice', invoice,
-				true, frappe.utils.escape_html(invoice));
+			(plan.notes || []).forEach((note) => fields.push({fieldtype: 'HTML',
+				options: `<p class="text-muted">${escape(note)}</p>`}));
 			_resolveDispositionReturn(frm, order, title,
-				'ffl_core.api.return_in_transit.resolve_returned_unit_refund', [
-					{fieldtype: 'HTML', options: __('Original revenue invoice {0}', [invoiceLink])},
-					{fieldtype: 'Link', options: 'Sales Invoice', fieldname: 'credit_note', label: __('Credit Note'),
-						reqd: 1, get_query: () => ({filters: {
-							docstatus: 1, is_return: 1, update_stock: 0, return_against: invoice,
-						}}),
-						description: __('After refunding through the sales channel, select a submitted credit note that includes this serial and leaves Update Stock off.')},
-				]);
+				'ffl_core.api.return_in_transit.resolve_returned_unit_refund', fields);
 		},
 	});
 }

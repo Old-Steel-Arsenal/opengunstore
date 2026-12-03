@@ -14940,6 +14940,92 @@
         }
       }
     },
+    "/api/method/ffl_core.api.return_in_transit.preview_returned_unit_refund": {
+      "get": {
+        "tags": [
+          "ffl_core"
+        ],
+        "summary": "Show the credit note and refund payment Resolve Refund would book, without booking.",
+        "description": "**Auth (derived from code):** Roles: Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Managers only.\n\nSource: `apps/ffl_core/ffl_core/api/return_in_transit.py:313`",
+        "operationId": "ffl_core.api.return_in_transit.preview_returned_unit_refund",
+        "responses": {
+          "200": {
+            "description": "{\"sales_invoice\", \"channel\" (\"woo\" | \"gunbroker\"), \"editable\" (whether goods / shipping / tax / fee may be entered), \"posting_date\", \"lines\": [{\"label\", \"account\", \"amount\"}] (goods first), \"total\", \"payment\": {\"account\", \"amount\", \"posting_date\", \"reference\"} or None, \"notes\": [str]}.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/FrappeError"
+          }
+        },
+        "parameters": [
+          {
+            "name": "disposition",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Cancelled FFL Disposition that received the returned serial."
+          },
+          {
+            "name": "goods",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "GunBroker only: goods refunded for this unit."
+          },
+          {
+            "name": "shipping",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "GunBroker only: shipping refunded."
+          },
+          {
+            "name": "tax",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "GunBroker only: marketplace sales tax refunded to the buyer."
+          },
+          {
+            "name": "fee",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "GunBroker only: marketplace service fee refunded to the buyer."
+          },
+          {
+            "name": "refund_reference",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "GunBroker only: refund check number."
+          }
+        ]
+      }
+    },
     "/api/method/ffl_core.api.return_in_transit.reship_returned_unit": {
       "post": {
         "tags": [
@@ -15003,12 +15089,12 @@
         "tags": [
           "ffl_core"
         ],
-        "summary": "Release a returned marketplace serial after its credit note is submitted.",
-        "description": "**Auth (derived from code):** Roles: Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Managers only.\n\nSource: `apps/ffl_core/ffl_core/api/return_in_transit.py:230`",
+        "summary": "Book the refund for a returned marketplace serial and release it.",
+        "description": "Without credit_note the credit note is built and submitted here, from the\nchannel's refund (preview_returned_unit_refund shows the same figures), and the\nrefund payment is booked against it: a web order's from Woo Clearing on the\nrefund date; a GunBroker order's from the check deposit account when\nrefund_reference (the refund check number) is given. With credit_note, a\ncredit note already submitted by hand is checked and used instead.\n\n**Auth (derived from code):** Roles: Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Managers only.\n\nSource: `apps/ffl_core/ffl_core/api/return_in_transit.py:230`",
         "operationId": "ffl_core.api.return_in_transit.resolve_returned_unit_refund",
         "responses": {
           "200": {
-            "description": "The credit note that resolved the return.",
+            "description": "{\"ok\", \"credit_note\", \"payment_entry\" (or None), \"next_step\"}.",
             "content": {
               "application/json": {
                 "schema": {
@@ -15038,12 +15124,29 @@
                   },
                   "credit_note": {
                     "type": "string",
-                    "description": "Submitted return against the order revenue invoice, naming the serial on a credited line, with Update Stock turned off."
+                    "description": "Optional submitted return against the order revenue invoice, naming the serial on a credited line, with Update Stock turned off.",
+                    "default": ""
+                  },
+                  "goods": {
+                    "description": "GunBroker only: goods refunded for this unit (default: its line)."
+                  },
+                  "shipping": {
+                    "description": "GunBroker only: shipping refunded (default: all not yet credited)."
+                  },
+                  "tax": {
+                    "description": "GunBroker only: marketplace sales tax GunBroker refunded to the buyer."
+                  },
+                  "fee": {
+                    "description": "GunBroker only: marketplace service fee GunBroker refunded to the buyer."
+                  },
+                  "refund_reference": {
+                    "type": "string",
+                    "description": "GunBroker only: refund check number; books the payment.",
+                    "default": ""
                   }
                 },
                 "required": [
-                  "disposition",
-                  "credit_note"
+                  "disposition"
                 ]
               }
             }
@@ -15105,7 +15208,7 @@
           "ffl_core"
         ],
         "summary": "Find the current revenue invoice to credit for a returned marketplace unit.",
-        "description": "**Auth (derived from code):** Roles: Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Managers only.\n\nSource: `apps/ffl_core/ffl_core/api/return_in_transit.py:277`",
+        "description": "**Auth (derived from code):** Roles: Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Managers only.\n\nSource: `apps/ffl_core/ffl_core/api/return_in_transit.py:365`",
         "operationId": "ffl_core.api.return_in_transit.returned_unit_invoice",
         "responses": {
           "200": {

@@ -63,6 +63,19 @@ class ReturnInTransitFixtures(BuildOrderMixin, FrappeTestCase):
 			(se_name, account))[0]
 		return flt(row[0]), flt(row[1])
 
+	def _channel_shipment(self, link, *, status="Transferred"):
+		channel = rit._CHANNELS[link]
+		if not frappe.db.has_column("FFL Disposition", link):
+			self.skipTest(f"{channel.doctype} is not installed")
+		serial = self._stocked_serial(f"RIT-CH-{_uid()}")
+		disp = self._manual_transfer(serial)
+		order = frappe.get_doc({
+			"doctype": channel.doctype, "name": f"RIT-ORDER-{_uid()}", "order_status": status,
+		})
+		order.db_insert()
+		frappe.db.set_value("FFL Disposition", disp.name, link, order.name, update_modified=False)
+		return disp, order
+
 	def _run(self, name: str) -> dict:
 		with patch("frappe.enqueue") as enq:
 			out = rit.return_in_transit(name)
@@ -220,19 +233,6 @@ class TestCounterOrderComesBack(ReturnInTransitFixtures):
 
 
 class TestChannelOrderComesBack(ReturnInTransitFixtures):
-	def _channel_shipment(self, link, *, status="Transferred"):
-		channel = rit._CHANNELS[link]
-		if not frappe.db.has_column("FFL Disposition", link):
-			self.skipTest(f"{channel.doctype} is not installed")
-		serial = self._stocked_serial(f"RIT-CH-{_uid()}")
-		disp = self._manual_transfer(serial)
-		order = frappe.get_doc({
-			"doctype": channel.doctype, "name": f"RIT-ORDER-{_uid()}", "order_status": status,
-		})
-		order.db_insert()
-		frappe.db.set_value("FFL Disposition", disp.name, link, order.name, update_modified=False)
-		return disp, order
-
 	def _invoice(self, link, order, serial, *, return_against=None, update_stock=0, pct=None,
 			taxes=None, total=0.0):
 		"""Use posted invoice snapshots to isolate the return's accounting checks."""
@@ -489,3 +489,134 @@ class TestCreditChargesStayWithinTheInvoice(FrappeTestCase):
 	def test_a_credit_may_not_add_to_a_charge(self):
 		with self.assertRaisesRegex(frappe.ValidationError, "only take charges back"):
 			rit._check_credit_charges(self.original, [_si("CN-1", -100.0, [("Sales Tax - T", 8.0)])])
+
+
+class TestRefundBookedForTheManager(ReturnInTransitFixtures):
+	"""Resolve Refund without a credit note builds it, and pays the buyer back."""
+
+	def _sale(self, link, order, serial, *, rate=1000.0, charges=(), shipping=0.0):
+		from ffl_core.tests.test_build_order import INDIV
+
+		si = frappe.get_doc({
+			"doctype": "Sales Invoice", "company": self.company, "customer": INDIV,
+			"posting_date": frappe.utils.add_days(frappe.utils.today(), -10), "set_posting_time": 1,
+			"update_stock": 0, "ignore_pricing_rule": 1, "disable_rounded_total": 1,
+			"ffl_destination_ffl": DEST_FFL, "ffl_shipping_amount": shipping,
+			"items": [{"item_code": "BO-GUN", "qty": 1, "rate": rate, "serial_no": serial,
+				"use_serial_batch_fields": 1}],
+			"taxes": [{"charge_type": "Actual", "account_head": a, "description": a, "tax_amount": t}
+				for a, t in charges],
+		})
+		si.set(link, order.name)
+		si.flags.ignore_permissions = True
+		si.insert()
+		si.submit()
+		return si
+
+	def _accounts(self):
+		from ffl_core.setup.shipping_charge import ensure_shipping_account
+		from ffl_woo_sync.woocommerce.revenue import _sales_tax_account
+
+		return _sales_tax_account(self.company), ensure_shipping_account(self.company)
+
+	def _check_mode(self):
+		"""GunBroker Settings points this mode at the check deposit account; any bank account will do here."""
+		mode = "GunBroker Check"
+		bank = frappe.db.get_value("Account", {"company": self.company, "account_type": "Bank", "is_group": 0}, "name")
+		if not frappe.db.exists("Mode of Payment", mode):
+			frappe.get_doc({"doctype": "Mode of Payment", "mode_of_payment": mode, "type": "Bank"}).insert(
+				ignore_permissions=True)
+		doc = frappe.get_doc("Mode of Payment", mode)
+		if not any(a.company == self.company for a in doc.accounts):
+			doc.append("accounts", {"company": self.company, "default_account": bank})
+			doc.save(ignore_permissions=True)
+
+	def _woo_refund(self, order, amount, tax, ship, status="Fetched"):
+		frappe.db.set_value("Woo Online Order", order.name, {
+			"order_total": 1131.21, "total_tax": 86.21, "shipping_total": 45.0,
+			"woo_order_id": "RIT-" + _uid()}, update_modified=False)
+		row = frappe.get_doc({"doctype": "Woo Online Order Refund", "parent": order.name,
+			"parenttype": "Woo Online Order", "parentfield": "refunds", "idx": 1,
+			"woo_refund_id": _uid(), "refund_amount": amount, "tax_refunded": tax,
+			"shipping_refunded": ship, "breakdown_status": status,
+			"recorded_on": frappe.utils.now_datetime()})
+		row.db_insert()
+
+	def test_a_full_web_refund_books_credit_and_payment(self):
+		link = "woo_online_order"
+		disp, order = self._channel_shipment(link)
+		tax_account, ship_account = self._accounts()
+		sale = self._sale(link, order, disp.serial, charges=[(tax_account, 86.21)], shipping=45.0)
+		self._run(disp.name)
+		self._woo_refund(order, 1131.21, 86.21, 45.0)
+
+		preview = rit.preview_returned_unit_refund(disp.name)
+		self.assertEqual(preview["total"], 1131.21)
+		self.assertFalse(preview["editable"])
+		with patch("frappe.enqueue"):
+			out = rit.resolve_returned_unit_refund(disp.name)
+
+		credit = frappe.get_doc("Sales Invoice", out["credit_note"])
+		self.assertEqual((credit.is_return, credit.return_against, credit.update_stock), (1, sale.name, 0))
+		self.assertEqual(flt(credit.grand_total), -1131.21)
+		self.assertEqual({t.account_head: flt(t.tax_amount) for t in credit.taxes},
+			{tax_account: -86.21, ship_account: -45.0})
+		self.assertEqual([(r.item_code, flt(r.qty), r.serial_no) for r in credit.items],
+			[("BO-GUN", -1.0, disp.serial)])
+		self.assertTrue(out["payment_entry"])
+		self.assertEqual(flt(frappe.db.get_value("Sales Invoice", credit.name, "outstanding_amount")), 0.0)
+		pe = frappe.get_doc("Payment Entry", out["payment_entry"])
+		self.assertEqual((pe.payment_type, flt(pe.paid_amount)), ("Pay", 1131.21))
+		self.assertEqual(rit.unresolved_return_serials(link, order.name), set())
+
+	def test_a_web_refund_that_kept_the_freight_credits_no_freight(self):
+		link = "woo_online_order"
+		disp, order = self._channel_shipment(link)
+		tax_account, ship_account = self._accounts()
+		self._sale(link, order, disp.serial, charges=[(tax_account, 86.21)], shipping=45.0)
+		self._run(disp.name)
+		self._woo_refund(order, 1082.50, 82.50, 0.0)
+		preview = rit.preview_returned_unit_refund(disp.name)
+		self.assertEqual({l["account"]: l["amount"] for l in preview["lines"]},
+			{None: 1000.0, tax_account: 82.5})
+
+	def test_no_web_refund_yet_is_refused(self):
+		link = "woo_online_order"
+		disp, order = self._channel_shipment(link)
+		self._sale(link, order, disp.serial)
+		self._run(disp.name)
+		with self.assertRaisesRegex(frappe.ValidationError, "no refund recorded"):
+			rit.resolve_returned_unit_refund(disp.name)
+
+	def test_a_gunbroker_refund_takes_the_entered_amounts_and_the_check(self):
+		link = "gunbroker_order"
+		disp, order = self._channel_shipment(link, status="Cancelled")
+		_tax, ship_account = self._accounts()
+		self._sale(link, order, disp.serial, rate=1100.0, shipping=45.0)
+		self._run(disp.name)
+
+		self._check_mode()
+		preview = rit.preview_returned_unit_refund(disp.name)
+		self.assertTrue(preview["editable"])
+		self.assertEqual(preview["total"], 1145.0)
+		self.assertIsNone(preview["payment"])
+		with self.assertRaisesRegex(frappe.ValidationError, "more than the invoice booked"):
+			rit.resolve_returned_unit_refund(disp.name, shipping=50)
+		with patch("frappe.enqueue"):
+			out = rit.resolve_returned_unit_refund(disp.name, shipping=0, refund_reference="CHK-77")
+		credit = frappe.get_doc("Sales Invoice", out["credit_note"])
+		self.assertEqual(flt(credit.grand_total), -1100.0)
+		self.assertFalse(credit.taxes)
+		pe = frappe.get_doc("Payment Entry", out["payment_entry"])
+		self.assertIn("GunBroker Order #", pe.remarks)
+		self.assertEqual(pe.reference_no, "CHK-77")
+		self.assertTrue(frappe.db.get_value("GunBroker Order", order.name, "refund_handled_at"))
+
+	def test_goods_above_what_the_unit_sold_for_are_refused(self):
+		link = "gunbroker_order"
+		disp, order = self._channel_shipment(link, status="Cancelled")
+		self._sale(link, order, disp.serial, rate=1100.0)
+		self._run(disp.name)
+		with self.assertRaisesRegex(frappe.ValidationError, "exceed what serial"):
+			rit.preview_returned_unit_refund(disp.name, goods=1200)
+
