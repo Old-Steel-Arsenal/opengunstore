@@ -447,6 +447,9 @@ def _check_credit_charges(original, credits) -> None:
 		if account not in booked and abs(amount) > 0.005:
 			frappe.throw(_("The credit note books {0}, which invoice {1} does not carry. Remove that row.").format(
 				account, original.name), title=_("Credit Note Charges"))
+		if amount < -0.005:
+			frappe.throw(_("The credit note adds {0} to {1}; a credit note may only take charges back.").format(
+				flt(-amount, 2), account), title=_("Credit Note Charges"))
 		if amount > booked.get(account, 0.0) + 0.005:
 			frappe.throw(_("Credit notes against {0} take {1} off {2}, more than the invoice booked there ({3}). "
 				"Enter only what the buyer got back.").format(original.name, flt(amount, 2), account,

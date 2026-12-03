@@ -80,7 +80,10 @@ def validate_credit(order, credits: list) -> None:
 	if refunded <= 0.005:
 		frappe.throw(_("Web order {0} has no refund recorded. Refund it on WooCommerce first.").format(order.name),
 			title=_("No Refund Recorded"))
-	tax_refunded, ship_refunded = refund_split(order) or (0.0, 0.0)
+	# The tax / freight split is known only when every refund's breakdown was read; a
+	# rejected or legacy one leaves the total cap and the core per-account check.
+	split = refund_split(order) if all(
+		r.get("breakdown_status") == "Fetched" for r in (order.refunds or [])) else None
 	from ffl_core.setup.shipping_charge import shipping_account_name
 	from ffl_woo_sync.woocommerce.revenue import _sales_tax_account
 
@@ -94,8 +97,10 @@ def validate_credit(order, credits: list) -> None:
 				tax -= flt(row.tax_amount)
 			elif row.account_head == ship_account:
 				ship -= flt(row.tax_amount)
-	for label, credited, limit in ((_("sales tax"), tax, tax_refunded),
-			(_("shipping"), ship, ship_refunded), (_("in total"), total, refunded)):
+	limits = [(_("in total"), total, refunded)]
+	if split:
+		limits += [(_("sales tax"), tax, split[0]), (_("shipping"), ship, split[1])]
+	for label, credited, limit in limits:
 		if credited > limit + 0.005:
 			frappe.throw(_("Credit notes for web order {0} take back {1} {2}, but WooCommerce refunded {3}. "
 				"Enter only what the buyer got back.").format(order.name, flt(credited, 2), label, flt(limit, 2)),

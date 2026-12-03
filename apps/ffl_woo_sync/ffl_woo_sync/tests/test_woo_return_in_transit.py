@@ -121,3 +121,9 @@ class TestWooCreditMatchesTheRefund(FrappeTestCase):
 	def test_no_refund_is_refused(self):
 		with self.assertRaisesRegex(frappe.ValidationError, "no refund recorded"):
 			self._check(frappe._dict(refunds=[]), _credit(100.0))
+
+	def test_a_rejected_breakdown_keeps_only_the_total_cap(self):
+		# Tax really refunded, but the split could not be read: must not be refused for tax.
+		self._check(_refunded(1086.21, 0.0, 0.0, status="Rejected"), _credit(1086.21, tax=86.21))
+		with self.assertRaisesRegex(frappe.ValidationError, "in total"):
+			self._check(_refunded(100.0, 0.0, 0.0, status="Rejected"), _credit(200.0))
