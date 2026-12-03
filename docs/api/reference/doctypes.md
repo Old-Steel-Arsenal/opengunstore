@@ -446,6 +446,7 @@ app: `ffl_core` · module: FFL Core · single · roles: System Manager
 | `alert_assignees` | Small Text | Alert Assignees |  |  |
 | `receive_sources` | Small Text | Receive Sources |  |  |
 | `pending_order_age_alert_days` | Int | Pending Order overdue after (days) |  |  |
+| `extension_auto_update` | Check | Auto-update Extensions |  |  |
 | `counter_lock_minutes` | Int | Lock Idle Screen After (minutes) |  |  |
 | `require_price_approval` | Check | Require Manager Approval for Price Reductions |  |  |
 | `receipt_footer_note` | Small Text | Receipt Footer Note |  |  |
@@ -874,6 +875,7 @@ One row per extension app on this bench: what it is, whether it is installed on 
 | `job_state` | Select | Job |  | Idle, Installing, Staged, Upgrading, Uninstalling, Failed |
 | `job_started_at` | Datetime | Job started at |  |  |
 | `job_message` | Small Text | Job message |  |  |
+| `auto_update` | Code | Auto-update |  | JSON |
 | `last_synced` | Datetime | Last synced |  |  |
 
 ## Signing Terminal

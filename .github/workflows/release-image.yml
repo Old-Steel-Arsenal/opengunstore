@@ -413,6 +413,7 @@ jobs:
           deploy/prod/tests/test_prune_images.sh
           deploy/prod/tests/test_install_new_apps.sh
           deploy/prod/tests/test_roll_backend.sh
+          deploy/prod/tests/test_extensions_loaded.sh
 
       # A release PR's image (into main, from this repository; a fork's token cannot push) goes up
       # as candidate-<tree>: no deploy reads candidate-*, and it becomes tested-<tree> only

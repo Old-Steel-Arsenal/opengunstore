@@ -131,9 +131,75 @@ if ! "$UP" exec -T backend /usr/local/bin/ext-reload.sh 90; then
 	"$UP" restart backend
 fi
 # Whatever else the stack has (cron, a profile service started by hand): normally nothing to do.
-"$UP" up -d
+# Never configurator: its command is `ls -1 apps > sites/apps.txt`, which rewrites the apps.txt every
+# container shares with the image's own apps only — after they replayed the extensions into it. The
+# 1.9.0 deploy did exactly that with a bare `up -d`, and every store's extensions stopped loading
+# ("Module OSA AI not found"). ensure_extensions_loaded below catches it if anything else ever does.
+start_the_rest() {
+	local services
+	services="$("$UP" config --services | grep -vx configurator | tr '\n' ' ')"
+	[ -z "${services// /}" ] || "$UP" up -d --no-deps $services
+}
+start_the_rest
 echo "==> waiting for the extension replay in backend"
 wait_for_replay
+
+# Every extension sites/extensions.json declares must be in sites/apps.txt, or Frappe does not load
+# it: its modules are "not found", its hooks never run. A miss is replayed the way ext-agent.sh does
+# an upgrade (backend: replay + in-place reload; workers restarted; frontend: replay + nginx reload;
+# cache cleared). One still missing after that fails the deploy, loudly.
+MARK=/home/frappe/frappe-bench/.ext-replay.done
+missing_extensions() {
+	"$UP" exec -T backend python3 -c '
+import json
+sites = "/home/frappe/frappe-bench/sites/"
+try:
+	declared = json.load(open(sites + "extensions.json")).get("extensions") or {}
+except FileNotFoundError:
+	declared = {}
+loaded = set(open(sites + "apps.txt").read().split())
+print(" ".join(sorted(set(declared) - loaded)))
+' </dev/null
+}
+reload_extensions() {
+	local svc workers
+	"$UP" exec -T backend /usr/local/bin/ext-replay.sh </dev/null
+	if ! "$UP" exec -T backend /usr/local/bin/ext-reload.sh 90 </dev/null; then
+		"$UP" exec -T backend rm -f "$MARK" </dev/null >/dev/null 2>&1 || true
+		"$UP" restart backend
+	fi
+	workers="queue-short queue-long scheduler $("$UP" ps --services --status running 2>/dev/null | grep -x queue-catalog || true)"
+	for svc in $workers; do
+		"$UP" exec -T "$svc" rm -f "$MARK" </dev/null >/dev/null 2>&1 || true
+	done
+	"$UP" restart -t 60 $workers
+	for svc in $workers; do
+		for _ in $(seq 1 120); do
+			"$UP" exec -T "$svc" test -f "$MARK" </dev/null 2>/dev/null && break
+			sleep 5
+		done
+	done
+	"$UP" exec -T frontend /usr/local/bin/ext-replay.sh </dev/null
+	"$UP" exec -T frontend nginx -s reload </dev/null
+	"$UP" exec -T backend bench --site "$SITE" clear-cache </dev/null
+}
+ensure_extensions_loaded() {
+	local missing
+	missing="$(missing_extensions)"
+	if [ -z "$missing" ]; then
+		echo "==> every declared extension is loaded"
+		return 0
+	fi
+	echo "!! extensions declared but not in sites/apps.txt (not loaded): $missing — replaying them"
+	reload_extensions
+	missing="$(missing_extensions)"
+	if [ -n "$missing" ]; then
+		echo "!! still not loaded after the replay: $missing — the store runs without them. Check the replay log in backend."
+		return 1
+	fi
+	echo "==> extensions loaded again after the replay"
+}
+ensure_extensions_loaded
 
 # Ensure newly-added apps are installed on the EXISTING site before migrate.
 # auto_deploy historically only migrated, but an app freshly baked into the image

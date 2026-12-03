@@ -326,6 +326,7 @@ Extensions are not baked into the image. Their code lives on the `apps-ext` volu
 
     Without it an upload stays Staged and turns Failed after 30 minutes. After pulling a release that changes `ext-agent.service` / `ext-agent.timer`, copy them again and run `systemctl --user daemon-reload && systemctl --user restart ext-agent.timer`.
 - **One job at a time.** While any extension is installing, staged, upgrading or uninstalling, the page refuses new work.
+- **Auto-update** (a switch on the Extensions page, off by default): every hour the POS installs each newer version the update service offers that this core can run, one at a time and with any new permissions it asks for, and notifies the System Managers of each. A version that failed is not retried until a newer one appears. It goes through the same staging and agent as a manual upgrade, so it needs the agent too.
 - **Upgrades** take a database backup (`sites/.ext-backups/<site>/<id>/`) and keep the previous tree (`apps-ext/.previous/<id>`). A failed upgrade blocks further uploads of that id until it is rolled back by hand.
 - **Replay failures stop the container** (a restart loop, `ERROR` lines under `ext-replay` in `up.sh logs backend`). Recovery is to put the files back, never to delete the manifest entry alone.
 - **Deploys:** `auto_deploy.sh` prepares the extension layer with the new image before it replaces anything, swaps the backend without stopping the site, migrates and asserts that no extension switch changed ([release downtime](zero-downtime-deploys.md)).

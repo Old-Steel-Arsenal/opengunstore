@@ -1269,6 +1269,11 @@ scheduler_events = {
 		# gun that left stock by a path that hook did not see.
 		"ffl_core.storage.sweep_departed",
 	],
+	# Extension Auto-update (Extensions page switch, off by default): settle the last one, then
+	# ask the update service and start the next upgrade. Off, it calls nothing (extensions/auto_update.py).
+	"hourly_long": [
+		"ffl_core.extensions.auto_update.tick",
+	],
 	"daily": [
 		# A website sell request's photos not copied yet are tried again (crm/sell_requests.py).
 		"ffl_core.crm.sell_requests.retry_photos",
@@ -1289,7 +1294,7 @@ scheduler_events = {
 		# Sends nothing when nothing is stuck.
 		"ffl_core.api.manual_order.pending_orders_digest",
 		# What newer extension versions the update service offers — the
-		# Extensions page's Update button. Installs nothing.
+		# Extensions page's Update button. Installs nothing (Auto-update, hourly_long, does).
 		"ffl_core.extensions.updates.check",
 		# Signed agreements past their expiry date → Expired (agreements.py).
 		"ffl_core.agreements.expire_agreements",

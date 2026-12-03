@@ -229,7 +229,7 @@ Declare them in `hooks.py` like any Frappe hook. The value is a dotted path to a
 Not declarable by an extension: it is not on the lint's whitelist, so an extension that declares it fails the lint ("not on the whitelist"). Only the core apps register it; `ffl_integrations` registers the Data Service's `/v1/extensions` source.
 
 - **Signature:** `() -> source | None`; `source.latest() -> {ext_id: {version, sha256, size, requires_core}}`, `source.fetch(ext_id, version) -> bytes`, optional attribute `publisher_id`.
-- **Purpose:** feeds **Update to {version}** on the Extensions page. The first non-None source is used; `ffl_core.extensions.updates.check` runs daily and on Refresh. `fetch_update` refuses bytes whose sha256 differs from `latest`'s, a package from another publisher, or one whose `requires_core` this core does not meet, then hands it to the upload pipeline.
+- **Purpose:** feeds **Update to {version}** on the Extensions page. The first non-None source is used; `ffl_core.extensions.updates.check` runs daily and on Refresh, and hourly while the store's **Auto-update** switch is on (`ffl_core.extensions.auto_update`, which then upgrades one offered version at a time through the same path as **Update**). `fetch_update` refuses bytes whose sha256 differs from `latest`'s, a package from another publisher, or one whose `requires_core` this core does not meet, then hands it to the upload pipeline.
 - **On failure:** `source`: next provider; `latest`: rows keep their last answer; `fetch`: the page says the download failed.
 
 ## First-party only
