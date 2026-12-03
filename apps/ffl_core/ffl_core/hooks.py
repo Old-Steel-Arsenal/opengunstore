@@ -632,6 +632,9 @@ doc_events = {
 			# not sell — first, so the hooks below and ERPNext's validate (pricing,
 			# totals, change amount) all see $0. Closed by assert_ticket_free.
 			"ffl_core.api.counter_pickup.keep_ticket_free",
+			# The register puts every line on its own warehouse at each save: a customer's
+			# gun in custody goes back to custody (custody.py).
+			"ffl_core.custody.keep_custody_lines_on_custody",
 			"ffl_core.compliance.consignment.freeze_consignment_commission",
 			# Locked lines pinned before core prices/totals the rows — see the
 			# Sales Invoice entry.

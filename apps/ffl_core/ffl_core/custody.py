@@ -43,6 +43,37 @@ def is_custody_serial(serial_no: str) -> bool:
 	return bool(row.get("warehouse")) and row["warehouse"] in custody_warehouse_names()
 
 
+def keep_custody_lines_on_custody(doc, method: str | None = None) -> None:
+	"""before_validate (POS Invoice): a line whose serials all sit in a custody warehouse
+	issues from that warehouse, whatever warehouse the client sent.
+
+	The register re-points every line at its POS Profile's warehouse on each save, so a
+	transfer ticket the cashier edited (a store gun added to it) carried the customer's
+	gun on the sellable warehouse — where it is not — and could not be completed. Only
+	custody is pinned: any other mismatch stays ERPNext's to refuse. Returns are left
+	alone: their serials are no longer on a shelf."""
+	if doc.get("is_return"):
+		return
+	whs = custody_warehouse_names()
+	if not whs:
+		return
+	lines = [(row, [s.strip() for s in (row.get("serial_no") or "").split("\n") if s.strip()])
+		for row in doc.get("items") or []]
+	lines = [(row, serials) for row, serials in lines if serials]
+	if not lines:
+		return
+	wanted = {s for _row, serials in lines for s in serials}
+	# Serials are matched case-blind, as the database matches them; canonicalize_row_serials
+	# fixes the line's spelling later in validate.
+	located = {name.casefold(): wh for name, wh in frappe.db.sql(
+		"SELECT name, warehouse FROM `tabSerial No` WHERE name IN %s AND warehouse IN %s",
+		(tuple(wanted), tuple(whs)))}
+	for row, serials in lines:
+		places = {located.get(s.casefold()) for s in serials}
+		if len(places) == 1 and None not in places:
+			row.warehouse = places.pop()
+
+
 def custody_serials(item_codes) -> set[str]:
 	"""Every serial of `item_codes` sitting in a customer-custody warehouse, in
 	ONE query — the set form of is_custody_serial's LOCATION half, for callers
