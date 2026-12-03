@@ -144,4 +144,4 @@ Save these settings again after you add a staff member. They see existing team l
 
 ## Extension settings
 
-An extension with settings shows a **Settings** button on its card on the Extensions page, while the extension is turned on. See [Extensions](../../extensions/README.md) for turning one on, off or updating it.
+An extension with settings shows a **Settings** button on its card on the Extensions page while it is on. The **Auto-update** switch there installs new versions by itself ([Extension updates](../admin/background-jobs.md#extension-updates)).

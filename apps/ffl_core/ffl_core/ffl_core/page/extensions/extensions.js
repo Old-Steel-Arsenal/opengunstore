@@ -145,6 +145,13 @@ function xtUpdateServiceMissing(data) {
 	return !!data && data.update_service === false;
 }
 
+// The store's Auto-update switch (payload auto_update): only where an update service is set up —
+// elsewhere it could never do anything. An older payload without the key shows none.
+function xtAutoUpdateSwitch(data) {
+	if (!data || typeof data.auto_update !== 'boolean' || data.update_service === false) return null;
+	return { on: data.auto_update };
+}
+
 // After Install / Upgrade on an upload, poll until the registry row shows the job
 // took it: an install's row appears; an upgrade's row (already there) moves off
 // the snapshot taken at the click.
@@ -302,8 +309,17 @@ gunstore.ExtensionsPage = class ExtensionsPage {
 		this.$root.find('.xt-tabs').html(`
 			<button type="button" class="xt-tab ${this.tab === 'installed' ? 'on' : ''}" data-tab="installed">${__('Installed')}<span class="xt-cnt">${n}</span></button>
 			<div class="xt-tab disabled" title="${__('Coming soon')}">${__('Marketplace')}</div>
-			<button type="button" class="xt-tab ${this.tab === 'upload' ? 'on' : ''}" data-tab="upload">${__('Upload')}</button>`);
+			<button type="button" class="xt-tab ${this.tab === 'upload' ? 'on' : ''}" data-tab="upload">${__('Upload')}</button>
+			${this.autoUpdateSwitch()}`);
 		this.$root.find('.xt-tab[data-tab]').on('click', (ev) => this.showTab(ev.currentTarget.dataset.tab));
+		this.$root.find('.xt-auto input').on('change', (ev) => this.setAutoUpdate(ev.target.checked));
+	}
+	autoUpdateSwitch() {
+		const sw = xtAutoUpdateSwitch(this.data);
+		if (!sw) return '';
+		return `<label class="xt-switch xt-auto ${sw.on ? 'on' : ''}">
+			<input type="checkbox" role="switch" aria-checked="${sw.on ? 'true' : 'false'}" ${sw.on ? 'checked' : ''}>
+			<span class="xt-knob" aria-hidden="true"></span><span class="xt-switch-text">${__('Auto-update')}</span></label>`;
 	}
 	renderList() {
 		const $list = this.$root.find('.xt-list').empty();
@@ -552,6 +568,18 @@ gunstore.ExtensionsPage = class ExtensionsPage {
 	}
 
 	// --- actions ----------------------------------------------------------
+	// On means new versions go in unreviewed, new permissions included: say so once before it is on.
+	setAutoUpdate(on) {
+		const apply = () => frappe.xcall('ffl_core.api.extensions.set_auto_update', { enabled: on ? 1 : 0 })
+			.then(() => {
+				frappe.show_alert({ message: on ? __('Auto-update is on') : __('Auto-update is off'), indicator: on ? 'green' : 'orange' });
+				return this.load();
+			})
+			.catch(() => this.load());
+		if (!on) return apply();
+		frappe.confirm(__('New versions of the installed extensions will be installed as soon as they are offered, with any new permissions they ask for. System Managers are told about each one.'),
+			apply, () => this.load());
+	}
 	toggle(row, on) {
 		const title = frappe.utils.escape_html(row.title || row.name);
 		const apply = () => frappe.xcall('ffl_core.api.extensions.set_enabled', { extension: row.name, enabled: on ? 1 : 0 })
@@ -874,6 +902,7 @@ gunstore.ExtensionsPage = class ExtensionsPage {
 			.xt-tab.disabled{opacity:.5}
 			button.xt-tab{background:none;border:0;border-bottom:2px solid transparent;cursor:pointer}
 			button.xt-tab:focus-visible{outline:2px solid var(--blue-500);outline-offset:-2px}
+			.xt-switch.xt-auto{margin-left:auto;padding:0 4px;white-space:nowrap}
 			.xt-restart{color:var(--text-on-blue);font-weight:600}
 			.xt-drop{display:flex;flex-direction:column;align-items:center;gap:4px;padding:28px 16px;border:2px dashed var(--border-color);border-radius:8px;cursor:pointer;margin:12px 0;background:var(--card-bg)}
 			.xt-drop:hover,.xt-drop:focus-within{border-color:var(--blue-500)}
@@ -956,6 +985,7 @@ gunstore.ExtensionsPage = class ExtensionsPage {
 				.xt-card{grid-template-columns:36px 1fr}
 				.xt-actions{grid-column:1 / -1;flex-direction:row;flex-wrap:wrap;align-items:center;justify-content:flex-start}
 				.xt-switch{display:none}
+				.xt-switch.xt-auto{display:inline-flex;min-height:44px}
 				.xt-btnrow{flex:1;display:grid;grid-template-columns:1fr 1fr;gap:8px}
 				.xt-mobile-toggle{display:inline-block}
 				.xt-actions .xt-btn,.xt-confirm .xt-btn,.xt-drop{min-height:44px}
@@ -977,6 +1007,6 @@ gunstore.ExtensionsPage = class ExtensionsPage {
 if (typeof module !== 'undefined' && module.exports) {
 	module.exports = {
 		xtCardState, xtBusyKind, xtRestartBanner, xtPaused, xtSplitBackup, xtFailedNote, xtAgentFailure, xtQuietPoll, xtOutage,
-		xtReviewMode, xtPermissionDiff, xtStagingSettled, xtTargetVersion, xtUpdateOffer, xtUpdateServiceMissing,
+		xtReviewMode, xtPermissionDiff, xtStagingSettled, xtTargetVersion, xtUpdateOffer, xtUpdateServiceMissing, xtAutoUpdateSwitch,
 	};
 }

@@ -40,6 +40,7 @@
   "job_started_at",
   "column_break_job",
   "job_message",
+  "auto_update",
   "last_synced"
  ],
  "fields": [
@@ -251,6 +252,13 @@
    "read_only": 1
   },
   {
+   "fieldname": "auto_update",
+   "fieldtype": "Code",
+   "options": "JSON",
+   "label": "Auto-update",
+   "read_only": 1
+  },
+  {
    "fieldname": "last_synced",
    "fieldtype": "Datetime",
    "label": "Last synced",
@@ -259,7 +267,7 @@
  ],
  "in_create": 1,
  "links": [],
- "modified": "2026-10-30 18:00:00.000000",
+ "modified": "2026-12-02 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "FFL Core",
  "name": "POS Extension",
