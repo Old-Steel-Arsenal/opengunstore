@@ -278,7 +278,7 @@ api-docs-serve: ## Serve the Redoc API browser at http://localhost:8033
 	@echo "API docs at http://localhost:8033 (Ctrl-C to stop)"
 	@cd docs/api && python3 -m http.server 8033
 
-dev-upgrade: ## Move this checkout's bench to the latest Frappe + ERPNext + HRMS + CRM $(FRAPPE_BRANCH) and migrate (no tests)
+dev-upgrade: ## Move this checkout's bench to the latest Frappe + ERPNext + HRMS + CRM $(FRAPPE_BRANCH) and migrate (no tests; that is off the pins, so make test refuses it until make dev-pin)
 	$(COMPOSE) exec -T frappe bash -lc '\
 		set -e; cd /workspace/frappe-bench && \
 		for app in frappe erpnext hrms crm; do \
@@ -290,6 +290,9 @@ dev-upgrade: ## Move this checkout's bench to the latest Frappe + ERPNext + HRMS
 		bench version | grep -E "^(frappe|erpnext|hrms|crm) " \
 	'
 
+dev-pin: ## Move this checkout's bench to the Frappe + ERPNext + HRMS + CRM tags deploy/prod/frappe-refs.env pins, migrate, build CRM (make test refuses a bench off the pins)
+	$(COMPOSE) exec -T frappe bash /workspace/scripts/dev_pin.sh $(SITE_NAME)
+
 ci-upgrade-test: ## Simulate a Frappe + ERPNext stable upgrade and re-run tests (run in CI)
 	@$(MAKE) dev-upgrade
-	@$(MAKE) test
+	@RUN_GUARD_ANY_FRAMEWORK=1 $(MAKE) test

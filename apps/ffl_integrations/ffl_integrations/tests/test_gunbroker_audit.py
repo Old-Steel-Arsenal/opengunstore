@@ -345,6 +345,26 @@ class TestChecks(_AuditCase):
 				patch("frappe.db.get_value", return_value=2):
 			self.assertEqual(audit.status_conflict(), [])
 
+	def test_a_refund_finished_on_a_credit_note_leaves_the_list(self):
+		# Return in Transit's Resolve Refund books the refund on a credit note, so the
+		# original invoice stays submitted. Credit note + refund_handled_at = done.
+		rows = [frappe._dict({"name": "GB-ORD-6", "gb_status_label": "Refund Order",
+			"sales_invoice": "ACC-SINV-6", "refund_handled_at": "2026-12-02 10:00:00"})]
+		with patch("frappe.get_all", return_value=rows), \
+				patch("frappe.db.get_value", return_value=1), \
+				patch("frappe.db.exists", return_value="ACC-SINV-RET-6") as credit:
+			self.assertEqual(audit.status_conflict(), [])
+		self.assertEqual(credit.call_args.args[1]["return_against"], "ACC-SINV-6")
+		with patch("frappe.get_all", return_value=rows), \
+				patch("frappe.db.get_value", return_value=1), \
+				patch("frappe.db.exists", return_value=None):
+			self.assertEqual(len(audit.status_conflict()), 1, "no credit note: still a conflict")
+		rows[0].refund_handled_at = None
+		with patch("frappe.get_all", return_value=rows), \
+				patch("frappe.db.get_value", return_value=1), \
+				patch("frappe.db.exists", return_value="ACC-SINV-RET-6"):
+			self.assertEqual(len(audit.status_conflict()), 1, "a credit note may be partial")
+
 	def test_an_order_the_poll_gave_up_on_is_reported(self):
 		with patch("frappe.get_all", return_value=["GB-ORD-7"]) as get_all:
 			self.assertEqual(audit.stuck_sync(), ["GB-ORD-7"])

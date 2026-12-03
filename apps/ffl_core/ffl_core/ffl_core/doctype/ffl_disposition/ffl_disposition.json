@@ -34,6 +34,11 @@
   "section_external",
   "fastbound_id",
   "fastbound_synced_at",
+  "section_return_in_transit",
+  "return_reship_disposition",
+  "return_credit_note",
+  "reship_tracking_number",
+  "reship_carrier",
   "section_notes",
   "notes"
  ],
@@ -235,6 +240,46 @@
    "read_only": 1
   },
   {
+   "depends_on": "eval:doc.return_reship_disposition || doc.return_credit_note || doc.reship_tracking_number",
+   "fieldname": "section_return_in_transit",
+   "fieldtype": "Section Break",
+   "label": "Return in Transit"
+  },
+  {
+   "depends_on": "return_reship_disposition",
+   "fieldname": "return_reship_disposition",
+   "fieldtype": "Link",
+   "label": "Replacement Disposition",
+   "no_copy": 1,
+   "options": "FFL Disposition",
+   "read_only": 1
+  },
+  {
+   "depends_on": "return_credit_note",
+   "fieldname": "return_credit_note",
+   "fieldtype": "Link",
+   "label": "Return Credit Note",
+   "no_copy": 1,
+   "options": "Sales Invoice",
+   "read_only": 1
+  },
+  {
+   "depends_on": "reship_tracking_number",
+   "fieldname": "reship_tracking_number",
+   "fieldtype": "Data",
+   "label": "Replacement Tracking Number",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "depends_on": "reship_carrier",
+   "fieldname": "reship_carrier",
+   "fieldtype": "Data",
+   "label": "Replacement Carrier",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
    "collapsible": 1,
    "fieldname": "section_notes",
    "fieldtype": "Section Break",
@@ -248,7 +293,7 @@
  ],
  "is_submittable": 1,
  "links": [],
- "modified": "2026-11-12 12:00:00",
+ "modified": "2026-12-02 12:00:00",
  "modified_by": "Administrator",
  "module": "FFL Core",
  "name": "FFL Disposition",

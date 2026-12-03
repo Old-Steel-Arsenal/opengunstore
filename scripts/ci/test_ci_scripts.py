@@ -12,11 +12,25 @@ import all_checks_pass  # noqa: E402
 
 
 class AllChecksPass(unittest.TestCase):
-	def verdict(self, tests_required=False, reused=False, **results):
+	def verdict(self, tests_required=False, reused=False, pins=False, **results):
 		base = {"api-docs-freshness": "success", "build": "success", "release-version": "success",
-			"tests": "success", "upgrade": "success", "reuse-image": "skipped", "stamp-tested": "skipped"}
+			"tests": "success", "upgrade": "success", "reuse-image": "skipped", "stamp-tested": "skipped",
+			"framework-change": "skipped"}
 		base.update({k.replace("_", "-"): v for k, v in results.items()})
-		return all_checks_pass.problems({k: {"result": v} for k, v in base.items()}, tests_required, reused=reused)
+		return all_checks_pass.problems({k: {"result": v} for k, v in base.items()}, tests_required, reused=reused,
+			pins=pins)
+
+	def test_a_pr_moving_the_framework_pins_must_run_tests_and_upgrade_but_not_the_version_check(self):
+		develop_pr = dict(framework_change="success", release_version="skipped")
+		self.assertEqual(self.verdict(pins=True, **develop_pr), [])
+		self.assertEqual(self.verdict(pins=True, tests="skipped", upgrade="skipped", **develop_pr),
+			["tests: skipped, but this run must execute it", "upgrade: skipped, but this run must execute it"])
+		self.assertEqual(self.verdict(tests="skipped", upgrade="skipped", **develop_pr), [], "no pins: a plain develop PR")
+
+	def test_framework_change_may_skip_but_not_fail(self):
+		self.assertEqual(self.verdict(framework_change="skipped"), [])
+		self.assertEqual(self.verdict(framework_change="failure", tests="skipped", upgrade="skipped"),
+			["framework-change: failure"])
 
 	def test_reuse_and_stamp_may_skip_even_on_the_release_pr_but_not_fail(self):
 		self.assertEqual(self.verdict(tests_required=True), [])

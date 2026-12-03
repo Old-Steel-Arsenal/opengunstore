@@ -248,10 +248,64 @@ class WholeGuard(unittest.TestCase):
 		self.assertIn("make dev-up", err)
 		self.assertFalse(marker.exists())
 
+	def test_a_bench_off_the_framework_pins_stops_the_run_before_any_test(self):
+		write_bench(self.repo, {"frappe": "16.60.2", "erpnext": "16.62.0", "hrms": "16.60.1", "crm": "16.5.1"})
+		marker = self.repo / "ran-anyway"
+		code, _, err = self.run_guard(["touch", str(marker)])
+		self.assertEqual(code, 2)
+		self.assertIn("frappe 16.60.2, pinned v16.62.1", err)
+		self.assertIn("make dev-pin", err)
+		self.assertFalse(marker.exists())
+
 	def test_a_failing_test_command_keeps_its_exit_code(self):
 		code, _, err = self.run_guard(self.fake_run(extra="exit 3"))
 		self.assertEqual(code, 3)
 		self.assertIn("exited 3", err)
+
+
+PINS = "# comment\nFRAPPE_REF=v16.62.1\nERPNEXT_REF=v16.62.0\nHRMS_REF=v16.60.1\nCRM_REF=v16.5.1\nOTHER=x\n"
+
+
+def write_bench(repo, versions, pins=PINS):
+	"""deploy/prod/frappe-refs.env and a bench whose apps carry *versions* (None: app missing)."""
+	(Path(repo) / "deploy" / "prod").mkdir(parents=True, exist_ok=True)
+	(Path(repo) / rg.REFS_FILE).write_text(pins)
+	for app, version in versions.items():
+		init = Path(repo) / "frappe-bench" / "apps" / app / app / "__init__.py"
+		if version is None:
+			continue
+		init.parent.mkdir(parents=True, exist_ok=True)
+		init.write_text(f'import os\n__version__ = "{version}"\n')
+
+
+class FrameworkPins(unittest.TestCase):
+	def setUp(self):
+		self.repo = Path(tempfile.mkdtemp())
+		self.addCleanup(shutil.rmtree, self.repo)
+
+	def test_the_pins_are_read_from_their_keys_only(self):
+		self.assertEqual(rg.pinned_refs(PINS),
+			{"frappe": "v16.62.1", "erpnext": "v16.62.0", "hrms": "v16.60.1", "crm": "v16.5.1"})
+
+	def test_a_bench_on_the_pins_has_no_drift(self):
+		write_bench(self.repo, {"frappe": "16.62.1", "erpnext": "16.62.0", "hrms": "16.60.1", "crm": "16.5.1"})
+		self.assertEqual(rg.framework_drift(self.repo), [])
+
+	def test_an_old_or_missing_app_is_named_with_its_pin(self):
+		write_bench(self.repo, {"frappe": "16.60.2", "erpnext": "16.62.0", "hrms": None, "crm": "16.0.3"})
+		self.assertEqual(rg.framework_drift(self.repo), [
+			"crm 16.0.3, pinned v16.5.1", "frappe 16.60.2, pinned v16.62.1", "hrms not in the bench, pinned v16.60.1"])
+
+	def test_no_pins_file_checks_nothing(self):
+		self.assertEqual(rg.framework_drift(self.repo), [])
+
+	def test_the_override_lets_another_framework_run(self):
+		write_bench(self.repo, {"frappe": "16.70.0", "erpnext": "16.62.0", "hrms": "16.60.1", "crm": "16.5.1"})
+		with self.assertRaises(rg.GuardError):
+			rg.check_framework(self.repo)
+		os.environ["RUN_GUARD_ANY_FRAMEWORK"] = "1"
+		self.addCleanup(os.environ.pop, "RUN_GUARD_ANY_FRAMEWORK", None)
+		rg.check_framework(self.repo)
 
 
 class MakefileWiring(unittest.TestCase):
@@ -261,6 +315,12 @@ class MakefileWiring(unittest.TestCase):
 			recipe = re.search(rf"^{target}:.*\n((?:\t.*\n)+)", text, re.M).group(1)
 			self.assertTrue(recipe.lstrip().startswith("$(RUN_GUARD) $(COMPOSE) exec"), target)
 		self.assertIn("scripts/ci/run_guard.py", text)
+
+	def test_the_upgrade_test_may_run_off_the_pins_and_dev_pin_exists(self):
+		text = (Path(__file__).resolve().parents[2] / "Makefile").read_text()
+		recipe = re.search(r"^ci-upgrade-test:.*\n((?:\t.*\n)+)", text, re.M).group(1)
+		self.assertIn("RUN_GUARD_ANY_FRAMEWORK=1 $(MAKE) test", recipe)
+		self.assertRegex(text, r"(?m)^dev-pin:.*\n\t.*scripts/dev_pin\.sh")
 
 
 if __name__ == "__main__":
