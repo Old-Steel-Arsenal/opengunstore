@@ -50,9 +50,10 @@ def keep_custody_lines_on_custody(doc, method: str | None = None) -> None:
 	The register re-points every line at its POS Profile's warehouse on each save, so a
 	transfer ticket the cashier edited (a store gun added to it) carried the customer's
 	gun on the sellable warehouse — where it is not — and could not be completed. Only
-	custody is pinned: any other mismatch stays ERPNext's to refuse. Returns are left
-	alone: their serials are no longer on a shelf."""
-	if doc.get("is_return"):
+	custody is pinned, and only on a transfer ticket: on any other ticket a custody line
+	stays where the client put it, so ERPNext's stock check keeps refusing the sale of a
+	customer's gun. Returns are left alone: their serials are no longer on a shelf."""
+	if doc.get("is_return") or not doc.get("is_ffl_transfer"):
 		return
 	whs = custody_warehouse_names()
 	if not whs:

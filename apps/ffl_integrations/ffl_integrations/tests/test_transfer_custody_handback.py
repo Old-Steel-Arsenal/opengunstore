@@ -182,13 +182,29 @@ class ARegisterSaveCannotMoveACustodyGunOffItsShelf(_CustodyTicketFixture):
 		doc = self._register_resave(self._start(self.CUSTODY_SERIAL))
 		self.assertEqual(self._gun_row(doc, self.CUSTODY_SERIAL).warehouse, self.custody_warehouse)
 
+	def _pin(self, doc, warehouse):
+		"""Every line onto *warehouse*, then the hook alone — no save, so ERPNext's own stock
+		check cannot be what keeps a line where it is."""
+		from ffl_core.custody import keep_custody_lines_on_custody
+		for row in doc.items:
+			row.warehouse = warehouse
+		keep_custody_lines_on_custody(doc)
+		return doc
+
 	def test_a_gun_in_ordinary_stock_keeps_the_line_the_client_chose(self):
-		"""Only custody is pinned: a store gun's line is ERPNext's business, as before."""
-		doc = self._start(self.SELLABLE_SERIAL)
-		row = self._gun_row(doc, self.SELLABLE_SERIAL)
-		doc = self._register_resave(doc)
-		self.assertEqual(self._gun_row(doc, self.SELLABLE_SERIAL).warehouse, self.sellable)
-		self.assertEqual(row.warehouse, self.sellable)
+		"""Only custody is pinned: a store gun's line, even on the wrong warehouse, is left for
+		ERPNext to refuse."""
+		elsewhere = "TCH Elsewhere - Not A Real Warehouse"
+		doc = self._pin(self._start(self.SELLABLE_SERIAL), elsewhere)
+		self.assertEqual(self._gun_row(doc, self.SELLABLE_SERIAL).warehouse, elsewhere)
+
+	def test_a_custody_gun_on_an_ordinary_ticket_is_not_pinned(self):
+		"""Off a transfer ticket the pin would let a customer's gun be sold: the line stays on
+		the sellable warehouse, where ERPNext finds no such serial and refuses."""
+		doc = self._start(self.CUSTODY_SERIAL)
+		doc.is_ffl_transfer = 0
+		self._pin(doc, self.sellable)
+		self.assertEqual(self._gun_row(doc, self.CUSTODY_SERIAL).warehouse, self.sellable)
 
 	def test_the_fee_line_is_left_where_the_register_put_it(self):
 		doc = self._register_resave(self._start(self.CUSTODY_SERIAL))
