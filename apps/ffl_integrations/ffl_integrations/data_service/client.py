@@ -30,14 +30,18 @@ def _session() -> requests.Session:
 
 	Batch jobs call the service hundreds of times a minute; a fresh TCP + TLS
 	handshake per call is what a NAT or firewall in front of the service starts
-	dropping. A connection that is refused or times out is tried once more: no
-	request was sent on it, so that is safe for POST too. Nothing else is retried.
+	dropping. One retry, so a single glitch is not reported as an outage:
+	- any call whose connection is refused or times out (nothing was sent, so
+	  safe for POST too);
+	- a GET whose read fails (a pooled connection the server just closed) or that
+	  gets 502/503/504 (the service restarting). POST is never re-sent.
 	Per thread (a Session is not documented thread-safe) and per process (a forked
 	worker must not share the parent's sockets)."""
 	session = getattr(_local, "session", None)
 	if session is None or _local.pid != os.getpid():
 		session = requests.Session()
-		retry = Retry(total=1, connect=1, read=0, status=0, other=0, redirect=0,
+		retry = Retry(total=1, connect=1, read=1, status=1, other=0, redirect=0,
+			status_forcelist=(502, 503, 504), allowed_methods=frozenset({"GET"}),
 			backoff_factor=0.5, raise_on_status=False)
 		adapter = HTTPAdapter(max_retries=retry)
 		session.mount("https://", adapter)
