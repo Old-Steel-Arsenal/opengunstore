@@ -327,3 +327,45 @@ class ChannelFeesAreNotCost(FrappeTestCase):
 			detail=True))
 		self.assertAlmostEqual(total["channel_fees"], 102.0)
 		self.assertAlmostEqual(total["profit_after_fees"], total["profit"] - 102.0)
+
+
+# ------------------------------------------------------------ credit notes
+
+class ACreditNoteReadsAsItsSalesChannel(FrappeTestCase):
+	"""Create > Return copies none of the channel stamps (no_copy). Without the
+	inheritance a refunded GunBroker sale to Texas stays on the Item 1 card and
+	its credit note lands in Manual."""
+
+	def _original(self, name, **stamps):
+		for f in ("gunbroker_order", "gb_ship_to_state"):
+			if not frappe.db.has_column("Sales Invoice", f):
+				self.skipTest(f"{f} is not installed")
+		doc = frappe.get_doc({"doctype": "Sales Invoice", "name": name,
+			"company": "FFL Test", **stamps})
+		doc.db_insert()
+
+	def test_a_gunbroker_credit_takes_the_order_and_state_of_its_sale(self):
+		self._original("SRM-SI-TX", gunbroker_order="GB-77", gb_ship_to_state="TX")
+		credit = _hdr("SRM-CN-TX", net=-1100.0, total=-1145.0)
+		credit.update(is_return=1, return_against="SRM-SI-TX", gb_ship_to_state=None)
+		sr._inherit_channel([credit], ["woo_online_order", "gunbroker_order",
+			"gb_ship_to_state"])
+		self.assertEqual(credit["gunbroker_order"], "GB-77")
+		self.assertEqual(credit["gb_ship_to_state"], "TX")
+
+		sale = _hdr("SRM-SI-TX", gb="GB-77", state="TX", net=1100.0)
+		rows = _product_rows([sale, credit], [_ship_row("SRM-SI-TX", 45.0),
+			_ship_row("SRM-CN-TX", -45.0, name="t-ship-cn")])
+		self.assertAlmostEqual(_total(rows)["marketplace_tx"], 0.0)
+
+	def test_a_credit_with_its_own_link_is_left_alone(self):
+		self._original("SRM-SI-W", woo_online_order=None, gunbroker_order="GB-78")
+		credit = _hdr("SRM-CN-W", woo="WOO-5")
+		credit.update(is_return=1, return_against="SRM-SI-W")
+		sr._inherit_channel([credit], ["woo_online_order", "gunbroker_order"])
+		self.assertIsNone(credit["gunbroker_order"])
+
+	def test_an_ordinary_sale_is_not_touched(self):
+		sale = _hdr("SRM-SI-X")
+		sr._inherit_channel([sale], ["woo_online_order", "gunbroker_order"])
+		self.assertIsNone(sale["gunbroker_order"])

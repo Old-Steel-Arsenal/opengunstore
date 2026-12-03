@@ -302,11 +302,12 @@ def _fetch_headers(filters, extended=False):
 	# lives), the ship-to state only where the tax worksheet is built.
 	gb_fields = [f for f in _GB_HEADER_FIELDS
 		if (extended or f != "gb_ship_to_state") and _has_column(_SI, f)]
-	si_fields = fields + channel_fields + gb_fields + si_opt + (
+	si_fields = fields + channel_fields + gb_fields + si_opt + ["return_against"] + (
 		["exempt_from_sales_tax"] if extended else [])
 	si = frappe.get_all(_SI, filters={**base, "is_consolidated": 0}, fields=si_fields)
 	for s in si:
 		s["voucher_type"], s["channel"] = _SI, "Order"
+	_inherit_channel(si, channel_fields + [f for f in gb_fields if f == "gb_ship_to_state"])
 	# Uniform read downstream: every header carries po_no / is_ffl_transfer (None
 	# where the field is absent on that doctype, so .get() reads a falsy default).
 	headers = pos + si
@@ -314,6 +315,29 @@ def _fetch_headers(filters, extended=False):
 		for f in _OPTIONAL_HEADER_FIELDS + _GB_HEADER_FIELDS:
 			h.setdefault(f, None)
 	return headers
+
+
+def _inherit_channel(si_headers, fields):
+	"""A credit note made with Create > Return carries none of the channel stamps (they
+	are no_copy), so it read as Manual: a refunded GunBroker sale shipped to Texas never
+	came off the Texas Item 1 card, and the Web / GunBroker totals each missed it. It
+	takes the order links and the ship-to state of the invoice it returns. Not the fee
+	stamps: those are accruals that stay on the original sale.
+
+	Only on the report's own rows: the links are never written to the credit note, where
+	the revenue and refund lookups by order would take it for the sale."""
+	todo = [h for h in si_headers if cint(h.get("is_return")) and h.get("return_against")
+		and not any(h.get(f) for f in ("woo_online_order", "gunbroker_order"))]
+	if not todo:
+		return
+	originals = {r.name: r for r in frappe.get_all(_SI, filters={"name": ["in", sorted(
+		{h["return_against"] for h in todo})]}, fields=["name", *fields])}
+	for h in todo:
+		original = originals.get(h["return_against"])
+		if original:
+			for f in fields:
+				if original.get(f) and not h.get(f):
+					h[f] = original[f]
 
 
 def _fetch_marketplace_exempt(headers):
@@ -1138,7 +1162,9 @@ def _dropship_source_keys(headers):
 			continue  # POS invoices carry no drop-ship line
 		mapping.setdefault((_SI, h["name"]), h["name"])
 		woo = h.get("woo_online_order")
-		if woo:
+		# A credit note's order link is inherited (_inherit_channel): its distributor
+		# cost belongs to the sale it returns, never to the credit note.
+		if woo and not cint(h.get("is_return")):
 			mapping.setdefault(("Woo Online Order", woo), h["name"])
 	return mapping
 

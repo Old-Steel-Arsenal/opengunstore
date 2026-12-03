@@ -22,7 +22,7 @@ Book a replacement disposition for one returned marketplace serial.
 
 **Permissions:** Managers only.
 
-<sub>`apps/ffl_core/ffl_core/api/return_in_transit.py:147`</sub>
+<sub>`apps/ffl_core/ffl_core/api/return_in_transit.py:168`</sub>
 
 ## `resolve_returned_unit_refund`
 
@@ -41,7 +41,7 @@ Release a returned marketplace serial after its credit note is submitted.
 
 **Permissions:** Managers only.
 
-<sub>`apps/ffl_core/ffl_core/api/return_in_transit.py:209`</sub>
+<sub>`apps/ffl_core/ffl_core/api/return_in_transit.py:230`</sub>
 
 ## `return_in_transit`
 
@@ -62,11 +62,11 @@ Material Issue, with remarks naming both. The issue itself stays submitted.
 
 **Returns:** {"ok": True, "disposition", "serial", "stock_entry" (the receipt), "issue" (the original Material Issue), "fastbound": "undispose_queued" | "not_pushed" | "disabled", "sale": {"doctype", "name"} | None, "sales_invoice": str | None, "next_step": str | None}. next_step says what the linked sale still needs. sales_invoice names the submitted channel revenue invoice when the caller can read it.
 
-**Raises:** frappe.ValidationError: Not a submitted shipped transfer; the gun left on the sale's own invoice or delivery note (book a credit note instead); the gun is already back in stock or has a conflicting hold; or the bound book has a later entry for the serial. Channel orders also need submitted revenue and a reversible FastBound disposition.
+**Raises:** frappe.ValidationError: Not a submitted shipped transfer; the gun left on the sale's own invoice or delivery note (book a credit note instead); the gun is already back in stock or has a conflicting hold; or the bound book has a later entry for the serial. Channel orders also need submitted revenue and a reversible FastBound disposition, and may not be a consignment sale.
 
 **Permissions:** Managers only.
 
-<sub>`apps/ffl_core/ffl_core/api/return_in_transit.py:67`</sub>
+<sub>`apps/ffl_core/ffl_core/api/return_in_transit.py:86`</sub>
 
 ## `returned_unit_invoice`
 
@@ -84,4 +84,4 @@ Find the current revenue invoice to credit for a returned marketplace unit.
 
 **Permissions:** Managers only.
 
-<sub>`apps/ffl_core/ffl_core/api/return_in_transit.py:252`</sub>
+<sub>`apps/ffl_core/ffl_core/api/return_in_transit.py:277`</sub>

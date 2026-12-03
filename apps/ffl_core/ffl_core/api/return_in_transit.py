@@ -63,6 +63,25 @@ _CHANNELS = {
 }
 
 
+def _refuse_consignment(invoice: str, serial: str) -> None:
+	"""A consigned gun's sale already posted the consignor's payable; the refund path here
+	books a credit note, which consignment.block_consignment_returns forbids, and a re-ship
+	would leave the payable on a sale whose revenue is still open. The pre-feature manual
+	process applies instead: receive the gun back by hand and, if the buyer is refunded,
+	cancel the original invoice (that reverses the payable)."""
+	from ffl_core.compliance.consignment import _sold_lines
+	from ffl_core.consignment import sold_on_consignment
+
+	sold = _sold_lines("Sales Invoice", invoice)
+	stamped = frappe.db.get_value("Serial No", serial, "is_consignment")
+	pct = sold["pct"].get((serial or "").upper())
+	consigned = sold_on_consignment(pct, sold["date"], stamped) if pct is not None else stamped
+	if consigned:
+		frappe.throw(_("{0} was sold on consignment on {1}. Return in Transit does not handle "
+			"consignment sales: receive it back manually and, if the buyer is refunded, cancel "
+			"the original invoice.").format(serial, invoice), title=_("Consignment Sale"))
+
+
 @frappe.whitelist(methods=["POST"])
 def return_in_transit(disposition: str) -> dict:
 	"""Undo a shipped transfer the carrier returned: cancel the disposition, receive the gun back.
@@ -89,7 +108,8 @@ def return_in_transit(disposition: str) -> dict:
 	        sale's own invoice or delivery note (book a credit note instead); the gun
 	        is already back in stock or has a conflicting hold; or the bound book has
 	        a later entry for the serial. Channel orders also need submitted
-	        revenue and a reversible FastBound disposition.
+	        revenue and a reversible FastBound disposition, and may not be a
+	        consignment sale.
 
 	Permissions:
 	    Managers only.
@@ -107,6 +127,7 @@ def return_in_transit(disposition: str) -> dict:
 		if not doc.fastbound_id and _fastbound_error_needs_review(doc):
 			frappe.throw(_("Resolve the original disposition's FastBound sync error before returning this unit."))
 		invoice = _require_revenue_invoice(link, order.name)
+		_refuse_consignment(invoice, doc.serial)
 
 	receipt = _receive_back(doc, issue)
 	frappe.db.set_value("FFL Disposition", doc.name, "return_stock_entry", receipt,
@@ -234,9 +255,13 @@ def resolve_returned_unit_refund(disposition: str, credit_note: str) -> dict:
 	credit.check_permission("read")
 	if credit.docstatus != 1 or not credit.is_return or credit.return_against != invoice or credit.update_stock:
 		frappe.throw(_("Select a submitted credit note against {0} with Update Stock turned off.").format(invoice))
-	if not _has_serial_line(frappe.get_doc("Sales Invoice", invoice), doc, 1) or not _has_serial_line(credit, doc, -1):
+	original = frappe.get_doc("Sales Invoice", invoice)
+	if not _has_serial_line(original, doc, 1) or not _has_serial_line(credit, doc, -1):
 		frappe.throw(_("The invoice and credit note must both name serial {0} on the matching item line.").format(
 			doc.serial))
+	credits = _credits_against(original, credit)
+	_check_credit_charges(original, credits)
+	_channel_call(link, "validate_credit", order, credits)
 
 	frappe.db.set_value("FFL Disposition", doc.name, "return_credit_note", credit.name, update_modified=False)
 	_channel_call(link, "release", doc.serial, order)
@@ -388,6 +413,47 @@ def _has_serial_line(invoice, doc, direction: int) -> bool:
 		if doc.serial in serials and direction * flt(row.qty) == len(set(serials)):
 			return True
 	return False
+
+
+def _credits_against(original, credit) -> list:
+	"""Every submitted credit note against the revenue invoice, this one included:
+	the limits below hold for what has been credited in total, not per note."""
+	names = set(frappe.get_all("Sales Invoice", filters={
+		"return_against": original.name, "docstatus": 1, "is_return": 1}, pluck="name"))
+	names.discard(credit.name)
+	return [credit, *(frappe.get_doc("Sales Invoice", n) for n in sorted(names))]
+
+
+def _charges_by_account(invoice, sign: int) -> dict[str, float]:
+	out: dict[str, float] = {}
+	for row in invoice.get("taxes") or []:
+		out[row.account_head] = out.get(row.account_head, 0.0) + sign * flt(row.tax_amount)
+	return out
+
+
+def _check_credit_charges(original, credits) -> None:
+	"""A credit note made with Create > Return negates every Actual tax and freight row
+	whole. That is right only for a full refund: a partial one would take back tax the
+	store still owes, or freight the buyer did not get back. Refuse a credit that takes
+	more off any tax / charge account than the invoice booked there, any account the
+	invoice did not carry (on a marketplace order, the store's own sales tax), or more
+	than the invoice's total."""
+	booked = _charges_by_account(original, 1)
+	credited: dict[str, float] = {}
+	for credit in credits:
+		for account, amount in _charges_by_account(credit, -1).items():
+			credited[account] = credited.get(account, 0.0) + amount
+	for account, amount in credited.items():
+		if account not in booked and abs(amount) > 0.005:
+			frappe.throw(_("The credit note books {0}, which invoice {1} does not carry. Remove that row.").format(
+				account, original.name), title=_("Credit Note Charges"))
+		if amount > booked.get(account, 0.0) + 0.005:
+			frappe.throw(_("Credit notes against {0} take {1} off {2}, more than the invoice booked there ({3}). "
+				"Enter only what the buyer got back.").format(original.name, flt(amount, 2), account,
+				flt(booked.get(account), 2)), title=_("Credit Note Charges"))
+	if sum(abs(flt(c.grand_total)) for c in credits) > flt(original.grand_total) + 0.005:
+		frappe.throw(_("Credit notes against {0} add up to more than the invoice.").format(original.name),
+			title=_("Credit Note Charges"))
 
 
 def _serial_credit_exists(invoice: str, doc) -> bool:

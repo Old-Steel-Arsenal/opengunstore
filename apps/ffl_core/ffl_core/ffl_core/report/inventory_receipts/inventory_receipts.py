@@ -20,7 +20,10 @@ Receipt classes (derived per voucher, see _classify):
                Receive Goods source containing "trade")
   Consignment  PR with a consignment acquisition type ($0 cost, no AP)
   Intake       Stock Entry · Material Receipt (Intake page / backfill / manual)
-  Return       customer return — SI / POS Invoice / Delivery Note with +qty
+  Return       customer return — SI / POS Invoice / Delivery Note with +qty — and a
+               Return in Transit receipt (the Material Receipt an FFL Disposition names
+               as its return_stock_entry): the shipped gun came back at its issue cost,
+               which the GL books against COGS. Never a purchase.
   Adjustment   Stock Reconciliation count gain (units that were not on the books)
   Revaluation  Stock Reconciliation that only changed a unit's cost — a
                serialized cost correction posts the same serial out and back in
@@ -282,6 +285,13 @@ def _fetch_headers(sles) -> dict:
 			continue
 		for row in frappe.get_all(vt, filters={"name": ("in", list(vnames))}, fields=fields[vt]):
 			out[(vt, row.name)] = row
+	# Return in Transit receipts, by the document link (not the remarks text).
+	if names.get("Stock Entry") and frappe.db.has_column("FFL Disposition", "return_stock_entry"):
+		for disp, receipt in frappe.get_all("FFL Disposition",
+				filters={"return_stock_entry": ("in", list(names["Stock Entry"]))},
+				fields=["name", "return_stock_entry"], as_list=True):
+			if ("Stock Entry", receipt) in out:
+				out[("Stock Entry", receipt)]["return_in_transit"] = disp
 	# The real seller of an individual purchase is a Customer link; the Supplier
 	# on the PR is ERPNext's mandatory placeholder (receive_goods._ensure_supplier).
 	customers = {r.get("ffl_seller_customer") or r.get("ffl_transfer_for_customer")
@@ -388,6 +398,8 @@ def _classify(sle, header, custody, acq) -> str:
 		purpose = header.get("purpose") or header.get("stock_entry_type") or ""
 		if purpose in _TRANSFER_PURPOSES:
 			return TRANSFER
+		if purpose == "Material Receipt" and header.get("return_in_transit"):
+			return RETURN
 		if purpose == "Material Receipt":
 			return TRADE_IN if (acq and acq.source_type == TRADE_IN_SOURCE) else INTAKE
 		return OTHER
@@ -410,6 +422,8 @@ def _source(sle, header, receipt_class, acq, transfer_from=None) -> str:
 	if vt == "Stock Entry":
 		if receipt_class == TRANSFER:
 			return _("From {0}").format(transfer_from or header.get("from_warehouse") or "?")
+		if header.get("return_in_transit"):
+			return _("Return in transit · {0}").format(header["return_in_transit"])
 		if acq:
 			name = acq.source_name or ""
 			# The Type column already says Trade-in; for every other intake the

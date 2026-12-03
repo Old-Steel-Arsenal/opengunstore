@@ -3,12 +3,18 @@ from __future__ import annotations
 
 import frappe
 from frappe import _
+from frappe.utils import flt
 
 from ffl_core.api.manual_order import _require_valid_ffl
 from ffl_core.firearm import is_own_license
 from ffl_core.reservations import CHANNEL_WOO, notify_channel_commitments_changed
 from ffl_woo_sync.woocommerce.fulfillment import _is_paid_woo_status, _locally_disposed_rows
-from ffl_woo_sync.woocommerce.refunds import _refund_may_cover_serials
+from ffl_woo_sync.woocommerce.refunds import (
+	_refund_may_cover_serials,
+	has_pending_breakdown,
+	refund_split,
+	total_refunded,
+)
 from ffl_woo_sync.woocommerce.webhook import (
 	_enqueue_serial_or_item_push,
 	_release_serial,
@@ -62,3 +68,36 @@ def destination(order) -> str:
 			title=_("In-Store Pickup"))
 	_require_valid_ffl(dest)
 	return dest
+
+
+def validate_credit(order, credits: list) -> None:
+	"""The credit notes may take back only what WooCommerce refunded: in total, in
+	sales tax and in freight, summed over every credit against the order invoice."""
+	if has_pending_breakdown(order):
+		frappe.throw(_("The refund breakdown for web order {0} has not been read from WooCommerce yet. "
+			"Try again after the next sync.").format(order.name), title=_("Refund Not Read Yet"))
+	refunded = total_refunded(order)
+	if refunded <= 0.005:
+		frappe.throw(_("Web order {0} has no refund recorded. Refund it on WooCommerce first.").format(order.name),
+			title=_("No Refund Recorded"))
+	tax_refunded, ship_refunded = refund_split(order) or (0.0, 0.0)
+	from ffl_core.setup.shipping_charge import shipping_account_name
+	from ffl_woo_sync.woocommerce.revenue import _sales_tax_account
+
+	company = credits[0].company
+	tax_account, ship_account = _sales_tax_account(company), shipping_account_name(company)
+	tax = ship = total = 0.0
+	for credit in credits:
+		total += abs(flt(credit.grand_total))
+		for row in credit.get("taxes") or []:
+			if row.account_head == tax_account:
+				tax -= flt(row.tax_amount)
+			elif row.account_head == ship_account:
+				ship -= flt(row.tax_amount)
+	for label, credited, limit in ((_("sales tax"), tax, tax_refunded),
+			(_("shipping"), ship, ship_refunded), (_("in total"), total, refunded)):
+		if credited > limit + 0.005:
+			frappe.throw(_("Credit notes for web order {0} take back {1} {2}, but WooCommerce refunded {3}. "
+				"Enter only what the buyer got back.").format(order.name, flt(credited, 2), label, flt(limit, 2)),
+				title=_("Credit Note Charges"))
+

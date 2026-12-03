@@ -77,3 +77,47 @@ class TestWooReturnInTransit(FrappeTestCase):
 			return_in_transit.hold("RETURNED", order)
 		reserve.assert_called_once_with("RETURNED", "WOO-TRANSIT-3")
 		notify.assert_called_once_with("ITEM-1", source=return_in_transit.CHANNEL_WOO)
+
+
+def _credit(total, tax=0.0, ship=0.0):
+	return frappe._dict(company="FFL Test", grand_total=-total, taxes=[
+		frappe._dict(account_head="Sales Tax - T", tax_amount=-tax),
+		frappe._dict(account_head="Shipping - T", tax_amount=-ship)])
+
+
+def _refunded(amount, tax, ship, status="Fetched"):
+	return frappe._dict(refunds=[frappe._dict(name="WOO-R", woo_refund_id="1", refund_amount=amount,
+		breakdown_status=status, tax_refunded=tax, shipping_refunded=ship)])
+
+
+class TestWooCreditMatchesTheRefund(FrappeTestCase):
+	"""A credit note may take back only what WooCommerce refunded (CPA M2)."""
+
+	def _check(self, order, *credits):
+		with patch("ffl_woo_sync.woocommerce.revenue._sales_tax_account", return_value="Sales Tax - T"), \
+				patch("ffl_core.setup.shipping_charge.shipping_account_name", return_value="Shipping - T"):
+			return_in_transit.validate_credit(order, list(credits))
+
+	def test_a_credit_matching_the_refund_passes(self):
+		self._check(_refunded(108.0, 8.0, 0.0), _credit(108.0, tax=8.0))
+
+	def test_tax_beyond_the_refunded_tax_is_refused(self):
+		# Goods refunded, tax kept by Woo: Create > Return still negates the whole tax row.
+		with self.assertRaisesRegex(frappe.ValidationError, "sales tax"):
+			self._check(_refunded(100.0, 0.0, 0.0), _credit(100.0, tax=8.0))
+
+	def test_freight_beyond_the_refunded_freight_is_refused(self):
+		with self.assertRaisesRegex(frappe.ValidationError, "shipping"):
+			self._check(_refunded(100.0, 0.0, 0.0), _credit(100.0, ship=25.0))
+
+	def test_two_credits_are_summed(self):
+		with self.assertRaisesRegex(frappe.ValidationError, "in total"):
+			self._check(_refunded(100.0, 0.0, 0.0), _credit(60.0), _credit(60.0))
+
+	def test_an_unread_breakdown_is_refused(self):
+		with self.assertRaisesRegex(frappe.ValidationError, "not been read"):
+			self._check(_refunded(100.0, 0.0, 0.0, status="Pending"), _credit(100.0))
+
+	def test_no_refund_is_refused(self):
+		with self.assertRaisesRegex(frappe.ValidationError, "no refund recorded"):
+			self._check(frappe._dict(refunds=[]), _credit(100.0))

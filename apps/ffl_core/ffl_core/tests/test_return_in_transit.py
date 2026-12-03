@@ -233,13 +233,15 @@ class TestChannelOrderComesBack(ReturnInTransitFixtures):
 		frappe.db.set_value("FFL Disposition", disp.name, link, order.name, update_modified=False)
 		return disp, order
 
-	def _invoice(self, link, order, serial, *, return_against=None, update_stock=0):
+	def _invoice(self, link, order, serial, *, return_against=None, update_stock=0, pct=None):
 		"""Use posted invoice snapshots to isolate the return's accounting checks."""
 		invoice = frappe.get_doc({
 			"doctype": "Sales Invoice", "name": f"RIT-SI-{_uid()}", "docstatus": 1,
 			"company": self.company, "is_return": int(bool(return_against)),
 			"return_against": return_against, "update_stock": update_stock,
-			"items": [{"item_code": "BO-GUN", "qty": -1 if return_against else 1, "serial_no": serial}],
+			"posting_date": frappe.utils.today(),
+			"items": [{"item_code": "BO-GUN", "qty": -1 if return_against else 1, "serial_no": serial,
+				"consignment_commission_pct": pct}],
 		})
 		if not return_against:
 			invoice.set(link, order.name)
@@ -312,6 +314,14 @@ class TestChannelOrderComesBack(ReturnInTransitFixtures):
 			self._run(disp.name)
 		self.assertEqual(frappe.db.get_value("FFL Disposition", disp.name, "docstatus"), 1)
 		self.assertNotEqual(frappe.db.get_value("Serial No", disp.serial, "status"), "Active")
+
+	def test_a_consignment_sale_is_refused_before_anything_moves(self):
+		disp, order = self._channel_shipment("woo_online_order")
+		self._invoice("woo_online_order", order, disp.serial, pct=20)
+		with self.assertRaisesRegex(frappe.ValidationError, "sold on consignment"):
+			self._run(disp.name)
+		self.assertEqual(frappe.db.get_value("FFL Disposition", disp.name, "docstatus"), 1)
+		self.assertFalse(frappe.db.get_value("FFL Disposition", disp.name, "return_stock_entry"))
 
 	def test_missing_revenue_leaves_the_disposition_submitted(self):
 		disp, _order = self._channel_shipment("woo_online_order")
@@ -429,3 +439,33 @@ class TestFormButtonMatchesServer(FrappeTestCase):
 		self.assertEqual(set(re.findall(r"'([^']+)'", types.group(1))), set(rit.SHIPPED_TYPES))
 		self.assertEqual(set(re.findall(r"'([^']+)'", roles.group(1))), set(RETURN_IN_TRANSIT_ROLES))
 		self.assertIn("ffl_core.api.return_in_transit.return_in_transit", js)
+
+
+def _si(name, total, rows):
+	return frappe._dict(name=name, grand_total=total, taxes=[
+		frappe._dict(account_head=a, tax_amount=t) for a, t in rows])
+
+
+class TestCreditChargesStayWithinTheInvoice(FrappeTestCase):
+	"""CPA M2: Create > Return negates every tax / freight row whole."""
+
+	original = _si("SI-1", 1153.0, [("Sales Tax - T", 8.0), ("Shipping - T", 45.0)])
+
+	def test_a_full_credit_passes(self):
+		rit._check_credit_charges(self.original,
+			[_si("CN-1", -1153.0, [("Sales Tax - T", -8.0), ("Shipping - T", -45.0)])])
+
+	def test_two_credits_together_may_not_exceed_the_tax_booked(self):
+		with self.assertRaisesRegex(frappe.ValidationError, "more than the invoice booked"):
+			rit._check_credit_charges(self.original, [
+				_si("CN-1", -500.0, [("Sales Tax - T", -8.0)]),
+				_si("CN-2", -500.0, [("Sales Tax - T", -8.0)])])
+
+	def test_an_account_the_invoice_never_carried_is_refused(self):
+		# A GunBroker sale books no store sales tax; its credit may not invent one.
+		with self.assertRaisesRegex(frappe.ValidationError, "does not carry"):
+			rit._check_credit_charges(self.original, [_si("CN-1", -100.0, [("Other Tax - T", -5.0)])])
+
+	def test_more_than_the_invoice_total_is_refused(self):
+		with self.assertRaisesRegex(frappe.ValidationError, "add up to more"):
+			rit._check_credit_charges(self.original, [_si("CN-1", -1200.0, [])])
