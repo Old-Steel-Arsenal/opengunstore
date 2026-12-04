@@ -303,7 +303,8 @@ def apply_id_scan(customer: str, scan: dict | str, force: bool | int | str = Fal
 	    {"changed": [str]} naming what was written ("Driver License", "CCW", "Date of Birth",
 	    "Gender", "Address"; empty when the record already matched), or {"changed": [],
 	    "mismatch": {"on_id": str, "customer": str}} (each a name, with "(born YYYY-MM-DD)" when
-	    the dates of birth differ) when the ID is someone else's and nothing was written.
+	    the dates of birth differ) when the ID is someone else's and nothing was written, or
+	    {"changed": [], "skipped": "not_individual"} for a Company / Partnership customer.
 	"""
 	frappe.has_permission("Customer", "write", doc=customer, throw=True)
 	scan = frappe.parse_json(scan) or {}
@@ -311,7 +312,7 @@ def apply_id_scan(customer: str, scan: dict | str, force: bool | int | str = Fal
 		return {"changed": []}
 	doc = frappe.get_doc("Customer", customer)
 	if doc.customer_type != "Individual":
-		return {"changed": []}
+		return {"changed": [], "skipped": "not_individual"}
 	text = lambda key: str(scan.get(key) or "").strip()  # noqa: E731
 	born, on_file = _scan_date(text("dob")), str(doc.get("date_of_birth") or "")
 	other_birth = bool(born and on_file and born != on_file)

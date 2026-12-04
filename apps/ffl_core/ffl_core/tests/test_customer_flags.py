@@ -448,7 +448,7 @@ class ApplyIdScan(SettingsSandbox, FrappeTestCase):
 		self.assertFalse(frappe.db.get_value("Customer", self.doc.name, "customer_primary_address"))
 		self.set_single(*_SWITCH, 1)
 		company = _customer(_uniq("Scan Co"), customer_type="Company")
-		self.assertEqual(customer_flags.apply_id_scan(company.name, self.scan), {"changed": []})
+		self.assertEqual(customer_flags.apply_id_scan(company.name, self.scan), {"changed": [], "skipped": "not_individual"})
 
 	def test_it_needs_write_permission_on_the_customer(self):
 		user = _user("scan-no-role@example.com")

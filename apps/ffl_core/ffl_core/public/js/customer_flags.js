@@ -352,6 +352,10 @@
 					delete cache[customer];
 					frappe.show_alert({ indicator: 'green', message: __('Updated from the ID: {0}',
 						[changed.map(function (x) { return __(x); }).join(', ')]) });
+				} else if (m.skipped === 'not_individual') {
+					frappe.show_alert({ indicator: 'orange', message: __('Not updated: this customer is not an Individual') });
+				} else {
+					frappe.show_alert({ indicator: 'blue', message: __('Already matches the ID') });
 				}
 				return changed;
 			});
@@ -472,6 +476,7 @@
 								}).then(function (changed) {
 									if (!cart.customer_info || cart.customer_info.customer !== c) return;
 									cart.update_customer_section();
+									if (changed.length) paintIds(cart);   // the open contact panel
 									// The ticket holds the old address (and the tax that follows the
 									// state): have it read the customer again.
 									if (changed.indexOf('Address') >= 0) cart.events.get_frm().trigger('customer');
