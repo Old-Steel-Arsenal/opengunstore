@@ -936,6 +936,11 @@ doctype_js = {
     "User": "public/js/user_form.js",
     # Make lead on a mail the screening left without one (ffl_core.api.crm.make_lead_from_mail).
     "Communication": "public/js/communication_form.js",
+    # A CRM record's desk form goes to its conversation in CRM (assignment_notice.crm_url).
+    "CRM Lead": "public/js/crm_desk_form.js",
+    "CRM Deal": "public/js/crm_desk_form.js",
+    "CRM Task": "public/js/crm_desk_form.js",
+    "FCRM Note": "public/js/crm_desk_form.js",
 }
 doctype_list_js = {
     "Customer": "public/js/customer_list.js",

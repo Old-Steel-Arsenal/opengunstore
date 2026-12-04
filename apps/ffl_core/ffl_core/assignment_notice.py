@@ -131,15 +131,35 @@ def _reference(doctype: str | None, name: str | None) -> str | None:
 
 
 def _crm_url(doctype: str | None, name: str | None) -> str | None:
-	"""Where a CRM lead or deal's conversation opens in CRM (its Emails tab, scrolled to the newest
-	mail), not its desk form; None for anything else. A converted lead opens as its deal, where the
-	customer's replies now land."""
+	"""Where a CRM record's conversation opens in CRM (its Emails tab, scrolled to the newest mail), not
+	its desk form; None for anything else. A converted lead opens as its deal, where the customer's replies
+	now land; a CRM task or note as the lead or deal it is on (a task on none: CRM's Tasks page)."""
+	if doctype in ("CRM Task", "FCRM Note"):
+		ref = frappe.db.get_value(doctype, name, ["reference_doctype", "reference_docname"], as_dict=True)
+		if ref and ref.reference_doctype in ("CRM Lead", "CRM Deal") and ref.reference_docname:
+			doctype, name = ref.reference_doctype, ref.reference_docname
+		elif doctype == "CRM Task" and ref:
+			return "/crm/tasks"
+		else:
+			return None
 	if doctype == "CRM Lead":
 		deal = frappe.db.get_value("CRM Deal", {"lead": name}, "name", order_by="creation desc")
 		if deal:
 			doctype, name = "CRM Deal", deal
 	page = {"CRM Lead": "/crm/leads/", "CRM Deal": "/crm/deals/"}.get(doctype)
 	return f"{page}{quote(name, safe='')}#emails" if page else None
+
+
+@frappe.whitelist()
+def crm_url(doctype: str, name: str) -> str | None:
+	"""Where a CRM lead, deal, task or note you can read opens in CRM (:func:`_crm_url`); None otherwise.
+	The desk forms of these go there (public/js/crm_desk_form.js): every link Frappe makes to a record
+	(the bell, assignment mail, ToDo list) is a desk link."""
+	if doctype not in ("CRM Lead", "CRM Deal", "CRM Task", "FCRM Note") or not frappe.db.exists(doctype, name):
+		return None
+	if not frappe.has_permission(doctype, "read", name):
+		return None
+	return _crm_url(doctype, name)
 
 
 def _rows(rows) -> list[dict]:

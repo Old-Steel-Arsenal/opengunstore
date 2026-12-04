@@ -185,6 +185,21 @@ class Pending(AssignmentNoticeCase):
 			[f"/crm/leads/{lead.name}#emails", f"/crm/deals/{deal}#emails", f"/crm/deals/{deal}#emails"],
 			"a converted lead opens as its deal")
 
+	def test_a_crm_task_opens_its_conversation_and_desk_forms_go_to_crm(self):
+		other = frappe.get_doc({"doctype": "CRM Lead", "first_name": "Kim"}).insert(ignore_permissions=True)
+		deal = other.convert_to_deal()
+		on_deal = frappe.get_doc({"doctype": "CRM Task", "title": "Call back", "reference_doctype": "CRM Deal",
+			"reference_docname": deal}).insert(ignore_permissions=True).name
+		alone = frappe.get_doc({"doctype": "CRM Task", "title": "Order sleeves"}).insert(ignore_permissions=True).name
+		self.assertEqual(an.crm_url("CRM Task", on_deal), f"/crm/deals/{deal}#emails")
+		self.assertEqual(an.crm_url("CRM Task", alone), "/crm/tasks")
+		self.assertEqual(an.crm_url("CRM Lead", other.name), f"/crm/deals/{deal}#emails")
+		self.assertIsNone(an.crm_url("Note", _note()))
+		self.assertIsNone(_as(OTHER, lambda: an.crm_url("CRM Deal", deal)), "only what you can read")
+		from ffl_core import hooks as h
+		for dt in ("CRM Lead", "CRM Deal", "CRM Task", "FCRM Note"):
+			self.assertEqual(h.doctype_js[dt], "public/js/crm_desk_form.js")
+
 	def test_title_is_plain_text(self):
 		note = _note("Smith & Wesson <b>case</b>")
 		_assign(CLERK, note)

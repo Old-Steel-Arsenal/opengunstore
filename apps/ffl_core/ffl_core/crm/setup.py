@@ -1099,7 +1099,7 @@ def ensure_sidebar_views() -> list[str]:
 DISPLAY_NAMES = {
 	"Deals": "Conversations", "Deal": "Conversation",
 	"New Deal": "New conversation", "Create Deal": "Create conversation", "Convert to Deal": "Convert to conversation",
-	"Leads": "Unsorted",
+	"Leads": "Unsorted", "CRM Deal": "Conversation", "CRM Lead": "Unsorted",
 }   # not "Lead" or "deal": Frappe translates every app's words, and ERPNext has its own Lead
 DISPLAY_NAMES_FLAG = "ffl_crm_display_names_seeded"
 

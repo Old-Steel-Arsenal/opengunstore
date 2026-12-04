@@ -16526,7 +16526,7 @@
           "ffl_core"
         ],
         "summary": "Say you saw these assignments. Each one is yours or the call is refused; one that is closed,",
-        "description": "cancelled, gone or never asked is skipped. The first time, the time is stored on the ToDo and\nthe document gets a timeline comment; after that it only dismisses today's reminder.\n\n**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/assignment_notice.py:215`",
+        "description": "cancelled, gone or never asked is skipped. The first time, the time is stored on the ToDo and\nthe document gets a timeline comment; after that it only dismisses today's reminder.\n\n**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/assignment_notice.py:235`",
         "operationId": "ffl_core.assignment_notice.acknowledge",
         "responses": {
           "200": {
@@ -16568,13 +16568,67 @@
         }
       }
     },
+    "/api/method/ffl_core.assignment_notice.crm_url": {
+      "post": {
+        "tags": [
+          "ffl_core"
+        ],
+        "summary": "Where a CRM lead, deal, task or note you can read opens in CRM (:func:`_crm_url`); None otherwise.",
+        "description": "The desk forms of these go there (public/js/crm_desk_form.js): every link Frappe makes to a record\n(the bell, assignment mail, ToDo list) is a desk link.\n\n**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/assignment_notice.py:154`",
+        "operationId": "ffl_core.assignment_notice.crm_url",
+        "responses": {
+          "200": {
+            "description": "Success. `{\"message\": <result>}`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/FrappeError"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "doctype": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "doctype",
+                  "name"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/method/ffl_core.assignment_notice.done": {
       "post": {
         "tags": [
           "ffl_core"
         ],
         "summary": "Close one of your tasks. Only the person it is assigned to can; one already closed or",
-        "description": "cancelled is left as it is. Closing goes through Frappe's own assignment close, so the\nassignment comes off the document, and the document gets a timeline comment.\n\n**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/assignment_notice.py:286`",
+        "description": "cancelled is left as it is. Closing goes through Frappe's own assignment close, so the\nassignment comes off the document, and the document gets a timeline comment.\n\n**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/assignment_notice.py:306`",
         "operationId": "ffl_core.assignment_notice.done",
         "responses": {
           "200": {
@@ -16622,7 +16676,7 @@
           "ffl_core"
         ],
         "summary": "Your open tasks: every Open ToDo assigned to you, including system alerts that never pop",
-        "description": "up; oldest first (at most 200).\n\n**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/assignment_notice.py:253`",
+        "description": "up; oldest first (at most 200).\n\n**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/assignment_notice.py:273`",
         "operationId": "ffl_core.assignment_notice.my_tasks",
         "responses": {
           "200": {
@@ -16652,7 +16706,7 @@
           "ffl_core"
         ],
         "summary": "Your assignments waiting for you to say you saw them, and the ones you saw but have not",
-        "description": "closed that are due today's reminder; oldest first (at most 50).\n\n**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/assignment_notice.py:199`",
+        "description": "closed that are due today's reminder; oldest first (at most 50).\n\n**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/assignment_notice.py:219`",
         "operationId": "ffl_core.assignment_notice.pending",
         "responses": {
           "200": {
@@ -16682,7 +16736,7 @@
           "ffl_core"
         ],
         "summary": "How many open tasks you have (the number next to My tasks).",
-        "description": "**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/assignment_notice.py:276`",
+        "description": "**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/assignment_notice.py:296`",
         "operationId": "ffl_core.assignment_notice.task_count",
         "responses": {
           "200": {
