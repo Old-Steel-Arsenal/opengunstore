@@ -36,6 +36,8 @@ def price_lines(doc, method=None):
 		return
 	products = {p.name: p for p in frappe.get_all(PRODUCT, filters={"name": ["in", list({r.product_code for r in rows
 		if r.product_code})]}, fields=["name", "erpnext_item_code", "product_name"])}
+	before = doc.get_doc_before_save()
+	kept = {(r.name, r.product_code, r.get(SERIAL_FIELD)) for r in (before.get("products") or [])} if before else set()
 	for row in rows:
 		product = products.get(row.product_code)
 		item = product and product.erpnext_item_code
@@ -43,6 +45,9 @@ def price_lines(doc, method=None):
 			continue   # a product that is not a POS item: CRM's own pricing
 		row.product_name = row.product_name or product.product_name   # a line added outside CRM's form
 		serial = row.get(SERIAL_FIELD) or None
+		if serial and ((doc.is_new() and doc.get("lead")) or (row.name, row.product_code, serial) in kept) \
+				and frappe.db.get_value("Serial No", serial, "status") != "Active":
+			continue   # a line for a gun sold since (or a lead's, made a deal): kept as it was, its price too
 		if serial:
 			_check_gun(serial, row.qty)
 		money = row.precision("amount")
