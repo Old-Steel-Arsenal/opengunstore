@@ -318,7 +318,7 @@ def _promote_to_item(payload) -> dict:
 
 	rsr = _fetch_rsr_row(rsr_stock_number)
 	if not rsr:
-		frappe.throw(_("RSR Catalog Item '{0}' not found.").format(rsr_stock_number))
+		frappe.throw(_("RSR item '{0}' not found.").format(rsr_stock_number))
 
 	# Identity chain: explicit override > UPC > stock number. UPC-keyed by
 	# default so Woo SKU == item_code == UPC; orphans (no UPC) fall back to the
