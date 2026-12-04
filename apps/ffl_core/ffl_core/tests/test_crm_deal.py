@@ -71,3 +71,21 @@ class TestDealPricing(CRMTestCase):
 		deal.save(ignore_permissions=True)
 		deal.save(ignore_permissions=True)
 		self.assertEqual((deal.products[0].rate, deal.total), (899, 899))
+
+	def test_an_open_deal_and_a_lead_whose_gun_sold_since_still_save(self):
+		serial = _gun("_T-CRM-SN-8", 899)
+		line = {"product_code": product_of(PER_GUN), "qty": 1, "ffl_serial_no": serial}
+		deal = _deal(line)
+		lead = frappe.get_doc({"doctype": "CRM Lead", "first_name": "Sold Since", "products": [dict(line, rate=899, product_name="Gun")]}
+			).insert(ignore_permissions=True)
+		frappe.db.set_value("Serial No", serial, "status", "Delivered", update_modified=False)
+		deal.reload()
+		deal.save(ignore_permissions=True)   # Close, reopen, any edit
+		self.assertEqual(deal.products[0].rate, 899)
+		from ffl_core.crm.web_orders import _convert
+
+		made = _convert(lead.name)   # as mail and convert_open_leads do
+		self.assertEqual(frappe.get_doc("CRM Deal", made).products[0].ffl_serial_no, serial, "the lead's line comes along")
+		with self.assertRaisesRegex(frappe.ValidationError, "no longer in stock"):
+			deal.append("products", dict(line))
+			deal.save(ignore_permissions=True)
