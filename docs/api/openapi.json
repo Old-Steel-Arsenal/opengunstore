@@ -27930,7 +27930,7 @@
         "tags": [
           "ffl_integrations"
         ],
-        "summary": "Build + insert an Item from an RSR Catalog Item.",
+        "summary": "Build + insert an Item from an RSR catalog row.",
         "description": "**Auth (derived from code):** Roles: Stock Manager / System Manager\n\nSource: `apps/ffl_integrations/ffl_integrations/rsr/promote.py:256`",
         "operationId": "ffl_integrations.rsr.promote.promote_to_item",
         "responses": {
