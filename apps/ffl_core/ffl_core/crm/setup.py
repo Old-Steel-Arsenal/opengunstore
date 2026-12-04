@@ -30,7 +30,7 @@ from frappe.utils import cint
 from ffl_core.crm import TITLE, installed, pos_link_on, team
 from ffl_core.crm.customer import CARD_FIELD
 from ffl_core.crm.deal import SERIAL_FIELD
-from ffl_core.crm.deals import DEAL, STATUS
+from ffl_core.crm.deals import DEAL, DONE, DONE_TYPE, STATUS
 from ffl_core.crm.gunbroker import MORE_MSGIDS_FIELD, MSGID_FIELD
 from ffl_core.crm.inquiries import EVENT_FIELD
 from ffl_core.crm.mail import AUTO_LEAD, CATEGORY, CATEGORY_FIELD, LEAD, OTHER_MAIL, SETTINGS
@@ -49,7 +49,7 @@ DEAL_STAGES_FLAG = "ffl_crm_deal_stages_done"
 # CRM's stock deal stages and what they become. A stage dropped hands its deals to the one named.
 RENAMED_STAGES = {"Qualification": "New", "Demo/Making": "Talking", "Proposal/Quotation": "Quoted"}
 DROPPED_STAGES = {"Negotiation": "Talking", "Ready to Close": "Quoted"}
-DEAL_STAGES = ("New", "Talking", "Quoted", "Won", "Lost")
+DEAL_STAGES = ("New", "Talking", "Quoted", "Done", "Won", "Lost")   # Done: ensure_done_status
 MAIL_CATEGORIES = ("Automated", "Blocked", "Distributor", "Dealer", "GunBroker", "Marketing", "Notification",
 	"Our store", "Vendor", "Other")
 CATEGORY_RULES = {"gunbroker.com": "GunBroker", "rsrgroup.com": "Distributor"}
@@ -60,9 +60,15 @@ SELL_VIEW_FLAG = "ffl_crm_sell_view_seeded"
 SELL_VIEW = "Sell requests"
 FOLLOW_UPS_FLAG = "ffl_crm_follow_ups_seeded"
 # CRM's switches that keep a lead's / deal's communication status: answered mail Replied, new mail Open.
-# My follow-ups (ensure_crm_views) lists the Open ones, so it needs both.
+# Inbox (ensure_inbox_views) lists the Open ones, so it needs both.
 FOLLOW_UP_SWITCHES = ("auto_mark_replied_on_response", "auto_reopen_on_new_communication")
-FOLLOW_UPS = "My follow-ups"
+FOLLOW_UPS = "My follow-ups"   # the shared views' name before Inbox / New customers
+# The shared views staff work from: every customer waiting for an answer, the longest first.
+INBOX = "Inbox"
+NEW_CUSTOMERS = "New customers"
+INBOX_FLAG = "ffl_crm_inbox_seeded"
+DONE_FLAG = "ffl_crm_done_status_seeded"
+WAITING = "awaiting_reply_since"   # CRM's own (16.5): when the customer's unanswered mail came in
 # CRM's own morning email (FCRM Settings › enable_morning_digest, on by default since CRM 16.5): off once
 # per site, because crm.digest is the store's daily mail and redacts what it carries; CRM's does not.
 MORNING_DIGEST = "enable_morning_digest"
@@ -608,7 +614,21 @@ def reply_script_js(doctype: str) -> str:
 		"matches": matches.CARD_FIELD}
 
 
-REPLY_SCRIPTS = {LEAD_SCRIPT: (LEAD, reply_script_js(LEAD)), DEAL_REPLY_SCRIPT: (DEAL, reply_script_js(DEAL))}
+# Close on the Deal page: the conversation is finished (stage Done, crm.deals.DONE) until the customer writes again.
+DEAL_CLOSE_SCRIPT = "OpenGunstore: Deal close"
+_DEAL_CLOSE_JS = """class CRMDeal {
+	onLoad() {
+		if (this.doc.__newDocument || ["%(done)s", "Won", "Lost"].includes(this.doc.status)) return
+		this.actions.push({ label: __("Close"), onClick: () => this.fflClose() })
+	}
+	fflClose() {
+		call("ffl_core.api.crm.close_deal", { deal: this.doc.name })
+			.then(() => window.location.reload())
+			.catch((e) => toast.error(e.messages?.[0] || e.message || __("Something went wrong.")))
+	}
+}""" % {"done": DONE}
+REPLY_SCRIPTS = {LEAD_SCRIPT: (LEAD, reply_script_js(LEAD)), DEAL_REPLY_SCRIPT: (DEAL, reply_script_js(DEAL)),
+	DEAL_CLOSE_SCRIPT: (DEAL, _DEAL_CLOSE_JS)}
 # Where the card sits on the Deal page: after Contacts, as CRM places its own Lost Reason section.
 SIDE_PANEL = f"{DEAL}-Side Panel"
 CARD_SECTION = "ffl_customer_section"
@@ -809,6 +829,9 @@ def ensure(backfill: bool = True) -> dict:
 		_as_administrator(ensure_lead_sources)
 		_as_administrator(ensure_deal_properties)
 		_as_administrator(ensure_crm_views)
+		_as_administrator(ensure_done_status)
+		_as_administrator(ensure_inbox_views)
+		_as_administrator(ensure_display_names)
 		_as_administrator(ensure_deal_name_columns)
 		_as_administrator(ensure_deal_name_filter)
 		_as_administrator(ensure_sell_view)
@@ -987,22 +1010,115 @@ def ensure_lead_sources() -> None:
 
 
 def ensure_crm_views() -> None:
-	"""The shared views staff work from (CRM's sidebar lists public views). Once per site: a manager may
-	change or delete them. Follow-ups name the closed stages, so a stage added later is in the view."""
+	"""The shared Other mail view (CRM's sidebar lists public views; Inbox and New customers:
+	:func:`ensure_inbox_views`). Once per site: a manager may change or delete it."""
 	from crm.fcrm.doctype.crm_lead.crm_lead import CRMLead
 
 	if frappe.db.get_global(VIEWS_FLAG):
 		return
-	closed = lambda doctype: frappe.get_all(doctype, filters={"type": ["in", ["Won", "Lost"]]}, pluck="name")  # noqa: E731
 	columns = CRMLead.default_list_data()
 	_ensure_view(LEAD, "Leads", OTHER_MAIL, {"status": OTHER_MAIL},
 		columns=[{"label": "Mail category", "type": "Link", "key": CATEGORY_FIELD, "options": CATEGORY, "width": "10rem"},
 			*columns["columns"]], rows=[*columns["rows"], CATEGORY_FIELD])
-	_ensure_view(LEAD, "Leads", FOLLOW_UPS, {"lead_owner": ["in", ["@me", ""]], "communication_status": "Open",
-		"status": ["not in", [*closed("CRM Lead Status"), OTHER_MAIL]]}, order_by="modified asc")
-	_ensure_view(DEAL, "Deals", FOLLOW_UPS, {"deal_owner": ["in", ["@me", ""]], "communication_status": "Open",
-		"status": ["not in", closed(STATUS)]}, order_by="modified asc", **deal_list_data())
 	frappe.db.set_global(VIEWS_FLAG, "1")
+
+
+def _waiting_order(doctype: str) -> str:
+	return f"{WAITING} asc" if frappe.get_meta(doctype).has_field(WAITING) else "modified asc"
+
+
+def _inbox_filters(doctype: str) -> dict:
+	"""Everyone's records waiting for an answer: open, the newest mail the customer's."""
+	if doctype == DEAL:
+		closed = frappe.get_all(STATUS, filters={"type": ["in", ["Won", "Lost"]]}, pluck="name")
+		return {"communication_status": "Open", "status": ["not in", [*closed, DONE]]}
+	closed = frappe.get_all("CRM Lead Status", filters={"type": ["in", ["Won", "Lost"]]}, pluck="name")
+	return {"communication_status": "Open", "status": ["not in", [*closed, OTHER_MAIL]]}
+
+
+def _inbox_columns() -> dict:
+	"""The Inbox's columns: who, who owns it, since when, what about."""
+	waiting = frappe.get_meta(DEAL).has_field(WAITING)
+	columns = [dict(NAME_COLUMN, width="12rem"),
+		{"label": "Owner", "type": "Link", "key": "deal_owner", "options": "User", "width": "10rem"},
+		*([{"label": "Waiting since", "type": "Datetime", "key": WAITING, "width": "9rem"}] if waiting else []),
+		{"label": "Summary", "type": "Data", "key": memory.SUMMARY, "width": "22rem"},
+		{"label": "Status", "type": "Link", "key": "status", "options": STATUS, "width": "8rem"},
+		{"label": "Email", "type": "Data", "key": "email", "width": "12rem"}]
+	return {"columns": columns, "rows": ["name", "currency", "modified", "_assign", *(c["key"] for c in columns)]}
+
+
+def ensure_inbox_views() -> list[str]:
+	"""Once per site: the shared Deals view staff work from is Inbox (everyone's deals waiting for an
+	answer, longest wait first, with owner, waiting time and summary), and the Leads one New customers
+	(everyone's). Made, or the shared My follow-ups views of earlier versions changed into them. Remembered
+	with a site global: a manager may change them later. Returns the views written."""
+	if frappe.db.get_global(INBOX_FLAG):
+		return []
+	written = []
+	for doctype, route, label in ((DEAL, "Deals", INBOX), (LEAD, "Leads", NEW_CUSTOMERS)):
+		extra = _inbox_columns() if doctype == DEAL else {}
+		values = {"label": label, "filters": json.dumps(_inbox_filters(doctype)), "order_by": _waiting_order(doctype)}
+		if extra:
+			values.update(columns=json.dumps(extra["columns"]), rows=json.dumps(extra["rows"]), load_default_columns=0)
+		found = frappe.get_all("CRM View Settings", filters={"dt": doctype, "public": 1, "label": ["in", [FOLLOW_UPS, label]]},
+			pluck="name", order_by="creation asc", limit=1)
+		if found:
+			frappe.db.set_value("CRM View Settings", found[0], values)
+			written.append(found[0])
+		else:
+			_ensure_view(doctype, route, label, _inbox_filters(doctype), order_by=values["order_by"], **extra)
+			written.append(label)
+	frappe.db.set_global(INBOX_FLAG, "1")
+	return written
+
+
+# What staff read instead of CRM's Deal and Lead (its pages show its words through Frappe's translations,
+# English included): a customer's deal is a conversation; a lead only holds mail not sorted yet (crm.mail).
+DISPLAY_NAMES = {
+	"Deals": "Conversations", "Deal": "Conversation", "deal": "conversation",
+	"New Deal": "New conversation", "Create Deal": "Create conversation", "Convert to Deal": "Convert to conversation",
+	"Leads": "Unsorted", "Lead": "Unsorted",
+}
+DISPLAY_NAMES_FLAG = "ffl_crm_display_names_seeded"
+
+
+def ensure_display_names() -> list[str]:
+	"""Once per site: :data:`DISPLAY_NAMES` as Translation records, in English and the site's language,
+	so CRM's sidebar, lists, pages and notices say Conversations and Unsorted. A source a site already
+	translates is left alone; a manager may change or delete them later. Returns the sources added."""
+	if frappe.db.get_global(DISPLAY_NAMES_FLAG):
+		return []
+	languages = {"en", frappe.db.get_single_value("System Settings", "language") or "en"}
+	added = []
+	for language in sorted(languages):
+		for source, shown in DISPLAY_NAMES.items():
+			if frappe.db.exists("Translation", {"language": language, "source_text": source}):
+				continue
+			frappe.get_doc({"doctype": "Translation", "language": language, "source_text": source,
+				"translated_text": shown}).insert(ignore_permissions=True)
+			added.append(source)
+	frappe.db.set_global(DISPLAY_NAMES_FLAG, "1")
+	return added
+
+
+def ensure_done_status() -> bool:
+	"""Once per site: the deal stage Done (:data:`crm.deals.DONE`), of type On Hold, after the ongoing
+	stages: a conversation staff closed with no sale won or lost. A manager may rename or drop it later."""
+	if frappe.db.get_global(DONE_FLAG):
+		return False
+	made = False
+	if not frappe.db.exists(STATUS, DONE):
+		last = frappe.get_all(STATUS, filters={"type": ["in", ["Open", "Ongoing"]]}, fields=["position"],
+			order_by="position desc", limit=1)
+		after = (last[0].position or 0) if last else 0
+		for later in frappe.get_all(STATUS, filters={"position": [">", after]}, fields=["name", "position"]):
+			frappe.db.set_value(STATUS, later.name, "position", later.position + 1, update_modified=False)
+		frappe.get_doc({"doctype": STATUS, "deal_status": DONE, "type": DONE_TYPE, "color": "gray",
+			"position": after + 1}).insert(ignore_permissions=True)   # after the ongoing stages, before Won
+		made = True
+	frappe.db.set_global(DONE_FLAG, "1")
+	return made
 
 
 def ensure_deal_properties() -> list[str]:
@@ -1037,7 +1153,7 @@ def _deal_columns_named(view, stock: list[str]) -> dict | None:
 	None for any other view, and for one whose columns someone chose."""
 	if view.get("dt") != DEAL or (view.get("type") or "list") != "list":
 		return None
-	if not (view.get("is_standard") or (view.get("public") and view.get("label") == FOLLOW_UPS)):
+	if not (view.get("is_standard") or (view.get("public") and view.get("label") in (FOLLOW_UPS, INBOX))):
 		return None
 	if [c.get("key") for c in json.loads(view.get("columns") or "[]")] not in ([], stock):
 		return None

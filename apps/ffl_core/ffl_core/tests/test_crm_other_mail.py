@@ -117,7 +117,8 @@ class TestOtherMail(TeamMailCase):
 		lead.save(ignore_permissions=True)
 		self.assertFalse(lead.get(mail.CATEGORY_FIELD))
 		_pull(INFO, (_raw("no-reply@example.org", SALES), 21))
-		self.assertEqual(_lead("no-reply@example.org").status, "New", "the next mail does not put it back")
+		self.assertEqual(frappe.db.get_value("CRM Lead", lead.name, ["status", "converted"])[1], 1,
+			"the next mail does not put it back: a customer's lead, it becomes a deal")
 
 	def test_only_managers_see_it_until_it_is_an_ordinary_lead(self):
 		from ffl_core.tests.crm_support import MANAGER
@@ -212,7 +213,7 @@ class TestOtherMail(TeamMailCase):
 		with hooks(mail.SCREEN_HOOK, [f"{HERE}.provider"]), patch("frappe.enqueue"):
 			_pull(INFO, (raw, 20))
 			mail.screen_new_sender(_stored(raw)[0].name)
-		self.assertEqual(_lead("buyer@example.org").status, "New")
+		self.assertEqual(frappe.db.get_value("CRM Lead", _lead("buyer@example.org").name, "converted"), 1, "a deal")
 
 
 class TestLists(TeamMailCase):
@@ -224,8 +225,8 @@ class TestLists(TeamMailCase):
 	def setUp(self):
 		super().setUp()
 		_pull(INFO, (_raw("no-reply@example.org", SALES), 20))
-		_pull(INFO, (_raw("buyer@example.org", SALES), 21))
-		self.other, self.ordinary = _lead("no-reply@example.org").name, _lead("buyer@example.org").name
+		self.other = _lead("no-reply@example.org").name
+		self.ordinary = mail._new_lead("buyer@example.org", "Buyer")   # a lead from before leads became deals
 
 	def test_the_leads_list_leaves_other_mail_out(self):
 		names = self._names(doctype="CRM Lead", default_filters=json.dumps({"converted": 0}))
@@ -237,14 +238,14 @@ class TestLists(TeamMailCase):
 		self.assertIn(self.other, names)
 		self.assertNotIn(self.ordinary, names)
 
-	def test_a_follow_up_is_mine_or_nobodys_and_waiting(self):
+	def test_new_customers_is_everyones_and_waiting(self):
 		user(CLERK, "Sales User", "Sales Manager")
 		mine = frappe.get_doc({"doctype": "CRM Lead", "first_name": "Mine", "email": "mine@example.org", "lead_owner": CLERK}
 			).insert(ignore_permissions=True).name
 		theirs = frappe.get_doc({"doctype": "CRM Lead", "first_name": "Theirs", "email": "theirs@example.org",
 			"lead_owner": "Administrator"}).insert(ignore_permissions=True).name
 		frappe.db.set_value("CRM Lead", [mine, theirs, self.ordinary], "communication_status", "Open")
-		view = frappe.get_doc("CRM View Settings", {"dt": "CRM Lead", "label": setup.FOLLOW_UPS, "public": 1})
+		view = frappe.get_doc("CRM View Settings", {"dt": "CRM Lead", "label": setup.NEW_CUSTOMERS, "public": 1})
 		frappe.set_user(CLERK)
 		try:
 			names = self._names(doctype="CRM Lead", filters=view.filters, default_filters=json.dumps({"converted": 0}))
@@ -252,7 +253,7 @@ class TestLists(TeamMailCase):
 			frappe.set_user("Administrator")
 		self.assertIn(mine, names)
 		self.assertIn(self.ordinary, names, "nobody owns it yet")
-		self.assertNotIn(theirs, names)
+		self.assertIn(theirs, names, "everyone's")
 		self.assertNotIn(self.other, names)
 
 	def test_the_views_are_shared(self):
@@ -264,18 +265,28 @@ class TestLists(TeamMailCase):
 			views = {(v.dt, v.label): v for v in get_views("CRM Lead") + get_views("CRM Deal")}
 		finally:
 			frappe.set_user("Administrator")
-		for key in (("CRM Lead", mail.OTHER_MAIL), ("CRM Lead", setup.FOLLOW_UPS), ("CRM Deal", setup.FOLLOW_UPS)):
+		for key in (("CRM Lead", mail.OTHER_MAIL), ("CRM Lead", setup.NEW_CUSTOMERS), ("CRM Deal", setup.INBOX)):
 			self.assertTrue(views[key].public, key)
 
-	def test_a_deal_follow_up_has_no_closed_stage(self):
-		view = frappe.get_doc("CRM View Settings", {"dt": "CRM Deal", "label": setup.FOLLOW_UPS, "public": 1})
-		self.assertEqual(json.loads(view.filters)["status"][0], "not in")
-		self.assertEqual({"Won", "Lost"}, set(json.loads(view.filters)["status"][1]))
+	def test_the_inbox_has_no_finished_stage_and_shows_the_longest_wait_first(self):
+		view = frappe.get_doc("CRM View Settings", {"dt": "CRM Deal", "label": setup.INBOX, "public": 1})
+		filters = json.loads(view.filters)
+		self.assertEqual(filters["status"][0], "not in")
+		self.assertEqual({"Won", "Lost", "Done"}, set(filters["status"][1]))
+		self.assertEqual((filters["communication_status"], view.order_by), ("Open", f"{setup.WAITING} asc"))
+		self.assertNotIn("deal_owner", filters, "everyone's")
+		self.assertEqual([c["key"] for c in json.loads(view.columns)][:3], ["lead_name", "deal_owner", setup.WAITING])
 
-	def test_a_deleted_view_stays_deleted(self):
-		frappe.db.delete("CRM View Settings", {"dt": "CRM Deal", "label": setup.FOLLOW_UPS, "public": 1})
-		setup.ensure_crm_views()
-		self.assertFalse(frappe.db.exists("CRM View Settings", {"dt": "CRM Deal", "label": setup.FOLLOW_UPS, "public": 1}))
+	def test_an_earlier_follow_up_view_becomes_the_inbox_once(self):
+		frappe.db.delete("CRM View Settings", {"dt": "CRM Deal", "label": ["in", [setup.FOLLOW_UPS, setup.INBOX]]})
+		setup._ensure_view("CRM Deal", "Deals", setup.FOLLOW_UPS, {"deal_owner": ["in", ["@me", ""]]})
+		frappe.db.set_global(setup.INBOX_FLAG, "")
+		self.assertTrue(setup.ensure_inbox_views())
+		self.assertEqual(frappe.db.count("CRM View Settings", {"dt": "CRM Deal", "label": setup.INBOX, "public": 1}), 1)
+		self.assertFalse(frappe.db.exists("CRM View Settings", {"dt": "CRM Deal", "label": setup.FOLLOW_UPS}))
+		frappe.db.delete("CRM View Settings", {"dt": "CRM Deal", "label": setup.INBOX})
+		self.assertEqual(setup.ensure_inbox_views(), [], "deleted stays deleted")
+		self.assertFalse(frappe.db.exists("CRM View Settings", {"dt": "CRM Deal", "label": setup.INBOX}))
 
 
 class TestSpamFolder(TeamMailCase):
@@ -302,7 +313,7 @@ class TestSpamFolder(TeamMailCase):
 		_check(FakeIMAP({5: raw}))
 		stored = _stored(raw)
 		self.assertEqual(stored[0].reference_name, _lead("buyer@example.org").name)
-		self.assertEqual(_lead("buyer@example.org").status, "New")
+		self.assertEqual(frappe.db.get_value("CRM Lead", stored[0].reference_name, "converted"), 1, "a deal")
 		self.assertEqual(frappe.db.get_value("Communication", stored[0].name, "uid"), -1,
 			"a spam uid must not move the mailbox's own place")
 		self.assertTrue(frappe.db.exists("Comment", {"reference_name": stored[0].name, "content": "Found in the spam folder."}))

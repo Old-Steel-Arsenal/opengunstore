@@ -1259,6 +1259,8 @@ scheduler_events = {
 			"ffl_core.crm.mail.check_spam_folders",
 			# Mail staff send from their own mail client, filed on its lead or deal (crm/mail.py).
 			"ffl_core.crm.mail.check_sent_folders",
+			# A customer waiting two hours on a record nobody owns: to the default assignee (crm/assignments.py).
+			"ffl_core.crm.assignments.assign_unclaimed",
 		],
 		# Guns held for deals: write the ones that ran out or whose gun left, and tell the website
 		# (crm/holds.py). The counter already reads expiry as it happens.

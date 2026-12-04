@@ -654,6 +654,7 @@ Which incoming staff mail goes into CRM: the store's team addresses, and the dom
 | `crm_deal_holds` | Check | Hold guns for deals |  |  |
 | `crm_daily_digest` | Check | Daily reply list |  |  |
 | `crm_digest_recipients` | Small Text | Send it to everyone at |  |  |
+| `crm_default_assignee` | Link | Unclaimed after 2 hours go to |  | User |
 | `crm_wants_from_memory` | Check | Add wants from customer memory |  |  |
 | `crm_draft_on_arrival` | Check | Draft replies as mail arrives |  |  |
 
