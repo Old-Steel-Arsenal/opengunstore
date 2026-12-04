@@ -380,6 +380,10 @@
 				var me = this, field = me.fields_dict[api.SCAN_FIELD];
 				if (!field || !field.$input) return;
 				field.$input.attr('placeholder', __('Scan ID…')).attr('rows', 2).css({ height: '56px', minHeight: '56px' });
+				// An input method (Chinese, Japanese, Korean) swallows the scanner's letters.
+				field.$input.one('compositionstart', function () {
+					frappe.show_alert({ indicator: 'orange', message: __('Switch the keyboard to English (ABC), then scan again.') });
+				});
 				field.$input.on('input', function () {
 					clearTimeout(me.__fflScanTickTimer);
 					me.__fflScanTickTimer = setTimeout(function () { me.__fflApplyScan(field.get_value()); }, SCAN_TICK_MS);
