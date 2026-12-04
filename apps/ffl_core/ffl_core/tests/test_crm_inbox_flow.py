@@ -97,6 +97,18 @@ class TestClose(TeamMailCase):
 		self.assertTrue(frappe.db.exists("ToDo", {"reference_name": self.deal, "allocated_to": OWNER, "status": "Open"}),
 			"back on the owner's list")
 
+	def test_anyone_closes_a_conversation_nobody_took_and_the_customers_mail_opens_it(self):
+		contact = _customer_contact("not-worth-it@example.org")
+		deal = _deal_of(contact)
+		mail.share_with_team("CRM Deal", deal)   # as team mail's deals are
+		frappe.set_user(OWNER)
+		try:
+			self.assertEqual(crm_api.close_deal(deal), deals.DONE)
+		finally:
+			frappe.set_user("Administrator")
+		kept = _file(_raw("not-worth-it@example.org", SALES))
+		self.assertEqual((kept.reference_name, frappe.db.get_value("CRM Deal", deal, "status")), (deal, "Talking"))
+
 	def test_a_won_deal_is_not_closed(self):
 		frappe.db.set_value("CRM Deal", self.deal, "status", "Won")
 		with self.assertRaises(frappe.ValidationError):

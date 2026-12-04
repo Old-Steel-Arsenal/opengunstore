@@ -13,6 +13,8 @@ from ffl_core.tests.crm_support import CLERK, user
 from ffl_core.tests.test_crm_team_mail import INFO, SALES, TeamMailCase, _customer_contact, _pull, _raw, _settings, _stored
 from ffl_core.tests.test_extension_hooks import hooks
 
+OTHER_CLERK = "crm-other-clerk@example.com"
+
 HERE = "ffl_core.tests.test_crm_other_mail"
 ANSWERS: list = []
 ASKED: list = []
@@ -227,6 +229,8 @@ class TestLists(TeamMailCase):
 		_pull(INFO, (_raw("no-reply@example.org", SALES), 20))
 		self.other = _lead("no-reply@example.org").name
 		self.ordinary = mail._new_lead("buyer@example.org", "Buyer")   # a lead from before leads became deals
+		frappe.db.set_global(setup.SIDEBAR_FLAG, "")
+		setup.ensure_sidebar_views()
 
 	def test_the_leads_list_leaves_other_mail_out(self):
 		names = self._names(doctype="CRM Lead", default_filters=json.dumps({"converted": 0}))
@@ -238,55 +242,67 @@ class TestLists(TeamMailCase):
 		self.assertIn(self.other, names)
 		self.assertNotIn(self.ordinary, names)
 
-	def test_new_customers_is_everyones_and_waiting(self):
+	def _view(self, label: str):
+		return frappe.get_doc("CRM View Settings", {"dt": "CRM Deal", "label": label, "public": 1})
+
+	def _deal(self, owner: str | None, waiting: bool = True, status: str = "New") -> str:
+		doc = frappe.new_doc("CRM Deal")
+		doc.status, doc.deal_owner = status, owner
+		doc.append("contacts", {"contact": _customer_contact(f"{frappe.generate_hash(length=8)}@example.org"), "is_primary": 1})
+		name = doc.insert(ignore_permissions=True).name
+		frappe.db.set_value("CRM Deal", name, {"status": status, "communication_status": "Open" if waiting else "Replied"})
+		return name
+
+	def test_the_inbox_is_nobodys_waiting_and_my_conversations_mine(self):
 		user(CLERK, "Sales User", "Sales Manager")
-		mine = frappe.get_doc({"doctype": "CRM Lead", "first_name": "Mine", "email": "mine@example.org", "lead_owner": CLERK}
-			).insert(ignore_permissions=True).name
-		theirs = frappe.get_doc({"doctype": "CRM Lead", "first_name": "Theirs", "email": "theirs@example.org",
-			"lead_owner": "Administrator"}).insert(ignore_permissions=True).name
-		frappe.db.set_value("CRM Lead", [mine, theirs, self.ordinary], "communication_status", "Open")
-		view = frappe.get_doc("CRM View Settings", {"dt": "CRM Lead", "label": setup.NEW_CUSTOMERS, "public": 1})
+		user(OTHER_CLERK, "Sales User")
+		setup.ensure_done_status()
+		nobodys, done = self._deal(None), self._deal(None, status="Done")
+		mine, mine_answered, theirs = self._deal(CLERK), self._deal(CLERK, waiting=False), self._deal(OTHER_CLERK)
+		inbox, my = self._view(setup.INBOX), self._view(setup.MY_CONVERSATIONS)
 		frappe.set_user(CLERK)
 		try:
-			names = self._names(doctype="CRM Lead", filters=view.filters, default_filters=json.dumps({"converted": 0}))
+			in_inbox = self._names(doctype="CRM Deal", filters=inbox.filters)
+			in_mine = self._names(doctype="CRM Deal", filters=my.filters, order_by=my.order_by)
 		finally:
 			frappe.set_user("Administrator")
-		self.assertIn(mine, names)
-		self.assertIn(self.ordinary, names, "nobody owns it yet")
-		self.assertIn(theirs, names, "everyone's")
-		self.assertNotIn(self.other, names)
+		self.assertIn(nobodys, in_inbox)
+		for name in (done, mine, theirs):
+			self.assertNotIn(name, in_inbox, "claimed or closed leaves the Inbox")
+		self.assertEqual([n for n in in_mine if n in (mine, mine_answered, theirs)], [mine, mine_answered], "waiting first")
+		self.assertEqual(inbox.order_by, f"{setup.WAITING} asc")
+		self.assertEqual([c["key"] for c in json.loads(inbox.columns)][:3], ["lead_name", "deal_owner", setup.WAITING])
+		self.assertFalse(inbox.is_default)
 
-	def test_the_views_are_shared(self):
+	def test_the_shared_views_are_in_sidebar_order(self):
 		from crm.api.views import get_views
 
 		user(CLERK, "Sales User")
 		frappe.set_user(CLERK)
 		try:
-			views = {(v.dt, v.label): v for v in get_views("CRM Lead") + get_views("CRM Deal")}
+			labels = [v.label for v in get_views("") if v.public]
 		finally:
 			frappe.set_user("Administrator")
-		for key in (("CRM Lead", mail.OTHER_MAIL), ("CRM Lead", setup.NEW_CUSTOMERS), ("CRM Deal", setup.INBOX)):
-			self.assertTrue(views[key].public, key)
+		order = [setup.INBOX, setup.MY_CONVERSATIONS, setup.SELL_VIEW, mail.OTHER_MAIL]
+		self.assertEqual([label for label in labels if label in order], order)
+		self.assertNotIn(setup.NEW_CUSTOMERS, labels)
 
-	def test_the_inbox_has_no_finished_stage_and_shows_the_longest_wait_first(self):
-		view = frappe.get_doc("CRM View Settings", {"dt": "CRM Deal", "label": setup.INBOX, "public": 1})
-		filters = json.loads(view.filters)
-		self.assertEqual(filters["status"][0], "not in")
-		self.assertEqual({"Won", "Lost", "Done"}, set(filters["status"][1]))
-		self.assertEqual((filters["communication_status"], view.order_by), ("Open", f"{setup.WAITING} asc"))
-		self.assertNotIn("deal_owner", filters, "everyone's")
-		self.assertEqual([c["key"] for c in json.loads(view.columns)][:3], ["lead_name", "deal_owner", setup.WAITING])
-
-	def test_an_earlier_follow_up_view_becomes_the_inbox_once(self):
-		frappe.db.delete("CRM View Settings", {"dt": "CRM Deal", "label": ["in", [setup.FOLLOW_UPS, setup.INBOX]]})
+	def test_earlier_views_go_once_and_a_managers_views_stay_as_they_are(self):
+		frappe.db.delete("CRM View Settings", {"label": ["in", [setup.FOLLOW_UPS, setup.NEW_CUSTOMERS]]})
 		setup._ensure_view("CRM Deal", "Deals", setup.FOLLOW_UPS, {"deal_owner": ["in", ["@me", ""]]})
-		frappe.db.set_global(setup.INBOX_FLAG, "")
-		self.assertTrue(setup.ensure_inbox_views())
-		self.assertEqual(frappe.db.count("CRM View Settings", {"dt": "CRM Deal", "label": setup.INBOX, "public": 1}), 1)
-		self.assertFalse(frappe.db.exists("CRM View Settings", {"dt": "CRM Deal", "label": setup.FOLLOW_UPS}))
-		frappe.db.delete("CRM View Settings", {"dt": "CRM Deal", "label": setup.INBOX})
-		self.assertEqual(setup.ensure_inbox_views(), [], "deleted stays deleted")
-		self.assertFalse(frappe.db.exists("CRM View Settings", {"dt": "CRM Deal", "label": setup.INBOX}))
+		setup._ensure_view("CRM Lead", "Leads", setup.NEW_CUSTOMERS, {"converted": 0})
+		other = frappe.get_doc("CRM View Settings", {"dt": "CRM Lead", "label": mail.OTHER_MAIL, "public": 1})
+		frappe.db.set_value("CRM View Settings", other.name, "filters", json.dumps({"status": mail.OTHER_MAIL, "email": ["like", "%x%"]}))
+		frappe.db.delete("CRM View Settings", {"label": setup.SELL_VIEW})
+		frappe.db.set_global(setup.SIDEBAR_FLAG, "")
+		self.assertEqual(setup.ensure_sidebar_views(), [setup.INBOX, setup.MY_CONVERSATIONS, mail.OTHER_MAIL],
+			"a deleted Sell requests stays deleted")
+		for label in (setup.FOLLOW_UPS, setup.NEW_CUSTOMERS):
+			self.assertFalse(frappe.db.exists("CRM View Settings", {"label": label}), label)
+		self.assertIn("email", json.loads(frappe.db.get_value("CRM View Settings", {"label": mail.OTHER_MAIL}, "filters")))
+		self.assertEqual(frappe.db.count("CRM View Settings", {"label": setup.INBOX, "public": 1}), 1)
+		frappe.db.delete("CRM View Settings", {"label": setup.INBOX})
+		self.assertEqual(setup.ensure_sidebar_views(), [], "once")
 
 
 class TestSpamFolder(TeamMailCase):

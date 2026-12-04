@@ -433,9 +433,10 @@ class Upgrade(SellCase):
 class Setup(SellCase):
 	def test_view_card_section_and_buttons(self):
 		frappe.db.set_global(setup.SELL_VIEW_FLAG, None)
+		frappe.db.set_global(setup.SIDEBAR_FLAG, None)
 		frappe.db.delete("CRM View Settings", {"label": setup.SELL_VIEW})
-		setup.ensure_sell_view()
-		setup.ensure_sell_view()
+		setup.ensure_sidebar_views()
+		setup.ensure_sidebar_views()
 		view = frappe.get_all("CRM View Settings", filters={"label": setup.SELL_VIEW, "public": 1},
 			fields=["filters", "columns"])
 		self.assertEqual(len(view), 1)
