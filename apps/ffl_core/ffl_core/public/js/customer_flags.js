@@ -374,7 +374,7 @@
 	// Promise<{name, parsed} | null>.
 	function scanDialog(known) {
 		return new Promise(function (settle) {
-			var result = null, scanned = null, timer = null, picking = false, restoreScanner = function () {};
+			var result = null, scanned = null, timer = null, unreadable = null, picking = false, restoreScanner = function () {};
 			var resolve = function (name) { settle(name ? { name: name, parsed: scanned } : null); };
 			var d = new frappe.ui.Dialog({
 				title: known ? __('Scan ID') : __('Find customer by ID'),
@@ -384,7 +384,14 @@
 				var parsed = window.ffl && ffl.aamva && ffl.aamva.parse(raw, { ids: true });
 				// A licence to carry holds two numbers (aamva.js): either one finds its holder.
 				var numbers = parsed ? [parsed.idNumber, parsed.carryNumber].filter(Boolean) : [];
-				if (!numbers.length) return;
+				if (!numbers.length) {
+					// A scanner can pause mid-payload: give up only after a longer silence.
+					if ((raw || '').trim()) unreadable = setTimeout(function () {
+						d.set_value('scan', '');
+						frappe.show_alert({ indicator: 'orange', message: __('Could not read the ID. Scan again.') });
+					}, 2500);
+					return;
+				}
 				scanned = parsed;
 				d.set_value('scan', '');
 				if (known) { result = known; d.hide(); return; }
@@ -418,6 +425,7 @@
 					});
 			};
 			d.onhide = function () {
+				clearTimeout(timer); clearTimeout(unreadable);
 				restoreScanner();
 				if (!picking) resolve(result);
 			};
@@ -434,8 +442,13 @@
 				};
 			}
 			$in.on('input', function () {
-				clearTimeout(timer);
+				clearTimeout(timer); clearTimeout(unreadable);
 				timer = setTimeout(function () { lookup($in.val()); }, 1200);
+			});
+			// A Chinese / Japanese / Korean input method takes the scanner's letters
+			// into its candidate bar and the box never gets the payload.
+			$in.on('compositionstart', function () {
+				frappe.show_alert({ indicator: 'orange', message: __('Switch the keyboard to English (ABC), then scan again.') });
 			});
 			setTimeout(function () { $in.focus(); }, 150);
 		});

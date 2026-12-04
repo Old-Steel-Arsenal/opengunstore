@@ -201,6 +201,9 @@
 	// YYYY-MM-DD, gender Male / Female, '' when unreadable) when called with {ids: true}, and
 	// {carryNumber, carryExpiry} too for a Texas License to Carry.
 	function parse(raw, opts) {
+		// Caps Lock on turns the scanner's shifted letters into lower case (digits
+		// are unshifted, so they survive): the card's text is all capitals.
+		if (!looksLikeAamva(raw) && looksLikeAamva(String(raw || '').toUpperCase())) raw = String(raw).toUpperCase();
 		if (!looksLikeAamva(raw)) return null;
 		var separated = (String(raw || '').match(/[\r\n\x1e]/g) || []).length >= 3;
 		var e = separated ? elements(raw) : gluedElements(raw);
