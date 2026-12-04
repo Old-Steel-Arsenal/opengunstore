@@ -26,8 +26,8 @@ from frappe.utils.synchronization import filelock
 
 from ffl_core.crm import arrival_draft, installed, memory, sell_requests, team
 from ffl_core.crm.deal import add_product_row
-from ffl_core.crm.deals import DEAL, open_deal_for
-from ffl_core.crm.mail import LEAD, OTHER_MAIL, _customer_contact, _new_lead, share_with_team
+from ffl_core.crm.deals import DEAL, open_deal_for, reopen
+from ffl_core.crm.mail import LEAD, OTHER_MAIL, _customer_contact, _new_lead, share_with_team, to_deal
 from ffl_core.crm.web_orders import NOTE, _open_deal
 from ffl_core.utils import commit
 
@@ -146,6 +146,9 @@ def file_inquiry(kind: str, event_id: str, email: str, full_name: str = "", phon
 			title = " ".join(("Sell-your-gun request", values.get(sell_requests.FIELDS["Reference"], ""))).strip()
 		else:
 			doctype, name, created = _target(address, name_)
+			doctype, name = to_deal(doctype, name)   # a customer's conversation is a deal (crm.mail)
+			if doctype == DEAL:
+				reopen(name)
 			title = f"Website {KINDS[kind]}"
 		content = _note_html(phone, _text(message, "message"), sku,
 			url if url.startswith(("http://", "https://")) else "", details, [] if sell else photos)

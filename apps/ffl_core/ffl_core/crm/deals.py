@@ -14,6 +14,10 @@ from ffl_core.assignment_notice import FOLLOW_UP, marked
 DEAL = "CRM Deal"
 STATUS = "CRM Deal Status"
 CLOSED = ("Won", "Lost")
+# A conversation staff closed (Close on the Deal page): no sale won or lost, nothing left to answer. Its type
+# is On Hold, so the deal stays open for the customer's next mail, which opens it again (:func:`reopen`).
+DONE = "Done"
+DONE_TYPE = "On Hold"
 
 
 def _statuses(closed: bool) -> list[str]:
@@ -23,6 +27,37 @@ def _statuses(closed: bool) -> list[str]:
 
 def is_closed(status: str | None) -> bool:
 	return bool(status) and frappe.db.get_value(STATUS, status, "type") in CLOSED
+
+
+def is_finished(status: str | None) -> bool:
+	"""Won, Lost or Done: nothing for staff to do on the deal."""
+	return status == DONE or is_closed(status)
+
+
+def reopen(deal: str) -> bool:
+	"""A Done deal the customer wrote on again goes back to the first ongoing stage (Talking), its owner
+	kept; CRM tells the owner of the mail as it does on every deal. Returns whether it changed."""
+	if frappe.db.get_value(DEAL, deal, "status") != DONE:
+		return False
+	ongoing = frappe.get_all(STATUS, filters={"type": "Ongoing"}, pluck="name", order_by="position asc", limit=1) \
+		or _statuses(closed=False)
+	doc = frappe.get_doc(DEAL, deal)
+	doc.status = ongoing[0]
+	doc.save(ignore_permissions=True)   # the system acts on the customer's mail
+	return True
+
+
+def previous_owner(contact: str) -> str | None:
+	"""Who owned this contact's newest deal that had an owner, while that user is enabled: a returning
+	customer's new deal goes back to them."""
+	deals = frappe.get_all("CRM Contacts", filters={"parenttype": DEAL, "contact": contact}, pluck="parent")
+	if not deals:
+		return None
+	for owner in frappe.get_all(DEAL, filters={"name": ["in", deals], "deal_owner": ["is", "set"]},
+			pluck="deal_owner", order_by="creation desc", limit=5):
+		if frappe.db.get_value("User", owner, "enabled"):
+			return owner
+	return None
 
 
 def customer_of(contact: str) -> str | None:

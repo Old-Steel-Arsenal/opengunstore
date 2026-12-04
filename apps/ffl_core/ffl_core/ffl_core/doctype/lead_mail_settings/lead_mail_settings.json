@@ -20,6 +20,7 @@
   "crm_deal_holds",
   "crm_daily_digest",
   "crm_digest_recipients",
+  "crm_default_assignee",
   "crm_wants_from_memory",
   "crm_draft_on_arrival"
  ],
@@ -114,6 +115,12 @@
    "label": "Send it to everyone at"
   },
   {
+   "fieldname": "crm_default_assignee",
+   "fieldtype": "Link",
+   "options": "User",
+   "label": "Unclaimed after 2 hours go to"
+  },
+  {
    "default": "0",
    "fieldname": "crm_wants_from_memory",
    "fieldtype": "Check",
@@ -128,7 +135,7 @@
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-11-25 12:00:00.000000",
+ "modified": "2026-12-04 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "FFL Core",
  "name": "Lead Mail Settings",
