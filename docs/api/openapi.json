@@ -5490,156 +5490,6 @@
           }
         }
       },
-      "RSR_Catalog_Item": {
-        "type": "object",
-        "description": "Custom DocType (ffl_integrations); CRUD via /api/resource/RSR%20Catalog%20Item — see docs/api/frappe-rest.md.",
-        "properties": {
-          "rsr_stock_number": {
-            "type": "string",
-            "description": "RSR Stock #"
-          },
-          "upc": {
-            "type": "string",
-            "description": "UPC"
-          },
-          "mfg_number": {
-            "type": "string",
-            "description": "Mfg Part #"
-          },
-          "department_number": {
-            "type": "string",
-            "description": "Department #"
-          },
-          "manufacturer": {
-            "type": "string",
-            "description": "Manufacturer"
-          },
-          "model": {
-            "type": "string",
-            "description": "Model"
-          },
-          "caliber": {
-            "type": "string",
-            "description": "Caliber"
-          },
-          "short_description": {
-            "type": "string",
-            "description": "Short Description"
-          },
-          "long_description": {
-            "type": "string",
-            "description": "Long Description"
-          },
-          "msrp": {
-            "type": "number",
-            "description": "MSRP"
-          },
-          "dealer_price": {
-            "type": "number",
-            "description": "Dealer Price"
-          },
-          "map_price": {
-            "type": "number",
-            "description": "MAP"
-          },
-          "weight_lb": {
-            "type": "number",
-            "description": "Weight (lb)"
-          },
-          "quantity": {
-            "type": "integer",
-            "description": "Quantity at RSR"
-          },
-          "status_flag": {
-            "type": "string",
-            "enum": [
-              "Allocated",
-              "Closeout",
-              "Deleted"
-            ],
-            "description": "Status"
-          },
-          "discontinued": {
-            "type": "integer",
-            "enum": [
-              0,
-              1
-            ],
-            "description": "Discontinued"
-          },
-          "ffl_required": {
-            "type": "integer",
-            "enum": [
-              0,
-              1
-            ],
-            "description": "FFL Required"
-          },
-          "ships_ground_only": {
-            "type": "integer",
-            "enum": [
-              0,
-              1
-            ],
-            "description": "Ships Ground Only"
-          },
-          "signature_required": {
-            "type": "integer",
-            "enum": [
-              0,
-              1
-            ],
-            "description": "Adult Signature Required"
-          },
-          "dropship_blocked": {
-            "type": "integer",
-            "enum": [
-              0,
-              1
-            ],
-            "description": "Blocked from Drop Ship"
-          },
-          "vendor_approval_required": {
-            "type": "integer",
-            "enum": [
-              0,
-              1
-            ],
-            "description": "Vendor Approval Required"
-          },
-          "prop65": {
-            "type": "integer",
-            "enum": [
-              0,
-              1
-            ],
-            "description": "CA Prop 65"
-          },
-          "image_name": {
-            "type": "string",
-            "description": "Image Filename"
-          },
-          "image_url": {
-            "type": "string",
-            "description": "Image URL"
-          },
-          "image_url_hires": {
-            "type": "string",
-            "description": "Hi-Res Image URL"
-          },
-          "loaded_at": {
-            "type": "string",
-            "description": "Last Catalog Load"
-          },
-          "last_quantity_at": {
-            "type": "string",
-            "description": "Last Quantity Update"
-          }
-        },
-        "required": [
-          "rsr_stock_number"
-        ]
-      },
       "RSR_Department": {
         "type": "object",
         "description": "Custom DocType (ffl_integrations); CRUD via /api/resource/RSR%20Department — see docs/api/frappe-rest.md.",
@@ -5775,31 +5625,6 @@
             "description": "Alert when invoiced freight differs by more than"
           }
         }
-      },
-      "RSR_Ship_Restriction": {
-        "type": "object",
-        "description": "Custom DocType (ffl_integrations); CRUD via /api/resource/RSR%20Ship%20Restriction — see docs/api/frappe-rest.md.",
-        "properties": {
-          "rsr_stock_number": {
-            "type": "string",
-            "description": "RSR Stock #"
-          },
-          "entry_count": {
-            "type": "integer",
-            "description": "Entry Count"
-          },
-          "load_batch": {
-            "type": "string",
-            "description": "Load Batch"
-          },
-          "entries": {
-            "type": "string",
-            "description": "Entries (JSON)"
-          }
-        },
-        "required": [
-          "rsr_stock_number"
-        ]
       },
       "Saved_Card": {
         "type": "object",
@@ -28105,7 +27930,7 @@
         "tags": [
           "ffl_integrations"
         ],
-        "summary": "Build + insert an Item from an RSR Catalog Item.",
+        "summary": "Build + insert an Item from an RSR catalog row.",
         "description": "**Auth (derived from code):** Roles: Stock Manager / System Manager\n\nSource: `apps/ffl_integrations/ffl_integrations/rsr/promote.py:256`",
         "operationId": "ffl_integrations.rsr.promote.promote_to_item",
         "responses": {

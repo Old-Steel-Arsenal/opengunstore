@@ -1,4 +1,4 @@
-"""Promote an RSR Catalog Item to an Item the gun shop actually stocks.
+"""Promote an RSR catalog row to an Item the gun shop actually stocks.
 
 Called from the Receive Goods page when the clerk picks an RSR row that
 isn't yet in the local Item catalog. Copies fields, files the Item under the
@@ -254,7 +254,7 @@ def _fetch_rsr_row(rsr_stock_number: str) -> dict | None:
 
 @frappe.whitelist()
 def promote_to_item(payload) -> dict:
-	"""Build + insert an Item from an RSR Catalog Item.
+	"""Build + insert an Item from an RSR catalog row.
 
 	Args:
 	    payload: JSON string from JS, or dict from Python:
@@ -318,7 +318,7 @@ def _promote_to_item(payload) -> dict:
 
 	rsr = _fetch_rsr_row(rsr_stock_number)
 	if not rsr:
-		frappe.throw(_("RSR Catalog Item '{0}' not found.").format(rsr_stock_number))
+		frappe.throw(_("RSR item '{0}' not found.").format(rsr_stock_number))
 
 	# Identity chain: explicit override > UPC > stock number. UPC-keyed by
 	# default so Woo SKU == item_code == UPC; orphans (no UPC) fall back to the

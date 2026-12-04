@@ -65,7 +65,7 @@ from the old group name. Idempotent — safe to re-run.
 
 **Auth (derived from code):** Roles: Stock Manager / System Manager
 
-Build + insert an Item from an RSR Catalog Item.
+Build + insert an Item from an RSR catalog row.
 
 | arg | type | required | default | description |
 |---|---|---|---|---|
