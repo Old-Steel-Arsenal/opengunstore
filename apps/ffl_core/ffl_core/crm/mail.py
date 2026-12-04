@@ -204,6 +204,18 @@ def is_automated(address: str) -> bool:
 	return local in _AUTOMATED_LOCAL_PARTS or local.endswith(_AUTOMATED_SUFFIXES)
 
 
+# Autoreplies and bounces in a customer's thread, by subject (Communication keeps no Auto-Submitted header).
+_AUTO_REPLY_SUBJECT = re.compile(r"^\s*(automatic reply|auto(matic)?[- ]?reply|auto:|out of (the )?office|undeliverable"
+	r"|delivery status notification|returned mail|mail delivery (failed|failure))", re.I)
+
+
+def _auto_reply(doc) -> bool:
+	"""A received mail a machine wrote: an automated sender, or an autoreply's or bounce's subject.
+	lazy: by subject only, as Communication keeps no headers; upgrade path: keep Auto-Submitted on pull."""
+	return is_automated(parse_addr(doc.get("sender") or "")[1] or "") \
+		or bool(_AUTO_REPLY_SUBJECT.match(doc.get("subject") or ""))
+
+
 def take_over_lead_flag(doc, method=None):
 	"""Email Account validate: CRM's own lead switch becomes ours."""
 	if doc.get("create_lead_from_incoming_email") and doc.meta.has_field(AUTO_LEAD):
@@ -582,7 +594,7 @@ def route(doc, decision=None, screened: bool = False) -> tuple[str, str] | None:
 	if row:
 		_share_team_mail(*target)
 	target = to_deal(*target)
-	if target[0] == DEAL:
+	if target[0] == DEAL and not _auto_reply(doc):
 		reopen(target[1])
 	from ffl_core.crm import arrival_draft, memory
 

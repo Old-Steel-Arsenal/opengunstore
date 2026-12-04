@@ -1060,28 +1060,35 @@ def ensure_sidebar_views() -> list[str]:
 	"""Once per site, the shared views in the sidebar, in this order: Inbox (nobody's conversations
 	waiting for an answer, the longest wait first), My conversations (mine not finished, waiting ones
 	first), Sell requests, Other mail. CRM lists shared views in the order they were made, so all four
-	are made again: Sell requests and Other mail keep what a manager changed in them, and one a manager
+	are made again: Sell requests and Other mail as they were (a manager's changes kept), and one a manager
 	deleted (its earlier seed flag set) stays deleted. The views of earlier versions (My follow-ups, New
 	customers) go. Returns the views made."""
 	if frappe.db.get_global(SIDEBAR_FLAG):
 		return []
 	views = sidebar_views()
 	gone = {SELL_VIEW: SELL_VIEW_FLAG, OTHER_MAIL: VIEWS_FLAG}
-	fields = ["name", "dt", "label", "filters", "order_by", "columns", "rows", "load_default_columns"]
-	old = {(v.dt, v.label): v for v in frappe.get_all("CRM View Settings", fields=fields, order_by="creation asc",
+	old = {(v.dt, v.label): v for v in frappe.get_all("CRM View Settings", fields=["*"], order_by="creation asc",
 		filters={"public": 1, "label": ["in", [FOLLOW_UPS, NEW_CUSTOMERS, *(v[2] for v in views)]]})}
-	if old:
-		frappe.db.delete("CRM View Settings", {"name": ["in", [v.name for v in old.values()]]})
 	made = []
-	for doctype, route, label, spec in views:
-		kept = old.get((doctype, label)) if label in gone else None
-		if label in gone and not kept and frappe.db.get_global(gone[label]):
-			continue
-		if kept:
-			spec = {"filters": json.loads(kept.filters or "{}"), "order_by": kept.order_by,
-				"columns": json.loads(kept.columns or "[]"), "rows": json.loads(kept.rows or "[]")}
-		_ensure_view(doctype, route, label, **spec)
-		made.append(label)
+	frappe.db.savepoint("ffl_crm_sidebar")
+	try:
+		if old:
+			frappe.db.delete("CRM View Settings", {"name": ["in", [v.name for v in old.values()]]})
+		for doctype, route, label, spec in views:
+			kept = old.get((doctype, label)) if label in gone else None
+			if kept:   # made again as it was, so it comes after the ones above
+				doc = frappe.get_doc({k: v for k, v in kept.items() if k not in ("name", "creation", "modified")}
+					| {"doctype": "CRM View Settings"})
+				doc.insert(ignore_permissions=True)
+				frappe.db.set_value("CRM View Settings", doc.name, "user", kept.user or "")
+			elif label in gone and frappe.db.get_global(gone[label]):
+				continue   # a manager deleted it
+			else:
+				_ensure_view(doctype, route, label, **spec)
+			made.append(label)
+	except Exception:
+		frappe.db.rollback(save_point="ffl_crm_sidebar")   # the views stay as they were; the next migrate tries again
+		raise
 	for flag in (SIDEBAR_FLAG, *gone.values()):
 		frappe.db.set_global(flag, "1")
 	return made
@@ -1090,10 +1097,10 @@ def ensure_sidebar_views() -> list[str]:
 # What staff read instead of CRM's Deal and Lead (its pages show its words through Frappe's translations,
 # English included): a customer's deal is a conversation; a lead only holds mail not sorted yet (crm.mail).
 DISPLAY_NAMES = {
-	"Deals": "Conversations", "Deal": "Conversation", "deal": "conversation",
+	"Deals": "Conversations", "Deal": "Conversation",
 	"New Deal": "New conversation", "Create Deal": "Create conversation", "Convert to Deal": "Convert to conversation",
-	"Leads": "Unsorted", "Lead": "Unsorted",
-}
+	"Leads": "Unsorted",
+}   # not "Lead" or "deal": Frappe translates every app's words, and ERPNext has its own Lead
 DISPLAY_NAMES_FLAG = "ffl_crm_display_names_seeded"
 
 
@@ -1118,7 +1125,7 @@ def ensure_display_names() -> list[str]:
 
 def ensure_done_status() -> bool:
 	"""Once per site: the deal stage Done (:data:`crm.deals.DONE`), of type On Hold, after the ongoing
-	stages: a conversation staff closed with no sale won or lost. A manager may rename or drop it later."""
+	stages: a conversation staff closed with no sale won or lost. Found by its name: not to be renamed."""
 	if frappe.db.get_global(DONE_FLAG):
 		return False
 	made = False
@@ -1167,7 +1174,7 @@ def _deal_columns_named(view, stock: list[str]) -> dict | None:
 	None for any other view, and for one whose columns someone chose."""
 	if view.get("dt") != DEAL or (view.get("type") or "list") != "list":
 		return None
-	if not (view.get("is_standard") or (view.get("public") and view.get("label") in (FOLLOW_UPS, INBOX, MY_CONVERSATIONS))):
+	if not (view.get("is_standard") or (view.get("public") and view.get("label") in (FOLLOW_UPS, INBOX))):
 		return None
 	if [c.get("key") for c in json.loads(view.get("columns") or "[]")] not in ([], stock):
 		return None

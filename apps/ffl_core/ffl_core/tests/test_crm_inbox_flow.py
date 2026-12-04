@@ -109,6 +109,12 @@ class TestClose(TeamMailCase):
 		kept = _file(_raw("not-worth-it@example.org", SALES))
 		self.assertEqual((kept.reference_name, frappe.db.get_value("CRM Deal", deal, "status")), (deal, "Talking"))
 
+	def test_an_autoreply_does_not_open_a_closed_conversation(self):
+		frappe.db.set_value("CRM Deal", self.deal, "status", deals.DONE)
+		raw = _raw("close-me@example.org", SALES).replace(b"Subject: ", b"Subject: Automatic reply: ", 1)
+		kept = _file(raw)
+		self.assertEqual((kept.reference_name, frappe.db.get_value("CRM Deal", self.deal, "status")), (self.deal, deals.DONE))
+
 	def test_a_won_deal_is_not_closed(self):
 		frappe.db.set_value("CRM Deal", self.deal, "status", "Won")
 		with self.assertRaises(frappe.ValidationError):

@@ -292,14 +292,17 @@ class TestLists(TeamMailCase):
 		setup._ensure_view("CRM Deal", "Deals", setup.FOLLOW_UPS, {"deal_owner": ["in", ["@me", ""]]})
 		setup._ensure_view("CRM Lead", "Leads", setup.NEW_CUSTOMERS, {"converted": 0})
 		other = frappe.get_doc("CRM View Settings", {"dt": "CRM Lead", "label": mail.OTHER_MAIL, "public": 1})
-		frappe.db.set_value("CRM View Settings", other.name, "filters", json.dumps({"status": mail.OTHER_MAIL, "email": ["like", "%x%"]}))
+		frappe.db.set_value("CRM View Settings", other.name, {"type": "group_by", "group_by_field": "status",
+			"filters": json.dumps({"status": mail.OTHER_MAIL, "email": ["like", "%x%"]})})
 		frappe.db.delete("CRM View Settings", {"label": setup.SELL_VIEW})
 		frappe.db.set_global(setup.SIDEBAR_FLAG, "")
 		self.assertEqual(setup.ensure_sidebar_views(), [setup.INBOX, setup.MY_CONVERSATIONS, mail.OTHER_MAIL],
 			"a deleted Sell requests stays deleted")
 		for label in (setup.FOLLOW_UPS, setup.NEW_CUSTOMERS):
 			self.assertFalse(frappe.db.exists("CRM View Settings", {"label": label}), label)
-		self.assertIn("email", json.loads(frappe.db.get_value("CRM View Settings", {"label": mail.OTHER_MAIL}, "filters")))
+		kept = frappe.db.get_value("CRM View Settings", {"label": mail.OTHER_MAIL}, ["filters", "type", "group_by_field"], as_dict=True)
+		self.assertEqual((kept.type, kept.group_by_field), ("group_by", "status"), "as the manager left it")
+		self.assertIn("email", json.loads(kept.filters))
 		self.assertEqual(frappe.db.count("CRM View Settings", {"label": setup.INBOX, "public": 1}), 1)
 		frappe.db.delete("CRM View Settings", {"label": setup.INBOX})
 		self.assertEqual(setup.ensure_sidebar_views(), [], "once")
