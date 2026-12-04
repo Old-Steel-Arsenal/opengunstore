@@ -443,7 +443,7 @@ class ApplyIdScan(SettingsSandbox, FrappeTestCase):
 
 	def test_nothing_is_written_with_the_switch_off_or_for_a_company(self):
 		self.set_single(*_SWITCH, 0)
-		self.assertEqual(self._apply(), {"changed": []})
+		self.assertEqual(self._apply(), {"changed": [], "skipped": "ids_off"})
 		self.assertEqual(self._stored()[1], [])
 		self.assertFalse(frappe.db.get_value("Customer", self.doc.name, "customer_primary_address"))
 		self.set_single(*_SWITCH, 1)

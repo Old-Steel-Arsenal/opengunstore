@@ -304,12 +304,13 @@ def apply_id_scan(customer: str, scan: dict | str, force: bool | int | str = Fal
 	    "Gender", "Address"; empty when the record already matched), or {"changed": [],
 	    "mismatch": {"on_id": str, "customer": str}} (each a name, with "(born YYYY-MM-DD)" when
 	    the dates of birth differ) when the ID is someone else's and nothing was written, or
-	    {"changed": [], "skipped": "not_individual"} for a Company / Partnership customer.
+	    {"changed": [], "skipped": "not_individual" | "ids_off"} for a Company / Partnership
+	    customer, or while the store keeps no ID numbers.
 	"""
 	frappe.has_permission("Customer", "write", doc=customer, throw=True)
 	scan = frappe.parse_json(scan) or {}
 	if not customer_id_numbers_enabled():
-		return {"changed": []}
+		return {"changed": [], "skipped": "ids_off"}
 	doc = frappe.get_doc("Customer", customer)
 	if doc.customer_type != "Individual":
 		return {"changed": [], "skipped": "not_individual"}

@@ -34,7 +34,7 @@ date of birth than the one on file (a parent and child can share a name).
 | `scan` | dict | str | yes | — | What ``ffl.aamva.parse(raw, {ids: true})`` returned in the browser: first, last, address1, address2, city, state, zip, country, idNumber, dob, expiry, gender and, for a licence to carry, carryNumber, carryExpiry. |
 | `force` | bool | int | str | no | `False` | Write although the name or date of birth on the ID differs from the customer's. |
 
-**Returns:** {"changed": [str]} naming what was written ("Driver License", "CCW", "Date of Birth", "Gender", "Address"; empty when the record already matched), or {"changed": [], "mismatch": {"on_id": str, "customer": str}} (each a name, with "(born YYYY-MM-DD)" when the dates of birth differ) when the ID is someone else's and nothing was written, or {"changed": [], "skipped": "not_individual"} for a Company / Partnership customer.
+**Returns:** {"changed": [str]} naming what was written ("Driver License", "CCW", "Date of Birth", "Gender", "Address"; empty when the record already matched), or {"changed": [], "mismatch": {"on_id": str, "customer": str}} (each a name, with "(born YYYY-MM-DD)" when the dates of birth differ) when the ID is someone else's and nothing was written, or {"changed": [], "skipped": "not_individual" | "ids_off"} for a Company / Partnership customer, or while the store keeps no ID numbers.
 
 <sub>`apps/ffl_core/ffl_core/customer_flags.py:276`</sub>
 
@@ -59,7 +59,7 @@ customer, then the buyer's GunBroker id (field, then alias), then email.
 
 **Returns:** {"woo": [names], "gb": [names], "customers": [names]} — only the Banned ones.
 
-<sub>`apps/ffl_core/ffl_core/customer_flags.py:557`</sub>
+<sub>`apps/ffl_core/ffl_core/customer_flags.py:558`</sub>
 
 ## `find_customers_by_id_number`
 
@@ -100,7 +100,7 @@ pick; a number match is the person.
 
 **Returns:** [{"name", "customer_name", "customer_status", "address": primary address on one line, "by_id": matched on the ID number}], at most 5.
 
-<sub>`apps/ffl_core/ffl_core/customer_flags.py:446`</sub>
+<sub>`apps/ffl_core/ffl_core/customer_flags.py:447`</sub>
 
 ## `find_possible_duplicates`
 
@@ -121,7 +121,7 @@ Matches the customer's email (or an email merged into it), mobile number
 
 **Returns:** [{"name", "customer_name", "customer_status", "matched": ["email" | "phone" | "id_number"]}], at most 5.
 
-<sub>`apps/ffl_core/ffl_core/customer_flags.py:502`</sub>
+<sub>`apps/ffl_core/ffl_core/customer_flags.py:503`</sub>
 
 ## `get_customer_flags`
 

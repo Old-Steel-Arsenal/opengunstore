@@ -199,4 +199,5 @@ test('a scan typed with Caps Lock on (all lower case) reads the same', () => {
 	assert.deepStrictEqual(parse(TX.replace(/[\r\n\x1e]/g, '').toLowerCase(), { ids: true }),
 		parse(TX.replace(/[\r\n\x1e]/g, ''), { ids: true }));
 	assert.strictEqual(parse('alex sample'), null);
+	assert.strictEqual(parse('dacjohn\ndcssmith'), null);   // lower-case typing, no header
 });
