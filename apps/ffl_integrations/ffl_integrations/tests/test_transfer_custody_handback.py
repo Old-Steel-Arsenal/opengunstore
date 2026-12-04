@@ -33,7 +33,7 @@ from ffl_core.warehouses import default_stock_warehouse, ensure_custody_warehous
 CUSTOMER = "TCH Transfer Owner"
 
 
-class ACustodyGunIsIssuedFromTheWarehouseItIsActuallyIn(FrappeTestCase):
+class _CustodyTicketFixture(FrappeTestCase):
 	ITEM = "TCH-CUSTODY-GLOCK"
 	CUSTODY_SERIAL = "TCH-CUSTODY-SN-1"
 	SELLABLE_SERIAL = "TCH-SELLABLE-SN-1"
@@ -119,6 +119,10 @@ class ACustodyGunIsIssuedFromTheWarehouseItIsActuallyIn(FrappeTestCase):
 	def _gun_row(self, doc, serial):
 		return next(r for r in doc.items if (r.serial_no or "").strip() == serial)
 
+
+
+class ACustodyGunIsIssuedFromTheWarehouseItIsActuallyIn(_CustodyTicketFixture):
+
 	def test_the_gun_row_is_issued_from_the_custody_warehouse(self):
 		"""The regression guard: the row must name the warehouse the gun
 		is actually in, not the POS profile's."""
@@ -156,3 +160,53 @@ class ACustodyGunIsIssuedFromTheWarehouseItIsActuallyIn(FrappeTestCase):
 	def test_the_invoice_is_marked_as_a_customer_transfer(self):
 		doc = self._start(self.CUSTODY_SERIAL)
 		self.assertTrue(doc.is_ffl_transfer)
+
+
+class ARegisterSaveCannotMoveACustodyGunOffItsShelf(_CustodyTicketFixture):
+	"""The register re-points every line at its own warehouse whenever it saves a ticket
+	(point_of_sale sets ``set_warehouse``, and the form's trigger copies it onto each row).
+	A transfer ticket that the cashier then edits — a store gun added to the same ticket —
+	came back with the customer's gun on the sellable warehouse, where it is not, and the
+	ticket could no longer be completed with the 4473 done and the card charged. The
+	server now puts a custody gun's line back on custody whatever the client sent."""
+
+	def _register_resave(self, doc):
+		"""What the register's save does to the lines: every row onto the profile's warehouse."""
+		doc.set_warehouse = self.sellable
+		for row in doc.items:
+			row.warehouse = self.sellable
+		doc.save(ignore_permissions=True)
+		return frappe.get_doc("POS Invoice", doc.name)
+
+	def test_a_resaved_custody_gun_line_is_back_on_custody(self):
+		doc = self._register_resave(self._start(self.CUSTODY_SERIAL))
+		self.assertEqual(self._gun_row(doc, self.CUSTODY_SERIAL).warehouse, self.custody_warehouse)
+
+	def _pin(self, doc, warehouse):
+		"""Every line onto *warehouse*, then the hook alone — no save, so ERPNext's own stock
+		check cannot be what keeps a line where it is."""
+		from ffl_core.custody import keep_custody_lines_on_custody
+		for row in doc.items:
+			row.warehouse = warehouse
+		keep_custody_lines_on_custody(doc)
+		return doc
+
+	def test_a_gun_in_ordinary_stock_keeps_the_line_the_client_chose(self):
+		"""Only custody is pinned: a store gun's line, even on the wrong warehouse, is left for
+		ERPNext to refuse."""
+		elsewhere = "TCH Elsewhere - Not A Real Warehouse"
+		doc = self._pin(self._start(self.SELLABLE_SERIAL), elsewhere)
+		self.assertEqual(self._gun_row(doc, self.SELLABLE_SERIAL).warehouse, elsewhere)
+
+	def test_a_custody_gun_on_an_ordinary_ticket_is_not_pinned(self):
+		"""Off a transfer ticket the pin would let a customer's gun be sold: the line stays on
+		the sellable warehouse, where ERPNext finds no such serial and refuses."""
+		doc = self._start(self.CUSTODY_SERIAL)
+		doc.is_ffl_transfer = 0
+		self._pin(doc, self.sellable)
+		self.assertEqual(self._gun_row(doc, self.CUSTODY_SERIAL).warehouse, self.sellable)
+
+	def test_the_fee_line_is_left_where_the_register_put_it(self):
+		doc = self._register_resave(self._start(self.CUSTODY_SERIAL))
+		fee = next(r for r in doc.items if r.item_code == TRANSFER_FEE_ITEM)
+		self.assertEqual(fee.warehouse, self.sellable)

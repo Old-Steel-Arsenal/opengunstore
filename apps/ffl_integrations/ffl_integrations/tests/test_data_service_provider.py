@@ -95,7 +95,7 @@ class _ConfiguredBase(FrappeTestCase):
 
 class TestVerify(_ConfiguredBase):
 	def test_maps_response_onto_result(self):
-		with patch("ffl_integrations.atf.data_service_provider.requests.post",
+		with patch("requests.Session.post",
 				return_value=_response(200, VERIFY_PAYLOAD)) as mock_post:
 			result = DataServiceProvider().verify(FFL)
 
@@ -111,7 +111,7 @@ class TestVerify(_ConfiguredBase):
 		self.assertEqual(url, f"https://api.example.test/v1/ffl/{FFL}/verify")
 
 	def test_signs_like_the_wp_client(self):
-		with patch("ffl_integrations.atf.data_service_provider.requests.post",
+		with patch("requests.Session.post",
 				return_value=_response(200, VERIFY_PAYLOAD)) as mock_post:
 			DataServiceProvider().verify(FFL)
 
@@ -126,19 +126,19 @@ class TestVerify(_ConfiguredBase):
 		self.assertEqual(json.loads(body), {"force": False})
 
 	def test_429_maps_to_unavailable(self):
-		with patch("ffl_integrations.atf.data_service_provider.requests.post",
+		with patch("requests.Session.post",
 				return_value=_response(429)):
 			with self.assertRaises(EZCheckUnavailable):
 				DataServiceProvider().verify(FFL)
 
 	def test_5xx_maps_to_unavailable(self):
-		with patch("ffl_integrations.atf.data_service_provider.requests.post",
+		with patch("requests.Session.post",
 				return_value=_response(503)):
 			with self.assertRaises(EZCheckUnavailable):
 				DataServiceProvider().verify(FFL)
 
 	def test_network_error_maps_to_unavailable(self):
-		with patch("ffl_integrations.atf.data_service_provider.requests.post",
+		with patch("requests.Session.post",
 				side_effect=requests.ConnectionError("down")):
 			with self.assertRaises(EZCheckUnavailable):
 				DataServiceProvider().verify(FFL)
@@ -151,7 +151,7 @@ class TestVerify(_ConfiguredBase):
 		"""End to end through ez_check.verify(): the provider's structured
 		address lands on the ATF FFL Record without local re-parsing."""
 		frappe.db.delete("ATF FFL Record", {"ffl_number": FFL})
-		with patch("ffl_integrations.atf.data_service_provider.requests.post",
+		with patch("requests.Session.post",
 				return_value=_response(200, VERIFY_PAYLOAD)):
 			result = ez_check.verify(FFL, force_live=True)
 
@@ -184,7 +184,7 @@ class TestUnconfigured(FrappeTestCase):
 
 class TestSearchRemote(_ConfiguredBase):
 	def test_name_query_and_row_shape(self):
-		with patch("ffl_integrations.atf.data_service_provider.requests.post",
+		with patch("requests.Session.post",
 				return_value=_response(200, SEARCH_PAYLOAD)) as mock_post:
 			rows = search_remote("ACME", limit=10)
 
@@ -198,7 +198,7 @@ class TestSearchRemote(_ConfiguredBase):
 		self.assertTrue(row["_remote"])
 
 	def test_numberish_query_routes_to_license_number(self):
-		with patch("ffl_integrations.atf.data_service_provider.requests.post",
+		with patch("requests.Session.post",
 				return_value=_response(200, {"results": []})) as mock_post:
 			search_remote("1-99-888-01-8L-12345")
 		body = json.loads(mock_post.call_args.kwargs["data"])
@@ -235,7 +235,7 @@ class TestSearchMerge(_ConfiguredBase):
 	def test_merges_and_dedupes_across_expiration_codes(self):
 		from ffl_integrations.atf.search import search
 
-		with patch("ffl_integrations.atf.data_service_provider.requests.post",
+		with patch("requests.Session.post",
 				return_value=_response(200, SEARCH_PAYLOAD)):
 			rows = search("JOHN")
 
@@ -251,7 +251,7 @@ class TestSearchMerge(_ConfiguredBase):
 	def test_remote_failure_degrades_to_local_only(self):
 		from ffl_integrations.atf.search import search
 
-		with patch("ffl_integrations.atf.data_service_provider.requests.post",
+		with patch("requests.Session.post",
 				side_effect=requests.ConnectionError("down")):
 			rows = search("JOHN")
 
@@ -261,7 +261,7 @@ class TestSearchMerge(_ConfiguredBase):
 		from ffl_integrations.atf.search import search
 
 		frappe.db.set_single_value("FFL Settings", "live_check_provider", "ATF Form Scraper")
-		with patch("ffl_integrations.atf.data_service_provider.requests.post") as mock_post:
+		with patch("requests.Session.post") as mock_post:
 			rows = search("JOHN")
 		mock_post.assert_not_called()
 		self.assertEqual([r["ffl_number"] for r in rows], [self.LOCAL_FFL])

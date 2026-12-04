@@ -196,6 +196,9 @@ app_include_js = [
 	# Recent Orders › Work Orders: open gunsmith jobs and their Complete (ffl.gunsmithRegister in the
 	# bundle above); needs ffl.installClassHook from pos_tender_guard.js above.
 	_hashed("js/pos_work_orders.js"),
+	# Several draft tickets paid one after another (route options ffl_pos_queue / ffl_return_route);
+	# pure, Node-tested; the bundle's takeRouteJob drives it.
+	_hashed("js/pos_ticket_queue.js"),
 	# Cart "Charge exactly" row (tax-inclusive total → line rates); needs pos_tender_guard.js above.
 	_hashed("js/pos_charge_exactly.js"),
 	# Recent Orders draft chips (paid / entered / 4473); needs pos_tender_guard.js above.
@@ -632,6 +635,9 @@ doc_events = {
 			# not sell — first, so the hooks below and ERPNext's validate (pricing,
 			# totals, change amount) all see $0. Closed by assert_ticket_free.
 			"ffl_core.api.counter_pickup.keep_ticket_free",
+			# The register puts every line on its own warehouse at each save: a customer's
+			# gun in custody goes back to custody (custody.py).
+			"ffl_core.custody.keep_custody_lines_on_custody",
 			"ffl_core.compliance.consignment.freeze_consignment_commission",
 			# Locked lines pinned before core prices/totals the rows — see the
 			# Sales Invoice entry.

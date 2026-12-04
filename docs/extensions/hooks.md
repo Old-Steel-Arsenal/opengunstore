@@ -288,6 +288,15 @@ frappe.set_route('point-of-sale');
 
 The register opens it in the cart the way Recent Orders › Draft does (a sale already in the cart is parked first, after asking); the clerk adds lines and takes payment as usual. A name that is not an open draft is refused with a notice.
 
+Several tickets paid one after another (a party paying each for their own): send the rest, and the Desk page to go back to, with the first.
+
+```js
+frappe.route_options = { ffl_pos_invoice: first, ffl_pos_queue: rest.join(','), ffl_return_route: 'my-page' };
+frappe.set_route('point-of-sale');
+```
+
+After each checkout the summary's **New Order** opens the next draft (one no longer open is passed over), and after the last one goes back to `ffl_return_route`, a Desk page name. Leaving the register drops the queue. A core older than this opens the first ticket only, so you can send the queue without checking the version.
+
 A rate you put on the ticket is your code's price (unless the line's member price is lower): the register does not ask a manager to approve it afterwards. When a person chose a price below list on your page, take the manager's approval in your own flow before you build the ticket.
 
 Also available: `gunstore.extensions.isEnabled(id, boot)`, `ffl.featureOffPage(page, featureTitle, whereToTurnOn)` for your own Desk pages, `gunstore.renderReleaseNotes(entries)`.

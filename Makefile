@@ -241,6 +241,8 @@ ext-new: ## New extension from the skeleton: make ext-new ID=acme_hello TITLE="A
 
 ext-test: ## Install an extension on this checkout's dev site, then its tests, lint and API-docs check (the core CI's steps): make ext-test ID=<ext_id> DIR=../<ext_repo>
 	@test -n "$(ID)" -a -n "$(DIR)" || { echo "usage: make ext-test ID=<id> DIR=<extension folder: pyproject.toml next to <id>/>"; exit 2; }
+	@# One version until it is released: the version one step after the repo's last v* tag, one change log for it.
+	python3 scripts/ci/ext_version_check.py "$(DIR)" "$(ID)"
 	@# A copy, not a mount: the folder may sit outside this checkout. It is unpacked beside apps-ext and checked there with
 	@# every refusal of the run (ext_test.sh --check: id, core app, hooks.py, wheels/, apps/<id>) before it replaces
 	@# apps-ext/<id>, where replay keeps extensions: a refused folder leaves apps-ext as it was, and no copy behind.
