@@ -154,7 +154,15 @@ def _crm_url(doctype: str | None, name: str | None) -> str | None:
 def crm_url(doctype: str, name: str) -> str | None:
 	"""Where a CRM lead, deal, task or note you can read opens in CRM (:func:`_crm_url`); None otherwise.
 	The desk forms of these go there (public/js/crm_desk_form.js): every link Frappe makes to a record
-	(the bell, assignment mail, ToDo list) is a desk link."""
+	(the bell, assignment mail, ToDo list) is a desk link.
+
+	Args:
+	    doctype: CRM Lead, CRM Deal, CRM Task or FCRM Note.
+	    name: the record.
+
+	Returns:
+	    The CRM page path, such as "/crm/deals/<name>#emails", or None.
+	"""
 	from ffl_core.roles import CRM_ROLES
 
 	frappe.only_for(CRM_ROLES)
