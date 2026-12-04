@@ -335,8 +335,9 @@
 	// Bring the customer's stored IDs and address up to the scanned ID (apply_id_scan).
 	// An ID that looks like someone else's (name, date of birth) is asked about first.
 	// Resolves to what was changed ([] when nothing, or the clerk said no); rejects when the
-	// request fails, so a caller that must go on adds its own catch.
-	function applyScan(customer, parsed, force) {
+	// request fails, so a caller that must go on adds its own catch. `sayIfNone`: alert when
+	// nothing was written (the clerk asked for an update, not a lookup).
+	function applyScan(customer, parsed, force, sayIfNone) {
 		return frappe.call({ method: METHOD + 'apply_id_scan', args: { customer: customer, scan: parsed, force: force ? 1 : 0 } })
 			.then(function (r) {
 				var m = r.message || {};
@@ -344,7 +345,7 @@
 					return new Promise(function (resolve) {
 						frappe.confirm(__('The ID says {0}. This customer is {1}. Update this customer from the ID?',
 							[api.escText(m.mismatch.on_id), api.escText(m.mismatch.customer)]),
-							function () { resolve(applyScan(customer, parsed, true)); }, function () { resolve([]); });
+							function () { resolve(applyScan(customer, parsed, true, sayIfNone)); }, function () { resolve([]); });
 					});
 				}
 				var changed = m.changed || [];
@@ -352,6 +353,14 @@
 					delete cache[customer];
 					frappe.show_alert({ indicator: 'green', message: __('Updated from the ID: {0}',
 						[changed.map(function (x) { return __(x); }).join(', ')]) });
+				} else if (!sayIfNone) {
+					// a lookup: nothing to say
+				} else if (m.skipped === 'not_individual') {
+					frappe.show_alert({ indicator: 'orange', message: __('Not updated: this customer is not an Individual') });
+				} else if (m.skipped === 'ids_off') {
+					frappe.show_alert({ indicator: 'orange', message: __('Not updated: the store does not keep ID numbers') });
+				} else {
+					frappe.show_alert({ indicator: 'blue', message: __('Already matches the ID') });
 				}
 				return changed;
 			});
@@ -370,7 +379,7 @@
 	// Promise<{name, parsed} | null>.
 	function scanDialog(known) {
 		return new Promise(function (settle) {
-			var result = null, scanned = null, timer = null, picking = false, restoreScanner = function () {};
+			var result = null, scanned = null, timer = null, unreadable = null, picking = false, restoreScanner = function () {};
 			var resolve = function (name) { settle(name ? { name: name, parsed: scanned } : null); };
 			var d = new frappe.ui.Dialog({
 				title: known ? __('Scan ID') : __('Find customer by ID'),
@@ -380,7 +389,16 @@
 				var parsed = window.ffl && ffl.aamva && ffl.aamva.parse(raw, { ids: true });
 				// A licence to carry holds two numbers (aamva.js): either one finds its holder.
 				var numbers = parsed ? [parsed.idNumber, parsed.carryNumber].filter(Boolean) : [];
-				if (!numbers.length) return;
+				if (!numbers.length) {
+					// A scanner can pause mid-payload: give up only after a longer silence.
+					if ((raw || '').trim()) unreadable = setTimeout(function () {
+						d.set_value('scan', '');
+						frappe.show_alert({ indicator: 'orange', message: parsed
+							? __('This ID has no licence number the POS can read.')
+							: __('Could not read the ID. Scan again.') });
+					}, 2500);
+					return;
+				}
 				scanned = parsed;
 				d.set_value('scan', '');
 				if (known) { result = known; d.hide(); return; }
@@ -411,9 +429,10 @@
 						picking = true;   // the picker resolves instead
 						d.hide();
 						pick.show();
-					});
+					}, function () { d.hide(); });   // the request's own error is already on screen
 			};
 			d.onhide = function () {
+				clearTimeout(timer); clearTimeout(unreadable);
 				restoreScanner();
 				if (!picking) resolve(result);
 			};
@@ -430,8 +449,13 @@
 				};
 			}
 			$in.on('input', function () {
-				clearTimeout(timer);
+				clearTimeout(timer); clearTimeout(unreadable);
 				timer = setTimeout(function () { lookup($in.val()); }, 1200);
+			});
+			// A Chinese / Japanese / Korean input method takes the scanner's letters
+			// into its candidate bar and the box never gets the payload.
+			$in.one('compositionstart', function () {
+				frappe.show_alert({ indicator: 'orange', message: __('Switch the keyboard to English (ABC), then scan again.') });
 			});
 			setTimeout(function () { $in.focus(); }, 150);
 		});
@@ -468,10 +492,11 @@
 							.on('click', function (e) {
 								e.stopPropagation();
 								scanDialog(c).then(function (r) {
-									return r ? applyScan(c, r.parsed) : [];
+									return r ? applyScan(c, r.parsed, false, true) : [];
 								}).then(function (changed) {
 									if (!cart.customer_info || cart.customer_info.customer !== c) return;
 									cart.update_customer_section();
+									if (changed.length) paintIds(cart);   // the open contact panel
 									// The ticket holds the old address (and the tax that follows the
 									// state): have it read the customer again.
 									if (changed.indexOf('Address') >= 0) cart.events.get_frm().trigger('customer');

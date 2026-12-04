@@ -654,6 +654,7 @@ Which incoming staff mail goes into CRM: the store's team addresses, and the dom
 | `crm_deal_holds` | Check | Hold guns for deals |  |  |
 | `crm_daily_digest` | Check | Daily reply list |  |  |
 | `crm_digest_recipients` | Small Text | Send it to everyone at |  |  |
+| `crm_default_assignee` | Link | Unclaimed after 2 hours go to |  | User |
 | `crm_wants_from_memory` | Check | Add wants from customer memory |  |  |
 | `crm_draft_on_arrival` | Check | Draft replies as mail arrives |  |  |
 
@@ -1536,40 +1537,6 @@ app: `ffl_integrations` · module: FFL Integrations · single · roles: System M
 | `base_url_override` | Data | Base URL Override |  |  |
 | `request_timeout_seconds` | Int | Request Timeout (seconds) |  |  |
 
-## RSR Catalog Item
-
-app: `ffl_integrations` · module: FFL Integrations · roles: Purchase User, Stock User, System Manager
-
-| field | type | label | reqd | options |
-|---|---|---|---|---|
-| `rsr_stock_number` | Data | RSR Stock # | ✓ |  |
-| `upc` | Data | UPC |  |  |
-| `mfg_number` | Data | Mfg Part # |  |  |
-| `department_number` | Data | Department # |  |  |
-| `manufacturer` | Data | Manufacturer |  |  |
-| `model` | Data | Model |  |  |
-| `caliber` | Data | Caliber |  |  |
-| `short_description` | Data | Short Description |  |  |
-| `long_description` | Small Text | Long Description |  |  |
-| `msrp` | Currency | MSRP |  |  |
-| `dealer_price` | Currency | Dealer Price |  |  |
-| `map_price` | Currency | MAP |  |  |
-| `weight_lb` | Float | Weight (lb) |  |  |
-| `quantity` | Int | Quantity at RSR |  |  |
-| `status_flag` | Select | Status |  | , Allocated, Closeout, Deleted |
-| `discontinued` | Check | Discontinued |  |  |
-| `ffl_required` | Check | FFL Required |  |  |
-| `ships_ground_only` | Check | Ships Ground Only |  |  |
-| `signature_required` | Check | Adult Signature Required |  |  |
-| `dropship_blocked` | Check | Blocked from Drop Ship |  |  |
-| `vendor_approval_required` | Check | Vendor Approval Required |  |  |
-| `prop65` | Check | CA Prop 65 |  |  |
-| `image_name` | Data | Image Filename |  |  |
-| `image_url` | Data | Image URL |  |  |
-| `image_url_hires` | Data | Hi-Res Image URL |  |  |
-| `loaded_at` | Datetime | Last Catalog Load |  |  |
-| `last_quantity_at` | Datetime | Last Quantity Update |  |  |
-
 ## RSR Department
 
 app: `ffl_integrations` · module: FFL Integrations · roles: Purchase User, Stock User, System Manager
@@ -1608,19 +1575,6 @@ app: `ffl_integrations` · module: FFL Integrations · single · roles: System M
 | `rate_2day` | Currency | 2Day (handguns) |  |  |
 | `fee_signature` | Currency | Adult signature (firearm orders) |  |  |
 | `freight_variance_alert` | Currency | Alert when invoiced freight differs by more than |  |  |
-
-## RSR Ship Restriction
-
-app: `ffl_integrations` · module: FFL Integrations · roles: Stock User, System Manager
-
-Where RSR will not ship one product, as published in their ship-restrictions file. Shown on the fulfilment screen for staff to read; it never blocks a checkout by itself.
-
-| field | type | label | reqd | options |
-|---|---|---|---|---|
-| `rsr_stock_number` | Data | RSR Stock # | ✓ |  |
-| `entry_count` | Int | Entry Count |  |  |
-| `load_batch` | Data | Load Batch |  |  |
-| `entries` | Long Text | Entries (JSON) |  |  |
 
 ## Saved Card
 

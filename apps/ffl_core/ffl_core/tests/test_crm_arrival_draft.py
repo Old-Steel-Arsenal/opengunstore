@@ -120,8 +120,8 @@ class TestMarking(ArrivalCase):
 	def test_a_customer_mail_and_a_website_inquiry_mark_the_record(self):
 		with drafting():
 			comm = _receive("New Buyer <new-buyer@buyer.test>", "New Buyer", recipients=TEAM)
-			lead = frappe.get_doc("CRM Lead", comm.reload().reference_name)
-			self.assertTrue(_due(lead))
+			# A stranger's lead becomes a deal at once (crm.mail.to_deal): the deal is marked.
+			self.assertTrue(_due(frappe.get_doc(*mail._lead_or_its_deal(comm.reload().reference_name))))
 			out = inquiries.file_inquiry(kind="ask", event_id=f"evt-{_token()}", email=f"{_token()}@buyer.test",
 				message="Garand?")
 			self.assertTrue(_due(frappe.get_doc(out["doctype"], out["name"])))

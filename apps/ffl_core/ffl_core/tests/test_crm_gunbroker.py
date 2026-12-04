@@ -77,17 +77,19 @@ class TestGunBrokerConversation(TeamMailCase):
 
 		_settings(**mail_settings)
 
-	def test_a_new_conversation_is_a_lead_named_after_the_member_with_the_gun(self):
+	def test_a_new_conversation_is_a_deal_named_after_the_member_with_the_gun(self):
 		serial = _gun("_T-CRM-GB-1", 899)
 		doctype, name = _file(_raw(body=_body("Still available?", _trailer(sku=f"{PER_GUN}::{serial}"))))
-		self.assertEqual(doctype, "CRM Lead")
+		self.assertEqual(doctype, "CRM Lead")   # the mail stays on the lead CRM converted; the deal shows it
 		lead = frappe.get_doc("CRM Lead", name)
-		self.assertEqual((lead.first_name, lead.source, lead.status, lead.lead_owner, lead.get(gunbroker.MSGID_FIELD)),
-			("jsmith42", "GunBroker", "New", None, "H1gweZbRzl"))
+		self.assertEqual((lead.first_name, lead.source, lead.converted, lead.lead_owner, lead.get(gunbroker.MSGID_FIELD)),
+			("jsmith42", "GunBroker", 1, None, "H1gweZbRzl"))
 		self.assertFalse(lead.email)
 		self.assertFalse(lead.get(mail.CATEGORY_FIELD))
-		self.assertTrue(_assignees("CRM Lead", name), "shared with the team")
-		self.assertEqual(_rows("CRM Lead", name), [(product_of(PER_GUN), 1, serial)])
+		_, deal = mail._lead_or_its_deal(name)
+		self.assertEqual(frappe.db.get_value("CRM Deal", deal, "lead_name"), "jsmith42")
+		self.assertTrue(_assignees("CRM Deal", deal), "shared with the team")
+		self.assertEqual(_rows("CRM Deal", deal), [(product_of(PER_GUN), 1, serial)])
 		self.assertNoPullErrors()
 
 	def test_the_listing_number_finds_the_gun_when_there_is_no_sku(self):
@@ -105,7 +107,7 @@ class TestGunBrokerConversation(TeamMailCase):
 		first = _raw(msgid="B16BykWCfg", re="", body=_listed("_T-CRM-GB-4", "1300000004"))
 		_, lead = _file(first)
 		again = _raw(msgid="B16BykWCfg", re="Re: ", name="John Smith", subject="Re: Question regarding GunBroker.com  Order #32000014  (Do not remove\tMsgId: B16BykWCfg)")
-		self.assertEqual(_file(again), ("CRM Lead", lead))
+		self.assertEqual(_file(again), mail._lead_or_its_deal(lead))
 		self.assertEqual(frappe.db.count("CRM Lead", {gunbroker.MSGID_FIELD: "B16BykWCfg"}), 1)
 		self.assertEqual(frappe.db.get_value("CRM Lead", lead, "first_name"), "jsmith42", "the first name stays")
 		_, other = _file(_raw(msgid="C99other999", name="someoneelse", body=_listed("_T-CRM-GB-5", "1300000005")))
@@ -256,7 +258,7 @@ def _legacy_notice_lead(email: str, subject: str) -> str:
 
 
 def _leads(email: str) -> list[dict]:
-	return frappe.get_all("CRM Lead", filters={"email": email}, fields=["name", "status", mail.CATEGORY_FIELD])
+	return frappe.get_all("CRM Lead", filters={"email": email}, fields=["name", "status", "converted", mail.CATEGORY_FIELD])
 
 
 class TestGunBrokerNotices(TeamMailCase):
@@ -315,8 +317,8 @@ class TestGunBrokerNotices(TeamMailCase):
 		kept = self._screened(_person(BUYER), answer=None)
 		[lead] = _leads(BUYER)
 		self.assertEqual((kept.reference_doctype, kept.reference_name), ("CRM Lead", lead.name))
-		self.assertEqual((lead.status, lead.get(mail.CATEGORY_FIELD)), ("New", None))
-		self.assertTrue(_assignees("CRM Lead", lead.name), "shared with the team, as any new lead")
+		self.assertEqual((lead.converted, lead.get(mail.CATEGORY_FIELD)), (1, None))
+		self.assertTrue(_assignees(*mail._lead_or_its_deal(lead.name)), "shared with the team, as any new deal")
 		# The AI screening still has its say: a buyer's "not a customer" verdict is other mail of its category.
 		_pull(INFO, (_notice(SOLD, "gb-buyer2@example.org"), _uid[0]))
 		self._screened(_person("gb-buyer2@example.org"), answer="notification")
@@ -343,7 +345,7 @@ class TestGunBrokerNotices(TeamMailCase):
 		kept = self._screened(_person(SELLER, "Looking for a Garand"), answer="customer")
 		[lead] = _leads(SELLER)
 		self.assertTrue(ASKED, "screened as anyone's mail")
-		self.assertEqual((kept.reference_name, lead.status), (lead.name, "New"))
+		self.assertEqual((kept.reference_name, lead.converted), (lead.name, 1))
 
 	def test_a_lead_a_notice_made_earlier_does_not_keep_the_buyers_mail(self):
 		lead = _legacy_notice_lead(BUYER, SOLD)
@@ -354,7 +356,7 @@ class TestGunBrokerNotices(TeamMailCase):
 			self.assertFalse(_stored(raw)[0].reference_name, "waits for the screening, as someone new's mail")
 			mail.screen_new_sender(_stored(raw)[0].name)
 		self.assertEqual(_stored(raw)[0].reference_name, lead, "the same lead, not a second one")
-		self.assertEqual([(lead, "New", None)], [(r.name, r.status, r.get(mail.CATEGORY_FIELD)) for r in _leads(BUYER)])
+		self.assertEqual([(lead, 1, None)], [(r.name, r.converted, r.get(mail.CATEGORY_FIELD)) for r in _leads(BUYER)])
 		self.assertTrue(_assignees("CRM Lead", lead))
 		# From now on it is the buyer's own lead: their next mail goes straight there.
 		again = _person(BUYER, "Shipped?")
@@ -377,7 +379,7 @@ class TestGunBrokerNotices(TeamMailCase):
 		reply = _team_raw(BUYER, SALES, in_reply_to=sent.message_id)
 		_pull(INFO, (reply, _uid[0]))
 		self.assertEqual(_stored(reply)[0].reference_name, lead)
-		self.assertEqual(frappe.db.get_value("CRM Lead", lead, "status"), "New")
+		self.assertEqual(frappe.db.get_value("CRM Lead", lead, "converted"), 1, "a customer's lead: now a deal")
 
 	def test_a_thread_answer_on_such_a_lead_is_screened_too(self):
 		"""An FFL service answering in that thread is not a customer just for answering."""
@@ -404,7 +406,7 @@ class TestGunBrokerNotices(TeamMailCase):
 			mail.screen_new_sender(kept.name)
 		self.assertTrue(ASKED)
 		self.assertEqual(_stored(raw)[0].reference_name, lead)
-		self.assertEqual(frappe.db.get_value("CRM Lead", lead, "status"), "New")
+		self.assertEqual(frappe.db.get_value("CRM Lead", lead, "converted"), 1, "a customer's lead: now a deal")
 		self.assertNoPullErrors()
 
 	def test_a_notice_lead_is_read_a_page_at_a_time(self):
@@ -442,13 +444,15 @@ class TestGunBrokerMemberAsksAgain(TeamMailCase):
 	def test_three_questions_of_one_member_are_one_lead(self):
 		first = _listed("_T-CRM-GBR-1", "1400000001")
 		bodies = [first, _listed("_T-CRM-GBR-2", "1400000002"), first]
-		places = {_file(_raw(msgid=f"R{i}repeatask", name="dupmember", body=body)) for i, body in enumerate(bodies)}
-		[(doctype, lead)] = places
-		self.assertEqual(doctype, "CRM Lead")
+		places = {mail._lead_or_its_deal(n) if d == "CRM Lead" else (d, n)
+			for d, n in (_file(_raw(msgid=f"R{i}repeatask", name="dupmember", body=body)) for i, body in enumerate(bodies))}
+		[(doctype, deal)] = places
+		self.assertEqual(doctype, "CRM Deal")
 		self.assertEqual(frappe.db.count("CRM Lead", {"lead_name": "dupmember"}), 1)
-		self.assertEqual(len(_rows("CRM Lead", lead)), 2, "each gun once")
+		self.assertEqual(len(_rows("CRM Deal", deal)), 2, "each gun once")
 		# A later mail of the second conversation finds it by its MsgId; another member gets their own.
-		self.assertEqual(_file(_raw(msgid="R1repeatask", re="Re: ", name="Somebody Else")), ("CRM Lead", lead))
+		self.assertEqual(_file(_raw(msgid="R1repeatask", re="Re: ", name="Somebody Else")), ("CRM Deal", deal))
+		lead = frappe.db.get_value("CRM Deal", deal, "lead")
 		_, other = _file(_raw(msgid="R9another", name="othermember", body=_listed("_T-CRM-GBR-3", "1400000003")))
 		self.assertNotEqual(other, lead)
 		self.assertNoPullErrors()
@@ -472,7 +476,7 @@ class TestGunBrokerMemberAsksAgain(TeamMailCase):
 		self.assertEqual(place.call_count, 1, "decide's answer is reused when filing")
 		# Found by what the lead keeps, not by reading the mail's subject.
 		frappe.db.set_value("Communication", {"reference_name": lead}, "subject", "Question", update_modified=False)
-		self.assertEqual(mail._gunbroker_place("X2once"), ("CRM Lead", lead))
+		self.assertEqual(mail._gunbroker_place("X2once"), mail._lead_or_its_deal(lead))
 
 	def test_a_closed_conversation_is_not_joined(self):
 		_, lead = _file(_raw(msgid="S1closed", name="closedmember", body=_listed("_T-CRM-GBR-4", "1400000004")))

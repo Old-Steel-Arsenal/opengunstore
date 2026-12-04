@@ -31,6 +31,12 @@ For each received mail of an in-scope account, in order (:func:`decide`):
    so it is team mail and shares the record (by design: whoever answers next can take it over);
    direct mail from someone new: skipped (a staff member's own mail never enters the POS).
 
+A customer's conversation is a deal (:func:`to_deal`): once a mail is filed, a lead it went on that is not
+other mail and still open is converted by CRM's own conversion, so staff find every customer in one list.
+A lead lasts only while a stranger's mail waits for screening, and as other mail. A customer's mail on a
+deal staff closed as Done opens it again (``crm.deals.reopen``). A returning customer's new deal goes to
+the owner of their last one (``crm.deals.previous_owner``).
+
 GunBroker questions: team mail from GunBroker's member-to-member address with a ``MsgId`` in the subject is
 one conversation per MsgId (``crm.gunbroker``) when its listing is a gun of this store: a lead named after
 the member with source GunBroker and that gun, every later mail of it on that lead (on its deal once
@@ -133,7 +139,7 @@ from frappe.utils.synchronization import filelock
 
 from ffl_core.crm import TITLE, gunbroker, installed, team
 from ffl_core.crm.deal import add_product_row
-from ffl_core.crm.deals import DEAL, _split_name, is_closed, open_deal_for
+from ffl_core.crm.deals import DEAL, _split_name, is_closed, open_deal_for, previous_owner, reopen
 from ffl_core.utils import commit, html_to_plain_text
 
 SETTINGS = team.SETTINGS
@@ -196,6 +202,18 @@ def is_automated(address: str) -> bool:
 	local = address.split("@", 1)[0].strip().lower()
 	local = re.sub(r"\+.*$", "", local)
 	return local in _AUTOMATED_LOCAL_PARTS or local.endswith(_AUTOMATED_SUFFIXES)
+
+
+# Autoreplies and bounces in a customer's thread, by subject (Communication keeps no Auto-Submitted header).
+_AUTO_REPLY_SUBJECT = re.compile(r"^\s*(automatic reply|auto(matic)?[- ]?reply|auto:|out of (the )?office|undeliverable"
+	r"|delivery status notification|returned mail|mail delivery (failed|failure))", re.I)
+
+
+def _auto_reply(doc) -> bool:
+	"""A received mail a machine wrote: an automated sender, or an autoreply's or bounce's subject.
+	lazy: by subject only, as Communication keeps no headers; upgrade path: keep Auto-Submitted on pull."""
+	return is_automated(parse_addr(doc.get("sender") or "")[1] or "") \
+		or bool(_AUTO_REPLY_SUBJECT.match(doc.get("subject") or ""))
 
 
 def take_over_lead_flag(doc, method=None):
@@ -537,7 +555,9 @@ def route(doc, decision=None, screened: bool = False) -> tuple[str, str] | None:
 		target = (doc.reference_doctype, doc.reference_name)
 		row = decision[1]
 	elif decision[0] == "deal":
-		target = ("CRM Deal", open_deal_for(decision[1], owner=decision[2]))
+		# A returning customer's new deal goes to whoever had them last.
+		owner = decision[2] or previous_owner(decision[1])
+		target = ("CRM Deal", open_deal_for(decision[1], owner=owner))
 		row = decision[3]
 		_link(doc, *target)
 	elif decision[0] == "gunbroker":
@@ -573,11 +593,60 @@ def route(doc, decision=None, screened: bool = False) -> tuple[str, str] | None:
 		_link(doc, *target)
 	if row:
 		_share_team_mail(*target)
+	target = to_deal(*target)
+	if target[0] == DEAL and not _auto_reply(doc):
+		reopen(target[1])
 	from ffl_core.crm import arrival_draft, memory
 
 	memory.mail_routed(doc, target)   # the customer memory reads it a few minutes from now; never raises
 	arrival_draft.mail_routed(doc, target)   # a reply is drafted after the memory has read it; never raises
 	return target if decision[0] != "keep" else None
+
+
+def to_deal(doctype: str, name: str) -> tuple[str, str]:
+	"""Where a customer's conversation lives: a deal. A lead that is not other mail, not converted and still
+	open becomes one by CRM's own conversion (its mail shows on the deal); a converted lead is its deal.
+	Anything else, or a conversion that fails (logged), stays as it is."""
+	if doctype != LEAD:
+		return doctype, name
+	lead = frappe.db.get_value(LEAD, name, ["status", "converted"], as_dict=True)
+	if not lead or lead.status == OTHER_MAIL:
+		return doctype, name
+	if lead.converted:
+		return _lead_or_its_deal(name)
+	if frappe.db.get_value("CRM Lead Status", lead.status, "type") not in ("Open", "Ongoing"):
+		return doctype, name   # staff closed it (Unqualified, Junk): their call stands
+	from ffl_core.crm.web_orders import _convert
+
+	frappe.db.savepoint("ffl_crm_to_deal")
+	try:
+		return DEAL, _convert(name)
+	except Exception:
+		frappe.db.rollback(save_point="ffl_crm_to_deal")
+		frappe.log_error(title=f"[{TITLE}] Lead not converted to a deal: {name}", message=frappe.get_traceback())
+		return doctype, name
+
+
+def convert_open_leads(dry_run=1) -> dict:
+	"""By hand, once after the upgrade: every lead that is still a customer's open conversation (not other
+	mail, not converted, its status of type Open or Ongoing) becomes a deal, as new mail now does
+	(:func:`to_deal`). Dry run by default: lists them and changes nothing; only an explicit 0 / false
+	converts. Safe to run again: a converted lead is skipped."""
+	dry = str(dry_run).strip().lower() not in ("0", "false", "no")
+	statuses = frappe.get_all("CRM Lead Status", filters={"type": ["in", ["Open", "Ongoing"]],
+		"name": ["!=", OTHER_MAIL]}, pluck="name")
+	leads = frappe.get_all(LEAD, filters={"converted": 0, "status": ["in", statuses or [""]]},
+		fields=["name", "email", "lead_name", "lead_owner", "status"], order_by="creation asc")
+	report = {"dry_run": dry, "leads": len(leads), "converted": [], "failed": []}
+	for lead in leads:
+		if dry:
+			report["converted"].append({"lead": lead.name, "name": lead.lead_name, "owner": lead.lead_owner})
+			continue
+		doctype, name = to_deal(LEAD, lead.name)
+		bucket = "converted" if doctype == DEAL else "failed"
+		report[bucket].append({"lead": lead.name, "deal": name if doctype == DEAL else None})
+		commit()   # one lead at a time: a failure later keeps the ones done
+	return report
 
 
 def _share_team_mail(doctype: str, name: str) -> None:

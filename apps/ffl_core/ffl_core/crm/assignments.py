@@ -3,7 +3,7 @@
 Frappe CRM gives a lead's or deal's owner an Open ToDo, and so do our mail rules, web orders and sell
 requests; nothing in CRM closes it. Here:
 
-* a deal whose status becomes Won or Lost (its CRM Deal Status type) closes its Open assignments;
+* a deal whose status becomes Won or Lost (its CRM Deal Status type), or Done, closes its Open assignments;
   back to an open status (a web order cancelled, ``crm.web_orders``, or staff by hand), the
   assignments this rule closed open again;
 * a lead converted to a deal, or moved to Other mail (``crm.mail.OTHER_MAIL``), closes its Open
@@ -34,17 +34,17 @@ import frappe
 
 from ffl_core.assignment_notice import CLOSED_WITH_RECORD as MARK
 from ffl_core.crm import TITLE, installed
-from ffl_core.crm.deals import CLOSED, DEAL, STATUS
-from ffl_core.crm.mail import LEAD, OTHER_MAIL
+from ffl_core.crm.deals import CLOSED, DEAL, STATUS, is_finished
+from ffl_core.crm.mail import LEAD, OTHER_MAIL, OWNER_FIELD
 
 _SAVEPOINT = "ffl_crm_assignments"
 
 
 def deal_changed(doc, method=None) -> None:
-	"""CRM Deal on_change: Won / Lost closes, back to an open status reopens."""
+	"""CRM Deal on_change: Won / Lost / Done closes, back to an open status reopens."""
 	if not doc.has_value_changed("status"):
 		return
-	_apply(doc, close=frappe.db.get_value(STATUS, doc.status, "type") in CLOSED)
+	_apply(doc, close=is_finished(doc.status))
 
 
 def lead_changed(doc, method=None) -> None:
@@ -104,3 +104,49 @@ def finished_records() -> list[tuple[str, str]]:
 		out += [(LEAD, n) for n in frappe.get_all(LEAD, filters={"name": ["in", list(leads)]},
 			or_filters={"converted": 1, "status": OTHER_MAIL}, pluck="name", order_by="name asc")]
 	return out
+
+
+SETTINGS = "Lead Mail Settings"
+DEFAULT_ASSIGNEE = "crm_default_assignee"
+CLAIM_HOURS = 2
+OPEN_TYPES = ["Open", "Ongoing"]
+
+
+def assign_unclaimed() -> list[tuple[str, str]]:
+	"""Cron, every 10 minutes: a customer waiting :data:`CLAIM_HOURS` hours on a deal or lead nobody owns
+	goes to Lead Mail Settings › Unclaimed after 2 hours go to, who is told as on any assignment. Nobody
+	set (or a disabled user): nothing. Returns the (doctype, name) assigned."""
+	from frappe.desk.form.assign_to import _add as assign
+	from frappe.utils import add_to_date, now_datetime
+
+	if not installed():
+		return []
+	user = frappe.db.get_single_value(SETTINGS, DEFAULT_ASSIGNEE)
+	if not user or not frappe.db.get_value("User", user, "enabled"):
+		return []
+	cutoff = add_to_date(now_datetime(), hours=-CLAIM_HOURS)
+	done = []
+	for doctype, status_doctype, extra in ((DEAL, STATUS, {}), (LEAD, "CRM Lead Status", {"converted": 0})):
+		if not frappe.get_meta(doctype).has_field("awaiting_reply_since"):
+			continue   # a CRM before 16.5 keeps no waiting time
+		statuses = frappe.get_all(status_doctype, filters={"type": ["in", OPEN_TYPES]}, pluck="name")
+		if not statuses:
+			continue
+		field = OWNER_FIELD[doctype]
+		names = frappe.get_all(doctype, filters={field: ["is", "not set"], "status": ["in", statuses],
+			"communication_status": "Open", "awaiting_reply_since": ["<=", cutoff], **extra},
+			pluck="name", order_by="awaiting_reply_since asc", limit=50)
+		for name in names:
+			frappe.db.savepoint(_SAVEPOINT)
+			try:
+				# CRM's ToDo hook makes the assignee the owner, as when a manager assigns in CRM.
+				assign({"assign_to": [user], "doctype": doctype, "name": name,
+					"description": "Waiting for a reply and unclaimed"}, ignore_permissions=True)
+				if not frappe.db.get_value(doctype, name, field):
+					frappe.db.set_value(doctype, name, field, user, update_modified=False)
+				done.append((doctype, name))
+			except Exception:
+				frappe.db.rollback(save_point=_SAVEPOINT)
+				frappe.log_error(title=f"[{TITLE}] Unclaimed record not assigned: {doctype} {name}",
+					message=frappe.get_traceback())
+	return done

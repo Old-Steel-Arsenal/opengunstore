@@ -23,6 +23,7 @@ class MyTasksPage {
 			<style>
 				.mytk .mytk-row { display:flex; gap:12px; align-items:flex-start; padding:12px 0; border-bottom:1px solid var(--border-color); }
 				.mytk .mytk-main { flex:1 1 auto; min-width:0; }
+				.mytk .mytk-main:has(a.mytk-doc) { cursor:pointer; }
 				.mytk .mytk-desc { margin-top:4px; white-space:pre-wrap; overflow-wrap:anywhere; }
 				.mytk .mytk-row button { flex:0 0 auto; }
 				.mytk .mytk-empty { color:var(--text-muted); margin-top:16px; }
@@ -31,6 +32,11 @@ class MyTasksPage {
 		</div>`).appendTo(page.body);
 		this.$list = this.$body.find('.mytk-list');
 		this.$list.on('click', '.mytk-done', (e) => this.done($(e.currentTarget)));
+		// The whole task opens its document, not only its link.
+		this.$list.on('click', '.mytk-main', (e) => {
+			const a = $(e.currentTarget).find('a.mytk-doc')[0];
+			if (a && !$(e.target).closest('a').length && !window.getSelection().toString()) window.location.href = a.href;
+		});
 	}
 
 	load() {
@@ -52,7 +58,7 @@ class MyTasksPage {
 		const esc = (s) => frappe.utils.escape_html(s == null ? '' : String(s));
 		this.$list.html(rows.map((r) => {
 			const doc = r.reference_type && r.reference_name
-				? `<div><a href="${esc(r.url || `/app/${frappe.router.slug(r.reference_type)}/${encodeURIComponent(r.reference_name)}`)}">${esc(__(r.reference_type))}: ${esc(r.title || r.reference_name)}</a></div>`
+				? `<div><a class="mytk-doc" href="${esc(r.url || `/app/${frappe.router.slug(r.reference_type)}/${encodeURIComponent(r.reference_name)}`)}">${esc(__(r.reference_type))}: ${esc(r.title || r.reference_name)}</a></div>`
 				: '';
 			const seen = r.seen_on
 				? `<span class="text-muted">· ${esc(__('Seen {0}', [frappe.datetime.prettyDate(r.seen_on)]))}</span>`

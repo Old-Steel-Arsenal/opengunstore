@@ -17,7 +17,7 @@ from ffl_integrations.distributor.util import TO_STORE_ON_REFUSAL, chunk
 
 
 class NormalizedRow(TypedDict):
-	"""A catalog row normalised across providers (RSR Catalog Item → this)."""
+	"""A catalog row normalised across providers (an RSR catalog row → this)."""
 
 	sku: str
 	upc: str

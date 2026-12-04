@@ -443,12 +443,12 @@ class ApplyIdScan(SettingsSandbox, FrappeTestCase):
 
 	def test_nothing_is_written_with_the_switch_off_or_for_a_company(self):
 		self.set_single(*_SWITCH, 0)
-		self.assertEqual(self._apply(), {"changed": []})
+		self.assertEqual(self._apply(), {"changed": [], "skipped": "ids_off"})
 		self.assertEqual(self._stored()[1], [])
 		self.assertFalse(frappe.db.get_value("Customer", self.doc.name, "customer_primary_address"))
 		self.set_single(*_SWITCH, 1)
 		company = _customer(_uniq("Scan Co"), customer_type="Company")
-		self.assertEqual(customer_flags.apply_id_scan(company.name, self.scan), {"changed": []})
+		self.assertEqual(customer_flags.apply_id_scan(company.name, self.scan), {"changed": [], "skipped": "not_individual"})
 
 	def test_it_needs_write_permission_on_the_customer(self):
 		user = _user("scan-no-role@example.com")

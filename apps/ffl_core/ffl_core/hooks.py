@@ -936,6 +936,11 @@ doctype_js = {
     "User": "public/js/user_form.js",
     # Make lead on a mail the screening left without one (ffl_core.api.crm.make_lead_from_mail).
     "Communication": "public/js/communication_form.js",
+    # A CRM record's desk form goes to its conversation in CRM (assignment_notice.crm_url).
+    "CRM Lead": "public/js/crm_desk_form.js",
+    "CRM Deal": "public/js/crm_desk_form.js",
+    "CRM Task": "public/js/crm_desk_form.js",
+    "FCRM Note": "public/js/crm_desk_form.js",
 }
 doctype_list_js = {
     "Customer": "public/js/customer_list.js",
@@ -1259,6 +1264,8 @@ scheduler_events = {
 			"ffl_core.crm.mail.check_spam_folders",
 			# Mail staff send from their own mail client, filed on its lead or deal (crm/mail.py).
 			"ffl_core.crm.mail.check_sent_folders",
+			# A customer waiting two hours on a record nobody owns: to the default assignee (crm/assignments.py).
+			"ffl_core.crm.assignments.assign_unclaimed",
 		],
 		# Guns held for deals: write the ones that ran out or whose gun left, and tell the website
 		# (crm/holds.py). The counter already reads expiry as it happens.

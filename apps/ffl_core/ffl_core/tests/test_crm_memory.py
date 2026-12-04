@@ -137,13 +137,15 @@ class TestMarking(MemoryCase):
 		with remembering():
 			comm = _receive("New Buyer <new-buyer@buyer.test>", "New Buyer", recipients=TEAM)
 			lead = frappe.get_doc("CRM Lead", comm.reload().reference_name)
-			self.assertTrue(_due(lead))
+			deal = frappe.get_doc(*mail._lead_or_its_deal(lead.name))   # a stranger's lead becomes a deal at once
+			self.assertEqual(deal.doctype, "CRM Deal")
+			self.assertTrue(_due(deal))
 			customer_mail = _receive("known@buyer.test")   # no lead, no customer: direct mail is skipped
 			self.assertFalse(customer_mail.reload().reference_name)
-			# A reply in a thread already on the lead ("keep").
-			_set(lead, **{memory.DUE: None})
+			# A reply in a thread already on the lead ("keep"): its deal is marked.
+			_set(deal, **{memory.DUE: None})
 			_receive("new-buyer@buyer.test", recipients=TEAM, reference_doctype="CRM Lead", reference_name=lead.name)
-			self.assertTrue(_due(lead))
+			self.assertTrue(_due(deal))
 
 	def test_what_never_marks(self):
 		with remembering():
@@ -168,7 +170,7 @@ class TestMarking(MemoryCase):
 			comm = _receive(GB_SENDER, "GunBroker member", recipients=TEAM, subject="Question MsgId: abc12345",
 				content="--- BEGIN MESSAGE FROM USER ---\nIs the Garand still there?\n--- END MESSAGE FROM USER ---")
 		self.assertEqual(comm.reload().reference_name, lead.name)
-		self.assertTrue(_due(lead))
+		self.assertTrue(_due(frappe.get_doc(*mail._lead_or_its_deal(lead.name))), "the deal the lead became")
 
 	def test_a_website_inquiry_marks_once(self):
 		args = dict(kind="ask", event_id=f"evt-{_token()}", email=f"{_token()}@buyer.test", message="Garand?")

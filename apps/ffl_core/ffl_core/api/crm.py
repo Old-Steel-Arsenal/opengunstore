@@ -44,6 +44,32 @@ def open_deal(contact: str) -> str:
 
 
 @frappe.whitelist(methods=["POST"])
+def close_deal(deal: str) -> str:
+	"""Close a deal's conversation: nothing left to answer, no sale won or lost. Its stage becomes Done,
+	it leaves the Inbox, and the customer's next mail opens it again.
+
+	Args:
+	    deal: The CRM Deal's name.
+
+	Returns:
+	    str: The deal's stage now. Refused for a deal already Won or Lost.
+	"""
+	frappe.only_for(CRM_ROLES)
+	if not isinstance(deal, str) or not frappe.db.exists(deals.DEAL, deal):
+		frappe.throw(_("This deal no longer exists."), frappe.DoesNotExistError)
+	doc = frappe.get_doc(deals.DEAL, deal)
+	doc.check_permission("write")
+	if deals.is_closed(doc.status):
+		frappe.throw(_("This deal is already {0}.").format(_(doc.status)), title=_("Not closed"))
+	if not frappe.db.exists(deals.STATUS, deals.DONE):
+		frappe.throw(_("There is no {0} stage. A manager can add it in CRM settings.").format(deals.DONE))
+	if doc.status != deals.DONE:
+		doc.status = deals.DONE
+		doc.save()
+	return doc.status
+
+
+@frappe.whitelist(methods=["POST"])
 def connect_my_mailbox(email_account: str | None = None, success_uri: str | None = None) -> str:
 	"""Start connecting your own mailbox to the POS: the address of the provider's sign-in page.
 

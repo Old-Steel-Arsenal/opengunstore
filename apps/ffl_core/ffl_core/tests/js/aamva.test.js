@@ -193,3 +193,11 @@ test('typed text that is not a barcode is left alone', () => {
 test('titleCase keeps apostrophes and hyphens', () => {
 	assert.strictEqual(titleCase("O'CONNOR-DE LA CRUZ"), "O'Connor-De La Cruz");
 });
+
+test('a scan typed with Caps Lock on (all lower case) reads the same', () => {
+	assert.deepStrictEqual(parse(TX.toLowerCase(), { ids: true }), parse(TX, { ids: true }));
+	assert.deepStrictEqual(parse(TX.replace(/[\r\n\x1e]/g, '').toLowerCase(), { ids: true }),
+		parse(TX.replace(/[\r\n\x1e]/g, ''), { ids: true }));
+	assert.strictEqual(parse('alex sample'), null);
+	assert.strictEqual(parse('dacjohn\ndcssmith'), null);   // lower-case typing, no header
+});
