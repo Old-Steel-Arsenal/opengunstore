@@ -120,7 +120,7 @@ If a team address is a Google Group, set its **Post replies to** to **Sender cho
 
 **Link deals to POS orders** puts the **Open order** and **Add want** buttons and the **Customer** section on a CRM deal, and writes each deal's invoices back to it. **Hold guns for deals** adds **Hold gun**. Both start off. See [Open an order from a CRM deal](../orders/open-an-order-from-a-deal.md) and [Hold a gun for a deal](../orders/hold-a-gun-for-a-deal.md).
 
-**Who handles what** lists each employee and, in your own words, the mail they handle. The AI gives a new customer's unowned mail to one of them as it arrives, or to **Unclaimed mail goes to** when it cannot tell. A returning customer stays with their last owner.
+**Who handles what** lists each employee and, in your own words, the mail they handle. The AI gives a new customer's unowned mail to one of them as it arrives, else to **Unclaimed mail goes to**. A returning customer stays with their last owner. **Try on a mail** shows whom a mail would go to, and why.
 
 Team mail that is not a customer inquiry, the **Category rules** and the **Spam folder** are on [Other mail](other-mail.md).
 
@@ -129,7 +129,6 @@ Two kinds of inquiry reach CRM on their own:
 - **Website inquiries.** Price requests and questions from the website go on the customer's open deal, else on a lead, with the gun on it. A [sell-your-gun form](../orders/buy-from-a-sell-request.md) is a deal of its own. This needs the website plugin.
 - **GunBroker buyer questions.** A buyer's question about one of the store's listings becomes a lead, with the gun on it. The buyer's later messages go there while it is open.
 
-Nothing is emailed to the customer either way.
 
 ### Setting up the mailboxes
 

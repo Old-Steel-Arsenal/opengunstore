@@ -69,29 +69,45 @@ def _mail(communication: str) -> dict:
 	return {"subject": sensitive.redact((c.subject or "")[:SUBJECT_LIMIT]), "body": sensitive.redact(body)}
 
 
-def _ask(context: dict) -> str | None:
-	"""The first provider's pick that is one of the table's employees, else None."""
+def _ask(context: dict) -> dict:
+	"""``{"user", "reason", "answered"}``: the first provider's pick that is one of the table's employees (user
+	None when none picks one), the reason it gave, and whether any provider answered at all (an AI that is off
+	or failed does not)."""
 	allowed = {h["user"] for h in context["staff"]}
+	reason, answered = "", False
 	for hook in frappe.get_hooks(HOOK):
 		try:
 			answer = frappe.get_attr(hook)(context)
 		except Exception:
 			frappe.log_error(title=f"{HOOK} provider failed: {hook}")
 			continue
-		user = answer.get("user") if isinstance(answer, dict) else None
-		if user in allowed:
-			return user
-	return None
+		if not isinstance(answer, dict):
+			continue
+		answered = True
+		reason = str(answer.get("reason") or "")[:500] or reason
+		if answer.get("user") in allowed:
+			return {"user": answer["user"], "reason": reason, "answered": True}
+	return {"user": None, "reason": reason, "answered": answered}
+
+
+def _unclaimed() -> str | None:
+	fallback = frappe.db.get_single_value(SETTINGS, DEFAULT_ASSIGNEE)
+	return fallback if fallback and frappe.db.get_value("User", fallback, "enabled") else None
 
 
 def pick(communication: str, staff: list[dict]) -> str | None:
 	"""Whom the mail goes to: the providers' pick, else the settings' Unclaimed mail goes to (an enabled user),
 	else None."""
-	user = _ask({"mail": _mail(communication), "staff": staff})
-	if user:
-		return user
-	fallback = frappe.db.get_single_value(SETTINGS, DEFAULT_ASSIGNEE)
-	return fallback if fallback and frappe.db.get_value("User", fallback, "enabled") else None
+	return _ask({"mail": _mail(communication), "staff": staff})["user"] or _unclaimed()
+
+
+def try_mail(communication: str, staff: list[dict]) -> dict:
+	"""What :func:`pick` would do with this received mail and this table, assigning nothing: ``{"user": the
+	providers' pick or None, "reason", "answered": whether a provider answered, "unclaimed": who gets it when
+	there is no pick, "subject": the subject the providers saw}``."""
+	mail = _mail(communication)
+	answer = _ask({"mail": mail, "staff": staff})
+	return {**answer, "unclaimed": None if answer["user"] else _unclaimed(), "subject": mail["subject"]}
 
 
 def assign_new(doctype: str, name: str, communication: str) -> str | None:
