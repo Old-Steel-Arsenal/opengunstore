@@ -27,7 +27,6 @@ from ffl_core.crm.web_orders import (
 	REFUNDED,
 	TRANSFERRED,
 	note_web_order,
-	payment_failed,
 	payment_recovered,
 )
 from ffl_core.crm.web_orders import after_commit as web_order_after_commit
@@ -35,6 +34,6 @@ from ffl_core.crm.web_orders import after_commit as web_order_after_commit
 __all__ = [
 	"CANCELLED", "DEAL_HOLD_KIND", "PLACED", "REFUNDED", "TRANSFERRED", "HeldText", "after_intake",
 	"auto_link_after_commit", "counter_hold_rows", "customers_by_contact_email", "deal_for_order",
-	"file_inquiry", "fire_changed", "held_message", "note_web_order", "payment_failed",
+	"file_inquiry", "fire_changed", "held_message", "note_web_order",
 	"payment_recovered", "throw_reason", "web_order_after_commit",
 ]
