@@ -92,11 +92,16 @@ class Structure(Fixture):
 
 
 class Identity(Fixture):
-	def test_version_mismatch_and_missing_upper_bound(self):
-		self.write_hooks(self.hooks().replace('"version": "0.1.0"', '"version": "0.2.0"').replace('">=0.1.0,<2"', '">=0.1.0"'))
+	def test_version_mismatch(self):
+		self.write_hooks(self.hooks().replace('"version": "0.1.0"', '"version": "0.2.0"'))
 		msgs = [f.message for f in self.lint().errors]
 		self.assertTrue(any("__version__" in m for m in msgs), msgs)
-		self.assertTrue(any("upper bound" in m for m in msgs), msgs)
+
+	def test_requires_core_needs_no_upper_bound(self):
+		for rc in ('">=0.1.0"', '">=0.1.0,<2"'):
+			self.write_hooks(self.hooks().replace('">=0.1.0"', rc))
+			msgs = [f.message for f in self.lint().errors]
+			self.assertFalse(any("requires_core" in m for m in msgs), (rc, msgs))
 
 	def test_bad_id_and_title_and_modules(self):
 		bad = self.tmp / "hello"

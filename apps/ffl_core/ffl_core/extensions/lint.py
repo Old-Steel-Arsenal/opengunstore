@@ -228,14 +228,6 @@ def _read_version(init_py: Path) -> str:
 	return m.group(1) if m else ""
 
 
-def _has_upper_bound(spec: str) -> bool:
-	try:
-		from packaging.specifiers import SpecifierSet
-		return any(s.operator in ("<", "<=", "==", "~=", "===") for s in SpecifierSet(spec))
-	except Exception:
-		return bool(re.search(r"(<|==|~=)", spec))
-
-
 def _core_version(dist: str) -> str | None:
 	"""The version of ``dist`` installed in the core environment: the Python running the lint,
 	minus apps-ext — the replay's .pth files put every extension's tree and .deps/<id> on
@@ -372,8 +364,6 @@ def _rule_identity(root: Path, pkg: Path, hooks: dict[str, ast.AST], r: Report) 
 	rc = manifest.get("requires_core")
 	if not isinstance(rc, str) or not rc.strip():
 		r.add("manifest", "error", "requires_core is required (PEP 440 range against ffl_core)", hooks_path, line, root=root)
-	elif not _has_upper_bound(rc):
-		r.add("manifest", "error", f"requires_core {rc!r} has no upper bound (e.g. \">=1.0.0,<2\")", hooks_path, line, root=root)
 	perms = manifest.get("permissions")
 	if not isinstance(perms, list):
 		r.add("manifest", "error", "permissions must be a list", hooks_path, line, root=root)
