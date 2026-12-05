@@ -76,6 +76,9 @@ def page_pay():
 	return PagePay()
 
 
+PRIMARY = f"pay-link-primary-{frappe.generate_hash(length=8)}@example.com"
+
+
 class PayLink(BuildOrderMixin, FrappeTestCase):
 	@classmethod
 	def setUpClass(cls):
@@ -97,7 +100,10 @@ class PayLink(BuildOrderMixin, FrappeTestCase):
 		})
 		return out["sales_invoice"]
 
-	def _request(self, si, email="buyer@example.com", **kw):
+	def _request(self, si, email="", **kw):
+		# create_order commits: a shared address would leak onto other suites' lookups.
+		if email == "":
+			email = f"pay-link-{frappe.generate_hash(length=8)}@example.com"
 		if email:
 			frappe.db.set_value("Sales Invoice", si, "contact_email", email)
 		from erpnext.accounts.doctype.payment_request.payment_request import make_payment_request
@@ -113,8 +119,9 @@ class PayLink(BuildOrderMixin, FrappeTestCase):
 	# ------------------------------------------------------------------ sending
 
 	def test_submit_addresses_the_customer_and_puts_a_14_day_link_in_the_email(self):
-		pr = self._request(self._invoice())
-		self.assertEqual(pr.email_to, "buyer@example.com")
+		si = self._invoice()
+		pr = self._request(si)
+		self.assertEqual(pr.email_to, frappe.db.get_value("Sales Invoice", si, "contact_email"))
 		self.assertTrue(pr.payment_url.startswith(frappe.utils.get_url("/pay#t=")))
 		self.assertEqual(getdate(pr.pay_link_expires), getdate(add_days(nowdate(), 14)))
 		self.assertEqual(pr.pay_link_hash, pay_link._hash(self._token(pr)))
@@ -125,11 +132,11 @@ class PayLink(BuildOrderMixin, FrappeTestCase):
 		si = self._invoice("Pay Link Contact Buyer")
 		cust = frappe.db.get_value("Sales Invoice", si, "customer")
 		contact = frappe.get_doc({"doctype": "Contact", "first_name": "Primary",
-			"email_ids": [{"email_id": "primary@example.com", "is_primary": 1}],
+			"email_ids": [{"email_id": PRIMARY, "is_primary": 1}],
 			"links": [{"link_doctype": "Customer", "link_name": cust}]}).insert(ignore_permissions=True)
 		frappe.db.set_value("Customer", cust, "customer_primary_contact", contact.name)
 		frappe.db.set_value("Sales Invoice", si, {"contact_email": None, "contact_person": None})
-		self.assertEqual(self._request(si, email=None).email_to, "primary@example.com")
+		self.assertEqual(self._request(si, email=None).email_to, PRIMARY)
 
 	def test_a_customer_without_email_is_refused_never_sent_to_the_clerk(self):
 		si = self._invoice("Pay Link No Email Buyer")
