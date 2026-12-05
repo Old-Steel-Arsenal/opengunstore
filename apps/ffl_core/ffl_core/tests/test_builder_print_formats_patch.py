@@ -25,6 +25,7 @@ class TestBuilderPrintFormatsPatch(FrappeTestCase):
 			"doctype": "Print Format", "name": "_Test Builder WeasyPrint", "doc_type": "Sales Invoice",
 			"standard": "No", "print_format_builder_beta": 1, "pdf_generator": "WeasyPrint",
 			"format_data": frappe.as_json({"header": {}, "sections": [], "footer": {}}),
-		}).insert(ignore_permissions=True)
+		})
+		pf.db_insert()  # a new format can no longer pick WeasyPrint; an old one still holds it
 		patch.execute()
 		self.assertEqual(self.generator(pf.name), "WeasyPrint")
