@@ -314,12 +314,16 @@ class PayLink(BuildOrderMixin, FrappeTestCase):
 		self.assertFalse(frappe.has_permission("Payment Request", "submit", user=clerk))
 		frappe.set_user(clerk)
 		self.addCleanup(frappe.set_user, "Administrator")
+		# In a web request the session is saved after the response: sending must not empty it.
+		frappe.local.session.sid, frappe.local.session.data = "clerk-sid", frappe._dict(csrf_token="t")
 		with patch("erpnext.accounts.doctype.payment_request.payment_request.PaymentRequest.send_email") as sent:
 			with self.assertRaises(frappe.ValidationError) as ctx:
 				pay_link.send_payment_link(si)
 			self.assertIn("has no email address", str(ctx.exception))
 			out = pay_link.send_payment_link(si, amount=40, email="counter-typed@example.com")
 			sent.assert_called_once()
+		self.assertEqual((frappe.session.user, frappe.local.session.sid, frappe.local.session.data),
+			(clerk, "clerk-sid", {"csrf_token": "t"}))
 		frappe.set_user("Administrator")
 		pr = frappe.get_doc("Payment Request", out["payment_request"])
 		self.assertEqual((pr.docstatus, pr.owner, pr.email_to, flt(pr.grand_total)),
@@ -346,3 +350,44 @@ class PayLink(BuildOrderMixin, FrappeTestCase):
 		si = self._invoice()
 		with self.assertRaises(frappe.ValidationError):
 			pay_link.send_payment_link(si, amount=10_000, email="x@example.com")
+
+	def test_a_role_that_never_takes_cards_cannot_send_one(self):
+		si = self._invoice()
+		email = "pay-link-stock@example.com"
+		if not frappe.db.exists("User", email):
+			frappe.get_doc({"doctype": "User", "email": email, "first_name": "Stock",
+				"send_welcome_email": 0, "user_type": "System User"}).insert(
+				ignore_permissions=True).add_roles("Stock Manager")
+		frappe.set_user(email)
+		self.addCleanup(frappe.set_user, "Administrator")
+		with self.assertRaises(frappe.PermissionError):
+			pay_link.send_payment_link(si, email="x@example.com")
+
+	def test_a_page_that_may_still_take_a_card_is_never_replaced(self):
+		si = self._invoice()
+		mute = patch("erpnext.accounts.doctype.payment_request.payment_request.PaymentRequest.send_email")
+		with mute:
+			first = pay_link.send_payment_link(si, email=f"b-{frappe.generate_hash(length=6)}@example.com")
+		pr = frappe.get_doc("Payment Request", first["payment_request"])
+		pay_link.start(self._token(pr))
+		frappe.db.set_value(api.TERMINAL_PAYMENT, self._row(pr, "name"), "status", "CANCELED")
+		with mute, self.assertRaises(frappe.ValidationError):
+			pay_link.send_payment_link(si)          # cancelled just now: the page may still be up
+		frappe.db.set_value(api.TERMINAL_PAYMENT, self._row(pr, "name"), "creation",
+			add_to_date(now_datetime(), minutes=-(pay_link.OPEN_MINUTES + 20)), update_modified=False)
+		Gateway.paid[self._row(pr, "instruction_id")] = flt(pr.grand_total)
+		with mute, self.assertRaises(frappe.ValidationError):
+			pay_link.send_payment_link(si)          # the late payment is booked first: nothing owed
+		self.assertEqual(self._row(pr), "CHARGED")
+
+	def test_a_partly_refunded_link_is_replaced(self):
+		si = self._invoice()
+		mute = patch("erpnext.accounts.doctype.payment_request.payment_request.PaymentRequest.send_email")
+		with mute:
+			first = pay_link.send_payment_link(si, email=f"c-{frappe.generate_hash(length=6)}@example.com")
+		frappe.db.set_value("Payment Request", first["payment_request"],
+			{"status": "Partially Paid", "outstanding_amount": 30})
+		with mute:
+			second = pay_link.send_payment_link(si, amount=30)
+		self.assertEqual(frappe.db.get_value("Payment Request", first["payment_request"], "docstatus"), 2)
+		self.assertEqual(second["amount"], 30.0)

@@ -1546,7 +1546,7 @@ class PendingDispositionsApp {
 				// charged on the Virtual Terminal → typed record below, never the A80.
 				const cardMop = window.ffl.switches.cardMop();
 				const card = frappe.boot && frappe.boot.ffl_card_processor;
-				if (link && v.mode === cardMop && v.send_link) {
+				if (link && v.mode === cardMop && v.send_link && !v.charged_outside) {
 					d.hide();
 					try {
 						const out = await link.send(row.sales_invoice, flt(v.amount), v.link_email);
@@ -1607,7 +1607,7 @@ class PendingDispositionsApp {
 		});
 		if (window.ffl && window.ffl.tenderReference) window.ffl.tenderReference.wire(d);
 		d.show();
-		if (link) link.recipient(row.sales_invoice).then((email) => { if (email) d.set_value('link_email', email); });
+		if (link) link.recipient(row.sales_invoice).then((email) => { if (email && !d.get_value('link_email')) d.set_value('link_email', email); });
 	}
 
 	// Dispose — a deliberate second confirmation. Shows the customer,

@@ -655,7 +655,7 @@ class CreateOrderApp {
 	}
 
 	_payLinkOffered() {
-		return !this._payLater() && this._cardOnTerminal() && !!(window.ffl.payLink && window.ffl.payLink.available());
+		return !this._payLater() && !this._isPreorder() && this._cardOnTerminal() && !!(window.ffl.payLink && window.ffl.payLink.available());
 	}
 
 	_payLink() {
@@ -669,10 +669,6 @@ class CreateOrderApp {
 
 	_syncTerminalNote() {
 		const $n = this.$body.find('#terminal-note');
-		if (this._payLink()) {
-			$n.show().html(`<span style="color:var(--blue-600,#1d4ed8)">${__('The payment link is emailed to the Receipt Email right after the order is created.')}</span>`);
-			return;
-		}
 		if (!this._terminalPath()) { $n.hide().empty(); return; }
 		const dispose = this.disposeNow
 			? ` ${__('Dispose & Ship Now is skipped for a terminal charge — the order ships from Pending Order once the card is approved.')}`

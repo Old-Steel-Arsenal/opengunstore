@@ -21,13 +21,13 @@ from the processor, never from the redirect). Every invalid link gets the same e
 
 **Returns:** {"store_name", "invoice", "amount" (formatted), "state": open | paid | expired | void, "charge": "declined" when the link's latest card charge was, else ""}.
 
-<sub>`apps/ffl_integrations/ffl_integrations/payments/pay_link.py:257`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/payments/pay_link.py:282`</sub>
 
 ## `recipient`
 
 `POST /api/method/ffl_integrations.payments.pay_link.recipient`
 
-**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager
+**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager
 
 Where a payment link for this invoice goes by default.
 
@@ -37,19 +37,19 @@ Where a payment link for this invoice goes by default.
 
 **Returns:** {"email": the customer's address ("" when none is on file), "available": whether the store's card processor can take a payment link}.
 
-<sub>`apps/ffl_integrations/ffl_integrations/payments/pay_link.py:124`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/payments/pay_link.py:128`</sub>
 
 ## `send_payment_link`
 
 `POST /api/method/ffl_integrations.payments.pay_link.send_payment_link`
 
-**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager
+**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager
 
 Email the customer a link to pay a counter order by card on the processor's page.
 
-Creates and submits a Payment Request for the invoice (ERPNext sends the email). A link
-this invoice already has that nobody has paid on is cancelled first, so the customer only
-ever holds one. A typed address is also saved on a customer who has none.
+Creates and submits a Payment Request for the invoice (ERPNext sends the email). The links
+this invoice already has are read from the processor first, then cancelled, so the customer
+only ever holds one; while one of their pages may still take a card, nothing is sent. A typed address is also saved on a customer who has none.
 
 | arg | type | required | default | description |
 |---|---|---|---|---|
@@ -59,7 +59,7 @@ ever holds one. A typed address is also saved on a customer who has none.
 
 **Returns:** {"payment_request", "email_to", "amount", "expires"}.
 
-<sub>`apps/ffl_integrations/ffl_integrations/payments/pay_link.py:143`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/payments/pay_link.py:148`</sub>
 
 ## `start`
 
@@ -78,4 +78,4 @@ the charge this link already started.
 
 **Returns:** {"url": the processor's payment page} or {"state": paid | expired | void}.
 
-<sub>`apps/ffl_integrations/ffl_integrations/payments/pay_link.py:281`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/payments/pay_link.py:306`</sub>
