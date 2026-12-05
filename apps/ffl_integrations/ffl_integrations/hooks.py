@@ -341,6 +341,9 @@ ffl_pending_disposition_probe = [
 ]
 
 doc_events = {
+	# Payment links (payments.pay_link): addressed to the customer and given a link that works
+	# with the store's card processor. validate, because ERPNext sends the email in before_submit.
+	"Payment Request": {"validate": "ffl_integrations.payments.pay_link.on_validate"},
 	# What the site can do follows these Singles (data_service.capabilities): a
 	# save drops the cached answer and, after the commit, the desk boot that carries it.
 	"Data Service Settings": {"on_update": "ffl_integrations.data_service.on_settings_change"},
@@ -642,6 +645,9 @@ scheduler_events = {
 			# bought. Only selects orders with a step still outstanding, so a day
 			# with nothing shipping makes no calls at all.
 			"ffl_integrations.gunbroker.shipping.poll_gb_tracking",
+			# Payment links: record what a customer paid after closing the processor's page
+			# before coming back. Only reads links with a charge still open.
+			"ffl_integrations.payments.pay_link.sweep",
 		],
 		# Distributor Order poll gate (RSR Direct Connect). Self-throttling:
 		# only enqueues a per-order poll for live orders (Placed/Ack/Hold/Partially

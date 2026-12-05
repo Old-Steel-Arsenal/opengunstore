@@ -1038,6 +1038,7 @@ app: `ffl_integrations` · module: FFL Integrations · roles: Sales Manager, Sal
 |---|---|---|---|---|
 | `sales_invoice` | Link | Sales Invoice |  | Sales Invoice |
 | `gunbroker_order` | Link | GunBroker Order |  | GunBroker Order |
+| `payment_request` | Link | Payment Request |  | Payment Request |
 | `amount` | Currency | Amount |  |  |
 | `status` | Select | Status |  | IN_PROGRESS, CHARGED, DECLINED, CANCELED, VOIDED, REFUNDED |
 | `card_summary` | Data | Card |  |  |

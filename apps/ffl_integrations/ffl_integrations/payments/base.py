@@ -196,7 +196,8 @@ class CardProcessor:
 	def supports_keyed_entry(self) -> bool:
 		"""True when a card number can be typed on the gateway's own payment page (card not
 		present). The card number never reaches this server: the operator types it on a page
-		the gateway serves, and the charge is then looked up like any other."""
+		the gateway serves, and the charge is then looked up like any other. The same four
+		methods carry payment links (``payments.pay_link``), where the customer types it."""
 		return False
 
 	def start_keyed_charge(self, *, document: str, attempt: int, amount: float) -> str:
