@@ -38,7 +38,7 @@ from ffl_core.crm.deals import DEAL
 from ffl_core.crm.inquiries import EVENT_FIELD
 from ffl_core.crm.mail import LEAD
 from ffl_core.crm.item import PRODUCT
-from ffl_core.crm import memory, sell_requests, wants
+from ffl_core.crm import memory, sell_requests, sensitive, wants
 
 READY_HOOK = "gunshop_crm_reply_draft_ready"
 DRAFT_HOOK = "gunshop_crm_reply_draft"
@@ -46,6 +46,7 @@ DOCTYPES = (LEAD, DEAL)
 NOTE = "FCRM Note"
 
 QUOTE_LIMIT = 1000      # what the page may send of the quote
+POINTS_LIMIT = 2000     # what the employee may write for the provider to turn into the reply
 QUOTE_MATCH = 200       # how much of it (letters and digits) must start the mail
 LATEST_LIMIT = 4000
 THREAD_COUNT, THREAD_EACH, THREAD_TOTAL = 5, 1500, 8000
@@ -533,16 +534,24 @@ def prepare(doc, quote_text: str = "") -> frappe._dict:
 	return frappe._dict(latest=latest, native=native, envelope=env, context=ctx, facts=facts)
 
 
-def draft(doctype: str, name: str, quote_text: str = "") -> dict:
-	"""The Draft reply button: a draft of the reply, and where it goes. The one written when the mail
-	arrived (``crm.arrival_draft``) when it still holds for this user, else the provider's now."""
+def draft(doctype: str, name: str, quote_text: str = "", points: str = "") -> dict:
+	"""The Draft reply button: a draft of the reply, and where it goes. With *points* (what the employee
+	wants to say, in their own words) the provider writes the reply from them; without, the one written
+	when the mail arrived (``crm.arrival_draft``) when it still holds for this user, else the provider's now."""
 	from ffl_core.crm import arrival_draft
 
 	doc = record(doctype, name, "write")
 	if not ready():
 		frappe.throw(_(FAILED), title=_("No draft"))
+	points = str(points or "").strip()[:POINTS_LIMIT]
 	prepared = prepare(doc, str(quote_text or "")[:QUOTE_LIMIT])
-	written = arrival_draft.stored(doc, prepared)
+	written = None
+	if points:
+		# Blanked as the memory is (ID, card and check numbers, dates of birth, what can bar a purchase): the
+		# context never carries those to a provider.
+		prepared.context["staff_points"] = sensitive.redact(points)
+	else:
+		written = arrival_draft.stored(doc, prepared)
 	if not written:
 		answer = _ask(prepared.context)
 		handoff = answer.get("handoff")

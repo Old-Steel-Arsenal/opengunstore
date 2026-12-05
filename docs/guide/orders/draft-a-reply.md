@@ -2,7 +2,7 @@
 
 For sales staff, when a customer's mail or website question waits for an answer on a CRM lead or deal.
 
-**Draft reply** writes a reply to the customer's message with the register's prices and what is in stock now. You read it, change what you need, and send it yourself. Nothing reaches the customer until you send it.
+You write in a few words what you want to say, and **Draft reply** turns it into a full reply to the customer's message, with the register's prices and what is in stock now. You read it, change what you need, and send it yourself. Nothing reaches the customer until you send it.
 
 ## Before you start
 
@@ -12,16 +12,19 @@ For sales staff, when a customer's mail or website question waits for an answer 
 ## Steps
 
 1. Open the lead or deal.
-2. To answer one mail, open the reply on that mail first, so the mail is quoted. Then click **Draft reply** at the top of the page. The draft goes in above the quoted mail.
-3. With no reply open, click **Draft reply**. The **Reply to** box opens with the customer's address, the subject and the draft, with your signature under it.
-4. Read the draft. Check each price and each gun it names.
-5. Send it from the reply, or click **Send** in the box.
+2. Open the reply on the mail you are answering, so the mail is quoted.
+3. Click **Draft reply** at the bottom of the reply, next to **Discard**.
+4. Write what you want to say, for example "yes in stock, $549, can hold it until Friday". Click **Write**.
+5. The reply goes in above the quoted mail. Read it and check each price and each gun it names.
+6. Send it.
+
+The reply says only what you wrote and what the POS knows (prices and stock). Anything else, such as a policy or a promise, has to be in what you write.
 
 A draft can end with **Needs a person:** and what the customer asked that a person must answer. Answer that part yourself.
 
 ## Drafts ready before you open the record
 
-With **Draft replies as mail arrives** on in [Lead Mail Settings](../manager/settings.md#lead-mail-settings), the POS writes the reply a few minutes after the customer's message comes in. The button then reads **Draft ready**, and clicking it fills in that draft at once.
+With **Draft replies as mail arrives** on in [Lead Mail Settings](../manager/settings.md#lead-mail-settings), the POS writes the reply a few minutes after the customer's message comes in. The button then reads **Draft ready**: click it and click **Write** with the box empty to use that draft.
 
 - The draft answers the customer's newest message. When the customer writes again, a new one is written. When the store sends a mail on the record, it goes.
 - When a price or the stock of a product in the draft has changed since, the button reads **Draft reply** again, and clicking it writes a new draft.

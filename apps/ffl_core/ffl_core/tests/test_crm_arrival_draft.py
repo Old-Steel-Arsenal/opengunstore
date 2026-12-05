@@ -422,4 +422,4 @@ class TestButtonLabel(ArrivalCase):
 
 	def test_the_page_script_reads_draft_ready(self):
 		for doctype in ("CRM Lead", "CRM Deal"):
-			self.assertIn('shown.draft_ready ? __("Draft ready") : __("Draft reply")', setup.reply_script_js(doctype))
+			self.assertIn('page.fflDraftReady ? __("Draft ready") : __("Draft reply")', setup.reply_script_js(doctype))

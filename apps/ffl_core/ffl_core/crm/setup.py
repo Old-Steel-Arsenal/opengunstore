@@ -367,15 +367,10 @@ DEAL_REPLY_SCRIPT = "OpenGunstore: Deal reply"
 _REPLY_SCRIPT_TEMPLATE = """class %(cls)s {
 	onLoad() {
 		if (this.doc.__newDocument) return
-		call("ffl_core.api.crm.reply_draft_ready", { doctype: "%(dt)s", name: this.doc.name })
-			.then((shown) => {
-				const add = []
-				if (shown.ready) add.push({ label: shown.draft_ready ? __("Draft ready") : __("Draft reply"),
-					onClick: () => this.fflDraftReply() })
-				if (shown.insert_price) add.push({ label: __("Insert price"), onClick: () => this.fflInsertPrice() })
-				this.actions.unshift(...add)
-			})
-			.catch((e) => console.warn("[OpenGunstore] reply buttons", e))
+		// This page at once: until its answer comes, the composer shows none of the buttons.
+		this.fflDraftOn = this.fflPriceOn = false
+		this.fflWatchComposer()
+		this.fflRefreshShown().catch((e) => console.warn("[OpenGunstore] reply buttons", e))
 		this.fflLoadMemory()
 		// The deal script's Hold gun asks for it again after a hold (one page, two scripts).
 		window.fflLoadMatches = () => this.fflLoadMatches()
@@ -537,18 +532,90 @@ _REPLY_SCRIPT_TEMPLATE = """class %(cls)s {
 		})
 		return at
 	}
-	async fflDraftReply() {
-		if (this.fflDrafting) return
+	async fflRefreshShown() {
+		const shown = await call("ffl_core.api.crm.reply_draft_ready", { doctype: "%(dt)s", name: this.doc.name })
+		this.fflDraftOn = !!shown.ready
+		this.fflPriceOn = !!shown.insert_price
+		this.fflDraftReady = !!shown.draft_ready   // one written when the mail arrived: Write with the box empty takes it
+		window.fflPlaceComposerButtons?.()
+	}
+	fflWatchComposer() {
+		// Draft reply and Insert price sit in CRM's mail composer, left of Discard. The composer comes and
+		// goes, so one observer for the tab's life puts them in each time. They act on the page last opened,
+		// and only while the address bar is still on it.
+		window.fflDraftPage = this
+		const place = () => {
+			let page = window.fflDraftPage
+			if (page && decodeURIComponent(window.location.pathname).split("/").pop() !== page.doc.name) page = null
+			const want = [page?.fflDraftOn && ["draft", page.fflDraftReady ? __("Draft ready") : __("Draft reply"), () => window.fflDraftPage?.fflAskPoints()],
+				page?.fflPriceOn && ["price", __("Insert price"), () => window.fflDraftPage?.fflInsertPrice()]].filter(Boolean)
+			const kinds = want.map((w) => w[1]).join("|")
+			window.document.querySelectorAll("[data-ffl-composer]").forEach((b) => { if (b.dataset.fflComposer !== kinds) b.remove() })
+			if (!want.length || !window.document.querySelector(".ProseMirror")) return
+			for (const discard of window.document.querySelectorAll("button")) {
+				if (discard.textContent.trim() !== __("Discard") || discard.parentElement.querySelector("[data-ffl-composer]")) continue
+				if (!page.fflIsMailEditor(discard)) continue
+				for (const [kind, label, onClick] of want) {
+					const button = window.document.createElement("button")
+					button.type = "button"
+					button.className = discard.className
+					button.dataset.fflComposer = kinds
+					button.dataset.fflAction = kind
+					button.textContent = label
+					button.addEventListener("click", (ev) => { ev.preventDefault(); onClick() })
+					discard.before(button)
+				}
+			}
+		}
+		window.fflPlaceComposerButtons = place
+		place()
+		if (window.fflComposerWatched) return
+		window.fflComposerWatched = true
+		let queued = false
+		new MutationObserver(() => {
+			if (queued) return
+			queued = true
+			requestAnimationFrame(() => { queued = false; place() })
+		}).observe(window.document.body, { childList: true, subtree: true })
+	}
+	fflIsMailEditor(discard) {
+		// The mail composer, not the comment box: its editor's paragraphs take a class (as fflComposer).
+		let box = discard.parentElement
+		while (box && !box.querySelector(".ProseMirror")) box = box.parentElement
+		const editor = box?.querySelector(".ProseMirror")?.editor
+		return !!(editor && "class" in (editor.schema.nodes.paragraph?.spec?.attrs || {}))
+	}
+	async fflAskPoints() {
+		try {
+			await this.fflRefreshShown()   // a draft that arrived, or one that no longer holds, since the page opened
+		} catch (e) {
+			// asked with what the page has
+		}
+		formDialog({
+			title: __("Draft reply"),
+			fields: [{ fieldname: "points", fieldtype: "Small Text", label: "" }],
+			submitLabel: __("Write"),
+			onSubmit: async (data) => {
+				const points = (data.points || "").trim()
+				if (!points && !this.fflDraftReady) throw new Error(__("Write what you want to say."))
+				try {
+					await this.fflDraftReply(points)
+				} catch (e) {
+					throw new Error(this.fflMessage(e))
+				}
+			},
+		})
+	}
+	async fflDraftReply(points) {
+		if (this.fflDrafting) throw new Error(__("Already drafting."))
 		this.fflDrafting = true
-		const waiting = toast.loading(__("Drafting…"))
 		try {
 			const open = this.fflComposer()
 			const quote = open && this.fflQuoteAt(open)
 			const draft = await call("ffl_core.api.crm.draft_reply", {
-				doctype: "%(dt)s", name: this.doc.name, composer: open ? 1 : 0,
+				doctype: "%(dt)s", name: this.doc.name, composer: open ? 1 : 0, points,
 				quote_text: quote ? quote.text.replace(/\\s+/g, " ").trim().slice(0, 1000) : "",
 			})
-			toast.dismiss(waiting)
 			const editor = this.fflComposer()
 			if (editor && draft.native_ok) {
 				const at = this.fflQuoteAt(editor)
@@ -559,11 +626,9 @@ _REPLY_SCRIPT_TEMPLATE = """class %(cls)s {
 			} else {
 				this.fflReplyDialog(draft)
 			}
-		} catch (e) {
-			toast.dismiss(waiting)
-			toast.error(this.fflMessage(e))
 		} finally {
 			this.fflDrafting = false
+			this.fflRefreshShown().catch(() => {})
 		}
 	}
 	fflReplyDialog(draft) {
