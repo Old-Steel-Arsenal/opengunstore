@@ -89,6 +89,50 @@ class ScraperParser(FrappeTestCase):
 		self.assertEqual(result.status, "Expired")
 		self.assertEqual(result.expiry_date, date(2024, 12, 31))
 
+	# ATF finds a licence by region, district and sequence alone, so the page
+	# for a forged number shows the real licence. The fixture echoes
+	# 1-99-888-01-XX-12345.
+
+	def _parse_verified(self, ffl_number, html=None):
+		return ATFFormScraperProvider._parse(html or _fixture("ez_check_verified.html"),
+			ffl_number=ffl_number, today=date(2026, 5, 4))
+
+	def test_county_segment_mismatch_is_not_found(self):
+		result = self._parse_verified("1-99-887-01-XX-12345")
+		self.assertEqual((result.found, result.status, result.ffl_number),
+			(False, "NotFound", "1-99-887-01-XX-12345"))
+		self.assertIsNone(result.licensee_name)
+		self.assertIsNone(result.license_type)
+		self.assertIsNone(result.expiry_date)
+
+	def test_type_segment_mismatch_is_not_found(self):
+		result = self._parse_verified("1-99-888-07-XX-12345")
+		self.assertEqual((result.found, result.status, result.ffl_number),
+			(False, "NotFound", "1-99-888-07-XX-12345"))
+		self.assertIsNone(result.licensee_name)
+		self.assertIsNone(result.license_type)
+
+	def test_expiration_code_difference_is_verified_under_the_submitted_number(self):
+		result = self._parse_verified("1-99-888-01-8L-12345")
+		self.assertEqual(result.status, "Verified")
+		self.assertEqual(result.ffl_number, "1-99-888-01-8L-12345")
+		self.assertEqual(result.licensee_name, "SMITH JOHN")
+		self.assertEqual(result.expiry_date, date(2028, 12, 31))
+
+	def test_echo_missing_or_not_a_full_number_changes_nothing(self):
+		html = _fixture("ez_check_verified.html")
+		echo_line = "<div><strong>License Number:</strong> 1-99-888-01-XX-12345</div>"
+		self.assertIn(echo_line, html)
+		variants = [html.replace(echo_line, "")] + [
+			html.replace("1-99-888-01-XX-12345", echo)
+			for echo in ("", "1-99-XXX-XX-XX-12345", "199888 01XX12345")]
+		for variant in variants:
+			result = self._parse_verified("1-99-888-07-8L-12345", variant)
+			self.assertEqual(result.status, "Verified")
+			self.assertEqual(result.ffl_number, "1-99-888-07-8L-12345")
+			self.assertTrue(result.license_type.startswith("07 - "))
+			self.assertEqual(result.expiry_date, date(2028, 12, 31))
+
 	def test_empty_trade_name_does_not_bleed_into_next_field(self):
 		"""Regression for the regex stop-anchor bug: when Trade Name is
 		blank, the previous parser captured 'Premise Address : <addr>' as
@@ -414,6 +458,42 @@ class NotFoundKeepsRecord(FrappeTestCase):
 		with self._atf_answers(MAINTENANCE_PAGE), self.assertRaises(ez_check.EZCheckUnavailable):
 			ez_check.verify(self.UNKNOWN, force_live=True)
 		self.assertFalse(frappe.db.exists("ATF FFL Record", self.UNKNOWN))
+
+	def _atf_echoes(self, echoed):
+		# The name stays KEEP ME: a found answer is committed to the dealer's row,
+		# and a stray "SMITH JOHN" left on this site would join other modules'
+		# name searches on the next run.
+		html = _fixture("ez_check_verified.html").replace("1-99-888-01-XX-12345", echoed)
+		return self._atf_answers(html.replace("SMITH JOHN", "KEEP ME"))
+
+	def test_forged_county_creates_no_record(self):
+		forged = "1-99-887-01-XX-12345"   # the page shows 1-99-888-01-XX-12345
+		frappe.db.delete("ATF FFL Record", {"ffl_number": forged})
+		with self._atf_answers(_fixture("ez_check_verified.html")):
+			with self.assertRaises(frappe.ValidationError):
+				ez_check.lookup_and_create(forged)
+		self.assertFalse(frappe.db.exists("ATF FFL Record", forged))
+
+	def test_type_mismatch_with_the_echo_voids_dealer_expiry(self):
+		from ffl_core.compliance.dealer_transfer import FFL_BLOCK_EXPIRED, atf_record_block
+		with self._atf_echoes("1-99-888-07-XX-54321"):
+			r = ez_check.verify(self.DEALER, force_live=True)
+		self.assertEqual((r.found, r.status), (False, "NotFound"))
+		row = frappe.db.get_value("ATF FFL Record", self.DEALER,
+			["licensee_name", "expiry_date"], as_dict=True)
+		self.assertEqual(row.licensee_name, "KEEP ME")
+		self.assertIsNone(row.expiry_date)
+		self.assertEqual(atf_record_block(self.DEALER)[0], FFL_BLOCK_EXPIRED)
+
+	def test_other_expiration_code_refreshes_the_submitted_record(self):
+		echoed = "1-99-888-01-9D-54321"
+		frappe.db.delete("ATF FFL Record", {"ffl_number": echoed})
+		with self._atf_echoes(echoed):
+			r = ez_check.verify(self.DEALER, force_live=True)
+		self.assertEqual((r.found, r.ffl_number), (True, self.DEALER))
+		self.assertEqual(frappe.db.get_value("ATF FFL Record", self.DEALER, "expiry_date"),
+			date(2028, 12, 31))
+		self.assertFalse(frappe.db.exists("ATF FFL Record", echoed))
 
 	def test_atf_not_found_page_still_voids_dealer_expiry(self):
 		with self._atf_answers(_fixture("ez_check_not_found.html")):
