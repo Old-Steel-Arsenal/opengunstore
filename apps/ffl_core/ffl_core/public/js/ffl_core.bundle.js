@@ -3798,6 +3798,24 @@ frappe.provide('frappe.ui.form');
 		},
 	};
 
+	// Payment link (payments.pay_link): the customer pays by card on the processor's page from
+	// an emailed link. Any counter role; the processor's payment page must be set up.
+	window.ffl.payLink = {
+		available() {
+			const p = frappe.boot && frappe.boot.ffl_card_processor;
+			return !!(p && Number(p.enabled) && Number(p.keyed));
+		},
+		recipient(salesInvoice) {
+			return frappe.xcall('ffl_integrations.payments.pay_link.recipient', { sales_invoice: salesInvoice })
+				.then((r) => (r && r.email) || '', () => '');
+		},
+		// Resolves {payment_request, email_to, amount, expires}; rejects with the server's message shown.
+		send(salesInvoice, amount, email) {
+			return frappe.xcall('ffl_integrations.payments.pay_link.send_payment_link',
+				{ sales_invoice: salesInvoice, amount: amount || '', email: email || '' });
+		},
+	};
+
 	// device: the start runs on a card device, so it names this computer's card reader (when the
 	// store lists readers; asked once) — a keyed charge has no device.
 	window.ffl.terminalCharge = async function (spec) {

@@ -26769,7 +26769,7 @@
           "webhooks"
         ],
         "summary": "What the payment page shows for a link (Guest).",
-        "description": "Records the outcome of a payment the customer just made on the card processor's page (read\nfrom the processor, never from the redirect). Every invalid link gets the same error.\n\n**Auth (derived from code):** Guest — no session; the endpoint verifies the caller itself (HMAC signature, HTTP Basic credentials or a one-time token).\n\nSource: `apps/ffl_integrations/ffl_integrations/payments/pay_link.py:162`",
+        "description": "Records the outcome of a payment the customer just made on the card processor's page (read\nfrom the processor, never from the redirect). Every invalid link gets the same error.\n\n**Auth (derived from code):** Guest — no session; the endpoint verifies the caller itself (HMAC signature, HTTP Basic credentials or a one-time token).\n\nSource: `apps/ffl_integrations/ffl_integrations/payments/pay_link.py:282`",
         "operationId": "ffl_integrations.payments.pay_link.load",
         "responses": {
           "200": {
@@ -26812,13 +26812,119 @@
         }
       }
     },
+    "/api/method/ffl_integrations.payments.pay_link.recipient": {
+      "post": {
+        "tags": [
+          "ffl_integrations"
+        ],
+        "summary": "Where a payment link for this invoice goes by default.",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_integrations/ffl_integrations/payments/pay_link.py:128`",
+        "operationId": "ffl_integrations.payments.pay_link.recipient",
+        "responses": {
+          "200": {
+            "description": "{\"email\": the customer's address (\"\" when none is on file), \"available\": whether the store's card processor can take a payment link}.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/FrappeError"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "sales_invoice": {
+                    "type": "string",
+                    "description": "The Sales Invoice."
+                  }
+                },
+                "required": [
+                  "sales_invoice"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/method/ffl_integrations.payments.pay_link.send_payment_link": {
+      "post": {
+        "tags": [
+          "ffl_integrations"
+        ],
+        "summary": "Email the customer a link to pay a counter order by card on the processor's page.",
+        "description": "Creates and submits a Payment Request for the invoice (ERPNext sends the email). The links\nthis invoice already has are read from the processor first, then cancelled, so the customer\nonly ever holds one; while one of their pages may still take a card, nothing is sent. A typed address is also saved on a customer who has none.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_integrations/ffl_integrations/payments/pay_link.py:148`",
+        "operationId": "ffl_integrations.payments.pay_link.send_payment_link",
+        "responses": {
+          "200": {
+            "description": "{\"payment_request\", \"email_to\", \"amount\", \"expires\"}.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/FrappeError"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "sales_invoice": {
+                    "type": "string",
+                    "description": "Submitted Sales Invoice with an outstanding balance."
+                  },
+                  "amount": {
+                    "description": "What the link asks for (blank = the whole balance; less = a deposit)."
+                  },
+                  "email": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "Where to send it (blank = the customer's email on file)."
+                  }
+                },
+                "required": [
+                  "sales_invoice"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/method/ffl_integrations.payments.pay_link.start": {
       "post": {
         "tags": [
           "webhooks"
         ],
         "summary": "Open the card processor's payment page for a link (Guest).",
-        "description": "Starts a keyed charge on the invoice for the request's balance, or hands back the page of\nthe charge this link already started.\n\n**Auth (derived from code):** Guest — no session; the endpoint verifies the caller itself (HMAC signature, HTTP Basic credentials or a one-time token).\n\nSource: `apps/ffl_integrations/ffl_integrations/payments/pay_link.py:186`",
+        "description": "Starts a keyed charge on the invoice for the request's balance, or hands back the page of\nthe charge this link already started.\n\n**Auth (derived from code):** Guest — no session; the endpoint verifies the caller itself (HMAC signature, HTTP Basic credentials or a one-time token).\n\nSource: `apps/ffl_integrations/ffl_integrations/payments/pay_link.py:306`",
         "operationId": "ffl_integrations.payments.pay_link.start",
         "responses": {
           "200": {
