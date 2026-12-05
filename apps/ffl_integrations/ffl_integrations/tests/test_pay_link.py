@@ -296,3 +296,53 @@ class PayLink(BuildOrderMixin, FrappeTestCase):
 		pay_link.sweep()
 		self.assertEqual(frappe.db.get_value("Payment Request", pr.name, ["status", "outstanding_amount"]),
 			("Requested", flt(pr.grand_total)))
+
+	# ------------------------------------------------------------------ sending from the counter
+
+	def _clerk(self):
+		email = "pay-link-clerk@example.com"
+		if not frappe.db.exists("User", email):
+			u = frappe.get_doc({"doctype": "User", "email": email, "first_name": "Clerk",
+				"send_welcome_email": 0, "user_type": "System User"}).insert(ignore_permissions=True)
+			u.add_roles("Sales User")
+		return email
+
+	def test_a_clerk_sends_a_link_without_payment_request_rights(self):
+		si = self._invoice("Pay Link Counter Buyer")
+		frappe.db.set_value("Sales Invoice", si, {"contact_email": None, "contact_person": None})
+		clerk = self._clerk()
+		self.assertFalse(frappe.has_permission("Payment Request", "submit", user=clerk))
+		frappe.set_user(clerk)
+		self.addCleanup(frappe.set_user, "Administrator")
+		with patch("erpnext.accounts.doctype.payment_request.payment_request.PaymentRequest.send_email") as sent:
+			with self.assertRaises(frappe.ValidationError) as ctx:
+				pay_link.send_payment_link(si)
+			self.assertIn("has no email address", str(ctx.exception))
+			out = pay_link.send_payment_link(si, amount=40, email="counter-typed@example.com")
+			sent.assert_called_once()
+		frappe.set_user("Administrator")
+		pr = frappe.get_doc("Payment Request", out["payment_request"])
+		self.assertEqual((pr.docstatus, pr.owner, pr.email_to, flt(pr.grand_total)),
+			(1, clerk, "counter-typed@example.com", 40.0))
+		self.assertTrue(pr.payment_url and pr.pay_link_hash)
+		cust = frappe.db.get_value("Sales Invoice", si, "customer")
+		self.assertEqual(frappe.db.get_value("Customer", cust, "email_id"), "counter-typed@example.com")
+
+	def test_a_new_link_replaces_the_unpaid_one(self):
+		si = self._invoice()
+		with patch("erpnext.accounts.doctype.payment_request.payment_request.PaymentRequest.send_email"):
+			first = pay_link.send_payment_link(si, email=f"a-{frappe.generate_hash(length=6)}@example.com")
+			second = pay_link.send_payment_link(si)
+		self.assertEqual(frappe.db.get_value("Payment Request", first["payment_request"], "docstatus"), 2)
+		self.assertEqual(frappe.db.get_value("Payment Request", second["payment_request"], "docstatus"), 1)
+		pay_link.start(frappe.db.get_value("Payment Request", second["payment_request"],
+			"payment_url").split("#t=")[1])
+		with patch("erpnext.accounts.doctype.payment_request.payment_request.PaymentRequest.send_email"):
+			with self.assertRaises(frappe.ValidationError) as ctx:
+				pay_link.send_payment_link(si)
+		self.assertIn("open", str(ctx.exception))
+
+	def test_more_than_the_balance_is_refused(self):
+		si = self._invoice()
+		with self.assertRaises(frappe.ValidationError):
+			pay_link.send_payment_link(si, amount=10_000, email="x@example.com")

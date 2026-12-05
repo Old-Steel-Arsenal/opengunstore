@@ -29,12 +29,14 @@ from __future__ import annotations
 import hashlib
 import re
 import secrets
+from contextlib import contextmanager
 
 import frappe
 from frappe import _
 from frappe.rate_limiter import rate_limit
 from frappe.utils import add_days, add_to_date, flt, fmt_money, get_url, getdate, now_datetime, nowdate
 
+from ffl_core.roles import COUNTER_ROLES
 from ffl_core.store_identity import company_brand
 from ffl_core.utils import commit, guest_job_elevated
 
@@ -96,12 +98,105 @@ def on_validate(doc, method=None):
 		frappe.throw(_("Payment links need a card processor with its payment page set up "
 			"(Settings → Payments)."))
 	if not (doc.mute_email or doc.flags.mute_email) and (not doc.email_to or doc.email_to == inv.owner):
-		frappe.throw(_("{0} has no email address. Add one to the customer or type it in To."
+		frappe.throw(_("{0} has no email address. Type one in, or add one to the customer."
 			).format(inv.customer_name or doc.party))
 	token = secrets.token_urlsafe(32)
 	doc.pay_link_hash = _hash(token)
 	doc.pay_link_expires = add_days(nowdate(), LINK_DAYS)
 	doc.payment_url = get_url(f"{PAGE}#t={token}")
+
+
+# ------------------------------------------------------------------ sending from the counter
+
+
+@contextmanager
+def _as_store(user: str):
+	"""ERPNext gives Payment Request to the accounts roles only; a clerk sends a link through
+	the endpoint below, which runs the request as Administrator and files it under the clerk."""
+	frappe.set_user("Administrator")
+	try:
+		yield
+	finally:
+		frappe.set_user(user)
+
+
+@frappe.whitelist()
+def recipient(sales_invoice: str) -> dict:
+	"""Where a payment link for this invoice goes by default.
+
+	Args:
+	    sales_invoice: The Sales Invoice.
+
+	Returns:
+	    {"email": the customer's address ("" when none is on file), "available": whether the
+	    store's card processor can take a payment link}.
+	"""
+	frappe.only_for(COUNTER_ROLES)
+	frappe.has_permission(SALES_INVOICE, "read", sales_invoice, throw=True)
+	from ffl_integrations.payments import registry
+
+	p = registry.active_processor()
+	return {"email": customer_email(sales_invoice), "available": bool(p and p.supports_keyed_entry())}
+
+
+@frappe.whitelist(methods=["POST"])
+def send_payment_link(sales_invoice: str, amount=None, email: str | None = None) -> dict:
+	"""Email the customer a link to pay a counter order by card on the processor's page.
+
+	Creates and submits a Payment Request for the invoice (ERPNext sends the email). A link
+	this invoice already has that nobody has paid on is cancelled first, so the customer only
+	ever holds one. A typed address is also saved on a customer who has none.
+
+	Args:
+	    sales_invoice: Submitted Sales Invoice with an outstanding balance.
+	    amount: What the link asks for (blank = the whole balance; less = a deposit).
+	    email: Where to send it (blank = the customer's email on file).
+
+	Returns:
+	    {"payment_request", "email_to", "amount", "expires"}.
+	"""
+	frappe.only_for(COUNTER_ROLES)
+	frappe.has_permission(SALES_INVOICE, "read", sales_invoice, throw=True)
+	from erpnext.accounts.doctype.payment_request.payment_request import make_payment_request
+
+	from ffl_core.api.manual_order import _remember_customer_email
+	from ffl_integrations.payments import api
+
+	frappe.db.get_value(SALES_INVOICE, sales_invoice, "name", for_update=True)
+	si = frappe.db.get_value(SALES_INVOICE, sales_invoice, ["docstatus", "outstanding_amount",
+		"customer"], as_dict=True) or frappe._dict()
+	if si.docstatus != 1:
+		frappe.throw(_("{0} is not a submitted invoice.").format(sales_invoice))
+	amt = api._charge_amount(sales_invoice, si.outstanding_amount, amount)
+	email = (email or "").strip()
+	if email:
+		email = frappe.utils.validate_email_address(email, throw=True)
+	user = frappe.session.user
+	with _as_store(user):
+		for old in frappe.get_all(REQUEST, filters={"reference_doctype": SALES_INVOICE,
+				"reference_name": sales_invoice, "docstatus": 1, "status": "Requested"}, pluck="name"):
+			if frappe.db.exists(api.TERMINAL_PAYMENT, {"payment_request": old,
+					"status": ["in", ["IN_PROGRESS", "CHARGED"]]}):
+				frappe.throw(_("The customer has the payment link of {0} open. Try again in about "
+					"an hour.").format(old))
+			frappe.get_doc(REQUEST, old).cancel()
+		for draft in frappe.get_all(REQUEST, filters={"reference_doctype": SALES_INVOICE,
+				"reference_name": sales_invoice, "docstatus": 0}, pluck="name"):
+			frappe.delete_doc(REQUEST, draft, ignore_permissions=True)
+		pr = make_payment_request(dt=SALES_INVOICE, dn=sales_invoice, recipient_id=email or None,
+			return_doc=1)
+		pr.grand_total = amt
+		if email:
+			pr.email_to = email
+		pr.flags.ignore_permissions = True
+		if pr.is_new():
+			pr.insert()
+		pr.submit()
+	frappe.db.set_value(REQUEST, pr.name, "owner", user, update_modified=False)   # who sent it
+	if email and si.customer:
+		_remember_customer_email(si.customer, email)
+	return {"payment_request": pr.name, "email_to": pr.email_to, "amount": flt(pr.grand_total),
+		"expires": str(pr.pay_link_expires)}
 
 
 # ------------------------------------------------------------------ the customer's page (Guest)

@@ -413,6 +413,7 @@ class CreateOrderApp {
 					<div class="row" style="margin-top:12px">
 						<div id="f-charge-terminal"></div>
 						<div id="f-keyed-card" style="display:none"></div>
+						<div id="f-send-link" style="display:none"></div>
 						<div id="f-pay-later"></div>
 					</div>
 					<div class="helper" id="deposit-note" style="margin-top:4px"></div>
@@ -569,6 +570,12 @@ class CreateOrderApp {
 				label: __('Key in card number (no terminal)'), fieldtype: 'Check', fieldname: 'keyed_card',
 				default: 0, change: () => this._syncPaymentFields(),
 			}),
+			// Payment link (payments.pay_link): the order books on account and the customer is
+			// emailed a link to pay by card on the processor's page. Not kept on drafts.
+			send_link: this._f('#f-send-link', {
+				label: __('Send payment link'), fieldtype: 'Check', fieldname: 'send_link',
+				default: 0, change: () => this._syncPaymentFields(),
+			}),
 			pay_later: this._f('#f-pay-later', {
 				label: __('Pay later'), fieldtype: 'Check', fieldname: 'pay_later',
 				description: __('No payment now: the order books on account; collect it from Pending Order.'),
@@ -596,8 +603,8 @@ class CreateOrderApp {
 	}
 
 	_tenderReference() {
-		// Nothing is collected now, or the terminal returns the approval itself.
-		if (this._payLater() || this._terminalPath()) return null;
+		// Nothing is collected now, or the terminal or the payment link returns the approval itself.
+		if (this._payLater() || this._terminalPath() || this._payLink()) return null;
 		const mode = this.fields.mode.get_value();
 		// The server's _REFERENCED_BANK_MODES: each always needs its number.
 		if (mode === 'Zelle' || mode === 'ACH') {
@@ -643,7 +650,16 @@ class CreateOrderApp {
 	}
 
 	_terminalPath() {
-		return !this._payLater() && this._cardOnTerminal() && !!this.fields.charge_terminal.get_value();
+		return !this._payLater() && this._cardOnTerminal() && !this._payLink()
+			&& !!this.fields.charge_terminal.get_value();
+	}
+
+	_payLinkOffered() {
+		return !this._payLater() && this._cardOnTerminal() && !!(window.ffl.payLink && window.ffl.payLink.available());
+	}
+
+	_payLink() {
+		return this._payLinkOffered() && !!this.fields.send_link.get_value();
 	}
 
 	_keyedCard() {
@@ -653,6 +669,10 @@ class CreateOrderApp {
 
 	_syncTerminalNote() {
 		const $n = this.$body.find('#terminal-note');
+		if (this._payLink()) {
+			$n.show().html(`<span style="color:var(--blue-600,#1d4ed8)">${__('The payment link is emailed to the Receipt Email right after the order is created.')}</span>`);
+			return;
+		}
 		if (!this._terminalPath()) { $n.hide().empty(); return; }
 		const dispose = this.disposeNow
 			? ` ${__('Dispose & Ship Now is skipped for a terminal charge — the order ships from Pending Order once the card is approved.')}`
@@ -673,7 +693,8 @@ class CreateOrderApp {
 		this.$body.find('#f-txn-row').toggle(needTxn);
 		if (!needTxn) this.fields.transaction_number.set_value('');
 		const payLater = this._payLater();
-		this.$body.find('#f-charge-terminal').toggle(!payLater && this._cardOnTerminal());
+		this.$body.find('#f-charge-terminal').toggle(!payLater && this._cardOnTerminal() && !this._payLink());
+		this.$body.find('#f-send-link').toggle(this._payLinkOffered());
 		this.$body.find('#f-keyed-card').toggle(this._terminalPath()
 			&& !!(window.ffl.keyedCard && window.ffl.keyedCard.available()));
 		this.$body.find('#f-amount').toggle(!payLater);
@@ -2478,6 +2499,7 @@ class CreateOrderApp {
 		if (tenderRef && !(this.fields.transaction_number.get_value() || '').trim()) {
 			missing.push(tenderRef.missing);
 		}
+		if (this._payLink() && !(this.fields.email.get_value() || '').trim()) missing.push(__('Receipt Email'));
 		const needsPlan = this.lines.some((l) => !l.channel_confirmed);
 		if (needsPlan) {
 			missing.push(__('Fulfillment plan (unconfirmed distributor lines)'));
@@ -2821,7 +2843,9 @@ class CreateOrderApp {
 		// order ships from Pending Order once the approval lands.
 		const terminalAmount = this._terminalPath() ? (flt(payload.paid_amount) || 0) : 0;
 		const keyed = this._keyedCard();
-		if (this._terminalPath()) {
+		const linkAmount = this._payLink() ? (flt(payload.paid_amount) || 0) : 0;
+		const linkEmail = (this.fields.email.get_value() || '').trim();
+		if (this._terminalPath() || this._payLink()) {
 			payload.payment_received = 0; payload.paid_amount = 0; payload.transaction_number = '';
 			payload.dispose_now = 0;
 		}
@@ -2843,6 +2867,11 @@ class CreateOrderApp {
 						? __('On account — outstanding {0}', [format_currency(m.outstanding)])
 						: __('Paid {0}', [format_currency(m.paid_amount)]);
 					let retryCard = null;
+					if (linkAmount > 0 && m.outstanding > 0) {
+						pay = await window.ffl.payLink.send(si, Math.min(linkAmount, m.outstanding), linkEmail).then(
+							(out) => __('On account — payment link for {0} sent to {1}.', [format_currency(out.amount), frappe.utils.escape_html(out.email_to)]),
+							() => `<span style="color:var(--orange-700,#92400e)">${__('On account — {0} outstanding. The payment link was not sent: send it from Pending Order → Record Payment.', [format_currency(m.outstanding)])}</span>`);
+					}
 					if (terminalAmount > 0 && m.outstanding > 0) {
 						const card = await this._chargeOnTerminal(si, Math.min(terminalAmount, m.outstanding), m.outstanding, keyed);
 						pay = card.text;
@@ -3005,6 +3034,7 @@ class CreateOrderApp {
 		this.fields.pay_later.set_value(0);
 		this.fields.charge_terminal.set_value(1);
 		this.fields.keyed_card.set_value(0);
+		this.fields.send_link.set_value(0);
 		this.fields.pickup?.set_value(0);
 		this.fields.pickup?.$input?.prop('disabled', false);
 		this.fields.mode.set_value('Cash');

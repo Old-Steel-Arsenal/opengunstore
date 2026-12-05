@@ -1489,6 +1489,7 @@ class PendingDispositionsApp {
 		// (no round trip when the store has it off).
 		const cof = window.ffl && window.ffl.cardOnFile;
 		const saveOffer = cof ? await cof.offer(row.customer) : null;
+		const link = window.ffl && window.ffl.payLink && window.ffl.payLink.available() ? window.ffl.payLink : null;
 		const d = new frappe.ui.Dialog({
 			title: __('Record Payment — {0}', [row.sales_invoice]),
 			fields: [
@@ -1498,9 +1499,17 @@ class PendingDispositionsApp {
 				},
 				// Keyed entry (managers, payment page set up): the card number is typed on the
 				// card processor's payment page instead of the terminal.
+				// Payment link: the customer pays on the processor's page from an email.
+				...(link ? [
+					{ fieldtype: 'Check', fieldname: 'send_link', label: __('Send payment link'),
+						depends_on: "eval:doc.mode=='Credit Card' && !doc.charged_outside" },
+					{ fieldtype: 'Data', fieldname: 'link_email', label: __('Email'), options: 'Email',
+						depends_on: "eval:doc.mode=='Credit Card' && doc.send_link",
+						mandatory_depends_on: "eval:doc.mode=='Credit Card' && doc.send_link" },
+				] : []),
 				...(window.ffl && window.ffl.keyedCard && window.ffl.keyedCard.available()
 					? [Object.assign(window.ffl.keyedCard.field(), {
-						depends_on: "eval:doc.mode=='Credit Card' && !doc.charged_outside" })] : []),
+						depends_on: "eval:doc.mode=='Credit Card' && !doc.charged_outside && !doc.send_link" })] : []),
 				// Shared desk definition (ffl_core.bundle window.ffl.tenderReference):
 				// Zelle/ACH/Check/Money Order always need their reference; the card tender
 				// needs its approval code on a standalone terminal with the rule on,
@@ -1516,13 +1525,15 @@ class PendingDispositionsApp {
 					description: __('Outstanding: {0}', [format_currency(row.outstanding_amount)]),
 				},
 				...(saveOffer ? [Object.assign(cof.field(), {
-					depends_on: "eval:doc.mode=='Credit Card' && !doc.charged_outside && !doc.keyed" })] : []),
+					depends_on: "eval:doc.mode=='Credit Card' && !doc.charged_outside && !doc.keyed && !doc.send_link" })] : []),
 				{
 					// The day the money arrived, not the day it was typed in — a
 					// payment logged late books on its real date. The server owns
 					// the window (not before the invoice, never in the future).
 					fieldtype: 'Date', fieldname: 'received_on', label: __('Payment received on'),
-					default: frappe.datetime.get_today(), reqd: 1,
+					default: frappe.datetime.get_today(),
+					depends_on: "eval:!(doc.mode=='Credit Card' && doc.send_link)",
+					mandatory_depends_on: "eval:!(doc.mode=='Credit Card' && doc.send_link)",
 					description: __('Set it back if the money arrived on an earlier day.'),
 				},
 			],
@@ -1535,6 +1546,18 @@ class PendingDispositionsApp {
 				// charged on the Virtual Terminal → typed record below, never the A80.
 				const cardMop = window.ffl.switches.cardMop();
 				const card = frappe.boot && frappe.boot.ffl_card_processor;
+				if (link && v.mode === cardMop && v.send_link) {
+					d.hide();
+					try {
+						const out = await link.send(row.sales_invoice, flt(v.amount), v.link_email);
+						frappe.show_alert({ message: __('Payment link sent to {0}.', [frappe.utils.escape_html(out.email_to)]),
+							indicator: 'green' }, 7);
+						this._load();
+					} catch (e) {
+						d.show();
+					}
+					return;
+				}
 				if (v.mode === cardMop && Number(card && card.enabled)
 						&& !v.charged_outside && window.ffl && window.ffl.chargeSalesInvoice) {
 					const keyed = v.keyed ? 1 : 0;
@@ -1584,6 +1607,7 @@ class PendingDispositionsApp {
 		});
 		if (window.ffl && window.ffl.tenderReference) window.ffl.tenderReference.wire(d);
 		d.show();
+		if (link) link.recipient(row.sales_invoice).then((email) => { if (email) d.set_value('link_email', email); });
 	}
 
 	// Dispose — a deliberate second confirmation. Shows the customer,
