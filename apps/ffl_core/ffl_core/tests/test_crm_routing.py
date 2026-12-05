@@ -118,3 +118,58 @@ class TestRouting(RoutingCase):
 	def test_one_employee_listed_twice_is_refused(self):
 		with self.assertRaises(frappe.ValidationError):
 			_settings(crm_mail_handlers=[{"user": LANCE, "handles": "a"}, {"user": LANCE, "handles": "b"}])
+
+
+def explaining(context):
+	ASKED.append(context)
+	return {**(ANSWER[0] or {}), "reason": "About shipping."}
+
+
+class TestTryMail(RoutingCase):
+	def test_try_shows_the_pick_and_why_with_the_rows_on_screen_and_assigns_nothing(self):
+		from ffl_core.api import crm as api
+
+		self.table()
+		with hooks(routing.HOOK, []):
+			kept = _file(_raw("Try Sender <try-sender@example.org>", SALES))
+		self.queued_jobs.clear()   # not assigned: Try must leave it so
+		ANSWER[0] = {"user": TOM}
+		with hooks(routing.HOOK, [f"{HERE}.explaining"]):
+			out = api.try_mail_route(kept.name, frappe.as_json([{"user": TOM, "handles": "Shipping"},
+				{"user": "nobody-here@example.com", "handles": "x"}]))
+		self.assertEqual((out["user"], out["reason"], out["unclaimed"], out["answered"]), (TOM, "About shipping.", None, True))
+		self.assertEqual([s["user"] for s in ASKED[-1]["staff"]], [TOM], "an unknown user is left out")
+		self.assertIsNone(self.owner_of(kept))
+
+	def test_no_pick_names_who_would_get_it_and_the_saved_table_is_the_default(self):
+		from ffl_core.api import crm as api
+
+		self.table()
+		with hooks(routing.HOOK, []):
+			kept = _file(_raw("Try Two <try-two@example.org>", SALES))
+			self.run_jobs()
+			out = api.try_mail_route(kept.name)
+		self.assertEqual((out["user"], out["unclaimed"], out["answered"]), (None, JACK, False))
+		ANSWER[0] = {"user": None}
+		with hooks(routing.HOOK, [f"{HERE}.explaining"]):
+			out = api.try_mail_route(kept.name)
+		self.assertEqual((out["user"], out["unclaimed"], out["reason"]), (None, JACK, "About shipping."))
+		self.assertEqual([s["user"] for s in ASKED[-1]["staff"]], [LANCE, TOM])
+
+	def test_only_a_manager_tries_and_only_on_a_received_mail(self):
+		from ffl_core.api import crm as api
+
+		self.table()
+		with hooks(routing.HOOK, []):
+			kept = _file(_raw("Try Three <try-three@example.org>", SALES))
+		sent = frappe.get_doc({"doctype": "Communication", "communication_type": "Communication",
+			"communication_medium": "Email", "sent_or_received": "Sent", "subject": "x",
+			"content": "x"}).insert(ignore_permissions=True)
+		with self.assertRaises(frappe.ValidationError):
+			api.try_mail_route(sent.name)
+		frappe.set_user(LANCE)
+		try:
+			with self.assertRaises(frappe.PermissionError):
+				api.try_mail_route(kept.name)
+		finally:
+			frappe.set_user("Administrator")

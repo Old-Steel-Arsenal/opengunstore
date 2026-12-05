@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import frappe
 from frappe import _
-from frappe.utils import cint, flt
+from frappe.utils import cint, flt, get_fullname
 
 from ffl_core.crm import customer as deal_customer
 from ffl_core.crm import deals, holds, mail, pos_link_on, sell_requests
@@ -41,6 +41,50 @@ def open_deal(contact: str) -> str:
 		frappe.throw(_("This contact has no email address. Add one to the contact first."),
 			title=_("No email address"))
 	return deals.open_deal_for(contact, owner=frappe.session.user)
+
+
+TRY_STAFF_LIMIT = 50
+
+
+@frappe.whitelist(methods=["POST"])
+def try_mail_route(communication: str, staff: list | str | None = None) -> dict:
+	"""Whom a received customer mail would go to under Who handles what, without assigning anything: for a
+	manager trying the table (Lead Mail Settings › Try on a mail). The AI's call counts toward the day's limit.
+
+	Args:
+	    communication: A received mail's Communication name.
+	    staff: The table to try, ``[{"user", "handles"}]`` (a list, or that list as JSON), such as rows not saved
+	        yet; the saved table when left out. Disabled users are left out.
+
+	Returns:
+	    dict: {"user": the pick or None, "user_name", "reason": the provider's, "unclaimed": who gets it when
+	    there is no pick, "unclaimed_name", "answered": whether an AI answered (off or failed: no), "subject":
+	    what it saw}.
+	"""
+	from ffl_core.crm import routing
+
+	frappe.only_for(["System Manager", "Sales Manager"])
+	if not isinstance(communication, str) or not frappe.db.exists("Communication", communication):
+		frappe.throw(_("Pick a mail."))
+	c = frappe.db.get_value("Communication", communication, ["sent_or_received", "communication_medium"], as_dict=True)
+	if c.sent_or_received != "Received" or c.communication_medium != "Email":
+		frappe.throw(_("Pick a received mail."))
+	frappe.has_permission("Communication", "read", doc=communication, throw=True)
+	if staff in (None, ""):
+		rows = routing.handlers()
+	else:
+		staff = frappe.parse_json(staff) if isinstance(staff, str) else staff
+		if not isinstance(staff, list) or len(staff) > TRY_STAFF_LIMIT \
+				or not all(isinstance(r, dict) and isinstance(r.get("user"), str) for r in staff):
+			frappe.throw(_("Each row needs an employee."))
+		rows = [{"user": r["user"], "handles": str(r.get("handles") or "")} for r in staff
+			if frappe.db.get_value("User", r["user"], "enabled")]
+	if not rows:
+		frappe.throw(_("Add someone to Who handles what first."))
+	out = routing.try_mail(communication, rows)
+	out["user_name"] = get_fullname(out["user"]) if out["user"] else None
+	out["unclaimed_name"] = get_fullname(out["unclaimed"]) if out["unclaimed"] else None
+	return out
 
 
 @frappe.whitelist(methods=["POST"])
