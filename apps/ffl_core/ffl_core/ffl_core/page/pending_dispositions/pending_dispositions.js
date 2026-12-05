@@ -1607,7 +1607,15 @@ class PendingDispositionsApp {
 		});
 		if (window.ffl && window.ffl.tenderReference) window.ffl.tenderReference.wire(d);
 		d.show();
-		if (link) link.recipient(row.sales_invoice).then((email) => { if (email && !d.get_value('link_email')) d.set_value('link_email', email); });
+		if (link) {
+			const label = () => {
+				const v = d.get_values(true) || {};
+				d.get_primary_btn().text(v.mode === window.ffl.switches.cardMop() && v.send_link && !v.charged_outside
+					? __('Send link') : __('Record Payment'));
+			};
+			d.$wrapper.on('change', label);
+			link.recipient(row.sales_invoice).then((email) => { if (email && !d.get_value('link_email')) d.set_value('link_email', email); });
+		}
 	}
 
 	// Dispose — a deliberate second confirmation. Shows the customer,
