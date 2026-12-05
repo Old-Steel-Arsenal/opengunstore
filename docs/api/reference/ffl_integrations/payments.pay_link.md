@@ -21,7 +21,7 @@ from the processor, never from the redirect). Every invalid link gets the same e
 
 **Returns:** {"store_name", "invoice", "amount" (formatted), "state": open | paid | expired | void, "charge": "declined" when the link's latest card charge was, else ""}.
 
-<sub>`apps/ffl_integrations/ffl_integrations/payments/pay_link.py:363`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/payments/pay_link.py:402`</sub>
 
 ## `recipient`
 
@@ -37,7 +37,7 @@ Where a payment link for this invoice goes by default.
 
 **Returns:** {"email": the customer's address ("" when none is on file), "available": whether the store's card processor can take a payment link}.
 
-<sub>`apps/ffl_integrations/ffl_integrations/payments/pay_link.py:207`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/payments/pay_link.py:245`</sub>
 
 ## `send_payment_link`
 
@@ -47,9 +47,10 @@ Where a payment link for this invoice goes by default.
 
 Email the customer a link to pay a counter order by card on the processor's page.
 
-Creates and submits a Payment Request for the invoice (ERPNext sends the email). The links
+Creates and submits a Payment Request for the invoice; the store's email goes out right after. The links
 this invoice already has are read from the processor first, then cancelled, so the customer
-only ever holds one; while one of their pages may still take a card, nothing is sent. A typed address is also saved on a customer who has none.
+only ever holds one; while one of their pages may still take a card, nothing is sent. A typed
+address is also saved on a customer who has none, unless it is a staff member's.
 
 | arg | type | required | default | description |
 |---|---|---|---|---|
@@ -59,7 +60,7 @@ only ever holds one; while one of their pages may still take a card, nothing is 
 
 **Returns:** {"payment_request", "email_to", "amount", "expires"}.
 
-<sub>`apps/ffl_integrations/ffl_integrations/payments/pay_link.py:227`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/payments/pay_link.py:265`</sub>
 
 ## `start`
 
@@ -78,4 +79,4 @@ the charge this link already started.
 
 **Returns:** {"url": the processor's payment page} or {"state": paid | expired | void}.
 
-<sub>`apps/ffl_integrations/ffl_integrations/payments/pay_link.py:387`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/payments/pay_link.py:426`</sub>

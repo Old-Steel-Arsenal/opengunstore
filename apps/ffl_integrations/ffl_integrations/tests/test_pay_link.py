@@ -74,6 +74,10 @@ class PagePay(CardProcessor):
 		Gateway.calls.append(("cancel", handle))
 		return CardResult(status="CANCELED", raw={})
 
+	def void(self, unique_reference, reason=None):
+		Gateway.calls.append(("void", unique_reference))
+		return CardResult(status=APPROVED, unique_reference=f"V-{unique_reference}", raw={})
+
 
 def page_pay():
 	return PagePay()
@@ -111,7 +115,7 @@ class PayLink(BuildOrderMixin, FrappeTestCase):
 			frappe.db.set_value("Sales Invoice", si, "contact_email", email)
 		from erpnext.accounts.doctype.payment_request.payment_request import make_payment_request
 
-		# Muted: the email itself is ERPNext's (with the invoice PDF attached); what goes in it is
+		# Muted: the email (send_link_email, with the invoice PDF attached) is tested on its own; what goes in it is
 		# checked on the request. The address check runs unmuted (test_a_customer_without_email...).
 		return make_payment_request(dt="Sales Invoice", dn=si, submit_doc=1, return_doc=1,
 			**{"mute_email": 1, **kw})
@@ -444,3 +448,25 @@ class PayLink(BuildOrderMixin, FrappeTestCase):
 		doc.cancel()
 		self.assertEqual(frappe.db.get_value("Payment Request", out["payment_request"], "docstatus"), 2)
 		self.assertEqual(frappe.db.get_value("Sales Invoice", si, "docstatus"), 2)
+
+	def test_a_voided_link_charge_puts_the_request_back_at_once(self):
+		from ffl_integrations.payments import si_reversal
+
+		pr = self._request(self._invoice())
+		pay_link.start(self._token(pr))
+		Gateway.paid[self._row(pr, "instruction_id")] = flt(pr.grand_total)
+		pay_link.load(self._token(pr))
+		self.assertEqual(frappe.db.get_value("Payment Request", pr.name, "status"), "Paid")
+		with patch.object(api, "_check_refund_perm"):
+			si_reversal.void_sales_invoice_charge(self._row(pr, "name"), "test void")
+		self.assertEqual(frappe.db.get_value("Payment Request", pr.name, "status"), "Requested")
+
+	def test_an_order_is_not_cancelled_while_its_link_page_may_take_a_card(self):
+		si = self._invoice()
+		pr = self._request(si)
+		pay_link.start(self._token(pr))
+		doc = frappe.get_doc("Sales Invoice", si)
+		doc.flags.ignore_permissions = True
+		with self.assertRaises(frappe.ValidationError):
+			doc.cancel()
+		self.assertEqual(frappe.db.get_value("Payment Request", pr.name, "docstatus"), 1)
