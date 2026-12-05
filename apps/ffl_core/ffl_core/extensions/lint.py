@@ -228,12 +228,17 @@ def _read_version(init_py: Path) -> str:
 	return m.group(1) if m else ""
 
 
-def _has_upper_bound(spec: str) -> bool:
+def _requires_core_problem(spec: str) -> str:
+	"""Why ``spec`` is no usable range ("" = fine). The registry ignores `<` / `<=`
+	(registry.check_compat), so the range must name the lowest core it runs on."""
+	from packaging.specifiers import InvalidSpecifier, SpecifierSet
 	try:
-		from packaging.specifiers import SpecifierSet
-		return any(s.operator in ("<", "<=", "==", "~=", "===") for s in SpecifierSet(spec))
-	except Exception:
-		return bool(re.search(r"(<|==|~=)", spec))
+		ops = {s.operator for s in SpecifierSet(spec)}
+	except InvalidSpecifier:
+		return 'is not a PEP 440 range (e.g. ">=2.0.0")'
+	if not ops & {">=", ">", "==", "~=", "==="}:
+		return 'has no lower bound (e.g. ">=2.0.0")'
+	return ""
 
 
 def _core_version(dist: str) -> str | None:
@@ -372,8 +377,8 @@ def _rule_identity(root: Path, pkg: Path, hooks: dict[str, ast.AST], r: Report) 
 	rc = manifest.get("requires_core")
 	if not isinstance(rc, str) or not rc.strip():
 		r.add("manifest", "error", "requires_core is required (PEP 440 range against ffl_core)", hooks_path, line, root=root)
-	elif not _has_upper_bound(rc):
-		r.add("manifest", "error", f"requires_core {rc!r} has no upper bound (e.g. \">=1.0.0,<2\")", hooks_path, line, root=root)
+	elif problem := _requires_core_problem(rc):
+		r.add("manifest", "error", f"requires_core {rc!r} {problem}", hooks_path, line, root=root)
 	perms = manifest.get("permissions")
 	if not isinstance(perms, list):
 		r.add("manifest", "error", "permissions must be a list", hooks_path, line, root=root)
