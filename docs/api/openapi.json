@@ -8783,6 +8783,11 @@
                     "type": "integer",
                     "description": "1 when CRM's composer is open.",
                     "default": 0
+                  },
+                  "points": {
+                    "type": "string",
+                    "description": "What you want to say, in a few words (2000 characters at most): the extension writes the reply from them.",
+                    "default": ""
                   }
                 },
                 "required": [
@@ -9111,7 +9116,7 @@
           "ffl_core"
         ],
         "summary": "The Matches card of a Lead or Deal page: what the store has for this customer, priced as the",
-        "description": "register prices it now.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:705`",
+        "description": "register prices it now.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:707`",
         "operationId": "ffl_core.api.crm.matches_card",
         "responses": {
           "200": {
@@ -9164,7 +9169,7 @@
           "ffl_core"
         ],
         "summary": "The Memory card of a Lead or Deal page: what the customer told the store, and the record's summary.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:685`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:687`",
         "operationId": "ffl_core.api.crm.memory_card",
         "responses": {
           "200": {
@@ -9217,7 +9222,7 @@
           "ffl_core"
         ],
         "summary": "Clear memory: every row of the customer's memory you can see goes, and the summary of each of their",
-        "description": "leads and deals you may change. On a lead that became a deal, the deal's rights apply.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:802`",
+        "description": "leads and deals you may change. On a lead that became a deal, the deal's rights apply.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:804`",
         "operationId": "ffl_core.api.crm.memory_clear",
         "responses": {
           "200": {
@@ -9270,7 +9275,7 @@
           "ffl_core"
         ],
         "summary": "Edit memory: save what the customer's memory says. A new or changed row is yours and the AI leaves",
-        "description": "it alone.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:781`",
+        "description": "it alone.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:783`",
         "operationId": "ffl_core.api.crm.memory_save",
         "responses": {
           "200": {
@@ -9327,7 +9332,7 @@
           "ffl_core"
         ],
         "summary": "The customer message a row of the Memory card came from (its \"said\" link).",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:762`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:764`",
         "operationId": "ffl_core.api.crm.memory_source",
         "responses": {
           "200": {
@@ -9385,7 +9390,7 @@
           "ffl_core"
         ],
         "summary": "Update memory: have the extension read the record's latest customer messages now.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:821`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:823`",
         "operationId": "ffl_core.api.crm.memory_update_now",
         "responses": {
           "200": {
@@ -9438,7 +9443,7 @@
           "ffl_core"
         ],
         "summary": "Add a note for other staff to a Lead or Deal, from its Notes card. It is a CRM note: it is on the",
-        "description": "Notes tab too.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:742`",
+        "description": "Notes tab too.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:744`",
         "operationId": "ffl_core.api.crm.notes_add",
         "responses": {
           "200": {
@@ -9496,7 +9501,7 @@
           "ffl_core"
         ],
         "summary": "The Notes card of a Lead or Deal page: the notes staff left on it, pinned first, then newest first.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:724`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:726`",
         "operationId": "ffl_core.api.crm.notes_card",
         "responses": {
           "200": {
@@ -9719,7 +9724,7 @@
           "ffl_core"
         ],
         "summary": "The products Insert price offers on a Lead or Deal, most relevant first, at the register's price.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:643`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:645`",
         "operationId": "ffl_core.api.crm.price_options",
         "responses": {
           "200": {
@@ -9772,7 +9777,7 @@
           "ffl_core"
         ],
         "summary": "The line Insert price puts in the reply, priced now.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:660`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:662`",
         "operationId": "ffl_core.api.crm.price_text",
         "responses": {
           "200": {
@@ -9966,7 +9971,7 @@
           "ffl_core"
         ],
         "summary": "Your own reply queue: the customers on your CRM leads and deals who wait for an answer, longest first.",
-        "description": "The same rows as the daily reply list, for the records you own.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:839`",
+        "description": "The same rows as the daily reply list, for the records you own.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:841`",
         "operationId": "ffl_core.api.crm.reply_queue",
         "responses": {
           "200": {
