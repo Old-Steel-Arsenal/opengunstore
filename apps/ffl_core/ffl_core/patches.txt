@@ -109,3 +109,5 @@ ffl_core.patches.fill_received_mail_recipients
 ffl_core.patches.add_inventory_import_workspace_entry
 # Price Hub: the link in the Gun Shop workspace's Buying card.
 ffl_core.patches.add_price_hub_workspace_entry
+# Builder print formats (Sales Invoice Classic, ...) still on WeasyPrint move to PlutoPrint: the frozen generator ignores conditions and overlaps the letter head in a browser PDF.
+ffl_core.patches.builder_print_formats_off_weasyprint
