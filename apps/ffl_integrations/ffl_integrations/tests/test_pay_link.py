@@ -391,3 +391,25 @@ class PayLink(BuildOrderMixin, FrappeTestCase):
 			second = pay_link.send_payment_link(si, amount=30)
 		self.assertEqual(frappe.db.get_value("Payment Request", first["payment_request"], "docstatus"), 2)
 		self.assertEqual(second["amount"], 30.0)
+
+	def test_a_request_from_before_payment_links_is_replaced(self):
+		si = self._invoice()
+		old = self._request(si)
+		frappe.db.set_value("Payment Request", old.name, {"pay_link_hash": None, "payment_url": None,
+			"pay_link_expires": None})
+		with patch("erpnext.accounts.doctype.payment_request.payment_request.PaymentRequest.send_email"):
+			out = pay_link.send_payment_link(si, email=f"d-{frappe.generate_hash(length=6)}@example.com")
+		self.assertEqual(frappe.db.get_value("Payment Request", old.name, "docstatus"), 2)
+		self.assertEqual(frappe.db.get_value("Payment Request", out["payment_request"], "docstatus"), 1)
+
+	def test_a_typed_staff_address_is_used_but_never_saved_on_the_customer(self):
+		si = self._invoice("Pay Link Staff Test Buyer")
+		clerk = self._clerk()
+		frappe.db.set_value("Sales Invoice", si, {"owner": clerk, "contact_email": None,
+			"contact_person": None})
+		cust = frappe.db.get_value("Sales Invoice", si, "customer")
+		frappe.db.set_value("Customer", cust, "email_id", None)
+		with patch("erpnext.accounts.doctype.payment_request.payment_request.PaymentRequest.send_email"):
+			out = pay_link.send_payment_link(si, email=clerk)
+		self.assertEqual(out["email_to"], clerk)
+		self.assertFalse(frappe.db.get_value("Customer", cust, "email_id"))

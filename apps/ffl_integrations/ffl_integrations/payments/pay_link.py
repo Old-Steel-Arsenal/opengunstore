@@ -85,8 +85,10 @@ def on_validate(doc, method=None):
 		return
 	inv = frappe.db.get_value(SALES_INVOICE, doc.reference_name, ["owner", "customer_name"],
 		as_dict=True) or frappe._dict()
-	# ERPNext fills email_to with the invoice's owner when the invoice has no contact.
-	if not doc.email_to or doc.email_to == inv.owner:
+	# ERPNext fills email_to with the invoice's owner when the invoice has no contact. An
+	# address the sender typed (send_payment_link) stands, even when it is the owner's.
+	typed = bool(doc.flags.pay_link_typed)
+	if not typed and (not doc.email_to or doc.email_to == inv.owner):
 		doc.email_to = customer_email(doc.reference_name) or doc.email_to
 	if doc.get("_action") != "submit":
 		return
@@ -96,7 +98,8 @@ def on_validate(doc, method=None):
 	if not (p and p.supports_keyed_entry()):
 		frappe.throw(_("Payment links need a card processor with its payment page set up "
 			"(Settings → Payments)."))
-	if not (doc.mute_email or doc.flags.mute_email) and (not doc.email_to or doc.email_to == inv.owner):
+	if not (doc.mute_email or doc.flags.mute_email) and (
+			not doc.email_to or (not typed and doc.email_to == inv.owner)):
 		frappe.throw(_("{0} has no email address. Type one in, or add one to the customer."
 			).format(inv.customer_name or doc.party))
 	token = secrets.token_urlsafe(32)
@@ -169,7 +172,7 @@ def send_payment_link(sales_invoice: str, amount=None, email: str | None = None)
 	frappe.has_permission(SALES_INVOICE, "read", sales_invoice, throw=True)
 	# The links this invoice already has: record whatever their pages took before replacing them.
 	old = frappe.get_all(REQUEST, filters={"reference_doctype": SALES_INVOICE,
-		"reference_name": sales_invoice, "docstatus": 1, "pay_link_hash": ["is", "set"],
+		"reference_name": sales_invoice, "docstatus": 1, "payment_gateway": ["is", "not set"],
 		"status": ["in", ["Requested", "Partially Paid"]]}, pluck="name")
 	for name in old:
 		settle(name)
@@ -200,12 +203,14 @@ def send_payment_link(sales_invoice: str, amount=None, email: str | None = None)
 		pr.grand_total = amt
 		if email:
 			pr.email_to = email
+			pr.flags.pay_link_typed = True
 		pr.flags.ignore_permissions = True
 		if pr.is_new():
 			pr.insert()
 		pr.submit()
 	frappe.db.set_value(REQUEST, pr.name, "owner", user, update_modified=False)   # who sent it
-	if email and si.customer:
+	# A staff address (sending a test link to oneself) is never saved on the customer.
+	if email and si.customer and not frappe.db.exists("User", {"email": email}):
 		_remember_customer_email(si.customer, email)
 	return {"payment_request": pr.name, "email_to": pr.email_to, "amount": flt(pr.grand_total),
 		"expires": str(pr.pay_link_expires)}
