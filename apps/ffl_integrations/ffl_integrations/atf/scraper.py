@@ -18,6 +18,8 @@ import requests
 from bs4 import BeautifulSoup
 from frappe.utils import getdate
 
+from ffl_core.compliance.ffl_number import FFL_NUMBER_RE
+
 from ffl_integrations.atf.ez_check import EZCheckResult, EZCheckUnavailable
 
 
@@ -101,6 +103,17 @@ class ATFFormScraperProvider:
 		license_type = _license_type_from_number(ffl_number)
 
 		if expiry:
+			# The form is searched by region, district and sequence only, so the
+			# licence on the page may not be the one asked about: a submitted
+			# number whose county or type segment differs from the echoed one is
+			# not that licence. Segment 5 (the expiration code) is not identity.
+			# An echo that is missing or not a full number cannot be compared and
+			# changes nothing. Same rule as the Data Service's parser; unlike it,
+			# the answer keeps the submitted number, because the caller writes the
+			# result to the record of that name — the one the shipping gate reads.
+			echoed = _license_identity(_field(text, "License Number"))
+			if echoed is not None and echoed != _license_identity(ffl_number):
+				return EZCheckResult(ffl_number=ffl_number, found=False, status="NotFound")
 			return EZCheckResult(
 				ffl_number=ffl_number,
 				found=True,
@@ -130,6 +143,14 @@ def _parse_ffl(ffl_number: str) -> tuple[str, str, str]:
 	if len(parts) != 6:
 		raise EZCheckUnavailable(f"Malformed FFL number: {ffl_number!r}")
 	return parts[0], parts[1], parts[5]
+
+
+def _license_identity(value: str | None) -> tuple[str, ...] | None:
+	"""Every segment of a full hyphenated FFL number except segment 5 (the
+	expiration code, which changes on renewal), or None when ``value`` is not
+	one — so a masked or reformatted echo is never compared."""
+	match = FFL_NUMBER_RE.match((value or "").strip())
+	return match.group(1, 2, 3, 4, 6) if match else None
 
 
 # Known ATF EZ Check field labels — used as stop-markers so multi-word values
