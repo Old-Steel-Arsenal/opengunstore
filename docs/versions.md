@@ -6,7 +6,7 @@
 
 ## Version line
 
-- 0.1.0 is the first release of this repository; it continues an earlier, privately developed line (last release 1.15.1) with the same features and data. After it, plain semver: the release job tags a version only when it is above every tag in this repository. 1.0.0 follows 0.10.3.
+- 0.1.0 is the first release of this repository; it continues an earlier, privately developed line (last release 1.15.1) with the same features and data. After it, plain semver: the release job tags a version only when it is above every tag in this repository. 1.0.0 follows 0.10.3, and 2.0.0 follows 1.10.1.
 - This repository's 1.x tags and images are not the private line's: that line's 1.x releases live in its own archive repository and image package.
 - Extensions declare `requires_core` as `>=<lowest core they support>` ([Manifest](extensions/manifest.md)). From 2.0.0 the core ignores an upper bound (`<`, `<=`), so a major release pauses no extension; before 2.0.0 one was required, and a core older than 2.0.0 refuses to install a package without it.
 - Deploys pin a version tag, never `latest`.
