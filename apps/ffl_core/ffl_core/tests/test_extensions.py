@@ -80,6 +80,14 @@ class TestCompat(FrappeTestCase):
 			self.assertTrue(registry.check_compat(">=0.1.0,<2", core)[0], core)
 		self.assertFalse(registry.check_compat(">=1.15.1,<2", "0.1.0")[0])   # an old range stops at the restart
 
+	def test_an_upper_bound_never_pauses_an_extension(self):
+		# 2.0.0: extensions written for the 1.x line as ">=…,<2" keep running; only the lower bound counts
+		for rc in (">=1.3.3,<2", ">=0.1.0,<=1.10.1", ">=0.9.0"):
+			self.assertEqual(registry.check_compat(rc, "2.0.0"), (True, ""), rc)
+		self.assertFalse(registry.check_compat(">=2.1.0,<3", "2.0.0")[0])
+		self.assertFalse(registry.check_compat("==1.10.1", "2.0.0")[0])        # an exact pin still holds
+		self.assertFalse(registry.check_compat("~=1.10", "2.0.0")[0])
+
 	def test_gate_audit_recognises_require_enabled_only_with_roles(self):
 		from ffl_core.gate_audit import _is_gate
 		self.assertIn("require_enabled(", DEFAULT_GATE_PATTERNS)

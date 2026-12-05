@@ -119,7 +119,12 @@ def version_of(app: str, manifest: dict) -> str:
 
 
 def check_compat(requires_core: str | None, core: str | None = None) -> tuple[bool, str]:
-	"""(compatible, reason). No range declared counts as compatible — lint's job, not ours."""
+	"""(compatible, reason). No range declared counts as compatible — lint's job, not ours.
+
+	Only the lower bound counts: a `<` / `<=` clause is ignored, so a core release never
+	pauses an extension for being newer than the extension expected (2.0.0 would otherwise
+	pause every extension written for the 1.x line as ``>=…,<2``). An exact pin (`==`, `~=`,
+	`===`) still holds."""
 	if not requires_core:
 		return True, ""
 	from packaging.specifiers import InvalidSpecifier, SpecifierSet
@@ -127,7 +132,7 @@ def check_compat(requires_core: str | None, core: str | None = None) -> tuple[bo
 
 	core = core or core_version()
 	try:
-		spec = SpecifierSet(str(requires_core))
+		spec = SpecifierSet(",".join(str(s) for s in SpecifierSet(str(requires_core)) if s.operator not in ("<", "<=")))
 		# A store on 1.1.0-beta.1 has the 1.1 SDK: compare the base release,
 		# otherwise every ">=1.1.0" extension is locked out for the whole beta
 		# (PEP 440 orders 1.1.0b1 below 1.1.0).

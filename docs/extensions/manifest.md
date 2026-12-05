@@ -19,7 +19,7 @@ gunshop_extension = {
     "publisher": "Acme Software LLC",
     "publisher_id": "acme",
     "version": "1.2.0",
-    "requires_core": ">=1.0.0,<2",
+    "requires_core": ">=1.0.0",
     "requires_extensions": {},
     "permissions": ["doc_events:Sales Invoice", "custom_fields:Customer", "pos_ui", "scheduler",
                     "network:api.acme.example"],
@@ -36,7 +36,7 @@ gunshop_extension = {
 | `id` | yes | str | Equals `app_name`, the package folder and `[project].name` in `pyproject.toml`. `<vendor>_<name>`: regex `^[a-z][a-z0-9]{1,11}_[a-z][a-z0-9_]*$`. Must not collide with an extension already on the server. | lint; upload |
 | `title` | yes | str | Equals `app_title`, at most 30 characters. `modules.txt` holds exactly this one line. | lint |
 | `version` | yes | str | Equals `__version__ = "…"` in `<id>/__init__.py`. Write `x.y.z` or `x.y.z-beta.N` (PEP 440 readable; the release-note file name follows it). An upgrade must be strictly higher. | lint; upload |
-| `requires_core` | yes | str | PEP 440 range against `ffl_core`'s version, with an upper bound (`<`, `<=`, `==`, `~=` or `===`). On the 1.x line write `>=<lowest 1.x you tested>,<2`. A beta core is compared by its base release (`1.1.0-beta.1` satisfies `>=1.1.0`). Outside the range the extension is paused, not removed. | lint (bound); registry (range) |
+| `requires_core` | yes | str | PEP 440 range against `ffl_core`'s version: write `>=<lowest core you tested>`. Only the lower bound counts: a `<` or `<=` clause is ignored, so a newer core never pauses an extension (an exact pin, `==`, `~=` or `===`, still holds: `~=2.0` is how to stop at the next major). A core before 2.0.0 requires an upper bound: to support one, add `,<2`, which 2.0.0 and later ignore. A beta core is compared by its base release (`1.1.0-beta.1` satisfies `>=1.1.0`). Below the range the extension is paused, not removed. | lint (parses, has a lower bound); registry (range) |
 | `permissions` | yes | list[str] | What the code does, shown as chips on the review card ([below](#permissions)). Must cover everything the lint derives from the code. | lint |
 | `publisher` | no | str | Shown on the card. | — |
 | `publisher_id` | no | str | Your vendor (`make ext-new` writes the id's vendor part). `osa` is the maintainers' (required for `first_party`). The update source offers updates only for extensions whose `publisher_id` matches it. | lint (`first_party`) |
