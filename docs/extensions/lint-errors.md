@@ -44,6 +44,8 @@ Columns: level, rule, `path:line`, message. `WARN` findings are shown on the rev
 | `__init__.py must contain __version__ = "x.y.z"` | Double quotes, at the start of a line. |
 | `manifest version '<x>' != __version__ '<y>'` | Bump both together. |
 | `requires_core is required (PEP 440 range against ffl_core)` | Add it: `">=1.0.0"`. |
+| `requires_core '<x>' is not a PEP 440 range (e.g. ">=2.0.0")` | Write a comma-separated range: `">=2.0.0"`. |
+| `requires_core '<x>' has no lower bound (e.g. ">=2.0.0")` | Name the lowest core you tested: `">=2.0.0"`. An upper bound alone is ignored. |
 | `permissions must be a list` / `unknown permission '<x>'` | Use only the values in [Permissions](manifest.md#permissions); DocType names letters, digits and spaces; hosts lowercase. |
 | `modules.txt must hold exactly one line equal to the title '<title>'` | One line, the exact `app_title`. |
 | `fixtures/custom_field.json is not valid JSON` | Fix the file (re-export it). |

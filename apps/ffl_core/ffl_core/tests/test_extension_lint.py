@@ -98,10 +98,19 @@ class Identity(Fixture):
 		self.assertTrue(any("__version__" in m for m in msgs), msgs)
 
 	def test_requires_core_needs_no_upper_bound(self):
+		original = self.hooks()
 		for rc in ('">=0.1.0"', '">=0.1.0,<2"'):
-			self.write_hooks(self.hooks().replace('">=0.1.0"', rc))
+			self.write_hooks(original.replace('">=0.1.0"', rc))
 			msgs = [f.message for f in self.lint().errors]
 			self.assertFalse(any("requires_core" in m for m in msgs), (rc, msgs))
+
+	def test_requires_core_must_parse_and_name_a_lowest_core(self):
+		original = self.hooks()
+		for rc, why in (('"latest"', "not a PEP 440 range"), ('">=1.0.0 <2"', "not a PEP 440 range"),
+				('"<2"', "no lower bound"), ('"!=1.0.0"', "no lower bound")):
+			self.write_hooks(original.replace('">=0.1.0"', rc))
+			msgs = [f.message for f in self.lint().errors]
+			self.assertTrue(any("requires_core" in m and why in m for m in msgs), (rc, msgs))
 
 	def test_bad_id_and_title_and_modules(self):
 		bad = self.tmp / "hello"
