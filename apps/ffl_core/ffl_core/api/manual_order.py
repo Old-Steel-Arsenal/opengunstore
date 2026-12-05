@@ -3459,6 +3459,11 @@ def update_order(sales_invoice: str, payload, refund_mode: str | None = None,
 		frappe.flags.ffl_suppress_sale_receipt = _prev_suppress
 		frappe.flags.ffl_carried_distributor_lines = _prev_carried
 	new_si = frappe.get_doc("Sales Invoice", created["sales_invoice"])
+	# A receipt the order still owed follows it to the same buyer (receipts.py).
+	if not customer_changed:
+		from ffl_core.receipts import carry_due
+
+		carry_due(si.name, new_si.name)
 
 	# 3) The purchases follow the order: every distributor order that survived the
 	# cancel now belongs to the rebuilt invoice (the same re-point an amend does).
