@@ -367,15 +367,10 @@ DEAL_REPLY_SCRIPT = "OpenGunstore: Deal reply"
 _REPLY_SCRIPT_TEMPLATE = """class %(cls)s {
 	onLoad() {
 		if (this.doc.__newDocument) return
-		call("ffl_core.api.crm.reply_draft_ready", { doctype: "%(dt)s", name: this.doc.name })
-			.then((shown) => {
-				const add = []
-				if (shown.ready) add.push({ label: shown.draft_ready ? __("Draft ready") : __("Draft reply"),
-					onClick: () => this.fflDraftReply() })
-				if (shown.insert_price) add.push({ label: __("Insert price"), onClick: () => this.fflInsertPrice() })
-				this.actions.unshift(...add)
-			})
-			.catch((e) => console.warn("[OpenGunstore] reply buttons", e))
+		// This page at once: until its answer comes, the composer shows none of the buttons.
+		this.fflDraftOn = this.fflPriceOn = false
+		this.fflWatchComposer()
+		this.fflRefreshShown().catch((e) => console.warn("[OpenGunstore] reply buttons", e))
 		this.fflLoadMemory()
 		// The deal script's Hold gun asks for it again after a hold (one page, two scripts).
 		window.fflLoadMatches = () => this.fflLoadMatches()
@@ -537,18 +532,97 @@ _REPLY_SCRIPT_TEMPLATE = """class %(cls)s {
 		})
 		return at
 	}
-	async fflDraftReply() {
-		if (this.fflDrafting) return
+	async fflRefreshShown() {
+		const shown = await call("ffl_core.api.crm.reply_draft_ready", { doctype: "%(dt)s", name: this.doc.name })
+		this.fflDraftOn = !!shown.ready
+		this.fflPriceOn = !!shown.insert_price
+		this.fflDraftReady = !!shown.draft_ready   // one written when the mail arrived: Write with the box empty takes it
+		// Insert price stays at the top of the page; Draft reply sits in the composer.
+		const at = this.actions.findIndex((a) => a.fflPrice)
+		if (at > -1) this.actions.splice(at, 1)
+		if (this.fflPriceOn) this.actions.unshift({ label: __("Insert price"), fflPrice: true, onClick: () => this.fflInsertPrice() })
+		window.fflPlaceComposerButtons?.()
+	}
+	fflWatchComposer() {
+		// Draft reply sits in CRM's mail composer, left of Discard. The composer comes and
+		// goes, so one observer for the tab's life puts them in each time. They act on the page last opened,
+		// and only while the address bar is still on it.
+		window.fflDraftPage = this
+		const place = () => {
+			let page = window.fflDraftPage
+			if (page && decodeURIComponent(window.location.pathname).split("/").pop() !== page.doc.name) page = null
+			const want = [page?.fflDraftOn && ["draft", page.fflDraftReady ? __("Draft ready") : __("Draft reply"), () => window.fflDraftPage?.fflAskPoints()]].filter(Boolean)
+			const kinds = want.map((w) => w[1]).join("|")
+			window.document.querySelectorAll("[data-ffl-composer]").forEach((b) => { if (b.dataset.fflComposer !== kinds) b.remove() })
+			if (!want.length || !window.document.querySelector(".ProseMirror")) return
+			for (const discard of window.document.querySelectorAll("button")) {
+				if (discard.textContent.trim() !== __("Discard") || discard.parentElement.querySelector("[data-ffl-composer]")) continue
+				if (!page.fflIsMailEditor(discard)) continue
+				// CRM's button group may shrink, and our buttons would then run over the format bar: it keeps its
+				// width and the format bar (which scrolls) gives way.
+				discard.parentElement.style.flexShrink = "0"
+				for (const [kind, label, onClick] of want) {
+					const button = window.document.createElement("button")
+					button.type = "button"
+					button.className = discard.className
+					button.style.whiteSpace = "nowrap"
+					button.dataset.fflComposer = kinds
+					button.dataset.fflAction = kind
+					button.textContent = label
+					button.addEventListener("click", (ev) => { ev.preventDefault(); onClick() })
+					discard.before(button)
+				}
+			}
+		}
+		window.fflPlaceComposerButtons = place
+		place()
+		if (window.fflComposerWatched) return
+		window.fflComposerWatched = true
+		let queued = false
+		new MutationObserver(() => {
+			if (queued) return
+			queued = true
+			requestAnimationFrame(() => { queued = false; place() })
+		}).observe(window.document.body, { childList: true, subtree: true })
+	}
+	fflIsMailEditor(discard) {
+		// The mail composer, not the comment box: its editor's paragraphs take a class (as fflComposer).
+		let box = discard.parentElement
+		while (box && !box.querySelector(".ProseMirror")) box = box.parentElement
+		const editor = box?.querySelector(".ProseMirror")?.editor
+		return !!(editor && "class" in (editor.schema.nodes.paragraph?.spec?.attrs || {}))
+	}
+	async fflAskPoints() {
+		try {
+			await this.fflRefreshShown()   // a draft that arrived, or one that no longer holds, since the page opened
+		} catch (e) {
+			// asked with what the page has
+		}
+		formDialog({
+			title: __("Draft reply"),
+			fields: [{ fieldname: "points", fieldtype: "Small Text", label: "" }],
+			submitLabel: __("Write"),
+			onSubmit: async (data) => {
+				const points = (data.points || "").trim()
+				if (!points && !this.fflDraftReady) throw new Error(__("Write what you want to say."))
+				try {
+					await this.fflDraftReply(points)
+				} catch (e) {
+					throw new Error(this.fflMessage(e))
+				}
+			},
+		})
+	}
+	async fflDraftReply(points) {
+		if (this.fflDrafting) throw new Error(__("Already drafting."))
 		this.fflDrafting = true
-		const waiting = toast.loading(__("Drafting…"))
 		try {
 			const open = this.fflComposer()
 			const quote = open && this.fflQuoteAt(open)
 			const draft = await call("ffl_core.api.crm.draft_reply", {
-				doctype: "%(dt)s", name: this.doc.name, composer: open ? 1 : 0,
+				doctype: "%(dt)s", name: this.doc.name, composer: open ? 1 : 0, points,
 				quote_text: quote ? quote.text.replace(/\\s+/g, " ").trim().slice(0, 1000) : "",
 			})
-			toast.dismiss(waiting)
 			const editor = this.fflComposer()
 			if (editor && draft.native_ok) {
 				const at = this.fflQuoteAt(editor)
@@ -559,11 +633,9 @@ _REPLY_SCRIPT_TEMPLATE = """class %(cls)s {
 			} else {
 				this.fflReplyDialog(draft)
 			}
-		} catch (e) {
-			toast.dismiss(waiting)
-			toast.error(this.fflMessage(e))
 		} finally {
 			this.fflDrafting = false
+			this.fflRefreshShown().catch(() => {})
 		}
 	}
 	fflReplyDialog(draft) {
@@ -660,8 +732,24 @@ _DEAL_CLOSE_JS = """class CRMDeal {
 			.catch((e) => toast.error(e.messages?.[0] || e.message || __("Something went wrong.")))
 	}
 }""" % {"done": DONE}
+# Close on the selected rows of a deal list (Conversations, Inbox, My conversations): close_deals.
+DEAL_LIST_CLOSE_SCRIPT = "OpenGunstore: Deal list close"
+_DEAL_LIST_CLOSE_JS = """function setupList() {
+	return { bulk_actions: [{ label: __("Close"), onClick: async ({ list, selections, unselectAll, call, toast }) => {
+		try {
+			const done = await call("ffl_core.api.crm.close_deals", { names: Array.from(selections) })
+			unselectAll()
+			list?.reload()
+			if (done.skipped.length) toast.warning(__("{0} closed, {1} not: {2}", [done.closed, done.skipped.length,
+				done.skipped.map((s) => s.reason).join(" ")]))
+			else toast.success(__("{0} closed", [done.closed]))
+		} catch (e) {
+			toast.error(e?.messages?.[0] || e?.message || __("Something went wrong."))
+		}
+	} }] }
+}"""
 REPLY_SCRIPTS = {LEAD_SCRIPT: (LEAD, reply_script_js(LEAD)), DEAL_REPLY_SCRIPT: (DEAL, reply_script_js(DEAL)),
-	DEAL_CLOSE_SCRIPT: (DEAL, _DEAL_CLOSE_JS)}
+	DEAL_CLOSE_SCRIPT: (DEAL, _DEAL_CLOSE_JS), DEAL_LIST_CLOSE_SCRIPT: (DEAL, _DEAL_LIST_CLOSE_JS, "List")}
 # Where the card sits on the Deal page: after Contacts, as CRM places its own Lost Reason section.
 SIDE_PANEL = f"{DEAL}-Side Panel"
 CARD_SECTION = "ffl_customer_section"
@@ -1345,10 +1433,10 @@ def ensure_reply_scripts() -> None:
 	what ``reply_draft_ready`` answers (an extension drafting, the POS link on)."""
 	if not frappe.db.exists("DocType", "CRM Form Script"):
 		return
-	for name, (doctype, script) in REPLY_SCRIPTS.items():
+	for name, (doctype, script, *view) in REPLY_SCRIPTS.items():
 		want = {"script": script, "enabled": 1}
 		if not frappe.db.exists("CRM Form Script", name):
-			frappe.get_doc({"doctype": "CRM Form Script", "name": name, "dt": doctype, "view": "Form", **want}
+			frappe.get_doc({"doctype": "CRM Form Script", "name": name, "dt": doctype, "view": (view or ["Form"])[0], **want}
 				).insert(ignore_permissions=True)
 		elif frappe.db.get_value("CRM Form Script", name, list(want), as_dict=True) != want:
 			frappe.db.set_value("CRM Form Script", name, want)

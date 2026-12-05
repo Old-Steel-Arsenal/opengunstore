@@ -114,9 +114,9 @@ OPEN_TYPES = ["Open", "Ongoing"]
 
 def assign_unclaimed() -> list[tuple[str, str]]:
 	"""Cron, every 10 minutes: a customer waiting :data:`CLAIM_HOURS` hours on a deal or lead nobody owns
-	goes to Lead Mail Settings › Unclaimed after 2 hours go to, who is told as on any assignment. Nobody
-	set (or a disabled user): nothing. Returns the (doctype, name) assigned."""
-	from frappe.desk.form.assign_to import _add as assign
+	goes to Lead Mail Settings › Unclaimed mail goes to, who is told as on any assignment. Nobody
+	set (or a disabled user): nothing. With Who handles what filled in, mail is assigned as it
+	arrives (``crm.routing``); this catches what that missed. Returns the (doctype, name) assigned."""
 	from frappe.utils import add_to_date, now_datetime
 
 	if not installed():
@@ -137,16 +137,25 @@ def assign_unclaimed() -> list[tuple[str, str]]:
 			"communication_status": "Open", "awaiting_reply_since": ["<=", cutoff], **extra},
 			pluck="name", order_by="awaiting_reply_since asc", limit=50)
 		for name in names:
-			frappe.db.savepoint(_SAVEPOINT)
-			try:
-				# CRM's ToDo hook makes the assignee the owner, as when a manager assigns in CRM.
-				assign({"assign_to": [user], "doctype": doctype, "name": name,
-					"description": "Waiting for a reply and unclaimed"}, ignore_permissions=True)
-				if not frappe.db.get_value(doctype, name, field):
-					frappe.db.set_value(doctype, name, field, user, update_modified=False)
+			if give(doctype, name, user, "Waiting for a reply and unclaimed"):
 				done.append((doctype, name))
-			except Exception:
-				frappe.db.rollback(save_point=_SAVEPOINT)
-				frappe.log_error(title=f"[{TITLE}] Unclaimed record not assigned: {doctype} {name}",
-					message=frappe.get_traceback())
 	return done
+
+
+def give(doctype: str, name: str, user: str, why: str) -> bool:
+	"""Assign the record to *user*, who is told as on any assignment, and make them its owner. Never raises: a
+	failure is rolled back to its own savepoint and logged. Returns whether it was assigned."""
+	from frappe.desk.form.assign_to import _add as assign
+
+	frappe.db.savepoint(_SAVEPOINT)
+	try:
+		# CRM's ToDo hook makes the assignee the owner, as when a manager assigns in CRM.
+		assign({"assign_to": [user], "doctype": doctype, "name": name, "description": why}, ignore_permissions=True)
+		field = OWNER_FIELD[doctype]
+		if not frappe.db.get_value(doctype, name, field):
+			frappe.db.set_value(doctype, name, field, user, update_modified=False)
+		return True
+	except Exception:
+		frappe.db.rollback(save_point=_SAVEPOINT)
+		frappe.log_error(title=f"[{TITLE}] Record not assigned: {doctype} {name}", message=frappe.get_traceback())
+		return False

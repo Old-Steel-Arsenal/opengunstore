@@ -55,6 +55,44 @@ def close_deal(deal: str) -> str:
 	    str: The deal's stage now. Refused for a deal already Won or Lost.
 	"""
 	frappe.only_for(CRM_ROLES)
+	return _close(deal)
+
+
+CLOSE_LIMIT = 500   # lazy: one request closes at most this many; upgrade path: a background job past it
+
+
+@frappe.whitelist(methods=["POST"])
+def close_deals(names: list | str) -> dict:
+	"""Close several deals' conversations at once, as :func:`close_deal` closes one (the conversation list's
+	Close on the selected rows). A deal that cannot be closed is passed over; the others are closed.
+
+	Args:
+	    names: The CRM Deals' names (a list, or that list as JSON).
+
+	Returns:
+	    dict: {"closed": how many are Done now, "skipped": [{"name", "reason"}] for each one passed over}.
+	"""
+	frappe.only_for(CRM_ROLES)
+	names = frappe.parse_json(names) if isinstance(names, str) else names
+	if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
+		frappe.throw(_("Pick the conversations to close."))
+	names = list(dict.fromkeys(names))
+	if len(names) > CLOSE_LIMIT:
+		frappe.throw(_("Close at most {0} conversations at a time.").format(CLOSE_LIMIT))
+	closed, skipped = 0, []
+	for name in names:
+		frappe.db.savepoint("ffl_close_deal")
+		try:
+			_close(name)
+			closed += 1
+		except (frappe.ValidationError, frappe.PermissionError) as e:
+			frappe.db.rollback(save_point="ffl_close_deal")
+			frappe.clear_messages()
+			skipped.append({"name": name, "reason": str(e) or e.__class__.__name__})
+	return {"closed": closed, "skipped": skipped}
+
+
+def _close(deal: str) -> str:
 	if not isinstance(deal, str) or not frappe.db.exists(deals.DEAL, deal):
 		frappe.throw(_("This deal no longer exists."), frappe.DoesNotExistError)
 	doc = frappe.get_doc(deals.DEAL, deal)
@@ -616,7 +654,7 @@ def reply_draft_ready(doctype: str, name: str) -> dict:
 
 
 @frappe.whitelist(methods=["POST"])
-def draft_reply(doctype: str, name: str, quote_text: str = "", composer: int = 0) -> dict:
+def draft_reply(doctype: str, name: str, quote_text: str = "", composer: int = 0, points: str = "") -> dict:
 	"""A draft reply to the customer's message, written by an extension, or the one it wrote when the mail
 	arrived while that still holds. Nothing is sent or saved.
 
@@ -625,6 +663,8 @@ def draft_reply(doctype: str, name: str, quote_text: str = "", composer: int = 0
 	    name: The record's name.
 	    quote_text: The text of the quote in CRM's open composer (the mail Reply was clicked on), if any.
 	    composer: 1 when CRM's composer is open.
+	    points: What you want to say, in a few words (2000 characters at most): the extension writes the
+	        reply from them.
 
 	Returns:
 	    dict: {"native_ok": 1 when the draft goes into that composer, "to", "subject", "sender",
@@ -636,7 +676,7 @@ def draft_reply(doctype: str, name: str, quote_text: str = "", composer: int = 0
 	from ffl_core.crm import reply_draft
 
 	frappe.only_for(CRM_ROLES)
-	return reply_draft.draft(doctype, name, quote_text=quote_text or "")
+	return reply_draft.draft(doctype, name, quote_text=quote_text or "", points=points or "")
 
 
 @frappe.whitelist()

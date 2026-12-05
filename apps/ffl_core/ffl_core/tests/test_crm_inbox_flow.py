@@ -17,6 +17,7 @@ from ffl_core.tests.test_crm_team_mail import (
 
 OWNER = "crm-inbox-owner@example.com"
 JACK = "crm-inbox-default@example.com"
+CLERK_CLOSE = "crm-inbox-clerk@example.com"
 _uid = [500]
 
 
@@ -127,6 +128,38 @@ class TestClose(TeamMailCase):
 		self.assertLess(names.index("Quoted"), names.index(deals.DONE))
 		self.assertLess(names.index(deals.DONE), names.index("Won"))
 		self.assertEqual(frappe.db.get_value(setup.STATUS, deals.DONE, "type"), deals.DONE_TYPE)
+
+	def test_close_on_the_selected_rows_closes_each_and_passes_over_what_it_cannot(self):
+		other = _deal_of(_customer_contact("close-me-too@example.org"), owner=OWNER, status="Talking")
+		won = _deal_of(_customer_contact("already-won@example.org"), owner=OWNER, status="Talking")
+		frappe.db.set_value("CRM Deal", won, "status", "Won")
+		frappe.set_user(OWNER)
+		try:
+			done = crm_api.close_deals(frappe.as_json([self.deal, other, won, self.deal, "CRM-DEAL-NONE"]))
+		finally:
+			frappe.set_user("Administrator")
+		self.assertEqual(done["closed"], 2)
+		self.assertEqual([s["name"] for s in done["skipped"]], [won, "CRM-DEAL-NONE"])
+		self.assertEqual([frappe.db.get_value("CRM Deal", d, "status") for d in (self.deal, other, won)],
+			[deals.DONE, deals.DONE, "Won"])
+
+	def test_close_on_rows_is_refused_past_the_limit_and_on_a_deal_one_may_not_change(self):
+		with self.assertRaises(frappe.ValidationError):
+			crm_api.close_deals([f"CRM-DEAL-{i}" for i in range(crm_api.CLOSE_LIMIT + 1)])
+		user(CLERK_CLOSE, "Sales User")
+		frappe.set_user(CLERK_CLOSE)
+		try:
+			done = crm_api.close_deals([self.deal])
+		finally:
+			frappe.set_user("Administrator")
+		self.assertEqual(done["closed"], 0)
+		self.assertEqual(frappe.db.get_value("CRM Deal", self.deal, "status"), "Talking")
+
+	def test_close_is_offered_on_the_deal_lists(self):
+		script = frappe.db.get_value("CRM Form Script", setup.DEAL_LIST_CLOSE_SCRIPT, ["dt", "view", "enabled", "script"],
+			as_dict=True)
+		self.assertEqual((script.dt, script.view, script.enabled), ("CRM Deal", "List", 1))
+		self.assertIn("ffl_core.api.crm.close_deals", script.script)
 
 	def test_the_close_button_is_on_the_deal_page(self):
 		script = frappe.db.get_value("CRM Form Script", setup.DEAL_CLOSE_SCRIPT, ["dt", "enabled", "script"], as_dict=True)
