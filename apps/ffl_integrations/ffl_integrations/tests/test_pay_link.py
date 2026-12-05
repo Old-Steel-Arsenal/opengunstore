@@ -424,6 +424,7 @@ class PayLink(BuildOrderMixin, FrappeTestCase):
 		with patch("frappe.sendmail") as mail, patch("frappe.attach_print", return_value={}):
 			pay_link.send_link_email(pr.name)
 		kw = mail.call_args.kwargs
+		mail.return_value.send.assert_called_once()        # sent now, not at the next flush
 		self.assertEqual(kw["recipients"], [to])
 		self.assertIn(pr.payment_url, kw["message"])
 		self.assertIn(si, kw["message"])

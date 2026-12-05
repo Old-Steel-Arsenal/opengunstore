@@ -125,7 +125,7 @@ def _queue_link_email(payment_request: str) -> None:
 
 def send_link_email(payment_request: str) -> None:
 	"""The store's payment link email, with the invoice attached (rendered when it is sent,
-	like the receipts in ffl_core.receipts)."""
+	like the receipts in ffl_core.receipts). Runs as a background job."""
 	from ffl_core.receipts import _RECEIPT_PRINT_FORMAT
 
 	pr = frappe.get_doc(REQUEST, payment_request)
@@ -135,7 +135,7 @@ def send_link_email(payment_request: str) -> None:
 	amount = fmt_money(pr.grand_total, currency=pr.currency)
 	esc = frappe.utils.escape_html
 	hello = _("Hello {0},").format(esc(pr.party_name)) if pr.party_name else _("Hello,")
-	frappe.sendmail(
+	q = frappe.sendmail(
 		recipients=[pr.email_to],
 		subject=_("Payment request from {0}: {1}").format(brand, amount),
 		message=(f"<p>{hello}</p>"
@@ -150,6 +150,11 @@ def send_link_email(payment_request: str) -> None:
 			print_format=_RECEIPT_PRINT_FORMAT[SALES_INVOICE])],
 		now=False,
 	)
+	# Out now, not at the next queue flush (every few minutes, and never for a mail younger than
+	# ten seconds). send() commits the queued mail before it claims it; a failure stays queued
+	# and the flush retries it.
+	if q:
+		q.send()
 
 
 # ------------------------------------------------------------------ sending from the counter

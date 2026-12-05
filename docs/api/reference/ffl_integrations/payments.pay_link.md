@@ -21,7 +21,7 @@ from the processor, never from the redirect). Every invalid link gets the same e
 
 **Returns:** {"store_name", "invoice", "amount" (formatted), "state": open | paid | expired | void, "charge": "declined" when the link's latest card charge was, else ""}.
 
-<sub>`apps/ffl_integrations/ffl_integrations/payments/pay_link.py:331`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/payments/pay_link.py:336`</sub>
 
 ## `recipient`
 
@@ -37,7 +37,7 @@ Where a payment link for this invoice goes by default.
 
 **Returns:** {"email": the customer's address ("" when none is on file), "available": whether the store's card processor can take a payment link}.
 
-<sub>`apps/ffl_integrations/ffl_integrations/payments/pay_link.py:175`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/payments/pay_link.py:180`</sub>
 
 ## `send_payment_link`
 
@@ -59,7 +59,7 @@ only ever holds one; while one of their pages may still take a card, nothing is 
 
 **Returns:** {"payment_request", "email_to", "amount", "expires"}.
 
-<sub>`apps/ffl_integrations/ffl_integrations/payments/pay_link.py:195`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/payments/pay_link.py:200`</sub>
 
 ## `start`
 
@@ -78,4 +78,4 @@ the charge this link already started.
 
 **Returns:** {"url": the processor's payment page} or {"state": paid | expired | void}.
 
-<sub>`apps/ffl_integrations/ffl_integrations/payments/pay_link.py:355`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/payments/pay_link.py:360`</sub>
