@@ -555,10 +555,14 @@ _REPLY_SCRIPT_TEMPLATE = """class %(cls)s {
 			for (const discard of window.document.querySelectorAll("button")) {
 				if (discard.textContent.trim() !== __("Discard") || discard.parentElement.querySelector("[data-ffl-composer]")) continue
 				if (!page.fflIsMailEditor(discard)) continue
+				// CRM's button group may shrink, and our buttons would then run over the format bar: it keeps its
+				// width and the format bar (which scrolls) gives way.
+				discard.parentElement.style.flexShrink = "0"
 				for (const [kind, label, onClick] of want) {
 					const button = window.document.createElement("button")
 					button.type = "button"
 					button.className = discard.className
+					button.style.whiteSpace = "nowrap"
 					button.dataset.fflComposer = kinds
 					button.dataset.fflAction = kind
 					button.textContent = label
