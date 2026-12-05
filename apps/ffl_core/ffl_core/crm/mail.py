@@ -309,16 +309,25 @@ def _duplicate(doc) -> bool:
 
 
 def _system_copy(doc) -> bool:
-	"""Frappe's copy of a received mail to the record's owner and assignees (``EmailAccount.receive``),
-	back through that person's mailbox. The mail service may give it a Message-ID of its own, so
-	:func:`_duplicate` misses it. It has no To, and we queued it to this mailbox."""
-	if doc.get("recipients"):
+	"""Frappe's notice of a received mail to the record's owner and assignees (``EmailAccount.receive``:
+	"New Email on …", the mail's subject and its In-Reply-To), back through that person's mailbox: we queued it
+	to this mailbox for a received mail of that subject. The mail service gives it a Message-ID of its own, so
+	:func:`_duplicate` misses it, and its In-Reply-To would put it in the conversation. It comes from the
+	address we queued it from; an older Frappe sent it with no To and the mail's own sender."""
+	originals = frappe.get_all("Communication", filters={"subject": doc.get("subject"), "sent_or_received": "Received",
+		"email_account": ["!=", doc.email_account]}, pluck="name")
+	if not originals:
 		return False
-	originals = frappe.get_all("Communication", filters={"sender": doc.get("sender"), "subject": doc.get("subject"),
-		"sent_or_received": "Received", "email_account": ["!=", doc.email_account]}, pluck="name")
-	queued = originals and frappe.get_all("Email Queue", filters={"communication": ["in", originals]}, pluck="name")
-	return bool(queued) and bool(frappe.db.exists("Email Queue Recipient", {"parent": ["in", queued],
-		"recipient": frappe.db.get_value("Email Account", doc.email_account, "email_id")}))
+	mailbox = frappe.db.get_value("Email Account", doc.email_account, "email_id")
+	queued = frappe.get_all("Email Queue", filters={"communication": ["in", originals]}, fields=["name", "sender"])
+	queued = [q for q in queued if frappe.db.exists("Email Queue Recipient", {"parent": q.name, "recipient": mailbox})]
+	if not queued:
+		return False
+	sender = (parse_addr(doc.get("sender") or "")[1] or "").strip().lower()
+	if any(sender == (parse_addr(q.sender or "")[1] or "").strip().lower() for q in queued):
+		return True
+	return not doc.get("recipients") and bool(frappe.db.exists("Communication",
+		{"name": ["in", originals], "sender": doc.get("sender")}))
 
 
 def _collected_elsewhere(row, account: str) -> bool:
@@ -596,8 +605,9 @@ def route(doc, decision=None, screened: bool = False) -> tuple[str, str] | None:
 	target = to_deal(*target)
 	if target[0] == DEAL and not _auto_reply(doc):
 		reopen(target[1])
-	from ffl_core.crm import arrival_draft, memory
+	from ffl_core.crm import arrival_draft, memory, routing
 
+	routing.mail_routed(doc, target)   # nobody owns it: assigned as Who handles what says, after the commit; never raises
 	memory.mail_routed(doc, target)   # the customer memory reads it a few minutes from now; never raises
 	arrival_draft.mail_routed(doc, target)   # a reply is drafted after the memory has read it; never raises
 	return target if decision[0] != "keep" else None

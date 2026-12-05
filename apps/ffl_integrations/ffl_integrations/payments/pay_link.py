@@ -1,17 +1,18 @@
 """Payment links: a customer pays a Sales Invoice on the card processor's own payment page.
 
-ERPNext's Payment Request is the record and sends the email; this module gives it a link that
+ERPNext's Payment Request is the record; this module gives it a link (and the store's own email) that
 works with whichever card processor the store runs. It needs nothing from a processor beyond the
 hosted-page half of the :class:`~ffl_integrations.payments.base.CardProcessor` contract
 (``supports_keyed_entry`` / ``start_keyed_charge`` / ``keyed_page`` / ``poll`` / ``cancel``), so a
 processor that implements it takes payment links with no change here.
 
 * **Send** — submitting an Inward Payment Request against a Sales Invoice (``on_validate``,
-  a Payment Request ``validate`` doc_event, because ERPNext sends the email in ``before_submit``)
-  addresses it to the customer (the invoice contact, else the customer's primary contact, else
+  a Payment Request ``validate`` doc_event, so ERPNext's own email in ``before_submit`` is muted;
+  ``on_submit`` queues the store's, ``send_link_email``) addresses it to the customer (the invoice contact, else the customer's primary contact, else
   the customer's email; never the clerk who made it) and puts ``/pay#t=<token>`` in it. The token
   is 256 random bits, looked up by its sha256 and good for :data:`LINK_DAYS` days. The link itself
-  stays in ``payment_url`` (ERPNext's resend sends it again), so whoever can read the request can
+  stays in ``payment_url`` (ERPNext's Resend Payment Email sends it again, in ERPNext's own
+  wording), so whoever can read the request can
   open it — as the customer can.
 * **Pay** — the page ``/pay`` (``www/pay.*``) reads the token from the fragment (kept out of
   access logs and Referer headers) and calls the two Guest endpoints below. Paying starts a keyed
@@ -85,8 +86,10 @@ def on_validate(doc, method=None):
 		return
 	inv = frappe.db.get_value(SALES_INVOICE, doc.reference_name, ["owner", "customer_name"],
 		as_dict=True) or frappe._dict()
-	# ERPNext fills email_to with the invoice's owner when the invoice has no contact.
-	if not doc.email_to or doc.email_to == inv.owner:
+	# ERPNext fills email_to with the invoice's owner when the invoice has no contact. An
+	# address the sender typed (send_payment_link) stands, even when it is the owner's.
+	typed = bool(doc.flags.pay_link_typed)
+	if not typed and (not doc.email_to or doc.email_to == inv.owner):
 		doc.email_to = customer_email(doc.reference_name) or doc.email_to
 	if doc.get("_action") != "submit":
 		return
@@ -96,13 +99,127 @@ def on_validate(doc, method=None):
 	if not (p and p.supports_keyed_entry()):
 		frappe.throw(_("Payment links need a card processor with its payment page set up "
 			"(Settings → Payments)."))
-	if not (doc.mute_email or doc.flags.mute_email) and (not doc.email_to or doc.email_to == inv.owner):
+	if not (doc.mute_email or doc.flags.mute_email) and (
+			not doc.email_to or (not typed and doc.email_to == inv.owner)):
 		frappe.throw(_("{0} has no email address. Type one in, or add one to the customer."
 			).format(inv.customer_name or doc.party))
 	token = secrets.token_urlsafe(32)
 	doc.pay_link_hash = _hash(token)
 	doc.pay_link_expires = add_days(nowdate(), LINK_DAYS)
 	doc.payment_url = get_url(f"{PAGE}#t={token}")
+	# The store's own email (on_submit below) instead of ERPNext's generic one.
+	if not (doc.mute_email or doc.flags.mute_email):
+		doc.flags.mute_email = True
+		doc.flags.pay_link_mail = True
+
+
+def on_submit(doc, method=None):
+	"""Payment Request on_submit: email the customer their link once the submit commits."""
+	if doc.flags.pay_link_mail:
+		_queue_link_email(doc.name)
+
+
+def _queue_link_email(payment_request: str) -> None:
+	frappe.enqueue("ffl_integrations.payments.pay_link.send_link_email", queue="long",
+		enqueue_after_commit=True, payment_request=payment_request)
+
+
+def send_link_email(payment_request: str) -> None:
+	"""The store's payment link email, with the invoice attached (rendered when it is sent,
+	like the receipts in ffl_core.receipts) and a Communication on the invoice's timeline.
+	Runs as a background job; a failure is logged with the request and the invoice."""
+	pr = frappe.get_doc(REQUEST, payment_request)
+	if pr.docstatus != 1 or pr.status != "Requested" or not (pr.email_to and pr.payment_url):
+		return
+	try:
+		_send_link_email(pr)
+	except Exception:
+		frappe.db.rollback()
+		frappe.log_error(title=f"Payment link email not sent: {pr.name} ({pr.reference_name})",
+			reference_doctype=REQUEST, reference_name=pr.name)
+		frappe.db.commit()
+
+
+def _send_link_email(pr) -> None:
+	from ffl_core.receipts import _RECEIPT_PRINT_FORMAT
+
+	brand = company_brand(pr.company).get("name") or ""
+	amount = fmt_money(pr.grand_total, currency=pr.currency)
+	esc = frappe.utils.escape_html
+	hello = _("Hello {0},").format(esc(pr.party_name)) if pr.party_name else _("Hello,")
+	subject = _("Payment request from {0}: {1}").format(brand, amount)
+	message = (f"<p>{hello}</p>"
+		f"<p>{esc(_('{0} has requested {1} for invoice {2}.').format(brand, amount, pr.reference_name))}</p>"
+		f'<p><a href="{esc(pr.payment_url)}" style="display:inline-block;padding:12px 24px;'
+		f'background:#111;color:#fff;border-radius:6px;text-decoration:none">'
+		f"{esc(_('Pay {0}').format(amount))}</a></p>"
+		f"<p>{esc(_('This link works until {0}.').format(frappe.utils.formatdate(pr.pay_link_expires, 'MMMM d, yyyy')))}</p>")
+	comm = frappe.get_doc({"doctype": "Communication", "communication_type": "Communication",
+		"communication_medium": "Email", "sent_or_received": "Sent", "subject": subject,
+		"content": message, "recipients": pr.email_to, "reference_doctype": SALES_INVOICE,
+		"reference_name": pr.reference_name}).insert(ignore_permissions=True)
+	q = frappe.sendmail(
+		recipients=[pr.email_to],
+		subject=subject,
+		message=message,
+		reference_doctype=REQUEST,
+		reference_name=pr.name,
+		communication=comm.name,
+		attachments=[frappe.attach_print(SALES_INVOICE, pr.reference_name, lang="en",
+			print_format=_RECEIPT_PRINT_FORMAT.get(SALES_INVOICE)
+				or frappe.get_meta(SALES_INVOICE).default_print_format or "Standard")],
+		now=False,
+	)
+	# Out now, not at the next queue flush (every few minutes, and never for a mail younger than
+	# ten seconds). send() commits the queued mail before it claims it; a failure stays queued
+	# and the flush retries it.
+	if q:
+		q.send()
+
+
+def cancel_with_invoice(doc, method=None):
+	"""Sales Invoice before_cancel: cancel its submitted Payment Requests, so cancelling an order
+	is never refused for a link the customer was sent (ERPNext refuses one with linked
+	documents). What a link's page took is recorded first, and while the customer may still be
+	paying on it the cancel is refused. A request ERPNext will not cancel (a Paid one whose
+	payment still stands) is left for that check to name. An order edit (cancel and rebuild)
+	says so, since the rebuilt invoice has no link."""
+	names = frappe.get_all(REQUEST, filters={"reference_doctype": SALES_INVOICE,
+		"reference_name": doc.name, "docstatus": 1}, fields=["name", "pay_link_hash", "status"])
+	for r in names:
+		if r.pay_link_hash and r.status in ("Requested", "Partially Paid"):
+			settle(r.name)
+			if _page_may_pay(r.name):
+				frappe.throw(_("The customer has the payment link of {0} open. Try again in about "
+					"an hour.").format(r.name))
+	voided = []
+	for r in names:
+		pr = frappe.get_doc(REQUEST, r.name)
+		if pr.status == "Cancelled":
+			continue
+		pr.flags.ignore_permissions = True
+		try:
+			with _savepoint():
+				pr.cancel()
+		except frappe.ValidationError:
+			frappe.clear_last_message()
+			continue
+		if r.pay_link_hash and r.status in ("Requested", "Partially Paid"):
+			voided.append(r.name)
+	if voided and doc.flags.get("ffl_edit_carry_forward"):
+		frappe.msgprint(_("The payment link was cancelled with the edit ({0}). Send a new one.").format(
+			", ".join(voided)), alert=True, indicator="orange")
+
+
+@contextmanager
+def _savepoint():
+	sp = f"pay_link_{frappe.generate_hash(length=8)}"
+	frappe.db.savepoint(sp)
+	try:
+		yield
+	except Exception:
+		frappe.db.rollback(save_point=sp)
+		raise
 
 
 # ------------------------------------------------------------------ sending from the counter
@@ -148,9 +265,10 @@ def recipient(sales_invoice: str) -> dict:
 def send_payment_link(sales_invoice: str, amount=None, email: str | None = None) -> dict:
 	"""Email the customer a link to pay a counter order by card on the processor's page.
 
-	Creates and submits a Payment Request for the invoice (ERPNext sends the email). The links
+	Creates and submits a Payment Request for the invoice; the store's email goes out right after. The links
 	this invoice already has are read from the processor first, then cancelled, so the customer
-	only ever holds one; while one of their pages may still take a card, nothing is sent. A typed address is also saved on a customer who has none.
+	only ever holds one; while one of their pages may still take a card, nothing is sent. A typed
+	address is also saved on a customer who has none, unless it is a staff member's.
 
 	Args:
 	    sales_invoice: Submitted Sales Invoice with an outstanding balance.
@@ -169,7 +287,7 @@ def send_payment_link(sales_invoice: str, amount=None, email: str | None = None)
 	frappe.has_permission(SALES_INVOICE, "read", sales_invoice, throw=True)
 	# The links this invoice already has: record whatever their pages took before replacing them.
 	old = frappe.get_all(REQUEST, filters={"reference_doctype": SALES_INVOICE,
-		"reference_name": sales_invoice, "docstatus": 1, "pay_link_hash": ["is", "set"],
+		"reference_name": sales_invoice, "docstatus": 1, "payment_gateway": ["is", "not set"],
 		"status": ["in", ["Requested", "Partially Paid"]]}, pluck="name")
 	for name in old:
 		settle(name)
@@ -200,12 +318,14 @@ def send_payment_link(sales_invoice: str, amount=None, email: str | None = None)
 		pr.grand_total = amt
 		if email:
 			pr.email_to = email
+			pr.flags.pay_link_typed = True
 		pr.flags.ignore_permissions = True
 		if pr.is_new():
 			pr.insert()
 		pr.submit()
 	frappe.db.set_value(REQUEST, pr.name, "owner", user, update_modified=False)   # who sent it
-	if email and si.customer:
+	# A staff address (sending a test link to oneself) is never saved on the customer.
+	if email and si.customer and not frappe.db.exists("User", {"email": email, "user_type": "System User"}):
 		_remember_customer_email(si.customer, email)
 	return {"payment_request": pr.name, "email_to": pr.email_to, "amount": flt(pr.grand_total),
 		"expires": str(pr.pay_link_expires)}

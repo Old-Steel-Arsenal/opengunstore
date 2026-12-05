@@ -15,12 +15,14 @@
   "other_mail_section",
   "category_rules",
   "spam_folder",
+  "handlers_section",
+  "crm_mail_handlers",
+  "crm_default_assignee",
   "pos_section",
   "crm_pos_link",
   "crm_deal_holds",
   "crm_daily_digest",
   "crm_digest_recipients",
-  "crm_default_assignee",
   "crm_wants_from_memory",
   "crm_draft_on_arrival"
  ],
@@ -85,6 +87,17 @@
    "label": "Spam folder"
   },
   {
+   "fieldname": "handlers_section",
+   "fieldtype": "Section Break",
+   "label": "Who handles what"
+  },
+  {
+   "fieldname": "crm_mail_handlers",
+   "fieldtype": "Table",
+   "label": "Employees",
+   "options": "CRM Mail Handler"
+  },
+  {
    "fieldname": "pos_section",
    "fieldtype": "Section Break",
    "label": "POS"
@@ -118,7 +131,7 @@
    "fieldname": "crm_default_assignee",
    "fieldtype": "Link",
    "options": "User",
-   "label": "Unclaimed after 2 hours go to"
+   "label": "Unclaimed mail goes to"
   },
   {
    "default": "0",
@@ -135,7 +148,7 @@
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-12-04 12:00:00.000000",
+ "modified": "2026-12-05 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "FFL Core",
  "name": "Lead Mail Settings",

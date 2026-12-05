@@ -40,6 +40,12 @@ class LeadMailSettings(Document):
 		self.primary_team_address = (self.primary_team_address or "").strip().lower()
 		if self.primary_team_address and self.primary_team_address not in seen:
 			frappe.throw(_("The Reply-To address must be one of the team addresses."))
+		people = set()
+		for row in self.get("crm_mail_handlers") or []:
+			row.handles = (row.handles or "").strip()
+			if row.user in people:
+				frappe.throw(_("{0} is listed twice.").format(frappe.bold(row.user)))
+			people.add(row.user)
 		from ffl_core.crm.digest import check_settings
 
 		check_settings(self)

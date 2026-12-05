@@ -599,7 +599,8 @@ class TestUpdateOrder(EditOrderFixtures):
 		payload = {
 			"buyer_type": "individual", "customer": customer,
 			"pos_profile": pos, "destination_ffl": DEST_FFL, "dispose_now": 0,
-			"payment_received": 0, "mode_of_payment": "Cash", "tax_exempt": 1,
+			# Paid in full: an order that still owes gets its receipt only once paid off.
+			"payment_received": 1, "paid_amount": 600, "mode_of_payment": "Cash", "tax_exempt": 1,
 			"contact_email": "eo-receipt@example.com",
 			"items": [{"item_code": "BO-GUN", "qty": 1, "rate": 600,
 				"serials": [serial]}],

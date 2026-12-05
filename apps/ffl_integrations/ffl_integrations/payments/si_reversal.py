@@ -400,6 +400,12 @@ def _finish(action: str, row, si, p, reference: str, reason: str, *, amount=None
 		facts={"unique_reference": reference or row.unique_reference, "charge": row.unique_reference,
 			"amount": amount if amount is not None else row.amount, "refund_type": refund_type},
 		processor_label=p.label)
+	# A payment link's request follows the charge back (the sweep would, within ten minutes).
+	request = frappe.db.get_value(api.TERMINAL_PAYMENT, row.name, "payment_request")
+	if request:
+		from ffl_integrations.payments.pay_link import _sync_request
+
+		_sync_request(request)
 	return {"ok": True, "status": VOIDED if action == VOID else frappe.db.get_value(
 		api.TERMINAL_PAYMENT, row.name, "status"), "amount": flt(amount if amount is not None else row.amount),
 		"gateway_reference": reference, **out,
