@@ -18,7 +18,7 @@ The card charges on a Sales Invoice that a manager can void or refund, for the f
 
 **Returns:** {charges: [{name, amount, refunded_amount, left, status, unique_reference, card_summary, locked, lock, can_void}], membership, return_blocked}.
 
-<sub>`apps/ffl_integrations/ffl_integrations/payments/si_reversal.py:453`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/payments/si_reversal.py:459`</sub>
 
 ## `refund_sales_invoice_charge`
 
@@ -61,7 +61,7 @@ Settle a void or refund the card processor never confirmed, after looking in its
 
 **Returns:** {ok, booked, ...the booking when booked}.
 
-<sub>`apps/ffl_integrations/ffl_integrations/payments/si_reversal.py:410`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/payments/si_reversal.py:416`</sub>
 
 ## `void_sales_invoice_charge`
 
