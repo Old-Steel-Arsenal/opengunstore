@@ -38,7 +38,7 @@ from ffl_core.crm.deals import DEAL
 from ffl_core.crm.inquiries import EVENT_FIELD
 from ffl_core.crm.mail import LEAD
 from ffl_core.crm.item import PRODUCT
-from ffl_core.crm import memory, sell_requests, wants
+from ffl_core.crm import memory, sell_requests, sensitive, wants
 
 READY_HOOK = "gunshop_crm_reply_draft_ready"
 DRAFT_HOOK = "gunshop_crm_reply_draft"
@@ -547,7 +547,9 @@ def draft(doctype: str, name: str, quote_text: str = "", points: str = "") -> di
 	prepared = prepare(doc, str(quote_text or "")[:QUOTE_LIMIT])
 	written = None
 	if points:
-		prepared.context["staff_points"] = points
+		# Blanked as the memory is (ID, card and check numbers, dates of birth, what can bar a purchase): the
+		# context never carries those to a provider.
+		prepared.context["staff_points"] = sensitive.redact(points)
 	else:
 		written = arrival_draft.stored(doc, prepared)
 	if not written:
