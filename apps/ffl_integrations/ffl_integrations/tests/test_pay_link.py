@@ -1,0 +1,228 @@
+"""Payment links (payments.pay_link): ERPNext's Payment Request carries a link the customer pays
+on the card processor's own page.
+
+The processor is a fake registered through ``gunshop_card_processors`` — no Payroc anywhere — so
+these tests also hold the link layer to the processor contract alone. Real schema throughout: a
+counter order's Sales Invoice, a submitted Payment Request, the Card Terminal Payment row and the
+Payment Entry the approval books.
+"""
+from __future__ import annotations
+
+from unittest.mock import patch
+
+import frappe
+from frappe.tests.utils import FrappeTestCase
+from frappe.utils import add_days, flt, getdate, nowdate
+
+from ffl_core.api import manual_order
+from ffl_core.tests.test_build_order import BuildOrderMixin
+from ffl_integrations.payments import api, pay_link
+from ffl_integrations.payments.base import APPROVED, PENDING, CardProcessor, CardResult
+from ffl_integrations.tests.site_fixtures import ensure_credit_card_mop_account
+from ffl_integrations.tests.test_card_processor_seam import card_hooks
+
+HERE = "ffl_integrations.tests.test_pay_link"
+PAGE_HOST = "https://pay.example/page"
+
+
+class Gateway:
+	"""The fake processor's gateway: orders a customer has paid, and every call."""
+	paid: dict = {}
+	calls: list = []
+
+	@classmethod
+	def reset(cls):
+		cls.paid, cls.calls = {}, []
+
+
+class PagePay(CardProcessor):
+	code = "pagepay"
+	label = "PagePay"
+	settings_doctype = "Payroc Settings"
+
+	def enabled(self):
+		return True
+
+	def ready(self, require_device=False):
+		return not require_device
+
+	def supports_keyed_entry(self):
+		return True
+
+	def start_keyed_charge(self, *, document, attempt, amount):
+		return f"page:{self.order_reference(document, attempt)}:{flt(amount):.2f}"
+
+	def is_keyed_handle(self, handle):
+		return handle.startswith("page:")
+
+	def keyed_page(self, handle, return_url, billing=None):
+		Gateway.calls.append(("page", handle, return_url))
+		return f"{PAGE_HOST}?h={handle}"
+
+	def poll(self, handle):
+		Gateway.calls.append(("poll", handle))
+		amount = Gateway.paid.get(handle)
+		if amount is None:
+			return CardResult(status=PENDING)
+		return CardResult(status=APPROVED, amount=amount, unique_reference=f"R-{handle[-12:]}",
+			approval_code="OK", card_summary="Visa 4242", raw={"handle": handle})
+
+	def cancel(self, handle):
+		Gateway.calls.append(("cancel", handle))
+		return CardResult(status="CANCELED", raw={})
+
+
+def page_pay():
+	return PagePay()
+
+
+class PayLink(BuildOrderMixin, FrappeTestCase):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		ensure_credit_card_mop_account()
+
+	def setUp(self):
+		super().setUp()
+		Gateway.reset()
+		hooks = card_hooks(f"{HERE}.page_pay")
+		hooks.__enter__()
+		self.addCleanup(hooks.__exit__, None, None, None)
+
+	def _invoice(self, name="Pay Link Buyer", rate=100):
+		out = manual_order.create_order({
+			"buyer_type": "individual", "customer": self._indiv(name),
+			"dispose_now": 0, "payment_received": 0,
+			"items": [{"item_code": "BO-ACC", "qty": 1, "rate": rate, "serials": []}],
+		})
+		return out["sales_invoice"]
+
+	def _request(self, si, email="buyer@example.com", **kw):
+		if email:
+			frappe.db.set_value("Sales Invoice", si, "contact_email", email)
+		from erpnext.accounts.doctype.payment_request.payment_request import make_payment_request
+
+		# Muted: the email itself is ERPNext's (with the invoice PDF attached); what goes in it is
+		# checked on the request. The address check runs unmuted (test_a_customer_without_email...).
+		return make_payment_request(dt="Sales Invoice", dn=si, submit_doc=1, return_doc=1,
+			**{"mute_email": 1, **kw})
+
+	def _token(self, pr):
+		return pr.payment_url.split("#t=", 1)[1]
+
+	# ------------------------------------------------------------------ sending
+
+	def test_submit_addresses_the_customer_and_puts_a_14_day_link_in_the_email(self):
+		pr = self._request(self._invoice())
+		self.assertEqual(pr.email_to, "buyer@example.com")
+		self.assertTrue(pr.payment_url.startswith(frappe.utils.get_url("/pay#t=")))
+		self.assertEqual(getdate(pr.pay_link_expires), getdate(add_days(nowdate(), 14)))
+		self.assertEqual(pr.pay_link_hash, pay_link._hash(self._token(pr)))
+		self.assertNotIn(self._token(pr), pr.pay_link_hash)
+		self.assertIn(pr.payment_url, pr.get_message())
+
+	def test_the_customers_primary_contact_is_used_when_the_invoice_has_none(self):
+		si = self._invoice("Pay Link Contact Buyer")
+		cust = frappe.db.get_value("Sales Invoice", si, "customer")
+		contact = frappe.get_doc({"doctype": "Contact", "first_name": "Primary",
+			"email_ids": [{"email_id": "primary@example.com", "is_primary": 1}],
+			"links": [{"link_doctype": "Customer", "link_name": cust}]}).insert(ignore_permissions=True)
+		frappe.db.set_value("Customer", cust, "customer_primary_contact", contact.name)
+		frappe.db.set_value("Sales Invoice", si, {"contact_email": None, "contact_person": None})
+		self.assertEqual(self._request(si, email=None).email_to, "primary@example.com")
+
+	def test_a_customer_without_email_is_refused_never_sent_to_the_clerk(self):
+		si = self._invoice("Pay Link No Email Buyer")
+		frappe.db.set_value("Sales Invoice", si, {"contact_email": None, "contact_person": None})
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			self._request(si, email=None, mute_email=0)
+		self.assertIn("has no email address", str(ctx.exception))
+
+	def test_no_processor_with_a_payment_page_no_link(self):
+		si = self._invoice()
+		with card_hooks():
+			with self.assertRaises(frappe.ValidationError) as ctx:
+				self._request(si)
+		self.assertIn("card processor", str(ctx.exception))
+
+	# ------------------------------------------------------------------ paying
+
+	def test_the_customer_pays_on_the_page_and_the_approval_books_the_invoice(self):
+		si = self._invoice()
+		pr = self._request(si)
+		token = self._token(pr)
+		frappe.set_user("Guest")
+		self.addCleanup(frappe.set_user, "Administrator")
+
+		view = pay_link.load(token)
+		self.assertEqual((view["invoice"], view["state"]), (si, "open"))
+		out = pay_link.start(token)
+		self.assertTrue(out["url"].startswith(PAGE_HOST))
+		row = frappe.get_all(api.TERMINAL_PAYMENT, filters={"payment_request": pr.name},
+			fields=["instruction_id", "status", "amount"])
+		self.assertEqual(len(row), 1)
+		self.assertEqual((row[0].status, flt(row[0].amount)), ("IN_PROGRESS", flt(pr.grand_total)))
+		# The page sends the customer back to the link, not to the counter's page.
+		self.assertTrue(Gateway.calls[-1][2].endswith(pay_link.PAGE))
+		# Opening the page again hands back the same charge.
+		self.assertEqual(pay_link.start(token)["url"], out["url"])
+		self.assertEqual(frappe.db.count(api.TERMINAL_PAYMENT, {"payment_request": pr.name}), 1)
+
+		Gateway.paid[row[0].instruction_id] = flt(pr.grand_total)
+		self.assertEqual(pay_link.load(token)["state"], "paid")
+		frappe.set_user("Administrator")
+		self.assertLessEqual(flt(frappe.db.get_value("Sales Invoice", si, "outstanding_amount")), 0.01)
+		pe = frappe.db.get_value(api.TERMINAL_PAYMENT, {"payment_request": pr.name}, "payment_entry")
+		self.assertTrue(pe)
+		self.assertEqual(frappe.db.get_value("Payment Entry", pe, "docstatus"), 1)
+		self.assertEqual(frappe.db.get_value("Payment Request", pr.name, "status"), "Paid")
+		self.assertEqual(pay_link.start(token), {"state": "paid"})
+
+	def test_every_bad_token_gets_the_same_answer(self):
+		for token in ("", "short", "x" * 43):
+			with self.assertRaises(frappe.ValidationError) as ctx:
+				pay_link.load(token)
+			self.assertIn("not valid", str(ctx.exception))
+
+	def test_an_expired_link_opens_no_page(self):
+		pr = self._request(self._invoice())
+		frappe.db.set_value("Payment Request", pr.name, "pay_link_expires", add_days(nowdate(), -1))
+		self.assertEqual(pay_link.start(self._token(pr)), {"state": "expired"})
+		self.assertFalse(frappe.db.exists(api.TERMINAL_PAYMENT, {"payment_request": pr.name}))
+
+	def test_a_charge_running_at_the_counter_is_not_taken_over(self):
+		si = self._invoice()
+		pr = self._request(si)
+		with patch.object(api, "_check_perm"), patch.object(api, "_check_manager"):
+			api.charge_sales_invoice(si, keyed=1)
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			pay_link.start(self._token(pr))
+		self.assertIn("being paid at the store", str(ctx.exception))
+
+	# ------------------------------------------------------------------ the sweep
+
+	def test_the_sweep_records_a_payment_the_customer_never_came_back_from(self):
+		si = self._invoice()
+		pr = self._request(si)
+		pay_link.start(self._token(pr))
+		handle = frappe.db.get_value(api.TERMINAL_PAYMENT, {"payment_request": pr.name}, "instruction_id")
+		pay_link.sweep()
+		self.assertEqual(frappe.db.get_value(api.TERMINAL_PAYMENT, {"payment_request": pr.name}, "status"),
+			"IN_PROGRESS")
+		Gateway.paid[handle] = flt(pr.grand_total)
+		pay_link.sweep()
+		self.assertEqual(frappe.db.get_value(api.TERMINAL_PAYMENT, {"payment_request": pr.name}, "status"),
+			"CHARGED")
+		self.assertEqual(frappe.db.get_value("Payment Request", pr.name, "status"), "Paid")
+
+	def test_the_sweep_cancels_an_unpaid_charge_once_the_link_expired(self):
+		pr = self._request(self._invoice())
+		pay_link.start(self._token(pr))
+		frappe.db.set_value("Payment Request", pr.name, "pay_link_expires", add_days(nowdate(), -1))
+		pay_link.load(self._token(pr))       # the page never cancels
+		self.assertEqual(frappe.db.get_value(api.TERMINAL_PAYMENT, {"payment_request": pr.name}, "status"),
+			"IN_PROGRESS")
+		pay_link.sweep()
+		self.assertEqual(frappe.db.get_value(api.TERMINAL_PAYMENT, {"payment_request": pr.name}, "status"),
+			"CANCELED")
+		self.assertEqual(frappe.db.get_value("Payment Request", pr.name, "status"), "Requested")

@@ -599,18 +599,21 @@ def _keyed_billing(doctype: str, name: str) -> dict:
     return {k: str(v).strip() for k, v in out.items() if v and str(v).strip()}
 
 
-def _keyed_url(p, handle: str, doctype: str, name: str) -> dict:
+def _keyed_url(p, handle: str, doctype: str, name: str, pay_link: dict | None = None) -> dict:
     """{"keyed_url": the payment page} for a keyed handle (also when an in-flight one is
     resumed, so the screen can reopen the page), else {}. Resuming someone's keyed charge is
-    still a manager's call: anyone else is told to leave it to one."""
+    still a manager's call: anyone else is told to leave it to one. A payment link
+    (``pay_link``: its ``return_path``) is the customer's own page: no manager, and the page
+    sends the customer back to the link."""
     if not (handle and p.is_keyed_handle(handle)):
         return {}
-    url = p.keyed_page(handle, frappe.utils.get_url(KEYED_RETURN_PATH),
-        billing=_keyed_billing(doctype, name))
+    url = p.keyed_page(handle, frappe.utils.get_url((pay_link or {}).get("return_path")
+        or KEYED_RETURN_PATH), billing=_keyed_billing(doctype, name))
     if not url:
         return {}
-    _check_manager(_("A manager is keying in a card for this order — a manager has to finish "
-        "or cancel it before another card is charged."))
+    if not pay_link:
+        _check_manager(_("A manager is keying in a card for this order — a manager has to finish "
+            "or cancel it before another card is charged."))
     return {"keyed_url": url}
 
 
@@ -970,7 +973,7 @@ def cancel_pos_charge(invoice_name: str, instruction_id: str) -> dict:
 TERMINAL_PAYMENT = "Card Terminal Payment"
 _TP_FIELDS = ["name", "sales_invoice", "gunbroker_order", "amount", "status", "instruction_id",
     "unique_reference", "approval_code", "card_summary", "payment_entry", "processor",
-    "save_card", "save_reference", "save_usage", "saved_card", "card_reader"]
+    "save_card", "save_reference", "save_usage", "saved_card", "card_reader", "payment_request"]
 
 
 def _terminal_payments(sales_invoice: str) -> list:
@@ -1157,6 +1160,16 @@ def charge_sales_invoice(sales_invoice: str, amount=None, terminal: str | None =
     if not sales_invoice or not frappe.db.exists("Sales Invoice", sales_invoice):
         frappe.throw(_("Sales Invoice {0} not found.").format(sales_invoice))
     chosen = card_readers.resolve(_processor(None), reader, keyed=bool(keyed))
+    return start_sales_invoice_charge(sales_invoice, amount=amount, terminal=terminal,
+        save_card=save_card, keyed=keyed, chosen=chosen)
+
+
+def start_sales_invoice_charge(sales_invoice: str, *, amount=None, terminal: str | None = None,
+        save_card=0, keyed=0, chosen: dict | None = None, pay_link: dict | None = None) -> dict:
+    """charge_sales_invoice past its caller checks (role, processor ready, invoice exists, card
+    reader). ``pay_link`` = {"payment_request", "return_path"}: a keyed charge the customer
+    starts from a payment link (payments.pay_link) — the page is theirs, so no manager is
+    asked, and only a charge started by that same link is resumed."""
     # Two screens / a double-click must serialize on this invoice — read-check-
     # insert below is only safe under the row lock (same rule as the POS charge).
     frappe.db.get_value("Sales Invoice", sales_invoice, "name", for_update=True)
@@ -1170,7 +1183,7 @@ def charge_sales_invoice(sales_invoice: str, amount=None, terminal: str | None =
     save = _saved_cards().save_request(frappe.db.get_value("Sales Invoice", sales_invoice,
         "customer"), _processor(None), usage=_invoice_card_usage(sales_invoice)) \
         if cint(save_card) else None
-    if keyed:
+    if keyed and not pay_link:
         _check_keyed(_processor(None), save)
     gateway = _gateways()
     active = gateway(None)
@@ -1178,6 +1191,8 @@ def charge_sales_invoice(sales_invoice: str, amount=None, terminal: str | None =
     past = _terminal_payments(sales_invoice)
     _reopen_late_keyed(past, gateway, TERMINAL_PAYMENT)
     in_flight = [r for r in past if r.status == "IN_PROGRESS"]
+    if in_flight and pay_link and in_flight[0].payment_request != pay_link["payment_request"]:
+        frappe.throw(_("This invoice is being paid at the store right now."))
     if in_flight:
         row = in_flight[0]
         if row.saved_card:
@@ -1190,7 +1205,7 @@ def charge_sales_invoice(sales_invoice: str, amount=None, terminal: str | None =
         if _still_on_device(polled):
             return {"ok": True, "instruction_id": row.instruction_id, "reader": row.card_reader,
                     "status": "IN_PROGRESS", "amount": flt(row.amount),
-                    **_keyed_url(owner, row.instruction_id, "Sales Invoice", sales_invoice)}
+                    **_keyed_url(owner, row.instruction_id, "Sales Invoice", sales_invoice, pay_link)}
         res = _settle_terminal_payment(owner, polled, row)
         if res.get("ok"):
             # Money already taken on the earlier attempt — hand it back settled
@@ -1203,11 +1218,13 @@ def charge_sales_invoice(sales_invoice: str, amount=None, terminal: str | None =
         si = frappe.db.get_value("Sales Invoice", sales_invoice,
             ["docstatus", "outstanding_amount", "customer_name"], as_dict=True)
         foreign = [r for r in _terminal_payments(sales_invoice) if r.status == "IN_PROGRESS"]
+        if foreign and pay_link and foreign[0].payment_request != pay_link["payment_request"]:
+            frappe.throw(_("This invoice is being paid at the store right now."))
         if foreign:
             return {"ok": True, "instruction_id": foreign[0].instruction_id,
                     "reader": foreign[0].card_reader,
                     "status": "IN_PROGRESS", "amount": flt(foreign[0].amount),
-                    **_keyed_url(gateway(foreign[0].processor), foreign[0].instruction_id, "Sales Invoice", sales_invoice)}
+                    **_keyed_url(gateway(foreign[0].processor), foreign[0].instruction_id, "Sales Invoice", sales_invoice, pay_link)}
 
     amt = _charge_amount(sales_invoice, si.outstanding_amount, amount)
 
@@ -1226,6 +1243,7 @@ def charge_sales_invoice(sales_invoice: str, amount=None, terminal: str | None =
         rec = frappe.get_doc({"doctype": TERMINAL_PAYMENT, "sales_invoice": sales_invoice,
             "amount": amt, "status": "IN_PROGRESS", "instruction_id": iid,
             "processor": active.code,
+            **({"payment_request": pay_link["payment_request"]} if pay_link else {}),
             **({"card_reader": chosen["name"], "device_serial_number": chosen["serial"]} if chosen else {}),
             **({"save_card": 1, "save_reference": save["reference"], "save_usage": save["usage"]}
                 if save else {})})
@@ -1240,7 +1258,7 @@ def charge_sales_invoice(sales_invoice: str, amount=None, terminal: str | None =
             pass
         raise
     return {"ok": True, "instruction_id": iid, "reader": chosen["name"] if chosen else None,
-            "status": started or "IN_PROGRESS", "amount": amt, **_keyed_url(active, iid, "Sales Invoice", sales_invoice)}
+            "status": started or "IN_PROGRESS", "amount": amt, **_keyed_url(active, iid, "Sales Invoice", sales_invoice, pay_link)}
 
 
 @frappe.whitelist()

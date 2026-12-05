@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="ffl-csrf" content="{{ csrf_token or '' }}">
+<title>Payment</title>
+<link rel="stylesheet" href="{{ page_css }}">
+</head>
+<body>
+<main id="app" class="app" aria-live="polite">
+	<section class="screen screen-message" data-screen="loading"><p class="lead">Loading…</p></section>
+
+	<section class="screen screen-message" data-screen="error" hidden>
+		<h1>Cannot open this payment link</h1>
+		<p class="lead" data-error></p>
+	</section>
+
+	<section class="screen screen-done" data-screen="paid" hidden>
+		<div class="done-mark" aria-hidden="true">✓</div>
+		<h1>Paid</h1>
+		<p class="lead"><span data-store></span> · <span data-invoice></span></p>
+	</section>
+
+	<section class="screen screen-message" data-screen="pay" hidden>
+		<div class="store" data-store></div>
+		<h1 data-amount></h1>
+		<p class="lead" data-invoice></p>
+		<p class="problem" data-problem role="alert" hidden></p>
+		<button type="button" class="btn btn-primary pair-button" data-pay>Pay</button>
+	</section>
+</main>
+<script src="{{ page_js }}"></script>
+</body>
+</html>

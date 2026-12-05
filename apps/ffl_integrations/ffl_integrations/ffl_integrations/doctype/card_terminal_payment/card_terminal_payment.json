@@ -7,6 +7,7 @@
  "field_order": [
   "sales_invoice",
   "gunbroker_order",
+  "payment_request",
   "amount",
   "status",
   "card_summary",
@@ -49,6 +50,14 @@
    "options": "GunBroker Order",
    "description": "A card charged for a GunBroker order before its invoice exists. The invoice is filled in when the order is disposed and invoiced.",
    "read_only": 1
+  },
+  {
+   "fieldname": "payment_request",
+   "fieldtype": "Link",
+   "label": "Payment Request",
+   "options": "Payment Request",
+   "read_only": 1,
+   "search_index": 1
   },
   {
    "fieldname": "amount",
@@ -196,7 +205,7 @@
  "index_web_pages_for_search": 0,
  "istable": 0,
  "links": [],
- "modified": "2026-11-12 13:00:00.000000",
+ "modified": "2026-12-05 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "FFL Integrations",
  "name": "Card Terminal Payment",
