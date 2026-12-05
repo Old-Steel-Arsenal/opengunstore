@@ -106,6 +106,50 @@ def on_validate(doc, method=None):
 	doc.pay_link_hash = _hash(token)
 	doc.pay_link_expires = add_days(nowdate(), LINK_DAYS)
 	doc.payment_url = get_url(f"{PAGE}#t={token}")
+	# The store's own email (on_submit below) instead of ERPNext's generic one.
+	if not (doc.mute_email or doc.flags.mute_email):
+		doc.flags.mute_email = True
+		doc.flags.pay_link_mail = True
+
+
+def on_submit(doc, method=None):
+	"""Payment Request on_submit: email the customer their link once the submit commits."""
+	if doc.flags.pay_link_mail:
+		_queue_link_email(doc.name)
+
+
+def _queue_link_email(payment_request: str) -> None:
+	frappe.enqueue("ffl_integrations.payments.pay_link.send_link_email", queue="long",
+		enqueue_after_commit=True, payment_request=payment_request)
+
+
+def send_link_email(payment_request: str) -> None:
+	"""The store's payment link email, with the invoice attached (rendered when it is sent,
+	like the receipts in ffl_core.receipts)."""
+	from ffl_core.receipts import _RECEIPT_PRINT_FORMAT
+
+	pr = frappe.get_doc(REQUEST, payment_request)
+	if pr.docstatus != 1 or pr.status != "Requested" or not (pr.email_to and pr.payment_url):
+		return
+	brand = company_brand(pr.company).get("name") or ""
+	amount = fmt_money(pr.grand_total, currency=pr.currency)
+	esc = frappe.utils.escape_html
+	hello = _("Hello {0},").format(esc(pr.party_name)) if pr.party_name else _("Hello,")
+	frappe.sendmail(
+		recipients=[pr.email_to],
+		subject=_("Payment request from {0}: {1}").format(brand, amount),
+		message=(f"<p>{hello}</p>"
+			f"<p>{esc(_('{0} has requested {1} for invoice {2}.').format(brand, amount, pr.reference_name))}</p>"
+			f'<p><a href="{esc(pr.payment_url)}" style="display:inline-block;padding:12px 24px;'
+			f'background:#111;color:#fff;border-radius:6px;text-decoration:none">'
+			f"{esc(_('Pay {0}').format(amount))}</a></p>"
+			f"<p>{esc(_('This link works until {0}.').format(frappe.utils.formatdate(pr.pay_link_expires, 'MMMM d, yyyy')))}</p>"),
+		reference_doctype=REQUEST,
+		reference_name=pr.name,
+		attachments=[frappe.attach_print(SALES_INVOICE, pr.reference_name, lang="en",
+			print_format=_RECEIPT_PRINT_FORMAT[SALES_INVOICE])],
+		now=False,
+	)
 
 
 # ------------------------------------------------------------------ sending from the counter

@@ -316,7 +316,7 @@ class PayLink(BuildOrderMixin, FrappeTestCase):
 		self.addCleanup(frappe.set_user, "Administrator")
 		# In a web request the session is saved after the response: sending must not empty it.
 		frappe.local.session.sid, frappe.local.session.data = "clerk-sid", frappe._dict(csrf_token="t")
-		with patch("erpnext.accounts.doctype.payment_request.payment_request.PaymentRequest.send_email") as sent:
+		with patch("ffl_integrations.payments.pay_link._queue_link_email") as sent:
 			with self.assertRaises(frappe.ValidationError) as ctx:
 				pay_link.send_payment_link(si)
 			self.assertIn("has no email address", str(ctx.exception))
@@ -334,14 +334,14 @@ class PayLink(BuildOrderMixin, FrappeTestCase):
 
 	def test_a_new_link_replaces_the_unpaid_one(self):
 		si = self._invoice()
-		with patch("erpnext.accounts.doctype.payment_request.payment_request.PaymentRequest.send_email"):
+		with patch("ffl_integrations.payments.pay_link._queue_link_email"):
 			first = pay_link.send_payment_link(si, email=f"a-{frappe.generate_hash(length=6)}@example.com")
 			second = pay_link.send_payment_link(si)
 		self.assertEqual(frappe.db.get_value("Payment Request", first["payment_request"], "docstatus"), 2)
 		self.assertEqual(frappe.db.get_value("Payment Request", second["payment_request"], "docstatus"), 1)
 		pay_link.start(frappe.db.get_value("Payment Request", second["payment_request"],
 			"payment_url").split("#t=")[1])
-		with patch("erpnext.accounts.doctype.payment_request.payment_request.PaymentRequest.send_email"):
+		with patch("ffl_integrations.payments.pay_link._queue_link_email"):
 			with self.assertRaises(frappe.ValidationError) as ctx:
 				pay_link.send_payment_link(si)
 		self.assertIn("open", str(ctx.exception))
@@ -365,7 +365,7 @@ class PayLink(BuildOrderMixin, FrappeTestCase):
 
 	def test_a_page_that_may_still_take_a_card_is_never_replaced(self):
 		si = self._invoice()
-		mute = patch("erpnext.accounts.doctype.payment_request.payment_request.PaymentRequest.send_email")
+		mute = patch("ffl_integrations.payments.pay_link._queue_link_email")
 		with mute:
 			first = pay_link.send_payment_link(si, email=f"b-{frappe.generate_hash(length=6)}@example.com")
 		pr = frappe.get_doc("Payment Request", first["payment_request"])
@@ -382,7 +382,7 @@ class PayLink(BuildOrderMixin, FrappeTestCase):
 
 	def test_a_partly_refunded_link_is_replaced(self):
 		si = self._invoice()
-		mute = patch("erpnext.accounts.doctype.payment_request.payment_request.PaymentRequest.send_email")
+		mute = patch("ffl_integrations.payments.pay_link._queue_link_email")
 		with mute:
 			first = pay_link.send_payment_link(si, email=f"c-{frappe.generate_hash(length=6)}@example.com")
 		frappe.db.set_value("Payment Request", first["payment_request"],
@@ -397,7 +397,7 @@ class PayLink(BuildOrderMixin, FrappeTestCase):
 		old = self._request(si)
 		frappe.db.set_value("Payment Request", old.name, {"pay_link_hash": None, "payment_url": None,
 			"pay_link_expires": None})
-		with patch("erpnext.accounts.doctype.payment_request.payment_request.PaymentRequest.send_email"):
+		with patch("ffl_integrations.payments.pay_link._queue_link_email"):
 			out = pay_link.send_payment_link(si, email=f"d-{frappe.generate_hash(length=6)}@example.com")
 		self.assertEqual(frappe.db.get_value("Payment Request", old.name, "docstatus"), 2)
 		self.assertEqual(frappe.db.get_value("Payment Request", out["payment_request"], "docstatus"), 1)
@@ -409,7 +409,27 @@ class PayLink(BuildOrderMixin, FrappeTestCase):
 			"contact_person": None})
 		cust = frappe.db.get_value("Sales Invoice", si, "customer")
 		frappe.db.set_value("Customer", cust, "email_id", None)
-		with patch("erpnext.accounts.doctype.payment_request.payment_request.PaymentRequest.send_email"):
+		with patch("ffl_integrations.payments.pay_link._queue_link_email"):
 			out = pay_link.send_payment_link(si, email=clerk)
 		self.assertEqual(out["email_to"], clerk)
 		self.assertFalse(frappe.db.get_value("Customer", cust, "email_id"))
+
+	def test_the_link_email_is_the_stores_own_with_the_pay_button(self):
+		si = self._invoice("Pay Link Mail Buyer", rate=75)
+		to = f"e-{frappe.generate_hash(length=6)}@example.com"
+		with patch("ffl_integrations.payments.pay_link._queue_link_email") as queued:
+			out = pay_link.send_payment_link(si, email=to)
+		queued.assert_called_once_with(out["payment_request"])
+		pr = frappe.get_doc("Payment Request", out["payment_request"])
+		with patch("frappe.sendmail") as mail, patch("frappe.attach_print", return_value={}):
+			pay_link.send_link_email(pr.name)
+		kw = mail.call_args.kwargs
+		self.assertEqual(kw["recipients"], [to])
+		self.assertIn(pr.payment_url, kw["message"])
+		self.assertIn(si, kw["message"])
+		self.assertNotIn("Requesting payment against", kw["message"])
+		self.assertEqual((kw["reference_doctype"], kw["reference_name"]), ("Payment Request", pr.name))
+		frappe.get_doc("Payment Request", pr.name).cancel()
+		with patch("frappe.sendmail") as mail:
+			pay_link.send_link_email(pr.name)          # cancelled before the job ran: nothing sent
+		mail.assert_not_called()

@@ -343,7 +343,8 @@ ffl_pending_disposition_probe = [
 doc_events = {
 	# Payment links (payments.pay_link): addressed to the customer and given a link that works
 	# with the store's card processor. validate, because ERPNext sends the email in before_submit.
-	"Payment Request": {"validate": "ffl_integrations.payments.pay_link.on_validate"},
+	"Payment Request": {"validate": "ffl_integrations.payments.pay_link.on_validate",
+		"on_submit": "ffl_integrations.payments.pay_link.on_submit"},
 	# What the site can do follows these Singles (data_service.capabilities): a
 	# save drops the cached answer and, after the commit, the desk boot that carries it.
 	"Data Service Settings": {"on_update": "ffl_integrations.data_service.on_settings_change"},
