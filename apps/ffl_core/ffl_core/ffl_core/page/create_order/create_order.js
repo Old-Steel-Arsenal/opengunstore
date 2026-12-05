@@ -2843,9 +2843,10 @@ class CreateOrderApp {
 		// order ships from Pending Order once the approval lands.
 		const terminalAmount = this._terminalPath() ? (flt(payload.paid_amount) || 0) : 0;
 		const keyed = this._keyedCard();
-		const linkAmount = this._payLink() ? (flt(payload.paid_amount) || 0) : 0;
+		const payLink = this._payLink();
+		const linkAmount = flt(payload.paid_amount) || 0;   // blank = the whole balance
 		const linkEmail = (this.fields.email.get_value() || '').trim();
-		if (this._terminalPath() || this._payLink()) {
+		if (this._terminalPath() || payLink) {
 			payload.payment_received = 0; payload.paid_amount = 0; payload.transaction_number = '';
 			payload.dispose_now = 0;
 		}
@@ -2867,8 +2868,8 @@ class CreateOrderApp {
 						? __('On account — outstanding {0}', [format_currency(m.outstanding)])
 						: __('Paid {0}', [format_currency(m.paid_amount)]);
 					let retryCard = null;
-					if (linkAmount > 0 && m.outstanding > 0) {
-						pay = await window.ffl.payLink.send(si, Math.min(linkAmount, m.outstanding), linkEmail).then(
+					if (payLink && m.outstanding > 0) {
+						pay = await window.ffl.payLink.send(si, linkAmount > 0 ? Math.min(linkAmount, m.outstanding) : m.outstanding, linkEmail).then(
 							(out) => __('On account — payment link for {0} sent to {1}.', [format_currency(out.amount), frappe.utils.escape_html(out.email_to)]),
 							() => `<span style="color:var(--orange-700,#92400e)">${__('On account — {0} outstanding. The payment link was not sent: send it from Pending Order → Record Payment.', [format_currency(m.outstanding)])}</span>`);
 					}
