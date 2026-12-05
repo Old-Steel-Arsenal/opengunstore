@@ -99,13 +99,13 @@ Staff sign in with their own account, and the assistant can do only what their r
 
 ## Lead Mail Settings
 
-These settings decide which mail from the store's mailboxes goes into CRM. Each mail goes in once, on the customer's deal or lead, even when several mailboxes got it.
+These settings decide which mail from the store's mailboxes goes into CRM. Each mail goes in once, on the customer's deal or lead.
 
-**Team addresses** lists the shared addresses customers write to, such as sales@ or info@. Mail to one of them from someone new becomes a lead. Mail to a staff member's own address goes in only when it comes from a customer or a known lead. Their other mail stays out of the POS. System Manager only.
+**Team addresses** lists the shared addresses customers write to, such as sales@ or info@. Mail to one of them from someone new becomes a lead. Mail to a staff member's own address goes in only from a customer or a known lead. System Manager only.
 
-An extension can check mail from someone new first (the AI extension does, when its setting is on). Only mail it takes for a customer inquiry becomes an ordinary lead. The rest goes to [other mail](other-mail.md).
+The AI extension, when on, checks mail from someone new first: only a customer inquiry becomes an ordinary lead. The rest goes to [other mail](other-mail.md).
 
-If a team address is a Google Group, set its **Post replies to** to **Sender chooses recipient**. Any other setting can put the group in the mail's Reply-To, and the POS then takes the group for the sender and leaves the mail out.
+If a team address is a Google Group, set its **Post replies to** to **Sender chooses recipient**. Otherwise the POS can take the group for the sender and leave the mail out.
 
 | Column | What it does |
 |---|---|
@@ -120,7 +120,7 @@ If a team address is a Google Group, set its **Post replies to** to **Sender cho
 
 **Link deals to POS orders** puts the **Open order** and **Add want** buttons and the **Customer** section on a CRM deal, and writes each deal's invoices back to it. **Hold guns for deals** adds **Hold gun**. Both start off. See [Open an order from a CRM deal](../orders/open-an-order-from-a-deal.md) and [Hold a gun for a deal](../orders/hold-a-gun-for-a-deal.md).
 
-**Who handles what** lists each employee and the mail they handle, in your own words (for example "used guns we buy, consignment"). With rows in it, a customer's mail on a lead or deal nobody owns goes to one of them as it arrives: the AI extension reads the mail and picks who it is for. When it cannot tell, or the AI is off, the mail goes to **Unclaimed mail goes to** at once. A returning customer stays with whoever had them last. With the table empty, a customer nobody answers for 2 hours goes to **Unclaimed mail goes to**; that rule also catches anything the table missed.
+**Who handles what** lists each employee and, in your own words, the mail they handle. The AI gives a new customer's unowned mail to one of them as it arrives, or to **Unclaimed mail goes to** when it cannot tell. A returning customer stays with their last owner.
 
 Team mail that is not a customer inquiry, the **Category rules** and the **Spam folder** are on [Other mail](other-mail.md).
 
@@ -133,12 +133,12 @@ Nothing is emailed to the customer either way.
 
 ### Setting up the mailboxes
 
-1. Ask your administrator to add an Email Account for each staff mailbox and each **Mailbox** address. Each one must use IMAP and sync all mail, not only unread mail, or the POS refuses to save it. POP3 would delete personal mail from the mail server, and syncing unread mail marks every message read.
+1. Ask your administrator to add an Email Account for each staff mailbox and each **Mailbox** address. Each one must use IMAP and sync all mail, not only unread mail, or the POS refuses to save it. POP3 deletes mail from the server; syncing unread mail marks it all read.
 2. On each staff mailbox's Email Account, tick **Sync business mail to CRM**.
 3. Fill in **Team addresses** and **Reply-To for staff mail**, then click **Save**. Every staff mailbox gets the Reply-To, and everyone with Sales User or Sales Manager can answer as each **Mailbox** address.
 4. Each staff member opens their own **My Settings** and clicks **Connect my mailbox**, then signs in to their own mail account.
 
-Every lead and deal that gets team mail shows to everyone with Sales User or Sales Manager, without a notice or an email to anyone. A deal converted from such a lead shows to them too. Whoever answers a new lead first becomes its owner, from CRM or [their own mailbox](other-mail.md#mail-sent-outside-crm). To take one over, change its owner in CRM.
+Every lead and deal that gets team mail shows to everyone with Sales User or Sales Manager, without a notice. A deal converted from such a lead shows to them too. Whoever answers a new lead first becomes its owner, from CRM or [their own mailbox](other-mail.md#mail-sent-outside-crm). To take one over, change its owner in CRM.
 
 A lead or deal that only got mail sent to one staff member shows to its owner and to Sales Managers. A customer's answer to a reply sent from CRM goes to the Reply-To team address, and the record then shows to everyone.
 
