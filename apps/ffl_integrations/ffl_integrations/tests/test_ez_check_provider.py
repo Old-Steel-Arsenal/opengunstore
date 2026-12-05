@@ -460,8 +460,11 @@ class NotFoundKeepsRecord(FrappeTestCase):
 		self.assertFalse(frappe.db.exists("ATF FFL Record", self.UNKNOWN))
 
 	def _atf_echoes(self, echoed):
-		return self._atf_answers(
-			_fixture("ez_check_verified.html").replace("1-99-888-01-XX-12345", echoed))
+		# The name stays KEEP ME: a found answer is committed to the dealer's row,
+		# and a stray "SMITH JOHN" left on this site would join other modules'
+		# name searches on the next run.
+		html = _fixture("ez_check_verified.html").replace("1-99-888-01-XX-12345", echoed)
+		return self._atf_answers(html.replace("SMITH JOHN", "KEEP ME"))
 
 	def test_forged_county_creates_no_record(self):
 		forged = "1-99-887-01-XX-12345"   # the page shows 1-99-888-01-XX-12345
