@@ -1283,6 +1283,8 @@ scheduler_events = {
 		# Backstop for the Stock Ledger Entry hook: clear the storage location of any
 		# gun that left stock by a path that hook did not see.
 		"ffl_core.storage.sweep_departed",
+		# Receipts of orders paid off without a Payment Entry submit (receipts.send_paid_off).
+		"ffl_core.receipts.send_paid_off",
 	],
 	# Extension Auto-update (Extensions page switch, off by default): settle the last one, then
 	# ask the update service and start the next upgrade. Off, it calls nothing (extensions/auto_update.py).

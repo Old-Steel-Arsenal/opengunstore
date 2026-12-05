@@ -6,7 +6,10 @@ from unittest.mock import patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
-from ffl_core.receipts import _PENDING_KEY, _customer_email, send_sale_receipt, send_sale_receipt_task, send_when_paid
+from ffl_core.tests.test_build_order import BuildOrderMixin
+
+from ffl_core.api import manual_order
+from ffl_core.receipts import _customer_email, send_sale_receipt, send_sale_receipt_task
 
 
 class TestSaleReceipt(FrappeTestCase):
@@ -107,39 +110,72 @@ class TestSaleReceipt(FrappeTestCase):
 		self.assertEqual(mock_sendmail.call_args.kwargs["subject"], "Receipt SI-1")
 
 
-	@patch("frappe.enqueue")
-	def test_an_order_that_still_owes_gets_its_receipt_only_when_paid_off(self, mock_enqueue):
-		name = f"SI-OWES-{frappe.generate_hash(length=6)}"
-		self.addCleanup(frappe.cache.delete_value, _PENDING_KEY.format(name))
-		send_sale_receipt(frappe._dict(doctype="Sales Invoice", name=name, contact_email="buyer@example.com",
-			customer="C1", outstanding_amount=50))
-		mock_enqueue.assert_not_called()
-		pe = frappe._dict(payment_type="Receive", references=[
-			frappe._dict(reference_doctype="Sales Invoice", reference_name=name)])
-		with patch("frappe.db.get_value", return_value=20):          # a deposit
-			send_when_paid(pe)
-		mock_enqueue.assert_not_called()
-		with patch("frappe.db.get_value", return_value=0):           # paid off
-			send_when_paid(pe)
-			send_when_paid(pe)                                       # once
-		mock_enqueue.assert_called_once()
-		self.assertEqual(mock_enqueue.call_args.kwargs["name"], name)
 
-	@patch("frappe.enqueue")
-	def test_a_payment_on_an_invoice_that_already_had_its_receipt_sends_nothing(self, mock_enqueue):
-		pe = frappe._dict(payment_type="Receive", references=[
-			frappe._dict(reference_doctype="Sales Invoice", reference_name="SI-NEVER-MARKED")])
-		with patch("frappe.db.get_value", return_value=0):
-			send_when_paid(pe)
-		mock_enqueue.assert_not_called()
+class ReceiptWhenPaid(BuildOrderMixin, FrappeTestCase):
+	"""An order that owes at submit gets its receipt once paid off (real invoices and payments)."""
 
-	@patch("frappe.sendmail")
-	def test_the_task_sends_one_receipt_per_sale(self, mock_sendmail):
-		invoice = frappe._dict(doctype="Sales Invoice", name="SI-SENT", contact_email="buyer@example.com",
-			customer="C1")
-		with patch("frappe.get_doc", return_value=invoice), patch("frappe.db.exists", return_value=True):
-			send_sale_receipt_task("Sales Invoice", "SI-SENT")
-		mock_sendmail.assert_not_called()
+	def _order(self, rate=100, paid=0, email=True):
+		customer = self._indiv("Receipt When Paid Buyer")
+		manual_order.set_customer_tax_exempt(customer, 1)      # the total is the rate
+		out = manual_order.create_order({
+			"buyer_type": "individual", "customer": customer, "tax_exempt": 1,
+			"dispose_now": 0, "payment_received": 1 if paid else 0, "paid_amount": paid,
+			"mode_of_payment": "Cash",
+			"contact_email": f"rwp-{frappe.generate_hash(length=6)}@example.com" if email else "",
+			"items": [{"item_code": "BO-ACC", "qty": 1, "rate": rate, "serials": []}],
+		})
+		return out["sales_invoice"]
+
+	def _spy(self):
+		sent = []
+
+		def spy(method=None, *a, **kw):
+			if method == "ffl_core.receipts.send_sale_receipt_task":
+				sent.append(kw.get("name"))
+		return sent, patch.object(frappe, "enqueue", side_effect=spy)
+
+	def test_paid_in_full_sends_at_once(self):
+		sent, spy = self._spy()
+		with spy:
+			si = self._order(paid=100)
+		self.assertIn(si, sent)
+		self.assertFalse(frappe.db.get_value("Sales Invoice", si, "ffl_receipt_due"))
+
+	def test_on_account_waits_for_the_payoff_and_a_deposit_sends_nothing(self):
+		sent, spy = self._spy()
+		with spy:
+			si = self._order()
+			self.assertEqual((sent, frappe.db.get_value("Sales Invoice", si, "ffl_receipt_due")), ([], 1))
+			manual_order.record_payment(si, "Cash", amount=40)
+			self.assertEqual(sent, [])
+			manual_order.record_payment(si, "Cash")
+		self.assertEqual(sent, [si])
+
+	def test_the_task_sends_once_and_only_when_paid_off(self):
+		si = self._order()
+		with patch("frappe.sendmail") as mail, patch("frappe.attach_print", return_value={}):
+			send_sale_receipt_task("Sales Invoice", si)       # still owes
+			mail.assert_not_called()
+			with patch.object(frappe, "enqueue"):
+				manual_order.record_payment(si, "Cash")
+			send_sale_receipt_task("Sales Invoice", si)
+		mail.assert_called_once()
+		from ffl_core.receipts import send_paid_off
+
+		with patch.object(frappe, "enqueue") as again:
+			send_paid_off()                                   # the hourly pass: nothing left to send
+		self.assertNotIn(si, [c.kwargs.get("name") for c in again.call_args_list])
+		self.assertFalse(frappe.db.get_value("Sales Invoice", si, "ffl_receipt_due"))
+
+	def test_the_hourly_pass_finds_a_balance_cleared_another_way(self):
+		from ffl_core.receipts import send_paid_off
+
+		si = self._order()
+		frappe.db.set_value("Sales Invoice", si, "outstanding_amount", 0)   # as a reconciliation leaves it
+		sent, spy = self._spy()
+		with spy:
+			send_paid_off()
+		self.assertIn(si, sent)
 
 # ---------------------------------------------------------------------------
 # Negative trade-in ticket: the receipt prints the

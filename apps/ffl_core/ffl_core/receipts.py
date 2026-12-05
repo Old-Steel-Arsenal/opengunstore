@@ -1,9 +1,11 @@
 """Customer sale-receipt email on Sales Invoice / POS Invoice submit.
 
 A receipt says the sale is paid, so a Sales Invoice that still owes at submit (an order on
-account, a deposit, a payment link sent) gets none then: it is marked pending and the receipt
-goes out from the Payment Entry that pays it off (``send_when_paid``). An invoice submitted
-without a receipt on purpose (an order edit, a membership renewal) is never marked.
+account, a deposit, a payment link sent) gets none then: ``ffl_receipt_due`` is set on it and
+the receipt goes out once it is paid off — from the Payment Entry that does it
+(``send_when_paid``), or within the hour for a balance cleared any other way
+(``send_paid_off``). An invoice submitted without a receipt on purpose (a membership renewal)
+is never marked; an order edit carries the mark to the rebuilt invoice when the buyer stays.
 
 The on_submit hook only ENQUEUES (after the submit commits); the actual template
 render + PDF attach + send run in a background task, so a receipt failure can
@@ -22,11 +24,9 @@ _TEMPLATE = "Sale Receipt"
 # store logo + store address embedded). Falls back to the doctype default if unmapped.
 _RECEIPT_PRINT_FORMAT = {"Sales Invoice": "Sales Receipt", "POS Invoice": "POS Receipt"}
 
-# lazy: the pending mark lives in the cache (Redis) for 60 days; a cache wiped in between loses
-# that invoice's receipt at payoff (staff can still send the invoice). Upgrade: a field on the SI.
-_PENDING_KEY = "ffl_receipt_when_paid::{0}"
-_PENDING_SECONDS = 60 * 24 * 3600
-_EPS = 0.005
+DUE = "ffl_receipt_due"
+# Paid off: what membership settles with too.
+PAID_TOLERANCE = 0.01
 
 
 def _customer_email(doc) -> str:
@@ -67,11 +67,12 @@ def send_sale_receipt(doc, method=None) -> None:
 	# POS-branded receipt listing their gun at $0.00.
 	if doc.doctype == "POS Invoice" and (doc.get("ffl_counter_order") or "").strip():
 		return
-	if not _customer_email(doc):
-		return
+	# Marked whether or not an address is on file yet: one may be by the payoff (a payment link).
 	if doc.doctype == "Sales Invoice" and not doc.get("is_return") \
-			and (doc.get("outstanding_amount") or 0) > _EPS:
-		frappe.cache.set_value(_PENDING_KEY.format(doc.name), 1, expires_in_sec=_PENDING_SECONDS)
+			and flt(doc.get("outstanding_amount")) > PAID_TOLERANCE:
+		frappe.db.set_value("Sales Invoice", doc.name, DUE, 1, update_modified=False)
+		return
+	if not _customer_email(doc):
 		return
 	_enqueue(doc.doctype, doc.name)
 
@@ -92,14 +93,33 @@ def send_when_paid(doc, method=None) -> None:
 		return
 	for name in {r.reference_name for r in doc.get("references") or []
 			if r.reference_doctype == "Sales Invoice"}:
-		key = _PENDING_KEY.format(name)
-		if not frappe.cache.get_value(key):
-			continue
-		if flt(frappe.db.get_value("Sales Invoice", name, "outstanding_amount")) > _EPS:
-			continue
-		frappe.cache.delete_value(key)
+		si = frappe.db.get_value("Sales Invoice", name, [DUE, "outstanding_amount", "docstatus"],
+			as_dict=True)
+		if si and si.get(DUE) and si.docstatus == 1 and flt(si.outstanding_amount) <= PAID_TOLERANCE:
+			_enqueue("Sales Invoice", name)
+
+
+def send_paid_off() -> None:
+	"""Hourly: receipts for marked invoices whose balance cleared without a Payment Entry
+	submit (an advance reconciled, a journal entry)."""
+	for name in frappe.get_all("Sales Invoice", filters={DUE: 1, "docstatus": 1,
+			"outstanding_amount": ["<=", PAID_TOLERANCE]}, pluck="name", limit=500):
 		_enqueue("Sales Invoice", name)
 
+
+def carry_due(old_si: str, new_si: str) -> None:
+	"""An order edit rebuilt ``old_si`` as ``new_si`` for the same buyer: a receipt still owed
+	follows it."""
+	if frappe.db.get_value("Sales Invoice", old_si, DUE):
+		frappe.db.set_value("Sales Invoice", new_si, DUE, 1, update_modified=False)
+
+
+
+def _link_email(sales_invoice: str) -> str:
+	"""Where the invoice's last payment link went (an address typed when none was on file)."""
+	return (frappe.db.get_value("Payment Request", {"reference_doctype": "Sales Invoice",
+		"reference_name": sales_invoice, "docstatus": ["!=", 0]}, "email_to",
+		order_by="creation desc") or "").strip()
 
 @frappe.task(queue="long", timeout=120)
 def send_sale_receipt_task(doctype: str, name: str) -> None:
@@ -107,12 +127,14 @@ def send_sale_receipt_task(doctype: str, name: str) -> None:
 	customer. Runs in the background; a failure here is an isolated failed job and
 	never affects the already-committed sale."""
 	doc = frappe.get_doc(doctype, name)
-	email = _customer_email(doc)
+	due = doc.get(DUE)
+	if due:
+		# Once: the payment and the hourly pass can both ask.
+		if doc.docstatus != 1 or flt(doc.outstanding_amount) > PAID_TOLERANCE:
+			return
+		frappe.db.set_value(doctype, name, DUE, 0, update_modified=False)
+	email = _customer_email(doc) or (_link_email(name) if due else "")
 	if not email:
-		return
-	# Once per sale: the payoff and a membership's own send can both ask.
-	if frappe.db.exists("Email Queue", {"reference_doctype": doctype, "reference_name": name,
-			"status": ["!=", "Error"]}):
 		return
 	template = frappe.get_doc("Email Template", _TEMPLATE)
 	context = {"doc": doc, "customer_name": doc.get("customer_name") or doc.get("customer")}
