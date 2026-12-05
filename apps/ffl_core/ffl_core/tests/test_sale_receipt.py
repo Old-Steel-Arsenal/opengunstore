@@ -6,7 +6,7 @@ from unittest.mock import patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
-from ffl_core.receipts import _customer_email, send_sale_receipt, send_sale_receipt_task
+from ffl_core.receipts import _PENDING_KEY, _customer_email, send_sale_receipt, send_sale_receipt_task, send_when_paid
 
 
 class TestSaleReceipt(FrappeTestCase):
@@ -106,6 +106,40 @@ class TestSaleReceipt(FrappeTestCase):
 		self.assertEqual(mock_sendmail.call_args.kwargs["recipients"], ["buyer@example.com"])
 		self.assertEqual(mock_sendmail.call_args.kwargs["subject"], "Receipt SI-1")
 
+
+	@patch("frappe.enqueue")
+	def test_an_order_that_still_owes_gets_its_receipt_only_when_paid_off(self, mock_enqueue):
+		name = f"SI-OWES-{frappe.generate_hash(length=6)}"
+		self.addCleanup(frappe.cache.delete_value, _PENDING_KEY.format(name))
+		send_sale_receipt(frappe._dict(doctype="Sales Invoice", name=name, contact_email="buyer@example.com",
+			customer="C1", outstanding_amount=50))
+		mock_enqueue.assert_not_called()
+		pe = frappe._dict(payment_type="Receive", references=[
+			frappe._dict(reference_doctype="Sales Invoice", reference_name=name)])
+		with patch("frappe.db.get_value", return_value=20):          # a deposit
+			send_when_paid(pe)
+		mock_enqueue.assert_not_called()
+		with patch("frappe.db.get_value", return_value=0):           # paid off
+			send_when_paid(pe)
+			send_when_paid(pe)                                       # once
+		mock_enqueue.assert_called_once()
+		self.assertEqual(mock_enqueue.call_args.kwargs["name"], name)
+
+	@patch("frappe.enqueue")
+	def test_a_payment_on_an_invoice_that_already_had_its_receipt_sends_nothing(self, mock_enqueue):
+		pe = frappe._dict(payment_type="Receive", references=[
+			frappe._dict(reference_doctype="Sales Invoice", reference_name="SI-NEVER-MARKED")])
+		with patch("frappe.db.get_value", return_value=0):
+			send_when_paid(pe)
+		mock_enqueue.assert_not_called()
+
+	@patch("frappe.sendmail")
+	def test_the_task_sends_one_receipt_per_sale(self, mock_sendmail):
+		invoice = frappe._dict(doctype="Sales Invoice", name="SI-SENT", contact_email="buyer@example.com",
+			customer="C1")
+		with patch("frappe.get_doc", return_value=invoice), patch("frappe.db.exists", return_value=True):
+			send_sale_receipt_task("Sales Invoice", "SI-SENT")
+		mock_sendmail.assert_not_called()
 
 # ---------------------------------------------------------------------------
 # Negative trade-in ticket: the receipt prints the
