@@ -90,7 +90,8 @@ def add(doc, text: str) -> dict:
 	if not text:
 		frappe.throw(_("Write a note first."), title=_("Not added"))
 	text = text[:TEXT_LIMIT]
-	first = text.splitlines()[0].strip()
+	# Frappe strips markup from a Data field and refuses an empty title: angle brackets go from the title.
+	first = text.splitlines()[0].replace("<", "").replace(">", "").strip() or _("Note")
 	title = first if len(first) <= TITLE_LIMIT else first[:TITLE_LIMIT - 1].rstrip() + "…"
 	content = "".join(f"<p>{escape_html(line)}</p>" for line in text.splitlines()) or "<p></p>"
 	frappe.get_doc({"doctype": NOTE, "title": title, "content": content,

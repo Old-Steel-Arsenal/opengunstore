@@ -77,7 +77,9 @@ class TestNotesCard(CRMTestCase):
 			self.skipTest("no side panel layout on this site")
 		layout = frappe.get_doc("CRM Fields Layout", name)
 		sections = [s for s in json.loads(layout.layout or "[]") if s.get("name") != notes.SECTION]
-		sections.insert(0, {"name": memory.SECTION, "columns": []})
+		sections = [s for s in sections if s.get("name") != memory.SECTION]
+		at = 1 if sections and sections[0].get("name") == "contacts_section" else 0
+		sections.insert(at, {"name": memory.SECTION, "columns": []})
 		layout.layout = json.dumps(sections)
 		layout.save(ignore_permissions=True)
 		frappe.defaults.clear_default(notes.PLACED)
