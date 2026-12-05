@@ -732,8 +732,24 @@ _DEAL_CLOSE_JS = """class CRMDeal {
 			.catch((e) => toast.error(e.messages?.[0] || e.message || __("Something went wrong.")))
 	}
 }""" % {"done": DONE}
+# Close on the selected rows of a deal list (Conversations, Inbox, My conversations): close_deals.
+DEAL_LIST_CLOSE_SCRIPT = "OpenGunstore: Deal list close"
+_DEAL_LIST_CLOSE_JS = """function setupList() {
+	return { bulk_actions: [{ label: __("Close"), onClick: async ({ list, selections, unselectAll, call, toast }) => {
+		try {
+			const done = await call("ffl_core.api.crm.close_deals", { names: Array.from(selections) })
+			unselectAll()
+			list?.reload()
+			if (done.skipped.length) toast.warning(__("{0} closed, {1} not: {2}", [done.closed, done.skipped.length,
+				done.skipped.map((s) => s.reason).join(" ")]))
+			else toast.success(__("{0} closed", [done.closed]))
+		} catch (e) {
+			toast.error(e?.messages?.[0] || e?.message || __("Something went wrong."))
+		}
+	} }] }
+}"""
 REPLY_SCRIPTS = {LEAD_SCRIPT: (LEAD, reply_script_js(LEAD)), DEAL_REPLY_SCRIPT: (DEAL, reply_script_js(DEAL)),
-	DEAL_CLOSE_SCRIPT: (DEAL, _DEAL_CLOSE_JS)}
+	DEAL_CLOSE_SCRIPT: (DEAL, _DEAL_CLOSE_JS), DEAL_LIST_CLOSE_SCRIPT: (DEAL, _DEAL_LIST_CLOSE_JS, "List")}
 # Where the card sits on the Deal page: after Contacts, as CRM places its own Lost Reason section.
 SIDE_PANEL = f"{DEAL}-Side Panel"
 CARD_SECTION = "ffl_customer_section"
@@ -1417,10 +1433,10 @@ def ensure_reply_scripts() -> None:
 	what ``reply_draft_ready`` answers (an extension drafting, the POS link on)."""
 	if not frappe.db.exists("DocType", "CRM Form Script"):
 		return
-	for name, (doctype, script) in REPLY_SCRIPTS.items():
+	for name, (doctype, script, *view) in REPLY_SCRIPTS.items():
 		want = {"script": script, "enabled": 1}
 		if not frappe.db.exists("CRM Form Script", name):
-			frappe.get_doc({"doctype": "CRM Form Script", "name": name, "dt": doctype, "view": "Form", **want}
+			frappe.get_doc({"doctype": "CRM Form Script", "name": name, "dt": doctype, "view": (view or ["Form"])[0], **want}
 				).insert(ignore_permissions=True)
 		elif frappe.db.get_value("CRM Form Script", name, list(want), as_dict=True) != want:
 			frappe.db.set_value("CRM Form Script", name, want)
