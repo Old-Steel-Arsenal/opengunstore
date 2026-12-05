@@ -367,14 +367,10 @@ DEAL_REPLY_SCRIPT = "OpenGunstore: Deal reply"
 _REPLY_SCRIPT_TEMPLATE = """class %(cls)s {
 	onLoad() {
 		if (this.doc.__newDocument) return
-		call("ffl_core.api.crm.reply_draft_ready", { doctype: "%(dt)s", name: this.doc.name })
-			.then((shown) => {
-				this.fflDraftOn = !!shown.ready
-				this.fflPriceOn = !!shown.insert_price
-				this.fflDraftReady = !!shown.draft_ready   // one written when the mail arrived: Write with the box empty takes it
-				this.fflWatchComposer()
-			})
-			.catch((e) => console.warn("[OpenGunstore] reply buttons", e))
+		// This page at once: until its answer comes, the composer shows none of the buttons.
+		this.fflDraftOn = this.fflPriceOn = false
+		this.fflWatchComposer()
+		this.fflRefreshShown().catch((e) => console.warn("[OpenGunstore] reply buttons", e))
 		this.fflLoadMemory()
 		// The deal script's Hold gun asks for it again after a hold (one page, two scripts).
 		window.fflLoadMatches = () => this.fflLoadMatches()
@@ -536,17 +532,26 @@ _REPLY_SCRIPT_TEMPLATE = """class %(cls)s {
 		})
 		return at
 	}
+	async fflRefreshShown() {
+		const shown = await call("ffl_core.api.crm.reply_draft_ready", { doctype: "%(dt)s", name: this.doc.name })
+		this.fflDraftOn = !!shown.ready
+		this.fflPriceOn = !!shown.insert_price
+		this.fflDraftReady = !!shown.draft_ready   // one written when the mail arrived: Write with the box empty takes it
+		window.fflPlaceComposerButtons?.()
+	}
 	fflWatchComposer() {
 		// Draft reply and Insert price sit in CRM's mail composer, left of Discard. The composer comes and
-		// goes, so one observer for the page's life puts them in each time; they act on the page last opened.
+		// goes, so one observer for the tab's life puts them in each time. They act on the page last opened,
+		// and only while the address bar is still on it.
 		window.fflDraftPage = this
 		const place = () => {
-			const page = window.fflDraftPage
+			let page = window.fflDraftPage
+			if (page && decodeURIComponent(window.location.pathname).split("/").pop() !== page.doc.name) page = null
 			const want = [page?.fflDraftOn && ["draft", page.fflDraftReady ? __("Draft ready") : __("Draft reply"), () => window.fflDraftPage?.fflAskPoints()],
 				page?.fflPriceOn && ["price", __("Insert price"), () => window.fflDraftPage?.fflInsertPrice()]].filter(Boolean)
 			const kinds = want.map((w) => w[1]).join("|")
 			window.document.querySelectorAll("[data-ffl-composer]").forEach((b) => { if (b.dataset.fflComposer !== kinds) b.remove() })
-			if (!want.length) return
+			if (!want.length || !window.document.querySelector(".ProseMirror")) return
 			for (const discard of window.document.querySelectorAll("button")) {
 				if (discard.textContent.trim() !== __("Discard") || discard.parentElement.querySelector("[data-ffl-composer]")) continue
 				if (!page.fflIsMailEditor(discard)) continue
@@ -562,6 +567,7 @@ _REPLY_SCRIPT_TEMPLATE = """class %(cls)s {
 				}
 			}
 		}
+		window.fflPlaceComposerButtons = place
 		place()
 		if (window.fflComposerWatched) return
 		window.fflComposerWatched = true
@@ -579,7 +585,12 @@ _REPLY_SCRIPT_TEMPLATE = """class %(cls)s {
 		const editor = box?.querySelector(".ProseMirror")?.editor
 		return !!(editor && "class" in (editor.schema.nodes.paragraph?.spec?.attrs || {}))
 	}
-	fflAskPoints() {
+	async fflAskPoints() {
+		try {
+			await this.fflRefreshShown()   // a draft that arrived, or one that no longer holds, since the page opened
+		} catch (e) {
+			// asked with what the page has
+		}
 		formDialog({
 			title: __("Draft reply"),
 			fields: [{ fieldname: "points", fieldtype: "Small Text", label: "" }],
@@ -596,7 +607,7 @@ _REPLY_SCRIPT_TEMPLATE = """class %(cls)s {
 		})
 	}
 	async fflDraftReply(points) {
-		if (this.fflDrafting) return
+		if (this.fflDrafting) throw new Error(__("Already drafting."))
 		this.fflDrafting = true
 		try {
 			const open = this.fflComposer()
@@ -617,6 +628,7 @@ _REPLY_SCRIPT_TEMPLATE = """class %(cls)s {
 			}
 		} finally {
 			this.fflDrafting = false
+			this.fflRefreshShown().catch(() => {})
 		}
 	}
 	fflReplyDialog(draft) {

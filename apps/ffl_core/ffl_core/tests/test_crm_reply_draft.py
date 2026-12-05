@@ -327,6 +327,14 @@ class TestContext(ReplyCase):
 		self.assertEqual(len(ASKED[0]["staff_points"]), reply_draft.POINTS_LIMIT)
 		self.assertNotIn("staff_points", ASKED[1])
 
+	def test_what_the_employee_wrote_is_blanked_like_the_memory(self):
+		deal = _deal()
+		_mail(deal, "<p>Is the Glock in?</p>", at=_ago(1))
+		with drafting():
+			api.draft_reply("CRM Deal", deal.name, points="yes, his ssn 123456789 checks out, $549")
+		self.assertNotIn("123456789", ASKED[0]["staff_points"].replace(" ", ""))
+		self.assertIn("$549", ASKED[0]["staff_points"])
+
 class TestFacts(ReplyCase):
 	def test_per_gun_prices_holds_and_exclusions(self):
 		cheap = _gun(GLOCK, "_T-RD-SN-1", 499)
