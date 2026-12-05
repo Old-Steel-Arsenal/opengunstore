@@ -9217,7 +9217,7 @@
           "ffl_core"
         ],
         "summary": "Clear memory: every row of the customer's memory you can see goes, and the summary of each of their",
-        "description": "leads and deals you may change. On a lead that became a deal, the deal's rights apply.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:764`",
+        "description": "leads and deals you may change. On a lead that became a deal, the deal's rights apply.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:800`",
         "operationId": "ffl_core.api.crm.memory_clear",
         "responses": {
           "200": {
@@ -9270,7 +9270,7 @@
           "ffl_core"
         ],
         "summary": "Edit memory: save what the customer's memory says. A new or changed row is yours and the AI leaves",
-        "description": "it alone.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:743`",
+        "description": "it alone.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:779`",
         "operationId": "ffl_core.api.crm.memory_save",
         "responses": {
           "200": {
@@ -9327,7 +9327,7 @@
           "ffl_core"
         ],
         "summary": "The customer message a row of the Memory card came from (its \"said\" link).",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:724`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:760`",
         "operationId": "ffl_core.api.crm.memory_source",
         "responses": {
           "200": {
@@ -9385,11 +9385,122 @@
           "ffl_core"
         ],
         "summary": "Update memory: have the extension read the record's latest customer messages now.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:783`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:819`",
         "operationId": "ffl_core.api.crm.memory_update_now",
         "responses": {
           "200": {
             "description": "dict: The new card, as memory_card returns it. Refused while memory is off, with the extension's own reason (for example a spending limit), or when nothing could be updated.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/FrappeError"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "doctype": {
+                    "type": "string",
+                    "description": "\"CRM Lead\" or \"CRM Deal\"."
+                  },
+                  "name": {
+                    "type": "string",
+                    "description": "The record's name."
+                  }
+                },
+                "required": [
+                  "doctype",
+                  "name"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/method/ffl_core.api.crm.notes_add": {
+      "post": {
+        "tags": [
+          "ffl_core"
+        ],
+        "summary": "Add a note for other staff to a Lead or Deal, from its Notes card. It is a CRM note: it is on the",
+        "description": "Notes tab too.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:741`",
+        "operationId": "ffl_core.api.crm.notes_add",
+        "responses": {
+          "200": {
+            "description": "dict: {\"html\"}: the card with the new note.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/FrappeError"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "doctype": {
+                    "type": "string",
+                    "description": "\"CRM Lead\" or \"CRM Deal\"."
+                  },
+                  "name": {
+                    "type": "string",
+                    "description": "The record's name."
+                  },
+                  "text": {
+                    "type": "string",
+                    "description": "The note, plain text (4000 characters at most are kept)."
+                  }
+                },
+                "required": [
+                  "doctype",
+                  "name",
+                  "text"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/method/ffl_core.api.crm.notes_card": {
+      "post": {
+        "tags": [
+          "ffl_core"
+        ],
+        "summary": "The Notes card of a Lead or Deal page: the notes staff left on it, pinned first, then newest first.",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:724`",
+        "operationId": "ffl_core.api.crm.notes_card",
+        "responses": {
+          "200": {
+            "description": "dict: {\"html\"}.",
             "content": {
               "application/json": {
                 "schema": {
@@ -9855,7 +9966,7 @@
           "ffl_core"
         ],
         "summary": "Your own reply queue: the customers on your CRM leads and deals who wait for an answer, longest first.",
-        "description": "The same rows as the daily reply list, for the records you own.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:801`",
+        "description": "The same rows as the daily reply list, for the records you own.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:837`",
         "operationId": "ffl_core.api.crm.reply_queue",
         "responses": {
           "200": {
