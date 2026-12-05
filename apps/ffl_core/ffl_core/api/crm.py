@@ -721,6 +721,44 @@ def matches_card(doctype: str, name: str) -> dict:
 
 
 @frappe.whitelist()
+def notes_card(doctype: str, name: str) -> dict:
+	"""The Notes card of a Lead or Deal page: the notes staff left on it, pinned first, then newest first.
+
+	Args:
+	    doctype: "CRM Lead" or "CRM Deal".
+	    name: The record's name.
+
+	Returns:
+	    dict: {"html"}.
+	"""
+	frappe.only_for(CRM_ROLES)
+	from ffl_core.crm import notes
+	from ffl_core.crm.reply_draft import record
+
+	return notes.card(record(doctype, name, "read"))
+
+
+@frappe.whitelist(methods=["POST"])
+def notes_add(doctype: str, name: str, text: str) -> dict:
+	"""Add a note for other staff to a Lead or Deal, from its Notes card. It is a CRM note: it is on the
+	Notes tab too.
+
+	Args:
+	    doctype: "CRM Lead" or "CRM Deal".
+	    name: The record's name.
+	    text: The note, plain text, 4000 characters at most.
+
+	Returns:
+	    dict: {"html"}: the card with the new note. Refused on a record you may not change.
+	"""
+	frappe.only_for(CRM_ROLES)
+	from ffl_core.crm import notes
+	from ffl_core.crm.reply_draft import record
+
+	return notes.add(record(doctype, name, "write"), str(text or ""))
+
+
+@frappe.whitelist()
 def memory_source(doctype: str, name: str, row: str) -> dict:
 	"""The customer message a row of the Memory card came from (its "said" link).
 

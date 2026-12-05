@@ -37,6 +37,7 @@ from ffl_core.crm.mail import AUTO_LEAD, CATEGORY, CATEGORY_FIELD, LEAD, OTHER_M
 from ffl_core.crm import memory
 from ffl_core.crm import arrival_draft
 from ffl_core.crm import matches
+from ffl_core.crm import notes
 from ffl_core.crm.orders import DEAL_FIELD
 from ffl_core.crm import sell_requests
 from ffl_core.crm.web_orders import ORDER as WEB_ORDER, WON_BY
@@ -379,6 +380,37 @@ _REPLY_SCRIPT_TEMPLATE = """class %(cls)s {
 		// The deal script's Hold gun asks for it again after a hold (one page, two scripts).
 		window.fflLoadMatches = () => this.fflLoadMatches()
 		this.fflLoadMatches()
+		this.fflLoadNotes()
+	}
+	fflLoadNotes() {
+		call("ffl_core.api.crm.notes_card", { doctype: "%(dt)s", name: this.doc.name })
+			.then((card) => this.setFieldHtml("%(notes)s", card.html))
+			.catch((e) => console.warn("[OpenGunstore] notes card", e))
+		// One listener for the page's life: each Add note button carries its own record.
+		window.fflNotesPage = this
+		if (window.fflNotesWatched) return
+		window.fflNotesWatched = true
+		window.document.addEventListener("click", async (ev) => {
+			const button = ev.target.closest && ev.target.closest("[data-ffl-note-add]")
+			if (!button || button.disabled) return
+			ev.preventDefault()
+			const { fflNoteDoctype: doctype, fflNoteName: name } = button.dataset
+			const holder = button.closest(".html-control")
+			const box = holder?.querySelector("[data-ffl-note-text]")
+			const text = (box?.value || "").trim()
+			if (!text) return box?.focus()
+			button.disabled = true
+			try {
+				const card = await call("ffl_core.api.crm.notes_add", { doctype, name, text })
+				const page = window.fflNotesPage
+				if (page?.doc?.name === name) page.setFieldHtml("%(notes)s", card.html)
+				else if (holder) holder.innerHTML = card.html   // escaped by the server
+			} catch (e) {
+				toast.error(e?.messages?.[0] || e?.message || __("Something went wrong."))
+			} finally {
+				button.disabled = false
+			}
+		}, true)
 	}
 	fflLoadMatches() {
 		call("ffl_core.api.crm.matches_card", { doctype: "%(dt)s", name: this.doc.name })
@@ -612,7 +644,7 @@ def reply_script_js(doctype: str) -> str:
 	"""The Draft reply / Insert price script of the Lead or Deal page, with its Memory card and the card's
 	Edit memory / Update memory / Clear memory in the "..." menu (crm/memory.py)."""
 	return _REPLY_SCRIPT_TEMPLATE % {"cls": doctype.replace(" ", ""), "dt": doctype, "card": memory.CARD_FIELD,
-		"matches": matches.CARD_FIELD}
+		"matches": matches.CARD_FIELD, "notes": notes.CARD_FIELD}
 
 
 # Close on the Deal page: the conversation is finished (stage Done, crm.deals.DONE) until the customer writes again.
@@ -706,6 +738,8 @@ DRAFT_FIELDS = [{"read_only": 1, "hidden": 1, "no_copy": 1, "permlevel": 1, **fi
 
 # The side panel's Matches card: hidden until the page script has something to show (crm.matches.card).
 MATCHES_FIELD = {"fieldname": matches.CARD_FIELD, "fieldtype": "HTML", "label": "Matches", "hidden": 1}
+# The side panel's Notes card (crm.notes): filled by the page script.
+NOTES_FIELD = {"fieldname": notes.CARD_FIELD, "fieldtype": "HTML", "label": "Notes"}
 
 CUSTOM_FIELDS = {
 	"CRM Deal": [*map(dict, MEMORY_FIELDS), {
@@ -731,7 +765,7 @@ CUSTOM_FIELDS = {
 		"no_copy": 1,
 		"search_index": 1,
 		"insert_after": "lead",
-	}, *sell_requests.DEAL_FIELDS, dict(MATCHES_FIELD), *map(dict, DRAFT_FIELDS)],
+	}, *sell_requests.DEAL_FIELDS, dict(MATCHES_FIELD), dict(NOTES_FIELD), *map(dict, DRAFT_FIELDS)],
 	# The website event an inquiry note was filed for (crm.inquiries): a repeat of it files nothing.
 	"FCRM Note": [{
 		"fieldname": EVENT_FIELD,
@@ -787,7 +821,7 @@ CUSTOM_FIELDS = {
 		"hidden": 1,
 		"no_copy": 1,
 		"insert_after": MSGID_FIELD,
-	}, *map(dict, MEMORY_FIELDS), dict(MATCHES_FIELD), *map(dict, DRAFT_FIELDS)],
+	}, *map(dict, MEMORY_FIELDS), dict(MATCHES_FIELD), dict(NOTES_FIELD), *map(dict, DRAFT_FIELDS)],
 	"Email Account": [{
 		"fieldname": AUTO_LEAD,
 		"fieldtype": "Check",
@@ -841,6 +875,7 @@ def ensure(backfill: bool = True) -> dict:
 		_as_administrator(ensure_reply_scripts)
 		_as_administrator(apply_pos_link)
 		_as_administrator(lambda: memory.refresh_layout(on_migrate=True))
+		_as_administrator(notes.place)
 		_as_administrator(team.apply)
 		if backfill:
 			enqueue_backfill()
