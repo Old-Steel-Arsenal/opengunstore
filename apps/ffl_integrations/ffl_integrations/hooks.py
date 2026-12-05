@@ -530,7 +530,9 @@ doc_events = {
 			# is booked by whatever raised it.
 			"ffl_integrations.gunbroker.revenue.rebook_on_amended_submit",
 		],
-		"before_cancel": "ffl_integrations.distributor.counter.guard_sales_invoice_cancel",
+		"before_cancel": ["ffl_integrations.distributor.counter.guard_sales_invoice_cancel",
+			# Its payment links go with it (they would block the cancel as linked documents).
+			"ffl_integrations.payments.pay_link.cancel_with_invoice"],
 		"on_cancel": [
 			"ffl_integrations.gunbroker.doc_events.on_invoice_change",
 			# Cancelling a GunBroker invoice has to take its seller-fee accrual with

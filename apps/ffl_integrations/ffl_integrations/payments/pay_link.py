@@ -157,6 +157,33 @@ def send_link_email(payment_request: str) -> None:
 		q.send()
 
 
+def cancel_with_invoice(doc, method=None):
+	"""Sales Invoice before_cancel: cancel its submitted Payment Requests, so cancelling an order
+	is never refused for a link the customer was sent (ERPNext refuses one with linked
+	documents). A request ERPNext will not cancel (a Paid one whose payment still stands) is
+	left for that check to name."""
+	for name in frappe.get_all(REQUEST, filters={"reference_doctype": SALES_INVOICE,
+			"reference_name": doc.name, "docstatus": 1}, pluck="name"):
+		pr = frappe.get_doc(REQUEST, name)
+		pr.flags.ignore_permissions = True
+		try:
+			with _savepoint():
+				pr.cancel()
+		except frappe.ValidationError:
+			continue
+
+
+@contextmanager
+def _savepoint():
+	sp = f"pay_link_{frappe.generate_hash(length=8)}"
+	frappe.db.savepoint(sp)
+	try:
+		yield
+	except Exception:
+		frappe.db.rollback(save_point=sp)
+		raise
+
+
 # ------------------------------------------------------------------ sending from the counter
 
 

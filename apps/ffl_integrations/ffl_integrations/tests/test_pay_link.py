@@ -434,3 +434,13 @@ class PayLink(BuildOrderMixin, FrappeTestCase):
 		with patch("frappe.sendmail") as mail:
 			pay_link.send_link_email(pr.name)          # cancelled before the job ran: nothing sent
 		mail.assert_not_called()
+
+	def test_cancelling_the_order_cancels_its_payment_link(self):
+		si = self._invoice()
+		with patch("ffl_integrations.payments.pay_link._queue_link_email"):
+			out = pay_link.send_payment_link(si, email=f"f-{frappe.generate_hash(length=6)}@example.com")
+		doc = frappe.get_doc("Sales Invoice", si)
+		doc.flags.ignore_permissions = True
+		doc.cancel()
+		self.assertEqual(frappe.db.get_value("Payment Request", out["payment_request"], "docstatus"), 2)
+		self.assertEqual(frappe.db.get_value("Sales Invoice", si, "docstatus"), 2)
