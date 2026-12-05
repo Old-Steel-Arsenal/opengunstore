@@ -36,13 +36,14 @@ def _lead(owner: str | None = None, status: str = "New", email: str | None = Non
 
 def _mail(doctype: str, name: str, received: bool = True, ago: int = 0, sender: str | None = None,
 		subject: str = "Is it in stock?") -> str:
-	"""An email on the record, *ago* days old (and an hour apart from another made the same day)."""
+	"""An email on the record, *ago* days old (a second apart from another made the same day: the
+	counter runs across the module, and minutes added up to hours that crossed midnight)."""
 	_n[0] += 1
 	address = sender or (_email() if received else "sales@example.com")
 	return frappe.get_doc({"doctype": "Communication", "communication_type": "Communication",
 		"communication_medium": "Email", "sent_or_received": "Received" if received else "Sent", "sender": address,
 		"recipients": "sales@example.com" if received else _email(), "subject": subject, "content": "<p>Hello</p>",
-		"communication_date": now_datetime() - timedelta(days=ago, minutes=-_n[0]), "reference_doctype": doctype,
+		"communication_date": now_datetime() - timedelta(days=ago, seconds=-_n[0]), "reference_doctype": doctype,
 		"reference_name": name}).insert(ignore_permissions=True).name
 
 
