@@ -55,7 +55,7 @@ GUNSHOP_HOOKS = {
 	"gunshop_dropship_listing", "gunshop_dropship_suggested_price", "gunshop_distributor_source_settled",
 	"gunshop_distributor_feed_stale", "gunshop_distributor_hub_rows", "gunshop_sidebar_items",
 	"gunshop_catalog_change_cursors", "gunshop_ai_connected", "gunshop_required_agreements",
-	"gunshop_card_processors", "gunshop_crm_mail_screen", "gunshop_serial_hold_changed",
+	"gunshop_card_processors", "gunshop_crm_mail_screen", "gunshop_crm_mail_route", "gunshop_serial_hold_changed",
 	"gunshop_deal_hold_refusal", "gunshop_crm_reply_draft_ready", "gunshop_crm_reply_draft",
 	"gunshop_firearm_transfer_refusal", "gunshop_crm_memory_ready", "gunshop_crm_memory_update",
 	"gunshop_4473_record_checks",

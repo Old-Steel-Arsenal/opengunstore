@@ -182,6 +182,12 @@ Declare them in `hooks.py` like any Frappe hook. The value is a dotted path to a
 - **Purpose:** judge mail to a team address (Lead Mail Settings) from someone with no lead and no customer contact yet. With at least one provider registered, such mail does not become a lead while it is pulled: a short background job asks the providers first. The first `customer: False` makes it other mail: a lead with the status Other mail and the answer's category, with a Comment "Not a customer inquiry (category): reason" on the mail; `None` is no opinion. Any other outcome makes an ordinary lead and shares it as without the hook. The job checks again before it asks: if the mail was linked or the sender has become a lead or a customer, the mail goes by the normal rules and no provider is asked. Later mail from that sender goes on the same lead and is not screened. Category rules, blocked domains, automated senders, known customers and known leads run before this and are not screened. With Lead Mail Settings › Spam folder set, the same providers also judge that folder's mail before anything is stored (`communication` is empty): `category: "spam"` leaves no record, `None` tries the mail again on the next run. Blocking network calls are fine (background job); wrap in `@extension_hook`.
 - **On failure:** logged; counts as no opinion, so the lead is made.
 
+### `gunshop_crm_mail_route`
+
+- **Signature:** `(context: dict) -> {"user": str | None} | None`. `context` is `{"mail": {"subject": str, "body": plain text, 2000 characters at most}, "staff": [{"user", "handles"}]}`: Lead Mail Settings › Who handles what, each enabled employee with the mail they handle in the manager's words. Subject and body have been through `ffl_core.crm.sensitive.redact`; no address, name or phone is in the context.
+- **Purpose:** pick who gets a customer's mail that lands on a lead or deal nobody owns (`ffl_core.crm.routing`), from a short background job right after the mail is filed, while the table has rows. The first answer whose `user` is one of `staff` is assigned the record (told as on any assignment); with none, the record goes to Lead Mail Settings › Unclaimed mail goes to at once. Answer `{"user": None}` when the mail fits nobody. Blocking network calls are fine (background job); keep your own timeout; wrap in `@extension_hook`.
+- **On failure:** logged; counts as no answer.
+
 ### `gunshop_crm_reply_draft_ready`
 
 - **Signature:** `() -> bool`, no network call (asked on every Lead and Deal page load). Wrap it in `@extension_hook`.

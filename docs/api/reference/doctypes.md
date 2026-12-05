@@ -116,6 +116,15 @@ app: `ffl_core` · module: FFL Core · child table
 | `domain` | Data | Domain | ✓ |  |
 | `category` | Link | Category | ✓ | CRM Mail Category |
 
+## CRM Mail Handler
+
+app: `ffl_core` · module: FFL Core · child table
+
+| field | type | label | reqd | options |
+|---|---|---|---|---|
+| `user` | Link | Employee | ✓ | User |
+| `handles` | Small Text | Handles | ✓ |  |
+
 ## CRM Want
 
 app: `ffl_core` · module: FFL Core · roles: Sales Manager, Sales User, System Manager
@@ -650,11 +659,12 @@ Which incoming staff mail goes into CRM: the store's team addresses, and the dom
 | `own_domains` | Small Text | Our own domains |  |  |
 | `category_rules` | Table | Category rules |  | CRM Mail Category Rule |
 | `spam_folder` | Data | Spam folder |  |  |
+| `crm_mail_handlers` | Table | Employees |  | CRM Mail Handler |
 | `crm_pos_link` | Check | Link deals to POS orders |  |  |
 | `crm_deal_holds` | Check | Hold guns for deals |  |  |
 | `crm_daily_digest` | Check | Daily reply list |  |  |
 | `crm_digest_recipients` | Small Text | Send it to everyone at |  |  |
-| `crm_default_assignee` | Link | Unclaimed after 2 hours go to |  | User |
+| `crm_default_assignee` | Link | Unclaimed mail goes to |  | User |
 | `crm_wants_from_memory` | Check | Add wants from customer memory |  |  |
 | `crm_draft_on_arrival` | Check | Draft replies as mail arrives |  |  |
 
