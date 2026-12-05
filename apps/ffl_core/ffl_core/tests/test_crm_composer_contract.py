@@ -1,7 +1,7 @@
 """What Draft reply and Insert price rely on in Frappe CRM's front end (crm.setup.reply_script_js).
 
 The page script finds CRM's mail composer by TipTap's editor on its element and by the paragraph class
-attribute only the composer has, reads the quote CRM's Reply writes, and inserts above it. Its Draft reply and Insert price buttons go
+attribute only the composer has, reads the quote CRM's Reply writes, and inserts above it. Its Draft reply button goes
 in left of the composer's Discard button. A CRM upgrade
 that moves any of these makes the page fall back to its dialog every time; this test says which anchor
 moved, so the upgrade PR re-checks the composer path (docs/versions.md). Reads the installed CRM's
@@ -18,7 +18,7 @@ ANCHORS = {
 	"components/EmailEditor.vue": [
 		r"const CustomParagraph = Paragraph\.extend\(\{\s*addAttributes\(\)",
 		r"buildEditorExtensions\(\{.{0,200}?extra: \[CustomParagraph\]",
-		# Draft reply and Insert price go in left of the composer's Discard.
+		# Draft reply goes in left of the composer's Discard.
 		re.escape("""<Button v-bind="discardButtonProps || {}" :label="__('Discard')" />"""),
 	],
 	"components/Activities/EmailArea.vue": [

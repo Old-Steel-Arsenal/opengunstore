@@ -537,18 +537,21 @@ _REPLY_SCRIPT_TEMPLATE = """class %(cls)s {
 		this.fflDraftOn = !!shown.ready
 		this.fflPriceOn = !!shown.insert_price
 		this.fflDraftReady = !!shown.draft_ready   // one written when the mail arrived: Write with the box empty takes it
+		// Insert price stays at the top of the page; Draft reply sits in the composer.
+		const at = this.actions.findIndex((a) => a.fflPrice)
+		if (at > -1) this.actions.splice(at, 1)
+		if (this.fflPriceOn) this.actions.unshift({ label: __("Insert price"), fflPrice: true, onClick: () => this.fflInsertPrice() })
 		window.fflPlaceComposerButtons?.()
 	}
 	fflWatchComposer() {
-		// Draft reply and Insert price sit in CRM's mail composer, left of Discard. The composer comes and
+		// Draft reply sits in CRM's mail composer, left of Discard. The composer comes and
 		// goes, so one observer for the tab's life puts them in each time. They act on the page last opened,
 		// and only while the address bar is still on it.
 		window.fflDraftPage = this
 		const place = () => {
 			let page = window.fflDraftPage
 			if (page && decodeURIComponent(window.location.pathname).split("/").pop() !== page.doc.name) page = null
-			const want = [page?.fflDraftOn && ["draft", page.fflDraftReady ? __("Draft ready") : __("Draft reply"), () => window.fflDraftPage?.fflAskPoints()],
-				page?.fflPriceOn && ["price", __("Insert price"), () => window.fflDraftPage?.fflInsertPrice()]].filter(Boolean)
+			const want = [page?.fflDraftOn && ["draft", page.fflDraftReady ? __("Draft ready") : __("Draft reply"), () => window.fflDraftPage?.fflAskPoints()]].filter(Boolean)
 			const kinds = want.map((w) => w[1]).join("|")
 			window.document.querySelectorAll("[data-ffl-composer]").forEach((b) => { if (b.dataset.fflComposer !== kinds) b.remove() })
 			if (!want.length || !window.document.querySelector(".ProseMirror")) return
