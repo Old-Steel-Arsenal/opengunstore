@@ -733,8 +733,9 @@ def notes_card(doctype: str, name: str) -> dict:
 	"""
 	frappe.only_for(CRM_ROLES)
 	from ffl_core.crm import notes
+	from ffl_core.crm.reply_draft import record
 
-	return notes.card(_memory_record(doctype, name, "read"))
+	return notes.card(record(doctype, name, "read"))
 
 
 @frappe.whitelist(methods=["POST"])
@@ -745,15 +746,16 @@ def notes_add(doctype: str, name: str, text: str) -> dict:
 	Args:
 	    doctype: "CRM Lead" or "CRM Deal".
 	    name: The record's name.
-	    text: The note, plain text (4000 characters at most are kept).
+	    text: The note, plain text, 4000 characters at most.
 
 	Returns:
-	    dict: {"html"}: the card with the new note.
+	    dict: {"html"}: the card with the new note. Refused on a record you may not change.
 	"""
 	frappe.only_for(CRM_ROLES)
 	from ffl_core.crm import notes
+	from ffl_core.crm.reply_draft import record
 
-	return notes.add(_memory_record(doctype, name, "read"), str(text or ""))
+	return notes.add(record(doctype, name, "write"), str(text or ""))
 
 
 @frappe.whitelist()

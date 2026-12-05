@@ -4,6 +4,7 @@ Real documents on the test site. Every test runs inside the savepoint CRMTestCas
 from __future__ import annotations
 
 import json
+from unittest.mock import patch
 
 import frappe
 
@@ -27,7 +28,11 @@ class TestNotesCard(CRMTestCase):
 		_note(deal, "newest note")
 		if frappe.db.has_column(notes.NOTE, EVENT_FIELD):
 			_note(deal, "customer inquiry", **{EVENT_FIELD: "evt-1"})
-		texts = [notes._text(n) for n in notes.notes(deal)]
+		_note(deal, "<p>$100.00</p>", title="Web order 1234 placed")
+		_note(deal, "done", title="Recovered by invoice X")
+		rows, total = notes.notes(deal)
+		texts = [notes._text(n) for n in rows]
+		self.assertEqual(total, 3)
 		self.assertEqual(texts[0], "pinned note")
 		self.assertEqual(set(texts[1:]), {"older note", "newest note"})
 		self.assertNotIn("customer inquiry", texts)
@@ -55,9 +60,41 @@ class TestNotesCard(CRMTestCase):
 		self.assertIn("second line", note.content)
 		self.assertIn("second line", card["html"])
 
-	def test_an_empty_note_is_refused(self):
+	def test_an_empty_or_too_long_note_is_refused(self):
 		with self.assertRaises(frappe.ValidationError):
 			notes.add(M._deal(), "   ")
+		with self.assertRaises(frappe.ValidationError):
+			notes.add(M._deal(), "x" * (notes.TEXT_LIMIT + 1))
+
+	def test_read_only_sees_the_notes_without_the_box_and_cannot_add(self):
+		deal = M._deal()
+		_note(deal, "for the team")
+		user(CLERK, "Sales User")
+		frappe.share.add_docshare("CRM Deal", deal.name, CLERK, read=1, write=0, flags={"ignore_share_permission": 1})
+		frappe.set_user(CLERK)
+		try:
+			html = api.notes_card("CRM Deal", deal.name)["html"]
+			self.assertIn("for the team", html)
+			self.assertNotIn("data-ffl-note-add", html)
+			with self.assertRaises(frappe.PermissionError):
+				api.notes_add("CRM Deal", deal.name, "hello")
+		finally:
+			frappe.set_user("Administrator")
+
+	def test_the_button_names_its_record_and_a_converted_leads_note_stays_on_the_lead(self):
+		lead = M._lead()
+		M._deal(lead=lead.name)
+		frappe.db.set_value("CRM Lead", lead.name, "converted", 1)
+		html = api.notes_add("CRM Lead", lead.name, "on the lead")["html"]
+		self.assertIn(f'data-ffl-note-name="{lead.name}"', html)
+		self.assertTrue(frappe.db.exists(notes.NOTE, {"reference_doctype": "CRM Lead", "reference_docname": lead.name}))
+
+	def test_no_side_panel_yet_is_tried_again_next_migrate(self):
+		frappe.defaults.clear_default(notes.PLACED)
+		real = frappe.db.exists
+		with patch("frappe.db.exists", side_effect=lambda dt, *a, **k: False if dt == "CRM Fields Layout" else real(dt, *a, **k)):
+			self.assertFalse(notes.place())
+		self.assertFalse(frappe.db.get_default(notes.PLACED))
 
 	def test_a_clerk_who_cannot_read_the_deal_cannot_add_to_it(self):
 		deal = M._deal()

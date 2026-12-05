@@ -326,7 +326,7 @@ leads and deals you may change. On a lead that became a deal, the deal's rights 
 
 **Returns:** dict: The new card, as memory_card returns it, with "summaries_cleared" and "summaries_kept" (the person's other leads and deals you may not change keep theirs).
 
-<sub>`apps/ffl_core/ffl_core/api/crm.py:800`</sub>
+<sub>`apps/ffl_core/ffl_core/api/crm.py:802`</sub>
 
 ## `memory_save`
 
@@ -346,7 +346,7 @@ it alone.
 
 **Returns:** dict: The new card, as memory_card returns it. Refused with ID numbers, eligibility details, prices or stock in a row, a state that is not a US state, or more lines than a kind keeps.
 
-<sub>`apps/ffl_core/ffl_core/api/crm.py:779`</sub>
+<sub>`apps/ffl_core/ffl_core/api/crm.py:781`</sub>
 
 ## `memory_source`
 
@@ -364,7 +364,7 @@ The customer message a row of the Memory card came from (its "said" link).
 
 **Returns:** dict: {"subject", "at", "text": plain text, 2000 characters at most}. Refused for a row that is not this customer's, or a message on a record you may not read.
 
-<sub>`apps/ffl_core/ffl_core/api/crm.py:760`</sub>
+<sub>`apps/ffl_core/ffl_core/api/crm.py:762`</sub>
 
 ## `memory_update_now`
 
@@ -381,7 +381,7 @@ Update memory: have the extension read the record's latest customer messages now
 
 **Returns:** dict: The new card, as memory_card returns it. Refused while memory is off, with the extension's own reason (for example a spending limit), or when nothing could be updated.
 
-<sub>`apps/ffl_core/ffl_core/api/crm.py:819`</sub>
+<sub>`apps/ffl_core/ffl_core/api/crm.py:821`</sub>
 
 ## `notes_add`
 
@@ -397,11 +397,11 @@ Notes tab too.
 |---|---|---|---|---|
 | `doctype` | string | yes | — | "CRM Lead" or "CRM Deal". |
 | `name` | string | yes | — | The record's name. |
-| `text` | string | yes | — | The note, plain text (4000 characters at most are kept). |
+| `text` | string | yes | — | The note, plain text, 4000 characters at most. |
 
-**Returns:** dict: {"html"}: the card with the new note.
+**Returns:** dict: {"html"}: the card with the new note. Refused on a record you may not change.
 
-<sub>`apps/ffl_core/ffl_core/api/crm.py:741`</sub>
+<sub>`apps/ffl_core/ffl_core/api/crm.py:742`</sub>
 
 ## `notes_card`
 
@@ -562,7 +562,7 @@ The same rows as the daily reply list, for the records you own.
 
 **Returns:** list: One dict per record: "doctype", "name", "link" (the CRM page's path), "customer", "owner", "subject" and "received" of the waiting message, "days" waiting, "messages" from the customer since the store's last mail, "tasks" (open task titles) and "summary". A record kept in the list only by an open task has no "subject", "received" or "days".
 
-<sub>`apps/ffl_core/ffl_core/api/crm.py:837`</sub>
+<sub>`apps/ffl_core/ffl_core/api/crm.py:839`</sub>
 
 ## `sell_gun_intake`
 

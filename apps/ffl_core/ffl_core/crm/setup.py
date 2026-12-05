@@ -386,7 +386,7 @@ _REPLY_SCRIPT_TEMPLATE = """class %(cls)s {
 		call("ffl_core.api.crm.notes_card", { doctype: "%(dt)s", name: this.doc.name })
 			.then((card) => this.setFieldHtml("%(notes)s", card.html))
 			.catch((e) => console.warn("[OpenGunstore] notes card", e))
-		// One listener for the page's life; it acts on the record of the page last opened.
+		// One listener for the page's life: each Add note button carries its own record.
 		window.fflNotesPage = this
 		if (window.fflNotesWatched) return
 		window.fflNotesWatched = true
@@ -394,16 +394,19 @@ _REPLY_SCRIPT_TEMPLATE = """class %(cls)s {
 			const button = ev.target.closest && ev.target.closest("[data-ffl-note-add]")
 			if (!button || button.disabled) return
 			ev.preventDefault()
-			const page = window.fflNotesPage
-			const box = button.closest(".html-control")?.querySelector("[data-ffl-note-text]")
+			const { fflNoteDoctype: doctype, fflNoteName: name } = button.dataset
+			const holder = button.closest(".html-control")
+			const box = holder?.querySelector("[data-ffl-note-text]")
 			const text = (box?.value || "").trim()
 			if (!text) return box?.focus()
 			button.disabled = true
 			try {
-				const card = await call("ffl_core.api.crm.notes_add", { doctype: page.doc.doctype, name: page.doc.name, text })
-				page.setFieldHtml("%(notes)s", card.html)
+				const card = await call("ffl_core.api.crm.notes_add", { doctype, name, text })
+				const page = window.fflNotesPage
+				if (page?.doc?.name === name) page.setFieldHtml("%(notes)s", card.html)
+				else if (holder) holder.innerHTML = card.html   // escaped by the server
 			} catch (e) {
-				toast.error(page.fflMessage(e))
+				toast.error(e?.messages?.[0] || e?.message || __("Something went wrong."))
 			} finally {
 				button.disabled = false
 			}

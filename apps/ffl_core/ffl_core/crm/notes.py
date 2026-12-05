@@ -2,10 +2,11 @@
 
 A note is CRM's own FCRM Note on the record, so it is also on the page's Notes tab and in its
 activity, and can be edited, pinned or deleted there. The card lists the record's notes (a deal's
-lead's too, as CRM's Notes tab does), pinned first, then newest first, and adds one from a box under
-them. A website inquiry note (``crm.inquiries``: it carries an event id) is the customer's message,
-not a staff note, and is left out. Staff notes are never given to an AI (``crm.reply_draft`` and
-``crm.memory`` read inquiry notes only).
+lead's too, as CRM's Notes tab does), pinned first, then newest first, and adds one to the record on
+screen from a box under them (an employee who may change the record). Notes the POS writes itself are
+left out: a website inquiry (``crm.inquiries``: an event id, or the title it had before that field) is
+the customer's message, and a web order's notes (``crm.web_orders``) are on the activity. Staff notes
+are never given to an AI (``crm.reply_draft`` and ``crm.memory`` read inquiry notes only).
 
 The section sits below Memory, placed once at migrate: a section a manager removed stays removed.
 """
@@ -30,6 +31,9 @@ PLACED = "ffl_crm_notes_placed"   # site default: the section was placed once
 SHOWN = 20
 TEXT_LIMIT = 4000
 TITLE_LIMIT = 60
+# lazy: the POS's own notes are told apart by their English titles (web_orders, inquiries before event ids); upgrade
+# path: a flag the writers set, if a store translates those titles.
+SYSTEM_TITLES = ("Web order %", "Recovered by %", "Website % (%)")
 _MUTED = "color:var(--ink-gray-5)"
 
 
@@ -42,17 +46,25 @@ def _records(doc) -> list[tuple[str, str]]:
 	return out
 
 
-def notes(doc) -> list[frappe._dict]:
-	"""The record's staff notes, pinned first, then newest first."""
-	skip_inquiries = frappe.db.has_column(NOTE, EVENT_FIELD)
-	out = []
+def _filters(doctype: str, name: str) -> list:
+	filters = [[NOTE, "reference_doctype", "=", doctype], [NOTE, "reference_docname", "=", name]]
+	filters += [[NOTE, "title", "not like", t] for t in SYSTEM_TITLES]
+	if frappe.db.has_column(NOTE, EVENT_FIELD):
+		filters.append([NOTE, EVENT_FIELD, "is", "not set"])
+	return filters
+
+
+def notes(doc) -> tuple[list[frappe._dict], int]:
+	"""The record's staff notes the card shows (pinned first, then newest first, :data:`SHOWN` at most), and
+	how many there are in all."""
+	out, total = [], 0
 	for doctype, name in _records(doc):
-		filters = {"reference_doctype": doctype, "reference_docname": name}
-		if skip_inquiries:
-			filters[EVENT_FIELD] = ["is", "not set"]
-		out += frappe.get_all(NOTE, filters=filters, fields=["name", "title", "content", "owner", "creation", "pinned"])
+		filters = _filters(doctype, name)
+		total += frappe.db.count(NOTE, filters)
+		out += frappe.get_all(NOTE, filters=filters, fields=["name", "title", "content", "owner", "creation", "pinned"],
+			order_by="pinned desc, creation desc", limit=SHOWN)
 	out.sort(key=lambda n: (bool(n.pinned), n.creation), reverse=True)
-	return out
+	return out[:SHOWN], total
 
 
 def _text(note) -> str:
@@ -60,28 +72,32 @@ def _text(note) -> str:
 	return text or (note.title or "")
 
 
-def card_html(rows: list) -> str:
-	"""Each note's text, then who wrote it and when; every value escaped (CRM renders it as HTML)."""
+def card_html(doc, rows: list, total: int) -> str:
+	"""Each note's text, then who wrote it and when, then the box to add one to *doc*; every value escaped (CRM
+	renders it as HTML)."""
 	parts = []
-	for n in rows[:SHOWN]:
+	for n in rows:
 		pin = "📌 " if n.pinned else ""
 		parts.append('<div style="margin-bottom:10px">'
 			f'<div style="white-space:pre-wrap">{pin}{escape_html(_text(n))}</div>'
 			f'<div style="{_MUTED}" title="{escape_html(format_datetime(n.creation))}">'
 			f'{escape_html(get_fullname(n.owner))} · {escape_html(pretty_date(n.creation))}</div></div>')
-	if len(rows) > SHOWN:
+	if total > len(rows):
 		parts.append(f'<div style="{_MUTED};margin-bottom:10px">'
-			f'{escape_html(_("{0} more on the Notes tab").format(len(rows) - SHOWN))}</div>')
-	parts.append('<textarea data-ffl-note-text rows="2" class="form-textarea w-full rounded text-base"'
-		' style="resize:vertical"></textarea>'
+			f'{escape_html(_("{0} more on the Notes tab").format(total - len(rows)))}</div>')
+	if not frappe.has_permission(doc.doctype, "write", doc=doc.name):
+		return "".join(parts)
+	parts.append(f'<textarea data-ffl-note-text rows="2" maxlength="{TEXT_LIMIT}" class="form-textarea w-full rounded'
+		' text-base" style="resize:vertical"></textarea>'
 		f'<div style="text-align:right;margin-top:6px"><button data-ffl-note-add type="button"'
+		f' data-ffl-note-doctype="{escape_html(doc.doctype)}" data-ffl-note-name="{escape_html(doc.name)}"'
 		' class="inline-flex items-center justify-center gap-2 rounded px-2 h-7 text-base'
 		f' bg-surface-gray-2 text-ink-gray-8 hover:bg-surface-gray-3">{escape_html(_("Add note"))}</button></div>')
 	return "".join(parts)
 
 
 def card(doc) -> dict:
-	return {"html": card_html(notes(doc))}
+	return {"html": card_html(doc, *notes(doc))}
 
 
 def add(doc, text: str) -> dict:
@@ -89,7 +105,8 @@ def add(doc, text: str) -> dict:
 	text = (text or "").strip()
 	if not text:
 		frappe.throw(_("Write a note first."), title=_("Not added"))
-	text = text[:TEXT_LIMIT]
+	if len(text) > TEXT_LIMIT:
+		frappe.throw(_("A note holds {0} characters at most.").format(TEXT_LIMIT), title=_("Not added"))
 	# Frappe strips markup from a Data field and refuses an empty title: angle brackets go from the title.
 	first = text.splitlines()[0].replace("<", "").replace(">", "").strip() or _("Note")
 	title = first if len(first) <= TITLE_LIMIT else first[:TITLE_LIMIT - 1].rstrip() + "…"
@@ -107,11 +124,12 @@ def place() -> bool:
 
 	if frappe.db.get_default(PLACED):
 		return False
-	changed = False
+	changed = found = False
 	for doctype in DOCTYPES:
 		name = f"{doctype}-Side Panel"
 		if not frappe.db.exists("CRM Fields Layout", name):
 			continue
+		found = True
 		layout = frappe.get_doc("CRM Fields Layout", name)
 		sections = json.loads(layout.layout or "[]")
 		if any(s.get("name") == SECTION for s in sections):
@@ -125,5 +143,6 @@ def place() -> bool:
 		layout.layout = json.dumps(sections)
 		layout.save(ignore_permissions=True)   # the CRM page layout, written by migrate
 		changed = True
-	frappe.db.set_default(PLACED, "1")
+	if found:   # no side panel yet (CRM's default layouts not made): tried again on the next migrate
+		frappe.db.set_default(PLACED, "1")
 	return changed
