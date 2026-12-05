@@ -45,7 +45,6 @@
 
 	var CHARGES = {
 		declined: 'The card was not approved. Try again or use another card.',
-		processing: 'Your payment is being confirmed. Refresh this page in a minute.',
 	};
 
 	function problem(text) {

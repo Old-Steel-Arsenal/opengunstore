@@ -1164,6 +1164,17 @@ def charge_sales_invoice(sales_invoice: str, amount=None, terminal: str | None =
         save_card=save_card, keyed=keyed, chosen=chosen)
 
 
+def _link_page_open(row) -> bool:
+    """A payment link's charge started within the time the sweep leaves it open
+    (pay_link.OPEN_MINUTES, plus one sweep): the customer may be on the page. Older, it is a
+    charge the sweep could not close, and the counter treats it like any keyed charge."""
+    from ffl_integrations.payments.pay_link import OPEN_MINUTES
+
+    created = frappe.db.get_value(TERMINAL_PAYMENT, row.name, "creation")
+    return bool(created) and frappe.utils.time_diff_in_seconds(frappe.utils.now_datetime(),
+        created) < (OPEN_MINUTES + 15) * 60
+
+
 def start_sales_invoice_charge(sales_invoice: str, *, amount=None, terminal: str | None = None,
         save_card=0, keyed=0, chosen: dict | None = None, pay_link: dict | None = None) -> dict:
     """charge_sales_invoice past its caller checks (role, processor ready, invoice exists, card
@@ -1203,9 +1214,9 @@ def start_sales_invoice_charge(sales_invoice: str, *, amount=None, terminal: str
         owner = gateway(row.processor)
         polled = owner.poll(row.instruction_id)
         if _still_on_device(polled):
-            if row.payment_request and not pay_link:
-                frappe.throw(_("The customer has the payment link of {0} open. Its charge is cancelled "
-                    "an hour after it started, or now if you cancel {0}.").format(row.payment_request))
+            if row.payment_request and not pay_link and _link_page_open(row):
+                frappe.throw(_("The customer has the payment link of {0} open. Try again in about "
+                    "an hour.").format(row.payment_request))
             return {"ok": True, "instruction_id": row.instruction_id, "reader": row.card_reader,
                     "status": "IN_PROGRESS", "amount": flt(row.amount),
                     **_keyed_url(owner, row.instruction_id, "Sales Invoice", sales_invoice, pay_link)}

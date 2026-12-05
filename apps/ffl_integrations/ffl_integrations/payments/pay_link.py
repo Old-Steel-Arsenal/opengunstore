@@ -22,8 +22,7 @@ processor that implements it takes payment links with no change here.
   loads again, and every ten minutes (``sweep``) for a customer who closed the window. An
   approval books the Payment Entry exactly as a counter charge does, and the Payment Request
   follows the money (``_sync_request``). A page left open holds the invoice's card charge, so the
-  sweep cancels a link charge still open after :data:`OPEN_MINUTES`, and cancelling the request
-  cancels it at once (``on_cancel``).
+  sweep cancels a link charge still open after :data:`OPEN_MINUTES`.
 """
 from __future__ import annotations
 
@@ -125,11 +124,20 @@ def _state(pr) -> str:
 		as_dict=True) or frappe._dict()
 	if pr.docstatus == 2 or si.docstatus != 1:
 		return "void"
-	if pr.status == "Paid" or flt(si.outstanding_amount) <= 0.01:
+	if pr.status == "Paid" or flt(si.outstanding_amount) <= 0.01 or _unbooked(pr.name):
 		return "paid"
 	if pr.pay_link_expires and getdate(pr.pay_link_expires) < getdate(nowdate()):
 		return "expired"
 	return "open"
+
+
+def _unbooked(payment_request: str) -> bool:
+	"""A link charge the processor captured whose Payment Entry is not booked yet (the booking
+	failed and the store was alerted): the customer has paid and is never asked again."""
+	from ffl_integrations.payments import api
+
+	return bool(frappe.db.exists(api.TERMINAL_PAYMENT, {"payment_request": payment_request,
+		"status": "CHARGED", "payment_entry": ["is", "not set"]}))
 
 
 def _amount(pr) -> float:
@@ -140,12 +148,12 @@ def _amount(pr) -> float:
 
 
 def _last_charge(payment_request: str) -> str:
-	"""declined | processing | "" — how the link's latest charge stands, for the page."""
+	"""declined | "" — whether the link's latest charge was declined, for the page."""
 	from ffl_integrations.payments import api
 
 	last = frappe.get_all(api.TERMINAL_PAYMENT, filters={"payment_request": payment_request},
 		fields=["status"], order_by="creation desc", limit=1)
-	return {"DECLINED": "declined", "IN_PROGRESS": "processing"}.get(last[0].status, "") if last else ""
+	return "declined" if last and last[0].status == "DECLINED" else ""
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])
@@ -162,7 +170,7 @@ def load(token: str) -> dict:
 
 	Returns:
 	    {"store_name", "invoice", "amount" (formatted), "state": open | paid | expired | void,
-	    "charge": declined | processing | "" (the link's latest card charge)}.
+	    "charge": "declined" when the link's latest card charge was, else ""}.
 	"""
 	pr = _by_token(token)
 	_settle_for_page(pr)
@@ -205,7 +213,7 @@ def start(token: str) -> dict:
 				pay_link={"payment_request": pr.name, "return_path": PAGE})
 	except frappe.ValidationError:
 		frappe.log_error(title=f"Payment link {pr.name}: could not open the payment page",
-			message=frappe.get_traceback())
+			message=frappe.get_traceback(), defer_insert=True)
 		frappe.clear_messages()
 		frappe.throw(_(UNAVAILABLE))
 	if out.get("keyed_url"):
@@ -224,7 +232,7 @@ def _settle_for_page(pr) -> None:
 	except frappe.ValidationError:
 		frappe.clear_messages()
 		frappe.log_error(title=f"Payment link {pr.name}: could not record the charge",
-			message=frappe.get_traceback())
+			message=frappe.get_traceback(), defer_insert=True)
 	pr.reload()
 
 
@@ -266,26 +274,6 @@ def settle(payment_request: str, cancel_open: bool = False) -> None:
 	_sync_request(payment_request)
 
 
-def on_cancel(doc, method=None):
-	"""Payment Request on_cancel: the link's open charge is cancelled with it."""
-	if doc.reference_doctype != SALES_INVOICE:
-		return
-	from ffl_integrations.payments import api
-	from ffl_integrations.payments.registry import LEGACY_PROCESSOR
-
-	gateway = api._gateways()
-	for row in frappe.get_all(api.TERMINAL_PAYMENT, filters={"payment_request": doc.name,
-			"status": "IN_PROGRESS"}, fields=api._TP_FIELDS):
-		p = gateway(row.processor or LEGACY_PROCESSOR)
-		try:
-			res = p.poll(row.instruction_id)
-			if api._still_on_device(res):
-				res = p.cancel(row.instruction_id)
-		except frappe.ValidationError:
-			continue                # an answer arrived meanwhile: the sweep records it
-		api._settle_terminal_payment(p, res, row)
-
-
 def _sync_request(payment_request: str) -> None:
 	"""The request's balance and status after the charges its link took (a void or refund of
 	them included). A request its link never charged is left as ERPNext keeps it."""
@@ -312,9 +300,15 @@ def sweep() -> None:
 	from ffl_integrations.payments import api
 
 	names = {r.payment_request for r in frappe.get_all(api.TERMINAL_PAYMENT,
-		filters={"payment_request": ["is", "set"], "status": ["in", ["IN_PROGRESS", "CANCELED"]],
-			"creation": [">", add_to_date(now_datetime(), days=-(LINK_DAYS + LATE_DAYS))]},
-		fields=["payment_request"])}
+		filters={"payment_request": ["is", "set"], "status": "IN_PROGRESS"}, fields=["payment_request"])}
+	names |= {r.payment_request for r in frappe.get_all(api.TERMINAL_PAYMENT,
+		filters={"payment_request": ["is", "set"], "status": "CANCELED",
+			"creation": [">", add_to_date(now_datetime(), days=-LATE_DAYS)]}, fields=["payment_request"])}
+	# A link charge voided or refunded since: its request is still marked paid.
+	names |= {r.payment_request for r in frappe.get_all(api.TERMINAL_PAYMENT,
+		filters={"payment_request": ["is", "set"], "status": ["in", ["VOIDED", "REFUNDED"]]},
+		fields=["payment_request"]) if frappe.db.get_value(REQUEST, r.payment_request, "status")
+		in ("Paid", "Partially Paid")}
 	for name in sorted(names):
 		# settle commits at each money point itself (api._commit_money_point); this commit keeps
 		# one link's request status from riding on the next link's outcome.
@@ -322,5 +316,7 @@ def sweep() -> None:
 			settle(name, cancel_open=True)
 			commit()
 		except Exception:
+			frappe.db.rollback()    # what settle had not committed at a money point
 			frappe.log_error(title=f"Payment link {name}: could not record the charge",
 				message=frappe.get_traceback())
+			commit()

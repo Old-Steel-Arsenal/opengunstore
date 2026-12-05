@@ -269,12 +269,12 @@ class PayLink(BuildOrderMixin, FrappeTestCase):
 		self.assertEqual(pay_link.load(self._token(pr))["state"], "paid")
 		self.assertEqual(self._row(pr), "CHARGED")
 
-	def test_cancelling_the_request_cancels_its_charge(self):
+	def test_money_taken_but_not_booked_is_never_asked_for_again(self):
 		pr = self._request(self._invoice())
 		pay_link.start(self._token(pr))
-		frappe.get_doc("Payment Request", pr.name).cancel()
-		self.assertEqual(self._row(pr), "CANCELED")
-		self.assertEqual(pay_link.load(self._token(pr))["state"], "void")
+		frappe.db.set_value(api.TERMINAL_PAYMENT, self._row(pr, "name"), "status", "CHARGED")
+		self.assertEqual(pay_link.load(self._token(pr))["state"], "paid")
+		self.assertEqual(pay_link.start(self._token(pr)), {"state": "paid"})
 
 	def test_a_declined_card_is_shown_and_can_be_retried(self):
 		pr = self._request(self._invoice())
@@ -293,6 +293,6 @@ class PayLink(BuildOrderMixin, FrappeTestCase):
 		pay_link.sweep()
 		self.assertEqual(frappe.db.get_value("Payment Request", pr.name, "status"), "Paid")
 		frappe.db.set_value(api.TERMINAL_PAYMENT, self._row(pr, "name"), "status", "VOIDED")
-		pay_link._sync_request(pr.name)
+		pay_link.sweep()
 		self.assertEqual(frappe.db.get_value("Payment Request", pr.name, ["status", "outstanding_amount"]),
 			("Requested", flt(pr.grand_total)))

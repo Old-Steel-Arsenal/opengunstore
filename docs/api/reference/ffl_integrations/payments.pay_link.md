@@ -19,9 +19,9 @@ from the processor, never from the redirect). Every invalid link gets the same e
 |---|---|---|---|---|
 | `token` | string | yes | — | The token from the link's ``#t=`` fragment. |
 
-**Returns:** {"store_name", "invoice", "amount" (formatted), "state": open | paid | expired | void, "charge": declined | processing | "" (the link's latest card charge)}.
+**Returns:** {"store_name", "invoice", "amount" (formatted), "state": open | paid | expired | void, "charge": "declined" when the link's latest card charge was, else ""}.
 
-<sub>`apps/ffl_integrations/ffl_integrations/payments/pay_link.py:154`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/payments/pay_link.py:162`</sub>
 
 ## `start`
 
@@ -40,4 +40,4 @@ the charge this link already started.
 
 **Returns:** {"url": the processor's payment page} or {"state": paid | expired | void}.
 
-<sub>`apps/ffl_integrations/ffl_integrations/payments/pay_link.py:178`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/payments/pay_link.py:186`</sub>
