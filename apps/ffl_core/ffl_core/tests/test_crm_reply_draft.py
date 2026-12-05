@@ -317,6 +317,16 @@ class TestContext(ReplyCase):
 			self.assertNotIn(secret, flat)
 
 
+	def test_what_the_employee_wants_to_say_goes_to_the_provider(self):
+		deal = _deal()
+		_mail(deal, "<p>Is the Glock in?</p>", at=_ago(1))
+		with drafting():
+			api.draft_reply("CRM Deal", deal.name, points="  yes, $549, can hold till Friday  " + "x" * 3000)
+			api.draft_reply("CRM Deal", deal.name)
+		self.assertTrue(ASKED[0]["staff_points"].startswith("yes, $549, can hold till Friday"))
+		self.assertEqual(len(ASKED[0]["staff_points"]), reply_draft.POINTS_LIMIT)
+		self.assertNotIn("staff_points", ASKED[1])
+
 class TestFacts(ReplyCase):
 	def test_per_gun_prices_holds_and_exclusions(self):
 		cheap = _gun(GLOCK, "_T-RD-SN-1", 499)

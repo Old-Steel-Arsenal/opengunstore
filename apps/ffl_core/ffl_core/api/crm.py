@@ -616,7 +616,7 @@ def reply_draft_ready(doctype: str, name: str) -> dict:
 
 
 @frappe.whitelist(methods=["POST"])
-def draft_reply(doctype: str, name: str, quote_text: str = "", composer: int = 0) -> dict:
+def draft_reply(doctype: str, name: str, quote_text: str = "", composer: int = 0, points: str = "") -> dict:
 	"""A draft reply to the customer's message, written by an extension, or the one it wrote when the mail
 	arrived while that still holds. Nothing is sent or saved.
 
@@ -625,6 +625,8 @@ def draft_reply(doctype: str, name: str, quote_text: str = "", composer: int = 0
 	    name: The record's name.
 	    quote_text: The text of the quote in CRM's open composer (the mail Reply was clicked on), if any.
 	    composer: 1 when CRM's composer is open.
+	    points: What you want to say, in a few words (2000 characters at most): the extension writes the
+	        reply from them.
 
 	Returns:
 	    dict: {"native_ok": 1 when the draft goes into that composer, "to", "subject", "sender",
@@ -636,7 +638,7 @@ def draft_reply(doctype: str, name: str, quote_text: str = "", composer: int = 0
 	from ffl_core.crm import reply_draft
 
 	frappe.only_for(CRM_ROLES)
-	return reply_draft.draft(doctype, name, quote_text=quote_text or "")
+	return reply_draft.draft(doctype, name, quote_text=quote_text or "", points=points or "")
 
 
 @frappe.whitelist()
