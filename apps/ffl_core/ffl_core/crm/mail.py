@@ -596,8 +596,9 @@ def route(doc, decision=None, screened: bool = False) -> tuple[str, str] | None:
 	target = to_deal(*target)
 	if target[0] == DEAL and not _auto_reply(doc):
 		reopen(target[1])
-	from ffl_core.crm import arrival_draft, memory
+	from ffl_core.crm import arrival_draft, memory, routing
 
+	routing.mail_routed(doc, target)   # nobody owns it: assigned as Who handles what says, after the commit; never raises
 	memory.mail_routed(doc, target)   # the customer memory reads it a few minutes from now; never raises
 	arrival_draft.mail_routed(doc, target)   # a reply is drafted after the memory has read it; never raises
 	return target if decision[0] != "keep" else None
