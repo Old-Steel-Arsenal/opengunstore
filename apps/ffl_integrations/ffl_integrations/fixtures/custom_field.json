@@ -1408,7 +1408,8 @@
   "hidden": 1,
   "insert_after": "payment_url",
   "label": "Payment Link Hash",
-  "name": "Payment Request-pay_link_hash"
+  "name": "Payment Request-pay_link_hash",
+  "search_index": 1
  },
  {
   "allow_on_submit": 0,

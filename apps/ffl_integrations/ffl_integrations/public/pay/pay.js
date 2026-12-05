@@ -43,6 +43,17 @@
 		void: 'This invoice can no longer be paid online. Contact the store.',
 	};
 
+	var CHARGES = {
+		declined: 'The card was not approved. Try again or use another card.',
+		processing: 'Your payment is being confirmed. Refresh this page in a minute.',
+	};
+
+	function problem(text) {
+		var p = $('[data-problem]');
+		p.textContent = text || '';
+		p.hidden = !text;
+	}
+
 	function paint(data) {
 		fill('[data-store]', data.store_name);
 		fill('[data-invoice]', data.invoice);
@@ -50,6 +61,7 @@
 		if (data.state === 'paid') return show('paid');
 		if (STATES[data.state]) { fill('[data-error]', STATES[data.state]); return show('error'); }
 		$('[data-pay]').textContent = 'Pay ' + data.amount;
+		problem(CHARGES[data.charge]);
 		show('pay');
 	}
 
@@ -72,15 +84,13 @@
 
 	var button = $('[data-pay]');
 	button.addEventListener('click', function () {
-		var p = $('[data-problem]');
 		button.disabled = true;
-		p.hidden = true;
+		problem('');
 		call('start', token).then(function (out) {
 			if (out.url) { location.assign(out.url); return; }
 			return call('load', token).then(paint);
 		}).catch(function (err) {
-			p.textContent = err.message;
-			p.hidden = false;
+			problem(err.message);
 		}).then(function () { button.disabled = false; });
 	});
 

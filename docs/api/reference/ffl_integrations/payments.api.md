@@ -23,7 +23,7 @@ A cancel that races an approval records the approval instead.
 
 **Permissions:** POS charge roles (_check_perm).
 
-<sub>`apps/ffl_integrations/ffl_integrations/payments/api.py:1497`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/payments/api.py:1500`</sub>
 
 ## `cancel_pos_charge`
 
@@ -67,7 +67,7 @@ was charged, so it is recorded and booked, never stranded.
 
 **Permissions:** POS charge roles (_check_perm).
 
-<sub>`apps/ffl_integrations/ffl_integrations/payments/api.py:1296`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/payments/api.py:1299`</sub>
 
 ## `card_tender_mode`
 
@@ -107,7 +107,7 @@ charging twice.
 
 **Permissions:** POS charge roles (_check_perm); keying a card in needs a manager.
 
-<sub>`apps/ffl_integrations/ffl_integrations/payments/api.py:1381`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/payments/api.py:1384`</sub>
 
 ## `charge_pos_invoice`
 
@@ -193,7 +193,7 @@ evidence another rule force-collects clears itself).
 
 **Permissions:** Manager role (_check_manager).
 
-<sub>`apps/ffl_integrations/ffl_integrations/payments/api.py:2623`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/payments/api.py:2626`</sub>
 
 ## `list_terminals`
 
@@ -210,7 +210,7 @@ response's allowedTerminals).
 
 **Permissions:** Manager role.
 
-<sub>`apps/ffl_integrations/ffl_integrations/payments/api.py:1541`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/payments/api.py:1544`</sub>
 
 ## `poll_gb_order_charge`
 
@@ -229,7 +229,7 @@ Poll a keyed card charge started by charge_gb_order once.
 
 **Permissions:** POS charge roles (_check_perm).
 
-<sub>`apps/ffl_integrations/ffl_integrations/payments/api.py:1472`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/payments/api.py:1475`</sub>
 
 ## `poll_pos_charge`
 
@@ -275,7 +275,7 @@ the new balance.
 
 **Permissions:** POS charge roles (_check_perm).
 
-<sub>`apps/ffl_integrations/ffl_integrations/payments/api.py:1265`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/payments/api.py:1268`</sub>
 
 ## `refund_pos_invoice`
 
@@ -301,7 +301,7 @@ originals refund across rows within per-original-card caps.
 
 **Permissions:** Manager-gated refund roles (gate at entry).
 
-<sub>`apps/ffl_integrations/ffl_integrations/payments/api.py:1878`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/payments/api.py:1881`</sub>
 
 ## `unlock_refund_lock`
 
@@ -338,7 +338,7 @@ mirroring manager_override_4473's audit posture.
 
 **Permissions:** Manager gate (roles per the derived Auth line) + required reason — the reason must record what was verified in the processor's portal.
 
-<sub>`apps/ffl_integrations/ffl_integrations/payments/api.py:2261`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/payments/api.py:2264`</sub>
 
 ## `void_pos_invoice`
 
@@ -362,4 +362,4 @@ charge row's unique_reference when more than one live capture exists.
 
 **Permissions:** Refund/void roles (_check_refund_perm).
 
-<sub>`apps/ffl_integrations/ffl_integrations/payments/api.py:1565`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/payments/api.py:1568`</sub>

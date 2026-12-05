@@ -12,12 +12,12 @@ from unittest.mock import patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
-from frappe.utils import add_days, flt, getdate, nowdate
+from frappe.utils import add_days, add_to_date, flt, getdate, now_datetime, nowdate
 
 from ffl_core.api import manual_order
 from ffl_core.tests.test_build_order import BuildOrderMixin
 from ffl_integrations.payments import api, pay_link
-from ffl_integrations.payments.base import APPROVED, PENDING, CardProcessor, CardResult
+from ffl_integrations.payments.base import APPROVED, DECLINED, PENDING, CardProcessor, CardResult
 from ffl_integrations.tests.site_fixtures import ensure_credit_card_mop_account
 from ffl_integrations.tests.test_card_processor_seam import card_hooks
 
@@ -28,11 +28,12 @@ PAGE_HOST = "https://pay.example/page"
 class Gateway:
 	"""The fake processor's gateway: orders a customer has paid, and every call."""
 	paid: dict = {}
+	declined: set = set()
 	calls: list = []
 
 	@classmethod
 	def reset(cls):
-		cls.paid, cls.calls = {}, []
+		cls.paid, cls.declined, cls.calls = {}, set(), []
 
 
 class PagePay(CardProcessor):
@@ -61,6 +62,8 @@ class PagePay(CardProcessor):
 
 	def poll(self, handle):
 		Gateway.calls.append(("poll", handle))
+		if handle in Gateway.declined:
+			return CardResult(status=DECLINED, message="Declined", raw={"handle": handle})
 		amount = Gateway.paid.get(handle)
 		if amount is None:
 			return CardResult(status=PENDING)
@@ -204,7 +207,8 @@ class PayLink(BuildOrderMixin, FrappeTestCase):
 			api.charge_sales_invoice(si, keyed=1)
 		with self.assertRaises(frappe.ValidationError) as ctx:
 			pay_link.start(self._token(pr))
-		self.assertIn("being paid at the store", str(ctx.exception))
+		self.assertIn(pay_link.UNAVAILABLE, str(ctx.exception))
+		self.assertFalse(frappe.db.exists(api.TERMINAL_PAYMENT, {"payment_request": pr.name}))
 
 	# ------------------------------------------------------------------ the sweep
 
@@ -233,3 +237,62 @@ class PayLink(BuildOrderMixin, FrappeTestCase):
 		self.assertEqual(frappe.db.get_value(api.TERMINAL_PAYMENT, {"payment_request": pr.name}, "status"),
 			"CANCELED")
 		self.assertEqual(frappe.db.get_value("Payment Request", pr.name, "status"), "Requested")
+
+	def _row(self, pr, field="status"):
+		return frappe.db.get_value(api.TERMINAL_PAYMENT, {"payment_request": pr.name}, field)
+
+	def test_a_page_left_open_frees_the_invoice_after_an_hour(self):
+		si = self._invoice()
+		pr = self._request(si)
+		pay_link.start(self._token(pr))
+		with patch.object(api, "_check_perm"), patch.object(api, "_check_manager"):
+			with self.assertRaises(frappe.ValidationError) as ctx:
+				api.charge_sales_invoice(si, keyed=1)
+		self.assertIn(pr.name, str(ctx.exception))
+		pay_link.sweep()
+		self.assertEqual(self._row(pr), "IN_PROGRESS")
+		frappe.db.set_value(api.TERMINAL_PAYMENT, self._row(pr, "name"), "creation",
+			add_to_date(now_datetime(), minutes=-(pay_link.OPEN_MINUTES + 5)), update_modified=False)
+		pay_link.sweep()
+		self.assertEqual(self._row(pr), "CANCELED")
+		with patch.object(api, "_check_perm"), patch.object(api, "_check_manager"):
+			self.assertTrue(api.charge_sales_invoice(si, keyed=1)["keyed_url"])
+
+	def test_a_payment_submitted_after_the_cancel_is_still_recorded(self):
+		pr = self._request(self._invoice())
+		pay_link.start(self._token(pr))
+		name = self._row(pr, "name")
+		frappe.db.set_value(api.TERMINAL_PAYMENT, name, "creation",
+			add_to_date(now_datetime(), minutes=-(pay_link.OPEN_MINUTES + 5)), update_modified=False)
+		pay_link.sweep()
+		Gateway.paid[self._row(pr, "instruction_id")] = flt(pr.grand_total)
+		self.assertEqual(pay_link.load(self._token(pr))["state"], "paid")
+		self.assertEqual(self._row(pr), "CHARGED")
+
+	def test_cancelling_the_request_cancels_its_charge(self):
+		pr = self._request(self._invoice())
+		pay_link.start(self._token(pr))
+		frappe.get_doc("Payment Request", pr.name).cancel()
+		self.assertEqual(self._row(pr), "CANCELED")
+		self.assertEqual(pay_link.load(self._token(pr))["state"], "void")
+
+	def test_a_declined_card_is_shown_and_can_be_retried(self):
+		pr = self._request(self._invoice())
+		token = self._token(pr)
+		pay_link.start(token)
+		Gateway.declined.add(self._row(pr, "instruction_id"))
+		view = pay_link.load(token)
+		self.assertEqual((view["state"], view["charge"]), ("open", "declined"))
+		self.assertTrue(pay_link.start(token)["url"])
+		self.assertEqual(frappe.db.count(api.TERMINAL_PAYMENT, {"payment_request": pr.name}), 2)
+
+	def test_a_reversed_link_charge_puts_the_request_back(self):
+		pr = self._request(self._invoice())
+		pay_link.start(self._token(pr))
+		Gateway.paid[self._row(pr, "instruction_id")] = flt(pr.grand_total)
+		pay_link.sweep()
+		self.assertEqual(frappe.db.get_value("Payment Request", pr.name, "status"), "Paid")
+		frappe.db.set_value(api.TERMINAL_PAYMENT, self._row(pr, "name"), "status", "VOIDED")
+		pay_link._sync_request(pr.name)
+		self.assertEqual(frappe.db.get_value("Payment Request", pr.name, ["status", "outstanding_amount"]),
+			("Requested", flt(pr.grand_total)))

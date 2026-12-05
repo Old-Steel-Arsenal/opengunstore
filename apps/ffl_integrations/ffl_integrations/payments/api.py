@@ -1203,6 +1203,9 @@ def start_sales_invoice_charge(sales_invoice: str, *, amount=None, terminal: str
         owner = gateway(row.processor)
         polled = owner.poll(row.instruction_id)
         if _still_on_device(polled):
+            if row.payment_request and not pay_link:
+                frappe.throw(_("The customer has the payment link of {0} open. Its charge is cancelled "
+                    "an hour after it started, or now if you cancel {0}.").format(row.payment_request))
             return {"ok": True, "instruction_id": row.instruction_id, "reader": row.card_reader,
                     "status": "IN_PROGRESS", "amount": flt(row.amount),
                     **_keyed_url(owner, row.instruction_id, "Sales Invoice", sales_invoice, pay_link)}
