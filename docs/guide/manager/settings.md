@@ -120,6 +120,8 @@ If a team address is a Google Group, set its **Post replies to** to **Sender cho
 
 **Link deals to POS orders** puts the **Open order** and **Add want** buttons and the **Customer** section on a CRM deal, and writes each deal's invoices back to it. **Hold guns for deals** adds **Hold gun**. Both start off. See [Open an order from a CRM deal](../orders/open-an-order-from-a-deal.md) and [Hold a gun for a deal](../orders/hold-a-gun-for-a-deal.md).
 
+**Who handles what** lists each employee and the mail they handle, in your own words (for example "used guns we buy, consignment"). With rows in it, a customer's mail on a lead or deal nobody owns goes to one of them as it arrives: the AI extension reads the mail and picks who it is for. When it cannot tell, or the AI is off, the mail goes to **Unclaimed mail goes to** at once. A returning customer stays with whoever had them last. With the table empty, a customer nobody answers for 2 hours goes to **Unclaimed mail goes to**; that rule also catches anything the table missed.
+
 Team mail that is not a customer inquiry, the **Category rules** and the **Spam folder** are on [Other mail](other-mail.md).
 
 Two kinds of inquiry reach CRM on their own:
