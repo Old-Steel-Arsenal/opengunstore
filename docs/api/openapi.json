@@ -414,6 +414,24 @@
           "category"
         ]
       },
+      "CRM_Mail_Handler": {
+        "type": "object",
+        "description": "Custom DocType (ffl_core); CRUD via /api/resource/CRM%20Mail%20Handler — see docs/api/frappe-rest.md.",
+        "properties": {
+          "user": {
+            "type": "string",
+            "description": "Employee (Link: User)"
+          },
+          "handles": {
+            "type": "string",
+            "description": "Handles"
+          }
+        },
+        "required": [
+          "user",
+          "handles"
+        ]
+      },
       "CRM_Want": {
         "type": "object",
         "description": "Custom DocType (ffl_core); CRUD via /api/resource/CRM%20Want — see docs/api/frappe-rest.md.",
@@ -2218,6 +2236,13 @@
             "type": "string",
             "description": "Spam folder"
           },
+          "crm_mail_handlers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CRM_Mail_Handler"
+            },
+            "description": "Employees"
+          },
           "crm_pos_link": {
             "type": "integer",
             "enum": [
@@ -2248,7 +2273,7 @@
           },
           "crm_default_assignee": {
             "type": "string",
-            "description": "Unclaimed after 2 hours go to (Link: User)"
+            "description": "Unclaimed mail goes to (Link: User)"
           },
           "crm_wants_from_memory": {
             "type": "integer",
