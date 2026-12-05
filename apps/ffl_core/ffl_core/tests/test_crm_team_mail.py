@@ -197,6 +197,28 @@ class TestIncoming(TeamMailCase):
 		self.assertEqual(len(_stored(raw)), 1)
 		self.assertNoPullErrors()
 
+	def test_the_new_email_notice_to_an_assignee_does_not_come_back_into_the_conversation(self):
+		"""Frappe's "New Email on …" to the assignee: From our outgoing address, To the assignee, the mail's
+		subject and In-Reply-To, so Frappe would link it to the record."""
+		raw = _raw("Jane <noticejane@example.org>", SALES)
+		_pull(INFO, (raw, 56))
+		[original] = _stored(raw)
+		frappe.get_doc({"doctype": "Email Queue", "communication": original.name,
+			"sender": "Store <noreply@example.com>", "message": "notice",
+			"recipients": [{"recipient": "ffltm-staff-a@example.com"}]}).insert(ignore_permissions=True)
+		notice = EmailMessage()
+		notice["From"] = "Store <noreply@example.com>"
+		notice["To"] = "ffltm-staff-a@example.com"
+		notice["Subject"] = frappe.db.get_value("Communication", original.name, "subject")
+		notice["In-Reply-To"] = f"<{_message_id(raw)}>"
+		notice["Date"] = format_datetime(now_datetime().astimezone())
+		notice["Message-ID"] = f"<{frappe.generate_hash(length=12)}@mail-service.example.org>"
+		notice.set_content("Jane sent an email on CRM Lead")
+		_pull(STAFF_A, (notice.as_bytes(), 57))
+		self.assertFalse(_stored(notice.as_bytes()))
+		self.assertEqual(len(_stored(raw)), 1)
+		self.assertNoPullErrors()
+
 	def test_a_mail_like_the_copy_that_we_did_not_send_here_stays(self):
 		raw = _raw("Jane <copyjane2@example.org>", SALES)
 		_pull(INFO, (raw, 52))
