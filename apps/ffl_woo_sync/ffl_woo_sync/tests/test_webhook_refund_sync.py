@@ -156,48 +156,76 @@ class TestOrderCancelledAlert(FrappeTestCase):
 		log.assert_not_called()
 
 
+
 class TestFullRefundRecorded(FrappeTestCase):
-	"""A full refund takes the cancel path; its refund must still be recorded."""
-
-	def _run(self, body, order):
-		def _gv(doctype, *a, **k):
-			return {"name": "WOO-ORD-00007", "site": "retail"} if doctype == "Woo Online Order" else None
-
-		with patch("frappe.db.get_value", side_effect=_gv), patch("frappe.db.set_value"), \
-				patch("frappe.get_all", return_value=[]), \
-				patch("frappe.get_doc", return_value=order) as get_doc, \
-				patch("ffl_woo_sync.woocommerce.refunds.now_datetime",
-					return_value="2026-07-12 12:00:00"), \
-				patch("frappe.enqueue") as enq:
-			from ffl_woo_sync.woocommerce.webhook import _handle_order_cancelled
-			_handle_order_cancelled(body)
-		reconcile = [c for c in enq.call_args_list if "_reconcile" in c.args[0]]
-		return get_doc, reconcile
+	"""A full refund takes the cancel path; its refund must still be recorded,
+	on a real order, without saving the order."""
 
 	def _order(self):
-		order = _updated_order()
-		order.append = lambda table, row: order.refunds.append(frappe._dict(row))
-		return order
+		doc = frappe.get_doc({
+			"doctype": "Woo Online Order",
+			"woo_order_id": f"FR-{frappe.generate_hash(length=8)}",
+			"order_status": "Pending Fulfillment", "site": "retail",
+			"customer_name": "QA Full Refund",
+		})
+		doc.flags.ignore_permissions = True
+		doc.insert()
+		return doc
+
+	def _record(self, order, status="refunded", refunds=({"id": 9003, "total": "-603.50"},)):
+		body = {"id": order.woo_order_id, "status": status, "refunds": list(refunds)}
+		with patch("frappe.enqueue") as enq:
+			from ffl_woo_sync.woocommerce.webhook import _record_terminal_refunds
+			_record_terminal_refunds(order.name, body)
+		return [c for c in enq.call_args_list if "_reconcile" in c.args[0]]
+
+	def _rows(self, order):
+		return [(r.woo_refund_id, r.refund_amount, r.breakdown_status)
+			for r in frappe.get_doc("Woo Online Order", order.name).refunds]
 
 	def test_full_refund_is_recorded_and_its_breakdown_read(self):
 		order = self._order()
-		_get_doc, reconcile = self._run(
-			{"id": 9002, "status": "refunded", "refunds": [{"id": 9003, "total": "-603.50"}]}, order)
-		self.assertEqual([(r.woo_refund_id, r.refund_amount, r.breakdown_status) for r in order.refunds],
-			[("9003", 603.50, "Pending")])
-		order.save.assert_called_once()
+		modified = order.modified
+		reconcile = self._record(order)
+		self.assertEqual(self._rows(order), [("9003", 603.50, "Pending")])
+		self.assertEqual(str(frappe.db.get_value("Woo Online Order", order.name, "modified")), str(modified))
 		self.assertEqual(len(reconcile), 1)
-		self.assertEqual(reconcile[0].kwargs.get("order"), "WOO-ORD-00007")
+		self.assertEqual(reconcile[0].kwargs.get("order"), order.name)
 
 	def test_a_redelivered_full_refund_records_nothing_new(self):
 		order = self._order()
-		order.refunds = [frappe._dict(woo_refund_id="9003", refund_amount=603.50)]
-		_get_doc, reconcile = self._run(
-			{"id": 9002, "status": "refunded", "refunds": [{"id": 9003, "total": "-603.50"}]}, order)
-		order.save.assert_not_called()
+		self._record(order)
+		reconcile = self._record(order)
+		self.assertEqual(self._rows(order), [("9003", 603.50, "Pending")])
 		self.assertEqual(reconcile, [])
 
-	def test_a_cancel_without_refunds_loads_no_order(self):
-		get_doc, reconcile = self._run({"id": 9002, "status": "checkout-draft"}, self._order())
-		get_doc.assert_not_called()
+	def test_only_a_refunded_status_records(self):
+		order = self._order()
+		for status in ("cancelled", "trash", "failed"):
+			self.assertEqual(self._record(order, status=status), [])
+		self.assertEqual(self._rows(order), [])
+
+	def test_a_failure_is_logged_and_leaves_nothing_behind(self):
+		order = self._order()
+		with patch("ffl_woo_sync.woocommerce.refunds.record_order_refunds",
+				side_effect=RuntimeError("boom")), \
+				patch("ffl_woo_sync.woocommerce.webhook._log_error") as log:
+			reconcile = self._record(order)
+		log.assert_called_once()
 		self.assertEqual(reconcile, [])
+		self.assertEqual(self._rows(order), [])
+
+	def test_the_cancel_handler_records_after_the_release(self):
+		def _gv(doctype, *a, **k):
+			return {"name": "WOO-ORD-00007", "site": "retail"} if doctype == "Woo Online Order" else None
+
+		calls = []
+		body = {"id": 9002, "status": "refunded", "refunds": [{"id": 9003, "total": "-603.50"}]}
+		with patch("frappe.db.get_value", side_effect=_gv), \
+				patch("frappe.db.set_value", side_effect=lambda *a, **k: calls.append("status")), \
+				patch("frappe.get_all", return_value=[]), \
+				patch("ffl_woo_sync.woocommerce.webhook._record_terminal_refunds",
+					side_effect=lambda name, b: calls.append(("refunds", name, b))):
+			from ffl_woo_sync.woocommerce.webhook import _handle_order_cancelled
+			_handle_order_cancelled(body)
+		self.assertEqual(calls, ["status", ("refunds", "WOO-ORD-00007", body)])

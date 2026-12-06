@@ -2787,16 +2787,27 @@ def _enqueue_refund_reconcile(order_name: str) -> None:
 def _record_terminal_refunds(order_name: str, body: dict) -> None:
 	"""A full refund arrives as status "refunded" and takes the cancel path, which
 	must still record the refund on the order: the returned-unit refund and the
-	credit note are booked from these rows."""
-	if not body.get("refunds"):
+	credit note are booked from these rows. Rows are inserted without saving the
+	order (this handler fires no doc_events), and a failure is logged, never
+	allowed to undo the release that ran before it."""
+	if _order_status(body) != "refunded" or not body.get("refunds"):
 		return
 	from ffl_woo_sync.woocommerce.refunds import record_order_refunds
 
-	order = frappe.get_doc("Woo Online Order", order_name)
-	if record_order_refunds(order, body):
-		order.flags.ignore_permissions = True
-		order.save()
-		_enqueue_refund_reconcile(order_name)
+	frappe.db.savepoint("woo_terminal_refunds")
+	try:
+		order = frappe.get_doc("Woo Online Order", order_name)
+		if not record_order_refunds(order, body):
+			return
+		for row in order.refunds:
+			if not row.get("name"):
+				row.db_insert()
+	except Exception:  # noqa: BLE001
+		frappe.db.rollback(save_point="woo_terminal_refunds")
+		_log_error(title=f"Woo webhook: could not record the refund of {order_name}",
+			message=frappe.get_traceback())
+		return
+	_enqueue_refund_reconcile(order_name)
 
 
 def _handle_order_cancelled(body: dict) -> None:
@@ -2848,7 +2859,6 @@ def _handle_order_cancelled(body: dict) -> None:
 	preorder.on_order_cancelled(order_name)
 	# Serialize with Return in Transit before deciding which units may be released.
 	frappe.db.get_value("Woo Online Order", order_name, "name", for_update=True)
-	_record_terminal_refunds(order_name, body)
 
 	# D1: a terminal WC status (cancelled / trash / fully refunded) landing on an
 	# order whose sale was already booked must never be silent. Alert loudly —
@@ -2939,6 +2949,7 @@ def _handle_order_cancelled(body: dict) -> None:
 		note_web_order(order_name, event)
 		# The deal this order won goes back to open, once this commits (crm.web_orders).
 		crm_after_commit(order_name, paid=False)
+	_record_terminal_refunds(order_name, body)
 
 	# #9 — the write above is db.set_value, which fires NO doc_events, so anything
 	# that must react to a cancellation has to be called explicitly. The
