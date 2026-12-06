@@ -18,26 +18,22 @@ keeps it there on later saves), and is linked to the order's POS customer. An or
 once. Cancelled or fully refunded later, the deal it won goes back to the open status it had and its
 value is cleared (:func:`web_order_undone`). Nobody is told: no email, no task.
 
-A web order whose payment failed is the one exception (:func:`payment_failed`): the sale is still
-there to win back, so it gets a deal when the customer has none (their newest unconverted lead is
-converted into it, as a paid order's would be, else a new one), a note with the order and the link
-where they can pay it, and one follow-up task per deal (more failures add to it). The task closes when
-a later web order of the customer is paid, or an invoice is made from the deal (:func:`payment_recovered`,
-:func:`close_payment_failed`). No email is sent to the customer.
+A web order whose payment failed leaves nothing in the CRM: no deal, no note, no task (the store's
+call). The payment-failed tasks made before that still close when the customer pays a later web order
+or an invoice is made from the deal (:func:`payment_recovered`, :func:`close_payment_failed`).
 
-lazy: a failure webhook that arrives after the customer's paid order leaves its task open (webhooks
-are delivered in order per order, not across orders); upgrade path: compare the orders' paid times.
+lazy: the two closers stay while such tasks are open on a site; upgrade path: drop them once none is.
 """
 from __future__ import annotations
 
 import frappe
 from frappe import _
 from frappe.desk.form.assign_to import close_all_assignments
-from frappe.utils import escape_html, flt, fmt_money, now_datetime
+from frappe.utils import escape_html, flt, fmt_money
 
 from ffl_core.crm import TITLE, installed, pos_link_on
-from ffl_core.crm.deals import DEAL, STATUS, _statuses, is_closed, new_task, open_deal_for
-from ffl_core.crm.mail import _customer_contact, _split_name, contacts_with_email, share_with_team
+from ffl_core.crm.deals import DEAL, STATUS, _statuses, is_closed
+from ffl_core.crm.mail import _customer_contact, _split_name, contacts_with_email
 
 NOTE = "FCRM Note"
 TASK = "CRM Task"
@@ -49,8 +45,6 @@ _TITLES = {
 	CANCELLED: "Web order {0} cancelled",
 	REFUNDED: "Web order {0} refunded",
 }
-_FAILED_NOTE = "Web order {0} payment failed"
-_TASK_TITLE = "Payment failed on web order {0} — contact customer"
 _TASK_LIKE = "Payment failed on web order %"   # one open task per deal is told apart by its title
 _TASK_OPEN = ["Backlog", "Todo", "In Progress"]
 # CRM Deal: the paid web order that won it (crm.setup.CUSTOM_FIELDS).
@@ -313,7 +307,7 @@ def _status_before(deal) -> str:
 		or _statuses(closed=False))[0]
 
 
-# Payment failed -------------------------------------------------------------------------------------
+# A contact for a new deal, and the payment-failed tasks made before failures left the CRM -------------
 
 def _contact_of(email: str, full_name: str, phone: str) -> str:
 	"""The Contact to put a new deal on: the one of a POS customer, else any that holds the address,
@@ -331,71 +325,6 @@ def _contact_of(email: str, full_name: str, phone: str) -> str:
 		doc["phone_nos"] = [{"phone": phone, "is_primary_phone": 1}]
 	# The webhook is a guest request: the system makes the contact, as CRM's own mail intake does.
 	return frappe.get_doc(doc).insert(ignore_permissions=True).name
-
-
-def _failure_html(order_id: str, total: str, items: list[str], pay_link: str, method: str, phone: str) -> str:
-	lines = [f"<b>{escape_html(_('Web order {0}').format(order_id))}</b>: {escape_html(total)}"]
-	if items:
-		lines.append(escape_html(", ".join(items)))
-	if method:
-		lines.append(escape_html(_("Paid with: {0}").format(method)))
-	if phone:
-		lines.append(escape_html(_("Phone: {0}").format(phone)))
-	if pay_link.startswith(("http://", "https://")):
-		lines.append(f'<a href="{escape_html(pay_link)}">{escape_html(_("Link for the customer to pay this order"))}</a>')
-	return "".join(f"<p>{line}</p>" for line in lines)
-
-
-def _add_to_task(deal: str, order_id: str, html: str) -> None:
-	"""The deal's open payment-failed task gets this order added; a deal with none gets one."""
-	task = frappe.db.get_value(TASK, {"reference_doctype": DEAL, "reference_docname": deal,
-		"status": ["in", _TASK_OPEN], "title": ["like", _TASK_LIKE]}, ["name", "description"], as_dict=True)
-	if task:
-		frappe.db.set_value(TASK, task.name, "description", (task.description or "") + html)
-		return
-	# A deal nobody owns is the team's (shared on creation): its task is readable by every Sales User.
-	new_task(_(_TASK_TITLE).format(order_id), html, frappe.db.get_value(DEAL, deal, "deal_owner"), deal,
-		priority="High", due_date=now_datetime())
-
-
-def _lead_deal_for_failure(email: str) -> str | None:
-	"""The deal the customer's lead becomes, None when they have no lead or its conversion fails: the failure
-	is followed up on a new deal then (the lead stays as it was), never dropped."""
-	frappe.db.savepoint("ffl_crm_payment_failed_convert")
-	try:
-		return _deal_from_lead(email, now_datetime())
-	except Exception:
-		frappe.db.rollback(save_point="ffl_crm_payment_failed_convert")
-		frappe.log_error(title=f"[{TITLE}] Lead not converted on a payment failure: {email}", message=frappe.get_traceback())
-		return None
-
-
-def payment_failed(order_id: str, email: str, full_name: str = "", phone: str = "", total: float = 0,
-		currency: str | None = None, items: list[str] | None = None, pay_link: str = "", method: str = "") -> None:
-	"""A web order's payment failed (the webhook decides what counts): note it on the customer's open deal,
-	else on the deal their lead becomes (CRM's conversion, as a paid order's would), else on a new one,
-	and leave the team one task to contact them. *items* are lines of text, *pay_link* where the customer
-	can pay this order. Once per order: Woo redelivers."""
-	email = (email or "").strip().lower()
-	if not email or not installed() or not pos_link_on():
-		return
-	title = _(_FAILED_NOTE).format(order_id)
-	if frappe.db.exists(NOTE, {"reference_doctype": DEAL, "title": title}):
-		return
-	frappe.db.savepoint("ffl_crm_payment_failed")
-	try:
-		deal = _open_deal(email) or _lead_deal_for_failure(email)
-		if not deal:
-			# new: their only open deals, if any, are sell requests (_open_deal)
-			deal = open_deal_for(_contact_of(email, full_name, phone), new=True)
-			share_with_team(DEAL, deal)
-		html = _failure_html(str(order_id), fmt_money(total, currency=currency), items or [], pay_link, method, phone)
-		frappe.get_doc({"doctype": NOTE, "title": title, "content": html,
-			"reference_doctype": DEAL, "reference_docname": deal}).insert(ignore_permissions=True)
-		_add_to_task(deal, str(order_id), html)
-	except Exception:
-		frappe.db.rollback(save_point="ffl_crm_payment_failed")
-		frappe.log_error(title=f"[{TITLE}] Payment failure not followed up: web order {order_id}", message=frappe.get_traceback())
 
 
 def close_payment_failed(deals: list[str], recovered_by: str) -> None:
@@ -433,68 +362,3 @@ def payment_recovered(order_id: str, email: str) -> None:
 			close_payment_failed(deals, _("Recovered by web order {0}").format(order_id))
 	except Exception:
 		frappe.log_error(title=f"[{TITLE}] Payment-failed task not closed: web order {order_id}", message=frappe.get_traceback())
-
-
-# One-off repair of deals made before a failed payment converted the customer's lead -----------------
-
-def link_failed_payment_leads(dry_run: int | str = 1) -> dict:
-	"""Deals a failed payment made while the customer's lead sat unconverted: the guest webhook's deals
-	(owner Guest, no lead, with a payment-failed note) whose customer had a lead made before the deal,
-	by :func:`_lead_to_convert`'s rules. Run by hand, never by a patch::
-
-		bench --site <site> execute ffl_core.crm.web_orders.link_failed_payment_leads
-		bench --site <site> execute ffl_core.crm.web_orders.link_failed_payment_leads --kwargs '{"dry_run": 0}'
-
-	Only an explicit 0 applies. A deal's ``lead`` is set (CRM then shows the lead's mail and notes on its
-	timeline), the lead is marked converted exactly as CRM's own conversion does, a deal nobody owns gets
-	the lead's owner, and the team sees the deal as it sees a converted team lead (:func:`share_converted_deal`).
-	Its status and value are left as they are. One deal at a time: a failure is rolled back, logged and
-	reported, the rest go on. Returns ``dry_run``, ``linked`` and ``failed`` (rows of ``deal`` and ``lead``)."""
-	apply = dry_run in (0, "0", False)
-	report = {"dry_run": not apply, "linked": [], "failed": []}
-	notes = frappe.get_all(NOTE, filters={"reference_doctype": DEAL, "title": ["like", "Web order % payment failed"]},
-		pluck="reference_docname")
-	deals = notes and frappe.get_all(DEAL, filters={"name": ["in", notes], "owner": "Guest"},
-		fields=["name", "creation", "lead"], order_by="creation asc")
-	taken = set()
-	for deal in deals or []:
-		if deal.lead:
-			continue
-		contacts = frappe.get_all("CRM Contacts", filters={"parenttype": DEAL, "parent": deal.name}, pluck="contact")
-		emails = contacts and frappe.get_all("Contact Email", filters={"parenttype": "Contact", "parent": ["in", contacts]},
-			pluck="email_id")
-		for email in sorted({e.strip().lower() for e in emails or [] if e}):
-			lead = _lead_to_convert(email, deal.creation, False)
-			if lead and lead not in taken:
-				break
-		else:
-			continue
-		taken.add(lead)
-		row = {"deal": deal.name, "lead": lead}
-		if not apply:
-			report["linked"].append(row)
-			continue
-		frappe.db.savepoint("ffl_crm_failed_lead_repair")
-		try:
-			_link(deal.name, lead)
-			report["linked"].append(row)
-		except Exception:
-			frappe.db.rollback(save_point="ffl_crm_failed_lead_repair")
-			frappe.log_error(title=f"[{TITLE}] Failed-payment deal not linked to its lead: {row}", message=frappe.get_traceback())
-			report["failed"].append(row)
-	return report
-
-
-def _link(deal: str, lead: str) -> None:
-	from crm.fcrm.doctype.crm_lead.crm_lead import mark_converted
-
-	from ffl_core.crm.mail import share_converted_deal
-	from ffl_core.utils import commit
-
-	frappe.db.set_value(DEAL, deal, "lead", lead, update_modified=False)
-	mark_converted(frappe.get_doc(LEAD, lead))
-	owner = frappe.db.get_value(LEAD, lead, "lead_owner")
-	if owner and not frappe.db.get_value(DEAL, deal, "deal_owner"):
-		frappe.db.set_value(DEAL, deal, "deal_owner", owner, update_modified=False)
-	share_converted_deal(frappe.get_doc(DEAL, deal))   # idempotent: only adds team members missing
-	commit()

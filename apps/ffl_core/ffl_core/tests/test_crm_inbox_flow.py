@@ -191,6 +191,13 @@ class TestUnclaimed(TeamMailCase):
 		self.assertIsNone(frappe.db.get_value("CRM Deal", self.new, "deal_owner"))
 		self.assertNotIn(("CRM Deal", self.old), assignments.assign_unclaimed(), "once")
 
+	def test_a_record_nobody_wrote_to_is_not_waiting(self):
+		quiet = _deal_of(_customer_contact("never-wrote@example.org"))
+		frappe.db.set_value("CRM Deal", quiet, {"communication_status": "Open", "awaiting_reply_since": None})
+		_settings(crm_default_assignee=JACK)
+		self.assertNotIn(("CRM Deal", quiet), assignments.assign_unclaimed())
+		self.assertIsNone(frappe.db.get_value("CRM Deal", quiet, "deal_owner"))
+
 	def test_a_done_deal_is_not_assigned(self):
 		setup.ensure_done_status()
 		frappe.db.set_value("CRM Deal", self.old, "status", deals.DONE)

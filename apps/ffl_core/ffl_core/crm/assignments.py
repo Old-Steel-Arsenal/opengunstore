@@ -133,9 +133,12 @@ def assign_unclaimed() -> list[tuple[str, str]]:
 		if not statuses:
 			continue
 		field = OWNER_FIELD[doctype]
-		names = frappe.get_all(doctype, filters={field: ["is", "not set"], "status": ["in", statuses],
-			"communication_status": "Open", "awaiting_reply_since": ["<=", cutoff], **extra},
-			pluck="name", order_by="awaiting_reply_since asc", limit=50)
+		# "is set" too: Frappe reads an empty datetime as 0001-01-01 for "<=", which would take every
+		# ownerless record nobody wrote to (a deal made for a failed web payment) as long waiting.
+		filters = [[field, "is", "not set"], ["status", "in", statuses], ["communication_status", "=", "Open"],
+			["awaiting_reply_since", "is", "set"], ["awaiting_reply_since", "<=", cutoff]]
+		filters += [[k, "=", v] for k, v in extra.items()]
+		names = frappe.get_all(doctype, filters=filters, pluck="name", order_by="awaiting_reply_since asc", limit=50)
 		for name in names:
 			if give(doctype, name, user, "Waiting for a reply and unclaimed"):
 				done.append((doctype, name))
