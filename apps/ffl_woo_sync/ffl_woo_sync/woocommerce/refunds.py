@@ -532,7 +532,8 @@ def _reconcile(order) -> dict:
 	  - nothing refunded              → ``no_refund``
 	  - no *submitted* SI yet         → ``no_invoice`` (it is born at net later,
 	                                     via :func:`apply_refund_discount`)
-	  - refunds ≥ order total         → ``full_refund_alert`` (never post $0)
+	  - refunds ≥ order total         → ``full_refund`` when Woo says refunded,
+	                                     else ``full_refund_alert`` (never post $0)
 	  - SI already at the net total   → ``already_net`` (protects hand-fixes),
 	                                     or ``pending_breakdown`` while a refund's
 	                                     breakdown is still unread
@@ -566,9 +567,14 @@ def _reconcile(order) -> dict:
 	target = target_net(order)
 	# Line refunds that zero the order out while woo_status is still "completed" →
 	# target ≤ 0. Never post a $0/negative SI — alert for a human (this is
-	# effectively a full refund the "completed" status hid). Full refunds normally
-	# arrive as woo_status="refunded" and route to _handle_order_cancelled instead.
+	# effectively a full refund the "completed" status hid). A full refund that
+	# arrives as woo_status="refunded" is recorded by the cancel path, which has
+	# already alerted; this run only read its breakdown.
 	if target <= _TOTAL_TOLERANCE:
+		if (order.woo_status or "").strip().lower() == "refunded":
+			# The cancel path already alerted (alert_if_invoiced); the credit note
+			# is the store's step (return-in-transit refund or by hand).
+			return {"status": "full_refund", "sales_invoice": existing.get("name")}
 		frappe.log_error(
 			title=f"Web order {order.name}: refunds zero out a still-'completed' order",
 			message=(

@@ -2728,14 +2728,7 @@ def _handle_order_updated(body: dict) -> None:
 		# dedupes started jobs too) — but the job re-reads the order under its
 		# lock, and anything it still missed is a Pending row the 2-hourly
 		# backstop sweeps (order_audit._sweep_pending_refund_breakdowns).
-		frappe.enqueue(
-			"ffl_woo_sync.woocommerce.refunds._reconcile",
-			queue="long",
-			enqueue_after_commit=True,
-			job_id=f"refund-reconcile-{order.name}",
-			deduplicate=True,
-			order=order.name,
-		)
+		_enqueue_refund_reconcile(order.name)
 
 	if changed:
 		order.flags.ignore_permissions = True
@@ -2776,6 +2769,50 @@ _RELEASE_STATUSES: frozenset[str] = frozenset({
 
 def _order_status(body: dict) -> str:
 	return (body.get("status") or "").strip().lower()
+
+
+def _enqueue_refund_reconcile(order_name: str) -> None:
+	"""Read the breakdown of the order's new refunds (and re-net its invoice) in the
+	long queue, after commit, so the refund rows are already persisted."""
+	frappe.enqueue(
+		"ffl_woo_sync.woocommerce.refunds._reconcile",
+		queue="long",
+		enqueue_after_commit=True,
+		job_id=f"refund-reconcile-{order_name}",
+		deduplicate=True,
+		order=order_name,
+	)
+
+
+def _record_terminal_refunds(order_name: str, body: dict) -> None:
+	"""A full refund arrives as status "refunded" and takes the cancel path, which
+	must still record the refund on the order: the returned-unit refund and the
+	credit note are booked from these rows. Only "refunded" records: a refund on
+	a cancelled order belongs to the order.updated path. Rows are inserted
+	without saving the order (this handler fires no doc_events); an ordinary
+	failure is rolled back to the savepoint and logged so the release above
+	stands. A deadlock has already rolled back the whole transaction, so it is
+	re-raised as it is."""
+	if _order_status(body) != "refunded" or not body.get("refunds"):
+		return
+	from ffl_woo_sync.woocommerce.refunds import record_order_refunds
+
+	frappe.db.savepoint("woo_terminal_refunds")
+	try:
+		order = frappe.get_doc("Woo Online Order", order_name)
+		if not record_order_refunds(order, body):
+			return
+		for row in order.refunds:
+			if not row.get("name"):
+				row.db_insert()
+	except Exception as exc:  # noqa: BLE001
+		if frappe.db.is_deadlocked(exc):
+			raise
+		frappe.db.rollback(save_point="woo_terminal_refunds")
+		_log_error(title=f"Woo webhook: could not record the refund of {order_name}",
+			message=frappe.get_traceback())
+		return
+	_enqueue_refund_reconcile(order_name)
 
 
 def _handle_order_cancelled(body: dict) -> None:
@@ -2917,6 +2954,7 @@ def _handle_order_cancelled(body: dict) -> None:
 		note_web_order(order_name, event)
 		# The deal this order won goes back to open, once this commits (crm.web_orders).
 		crm_after_commit(order_name, paid=False)
+	_record_terminal_refunds(order_name, body)
 
 	# #9 — the write above is db.set_value, which fires NO doc_events, so anything
 	# that must react to a cancellation has to be called explicitly. The

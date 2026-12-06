@@ -29883,7 +29883,7 @@
           "ffl_woo_sync"
         ],
         "summary": "Reconcile a web order's Sales Invoice to its Woo refunds.",
-        "description": "Manual/enqueued entry point.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Counter roles (same as the other web-order accounting actions).\n\nSource: `apps/ffl_woo_sync/ffl_woo_sync/woocommerce/refunds.py:663`",
+        "description": "Manual/enqueued entry point.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Counter roles (same as the other web-order accounting actions).\n\nSource: `apps/ffl_woo_sync/ffl_woo_sync/woocommerce/refunds.py:669`",
         "operationId": "ffl_woo_sync.woocommerce.refunds.reconcile_web_order_refund",
         "responses": {
           "200": {
@@ -30156,7 +30156,7 @@
           "webhooks"
         ],
         "summary": "Single WooCommerce webhook entry point (guest, HMAC-verified).",
-        "description": "**Auth (derived from code):** Guest — no session; the endpoint verifies the caller itself (HMAC signature, HTTP Basic credentials or a one-time token).\n\n**Payload:** WooCommerce's webhook JSON body; the X-WC-Webhook-Topic header selects the handler (order.created/updated, product.*, ...). The X-WC-Webhook-Signature header must carry a valid HMAC over the raw body (secret configured in Woo Sync Settings).\n\nSource: `apps/ffl_woo_sync/ffl_woo_sync/woocommerce/webhook.py:3028`",
+        "description": "**Auth (derived from code):** Guest — no session; the endpoint verifies the caller itself (HMAC signature, HTTP Basic credentials or a one-time token).\n\n**Payload:** WooCommerce's webhook JSON body; the X-WC-Webhook-Topic header selects the handler (order.created/updated, product.*, ...). The X-WC-Webhook-Signature header must carry a valid HMAC over the raw body (secret configured in Woo Sync Settings).\n\nSource: `apps/ffl_woo_sync/ffl_woo_sync/woocommerce/webhook.py:3066`",
         "operationId": "ffl_woo_sync.woocommerce.webhook.woo_event",
         "responses": {
           "200": {
