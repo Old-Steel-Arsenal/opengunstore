@@ -527,6 +527,16 @@ class TestReconcile(FrappeTestCase):
 		self.assertEqual(result["status"], "full_refund_alert")
 		amend.assert_not_called()
 
+	def test_full_refund_on_a_refunded_order_reads_without_a_second_alert(self):
+		# A full refund arrives as "refunded"; the cancel path already alerted and
+		# recorded the refund, so the reconcile only reads its breakdown.
+		order = _StubOrder(order_total=603.50, woo_status="refunded",
+			refunds=[frappe._dict(refund_amount=603.50)])
+		si = frappe._dict(name="ACC-SINV-49", docstatus=1, grand_total=603.50)
+		result, amend, _gv = self._run(si, order)
+		self.assertEqual(result["status"], "full_refund")
+		amend.assert_not_called()
+
 
 # ------------------------------------------------------ amend sequence + guard
 

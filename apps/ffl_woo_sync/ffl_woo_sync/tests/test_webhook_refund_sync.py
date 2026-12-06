@@ -154,3 +154,50 @@ class TestOrderCancelledAlert(FrappeTestCase):
 	def test_terminal_status_without_invoice_is_silent(self):
 		log = self._run(invoice_name=None)
 		log.assert_not_called()
+
+
+class TestFullRefundRecorded(FrappeTestCase):
+	"""A full refund takes the cancel path; its refund must still be recorded."""
+
+	def _run(self, body, order):
+		def _gv(doctype, *a, **k):
+			return {"name": "WOO-ORD-00007", "site": "retail"} if doctype == "Woo Online Order" else None
+
+		with patch("frappe.db.get_value", side_effect=_gv), patch("frappe.db.set_value"), \
+				patch("frappe.get_all", return_value=[]), \
+				patch("frappe.get_doc", return_value=order) as get_doc, \
+				patch("ffl_woo_sync.woocommerce.refunds.now_datetime",
+					return_value="2026-07-12 12:00:00"), \
+				patch("frappe.enqueue") as enq:
+			from ffl_woo_sync.woocommerce.webhook import _handle_order_cancelled
+			_handle_order_cancelled(body)
+		reconcile = [c for c in enq.call_args_list if "_reconcile" in c.args[0]]
+		return get_doc, reconcile
+
+	def _order(self):
+		order = _updated_order()
+		order.append = lambda table, row: order.refunds.append(frappe._dict(row))
+		return order
+
+	def test_full_refund_is_recorded_and_its_breakdown_read(self):
+		order = self._order()
+		_get_doc, reconcile = self._run(
+			{"id": 9002, "status": "refunded", "refunds": [{"id": 9003, "total": "-603.50"}]}, order)
+		self.assertEqual([(r.woo_refund_id, r.refund_amount, r.breakdown_status) for r in order.refunds],
+			[("9003", 603.50, "Pending")])
+		order.save.assert_called_once()
+		self.assertEqual(len(reconcile), 1)
+		self.assertEqual(reconcile[0].kwargs.get("order"), "WOO-ORD-00007")
+
+	def test_a_redelivered_full_refund_records_nothing_new(self):
+		order = self._order()
+		order.refunds = [frappe._dict(woo_refund_id="9003", refund_amount=603.50)]
+		_get_doc, reconcile = self._run(
+			{"id": 9002, "status": "refunded", "refunds": [{"id": 9003, "total": "-603.50"}]}, order)
+		order.save.assert_not_called()
+		self.assertEqual(reconcile, [])
+
+	def test_a_cancel_without_refunds_loads_no_order(self):
+		get_doc, reconcile = self._run({"id": 9002, "status": "checkout-draft"}, self._order())
+		get_doc.assert_not_called()
+		self.assertEqual(reconcile, [])

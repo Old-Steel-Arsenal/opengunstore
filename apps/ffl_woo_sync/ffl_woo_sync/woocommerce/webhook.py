@@ -2728,14 +2728,7 @@ def _handle_order_updated(body: dict) -> None:
 		# dedupes started jobs too) — but the job re-reads the order under its
 		# lock, and anything it still missed is a Pending row the 2-hourly
 		# backstop sweeps (order_audit._sweep_pending_refund_breakdowns).
-		frappe.enqueue(
-			"ffl_woo_sync.woocommerce.refunds._reconcile",
-			queue="long",
-			enqueue_after_commit=True,
-			job_id=f"refund-reconcile-{order.name}",
-			deduplicate=True,
-			order=order.name,
-		)
+		_enqueue_refund_reconcile(order.name)
 
 	if changed:
 		order.flags.ignore_permissions = True
@@ -2776,6 +2769,34 @@ _RELEASE_STATUSES: frozenset[str] = frozenset({
 
 def _order_status(body: dict) -> str:
 	return (body.get("status") or "").strip().lower()
+
+
+def _enqueue_refund_reconcile(order_name: str) -> None:
+	"""Read the breakdown of the order's new refunds (and re-net its invoice) in the
+	long queue, after commit, so the refund rows are already persisted."""
+	frappe.enqueue(
+		"ffl_woo_sync.woocommerce.refunds._reconcile",
+		queue="long",
+		enqueue_after_commit=True,
+		job_id=f"refund-reconcile-{order_name}",
+		deduplicate=True,
+		order=order_name,
+	)
+
+
+def _record_terminal_refunds(order_name: str, body: dict) -> None:
+	"""A full refund arrives as status "refunded" and takes the cancel path, which
+	must still record the refund on the order: the returned-unit refund and the
+	credit note are booked from these rows."""
+	if not body.get("refunds"):
+		return
+	from ffl_woo_sync.woocommerce.refunds import record_order_refunds
+
+	order = frappe.get_doc("Woo Online Order", order_name)
+	if record_order_refunds(order, body):
+		order.flags.ignore_permissions = True
+		order.save()
+		_enqueue_refund_reconcile(order_name)
 
 
 def _handle_order_cancelled(body: dict) -> None:
@@ -2827,6 +2848,7 @@ def _handle_order_cancelled(body: dict) -> None:
 	preorder.on_order_cancelled(order_name)
 	# Serialize with Return in Transit before deciding which units may be released.
 	frappe.db.get_value("Woo Online Order", order_name, "name", for_update=True)
+	_record_terminal_refunds(order_name, body)
 
 	# D1: a terminal WC status (cancelled / trash / fully refunded) landing on an
 	# order whose sale was already booked must never be silent. Alert loudly —
