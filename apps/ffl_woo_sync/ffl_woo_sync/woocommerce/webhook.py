@@ -2787,9 +2787,12 @@ def _enqueue_refund_reconcile(order_name: str) -> None:
 def _record_terminal_refunds(order_name: str, body: dict) -> None:
 	"""A full refund arrives as status "refunded" and takes the cancel path, which
 	must still record the refund on the order: the returned-unit refund and the
-	credit note are booked from these rows. Rows are inserted without saving the
-	order (this handler fires no doc_events), and a failure is logged, never
-	allowed to undo the release that ran before it."""
+	credit note are booked from these rows. Only "refunded" records: a refund on
+	a cancelled order belongs to the order.updated path. Rows are inserted
+	without saving the order (this handler fires no doc_events); an ordinary
+	failure is rolled back to the savepoint and logged so the release above
+	stands. A deadlock has already rolled back the whole transaction, so it is
+	re-raised as it is."""
 	if _order_status(body) != "refunded" or not body.get("refunds"):
 		return
 	from ffl_woo_sync.woocommerce.refunds import record_order_refunds
@@ -2802,7 +2805,9 @@ def _record_terminal_refunds(order_name: str, body: dict) -> None:
 		for row in order.refunds:
 			if not row.get("name"):
 				row.db_insert()
-	except Exception:  # noqa: BLE001
+	except Exception as exc:  # noqa: BLE001
+		if frappe.db.is_deadlocked(exc):
+			raise
 		frappe.db.rollback(save_point="woo_terminal_refunds")
 		_log_error(title=f"Woo webhook: could not record the refund of {order_name}",
 			message=frappe.get_traceback())
