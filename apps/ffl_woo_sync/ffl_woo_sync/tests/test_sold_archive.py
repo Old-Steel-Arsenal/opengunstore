@@ -29,6 +29,7 @@ from unittest.mock import MagicMock, patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
+from ffl_core.tests.narrow_stubs import answer_only, doctype_is
 from ffl_woo_sync.woocommerce import mapping, sync
 
 _FAKE_NOW = "2026-07-18 09:30:00"
@@ -48,6 +49,14 @@ def _make_client():
 def _meta_map(payload: dict) -> dict:
     """``payload["meta_data"]`` → ``{key: value}`` for readable assertions."""
     return {m["key"]: m["value"] for m in (payload.get("meta_data") or [])}
+
+
+def _serial_and_item(serial, item):
+    """`frappe.get_doc` answering the Serial No and its Item only. The payload reads the clock
+    (counter holds), and on a cold cache that loads System Settings through get_doc too."""
+    by_doctype = {"Serial No": serial, "Item": item}
+    return answer_only("frappe.get_doc", doctype_is(*by_doctype),
+        side_effect=lambda doctype, *args, **kwargs: by_doctype[doctype])
 
 
 def setUpModule():
@@ -76,7 +85,7 @@ class _PatchClock(FrappeTestCase):
 class TestRouteSerialExit(FrappeTestCase):
     def test_delivered_routes_to_archive(self):
         """Rule 1: a Delivered serial sold — archive it."""
-        with patch("frappe.db.get_value", side_effect=_gv_factory(
+        with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No", "Warehouse"), side_effect=_gv_factory(
                 status="Delivered", woo_delisted=0)):
             self.assertEqual(sync.route_serial_exit("SN-1"), sync.EXIT_ARCHIVE)
 
@@ -88,20 +97,20 @@ class TestRouteSerialExit(FrappeTestCase):
             return {"status": "Delivered", "consigned_out": 1,
                     "woo_delisted": 0}.get(field)
 
-        with patch("frappe.db.get_value", side_effect=_gv):
+        with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No", "Warehouse"), side_effect=_gv):
             self.assertEqual(sync.route_serial_exit("SN-2"), sync.EXIT_ARCHIVE)
 
     def test_active_consigned_out_routes_to_delist(self):
         """Rule 2: consigned out but NOT sold — it was removed, not sold."""
-        with patch("frappe.db.get_value", return_value="Active"):
+        with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No", "Warehouse"), return_value="Active"):
             self.assertEqual(sync.route_serial_exit("SN-3"), sync.EXIT_DELIST)
 
     def test_inactive_routes_to_delist(self):
-        with patch("frappe.db.get_value", return_value="Inactive"):
+        with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No", "Warehouse"), return_value="Inactive"):
             self.assertEqual(sync.route_serial_exit("SN-4"), sync.EXIT_DELIST)
 
     def test_retail_is_the_default_site(self):
-        with patch("frappe.db.get_value", side_effect=_gv_factory(
+        with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No", "Warehouse"), side_effect=_gv_factory(
                 status="Delivered", woo_delisted=0)):
             self.assertEqual(sync.route_serial_exit("SN-1"), sync.EXIT_ARCHIVE)
 
@@ -112,12 +121,12 @@ class TestRouteSerialExit(FrappeTestCase):
         `{site}_delisted=1` now means one thing everywhere — "a human or a
         deliberate mechanism drafted this; do not auto-republish it" — with the
         backfill as the single, owner-gated exception."""
-        with patch("frappe.db.get_value", side_effect=_gv_factory(
+        with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No", "Warehouse"), side_effect=_gv_factory(
                 status="Delivered", woo_delisted=1)):
             self.assertEqual(sync.route_serial_exit("SN-D"), sync.EXIT_SKIP)
 
     def test_undrafted_sold_serial_still_archives(self):
-        with patch("frappe.db.get_value", side_effect=_gv_factory(
+        with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No", "Warehouse"), side_effect=_gv_factory(
                 status="Delivered", woo_delisted=0)):
             self.assertEqual(sync.route_serial_exit("SN-D"), sync.EXIT_ARCHIVE)
 
@@ -125,7 +134,7 @@ class TestRouteSerialExit(FrappeTestCase):
         """The guard is on the ARCHIVE decision only. A non-sold serial that is
         already delisted keeps its existing behaviour — the guard is not a
         licence to change the delist path."""
-        with patch("frappe.db.get_value", side_effect=_gv_factory(
+        with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No", "Warehouse"), side_effect=_gv_factory(
                 status="Inactive", woo_delisted=1)):
             self.assertEqual(sync.route_serial_exit("SN-D"), sync.EXIT_DELIST)
 
@@ -133,7 +142,7 @@ class TestRouteSerialExit(FrappeTestCase):
         """Callers that already SELECTed status (reconcile, the SLE hook) must
         not pay for it again. A non-sold serial — the overwhelmingly common
         case — therefore reads nothing at all."""
-        with patch("frappe.db.get_value") as mock_gv:
+        with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No", "Warehouse")) as mock_gv:
             self.assertEqual(
                 sync.route_serial_exit("SN-5", status="Active"), sync.EXIT_DELIST)
         mock_gv.assert_not_called()
@@ -141,7 +150,7 @@ class TestRouteSerialExit(FrappeTestCase):
     def test_sold_path_reads_only_the_delist_sentinel(self):
         """The skip guard costs exactly one extra read, and only when a gun actually
         sold — not once per reconciled row."""
-        with patch("frappe.db.get_value", side_effect=_gv_factory(
+        with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No", "Warehouse"), side_effect=_gv_factory(
                 woo_delisted=0)) as mock_gv:
             self.assertEqual(
                 sync.route_serial_exit("SN-5", status="Delivered"), sync.EXIT_ARCHIVE)
@@ -202,7 +211,7 @@ class TestArchiveSerialSold(_PatchClock):
     def test_pins_publish_and_zero_stock(self):
         """The whole point: the page STAYS live (200, indexable) at stock 0."""
         client = _make_client()
-        with patch("frappe.db.get_value", return_value="77"), \
+        with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No", "Warehouse"), return_value="77"), \
              patch("frappe.db.set_value"):
             sync.archive_serial_sold("SN-X", client=client, _retries=0)
         payload = client.update_product.call_args[0][1]
@@ -211,7 +220,7 @@ class TestArchiveSerialSold(_PatchClock):
 
     def test_stamps_sold_at_iso_date(self):
         client = _make_client()
-        with patch("frappe.db.get_value", return_value="77"), \
+        with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No", "Warehouse"), return_value="77"), \
              patch("frappe.db.set_value"):
             sync.archive_serial_sold("SN-X", client=client, _retries=0)
         meta = _meta_map(client.update_product.call_args[0][1])
@@ -221,14 +230,14 @@ class TestArchiveSerialSold(_PatchClock):
         """POS / reconcile archives have no exact figure — showing the asking price
         as the realized price would be wrong."""
         client = _make_client()
-        with patch("frappe.db.get_value", return_value="77"), \
+        with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No", "Warehouse"), return_value="77"), \
              patch("frappe.db.set_value"):
             sync.archive_serial_sold("SN-X", client=client, _retries=0)
         self.assertNotIn("_osa_sold_price", _meta_map(client.update_product.call_args[0][1]))
 
     def test_writes_sold_price_when_supplied(self):
         client = _make_client()
-        with patch("frappe.db.get_value", return_value="77"), \
+        with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No", "Warehouse"), return_value="77"), \
              patch("frappe.db.set_value"):
             sync.archive_serial_sold("SN-X", sold_price=1589.0, client=client, _retries=0)
         meta = _meta_map(client.update_product.call_args[0][1])
@@ -236,7 +245,7 @@ class TestArchiveSerialSold(_PatchClock):
 
     def test_sets_sold_archived_sentinel(self):
         client = _make_client()
-        with patch("frappe.db.get_value", return_value="77"), \
+        with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No", "Warehouse"), return_value="77"), \
              patch("frappe.db.set_value") as mock_sv:
             sync.archive_serial_sold("SN-X", client=client, _retries=0)
         update = mock_sv.call_args[0][2]
@@ -247,7 +256,7 @@ class TestArchiveSerialSold(_PatchClock):
         PUBLISHED, so leaving delisted=1 would be a lie (and is exactly the
         contradiction that made reconcile skip SP000279 forever)."""
         client = _make_client()
-        with patch("frappe.db.get_value", return_value="77"), \
+        with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No", "Warehouse"), return_value="77"), \
              patch("frappe.db.set_value") as mock_sv:
             sync.archive_serial_sold("SN-X", client=client, _retries=0)
         update = mock_sv.call_args[0][2]
@@ -255,7 +264,7 @@ class TestArchiveSerialSold(_PatchClock):
 
     def test_writes_synced_at(self):
         client = _make_client()
-        with patch("frappe.db.get_value", return_value="77"), \
+        with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No", "Warehouse"), return_value="77"), \
              patch("frappe.db.set_value") as mock_sv:
             sync.archive_serial_sold("SN-X", client=client, _retries=0)
         self.assertEqual(mock_sv.call_args[0][2]["woo_synced_at"], _FAKE_NOW)
@@ -268,7 +277,7 @@ class TestArchiveSerialSold(_PatchClock):
         no-op. The routing layer declines to archive automatically; the operator
         can still archive explicitly."""
         client = _make_client()
-        with patch("frappe.db.get_value", return_value="279"), \
+        with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No", "Warehouse"), return_value="279"), \
              patch("frappe.db.set_value") as mock_sv:
             sync.archive_serial_sold("SP000279", client=client, _retries=0)
         client.update_product.assert_called_once()
@@ -277,7 +286,7 @@ class TestArchiveSerialSold(_PatchClock):
     def test_raises_when_no_product_id(self):
         """Nothing was ever listed → there is no page to archive."""
         client = _make_client()
-        with patch("frappe.db.get_value", return_value=None):
+        with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No", "Warehouse"), return_value=None):
             with self.assertRaises(ValueError):
                 sync.archive_serial_sold("SN-X", client=client)
 
@@ -286,7 +295,7 @@ class TestArchiveSerialSold(_PatchClock):
         the listing's own fields (a stale price/title would overwrite curated
         content)."""
         client = _make_client()
-        with patch("frappe.db.get_value", return_value="77"), \
+        with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No", "Warehouse"), return_value="77"), \
              patch("frappe.db.set_value"):
             sync.archive_serial_sold("SN-X", client=client, _retries=0)
         payload = client.update_product.call_args[0][1]
@@ -321,7 +330,7 @@ class TestSoldAwarePayload(FrappeTestCase):
         return item
 
     def _payload(self, serial, item, site="retail"):
-        with patch("frappe.get_doc", side_effect=[serial, item]):
+        with _serial_and_item(serial, item):
             return mapping.serial_to_product_payload(serial.name, site=site)
 
     def test_sold_serial_repush_stays_publish_at_zero_stock(self):
@@ -400,7 +409,7 @@ class TestRelistClearsSoldState(FrappeTestCase):
         (WC upsert semantics mean omitting them would LEAVE them)."""
         serial = self._mock_serial(status="Active", sell_price=899.0,
                                    woo_reserved=0, woo_sold_archived=1)
-        with patch("frappe.get_doc", side_effect=[serial, self._mock_item()]):
+        with _serial_and_item(serial, self._mock_item()):
             payload = mapping.serial_to_product_payload("SN-BACK")
         meta = _meta_map(payload)
         self.assertEqual(meta["_osa_sold_at"], "")
@@ -417,7 +426,7 @@ class TestRelistClearsSoldState(FrappeTestCase):
         down rather than left implicit."""
         serial = self._mock_serial(status="Active", sell_price=1299.0,
                                    woo_reserved=0, woo_sold_archived=1)
-        with patch("frappe.get_doc", side_effect=[serial, self._mock_item()]):
+        with _serial_and_item(serial, self._mock_item()):
             payload = mapping.serial_to_product_payload("SN-BACK")
         meta = _meta_map(payload)
         self.assertEqual(payload["status"], "publish")
@@ -433,7 +442,7 @@ class TestRelistClearsSoldState(FrappeTestCase):
         with patch("ffl_woo_sync.woocommerce.sync._now", return_value=_FAKE_NOW), \
              patch("ffl_woo_sync.woocommerce.mapping.serial_to_product_payload",
                    return_value={"sku": "GUN-1::SN-BACK"}), \
-             patch("frappe.db.get_value", side_effect=_gv_factory(
+             answer_only("frappe.db.get_value", doctype_is("Item", "Serial No", "Warehouse"), side_effect=_gv_factory(
                  status="Active", woo_sold_archived=1, woo_product_id="77")), \
              patch("frappe.db.set_value") as mock_sv:
             sync.push_serial("SN-BACK", client=client, attr_ids={}, _retries=0)
@@ -446,7 +455,7 @@ class TestRelistClearsSoldState(FrappeTestCase):
         with patch("ffl_woo_sync.woocommerce.sync._now", return_value=_FAKE_NOW), \
              patch("ffl_woo_sync.woocommerce.mapping.serial_to_product_payload",
                    return_value={"sku": "GUN-1::SN-SOLD"}), \
-             patch("frappe.db.get_value", side_effect=_gv_factory(
+             answer_only("frappe.db.get_value", doctype_is("Item", "Serial No", "Warehouse"), side_effect=_gv_factory(
                  status="Delivered", woo_sold_archived=1, woo_product_id="77")), \
              patch("frappe.db.set_value") as mock_sv:
             sync.push_serial("SN-SOLD", client=client, attr_ids={}, _retries=0)
@@ -493,7 +502,12 @@ def _matches(row: dict, filters: dict | None, or_filters: dict | None = None) ->
 
 
 def _gv_factory(**values):
-    """``frappe.db.get_value`` side effect: field name → canned value.
+    """``frappe.db.get_value`` side effect for the Serial No and its Item: field name → canned value.
+
+    The fixtures name items that are not on the site (``GUN-1``), so an Item read
+    is answered from *values* too (a field not given is None), never from whatever
+    the site happens to hold. Every other doctype (DocType rows for a Meta,
+    System Settings for the clock) goes to the real ``get_value``.
 
     Handles both the scalar form (``get_value(dt, name, "field")``) and the
     list form (``get_value(dt, name, [...], as_dict=True)``).
@@ -504,8 +518,12 @@ def _gv_factory(**values):
     logic under test is reached.
     """
     values.setdefault("sell_price", 1200)
+    real = frappe.db.get_value  # Frappe reads DocType rows through it when it builds a Meta
 
-    def _gv(doctype, name, field, *args, **kwargs):
+    def _gv(doctype, *args, **kwargs):
+        if doctype not in ("Serial No", "Item"):
+            return real(doctype, *args, **kwargs)
+        field = args[1] if len(args) > 1 else kwargs.get("fieldname", "name")
         if isinstance(field, (list, tuple)):
             return frappe._dict({f: values.get(f) for f in field})
         return values.get(field)
@@ -544,7 +562,7 @@ class Pass3ArmsHelpers(FrappeTestCase):
         client = _make_client()
         with patch("ffl_woo_sync.woocommerce.client.WooCommerceClient.from_settings",
                    return_value=client), \
-             patch("frappe.get_all") as mock_ga, \
+             answer_only("frappe.get_all", doctype_is("Item", "Serial No")) as mock_ga, \
              patch("ffl_woo_sync.woocommerce.sync.archive_serial_sold") as mock_arch, \
              patch("ffl_woo_sync.woocommerce.sync.delist_serial") as mock_del, \
              patch("frappe.db.set_value") as mock_sv:
@@ -673,7 +691,7 @@ class TestReconcilePass3Arms(Pass3ArmsHelpers):
         client = _make_client()
         with patch("ffl_woo_sync.woocommerce.client.WooCommerceClient.from_settings",
                    return_value=client), \
-             patch("frappe.get_all") as mock_ga, \
+             answer_only("frappe.get_all", doctype_is("Item", "Serial No")) as mock_ga, \
              patch("ffl_woo_sync.woocommerce.sync.archive_serial_sold",
                    side_effect=RuntimeError("WC down")), \
              patch("ffl_woo_sync.woocommerce.sync.delist_serial") as mock_del, \
@@ -721,7 +739,7 @@ class TestCounterSaleRouting(_PatchClock):
              patch("ffl_woo_sync.woocommerce.sync.delist_serial") as delist, \
              patch("ffl_woo_sync.woocommerce.sync.push_serial") as push, \
              patch("ffl_core.reservations.counter_holds", return_value={}), \
-             patch("frappe.db.get_value", side_effect=_gv):
+             answer_only("frappe.db.get_value", doctype_is("Item", "Serial No", "Warehouse"), side_effect=_gv):
             tasks.sync_serial_listing_task("SN-COUNTER", site="retail")
         return arch, delist, push
 
@@ -753,7 +771,7 @@ class TestCounterSaleRouting(_PatchClock):
              patch("ffl_woo_sync.woocommerce.sync._client",
                    return_value=_hidden_store()), \
              patch("ffl_core.reservations.counter_holds", return_value={}), \
-             patch("frappe.db.get_value", side_effect=_gv):
+             answer_only("frappe.db.get_value", doctype_is("Item", "Serial No", "Warehouse"), side_effect=_gv):
             tasks.sync_serial_listing_task("SN-PULLED", site="retail")
         arch.assert_not_called()
         delist.assert_not_called()  # already draft — no redundant WC PUT either
@@ -776,7 +794,7 @@ class TestCounterSaleRouting(_PatchClock):
              patch("ffl_woo_sync.woocommerce.sync._client",
                    return_value=_hidden_store()), \
              patch("ffl_core.reservations.counter_holds", return_value={}), \
-             patch("frappe.db.get_value", side_effect=_gv):
+             answer_only("frappe.db.get_value", doctype_is("Item", "Serial No", "Warehouse"), side_effect=_gv):
             tasks.sync_serial_listing_task("SN-XSITE", site="retail")
         arch.assert_not_called()
         delist.assert_not_called()
@@ -799,7 +817,7 @@ class TestCounterSaleRouting(_PatchClock):
              patch("ffl_woo_sync.woocommerce.sync.delist_serial") as delist, \
              patch("ffl_woo_sync.woocommerce.sync._client", return_value=store), \
              patch("ffl_core.reservations.counter_holds", return_value={}), \
-             patch("frappe.db.get_value", side_effect=_gv):
+             answer_only("frappe.db.get_value", doctype_is("Item", "Serial No", "Warehouse"), side_effect=_gv):
             tasks.sync_serial_listing_task("SN-7008", site="retail")
         return arch, delist, store
 
@@ -874,7 +892,7 @@ class TestCounterSaleRouting(_PatchClock):
                    side_effect=frappe.QueryDeadlockError((1020, "Record has changed"))), \
              patch("ffl_core.reservations.counter_holds", return_value={}), \
              patch("frappe.log_error") as log, \
-             patch("frappe.db.get_value", return_value=frappe._dict(
+             answer_only("frappe.db.get_value", doctype_is("Item", "Serial No", "Warehouse"), return_value=frappe._dict(
                  status="Active", warehouse="Stores - FT", woo_reserved=0,
                  item_code="GUN-1", consigned_out=0, is_transfer_gun=0)):
             with self.assertRaises(frappe.RetryBackgroundJobError):
@@ -888,7 +906,7 @@ class TestCounterSaleRouting(_PatchClock):
         with patch("ffl_woo_sync.woocommerce.sync.push_serial",
                    side_effect=frappe.QueryTimeoutError((1205, "Lock wait timeout"))), \
              patch("ffl_core.reservations.counter_holds", return_value={}), \
-             patch("frappe.db.get_value", return_value=frappe._dict(
+             answer_only("frappe.db.get_value", doctype_is("Item", "Serial No", "Warehouse"), return_value=frappe._dict(
                  status="Active", warehouse="Stores - FT", woo_reserved=0,
                  item_code="GUN-1", consigned_out=0, is_transfer_gun=0)):
             with self.assertRaises(frappe.RetryBackgroundJobError):
@@ -911,7 +929,7 @@ class TestCounterSaleRouting(_PatchClock):
                    return_value={"sku": "GUN-1::SN-7008", "status": "publish",
                                  "stock_quantity": 1}), \
              patch("ffl_core.reservations.counter_holds", return_value={}), \
-             patch("frappe.db.get_value", side_effect=_gv_factory(
+             answer_only("frappe.db.get_value", doctype_is("Item", "Serial No", "Warehouse"), side_effect=_gv_factory(
                  status="Active", warehouse="Stores - FT", woo_reserved=0,
                  item_code="GUN-1", consigned_out=0, is_transfer_gun=0,
                  woo_product_id="4773", woo_delisted=0, woo_sold_archived=0)), \
@@ -930,7 +948,7 @@ class TestCounterSaleRouting(_PatchClock):
                    side_effect=RuntimeError("WC down")), \
              patch("ffl_core.reservations.counter_holds", return_value={}), \
              patch("frappe.log_error") as log, \
-             patch("frappe.db.get_value", return_value=frappe._dict(
+             answer_only("frappe.db.get_value", doctype_is("Item", "Serial No", "Warehouse"), return_value=frappe._dict(
                  status="Active", warehouse="Stores - FT", woo_reserved=0,
                  item_code="GUN-1", consigned_out=0, is_transfer_gun=0)):
             tasks.sync_serial_listing_task("SN-DOWN", site="retail")
@@ -1004,7 +1022,7 @@ class TestFulfillmentRouting(FrappeTestCase):
                 return pid
             return None
 
-        with patch("frappe.db.get_value", side_effect=_gv), \
+        with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No", "Warehouse"), side_effect=_gv), \
              patch("frappe.enqueue") as mock_enq:
             _delist_disposed([("GUN-1", "SN-1")], "retail", sold_prices or {})
         return mock_enq
@@ -1044,7 +1062,7 @@ class TestFulfillmentRouting(FrappeTestCase):
             return {"status": "Delivered", "woo_delisted": 1,
                     "woo_product_id": "WC-1"}.get(field)
 
-        with patch("frappe.db.get_value", side_effect=_gv), \
+        with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No", "Warehouse"), side_effect=_gv), \
              patch("frappe.enqueue") as mock_enq:
             _delist_disposed([("GUN-1", "SN-1")], "retail", {"SN-1": 1589.0})
         mock_enq.assert_not_called()
@@ -1052,7 +1070,7 @@ class TestFulfillmentRouting(FrappeTestCase):
     def test_unlisted_serial_enqueues_nothing_for_the_serial(self):
         from ffl_woo_sync.woocommerce.fulfillment import _delist_disposed
 
-        with patch("frappe.db.get_value", return_value=None), \
+        with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No", "Warehouse"), return_value=None), \
              patch("frappe.enqueue") as mock_enq:
             _delist_disposed([("GUN-1", "SN-1")], "retail", {})
         mock_enq.assert_not_called()
@@ -1149,7 +1167,7 @@ class TestConsumedIsSold(FrappeTestCase):
     def test_every_sold_status_routes_to_archive(self):
         for status in sync.SOLD_STATUS:
             with self.subTest(status=status):
-                with patch("frappe.db.get_value", side_effect=_gv_factory(
+                with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No", "Warehouse"), side_effect=_gv_factory(
                         status=status, woo_delisted=0)):
                     self.assertEqual(sync.route_serial_exit("SN-1"), sync.EXIT_ARCHIVE)
 
@@ -1161,12 +1179,12 @@ class TestConsumedIsSold(FrappeTestCase):
     def test_non_sold_statuses_still_delist(self):
         for status in ("Active", "Inactive", "Expired", ""):
             with self.subTest(status=status):
-                with patch("frappe.db.get_value", return_value=status):
+                with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No", "Warehouse"), return_value=status):
                     self.assertEqual(sync.route_serial_exit("SN-1"), sync.EXIT_DELIST)
 
     def test_consumed_and_drafted_still_skips(self):
         """The skip guard must hold for the newly-recognised status too."""
-        with patch("frappe.db.get_value", side_effect=_gv_factory(
+        with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No", "Warehouse"), side_effect=_gv_factory(
                 status="Consumed", woo_delisted=1)):
             self.assertEqual(sync.route_serial_exit("SN-1"), sync.EXIT_SKIP)
 
@@ -1184,7 +1202,7 @@ class TestConsumedIsSold(FrappeTestCase):
         item.description = ""
         item.image_gallery = []
         item.get = lambda f, d=None: None
-        with patch("frappe.get_doc", side_effect=[serial, item]):
+        with _serial_and_item(serial, item):
             payload = mapping.serial_to_product_payload("SN-WEB")
         self.assertEqual(payload["status"], "publish")
         self.assertEqual(payload["stock_quantity"], 0)
@@ -1203,7 +1221,7 @@ class TestConsumedAtEveryCallSite(FrappeTestCase):
             return {"status": "Consumed", "woo_delisted": 0,
                     "woo_product_id": "WC-1"}.get(field)
 
-        with patch("frappe.db.get_value", side_effect=_gv), \
+        with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No", "Warehouse"), side_effect=_gv), \
              patch("frappe.enqueue") as mock_enq:
             _delist_disposed([("GUN-1", "SN-1")], "retail", {"SN-1": 1589.0})
         self.assertEqual(mock_enq.call_args[0][0],
@@ -1224,7 +1242,7 @@ class TestConsumedAtEveryCallSite(FrappeTestCase):
         with patch("ffl_woo_sync.woocommerce.sync.archive_serial_sold") as arch, \
              patch("ffl_woo_sync.woocommerce.sync.delist_serial") as delist, \
              patch("ffl_core.reservations.counter_holds", return_value={}), \
-             patch("frappe.db.get_value", side_effect=_gv):
+             answer_only("frappe.db.get_value", doctype_is("Item", "Serial No", "Warehouse"), side_effect=_gv):
             tasks.sync_serial_listing_task("SN-WEB", site="retail")
         arch.assert_called_once_with("SN-WEB", site="retail")
         delist.assert_not_called()

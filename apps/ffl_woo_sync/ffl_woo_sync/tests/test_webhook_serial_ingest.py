@@ -5,6 +5,7 @@ from unittest.mock import MagicMock, patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
+from ffl_core.tests.narrow_stubs import answer_only, doctype_is
 
 
 def _order():
@@ -114,21 +115,21 @@ class TestSerialUnavailableReason(FrappeTestCase):
 
 	def test_free_serial_returns_empty(self):
 		from ffl_woo_sync.woocommerce.webhook import _serial_unavailable_reason
-		with patch("frappe.db.get_value", return_value={
+		with answer_only("frappe.db.get_value", doctype_is("Serial No"), return_value={
 				"item_code": "GLOCK-19", "status": "Active",
 				"woo_reserved": 0, "woo_order": ""}):
 			self.assertEqual(_serial_unavailable_reason("SN-1", "GLOCK-19"), "")
 
 	def test_missing_serial_returns_reason(self):
 		from ffl_woo_sync.woocommerce.webhook import _serial_unavailable_reason
-		with patch("frappe.db.get_value", return_value=None):
+		with answer_only("frappe.db.get_value", doctype_is("Serial No"), return_value=None):
 			reason = _serial_unavailable_reason("SN-GHOST", "GLOCK-19")
 		self.assertTrue(reason)
 		self.assertIn("SN-GHOST", reason)
 
 	def test_wrong_item_returns_reason(self):
 		from ffl_woo_sync.woocommerce.webhook import _serial_unavailable_reason
-		with patch("frappe.db.get_value", return_value={
+		with answer_only("frappe.db.get_value", doctype_is("Serial No"), return_value={
 				"item_code": "OTHER-ITEM", "status": "Active",
 				"woo_reserved": 0, "woo_order": ""}):
 			reason = _serial_unavailable_reason("SN-1", "GLOCK-19")
@@ -136,7 +137,7 @@ class TestSerialUnavailableReason(FrappeTestCase):
 
 	def test_inactive_serial_returns_reason(self):
 		from ffl_woo_sync.woocommerce.webhook import _serial_unavailable_reason
-		with patch("frappe.db.get_value", return_value={
+		with answer_only("frappe.db.get_value", doctype_is("Serial No"), return_value={
 				"item_code": "GLOCK-19", "status": "Delivered",
 				"woo_reserved": 0, "woo_order": ""}):
 			reason = _serial_unavailable_reason("SN-1", "GLOCK-19")
@@ -146,7 +147,7 @@ class TestSerialUnavailableReason(FrappeTestCase):
 		"""The bug case: woo_reserved=1 but woo_order blank (a residual /
 		half-written reservation) must still be treated as held."""
 		from ffl_woo_sync.woocommerce.webhook import _serial_unavailable_reason
-		with patch("frappe.db.get_value", return_value={
+		with answer_only("frappe.db.get_value", doctype_is("Serial No"), return_value={
 				"item_code": "GLOCK-19", "status": "Active",
 				"woo_reserved": 1, "woo_order": ""}):
 			reason = _serial_unavailable_reason("SN-1", "GLOCK-19")
@@ -154,7 +155,7 @@ class TestSerialUnavailableReason(FrappeTestCase):
 
 	def test_reserved_by_other_order_returns_reason_naming_it(self):
 		from ffl_woo_sync.woocommerce.webhook import _serial_unavailable_reason
-		with patch("frappe.db.get_value", return_value={
+		with answer_only("frappe.db.get_value", doctype_is("Serial No"), return_value={
 				"item_code": "GLOCK-19", "status": "Active",
 				"woo_reserved": 1, "woo_order": "WOO-ORD-OTHER"}):
 			reason = _serial_unavailable_reason("SN-1", "GLOCK-19")

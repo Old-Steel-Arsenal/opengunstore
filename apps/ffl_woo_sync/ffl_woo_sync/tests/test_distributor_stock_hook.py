@@ -28,6 +28,7 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 
 from ffl_woo_sync.woocommerce.mapping import stock_for_item
+from ffl_core.tests.narrow_stubs import answer_only, doctype_is
 
 _MOD = "ffl_woo_sync.tests.test_distributor_stock_hook"
 
@@ -91,7 +92,7 @@ def patch_hooks(*paths: str):
             return list(paths)
         return _REAL_GET_HOOKS(hook, *args, **kwargs)
 
-    return patch("frappe.get_hooks", side_effect=fake)
+    return answer_only("frappe.get_hooks", doctype_is("channel_committed_units", "distributor_stock_batch", "distributor_stock_source", "map_mode_for_item"), side_effect=fake)
 
 
 def _item_row(is_firearm=0, item_group="Accessories", uniform_sell_price=0):
@@ -119,7 +120,7 @@ class TestDistributorStockSourceHook(FrappeTestCase):
 
     def test_hook_value_wins_over_local_bin(self):
         with patch_hooks(f"{_MOD}.source_five"), \
-             patch("frappe.db.get_value") as mock_gv, \
+             answer_only("frappe.db.get_value", doctype_is("Item")) as mock_gv, \
              patch("ffl_woo_sync.woocommerce.mapping.get_item_stock") as mock_bin:
             self.assertEqual(stock_for_item("RSR-ACC-1"), 5)
         # The loop is the FIRST statement: neither the Item row read nor the Bin
@@ -131,7 +132,7 @@ class TestDistributorStockSourceHook(FrappeTestCase):
     def test_zero_is_an_answer_not_a_fallback(self):
         """Watchdog presses a stale feed to 0 — that 0 must reach WooCommerce."""
         with patch_hooks(f"{_MOD}.source_zero"), \
-             patch("frappe.db.get_value", return_value=_item_row()), \
+             answer_only("frappe.db.get_value", doctype_is("Item"), return_value=_item_row()), \
              patch("ffl_woo_sync.woocommerce.mapping.get_item_stock",
                    return_value={"RSR-ACC-1": 12.0}) as mock_bin:
             self.assertEqual(stock_for_item("RSR-ACC-1"), 0)
@@ -139,7 +140,7 @@ class TestDistributorStockSourceHook(FrappeTestCase):
 
     def test_none_falls_back_to_local(self):
         with patch_hooks(f"{_MOD}.source_none"), \
-             patch("frappe.db.get_value", return_value=_item_row()), \
+             answer_only("frappe.db.get_value", doctype_is("Item"), return_value=_item_row()), \
              patch("ffl_woo_sync.woocommerce.mapping.get_item_stock",
                    return_value={"ACC-001": 12.0}), \
              patch("ffl_woo_sync.woocommerce.mapping.custody_warehouse_qty",
@@ -149,7 +150,7 @@ class TestDistributorStockSourceHook(FrappeTestCase):
 
     def test_no_hook_registered_leaves_local_behaviour_unchanged(self):
         with patch_hooks(), \
-             patch("frappe.db.get_value", return_value=_item_row()), \
+             answer_only("frappe.db.get_value", doctype_is("Item"), return_value=_item_row()), \
              patch("ffl_woo_sync.woocommerce.mapping.get_item_stock",
                    return_value={"ACC-001": 12.0}), \
              patch("ffl_woo_sync.woocommerce.mapping.custody_warehouse_qty",
@@ -160,7 +161,7 @@ class TestDistributorStockSourceHook(FrappeTestCase):
     def test_first_non_none_wins_and_short_circuits(self):
         with patch_hooks(f"{_MOD}.source_none", f"{_MOD}.source_five",
                          f"{_MOD}.source_seven"), \
-             patch("frappe.db.get_value"), \
+             answer_only("frappe.db.get_value", doctype_is("Item")), \
              patch("ffl_woo_sync.woocommerce.mapping.get_item_stock"):
             self.assertEqual(stock_for_item("RSR-ACC-1"), 5)
         # source_seven must never run — the first non-None return ends the loop.
@@ -168,7 +169,7 @@ class TestDistributorStockSourceHook(FrappeTestCase):
 
     def test_value_is_coerced_to_int(self):
         with patch_hooks(f"{_MOD}.source_float"), \
-             patch("frappe.db.get_value"), \
+             answer_only("frappe.db.get_value", doctype_is("Item")), \
              patch("ffl_woo_sync.woocommerce.mapping.get_item_stock"):
             result = stock_for_item("RSR-ACC-1")
         self.assertIsInstance(result, int)
@@ -181,7 +182,7 @@ class TestDistributorStockSourceHook(FrappeTestCase):
         raw value, so a −2 would reach WooCommerce, store as 0, and then read as
         drift on every reconcile sweep for ever."""
         with patch_hooks(f"{_MOD}.source_negative"), \
-             patch("frappe.db.get_value"), \
+             answer_only("frappe.db.get_value", doctype_is("Item")), \
              patch("ffl_woo_sync.woocommerce.mapping.get_item_stock"):
             self.assertEqual(stock_for_item("RSR-ACC-1"), 0)
 
@@ -194,7 +195,7 @@ class TestDistributorStockSourceHook(FrappeTestCase):
         which is only possible because the loop runs before that raise.
         """
         with patch_hooks(f"{_MOD}.source_five"), \
-             patch("frappe.db.get_value",
+             answer_only("frappe.db.get_value", doctype_is("Item"),
                    return_value=_item_row(is_firearm=1, item_group="Pistol")):
             self.assertEqual(stock_for_item("RSR-GLOCK-19"), 5)
 
@@ -208,10 +209,10 @@ class TestDistributorStockSourceHook(FrappeTestCase):
         distributor's 0) would hide the drift until a gun was actually in stock.
         """
         with patch_hooks(f"{_MOD}.source_five"), \
-             patch("frappe.db.get_value",
+             answer_only("frappe.db.get_value", doctype_is("Item"),
                    return_value=_item_row(is_firearm=1, item_group="Pistol",
                                           uniform_sell_price=1)), \
-             patch("frappe.get_all") as mock_get_all, \
+             answer_only("frappe.get_all", doctype_is("Item", "Serial No")) as mock_get_all, \
              patch("ffl_core.reservations.custody_serials") as mock_custody, \
              patch("ffl_core.reservations.counter_holds") as mock_held:
             self.assertEqual(stock_for_item("RSR-GLOCK-19"), 5)
@@ -221,7 +222,7 @@ class TestDistributorStockSourceHook(FrappeTestCase):
 
     def test_per_serial_firearm_still_raises_without_a_distributor_source(self):
         with patch_hooks(f"{_MOD}.source_none"), \
-             patch("frappe.db.get_value",
+             answer_only("frappe.db.get_value", doctype_is("Item"),
                    return_value=_item_row(is_firearm=1, item_group="Pistol")):
             with self.assertRaises(ValueError):
                 stock_for_item("AR15")
@@ -231,7 +232,7 @@ class TestDistributorStockSourceHook(FrappeTestCase):
         the local Bin — for a dropship item the local Bin is 0 and swallowing the
         error would delist the whole dropship catalogue on one bad poll."""
         with patch_hooks(f"{_MOD}.source_boom"), \
-             patch("frappe.db.get_value"), \
+             answer_only("frappe.db.get_value", doctype_is("Item")), \
              patch("ffl_woo_sync.woocommerce.mapping.get_item_stock"):
             with self.assertRaises(RuntimeError):
                 stock_for_item("RSR-ACC-1")
@@ -276,7 +277,7 @@ class TestReconcileDoesNotZeroDropshipStock(FrappeTestCase):
                    return_value=client), \
              patch("ffl_woo_sync.woocommerce.mapping.web_price_for_item",
                    side_effect=lambda code, rate=None: float(rate or 0)), \
-             patch("frappe.get_all") as mock_ga, \
+             answer_only("frappe.get_all", doctype_is("Item", "Serial No")) as mock_ga, \
              patch("ffl_woo_sync.woocommerce.sync.push_item") as mock_pi, \
              patch("frappe.db.set_value"):
             mock_ga.side_effect = [
@@ -293,7 +294,7 @@ class TestReconcileDoesNotZeroDropshipStock(FrappeTestCase):
         """The bug: WC holds the RSR quantity, the local Bin holds 0, and
         reconcile "corrects" the listing down to 0 — delisting the catalogue."""
         with patch_hooks(f"{_MOD}.source_five"), \
-             patch("frappe.db.get_value") as mock_gv, \
+             answer_only("frappe.db.get_value", doctype_is("Item")) as mock_gv, \
              patch("ffl_woo_sync.woocommerce.mapping.get_item_stock",
                    return_value={"RSR-ACC-1": 0.0}) as mock_bin:
             mock_pi = self._reconcile(self._client(wc_stock=5))
@@ -309,7 +310,7 @@ class TestReconcileDoesNotZeroDropshipStock(FrappeTestCase):
         """The fix must not go the other way either — a genuine drift (WC 0 vs
         RSR 5) still repairs the listing."""
         with patch_hooks(f"{_MOD}.source_five"), \
-             patch("frappe.db.get_value"), \
+             answer_only("frappe.db.get_value", doctype_is("Item")), \
              patch("ffl_woo_sync.woocommerce.mapping.get_item_stock",
                    return_value={"RSR-ACC-1": 0.0}):
             mock_pi = self._reconcile(self._client(wc_stock=0))
@@ -330,7 +331,7 @@ class TestPushStockUsesTheDistributorSource(FrappeTestCase):
 
         client = MagicMock()
         with patch_hooks(f"{_MOD}.source_five"), \
-             patch("frappe.db.get_value", return_value="WC-1"), \
+             answer_only("frappe.db.get_value", doctype_is("Item"), return_value="WC-1"), \
              patch("frappe.db.set_value"), \
              patch("ffl_woo_sync.woocommerce.mapping.get_item_stock") as mock_bin:
             sync.push_stock("RSR-ACC-1", client=client)
@@ -342,7 +343,7 @@ class TestPushStockUsesTheDistributorSource(FrappeTestCase):
 
         client = MagicMock()
         with patch_hooks(f"{_MOD}.source_negative"), \
-             patch("frappe.db.get_value", return_value="WC-1"), \
+             answer_only("frappe.db.get_value", doctype_is("Item"), return_value="WC-1"), \
              patch("frappe.db.set_value"), \
              patch("ffl_woo_sync.woocommerce.mapping.get_item_stock"):
             sync.push_stock("RSR-ACC-1", client=client)

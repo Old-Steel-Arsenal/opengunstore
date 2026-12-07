@@ -17,7 +17,32 @@ from unittest.mock import patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
+from ffl_core.tests.narrow_stubs import answer_only, doctype_is, query_on
 from ffl_integrations.gunbroker import audit
+
+# Each check reads the clock (`now_datetime` / `nowdate`) while its query is stubbed, and on a
+# cold cache Frappe loads System Settings and its Meta through the same primitives. So every
+# stub below answers the audit's own reads only and passes Frappe's through (docs/testing.md rule 4).
+
+
+def _sql(**answer):
+	return answer_only("frappe.db.sql", query_on(f"tab{audit.ORDER_DOCTYPE}"), **answer)
+
+
+def _get_all(**answer):
+	return answer_only("frappe.get_all", doctype_is(audit.ORDER_DOCTYPE, "Serial No"), **answer)
+
+
+def _invoice_value(**answer):
+	return answer_only("frappe.db.get_value", doctype_is("Sales Invoice"), **answer)
+
+
+def _invoice_exists(**answer):
+	return answer_only("frappe.db.exists", doctype_is("Sales Invoice"), **answer)
+
+
+def _setting(**answer):
+	return answer_only("frappe.db.get_single_value", doctype_is(audit.SETTINGS_DOCTYPE), **answer)
 
 
 class _AuditCase(FrappeTestCase):
@@ -60,7 +85,7 @@ class TestChecks(_AuditCase):
 		# The guns left under a booked disposition and the sale is missing from
 		# gross receipts: stock out against no revenue.
 		rows = [frappe._dict({"name": "GB-ORD-1", "sales_invoice": None})]
-		with patch("frappe.db.sql", return_value=rows) as sql:
+		with _sql(return_value=rows) as sql:
 			self.assertEqual(audit.disposed_no_si(), ["GB-ORD-1"])
 		self.assertIn("o.order_status = 'Transferred'",
 			_where(sql.call_args[0][0]))
@@ -69,8 +94,8 @@ class TestChecks(_AuditCase):
 		# A link pointing at nothing is its own kind of wrong, and
 		# calling it a Draft sends the reader looking for a document to open.
 		rows = [frappe._dict({"name": "GB-ORD-1", "sales_invoice": "ACC-SINV-1"})]
-		with patch("frappe.db.sql", return_value=rows), \
-				patch("frappe.db.get_value", return_value=None):
+		with _sql(return_value=rows), \
+				_invoice_value(return_value=None):
 			out = audit.disposed_no_si()
 		self.assertIn("no longer exists", out[0])
 
@@ -78,8 +103,8 @@ class TestChecks(_AuditCase):
 		# Telling somebody to run Create Invoice on a cancelled one walks
 		# them into re-deriving the amendment they are part way through writing.
 		rows = [frappe._dict({"name": "GB-ORD-1", "sales_invoice": "ACC-SINV-1"})]
-		with patch("frappe.db.sql", return_value=rows), \
-				patch("frappe.db.get_value", return_value=frappe._dict(
+		with _sql(return_value=rows), \
+				_invoice_value(return_value=frappe._dict(
 					{"docstatus": 2, "name": "ACC-SINV-1"})):
 			out = audit.disposed_no_si()
 		self.assertIn("was cancelled", out[0])
@@ -93,8 +118,8 @@ class TestChecks(_AuditCase):
 		# leaving it to si_no_fee_je to report under the words "invoiced with no
 		# fee accrual" — which sends the reader hunting for a journal.
 		rows = [frappe._dict({"name": "GB-ORD-1", "sales_invoice": "ACC-SINV-1"})]
-		with patch("frappe.db.sql", return_value=rows), \
-				patch("frappe.db.get_value", return_value=frappe._dict(
+		with _sql(return_value=rows), \
+				_invoice_value(return_value=frappe._dict(
 					{"docstatus": 0, "name": "ACC-SINV-1"})):
 			out = audit.disposed_no_si()
 		self.assertEqual(len(out), 1)
@@ -103,8 +128,8 @@ class TestChecks(_AuditCase):
 
 	def test_a_posted_invoice_is_not_reported_here(self):
 		rows = [frappe._dict({"name": "GB-ORD-1", "sales_invoice": "ACC-SINV-1"})]
-		with patch("frappe.db.sql", return_value=rows), \
-				patch("frappe.db.get_value", return_value=frappe._dict(
+		with _sql(return_value=rows), \
+				_invoice_value(return_value=frappe._dict(
 					{"docstatus": 1, "name": "ACC-SINV-1"})):
 			self.assertEqual(audit.disposed_no_si(), [])
 
@@ -113,7 +138,7 @@ class TestChecks(_AuditCase):
 		# a tracking write-back), and each touch saves it. Ageing on `modified`
 		# pushed the clock forward for ever on exactly the orders that were
 		# still moving.
-		with patch("frappe.db.sql", return_value=[]) as sql:
+		with _sql(return_value=[]) as sql:
 			audit.disposed_no_si()
 		where = _where(sql.call_args[0][0])
 		self.assertIn("MIN(d.creation)", where)
@@ -121,7 +146,7 @@ class TestChecks(_AuditCase):
 		self.assertNotIn("o.modified", where)
 
 	def test_an_invoice_with_no_fee_accrual_is_reported(self):
-		with patch("frappe.db.sql", return_value=[frappe._dict({
+		with _sql(return_value=[frappe._dict({
 				"name": "GB-ORD-2", "fee_accrual_je": None,
 				"state": "none"})]) as sql:
 			out = audit.si_no_fee_je()
@@ -135,7 +160,7 @@ class TestChecks(_AuditCase):
 		self.assertIn("si.creation <", where)
 
 	def _fee_je_rows(self, rows):
-		with patch("frappe.db.sql", return_value=rows) as sql:
+		with _sql(return_value=rows) as sql:
 			return audit.si_no_fee_je(), sql
 
 	def test_a_reversed_accrual_behind_a_LIVE_invoice_is_reported(self):
@@ -179,8 +204,8 @@ class TestChecks(_AuditCase):
 
 	def test_an_unpaid_invoice_is_reported_with_what_is_owed(self):
 		rows = [frappe._dict({"name": "GB-ORD-3", "sales_invoice": "ACC-SINV-3"})]
-		with patch("frappe.get_all", return_value=rows), \
-				patch("frappe.db.get_value", return_value=frappe._dict(
+		with _get_all(return_value=rows), \
+				_invoice_value(return_value=frappe._dict(
 					{"docstatus": 1, "outstanding_amount": 245.99})):
 			out = audit.si_outstanding()
 		self.assertEqual(len(out), 1)
@@ -188,14 +213,14 @@ class TestChecks(_AuditCase):
 
 	def test_a_cancelled_invoice_is_not_an_unpaid_one(self):
 		rows = [frappe._dict({"name": "GB-ORD-3", "sales_invoice": "ACC-SINV-3"})]
-		with patch("frappe.get_all", return_value=rows), \
-				patch("frappe.db.get_value", return_value=frappe._dict(
+		with _get_all(return_value=rows), \
+				_invoice_value(return_value=frappe._dict(
 					{"docstatus": 2, "outstanding_amount": 245.99})):
 			self.assertEqual(audit.si_outstanding(), [])
 
 	def _paid_rows(self, rows):
-		with patch("frappe.db.sql", return_value=rows), \
-				patch("frappe.db.get_single_value", return_value=7):
+		with _sql(return_value=rows), \
+				_setting(return_value=7):
 			return audit.paid_not_disposed()
 
 	def test_a_payment_recorded_in_pos_is_reported_with_its_cheque(self):
@@ -235,8 +260,8 @@ class TestChecks(_AuditCase):
 		# so payment_received_at goes back to NULL. Either way an order with a
 		# cheque banked and nothing on the ledger fell out of this check
 		# silently — the one kind it exists for.
-		with patch("frappe.db.sql", return_value=[]) as sql, \
-				patch("frappe.db.get_single_value", return_value=3):
+		with _sql(return_value=[]) as sql, \
+				_setting(return_value=3):
 			audit.paid_not_disposed()
 		# The WHERE clause specifically: leaving the COALESCE in the ORDER BY
 		# and taking it out of the WHERE satisfied the old assertion and
@@ -252,8 +277,8 @@ class TestChecks(_AuditCase):
 		# Emphatically NOT the threshold the cash-basis schedule uses: that one
 		# is every unshipped paid order as at the period end, with no age filter
 		# at all, or the last week of December falls out of the year's income.
-		with patch("frappe.db.sql", return_value=[]) as sql, \
-				patch("frappe.db.get_single_value", return_value=3):
+		with _sql(return_value=[]) as sql, \
+				_setting(return_value=3):
 			audit.paid_not_disposed()
 		cutoff = sql.call_args[0][1]["cutoff"]
 		self.assertEqual((frappe.utils.getdate() - frappe.utils.getdate(cutoff)).days, 3)
@@ -311,8 +336,8 @@ class TestChecks(_AuditCase):
 	def test_the_stamp_is_actually_fetched(self):
 		# Deciding in Python on a column the query never selected reads every
 		# row as unstamped, silently, for ever.
-		with patch("frappe.db.sql", return_value=[]) as sql, \
-				patch("frappe.db.get_single_value", return_value=7):
+		with _sql(return_value=[]) as sql, \
+				_setting(return_value=7):
 			audit.paid_not_disposed()
 		self.assertIn("refund_handled_at", sql.call_args[0][0])
 
@@ -321,7 +346,7 @@ class TestChecks(_AuditCase):
 		# the alert repeats until the order is deleted — and an alert that never
 		# stops is one people stop reading, including on the day a new
 		# chargeback joins the list.
-		with patch("frappe.get_all", return_value=["GB-ORD-6"]) as get_all:
+		with _get_all(return_value=["GB-ORD-6"]) as get_all:
 			self.assertEqual(audit.chargebacks(), ["GB-ORD-6"])
 		filters = get_all.call_args[1]["filters"]
 		self.assertEqual(filters["is_chargeback"], 1)
@@ -330,8 +355,8 @@ class TestChecks(_AuditCase):
 	def test_a_refunded_order_with_live_revenue_is_reported(self):
 		rows = [frappe._dict({"name": "GB-ORD-5", "gb_order_id": "998877",
 			"gb_status_label": "Refund Order", "sales_invoice": "ACC-SINV-5"})]
-		with patch("frappe.get_all", return_value=rows), \
-				patch("frappe.db.get_value", return_value=1):
+		with _get_all(return_value=rows), \
+				_invoice_value(return_value=1):
 			out = audit.status_conflict()
 		self.assertIn("Refund Order", out[0])
 		# The row carries the Remarks text with the real GunBroker order id.
@@ -341,8 +366,8 @@ class TestChecks(_AuditCase):
 	def test_a_refunded_order_whose_invoice_was_cancelled_is_not(self):
 		rows = [frappe._dict({"name": "GB-ORD-5", "gb_status_label": "Refund Order",
 			"sales_invoice": "ACC-SINV-5"})]
-		with patch("frappe.get_all", return_value=rows), \
-				patch("frappe.db.get_value", return_value=2):
+		with _get_all(return_value=rows), \
+				_invoice_value(return_value=2):
 			self.assertEqual(audit.status_conflict(), [])
 
 	def test_a_refund_finished_on_a_credit_note_leaves_the_list(self):
@@ -350,23 +375,23 @@ class TestChecks(_AuditCase):
 		# original invoice stays submitted. Credit note + refund_handled_at = done.
 		rows = [frappe._dict({"name": "GB-ORD-6", "gb_status_label": "Refund Order",
 			"sales_invoice": "ACC-SINV-6", "refund_handled_at": "2026-12-02 10:00:00"})]
-		with patch("frappe.get_all", return_value=rows), \
-				patch("frappe.db.get_value", return_value=1), \
-				patch("frappe.db.exists", return_value="ACC-SINV-RET-6") as credit:
+		with _get_all(return_value=rows), \
+				_invoice_value(return_value=1), \
+				_invoice_exists(return_value="ACC-SINV-RET-6") as credit:
 			self.assertEqual(audit.status_conflict(), [])
 		self.assertEqual(credit.call_args.args[1]["return_against"], "ACC-SINV-6")
-		with patch("frappe.get_all", return_value=rows), \
-				patch("frappe.db.get_value", return_value=1), \
-				patch("frappe.db.exists", return_value=None):
+		with _get_all(return_value=rows), \
+				_invoice_value(return_value=1), \
+				_invoice_exists(return_value=None):
 			self.assertEqual(len(audit.status_conflict()), 1, "no credit note: still a conflict")
 		rows[0].refund_handled_at = None
-		with patch("frappe.get_all", return_value=rows), \
-				patch("frappe.db.get_value", return_value=1), \
-				patch("frappe.db.exists", return_value="ACC-SINV-RET-6"):
+		with _get_all(return_value=rows), \
+				_invoice_value(return_value=1), \
+				_invoice_exists(return_value="ACC-SINV-RET-6"):
 			self.assertEqual(len(audit.status_conflict()), 1, "a credit note may be partial")
 
 	def test_an_order_the_poll_gave_up_on_is_reported(self):
-		with patch("frappe.get_all", return_value=["GB-ORD-7"]) as get_all:
+		with _get_all(return_value=["GB-ORD-7"]) as get_all:
 			self.assertEqual(audit.stuck_sync(), ["GB-ORD-7"])
 		self.assertEqual(get_all.call_args[1]["filters"]["sync_fail_count"][0], ">=")
 
@@ -385,7 +410,7 @@ class TestAccrualLeftOnACancelledInvoice(_AuditCase):
 	"""
 
 	def _rows(self, rows):
-		with patch("frappe.db.sql", return_value=rows) as sql:
+		with _sql(return_value=rows) as sql:
 			return audit.accrual_on_cancelled_si(), sql
 
 	def test_a_live_accrual_behind_a_cancelled_invoice_is_reported(self):
@@ -521,7 +546,7 @@ class AuctionsThatRanOut(FrappeTestCase):
 		"""The one audit line about guns rather than orders, worded as such."""
 		from ffl_integrations.gunbroker import audit
 
-		with patch("frappe.get_all", return_value=["SN-1", "SN-2"]) as get_all:
+		with _get_all(return_value=["SN-1", "SN-2"]) as get_all:
 			self.assertEqual(audit.auctions_ended_unsold(), ["SN-1", "SN-2"])
 		filters = get_all.call_args.kwargs["filters"]
 		self.assertEqual(filters["gb_listing_type"], "Auction")

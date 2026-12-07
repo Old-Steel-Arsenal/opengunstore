@@ -14,6 +14,7 @@ from unittest.mock import MagicMock, patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import flt, get_datetime, now_datetime
+from ffl_core.tests.narrow_stubs import answer_only, doctype_is
 
 
 def _line(item_code="GLOCK-19", qty=1, line_total=639.0, woo_line_id="7",
@@ -97,7 +98,7 @@ def _create(order, stub, existing=None):
 		 patch.object(revenue, "_sales_tax_account", return_value="Sales Tax Payable - TSA"), \
 		 patch.object(revenue, "_ensure_paid") as paid, \
 		 patch.object(revenue, "deliver_web_stock_lines", return_value=[]), \
-		 patch("frappe.db.get_value", side_effect=_db_get_value), \
+		 answer_only("frappe.db.get_value", doctype_is("Delivery Note", "Item", "POS Invoice", "Sales Invoice", "Serial No", "Warehouse", "Woo Online Order"), side_effect=_db_get_value), \
 		 patch("frappe.new_doc", return_value=stub), \
 		 patch("frappe.log_error") as log_error:
 		result = revenue.create_sales_invoice_for_web_order(order)
@@ -186,9 +187,9 @@ class TestCreateSalesInvoice(FrappeTestCase):
 		with patch.object(revenue, "_default_company", return_value="Test Store A LLC"), \
 			 patch.object(revenue, "_ensure_paid") as paid, \
 			 patch.object(revenue, "deliver_web_stock_lines", return_value=[]), \
-			 patch("frappe.db.get_value",
+			 answer_only("frappe.db.get_value", doctype_is("Delivery Note", "Item", "POS Invoice", "Sales Invoice", "Serial No", "Warehouse", "Woo Online Order"),
 				return_value=frappe._dict(name="ACC-SINV-1", docstatus=1)), \
-			 patch("frappe.get_doc", return_value=si), \
+			 answer_only("frappe.get_doc", doctype_is("Delivery Note", "FFL Disposition", "Sales Invoice", "Woo Online Order"), return_value=si), \
 			 patch("frappe.new_doc") as new_doc:
 			result = revenue.create_sales_invoice_for_web_order(order)
 		self.assertEqual(result["status"], "exists")
@@ -217,7 +218,7 @@ class TestCreateSalesInvoice(FrappeTestCase):
 
 		with patch.object(revenue, "_default_company", return_value="Test Store A LLC"), \
 			 patch.object(revenue, "_ensure_paid") as paid, \
-			 patch("frappe.db.get_value", side_effect=_db_get_value), \
+			 answer_only("frappe.db.get_value", doctype_is("Delivery Note", "Item", "POS Invoice", "Sales Invoice", "Serial No", "Warehouse", "Woo Online Order"), side_effect=_db_get_value), \
 			 patch("frappe.new_doc") as new_doc:
 			result = revenue.create_sales_invoice_for_web_order(order)
 		self.assertEqual(result["status"], "counter_sale")
@@ -297,9 +298,9 @@ class TestDisposeHookWiring(FrappeTestCase):
 			return None
 
 		with patch("frappe.only_for"), \
-			 patch("frappe.get_doc", side_effect=_get_doc), \
-			 patch("frappe.db.exists", return_value=None), \
-			 patch("frappe.db.get_value", side_effect=_gv), \
+			 answer_only("frappe.get_doc", doctype_is("Delivery Note", "FFL Disposition", "Sales Invoice", "Woo Online Order"), side_effect=_get_doc), \
+			 answer_only("frappe.db.exists", doctype_is("FFL Disposition"), return_value=None), \
+			 answer_only("frappe.db.get_value", doctype_is("Delivery Note", "Item", "POS Invoice", "Sales Invoice", "Serial No", "Warehouse", "Woo Online Order"), side_effect=_gv), \
 			 patch("frappe.db.set_value"), \
 			 patch("frappe.log_error") as log_error, \
 			 patch("ffl_woo_sync.ffl_woo_sync.doctype.woo_online_order."
@@ -403,7 +404,7 @@ class TestWebStockRows(FrappeTestCase):
 		from ffl_woo_sync.woocommerce import revenue
 		stock = stock or {}
 		firearm = firearm or set()
-		with patch("frappe.get_cached_value",
+		with answer_only("frappe.get_cached_value", doctype_is("Item"),
 				side_effect=lambda dt, name, field: stock.get(name, 1)), \
 			 patch("ffl_core.firearm.is_firearm_item",
 				side_effect=lambda code: code in firearm):
@@ -446,7 +447,7 @@ class TestStockLegState(FrappeTestCase):
 				return list(returns)
 			raise AssertionError(doctype)
 
-		with patch("frappe.get_all", side_effect=_get_all):
+		with answer_only("frappe.get_all", doctype_is("Delivery Note", "Delivery Note Item"), side_effect=_get_all):
 			return revenue._stock_leg_state(["r1", "r2"])
 
 	def test_submitted_rows_add_up_per_invoice_row(self):
@@ -475,7 +476,7 @@ class TestStockLegState(FrappeTestCase):
 
 	def test_no_rows_no_queries(self):
 		from ffl_woo_sync.woocommerce import revenue
-		with patch("frappe.get_all") as get_all:
+		with answer_only("frappe.get_all", doctype_is("Delivery Note", "Delivery Note Item")) as get_all:
 			self.assertEqual(revenue._stock_leg_state([]), ({}, set()))
 		get_all.assert_not_called()
 
@@ -499,7 +500,7 @@ class TestDeliverWebStockLines(FrappeTestCase):
 			 patch("erpnext.accounts.doctype.sales_invoice.sales_invoice.make_delivery_note",
 				return_value=dn) as mdn, \
 			 patch.object(revenue, "_alert_web_stock_gap") as alert, \
-			 patch("frappe.db.get_value") as lock, \
+			 answer_only("frappe.db.get_value", doctype_is("Delivery Note", "Item", "POS Invoice", "Sales Invoice", "Serial No", "Warehouse", "Woo Online Order")) as lock, \
 			 patch("frappe.db.savepoint") as savepoint, \
 			 patch("frappe.db.rollback") as rollback, \
 			 patch("frappe.get_traceback", return_value="tb"):
@@ -643,8 +644,8 @@ class TestStockLegCancelBlockers(FrappeTestCase):
 				return list(returns)
 			raise AssertionError(doctype)
 
-		with patch("frappe.get_all", side_effect=_get_all), \
-			 patch("frappe.db.get_value", side_effect=lambda dt, n, f, **k: docs.get(n)):
+		with answer_only("frappe.get_all", doctype_is("Delivery Note", "Delivery Note Item"), side_effect=_get_all), \
+			 answer_only("frappe.db.get_value", doctype_is("Delivery Note", "Item", "POS Invoice", "Sales Invoice", "Serial No", "Warehouse", "Woo Online Order"), side_effect=lambda dt, n, f, **k: docs.get(n)):
 			return revenue.stock_leg_cancel_blockers("ACC-SINV-TEST-7")
 
 	def test_a_plain_submitted_dn_blocks_nothing(self):
@@ -712,8 +713,8 @@ class TestCancelWebStockLines(FrappeTestCase):
 
 	def _run(self, parents, docs):
 		from ffl_woo_sync.woocommerce import revenue
-		with patch("frappe.get_all", return_value=parents), \
-			 patch("frappe.get_doc", side_effect=lambda dt, n: docs[n]):
+		with answer_only("frappe.get_all", doctype_is("Delivery Note", "Delivery Note Item"), return_value=parents), \
+			 answer_only("frappe.get_doc", doctype_is("Delivery Note", "FFL Disposition", "Sales Invoice", "Woo Online Order"), side_effect=lambda dt, n: docs[n]):
 			return revenue.cancel_web_stock_lines(_si([]))
 
 	def _dn(self, is_return=0):
@@ -819,7 +820,7 @@ class TestCreateInvoiceStockLeg(FrappeTestCase):
 			 patch.object(revenue, "_sales_tax_account", return_value="Sales Tax Payable - TSA"), \
 			 patch.object(revenue, "_ensure_paid") as paid, \
 			 patch.object(revenue, "deliver_web_stock_lines", return_value=["MAT-DN-9"]) as leg, \
-			 patch("frappe.db.get_value", side_effect=_db_get_value), \
+			 answer_only("frappe.db.get_value", doctype_is("Delivery Note", "Item", "POS Invoice", "Sales Invoice", "Serial No", "Warehouse", "Woo Online Order"), side_effect=_db_get_value), \
 			 patch("frappe.new_doc", return_value=stub):
 			result = revenue.create_sales_invoice_for_web_order(order)
 		self.assertEqual(result["status"], "created")
@@ -840,8 +841,8 @@ class TestCreateInvoiceStockLeg(FrappeTestCase):
 		with patch.object(revenue, "_default_company", return_value="Test Store A LLC"), \
 			 patch.object(revenue, "_ensure_paid"), \
 			 patch.object(revenue, "deliver_web_stock_lines", return_value=[]) as leg, \
-			 patch("frappe.db.get_value", side_effect=_db_get_value), \
-			 patch("frappe.get_doc", return_value=si):
+			 answer_only("frappe.db.get_value", doctype_is("Delivery Note", "Item", "POS Invoice", "Sales Invoice", "Serial No", "Warehouse", "Woo Online Order"), side_effect=_db_get_value), \
+			 answer_only("frappe.get_doc", doctype_is("Delivery Note", "FFL Disposition", "Sales Invoice", "Woo Online Order"), return_value=si):
 			result = revenue.create_sales_invoice_for_web_order(order)
 		self.assertEqual(result["status"], "exists")
 		leg.assert_called_once_with(si)
@@ -865,7 +866,7 @@ class TestGuestElevation(FrappeTestCase):
 			raise frappe.ValidationError("stop here")
 
 		with patch.object(revenue, "_default_company", side_effect=_company), \
-			 patch("frappe.db.get_value", return_value=None):
+			 answer_only("frappe.db.get_value", doctype_is("Delivery Note", "Item", "POS Invoice", "Sales Invoice", "Serial No", "Warehouse", "Woo Online Order"), return_value=None):
 			with self.assertRaises(frappe.ValidationError):
 				revenue.create_sales_invoice_for_web_order(_order())
 		return seen["user"]

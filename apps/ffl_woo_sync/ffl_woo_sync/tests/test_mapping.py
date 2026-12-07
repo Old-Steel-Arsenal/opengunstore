@@ -43,6 +43,7 @@ from ffl_woo_sync.woocommerce.mapping import (
     serial_to_product_payload,
     stock_for_item,
 )
+from ffl_core.tests.narrow_stubs import answer_only, doctype_is
 
 
 # ===========================================================================
@@ -560,7 +561,7 @@ class TestShortDescriptionAndSeoMeta(FrappeTestCase):
         serial.image_gallery = []
         sfields = dict(sell_price=500.0, condition_grade="Good", woo_reserved=0)
         serial.get = lambda f, d=None: sfields.get(f, d)
-        with patch("frappe.get_doc", side_effect=[serial, item]), \
+        with answer_only("frappe.get_doc", doctype_is("File", "Item", "Serial No"), side_effect=[serial, item]), \
              patch("ffl_core.reservations.counter_holds", return_value={}):
             p = serial_to_product_payload("SN1")
         self.assertNotIn("short_description", p)
@@ -671,7 +672,7 @@ class TestStockForItem(FrappeTestCase):
 
     def test_non_firearm_uses_bin_qty(self):
         row = self._item_row(is_firearm=0, item_group="Accessories")
-        with patch("frappe.db.get_value", return_value=row), \
+        with answer_only("frappe.db.get_value", doctype_is("File", "Item"), return_value=row), \
              patch("ffl_woo_sync.woocommerce.mapping.get_item_stock",
                    return_value={"ACC-001": 12.0}):
             result = stock_for_item("ACC-001")
@@ -693,8 +694,8 @@ class TestStockForItem(FrappeTestCase):
         # query shape; `warm_channel_meta` takes the second out of the stub's
         # reach. Both leave this fixture doing exactly what it always did.
         warm_channel_meta()
-        with patch("frappe.db.get_value", return_value=row), \
-             patch("frappe.get_all",
+        with answer_only("frappe.db.get_value", doctype_is("File", "Item"), return_value=row), \
+             answer_only("frappe.get_all", doctype_is("Serial No"),
                    side_effect=get_all_double(["S1", "S2", "S3"])), \
              patch("ffl_core.reservations.custody_serials",
                    return_value=set()), \
@@ -706,8 +707,8 @@ class TestStockForItem(FrappeTestCase):
     def test_uniform_firearm_subtracts_counter_held_serials(self):
         row = self._item_row(is_firearm=1, uniform_sell_price=1)
         warm_channel_meta()
-        with patch("frappe.db.get_value", return_value=row), \
-             patch("frappe.get_all",
+        with answer_only("frappe.db.get_value", doctype_is("File", "Item"), return_value=row), \
+             answer_only("frappe.get_all", doctype_is("Serial No"),
                    side_effect=get_all_double(["S1", "S2", "S3"])), \
              patch("ffl_core.reservations.custody_serials",
                    return_value=set()), \
@@ -718,13 +719,13 @@ class TestStockForItem(FrappeTestCase):
 
     def test_per_serial_firearm_raises(self):
         row = self._item_row(is_firearm=1, uniform_sell_price=0)
-        with patch("frappe.db.get_value", return_value=row):
+        with answer_only("frappe.db.get_value", doctype_is("File", "Item"), return_value=row):
             with self.assertRaises(ValueError):
                 stock_for_item("AR15")
 
     def test_non_firearm_negative_bin_clamped_to_zero(self):
         row = self._item_row(is_firearm=0)
-        with patch("frappe.db.get_value", return_value=row), \
+        with answer_only("frappe.db.get_value", doctype_is("File", "Item"), return_value=row), \
              patch("ffl_woo_sync.woocommerce.mapping.get_item_stock",
                    return_value={"ITEM": -3.0}):
             self.assertEqual(stock_for_item("ITEM"), 0)
@@ -749,7 +750,7 @@ class TestItemToProductPayload(FrappeTestCase):
 
     def test_non_firearm_delegates_to_builder(self):
         item = self._mock_item(is_firearm=0, is_used=0, uniform_sell_price=0)
-        with patch("frappe.get_doc", return_value=item), \
+        with answer_only("frappe.get_doc", doctype_is("File", "Item", "Serial No"), return_value=item), \
              patch("ffl_woo_sync.woocommerce.mapping.stock_for_item", return_value=5):
             payload = item_to_product_payload("TEST-001")
         self.assertEqual(payload["sku"], "TEST-001")
@@ -757,7 +758,7 @@ class TestItemToProductPayload(FrappeTestCase):
 
     def test_per_serial_firearm_raises(self):
         item = self._mock_item(is_firearm=1, uniform_sell_price=0)
-        with patch("frappe.get_doc", return_value=item):
+        with answer_only("frappe.get_doc", doctype_is("File", "Item", "Serial No"), return_value=item):
             with self.assertRaises(ValueError):
                 item_to_product_payload("AR15-001")
 
@@ -768,7 +769,7 @@ class TestItemToProductPayload(FrappeTestCase):
             caliber="9mm Luger", item_group="Handgun",
         )
         attr_ids = {"pa_caliber": 5, "pa_condition": 7}
-        with patch("frappe.get_doc", return_value=item), \
+        with answer_only("frappe.get_doc", doctype_is("File", "Item", "Serial No"), return_value=item), \
              patch("ffl_woo_sync.woocommerce.mapping.stock_for_item", return_value=2):
             payload = item_to_product_payload("GLOCK-19", attr_ids=attr_ids)
         by_slug = {a["slug"]: a["id"] for a in payload.get("attributes", [])}
@@ -783,7 +784,7 @@ class TestItemToProductPayload(FrappeTestCase):
             upc="012345678905", manufacturer="Magpul", model_name="PMAG 30",
             dealer_price=30.0,
         )
-        with patch("frappe.get_doc", return_value=item), \
+        with answer_only("frappe.get_doc", doctype_is("File", "Item", "Serial No"), return_value=item), \
              patch("ffl_woo_sync.woocommerce.mapping.stock_for_item", return_value=5):
             payload = item_to_product_payload("TEST-001")
         attrs = {a["slug"]: a["options"][0] for a in payload.get("attributes", [])}
@@ -799,7 +800,7 @@ class TestItemToProductPayload(FrappeTestCase):
         row.image = "/files/gun.jpg"
         row.is_primary = 0
         item = self._mock_item(is_firearm=0, image_gallery=[row])
-        with patch("frappe.get_doc", return_value=item), \
+        with answer_only("frappe.get_doc", doctype_is("File", "Item", "Serial No"), return_value=item), \
              patch("ffl_woo_sync.woocommerce.mapping.stock_for_item", return_value=1), \
              patch("frappe.utils.get_url", return_value="https://pos.example.com"):
             payload = item_to_product_payload("TEST-001")
@@ -811,7 +812,7 @@ class TestItemToProductPayload(FrappeTestCase):
         row1 = MagicMock(); row1.image = "/files/other.jpg"; row1.is_primary = 0
         row2 = MagicMock(); row2.image = "/files/primary.jpg"; row2.is_primary = 1
         item = self._mock_item(is_firearm=0, image_gallery=[row1, row2])
-        with patch("frappe.get_doc", return_value=item), \
+        with answer_only("frappe.get_doc", doctype_is("File", "Item", "Serial No"), return_value=item), \
              patch("ffl_woo_sync.woocommerce.mapping.stock_for_item", return_value=1), \
              patch("frappe.utils.get_url", return_value="https://pos.example.com"):
             payload = item_to_product_payload("TEST-001")
@@ -828,7 +829,7 @@ class TestItemToProductPayload(FrappeTestCase):
         row.name = "ROW-1"
         row.idx = 1
         item = self._mock_item(is_firearm=0, image_gallery=[row])
-        with patch("frappe.get_doc", return_value=item), \
+        with answer_only("frappe.get_doc", doctype_is("File", "Item", "Serial No"), return_value=item), \
              patch("ffl_woo_sync.woocommerce.mapping.stock_for_item", return_value=1), \
              patch("ffl_woo_sync.woocommerce.mapping._publicize_file",
                    return_value="/files/gun.jpg") as flip, \
@@ -876,7 +877,7 @@ class TestSerialToProductPayload(FrappeTestCase):
                                    woo_reserved=0)
         item = self._mock_item(item_code="GLOCK-19", is_used=1,
                                 uniform_sell_price=0, standard_rate=0.0)
-        with patch("frappe.get_doc", side_effect=[serial, item]):
+        with answer_only("frappe.get_doc", doctype_is("File", "Item", "Serial No"), side_effect=[serial, item]):
             payload = serial_to_product_payload("GXK99")
         self.assertEqual(payload["sku"], "GLOCK-19::GXK99")
 
@@ -887,7 +888,7 @@ class TestSerialToProductPayload(FrappeTestCase):
                                    item_name="Remington M1903 rifle")
         item = self._mock_item(item_code="GLOCK-19", item_name="Model 1903 .30-06",
                                uniform_sell_price=0, standard_rate=0.0)
-        with patch("frappe.get_doc", side_effect=[serial, item]):
+        with answer_only("frappe.get_doc", doctype_is("File", "Item", "Serial No"), side_effect=[serial, item]):
             payload = serial_to_product_payload("SN-NAME")
         self.assertEqual(payload["name"], "Remington M1903 rifle")
 
@@ -897,7 +898,7 @@ class TestSerialToProductPayload(FrappeTestCase):
                                    sell_price=700.0, woo_reserved=0)
         item = self._mock_item(item_code="GLOCK-19", item_name="Model 1903 .30-06",
                                uniform_sell_price=0, standard_rate=0.0)
-        with patch("frappe.get_doc", side_effect=[serial, item]):
+        with answer_only("frappe.get_doc", doctype_is("File", "Item", "Serial No"), side_effect=[serial, item]):
             payload = serial_to_product_payload("SN-NONAME")
         self.assertEqual(payload["name"], "Model 1903 .30-06")
 
@@ -909,7 +910,7 @@ class TestSerialToProductPayload(FrappeTestCase):
                                    item_name="Per-Gun Title")
         item = self._mock_item(item_code="GLOCK-19", item_name="Glock 19 Gen5",
                                uniform_sell_price=1, standard_rate=549.0)
-        with patch("frappe.get_doc", side_effect=[serial, item]):
+        with answer_only("frappe.get_doc", doctype_is("File", "Item", "Serial No"), side_effect=[serial, item]):
             payload = serial_to_product_payload("SN-UNI")
         self.assertEqual(payload["name"], "Glock 19 Gen5")
 
@@ -919,7 +920,7 @@ class TestSerialToProductPayload(FrappeTestCase):
                                    condition_grade="Good")
         item = self._mock_item(item_code="SIG-P320", is_used=1,
                                 uniform_sell_price=0, standard_rate=0.0)
-        with patch("frappe.get_doc", side_effect=[serial, item]):
+        with answer_only("frappe.get_doc", doctype_is("File", "Item", "Serial No"), side_effect=[serial, item]):
             payload = serial_to_product_payload("SN-RSV")
         self.assertEqual(payload["stock_quantity"], 0)
 
@@ -932,7 +933,7 @@ class TestSerialToProductPayload(FrappeTestCase):
                                uniform_sell_price=0, standard_rate=0.0,
                                upc="UPC-123", manufacturer="ItemMfr",
                                model_name="ItemModel")
-        with patch("frappe.get_doc", side_effect=[serial, item]):
+        with answer_only("frappe.get_doc", doctype_is("File", "Item", "Serial No"), side_effect=[serial, item]):
             payload = serial_to_product_payload("SN-META")
         attrs = {a["slug"]: a["options"][0] for a in payload.get("attributes", [])}
         meta = {m["key"]: m["value"] for m in payload["meta_data"]}
@@ -948,7 +949,7 @@ class TestSerialToProductPayload(FrappeTestCase):
         item = self._mock_item(item_code="GLOCK-19", is_used=1,
                                uniform_sell_price=0, standard_rate=0.0,
                                manufacturer="ItemMfr", model_name="ItemModel")
-        with patch("frappe.get_doc", side_effect=[serial, item]):
+        with answer_only("frappe.get_doc", doctype_is("File", "Item", "Serial No"), side_effect=[serial, item]):
             payload = serial_to_product_payload("SN-FB")
         attrs = {a["slug"]: a["options"][0] for a in payload.get("attributes", [])}
         self.assertEqual(attrs["pa_manufacturer"], "ItemMfr")
@@ -963,7 +964,7 @@ class TestSerialToProductPayload(FrappeTestCase):
         item = self._mock_item(item_code="GLOCK-19", is_used=1,
                                uniform_sell_price=0, standard_rate=0.0,
                                description="ITEM ONE-LINER")
-        with patch("frappe.get_doc", side_effect=[serial, item]):
+        with answer_only("frappe.get_doc", doctype_is("File", "Item", "Serial No"), side_effect=[serial, item]):
             payload = serial_to_product_payload("SN-DESC")
         desc = payload["description"]
         self.assertNotIn("ITEM ONE-LINER", desc)        # item description not used
@@ -979,7 +980,7 @@ class TestSerialToProductPayload(FrappeTestCase):
         item = self._mock_item(item_code="GLOCK-19", is_used=1,
                                uniform_sell_price=0, standard_rate=0.0,
                                description="ITEM ONE-LINER")
-        with patch("frappe.get_doc", side_effect=[serial, item]):
+        with answer_only("frappe.get_doc", doctype_is("File", "Item", "Serial No"), side_effect=[serial, item]):
             payload = serial_to_product_payload("SN-NODESC")
         self.assertEqual(payload["description"], "ITEM ONE-LINER")
 
@@ -994,7 +995,7 @@ class TestSerialToProductPayload(FrappeTestCase):
         serial = self._mock_serial(name="SN-IMG", item_code="GLOCK-19",
                                    sell_price=700.0, image_gallery=[sn_row])
         item = self._mock_item(item_code="GLOCK-19", image_gallery=[item_row])
-        with patch("frappe.get_doc", side_effect=[serial, item]), \
+        with answer_only("frappe.get_doc", doctype_is("File", "Item", "Serial No"), side_effect=[serial, item]), \
              patch("frappe.utils.get_url", return_value="https://pos.example.com"):
             payload = serial_to_product_payload("SN-IMG")
         self.assertIn("images", payload)
@@ -1008,7 +1009,7 @@ class TestSerialToProductPayload(FrappeTestCase):
         serial = self._mock_serial(name="SN-FB", item_code="GLOCK-19",
                                    sell_price=700.0, image_gallery=[])
         item = self._mock_item(item_code="GLOCK-19", image_gallery=[item_row])
-        with patch("frappe.get_doc", side_effect=[serial, item]), \
+        with answer_only("frappe.get_doc", doctype_is("File", "Item", "Serial No"), side_effect=[serial, item]), \
              patch("frappe.utils.get_url", return_value="https://pos.example.com"):
             payload = serial_to_product_payload("SN-FB")
         self.assertIn("images", payload)
@@ -1021,7 +1022,7 @@ class TestSerialToProductPayload(FrappeTestCase):
         serial = self._mock_serial(name="SN-PRI", item_code="GLOCK-19",
                                    sell_price=700.0, image_gallery=[row1, row2])
         item = self._mock_item(item_code="GLOCK-19", image_gallery=[])
-        with patch("frappe.get_doc", side_effect=[serial, item]), \
+        with answer_only("frappe.get_doc", doctype_is("File", "Item", "Serial No"), side_effect=[serial, item]), \
              patch("frappe.utils.get_url", return_value="https://pos.example.com"):
             payload = serial_to_product_payload("SN-PRI")
         self.assertEqual(payload["images"][0]["src"], "https://pos.example.com/files/primary.jpg")
@@ -1035,7 +1036,7 @@ class TestSerialToProductPayload(FrappeTestCase):
                                    image="/private/files/sn.jpg")
         item = self._mock_item(item_code="GLOCK-19", is_used=1,
                                uniform_sell_price=0, standard_rate=0.0)
-        with patch("frappe.get_doc", side_effect=[serial, item]), \
+        with answer_only("frappe.get_doc", doctype_is("File", "Item", "Serial No"), side_effect=[serial, item]), \
              patch("ffl_woo_sync.woocommerce.mapping._publicize_file",
                    return_value="/files/sn.jpg") as flip, \
              patch("frappe.db.set_value") as set_value, \
@@ -1061,9 +1062,9 @@ class TestSerialToProductPayload(FrappeTestCase):
                                    image="/files/sn.jpg")
         item = self._mock_item(item_code="GLOCK-19", is_used=1,
                                uniform_sell_price=0, standard_rate=0.0)
-        with patch("frappe.get_doc", side_effect=[serial, item]), \
-             patch("frappe.get_hooks", return_value=[]), \
-             patch("frappe.db.get_value") as get_value, \
+        with answer_only("frappe.get_doc", doctype_is("File", "Item", "Serial No"), side_effect=[serial, item]), \
+             answer_only("frappe.get_hooks", doctype_is("filters_config", "gunshop_counter_holds", "gunshop_woo_product_meta"), return_value=[]), \
+             answer_only("frappe.db.get_value", doctype_is("File", "Item")) as get_value, \
              patch("frappe.db.set_value") as set_value, \
              patch("frappe.utils.get_url", return_value="https://pos.example.com"):
             payload = serial_to_product_payload("SN-PUB")
@@ -1646,7 +1647,7 @@ class TestPublicizeFile(FrappeTestCase):
         return file_doc
 
     def test_public_and_absolute_paths_untouched_without_db(self):
-        with patch("frappe.db.get_value") as get_value, patch("frappe.get_doc") as get_doc:
+        with answer_only("frappe.db.get_value", doctype_is("File", "Item")) as get_value, answer_only("frappe.get_doc", doctype_is("File", "Item", "Serial No")) as get_doc:
             self.assertEqual(_publicize_file("/files/gun.jpg", where="w", owner=OWNER),
                              "/files/gun.jpg")
             self.assertEqual(_publicize_file("https://cdn.example/x.jpg", where="w", owner=OWNER),
@@ -1658,8 +1659,8 @@ class TestPublicizeFile(FrappeTestCase):
 
     def test_private_file_flipped_and_new_url_returned(self):
         file_doc = self._file_doc()
-        with patch("frappe.db.get_value", return_value="FILE-1") as get_value, \
-             patch("frappe.get_doc", return_value=file_doc):
+        with answer_only("frappe.db.get_value", doctype_is("File", "Item"), return_value="FILE-1") as get_value, \
+             answer_only("frappe.get_doc", doctype_is("File", "Item", "Serial No"), return_value=file_doc):
             out = _publicize_file("/private/files/gun.jpg", where="Serial No S1 image", owner=OWNER)
         get_value.assert_called_once_with("File", {"file_url": "/private/files/gun.jpg"}, "name")
         self.assertEqual(out, "/files/gun.jpg")
@@ -1670,15 +1671,15 @@ class TestPublicizeFile(FrappeTestCase):
         """Stale /private/ reference whose File row is already public (Frappe rewrites
         duplicate rows itself): just return the current file_url, no save."""
         file_doc = self._file_doc(url="/files/gun.jpg", is_private=0)
-        with patch("frappe.db.get_value", return_value="FILE-1"), \
-             patch("frappe.get_doc", return_value=file_doc):
+        with answer_only("frappe.db.get_value", doctype_is("File", "Item"), return_value="FILE-1"), \
+             answer_only("frappe.get_doc", doctype_is("File", "Item", "Serial No"), return_value=file_doc):
             out = _publicize_file("/private/files/gun.jpg", where="w", owner=OWNER)
         self.assertEqual(out, "/files/gun.jpg")
         file_doc.save.assert_not_called()
 
     def test_missing_file_row_raises_actionable_error(self):
         # No private row, no public twin either.
-        with patch("frappe.db.get_value", return_value=None) as get_value:
+        with answer_only("frappe.db.get_value", doctype_is("File", "Item"), return_value=None) as get_value:
             with self.assertRaises(frappe.ValidationError) as cm:
                 _publicize_file("/private/files/gone.jpg", where="Serial No S1 image", owner=OWNER)
         self.assertEqual(get_value.call_args_list[2], call(
@@ -1694,8 +1695,8 @@ class TestPublicizeFile(FrappeTestCase):
         first flip, so the second reference finds no private row — the public
         twin attached to THIS document is the answer, asserted via the one home."""
         twin = self._file_doc(url="/files/gun.jpg", is_private=0)
-        with patch("frappe.db.get_value", side_effect=[None, "FILE-2", "FILE-2"]) as get_value, \
-             patch("frappe.get_doc", return_value=twin) as get_doc:
+        with answer_only("frappe.db.get_value", doctype_is("File", "Item"), side_effect=[None, "FILE-2", "FILE-2"]) as get_value, \
+             answer_only("frappe.get_doc", doctype_is("File", "Item", "Serial No"), return_value=twin) as get_doc:
             out = _publicize_file("/private/files/gun.jpg", where="Serial No S1 gallery row 1",
                                   owner=OWNER)
         self.assertEqual(out, "/files/gun.jpg")
@@ -1713,8 +1714,8 @@ class TestPublicizeFile(FrappeTestCase):
         both rows when the other product was pushed.  The owner-filtered lookup
         finds this document's row even though another row comes first."""
         twin = self._file_doc(url="/files/same.jpg", is_private=0)
-        with patch("frappe.db.get_value", side_effect=[None, "FILE-MINE", "FILE-MINE"]), \
-             patch("frappe.get_doc", return_value=twin):
+        with answer_only("frappe.db.get_value", doctype_is("File", "Item"), side_effect=[None, "FILE-MINE", "FILE-MINE"]), \
+             answer_only("frappe.get_doc", doctype_is("File", "Item", "Serial No"), return_value=twin):
             out = _publicize_file("/private/files/same.jpg", where="Item B image", owner=("Item", "B"))
         self.assertEqual(out, "/files/same.jpg")
 
@@ -1723,8 +1724,8 @@ class TestPublicizeFile(FrappeTestCase):
         another document's picture — fail with a message that names the owner."""
         twin_row = frappe._dict(name="FILE-9", attached_to_doctype="Serial No", attached_to_name="OTHER")
         # 1: private row (None) · 2: owner-filtered twin (None) · 3: any twin, for the message
-        with patch("frappe.db.get_value", side_effect=[None, None, twin_row]), \
-             patch("frappe.get_doc") as get_doc:
+        with answer_only("frappe.db.get_value", doctype_is("File", "Item"), side_effect=[None, None, twin_row]), \
+             answer_only("frappe.get_doc", doctype_is("File", "Item", "Serial No")) as get_doc:
             with self.assertRaises(frappe.ValidationError) as cm:
                 _publicize_file("/private/files/gun.jpg", where="Serial No S1 gallery row 1",
                                 owner=OWNER)
@@ -1736,8 +1737,8 @@ class TestPublicizeFile(FrappeTestCase):
     def test_inconsistent_file_row_raises_instead_of_returning_private_url(self):
         """is_private=0 but file_url still /private/…: never hand Woo a 403 URL."""
         file_doc = self._file_doc(url="/private/files/gun.jpg", is_private=0)
-        with patch("frappe.db.get_value", return_value="FILE-1"), \
-             patch("frappe.get_doc", return_value=file_doc):
+        with answer_only("frappe.db.get_value", doctype_is("File", "Item"), return_value="FILE-1"), \
+             answer_only("frappe.get_doc", doctype_is("File", "Item", "Serial No"), return_value=file_doc):
             with self.assertRaises(frappe.ValidationError) as cm:
                 _publicize_file("/private/files/gun.jpg", where="Serial No S1 image", owner=OWNER)
         file_doc.save.assert_not_called()
@@ -1751,8 +1752,8 @@ class TestPublicizeFile(FrappeTestCase):
         file_doc = self._file_doc()
         file_doc.save.side_effect = frappe.ValidationError(
             "Only System Managers can make this file public.")
-        with patch("frappe.db.get_value", return_value="FILE-1"), \
-             patch("frappe.get_doc", return_value=file_doc):
+        with answer_only("frappe.db.get_value", doctype_is("File", "Item"), return_value="FILE-1"), \
+             answer_only("frappe.get_doc", doctype_is("File", "Item", "Serial No"), return_value=file_doc):
             with self.assertRaises(frappe.ValidationError) as cm:
                 _publicize_file("/private/files/gun.jpg", where="Item X image", owner=("Item", "X"))
         msg = str(cm.exception)
@@ -1762,8 +1763,8 @@ class TestPublicizeFile(FrappeTestCase):
     def test_disk_failure_raises_actionable_error(self):
         file_doc = self._file_doc()
         file_doc.save.side_effect = FileNotFoundError("Cannot find file on disk")
-        with patch("frappe.db.get_value", return_value="FILE-1"), \
-             patch("frappe.get_doc", return_value=file_doc):
+        with answer_only("frappe.db.get_value", doctype_is("File", "Item"), return_value="FILE-1"), \
+             answer_only("frappe.get_doc", doctype_is("File", "Item", "Serial No"), return_value=file_doc):
             with self.assertRaises(frappe.ValidationError) as cm:
                 _publicize_file("/private/files/gun.jpg", where="Item X gallery row 2",
                                 owner=("Item", "X"))
@@ -1791,7 +1792,7 @@ class TestPublicizeListingImages(FrappeTestCase):
     def test_all_public_returns_inputs_without_db(self):
         row = self._row("/files/a.jpg")
         doc = self._doc(image="/files/b.jpg", gallery=[row])
-        with patch("frappe.db.get_value") as get_value, \
+        with answer_only("frappe.db.get_value", doctype_is("File", "Item")) as get_value, \
              patch("frappe.db.set_value") as set_value:
             rows, image = _publicize_listing_images(doc, doctype="Serial No")
         self.assertEqual(rows, [row])

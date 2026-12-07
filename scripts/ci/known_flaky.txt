@@ -1,0 +1,8 @@
+# Test modules allowed to be flaky, read by parallel_tests.py (CI and `make test`).
+#
+# A module that fails and then passes when re-run alone fails the run, unless it is listed
+# here. List one only when its root cause cannot be fixed now, with the issue tracking it:
+#
+#   <dotted module>  <issue URL>   # optional note
+#
+# Remove the line in the pull request that fixes the cause.

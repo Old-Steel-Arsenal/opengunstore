@@ -32,6 +32,7 @@ from ffl_core.tests.channel_query_doubles import get_all_double, warm_channel_me
 
 from ffl_woo_sync.tests.test_serial_exit_delist import ITEM, SerialExitFixtures
 from ffl_woo_sync.woocommerce import mapping
+from ffl_core.tests.narrow_stubs import answer_only, doctype_is, query_on
 
 WEBHOOK = "ffl_woo_sync.woocommerce.webhook"
 MAPPING = "ffl_woo_sync.woocommerce.mapping"
@@ -64,7 +65,7 @@ class TestPickerHonoursCounterHolds(FrappeTestCase):
 		double here rather than a blanket answer.
 
 		The picker excludes counter holds AND channel reservations (UD-3). With
-		`patch("frappe.get_all", return_value=candidates)` the candidate list was
+		`answer_only("frappe.get_all", doctype_is("Serial No"), return_value=candidates)` the candidate list was
 		handed to the channel-reservation SELECT as well, so every candidate came
 		back looking like a gun GunBroker had sold and the exclusion list grew by
 		one. That reads exactly like the intended new behaviour and is not it —
@@ -75,9 +76,9 @@ class TestPickerHonoursCounterHolds(FrappeTestCase):
 		warm_channel_meta()
 		with patch("ffl_core.reservations.counter_holds", return_value=held), \
 			 patch(f"{WEBHOOK}.custody_warehouse_names", return_value=set()), \
-			 patch("frappe.get_all",
+			 answer_only("frappe.get_all", doctype_is("Serial No"),
 				 side_effect=get_all_double(candidates, held=channel_held)) as get_all, \
-			 patch("frappe.db.get_value", return_value={
+			 answer_only("frappe.db.get_value", doctype_is("Item", "POS Invoice", "Serial No"), return_value={
 				 "woo_reserved": 0, "status": "Active", "is_transfer_gun": 0}):
 			picked = _pick_oldest_unreserved_serial("ITEM-1")
 		return picked, get_all
@@ -127,7 +128,7 @@ class TestPickerHonoursCounterHolds(FrappeTestCase):
 class TestSiblingRowKeepsItsHold(FrappeTestCase):
 	def _apply(self, order, row, serial):
 		from ffl_woo_sync.woocommerce.webhook import _apply_dealer_serial
-		with patch("frappe.db.get_value", return_value={
+		with answer_only("frappe.db.get_value", doctype_is("Item", "POS Invoice", "Serial No"), return_value={
 				"item_code": "ITEM-1", "status": "Active",
 				"woo_reserved": 0, "woo_order": ""}), \
 			 patch(f"{WEBHOOK}._sells_through", return_value=""), \
@@ -184,11 +185,11 @@ class TestShippedUndisposedAlert(FrappeTestCase):
 		cache = MagicMock()
 		cache.get_value.return_value = 1 if throttled else None
 		with patch("frappe.only_for"), \
-			 patch("frappe.db.sql", return_value=rows) as sql, \
+			 answer_only("frappe.db.sql", query_on("tabWoo Online Order"), return_value=rows) as sql, \
 			 patch("frappe.cache", return_value=cache), \
 			 patch("frappe.log_error") as log_error, \
 			 patch("frappe.db.set_value") as set_value, \
-			 patch("frappe.get_doc") as get_doc, \
+			 answer_only("frappe.get_doc", doctype_is("Item", "Serial No", "Serial and Batch Bundle")) as get_doc, \
 			 patch(f"{TASKS}.safe_commit"):
 			out = tasks.alert_shipped_undisposed_orders()
 		return out, log_error, sql, cache, set_value, get_doc
@@ -211,7 +212,7 @@ class TestShippedUndisposedAlert(FrappeTestCase):
 		frappe.set_user("Guest")
 		self.addCleanup(frappe.set_user, "Administrator")
 		with patch("frappe.only_for") as only_for, \
-			 patch("frappe.db.sql", return_value=[]):
+			 answer_only("frappe.db.sql", query_on("tabWoo Online Order"), return_value=[]):
 			out = tasks.alert_shipped_undisposed_orders()
 		only_for.assert_called_once_with(_ROLES)
 		self.assertEqual(out, {"checked": 0, "reported": 0})
@@ -280,7 +281,7 @@ class TestSerialPayloadHonoursCounterHolds(FrappeTestCase):
 			"image_gallery": [], "standard_rate": 900.0, "uniform_sell_price": 0,
 		})
 		docs = {"Serial No": serial, "Item": item}
-		with patch("frappe.get_doc", side_effect=lambda dt, _n: docs[dt]), \
+		with answer_only("frappe.get_doc", doctype_is("Item", "Serial No", "Serial and Batch Bundle"), side_effect=lambda dt, _n: docs[dt]), \
 			 patch("ffl_core.reservations.counter_holds", return_value=held):
 			return mapping.serial_to_product_payload(self.SERIAL)
 
@@ -355,7 +356,7 @@ class TestDraftPosInvoiceReachesTheStorefront(FrappeTestCase):
 
 		with patch.object(doc_events, "_skip_push", return_value=False), \
 			 patch("ffl_core.serials.serials_for_line", side_effect=line_serials), \
-			 patch("frappe.db.get_value", return_value=frappe._dict({
+			 answer_only("frappe.db.get_value", doctype_is("Item", "POS Invoice", "Serial No"), return_value=frappe._dict({
 				 "is_firearm": 1, "item_group": "Rifle", "uniform_sell_price": 0,
 				 "woo_product_id": "77"})), \
 			 patch("frappe.enqueue") as enqueue:
@@ -409,7 +410,7 @@ class TestDraftPosInvoiceReachesTheStorefront(FrappeTestCase):
 				"woo_product_id": "77"})
 
 		with patch.object(doc_events, "_skip_push", return_value=False), \
-			 patch("frappe.db.get_value", side_effect=firearm_only), \
+			 answer_only("frappe.db.get_value", doctype_is("Item", "POS Invoice", "Serial No"), side_effect=firearm_only), \
 			 patch("frappe.enqueue") as enqueue:
 			doc_events.on_pos_draft_change(
 				self._doc([gun, ammo], before=self._doc([gun])))
@@ -480,8 +481,8 @@ class TestDraftPosInvoiceReachesTheStorefront(FrappeTestCase):
 		bundle_doc = frappe._dict(
 			{"entries": [frappe._dict({"serial_no": "BND-SN-1"})]})
 		with patch.object(doc_events, "_skip_push", return_value=False), \
-			 patch("frappe.get_doc", return_value=bundle_doc) as get_doc, \
-			 patch("frappe.db.get_value", return_value=frappe._dict({
+			 answer_only("frappe.get_doc", doctype_is("Item", "Serial No", "Serial and Batch Bundle"), return_value=bundle_doc) as get_doc, \
+			 answer_only("frappe.db.get_value", doctype_is("Item", "POS Invoice", "Serial No"), return_value=frappe._dict({
 				 "is_firearm": 1, "item_group": "Rifle", "uniform_sell_price": 0,
 				 "woo_product_id": "77"})), \
 			 patch("frappe.enqueue") as enqueue:
@@ -556,7 +557,7 @@ class TestASwappedBundleReleasesTheGunThatLeft(FrappeTestCase):
 			return frappe._dict(item_row)
 
 		with patch.object(doc_events, "_skip_push", return_value=False), \
-			 patch("frappe.db.get_value", side_effect=db_get_value), \
+			 answer_only("frappe.db.get_value", doctype_is("Item", "POS Invoice", "Serial No"), side_effect=db_get_value), \
 			 patch("frappe.enqueue") as enqueue:
 			doc_events.on_serial_batch_bundle_update(doc)
 		return enqueue

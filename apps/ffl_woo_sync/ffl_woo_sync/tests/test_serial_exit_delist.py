@@ -24,6 +24,7 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 
 from ffl_core.tests.channel_query_doubles import get_all_double
+from ffl_core.tests.narrow_stubs import answer_only, doctype_is
 
 ITEM = "WOO-EXIT-GUN"
 
@@ -152,7 +153,7 @@ class TestListingSyncTask(FrappeTestCase):
 			patch("ffl_woo_sync.woocommerce.sync.delist_serial") as delist, \
 			patch("ffl_woo_sync.woocommerce.sync.push_serial") as push, \
 			patch("ffl_core.reservations.counter_holds", return_value={}), \
-			patch("frappe.db.get_value") as gv:
+			answer_only("frappe.db.get_value", doctype_is("Serial No")) as gv:
 			# SOLD → archive, never a draft (no 404 window on a ranked page)
 			gv.side_effect = _gv(dict(
 				status="Delivered", warehouse=None, woo_reserved=0, item_code="X"))
@@ -188,7 +189,7 @@ class TestListingSyncTask(FrappeTestCase):
 		with patch("ffl_woo_sync.woocommerce.sync.delist_serial") as delist, \
 			patch("ffl_woo_sync.woocommerce.sync.push_serial") as push, \
 			patch("ffl_core.reservations.counter_holds") as held, \
-			patch("frappe.db.get_value") as gv:
+			answer_only("frappe.db.get_value", doctype_is("Serial No")) as gv:
 			gv.side_effect = _gv_except_dropship(frappe._dict(
 				status="Active", warehouse="Stores - X", woo_reserved=0,
 				item_code="GUN-X"))
@@ -212,7 +213,7 @@ class TestListingSyncTask(FrappeTestCase):
 			patch("ffl_woo_sync.woocommerce.sync.archive_serial_sold") as archive, \
 			patch("ffl_woo_sync.woocommerce.sync.push_serial") as push, \
 			patch("ffl_core.reservations.counter_holds") as held, \
-			patch("frappe.db.get_value") as gv:
+			answer_only("frappe.db.get_value", doctype_is("Serial No")) as gv:
 			gv.side_effect = _gv_except_dropship(frappe._dict(
 				status="Active", warehouse="Stores - X", woo_reserved=0,
 				item_code="GUN-X"))
@@ -230,7 +231,7 @@ class TestListingSyncTask(FrappeTestCase):
 		from ffl_woo_sync.woocommerce import tasks
 		with patch("ffl_woo_sync.woocommerce.sync.push_serial") as push, \
 			patch("ffl_core.reservations.counter_holds") as held, \
-			patch("frappe.db.get_value") as gv:
+			answer_only("frappe.db.get_value", doctype_is("Serial No")) as gv:
 			gv.side_effect = _gv_except_dropship(frappe._dict(
 				status="Active", warehouse="Stores - X", woo_reserved=0,
 				item_code="GUN-X"))
@@ -286,7 +287,8 @@ class TestListingSyncTask(FrappeTestCase):
 			patch("ffl_woo_sync.woocommerce.sync.effective_serial_price",
 				return_value=5400.0), \
 			patch("ffl_core.reservations.counter_holds", return_value={}), \
-			patch("frappe.db.get_value", side_effect=gv), \
+			answer_only("frappe.db.get_value", doctype_is("Serial No", "Warehouse"),
+				side_effect=gv), \
 			patch("frappe.db.set_value"):
 			tasks.sync_serial_listing_task("SN-FREE", site="retail")
 		client.update_product.assert_called_once()
@@ -307,7 +309,7 @@ class TestListingSyncTask(FrappeTestCase):
 		with patch("ffl_woo_sync.woocommerce.sync.delist_serial") as delist, \
 			patch("ffl_woo_sync.woocommerce.sync.push_serial") as push, \
 			patch("ffl_core.reservations.counter_holds") as held, \
-			patch("frappe.db.get_value") as gv:
+			answer_only("frappe.db.get_value", doctype_is("Serial No")) as gv:
 			gv.side_effect = _gv_except_dropship(frappe._dict(
 				status="Active", warehouse="Stores - X", woo_reserved=0,
 				item_code="GUN-X"))
@@ -323,8 +325,8 @@ class TestUniformStockSubtractsHolds(FrappeTestCase):
 		with patch("ffl_core.reservations.counter_holds") as held, \
 			patch("ffl_core.reservations.custody_serials",
 				return_value=set()), \
-			patch("frappe.get_all") as ga, \
-			patch("frappe.db.get_value") as gv:
+			answer_only("frappe.get_all", doctype_is("Serial No")) as ga, \
+			answer_only("frappe.db.get_value", doctype_is("Item")) as gv:
 			gv.side_effect = _gv_except_dropship(frappe._dict(
 				is_firearm=1, item_group="Rifle", uniform_sell_price=1))
 			ga.side_effect = get_all_double(["SN-A", "SN-B", "SN-C"])

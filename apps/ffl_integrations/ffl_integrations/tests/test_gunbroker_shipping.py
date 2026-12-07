@@ -23,6 +23,7 @@ from unittest.mock import MagicMock, patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
+from ffl_core.tests.narrow_stubs import answer_only, doctype_is
 from ffl_integrations.gunbroker import shipping
 from ffl_integrations.gunbroker.client import GunBrokerError
 from ffl_integrations.tests import gunbroker_fixtures as fx
@@ -66,7 +67,7 @@ class _ShippingCase(FrappeTestCase):
 		client = MagicMock()
 		client.get_order.return_value = remote if remote is not None else \
 			fx.order_detail(tracking="1Z999", carrier=2, status=5)
-		self._patch("frappe.get_doc", return_value=order)
+		self.enterContext(answer_only("frappe.get_doc", doctype_is(shipping.ORDER_DOCTYPE), return_value=order))
 		self._patch_object(shipping, "_fetch_label", return_value=label)
 		return shipping.push_tracking(order.name, client=client), client
 
@@ -125,7 +126,7 @@ class TestSelection(_ShippingCase):
 		# Each of these strands an order if the query only looks for one of
 		# them: nothing sent, the flag sent but not the tracking, and both sent
 		# with the read-back disagreeing.
-		with patch("frappe.get_all", return_value=self.ROWS), \
+		with answer_only("frappe.get_all", doctype_is("GunBroker Order", "Sales Invoice"), return_value=self.ROWS), \
 				patch.object(shipping, "_invoices_with_a_shipment",
 					return_value={"SI-A", "SI-B", "SI-C", "SI-D"}):
 			self.assertEqual(shipping.pending_writeback_orders(), ["A", "B", "C"])
@@ -135,7 +136,7 @@ class TestSelection(_ShippingCase):
 		# has left. Selecting one of these sends OrderShipped — "on its way",
 		# no tracking — while the gun is still on the packing bench, and moves
 		# the GunBroker order out of Pending Shipment on the strength of it.
-		with patch("frappe.get_all", return_value=self.ROWS), \
+		with answer_only("frappe.get_all", doctype_is("GunBroker Order", "Sales Invoice"), return_value=self.ROWS), \
 				patch.object(shipping, "_invoices_with_a_shipment",
 					return_value={"SI-C"}):
 			self.assertEqual(shipping.pending_writeback_orders(), ["C"])
@@ -147,7 +148,7 @@ class TestSelection(_ShippingCase):
 		rows = [frappe._dict({"name": "E", "sales_invoice": "SI-E",
 			"shipping_flag_pushed_at": None, "tracking_pushed_at": None,
 			"gb_ship_writeback_pending": 0, "tracking_number": "879313497280"})]
-		with patch("frappe.get_all", return_value=rows), \
+		with answer_only("frappe.get_all", doctype_is("GunBroker Order", "Sales Invoice"), return_value=rows), \
 				patch.object(shipping, "_invoices_with_a_shipment", return_value=set()):
 			self.assertEqual(shipping.pending_writeback_orders(), ["E"])
 
@@ -158,7 +159,7 @@ class TestSelection(_ShippingCase):
 			captured[doctype] = kw
 			return []
 
-		with patch("frappe.get_all", side_effect=_get_all):
+		with answer_only("frappe.get_all", doctype_is("GunBroker Order", "Sales Invoice"), side_effect=_get_all):
 			shipping._invoices_with_a_shipment(["SI-A"])
 		self.assertEqual(
 			captured["Sales Invoice"]["filters"]["shipstation_order_id"],
@@ -291,7 +292,7 @@ class TestWriteBack(_ShippingCase):
 			tracking_number="1Z999", ship_carrier="UPS")
 		client = MagicMock()
 		client.set_order_shipping.side_effect = GunBrokerError("403 forbidden")
-		self._patch("frappe.get_doc", return_value=order)
+		self.enterContext(answer_only("frappe.get_doc", doctype_is(shipping.ORDER_DOCTYPE), return_value=order))
 		self._patch_object(shipping, "_fetch_label", return_value=("1Z999", "ups", ""))
 		shipping.push_tracking(order.name, client=client)
 		recorded = self.written["GB-ORD-00001"]["sync_error"]
@@ -306,7 +307,7 @@ class TestWriteBack(_ShippingCase):
 		# store has bought the label for it.
 		order = self._order()
 		client = MagicMock()
-		self._patch("frappe.get_doc", return_value=order)
+		self.enterContext(answer_only("frappe.get_doc", doctype_is(shipping.ORDER_DOCTYPE), return_value=order))
 		self._patch_object(shipping, "_fetch_label", return_value=None)
 		result = shipping.push_tracking(order.name, client=client)
 		self.assertFalse(result["ok"])
@@ -320,7 +321,7 @@ class TestWriteBack(_ShippingCase):
 		client.set_order_flags.side_effect = error
 		client.get_order.return_value = fx.order_detail(
 			tracking="1Z999", carrier=2, status=5)
-		self._patch("frappe.get_doc", return_value=order)
+		self.enterContext(answer_only("frappe.get_doc", doctype_is(shipping.ORDER_DOCTYPE), return_value=order))
 		self._patch_object(shipping, "_fetch_label", return_value=("1Z999", "ups", ""))
 		return client
 
@@ -368,7 +369,7 @@ class TestWriteBack(_ShippingCase):
 		order = self._order()
 		client = MagicMock()
 		client.set_order_shipping.side_effect = GunBrokerError("403 forbidden")
-		self._patch("frappe.get_doc", return_value=order)
+		self.enterContext(answer_only("frappe.get_doc", doctype_is(shipping.ORDER_DOCTYPE), return_value=order))
 		self._patch_object(shipping, "_fetch_label", return_value=("1Z999", "ups", ""))
 		result = shipping.push_tracking(order.name, client=client)
 		self.assertFalse(result["ok"])
@@ -378,7 +379,7 @@ class TestWriteBack(_ShippingCase):
 	def test_nothing_outstanding_makes_no_calls(self):
 		order = self._order(shipping_flag_pushed_at="x", tracking_pushed_at="y")
 		client = MagicMock()
-		self._patch("frappe.get_doc", return_value=order)
+		self.enterContext(answer_only("frappe.get_doc", doctype_is(shipping.ORDER_DOCTYPE), return_value=order))
 		result = shipping.push_tracking(order.name, client=client)
 		self.assertEqual(result["steps"], [])
 		client.set_order_flags.assert_not_called()
@@ -448,7 +449,7 @@ class TestFetchLabel(_ShippingCase):
 		ss = MagicMock()
 		ss.labels_for_shipment.return_value = by_shipment
 		ss.labels_for_tracking.return_value = by_tracking
-		self._patch("frappe.db.get_value", return_value=shipment_id)
+		self.enterContext(answer_only("frappe.db.get_value", doctype_is("Sales Invoice"), return_value=shipment_id))
 		self._patch("ffl_integrations.shipstation.client.ShipStationClient.from_settings",
 			return_value=ss)
 		return shipping._fetch_label(order), ss
@@ -485,7 +486,7 @@ class TestFetchLabel(_ShippingCase):
 		ss = MagicMock()
 		ss.labels_for_shipment.side_effect = ShipStationError("404", status_code=404)
 		ss.labels_for_tracking.return_value = [{"tracking_number": "879", "carrier_code": "fedex"}]
-		self._patch("frappe.db.get_value", return_value="se-gone")
+		self.enterContext(answer_only("frappe.db.get_value", doctype_is("Sales Invoice"), return_value="se-gone"))
 		self._patch("ffl_integrations.shipstation.client.ShipStationClient.from_settings",
 			return_value=ss)
 		self._patch_object(shipping, "safe_log_error")

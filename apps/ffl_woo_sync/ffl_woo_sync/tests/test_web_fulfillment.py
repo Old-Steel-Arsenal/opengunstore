@@ -12,6 +12,7 @@ from unittest.mock import MagicMock, patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
+from ffl_core.tests.narrow_stubs import answer_only, doctype_is
 
 
 def _srow(item_code="GLOCK-19", confirmed_serial="", woo_line_id="7", unit_index=0):
@@ -51,8 +52,8 @@ class TestListPendingWebOrders(FrappeTestCase):
 		doc = MagicMock()
 		doc.serials = [_srow(confirmed_serial="")]
 		with patch("frappe.only_for"), \
-			 patch("frappe.get_all", return_value=orders), \
-			 patch("frappe.get_doc", return_value=doc), \
+			 answer_only("frappe.get_all", doctype_is("Distributor Order", "Woo Online Order"), return_value=orders), \
+			 answer_only("frappe.get_doc", doctype_is("FFL Disposition", "Woo Online Order"), return_value=doc), \
 			 patch("ffl_woo_sync.woocommerce.fulfillment.nowdate", return_value="2026-06-19"):
 			rows = list_pending_web_orders()
 		self.assertEqual(len(rows), 1)
@@ -72,9 +73,9 @@ class TestListPendingWebOrders(FrappeTestCase):
 		doc = MagicMock()
 		doc.serials = [_srow(confirmed_serial="SN-1")]
 		with patch("frappe.only_for"), \
-			 patch("frappe.get_all", return_value=orders), \
-			 patch("frappe.get_doc", return_value=doc), \
-			 patch("frappe.db.get_value", return_value="2099-12-31"), \
+			 answer_only("frappe.get_all", doctype_is("Distributor Order", "Woo Online Order"), return_value=orders), \
+			 answer_only("frappe.get_doc", doctype_is("FFL Disposition", "Woo Online Order"), return_value=doc), \
+			 answer_only("frappe.db.get_value", doctype_is("ATF FFL Record", "Item", "Serial No", "Warehouse"), return_value="2099-12-31"), \
 			 patch("ffl_woo_sync.woocommerce.fulfillment.is_antique_item",
 				   return_value=False), \
 			 patch("ffl_woo_sync.woocommerce.fulfillment.nowdate", return_value="2026-06-19"):
@@ -96,9 +97,9 @@ class TestListPendingWebOrders(FrappeTestCase):
 		doc = MagicMock()
 		doc.serials = [_srow(confirmed_serial="SN-D")]
 		with patch("frappe.only_for"), \
-			 patch("frappe.get_all", return_value=orders), \
-			 patch("frappe.get_doc", return_value=doc), \
-			 patch("frappe.db.get_value", return_value="2099-12-31"), \
+			 answer_only("frappe.get_all", doctype_is("Distributor Order", "Woo Online Order"), return_value=orders), \
+			 answer_only("frappe.get_doc", doctype_is("FFL Disposition", "Woo Online Order"), return_value=doc), \
+			 answer_only("frappe.db.get_value", doctype_is("ATF FFL Record", "Item", "Serial No", "Warehouse"), return_value="2099-12-31"), \
 			 patch("ffl_woo_sync.woocommerce.fulfillment.is_antique_item",
 				   return_value=False), \
 			 patch("ffl_woo_sync.woocommerce.fulfillment.nowdate", return_value="2026-06-19"):
@@ -122,8 +123,8 @@ class TestListPendingWebOrders(FrappeTestCase):
 		doc.serials = [_srow(confirmed_serial="U484472")]
 		msgs_before = len(frappe.message_log)
 		with patch("frappe.only_for"), \
-			 patch("frappe.get_all", return_value=orders), \
-			 patch("frappe.get_doc", return_value=doc), \
+			 answer_only("frappe.get_all", doctype_is("Distributor Order", "Woo Online Order"), return_value=orders), \
+			 answer_only("frappe.get_doc", doctype_is("FFL Disposition", "Woo Online Order"), return_value=doc), \
 			 patch("ffl_woo_sync.woocommerce.fulfillment.nowdate", return_value="2026-06-23"):
 			rows = list_pending_web_orders()
 		self.assertEqual(len(rows), 1)
@@ -161,9 +162,9 @@ class TestListPendingWebOrders(FrappeTestCase):
 		doc = MagicMock()
 		doc.serials = [_srow(confirmed_serial="SN-UP")]
 		with patch("frappe.only_for"), \
-			 patch("frappe.get_all", return_value=orders), \
-			 patch("frappe.get_doc", return_value=doc), \
-			 patch("frappe.db.get_value", return_value="2099-12-31"), \
+			 answer_only("frappe.get_all", doctype_is("Distributor Order", "Woo Online Order"), return_value=orders), \
+			 answer_only("frappe.get_doc", doctype_is("FFL Disposition", "Woo Online Order"), return_value=doc), \
+			 answer_only("frappe.db.get_value", doctype_is("ATF FFL Record", "Item", "Serial No", "Warehouse"), return_value="2099-12-31"), \
 			 patch("ffl_woo_sync.woocommerce.fulfillment.is_antique_item",
 				   return_value=False), \
 			 patch("ffl_woo_sync.woocommerce.fulfillment.nowdate", return_value="2026-07-01"):
@@ -184,9 +185,9 @@ class TestListPendingWebOrders(FrappeTestCase):
 		doc = MagicMock()
 		doc.serials = [_srow(confirmed_serial="SN-CX")]
 		with patch("frappe.only_for"), \
-			 patch("frappe.get_all", return_value=orders), \
-			 patch("frappe.get_doc", return_value=doc), \
-			 patch("frappe.db.get_value", return_value="2099-12-31"), \
+			 answer_only("frappe.get_all", doctype_is("Distributor Order", "Woo Online Order"), return_value=orders), \
+			 answer_only("frappe.get_doc", doctype_is("FFL Disposition", "Woo Online Order"), return_value=doc), \
+			 answer_only("frappe.db.get_value", doctype_is("ATF FFL Record", "Item", "Serial No", "Warehouse"), return_value="2099-12-31"), \
 			 patch("ffl_woo_sync.woocommerce.fulfillment.is_antique_item",
 				   return_value=False), \
 			 patch("ffl_woo_sync.woocommerce.fulfillment.nowdate", return_value="2026-07-01"):
@@ -205,9 +206,9 @@ class TestListPendingWebOrders(FrappeTestCase):
 		doc = MagicMock()
 		doc.serials = [_srow(confirmed_serial="SN-PR")]
 		with patch("frappe.only_for"), \
-			 patch("frappe.get_all", return_value=orders), \
-			 patch("frappe.get_doc", return_value=doc), \
-			 patch("frappe.db.get_value", return_value="2099-12-31"), \
+			 answer_only("frappe.get_all", doctype_is("Distributor Order", "Woo Online Order"), return_value=orders), \
+			 answer_only("frappe.get_doc", doctype_is("FFL Disposition", "Woo Online Order"), return_value=doc), \
+			 answer_only("frappe.db.get_value", doctype_is("ATF FFL Record", "Item", "Serial No", "Warehouse"), return_value="2099-12-31"), \
 			 patch("ffl_woo_sync.woocommerce.fulfillment.is_antique_item",
 				   return_value=False), \
 			 patch("ffl_woo_sync.woocommerce.fulfillment.nowdate", return_value="2026-07-01"):
@@ -237,8 +238,8 @@ class TestPendingWebOrderDistributorLegs(FrappeTestCase):
 			return [frappe._dict(d) for d in dos] if doctype == "Distributor Order" else orders
 
 		with patch("frappe.only_for"), \
-			 patch("frappe.get_all", side_effect=get_all), \
-			 patch("frappe.get_doc", return_value=doc), \
+			 answer_only("frappe.get_all", doctype_is("Distributor Order", "Woo Online Order"), side_effect=get_all), \
+			 answer_only("frappe.get_doc", doctype_is("FFL Disposition", "Woo Online Order"), return_value=doc), \
 			 patch("ffl_woo_sync.woocommerce.fulfillment.is_antique_item", return_value=antique), \
 			 patch("ffl_woo_sync.woocommerce.fulfillment.nowdate", return_value="2026-10-10"):
 			return list_pending_web_orders()
@@ -393,7 +394,7 @@ class TestDisposeWebOrder(FrappeTestCase):
 			if doctype == "Warehouse":
 				return "Test Store A LLC"
 			return None
-		return patch("frappe.db.get_value", side_effect=_gv)
+		return answer_only("frappe.db.get_value", doctype_is("ATF FFL Record", "Item", "Serial No", "Warehouse"), side_effect=_gv)
 
 	def test_delist_disposed_branches_per_serial_vs_item_level(self):
 		"""Dispose-time delist: a per-serial firearm delists its own product; an
@@ -409,7 +410,7 @@ class TestDisposeWebOrder(FrappeTestCase):
 			return None
 
 		calls = []
-		with patch("frappe.db.get_value", side_effect=_gv), \
+		with answer_only("frappe.db.get_value", doctype_is("ATF FFL Record", "Item", "Serial No", "Warehouse"), side_effect=_gv), \
 			 patch("frappe.enqueue",
 				   side_effect=lambda path, **k: calls.append(
 					   (path.split(".")[-1], k.get("serial_no"), k.get("item_code")))):
@@ -433,8 +434,8 @@ class TestDisposeWebOrder(FrappeTestCase):
 			return order
 
 		with patch("frappe.only_for"), \
-			 patch("frappe.get_doc", side_effect=_get_doc), \
-			 patch("frappe.db.exists", return_value=None), \
+			 answer_only("frappe.get_doc", doctype_is("FFL Disposition", "Woo Online Order"), side_effect=_get_doc), \
+			 answer_only("frappe.db.exists", doctype_is("FFL Disposition"), return_value=None), \
 			 self._patch_company(), \
 			 patch("frappe.db.set_value") as mock_sv, \
 			 patch("ffl_woo_sync.woocommerce.fulfillment.now_datetime",
@@ -476,8 +477,8 @@ class TestDisposeWebOrder(FrappeTestCase):
 			return order
 
 		with patch("frappe.only_for"), \
-			 patch("frappe.get_doc", side_effect=_get_doc), \
-			 patch("frappe.db.exists", return_value=None), \
+			 answer_only("frappe.get_doc", doctype_is("FFL Disposition", "Woo Online Order"), side_effect=_get_doc), \
+			 answer_only("frappe.db.exists", doctype_is("FFL Disposition"), return_value=None), \
 			 self._patch_company(), \
 			 patch("frappe.db.set_value"), \
 			 patch("ffl_woo_sync.woocommerce.fulfillment.now_datetime",
@@ -497,8 +498,8 @@ class TestDisposeWebOrder(FrappeTestCase):
 			return disp if isinstance(arg, dict) else order
 
 		with patch("frappe.only_for"), \
-			 patch("frappe.get_doc", side_effect=_get_doc), \
-			 patch("frappe.db.exists", return_value="DISP-2026-00001"), \
+			 answer_only("frappe.get_doc", doctype_is("FFL Disposition", "Woo Online Order"), side_effect=_get_doc), \
+			 answer_only("frappe.db.exists", doctype_is("FFL Disposition"), return_value="DISP-2026-00001"), \
 			 self._patch_company(), \
 			 patch("frappe.db.set_value"), \
 			 patch("ffl_woo_sync.woocommerce.fulfillment._resolve_and_validate_ffl",
@@ -512,7 +513,7 @@ class TestDisposeWebOrder(FrappeTestCase):
 		from ffl_woo_sync.woocommerce.fulfillment import dispose_web_order
 		order = _woo_order(serials=[_srow(confirmed_serial="")])
 		with patch("frappe.only_for"), \
-			 patch("frappe.get_doc", return_value=order):
+			 answer_only("frappe.get_doc", doctype_is("FFL Disposition", "Woo Online Order"), return_value=order):
 			with self.assertRaises(frappe.ValidationError):
 				dispose_web_order("WOO-ORD-00001")
 
@@ -524,7 +525,7 @@ class TestDisposeWebOrder(FrappeTestCase):
 			_srow(confirmed_serial="", woo_line_id="7", unit_index=1),
 		])
 		with patch("frappe.only_for"), \
-			 patch("frappe.get_doc", return_value=order):
+			 answer_only("frappe.get_doc", doctype_is("FFL Disposition", "Woo Online Order"), return_value=order):
 			with self.assertRaises(frappe.ValidationError):
 				dispose_web_order("WOO-ORD-00001")
 
@@ -532,7 +533,7 @@ class TestDisposeWebOrder(FrappeTestCase):
 		from ffl_woo_sync.woocommerce.fulfillment import dispose_web_order
 		order = _woo_order(status="Transferred", serials=[_srow(confirmed_serial="SN-1")])
 		with patch("frappe.only_for"), \
-			 patch("frappe.get_doc", return_value=order):
+			 answer_only("frappe.get_doc", doctype_is("FFL Disposition", "Woo Online Order"), return_value=order):
 			with self.assertRaises(frappe.ValidationError):
 				dispose_web_order("WOO-ORD-00001")
 
@@ -542,6 +543,6 @@ class TestDisposeWebOrder(FrappeTestCase):
 		from ffl_woo_sync.woocommerce.fulfillment import dispose_web_order
 		order = _woo_order(woo_status="pending", serials=[_srow(confirmed_serial="SN-1")])
 		with patch("frappe.only_for"), \
-			 patch("frappe.get_doc", return_value=order):
+			 answer_only("frappe.get_doc", doctype_is("FFL Disposition", "Woo Online Order"), return_value=order):
 			with self.assertRaises(frappe.ValidationError):
 				dispose_web_order("WOO-ORD-00001")

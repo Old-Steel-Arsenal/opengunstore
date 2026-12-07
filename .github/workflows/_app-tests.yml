@@ -18,7 +18,7 @@ on:
         # >1 splits the modules across that many cloned sites of this bench and
         # runs them at once (scripts/ci/parallel_tests.py): balanced by the last
         # run's per-module time, a failed module re-run once alone (pass = FLAKY,
-        # reported, not fatal). 1 = the plain serial `bench run-tests` loop.
+        # fatal unless scripts/ci/known_flaky.txt lists it). 1 = the plain serial `bench run-tests` loop.
         # A GitHub-hosted runner caps it to its cores (4).
         description: "Parallel test workers per job (1 = serial)"
         type: number

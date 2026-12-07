@@ -35,6 +35,7 @@ from unittest.mock import MagicMock, patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
+from ffl_core.tests.narrow_stubs import answer_only, doctype_is
 
 WEBHOOK = "ffl_woo_sync.woocommerce.webhook"
 POOL = "QA-XIF-POOL"          # per-gun-priced pool
@@ -137,7 +138,7 @@ class TestApplyDealerSerialCrossItem(FrappeTestCase):
 		path stubbed, and hand back (changed, row, enqueue mock)."""
 		from ffl_woo_sync.woocommerce.webhook import _apply_dealer_serial
 		row = row if row is not None else _srow()
-		with patch("frappe.db.get_value", return_value=sn), \
+		with answer_only("frappe.db.get_value", doctype_is("Serial No", "Woo Online Order"), return_value=sn), \
 			 patch(f"{WEBHOOK}._sells_through", return_value=sells_through), \
 			 patch(f"{WEBHOOK}._suggest_instock_serial", return_value=None), \
 			 patch(f"{WEBHOOK}._queue_wc_order_note"), \
@@ -229,7 +230,7 @@ class TestApplyDealerSerialCrossItem(FrappeTestCase):
 		order and re-post the WooCommerce note for no new information."""
 		from ffl_woo_sync.woocommerce.webhook import _apply_dealer_serial
 		row = _srow()
-		with patch("frappe.db.get_value", return_value=_sn(item_code=POOL)), \
+		with answer_only("frappe.db.get_value", doctype_is("Serial No", "Woo Online Order"), return_value=_sn(item_code=POOL)), \
 			 patch(f"{WEBHOOK}._sells_through", return_value=LISTING), \
 			 patch(f"{WEBHOOK}._queue_wc_order_note"), \
 			 patch(f"{WEBHOOK}._log_error"), \
@@ -244,7 +245,7 @@ class TestApplyDealerSerialCrossItem(FrappeTestCase):
 		"""The common path must not pay for this feature — and an extra read here
 		would shift every ordered-mock sequence in the existing suite."""
 		from ffl_woo_sync.woocommerce.webhook import _apply_dealer_serial
-		with patch("frappe.db.get_value", return_value=_sn(item_code=LISTING)), \
+		with answer_only("frappe.db.get_value", doctype_is("Serial No", "Woo Online Order"), return_value=_sn(item_code=LISTING)), \
 			 patch(f"{WEBHOOK}._sells_through") as sells_through, \
 			 patch(f"{WEBHOOK}._reserve_serial"), \
 			 patch(f"{WEBHOOK}._enqueue_serial_or_item_push"):
@@ -301,10 +302,10 @@ class TestRebucketAndApplySerialTask(FrappeTestCase):
 		# Two reads, in order: the order's status, then where the gun is filed now.
 		with patch("frappe.get_attr", return_value=reassign), \
 			 patch("frappe.set_user"), \
-			 patch("frappe.db.get_value",
+			 answer_only("frappe.db.get_value", doctype_is("Serial No", "Woo Online Order"),
 				 side_effect=[order_status, current_item]), \
 			 patch("frappe.db.set_value") as set_value, \
-			 patch("frappe.get_doc", return_value=order), \
+			 answer_only("frappe.get_doc", doctype_is("Woo Online Order"), return_value=order), \
 			 patch(f"{WEBHOOK}._apply_serials_from_woo", return_value=applied) as apply_, \
 			 patch("frappe.log_error") as log_error, \
 			 patch("frappe.db.rollback") as rollback:

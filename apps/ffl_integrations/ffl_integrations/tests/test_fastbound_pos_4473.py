@@ -2097,10 +2097,18 @@ class ConcurrentDispositionBooking(FrappeTestCase):
 			lock_records.append((threading.get_ident(), got))
 			return got
 
+		def _request_commit():
+			# Each worker stands for a separate request, where ffl_core.utils.commit is a real
+			# commit. Here it is not: `frappe.in_test` is process-wide and frappe.init copies it into
+			# every thread's flags, so the winner would release the lock with its row uncommitted
+			# and the loser's re-check would race the commit _worker issues after returning.
+			frappe.db.commit()
+
 		t1 = threading.Thread(target=_worker)
 		t2 = threading.Thread(target=_worker)
 		try:
-			with patch.object(disposition_lock, "_get_lock", _recording_get_lock):
+			with patch.object(disposition_lock, "_get_lock", _recording_get_lock), \
+					patch.object(disposition_lock, "safe_commit", _request_commit):
 				t1.start()
 				t2.start()
 				t1.join()
