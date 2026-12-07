@@ -9,7 +9,7 @@ the AI assistant acting for a user), so two ToDo hooks cover them all:
   assignment: stamped again, the acknowledgement cleared. Any other save keeps both fields as
   stored — a client cannot set them; the time is written only by :func:`acknowledge`.
 * :func:`announce` (on_update) tells the person's open desk tabs (realtime) to look again, and
-  their open CRM lists of a lead or deal to load again (``crm.assignments.refresh_lists``).
+  their open CRM lists of a lead or deal to load again (``crm.interface.refresh_lists``).
 
 The desk (``public/js/assignment_notice.js``) gets the list in the boot (:func:`extend_bootinfo`)
 and from :func:`pending`; one button acknowledges everything listed (:func:`acknowledge`), which
@@ -116,7 +116,7 @@ def announce(doc, method=None) -> None:
 	if doc.flags.pop("ffl_ack_announce", False):
 		frappe.publish_realtime(EVENT, user=doc.allocated_to, after_commit=True)
 	if doc.flags.pop("ffl_assigned", False) and doc.status == "Open" and doc.allocated_to:
-		from ffl_core.crm.assignments import refresh_lists
+		from ffl_core.crm.interface import refresh_lists
 
 		refresh_lists(doc.reference_type, doc.allocated_to)
 
