@@ -7,6 +7,7 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 
 from ffl_core import alerts
+from ffl_core.tests.narrow_stubs import answer_only, doctype_is
 
 
 class TestAlertOnce(FrappeTestCase):
@@ -94,17 +95,26 @@ class TestAssignFailureIsContained(FrappeTestCase):
 		self.assertEqual(log.call_count, 2)   # the alert itself, then the assign failure
 
 
+def _stubbed(*, setting=None, by_role=(), enabled=None):
+	"""FFL Settings → Alert Assignees, the Has Role lookup and User.enabled answered; every other
+	read (the Meta Frappe builds when an earlier test cleared the caches) goes to the database."""
+	return (answer_only("frappe.db.get_single_value", doctype_is("FFL Settings"), return_value=setting),
+		answer_only("frappe.get_all", doctype_is("Has Role"), return_value=list(by_role)),
+		answer_only("frappe.db.get_value", doctype_is("User"),
+			side_effect=lambda dt, name, field: (enabled or {}).get(name)))
+
+
 class TestAlertAssignees(FrappeTestCase):
 
 	def test_excludes_administrator_and_disabled_users(self):
-		with patch("frappe.get_all", return_value=["Administrator", "mgr@x", "off@x"]), \
-			 patch("frappe.db.get_value",
-				side_effect=lambda dt, name, field: 0 if name == "off@x" else 1):
+		single, role_lookup, user = _stubbed(by_role=["Administrator", "mgr@x", "off@x"],
+			enabled={"mgr@x": 1, "off@x": 0})
+		with single, role_lookup, user:
 			self.assertEqual(alerts.alert_assignees(), ["mgr@x"])
 
 	def test_guest_is_excluded_too(self):
-		with patch("frappe.get_all", return_value=["Guest", "mgr@x"]), \
-			 patch("frappe.db.get_value", return_value=1):
+		single, role_lookup, user = _stubbed(by_role=["Guest", "mgr@x"], enabled={"mgr@x": 1})
+		with single, role_lookup, user:
 			self.assertEqual(alerts.alert_assignees(), ["mgr@x"])
 
 
@@ -113,11 +123,9 @@ class TestAlertAssigneesSetting(FrappeTestCase):
 
 	def _assignees(self, setting, *, roles=alerts.ALERT_ROLES, by_role=("mgr@x", "svc@x")):
 		enabled = {"me@x": 1, "lance@x": 1, "mgr@x": 1, "svc@x": 1, "off@x": 0}
-		with patch("frappe.db.get_single_value", return_value=setting), \
-			 patch("frappe.get_all", return_value=list(by_role)) as role_lookup, \
-			 patch("frappe.db.get_value",
-				side_effect=lambda dt, name, field: enabled.get(name)):
-			return alerts.alert_assignees(roles), role_lookup
+		single, role_lookup, user = _stubbed(setting=setting, by_role=by_role, enabled=enabled)
+		with single, role_lookup as lookup, user:
+			return alerts.alert_assignees(roles), lookup
 
 	def test_named_users_replace_the_role_lookup(self):
 		out, role_lookup = self._assignees("me@x,\n lance@x ")
@@ -144,10 +152,9 @@ class TestAlertAssigneesSetting(FrappeTestCase):
 		role_lookup.assert_called_once()
 
 	def test_alert_once_assigns_the_named_users(self):
+		single, role_lookup, user = _stubbed(setting="me@x", enabled={"me@x": 1})
 		with patch("frappe.db.exists", return_value=False), \
-			 patch("frappe.log_error"), \
-			 patch("frappe.db.get_single_value", return_value="me@x"), \
-			 patch("frappe.db.get_value", return_value=1), \
+			 patch("frappe.log_error"), single, role_lookup, user, \
 			 patch("frappe.desk.form.assign_to.add") as add:
 			alerts.alert_once("POS Invoice", "PI-1", title="t", message="m", description="d")
 		self.assertEqual(add.call_args.args[0]["assign_to"], ["me@x"])
