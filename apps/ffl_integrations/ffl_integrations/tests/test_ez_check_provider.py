@@ -49,6 +49,15 @@ class ScraperParser(FrappeTestCase):
 			ffl_number="9-99-999-99-9X-99999", today=date(2026, 5, 4))
 		self.assertEqual(result.status, "NotFound")
 
+	def test_a_label_or_value_wrapped_in_the_source_reads_the_same(self):
+		html = (_fixture("ez_check_verified.html")
+			.replace("Premise Address:", "Premise\n      Address:")
+			.replace("123 MAIN ST,", "123 MAIN\n      ST,"))
+		result = ATFFormScraperProvider._parse(html,
+			ffl_number="1-99-888-01-XX-12345", today=date(2026, 5, 4))
+		self.assertEqual(result.address, "123 MAIN ST, ANYTOWN, TX 75001")
+		self.assertEqual(result.expiry_date, date(2028, 12, 31))
+
 	def test_parse_page_without_fields_or_marker_raises(self):
 		"""A maintenance or blocking page served as 200 is not a verdict on the FFL."""
 		with self.assertRaises(ValueError):

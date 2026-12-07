@@ -21267,11 +21267,11 @@
           "ffl_integrations"
         ],
         "summary": "The site's capabilities, for desk pages that refresh without a reload.",
-        "description": "**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\n**Permissions:** Any signed-in user (it names features, no data).\n\nSource: `apps/ffl_integrations/ffl_integrations/data_service/__init__.py:218`",
+        "description": "**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\n**Permissions:** Any signed-in user (it names features, no data).\n\nSource: `apps/ffl_integrations/ffl_integrations/data_service/__init__.py:209`",
         "operationId": "ffl_integrations.data_service.get_capabilities",
         "responses": {
           "200": {
-            "description": "{catalog: \"data_service\"|\"local\"|\"off\", category_tree: \"data_service\"|\"off\", ffl_national_search: \"data_service\"|\"not_chosen\"|\"off\", extension_updates: \"data_service\"|\"off\", ai: \"connected\"|\"off\"} — any of them \"unknown\" when its settings could not be read; the same dict as ``frappe.boot.ffl_capabilities``.",
+            "description": "{catalog: \"data_service\"|\"local\"|\"off\", category_tree: \"data_service\"|\"off\", ffl_national_search: \"data_service\"|\"off\", extension_updates: \"data_service\"|\"off\", ai: \"connected\"|\"off\"} — any of them \"unknown\" when its settings could not be read; the same dict as ``frappe.boot.ffl_capabilities``.",
             "content": {
               "application/json": {
                 "schema": {

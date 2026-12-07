@@ -12,8 +12,8 @@ Source: `apps/ffl_integrations/ffl_integrations/data_service/__init__.py` · 1 e
 
 The site's capabilities, for desk pages that refresh without a reload.
 
-**Returns:** {catalog: "data_service"|"local"|"off", category_tree: "data_service"|"off", ffl_national_search: "data_service"|"not_chosen"|"off", extension_updates: "data_service"|"off", ai: "connected"|"off"} — any of them "unknown" when its settings could not be read; the same dict as ``frappe.boot.ffl_capabilities``.
+**Returns:** {catalog: "data_service"|"local"|"off", category_tree: "data_service"|"off", ffl_national_search: "data_service"|"off", extension_updates: "data_service"|"off", ai: "connected"|"off"} — any of them "unknown" when its settings could not be read; the same dict as ``frappe.boot.ffl_capabilities``.
 
 **Permissions:** Any signed-in user (it names features, no data).
 
-<sub>`apps/ffl_integrations/ffl_integrations/data_service/__init__.py:218`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/data_service/__init__.py:209`</sub>
