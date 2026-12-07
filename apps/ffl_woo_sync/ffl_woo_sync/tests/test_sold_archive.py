@@ -29,6 +29,7 @@ from unittest.mock import MagicMock, patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
+from ffl_core.tests.narrow_stubs import answer_only, doctype_is
 from ffl_woo_sync.woocommerce import mapping, sync
 
 _FAKE_NOW = "2026-07-18 09:30:00"
@@ -48,6 +49,14 @@ def _make_client():
 def _meta_map(payload: dict) -> dict:
     """``payload["meta_data"]`` → ``{key: value}`` for readable assertions."""
     return {m["key"]: m["value"] for m in (payload.get("meta_data") or [])}
+
+
+def _serial_and_item(serial, item):
+    """`frappe.get_doc` answering the Serial No and its Item only. The payload reads the clock
+    (counter holds), and on a cold cache that loads System Settings through get_doc too."""
+    by_doctype = {"Serial No": serial, "Item": item}
+    return answer_only("frappe.get_doc", doctype_is(*by_doctype),
+        side_effect=lambda doctype, *args, **kwargs: by_doctype[doctype])
 
 
 def setUpModule():
@@ -321,7 +330,7 @@ class TestSoldAwarePayload(FrappeTestCase):
         return item
 
     def _payload(self, serial, item, site="retail"):
-        with patch("frappe.get_doc", side_effect=[serial, item]):
+        with _serial_and_item(serial, item):
             return mapping.serial_to_product_payload(serial.name, site=site)
 
     def test_sold_serial_repush_stays_publish_at_zero_stock(self):
@@ -400,7 +409,7 @@ class TestRelistClearsSoldState(FrappeTestCase):
         (WC upsert semantics mean omitting them would LEAVE them)."""
         serial = self._mock_serial(status="Active", sell_price=899.0,
                                    woo_reserved=0, woo_sold_archived=1)
-        with patch("frappe.get_doc", side_effect=[serial, self._mock_item()]):
+        with _serial_and_item(serial, self._mock_item()):
             payload = mapping.serial_to_product_payload("SN-BACK")
         meta = _meta_map(payload)
         self.assertEqual(meta["_osa_sold_at"], "")
@@ -417,7 +426,7 @@ class TestRelistClearsSoldState(FrappeTestCase):
         down rather than left implicit."""
         serial = self._mock_serial(status="Active", sell_price=1299.0,
                                    woo_reserved=0, woo_sold_archived=1)
-        with patch("frappe.get_doc", side_effect=[serial, self._mock_item()]):
+        with _serial_and_item(serial, self._mock_item()):
             payload = mapping.serial_to_product_payload("SN-BACK")
         meta = _meta_map(payload)
         self.assertEqual(payload["status"], "publish")
@@ -493,7 +502,7 @@ def _matches(row: dict, filters: dict | None, or_filters: dict | None = None) ->
 
 
 def _gv_factory(**values):
-    """``frappe.db.get_value`` side effect: field name → canned value.
+    """``frappe.db.get_value`` side effect for the Serial No: field name → canned value.
 
     Handles both the scalar form (``get_value(dt, name, "field")``) and the
     list form (``get_value(dt, name, [...], as_dict=True)``).
@@ -504,8 +513,12 @@ def _gv_factory(**values):
     logic under test is reached.
     """
     values.setdefault("sell_price", 1200)
+    real = frappe.db.get_value  # Frappe reads DocType rows through it when it builds a Meta
 
-    def _gv(doctype, name, field, *args, **kwargs):
+    def _gv(doctype, *args, **kwargs):
+        if doctype != "Serial No":
+            return real(doctype, *args, **kwargs)
+        field = args[1] if len(args) > 1 else kwargs.get("fieldname", "name")
         if isinstance(field, (list, tuple)):
             return frappe._dict({f: values.get(f) for f in field})
         return values.get(field)
@@ -1184,7 +1197,7 @@ class TestConsumedIsSold(FrappeTestCase):
         item.description = ""
         item.image_gallery = []
         item.get = lambda f, d=None: None
-        with patch("frappe.get_doc", side_effect=[serial, item]):
+        with _serial_and_item(serial, item):
             payload = mapping.serial_to_product_payload("SN-WEB")
         self.assertEqual(payload["status"], "publish")
         self.assertEqual(payload["stock_quantity"], 0)

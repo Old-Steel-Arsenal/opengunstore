@@ -137,9 +137,19 @@ class Totals(unittest.TestCase):
 		first = [self.worker(run=10, failures={"a": 2}), self.worker(run=5, errors={"b": 1, "c": 3})]
 		self.assertEqual(pt.totals(first, []), (15, 2, 4))
 
-	def test_a_flaky_module_is_not_counted_as_failing(self):
+	def test_an_excused_module_is_not_counted_as_failing(self):
 		first = [self.worker(failures={"a": 2}, errors={"a": 1, "b": 1})]
 		self.assertEqual(pt.totals(first, ["a"]), (10, 0, 1))
+
+	def test_an_unlisted_flaky_module_counts_as_failing(self):
+		# main() passes only verdict's listed `flaky`, never `unlisted`, as excused.
+		first = [self.worker(failures={"a": 2}, errors={"b": 1}), self.worker(failures={"c": 1})]
+		reruns = {m: {"tests_run": 3} for m in ("a", "b", "c")}
+		for r, failed in zip(first, (["a", "b"], ["c"])):
+			r["failed_modules"] = failed
+		_, flaky, unlisted, _, _ = pt.verdict(first, reruns, known={"b": "https://x/1"})
+		self.assertEqual((flaky, unlisted), (["b"], ["a", "c"]))
+		self.assertEqual(pt.totals(first, flaky), (20, 3, 0))
 
 	def test_a_crashed_worker_is_one_error(self):
 		self.assertEqual(pt.totals([self.worker(run=0, crash="ImportError")], []), (0, 0, 1))
@@ -149,38 +159,75 @@ class Totals(unittest.TestCase):
 
 
 class Verdict(unittest.TestCase):
+	KNOWN = {"m": "https://github.com/o/r/issues/1"}
+
 	def worker(self, failed=(), run=10, crash=None, site="s"):
 		return {"site": site, "tests_run": run, "failed_modules": list(failed), "crash": crash}
 
 	def test_green(self):
-		self.assertEqual(pt.verdict([self.worker(), self.worker()], {}), (True, [], [], []))
+		self.assertEqual(pt.verdict([self.worker(), self.worker()], {}), (True, [], [], [], []))
 
-	def test_a_module_that_passes_alone_is_flaky_not_fatal(self):
-		ok, flaky, broken, _ = pt.verdict([self.worker(failed=["m"])], {"m": self.worker()})
-		self.assertEqual((ok, flaky, broken), (True, ["m"], []))
+	def test_a_listed_module_that_passes_alone_is_flaky_not_fatal(self):
+		ok, flaky, unlisted, broken, _ = pt.verdict([self.worker(failed=["m"])], {"m": self.worker()}, self.KNOWN)
+		self.assertEqual((ok, flaky, unlisted, broken), (True, ["m"], [], []))
+
+	def test_an_unlisted_module_that_passes_alone_fails_the_run(self):
+		ok, flaky, unlisted, broken, _ = pt.verdict([self.worker(failed=["m"])], {"m": self.worker()})
+		self.assertEqual((ok, flaky, unlisted, broken), (False, [], ["m"], []))
+
+	def test_listed_and_unlisted_together_fail_the_run_and_keep_them_apart(self):
+		first = [self.worker(failed=["m"]), self.worker(failed=["n"])]
+		ok, flaky, unlisted, broken, _ = pt.verdict(first, {"m": self.worker(), "n": self.worker()}, self.KNOWN)
+		self.assertEqual((ok, flaky, unlisted, broken), (False, ["m"], ["n"], []))
+
+	def test_a_listed_module_that_passes_first_time_is_fine(self):
+		self.assertEqual(pt.verdict([self.worker()], {}, self.KNOWN), (True, [], [], [], []))
+
+	def test_a_listed_module_that_fails_again_is_fatal(self):
+		ok, flaky, unlisted, broken, _ = pt.verdict([self.worker(failed=["m"])], {"m": self.worker(failed=["m"])}, self.KNOWN)
+		self.assertEqual((ok, flaky, unlisted, broken), (False, [], [], ["m"]))
 
 	def test_a_module_that_fails_again_is_fatal(self):
-		ok, flaky, broken, _ = pt.verdict([self.worker(failed=["m"])], {"m": self.worker(failed=["m"])})
-		self.assertEqual((ok, flaky, broken), (False, [], ["m"]))
+		ok, flaky, unlisted, broken, _ = pt.verdict([self.worker(failed=["m"])], {"m": self.worker(failed=["m"])})
+		self.assertEqual((ok, flaky, unlisted, broken), (False, [], [], ["m"]))
 
 	def test_a_rerun_that_ran_nothing_does_not_count_as_a_pass(self):
-		ok, _, broken, _ = pt.verdict([self.worker(failed=["m"])], {"m": self.worker(run=0)})
+		ok, _, _, broken, _ = pt.verdict([self.worker(failed=["m"])], {"m": self.worker(run=0)}, self.KNOWN)
 		self.assertEqual((ok, broken), (False, ["m"]))
 
 	def test_a_crashed_worker_fails_the_run(self):
-		ok, _, _, notes = pt.verdict([self.worker(crash="ImportError"), self.worker()], {})
+		ok, _, _, _, notes = pt.verdict([self.worker(crash="ImportError"), self.worker()], {})
 		self.assertFalse(ok)
 		self.assertIn("crashed", notes[0])
 
 	def test_zero_tests_is_red(self):
-		ok, _, _, notes = pt.verdict([self.worker(run=0), self.worker(run=0)], {})
+		ok, _, _, _, notes = pt.verdict([self.worker(run=0), self.worker(run=0)], {})
 		self.assertEqual((ok, notes), (False, ["no tests ran at all"]))
 
 	def test_many_failures_are_not_re_run(self):
 		failed = [f"m{i}" for i in range(pt.RERUN_LIMIT + 1)]
-		ok, flaky, broken, notes = pt.verdict([self.worker(failed=failed)], {})
-		self.assertEqual((ok, flaky, broken), (False, [], failed))
+		ok, flaky, unlisted, broken, notes = pt.verdict([self.worker(failed=failed)], {}, self.KNOWN)
+		self.assertEqual((ok, flaky, unlisted, broken), (False, [], [], failed))
 		self.assertIn("not flakiness", notes[0])
+
+
+class KnownFlaky(unittest.TestCase):
+	def test_modules_and_links_with_comments_and_blank_lines(self):
+		text = "# header\n\na.tests.test_x  https://github.com/o/r/issues/7   # races the clock\n" \
+			"b.tests.test_y https://github.com/o/r/issues/8\n"
+		self.assertEqual(pt.parse_known_flaky(text), {
+			"a.tests.test_x": "https://github.com/o/r/issues/7",
+			"b.tests.test_y": "https://github.com/o/r/issues/8",
+		})
+
+	def test_an_entry_without_an_issue_link_is_refused(self):
+		for line in ("a.tests.test_x", "a.tests.test_x see issue 7", "a.tests.test_x issues/7"):
+			with self.subTest(line=line), self.assertRaises(SystemExit) as caught:
+				pt.parse_known_flaky(f"# ok\n{line}\n")
+			self.assertIn("line 2", str(caught.exception))
+
+	def test_the_shipped_file_parses(self):
+		pt.parse_known_flaky(pt.KNOWN_FLAKY.read_text())
 
 
 class Attribution(unittest.TestCase):

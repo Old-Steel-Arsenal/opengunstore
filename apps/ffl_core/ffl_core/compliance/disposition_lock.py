@@ -80,9 +80,10 @@ def book_disposition_once(*, dedup_key: str, exists_filters: dict,
 	try:
 		if got:
 			# The winner commits before releasing the lock; reset our MVCC snapshot
-			# (a real commit in prod and in the concurrent-delivery threads; a no-op
-			# inside a single test transaction, where same-transaction reads already
-			# see prior inserts) so this re-check sees that committed row and skips.
+			# (a real commit in prod; a no-op inside a test transaction, where
+			# same-transaction reads already see prior inserts, so the concurrent
+			# booking test makes it real in its threads) so this re-check sees that
+			# committed row and skips.
 			safe_commit()
 		existing = frappe.db.get_value("FFL Disposition", exists_filters, "name")
 		if existing:
