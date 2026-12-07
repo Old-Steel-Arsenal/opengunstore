@@ -31,6 +31,7 @@ from ffl_integrations.integration_gate import (
 	payroc_enabled,
 	payroc_ready,
 )
+from ffl_core.tests.narrow_stubs import answer_only, doctype_is
 
 
 class IntegrationSwitchDefaults(SettingsSandbox, FrappeTestCase):
@@ -166,8 +167,8 @@ class PayrocSwitchedOff(SettingsSandbox, FrappeTestCase):
 			return {"return_against": "PSINV-ORIG",
 				"card_unique_reference": "AUTH-123"}.get(field)
 
-		with patch.object(api.frappe.db, "exists", return_value=True), \
-				patch.object(api.frappe.db, "get_value", side_effect=_get_value), \
+		with answer_only("frappe.db.exists", doctype_is("POS Invoice"), return_value=True), \
+				answer_only("frappe.db.get_value", doctype_is("POS Invoice"), side_effect=_get_value), \
 				patch.object(api, "_charge_rows", return_value=[frappe._dict({
 					"status": "CHARGED", "amount": 100.0, "unique_reference": "AUTH-123"})]), \
 				patch.object(api, "notify_admins") as notify:
@@ -188,8 +189,8 @@ class PayrocSwitchedOff(SettingsSandbox, FrappeTestCase):
 				"card_unique_reference": "AUTH-123",
 				"card_oob_refund_reference": "PORTAL-RF-77"}.get(field)
 
-		with patch.object(api.frappe.db, "exists", return_value=True), \
-				patch.object(api.frappe.db, "get_value", side_effect=_get_value), \
+		with answer_only("frappe.db.exists", doctype_is("POS Invoice"), return_value=True), \
+				answer_only("frappe.db.get_value", doctype_is("POS Invoice"), side_effect=_get_value), \
 				patch.object(api, "_charge_rows", return_value=[frappe._dict({
 					"status": "CHARGED", "amount": 100.0, "unique_reference": "AUTH-123"})]), \
 				patch.object(api, "notify_admins") as notify:
@@ -204,8 +205,8 @@ class PayrocSwitchedOff(SettingsSandbox, FrappeTestCase):
 		def _get_value(doctype, name, field=None, *a, **k):
 			return {"return_against": "PSINV-ORIG2"}.get(field)
 
-		with patch.object(api.frappe.db, "exists", return_value=True), \
-				patch.object(api.frappe.db, "get_value", side_effect=_get_value), \
+		with answer_only("frappe.db.exists", doctype_is("POS Invoice"), return_value=True), \
+				answer_only("frappe.db.get_value", doctype_is("POS Invoice"), side_effect=_get_value), \
 				patch.object(api, "_charge_rows", return_value=[]):
 			self.assertEqual(api.refund_pos_invoice("PSINV-RET2"), {"skip": True})
 
@@ -264,7 +265,7 @@ class FastBoundSwitchedOff(SettingsSandbox, FrappeTestCase):
 		operator unchecked the box must not push either."""
 		from ffl_integrations.fastbound import tasks
 
-		with patch.object(tasks.frappe, "get_doc") as get_doc:
+		with answer_only("frappe.get_doc", doctype_is("POS Invoice")) as get_doc:
 			tasks.push_acquisition_to_fastbound("FFL-ACQ-QUEUED")
 			get_doc.assert_not_called()
 
@@ -275,7 +276,7 @@ class FastBoundSwitchedOff(SettingsSandbox, FrappeTestCase):
 		must never get near it, or intake stops working entirely."""
 		from ffl_integrations.fastbound import tasks
 
-		with patch.object(tasks.frappe, "get_all") as get_all:
+		with answer_only("frappe.get_all", doctype_is("FFL Acquisition")) as get_all:
 			tasks.push_receipt_acquisitions_sync("PREC-DOES-NOT-EXIST")
 			get_all.assert_not_called()
 
@@ -291,7 +292,7 @@ class FastBoundSwitchedOff(SettingsSandbox, FrappeTestCase):
 		every locally-booked record is 'unsynced' forever."""
 		from ffl_integrations.fastbound import tasks
 
-		with patch.object(tasks.frappe, "get_all") as get_all, \
+		with answer_only("frappe.get_all", doctype_is("FFL Acquisition")) as get_all, \
 				patch.object(tasks, "notify_admins") as notify:
 			tasks.reconcile_failed_pushes()
 			tasks.reconcile_failed_deletes()
@@ -304,7 +305,7 @@ class FastBoundSwitchedOff(SettingsSandbox, FrappeTestCase):
 		is about OUR records and matters more to a paper-book store, not less."""
 		from ffl_integrations.fastbound import tasks
 
-		with patch.object(tasks.frappe, "get_all", return_value=[]) as get_all:
+		with answer_only("frappe.get_all", doctype_is("FFL Acquisition"), return_value=[]) as get_all:
 			tasks.alert_stale_trade_in_drafts()
 			get_all.assert_called()
 
@@ -467,7 +468,7 @@ class FastBoundSwitchedOff(SettingsSandbox, FrappeTestCase):
 		from ffl_integrations.fastbound import tasks
 
 		with patch.object(tasks, "FastBoundClient") as client_cls, \
-				patch.object(tasks.frappe, "get_doc") as get_doc:
+				answer_only("frappe.get_doc", doctype_is("POS Invoice")) as get_doc:
 			tasks.delete_acquisition_from_fastbound("FFL-ACQ-Q", "FB-1")
 			tasks.delete_disposition_from_fastbound("FFL-DISP-Q", "FB-2")
 			tasks.push_disposition_to_fastbound("FFL-DISP-Q")
@@ -784,10 +785,10 @@ class OutOfBandRefundConfirmation(SettingsSandbox, FrappeTestCase):
 			return {"return_against": "PSINV-ORIG",
 				"card_unique_reference": "AUTH-123"}.get(field)
 
-		with patch.object(api.frappe.db, "exists", return_value=True), \
-				patch.object(api.frappe.db, "get_value", side_effect=_get_value), \
+		with answer_only("frappe.db.exists", doctype_is("POS Invoice"), return_value=True), \
+				answer_only("frappe.db.get_value", doctype_is("POS Invoice"), side_effect=_get_value), \
 				patch.object(api, "_charge_rows", return_value=[]), \
-				patch.object(api.frappe, "get_doc") as get_doc, \
+				answer_only("frappe.get_doc", doctype_is("POS Invoice")) as get_doc, \
 				patch.object(api.frappe.db, "set_value") as set_value:
 			out = self._confirm()
 		self.assertEqual(out["ok"], True)
@@ -805,7 +806,7 @@ class OutOfBandRefundConfirmation(SettingsSandbox, FrappeTestCase):
 
 		meta = frappe._dict({"is_return": 1, "docstatus": 0,
 			"card_oob_refund_reference": "PORTAL-RF-1"})
-		with patch.object(api.frappe.db, "get_value", return_value=meta):
+		with answer_only("frappe.db.get_value", doctype_is("POS Invoice"), return_value=meta):
 			with self.assertRaises(frappe.ValidationError) as ctx:
 				self._confirm()
 		self.assertIn("already", str(ctx.exception))
@@ -821,8 +822,8 @@ class OutOfBandRefundConfirmation(SettingsSandbox, FrappeTestCase):
 				return meta
 			return {"return_against": "PSINV-ORIG2"}.get(field)
 
-		with patch.object(api.frappe.db, "exists", return_value=True), \
-				patch.object(api.frappe.db, "get_value", side_effect=_get_value), \
+		with answer_only("frappe.db.exists", doctype_is("POS Invoice"), return_value=True), \
+				answer_only("frappe.db.get_value", doctype_is("POS Invoice"), side_effect=_get_value), \
 				patch.object(api, "_charge_rows", return_value=[]):
 			with self.assertRaises(frappe.ValidationError) as ctx:
 				self._confirm()
@@ -833,7 +834,7 @@ class OutOfBandRefundConfirmation(SettingsSandbox, FrappeTestCase):
 
 		meta = frappe._dict({"is_return": 0, "docstatus": 1,
 			"card_oob_refund_reference": ""})
-		with patch.object(api.frappe.db, "get_value", return_value=meta):
+		with answer_only("frappe.db.get_value", doctype_is("POS Invoice"), return_value=meta):
 			with self.assertRaises(frappe.ValidationError) as ctx:
 				self._confirm()
 		self.assertIn("not a return", str(ctx.exception))

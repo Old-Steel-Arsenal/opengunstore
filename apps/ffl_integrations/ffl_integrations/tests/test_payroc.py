@@ -40,6 +40,7 @@ from ffl_integrations.payments.api import (
 from ffl_integrations.payroc.adapter import _order_id
 from ffl_integrations.payments.setup import MODE_OF_PAYMENT_NAME
 from ffl_integrations.tests.site_fixtures import payroc_configured
+from ffl_core.tests.narrow_stubs import answer_only, doctype_is
 
 
 # These tests stand in for a store whose Payroc is configured (the test site holds no key).
@@ -240,8 +241,8 @@ class PayrocApiUnit(FrappeTestCase):
     @patch("ffl_integrations.payments.api._integration_ready", return_value=True)
     @patch("ffl_integrations.payments.api.frappe.db.set_value")
     @patch("ffl_integrations.payroc.adapter.PayrocClient")
-    @patch("ffl_integrations.payments.api.frappe.get_doc")
-    @patch("ffl_integrations.payments.api.frappe.db.exists", return_value=True)
+    @answer_only("ffl_integrations.payments.api.frappe.get_doc", doctype_is("POS Invoice"))
+    @answer_only("ffl_integrations.payments.api.frappe.db.exists", doctype_is("POS Invoice"), return_value=True)
     @patch("ffl_integrations.payments.api._check_perm")
     def test_charge_creates_instruction_decimal_amount(self, _p, _e, gd, cc, sv, _ir, _ar):
         gd.return_value = self._inv()
@@ -293,8 +294,8 @@ class PayrocApiUnit(FrappeTestCase):
     @patch("ffl_integrations.payments.api._integration_ready", return_value=True)
     @patch("ffl_integrations.payments.api.frappe.db.set_value")
     @patch("ffl_integrations.payroc.adapter.PayrocClient")
-    @patch("ffl_integrations.payments.api.frappe.get_doc")
-    @patch("ffl_integrations.payments.api.frappe.db.exists", return_value=True)
+    @answer_only("ffl_integrations.payments.api.frappe.get_doc", doctype_is("POS Invoice"))
+    @answer_only("ffl_integrations.payments.api.frappe.db.exists", doctype_is("POS Invoice"), return_value=True)
     @patch("ffl_integrations.payments.api._check_perm")
     def test_charge_resumes_inflight_no_double_create(self, _p, _e, gd, cc, sv, _ir):
         gd.return_value = self._inv(card_instruction_id="PI-OLD")
@@ -308,8 +309,8 @@ class PayrocApiUnit(FrappeTestCase):
     @patch("ffl_integrations.payments.api._integration_ready", return_value=True)
     @patch("ffl_integrations.payments.api.frappe.db.set_value")
     @patch("ffl_integrations.payroc.adapter.PayrocClient")
-    @patch("ffl_integrations.payments.api.frappe.get_doc")
-    @patch("ffl_integrations.payments.api.frappe.db.exists", return_value=True)
+    @answer_only("ffl_integrations.payments.api.frappe.get_doc", doctype_is("POS Invoice"))
+    @answer_only("ffl_integrations.payments.api.frappe.db.exists", doctype_is("POS Invoice"), return_value=True)
     @patch("ffl_integrations.payments.api._check_perm")
     def test_charge_resume_keeps_an_unknown_state_in_flight(self, _p, _e, gd, cc, sv, _ir):
         """An instruction in a state Payroc does not document may still capture: the
@@ -325,8 +326,8 @@ class PayrocApiUnit(FrappeTestCase):
     @patch("ffl_integrations.payments.api._integration_ready", return_value=True)
     @patch("ffl_integrations.payments.api.frappe.db.set_value")
     @patch("ffl_integrations.payroc.adapter.PayrocClient")
-    @patch("ffl_integrations.payments.api.frappe.get_doc")
-    @patch("ffl_integrations.payments.api.frappe.db.exists", return_value=True)
+    @answer_only("ffl_integrations.payments.api.frappe.get_doc", doctype_is("POS Invoice"))
+    @answer_only("ffl_integrations.payments.api.frappe.db.exists", doctype_is("POS Invoice"), return_value=True)
     @patch("ffl_integrations.payments.api._check_perm")
     def test_charge_reconciles_completed_prior_no_double_charge(self, _p, _e, gd, cc, sv, _ir):
         gd.return_value = self._inv(card_instruction_id="PI-DONE", grand_total=42.50)
@@ -369,7 +370,7 @@ class PayrocApiUnit(FrappeTestCase):
         self.assertTrue(out.get("partial"))
 
     @patch("ffl_integrations.payments.api.frappe.db.set_value")
-    @patch("ffl_integrations.payments.api.frappe.get_doc")
+    @answer_only("ffl_integrations.payments.api.frappe.get_doc", doctype_is("POS Invoice"))
     @patch("ffl_integrations.payroc.adapter.PayrocClient")
     @patch("ffl_integrations.payments.api._check_perm")
     def test_cancel_reconciles_completed_not_blind_cancel(self, _p, cc, gd, sv):
@@ -387,7 +388,7 @@ class PayrocApiUnit(FrappeTestCase):
         c.cancel_payment_instruction.assert_not_called()     # didn't strand a capture
 
     @patch("ffl_integrations.payments.api.frappe.db.set_value")
-    @patch("ffl_integrations.payments.api.frappe.get_doc")
+    @answer_only("ffl_integrations.payments.api.frappe.get_doc", doctype_is("POS Invoice"))
     @patch("ffl_integrations.payroc.adapter.PayrocClient")
     @patch("ffl_integrations.payments.api._check_perm")
     def test_cancel_split_tender_reconciles_card_portion(self, _p, cc, gd, sv):
@@ -444,7 +445,7 @@ class PayrocApiUnit(FrappeTestCase):
             and s.get("card_charged_amount") == 42.50 for s in stamps))
 
     @patch("ffl_integrations.payments.api.frappe.db.set_value")
-    @patch("ffl_integrations.payments.api.frappe.db.get_value", side_effect=_gv_legacy("REF1"))
+    @answer_only("ffl_integrations.payments.api.frappe.db.get_value", doctype_is("POS Invoice"), side_effect=_gv_legacy("REF1"))
     @patch("ffl_integrations.payroc.adapter.PayrocClient")
     @patch("ffl_integrations.payments.api._check_refund_perm")
     def test_void_clears_stamps_for_recharge(self, _p, cc, gv, sv):
@@ -466,7 +467,7 @@ class PayrocApiUnit(FrappeTestCase):
         self.assertEqual(stamped["card_charged_amount"], 0)
 
     @patch("ffl_integrations.payments.api.frappe.db.set_value")
-    @patch("ffl_integrations.payments.api.frappe.db.get_value", side_effect=_gv_legacy("REF1"))
+    @answer_only("ffl_integrations.payments.api.frappe.db.get_value", doctype_is("POS Invoice"), side_effect=_gv_legacy("REF1"))
     @patch("ffl_integrations.payroc.adapter.PayrocClient")
     @patch("ffl_integrations.payments.api._check_refund_perm")
     def test_void_declined_reverse_keeps_stamps(self, _p, cc, gv, sv):
@@ -482,7 +483,7 @@ class PayrocApiUnit(FrappeTestCase):
                 self.fail("stamps were cleared on a declined reversal")
 
     @patch("ffl_integrations.payments.api.frappe.db.set_value")
-    @patch("ffl_integrations.payments.api.frappe.db.get_value", side_effect=_gv_legacy("REF1"))
+    @answer_only("ffl_integrations.payments.api.frappe.db.get_value", doctype_is("POS Invoice"), side_effect=_gv_legacy("REF1"))
     @patch("ffl_integrations.payroc.adapter.PayrocClient")
     @patch("ffl_integrations.payments.api._check_refund_perm")
     def test_void_gateway_error_friendly_throw(self, _p, cc, gv, sv):
@@ -509,11 +510,11 @@ class PayrocApiUnit(FrappeTestCase):
 
     @patch("ffl_integrations.payments.api._integration_ready", return_value=True)
     @patch("ffl_integrations.payments.api.frappe.db.set_value")
-    @patch("ffl_integrations.payments.api.frappe.get_all", return_value=[])
+    @answer_only("ffl_integrations.payments.api.frappe.get_all", doctype_is("Card Charge", "POS Invoice", "Sales Invoice Payment"), return_value=[])
     @patch("ffl_integrations.payroc.adapter.PayrocClient")
     @patch("ffl_integrations.payments.api.firearm_items_in", return_value=[])
-    @patch("ffl_integrations.payments.api.frappe.db.get_value", side_effect=_gv_legacy("REF1234567"))
-    @patch("ffl_integrations.payments.api.frappe.get_doc")
+    @answer_only("ffl_integrations.payments.api.frappe.db.get_value", doctype_is("POS Invoice"), side_effect=_gv_legacy("REF1234567"))
+    @answer_only("ffl_integrations.payments.api.frappe.get_doc", doctype_is("POS Invoice"))
     @patch("ffl_integrations.payments.api._check_refund_perm")
     def test_refund_non_firearm(self, _p, gd, _gv, _f, cc, ga, sv, _ir):
         gd.side_effect = [self._ret(), self._orig()]   # get_doc(return), get_doc(original)
@@ -527,8 +528,8 @@ class PayrocApiUnit(FrappeTestCase):
     @patch("ffl_integrations.payments.api._integration_ready", return_value=True)
     @patch("ffl_integrations.payroc.adapter.PayrocClient")
     @patch("ffl_integrations.payments.api.firearm_items_in", return_value=["GLOCK19"])
-    @patch("ffl_integrations.payments.api.frappe.db.get_value", side_effect=_gv_legacy("REF1"))
-    @patch("ffl_integrations.payments.api.frappe.get_doc")
+    @answer_only("ffl_integrations.payments.api.frappe.db.get_value", doctype_is("POS Invoice"), side_effect=_gv_legacy("REF1"))
+    @answer_only("ffl_integrations.payments.api.frappe.get_doc", doctype_is("POS Invoice"))
     @patch("ffl_integrations.payments.api._check_refund_perm")
     def test_refund_firearm_blocked(self, _p, gd, _gv, _f, cc, _ir):
         gd.return_value = self._ret(items=[frappe._dict(item_code="GLOCK19")])
@@ -538,11 +539,11 @@ class PayrocApiUnit(FrappeTestCase):
 
     @patch("ffl_integrations.payments.api._integration_ready", return_value=True)
     @patch("ffl_integrations.payments.api.frappe.db.set_value")
-    @patch("ffl_integrations.payments.api.frappe.get_all", return_value=[])
+    @answer_only("ffl_integrations.payments.api.frappe.get_all", doctype_is("Card Charge", "POS Invoice", "Sales Invoice Payment"), return_value=[])
     @patch("ffl_integrations.payroc.adapter.PayrocClient")
     @patch("ffl_integrations.payments.api.firearm_items_in", return_value=[])
-    @patch("ffl_integrations.payments.api.frappe.db.get_value", side_effect=_gv_legacy("REF1"))
-    @patch("ffl_integrations.payments.api.frappe.get_doc")
+    @answer_only("ffl_integrations.payments.api.frappe.db.get_value", doctype_is("POS Invoice"), side_effect=_gv_legacy("REF1"))
+    @answer_only("ffl_integrations.payments.api.frappe.get_doc", doctype_is("POS Invoice"))
     @patch("ffl_integrations.payments.api._check_refund_perm")
     def test_refund_over_original_blocked(self, _p, gd, _gv, _f, cc, ga, sv, _ir):
         # return card row -100 but original only captured 40 → over-refund blocked.
@@ -554,8 +555,8 @@ class PayrocApiUnit(FrappeTestCase):
 
     @patch("ffl_integrations.payments.api._integration_ready", return_value=True)
     @patch("ffl_integrations.payroc.adapter.PayrocClient")
-    @patch("ffl_integrations.payments.api.frappe.db.get_value", side_effect=_gv_legacy("REF1", guard="RR-PRIOR"))
-    @patch("ffl_integrations.payments.api.frappe.get_doc")
+    @answer_only("ffl_integrations.payments.api.frappe.db.get_value", doctype_is("POS Invoice"), side_effect=_gv_legacy("REF1", guard="RR-PRIOR"))
+    @answer_only("ffl_integrations.payments.api.frappe.get_doc", doctype_is("POS Invoice"))
     @patch("ffl_integrations.payments.api._check_refund_perm")
     def test_refund_double_refund_blocked(self, _p, gd, _gv, cc, _ir):
         # The return already carries a refund reference → a second server call
@@ -567,14 +568,14 @@ class PayrocApiUnit(FrappeTestCase):
 
     @patch("ffl_integrations.payments.api._integration_ready", return_value=True)
     @patch("ffl_integrations.payments.api.frappe.db.set_value")
-    @patch("ffl_integrations.payments.api.frappe.get_all")
+    @answer_only("ffl_integrations.payments.api.frappe.get_all", doctype_is("Card Charge", "POS Invoice", "Sales Invoice Payment"))
     @patch("ffl_integrations.payroc.adapter.PayrocClient")
     # _charge_rows patched by name: the wrapper's row-era fork would otherwise
     # eat this blanket get_all side_effect queue.
     @patch("ffl_integrations.payments.api._charge_rows", return_value=[])
     @patch("ffl_integrations.payments.api.firearm_items_in", return_value=[])
-    @patch("ffl_integrations.payments.api.frappe.db.get_value", side_effect=_gv_legacy("REF1"))
-    @patch("ffl_integrations.payments.api.frappe.get_doc")
+    @answer_only("ffl_integrations.payments.api.frappe.db.get_value", doctype_is("POS Invoice"), side_effect=_gv_legacy("REF1"))
+    @answer_only("ffl_integrations.payments.api.frappe.get_doc", doctype_is("POS Invoice"))
     @patch("ffl_integrations.payments.api._check_refund_perm")
     def test_refund_cumulative_cap_blocked(self, _p, gd, _gv, _f, _cr, cc, ga, sv, _ir):
         # Original captured 40; a prior return already refunded 25 → only 15
@@ -592,8 +593,8 @@ class PayrocApiUnit(FrappeTestCase):
     @patch("ffl_integrations.payments.api.frappe.db.set_value")
     @patch("ffl_integrations.payroc.adapter.PayrocClient")
     @patch("ffl_integrations.payments.api.firearm_items_in", return_value=[])
-    @patch("ffl_integrations.payments.api.frappe.db.get_value", side_effect=_gv_legacy("REF1"))
-    @patch("ffl_integrations.payments.api.frappe.get_doc")
+    @answer_only("ffl_integrations.payments.api.frappe.db.get_value", doctype_is("POS Invoice"), side_effect=_gv_legacy("REF1"))
+    @answer_only("ffl_integrations.payments.api.frappe.get_doc", doctype_is("POS Invoice"))
     @patch("ffl_integrations.payments.api._check_refund_perm")
     def test_refund_blocked_when_orig_card_unreadable(self, _p, gd, _gv, _f, cc, sv, _ir):
         # Original carries a capture ref but its Credit Card rows sum to 0 →
@@ -629,8 +630,8 @@ class PayrocApiUnit(FrappeTestCase):
     @patch("ffl_integrations.payments.api._integration_ready", return_value=True)
     @patch("ffl_integrations.payments.api.frappe.db.set_value")
     @patch("ffl_integrations.payroc.adapter.PayrocClient")
-    @patch("ffl_integrations.payments.api.frappe.db.get_value", return_value=None)
-    @patch("ffl_integrations.payments.api.frappe.get_doc")
+    @answer_only("ffl_integrations.payments.api.frappe.db.get_value", doctype_is("POS Invoice"), return_value=None)
+    @answer_only("ffl_integrations.payments.api.frappe.get_doc", doctype_is("POS Invoice"))
     def test_refund_skips_original_not_payroc_charged(self, gd, _gv, cc, sv, _ir, _perm):
         # Original was cash / manual-terminal — nothing to refund via gateway;
         # the return proceeds normally instead of being blocked.
@@ -1774,7 +1775,7 @@ class ChargeRelockAfterSettle(FrappeTestCase):
                 locked_reads.append(a)
             return real_get_value(*a, **k)
 
-        with patch.object(frappe.db, "get_value", side_effect=spy):
+        with answer_only("frappe.db.get_value", doctype_is("POS Invoice"), side_effect=spy):
             out = charge_pos_invoice(inv, amount=40)
         self.assertEqual(out["instruction_id"], "PI-2")
         self.assertEqual(len(locked_reads), 2)   # entry lock + post-settle relock
@@ -1834,12 +1835,12 @@ class LegacyCapLockedSiblings(FrappeTestCase):
 
     @patch("ffl_integrations.payments.api._integration_ready", return_value=True)
     @patch("ffl_integrations.payments.api.frappe.db.set_value")
-    @patch("ffl_integrations.payments.api.frappe.get_all")
+    @answer_only("ffl_integrations.payments.api.frappe.get_all", doctype_is("Card Charge", "POS Invoice", "Sales Invoice Payment"))
     @patch("ffl_integrations.payroc.adapter.PayrocClient")
     @patch("ffl_integrations.payments.api._charge_rows", return_value=[])
     @patch("ffl_integrations.payments.api.firearm_items_in", return_value=[])
-    @patch("ffl_integrations.payments.api.frappe.db.get_value", side_effect=_gv_legacy("REF1"))
-    @patch("ffl_integrations.payments.api.frappe.get_doc")
+    @answer_only("ffl_integrations.payments.api.frappe.db.get_value", doctype_is("POS Invoice"), side_effect=_gv_legacy("REF1"))
+    @answer_only("ffl_integrations.payments.api.frappe.get_doc", doctype_is("POS Invoice"))
     @patch("ffl_integrations.payments.api._check_refund_perm")
     def test_cap_rejection_names_locked_siblings(self, _p, gd, _gv, _f, _cr, cc, ga, sv, _ir):
         gd.side_effect = [self._ret(), self._orig(40.00)]
@@ -2029,8 +2030,8 @@ class RefundGuardLockBranches(FrappeTestCase):
     @patch("ffl_integrations.payments.api._check_refund_perm")
     @patch("ffl_integrations.payments.api._integration_ready", return_value=True)
     @patch("ffl_integrations.payroc.adapter.PayrocClient")
-    @patch("ffl_integrations.payments.api.frappe.db.get_value", side_effect=_gv_legacy("REF1", guard='PARTIAL:RF-1'))
-    @patch("ffl_integrations.payments.api.frappe.get_doc")
+    @answer_only("ffl_integrations.payments.api.frappe.db.get_value", doctype_is("POS Invoice"), side_effect=_gv_legacy("REF1", guard='PARTIAL:RF-1'))
+    @answer_only("ffl_integrations.payments.api.frappe.get_doc", doctype_is("POS Invoice"))
     def test_guard_partial_lock_points_to_back_office(self, gd, _gv, cc, _ir, _perm):
         gd.return_value = self._ret("PARTIAL:RF-1")
         with self.assertRaises(frappe.ValidationError) as ctx:
@@ -2044,8 +2045,8 @@ class RefundGuardLockBranches(FrappeTestCase):
     @patch("ffl_integrations.payments.api._check_refund_perm")
     @patch("ffl_integrations.payments.api._integration_ready", return_value=True)
     @patch("ffl_integrations.payroc.adapter.PayrocClient")
-    @patch("ffl_integrations.payments.api.frappe.db.get_value", side_effect=_gv_legacy("REF1", guard='RR-DONE'))
-    @patch("ffl_integrations.payments.api.frappe.get_doc")
+    @answer_only("ffl_integrations.payments.api.frappe.db.get_value", doctype_is("POS Invoice"), side_effect=_gv_legacy("REF1", guard='RR-DONE'))
+    @answer_only("ffl_integrations.payments.api.frappe.get_doc", doctype_is("POS Invoice"))
     def test_guard_real_reference_still_says_already_refunded(self, gd, _gv, cc, _ir, _perm):
         gd.return_value = self._ret("RR-DONE")
         with self.assertRaises(frappe.ValidationError) as ctx:

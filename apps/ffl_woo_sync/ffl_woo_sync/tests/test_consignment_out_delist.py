@@ -26,6 +26,7 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 
 from ffl_core.tests.channel_query_doubles import get_all_double
+from ffl_core.tests.narrow_stubs import answer_only, doctype_is
 
 
 def _gv_except_dropship(row):
@@ -55,7 +56,7 @@ class SyncSerialListingTaskDelistsConsignedOut(FrappeTestCase):
 		with patch("ffl_woo_sync.woocommerce.sync.delist_serial") as delist, \
 			patch("ffl_woo_sync.woocommerce.sync.push_serial") as push, \
 			patch("ffl_core.reservations.counter_holds", return_value={}), \
-			patch("frappe.db.get_value") as gv:
+			answer_only("frappe.db.get_value", doctype_is("Item", "Serial No")) as gv:
 			gv.side_effect = _gv_except_dropship(frappe._dict(
 				status="Active", warehouse="Consignment Out - Dealer X - FT",
 				woo_reserved=0, item_code="GUN-X", consigned_out=1))
@@ -71,7 +72,7 @@ class SyncSerialListingTaskDelistsConsignedOut(FrappeTestCase):
 		with patch("ffl_woo_sync.woocommerce.sync.delist_serial") as delist, \
 			patch("ffl_woo_sync.woocommerce.sync.push_serial") as push, \
 			patch("ffl_core.reservations.counter_holds", return_value={}), \
-			patch("frappe.db.get_value") as gv:
+			answer_only("frappe.db.get_value", doctype_is("Item", "Serial No")) as gv:
 			gv.side_effect = _gv_except_dropship(frappe._dict(
 				status="Active", warehouse="Stores - FT",
 				woo_reserved=0, item_code="GUN-X", consigned_out=0))
@@ -126,7 +127,7 @@ class ReconcilePassesExcludeConsignedOut(FrappeTestCase):
 		client = self._make_client()
 		with patch("ffl_woo_sync.woocommerce.client.WooCommerceClient.from_settings",
 				return_value=client), \
-			patch("frappe.get_all") as mock_ga, \
+			answer_only("frappe.get_all", doctype_is("Item", "Serial No")) as mock_ga, \
 			patch("frappe.db.set_value"):
 			mock_ga.side_effect = self._reconcile_side_effect([], [], [])
 			from ffl_woo_sync.woocommerce.tasks import _run_reconcile
@@ -144,7 +145,7 @@ class ReconcilePassesExcludeConsignedOut(FrappeTestCase):
 		client = self._make_client()
 		with patch("ffl_woo_sync.woocommerce.client.WooCommerceClient.from_settings",
 				return_value=client), \
-			patch("frappe.get_all") as mock_ga, \
+			answer_only("frappe.get_all", doctype_is("Item", "Serial No")) as mock_ga, \
 			patch("ffl_woo_sync.woocommerce.sync.delist_serial") as mock_ds, \
 			patch("frappe.db.set_value"):
 			# pass 3 row: still Active, but consigned out — Pass 2 stays
@@ -166,7 +167,7 @@ class ReconcilePassesExcludeConsignedOut(FrappeTestCase):
 		client = self._make_client()
 		with patch("ffl_woo_sync.woocommerce.client.WooCommerceClient.from_settings",
 				return_value=client), \
-			patch("frappe.get_all") as mock_ga, \
+			answer_only("frappe.get_all", doctype_is("Item", "Serial No")) as mock_ga, \
 			patch("frappe.db.set_value"):
 			mock_ga.side_effect = self._reconcile_side_effect([], [], [])
 			from ffl_woo_sync.woocommerce.tasks import _run_reconcile
@@ -196,8 +197,8 @@ class StockForItemExcludesConsignedOut(FrappeTestCase):
 		with patch("ffl_core.reservations.counter_holds", return_value={}), \
 			patch("ffl_core.reservations.custody_serials",
 				return_value=set()), \
-			patch("frappe.get_all") as ga, \
-			patch("frappe.db.get_value") as gv:
+			answer_only("frappe.get_all", doctype_is("Item", "Serial No")) as ga, \
+			answer_only("frappe.db.get_value", doctype_is("Item", "Serial No")) as gv:
 			gv.side_effect = _gv_except_dropship(frappe._dict(
 				is_firearm=1, item_group="Rifle", uniform_sell_price=1))
 			# Ground truth: the DB-level filter (consigned_out=0) is what

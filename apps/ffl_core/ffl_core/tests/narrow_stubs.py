@@ -14,36 +14,58 @@ every other call to the real function.
 """
 from __future__ import annotations
 
-import contextlib
 from pkgutil import resolve_name
 from unittest.mock import MagicMock, patch
 
 
-@contextlib.contextmanager
+class _Answering(MagicMock):
+	"""A mock that records and answers only the calls `applies` accepts and hands the rest to `real`."""
+
+	def __init__(self, *args, real=None, applies=None, **kwargs):
+		super().__init__(*args, **kwargs)
+		self.__dict__["_ns_real"] = real
+		self.__dict__["_ns_applies"] = applies
+
+	def __call__(self, *args, **kwargs):
+		if self.__dict__["_ns_applies"](*args, **kwargs):
+			return super().__call__(*args, **kwargs)
+		return self.__dict__["_ns_real"](*args, **kwargs)
+
+	def _get_child_mock(self, **kwargs):
+		return MagicMock(**kwargs)
+
+
 def answer_only(target: str, applies, **mock_kwargs):
 	"""`patch(target)` for the calls `applies(*args, **kwargs)` accepts; every other call goes to the real one.
+
+	Used like `patch`: as a context manager, a decorator (the mock is passed in) or with
+	`start()` / `stop()`.
 
 	Args:
 		target: dotted path, as for `unittest.mock.patch` (e.g. ``"frappe.db.sql"``).
 		applies: predicate over the call's arguments.
 		**mock_kwargs: ``return_value`` / ``side_effect`` for the answered calls.
 
-	Yields:
-		The mock of the answered calls only, so ``call_args`` is the call under test.
+	Returns:
+		A patcher whose mock records the answered calls only, so ``call_args`` is the call under test.
 	"""
-	real = resolve_name(target)
-	answered = MagicMock(**mock_kwargs)
+	def make():
+		return _Answering(real=resolve_name(target), applies=applies, **mock_kwargs)  # resolved at start
 
-	def route(*args, **kwargs):
-		return answered(*args, **kwargs) if applies(*args, **kwargs) else real(*args, **kwargs)
-
-	with patch(target, side_effect=route):
-		yield answered
+	return patch(target, new_callable=make)
 
 
 def doctype_is(*doctypes: str):
-	"""An `applies` for the primitives that take the doctype first (`get_doc`, `get_value`, `get_all`, ...)."""
-	return lambda doctype=None, *args, **kwargs: doctype in doctypes
+	"""An `applies` for the primitives that take the doctype first (`get_doc`, `get_value`, `get_all`, ...).
+
+	`get_doc({"doctype": ...})` is matched on the dict's doctype.
+	"""
+	def applies(doctype=None, *args, **kwargs):
+		if isinstance(doctype, dict):
+			doctype = doctype.get("doctype")
+		return doctype in doctypes
+
+	return applies
 
 
 def query_on(table: str):

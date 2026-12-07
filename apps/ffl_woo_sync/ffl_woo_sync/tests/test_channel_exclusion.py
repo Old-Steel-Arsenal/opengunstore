@@ -25,6 +25,7 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 
 from ffl_woo_sync.woocommerce import mapping, sync, webhook
+from ffl_core.tests.narrow_stubs import answer_only, doctype_is
 
 ITEM = "ITEM-001"
 SERIAL = "SN-ABC"
@@ -41,7 +42,7 @@ class ANamedWebOrderIsRefused(FrappeTestCase):
 	"""
 
 	def _availability(self, held):
-		with patch("frappe.db.get_value", return_value={
+		with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No"), return_value={
 					"item_code": ITEM, "status": "Active", "warehouse": "Stores",
 					"is_transfer_gun": 0, "woo_reserved": 0, "woo_order": ""}), \
 				patch.object(webhook, "custody_warehouse_names", return_value=set()), \
@@ -65,7 +66,7 @@ class ANamedWebOrderIsRefused(FrappeTestCase):
 	def test_a_web_hold_still_yields_its_order_so_eviction_can_run(self):
 		"""The existing behaviour, unchanged: another web order's placeholder is
 		ours to move, and that is what unstuck three deadlocked paid orders."""
-		with patch("frappe.db.get_value", return_value={
+		with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No"), return_value={
 					"item_code": ITEM, "status": "Active", "warehouse": "Stores",
 					"is_transfer_gun": 0, "woo_reserved": 1,
 					"woo_order": "WOO-ORD-0009"}), \
@@ -96,7 +97,7 @@ class ThePlaceholderPickerSkipsIt(FrappeTestCase):
 				patch.object(webhook, "channel_reserved_serials",
 					return_value={SERIAL: GB_HOLD}), \
 				patch.object(webhook, "custody_warehouse_names", return_value=set()), \
-				patch("frappe.get_all",
+				answer_only("frappe.get_all", doctype_is("Serial No"),
 					side_effect=lambda _dt, **kw: captured.setdefault("filters",
 						kw.get("filters")) and []):
 			webhook._pick_oldest_unreserved_serial(ITEM)
@@ -110,10 +111,10 @@ class ThePlaceholderPickerSkipsIt(FrappeTestCase):
 				patch.object(webhook, "channel_reserved_serials", return_value={}), \
 				patch.object(webhook, "channel_reserve_columns", return_value=[]), \
 				patch.object(webhook, "custody_warehouse_names", return_value=set()), \
-				patch("frappe.get_all", return_value=[
+				answer_only("frappe.get_all", doctype_is("Serial No"), return_value=[
 					{"name": "SN-TAKEN", "warehouse": "Stores"},
 					{"name": "SN-FREE", "warehouse": "Stores"}]), \
-				patch("frappe.db.get_value", side_effect=[
+				answer_only("frappe.db.get_value", doctype_is("Item", "Serial No"), side_effect=[
 					{"status": "Active", "is_transfer_gun": 0},
 					{"status": "Active", "is_transfer_gun": 0}]) as locked, \
 				patch.object(webhook, "channel_reservation",
@@ -127,7 +128,7 @@ class ThePlaceholderPickerSkipsIt(FrappeTestCase):
 
 class EvictionRefusesAPaidMarketplaceSale(FrappeTestCase):
 	def _evict(self, holders, row=None):
-		with patch("frappe.db.get_value", return_value=row if row is not None else {}), \
+		with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No"), return_value=row if row is not None else {}), \
 				patch.object(webhook, "channel_reserve_columns", return_value=[]), \
 				patch.object(webhook, "channel_reservations", return_value=holders), \
 				patch.object(webhook, "_log_error") as logged, \
@@ -175,7 +176,7 @@ class ASuggestionNeverPointsAtASoldGun(FrappeTestCase):
 	arriving by way of a helpful hint."""
 
 	def _suggest(self, held_map):
-		with patch("frappe.get_all", return_value=[
+		with answer_only("frappe.get_all", doctype_is("Serial No"), return_value=[
 					{"name": "SN-0001"}, {"name": "SN-0002"}]), \
 				patch.object(webhook, "channel_reserved_serials", return_value=held_map):
 			return webhook._suggest_instock_serial("SN0001", ITEM, "WOO-ORD-1")
@@ -213,7 +214,7 @@ class TheStorefrontCountAndPayload(FrappeTestCase):
 				patch("ffl_core.reservations.channel_reserved_serials",
 					return_value={"SN-B": GB_HOLD}), \
 				patch("ffl_core.reservations.custody_serials", return_value=set()), \
-				patch("frappe.get_all", return_value=["SN-A", "SN-B"]):
+				answer_only("frappe.get_all", doctype_is("Serial No"), return_value=["SN-A", "SN-B"]):
 			self.assertEqual(mapping.free_units(ITEM), 1)
 
 
@@ -269,7 +270,7 @@ class TheGuardBelievesThePayloadNotTheCaller(FrappeTestCase):
 				patch.object(sync, "is_sold_state", return_value=False), \
 				patch.object(sync.mapping, "serial_to_product_payload",
 					return_value=payload), \
-				patch("frappe.db.get_value", side_effect=_serial_row_reader({
+				answer_only("frappe.db.get_value", doctype_is("Item", "Serial No"), side_effect=_serial_row_reader({
 					"woo_product_id": product_id, "item_code": ITEM,
 					"woo_delisted": 0, "status": "Active", "woo_sold_archived": 0,
 				})), \
@@ -351,7 +352,7 @@ class AStaffTypedSerialOnAWebOrder(FrappeTestCase):
 			"stock_hold_serial": ""})
 		with patch.object(webhook, "_lock_item_reservations"), \
 				patch.object(webhook, "channel_reserve_columns", return_value=[]), \
-				patch("frappe.db.get_value", return_value={
+				answer_only("frappe.db.get_value", doctype_is("Item", "Serial No"), return_value={
 					"item_code": ITEM, "status": "Active"}), \
 				patch.object(webhook, "_serial_identity_problem", return_value=("", "")), \
 				patch.object(webhook, "channel_reservation", return_value=held), \
@@ -455,7 +456,7 @@ class ReconcileHealsAGunSoldOnAnotherChannel(FrappeTestCase):
 					return_value=mapping.build_serial_product_payload(
 						item_code=ITEM, serial_no=SERIAL, item_name="Colt",
 						description="", sell_price=900.0, channel_reserved=True)), \
-				patch("frappe.db.get_value", side_effect=_serial_row_reader({
+				answer_only("frappe.db.get_value", doctype_is("Item", "Serial No"), side_effect=_serial_row_reader({
 					"woo_product_id": "11", "item_code": ITEM,
 					# Exactly the state reconcile Pass 2 selects on: still listed,
 					# NOT already delisted. A gun whose delist succeeded is
@@ -610,7 +611,7 @@ class AWebOrderOfOurOwnIsNotAnotherChannel(FrappeTestCase):
 			"image_gallery": [], "standard_rate": 900.0,
 		})
 		docs = {"Serial No": serial, "Item": item}
-		with patch("frappe.get_doc", side_effect=lambda dt, _n: docs[dt]):
+		with answer_only("frappe.get_doc", doctype_is("Item", "Serial No"), side_effect=lambda dt, _n: docs[dt]):
 			return mapping.serial_to_product_payload(SERIAL)
 
 	def test_a_pending_web_order_keeps_a_published_page_at_stock_zero(self):
@@ -641,7 +642,7 @@ class AWebOrderOfOurOwnIsNotAnotherChannel(FrappeTestCase):
 					return_value=mapping.build_serial_product_payload(
 						item_code=ITEM, serial_no=SERIAL, item_name="Colt",
 						description="", sell_price=900.0, woo_reserved=True)), \
-				patch("frappe.db.get_value", side_effect=_serial_row_reader({
+				answer_only("frappe.db.get_value", doctype_is("Item", "Serial No"), side_effect=_serial_row_reader({
 					"woo_product_id": "11", "item_code": ITEM, "woo_delisted": 0,
 					"status": "Active", "woo_sold_archived": 0, **row,
 				})), \
@@ -664,7 +665,7 @@ class AWebOrderOfOurOwnIsNotAnotherChannel(FrappeTestCase):
 		gun wrongly delisted while its web order was in flight arrives at
 		fulfilment already carrying the flag, and this is where the archive is
 		lost — silently, and with no row left for Pass 3a to rescue."""
-		with patch("frappe.db.get_value", side_effect=_serial_row_reader(
+		with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No"), side_effect=_serial_row_reader(
 				{"woo_delisted": 0})):
 			self.assertEqual(
 				sync.route_serial_exit(SERIAL, status="Delivered", site="retail"),
@@ -673,7 +674,7 @@ class AWebOrderOfOurOwnIsNotAnotherChannel(FrappeTestCase):
 	def test_and_would_have_lost_it_had_the_sweep_delisted_it(self):
 		"""The other half of the same fact, so the first test cannot pass for an
 		unrelated reason."""
-		with patch("frappe.db.get_value", side_effect=_serial_row_reader(
+		with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No"), side_effect=_serial_row_reader(
 				{"woo_delisted": 1})):
 			self.assertEqual(
 				sync.route_serial_exit(SERIAL, status="Delivered", site="retail"),

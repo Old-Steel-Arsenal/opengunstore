@@ -17,6 +17,7 @@ from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_to_date, flt, now_datetime
 
 from ffl_woo_sync.woocommerce import order_audit
+from ffl_core.tests.narrow_stubs import answer_only, doctype_is
 
 
 def _wo(woo_id, status="completed"):
@@ -63,7 +64,7 @@ class TestAuditSite(FrappeTestCase):
 		return [
 			patch("ffl_woo_sync.woocommerce.client.WooCommerceClient.from_settings",
 				return_value=client),
-			patch("frappe.get_all", return_value=existing),
+			answer_only("frappe.get_all", doctype_is("Woo Online Order"), return_value=existing),
 			patch("frappe.log_error"),
 		]
 
@@ -100,7 +101,7 @@ class TestAuditSite(FrappeTestCase):
 		client.list_orders.side_effect = WooCommerceError("503 Service Unavailable")
 		with patch("ffl_woo_sync.woocommerce.client.WooCommerceClient.from_settings",
 				return_value=client), \
-			 patch("frappe.get_all", return_value=[]), \
+			 answer_only("frappe.get_all", doctype_is("Woo Online Order"), return_value=[]), \
 			 patch("frappe.log_error") as log:
 			ok = order_audit._audit_site("retail")
 		self.assertFalse(ok)
@@ -186,8 +187,8 @@ class TestWebRevenueBackstop(FrappeTestCase):
 			 patch("ffl_woo_sync.woocommerce.revenue.deliver_web_stock_lines",
 				side_effect=deliver or (lambda si: [f"DN-{si.name}"])) as leg, \
 			 patch("ffl_core.alerts.alert_once") as once, \
-			 patch("frappe.get_doc", side_effect=lambda dt, n: si_docs[n]), \
-			 patch("frappe.db.get_value", side_effect=_get_value), \
+			 answer_only("frappe.get_doc", doctype_is("Sales Invoice"), side_effect=lambda dt, n: si_docs[n]), \
+			 answer_only("frappe.db.get_value", doctype_is("Sales Invoice"), side_effect=_get_value), \
 			 patch.object(order_audit, "safe_commit") as commit, \
 			 patch("frappe.db.rollback") as rollback, \
 			 patch("frappe.log_error") as log, \
@@ -430,7 +431,7 @@ class TestWebStockRuleAgreement(FrappeTestCase):
 		from ffl_woo_sync.woocommerce.revenue import deliver_web_stock_lines
 		si, _rows = self._si("moving", [("WSA-OPTIC", 2, "Stores - FT", 0)], update_stock=1)
 		self.assertFalse(self._sql_hit(si))
-		with patch("frappe.db.get_value") as lock:
+		with answer_only("frappe.db.get_value", doctype_is("Sales Invoice")) as lock:
 			self.assertEqual(deliver_web_stock_lines(frappe.get_doc("Sales Invoice", si)), [])
 		lock.assert_not_called()
 

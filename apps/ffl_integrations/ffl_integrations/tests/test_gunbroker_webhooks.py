@@ -21,6 +21,7 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils.password import set_encrypted_password
 
+from ffl_core.tests.narrow_stubs import answer_only, doctype_is
 from ffl_core.utils import single_raw
 from ffl_integrations.gunbroker import listings, orders, tasks, webhook_shield, webhooks
 
@@ -270,8 +271,8 @@ class TestExtraction(_Case):
 
 class TestResolve(_Case):
 	def _db(self, *, serials=(), items_level=(), by_id=None):
-		self._patch("frappe.db.exists",
-			side_effect=lambda dt, name=None, *a, **k: dt == "Serial No" and name in serials)
+		self.enterContext(answer_only("frappe.db.exists", doctype_is("Serial No"),
+			side_effect=lambda dt, name=None, *a, **k: dt == "Serial No" and name in serials))
 		self._patch(orders, "is_item_level_sku", side_effect=lambda sku: sku in items_level)
 		by_id = by_id or {}
 
@@ -527,8 +528,8 @@ class TestBidReceivedTask(_Case):
 		self.unlock = self._patch(tasks, "_unlock_bids")
 		self.row = {"name": "SN1", "gb_item_id": "7", "gb_listing_type": "Auction",
 			"gb_reserved": 0, "gb_bid_locked": 0}
-		self._patch("frappe.db.get_value", side_effect=lambda dt, name, *a, **k: (
-			self.row if dt == "Serial No" and name == "SN1" else None))
+		self.enterContext(answer_only("frappe.db.get_value", doctype_is("Serial No"), side_effect=lambda dt, name, *a, **k: (
+			self.row if dt == "Serial No" and name == "SN1" else None)))
 		frappe.cache.delete_value(tasks._webhook_lock_key("SN1"))
 		self.addCleanup(frappe.cache.delete_value, tasks._webhook_lock_key("SN1"))
 

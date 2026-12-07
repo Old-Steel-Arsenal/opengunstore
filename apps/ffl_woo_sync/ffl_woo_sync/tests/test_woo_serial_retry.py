@@ -26,6 +26,7 @@ from unittest.mock import MagicMock, patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
+from ffl_core.tests.narrow_stubs import answer_only, doctype_is, query_on
 
 WEBHOOK = "ffl_woo_sync.woocommerce.webhook"
 TASKS = "ffl_woo_sync.woocommerce.tasks"
@@ -205,8 +206,8 @@ class TestRetryStuckSerialReservations(FrappeTestCase):
 
 	def test_nothing_stuck_costs_nothing(self):
 		from ffl_woo_sync.woocommerce.tasks import retry_stuck_serial_reservations
-		with patch("frappe.db.sql", side_effect=self._sql()), \
-			 patch("frappe.get_doc") as mock_get, \
+		with answer_only("frappe.db.sql", query_on("tabWoo Online Order Serial"), side_effect=self._sql()), \
+			 answer_only("frappe.get_doc", doctype_is("Woo Online Order")) as mock_get, \
 			 patch(f"{WEBHOOK}._fetch_order_serials_and_status") as mock_fetch:
 			out = retry_stuck_serial_reservations()
 		mock_get.assert_not_called()
@@ -223,9 +224,9 @@ class TestRetryStuckSerialReservations(FrappeTestCase):
 			o.serials = [frappe._dict({"confirmed_serial": "C2322"})]
 			return True
 
-		with patch("frappe.db.sql", side_effect=self._sql(self._rows())), \
-			 patch("frappe.db.get_value", return_value="Pending Fulfillment"), \
-			 patch("frappe.get_doc", return_value=order), \
+		with answer_only("frappe.db.sql", query_on("tabWoo Online Order Serial"), side_effect=self._sql(self._rows())), \
+			 answer_only("frappe.db.get_value", doctype_is("Serial No", "Woo Online Order"), return_value="Pending Fulfillment"), \
+			 answer_only("frappe.get_doc", doctype_is("Woo Online Order"), return_value=order), \
 			 patch(f"{TASKS}.safe_commit"), \
 			 patch(f"{TASKS}._site_sync_enabled", return_value=True), \
 			 patch(f"{WEBHOOK}._fetch_order_serials_and_status", return_value=({}, "processing")), \
@@ -240,9 +241,9 @@ class TestRetryStuckSerialReservations(FrappeTestCase):
 		that as success would tell whoever ran this by hand that it was fixed,
 		when in fact nothing got pinned and a new note went out."""
 		from ffl_woo_sync.woocommerce.tasks import retry_stuck_serial_reservations
-		with patch("frappe.db.sql", side_effect=self._sql(self._rows())), \
-			 patch("frappe.db.get_value", return_value="Pending Fulfillment"), \
-			 patch("frappe.get_doc", return_value=_pinned(0)), \
+		with answer_only("frappe.db.sql", query_on("tabWoo Online Order Serial"), side_effect=self._sql(self._rows())), \
+			 answer_only("frappe.db.get_value", doctype_is("Serial No", "Woo Online Order"), return_value="Pending Fulfillment"), \
+			 answer_only("frappe.get_doc", doctype_is("Woo Online Order"), return_value=_pinned(0)), \
 			 patch(f"{TASKS}.safe_commit"), \
 			 patch(f"{TASKS}._site_sync_enabled", return_value=True), \
 			 patch(f"{WEBHOOK}._fetch_order_serials_and_status", return_value=({}, "processing")), \
@@ -256,9 +257,9 @@ class TestRetryStuckSerialReservations(FrappeTestCase):
 		order — no save means no Version row, no needless write every 2 hours."""
 		from ffl_woo_sync.woocommerce.tasks import retry_stuck_serial_reservations
 		order = _pinned(0)
-		with patch("frappe.db.sql", side_effect=self._sql(self._rows())), \
-			 patch("frappe.db.get_value", return_value="Pending Fulfillment"), \
-			 patch("frappe.get_doc", return_value=order), \
+		with answer_only("frappe.db.sql", query_on("tabWoo Online Order Serial"), side_effect=self._sql(self._rows())), \
+			 answer_only("frappe.db.get_value", doctype_is("Serial No", "Woo Online Order"), return_value="Pending Fulfillment"), \
+			 answer_only("frappe.get_doc", doctype_is("Woo Online Order"), return_value=order), \
 			 patch(f"{TASKS}.safe_commit"), \
 			 patch(f"{TASKS}._site_sync_enabled", return_value=True), \
 			 patch(f"{WEBHOOK}._fetch_order_serials_and_status", return_value=({}, "processing")), \
@@ -284,9 +285,9 @@ class TestRetryStuckSerialReservations(FrappeTestCase):
 				calls.append("lock")
 			return "Pending Fulfillment"
 
-		with patch("frappe.db.sql", side_effect=self._sql(self._rows())), \
-			 patch("frappe.db.get_value", side_effect=_get_value), \
-			 patch("frappe.get_doc", return_value=_pinned(0)), \
+		with answer_only("frappe.db.sql", query_on("tabWoo Online Order Serial"), side_effect=self._sql(self._rows())), \
+			 answer_only("frappe.db.get_value", doctype_is("Serial No", "Woo Online Order"), side_effect=_get_value), \
+			 answer_only("frappe.get_doc", doctype_is("Woo Online Order"), return_value=_pinned(0)), \
 			 patch(f"{TASKS}.safe_commit"), \
 			 patch(f"{TASKS}._site_sync_enabled", return_value=True), \
 			 patch(f"{WEBHOOK}._fetch_order_serials_and_status", side_effect=_fetch), \
@@ -299,9 +300,9 @@ class TestRetryStuckSerialReservations(FrappeTestCase):
 		between the read and the reservation write. Deleting that kwarg must
 		fail a test, not slip through."""
 		from ffl_woo_sync.woocommerce.tasks import retry_stuck_serial_reservations
-		with patch("frappe.db.sql", side_effect=self._sql(self._rows())), \
-			 patch("frappe.db.get_value", return_value="Pending Fulfillment") as mock_get_value, \
-			 patch("frappe.get_doc", return_value=_pinned(0)), \
+		with answer_only("frappe.db.sql", query_on("tabWoo Online Order Serial"), side_effect=self._sql(self._rows())), \
+			 answer_only("frappe.db.get_value", doctype_is("Serial No", "Woo Online Order"), return_value="Pending Fulfillment") as mock_get_value, \
+			 answer_only("frappe.get_doc", doctype_is("Woo Online Order"), return_value=_pinned(0)), \
 			 patch(f"{TASKS}.safe_commit"), \
 			 patch(f"{TASKS}._site_sync_enabled", return_value=True), \
 			 patch(f"{WEBHOOK}._fetch_order_serials_and_status", return_value=({}, "processing")), \
@@ -314,9 +315,9 @@ class TestRetryStuckSerialReservations(FrappeTestCase):
 		the gun ends up reserved to a dead order AND delisted, with nothing left
 		to release it."""
 		from ffl_woo_sync.woocommerce.tasks import retry_stuck_serial_reservations
-		with patch("frappe.db.sql", side_effect=self._sql(self._rows())), \
-			 patch("frappe.db.get_value", return_value="Cancelled"), \
-			 patch("frappe.get_doc") as mock_get, \
+		with answer_only("frappe.db.sql", query_on("tabWoo Online Order Serial"), side_effect=self._sql(self._rows())), \
+			 answer_only("frappe.db.get_value", doctype_is("Serial No", "Woo Online Order"), return_value="Cancelled"), \
+			 answer_only("frappe.get_doc", doctype_is("Woo Online Order")) as mock_get, \
 			 patch(f"{TASKS}.safe_commit") as mock_commit, \
 			 patch(f"{TASKS}._site_sync_enabled", return_value=True), \
 			 patch(f"{WEBHOOK}._fetch_order_serials_and_status", return_value=({}, "processing")), \
@@ -334,8 +335,8 @@ class TestRetryStuckSerialReservations(FrappeTestCase):
 		the REST helper logs an Error Log on every config failure, so it would also
 		spam the log forever."""
 		from ffl_woo_sync.woocommerce.tasks import retry_stuck_serial_reservations
-		with patch("frappe.db.sql", side_effect=self._sql(self._rows())), \
-			 patch("frappe.get_doc") as mock_get, \
+		with answer_only("frappe.db.sql", query_on("tabWoo Online Order Serial"), side_effect=self._sql(self._rows())), \
+			 answer_only("frappe.get_doc", doctype_is("Woo Online Order")) as mock_get, \
 			 patch(f"{TASKS}.safe_commit"), \
 			 patch(f"{TASKS}._site_sync_enabled", return_value=False), \
 			 patch(f"{WEBHOOK}._fetch_order_serials_and_status") as mock_fetch:
@@ -348,9 +349,9 @@ class TestRetryStuckSerialReservations(FrappeTestCase):
 		from ffl_woo_sync.woocommerce.tasks import retry_stuck_serial_reservations
 		rows = [{"name": f"WOO-ORD-{i}", "site": "retail", "woo_order_id": str(i)}
 				for i in range(4)]
-		with patch("frappe.db.sql", side_effect=self._sql(rows)), \
-			 patch("frappe.db.get_value", return_value="Pending Fulfillment"), \
-			 patch("frappe.get_doc", return_value=_pinned(0)), \
+		with answer_only("frappe.db.sql", query_on("tabWoo Online Order Serial"), side_effect=self._sql(rows)), \
+			 answer_only("frappe.db.get_value", doctype_is("Serial No", "Woo Online Order"), return_value="Pending Fulfillment"), \
+			 answer_only("frappe.get_doc", doctype_is("Woo Online Order"), return_value=_pinned(0)), \
 			 patch(f"{TASKS}.safe_commit"), \
 			 patch(f"{TASKS}._site_sync_enabled", return_value=True) as mock_gate, \
 			 patch(f"{WEBHOOK}._fetch_order_serials_and_status", return_value=({}, "processing")), \
@@ -363,8 +364,8 @@ class TestRetryStuckSerialReservations(FrappeTestCase):
 		but going quiet about it is worse. Report, then stop."""
 		from ffl_woo_sync.woocommerce.tasks import retry_stuck_serial_reservations
 		aged = [{"name": "WOO-ORD-OLD"}]
-		with patch("frappe.db.sql", side_effect=self._sql(stuck=[], aged=aged)), \
-			 patch("frappe.get_doc") as mock_get, \
+		with answer_only("frappe.db.sql", query_on("tabWoo Online Order Serial"), side_effect=self._sql(stuck=[], aged=aged)), \
+			 answer_only("frappe.get_doc", doctype_is("Woo Online Order")) as mock_get, \
 			 patch(f"{TASKS}.safe_commit"), \
 			 patch("frappe.log_error") as mock_log, \
 			 patch(f"{WEBHOOK}._fetch_order_serials_and_status") as mock_fetch:
@@ -382,7 +383,7 @@ class TestRetryStuckSerialReservations(FrappeTestCase):
 		The name says 'once'; this is what makes that true across runs."""
 		from ffl_woo_sync.woocommerce.tasks import retry_stuck_serial_reservations
 		aged = [{"name": "WOO-ORD-OLD"}]
-		with patch("frappe.db.sql", side_effect=self._sql(stuck=[], aged=aged)), \
+		with answer_only("frappe.db.sql", query_on("tabWoo Online Order Serial"), side_effect=self._sql(stuck=[], aged=aged)), \
 			 patch(f"{TASKS}.safe_commit"), \
 			 patch("frappe.log_error") as mock_log, \
 			 patch(f"{WEBHOOK}._fetch_order_serials_and_status"):
@@ -402,10 +403,10 @@ class TestRetryStuckSerialReservations(FrappeTestCase):
 			seen["inbound"] = frappe.flags.get("woo_sync_inbound")
 			return ({}, "processing")
 
-		with patch("frappe.db.sql",
+		with answer_only("frappe.db.sql", query_on("tabWoo Online Order Serial"),
 				side_effect=self._sql(self._rows(name="WOO-ORD-R1", site="retail"))), \
-			 patch("frappe.db.get_value", return_value="Pending Fulfillment"), \
-			 patch("frappe.get_doc", return_value=_pinned(0)), \
+			 answer_only("frappe.db.get_value", doctype_is("Serial No", "Woo Online Order"), return_value="Pending Fulfillment"), \
+			 answer_only("frappe.get_doc", doctype_is("Woo Online Order"), return_value=_pinned(0)), \
 			 patch(f"{TASKS}.safe_commit"), \
 			 patch(f"{TASKS}._site_sync_enabled", return_value=True), \
 			 patch(f"{WEBHOOK}._fetch_order_serials_and_status", side_effect=_capture), \
@@ -420,9 +421,9 @@ class TestRetryStuckSerialReservations(FrappeTestCase):
 		from ffl_woo_sync.woocommerce.tasks import retry_stuck_serial_reservations
 		frappe.flags.woo_sync_site = None
 		frappe.flags.woo_sync_inbound = None
-		with patch("frappe.db.sql", side_effect=self._sql(self._rows(site="retail"))), \
-			 patch("frappe.db.get_value", return_value="Pending Fulfillment"), \
-			 patch("frappe.get_doc", return_value=_pinned(0)), \
+		with answer_only("frappe.db.sql", query_on("tabWoo Online Order Serial"), side_effect=self._sql(self._rows(site="retail"))), \
+			 answer_only("frappe.db.get_value", doctype_is("Serial No", "Woo Online Order"), return_value="Pending Fulfillment"), \
+			 answer_only("frappe.get_doc", doctype_is("Woo Online Order"), return_value=_pinned(0)), \
 			 patch(f"{TASKS}.safe_commit"), \
 			 patch(f"{TASKS}._site_sync_enabled", return_value=True), \
 			 patch(f"{WEBHOOK}._fetch_order_serials_and_status", return_value=({}, "processing")), \
@@ -442,9 +443,9 @@ class TestRetryStuckSerialReservations(FrappeTestCase):
 				raise RuntimeError("boom")
 			return good
 
-		with patch("frappe.db.sql", side_effect=self._sql(rows)), \
-			 patch("frappe.db.get_value", return_value="Pending Fulfillment"), \
-			 patch("frappe.get_doc", side_effect=_get_doc), \
+		with answer_only("frappe.db.sql", query_on("tabWoo Online Order Serial"), side_effect=self._sql(rows)), \
+			 answer_only("frappe.db.get_value", doctype_is("Serial No", "Woo Online Order"), return_value="Pending Fulfillment"), \
+			 answer_only("frappe.get_doc", doctype_is("Woo Online Order"), side_effect=_get_doc), \
 			 patch(f"{TASKS}.safe_commit"), \
 			 patch("frappe.db.rollback") as mock_rollback, \
 			 patch("frappe.log_error") as mock_log, \
@@ -471,9 +472,9 @@ class TestRetryStuckSerialReservations(FrappeTestCase):
 				raise RuntimeError("settings unreadable")
 			return True
 
-		with patch("frappe.db.sql", side_effect=self._sql(rows)), \
-			 patch("frappe.db.get_value", return_value="Pending Fulfillment"), \
-			 patch("frappe.get_doc", return_value=_pinned(0)), \
+		with answer_only("frappe.db.sql", query_on("tabWoo Online Order Serial"), side_effect=self._sql(rows)), \
+			 answer_only("frappe.db.get_value", doctype_is("Serial No", "Woo Online Order"), return_value="Pending Fulfillment"), \
+			 answer_only("frappe.get_doc", doctype_is("Woo Online Order"), return_value=_pinned(0)), \
 			 patch(f"{TASKS}.safe_commit"), \
 			 patch("frappe.db.rollback"), \
 			 patch("frappe.log_error"), \
@@ -496,7 +497,7 @@ class TestRetryStuckSerialReservations(FrappeTestCase):
 		# frappe pickles whatever it holds (System Settings etc.), so a MagicMock
 		# there blows up unrelated code. Use the real cache and pin the ordering
 		# through the two calls that bracket it.
-		with patch("frappe.db.sql", side_effect=self._sql(stuck=[], aged=[{"name": "OLD"}])), \
+		with answer_only("frappe.db.sql", query_on("tabWoo Online Order Serial"), side_effect=self._sql(stuck=[], aged=[{"name": "OLD"}])), \
 			 patch("frappe.log_error", side_effect=lambda **kw: calls.append("log")), \
 			 patch(f"{TASKS}.safe_commit", side_effect=lambda: calls.append("commit")):
 			retry_stuck_serial_reservations()
@@ -511,7 +512,7 @@ class TestSerialReadIsRowLocked(FrappeTestCase):
 		for_update=True must fail a test rather than slip through unnoticed."""
 		from ffl_woo_sync.woocommerce.webhook import _apply_dealer_serial
 		row = _srow()
-		with patch("frappe.db.get_value", return_value=None) as mock_get, \
+		with answer_only("frappe.db.get_value", doctype_is("Serial No", "Woo Online Order"), return_value=None) as mock_get, \
 			 patch(f"{WEBHOOK}._suggest_instock_serial", return_value=None), \
 			 patch(f"{WEBHOOK}._queue_wc_order_note"), \
 			 patch(f"{WEBHOOK}._log_error"):

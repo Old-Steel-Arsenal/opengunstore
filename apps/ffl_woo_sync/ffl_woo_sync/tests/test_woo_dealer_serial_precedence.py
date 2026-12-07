@@ -41,6 +41,7 @@ from unittest.mock import MagicMock, patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
+from ffl_core.tests.narrow_stubs import answer_only, doctype_is
 
 WEBHOOK = "ffl_woo_sync.woocommerce.webhook"
 ITEM = "QA-PRECEDENCE-MOSIN"
@@ -434,7 +435,7 @@ class TestApplyDealerSerialPrecedence(FrappeTestCase):
 	def test_a_confirmed_blocker_is_still_refused_with_the_same_wording(self):
 		from ffl_woo_sync.woocommerce.webhook import _apply_dealer_serial
 		row = _srow()
-		with patch("frappe.db.get_value", return_value=_sn()), \
+		with answer_only("frappe.db.get_value", doctype_is("Serial No"), return_value=_sn()), \
 			 patch(f"{WEBHOOK}._evict_placeholder_hold", return_value=None), \
 			 patch(f"{WEBHOOK}._reserve_serial") as mock_res, \
 			 patch(f"{WEBHOOK}._queue_wc_order_note"), \
@@ -449,7 +450,7 @@ class TestApplyDealerSerialPrecedence(FrappeTestCase):
 	def test_our_own_placeholder_is_offered_to_the_order_we_evict(self):
 		from ffl_woo_sync.woocommerce.webhook import _apply_dealer_serial
 		row = _srow(stock_hold_serial="MINE-1")
-		with patch("frappe.db.get_value", return_value=_sn()), \
+		with answer_only("frappe.db.get_value", doctype_is("Serial No"), return_value=_sn()), \
 			 patch(f"{WEBHOOK}._evict_placeholder_hold",
 				 return_value="MINE-1") as mock_ev, \
 			 patch(f"{WEBHOOK}._reserve_serial"), \
@@ -465,7 +466,7 @@ class TestApplyDealerSerialPrecedence(FrappeTestCase):
 	def test_a_placeholder_we_did_not_give_away_is_still_released(self):
 		from ffl_woo_sync.woocommerce.webhook import _apply_dealer_serial
 		row = _srow(stock_hold_serial="MINE-1")
-		with patch("frappe.db.get_value", return_value=_sn()), \
+		with answer_only("frappe.db.get_value", doctype_is("Serial No"), return_value=_sn()), \
 			 patch(f"{WEBHOOK}._evict_placeholder_hold", return_value="SOMETHING-ELSE"), \
 			 patch(f"{WEBHOOK}._reserve_serial"), \
 			 patch(f"{WEBHOOK}._release_serial") as mock_rel, \
@@ -476,7 +477,7 @@ class TestApplyDealerSerialPrecedence(FrappeTestCase):
 	def test_eviction_is_not_attempted_against_our_own_hold(self):
 		from ffl_woo_sync.woocommerce.webhook import _apply_dealer_serial
 		row = _srow(stock_hold_serial="MINE-1")
-		with patch("frappe.db.get_value",
+		with answer_only("frappe.db.get_value", doctype_is("Serial No"),
 				return_value=_sn(woo_order="WOO-ORD-MINE")), \
 			 patch(f"{WEBHOOK}._evict_placeholder_hold") as mock_ev, \
 			 patch(f"{WEBHOOK}._reserve_serial"), \
@@ -489,7 +490,7 @@ class TestApplyDealerSerialPrecedence(FrappeTestCase):
 	def test_an_unreserved_gun_costs_no_eviction_lookup(self):
 		from ffl_woo_sync.woocommerce.webhook import _apply_dealer_serial
 		row = _srow()
-		with patch("frappe.db.get_value",
+		with answer_only("frappe.db.get_value", doctype_is("Serial No"),
 				return_value=_sn(woo_reserved=0, woo_order="")), \
 			 patch(f"{WEBHOOK}._evict_placeholder_hold") as mock_ev, \
 			 patch(f"{WEBHOOK}._reserve_serial"), \
@@ -504,7 +505,7 @@ class TestApplyDealerSerialPrecedence(FrappeTestCase):
 		seen: list[str] = []
 		with patch(f"{WEBHOOK}._lock_item_reservations",
 				side_effect=lambda ic: seen.append(f"item:{ic}")), \
-			 patch("frappe.db.get_value",
+			 answer_only("frappe.db.get_value", doctype_is("Serial No"),
 				side_effect=lambda dt, *a, **kw: seen.append(f"lock:{dt}") or _sn()), \
 			 patch(f"{WEBHOOK}._evict_placeholder_hold", return_value=None), \
 			 patch(f"{WEBHOOK}._queue_wc_order_note"), \
@@ -518,7 +519,7 @@ class TestApplyDealerSerialPrecedence(FrappeTestCase):
 		two orders evict each other onto the same rifle."""
 		from ffl_woo_sync.woocommerce.webhook import _apply_dealer_serial
 		row = _srow()
-		with patch("frappe.db.get_value", return_value=_sn()) as mock_get, \
+		with answer_only("frappe.db.get_value", doctype_is("Serial No"), return_value=_sn()) as mock_get, \
 			 patch(f"{WEBHOOK}._lock_item_reservations"), \
 			 patch(f"{WEBHOOK}._evict_placeholder_hold", return_value=None), \
 			 patch(f"{WEBHOOK}._queue_wc_order_note"), \
@@ -552,14 +553,14 @@ class TestCreatePathPrecedence(FrappeTestCase):
 		]
 		for locked, expected in cases:
 			with self.subTest(locked=locked):
-				with patch("frappe.db.get_value", return_value=locked), \
+				with answer_only("frappe.db.get_value", doctype_is("Serial No"), return_value=locked), \
 					 patch(f"{WEBHOOK}.custody_warehouse_names", return_value=set()):
 					_reason, blocked_by = _serial_availability("SN-1", ITEM)
 				self.assertEqual(blocked_by, expected)
 
 	def test_a_free_serial_reports_neither_reason_nor_blocker(self):
 		from ffl_woo_sync.woocommerce.webhook import _serial_availability
-		with patch("frappe.db.get_value", return_value={
+		with answer_only("frappe.db.get_value", doctype_is("Serial No"), return_value={
 				"item_code": ITEM, "status": "Active", "woo_reserved": 0,
 				"woo_order": ""}), \
 			 patch(f"{WEBHOOK}.custody_warehouse_names", return_value=set()):
@@ -567,7 +568,7 @@ class TestCreatePathPrecedence(FrappeTestCase):
 
 	def test_the_thin_wrapper_still_answers_the_old_callers(self):
 		from ffl_woo_sync.woocommerce.webhook import _serial_unavailable_reason
-		with patch("frappe.db.get_value", return_value={
+		with answer_only("frappe.db.get_value", doctype_is("Serial No"), return_value={
 				"item_code": ITEM, "status": "Active", "woo_reserved": 0,
 				"woo_order": ""}), \
 			 patch(f"{WEBHOOK}.custody_warehouse_names", return_value=set()):
@@ -575,7 +576,7 @@ class TestCreatePathPrecedence(FrappeTestCase):
 
 	def test_a_blocking_placeholder_is_evicted_for_a_new_order(self):
 		from ffl_woo_sync.woocommerce.webhook import _evict_blocking_hold
-		with patch("frappe.db.get_value", return_value={
+		with answer_only("frappe.db.get_value", doctype_is("Serial No"), return_value={
 				"woo_reserved": 1, "woo_order": "WOO-ORD-OTHER"}), \
 			 patch(f"{WEBHOOK}._evict_placeholder_hold", return_value="X1") as mock_ev:
 			self.assertEqual(_evict_blocking_hold("MOR0002985", ITEM), "X1")
@@ -586,7 +587,7 @@ class TestCreatePathPrecedence(FrappeTestCase):
 
 	def test_an_unreserved_gun_is_left_alone(self):
 		from ffl_woo_sync.woocommerce.webhook import _evict_blocking_hold
-		with patch("frappe.db.get_value", return_value={
+		with answer_only("frappe.db.get_value", doctype_is("Serial No"), return_value={
 				"woo_reserved": 0, "woo_order": ""}), \
 			 patch(f"{WEBHOOK}._evict_placeholder_hold") as mock_ev:
 			self.assertIsNone(_evict_blocking_hold("MOR0002985", ITEM))
@@ -594,7 +595,7 @@ class TestCreatePathPrecedence(FrappeTestCase):
 
 	def test_an_unknown_serial_is_left_to_the_validator(self):
 		from ffl_woo_sync.woocommerce.webhook import _evict_blocking_hold
-		with patch("frappe.db.get_value", return_value=None), \
+		with answer_only("frappe.db.get_value", doctype_is("Serial No"), return_value=None), \
 			 patch(f"{WEBHOOK}._evict_placeholder_hold") as mock_ev:
 			self.assertIsNone(_evict_blocking_hold("SN-GHOST", ITEM))
 		mock_ev.assert_not_called()
@@ -609,7 +610,7 @@ class TestPickerExclusion(FrappeTestCase):
 		"""Skipping it in the loop would eat one of the five candidate slots, so
 		a shop with six free rifles could be told it had none."""
 		from ffl_woo_sync.woocommerce.webhook import _pick_oldest_unreserved_serial
-		with patch("frappe.get_all", return_value=[]) as mock_all, \
+		with answer_only("frappe.get_all", doctype_is("Sales Invoice Item", "Serial No"), return_value=[]) as mock_all, \
 			 patch(f"{WEBHOOK}.custody_warehouse_names", return_value=set()):
 			_pick_oldest_unreserved_serial(ITEM, exclude={"MOR0002985"})
 		self.assertEqual(mock_all.call_args.kwargs["filters"]["name"],
@@ -617,7 +618,7 @@ class TestPickerExclusion(FrappeTestCase):
 
 	def test_without_an_exclusion_the_filter_is_unchanged(self):
 		from ffl_woo_sync.woocommerce.webhook import _pick_oldest_unreserved_serial
-		with patch("frappe.get_all", return_value=[]) as mock_all, \
+		with answer_only("frappe.get_all", doctype_is("Sales Invoice Item", "Serial No"), return_value=[]) as mock_all, \
 			 patch(f"{WEBHOOK}.custody_warehouse_names", return_value=set()):
 			_pick_oldest_unreserved_serial(ITEM)
 		self.assertNotIn("name", mock_all.call_args.kwargs["filters"])

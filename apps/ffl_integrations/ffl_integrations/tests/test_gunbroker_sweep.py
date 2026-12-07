@@ -38,6 +38,7 @@ from frappe.utils import add_to_date, now_datetime
 from ffl_integrations.gunbroker import listings, tasks
 from ffl_integrations.gunbroker.client import GunBrokerClient, GunBrokerConfig
 from ffl_integrations.tests import gunbroker_fixtures as fx
+from ffl_core.tests.narrow_stubs import answer_only, doctype_is, query_on
 
 OLD_ID = "16087230"
 NEW_ID = "16087260"
@@ -73,10 +74,10 @@ class _SweepCase(FrappeTestCase):
 			self.row.update(field if isinstance(field, dict) else {field: value})
 
 		self._patch("frappe.db.set_value", side_effect=_set_value)
-		self._patch("frappe.db.get_value",
+		self.enterContext(answer_only("frappe.db.get_value", doctype_is("Item", "Serial No"),
 			side_effect=lambda _dt, _n, f=None, **_kw: (
 				frappe._dict({k: self.row.get(k) for k in f})
-				if isinstance(f, list) else self.row.get(f)))
+				if isinstance(f, list) else self.row.get(f))))
 		self._patch("frappe.enqueue",
 			side_effect=lambda path, **kw: self.enqueued.append(path))
 		self._patch_object(listings, "serial_state",
@@ -508,7 +509,7 @@ class TheCandidateSet(FrappeTestCase):
 		after a sale or a delete (owner confirmed), so there is nothing left to
 		watch for and re-selecting them would grow this set without bound."""
 		captured = {}
-		with patch("frappe.db.sql",
+		with answer_only("frappe.db.sql", query_on("tabSerial No"),
 				side_effect=lambda q, *a, **k: captured.setdefault("q", q) and []):
 			tasks.sweep_candidates()
 		sql = captured["q"]
@@ -521,7 +522,7 @@ class TheCandidateSet(FrappeTestCase):
 		"""_handle_ok reads gb_listing_type (unsold auction vs ended externally)
 		and gb_bid_locked (lock once, not every hour) straight off this row."""
 		captured = {}
-		with patch("frappe.db.sql",
+		with answer_only("frappe.db.sql", query_on("tabSerial No"),
 				side_effect=lambda q, *a, **k: captured.setdefault("q", q) and []):
 			tasks.sweep_candidates()
 		self.assertIn("gb_listing_type", captured["q"])

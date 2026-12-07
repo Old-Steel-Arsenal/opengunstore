@@ -42,6 +42,7 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 
 from ffl_core.tests.channel_query_doubles import get_all_double
+from ffl_core.tests.narrow_stubs import answer_only, doctype_is
 
 
 # ===========================================================================
@@ -108,7 +109,7 @@ class CustodyGunIsNeverPushed(FrappeTestCase):
 		from ffl_woo_sync.woocommerce import sync
 
 		with patch("ffl_woo_sync.woocommerce.sync.is_custody_serial", return_value=False), \
-			patch("frappe.db.get_value", return_value=0), \
+			answer_only("frappe.db.get_value", doctype_is("Item", "Serial No"), return_value=0), \
 			patch("ffl_woo_sync.woocommerce.sync.effective_serial_price", return_value=0), \
 			patch("ffl_woo_sync.woocommerce.sync._refuse_unpriced",
 				return_value={"skipped": "unpriced"}):
@@ -135,7 +136,7 @@ class SyncSerialListingTaskDelistsCustody(FrappeTestCase):
 		with patch("ffl_woo_sync.woocommerce.sync.delist_serial") as delist, \
 			patch("ffl_woo_sync.woocommerce.sync.push_serial") as push, \
 			patch("ffl_core.reservations.counter_holds", return_value={}), \
-			patch("frappe.db.get_value") as gv:
+			answer_only("frappe.db.get_value", doctype_is("Item", "Serial No")) as gv:
 			gv.side_effect = _gv_except_dropship(frappe._dict(
 				status="Active", warehouse="Customer Custody - FT",
 				woo_reserved=0, item_code="GUN-X", consigned_out=0, is_transfer_gun=1))
@@ -149,7 +150,7 @@ class SyncSerialListingTaskDelistsCustody(FrappeTestCase):
 		with patch("ffl_woo_sync.woocommerce.sync.delist_serial") as delist, \
 			patch("ffl_woo_sync.woocommerce.sync.push_serial") as push, \
 			patch("ffl_core.reservations.counter_holds", return_value={}), \
-			patch("frappe.db.get_value") as gv:
+			answer_only("frappe.db.get_value", doctype_is("Item", "Serial No")) as gv:
 			gv.side_effect = _gv_except_dropship(frappe._dict(
 				status="Active", warehouse="Stores - FT",
 				woo_reserved=0, item_code="GUN-X", consigned_out=0, is_transfer_gun=0))
@@ -194,7 +195,7 @@ class ReconcilePassesExcludeCustodyGuns(FrappeTestCase):
 		client = self._make_client()
 		with patch("ffl_woo_sync.woocommerce.client.WooCommerceClient.from_settings",
 				return_value=client), \
-			patch("frappe.get_all") as mock_ga, \
+			answer_only("frappe.get_all", doctype_is("Item", "Serial No")) as mock_ga, \
 			patch("frappe.db.set_value"):
 			mock_ga.side_effect = self._reconcile_side_effect([], [], [])
 			from ffl_woo_sync.woocommerce.tasks import _run_reconcile
@@ -211,7 +212,7 @@ class ReconcilePassesExcludeCustodyGuns(FrappeTestCase):
 		client = self._make_client()
 		with patch("ffl_woo_sync.woocommerce.client.WooCommerceClient.from_settings",
 				return_value=client), \
-			patch("frappe.get_all") as mock_ga, \
+			answer_only("frappe.get_all", doctype_is("Item", "Serial No")) as mock_ga, \
 			patch("ffl_woo_sync.woocommerce.sync.delist_serial") as mock_ds, \
 			patch("frappe.db.set_value"):
 			mock_ga.side_effect = self._reconcile_side_effect(
@@ -236,7 +237,7 @@ class ReconcilePassesExcludeCustodyGuns(FrappeTestCase):
 		client = self._make_client()
 		with patch("ffl_woo_sync.woocommerce.client.WooCommerceClient.from_settings",
 				return_value=client), \
-			patch("frappe.get_all") as mock_ga, \
+			answer_only("frappe.get_all", doctype_is("Item", "Serial No")) as mock_ga, \
 			patch("ffl_woo_sync.woocommerce.sync.archive_serial_sold") as arch, \
 			patch("ffl_woo_sync.woocommerce.sync.delist_serial") as delist, \
 			patch("frappe.db.set_value"):
@@ -256,7 +257,7 @@ class ReconcilePassesExcludeCustodyGuns(FrappeTestCase):
 		client = self._make_client()
 		with patch("ffl_woo_sync.woocommerce.client.WooCommerceClient.from_settings",
 				return_value=client), \
-			patch("frappe.get_all") as mock_ga, \
+			answer_only("frappe.get_all", doctype_is("Item", "Serial No")) as mock_ga, \
 			patch("ffl_woo_sync.woocommerce.sync.archive_serial_sold") as arch, \
 			patch("ffl_woo_sync.woocommerce.sync.delist_serial") as delist, \
 			patch("frappe.db.set_value"):
@@ -275,7 +276,7 @@ class ReconcilePassesExcludeCustodyGuns(FrappeTestCase):
 		client = self._make_client()
 		with patch("ffl_woo_sync.woocommerce.client.WooCommerceClient.from_settings",
 				return_value=client), \
-			patch("frappe.get_all") as mock_ga, \
+			answer_only("frappe.get_all", doctype_is("Item", "Serial No")) as mock_ga, \
 			patch("frappe.db.set_value"):
 			mock_ga.side_effect = self._reconcile_side_effect([], [], [])
 			from ffl_woo_sync.woocommerce.tasks import _run_reconcile
@@ -309,8 +310,8 @@ class StockForItemExcludesCustody(FrappeTestCase):
 
 		with patch("ffl_core.reservations.counter_holds", return_value={}), \
 			patch("ffl_core.reservations.custody_serials", return_value=set()), \
-			patch("frappe.get_all") as ga, \
-			patch("frappe.db.get_value") as gv:
+			answer_only("frappe.get_all", doctype_is("Item", "Serial No")) as ga, \
+			answer_only("frappe.db.get_value", doctype_is("Item", "Serial No")) as gv:
 			gv.side_effect = _gv_except_dropship(frappe._dict(
 				is_firearm=1, item_group="Rifle", uniform_sell_price=1))
 			ga.side_effect = get_all_double(["SN-A", "SN-B"])
@@ -328,8 +329,8 @@ class StockForItemExcludesCustody(FrappeTestCase):
 		with patch("ffl_core.reservations.counter_holds", return_value={}), \
 			patch("ffl_core.reservations.custody_serials",
 				return_value={"SN-B"}), \
-			patch("frappe.get_all") as ga, \
-			patch("frappe.db.get_value") as gv:
+			answer_only("frappe.get_all", doctype_is("Item", "Serial No")) as ga, \
+			answer_only("frappe.db.get_value", doctype_is("Item", "Serial No")) as gv:
 			gv.side_effect = _gv_except_dropship(frappe._dict(
 				is_firearm=1, item_group="Rifle", uniform_sell_price=1))
 			ga.side_effect = get_all_double(["SN-A", "SN-B"])
@@ -344,7 +345,7 @@ class StockForItemExcludesCustody(FrappeTestCase):
 				return_value={"ACC-001": 12.0}), \
 			patch("ffl_woo_sync.woocommerce.mapping.custody_warehouse_qty",
 				return_value=5), \
-			patch("frappe.db.get_value") as gv:
+			answer_only("frappe.db.get_value", doctype_is("Item", "Serial No")) as gv:
 			gv.side_effect = _gv_except_dropship(frappe._dict(
 				is_firearm=0, item_group="Accessory", uniform_sell_price=0))
 			self.assertEqual(mapping.stock_for_item("ACC-001"), 7)
@@ -356,7 +357,7 @@ class StockForItemExcludesCustody(FrappeTestCase):
 				return_value={"ACC-001": 2.0}), \
 			patch("ffl_woo_sync.woocommerce.mapping.custody_warehouse_qty",
 				return_value=9), \
-			patch("frappe.db.get_value") as gv:
+			answer_only("frappe.db.get_value", doctype_is("Item", "Serial No")) as gv:
 			gv.side_effect = _gv_except_dropship(frappe._dict(
 				is_firearm=0, item_group="Accessory", uniform_sell_price=0))
 			self.assertEqual(mapping.stock_for_item("ACC-001"), 0)
@@ -380,7 +381,7 @@ class RouteSerialExitKeepsItsReadBudget(FrappeTestCase):
 	def test_the_router_costs_no_read_on_the_common_non_sold_path(self):
 		from ffl_woo_sync.woocommerce import sync
 
-		with patch("frappe.db.get_value") as gv:
+		with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No")) as gv:
 			self.assertEqual(
 				sync.route_serial_exit("SN-5", status="Active"), sync.EXIT_DELIST)
 		gv.assert_not_called()
@@ -406,7 +407,7 @@ class AWebOrderNeverReservesACustodyGun(FrappeTestCase):
 
 		with patch("ffl_woo_sync.woocommerce.webhook.custody_warehouse_names", return_value=set()), \
 			patch("ffl_core.reservations.counter_holds", return_value={}), \
-			patch("frappe.get_all", return_value=[]) as ga:
+			answer_only("frappe.get_all", doctype_is("Item", "Serial No"), return_value=[]) as ga:
 			webhook._pick_oldest_unreserved_serial("GUN-X")
 		self.assertEqual(ga.call_args.kwargs["filters"].get("is_transfer_gun"), 0)
 
@@ -418,9 +419,9 @@ class AWebOrderNeverReservesACustodyGun(FrappeTestCase):
 		with patch("ffl_woo_sync.woocommerce.webhook.custody_warehouse_names",
 				return_value={"Customer Custody - FT"}), \
 			patch("ffl_core.reservations.counter_holds", return_value={}), \
-			patch("frappe.get_all", return_value=[
+			answer_only("frappe.get_all", doctype_is("Item", "Serial No"), return_value=[
 				{"name": "SN-CUSTODY", "warehouse": "Customer Custody - FT"}]), \
-			patch("frappe.db.get_value") as gv:
+			answer_only("frappe.db.get_value", doctype_is("Item", "Serial No")) as gv:
 			picked = webhook._pick_oldest_unreserved_serial("GUN-X")
 		self.assertIsNone(picked)
 		gv.assert_not_called()
@@ -430,9 +431,9 @@ class AWebOrderNeverReservesACustodyGun(FrappeTestCase):
 
 		with patch("ffl_woo_sync.woocommerce.webhook.custody_warehouse_names", return_value=set()), \
 			patch("ffl_core.reservations.counter_holds", return_value={}), \
-			patch("frappe.get_all", return_value=[
+			answer_only("frappe.get_all", doctype_is("Item", "Serial No"), return_value=[
 				{"name": "SN-NORMAL", "warehouse": "Stores - FT"}]), \
-			patch("frappe.db.get_value", side_effect=_gv_except_dropship(frappe._dict(
+			answer_only("frappe.db.get_value", doctype_is("Item", "Serial No"), side_effect=_gv_except_dropship(frappe._dict(
 				woo_reserved=0, status="Active", is_transfer_gun=0))):
 			self.assertEqual(
 				webhook._pick_oldest_unreserved_serial("GUN-X"), "SN-NORMAL")
@@ -444,7 +445,7 @@ class AWebOrderNeverReservesACustodyGun(FrappeTestCase):
 		from ffl_woo_sync.woocommerce import webhook
 
 		with patch("ffl_woo_sync.woocommerce.webhook.custody_warehouse_names", return_value=set()), \
-			patch("frappe.db.get_value", side_effect=_gv_except_dropship(frappe._dict(
+			answer_only("frappe.db.get_value", doctype_is("Item", "Serial No"), side_effect=_gv_except_dropship(frappe._dict(
 				item_code="GUN-X", status="Active", woo_reserved=0,
 				woo_order=None, warehouse="Stores - FT", is_transfer_gun=1))):
 			reason = webhook._serial_unavailable_reason("SN-CUSTODY", "GUN-X")
@@ -455,7 +456,7 @@ class AWebOrderNeverReservesACustodyGun(FrappeTestCase):
 		from ffl_woo_sync.woocommerce import webhook
 
 		with patch("ffl_woo_sync.woocommerce.webhook.custody_warehouse_names", return_value=set()), \
-			patch("frappe.db.get_value", side_effect=_gv_except_dropship(frappe._dict(
+			answer_only("frappe.db.get_value", doctype_is("Item", "Serial No"), side_effect=_gv_except_dropship(frappe._dict(
 				item_code="GUN-X", status="Active", woo_reserved=0,
 				woo_order=None, warehouse="Stores - FT", is_transfer_gun=0))):
 			self.assertEqual(webhook._serial_unavailable_reason("SN-OK", "GUN-X"), "")

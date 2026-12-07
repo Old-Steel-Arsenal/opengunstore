@@ -31,6 +31,7 @@ from ffl_integrations.gunbroker.client import (
 	utc_stamp,
 )
 from ffl_integrations.tests import gunbroker_fixtures as fx
+from ffl_core.tests.narrow_stubs import answer_only, doctype_is
 
 
 def _config() -> GunBrokerConfig:
@@ -177,7 +178,7 @@ class TestCancellationBeforeInvoicing(_OrderCase):
 		sent = []
 		self._patch_object(orders, "notify_admins",
 			side_effect=lambda s, m, **kw: sent.append((kw["dedup_key"], m)))
-		with patch("frappe.db.get_value", return_value=None):
+		with answer_only("frappe.db.get_value", doctype_is("GunBroker Order", "Serial No"), return_value=None):
 			orders._detect_unwound(self._cancelled())
 		self.assertEqual([key for key, _m in sent], ["gb_cancel_998877"])
 		self.assertIn("back on sale on the other channels", sent[0][1])
@@ -189,7 +190,7 @@ class TestCancellationBeforeInvoicing(_OrderCase):
 		sent = []
 		self._patch_object(orders, "notify_admins",
 			side_effect=lambda s, m, **kw: sent.append((s, m)))
-		with patch("frappe.db.get_value", return_value=None):
+		with answer_only("frappe.db.get_value", doctype_is("GunBroker Order", "Serial No"), return_value=None):
 			orders._detect_unwound(order)
 		subject, body = sent[0]
 		self.assertIn("refund due", subject)
@@ -217,7 +218,7 @@ class TestTheGatewayAlert(_OrderCase):
 
 	def _apply(self, detail):
 		order = fx.FakeDoc(name="GB-ORD-00001", gb_order_id="998877")
-		with patch("frappe.db.exists", return_value=True):
+		with answer_only("frappe.db.exists", doctype_is("Item", "Serial No"), return_value=True):
 			orders.apply_order_fields(order, detail)
 		return order
 
@@ -351,7 +352,7 @@ class TestFieldMapping(_OrderCase):
 
 	def test_lines_carry_price_serial_and_the_ffl_requirement(self):
 		order = fx.FakeDoc()
-		with patch("frappe.db.exists", return_value=True):
+		with answer_only("frappe.db.exists", doctype_is("Item", "Serial No"), return_value=True):
 			orders.apply_order_lines(order, fx.order_detail())
 		self.assertEqual(len(order.lines), 1)
 		line = order.lines[0]
@@ -367,7 +368,7 @@ class TestFieldMapping(_OrderCase):
 		# does not reduce it when a seller discounts later. Recomputing on every
 		# poll would re-price a liability that has already been journalled.
 		order = fx.FakeDoc()
-		with patch("frappe.db.exists", return_value=True):
+		with answer_only("frappe.db.exists", doctype_is("Item", "Serial No"), return_value=True):
 			orders.apply_order_lines(order, fx.order_detail())
 			order.lines[0].fvf_amount = 48.0
 			order.lines[0].ffl_doc_fee_amount = 5.0
@@ -377,7 +378,7 @@ class TestFieldMapping(_OrderCase):
 
 	def test_an_unknown_item_code_leaves_the_link_empty_rather_than_guessing(self):
 		order = fx.FakeDoc()
-		with patch("frappe.db.exists", return_value=False):
+		with answer_only("frappe.db.exists", doctype_is("Item", "Serial No"), return_value=False):
 			orders.apply_order_lines(order, fx.order_detail())
 		self.assertFalse(order.lines[0].item_code)
 		self.assertEqual(order.lines[0].sku, "COLT-PYTHON::SN-001")
@@ -509,7 +510,7 @@ class TestWatermarkAdvance(_OrderCase):
 		self._patch("frappe.get_single", return_value=self.settings)
 		self._patch("frappe.db.savepoint")
 		self._patch("frappe.db.rollback")
-		self._patch("frappe.db.get_value", return_value=None)
+		self.enterContext(answer_only("frappe.db.get_value", doctype_is("GunBroker Order", "Serial No"), return_value=None))
 		return orders.run_order_sync()
 
 	def _row(self, order_id, minute):
@@ -575,23 +576,23 @@ class TestWatermarkAdvance(_OrderCase):
 
 class TestPersistentFailure(_OrderCase):
 	def test_an_order_that_keeps_failing_stops_blocking_and_says_so(self):
-		self._patch("frappe.db.get_value", side_effect=lambda dt, *a, **kw: (
-			"GB-ORD-00009" if isinstance(a[0], dict) else 4))
+		self.enterContext(answer_only("frappe.db.get_value", doctype_is("GunBroker Order", "Serial No"), side_effect=lambda dt, *a, **kw: (
+			"GB-ORD-00009" if isinstance(a[0], dict) else 4)))
 		self._patch_object(orders, "safe_commit", side_effect=lambda: None)
 		outcome = orders._record_order_failure("998877", GunBrokerError("nope"))
 		self.assertEqual(outcome, "abandoned")
 		self.assertIn("gb_order_stuck_998877", self.alerts)
 
 	def test_an_order_that_has_only_just_started_failing_still_blocks(self):
-		self._patch("frappe.db.get_value", side_effect=lambda dt, *a, **kw: (
-			"GB-ORD-00009" if isinstance(a[0], dict) else 1))
+		self.enterContext(answer_only("frappe.db.get_value", doctype_is("GunBroker Order", "Serial No"), side_effect=lambda dt, *a, **kw: (
+			"GB-ORD-00009" if isinstance(a[0], dict) else 1)))
 		self._patch_object(orders, "safe_commit", side_effect=lambda: None)
 		self.assertEqual(
 			orders._record_order_failure("998877", GunBrokerError("nope")), "failed")
 		self.assertEqual(self.alerts, [])
 
 	def test_an_order_that_could_not_even_be_created_blocks(self):
-		self._patch("frappe.db.get_value", return_value=None)
+		self.enterContext(answer_only("frappe.db.get_value", doctype_is("GunBroker Order", "Serial No"), return_value=None))
 		self.assertEqual(
 			orders._record_order_failure("998877", GunBrokerError("nope")), "failed")
 
@@ -606,7 +607,7 @@ class TestSerialMatching(_OrderCase):
 			**fields})
 
 	def test_the_sku_is_tried_first(self):
-		with patch("frappe.db.exists", side_effect=lambda dt, name: name == "SN-001"):
+		with answer_only("frappe.db.exists", doctype_is("Item", "Serial No"), side_effect=lambda dt, name: name == "SN-001"):
 			serial, why = orders._match_serial(
 				self._line(sku="COLT::SN-001", serial_number="SN-OTHER"), {})
 		self.assertEqual(serial, "SN-001")
@@ -615,13 +616,13 @@ class TestSerialMatching(_OrderCase):
 	def test_the_reported_serial_is_the_fallback(self):
 		# A listing made by hand on the GunBroker website carries no SKU of
 		# ours; the serial number field is all there is.
-		with patch("frappe.db.exists", side_effect=lambda dt, name: name == "SN-002"):
+		with answer_only("frappe.db.exists", doctype_is("Item", "Serial No"), side_effect=lambda dt, name: name == "SN-002"):
 			serial, _why = orders._match_serial(
 				self._line(sku="", serial_number="SN-002"), {})
 		self.assertEqual(serial, "SN-002")
 
 	def test_neither_matching_is_reported_not_guessed(self):
-		with patch("frappe.db.exists", return_value=False):
+		with answer_only("frappe.db.exists", doctype_is("Item", "Serial No"), return_value=False):
 			serial, why = orders._match_serial(
 				self._line(sku="COLT::SN-404", serial_number="SN-404"), {})
 		self.assertIsNone(serial)
@@ -629,7 +630,7 @@ class TestSerialMatching(_OrderCase):
 		self.assertIn("SN-404", why)
 
 	def test_two_lines_cannot_claim_the_same_gun(self):
-		with patch("frappe.db.exists", return_value=True):
+		with answer_only("frappe.db.exists", doctype_is("Item", "Serial No"), return_value=True):
 			serial, why = orders._match_serial(
 				self._line(sku="COLT::SN-001"), {"SN-001": "16087111"})
 		self.assertIsNone(serial)
@@ -641,8 +642,8 @@ class TestHolding(_OrderCase):
 		return fx.FakeDoc(name="GB-ORD-00001")
 
 	def test_a_free_gun_is_held_for_this_order(self):
-		self._patch("frappe.db.get_value",
-			return_value=frappe._dict({"name": "SN-001", "gb_reserved": 0, "gb_order": ""}))
+		self.enterContext(answer_only("frappe.db.get_value", doctype_is("GunBroker Order", "Serial No"),
+			return_value=frappe._dict({"name": "SN-001", "gb_reserved": 0, "gb_order": ""})))
 		self._patch_object(orders, "serial_shelf_state",
 			return_value={"sellable": True, "reason": None, "detail": {}})
 		error, newly = orders._hold_serial(self._order(), "SN-001")
@@ -656,8 +657,8 @@ class TestHolding(_OrderCase):
 		# shipment, so it comes back through here repeatedly. Without this the
 		# store gets an email every hour saying a gun it sold on GunBroker is
 		# unavailable because GunBroker has it.
-		self._patch("frappe.db.get_value", return_value=frappe._dict(
-			{"name": "SN-001", "gb_reserved": 1, "gb_order": "GB-ORD-00001"}))
+		self.enterContext(answer_only("frappe.db.get_value", doctype_is("GunBroker Order", "Serial No"), return_value=frappe._dict(
+			{"name": "SN-001", "gb_reserved": 1, "gb_order": "GB-ORD-00001"})))
 		shelf = self._patch_object(orders, "serial_shelf_state")
 		error, newly = orders._hold_serial(self._order(), "SN-001")
 		self.assertEqual(error, "")
@@ -665,8 +666,8 @@ class TestHolding(_OrderCase):
 		shelf.assert_not_called()
 
 	def test_a_gun_another_channel_holds_is_reported_with_the_channel(self):
-		self._patch("frappe.db.get_value", return_value=frappe._dict(
-			{"name": "SN-001", "gb_reserved": 0, "gb_order": ""}))
+		self.enterContext(answer_only("frappe.db.get_value", doctype_is("GunBroker Order", "Serial No"), return_value=frappe._dict(
+			{"name": "SN-001", "gb_reserved": 0, "gb_order": ""})))
 		self._patch_object(orders, "serial_shelf_state", return_value={
 			"sellable": False, "reason": "channel_reserved",
 			"detail": {"channel": "woo", "ref": "WOO-ORD-0007"}})
@@ -677,10 +678,10 @@ class TestHolding(_OrderCase):
 		self.assertNotIn("SN-001", self.serial_rows)
 
 	def _flagged(self, history="16087230"):
-		self._patch("frappe.db.get_value", return_value=frappe._dict({
+		self.enterContext(answer_only("frappe.db.get_value", doctype_is("GunBroker Order", "Serial No"), return_value=frappe._dict({
 			"name": "SN-001", "gb_reserved": 0, "gb_order": "", "gb_sold_unknown": 1,
 			"gb_item_id": "", "gb_item_history": history,
-			"gb_sync_error": "may already be sold on GunBroker: x"}))
+			"gb_sync_error": "may already be sold on GunBroker: x"})))
 		return self._patch_object(orders, "_note_doubt_resolved")
 
 	def test_the_order_for_the_sold_listing_lifts_the_doubt_flag(self):
@@ -727,7 +728,7 @@ class TestHolding(_OrderCase):
 		note.assert_not_called()
 
 	def test_a_vanished_serial_is_reported_rather_than_reserved(self):
-		self._patch("frappe.db.get_value", return_value=None)
+		self.enterContext(answer_only("frappe.db.get_value", doctype_is("GunBroker Order", "Serial No"), return_value=None))
 		error, newly = orders._hold_serial(self._order(), "SN-GONE")
 		self.assertIn("no longer exists", error)
 		self.assertFalse(newly)
@@ -741,8 +742,8 @@ class TestHolding(_OrderCase):
 		# written, the shelf state is read, the alert is not sent. Only the
 		# window between the two reads changes, and it only shows up as two
 		# buyers for one gun.
-		lock = self._patch("frappe.db.get_value", return_value=frappe._dict(
-			{"name": "SN-001", "gb_reserved": 0, "gb_order": ""}))
+		lock = self.enterContext(answer_only("frappe.db.get_value", doctype_is("GunBroker Order", "Serial No"), return_value=frappe._dict(
+			{"name": "SN-001", "gb_reserved": 0, "gb_order": ""})))
 		self._patch_object(orders, "serial_shelf_state",
 			return_value={"sellable": True, "reason": None, "detail": {}})
 		orders._hold_serial(self._order(), "SN-001")
@@ -754,9 +755,9 @@ class TestHolding(_OrderCase):
 		# The lock has to come first or it locks nothing that matters: reading
 		# the shelf state outside it is the same race with an extra step.
 		order_of_calls = []
-		self._patch("frappe.db.get_value", side_effect=lambda *a, **kw: (
+		self.enterContext(answer_only("frappe.db.get_value", doctype_is("GunBroker Order", "Serial No"), side_effect=lambda *a, **kw: (
 			order_of_calls.append("lock" if kw.get("for_update") else "read")
-			or frappe._dict({"name": "SN-001", "gb_reserved": 0, "gb_order": ""})))
+			or frappe._dict({"name": "SN-001", "gb_reserved": 0, "gb_order": ""}))))
 		self._patch_object(orders, "serial_shelf_state", side_effect=lambda s: (
 			order_of_calls.append("shelf")
 			or {"sellable": True, "reason": None, "detail": {}}))
@@ -768,12 +769,12 @@ class TestReservation(_OrderCase):
 	def _order(self):
 		order = fx.FakeDoc(name="GB-ORD-00001", gb_order_id="998877",
 			order_status="Pending Fulfillment")
-		with patch("frappe.db.exists", return_value=True):
+		with answer_only("frappe.db.exists", doctype_is("Item", "Serial No"), return_value=True):
 			orders.apply_order_lines(order, fx.order_detail())
 		return order
 
 	def test_a_matched_line_is_reserved_and_the_storefronts_are_told(self):
-		self._patch("frappe.db.exists", return_value=True)
+		self.enterContext(answer_only("frappe.db.exists", doctype_is("Item", "Serial No"), return_value=True))
 		self._patch_object(orders, "_hold_serial", return_value=("", True))
 		order = self._order()
 		orders.reserve_order_serials(order)
@@ -784,7 +785,7 @@ class TestReservation(_OrderCase):
 	def test_re_polling_the_same_order_does_not_re_announce_the_exit(self):
 		# Announcing again would queue a redundant delist against both
 		# storefronts on every poll for the whole life of the order.
-		self._patch("frappe.db.exists", return_value=True)
+		self.enterContext(answer_only("frappe.db.exists", doctype_is("Item", "Serial No"), return_value=True))
 		self._patch_object(orders, "_hold_serial", return_value=("", False))
 		order = self._order()
 		orders.reserve_order_serials(order)
@@ -794,7 +795,7 @@ class TestReservation(_OrderCase):
 	def test_a_conflict_still_records_the_order(self):
 		# Losing a sale is worse than recording one that needs a human:
 		# GunBroker has already taken the buyer's money.
-		self._patch("frappe.db.exists", return_value=True)
+		self.enterContext(answer_only("frappe.db.exists", doctype_is("Item", "Serial No"), return_value=True))
 		self._patch_object(orders, "_hold_serial",
 			return_value=("Held by woo WOO-ORD-7", False))
 		order = self._order()
@@ -808,16 +809,16 @@ class TestReservation(_OrderCase):
 		# disposition needs an Item and the Serial No knows which one it is;
 		# without this fallback the whole dispose fails validation half way
 		# through, after some guns have already been booked.
-		self._patch("frappe.db.exists", return_value=True)
+		self.enterContext(answer_only("frappe.db.exists", doctype_is("Item", "Serial No"), return_value=True))
 		self._patch_object(orders, "_hold_serial", return_value=("", True))
-		self._patch("frappe.db.get_value", return_value="COLT-PYTHON")
+		self.enterContext(answer_only("frappe.db.get_value", doctype_is("GunBroker Order", "Serial No"), return_value="COLT-PYTHON"))
 		order = self._order()
 		order.lines[0].item_code = None
 		orders.reserve_order_serials(order)
 		self.assertEqual(order.serials[0].item_code, "COLT-PYTHON")
 
 	def test_an_unmatched_line_records_the_order_and_alerts(self):
-		self._patch("frappe.db.exists", return_value=False)
+		self.enterContext(answer_only("frappe.db.exists", doctype_is("Item", "Serial No"), return_value=False))
 		order = self._order()
 		orders.reserve_order_serials(order)
 		self.assertEqual(order.serials, [])
@@ -875,8 +876,8 @@ class TestUnwoundOrders(_OrderCase):
 		order = fx.FakeDoc(name="GB-ORD-1", gb_order_id="998877", gb_status=6,
 			order_status="Pending Fulfillment", sales_invoice=None)
 		order.append("serials", {"confirmed_serial": "SN-001"})
-		self._patch("frappe.db.get_value", return_value=frappe._dict(
-			{"gb_reserved": 1, "gb_order": "GB-ORD-1"}))
+		self.enterContext(answer_only("frappe.db.get_value", doctype_is("GunBroker Order", "Serial No"), return_value=frappe._dict(
+			{"gb_reserved": 1, "gb_order": "GB-ORD-1"})))
 		orders._detect_unwound(order)
 		self.assertEqual(self.serial_rows["SN-001"], {"gb_reserved": 0, "gb_order": ""})
 		self.assertEqual(order.order_status, "Cancelled")
@@ -892,9 +893,9 @@ class TestUnwoundOrders(_OrderCase):
 			order_status="Pending Fulfillment", sales_invoice=None)
 		order.append("lines", {"gb_item_id": "555111"})
 		order.append("serials", {"confirmed_serial": "SN-001"})
-		self._patch("frappe.db.get_value", return_value=frappe._dict(
+		self.enterContext(answer_only("frappe.db.get_value", doctype_is("GunBroker Order", "Serial No"), return_value=frappe._dict(
 			{"gb_reserved": 1, "gb_order": "GB-ORD-1", "gb_item_id": "555111",
-			 "gb_item_history": "444000"}))
+			 "gb_item_history": "444000"})))
 		orders._detect_unwound(order)
 		row = self.serial_rows["SN-001"]
 		self.assertEqual(row["gb_reserved"], 0)
@@ -908,8 +909,8 @@ class TestUnwoundOrders(_OrderCase):
 			order_status="Pending Fulfillment", sales_invoice=None)
 		order.append("lines", {"gb_item_id": "555111"})
 		order.append("serials", {"confirmed_serial": "SN-001"})
-		self._patch("frappe.db.get_value", return_value=frappe._dict(
-			{"gb_reserved": 1, "gb_order": "GB-ORD-1", "gb_item_id": "777999"}))
+		self.enterContext(answer_only("frappe.db.get_value", doctype_is("GunBroker Order", "Serial No"), return_value=frappe._dict(
+			{"gb_reserved": 1, "gb_order": "GB-ORD-1", "gb_item_id": "777999"})))
 		orders._detect_unwound(order)
 		self.assertEqual(self.serial_rows["SN-001"], {"gb_reserved": 0, "gb_order": ""})
 
@@ -917,8 +918,8 @@ class TestUnwoundOrders(_OrderCase):
 		order = fx.FakeDoc(name="GB-ORD-1", gb_order_id="998877", gb_status=6,
 			order_status="Pending Fulfillment", sales_invoice=None)
 		order.append("serials", {"confirmed_serial": "SN-001"})
-		self._patch("frappe.db.get_value", return_value=frappe._dict(
-			{"gb_reserved": 1, "gb_order": "GB-ORD-OTHER"}))
+		self.enterContext(answer_only("frappe.db.get_value", doctype_is("GunBroker Order", "Serial No"), return_value=frappe._dict(
+			{"gb_reserved": 1, "gb_order": "GB-ORD-OTHER"})))
 		orders._detect_unwound(order)
 		self.assertNotIn("SN-001", self.serial_rows)
 		self.assertEqual(self.returns, [])
@@ -964,8 +965,8 @@ class TestUnwoundOrders(_OrderCase):
 		order = fx.FakeDoc(name="GB-ORD-1", gb_order_id="998877", gb_status=6,
 			order_status="Pending Fulfillment", sales_invoice=None)
 		order.append("serials", {"confirmed_serial": "SN-001"})
-		self._patch("frappe.db.get_value", return_value=frappe._dict(
-			{"gb_reserved": 1, "gb_order": "GB-ORD-1"}))
+		self.enterContext(answer_only("frappe.db.get_value", doctype_is("GunBroker Order", "Serial No"), return_value=frappe._dict(
+			{"gb_reserved": 1, "gb_order": "GB-ORD-1"})))
 		sent = []
 		self._patch_object(orders, "notify_admins",
 			side_effect=lambda s, m, **kw: sent.append(kw["dedup_key"]))
