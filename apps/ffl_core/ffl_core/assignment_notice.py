@@ -8,7 +8,8 @@ the AI assistant acting for a user), so two ToDo hooks cover them all:
   carries no stamp and never asks. Re-assigning a ToDo (its ``allocated_to`` edited) is a new
   assignment: stamped again, the acknowledgement cleared. Any other save keeps both fields as
   stored — a client cannot set them; the time is written only by :func:`acknowledge`.
-* :func:`announce` (on_update) tells the person's open desk tabs (realtime) to look again.
+* :func:`announce` (on_update) tells the person's open desk tabs (realtime) to look again, and
+  their open CRM lists of a lead or deal to load again (``crm.assignments.refresh_lists``).
 
 The desk (``public/js/assignment_notice.js``) gets the list in the boot (:func:`extend_bootinfo`)
 and from :func:`pending`; one button acknowledges everything listed (:func:`acknowledge`), which
@@ -107,12 +108,17 @@ def stamp(doc, method=None) -> None:
 	doc.set(SEEN, None)
 	doc.set(REMINDED, None)
 	doc.flags.ffl_ack_announce = bool(doc.get(REQUIRED))
+	doc.flags.ffl_assigned = True
 
 
 def announce(doc, method=None) -> None:
 	"""ToDo on_update: a stamped assignment reaches the person's open desk tabs after the commit."""
 	if doc.flags.pop("ffl_ack_announce", False):
 		frappe.publish_realtime(EVENT, user=doc.allocated_to, after_commit=True)
+	if doc.flags.pop("ffl_assigned", False) and doc.status == "Open" and doc.allocated_to:
+		from ffl_core.crm.assignments import refresh_lists
+
+		refresh_lists(doc.reference_type, doc.allocated_to)
 
 
 def _text(description: str | None) -> str:

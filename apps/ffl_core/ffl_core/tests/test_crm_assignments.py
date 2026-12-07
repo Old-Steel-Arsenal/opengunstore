@@ -3,6 +3,7 @@ one-shot patch does the same for the ones already finished."""
 from __future__ import annotations
 
 import json
+from unittest.mock import patch
 
 import frappe
 from frappe.desk.form.assign_to import _add
@@ -57,6 +58,32 @@ def _set_status(doctype: str, name: str, status: str) -> None:
 		doc.lost_reason, doc.lost_notes = "Other", "test"
 		doc.flags.ignore_mandatory = True
 	doc.save(ignore_permissions=True)
+
+
+class TestListRefresh(CRMTestCase):
+	"""A new assignment reloads the assignee's open CRM lists of that doctype (refetch_resource by cache key)."""
+
+	def _keys(self, act) -> list[tuple[str, list]]:
+		with patch("frappe.publish_realtime") as publish:
+			act()
+		return [(c.kwargs["user"], c.args[1]["cache_key"]) for c in publish.call_args_list
+			if c.args and c.args[0] == "refetch_resource"]
+
+	def test_assigning_a_deal_reloads_the_assignees_deal_lists(self):
+		view = frappe.get_doc({"doctype": "CRM View Settings", "label": "Mine", "dt": DEAL, "type": "list",
+			"public": 1, "route_name": "Deals"}).insert(ignore_permissions=True).name
+		deal = frappe.get_doc({"doctype": DEAL, "status": _statuses(closed=False)[0]}).insert(ignore_permissions=True).name
+		sent = self._keys(lambda: _assign(DEAL, deal, CLERK))
+		self.assertIn((CLERK, [DEAL, None, "list"]), sent)
+		self.assertIn((CLERK, [DEAL, str(view), "list"]), sent)
+		self.assertEqual({u for u, _ in sent}, {CLERK})
+
+	def test_a_save_that_keeps_the_assignee_sends_nothing(self):
+		deal = frappe.get_doc({"doctype": DEAL, "status": _statuses(closed=False)[0]}).insert(ignore_permissions=True).name
+		_assign(DEAL, deal, CLERK)
+		todo = frappe.get_doc("ToDo", {"reference_type": DEAL, "reference_name": deal, "allocated_to": CLERK})
+		todo.description = "edited"
+		self.assertEqual(self._keys(lambda: todo.save(ignore_permissions=True)), [])
 
 
 class TestDealAssignments(CRMTestCase):
