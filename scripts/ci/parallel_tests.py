@@ -30,6 +30,7 @@ import argparse
 import concurrent.futures
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -135,10 +136,13 @@ def plan_main(argv):
 def parse_known_flaky(text):
 	"""{module: issue link} from known_flaky.txt: `<dotted module> <issue URL>` per line, `#` comments.
 
+	`#` starts a comment only at the start of a line or after whitespace, so a link's fragment
+	(`.../issues/7#issuecomment-123`) stays part of the link.
+
 	A line without a link is refused: an entry is a promise that somebody is on it."""
 	known = {}
 	for number, line in enumerate(text.splitlines(), 1):
-		words = line.split("#", 1)[0].split()
+		words = re.split(r"(?:^|\s)#", line, maxsplit=1)[0].split()
 		if not words:
 			continue
 		if len(words) != 2 or not words[1].startswith("https://"):

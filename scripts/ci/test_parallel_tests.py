@@ -220,6 +220,15 @@ class KnownFlaky(unittest.TestCase):
 			"b.tests.test_y": "https://github.com/o/r/issues/8",
 		})
 
+	def test_a_hash_inside_a_link_is_part_of_the_link(self):
+		text = "a.tests.test_x https://github.com/o/r/issues/7#issuecomment-123  # see the comment\n" \
+			"  # indented comment\n#a.tests.test_off https://github.com/o/r/issues/9\n" \
+			"b.tests.test_y https://github.com/o/r/issues/8\t# tab before the comment\n"
+		self.assertEqual(pt.parse_known_flaky(text), {
+			"a.tests.test_x": "https://github.com/o/r/issues/7#issuecomment-123",
+			"b.tests.test_y": "https://github.com/o/r/issues/8",
+		})
+
 	def test_an_entry_without_an_issue_link_is_refused(self):
 		for line in ("a.tests.test_x", "a.tests.test_x see issue 7", "a.tests.test_x issues/7"):
 			with self.subTest(line=line), self.assertRaises(SystemExit) as caught:

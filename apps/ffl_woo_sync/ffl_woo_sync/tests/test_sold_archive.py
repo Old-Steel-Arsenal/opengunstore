@@ -502,7 +502,12 @@ def _matches(row: dict, filters: dict | None, or_filters: dict | None = None) ->
 
 
 def _gv_factory(**values):
-    """``frappe.db.get_value`` side effect for the Serial No: field name → canned value.
+    """``frappe.db.get_value`` side effect for the Serial No and its Item: field name → canned value.
+
+    The fixtures name items that are not on the site (``GUN-1``), so an Item read
+    is answered from *values* too (a field not given is None), never from whatever
+    the site happens to hold. Every other doctype (DocType rows for a Meta,
+    System Settings for the clock) goes to the real ``get_value``.
 
     Handles both the scalar form (``get_value(dt, name, "field")``) and the
     list form (``get_value(dt, name, [...], as_dict=True)``).
@@ -516,7 +521,7 @@ def _gv_factory(**values):
     real = frappe.db.get_value  # Frappe reads DocType rows through it when it builds a Meta
 
     def _gv(doctype, *args, **kwargs):
-        if doctype != "Serial No":
+        if doctype not in ("Serial No", "Item"):
             return real(doctype, *args, **kwargs)
         field = args[1] if len(args) > 1 else kwargs.get("fieldname", "name")
         if isinstance(field, (list, tuple)):
