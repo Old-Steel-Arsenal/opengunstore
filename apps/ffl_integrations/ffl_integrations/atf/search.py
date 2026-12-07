@@ -2,7 +2,7 @@
 
 The local ATF FFL Record table only holds dealers this store has actually
 touched (Link targets for the A&D book), so a local-only typeahead shows a
-sliver of the country. When the Data Service provider is configured, the search
+sliver of the country. When the Data Service is connected, the search
 asks the service's full national listing first and merges any locally landed
 rows over it; if the service is unreachable the local LIKE answers alone —
 exactly the pre-API behavior, so degradation is never worse than before.
@@ -54,8 +54,8 @@ def _local_rows(q: str, limit: int) -> list[dict]:
 
 def _remote_rows(q: str, limit: int) -> list[dict] | None:
 	"""Rows from the shared service, or None when national search is not on
-	(``data_service.capability``: the Data Service set up AND chosen as the live
-	check provider) or the service is unreachable — the caller then serves
+	(``data_service.capability``: no Data Service connected) or the service is
+	unreachable — the caller then serves
 	local-only. Settings that could not be read (``unknown``) try the service, as
 	before the capability model."""
 	from ffl_integrations.data_service import DATA_SERVICE, FFL_NATIONAL_SEARCH, UNKNOWN, capability

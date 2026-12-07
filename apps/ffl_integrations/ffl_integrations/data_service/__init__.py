@@ -4,11 +4,11 @@
 - ``catalog``: ``data_service`` | ``local`` | ``off`` — the distributor catalog's
   source (Data Service Settings › Catalog source) and whether it is set up;
 - ``category_tree``: ``data_service`` | ``off`` — only the Data Service ships a tree;
-- ``ffl_national_search``: ``data_service`` | ``not_chosen`` | ``off`` — the national
-  FFL listing in the FFL search. ``not_chosen``: connected, but FFL Settings verifies
-  through another provider (local records, as the store chose; no notice). ``off``:
-  no Data Service (this store's ATF FFL Records only, with the notice). EZ Check
-  follows its own provider setting in FFL Settings;
+- ``ffl_national_search``: ``data_service`` | ``off`` — the national FFL listing in
+  the FFL search, on whenever the Data Service is connected. ``off``: this store's
+  ATF FFL Records only, with the notice. EZ Check is a separate choice (FFL Settings
+  › live check provider): a store may search the national listing and still verify
+  each licence against ATF from its own server;
 - ``extension_updates``: ``data_service`` | ``off`` — the Extensions page's update feed;
 - ``ai``: ``connected`` | ``off`` — what an AI extension answers through the
   ``gunshop_ai_connected`` hook (core never imports the extension).
@@ -18,7 +18,7 @@ notice, no refusal and no clean-up; callers behave as before the model existed.
 
 ``capabilities()`` is cached for the transaction (it is dropped on every commit and
 rollback, like Frappe's own single-value cache) and when Data Service Settings is
-saved (or FFL Settings, whose provider decides the national FFL search). The desk gets it as ``frappe.boot.ffl_capabilities``; pages that refresh
+saved. The desk gets it as ``frappe.boot.ffl_capabilities``; pages that refresh
 call ``get_capabilities``. An endpoint that cannot work without a capability opens
 with ``require(name)``: a typed ``CapabilityOff`` (HTTP 417) with one message, never
 a 500. The catalog selector (``remote_catalog._backend``) raises the same exception
@@ -40,9 +40,6 @@ OFF = "off"
 DATA_SERVICE = "data_service"
 LOCAL = "local"
 CONNECTED = "connected"
-# The Data Service is connected, but FFL Settings verifies through another provider:
-# the FFL search uses this store's records only, by the store's choice (no notice).
-NOT_CHOSEN = "not_chosen"
 # The settings could not be read (a database hiccup, a site mid-migrate): neither on
 # nor off. Callers carry on as before the model existed; jobs skip the tick and
 # never clean up on it.
@@ -61,8 +58,7 @@ MESSAGES = {
 	CATEGORY_TREE: "The category tree comes from the Data Service, which is not set up "
 		"on this site (Data Service Settings).",
 	FFL_NATIONAL_SEARCH: "National FFL search is not set up: only this store's FFL "
-		"records are searched. Connect the Data Service in Data Service Settings, then "
-		"choose it as the live check provider in FFL Settings.",
+		"records are searched. Connect the Data Service in Data Service Settings.",
 	EXTENSION_UPDATES: "Update service not configured.",
 	AI: "The AI assistant is not connected.",
 }
@@ -111,13 +107,8 @@ def capability(name: str, *, house=_SITE) -> str:
 	if name == AI:
 		return _input("ai", _ai)
 	service = _input("service", _service_configured)
-	if name == EXTENSION_UPDATES:
+	if name in (EXTENSION_UPDATES, FFL_NATIONAL_SEARCH):
 		return _tri(service, DATA_SERVICE)
-	if name == FFL_NATIONAL_SEARCH:
-		if service is not True:
-			return _tri(service, DATA_SERVICE)
-		chosen = _input("ffl_provider", _ffl_provider_is_service)
-		return UNKNOWN if chosen is None else DATA_SERVICE if chosen else NOT_CHOSEN
 	# Catalog source is read live (frappe's own single-value cache): cheap, and a
 	# test that patches catalog_local.is_local sees it. Unreadable: unknown. Tests:
 	# an installed catalog stub stands in for a configured Data Service.
@@ -220,7 +211,7 @@ def get_capabilities() -> dict:
 
 	Returns:
 	    {catalog: "data_service"|"local"|"off", category_tree: "data_service"|"off",
-	    ffl_national_search: "data_service"|"not_chosen"|"off", extension_updates:
+	    ffl_national_search: "data_service"|"off", extension_updates:
 	    "data_service"|"off", ai: "connected"|"off"} — any of them "unknown" when its
 	    settings could not be read; the same dict as ``frappe.boot.ffl_capabilities``.
 
@@ -322,16 +313,6 @@ def _house_service(code: str):
 			and (row.get("catalog_client_id") or "").strip()
 			and _secret_stored("Distributor", name, "catalog_secret"))
 	except Exception:  # noqa: BLE001 — a hiccup is not "not configured"
-		return None
-
-
-def _ffl_provider_is_service() -> bool | None:
-	"""The national listing is searched when FFL Settings' live check provider is
-	the Data Service (atf/search.py); otherwise the FFL search is local only."""
-	try:
-		return (frappe.db.get_single_value("FFL Settings", "live_check_provider", cache=False) or "").strip() \
-			== "Data Service"
-	except Exception:  # noqa: BLE001
 		return None
 
 

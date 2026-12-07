@@ -257,11 +257,14 @@ class TestSearchMerge(_ConfiguredBase):
 
 		self.assertEqual([r["ffl_number"] for r in rows], [self.LOCAL_FFL])
 
-	def test_non_api_provider_stays_local(self):
+	def test_the_listing_is_searched_whatever_the_live_check_provider(self):
+		"""Verifying each licence against ATF from the store's own server does not
+		take the national listing out of the search."""
 		from ffl_integrations.atf.search import search
 
 		frappe.db.set_single_value("FFL Settings", "live_check_provider", "ATF Form Scraper")
-		with patch("requests.Session.post") as mock_post:
+		with patch("requests.Session.post",
+				return_value=_response(200, SEARCH_PAYLOAD)) as mock_post:
 			rows = search("JOHN")
-		mock_post.assert_not_called()
-		self.assertEqual([r["ffl_number"] for r in rows], [self.LOCAL_FFL])
+		mock_post.assert_called_once()
+		self.assertIn("1-99-888-07-7A-67890", [r["ffl_number"] for r in rows])
