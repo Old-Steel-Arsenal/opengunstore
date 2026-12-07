@@ -21,7 +21,7 @@ the document gets a timeline comment; after that it only dismisses today's remin
 
 **Returns:** What is still waiting, as :func:`pending` returns it.
 
-<sub>`apps/ffl_core/ffl_core/assignment_notice.py:246`</sub>
+<sub>`apps/ffl_core/ffl_core/assignment_notice.py:252`</sub>
 
 ## `crm_url`
 
@@ -41,7 +41,7 @@ The desk forms of these go there (public/js/crm_desk_form.js): every link Frappe
 
 **Returns:** The CRM page path, such as "/crm/deals/<name>#emails", or None.
 
-<sub>`apps/ffl_core/ffl_core/assignment_notice.py:154`</sub>
+<sub>`apps/ffl_core/ffl_core/assignment_notice.py:160`</sub>
 
 ## `done`
 
@@ -60,7 +60,7 @@ assignment comes off the document, and the document gets a timeline comment.
 
 **Returns:** {"closed": False when it was already closed or cancelled, "open": how many open tasks you have left}.
 
-<sub>`apps/ffl_core/ffl_core/assignment_notice.py:317`</sub>
+<sub>`apps/ffl_core/ffl_core/assignment_notice.py:323`</sub>
 
 ## `my_tasks`
 
@@ -74,7 +74,7 @@ up; oldest first (at most 200).
 
 **Returns:** [{"name": ToDo, "assigned_by": full name, "reference_type", "reference_name", "title" (all three None when the document is gone or there is none), "url": where a CRM lead or deal's emails open in CRM, a converted lead as its deal (None for anything else, which opens as a desk form), "description": plain text, "priority", "date": due date or None, "creation", "seen_on": when you said you saw it or None, "asks": whether it asked you to say you saw it}].
 
-<sub>`apps/ffl_core/ffl_core/assignment_notice.py:284`</sub>
+<sub>`apps/ffl_core/ffl_core/assignment_notice.py:290`</sub>
 
 ## `pending`
 
@@ -88,7 +88,7 @@ closed that are due today's reminder; oldest first (at most 50).
 
 **Returns:** [{"name": ToDo, "assigned_by": full name, "reference_type", "reference_name", "title" (all three None when the document is gone or there is none), "url": where a CRM lead or deal's emails open in CRM, a converted lead as its deal (None for anything else, which opens as a desk form), "description": plain text, "priority", "date": due date or None, "creation", "seen_on": when you said you saw it or None, "reminder": True for one you already saw}].
 
-<sub>`apps/ffl_core/ffl_core/assignment_notice.py:230`</sub>
+<sub>`apps/ffl_core/ffl_core/assignment_notice.py:236`</sub>
 
 ## `task_count`
 
@@ -100,4 +100,4 @@ How many open tasks you have (the number next to My tasks).
 
 **Returns:** The count of Open ToDos assigned to you.
 
-<sub>`apps/ffl_core/ffl_core/assignment_notice.py:307`</sub>
+<sub>`apps/ffl_core/ffl_core/assignment_notice.py:313`</sub>

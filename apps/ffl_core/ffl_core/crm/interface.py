@@ -19,6 +19,9 @@ from ffl_core.crm.sell_requests import after_intake
 from ffl_core.crm.customer import _customers_by_contact_email as customers_by_contact_email
 from ffl_core.crm.customer import auto_link_after_commit
 
+# A new assignment reloads its person's open CRM lists (assignment_notice).
+from ffl_core.crm.assignments import refresh_lists
+
 # Web orders on the customer's deal, and website inquiries filed as leads.
 from ffl_core.crm.inquiries import file_inquiry
 from ffl_core.crm.web_orders import (
@@ -35,5 +38,5 @@ __all__ = [
 	"CANCELLED", "DEAL_HOLD_KIND", "PLACED", "REFUNDED", "TRANSFERRED", "HeldText", "after_intake",
 	"auto_link_after_commit", "counter_hold_rows", "customers_by_contact_email", "deal_for_order",
 	"file_inquiry", "fire_changed", "held_message", "note_web_order",
-	"payment_recovered", "throw_reason", "web_order_after_commit",
+	"payment_recovered", "refresh_lists", "throw_reason", "web_order_after_commit",
 ]

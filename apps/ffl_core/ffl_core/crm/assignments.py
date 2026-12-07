@@ -40,6 +40,25 @@ from ffl_core.crm.mail import LEAD, OTHER_MAIL, OWNER_FIELD
 _SAVEPOINT = "ffl_crm_assignments"
 
 
+# The list types a CRM lead or deal page offers (route.params.viewType).
+_VIEW_TYPES = ("list", "group_by", "kanban")
+
+
+def refresh_lists(doctype: str | None, user: str) -> None:
+	"""A lead or deal just assigned to *user* shows up in their CRM lists that are open: CRM's lists do
+	not follow changes, but its socket reloads a list asked by its cache key
+	(``[doctype, route.query.view, route.params.viewType]``; a list narrowed by a URL filter has a
+	longer key and waits for its refresh). One event per view the person can open, after the commit."""
+	if doctype not in (LEAD, DEAL) or not installed():
+		return
+	views = frappe.get_all("CRM View Settings", filters={"dt": doctype}, or_filters={"public": 1, "user": user},
+		fields=["name", "type"])
+	keys = [[doctype, None, kind] for kind in _VIEW_TYPES]
+	keys += [[doctype, str(view.name), view.type or "list"] for view in views]
+	for key in keys:
+		frappe.publish_realtime("refetch_resource", {"cache_key": key}, user=user, after_commit=True)
+
+
 def deal_changed(doc, method=None) -> None:
 	"""CRM Deal on_change: Won / Lost / Done closes, back to an open status reopens."""
 	if not doc.has_value_changed("status"):
