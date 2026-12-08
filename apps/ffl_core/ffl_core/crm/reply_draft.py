@@ -570,7 +570,7 @@ def buttons(doctype: str, name: str) -> dict:
 	from ffl_core.crm import arrival_draft, pos_link_on, reply_polish
 
 	doc = record(doctype, name, "read")
-	polish = reply_polish.ready()
+	polish = reply_polish.ready() and bool(frappe.has_permission(doctype, "write", doc=doc))
 	if doctype == DEAL and cint(doc.get(sell_requests.SELL)):
 		# a gun offered to the store: nothing to sell, but a reply to fix all the same
 		return {"ready": False, "insert_price": False, "draft_ready": False, "polish": polish}

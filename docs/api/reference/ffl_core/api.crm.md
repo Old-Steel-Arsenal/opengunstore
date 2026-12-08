@@ -309,7 +309,7 @@ register prices it now.
 
 **Returns:** dict: {"shown": there is something to show, "html", "guns": on a deal, the matched guns not on it yet that can be held now ([{"serial", "label"}])}.
 
-<sub>`apps/ffl_core/ffl_core/api/crm.py:810`</sub>
+<sub>`apps/ffl_core/ffl_core/api/crm.py:811`</sub>
 
 ## `memory_card`
 
@@ -326,7 +326,7 @@ The Memory card of a Lead or Deal page: what the customer told the store, and th
 
 **Returns:** dict: {"html", "shown": the page shows the card (memory is on, or something is kept), "ready": an extension updates memory (Update memory shows), "can_edit": you may change this record, "has_content", "values": {"want", "trade_in", "preference", "question" (one row a line), "budget", "state", "auto_update"} for Edit memory}.
 
-<sub>`apps/ffl_core/ffl_core/api/crm.py:790`</sub>
+<sub>`apps/ffl_core/ffl_core/api/crm.py:791`</sub>
 
 ## `memory_clear`
 
@@ -345,7 +345,7 @@ leads and deals you may change. On a lead that became a deal, the deal's rights 
 
 **Returns:** dict: The new card, as memory_card returns it, with "summaries_cleared" and "summaries_kept" (the person's other leads and deals you may not change keep theirs).
 
-<sub>`apps/ffl_core/ffl_core/api/crm.py:907`</sub>
+<sub>`apps/ffl_core/ffl_core/api/crm.py:908`</sub>
 
 ## `memory_save`
 
@@ -365,7 +365,7 @@ it alone.
 
 **Returns:** dict: The new card, as memory_card returns it. Refused with ID numbers, eligibility details, prices or stock in a row, a state that is not a US state, or more lines than a kind keeps.
 
-<sub>`apps/ffl_core/ffl_core/api/crm.py:886`</sub>
+<sub>`apps/ffl_core/ffl_core/api/crm.py:887`</sub>
 
 ## `memory_source`
 
@@ -383,7 +383,7 @@ The customer message a row of the Memory card came from (its "said" link).
 
 **Returns:** dict: {"subject", "at", "text": plain text, 2000 characters at most}. Refused for a row that is not this customer's, or a message on a record you may not read.
 
-<sub>`apps/ffl_core/ffl_core/api/crm.py:867`</sub>
+<sub>`apps/ffl_core/ffl_core/api/crm.py:868`</sub>
 
 ## `memory_update_now`
 
@@ -400,7 +400,7 @@ Update memory: have the extension read the record's latest customer messages now
 
 **Returns:** dict: The new card, as memory_card returns it. Refused while memory is off, with the extension's own reason (for example a spending limit), or when nothing could be updated.
 
-<sub>`apps/ffl_core/ffl_core/api/crm.py:926`</sub>
+<sub>`apps/ffl_core/ffl_core/api/crm.py:927`</sub>
 
 ## `notes_add`
 
@@ -420,7 +420,7 @@ Notes tab too.
 
 **Returns:** dict: {"html"}: the card with the new note. Refused on a record you may not change.
 
-<sub>`apps/ffl_core/ffl_core/api/crm.py:847`</sub>
+<sub>`apps/ffl_core/ffl_core/api/crm.py:848`</sub>
 
 ## `notes_card`
 
@@ -437,7 +437,7 @@ The Notes card of a Lead or Deal page: the notes staff left on it, pinned first,
 
 **Returns:** dict: {"html"}.
 
-<sub>`apps/ffl_core/ffl_core/api/crm.py:829`</sub>
+<sub>`apps/ffl_core/ffl_core/api/crm.py:830`</sub>
 
 ## `open_deal`
 
@@ -510,7 +510,7 @@ saved; numbers, amounts, email addresses and links are never changed.
 | `name` | string | yes | — | The record's name. |
 | `paragraphs` | string | yes | — | JSON list of the composer's paragraphs above the quote, in order, each {"text", "plain": true when it is only text and line breaks}. 40 paragraphs and 6000 characters at most. |
 
-**Returns:** dict: {"changes": [{"index": the paragraph's place in the list, "before", "after"}]}, one per paragraph corrected. Your signature and a paragraph holding an ID or card number are not checked.
+**Returns:** dict: {"changes": [{"index": the paragraph's place in the list, "before", "after"}], "dropped": how many corrections were left out because they changed a number, amount, address or link}. Your signature and a paragraph holding an ID or card number are not checked.
 
 <sub>`apps/ffl_core/ffl_core/api/crm.py:727`</sub>
 
@@ -529,7 +529,7 @@ The products Insert price offers on a Lead or Deal, most relevant first, at the 
 
 **Returns:** dict: {"options": [{"item_code", "serial_no", "label"}] (15 at most), "default": 0}.
 
-<sub>`apps/ffl_core/ffl_core/api/crm.py:748`</sub>
+<sub>`apps/ffl_core/ffl_core/api/crm.py:749`</sub>
 
 ## `price_text`
 
@@ -548,7 +548,7 @@ The line Insert price puts in the reply, priced now.
 
 **Returns:** dict: {"text": "{product} — ${price}"}. Refused when the Item has no price.
 
-<sub>`apps/ffl_core/ffl_core/api/crm.py:765`</sub>
+<sub>`apps/ffl_core/ffl_core/api/crm.py:766`</sub>
 
 ## `release_hold`
 
@@ -585,7 +585,7 @@ Which of a Lead or Deal page's Draft reply and Insert price buttons show. No net
 | `doctype` | string | yes | — | "CRM Lead" or "CRM Deal". |
 | `name` | string | yes | — | The record's name. |
 
-**Returns:** dict: {"ready": an extension drafts replies, "insert_price": linking deals to POS orders is on, "draft_ready": a reply drafted when the mail arrived is waiting for the caller, "polish": an extension fixes grammar}. All but "polish" false on a sell request.
+**Returns:** dict: {"ready": an extension drafts replies, "insert_price": linking deals to POS orders is on, "draft_ready": a reply drafted when the mail arrived is waiting for the caller, "polish": an extension fixes grammar and the caller may write to the record}. All but "polish" false on a sell request.
 
 <sub>`apps/ffl_core/ffl_core/api/crm.py:682`</sub>
 
@@ -601,7 +601,7 @@ The same rows as the daily reply list, for the records you own.
 
 **Returns:** list: One dict per record: "doctype", "name", "link" (the CRM page's path), "customer", "owner", "subject" and "received" of the waiting message, "days" waiting, "messages" from the customer since the store's last mail, "tasks" (open task titles) and "summary". A record kept in the list only by an open task has no "subject", "received" or "days".
 
-<sub>`apps/ffl_core/ffl_core/api/crm.py:944`</sub>
+<sub>`apps/ffl_core/ffl_core/api/crm.py:945`</sub>
 
 ## `sell_gun_intake`
 

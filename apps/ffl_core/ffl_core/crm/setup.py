@@ -729,8 +729,9 @@ _REPLY_SCRIPT_TEMPLATE = """class %(cls)s {
 			const found = await call("ffl_core.api.crm.polish_reply", { doctype: "%(dt)s", name: this.doc.name,
 				paragraphs: JSON.stringify(blocks.map((b) => ({ text: b.text, plain: b.plain }))) })
 			toast.dismiss(waiting)
-			if (!found.changes.length) return toast.success(__("No changes."))
-			this.fflPolishDialog(editor, found.changes)
+			if (found.changes.length) this.fflPolishDialog(found.changes)
+			else if (!found.dropped) toast.success(__("No changes."))
+			if (found.dropped) toast(__("Corrections that changed a number, price or link were left out."))
 		} catch (e) {
 			toast.dismiss(waiting)
 			toast.error(this.fflMessage(e))
@@ -758,7 +759,7 @@ _REPLY_SCRIPT_TEMPLATE = """class %(cls)s {
 		}
 		return html
 	}
-	fflPolishDialog(editor, changes) {
+	fflPolishDialog(changes) {
 		const html = changes.map((c) => "<div class='text-ink-gray-8' style='white-space:pre-wrap;margin-bottom:12px'>"
 			+ this.fflWordDiff(c.before, c.after) + "</div>").join("")
 		createDialog({
@@ -766,13 +767,16 @@ _REPLY_SCRIPT_TEMPLATE = """class %(cls)s {
 			html,
 			actions: [{ label: __("Apply"), variant: "solid", onClick: (close) => {
 				close()
-				this.fflApplyPolish(editor, changes)
+				this.fflApplyPolish(changes)
 			} }],
 		})
 	}
-	fflApplyPolish(editor, changes) {
-		// Each paragraph is replaced only while it still reads as it did when it was sent; the last first, so the
-		// places of the others hold.
+	fflApplyPolish(changes) {
+		// The composer open now (it may have been closed or opened anew while the dialog was up). Each paragraph is
+		// replaced only while it still reads as it did when it was sent; the last first, so the places of the
+		// others hold.
+		const editor = this.fflComposer()
+		if (!editor) return toast.error(__("The reply was closed. Run Fix grammar again."))
 		const now = this.fflPolishBlocks(editor)
 		const { schema } = editor.state
 		let tr = editor.state.tr

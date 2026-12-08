@@ -689,7 +689,7 @@ def reply_draft_ready(doctype: str, name: str) -> dict:
 	Returns:
 	    dict: {"ready": an extension drafts replies, "insert_price": linking deals to POS orders is on,
 	    "draft_ready": a reply drafted when the mail arrived is waiting for the caller, "polish": an
-	    extension fixes grammar}. All but "polish" false on a sell request.
+	    extension fixes grammar and the caller may write to the record}. All but "polish" false on a sell request.
 	"""
 	from ffl_core.crm import reply_draft
 
@@ -735,8 +735,9 @@ def polish_reply(doctype: str, name: str, paragraphs: str) -> dict:
 	        "plain": true when it is only text and line breaks}. 40 paragraphs and 6000 characters at most.
 
 	Returns:
-	    dict: {"changes": [{"index": the paragraph's place in the list, "before", "after"}]}, one per
-	    paragraph corrected. Your signature and a paragraph holding an ID or card number are not checked.
+	    dict: {"changes": [{"index": the paragraph's place in the list, "before", "after"}], "dropped": how
+	    many corrections were left out because they changed a number, amount, address or link}. Your
+	    signature and a paragraph holding an ID or card number are not checked.
 	"""
 	from ffl_core.crm import reply_polish
 

@@ -71,6 +71,13 @@ class TestFacts(CRMTestCase):
 	def test_a_repeated_number_counts(self):
 		self.assertTrue(reply_polish.fact_problems("2 boxes and 2 mags", "2 boxes and mags"))
 
+	def test_numbers_in_words_and_bare_links(self):
+		self.assertTrue(reply_polish.fact_problems("We has two left.", "We have three left."))
+		self.assertTrue(reply_polish.fact_problems("Five hundred each.", "Six hundred each."))
+		self.assertEqual(reply_polish.fact_problems("We has Two left.", "We have two left."), [])
+		self.assertTrue(reply_polish.fact_problems("See store.com/used for photo.", "See store.com/guns for photos."))
+		self.assertEqual(reply_polish.fact_problems("See store.com/used for photo.", "See store.com/used for photos."), [])
+
 
 class TestPolish(ReplyCase):
 	def setUp(self):
@@ -86,7 +93,7 @@ class TestPolish(ReplyCase):
 		# the empty, the not plain, the card number and the signature stay out
 		self.assertEqual(ASKED, [{"paragraphs": ["Hi Sam,", "We has one gun in stock for $500."]}])
 		self.assertEqual(out, {"changes": [{"index": 1, "before": "We has one gun in stock for $500.",
-			"after": "We have one guns in stock for $500."}]})
+			"after": "We have one guns in stock for $500."}], "dropped": 0})
 
 	def test_line_breaks_around_the_text_stay(self):
 		deal = _deal()
@@ -101,6 +108,14 @@ class TestPolish(ReplyCase):
 		with polishing(answer):
 			out = _polish(deal, _p("We has 3 gun."), _p("It cost $500."))
 		self.assertEqual(out["changes"], [{"index": 1, "before": "It cost $500.", "after": "It costs $500."}])
+		self.assertEqual(out["dropped"], 1)
+
+	def test_a_number_split_over_paragraphs_sends_nothing(self):
+		deal = _deal()
+		with polishing():
+			out = _polish(deal, _p("We has it. Card 4111 1111"), _p("1111 1111 is on file."))
+		self.assertEqual(out, {"changes": [], "dropped": 0})
+		self.assertEqual(ASKED, [])
 
 	def test_a_signature_that_was_edited_is_sent(self):
 		deal = _deal()
@@ -111,7 +126,7 @@ class TestPolish(ReplyCase):
 	def test_only_the_signature(self):
 		deal = _deal()
 		with polishing():
-			self.assertEqual(_polish(deal, _p("Pat"), _p("The store")), {"changes": []})
+			self.assertEqual(_polish(deal, _p("Pat"), _p("The store")), {"changes": [], "dropped": 0})
 		self.assertEqual(ASKED, [])
 
 	def test_refused_wrong_answers_and_no_provider(self):
@@ -140,7 +155,7 @@ class TestPolish(ReplyCase):
 		frappe.set_user(CLERK)
 		try:
 			with polishing():
-				self.assertIn("polish", api.reply_draft_ready("CRM Deal", deal.name))
+				self.assertFalse(api.reply_draft_ready("CRM Deal", deal.name)["polish"])
 				self.assertRaises(frappe.PermissionError, _polish, deal, _p("We has it."))
 		finally:
 			frappe.set_user("Administrator")

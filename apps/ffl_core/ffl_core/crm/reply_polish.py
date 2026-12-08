@@ -25,15 +25,22 @@ POLISH_HOOK = "gunshop_crm_reply_polish"
 PARAGRAPH_LIMIT, TEXT_LIMIT = 40, 6000
 FAILED = "Couldn't check the grammar. Send it as written or edit it by hand."
 
-# A word with a digit in it ("$1,299.99", "P365", "9mm", "#22717", "12/15"), an email address or a link.
-_FACT = re.compile(r"https?://\S+|\S+@\S+\.\S+|\S*\d\S*")
+# A word with a digit in it ("$1,299.99", "P365", "9mm", "#22717", "12/15"), an email address, a link (with or
+# without http) or a number written as a word ("two", "five hundred", "a dozen").
+_NUMBER_WORDS = ("zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|"
+	"sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|"
+	"million|dozen|half|once|twice")
+_FACT = re.compile(r"https?://\S+|\S+@\S+\.\S+|\S*\d\S*"
+	r"|\b[\w-]+(?:\.[\w-]+)*\.(?:com|net|org|us|gov|edu|io|co|info|biz|shop|store)\b(?:/\S*)?"
+	rf"|\b(?:{_NUMBER_WORDS})\b", re.I)
 _EDGES = ".,;:!?()[]{}\"'“”‘’…"
 
 
 def facts(text: str) -> Counter:
 	"""The numbers, amounts, email addresses and links in *text*, as written, without the punctuation around
 	them."""
-	return Counter(t.strip(_EDGES) for t in _FACT.findall(text or "") if t.strip(_EDGES))
+	found = (t.strip(_EDGES) for t in _FACT.findall(text or ""))
+	return Counter(t.lower() if t.isalpha() else t for t in found if t)
 
 
 def fact_problems(before: str, after: str) -> list[str]:
@@ -98,8 +105,8 @@ def _ask(texts: list[str]) -> list[str]:
 
 
 def polish(doctype: str, name: str, paragraphs: list) -> dict:
-	"""The Fix grammar button: ``{"changes": [{"index", "before", "after"}]}``, one per paragraph the
-	provider corrected. *paragraphs* are the composer's paragraphs above the quote, in order, each
+	"""The Fix grammar button: ``{"changes": [{"index", "before", "after"}], "dropped"}``, one change per
+	paragraph the provider corrected; ``dropped`` counts corrections left out because they changed a fact. *paragraphs* are the composer's paragraphs above the quote, in order, each
 	``{"text", "plain"}``: only a plain one (text and line breaks, nothing else) may be sent."""
 	record(doctype, name, "write")
 	if not ready():
@@ -111,15 +118,24 @@ def polish(doctype: str, name: str, paragraphs: list) -> dict:
 	texts = [p["text"] for p in paragraphs]
 	end = _signature_start(texts)
 	sent = [i for i in range(end)
-		if paragraphs[i].get("plain") and texts[i].strip() and not sensitive.has_sensitive(texts[i])]
-	if not sent:
-		return {"changes": []}
+		if paragraphs[i].get("plain") and texts[i].strip() and not _sensitive(texts[i])]
+	# A number split over two paragraphs is still one number: with one, nothing is sent.
+	if not sent or _sensitive(" ".join(texts[i] for i in sent)):
+		return {"changes": [], "dropped": 0}
 	fixed = _ask([texts[i] for i in sent])
-	changes = []
+	changes, dropped = [], 0
 	for i, after in zip(sent, fixed):
 		before, after = texts[i], after.strip()
-		if after and after != before.strip() and not fact_problems(before, after):
-			# the line breaks around the text (a blank line before the signature) stay as they were
-			lead, trail = before[:len(before) - len(before.lstrip())], before[len(before.rstrip()):]
-			changes.append({"index": i, "before": before, "after": lead + after + trail})
-	return {"changes": changes}
+		if not after or after == before.strip():
+			continue
+		if fact_problems(before, after):
+			dropped += 1
+			continue
+		# the line breaks around the text (a blank line before the signature) stay as they were
+		lead, trail = before[:len(before) - len(before.lstrip())], before[len(before.rstrip()):]
+		changes.append({"index": i, "before": before, "after": lead + after + trail})
+	return {"changes": changes, "dropped": dropped}
+
+
+def _sensitive(text: str) -> bool:
+	return sensitive.has_sensitive(re.sub(r"\s+", " ", text))
