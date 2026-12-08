@@ -530,8 +530,9 @@ _REPLY_SCRIPT_TEMPLATE = """class %(cls)s {
 		// entry's first button). It keeps what is typed above the quote. Off the mail tabs, Emails shows it.
 		let entry = window.document.getElementById(name)
 		if (!entry) {
-			const tab = [...window.document.querySelectorAll("button")].find((b) => b.textContent.trim() === __("Emails"))
-			tab?.click()
+			// CRM's tabs switch on mousedown, not click.
+			const tab = [...window.document.querySelectorAll("button[role=tab]")].find((b) => b.textContent.trim() === __("Emails"))
+			tab?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }))
 			entry = await this.fflWaitFor(() => window.document.getElementById(name))
 		}
 		const reply = entry?.querySelector("button")
