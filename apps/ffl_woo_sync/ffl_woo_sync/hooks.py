@@ -365,6 +365,9 @@ scheduler_events = {
             # In-store customers' emails to the shop's marketing list; no-op
             # unless the store opted in (Send customer emails to the shop).
             "ffl_woo_sync.woocommerce.customer_events.push_customer_changes",
+            # Serials picked on the POS that did not reach the web order (an
+            # outage, or a storefront plugin without the write-back route yet).
+            "ffl_woo_sync.woocommerce.unit_assign.push_unsynced_unit_serials",
         ],
         # One 2-hourly cron carries all three, and all three gate on the same
         # per-site auto_sync_enabled switch before touching a store.

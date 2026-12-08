@@ -784,6 +784,72 @@ def uniform_free_serials(item_code: str, *, ignore_hold_ref=None) -> list[str]:
 		if s not in held and s not in in_custody and s not in channel_held]
 
 
+# lazy: 25 guns in the pick list, the scan field reaches any other free gun; a
+# search box over the whole shelf is the upgrade if a model ever holds hundreds.
+SUGGESTION_CANDIDATE_LIMIT = 25
+
+
+class SuggestionPool:
+	"""The free guns of each uniform-price Item, oldest first, handed out at most
+	once — what a channel's Pending Order cards suggest for their unnamed units.
+
+	One instance serves a whole page of cards, so two orders for the same model
+	are not offered the same gun, and the order that has waited longest gets the
+	gun that has been on the shelf longest. A suggestion is only a suggestion: it
+	holds nothing until a person confirms it.
+
+	``eligible(item_code, serials) -> set`` narrows the guns a unit may take when
+	the caller asks for it (``only_eligible``): GunBroker's Type 03 orders take
+	curio-and-relic guns only.
+	"""
+
+	def __init__(self, eligible=None):
+		self._eligible_fn = eligible
+		self._all: dict[str, list[str]] = {}
+		self._left: dict[str, list[str]] = {}
+		self._received: dict[str, dict] = {}
+		self._narrowed: dict[str, set[str]] = {}
+
+	def _load(self, item_code: str) -> None:
+		if item_code in self._all:
+			return
+		free = list(uniform_free_serials(item_code))
+		self._all[item_code] = free
+		self._left[item_code] = list(free)
+		self._received[item_code] = {r["name"]: r["creation"] for r in frappe.get_all(
+			"Serial No", filters={"name": ("in", free)}, fields=["name", "creation"])} \
+			if free else {}
+
+	def _eligible(self, item_code: str, serials: list[str], only_eligible: bool) -> list[str]:
+		if not only_eligible or not self._eligible_fn:
+			return serials
+		if item_code not in self._narrowed:
+			self._narrowed[item_code] = set(self._eligible_fn(item_code, self._all[item_code]))
+		return [s for s in serials if s in self._narrowed[item_code]]
+
+	def take(self, item_code: str, *, only_eligible: bool = False) -> str:
+		"""The next free gun for a unit, or '' when there is none that fits."""
+		self._load(item_code)
+		for serial in self._eligible(item_code, self._left[item_code], only_eligible):
+			self._left[item_code].remove(serial)
+			return serial
+		return ""
+
+	def label(self, item_code: str, serial: str) -> str:
+		self._load(item_code)
+		stamp = self._received[item_code].get(serial)
+		day = str(stamp)[:10] if stamp else ""
+		return _("{0} · received {1}").format(serial, day) if day else serial
+
+	def candidates(self, item_code: str, *, only_eligible: bool = False) -> list[dict]:
+		"""The pick list: the oldest free guns, whether or not a card has been
+		offered them (a person may override a suggestion with any free gun)."""
+		self._load(item_code)
+		picks = self._eligible(item_code, self._all[item_code], only_eligible)[
+			:SUGGESTION_CANDIDATE_LIMIT]
+		return [{"serial": s, "label": self.label(item_code, s)} for s in picks]
+
+
 def is_uniform_firearm_item(item_code: str) -> bool:
 	"""A firearm Item priced as one product for all its guns — the only kind
 	whose sales can be owed as a unit before a gun is named."""

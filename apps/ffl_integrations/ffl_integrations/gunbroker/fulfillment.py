@@ -40,6 +40,7 @@ from ffl_core.firearm import (
 	issue_antique_serial,
 )
 from ffl_core.reservations import (
+	SuggestionPool,
 	CHANNEL_GUNBROKER,
 	lock_item_reservations,
 	notify_channel_commitments_changed,
@@ -185,7 +186,7 @@ def list_pending_gb_orders() -> list[dict]:
 
 
 def _pending_row(order, *, ss_enabled: bool, limit_days: int = 7, today=None,
-		pool: "_SuggestionPool | None" = None, card_checkout: bool | None = None) -> dict | None:
+		pool: "SuggestionPool | None" = None, card_checkout: bool | None = None) -> dict | None:
 	stage = order_stage(order)
 	if stage == STAGE_SHIPPED and order.tracking_pushed_at:
 		return None  # finished: the buyer has a tracking number on GunBroker
@@ -841,11 +842,6 @@ def _flag_payment_received(order) -> None:
 # exactly as a per-gun listing's gun is, and from that moment everything
 # downstream (disposition, bound book, invoice) sees an ordinary matched gun.
 
-# lazy: 25 guns in the pick list, the scan field reaches any other free gun; a
-# search box over the whole shelf is the upgrade if a model ever holds hundreds.
-CANDIDATE_LIMIT = 25
-
-
 def unit_key(row) -> str:
 	"""A unit's identity: ``gb_item_id:unit_index``. The child row's own name is
 	NOT used because every poll rebuilds the serial table and re-issues them, so
@@ -866,61 +862,12 @@ def _cr_eligible_serials(item_code: str, serials) -> set[str]:
 		gb_mapping.serial_attr(r, item, "year_made"))}
 
 
-class _SuggestionPool:
-	"""The free guns of each Item, oldest first, handed out at most once.
-
-	One instance serves a whole page of cards, so two orders for the same model
-	are not offered the same gun, and the order that has waited longest gets the
-	gun that has been on the shelf longest. A suggestion is only a suggestion: it
-	holds nothing until a person confirms it.
-	"""
-
-	def __init__(self):
-		self._all: dict[str, list[str]] = {}
-		self._left: dict[str, list[str]] = {}
-		self._received: dict[str, dict] = {}
-		self._cr: dict[str, set[str]] = {}
-
-	def _load(self, item_code: str) -> None:
-		if item_code in self._all:
-			return
-		free = list(uniform_free_serials(item_code))
-		self._all[item_code] = free
-		self._left[item_code] = list(free)
-		self._received[item_code] = {r["name"]: r["creation"] for r in frappe.get_all(
-			"Serial No", filters={"name": ("in", free)}, fields=["name", "creation"])} \
-			if free else {}
-
-	def _eligible(self, item_code: str, serials: list[str], cr_only: bool) -> list[str]:
-		if not cr_only:
-			return serials
-		if item_code not in self._cr:
-			self._cr[item_code] = _cr_eligible_serials(item_code, self._all[item_code])
-		return [s for s in serials if s in self._cr[item_code]]
-
-	def take(self, item_code: str, *, cr_only: bool = False) -> str:
-		"""The next free gun for a unit, or '' when there is none that fits."""
-		self._load(item_code)
-		for serial in self._eligible(item_code, self._left[item_code], cr_only):
-			self._left[item_code].remove(serial)
-			return serial
-		return ""
-
-	def label(self, item_code: str, serial: str) -> str:
-		self._load(item_code)
-		stamp = self._received[item_code].get(serial)
-		day = str(stamp)[:10] if stamp else ""
-		return _("{0} · received {1}").format(serial, day) if day else serial
-
-	def candidates(self, item_code: str, *, cr_only: bool = False) -> list[dict]:
-		"""The pick list: the oldest free guns, whether or not a card has been
-		offered them (a person may override a suggestion with any free gun)."""
-		self._load(item_code)
-		picks = self._eligible(item_code, self._all[item_code], cr_only)[:CANDIDATE_LIMIT]
-		return [{"serial": s, "label": self.label(item_code, s)} for s in picks]
+def _SuggestionPool() -> SuggestionPool:
+	"""The page's pool, able to narrow a Type 03 order to curio-and-relic guns."""
+	return SuggestionPool(eligible=_cr_eligible_serials)
 
 
-def _assign_units(order, pool: _SuggestionPool) -> tuple[list[dict], dict]:
+def _assign_units(order, pool: SuggestionPool) -> tuple[list[dict], dict]:
 	"""(the card's unit rows, the pick list per Item) for an order's model-level units."""
 	rows = [r for r in (order.serials or []) if cint(r.is_model_unit)]
 	if not rows:
@@ -938,7 +885,7 @@ def _assign_units(order, pool: _SuggestionPool) -> tuple[list[dict], dict]:
 			names[item_code] = frappe.db.get_value("Item", item_code, "item_name") or item_code
 		serial = (r.confirmed_serial or "").strip()
 		refunded = bool(cint(r.refunded_on_gb))
-		suggested = "" if (serial or refunded) else pool.take(item_code, cr_only=cr_only)
+		suggested = "" if (serial or refunded) else pool.take(item_code, only_eligible=cr_only)
 		units.append({
 			"row": unit_key(r),
 			"item_code": item_code,
@@ -952,7 +899,7 @@ def _assign_units(order, pool: _SuggestionPool) -> tuple[list[dict], dict]:
 			"assigned_by": r.assigned_by or "",
 			"assigned_at": r.assigned_at,
 		})
-	candidates = {code: pool.candidates(code, cr_only=cr_only)
+	candidates = {code: pool.candidates(code, only_eligible=cr_only)
 		for code in dict.fromkeys(u["item_code"] for u in units)}
 	return units, candidates
 

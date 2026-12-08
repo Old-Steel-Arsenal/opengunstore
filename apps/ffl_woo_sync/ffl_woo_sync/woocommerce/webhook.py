@@ -2295,7 +2295,18 @@ def _apply_serials_from_woo(order, line_items: list | None = None, *,
 	for row in rows:
 		provided = line_serials.get(str(row.woo_line_id)) or []
 		idx = int(row.unit_index or 0)
-		if idx < len(provided) and provided[idx] and _apply_dealer_serial(order, row, provided[idx]):
+		value = (provided[idx] or "").strip() if idx < len(provided) else ""
+		seen = (row.get("woo_serial_seen") or "").strip()
+		# Last edit wins: a value WooCommerce has held since the last read is not
+		# news, and must not undo a gun picked on the POS since (unit_assign). A
+		# row with no gun, or a refused one, still takes it — that is the retry.
+		settled = ((row.confirmed_serial or "").strip()
+			and not (row.reservation_error or "").strip())
+		if value and not (value == seen and settled) \
+				and _apply_dealer_serial(order, row, value):
+			changed = True
+		if value != seen:
+			row.woo_serial_seen = value
 			changed = True
 	return changed
 
