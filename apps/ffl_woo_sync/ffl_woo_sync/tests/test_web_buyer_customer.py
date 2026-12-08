@@ -15,6 +15,7 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 
 from ffl_woo_sync.woocommerce import revenue
+from ffl_core.tests.narrow_stubs import answer_only, doctype_is
 
 
 def _order(name="WOO-ORD-00007", customer_name="Alex Example",
@@ -61,10 +62,10 @@ class TestResolveWebCustomer(FrappeTestCase):
 		order = _order(customer_name="Alex Example", customer_email="alex@example.com",
 			customer_phone="555")
 		cap = _CaptureCustomer()
-		with patch("frappe.db.get_value", return_value=None), \
+		with answer_only("frappe.db.get_value", doctype_is("Customer"), return_value=None), \
 			 patch("ffl_core.api.manual_order._individual_group", return_value="Individual"), \
-			 patch("frappe.db.get_single_value", return_value=None), \
-			 patch("frappe.get_doc", side_effect=cap):
+			 answer_only("frappe.db.get_single_value", doctype_is("Selling Settings"), return_value=None), \
+			 answer_only("frappe.get_doc", doctype_is("Customer"), side_effect=cap):
 			name = revenue._resolve_web_customer(order)
 		self.assertEqual(name, "CUST-NEW")
 		self.assertEqual(cap.spec["doctype"], "Customer")
@@ -79,8 +80,8 @@ class TestResolveWebCustomer(FrappeTestCase):
 		# Second order from the same email → the existing Customer, no duplicate.
 		order = _order(customer_email="alex@example.com")
 		hit = frappe._dict(name="CUST-ALEX", is_ffl_dealer=0)   # find_customer_by_email's row
-		with patch("frappe.db.get_value", return_value=hit) as gv, \
-			 patch("frappe.get_doc") as get_doc:
+		with answer_only("frappe.db.get_value", doctype_is("Customer"), return_value=hit) as gv, \
+			 answer_only("frappe.get_doc", doctype_is("Customer")) as get_doc:
 			name = revenue._resolve_web_customer(order)
 		self.assertEqual(name, "CUST-ALEX")
 		get_doc.assert_not_called()                                  # no second customer
@@ -91,7 +92,7 @@ class TestResolveWebCustomer(FrappeTestCase):
 		order = _order(customer_email="")
 		with patch.object(revenue, "_ensure_web_customer", return_value="Web Store Customer") as agg, \
 			 patch("frappe.log_error") as log, \
-			 patch("frappe.get_doc") as get_doc:
+			 answer_only("frappe.get_doc", doctype_is("Customer")) as get_doc:
 			name = revenue._resolve_web_customer(order)
 		self.assertEqual(name, "Web Store Customer")
 		agg.assert_called_once()                                     # aggregate fallback

@@ -12,13 +12,13 @@ The counter, receiving, inventory, serials, storage, the cash drawer and reports
 
 ## Capabilities
 
-One function decides what the POS can do: `ffl_integrations.data_service.capabilities()`. The desk reads it as `frappe.boot.ffl_capabilities`; pages that refresh call `ffl_integrations.data_service.get_capabilities`. It is cached per request and dropped when Data Service Settings, FFL Settings or a Distributor is saved, or an extension is switched. A capability whose settings cannot be read is `unknown`: not off, so no notice, no refusal, no clean-up, and scheduled jobs skip that tick. An unknown capability name raises `ValueError`.
+One function decides what the POS can do: `ffl_integrations.data_service.capabilities()`. The desk reads it as `frappe.boot.ffl_capabilities`; pages that refresh call `ffl_integrations.data_service.get_capabilities`. It is cached per request and dropped when Data Service Settings or a Distributor is saved, or an extension is switched. A capability whose settings cannot be read is `unknown`: not off, so no notice, no refusal, no clean-up, and scheduled jobs skip that tick. An unknown capability name raises `ValueError`.
 
 | Capability | Values | On when | Off |
 |---|---|---|---|
 | `catalog` | `data_service`, `local`, `off` | Catalog source is **Local**; or the connection is filled in; or a distributor reads its own complete catalog service. Judged per read: a read for one house goes to the first Distributor row (by priority, disabled rows included) that names an endpoint, else Data Service Settings; a read across houses needs Data Service Settings | Catalog searches show "Distributor catalog is not set up · Set it up"; endpoints that need a catalog row answer 417; the hub shows "Catalog: off" per card |
 | `category_tree` | `data_service`, `off` | Connected and the source is not Local | The category mirror does not run; **Run now** answers 417 |
-| `ffl_national_search` | `data_service`, `not_chosen`, `off` | `data_service`: connected and FFL Settings › live check provider is **Data Service**; `not_chosen`: connected, another provider | FFL searches use this store's ATF FFL Records only ("National FFL search is not set up"); EZ Check follows FFL Settings regardless |
+| `ffl_national_search` | `data_service`, `off` | Connected (whatever FFL Settings › live check provider is) | FFL searches use this store's ATF FFL Records only ("National FFL search is not set up"); EZ Check follows FFL Settings regardless |
 | `extension_updates` | `data_service`, `off` | Connected | No update cards; the Extensions footer says "Update service not configured" |
 | `ai` | `connected`, `off` | An installed extension answers `gunshop_ai_connected` ([Hooks](extensions/hooks.md#gunshop_ai_connected)) | — |
 

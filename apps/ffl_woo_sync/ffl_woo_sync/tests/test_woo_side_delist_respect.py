@@ -25,6 +25,7 @@ from unittest.mock import MagicMock, patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
+from ffl_core.tests.narrow_stubs import answer_only, doctype_is
 
 
 def _make_client():
@@ -74,7 +75,7 @@ class TestReconcileRespectsAHandTrashedProduct(FrappeTestCase):
         client.get_product.return_value = wc_product
         with patch("ffl_woo_sync.woocommerce.client.WooCommerceClient.from_settings",
                    return_value=client), \
-             patch("frappe.get_all", side_effect=_serial_rows([
+             answer_only("frappe.get_all", doctype_is("Item", "Sales Invoice Item", "Serial No"), side_effect=_serial_rows([
                  frappe._dict(name="410054", woo_product_id="1143",
                               woo_reserved=0, item_code="SG551")])), \
              patch("ffl_woo_sync.woocommerce.sync.effective_serial_price",
@@ -138,7 +139,7 @@ class TestUnpricedIsCheckedBeforeHidden(FrappeTestCase):
         client.get_product.return_value = {"status": "draft", "stock_quantity": 0}
         with patch("ffl_woo_sync.woocommerce.client.WooCommerceClient.from_settings",
                    return_value=client), \
-             patch("frappe.get_all", side_effect=_serial_rows([
+             answer_only("frappe.get_all", doctype_is("Item", "Sales Invoice Item", "Serial No"), side_effect=_serial_rows([
                  frappe._dict(name="410054", woo_product_id="1143",
                               woo_reserved=0, item_code="SG551")])), \
              patch("ffl_woo_sync.woocommerce.sync.effective_serial_price",
@@ -162,12 +163,12 @@ class TestUnpricedIsCheckedBeforeHidden(FrappeTestCase):
         # the stub has to serve it.
         with patch("ffl_woo_sync.woocommerce.client.WooCommerceClient.from_settings",
                    return_value=client), \
-             patch("frappe.get_all", side_effect=_serial_rows([
+             answer_only("frappe.get_all", doctype_is("Item", "Sales Invoice Item", "Serial No"), side_effect=_serial_rows([
                  frappe._dict(name="410054", woo_product_id="1143",
                               woo_reserved=0, item_code="SG551")])), \
              patch("ffl_woo_sync.woocommerce.sync.effective_serial_price",
                    return_value=0.0), \
-             patch("frappe.db.get_value", side_effect=_gv(
+             answer_only("frappe.db.get_value", doctype_is("Item", "Serial No"), side_effect=_gv(
                  woo_product_id="1143", woo_delisted=0)), \
              patch("frappe.db.set_value"):
             from ffl_woo_sync.woocommerce.tasks import _run_reconcile
@@ -199,7 +200,7 @@ class TestHandoffToTheMergedGuard(FrappeTestCase):
         client.get_product.return_value = {"status": "trash", "stock_quantity": 0}
         with patch("ffl_woo_sync.woocommerce.client.WooCommerceClient.from_settings",
                    return_value=client), \
-             patch("frappe.get_all") as mock_ga, \
+             answer_only("frappe.get_all", doctype_is("Item", "Sales Invoice Item", "Serial No")) as mock_ga, \
              patch("ffl_woo_sync.woocommerce.sync.effective_serial_price",
                    return_value=5400.0), \
              patch("frappe.db.set_value") as mock_sv:
@@ -234,7 +235,7 @@ class TestHandoffToTheMergedGuard(FrappeTestCase):
                 return frappe._dict({f: values.get(f) for f in field})
             return values.get(field)
 
-        with patch("frappe.db.get_value", side_effect=_gv), \
+        with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No"), side_effect=_gv), \
              patch("frappe.db.set_value") as mock_sv:
             result = sync.push_serial("415635", client=client, attr_ids={}, _retries=0)
         self.assertEqual(result.get("skipped"), "delisted")
@@ -260,7 +261,7 @@ class TestHandoffToTheMergedGuard(FrappeTestCase):
         with patch("ffl_woo_sync.woocommerce.sync._now", return_value="2026-07-19 12:00:00"), \
              patch("ffl_woo_sync.woocommerce.mapping.serial_to_product_payload",
                    return_value={"sku": "SG551::415635", "status": "publish"}), \
-             patch("frappe.db.get_value", side_effect=_gv), \
+             answer_only("frappe.db.get_value", doctype_is("Item", "Serial No"), side_effect=_gv), \
              patch("frappe.db.set_value") as mock_sv:
             sync.relist_serial("415635", client=client, attr_ids={}, _retries=0)
         client.update_product.assert_called_once()
@@ -283,7 +284,7 @@ class TestHandoffToTheMergedGuard(FrappeTestCase):
                 return frappe._dict({f: values.get(f) for f in field})
             return values.get(field)
 
-        with patch("frappe.db.get_value", side_effect=_gv), \
+        with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No"), side_effect=_gv), \
              patch("frappe.db.set_value"):
             result = sync.relist_serial("415635", client=client, attr_ids={}, _retries=0)
         self.assertEqual(result.get("skipped"), "unpriced")
@@ -308,12 +309,12 @@ class TestTheUnpricedDraftConverges(FrappeTestCase):
         client.get_product.return_value = {"status": wc_status, "stock_quantity": 0}
         with patch("ffl_woo_sync.woocommerce.client.WooCommerceClient.from_settings",
                    return_value=client), \
-             patch("frappe.get_all", side_effect=_serial_rows([
+             answer_only("frappe.get_all", doctype_is("Item", "Sales Invoice Item", "Serial No"), side_effect=_serial_rows([
                  frappe._dict(name="410054", woo_product_id="1143",
                               woo_reserved=0, item_code="SG551")])), \
              patch("ffl_woo_sync.woocommerce.sync.effective_serial_price",
                    return_value=0.0), \
-             patch("frappe.db.get_value", side_effect=_gv(
+             answer_only("frappe.db.get_value", doctype_is("Item", "Serial No"), side_effect=_gv(
                  woo_product_id="1143", woo_delisted=0)), \
              patch("frappe.db.set_value") as mock_sv:
             from ffl_woo_sync.woocommerce.tasks import _run_reconcile
@@ -362,7 +363,7 @@ class TestItemLevelProductsGetTheSameProtection(FrappeTestCase):
 
         with patch("ffl_woo_sync.woocommerce.client.WooCommerceClient.from_settings",
                    return_value=client), \
-             patch("frappe.get_all", side_effect=_rows), \
+             answer_only("frappe.get_all", doctype_is("Item", "Sales Invoice Item", "Serial No"), side_effect=_rows), \
              patch("ffl_woo_sync.woocommerce.mapping.stock_for_item", return_value=5), \
              patch("ffl_woo_sync.woocommerce.sync.push_item") as mock_pi, \
              patch("frappe.db.set_value") as mock_sv:
@@ -417,7 +418,7 @@ class TestDelistItemRaisesTheSentinelOnlyForAHuman(FrappeTestCase):
 
         client = _make_client()
         client.update_product.return_value = {"id": 5, "status": "draft"}
-        with patch("frappe.db.get_value", return_value="WC-1"), \
+        with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No"), return_value="WC-1"), \
              patch("frappe.db.set_value") as mock_sv:
             sync.delist_item("ITEM-1", client=client, _retries=0, **kwargs)
         return mock_sv.call_args[0][2], client
@@ -447,7 +448,7 @@ class TestDelistItemRaisesTheSentinelOnlyForAHuman(FrappeTestCase):
                 return frappe._dict({f: values.get(f) for f in field})
             return values.get(field)
 
-        with patch("frappe.db.get_value", side_effect=_gv), \
+        with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No"), side_effect=_gv), \
              patch("frappe.db.set_value"):
             result = sync.push_item("ITEM-1", client=client, attr_ids={}, _retries=0)
         self.assertEqual(result.get("skipped"), "delisted")
@@ -476,7 +477,7 @@ class TestPushItemHonoursTheItemFlag(FrappeTestCase):
                 return frappe._dict({f: values.get(f) for f in field})
             return values.get(field)
 
-        with patch("frappe.db.get_value", side_effect=_gv), \
+        with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No"), side_effect=_gv), \
              patch("frappe.db.set_value") as mock_sv:
             result = sync.push_item("ITEM-1", client=client, attr_ids={}, _retries=0)
         self.assertEqual(result.get("skipped"), "delisted")
@@ -499,7 +500,7 @@ class TestPushItemHonoursTheItemFlag(FrappeTestCase):
 
         with patch("ffl_woo_sync.woocommerce.mapping.item_to_product_payload",
                    return_value={"sku": "ITEM-1", "status": "publish"}), \
-             patch("frappe.db.get_value", side_effect=_gv), \
+             answer_only("frappe.db.get_value", doctype_is("Item", "Serial No"), side_effect=_gv), \
              patch("frappe.db.set_value") as mock_sv:
             sync.push_item("ITEM-1", client=client, attr_ids={}, _retries=0, _relist=True)
         client.update_product.assert_called_once()

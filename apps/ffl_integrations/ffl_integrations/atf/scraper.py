@@ -92,7 +92,9 @@ class ATFFormScraperProvider:
 	@staticmethod
 	def _parse(html: str, *, ffl_number: str, today: date) -> EZCheckResult:
 		soup = BeautifulSoup(html, "html.parser")
-		text = soup.get_text(" ", strip=True)
+		# One space between words: the page's source wraps values and labels
+		# mid-phrase, and the field patterns below are written for flat text.
+		text = " ".join(soup.get_text(" ", strip=True).split())
 
 		licensee_name = _field(text, "License Name")
 		licensee_dba = _field(text, "Trade Name")
@@ -131,7 +133,7 @@ class ATFFormScraperProvider:
 		# verdict on the FFL: verify() turns this into EZCheckUnavailable and the
 		# record stays as it was. A parsed name means ATF listed the licence, so
 		# not-found wording alongside it is not a NotFound.
-		lowered = " ".join(text.lower().split())   # the page's source can wrap a phrase
+		lowered = text.lower()
 		if not licensee_name and "you entered ffl number" in lowered and "invalid and/or" in lowered:
 			return EZCheckResult(ffl_number=ffl_number, found=False, status="NotFound")
 		raise ValueError("unrecognized EZ Check page: no readable expiry and no not-found marker")

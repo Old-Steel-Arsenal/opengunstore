@@ -32,6 +32,7 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 
 from ffl_woo_sync.woocommerce import sync
+from ffl_core.tests.narrow_stubs import answer_only, doctype_is
 
 _FAKE_NOW = "2026-07-19 12:00:00"
 
@@ -95,7 +96,7 @@ class TestUnpricedSerialIsNotPublished(_Base):
         """The gun has no WC product yet — the push must not bring one into
         existence at $0."""
         client = _make_client()
-        with patch("frappe.db.get_value", side_effect=_db(
+        with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No"), side_effect=_db(
                 serial={"status": "Active", "woo_delisted": 0, "woo_product_id": "",
                         "item_code": "SG551", "sell_price": 0},
                 item={"uniform_sell_price": 0, "standard_rate": 0})), \
@@ -107,7 +108,7 @@ class TestUnpricedSerialIsNotPublished(_Base):
         """The SG 551 case: a product already exists, and the nightly sweep must
         not push the ordinary publish payload over it."""
         client = _make_client()
-        with patch("frappe.db.get_value", side_effect=_db(
+        with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No"), side_effect=_db(
                 serial={"status": "Active", "woo_delisted": 0, "woo_product_id": "1143",
                         "item_code": "SG551", "sell_price": 0},
                 item={"uniform_sell_price": 0, "standard_rate": 0})), \
@@ -121,7 +122,7 @@ class TestUnpricedSerialIsNotPublished(_Base):
         """Skipping the push alone would leave the $0 product exactly as it was —
         live and purchasable. The storefront has to stop selling it."""
         client = _make_client()
-        with patch("frappe.db.get_value", side_effect=_db(
+        with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No"), side_effect=_db(
                 serial={"status": "Active", "woo_delisted": 0, "woo_product_id": "1143",
                         "item_code": "SG551", "sell_price": 0},
                 item={"uniform_sell_price": 0, "standard_rate": 0})), \
@@ -134,7 +135,7 @@ class TestUnpricedSerialIsNotPublished(_Base):
         """The error-visible half: an operator looking at the Serial No form must
         see WHY the gun never went up, without reading a log."""
         client = _make_client()
-        with patch("frappe.db.get_value", side_effect=_db(
+        with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No"), side_effect=_db(
                 serial={"status": "Active", "woo_delisted": 0, "woo_product_id": "",
                         "item_code": "SG551", "sell_price": 0},
                 item={"uniform_sell_price": 0, "standard_rate": 0})), \
@@ -148,7 +149,7 @@ class TestUnpricedSerialIsNotPublished(_Base):
         """Callers must be able to tell "refused" from "succeeded" — a bare
         no-op reads like a working push."""
         client = _make_client()
-        with patch("frappe.db.get_value", side_effect=_db(
+        with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No"), side_effect=_db(
                 serial={"status": "Active", "woo_delisted": 0, "woo_product_id": "",
                         "item_code": "SG551", "sell_price": 0},
                 item={"uniform_sell_price": 0, "standard_rate": 0})), \
@@ -162,7 +163,7 @@ class TestUnpricedSerialIsNotPublished(_Base):
         Without this, the operator's Push button (which relists) would walk the
         $0 listing straight back onto the shop."""
         client = _make_client()
-        with patch("frappe.db.get_value", side_effect=_db(
+        with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No"), side_effect=_db(
                 serial={"status": "Active", "woo_delisted": 1, "woo_product_id": "1143",
                         "item_code": "SG551", "sell_price": 0},
                 item={"uniform_sell_price": 0, "standard_rate": 0})), \
@@ -177,7 +178,7 @@ class TestUnpricedSerialIsNotPublished(_Base):
     def test_negative_price_is_refused_too(self):
         """`<= 0`, not `== 0` — a negative price is no more sellable than zero."""
         client = _make_client()
-        with patch("frappe.db.get_value", side_effect=_db(
+        with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No"), side_effect=_db(
                 serial={"status": "Active", "woo_delisted": 0, "woo_product_id": "",
                         "item_code": "SG551", "sell_price": -5},
                 item={"uniform_sell_price": 0, "standard_rate": 0})), \
@@ -188,7 +189,7 @@ class TestUnpricedSerialIsNotPublished(_Base):
     def test_a_priced_serial_still_publishes(self):
         """Regression guard: the fix must not cost the normal path."""
         client = _make_client()
-        with patch("frappe.db.get_value", side_effect=_db(
+        with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No"), side_effect=_db(
                 serial={"status": "Active", "woo_delisted": 0, "woo_product_id": "1143",
                         "item_code": "SG551", "sell_price": 5400, "woo_sold_archived": 0},
                 item={"uniform_sell_price": 0, "standard_rate": 0})), \
@@ -206,7 +207,7 @@ class TestEffectivePriceFollowsTheUniformRule(_Base):
         """A uniform-priced Item prices every serial from ``standard_rate`` — the
         serial's own 0 is not a missing price, it is simply unused."""
         client = _make_client()
-        with patch("frappe.db.get_value", side_effect=_db(
+        with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No"), side_effect=_db(
                 serial={"status": "Active", "woo_delisted": 0, "woo_product_id": "77",
                         "item_code": "GLP61950203", "sell_price": 0, "woo_sold_archived": 0},
                 item={"uniform_sell_price": 1, "standard_rate": 589.68})), \
@@ -218,7 +219,7 @@ class TestEffectivePriceFollowsTheUniformRule(_Base):
         """The mirror case: under uniform pricing the serial's own tag is ignored,
         so a $900 tag on a serial whose parent reads 0 would still list at $0."""
         client = _make_client()
-        with patch("frappe.db.get_value", side_effect=_db(
+        with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No"), side_effect=_db(
                 serial={"status": "Active", "woo_delisted": 0, "woo_product_id": "77",
                         "item_code": "GLP61950203", "sell_price": 900},
                 item={"uniform_sell_price": 1, "standard_rate": 0})), \
@@ -247,7 +248,7 @@ class TestTheReasonNeverClaimsMoreThanHappened(_Base):
         client = _make_client()
         if draft_raises:
             client.update_product.side_effect = RuntimeError("WooCommerce unreachable")
-        with patch("frappe.db.get_value", side_effect=_db(
+        with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No"), side_effect=_db(
                 serial={"status": "Active", "woo_delisted": 0, "woo_product_id": "1143",
                         "item_code": "SG551", "sell_price": 0},
                 item={"uniform_sell_price": 0, "standard_rate": 0})), \
@@ -296,7 +297,7 @@ class TestPerSerialFirearmItemsAreExempt(_Base):
         client = _make_client()
         with patch("ffl_woo_sync.woocommerce.mapping.item_to_product_payload",
                    side_effect=ValueError("per-serial firearm")), \
-             patch("frappe.db.get_value", side_effect=_db(
+             answer_only("frappe.db.get_value", doctype_is("Item", "Serial No"), side_effect=_db(
                  item={"is_firearm": is_firearm, "item_group": item_group,
                        "uniform_sell_price": uniform, "standard_rate": standard_rate,
                        "woo_delisted": 0, "woo_product_id": ""})), \
@@ -316,7 +317,7 @@ class TestPerSerialFirearmItemsAreExempt(_Base):
         client = _make_client()
         with patch("ffl_woo_sync.woocommerce.mapping.item_to_product_payload",
                    side_effect=ValueError("per-serial firearm")), \
-             patch("frappe.db.get_value", side_effect=_db(
+             answer_only("frappe.db.get_value", doctype_is("Item", "Serial No"), side_effect=_db(
                  item={"is_firearm": 1, "item_group": None, "uniform_sell_price": 0,
                        "standard_rate": 0, "woo_delisted": 0, "woo_product_id": "77"})), \
              patch("frappe.db.set_value") as mock_sv:
@@ -332,7 +333,7 @@ class TestPerSerialFirearmItemsAreExempt(_Base):
         an item-level product priced from standard_rate, so 0 there is the very
         thing this guard must catch — this is the $35 Glock's SKU shape."""
         client = _make_client()
-        with patch("frappe.db.get_value", side_effect=_db(
+        with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No"), side_effect=_db(
                 item={"is_firearm": 1, "item_group": None, "uniform_sell_price": 1,
                       "standard_rate": 0, "woo_delisted": 0, "woo_product_id": ""})), \
              patch("frappe.db.set_value"):
@@ -345,7 +346,7 @@ class TestPerSerialFirearmItemsAreExempt(_Base):
         below (delisted, the routing row, standard_rate) would resolve an
         arbitrary Item and decide this product's fate from an unrelated SKU."""
         client = _make_client()
-        with patch("frappe.db.get_value") as mock_gv, \
+        with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No")) as mock_gv, \
              patch("frappe.db.set_value"):
             with self.assertRaises(ValueError):
                 sync.push_item("", client=client, attr_ids={}, _retries=0)
@@ -367,7 +368,7 @@ class TestPriceLookupIsRobust(_Base):
 
     def test_a_serial_with_no_item_code_is_unpriced_not_an_exception(self):
         client = _make_client()
-        with patch("frappe.db.get_value", side_effect=_db(
+        with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No"), side_effect=_db(
                 serial={"status": "Active", "woo_delisted": 0, "woo_product_id": "",
                         "item_code": None, "sell_price": 0},
                 item={"uniform_sell_price": 1, "standard_rate": 999})), \
@@ -380,7 +381,7 @@ class TestPriceLookupIsRobust(_Base):
     def test_a_serial_that_does_not_exist_is_unpriced_not_an_exception(self):
         """The reconcile case: the sweep holds a name that no longer resolves."""
         client = _make_client()
-        with patch("frappe.db.get_value", return_value=None), \
+        with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No"), return_value=None), \
              patch("frappe.db.set_value"):
             result = sync.push_serial("SN-GONE", client=client, attr_ids={}, _retries=0)
         self.assertEqual(result.get("skipped"), "unpriced")
@@ -392,7 +393,7 @@ class TestPriceLookupIsRobust(_Base):
 class TestUnpricedItemIsNotPublished(_Base):
     def test_item_with_zero_standard_rate_is_not_created(self):
         client = _make_client()
-        with patch("frappe.db.get_value", side_effect=_db(
+        with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No"), side_effect=_db(
                 item={"standard_rate": 0, "woo_product_id": "", "item_group": None,
                       "woo_delisted": 0})), \
              patch("frappe.db.set_value"):
@@ -402,7 +403,7 @@ class TestUnpricedItemIsNotPublished(_Base):
 
     def test_existing_zero_priced_item_product_is_forced_to_draft(self):
         client = _make_client()
-        with patch("frappe.db.get_value", side_effect=_db(
+        with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No"), side_effect=_db(
                 item={"standard_rate": 0, "woo_product_id": "WC-1", "item_group": None,
                       "woo_delisted": 0})), \
              patch("frappe.db.set_value"):
@@ -412,7 +413,7 @@ class TestUnpricedItemIsNotPublished(_Base):
 
     def test_reason_is_visible_on_the_item(self):
         client = _make_client()
-        with patch("frappe.db.get_value", side_effect=_db(
+        with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No"), side_effect=_db(
                 item={"standard_rate": 0, "woo_product_id": "", "item_group": None,
                       "woo_delisted": 0})), \
              patch("frappe.db.set_value") as mock_sv:
@@ -423,7 +424,7 @@ class TestUnpricedItemIsNotPublished(_Base):
 
     def test_a_priced_item_still_publishes(self):
         client = _make_client()
-        with patch("frappe.db.get_value", side_effect=_db(
+        with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No"), side_effect=_db(
                 item={"standard_rate": 100.0, "woo_product_id": "WC-1",
                       "item_group": None, "woo_delisted": 0})), \
              patch("frappe.db.set_value"):

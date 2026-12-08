@@ -44,6 +44,7 @@ from unittest.mock import MagicMock, patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
+from ffl_core.tests.narrow_stubs import answer_only, doctype_is
 
 
 # ---------------------------------------------------------------------------
@@ -106,7 +107,7 @@ class UniformFirearmSerialIsNeverCreated(FrappeTestCase):
         from ffl_woo_sync.woocommerce import sync
 
         with patch("ffl_woo_sync.woocommerce.sync.is_custody_serial", return_value=False), \
-            patch("frappe.db.get_value",
+            answer_only("frappe.db.get_value", doctype_is("Item", "Serial No"),
                   side_effect=_make_gv(product_id="", is_firearm=1, uniform=1)), \
             patch("ffl_woo_sync.woocommerce.sync._client") as client:
             res = sync.push_serial("SN-NEW", _retries=0)
@@ -119,7 +120,7 @@ class UniformFirearmSerialIsNeverCreated(FrappeTestCase):
         from ffl_woo_sync.woocommerce import sync
 
         with patch("ffl_woo_sync.woocommerce.sync.is_custody_serial", return_value=False), \
-            patch("frappe.db.get_value",
+            answer_only("frappe.db.get_value", doctype_is("Item", "Serial No"),
                   side_effect=_make_gv(product_id="", is_firearm=0,
                                        item_group="Pistol", uniform=1)), \
             patch("ffl_woo_sync.woocommerce.sync._client") as client:
@@ -136,7 +137,7 @@ class UniformFirearmSerialIsNeverCreated(FrappeTestCase):
         from ffl_woo_sync.woocommerce import sync
 
         with patch("ffl_woo_sync.woocommerce.sync.is_custody_serial", return_value=False), \
-            patch("frappe.db.get_value",
+            answer_only("frappe.db.get_value", doctype_is("Item", "Serial No"),
                   side_effect=_make_gv(product_id="", is_firearm=1, uniform=1)), \
             patch("ffl_woo_sync.woocommerce.sync._client") as client:
             res = sync.push_serial("SN-NEW", _retries=0, _relist=True)
@@ -151,7 +152,7 @@ class UniformFirearmSerialIsNeverCreated(FrappeTestCase):
         from ffl_woo_sync.woocommerce import sync
 
         with patch("ffl_woo_sync.woocommerce.sync.is_custody_serial", return_value=False), \
-            patch("frappe.db.get_value",
+            answer_only("frappe.db.get_value", doctype_is("Item", "Serial No"),
                   side_effect=_make_gv(product_id="WC-2865", is_firearm=1,
                                        uniform=1, delisted=0)), \
             patch("ffl_woo_sync.woocommerce.sync.effective_serial_price", return_value=0), \
@@ -167,7 +168,7 @@ class UniformFirearmSerialIsNeverCreated(FrappeTestCase):
         from ffl_woo_sync.woocommerce import sync
 
         with patch("ffl_woo_sync.woocommerce.sync.is_custody_serial", return_value=False), \
-            patch("frappe.db.get_value",
+            answer_only("frappe.db.get_value", doctype_is("Item", "Serial No"),
                   side_effect=_make_gv(product_id="", is_firearm=1, uniform=0, delisted=0)), \
             patch("ffl_woo_sync.woocommerce.sync.effective_serial_price", return_value=0), \
             patch("ffl_woo_sync.woocommerce.sync._refuse_unpriced",
@@ -179,7 +180,7 @@ class UniformFirearmSerialIsNeverCreated(FrappeTestCase):
         from ffl_woo_sync.woocommerce import sync
 
         with patch("ffl_woo_sync.woocommerce.sync.is_custody_serial", return_value=False), \
-            patch("frappe.db.get_value",
+            answer_only("frappe.db.get_value", doctype_is("Item", "Serial No"),
                   side_effect=_make_gv(product_id="", is_firearm=0, item_group="Accessory",
                                        uniform=1, delisted=0)), \
             patch("ffl_woo_sync.woocommerce.sync.effective_serial_price", return_value=0), \
@@ -197,7 +198,7 @@ class UniformFirearmSerialIsNeverCreated(FrappeTestCase):
         client = MagicMock()
         client.create_product.return_value = {"id": "999"}
         with patch("ffl_woo_sync.woocommerce.sync.is_custody_serial", return_value=False), \
-            patch("frappe.db.get_value",
+            answer_only("frappe.db.get_value", doctype_is("Item", "Serial No"),
                   side_effect=_make_gv(product_id="", is_firearm=1, uniform=0,
                                        delisted=0, status="Active")), \
             patch("ffl_woo_sync.woocommerce.sync.effective_serial_price", return_value=900.0), \
@@ -223,8 +224,8 @@ class BulkEntrypointsApplyTheSameGuard(FrappeTestCase):
         client = MagicMock()
         client.get_attribute_ids.return_value = {}
         with patch("ffl_woo_sync.woocommerce.sync.is_custody_serial", return_value=False), \
-            patch("frappe.get_all", return_value=["SN-A", "SN-B"]), \
-            patch("frappe.db.get_value",
+            answer_only("frappe.get_all", doctype_is("Item", "Serial No"), return_value=["SN-A", "SN-B"]), \
+            answer_only("frappe.db.get_value", doctype_is("Item", "Serial No"),
                   side_effect=_make_gv(product_id="", is_firearm=1, uniform=1)):
             results = sync.push_all_serials("UNI-GUN", client=client, _retries=0)
         self.assertTrue(all(r.get("skipped") == sync.UNIFORM_ITEM for r in results))
@@ -237,9 +238,9 @@ class BulkEntrypointsApplyTheSameGuard(FrappeTestCase):
         mock_client = MagicMock()
         mock_client.get_attribute_ids.return_value = {}
         with patch("ffl_woo_sync.woocommerce.client_api.WooCommerceClient") as MockWC, \
-            patch("frappe.get_all", return_value=["SN-A", "SN-B"]), \
+            answer_only("frappe.get_all", doctype_is("Item", "Serial No"), return_value=["SN-A", "SN-B"]), \
             patch("ffl_woo_sync.woocommerce.sync.is_custody_serial", return_value=False), \
-            patch("frappe.db.get_value",
+            answer_only("frappe.db.get_value", doctype_is("Item", "Serial No"),
                   side_effect=_make_gv(product_id="", is_firearm=1, uniform=1)):
             MockWC.from_settings.return_value = mock_client
             result = push_all_serials("UNI-GUN")
@@ -260,9 +261,9 @@ class BulkEntrypointsApplyTheSameGuard(FrappeTestCase):
         with patch("ffl_woo_sync.woocommerce.client_api.WooCommerceClient") as MockWC, \
             patch("ffl_woo_sync.woocommerce.sync.push_item",
                   return_value={"id": "MODEL-POST"}) as mock_pi, \
-            patch("frappe.get_all", return_value=["SN-A", "SN-B"]), \
+            answer_only("frappe.get_all", doctype_is("Item", "Serial No"), return_value=["SN-A", "SN-B"]), \
             patch("ffl_woo_sync.woocommerce.sync.is_custody_serial", return_value=False), \
-            patch("frappe.db.get_value",
+            answer_only("frappe.db.get_value", doctype_is("Item", "Serial No"),
                   side_effect=_make_gv(product_id="", is_firearm=1, uniform=1)):
             MockWC.from_settings.return_value = mock_client
             result = reconcile_now("UNI-GUN")
@@ -281,7 +282,7 @@ class BulkEntrypointsApplyTheSameGuard(FrappeTestCase):
         client.get_attribute_ids.return_value = {}
         with patch("ffl_woo_sync.woocommerce.client.WooCommerceClient.from_settings",
                    return_value=client), \
-            patch("frappe.get_all", return_value=[]) as mock_ga, \
+            answer_only("frappe.get_all", doctype_is("Item", "Serial No"), return_value=[]) as mock_ga, \
             patch("frappe.db.set_value"):
             from ffl_woo_sync.woocommerce.sync import _f
             from ffl_woo_sync.woocommerce.tasks import _run_reconcile

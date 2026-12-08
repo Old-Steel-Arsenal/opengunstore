@@ -6,9 +6,10 @@ draft-reply test modules registered as hooks. Every test runs inside the savepoi
 from __future__ import annotations
 
 import json
+from datetime import datetime, time
 
 import frappe
-from frappe.utils import getdate
+from frappe.utils import add_to_date, getdate, now_datetime, time_diff_in_seconds
 
 from ffl_core.api import crm as api
 from ffl_core.crm import memory, setup
@@ -64,7 +65,7 @@ class TestCard(CardCase):
 
 	def test_rows_escaped_said_links_and_values(self):
 		lead = _lead()
-		_msg(lead, "Looking for a Garand", minutes_ago=30)
+		said = _msg(lead, "Looking for a Garand", minutes_ago=30)
 		with remembering(lambda c: {"add": [
 				{"kind": "want", "text": "M1 Garand", "keywords": "Garand", "source": "E1"},
 				{"kind": "budget", "text": "", "amount": 1500, "source": "E1"},
@@ -82,7 +83,8 @@ class TestCard(CardCase):
 		row = next(r for r in _mem(lead).items if r.kind == "want")
 		self.assertIn(f'data-ffl-memory-source="{row.name}"', html)
 		self.assertEqual(html.count("data-ffl-memory-source"), 3, "the three customer rows, not the staff one")
-		day = getdate()
+		# The day the message was said, not today: 30 minutes ago is yesterday in the first half hour of a day.
+		day = getdate(frappe.db.get_value("Communication", said, "communication_date"))
 		self.assertIn(f"said {day:%b} {day.day}", html)
 		self.assertIn("Text after 5 pm</div>", html, "a staff row has no 'said'")
 		self.assertEqual(card["values"]["want"], "M1 Garand")
@@ -90,6 +92,19 @@ class TestCard(CardCase):
 			(1500, "TX", 1))
 		source = api.memory_source("CRM Lead", lead.name, row.name)
 		self.assertEqual((source["subject"], source["text"]), ("Question", "Looking for a Garand"))
+
+	def test_said_is_the_day_the_customer_said_it_in_the_site_time_zone(self):
+		"""A mail one minute before the site's midnight was said yesterday, whatever the clock says now."""
+		lead = _lead()
+		said_at = add_to_date(datetime.combine(getdate(), time()), minutes=-1)
+		_msg(lead, "Looking for a Garand", minutes_ago=time_diff_in_seconds(now_datetime(), said_at) / 60)
+		with remembering({"add": [{"kind": "want", "text": "M1 Garand", "keywords": "Garand", "source": "E1"}]}):
+			api.memory_update_now("CRM Lead", lead.name)
+		html = api.memory_card("CRM Lead", lead.name)["html"]
+		today = getdate()
+		year = "" if said_at.year == today.year else f", {said_at.year}"   # on January 1st
+		self.assertIn(f"said {said_at:%b} {said_at.day}{year}</a>", html)
+		self.assertNotIn(f"said {today:%b} {today.day}</a>", html)
 
 
 class TestPermissions(CardCase):

@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "OpenGunstore API",
-    "version": "2.0.2",
+    "version": "2.0.3",
     "description": "RPC API of the OpenGunstore custom apps (Frappe/ERPNext v16): ffl_core, ffl_integrations, ffl_woo_sync.\n\nAll endpoints are Frappe *whitelisted methods* invoked as `/api/method/<dotted.path>`. Unless an endpoint declares explicit HTTP verbs, it is documented here as POST (Frappe also accepts GET for read-only calls; always POST mutations). Arguments may be sent as JSON body, form data, or query string — JSON body is recommended.\n\nEvery operation carries an **Auth (derived from code)** line statically resolved from the role gate the function actually executes; the prose Permissions note adds semantics the machine can't infer.\n\nStandard CRUD on DocTypes is served by Frappe's REST layer (`/api/resource/<DocType>`) — see docs/api/frappe-rest.md; the custom DocTypes are modelled under components.schemas and listed in reference/doctypes.md."
   },
   "servers": [
@@ -16769,7 +16769,7 @@
           "ffl_core"
         ],
         "summary": "Say you saw these assignments. Each one is yours or the call is refused; one that is closed,",
-        "description": "cancelled, gone or never asked is skipped. The first time, the time is stored on the ToDo and\nthe document gets a timeline comment; after that it only dismisses today's reminder.\n\n**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/assignment_notice.py:246`",
+        "description": "cancelled, gone or never asked is skipped. The first time, the time is stored on the ToDo and\nthe document gets a timeline comment; after that it only dismisses today's reminder.\n\n**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/assignment_notice.py:252`",
         "operationId": "ffl_core.assignment_notice.acknowledge",
         "responses": {
           "200": {
@@ -16817,7 +16817,7 @@
           "ffl_core"
         ],
         "summary": "Where a CRM lead, deal, task or note you can read opens in CRM (:func:`_crm_url`); None otherwise.",
-        "description": "The desk forms of these go there (public/js/crm_desk_form.js): every link Frappe makes to a record\n(the bell, assignment mail, ToDo list) is a desk link.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/assignment_notice.py:154`",
+        "description": "The desk forms of these go there (public/js/crm_desk_form.js): every link Frappe makes to a record\n(the bell, assignment mail, ToDo list) is a desk link.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/assignment_notice.py:160`",
         "operationId": "ffl_core.assignment_notice.crm_url",
         "responses": {
           "200": {
@@ -16873,7 +16873,7 @@
           "ffl_core"
         ],
         "summary": "Close one of your tasks. Only the person it is assigned to can; one already closed or",
-        "description": "cancelled is left as it is. Closing goes through Frappe's own assignment close, so the\nassignment comes off the document, and the document gets a timeline comment.\n\n**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/assignment_notice.py:317`",
+        "description": "cancelled is left as it is. Closing goes through Frappe's own assignment close, so the\nassignment comes off the document, and the document gets a timeline comment.\n\n**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/assignment_notice.py:323`",
         "operationId": "ffl_core.assignment_notice.done",
         "responses": {
           "200": {
@@ -16921,7 +16921,7 @@
           "ffl_core"
         ],
         "summary": "Your open tasks: every Open ToDo assigned to you, including system alerts that never pop",
-        "description": "up; oldest first (at most 200).\n\n**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/assignment_notice.py:284`",
+        "description": "up; oldest first (at most 200).\n\n**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/assignment_notice.py:290`",
         "operationId": "ffl_core.assignment_notice.my_tasks",
         "responses": {
           "200": {
@@ -16951,7 +16951,7 @@
           "ffl_core"
         ],
         "summary": "Your assignments waiting for you to say you saw them, and the ones you saw but have not",
-        "description": "closed that are due today's reminder; oldest first (at most 50).\n\n**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/assignment_notice.py:230`",
+        "description": "closed that are due today's reminder; oldest first (at most 50).\n\n**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/assignment_notice.py:236`",
         "operationId": "ffl_core.assignment_notice.pending",
         "responses": {
           "200": {
@@ -16981,7 +16981,7 @@
           "ffl_core"
         ],
         "summary": "How many open tasks you have (the number next to My tasks).",
-        "description": "**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/assignment_notice.py:307`",
+        "description": "**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/assignment_notice.py:313`",
         "operationId": "ffl_core.assignment_notice.task_count",
         "responses": {
           "200": {
@@ -21267,11 +21267,11 @@
           "ffl_integrations"
         ],
         "summary": "The site's capabilities, for desk pages that refresh without a reload.",
-        "description": "**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\n**Permissions:** Any signed-in user (it names features, no data).\n\nSource: `apps/ffl_integrations/ffl_integrations/data_service/__init__.py:218`",
+        "description": "**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\n**Permissions:** Any signed-in user (it names features, no data).\n\nSource: `apps/ffl_integrations/ffl_integrations/data_service/__init__.py:209`",
         "operationId": "ffl_integrations.data_service.get_capabilities",
         "responses": {
           "200": {
-            "description": "{catalog: \"data_service\"|\"local\"|\"off\", category_tree: \"data_service\"|\"off\", ffl_national_search: \"data_service\"|\"not_chosen\"|\"off\", extension_updates: \"data_service\"|\"off\", ai: \"connected\"|\"off\"} — any of them \"unknown\" when its settings could not be read; the same dict as ``frappe.boot.ffl_capabilities``.",
+            "description": "{catalog: \"data_service\"|\"local\"|\"off\", category_tree: \"data_service\"|\"off\", ffl_national_search: \"data_service\"|\"off\", extension_updates: \"data_service\"|\"off\", ai: \"connected\"|\"off\"} — any of them \"unknown\" when its settings could not be read; the same dict as ``frappe.boot.ffl_capabilities``.",
             "content": {
               "application/json": {
                 "schema": {
@@ -29883,7 +29883,7 @@
           "ffl_woo_sync"
         ],
         "summary": "Reconcile a web order's Sales Invoice to its Woo refunds.",
-        "description": "Manual/enqueued entry point.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Counter roles (same as the other web-order accounting actions).\n\nSource: `apps/ffl_woo_sync/ffl_woo_sync/woocommerce/refunds.py:663`",
+        "description": "Manual/enqueued entry point.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Counter roles (same as the other web-order accounting actions).\n\nSource: `apps/ffl_woo_sync/ffl_woo_sync/woocommerce/refunds.py:669`",
         "operationId": "ffl_woo_sync.woocommerce.refunds.reconcile_web_order_refund",
         "responses": {
           "200": {
@@ -30156,7 +30156,7 @@
           "webhooks"
         ],
         "summary": "Single WooCommerce webhook entry point (guest, HMAC-verified).",
-        "description": "**Auth (derived from code):** Guest — no session; the endpoint verifies the caller itself (HMAC signature, HTTP Basic credentials or a one-time token).\n\n**Payload:** WooCommerce's webhook JSON body; the X-WC-Webhook-Topic header selects the handler (order.created/updated, product.*, ...). The X-WC-Webhook-Signature header must carry a valid HMAC over the raw body (secret configured in Woo Sync Settings).\n\nSource: `apps/ffl_woo_sync/ffl_woo_sync/woocommerce/webhook.py:3028`",
+        "description": "**Auth (derived from code):** Guest — no session; the endpoint verifies the caller itself (HMAC signature, HTTP Basic credentials or a one-time token).\n\n**Payload:** WooCommerce's webhook JSON body; the X-WC-Webhook-Topic header selects the handler (order.created/updated, product.*, ...). The X-WC-Webhook-Signature header must carry a valid HMAC over the raw body (secret configured in Woo Sync Settings).\n\nSource: `apps/ffl_woo_sync/ffl_woo_sync/woocommerce/webhook.py:3066`",
         "operationId": "ffl_woo_sync.woocommerce.webhook.woo_event",
         "responses": {
           "200": {

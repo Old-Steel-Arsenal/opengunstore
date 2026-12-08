@@ -22,6 +22,7 @@ from ffl_woo_sync.woocommerce.tasks import (
     push_stock_task,
     scheduled_reconcile,
 )
+from ffl_core.tests.narrow_stubs import answer_only, doctype_is
 
 
 # ---------------------------------------------------------------------------
@@ -197,7 +198,7 @@ class TestRunReconcile(FrappeTestCase):
         client.get_product.return_value = {"stock_quantity": 0, "regular_price": "100.00"}
         with patch("ffl_woo_sync.woocommerce.client.WooCommerceClient.from_settings",
                    return_value=client), \
-             patch("frappe.get_all") as mock_ga, \
+             answer_only("frappe.get_all", doctype_is("Item", "Serial No")) as mock_ga, \
              patch("ffl_woo_sync.woocommerce.mapping.stock_for_item", return_value=5), \
              patch("ffl_woo_sync.woocommerce.sync.push_item") as mock_pi, \
              patch("frappe.db.set_value"):
@@ -227,7 +228,7 @@ class TestRunReconcile(FrappeTestCase):
         client.get_product.return_value = {"stock_quantity": 5, "regular_price": "0.00"}
         with patch("ffl_woo_sync.woocommerce.client.WooCommerceClient.from_settings",
                    return_value=client), \
-             patch("frappe.get_all") as mock_ga, \
+             answer_only("frappe.get_all", doctype_is("Item", "Serial No")) as mock_ga, \
              patch("ffl_woo_sync.woocommerce.sync.push_item") as mock_pi, \
              patch("frappe.db.set_value"):
             mock_ga.side_effect = [
@@ -253,7 +254,7 @@ class TestRunReconcile(FrappeTestCase):
         client.get_product.return_value = {"stock_quantity": 5, "regular_price": "100.00"}
         with patch("ffl_woo_sync.woocommerce.client.WooCommerceClient.from_settings",
                    return_value=client), \
-             patch("frappe.get_all") as mock_ga, \
+             answer_only("frappe.get_all", doctype_is("Item", "Serial No")) as mock_ga, \
              patch("ffl_woo_sync.woocommerce.mapping.stock_for_item", return_value=5), \
              patch("ffl_woo_sync.woocommerce.sync.push_item") as mock_pi, \
              patch("frappe.db.set_value"):
@@ -278,7 +279,7 @@ class TestRunReconcile(FrappeTestCase):
         client = self._make_client()
         with patch("ffl_woo_sync.woocommerce.client.WooCommerceClient.from_settings",
                    return_value=client), \
-             patch("frappe.get_all") as mock_ga, \
+             answer_only("frappe.get_all", doctype_is("Item", "Serial No")) as mock_ga, \
              patch("ffl_woo_sync.woocommerce.sync.push_item") as mock_pi, \
              patch("frappe.db.set_value"):
             mock_ga.side_effect = [
@@ -308,7 +309,7 @@ class TestRunReconcile(FrappeTestCase):
         client = self._make_client()
         with patch("ffl_woo_sync.woocommerce.client.WooCommerceClient.from_settings",
                    return_value=client), \
-             patch("frappe.get_all") as mock_ga, \
+             answer_only("frappe.get_all", doctype_is("Item", "Serial No")) as mock_ga, \
              patch("ffl_woo_sync.woocommerce.sync.push_item") as mock_pi, \
              patch("frappe.db.set_value"):
             mock_ga.side_effect = [
@@ -335,7 +336,7 @@ class TestRunReconcile(FrappeTestCase):
         client.get_product.return_value = {"stock_quantity": 0, "regular_price": ""}
         with patch("ffl_woo_sync.woocommerce.client.WooCommerceClient.from_settings",
                    return_value=client), \
-             patch("frappe.get_all") as mock_ga, \
+             answer_only("frappe.get_all", doctype_is("Item", "Serial No")) as mock_ga, \
              patch("ffl_woo_sync.woocommerce.sync.push_serial") as mock_ps, \
              patch("ffl_woo_sync.woocommerce.sync.effective_serial_price",
                    return_value=1200.0), \
@@ -356,7 +357,7 @@ class TestRunReconcile(FrappeTestCase):
         client = self._make_client()
         with patch("ffl_woo_sync.woocommerce.client.WooCommerceClient.from_settings",
                    return_value=client), \
-             patch("frappe.get_all", side_effect=[[], [], [], []]), \
+             answer_only("frappe.get_all", doctype_is("Item", "Serial No"), side_effect=[[], [], [], []]), \
              patch("frappe.db.set_value") as mock_sv:
             from ffl_woo_sync.woocommerce.tasks import _run_reconcile
             _run_reconcile()
@@ -372,7 +373,7 @@ class TestRunReconcile(FrappeTestCase):
         client.get_product.return_value = {"stock_quantity": 99, "regular_price": "0.00"}
         with patch("ffl_woo_sync.woocommerce.client.WooCommerceClient.from_settings",
                    return_value=client), \
-             patch("frappe.get_all") as mock_ga, \
+             answer_only("frappe.get_all", doctype_is("Item", "Serial No")) as mock_ga, \
              patch("ffl_woo_sync.woocommerce.mapping.stock_for_item", return_value=5), \
              patch("ffl_woo_sync.woocommerce.sync.push_item"), \
              patch("frappe.db.set_value") as mock_sv:
@@ -402,7 +403,7 @@ class TestRunReconcile(FrappeTestCase):
         ]
         with patch("ffl_woo_sync.woocommerce.client.WooCommerceClient.from_settings",
                    return_value=client), \
-             patch("frappe.get_all") as mock_ga, \
+             answer_only("frappe.get_all", doctype_is("Item", "Serial No")) as mock_ga, \
              patch("ffl_woo_sync.woocommerce.mapping.stock_for_item", return_value=0), \
              patch("ffl_woo_sync.woocommerce.sync.push_item") as mock_pi, \
              patch("frappe.db.set_value") as mock_sv:
@@ -441,7 +442,7 @@ class TestRunReconcile(FrappeTestCase):
         client = self._make_client()
         with patch("ffl_woo_sync.woocommerce.client.WooCommerceClient.from_settings",
                    return_value=client), \
-             patch("frappe.get_all") as mock_ga, \
+             answer_only("frappe.get_all", doctype_is("Item", "Serial No")) as mock_ga, \
              patch("ffl_woo_sync.woocommerce.sync.delist_serial") as mock_ds, \
              patch("frappe.db.set_value"):
             mock_ga.side_effect = [
@@ -460,7 +461,7 @@ class TestRunReconcile(FrappeTestCase):
         client = self._make_client()
         with patch("ffl_woo_sync.woocommerce.client.WooCommerceClient.from_settings",
                    return_value=client), \
-             patch("frappe.get_all") as mock_ga, \
+             answer_only("frappe.get_all", doctype_is("Item", "Serial No")) as mock_ga, \
              patch("ffl_woo_sync.woocommerce.sync.delist_serial"), \
              patch("frappe.db.set_value") as mock_sv:
             mock_ga.side_effect = [
@@ -480,7 +481,7 @@ class TestRunReconcile(FrappeTestCase):
         client = self._make_client()
         with patch("ffl_woo_sync.woocommerce.client.WooCommerceClient.from_settings",
                    return_value=client), \
-             patch("frappe.get_all") as mock_ga, \
+             answer_only("frappe.get_all", doctype_is("Item", "Serial No")) as mock_ga, \
              patch("ffl_woo_sync.woocommerce.sync.delist_serial") as mock_ds, \
              patch("frappe.db.set_value"):
             # Pass 3b returns empty because woo_delisted=0 filter excludes the serial
@@ -498,7 +499,7 @@ class TestRunReconcile(FrappeTestCase):
         client = self._make_client()
         with patch("ffl_woo_sync.woocommerce.client.WooCommerceClient.from_settings",
                    return_value=client), \
-             patch("frappe.get_all") as mock_ga, \
+             answer_only("frappe.get_all", doctype_is("Item", "Serial No")) as mock_ga, \
              patch("ffl_woo_sync.woocommerce.sync.delist_serial"), \
              patch("frappe.db.set_value") as mock_sv:
             mock_ga.side_effect = [[], [], [], []]  # no work in any pass

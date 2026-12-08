@@ -25,6 +25,7 @@ from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_days, flt, getdate, nowdate
 
 from ffl_woo_sync.woocommerce import refunds
+from ffl_core.tests.narrow_stubs import answer_only, doctype_is
 
 
 # --------------------------------------------------------------------- doubles
@@ -208,7 +209,7 @@ class TestRefundBreakdown(FrappeTestCase):
 		"""_reconcile with no invoice yet: exercises the breakdown read only.
 		Child-row writes are captured (stub rows are not in the database)."""
 		with woo_refunds_http(woo, **http) as calls, \
-			 patch("frappe.db.get_value"), \
+			 answer_only("frappe.db.get_value", doctype_is("Sales Invoice", "Woo Online Order")), \
 			 patch("frappe.db.set_value") as set_value, \
 			 patch.object(refunds, "_existing_web_si", return_value=None), \
 			 patch("ffl_core.alerts.alert_once") as alert:
@@ -319,8 +320,8 @@ class TestRefundBreakdown(FrappeTestCase):
 		si = frappe._dict(name="ACC-SINV-49", docstatus=1, grand_total=713.36,
 			discount_amount=45.0, ffl_shipping_amount=41.57, company="Test Store A LLC")
 		with woo_refunds_http(fail=True), \
-			 patch("frappe.db.get_value"), \
-			 patch("frappe.get_doc", return_value=order), \
+			 answer_only("frappe.db.get_value", doctype_is("Sales Invoice", "Woo Online Order")), \
+			 answer_only("frappe.get_doc", doctype_is("Payment Entry", "Sales Invoice", "Woo Online Order"), return_value=order), \
 			 patch.object(refunds, "_existing_web_si", return_value=si), \
 			 patch.object(refunds, "_amend_si_to_net") as amend, \
 			 patch("ffl_core.alerts.alert_once"):
@@ -409,7 +410,7 @@ class TestReconcile(FrappeTestCase):
 	def _run(self, existing_si, order):
 		# The stock-leg probe is a real query and has its own tests (_held below);
 		# here the decision tree is what's under test.
-		with patch("frappe.db.get_value") as gv, \
+		with answer_only("frappe.db.get_value", doctype_is("Sales Invoice", "Woo Online Order")) as gv, \
 			 patch.object(refunds, "_existing_web_si", return_value=existing_si), \
 			 patch.object(refunds, "_amend_si_to_net", return_value="ACC-SINV-49-1") as amend, \
 			 patch("ffl_woo_sync.woocommerce.revenue.stock_leg_cancel_blockers",
@@ -464,7 +465,7 @@ class TestReconcile(FrappeTestCase):
 			frappe._dict(refund_amount=amount) for amount in refund_amounts])
 		existing = frappe._dict(name="ACC-SINV-49", docstatus=1,
 			grand_total=grand_total, discount_amount=discount_amount)
-		with patch("frappe.db.get_value"), \
+		with answer_only("frappe.db.get_value", doctype_is("Sales Invoice", "Woo Online Order")), \
 			 patch.object(refunds, "_existing_web_si", return_value=existing), \
 			 patch.object(refunds, "_amend_si_to_net") as amend, \
 			 patch("ffl_woo_sync.woocommerce.revenue.stock_leg_cancel_blockers",
@@ -527,6 +528,16 @@ class TestReconcile(FrappeTestCase):
 		self.assertEqual(result["status"], "full_refund_alert")
 		amend.assert_not_called()
 
+	def test_full_refund_on_a_refunded_order_reads_without_a_second_alert(self):
+		# A full refund arrives as "refunded"; the cancel path already alerted and
+		# recorded the refund, so the reconcile only reads its breakdown.
+		order = _StubOrder(order_total=603.50, woo_status="refunded",
+			refunds=[frappe._dict(refund_amount=603.50)])
+		si = frappe._dict(name="ACC-SINV-49", docstatus=1, grand_total=603.50)
+		result, amend, _gv = self._run(si, order)
+		self.assertEqual(result["status"], "full_refund")
+		amend.assert_not_called()
+
 
 # ------------------------------------------------------ amend sequence + guard
 
@@ -546,9 +557,9 @@ class TestAmendSequence(FrappeTestCase):
 
 		m = frappe._dict(pe=pe)
 		with contextlib.ExitStack() as stack:
-			stack.enter_context(patch("frappe.get_doc", side_effect=_get_doc))
+			stack.enter_context(answer_only("frappe.get_doc", doctype_is("Payment Entry", "Sales Invoice", "Woo Online Order"), side_effect=_get_doc))
 			stack.enter_context(patch("frappe.copy_doc", return_value=amended))
-			stack.enter_context(patch("frappe.db.exists",
+			stack.enter_context(answer_only("frappe.db.exists", doctype_is("FFL Disposition"),
 				return_value=("DISP-1" if disposition_linked else None)))
 			stack.enter_context(patch("ffl_core.api.manual_order._receive_payment_entries",
 				return_value=receive_pes))
@@ -600,9 +611,9 @@ class TestAmendSequence(FrappeTestCase):
 		def _get_doc(doctype, name=None, *a, **k):
 			return si if doctype == "Sales Invoice" else pe
 
-		with patch("frappe.get_doc", side_effect=_get_doc), \
+		with answer_only("frappe.get_doc", doctype_is("Payment Entry", "Sales Invoice", "Woo Online Order"), side_effect=_get_doc), \
 			 patch("frappe.copy_doc", return_value=amended), \
-			 patch("frappe.db.exists", return_value=None), \
+			 answer_only("frappe.db.exists", doctype_is("FFL Disposition"), return_value=None), \
 			 patch("ffl_core.api.manual_order._receive_payment_entries", return_value=[]), \
 			 patch.object(refunds, "_ensure_paid"), \
 			 patch("ffl_woo_sync.woocommerce.revenue.cancel_web_stock_lines",
@@ -1112,7 +1123,7 @@ class TestLineRefundReal(_RealWebOrder, FrappeTestCase):
 		real_exists = frappe.db.exists
 
 		def plan(disposed):
-			with patch.object(frappe.db, "exists", side_effect=lambda dt, *a, **k: disposed
+			with answer_only("frappe.db.exists", doctype_is("FFL Disposition"), side_effect=lambda dt, *a, **k: disposed
 					if dt == "FFL Disposition" else real_exists(dt, *a, **k)):
 				return refunds._line_plan(items, order)
 
@@ -1240,7 +1251,7 @@ class TestAlertIfInvoiced(FrappeTestCase):
 
 	def test_logs_error_when_a_submitted_si_exists(self):
 		order = _StubOrder(woo_status="cancelled")
-		with patch("frappe.db.get_value", return_value="ACC-SINV-49"), \
+		with answer_only("frappe.db.get_value", doctype_is("Sales Invoice", "Woo Online Order"), return_value="ACC-SINV-49"), \
 			 patch("frappe.log_error") as log:
 			flagged = refunds.alert_if_invoiced(order)
 		self.assertTrue(flagged)
@@ -1248,7 +1259,7 @@ class TestAlertIfInvoiced(FrappeTestCase):
 
 	def test_silent_return_false_when_no_invoice(self):
 		order = _StubOrder(woo_status="cancelled")
-		with patch("frappe.db.get_value", return_value=None), \
+		with answer_only("frappe.db.get_value", doctype_is("Sales Invoice", "Woo Online Order"), return_value=None), \
 			 patch("frappe.log_error") as log:
 			flagged = refunds.alert_if_invoiced(order)
 		self.assertFalse(flagged)

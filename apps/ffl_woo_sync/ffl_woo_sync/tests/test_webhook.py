@@ -37,6 +37,7 @@ from ffl_woo_sync.woocommerce.webhook import (
 	_recapture_ffl_if_empty,
 	_verify_hmac,
 )
+from ffl_core.tests.narrow_stubs import answer_only, doctype_is
 
 
 # ---------------------------------------------------------------------------
@@ -340,7 +341,7 @@ def _channel_columns() -> list[str]:
 
 	`reservations.channel_reserve_columns()` filters the same list through
 	`frappe.get_meta("Serial No")`, and these helpers are built INSIDE a
-	`patch("frappe.db.get_value", ...)` block — which is exactly where frappe
+	`answer_only("frappe.db.get_value", doctype_is("Item", "Sales Invoice", "Serial No", "Woo Online Order"), ...)` block — which is exactly where frappe
 	cannot build a Meta, because it builds one by reading the doctype through
 	that call. A test double naming its own columns needs no database at all:
 	`CHANNEL_RESERVE_FIELDS` is a plain tuple.
@@ -414,7 +415,7 @@ def _seq_except_dropship(answers):
 
 
 def _patch_db_exists(return_value=False):
-	return patch("frappe.db.exists", return_value=return_value)
+	return answer_only("frappe.db.exists", doctype_is("Woo Online Order"), return_value=return_value)
 
 
 def _patch_new_doc():
@@ -442,8 +443,8 @@ class TheTestHelpersDoNotNeedADatabase(FrappeTestCase):
 	def test_they_work_with_get_value_stubbed_to_a_fixture_row(self):
 		fixture = {"item_code": "ITEM-001", "status": "Active",
 			"woo_reserved": 1, "woo_order": "WOO-OTHER"}
-		with patch("frappe.db.get_value", return_value=fixture), \
-				patch("frappe.get_meta", side_effect=AssertionError(
+		with answer_only("frappe.db.get_value", doctype_is("Item", "Sales Invoice", "Serial No", "Woo Online Order"), return_value=fixture), \
+				answer_only("frappe.get_meta", doctype_is("Serial No"), side_effect=AssertionError(
 					"a test double must not build a Meta while get_value is stubbed")):
 			columns = _channel_columns()
 			row = _locked_row(woo_reserved=1)
@@ -490,7 +491,7 @@ class TestSoftReserve(FrappeTestCase):
 			 patcher_new, \
 			 patch("ffl_woo_sync.woocommerce.webhook.is_regulated_firearm_item", return_value=True), \
 			 patch("ffl_woo_sync.woocommerce.webhook.is_firearm_item", return_value=True), \
-			 patch("frappe.db.get_value") as mock_gv, \
+			 answer_only("frappe.db.get_value", doctype_is("Item", "Sales Invoice", "Serial No", "Woo Online Order")) as mock_gv, \
 			 patch("frappe.db.set_value") as mock_sv, \
 			 patch("frappe.enqueue"):
 			mock_gv.side_effect = _seq_except_dropship([
@@ -516,7 +517,7 @@ class TestSoftReserve(FrappeTestCase):
 			 patcher_new, \
 			 patch("ffl_woo_sync.woocommerce.webhook.is_regulated_firearm_item", return_value=True), \
 			 patch("ffl_woo_sync.woocommerce.webhook.is_firearm_item", return_value=True), \
-			 patch("frappe.db.get_value") as mock_gv, \
+			 answer_only("frappe.db.get_value", doctype_is("Item", "Sales Invoice", "Serial No", "Woo Online Order")) as mock_gv, \
 			 patch("frappe.db.set_value"), \
 			 patch("frappe.enqueue") as mock_enqueue:
 			mock_gv.side_effect = _seq_except_dropship([
@@ -556,7 +557,7 @@ class TestSoftReserve(FrappeTestCase):
 			 patch("ffl_woo_sync.woocommerce.webhook._free_units_for_claim",
 				   return_value=3), \
 			 patch("ffl_woo_sync.woocommerce.webhook._pick_oldest_unreserved_serial") as mock_pick, \
-			 patch("frappe.db.get_value", return_value={
+			 answer_only("frappe.db.get_value", doctype_is("Item", "Sales Invoice", "Serial No", "Woo Online Order"), return_value={
 				 "woo_product_id": "WC-1"}), \
 			 patch("frappe.db.set_value") as mock_sv, \
 			 patch("frappe.enqueue") as mock_enqueue:
@@ -582,8 +583,8 @@ class TestSoftReserve(FrappeTestCase):
 		patcher_new, doc = _patch_new_doc()
 		with _patch_db_exists(return_value=None), \
 			 patcher_new, \
-			 patch("frappe.db.get_value", return_value={"is_firearm": 1, "uniform_sell_price": 1}), \
-			 patch("frappe.get_all", return_value=[]), \
+			 answer_only("frappe.db.get_value", doctype_is("Item", "Sales Invoice", "Serial No", "Woo Online Order"), return_value={"is_firearm": 1, "uniform_sell_price": 1}), \
+			 answer_only("frappe.get_all", doctype_is("Sales Invoice Item", "Serial No"), return_value=[]), \
 			 patch("frappe.db.set_value"), \
 			 patch("frappe.enqueue"), \
 			 patch("ffl_woo_sync.woocommerce.webhook._log_error"):
@@ -600,7 +601,7 @@ class TestSoftReserve(FrappeTestCase):
 		patcher_new, doc = _patch_new_doc()
 		with _patch_db_exists(return_value=None), \
 			 patcher_new, \
-			 patch("frappe.db.get_value", return_value={"is_firearm": 0, "uniform_sell_price": 0}), \
+			 answer_only("frappe.db.get_value", doctype_is("Item", "Sales Invoice", "Serial No", "Woo Online Order"), return_value={"is_firearm": 0, "uniform_sell_price": 0}), \
 			 patch("frappe.db.set_value") as mock_sv, \
 			 patch("frappe.enqueue"):
 			_handle_order_created(body)
@@ -611,7 +612,7 @@ class TestSoftReserve(FrappeTestCase):
 		body = _order_body(line_items=[{"id": 1, "sku": "AMMO-001", "quantity": 2, "price": "25.00"}])
 		patcher_new, doc = _patch_new_doc()
 		with _patch_db_exists(return_value=None), patcher_new, \
-				patch("frappe.db.get_value", return_value={"is_firearm": 0, "uniform_sell_price": 0}), \
+				answer_only("frappe.db.get_value", doctype_is("Item", "Sales Invoice", "Serial No", "Woo Online Order"), return_value={"is_firearm": 0, "uniform_sell_price": 0}), \
 				patch("frappe.db.set_value"), patch("frappe.enqueue"), \
 				patch("ffl_woo_sync.woocommerce.webhook.note_web_order") as note:
 			_handle_order_created(body)
@@ -627,7 +628,7 @@ class TestSoftReserve(FrappeTestCase):
 		patcher_new, doc = _patch_new_doc()
 		with _patch_db_exists(return_value=None), \
 			 patcher_new, \
-			 patch("frappe.db.get_value", return_value={}), \
+			 answer_only("frappe.db.get_value", doctype_is("Item", "Sales Invoice", "Serial No", "Woo Online Order"), return_value={}), \
 			 patch("frappe.db.set_value"), \
 			 patch("frappe.enqueue"):
 			_handle_order_created(body)
@@ -649,7 +650,7 @@ class TestSoftReserve(FrappeTestCase):
 
 		with _patch_db_exists(return_value=None), \
 			 patch("frappe.new_doc", side_effect=_track_new_doc), \
-			 patch("frappe.db.get_value") as mock_gv, \
+			 answer_only("frappe.db.get_value", doctype_is("Item", "Sales Invoice", "Serial No", "Woo Online Order")) as mock_gv, \
 			 patch("frappe.db.set_value"), \
 			 patch("frappe.enqueue"):
 			# C1: FOR UPDATE check first, then sn_row lookup
@@ -680,7 +681,7 @@ class TestSoftReserve(FrappeTestCase):
 		with _patch_db_exists(return_value=None), \
 			 patcher_new, \
 			 patch("ffl_woo_sync.woocommerce.webhook._fetch_order_ffl", return_value=rest_ffl) as mock_fetch, \
-			 patch("frappe.db.get_value", return_value={}), \
+			 answer_only("frappe.db.get_value", doctype_is("Item", "Sales Invoice", "Serial No", "Woo Online Order"), return_value={}), \
 			 patch("frappe.db.set_value"), \
 			 patch("frappe.enqueue"):
 			_handle_order_created(body)
@@ -707,7 +708,7 @@ class TestSoftReserve(FrappeTestCase):
 			 patcher_new, \
 			 patch("ffl_woo_sync.woocommerce.webhook._fetch_order_ffl", return_value=self._EMPTY_FFL), \
 			 patch("ffl_woo_sync.woocommerce.webhook._process_lines", side_effect=_lines), \
-			 patch("frappe.db.get_value", return_value={}), \
+			 answer_only("frappe.db.get_value", doctype_is("Item", "Sales Invoice", "Serial No", "Woo Online Order"), return_value={}), \
 			 patch("frappe.db.set_value"), \
 			 patch("frappe.enqueue"), \
 			 patch("ffl_woo_sync.woocommerce.webhook._log_error") as mock_log:
@@ -744,8 +745,8 @@ class TestOrderCancelRelease(FrappeTestCase):
 				return {"name": "WOO-ORD-00042", "site": "retail"}
 			return None
 
-		with patch("frappe.db.get_value", side_effect=_gv), \
-			 patch("frappe.get_all",
+		with answer_only("frappe.db.get_value", doctype_is("Item", "Sales Invoice", "Serial No", "Woo Online Order"), side_effect=_gv), \
+			 answer_only("frappe.get_all", doctype_is("Sales Invoice Item", "Serial No"),
 				 side_effect=lambda dt, *a, **k: reserved if dt == "Serial No" else []), \
 			 patch("frappe.db.set_value") as mock_sv, \
 			 patch("frappe.enqueue") as mock_enq:
@@ -793,8 +794,8 @@ class TestOrderCancelRelease(FrappeTestCase):
 				return "WC-ITEM-9"  # parent item has a WC product
 			return None
 
-		with patch("frappe.db.get_value", side_effect=_gv), \
-			 patch("frappe.get_all",
+		with answer_only("frappe.db.get_value", doctype_is("Item", "Sales Invoice", "Serial No", "Woo Online Order"), side_effect=_gv), \
+			 answer_only("frappe.get_all", doctype_is("Sales Invoice Item", "Serial No"),
 				 side_effect=lambda dt, *a, **k: reserved if dt == "Serial No" else []), \
 			 patch("frappe.db.set_value"), \
 			 patch("frappe.enqueue") as mock_enq:
@@ -810,8 +811,8 @@ class TestOrderCancelRelease(FrappeTestCase):
 	def test_no_matching_order_is_noop(self):
 		"""Unknown woo_order_id → no serial/order writes, no enqueue."""
 		body = {"id": 999, "status": "cancelled"}
-		with patch("frappe.db.get_value", return_value=None), \
-			 patch("frappe.get_all") as mock_ga, \
+		with answer_only("frappe.db.get_value", doctype_is("Item", "Sales Invoice", "Serial No", "Woo Online Order"), return_value=None), \
+			 answer_only("frappe.get_all", doctype_is("Sales Invoice Item", "Serial No")) as mock_ga, \
 			 patch("frappe.db.set_value") as mock_sv, \
 			 patch("frappe.enqueue") as mock_enq:
 			_handle_order_cancelled(body)
@@ -840,8 +841,8 @@ class TestOrderCancelRelease(FrappeTestCase):
 				return "WC-ITEM-9"
 			return None
 
-		with patch("frappe.db.get_value", side_effect=_gv), \
-			 patch("frappe.get_all",
+		with answer_only("frappe.db.get_value", doctype_is("Item", "Sales Invoice", "Serial No", "Woo Online Order"), side_effect=_gv), \
+			 answer_only("frappe.get_all", doctype_is("Sales Invoice Item", "Serial No"),
 				 side_effect=lambda dt, *a, **k: reserved if dt == "Serial No" else []), \
 			 patch("frappe.db.set_value") as mock_sv, \
 			 patch("frappe.enqueue") as mock_enq:
@@ -1029,7 +1030,7 @@ class TestC1SerialRaceLock(FrappeTestCase):
 			 patcher_new, \
 			 patch("ffl_woo_sync.woocommerce.webhook.is_regulated_firearm_item", return_value=True), \
 			 patch("ffl_woo_sync.woocommerce.webhook.is_firearm_item", return_value=True), \
-			 patch("frappe.db.get_value") as mock_gv, \
+			 answer_only("frappe.db.get_value", doctype_is("Item", "Sales Invoice", "Serial No", "Woo Online Order")) as mock_gv, \
 			 patch("frappe.db.set_value"), \
 			 patch("frappe.enqueue"), \
 			 patch("ffl_woo_sync.woocommerce.webhook._log_error") as mock_log:
@@ -1052,7 +1053,7 @@ class TestC1SerialRaceLock(FrappeTestCase):
 			 patcher_new, \
 			 patch("ffl_woo_sync.woocommerce.webhook.is_regulated_firearm_item", return_value=True), \
 			 patch("ffl_woo_sync.woocommerce.webhook.is_firearm_item", return_value=True), \
-			 patch("frappe.db.get_value") as mock_gv, \
+			 answer_only("frappe.db.get_value", doctype_is("Item", "Sales Invoice", "Serial No", "Woo Online Order")) as mock_gv, \
 			 patch("frappe.db.set_value") as mock_sv, \
 			 patch("frappe.enqueue"), \
 			 patch("ffl_woo_sync.woocommerce.webhook._log_error"):
@@ -1072,12 +1073,12 @@ class TestC1SerialRaceLock(FrappeTestCase):
 		carrying qty>1 falls back to it — and its two-phase lock is what stops two
 		concurrent webhooks booking one rifle, so it keeps its own test."""
 		from ffl_woo_sync.woocommerce.webhook import _pick_oldest_unreserved_serial
-		with patch("frappe.get_all", return_value=[
+		with answer_only("frappe.get_all", doctype_is("Sales Invoice Item", "Serial No"), return_value=[
 				 {"name": "SN-TAKEN"}, {"name": "SN-FREE"}]), \
 			 patch("ffl_core.reservations.counter_holds", return_value={}), \
 			 patch("ffl_woo_sync.woocommerce.webhook.custody_warehouse_names",
 				   return_value=set()), \
-			 patch("frappe.db.get_value", side_effect=[
+			 answer_only("frappe.db.get_value", doctype_is("Item", "Sales Invoice", "Serial No", "Woo Online Order"), side_effect=[
 				 _locked_row(woo_reserved=1),   # SN-TAKEN → lost the race
 				 _locked_row(),                 # SN-FREE  → still free
 			 ]) as mock_gv:
@@ -1105,7 +1106,7 @@ class TestC2SiteScopedOrders(FrappeTestCase):
 		doc = frappe.get_doc({
 			"doctype": "Woo Online Order", "woo_order_id": "55", "site": "retail",
 		})
-		with patch("frappe.db.exists", return_value="WOO-ORD-DUP"), \
+		with answer_only("frappe.db.exists", doctype_is("Woo Online Order"), return_value="WOO-ORD-DUP"), \
 			 self.assertRaises(frappe.ValidationError):
 			doc.validate()
 
@@ -1120,7 +1121,7 @@ class TestC2SiteScopedOrders(FrappeTestCase):
 			captured["filters"] = filters
 			return None  # no #55 on file for that store
 
-		with patch("frappe.db.exists", side_effect=_exists):
+		with answer_only("frappe.db.exists", doctype_is("Woo Online Order"), side_effect=_exists):
 			doc.validate()  # must not raise
 		self.assertEqual(captured["filters"].get("woo_order_id"), "55")
 		self.assertEqual(captured["filters"].get("site"), "retail")
@@ -1276,7 +1277,7 @@ class TestFflExpirationField(FrappeTestCase):
 		patcher_new, doc = _patch_new_doc()
 		with _patch_db_exists(return_value=None), \
 			 patcher_new, \
-			 patch("frappe.db.get_value", return_value={}), \
+			 answer_only("frappe.db.get_value", doctype_is("Item", "Sales Invoice", "Serial No", "Woo Online Order"), return_value={}), \
 			 patch("frappe.db.set_value"), \
 			 patch("frappe.enqueue"):
 			_handle_order_created(body)
@@ -1314,7 +1315,7 @@ class TestSiteRouting(FrappeTestCase):
 		patcher_new, doc = _patch_new_doc()
 		with _patch_db_exists(return_value=None), \
 			 patcher_new, \
-			 patch("frappe.db.get_value", return_value={}), \
+			 answer_only("frappe.db.get_value", doctype_is("Item", "Sales Invoice", "Serial No", "Woo Online Order"), return_value={}), \
 			 patch("frappe.db.set_value"), \
 			 patch("frappe.enqueue"):
 			_handle_order_created(body)
@@ -1327,7 +1328,7 @@ class TestSiteRouting(FrappeTestCase):
 		patcher_new, doc = _patch_new_doc()
 		with _patch_db_exists(return_value=None), \
 			 patcher_new, \
-			 patch("frappe.db.get_value", return_value={}), \
+			 answer_only("frappe.db.get_value", doctype_is("Item", "Sales Invoice", "Serial No", "Woo Online Order"), return_value={}), \
 			 patch("frappe.db.set_value"), \
 			 patch("frappe.enqueue"):
 			_handle_order_created(body)
@@ -1469,7 +1470,7 @@ class TestSiteRoutingE2E(FrappeTestCase):
 				 "X-WC-Webhook-Topic": "order.created",
 				 "x-wc-webhook-topic": "order.created",
 			 }.get(h, "")), \
-			 patch("frappe.db.get_value", return_value={}), \
+			 answer_only("frappe.db.get_value", doctype_is("Item", "Sales Invoice", "Serial No", "Woo Online Order"), return_value={}), \
 			 patch("frappe.db.set_value"), \
 			 patch("frappe.enqueue"), \
 			 patch("frappe.db.commit"):
@@ -1631,7 +1632,7 @@ class AutoClearOnFirstWebhook(FrappeTestCase):
 			 patch("ffl_woo_sync.woocommerce.webhook._process_lines", side_effect=_lines), \
 			 patch("ffl_woo_sync.woocommerce.webhook.is_antique_item", return_value=False), \
 			 patch("ffl_woo_sync.woocommerce.webhook._book_revenue_after_auto_clear") as book, \
-			 patch("frappe.db.get_value", return_value={}), \
+			 answer_only("frappe.db.get_value", doctype_is("Item", "Sales Invoice", "Serial No", "Woo Online Order"), return_value={}), \
 			 patch("frappe.db.set_value"), \
 			 patch("frappe.enqueue"), \
 			 patch("ffl_woo_sync.woocommerce.webhook._log_error"):

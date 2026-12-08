@@ -36,7 +36,6 @@ APP = pathlib.Path(__file__).resolve().parents[1]
 # The real readers, before _Case patches them for the rest of each test.
 REAL_SERVICE = ds._service_configured
 REAL_DISTRIBUTOR = ds._distributor_service
-REAL_FFL_PROVIDER = ds._ffl_provider_is_service
 REAL_HOUSE = ds._house_service
 
 _ai_answer = {"value": True}
@@ -77,9 +76,8 @@ class _Case(FrappeTestCase):
 		ds.clear_capabilities()
 		self.addCleanup(ds.clear_capabilities)
 		# A blank site unless a test says otherwise: no connection, no Distributor
-		# override, the FFL provider not the Data Service, no AI extension.
-		for name, value in (("_service_configured", False), ("_distributor_service", False),
-				("_ffl_provider_is_service", False)):
+		# override, no AI extension.
+		for name, value in (("_service_configured", False), ("_distributor_service", False)):
 			p = mock.patch.object(ds, name, return_value=value)
 			setattr(self, name, p.start())
 			self.addCleanup(p.stop)
@@ -114,23 +112,23 @@ class TestCapabilities(_Case):
 
 	def test_a_configured_service_turns_its_features_on(self):
 		self._service_configured.return_value = True
-		self._ffl_provider_is_service.return_value = True
 		self.assertEqual(ds.capabilities(), {"catalog": "data_service", "category_tree": "data_service",
 			"ffl_national_search": "data_service", "extension_updates": "data_service", "ai": "off"})
 
-	def test_a_connected_store_that_verifies_elsewhere_gets_no_notice(self):
-		"""Connected, ATF Form Scraper as the provider: local FFL records by the store's
-		choice (``not_chosen``), never "off" — the notice is for a missing connection."""
+	def test_a_connected_store_searches_the_listing_whatever_verifies_its_licences(self):
+		"""Connected, ATF Form Scraper as the live check provider: the national listing
+		is still searched. Which side verifies a licence is a separate choice."""
 		self._service_configured.return_value = True
-		self._ffl_provider_is_service.return_value = False
-		self.assertEqual(ds.capability(ds.FFL_NATIONAL_SEARCH), "not_chosen")
-		self.assertFalse(ds.is_off(ds.FFL_NATIONAL_SEARCH))
+		frappe.db.set_single_value("FFL Settings", "live_check_provider", "ATF Form Scraper")
+		self.assertEqual(ds.capability(ds.FFL_NATIONAL_SEARCH), "data_service")
 		from ffl_integrations.atf import search as atf_search
 
+		remote = [{"ffl_number": "5-75-113-01-8D-00001", "licensee_name": "NO SUCH DEALER D1"}]
 		with mock.patch("ffl_integrations.atf.data_service_provider.search_remote",
-				side_effect=AssertionError("national search not chosen")):
-			self.assertEqual(atf_search.search("NO SUCH DEALER D1", 5), [])
-		self.assertIn("FFL Settings", ds.MESSAGES[ds.FFL_NATIONAL_SEARCH])
+				return_value=remote) as asked:
+			rows = atf_search.search("NO SUCH DEALER D1", 5)
+		asked.assert_called_once()
+		self.assertEqual([r["ffl_number"] for r in rows], ["5-75-113-01-8D-00001"])
 		self.assertIn("Data Service Settings", ds.MESSAGES[ds.FFL_NATIONAL_SEARCH])
 
 	def test_unreadable_settings_are_unknown_not_off(self):
@@ -138,7 +136,6 @@ class TestCapabilities(_Case):
 				mock.patch.object(ds.frappe, "get_all", side_effect=RuntimeError("db hiccup")):
 			self.assertIsNone(REAL_SERVICE())
 			self.assertIsNone(REAL_DISTRIBUTOR())
-			self.assertIsNone(REAL_FFL_PROVIDER())
 		self._service_configured.return_value = None
 		self._distributor_service.return_value = None
 		caps = ds.capabilities()
@@ -197,7 +194,7 @@ class TestCapabilities(_Case):
 	def test_distributors_and_extension_switches_drop_the_answer_too(self):
 		events = frappe.get_hooks("doc_events")
 		handler = "ffl_integrations.data_service.on_settings_change"
-		for doctype, event in (("Data Service Settings", "on_update"), ("FFL Settings", "on_update"),
+		for doctype, event in (("Data Service Settings", "on_update"),
 				("Distributor", "on_update"), ("Distributor", "on_trash")):
 			self.assertIn(handler, events.get(doctype, {}).get(event, []), (doctype, event))
 		self.assertIn("ffl_integrations.data_service.on_extension_toggled",
@@ -258,7 +255,6 @@ class TestCapabilities(_Case):
 			self.assertEqual(ds.capability(ds.CATALOG), "off")
 			self.assertTrue(ds.is_off(ds.CATALOG))
 		ai.assert_not_called()
-		self._ffl_provider_is_service.assert_not_called()
 
 	def test_boot_and_the_endpoint_carry_the_same_answer(self):
 		from ffl_integrations.boot import extend_bootinfo

@@ -14,8 +14,10 @@ Used by .github/workflows/_app-tests.yml when `workers` > 1 or `modules` is set:
    MariaDB and the site config copied with the clone's credentials, so every
    worker starts from identical data.
 4. Run one parallel_worker.py per site at once; print each worker's log as a group.
-5. Re-run each failed module once, alone, in a fresh process. A module that
-   passes on the re-run is FLAKY: reported, not fatal. Failing again fails the job.
+5. Re-run each failed module once, alone, in a fresh process. Failing again fails the job.
+   A module that passes on the re-run is FLAKY, and a flaky test is a bug: it fails the job
+   too, unless known_flaky.txt (next to this script) lists it with the issue tracking it.
+   A listed module is reported as a warning and not counted as failing.
 6. Fail when a worker crashed or nothing ran at all.
 7. Save the measured per-module seconds to --timings for the next split.
 
@@ -28,6 +30,7 @@ import argparse
 import concurrent.futures
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -39,6 +42,7 @@ HERE = Path(__file__).resolve().parent
 SKIP_DIRS = {"node_modules", "locals", "public", "__pycache__"}
 RERUN_LIMIT = 5  # more failed modules than this is a real break, not flakiness
 CLONE_PREFIX = "ci-w"
+KNOWN_FLAKY = HERE / "known_flaky.txt"
 
 
 # --- pure planning (unit-tested) ---------------------------------------------
@@ -129,9 +133,30 @@ def plan_main(argv):
 	return 0
 
 
-def verdict(first, reruns):
-	"""(ok, flaky, broken, notes) from worker results and {module: rerun result}."""
-	notes, broken, flaky = [], [], []
+def parse_known_flaky(text):
+	"""{module: issue link} from known_flaky.txt: `<dotted module> <issue URL>` per line, `#` comments.
+
+	`#` starts a comment only at the start of a line or after whitespace, so a link's fragment
+	(`.../issues/7#issuecomment-123`) stays part of the link.
+
+	A line without a link is refused: an entry is a promise that somebody is on it."""
+	known = {}
+	for number, line in enumerate(text.splitlines(), 1):
+		words = re.split(r"(?:^|\s)#", line, maxsplit=1)[0].split()
+		if not words:
+			continue
+		if len(words) != 2 or not words[1].startswith("https://"):
+			raise SystemExit(f"known_flaky.txt line {number}: expected '<dotted module> <issue URL>', got {line.strip()!r}")
+		known[words[0]] = words[1]
+	return known
+
+
+def verdict(first, reruns, known=()):
+	"""(ok, flaky, unlisted, broken, notes) from worker results and {module: rerun result}.
+
+	flaky: failed, passed alone, and listed in `known` (known_flaky.txt): reported, not fatal.
+	unlisted: failed, passed alone, and not listed: fatal, the same as broken."""
+	notes, broken, flaky, unlisted = [], [], [], []
 	crashed = [r for r in first if r.get("crash")]
 	for r in crashed:
 		notes.append(f"worker on {r['site']} crashed before its tests ran: {r['crash']}")
@@ -147,21 +172,21 @@ def verdict(first, reruns):
 		for module in failed:
 			again = reruns.get(module)
 			if again and not again.get("crash") and again.get("tests_run", 0) > 0 and not again.get("failed_modules"):
-				flaky.append(module)
+				(flaky if module in known else unlisted).append(module)
 			else:
 				broken.append(module)
-	ok = not crashed and not broken and not any(n.startswith("no tests") for n in notes)
-	return ok, flaky, broken, notes
+	ok = not crashed and not broken and not unlisted and not any(n.startswith("no tests") for n in notes)
+	return ok, flaky, unlisted, broken, notes
 
 
-def totals(first, flaky):
-	"""(ran, failures, errors) over the first pass. A module that failed and then passed
-	alone (flaky) is not counted as failing; a crashed worker counts as one error."""
+def totals(first, excused):
+	"""(ran, failures, errors) over the first pass. A module in `excused` (failed, passed alone,
+	and listed in known_flaky.txt) is not counted as failing; a crashed worker counts as one error."""
 	ran = sum(r.get("tests_run", 0) for r in first)
 	failures = errors = 0
 	for r in first:
-		failures += sum(n for m, n in r.get("failure_counts", {}).items() if m not in flaky)
-		errors += sum(n for m, n in r.get("error_counts", {}).items() if m not in flaky)
+		failures += sum(n for m, n in r.get("failure_counts", {}).items() if m not in excused)
+		errors += sum(n for m, n in r.get("error_counts", {}).items() if m not in excused)
 		errors += 1 if r.get("crash") else 0
 	return ran, failures, errors
 
@@ -270,6 +295,9 @@ def main():
 
 	discovered = discover(bench / "apps", args.apps.split())
 	modules = select(discovered, args.modules)
+	known = parse_known_flaky(KNOWN_FLAKY.read_text()) if KNOWN_FLAKY.exists() else {}
+	for module in sorted(set(known) - set(discovered)):
+		print(f"::warning::known_flaky.txt lists {module}, which is not a test module of {args.apps}; remove the line if it is gone")
 	timings = read_json(args.timings, {})
 	groups, loads = partition(weights(modules, timings), max(1, args.workers))
 	print(f"{len(modules)} test modules, {sum(modules.values())} test methods, {len(groups)} workers; "
@@ -303,14 +331,18 @@ def main():
 	scratch.write_text(json.dumps({m: s for m, s in measured.items() if m in discovered}, indent=1, sort_keys=True))
 	os.replace(scratch, target)
 
-	ok, flaky, broken, notes = verdict(first, reruns)
+	ok, flaky, unlisted, broken, notes = verdict(first, reruns, known)
 	total = sum(r.get("tests_run", 0) for r in first)
 	walls = ", ".join(f"{r.get('wall_seconds', 0):.0f}s" for r in first)
 	print(f"ran {total} tests in {time.monotonic() - began:.0f}s (worker wall: {walls})")
 	for note in notes:
 		print(f"::error::{note}")
 	for module in flaky:
-		print(f"::warning::FLAKY: {module} failed, then passed when re-run alone")
+		print(f"::warning::KNOWN FLAKY: {module} failed, then passed when re-run alone; tracked in {known[module]}")
+	for module in unlisted:
+		print(f"::error::FLAKY: {module} failed, then passed when re-run alone. That is a bug in the test or the code, "
+			"not luck: find the root cause and fix it (the first-pass traceback is in the worker log above), or, "
+			"if it cannot be fixed now, open an issue and add the module with the issue link to scripts/ci/known_flaky.txt")
 	for module in broken:
 		print(f"::error::FAILED: {module}")
 	# Same shape as `make test-serial`'s last line, so one grep reads either run.

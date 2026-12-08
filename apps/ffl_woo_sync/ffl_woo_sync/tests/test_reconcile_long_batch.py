@@ -22,6 +22,7 @@ from rq.timeouts import JobTimeoutException
 from ffl_woo_sync.woocommerce import mapping, sync, tasks
 from ffl_woo_sync.woocommerce.client import WooCommerceClient, WooCommerceError
 from ffl_woo_sync.tests.test_channel_exclusion import _serial_row_reader
+from ffl_core.tests.narrow_stubs import answer_only, doctype_is
 
 ITEM = "ITEM-001"
 SERIAL = "SN-CONS"
@@ -98,8 +99,8 @@ class ReconcileReadsInBatches(FrappeTestCase):
 
 		with patch("ffl_woo_sync.woocommerce.client.WooCommerceClient.from_settings",
 					return_value=client), \
-				patch("frappe.get_all") as ga, \
-				patch("frappe.get_hooks", side_effect=hooks_of), \
+				answer_only("frappe.get_all", doctype_is("Item", "Serial No")) as ga, \
+				answer_only("frappe.get_hooks", doctype_is("distributor_stock_batch", "distributor_web_price", "filters_config", "map_mode_for_item"), side_effect=hooks_of), \
 				patch("ffl_woo_sync.woocommerce.mapping.stock_for_item", return_value=stock), \
 				patch("ffl_woo_sync.woocommerce.sync.effective_serial_price", return_value=900.0), \
 				patch("ffl_woo_sync.woocommerce.sync.push_item") as push_item, \
@@ -240,8 +241,8 @@ class StockBatchHook(FrappeTestCase):
 		get_hooks, get_attr = frappe.get_hooks, frappe.get_attr
 		with patch("ffl_woo_sync.woocommerce.client.WooCommerceClient.from_settings",
 					return_value=client), \
-				patch("frappe.get_all") as ga, \
-				patch("frappe.get_hooks", side_effect=lambda name=None, *a, **kw: list(paths)
+				answer_only("frappe.get_all", doctype_is("Item", "Serial No")) as ga, \
+				answer_only("frappe.get_hooks", doctype_is("distributor_stock_batch", "distributor_web_price", "filters_config", "map_mode_for_item"), side_effect=lambda name=None, *a, **kw: list(paths)
 					if name == tasks.STOCK_BATCH_HOOK else get_hooks(name, *a, **kw)), \
 				patch("frappe.get_attr", side_effect=lambda p: paths.get(p) or get_attr(p)), \
 				patch("ffl_woo_sync.woocommerce.mapping.stock_for_item", side_effect=stock), \
@@ -311,7 +312,7 @@ class ReconcileRunsOnTheLongQueue(FrappeTestCase):
 	def test_the_queued_job_obeys_a_stop_set_while_it_waited(self):
 		for enabled, freq, runs in ((0, "Every 2 Hours", 0), (1, "Disabled", 0),
 				(1, "Every 2 Hours", 1)):
-			with patch("frappe.db.get_value", return_value=frappe._dict(
+			with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No", "WooCommerce Settings"), return_value=frappe._dict(
 						auto_sync_enabled=enabled, reconcile_frequency=freq)), \
 					patch.object(tasks, "_run_reconcile") as run:
 				tasks._run_queued_reconcile("retail")
@@ -359,7 +360,7 @@ class AConsignedGunIsNeverPublished(FrappeTestCase):
 				patch.object(sync, "effective_serial_price", return_value=900.0), \
 				patch.object(sync, "is_sold_state", return_value=sold), \
 				patch.object(sync.mapping, "serial_to_product_payload", return_value=payload), \
-				patch("frappe.db.get_value", side_effect=_serial_row_reader(dict({
+				answer_only("frappe.db.get_value", doctype_is("Item", "Serial No", "WooCommerce Settings"), side_effect=_serial_row_reader(dict({
 					"woo_product_id": product_id, "item_code": ITEM, "consigned_out": 1,
 					"warehouse": "", "woo_delisted": 0, "status": "Active",
 					"woo_sold_archived": 0}, **(row or {})))), \

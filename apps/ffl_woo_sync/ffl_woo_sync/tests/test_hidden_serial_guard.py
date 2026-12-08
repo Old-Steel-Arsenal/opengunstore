@@ -31,6 +31,7 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 
 from ffl_woo_sync.woocommerce import sync
+from ffl_core.tests.narrow_stubs import answer_only, doctype_is
 
 _FAKE_NOW = "2026-07-18 22:00:00"
 
@@ -90,7 +91,7 @@ class TestHiddenSerialIsNotRepublished(_PatchNow):
     def test_push_does_not_touch_woocommerce(self):
         """The whole incident in one assertion: no WC write at all."""
         client = _make_client()
-        with patch("frappe.db.get_value", side_effect=_gv(
+        with answer_only("frappe.db.get_value", doctype_is("Serial No"), side_effect=_gv(
                 status="Active", woo_delisted=1, woo_sold_archived=0,
                 woo_product_id="77", item_code="")), \
              patch("frappe.db.set_value") as mock_sv:
@@ -103,7 +104,7 @@ class TestHiddenSerialIsNotRepublished(_PatchNow):
         """Callers (and the Error Log) must be able to tell "refused" from
         "succeeded" — a silent no-op would look like a working push."""
         client = _make_client()
-        with patch("frappe.db.get_value", side_effect=_gv(
+        with answer_only("frappe.db.get_value", doctype_is("Serial No"), side_effect=_gv(
                 status="Active", woo_delisted=1, woo_product_id="77")), \
              patch("frappe.db.set_value"):
             result = sync.push_serial("SN-HIDDEN", client=client, attr_ids={}, _retries=0)
@@ -116,7 +117,7 @@ class TestHiddenSerialIsNotRepublished(_PatchNow):
         client = _make_client()
         with patch("ffl_woo_sync.woocommerce.mapping.serial_to_product_payload",
                    return_value={"sku": "X::SG551", "regular_price": "0.00"}), \
-             patch("frappe.db.get_value", side_effect=_gv(
+             answer_only("frappe.db.get_value", doctype_is("Serial No"), side_effect=_gv(
                  status="Active", woo_delisted=1, woo_product_id="1143")), \
              patch("frappe.db.set_value"):
             sync.push_serial("SG551", client=client, attr_ids={}, _retries=0)
@@ -127,7 +128,7 @@ class TestHiddenSerialIsNotRepublished(_PatchNow):
         erased the evidence that the gun had been hidden. A refused push must
         write nothing at all."""
         client = _make_client()
-        with patch("frappe.db.get_value", side_effect=_gv(
+        with answer_only("frappe.db.get_value", doctype_is("Serial No"), side_effect=_gv(
                 status="Active", woo_delisted=1, woo_product_id="77")), \
              patch("frappe.db.set_value") as mock_sv:
             sync.push_serial("SN-HIDDEN", client=client, attr_ids={}, _retries=0)
@@ -136,7 +137,7 @@ class TestHiddenSerialIsNotRepublished(_PatchNow):
     def test_an_ordinary_serial_still_publishes(self):
         """Regression guard: the guard must not cost the normal path."""
         client = _make_client()
-        with patch("frappe.db.get_value", side_effect=_gv(
+        with answer_only("frappe.db.get_value", doctype_is("Serial No"), side_effect=_gv(
                 status="Active", woo_delisted=0, woo_product_id="77", item_code="")), \
              patch("frappe.db.set_value"):
             sync.push_serial("SN-LIVE", client=client, attr_ids={}, _retries=0)
@@ -162,7 +163,7 @@ class TestBackgroundPushPathsRespectTheGuard(FrappeTestCase):
         client.get_product.return_value = {"stock_quantity": 0, "regular_price": ""}
         with patch("ffl_woo_sync.woocommerce.client.WooCommerceClient.from_settings",
                    return_value=client), \
-             patch("frappe.get_all") as mock_ga, \
+             answer_only("frappe.get_all", doctype_is("Item", "Serial No")) as mock_ga, \
              patch("frappe.db.set_value"):
             mock_ga.side_effect = lambda doctype, **kw: []
             from ffl_woo_sync.woocommerce.tasks import _run_reconcile
@@ -185,7 +186,7 @@ class TestLegitimateRelistPathsStillWork(_PatchNow):
 
     def _push_hidden(self, **kwargs):
         client = _make_client()
-        with patch("frappe.db.get_value", side_effect=_gv(
+        with answer_only("frappe.db.get_value", doctype_is("Serial No"), side_effect=_gv(
                 status="Active", woo_delisted=1, woo_sold_archived=0,
                 woo_product_id="77", item_code="")), \
              patch("frappe.db.set_value") as mock_sv:
@@ -207,7 +208,7 @@ class TestLegitimateRelistPathsStillWork(_PatchNow):
         """The `sync.py:380` bug, pinned: a normal push must not touch it even
         for a serial that is not hidden."""
         client = _make_client()
-        with patch("frappe.db.get_value", side_effect=_gv(
+        with answer_only("frappe.db.get_value", doctype_is("Serial No"), side_effect=_gv(
                 status="Active", woo_delisted=0, woo_product_id="77", item_code="")), \
              patch("frappe.db.set_value") as mock_sv:
             sync.push_serial("SN-LIVE", client=client, attr_ids={}, _retries=0)
@@ -232,7 +233,7 @@ class TestLegitimateRelistPathsStillWork(_PatchNow):
 
         with patch("ffl_woo_sync.woocommerce.sync.push_serial") as mock_push, \
              patch("ffl_core.reservations.counter_holds", return_value={}), \
-             patch("frappe.db.get_value", side_effect=_state):
+             answer_only("frappe.db.get_value", doctype_is("Serial No"), side_effect=_state):
             tasks.sync_serial_listing_task("SN-BACK", site="retail")
         self.assertTrue(mock_push.call_args.kwargs.get("_relist"))
 
@@ -280,7 +281,7 @@ class TestReservationDoorDoesNotRelist(FrappeTestCase):
         construction* rather than by remembering."""
         from ffl_woo_sync.woocommerce import webhook
 
-        with patch("frappe.db.get_value", return_value=frappe._dict(
+        with answer_only("frappe.db.get_value", doctype_is("Serial No"), return_value=frappe._dict(
                 woo_product_id="77", item_code="GUN-1")), \
              patch("frappe.enqueue") as mock_enq:
             webhook._enqueue_serial_or_item_push("SN-RESERVED", site="retail")
@@ -300,7 +301,7 @@ class TestReservationDoorDoesNotRelist(FrappeTestCase):
         serial picker is refused rather than republished."""
         from ffl_woo_sync.woocommerce import webhook
 
-        with patch("frappe.db.get_value", return_value=frappe._dict(
+        with answer_only("frappe.db.get_value", doctype_is("Serial No"), return_value=frappe._dict(
                 woo_product_id="77", item_code="GUN-1")), \
              patch("frappe.enqueue") as mock_enq:
             webhook._enqueue_serial_or_item_push("SN-HIDDEN", site="retail")

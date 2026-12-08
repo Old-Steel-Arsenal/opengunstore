@@ -16,6 +16,7 @@ from ffl_woo_sync.woocommerce.client_api import (
     push_serial_now,
     reconcile_now,
 )
+from ffl_core.tests.narrow_stubs import answer_only, doctype_is
 
 
 class TestGuardRefusalsAreReportedNotCountedAsSuccess(FrappeTestCase):
@@ -36,10 +37,10 @@ class TestGuardRefusalsAreReportedNotCountedAsSuccess(FrappeTestCase):
     def _run_aggregate(self, push_result):
         mock_client = MagicMock()
         mock_client.get_attribute_ids.return_value = {}
-        with patch("frappe.db.get_value",
+        with answer_only("frappe.db.get_value", doctype_is("Item"),
                    return_value={"is_firearm": 1, "uniform_sell_price": 0}), \
              patch("ffl_woo_sync.woocommerce.client_api.WooCommerceClient") as MockWC, \
-             patch("frappe.get_all", return_value=["410054", "415635"]), \
+             answer_only("frappe.get_all", doctype_is("Serial No"), return_value=["410054", "415635"]), \
              patch("ffl_woo_sync.woocommerce.sync.push_serial") as mock_ps:
             MockWC.from_settings.return_value = mock_client
             mock_ps.return_value = push_result
@@ -114,10 +115,10 @@ class TestPushItemNowRouting(FrappeTestCase):
         """push_item_now on a per-serial firearm calls sync.push_serial for each serial."""
         mock_client = MagicMock()
         mock_client.get_attribute_ids.return_value = {}
-        with patch("frappe.db.get_value",
+        with answer_only("frappe.db.get_value", doctype_is("Item"),
                    return_value=self._item_row(is_firearm=1, uniform_sell_price=0)), \
              patch("ffl_woo_sync.woocommerce.client_api.WooCommerceClient") as MockWC, \
-             patch("frappe.get_all", return_value=["SN-A", "SN-B"]), \
+             answer_only("frappe.get_all", doctype_is("Serial No"), return_value=["SN-A", "SN-B"]), \
              patch("ffl_woo_sync.woocommerce.sync.push_serial") as mock_ps, \
              patch("ffl_woo_sync.woocommerce.sync.push_item") as mock_pi:
             MockWC.from_settings.return_value = mock_client
@@ -144,9 +145,9 @@ class TestPushItemNowRouting(FrappeTestCase):
         mock_client.get_attribute_ids.return_value = {}
         legacy_row = {"is_firearm": 0, "item_group": "Used Firearm",
                       "uniform_sell_price": 0}
-        with patch("frappe.db.get_value", return_value=legacy_row), \
+        with answer_only("frappe.db.get_value", doctype_is("Item"), return_value=legacy_row), \
              patch("ffl_woo_sync.woocommerce.client_api.WooCommerceClient") as MockWC, \
-             patch("frappe.get_all", return_value=["SN-A", "SN-B"]), \
+             answer_only("frappe.get_all", doctype_is("Serial No"), return_value=["SN-A", "SN-B"]), \
              patch("ffl_woo_sync.woocommerce.sync.push_serial") as mock_ps, \
              patch("ffl_woo_sync.woocommerce.sync.push_item") as mock_pi:
             MockWC.from_settings.return_value = mock_client
@@ -160,10 +161,10 @@ class TestPushItemNowRouting(FrappeTestCase):
         """Serial push errors are collected and returned, not raised to the caller."""
         mock_client = MagicMock()
         mock_client.get_attribute_ids.return_value = {}
-        with patch("frappe.db.get_value",
+        with answer_only("frappe.db.get_value", doctype_is("Item"),
                    return_value=self._item_row(is_firearm=1, uniform_sell_price=0)), \
              patch("ffl_woo_sync.woocommerce.client_api.WooCommerceClient") as MockWC, \
-             patch("frappe.get_all", return_value=["SN-OK", "SN-FAIL"]), \
+             answer_only("frappe.get_all", doctype_is("Serial No"), return_value=["SN-OK", "SN-FAIL"]), \
              patch("ffl_woo_sync.woocommerce.sync.push_serial") as mock_ps:
             MockWC.from_settings.return_value = mock_client
             mock_ps.side_effect = [{"id": 7}, RuntimeError("WC 503")]
@@ -179,10 +180,10 @@ class TestPushItemNowRouting(FrappeTestCase):
         """When there are no Active serials the call is a no-op and returns ok."""
         mock_client = MagicMock()
         mock_client.get_attribute_ids.return_value = {}
-        with patch("frappe.db.get_value",
+        with answer_only("frappe.db.get_value", doctype_is("Item"),
                    return_value=self._item_row(is_firearm=1, uniform_sell_price=0)), \
              patch("ffl_woo_sync.woocommerce.client_api.WooCommerceClient") as MockWC, \
-             patch("frappe.get_all", return_value=[]), \
+             answer_only("frappe.get_all", doctype_is("Serial No"), return_value=[]), \
              patch("ffl_woo_sync.woocommerce.sync.push_serial") as mock_ps:
             MockWC.from_settings.return_value = mock_client
             result = push_item_now("GLOCK-19-EMPTY")
@@ -205,7 +206,7 @@ class TestPushItemNowRouting(FrappeTestCase):
 
     def test_non_firearm_delegates_to_push_item(self):
         """push_item_now on a non-firearm calls sync.push_item."""
-        with patch("frappe.db.get_value",
+        with answer_only("frappe.db.get_value", doctype_is("Item"),
                    return_value=self._item_row(is_firearm=0, uniform_sell_price=0)), \
              patch("ffl_woo_sync.woocommerce.sync.push_item") as mock_pi:
             mock_pi.return_value = {"id": 42}
@@ -218,7 +219,7 @@ class TestPushItemNowRouting(FrappeTestCase):
 
     def test_uniform_price_firearm_delegates_to_push_item(self):
         """push_item_now on a uniform-price firearm calls sync.push_item (not serials)."""
-        with patch("frappe.db.get_value",
+        with answer_only("frappe.db.get_value", doctype_is("Item"),
                    return_value=self._item_row(is_firearm=1, uniform_sell_price=1)), \
              patch("ffl_woo_sync.woocommerce.sync.push_item") as mock_pi:
             mock_pi.return_value = {"id": 99}
@@ -230,7 +231,7 @@ class TestPushItemNowRouting(FrappeTestCase):
 
     def test_missing_item_row_treats_as_non_firearm(self):
         """If frappe.db.get_value returns None the item is treated as non-firearm."""
-        with patch("frappe.db.get_value", return_value=None), \
+        with answer_only("frappe.db.get_value", doctype_is("Item"), return_value=None), \
              patch("ffl_woo_sync.woocommerce.sync.push_item") as mock_pi:
             mock_pi.return_value = {"id": 1}
             result = push_item_now("UNKNOWN-ITEM")
@@ -251,7 +252,7 @@ class TestSiteThreading(FrappeTestCase):
         return {"is_firearm": is_firearm, "uniform_sell_price": uniform_sell_price}
 
     def test_push_item_now_threads_site_to_sync_non_firearm(self):
-        with patch("frappe.db.get_value",
+        with answer_only("frappe.db.get_value", doctype_is("Item"),
                    return_value=self._item_row(is_firearm=0, uniform_sell_price=0)), \
              patch("ffl_woo_sync.woocommerce.sync.push_item") as mock_pi:
             mock_pi.return_value = {"id": 42}
@@ -262,17 +263,17 @@ class TestSiteThreading(FrappeTestCase):
     def test_push_item_now_per_serial_builds_the_retail_client(self):
         mock_client = MagicMock()
         mock_client.get_attribute_ids.return_value = {}
-        with patch("frappe.db.get_value",
+        with answer_only("frappe.db.get_value", doctype_is("Item"),
                    return_value=self._item_row(is_firearm=1, uniform_sell_price=0)), \
              patch("ffl_woo_sync.woocommerce.client_api.WooCommerceClient") as MockWC, \
-             patch("frappe.get_all", return_value=[]), \
+             answer_only("frappe.get_all", doctype_is("Serial No"), return_value=[]), \
              patch("ffl_woo_sync.woocommerce.sync.push_serial"):
             MockWC.from_settings.return_value = mock_client
             push_item_now("GLOCK-19")
         MockWC.from_settings.assert_called_once_with("retail")
 
     def test_an_unknown_store_is_refused_before_anything_is_read(self):
-        with patch("frappe.db.get_value") as gv, \
+        with answer_only("frappe.db.get_value", doctype_is("Item")) as gv, \
              patch("ffl_woo_sync.woocommerce.sync.push_item") as mock_pi:
             with self.assertRaises(frappe.ValidationError):
                 push_item_now("GLOCK-19", site="wholesale")
@@ -287,7 +288,7 @@ class TestRetailRouting(FrappeTestCase):
         return {"is_firearm": is_firearm, "uniform_sell_price": uniform_sell_price}
 
     def test_push_item_now_retail(self):
-        with patch("frappe.db.get_value", return_value=self._item_row()), \
+        with answer_only("frappe.db.get_value", doctype_is("Item"), return_value=self._item_row()), \
              patch("ffl_woo_sync.woocommerce.sync.push_item") as mock_pi:
             mock_pi.return_value = {"id": 7}
             result = push_item_now("GLOCK-19", site="retail")
@@ -305,7 +306,7 @@ class TestRetailRouting(FrappeTestCase):
         mock_client = MagicMock()
         mock_client.get_attribute_ids.return_value = {}
         with patch("ffl_woo_sync.woocommerce.client_api.WooCommerceClient") as MockWC, \
-             patch("frappe.get_all", return_value=[]), \
+             answer_only("frappe.get_all", doctype_is("Serial No"), return_value=[]), \
              patch("ffl_woo_sync.woocommerce.sync.push_item",
                    side_effect=ValueError("per-serial")):
             MockWC.from_settings.return_value = mock_client
@@ -321,7 +322,7 @@ class TestRetailRouting(FrappeTestCase):
         mock_client = MagicMock()
         mock_client.get_attribute_ids.return_value = {}
         with patch("ffl_woo_sync.woocommerce.client_api.WooCommerceClient") as MockWC, \
-             patch("frappe.get_all", return_value=[]), \
+             answer_only("frappe.get_all", doctype_is("Serial No"), return_value=[]), \
              patch("ffl_woo_sync.woocommerce.sync.push_item",
                    side_effect=WooCommerceError("PUT /products/9 -> 404", status_code=404)):
             MockWC.from_settings.return_value = mock_client
@@ -337,7 +338,7 @@ class TestRetailRouting(FrappeTestCase):
         mock_client = MagicMock()
         mock_client.get_attribute_ids.return_value = {}
         with patch("ffl_woo_sync.woocommerce.client_api.WooCommerceClient") as MockWC, \
-             patch("frappe.get_all", return_value=[]), \
+             answer_only("frappe.get_all", doctype_is("Serial No"), return_value=[]), \
              patch("ffl_woo_sync.woocommerce.sync.push_item",
                    side_effect=WooCommerceError("500 boom", status_code=500)):
             MockWC.from_settings.return_value = mock_client

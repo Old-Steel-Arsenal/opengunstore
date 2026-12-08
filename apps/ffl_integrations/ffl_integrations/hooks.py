@@ -348,7 +348,6 @@ doc_events = {
 	# What the site can do follows these Singles (data_service.capabilities): a
 	# save drops the cached answer and, after the commit, the desk boot that carries it.
 	"Data Service Settings": {"on_update": "ffl_integrations.data_service.on_settings_change"},
-	"FFL Settings": {"on_update": "ffl_integrations.data_service.on_settings_change"},
 	# A house naming its own catalog service turns the catalog on (or off).
 	"Distributor": {"on_update": "ffl_integrations.data_service.on_settings_change",
 		"on_trash": "ffl_integrations.data_service.on_settings_change"},
