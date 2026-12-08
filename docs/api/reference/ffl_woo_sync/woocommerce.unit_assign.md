@@ -33,4 +33,4 @@ a gun already on the bound book for this order.
 
 **Permissions:** Counter roles.
 
-<sub>`apps/ffl_woo_sync/ffl_woo_sync/woocommerce/unit_assign.py:134`</sub>
+<sub>`apps/ffl_woo_sync/ffl_woo_sync/woocommerce/unit_assign.py:131`</sub>
