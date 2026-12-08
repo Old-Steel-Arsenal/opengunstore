@@ -368,7 +368,7 @@ _REPLY_SCRIPT_TEMPLATE = """class %(cls)s {
 	onLoad() {
 		if (this.doc.__newDocument) return
 		// This page at once: until its answer comes, the composer shows none of the buttons.
-		this.fflDraftOn = this.fflPriceOn = false
+		this.fflDraftOn = this.fflPriceOn = this.fflPolishOn = false
 		this.fflWatchComposer()
 		this.fflRefreshShown().catch((e) => console.warn("[OpenGunstore] reply buttons", e))
 		this.fflLoadMemory()
@@ -563,6 +563,7 @@ _REPLY_SCRIPT_TEMPLATE = """class %(cls)s {
 		this.fflDraftOn = !!shown.ready
 		this.fflPriceOn = !!shown.insert_price
 		this.fflDraftReady = !!shown.draft_ready   // one written when the mail arrived: Write with the box empty takes it
+		this.fflPolishOn = !!shown.polish
 		// Insert price stays at the top of the page; Draft reply sits in the composer.
 		const at = this.actions.findIndex((a) => a.fflPrice)
 		if (at > -1) this.actions.splice(at, 1)
@@ -570,14 +571,15 @@ _REPLY_SCRIPT_TEMPLATE = """class %(cls)s {
 		window.fflPlaceComposerButtons?.()
 	}
 	fflWatchComposer() {
-		// Draft reply sits in CRM's mail composer, left of Discard. The composer comes and
+		// Draft reply and Fix grammar sit in CRM's mail composer, left of Discard. The composer comes and
 		// goes, so one observer for the tab's life puts them in each time. They act on the page last opened,
 		// and only while the address bar is still on it.
 		window.fflDraftPage = this
 		const place = () => {
 			let page = window.fflDraftPage
 			if (page && decodeURIComponent(window.location.pathname).split("/").pop() !== page.doc.name) page = null
-			const want = [page?.fflDraftOn && ["draft", page.fflDraftReady ? __("Draft ready") : __("Draft reply"), () => window.fflDraftPage?.fflAskPoints()]].filter(Boolean)
+			const want = [page?.fflDraftOn && ["draft", page.fflDraftReady ? __("Draft ready") : __("Draft reply"), () => window.fflDraftPage?.fflAskPoints()],
+				page?.fflPolishOn && ["polish", __("Fix grammar"), () => window.fflDraftPage?.fflPolish()]].filter(Boolean)
 			const kinds = want.map((w) => w[1]).join("|")
 			window.document.querySelectorAll("[data-ffl-composer]").forEach((b) => { if (b.dataset.fflComposer !== kinds) b.remove() })
 			if (!want.length || !window.document.querySelector(".ProseMirror")) return
@@ -695,6 +697,102 @@ _REPLY_SCRIPT_TEMPLATE = """class %(cls)s {
 				{ label: __("Close"), onClick: ({ close }) => close() },
 			],
 		})
+	}
+	fflPolishBlocks(editor) {
+		// What the employee wrote: the top-level nodes above the quote. A paragraph of text and line breaks only is
+		// plain; anything else (a list, a link, bold) is not sent and stays as it is.
+		const out = []
+		let quoted = false
+		editor.state.doc.forEach((node, offset) => {
+			quoted ||= node.type.name === "blockquote"
+			if (quoted) return
+			let plain = node.type.name === "paragraph"
+			let text = ""
+			node.forEach((child) => {
+				if (child.type.name === "hardBreak") text += "\\n"
+				else if (child.isText && !child.marks.length) text += child.text
+				else plain = false
+			})
+			out.push({ pos: offset, size: node.nodeSize, text: plain ? text : node.textContent, plain })
+		})
+		return out
+	}
+	async fflPolish() {
+		if (this.fflPolishing) return
+		const editor = this.fflComposer()
+		if (!editor) return
+		const blocks = this.fflPolishBlocks(editor)
+		if (!blocks.some((b) => b.plain && b.text.trim())) return toast(__("Write the reply first."))
+		this.fflPolishing = true
+		const waiting = toast.loading(__("Checking…"))
+		try {
+			const found = await call("ffl_core.api.crm.polish_reply", { doctype: "%(dt)s", name: this.doc.name,
+				paragraphs: JSON.stringify(blocks.map((b) => ({ text: b.text, plain: b.plain }))) })
+			toast.dismiss(waiting)
+			if (!found.changes.length) return toast.success(__("No changes."))
+			this.fflPolishDialog(editor, found.changes)
+		} catch (e) {
+			toast.dismiss(waiting)
+			toast.error(this.fflMessage(e))
+		} finally {
+			this.fflPolishing = false
+		}
+	}
+	fflWordDiff(before, after) {
+		// Word by word: what goes struck through in red, what comes in green.
+		const a = before.split(/(\\s+)/), b = after.split(/(\\s+)/)
+		const n = a.length, m = b.length
+		const t = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0))
+		for (let i = n - 1; i >= 0; i--) {
+			for (let j = m - 1; j >= 0; j--) t[i][j] = a[i] === b[j] ? t[i + 1][j + 1] + 1 : Math.max(t[i + 1][j], t[i][j + 1])
+		}
+		let i = 0, j = 0, html = ""
+		while (i < n || j < m) {
+			if (i < n && j < m && a[i] === b[j]) {
+				html += this.fflEsc(a[i++]); j++
+			} else if (i < n && (j >= m || t[i + 1][j] >= t[i][j + 1])) {
+				html += "<s class='text-ink-red-4 bg-surface-red-2'>" + this.fflEsc(a[i++]) + "</s>"
+			} else {
+				html += "<span class='text-ink-green-4 bg-surface-green-2'>" + this.fflEsc(b[j++]) + "</span>"
+			}
+		}
+		return html
+	}
+	fflPolishDialog(editor, changes) {
+		const html = changes.map((c) => "<div class='text-ink-gray-8' style='white-space:pre-wrap;margin-bottom:12px'>"
+			+ this.fflWordDiff(c.before, c.after) + "</div>").join("")
+		createDialog({
+			title: __("Fix grammar"),
+			html,
+			actions: [{ label: __("Apply"), variant: "solid", onClick: (close) => {
+				close()
+				this.fflApplyPolish(editor, changes)
+			} }],
+		})
+	}
+	fflApplyPolish(editor, changes) {
+		// Each paragraph is replaced only while it still reads as it did when it was sent; the last first, so the
+		// places of the others hold.
+		const now = this.fflPolishBlocks(editor)
+		const { schema } = editor.state
+		let tr = editor.state.tr
+		let skipped = 0
+		for (const c of [...changes].sort((x, y) => y.index - x.index)) {
+			const block = now[c.index]
+			if (!block || !block.plain || block.text !== c.before) {
+				skipped++
+				continue
+			}
+			const nodes = []
+			c.after.split("\\n").forEach((line, k) => {
+				if (k && schema.nodes.hardBreak) nodes.push(schema.nodes.hardBreak.create())
+				if (line) nodes.push(schema.text(line))
+			})
+			tr = tr.replaceWith(block.pos + 1, block.pos + block.size - 1, nodes)
+		}
+		editor.view.dispatch(tr)
+		editor.commands.focus()
+		if (skipped) toast.error(__("The reply changed while it was checked. Run Fix grammar again."))
 	}
 	async fflInsertPrice() {
 		try {

@@ -688,8 +688,8 @@ def reply_draft_ready(doctype: str, name: str) -> dict:
 
 	Returns:
 	    dict: {"ready": an extension drafts replies, "insert_price": linking deals to POS orders is on,
-	    "draft_ready": a reply drafted when the mail arrived is waiting for the caller}. All false on a
-	    sell request.
+	    "draft_ready": a reply drafted when the mail arrived is waiting for the caller, "polish": an
+	    extension fixes grammar}. All but "polish" false on a sell request.
 	"""
 	from ffl_core.crm import reply_draft
 
@@ -721,6 +721,27 @@ def draft_reply(doctype: str, name: str, quote_text: str = "", composer: int = 0
 
 	frappe.only_for(CRM_ROLES)
 	return reply_draft.draft(doctype, name, quote_text=quote_text or "", points=points or "")
+
+
+@frappe.whitelist(methods=["POST"])
+def polish_reply(doctype: str, name: str, paragraphs: str) -> dict:
+	"""The grammar of what you wrote in the mail composer, corrected by an extension. Nothing is sent or
+	saved; numbers, amounts, email addresses and links are never changed.
+
+	Args:
+	    doctype: "CRM Lead" or "CRM Deal".
+	    name: The record's name.
+	    paragraphs: JSON list of the composer's paragraphs above the quote, in order, each {"text",
+	        "plain": true when it is only text and line breaks}. 40 paragraphs and 6000 characters at most.
+
+	Returns:
+	    dict: {"changes": [{"index": the paragraph's place in the list, "before", "after"}]}, one per
+	    paragraph corrected. Your signature and a paragraph holding an ID or card number are not checked.
+	"""
+	from ffl_core.crm import reply_polish
+
+	frappe.only_for(CRM_ROLES)
+	return reply_polish.polish(doctype, name, frappe.parse_json(paragraphs) if isinstance(paragraphs, str) else paragraphs)
 
 
 @frappe.whitelist()
