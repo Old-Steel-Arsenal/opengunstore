@@ -69,6 +69,10 @@ INBOX = "Inbox"
 MY_CONVERSATIONS = "My conversations"
 NEW_CUSTOMERS = "New customers"   # an earlier version's shared Leads view
 SIDEBAR_FLAG = "ffl_crm_sidebar_seeded"
+# My conversations: every conversation assigned to me. CRM makes the latest assignee the owner, so a
+# clerk who adds a colleague stops owning it but is still on it. Earlier versions filtered on the owner.
+MINE = {"_assign": ["like", "%@me%"]}
+MINE_BEFORE = {"deal_owner": "@me"}
 DONE_FLAG = "ffl_crm_done_status_seeded"
 WAITING = "awaiting_reply_since"   # CRM's own (16.5): when the customer's unanswered mail came in
 # CRM's own morning email (FCRM Settings › enable_morning_digest, on by default since CRM 16.5): off once
@@ -1083,6 +1087,7 @@ def ensure(backfill: bool = True) -> dict:
 		_as_administrator(ensure_deal_properties)
 		_as_administrator(ensure_done_status)
 		_as_administrator(ensure_sidebar_views)
+		_as_administrator(ensure_my_conversations_by_assignment)
 		_as_administrator(ensure_display_names)
 		_as_administrator(ensure_deal_name_columns)
 		_as_administrator(ensure_deal_name_filter)
@@ -1304,7 +1309,7 @@ def sidebar_views() -> list[tuple[str, str, str, dict]]:
 	inbox = dict(_inbox_columns(), order_by=waiting,
 		filters={"deal_owner": ["is", "not set"], "communication_status": "Open", "status": ["not in", finished]})
 	mine = dict(_inbox_columns(), order_by=f"communication_status asc,{waiting}",
-		filters={"deal_owner": "@me", "status": ["not in", finished]})
+		filters={**MINE, "status": ["not in", finished]})
 	return [(DEAL, "Deals", INBOX, inbox), (DEAL, "Deals", MY_CONVERSATIONS, mine),
 		(DEAL, "Deals", SELL_VIEW, _sell_view()), (LEAD, "Leads", OTHER_MAIL, _other_mail_view())]
 
@@ -1519,6 +1524,20 @@ def ensure_follow_up_status() -> list[str]:
 		frappe.clear_document_cache(FCRM_SETTINGS, FCRM_SETTINGS)
 	frappe.db.set_global(FOLLOW_UPS_FLAG, "1")
 	return changed
+
+
+def ensure_my_conversations_by_assignment() -> bool:
+	"""The shared My conversations view as earlier versions made it filters on the owner: it filters
+	on the assignment instead. A view a manager changed is left alone. Returns whether it changed."""
+	name = frappe.db.get_value("CRM View Settings", {"dt": DEAL, "label": MY_CONVERSATIONS, "public": 1}, "name")
+	if not name:
+		return False
+	filters = json.loads(frappe.db.get_value("CRM View Settings", name, "filters") or "{}")
+	if {k: v for k, v in filters.items() if k != "status"} != MINE_BEFORE:
+		return False
+	filters.pop("deal_owner")
+	frappe.db.set_value("CRM View Settings", name, "filters", json.dumps({**MINE, **filters}))
+	return True
 
 
 def _ensure_view(doctype: str, route: str, label: str, filters: dict, order_by: str = "modified desc",

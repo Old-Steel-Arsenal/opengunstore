@@ -270,9 +270,38 @@ class TestLists(TeamMailCase):
 		for name in (done, mine, theirs):
 			self.assertNotIn(name, in_inbox, "claimed or closed leaves the Inbox")
 		self.assertEqual([n for n in in_mine if n in (mine, mine_answered, theirs)], [mine, mine_answered], "waiting first")
+		self.assertEqual(json.loads(my.filters)["_assign"], setup.MINE["_assign"])
 		self.assertEqual(inbox.order_by, f"{setup.WAITING} asc")
 		self.assertEqual([c["key"] for c in json.loads(inbox.columns)][:3], ["lead_name", "deal_owner", setup.WAITING])
 		self.assertFalse(inbox.is_default)
+
+	def test_my_conversations_keeps_one_after_a_colleague_is_added(self):
+		from frappe.desk.form import assign_to
+
+		user(CLERK, "Sales User", "Sales Manager")
+		user(OTHER_CLERK, "Sales User")
+		shared = self._deal(CLERK)
+		assign_to.add({"assign_to": [OTHER_CLERK], "doctype": "CRM Deal", "name": shared})
+		self.assertEqual(frappe.db.get_value("CRM Deal", shared, "deal_owner"), OTHER_CLERK, "CRM: the latest assignee owns it")
+		my = self._view(setup.MY_CONVERSATIONS)
+		for clerk in (CLERK, OTHER_CLERK):
+			frappe.set_user(clerk)
+			try:
+				self.assertIn(shared, self._names(doctype="CRM Deal", filters=my.filters), clerk)
+			finally:
+				frappe.set_user("Administrator")
+
+	def test_an_owner_filtered_my_conversations_moves_to_the_assignment_once(self):
+		my = self._view(setup.MY_CONVERSATIONS)
+		status = json.loads(my.filters)["status"]
+		frappe.db.set_value("CRM View Settings", my.name, "filters", json.dumps({**setup.MINE_BEFORE, "status": status}))
+		self.assertTrue(setup.ensure_my_conversations_by_assignment())
+		self.assertEqual(json.loads(frappe.db.get_value("CRM View Settings", my.name, "filters")),
+			{**setup.MINE, "status": status})
+		self.assertFalse(setup.ensure_my_conversations_by_assignment())
+		changed = {**setup.MINE_BEFORE, "status": status, "probability": [">", 10]}
+		frappe.db.set_value("CRM View Settings", my.name, "filters", json.dumps(changed))
+		self.assertFalse(setup.ensure_my_conversations_by_assignment(), "a manager's view stays as it is")
 
 	def test_the_shared_views_are_in_sidebar_order(self):
 		from crm.api.views import get_views
