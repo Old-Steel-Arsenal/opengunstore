@@ -655,7 +655,7 @@ _REPLY_SCRIPT_TEMPLATE = """class %(cls)s {
 						await call("frappe.core.doctype.communication.email.make", {
 							recipients: draft.to, cc: "", bcc: "", subject: draft.subject, content: data.content,
 							doctype: "%(dt)s", name: this.doc.name, send_email: 1, sender: draft.sender || undefined,
-							attachments: [], in_reply_to: draft.in_reply_to || undefined,
+							sender_full_name: draft.sender_name || undefined, attachments: [], in_reply_to: draft.in_reply_to || undefined,
 						})
 					} catch (e) {
 						toast.error(this.fflMessage(e))

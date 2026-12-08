@@ -29,7 +29,7 @@ from html import escape
 
 import frappe
 from frappe import _
-from frappe.utils import cint, flt, get_datetime, parse_addr, split_emails
+from frappe.utils import cint, flt, get_datetime, get_fullname, parse_addr, split_emails
 
 from ffl_core.utils import html_to_plain_text
 from ffl_core.crm import TITLE, gunbroker, installed
@@ -204,17 +204,20 @@ def _subject(doc, user: str | None = None) -> str:
 
 
 def envelope(doc, message) -> dict:
-	"""{"to", "subject", "sender", "in_reply_to", "channel"} of a reply to *message*, as CRM's Reply sets them."""
+	"""{"to", "subject", "sender", "sender_name", "in_reply_to", "channel"} of a reply to *message*, as CRM's
+	Reply sets them. ``sender_name`` is the user's full name, which CRM's composer sends as the From name:
+	without it Frappe names a shared mailbox after whichever Contact holds its address."""
 	user = frappe.session.user
+	name = get_fullname(user)
 	if message.kind == "note":
 		if not doc.get("email"):
 			frappe.throw(_(NO_MAIL), title=_("Nothing to reply to"))
-		return {"to": doc.email, "subject": _subject(doc), "sender": sender_for(user, []), "in_reply_to": None,
-			"channel": "email"}
+		return {"to": doc.email, "subject": _subject(doc), "sender": sender_for(user, []), "sender_name": name,
+			"in_reply_to": None, "channel": "email"}
 	subject = message.subject or ""
 	sender = _address(message.sender)
 	return {"to": sender, "subject": subject if subject.startswith("Re:") else f"Re: {subject}",
-		"sender": sender_for(user, _reply_addresses(message)), "in_reply_to": message.name,
+		"sender": sender_for(user, _reply_addresses(message)), "sender_name": name, "in_reply_to": message.name,
 		"channel": "gunbroker" if sender == gunbroker.SENDER else "email"}
 
 

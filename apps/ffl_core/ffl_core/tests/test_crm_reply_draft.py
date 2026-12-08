@@ -263,6 +263,8 @@ class TestLatestMessage(ReplyCase):
 			out = api.draft_reply("CRM Deal", deal.name)
 		self.assertEqual((out["to"], out["subject"], out["in_reply_to"], out["native_ok"]),
 			("sam@example.com", f"Sam Buyer (#{deal.name})", None, 1))
+		# The fallback dialog sends it as the From name, as CRM's composer does (else the mailbox's Contact).
+		self.assertEqual(out["sender_name"], frappe.utils.get_fullname(frappe.session.user))
 
 	def test_an_inquiry_takes_the_users_own_subject(self):
 		# CRM 16.5: a user's subject format for new mail (Profile › Email Settings), as CRM's composer uses it.
