@@ -200,6 +200,18 @@ Declare them in `hooks.py` like any Frappe hook. The value is a dotted path to a
 - **Purpose:** write the plain-text reply to `latest` when an employee clicks **Draft reply** (in the mail composer, next to Discard) and writes in a few words what to say: `staff_points`, 2000 characters at most, which the reply is written from; and, with Lead Mail Settings › Draft replies as mail arrives on, from a background job a few minutes after a customer's message arrives on a lead or deal (`ffl_core.crm.arrival_draft`; the same context, built as Administrator). That draft is stored on the record and given to an employee instead of a new one only while it answers the message they reply to and the context their own click would build is the same, facts with today's price and stock included (the ones `find_stock` added too); otherwise the hook is asked again. In the background a refusal, a deferral (`{"deferred": …}` counts as no answer here), no answer, or a `body` or `handoff` with something `ffl_core.crm.sensitive` blanks stores nothing, and the record is not asked about again until the next customer message. The core turns `body` into paragraphs and puts it in CRM's composer above the quoted mail, or in a dialog with **Send**; the employee edits and sends it, nothing is sent by the hook. `handoff` shows as "Needs a person: …". `refused` is shown to the employee as written (for example a spending limit); `None` is no answer. Providers are asked in turn and the first `body` or `refused` wins. Blocking network calls are fine (the employee is waiting); keep your own timeout.
 - **On failure:** logged; counts as `None`. With no answer the employee sees "Couldn't write a draft. Reply as usual."
 
+### `gunshop_crm_reply_polish_ready`
+
+- **Signature:** `() -> bool`, no network call (asked on every Lead and Deal page load). Wrap it in `@extension_hook`.
+- **Purpose:** any truthy answer shows **Fix grammar** in CRM's mail composer, next to Discard (`ffl_core.crm.reply_polish`).
+- **On failure:** logged; counts as not ready.
+
+### `gunshop_crm_reply_polish`
+
+- **Signature:** `(context: dict) -> {"paragraphs": [str]} | {"refused": str} | None`. `context` is `{"paragraphs": [str]}`: the plain-text paragraphs the employee wrote above the quote, in order (a line break within one is `\n`). Not in it: the user's signature, an empty paragraph, one that is not plain text (a list, a link, bold) and one holding something `ffl_core.crm.sensitive` blanks; when the paragraphs together hold one (a card number split over two), nothing is sent.
+- **Purpose:** correct the English of each paragraph (grammar, spelling, wording) and answer one string per paragraph given, in the same order; answer a paragraph unchanged when it needs nothing. The core keeps a corrected paragraph only when every number (in digits or words), amount, email address and link (a bare domain too) in it is the same as in the one given (`ffl_core.crm.reply_polish.fact_problems(before, after)` returns what is not, so you can ask your model again); any other comes back unchanged. The employee sees the changes and applies them or not; nothing is sent or saved. `refused` is shown to the employee as written (for example a spending limit). Providers are asked in turn and the first answer with one string per paragraph wins. Blocking network calls are fine (the employee is waiting); keep your own timeout.
+- **On failure:** logged; counts as `None`. With no answer the employee sees "Couldn't check the grammar. Send it as written or edit it by hand."
+
 ### `gunshop_crm_memory_ready`
 
 - **Signature:** `() -> bool`, no network call (asked on every Lead and Deal page load, and for every customer mail filed). Wrap it in `@extension_hook`.
