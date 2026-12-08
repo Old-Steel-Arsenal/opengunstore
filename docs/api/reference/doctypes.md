@@ -1782,6 +1782,8 @@ app: `ffl_woo_sync` · module: FFL Woo Sync · child table
 | `stock_hold_serial` | Data | Stock Hold Serial |  |  |
 | `reservation_error` | Small Text | Reservation Error |  |  |
 | `fulfillment` | Select | Fulfillment |  | local, to_store, fds, direct, preorder |
+| `woo_serial_seen` | Data | Serial Last Read From WooCommerce |  |  |
+| `woo_serial_unsynced` | Check | Not on WooCommerce Yet |  |  |
 
 ## WooCommerce Settings
 

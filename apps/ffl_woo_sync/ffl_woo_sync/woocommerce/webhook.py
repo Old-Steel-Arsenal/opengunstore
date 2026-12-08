@@ -2033,6 +2033,15 @@ def _named_by_sibling_row(order_doc, this_row, serial: str) -> bool:
 	return False
 
 
+# What happens on WooCommerce's side after a refusal there. A refusal of a pick
+# on the POS card changes nothing and is re-applied by nothing, so the card
+# drops these (unit_assign._for_the_card).
+WOO_REAPPLY_TAIL = (" Once that order lets the gun go, POS re-applies this serial on its "
+	"own — no need to re-enter it here.")
+WOO_CORRECT_TAIL = (" — if that is the gun, correct the serial on the WooCommerce order "
+	"and it will re-sync automatically.")
+
+
 def _held_elsewhere_reason(serial_no: str, held: dict) -> str:
 	"""The staff-facing refusal when a serial belongs to another channel's order.
 
@@ -2047,9 +2056,8 @@ def _held_elsewhere_reason(serial_no: str, held: dict) -> str:
 	if held.get("channel") == "woo":
 		return (
 			f"Serial {serial_no!r} is already reserved for another web order "
-			f"({ref}) — release it there or pick another. "
-			f"Once that order lets the gun go, POS re-applies this serial on its "
-			f"own — no need to re-enter it here."
+			f"({ref}) — release it there or pick another."
+			+ WOO_REAPPLY_TAIL
 		)
 	return (
 		f"Serial {serial_no!r} has already been sold on {held.get('channel')} "
@@ -2153,9 +2161,8 @@ def _apply_dealer_serial(order_doc, serial_row, dealer_serial: str) -> bool:
 			suggestion = _suggest_instock_serial(dealer_serial, item_code, order_doc.name)
 			if suggestion:
 				reason += (
-					f" An in-stock serial with matching digits exists: {suggestion!r} — "
-					f"if that is the gun, correct the serial on the WooCommerce order "
-					f"and it will re-sync automatically."
+					f" An in-stock serial with matching digits exists: {suggestion!r}"
+					+ WOO_CORRECT_TAIL
 				)
 		return _reject_serial_row(
 			order_doc, serial_row, reason,
@@ -2295,7 +2302,17 @@ def _apply_serials_from_woo(order, line_items: list | None = None, *,
 	for row in rows:
 		provided = line_serials.get(str(row.woo_line_id)) or []
 		idx = int(row.unit_index or 0)
-		if idx < len(provided) and provided[idx] and _apply_dealer_serial(order, row, provided[idx]):
+		value = (provided[idx] or "").strip() if idx < len(provided) else ""
+		seen = (row.get("woo_serial_seen") or "").strip()
+		# Last edit wins: a value WooCommerce has held since the last read is not
+		# news, and must not undo a gun picked (or a unit unassigned) on the POS
+		# since (unit_assign). Only a refused one is offered again — the retry.
+		refused = bool((row.reservation_error or "").strip())
+		if value and (value != seen or refused) \
+				and _apply_dealer_serial(order, row, value):
+			changed = True
+		if value != seen:
+			row.woo_serial_seen = value
 			changed = True
 	return changed
 

@@ -12,7 +12,9 @@
   "confirmed_serial",
   "stock_hold_serial",
   "reservation_error",
-  "fulfillment"
+  "fulfillment",
+  "woo_serial_seen",
+  "woo_serial_unsynced"
  ],
  "fields": [
   {
@@ -67,10 +69,23 @@
    "label": "Fulfillment",
    "options": "local\nto_store\nfds\ndirect\npreorder",
    "read_only": 1
+  },
+  {
+   "fieldname": "woo_serial_seen",
+   "fieldtype": "Data",
+   "label": "Serial Last Read From WooCommerce",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "woo_serial_unsynced",
+   "fieldtype": "Check",
+   "label": "Not on WooCommerce Yet",
+   "read_only": 1
   }
  ],
  "links": [],
- "modified": "2026-11-17 18:00:00.000000",
+ "modified": "2026-12-08 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "FFL Woo Sync",
  "name": "Woo Online Order Serial",

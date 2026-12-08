@@ -34,6 +34,8 @@ from ffl_core.compliance.dealer_transfer import book_disposition
 from ffl_core.compliance.dealer_transfer import serial_company as _serial_company
 from ffl_core.firearm import _is_regulated_firearm_row  # row-level twin of is_regulated_firearm_item
 from ffl_core.firearm import is_antique_item, is_own_license
+from ffl_core.reservations import SuggestionPool
+from ffl_woo_sync.woocommerce import unit_assign
 from ffl_woo_sync.woocommerce.pickup import open_drafts_for_orders
 from ffl_core.compliance.cr_transfer import cr_note_suffix, record_cr_verification
 from ffl_woo_sync.woocommerce.cr_transfer import reject_cr_details_on_non_cr_order
@@ -346,6 +348,12 @@ def list_pending_web_orders() -> list[dict]:
 	# read walks off the end of their sequence.
 	pickup_names = {o.name for o in orders if is_own_license(o.ffl_license or "")}
 	pickup_map = open_drafts_for_orders(sorted(pickup_names))
+	# One pool for the web cards, oldest order first: two web cards are not
+	# offered the same rifle, and the order that has waited longest gets the gun
+	# that has been on the shelf longest. GunBroker's cards draw on their own pool
+	# (lazy: a model sold on both channels can be suggested to one card of each;
+	# the server refuses the second Confirm, and one shared pool is the upgrade).
+	pool = SuggestionPool()
 	out: list[dict] = []
 	for o in orders:
 		# Only PAID orders are shippable. Skip a placed-but-unpaid order (WC
@@ -446,6 +454,12 @@ def list_pending_web_orders() -> list[dict]:
 		pending: list[dict] = []
 		serial_errors: list[dict] = []
 		awaiting = False
+		# Uniform-price units the store fills from its own shelf: staff name the
+		# gun right on the card, so an unnamed one is work to do now, not a wait
+		# (and a serial WooCommerce sent and the gate refused shows on its unit).
+		assign_units, assign_candidates = unit_assign.assign_units(doc, pool)
+		on_card = {unit_assign.unit_key(sr) for sr in (doc.serials or [])
+			if unit_assign.is_assignable(sr)}
 		# Lanes of the units still without a serial. Only a local unit's comes from
 		# WooCommerce; a to_store unit's comes with the distributor receive and an
 		# fds/direct unit's with the distributor's ship notice — the card must not
@@ -467,6 +481,8 @@ def list_pending_web_orders() -> list[dict]:
 			serial = (sr.confirmed_serial or "").strip()
 			if serial:
 				pending.append({"item_code": sr.item_code, "serial": serial})
+			elif unit_assign.unit_key(sr) in on_card:
+				continue
 			else:
 				awaiting = True
 				awaiting_lanes.add(sr.get("fulfillment") or "local")
@@ -482,6 +498,8 @@ def list_pending_web_orders() -> list[dict]:
 		# `webhook._auto_clear_non_firearm_if_completed`), so staff need to see what
 		# is holding it.
 		for sr in unresolved_antiques:
+			if unit_assign.unit_key(sr) in on_card:
+				continue
 			awaiting = True
 			awaiting_lanes.add(sr.get("fulfillment") or "local")
 			# Split by lane: a `to_store` unit's serial comes from the DISTRIBUTOR
@@ -562,11 +580,16 @@ def list_pending_web_orders() -> list[dict]:
 			# instead — so a cashier who walked away mid-4473 comes back to the
 			# same draft rather than a button that looks like nothing happened.
 			"pickup_invoice": pickup_map.get(o.name) if store_pickup else None,
-			"needs_disposition": bool(pending) and not store_pickup,
+			"needs_disposition": (bool(pending) or bool(assign_units)) and not store_pickup,
 			"awaiting_serial": awaiting,
 			"awaiting_serial_lanes": sorted(awaiting_lanes),
 			"pending_serials": pending,
 			"serial_errors": serial_errors,
+			# Uniform-price units named on the card ({row, item_code, unit_label,
+			# serial, suggested, suggested_label, error, unsynced}) and the free guns
+			# per Item for its pick list. Dispose waits until every unit has a gun.
+			"assign_units": assign_units,
+			"assign_candidates": assign_candidates,
 			# 'Arrived, ready to ship': a to_store leg is linked, and (arrived) it has been
 			# received into the store — staff ship the accessory / dispose the gun.
 			"to_store": bool(to_store_legs) or to_store_lane,

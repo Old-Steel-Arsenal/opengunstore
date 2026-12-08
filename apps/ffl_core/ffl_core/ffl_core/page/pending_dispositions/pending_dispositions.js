@@ -56,7 +56,7 @@ const CAPABILITIES = {
 		ship: true, markShipped: true, recordPayment: true,
 		markPaymentReceived: false, edit: true, cancel: true, pickup: true,
 		wcStatusBadge: false, gbStatusBadge: false, progressBadges: true,
-		assignSerial: false,
+		assignSerial: false, unitRefund: false,
 	},
 	woo: {
 		// WooCommerce's own ShipStation plugin buys the web label, so POS never
@@ -64,7 +64,9 @@ const CAPABILITIES = {
 		ship: false, markShipped: false, recordPayment: false,
 		markPaymentReceived: false, edit: false, cancel: false, pickup: true,
 		wcStatusBadge: true, gbStatusBadge: false, progressBadges: false,
-		assignSerial: false,
+		// A uniform-price product sells interchangeable guns: the card names a
+		// gun for each unit (assign_units), as on WooCommerce's order screen.
+		assignSerial: true, unitRefund: false,
 	},
 	gunbroker: {
 		ship: true, markShipped: false, recordPayment: false,
@@ -73,6 +75,8 @@ const CAPABILITIES = {
 		// A model-level listing sells interchangeable guns: the card names a gun
 		// for each unit sold (assign_units) before Dispose may run.
 		assignSerial: true,
+		// An oversold unit the buyer was refunded for on GunBroker needs no gun.
+		unitRefund: true,
 	},
 };
 
@@ -86,6 +90,11 @@ const DISPOSE_ARG = {
 	counter: 'sales_invoice',
 	woo: 'woo_online_order',
 	gunbroker: 'gunbroker_order',
+};
+// Naming the gun for a unit (assignSerial kinds only); the order goes as DISPOSE_ARG.
+const ASSIGN_METHOD = {
+	woo: 'ffl_woo_sync.woocommerce.unit_assign.assign_web_unit_serial',
+	gunbroker: 'ffl_integrations.gunbroker.fulfillment.assign_gb_unit_serial',
 };
 // Web and GunBroker orders carry loose-stock lines (ammo, optics, parts): Dispose asks
 // where in the store each came from. A counter order named it when it was rung up.
@@ -535,7 +544,8 @@ class PendingDispositionsApp {
 			// A web order with no transfer FFL: accessories to the buyer have none to
 			// badge; a gun still waiting on one says so.
 			const webNoFfl = isWeb && !row.destination_ffl;
-			const webOwesFfl = webNoFfl && ((row.pending_serials || []).length > 0 || row.awaiting_serial);
+			const webOwesFfl = webNoFfl && ((row.pending_serials || []).length > 0 || row.awaiting_serial
+				|| (row.assign_units || []).length > 0);
 			const fflBadge = (isDirect || (webNoFfl && !webOwesFfl)) ? ''
 				: webOwesFfl ? `<span class="badge warn">${__('No FFL yet')}</span>`
 				: (row.source === 'gunbroker' && !row.destination_ffl)
@@ -838,7 +848,7 @@ class PendingDispositionsApp {
 			$card.find('.btn-gb-tracking').on('click', () => this._enterGbTracking(row));
 			$card.find('.btn-edit-order').on('click', () => frappe.set_route('create-order', 'edit', row.sales_invoice));
 			$card.find('.btn-cancel-order').on('click', () => this._confirmCancel(row));
-			// Model-level units (GunBroker): delegated, because there is one
+			// Model-level units (GunBroker, uniform-price web): delegated, because there is one
 			// control set per unit and the card may carry several.
 			$card.on('click', '.btn-assign-confirm', (e) => this._assignUnit(row,
 				$(e.currentTarget).closest('.assign-unit').data('row'), $(e.currentTarget).data('serial')));
@@ -876,13 +886,14 @@ class PendingDispositionsApp {
 		}
 	}
 
-	// ---- GunBroker model-level units ----------------------------------------------
+	// ---- Model-level units (GunBroker, uniform-price web) --------------------------
 	// One row per unit sold: the suggested gun with a Confirm button, a scan field and
 	// a pick list for any other gun. Nothing is held until Confirm (or a scan / pick)
 	// reaches the server, and the server re-checks everything the page cannot.
 	_assignUnitsHtml(row) {
 		const units = row.assign_units || [];
-		if (!this._can(row).assignSerial || !units.length) return '';
+		const can = this._can(row);
+		if (!can.assignSerial || !units.length) return '';
 		const esc = frappe.utils.escape_html;
 		const candidates = row.assign_candidates || {};
 		const lines = units.map((u) => {
@@ -894,8 +905,10 @@ class PendingDispositionsApp {
 					<button class="btn btn-xs btn-link btn-unit-unrefund">${__('Undo')}</button>
 				</div>`;
 			}
+			const unsynced = u.unsynced
+				? ` <span class="badge amber">${__('Not on WooCommerce yet')}</span>` : '';
 			const state = u.serial
-				? `<span class="pill">${esc(u.serial)}</span> <button class="btn btn-xs btn-default btn-unassign">${__('Unassign')}</button>`
+				? `<span class="pill">${esc(u.serial)}</span>${unsynced} <button class="btn btn-xs btn-default btn-unassign">${__('Unassign')}</button>`
 				: (u.suggested
 					? `<span class="pill suggested">${esc(u.suggested_label || u.suggested)}</span> <button class="btn btn-xs btn-primary btn-assign-confirm" data-serial="${esc(u.suggested)}">${__('Confirm')}</button>`
 					: `<span class="text-muted">${__('No free gun to suggest')}</span>`);
@@ -905,7 +918,7 @@ class PendingDispositionsApp {
 				<span class="unit-label">${esc(u.unit_label)}</span> ${state}
 				<input type="text" class="form-control input-xs assign-scan" placeholder="${__('Scan serial')}">
 				<select class="form-control input-xs assign-pick"><option value="">${__('Pick another gun…')}</option>${options}</select>
-				<button class="btn btn-xs btn-link btn-unit-refunded">${__('Refunded on GunBroker')}</button>
+				${can.unitRefund ? `<button class="btn btn-xs btn-link btn-unit-refunded">${__('Refunded on GunBroker')}</button>` : ''}
 				${u.error ? `<div class="serial-error" style="flex-basis:100%">⚠ ${esc(u.error)}</div>` : ''}
 			</div>`;
 		}).join('');
@@ -917,9 +930,10 @@ class PendingDispositionsApp {
 	// Name `serial` for one unit; '' unassigns it. The queue is reloaded either way:
 	// the server's answer (and the suggestions on every other card) is the truth.
 	_assignUnit(row, unitRow, serial, then) {
+		const kind = KIND[row.source];
 		frappe.call({
-			method: 'ffl_integrations.gunbroker.fulfillment.assign_gb_unit_serial',
-			args: { gunbroker_order: row.gunbroker_order, row_name: unitRow, serial_no: serial || '' },
+			method: ASSIGN_METHOD[kind],
+			args: { [DISPOSE_ARG[kind]]: row[DISPOSE_ARG[kind]], row_name: unitRow, serial_no: serial || '' },
 			freeze: true, freeze_message: __('Assigning…'),
 			callback: (r) => {
 				if (!r.message?.ok) return;
