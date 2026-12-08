@@ -870,15 +870,53 @@ check('a per-gun GunBroker card shows no assignment controls (regression)', () =
 	assert(!/btn-dispose"\s+disabled/.test(cards[0]), 'Dispose disabled on a card with no units');
 });
 
-check('counter and web cards never grow assignment controls, even handed units', () => {
+check('counter cards never grow assignment controls, even handed units', () => {
 	const stray = [unit(U0, { suggested: 'CZ-1' })];
-	const { cards } = render({
-		counter: [Object.assign({}, counterRow, { assign_units: stray })],
-		web: [Object.assign({}, webRow, { assign_units: stray })] });
+	const { cards } = render({ counter: [Object.assign({}, counterRow, { assign_units: stray })] });
 	cards.forEach((html) => {
-		assert(!/assign-unit|btn-assign/.test(html), 'assignment controls leaked onto a non-GunBroker card');
-		assert(!/Assign a gun to every unit/.test(html), 'unit hint leaked onto a non-GunBroker card');
+		assert(!/assign-unit|btn-assign/.test(html), 'assignment controls leaked onto a counter card');
+		assert(!/Assign a gun to every unit/.test(html), 'unit hint leaked onto a counter card');
 	});
+});
+
+// ------------------------------- Uniform-price web units
+// The same unit rows on a web card: the gun is picked here or on WooCommerce.
+
+const WEB_ASSIGN = 'ffl_woo_sync.woocommerce.unit_assign.assign_web_unit_serial';
+const W0 = '777:0';
+const webUnitRow = (units, extra) => Object.assign({}, webRow, {
+	stage: 'ready_ship', pending_serials: [], needs_disposition: true, assign_units: units,
+	assign_candidates: { CZ75: [{ serial: 'CZ-1', label: 'CZ-1 · received 2026-01-02' }] },
+}, extra || {});
+
+check('a web unit gets the pick controls but no GunBroker refund mark', () => {
+	const { cards } = render({ web: [webUnitRow([unit(W0, { suggested: 'CZ-1' })])] });
+	assert(/btn-assign-confirm/.test(cards[0]) && /assign-scan/.test(cards[0]) && /assign-pick/.test(cards[0]),
+		'pick controls missing on a web unit');
+	assert(!/Refunded on GunBroker|btn-unit-refunded/.test(cards[0]), 'GunBroker refund mark on a web card');
+	assert(/btn-dispose"\s+disabled/.test(cards[0]), 'Dispose is live with an unnamed web unit');
+	assert(/Assign a gun to every unit first/.test(cards[0]), 'the reason is not shown');
+	assert(!/Awaiting serial from WooCommerce/.test(cards[0]), 'still sends staff to WooCommerce');
+});
+
+check('Confirm on a web unit calls the web method with the order', () => {
+	const { nodes } = render({ web: [webUnitRow([unit(W0, { suggested: 'CZ-1' })])] });
+	responses = { [WEB_ASSIGN]: { ok: true }, [GB]: [], [COUNTER]: [], [WEB]: [] };
+	calls.length = 0;
+	fire(nodes[0], 'click', '.btn-assign-confirm', { closest: { data: { row: W0 } }, data: { serial: 'CZ-1' } });
+	const call = lastCall(WEB_ASSIGN);
+	assert(call, 'assign_web_unit_serial was not called');
+	assert(call.args.woo_online_order === 'WOO-ORD-0001' && call.args.row_name === W0
+		&& call.args.serial_no === 'CZ-1' && !('gunbroker_order' in call.args),
+		`wrong arguments: ${JSON.stringify(call.args)}`);
+	assert(!lastCall(ASSIGN), 'the GunBroker method was called for a web order');
+});
+
+check('a web unit not yet written to WooCommerce says so', () => {
+	const { cards } = render({ web: [webUnitRow([unit(W0, { serial: 'CZ-1', unsynced: true })],
+		{ pending_serials: [{ item_code: 'CZ75', serial: 'CZ-1' }] })] });
+	assert(/Not on WooCommerce yet/.test(cards[0]), 'the unsynced badge is missing');
+	assert(!/btn-dispose"\s+disabled/.test(cards[0]), 'an unsynced pick should not hold Dispose back');
 });
 
 check('unit labels and serials are escaped', () => {

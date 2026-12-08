@@ -29,7 +29,7 @@ from html import escape
 
 import frappe
 from frappe import _
-from frappe.utils import cint, flt, get_datetime, parse_addr, split_emails
+from frappe.utils import cint, flt, get_datetime, get_fullname, parse_addr, split_emails
 
 from ffl_core.utils import html_to_plain_text
 from ffl_core.crm import TITLE, gunbroker, installed
@@ -204,17 +204,20 @@ def _subject(doc, user: str | None = None) -> str:
 
 
 def envelope(doc, message) -> dict:
-	"""{"to", "subject", "sender", "in_reply_to", "channel"} of a reply to *message*, as CRM's Reply sets them."""
+	"""{"to", "subject", "sender", "sender_name", "in_reply_to", "channel"} of a reply to *message*, as CRM's
+	Reply sets them. ``sender_name`` is the user's full name, which CRM's composer sends as the From name:
+	without it Frappe names a shared mailbox after whichever Contact holds its address."""
 	user = frappe.session.user
+	name = get_fullname(user)
 	if message.kind == "note":
 		if not doc.get("email"):
 			frappe.throw(_(NO_MAIL), title=_("Nothing to reply to"))
-		return {"to": doc.email, "subject": _subject(doc), "sender": sender_for(user, []), "in_reply_to": None,
-			"channel": "email"}
+		return {"to": doc.email, "subject": _subject(doc), "sender": sender_for(user, []), "sender_name": name,
+			"in_reply_to": None, "channel": "email"}
 	subject = message.subject or ""
 	sender = _address(message.sender)
 	return {"to": sender, "subject": subject if subject.startswith("Re:") else f"Re: {subject}",
-		"sender": sender_for(user, _reply_addresses(message)), "in_reply_to": message.name,
+		"sender": sender_for(user, _reply_addresses(message)), "sender_name": name, "in_reply_to": message.name,
 		"channel": "gunbroker" if sender == gunbroker.SENDER else "email"}
 
 
@@ -561,12 +564,16 @@ def draft(doctype: str, name: str, quote_text: str = "", points: str = "") -> di
 
 
 def buttons(doctype: str, name: str) -> dict:
-	"""{"ready", "insert_price", "draft_ready"}: which of Draft reply and Insert price the page shows, and
-	whether Draft reply has a draft waiting (``crm.arrival_draft.ready_for``)."""
-	from ffl_core.crm import arrival_draft, pos_link_on
+	"""{"ready", "insert_price", "draft_ready", "polish"}: which of Draft reply, Insert price and Fix grammar
+	(``crm.reply_polish``) the page shows, and whether Draft reply has a draft waiting
+	(``crm.arrival_draft.ready_for``)."""
+	from ffl_core.crm import arrival_draft, pos_link_on, reply_polish
 
 	doc = record(doctype, name, "read")
+	polish = reply_polish.ready() and bool(frappe.has_permission(doctype, "write", doc=doc))
 	if doctype == DEAL and cint(doc.get(sell_requests.SELL)):
-		return {"ready": False, "insert_price": False, "draft_ready": False}   # a gun offered to the store: nothing to sell
+		# a gun offered to the store: nothing to sell, but a reply to fix all the same
+		return {"ready": False, "insert_price": False, "draft_ready": False, "polish": polish}
 	shown = ready()
-	return {"ready": shown, "insert_price": pos_link_on(), "draft_ready": shown and arrival_draft.ready_for(doc)}
+	return {"ready": shown, "insert_price": pos_link_on(), "draft_ready": shown and arrival_draft.ready_for(doc),
+		"polish": polish}

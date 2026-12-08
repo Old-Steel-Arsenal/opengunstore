@@ -495,7 +495,11 @@ class TestQueueIgnoresAntiqueSerialRows(FrappeTestCase):
 
 		def _get_value(doctype, name=None, *args, **kwargs):
 			if doctype == "Item":
-				return items.get(name)
+				row = items.get(name)
+				field = args[0] if args else kwargs.get("fieldname")
+				# One field asked by name is answered with that field (none of
+				# these Items is uniform-price, so none gets a unit picker).
+				return row.get(field) if row is not None and isinstance(field, str) else row
 			return real_get_value(doctype, name, *args, **kwargs)
 
 		with patch("frappe.only_for"), \

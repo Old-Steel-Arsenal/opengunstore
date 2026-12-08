@@ -13,7 +13,7 @@ from frappe.utils import add_days, add_to_date, now_datetime, nowdate
 
 from ffl_core import pricing
 from ffl_core.api import crm as api
-from ffl_core.crm import gunbroker, price_insert, reply_draft, setup, wants
+from ffl_core.crm import gunbroker, price_insert, reply_draft, reply_polish, setup, wants
 from ffl_core.crm.inquiries import EVENT_FIELD
 from ffl_core.crm.sell_requests import SELL
 from ffl_core.tests.crm_support import CLERK, CRMTestCase, make_item, product_of, user
@@ -263,6 +263,8 @@ class TestLatestMessage(ReplyCase):
 			out = api.draft_reply("CRM Deal", deal.name)
 		self.assertEqual((out["to"], out["subject"], out["in_reply_to"], out["native_ok"]),
 			("sam@example.com", f"Sam Buyer (#{deal.name})", None, 1))
+		# The fallback dialog sends it as the From name, as CRM's composer does (else the mailbox's Contact).
+		self.assertEqual(out["sender_name"], frappe.utils.get_fullname(frappe.session.user))
 
 	def test_an_inquiry_takes_the_users_own_subject(self):
 		# CRM 16.5: a user's subject format for new mail (Profile › Email Settings), as CRM's composer uses it.
@@ -445,16 +447,16 @@ class TestButtons(ReplyCase):
 
 	def test_which_buttons(self):
 		deal = _deal()
-		with drafting():
+		with drafting(), hooks(reply_polish.READY_HOOK, []):
 			_switch(0)
 			self.assertEqual(api.reply_draft_ready("CRM Deal", deal.name),
-				{"ready": True, "insert_price": False, "draft_ready": False})
+				{"ready": True, "insert_price": False, "draft_ready": False, "polish": False})
 			_switch(1)
 			self.assertEqual(api.reply_draft_ready("CRM Deal", deal.name),
-				{"ready": True, "insert_price": True, "draft_ready": False})
+				{"ready": True, "insert_price": True, "draft_ready": False, "polish": False})
 			sell = _deal(**{SELL: 1})
 			self.assertEqual(api.reply_draft_ready("CRM Deal", sell.name),
-				{"ready": False, "insert_price": False, "draft_ready": False})
+				{"ready": False, "insert_price": False, "draft_ready": False, "polish": False})
 
 
 class TestQuoteMatch(ReplyCase):

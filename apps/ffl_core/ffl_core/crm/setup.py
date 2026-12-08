@@ -69,6 +69,10 @@ INBOX = "Inbox"
 MY_CONVERSATIONS = "My conversations"
 NEW_CUSTOMERS = "New customers"   # an earlier version's shared Leads view
 SIDEBAR_FLAG = "ffl_crm_sidebar_seeded"
+# My conversations: every conversation assigned to me. CRM makes the latest assignee the owner, so a
+# clerk who adds a colleague stops owning it but is still on it. Earlier versions filtered on the owner.
+MINE = {"_assign": ["like", "%@me%"]}
+MINE_BEFORE = {"deal_owner": "@me"}
 DONE_FLAG = "ffl_crm_done_status_seeded"
 WAITING = "awaiting_reply_since"   # CRM's own (16.5): when the customer's unanswered mail came in
 # CRM's own morning email (FCRM Settings › enable_morning_digest, on by default since CRM 16.5): off once
@@ -368,7 +372,7 @@ _REPLY_SCRIPT_TEMPLATE = """class %(cls)s {
 	onLoad() {
 		if (this.doc.__newDocument) return
 		// This page at once: until its answer comes, the composer shows none of the buttons.
-		this.fflDraftOn = this.fflPriceOn = false
+		this.fflDraftOn = this.fflPriceOn = this.fflPolishOn = false
 		this.fflWatchComposer()
 		this.fflRefreshShown().catch((e) => console.warn("[OpenGunstore] reply buttons", e))
 		this.fflLoadMemory()
@@ -511,7 +515,7 @@ _REPLY_SCRIPT_TEMPLATE = """class %(cls)s {
 	fflMessage(e) {
 		return e?.messages?.[0] || e?.message || __("Something went wrong.")
 	}
-	fflComposer() {
+	fflComposer({ quiet = false } = {}) {
 		try {
 			const found = [...window.document.querySelectorAll(".ProseMirror")].filter((el) => {
 				const editor = el.editor
@@ -522,7 +526,33 @@ _REPLY_SCRIPT_TEMPLATE = """class %(cls)s {
 		} catch (e) {
 			// fall through: the dialog takes the draft
 		}
-		console.warn("[OpenGunstore] composer not found")
+		if (!quiet) console.warn("[OpenGunstore] composer not found")
+		return null
+	}
+	async fflOpenReply(name) {
+		// CRM's Reply on that mail (its timeline entry carries the Communication's name as its id; Reply is the
+		// entry's first button). It keeps what is typed above the quote. Off the mail tabs, Emails shows it.
+		let entry = window.document.getElementById(name)
+		if (!entry) {
+			// CRM's tabs switch on mousedown, not click.
+			const tab = [...window.document.querySelectorAll("button[role=tab]")].find((b) => b.textContent.trim() === __("Emails"))
+			tab?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }))
+			entry = await this.fflWaitFor(() => window.document.getElementById(name))
+		}
+		const reply = entry?.querySelector("button")
+		if (!reply) return false
+		reply.click()
+		return true
+	}
+	fflWaitComposer() {
+		return this.fflWaitFor(() => this.fflComposer({ quiet: true }))
+	}
+	async fflWaitFor(find) {
+		for (let i = 0; i < 30; i++) {
+			const found = find()
+			if (found) return found
+			await new Promise((resolve) => setTimeout(resolve, 50))
+		}
 		return null
 	}
 	fflQuoteAt(editor) {
@@ -537,6 +567,7 @@ _REPLY_SCRIPT_TEMPLATE = """class %(cls)s {
 		this.fflDraftOn = !!shown.ready
 		this.fflPriceOn = !!shown.insert_price
 		this.fflDraftReady = !!shown.draft_ready   // one written when the mail arrived: Write with the box empty takes it
+		this.fflPolishOn = !!shown.polish
 		// Insert price stays at the top of the page; Draft reply sits in the composer.
 		const at = this.actions.findIndex((a) => a.fflPrice)
 		if (at > -1) this.actions.splice(at, 1)
@@ -544,14 +575,15 @@ _REPLY_SCRIPT_TEMPLATE = """class %(cls)s {
 		window.fflPlaceComposerButtons?.()
 	}
 	fflWatchComposer() {
-		// Draft reply sits in CRM's mail composer, left of Discard. The composer comes and
+		// Draft reply and Fix grammar sit in CRM's mail composer, left of Discard. The composer comes and
 		// goes, so one observer for the tab's life puts them in each time. They act on the page last opened,
 		// and only while the address bar is still on it.
 		window.fflDraftPage = this
 		const place = () => {
 			let page = window.fflDraftPage
 			if (page && decodeURIComponent(window.location.pathname).split("/").pop() !== page.doc.name) page = null
-			const want = [page?.fflDraftOn && ["draft", page.fflDraftReady ? __("Draft ready") : __("Draft reply"), () => window.fflDraftPage?.fflAskPoints()]].filter(Boolean)
+			const want = [page?.fflDraftOn && ["draft", page.fflDraftReady ? __("Draft ready") : __("Draft reply"), () => window.fflDraftPage?.fflAskPoints()],
+				page?.fflPolishOn && ["polish", __("Fix grammar"), () => window.fflDraftPage?.fflPolish()]].filter(Boolean)
 			const kinds = want.map((w) => w[1]).join("|")
 			window.document.querySelectorAll("[data-ffl-composer]").forEach((b) => { if (b.dataset.fflComposer !== kinds) b.remove() })
 			if (!want.length || !window.document.querySelector(".ProseMirror")) return
@@ -623,8 +655,10 @@ _REPLY_SCRIPT_TEMPLATE = """class %(cls)s {
 				doctype: "%(dt)s", name: this.doc.name, composer: open ? 1 : 0, points,
 				quote_text: quote ? quote.text.replace(/\\s+/g, " ").trim().slice(0, 1000) : "",
 			})
-			const editor = this.fflComposer()
-			if (editor && draft.native_ok) {
+			// A mail needs its own To, subject and thread: CRM's Reply on it sets them in the composer.
+			const placed = draft.native_ok || (draft.in_reply_to && await this.fflOpenReply(draft.in_reply_to))
+			const editor = placed && await this.fflWaitComposer()
+			if (editor) {
 				const at = this.fflQuoteAt(editor)
 				const pos = at ? at.pos : editor.state.doc.content.size
 				editor.chain().insertContentAt(pos, draft.content_html).setTextSelection(pos + 1).focus().scrollIntoView().run()
@@ -655,7 +689,7 @@ _REPLY_SCRIPT_TEMPLATE = """class %(cls)s {
 						await call("frappe.core.doctype.communication.email.make", {
 							recipients: draft.to, cc: "", bcc: "", subject: draft.subject, content: data.content,
 							doctype: "%(dt)s", name: this.doc.name, send_email: 1, sender: draft.sender || undefined,
-							attachments: [], in_reply_to: draft.in_reply_to || undefined,
+							sender_full_name: draft.sender_name || undefined, attachments: [], in_reply_to: draft.in_reply_to || undefined,
 						})
 					} catch (e) {
 						toast.error(this.fflMessage(e))
@@ -667,6 +701,106 @@ _REPLY_SCRIPT_TEMPLATE = """class %(cls)s {
 				{ label: __("Close"), onClick: ({ close }) => close() },
 			],
 		})
+	}
+	fflPolishBlocks(editor) {
+		// What the employee wrote: the top-level nodes above the quote. A paragraph of text and line breaks only is
+		// plain; anything else (a list, a link, bold) is not sent and stays as it is.
+		const out = []
+		let quoted = false
+		editor.state.doc.forEach((node, offset) => {
+			quoted ||= node.type.name === "blockquote"
+			if (quoted) return
+			let plain = node.type.name === "paragraph"
+			let text = ""
+			node.forEach((child) => {
+				if (child.type.name === "hardBreak") text += "\\n"
+				else if (child.isText && !child.marks.length) text += child.text
+				else plain = false
+			})
+			out.push({ pos: offset, size: node.nodeSize, text: plain ? text : node.textContent, plain })
+		})
+		return out
+	}
+	async fflPolish() {
+		if (this.fflPolishing) return
+		const editor = this.fflComposer()
+		if (!editor) return
+		const blocks = this.fflPolishBlocks(editor)
+		if (!blocks.some((b) => b.plain && b.text.trim())) return toast(__("Write the reply first."))
+		this.fflPolishing = true
+		const waiting = toast.loading(__("Checking…"))
+		try {
+			const found = await call("ffl_core.api.crm.polish_reply", { doctype: "%(dt)s", name: this.doc.name,
+				paragraphs: JSON.stringify(blocks.map((b) => ({ text: b.text, plain: b.plain }))) })
+			toast.dismiss(waiting)
+			if (found.changes.length) this.fflPolishDialog(found.changes)
+			else if (!found.dropped) toast.success(__("No changes."))
+			if (found.dropped) toast(__("Corrections that changed a number, price or link were left out."))
+		} catch (e) {
+			toast.dismiss(waiting)
+			toast.error(this.fflMessage(e))
+		} finally {
+			this.fflPolishing = false
+		}
+	}
+	fflWordDiff(before, after) {
+		// Word by word: what goes struck through in red, what comes in green.
+		const a = before.split(/(\\s+)/), b = after.split(/(\\s+)/)
+		const n = a.length, m = b.length
+		const t = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0))
+		for (let i = n - 1; i >= 0; i--) {
+			for (let j = m - 1; j >= 0; j--) t[i][j] = a[i] === b[j] ? t[i + 1][j + 1] + 1 : Math.max(t[i + 1][j], t[i][j + 1])
+		}
+		let i = 0, j = 0, html = ""
+		while (i < n || j < m) {
+			if (i < n && j < m && a[i] === b[j]) {
+				html += this.fflEsc(a[i++]); j++
+			} else if (i < n && (j >= m || t[i + 1][j] >= t[i][j + 1])) {
+				html += "<s class='text-ink-red-4 bg-surface-red-2'>" + this.fflEsc(a[i++]) + "</s>"
+			} else {
+				html += "<span class='text-ink-green-4 bg-surface-green-2'>" + this.fflEsc(b[j++]) + "</span>"
+			}
+		}
+		return html
+	}
+	fflPolishDialog(changes) {
+		const html = changes.map((c) => "<div class='text-ink-gray-8' style='white-space:pre-wrap;margin-bottom:12px'>"
+			+ this.fflWordDiff(c.before, c.after) + "</div>").join("")
+		createDialog({
+			title: __("Fix grammar"),
+			html,
+			actions: [{ label: __("Apply"), variant: "solid", onClick: (close) => {
+				close()
+				this.fflApplyPolish(changes)
+			} }],
+		})
+	}
+	fflApplyPolish(changes) {
+		// The composer open now (it may have been closed or opened anew while the dialog was up). Each paragraph is
+		// replaced only while it still reads as it did when it was sent; the last first, so the places of the
+		// others hold.
+		const editor = this.fflComposer()
+		if (!editor) return toast.error(__("The reply was closed. Run Fix grammar again."))
+		const now = this.fflPolishBlocks(editor)
+		const { schema } = editor.state
+		let tr = editor.state.tr
+		let skipped = 0
+		for (const c of [...changes].sort((x, y) => y.index - x.index)) {
+			const block = now[c.index]
+			if (!block || !block.plain || block.text !== c.before) {
+				skipped++
+				continue
+			}
+			const nodes = []
+			c.after.split("\\n").forEach((line, k) => {
+				if (k && schema.nodes.hardBreak) nodes.push(schema.nodes.hardBreak.create())
+				if (line) nodes.push(schema.text(line))
+			})
+			tr = tr.replaceWith(block.pos + 1, block.pos + block.size - 1, nodes)
+		}
+		editor.view.dispatch(tr)
+		editor.commands.focus()
+		if (skipped) toast.error(__("The reply changed while it was checked. Run Fix grammar again."))
 	}
 	async fflInsertPrice() {
 		try {
@@ -953,6 +1087,7 @@ def ensure(backfill: bool = True) -> dict:
 		_as_administrator(ensure_deal_properties)
 		_as_administrator(ensure_done_status)
 		_as_administrator(ensure_sidebar_views)
+		_as_administrator(ensure_my_conversations_by_assignment)
 		_as_administrator(ensure_display_names)
 		_as_administrator(ensure_deal_name_columns)
 		_as_administrator(ensure_deal_name_filter)
@@ -1174,7 +1309,7 @@ def sidebar_views() -> list[tuple[str, str, str, dict]]:
 	inbox = dict(_inbox_columns(), order_by=waiting,
 		filters={"deal_owner": ["is", "not set"], "communication_status": "Open", "status": ["not in", finished]})
 	mine = dict(_inbox_columns(), order_by=f"communication_status asc,{waiting}",
-		filters={"deal_owner": "@me", "status": ["not in", finished]})
+		filters={**MINE, "status": ["not in", finished]})
 	return [(DEAL, "Deals", INBOX, inbox), (DEAL, "Deals", MY_CONVERSATIONS, mine),
 		(DEAL, "Deals", SELL_VIEW, _sell_view()), (LEAD, "Leads", OTHER_MAIL, _other_mail_view())]
 
@@ -1389,6 +1524,20 @@ def ensure_follow_up_status() -> list[str]:
 		frappe.clear_document_cache(FCRM_SETTINGS, FCRM_SETTINGS)
 	frappe.db.set_global(FOLLOW_UPS_FLAG, "1")
 	return changed
+
+
+def ensure_my_conversations_by_assignment() -> bool:
+	"""The shared My conversations view as earlier versions made it filters on the owner: it filters
+	on the assignment instead. A view a manager changed is left alone. Returns whether it changed."""
+	name = frappe.db.get_value("CRM View Settings", {"dt": DEAL, "label": MY_CONVERSATIONS, "public": 1}, "name")
+	if not name:
+		return False
+	filters = json.loads(frappe.db.get_value("CRM View Settings", name, "filters") or "{}")
+	if {k: v for k, v in filters.items() if k != "status"} != MINE_BEFORE:
+		return False
+	filters.pop("deal_owner")
+	frappe.db.set_value("CRM View Settings", name, "filters", json.dumps({**MINE, **filters}))
+	return True
 
 
 def _ensure_view(doctype: str, route: str, label: str, filters: dict, order_by: str = "modified desc",
