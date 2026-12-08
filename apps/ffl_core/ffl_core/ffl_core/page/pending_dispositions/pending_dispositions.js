@@ -544,7 +544,8 @@ class PendingDispositionsApp {
 			// A web order with no transfer FFL: accessories to the buyer have none to
 			// badge; a gun still waiting on one says so.
 			const webNoFfl = isWeb && !row.destination_ffl;
-			const webOwesFfl = webNoFfl && ((row.pending_serials || []).length > 0 || row.awaiting_serial);
+			const webOwesFfl = webNoFfl && ((row.pending_serials || []).length > 0 || row.awaiting_serial
+				|| (row.assign_units || []).length > 0);
 			const fflBadge = (isDirect || (webNoFfl && !webOwesFfl)) ? ''
 				: webOwesFfl ? `<span class="badge warn">${__('No FFL yet')}</span>`
 				: (row.source === 'gunbroker' && !row.destination_ffl)

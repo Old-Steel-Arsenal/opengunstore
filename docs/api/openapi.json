@@ -29560,7 +29560,7 @@
           "ffl_woo_sync"
         ],
         "summary": "Dispose the firearms on a paid Woo Online Order (web Dispose action).",
-        "description": "No ShipStation push here: the store's own ShipStation WooCommerce\nplugin creates the shipment. Books one submitted \"FFL Transfer\"\ndisposition per not-yet-disposed firearm serial; each disposition's own\non_submit issues the stock-out and enqueues the FastBound push. No\nSales Invoice is created. Idempotent via the {serial, woo_online_order}\nguard.\n\nRefuses an in-store pickup — an order whose receiving FFL is this store's own\nlicence (``FFL Settings.own_ffl_license``). There is no far-end dealer to\ntransfer to; the buyer collects at the counter under a retail 4473, and\nbooking it here would write a disposition to ourselves into the bound book.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Counter roles.\n\nSource: `apps/ffl_woo_sync/ffl_woo_sync/woocommerce/fulfillment.py:657`",
+        "description": "No ShipStation push here: the store's own ShipStation WooCommerce\nplugin creates the shipment. Books one submitted \"FFL Transfer\"\ndisposition per not-yet-disposed firearm serial; each disposition's own\non_submit issues the stock-out and enqueues the FastBound push. No\nSales Invoice is created. Idempotent via the {serial, woo_online_order}\nguard.\n\nRefuses an in-store pickup — an order whose receiving FFL is this store's own\nlicence (``FFL Settings.own_ffl_license``). There is no far-end dealer to\ntransfer to; the buyer collects at the counter under a retail 4473, and\nbooking it here would write a disposition to ourselves into the bound book.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Counter roles.\n\nSource: `apps/ffl_woo_sync/ffl_woo_sync/woocommerce/fulfillment.py:659`",
         "operationId": "ffl_woo_sync.woocommerce.fulfillment.dispose_web_order",
         "responses": {
           "200": {
@@ -29614,7 +29614,7 @@
           "ffl_woo_sync"
         ],
         "summary": "The loose-stock lines of a web order and where in the store each can be taken",
-        "description": "from, for the \"where did these come from?\" step of Dispose.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_woo_sync/ffl_woo_sync/woocommerce/fulfillment.py:610`",
+        "description": "from, for the \"where did these come from?\" step of Dispose.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_woo_sync/ffl_woo_sync/woocommerce/fulfillment.py:612`",
         "operationId": "ffl_woo_sync.woocommerce.fulfillment.get_dispose_stock_lines",
         "responses": {
           "200": {
@@ -29692,7 +29692,7 @@
           "ffl_woo_sync"
         ],
         "summary": "Web-order hold registry for one Item's in-stock serials.",
-        "description": "Serials held by a Woo Online Order still in 'Pending Fulfillment':\nconfirmed_serial (kind=\"woo_assigned\") and stock_hold_serial\n(kind=\"woo_held\"). Drives the 'Pending' pill on the Item form Serial\nNumbers tab.\n\n**Auth (derived from code):** Role-filtered: callers without Roles Sales User / Sales Manager / Stock Manager / System Manager receive an EMPTY result instead of an error.\n\n**Permissions:** Canonical shipping roles (passive read, same gate as reserved_counter_serials). A caller WITHOUT the role gets an empty {} back silently — no error is raised — so an empty result is not proof of \"no holds\".\n\nSource: `apps/ffl_woo_sync/ffl_woo_sync/woocommerce/fulfillment.py:1043`",
+        "description": "Serials held by a Woo Online Order still in 'Pending Fulfillment':\nconfirmed_serial (kind=\"woo_assigned\") and stock_hold_serial\n(kind=\"woo_held\"). Drives the 'Pending' pill on the Item form Serial\nNumbers tab.\n\n**Auth (derived from code):** Role-filtered: callers without Roles Sales User / Sales Manager / Stock Manager / System Manager receive an EMPTY result instead of an error.\n\n**Permissions:** Canonical shipping roles (passive read, same gate as reserved_counter_serials). A caller WITHOUT the role gets an empty {} back silently — no error is raised — so an empty result is not proof of \"no holds\".\n\nSource: `apps/ffl_woo_sync/ffl_woo_sync/woocommerce/fulfillment.py:1045`",
         "operationId": "ffl_woo_sync.woocommerce.fulfillment.reserved_web_serials",
         "responses": {
           "200": {
@@ -30051,7 +30051,7 @@
           "ffl_woo_sync"
         ],
         "summary": "Name the gun that fills one unit of a uniform-price web order.",
-        "description": "Runs the same checks as a serial saved on WooCommerce's Edit Order screen and\nreserves the gun for the order. Naming a different gun swaps them: the new one\nis held before the old one is let go. An empty ``serial_no`` unassigns the\nunit, which makes it an open claim again. The pick is then written to the\nWooCommerce order, with a private note; the customer is not told.\n\nRefused, with nothing changed: a gun of another model (one filed under a\nsister pool must be filed under this listing first), a customer's gun, a gun\nheld by a counter order, GunBroker or another web order's confirmed sale, and\na gun already on the bound book for this order.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Counter roles.\n\nSource: `apps/ffl_woo_sync/ffl_woo_sync/woocommerce/unit_assign.py:128`",
+        "description": "Runs the same checks as a serial saved on WooCommerce's Edit Order screen and\nreserves the gun for the order. Naming a different gun swaps them: the new one\nis held before the old one is let go. An empty ``serial_no`` unassigns the\nunit, which makes it an open claim again. The pick is then written to the\nWooCommerce order, with a private note; the customer is not told.\n\nRefused, with nothing changed: a gun of another model (one filed under a\nsister pool must be filed under this listing first), a customer's gun, a gun\nheld by a counter order, GunBroker or another web order's confirmed sale, and\na gun already on the bound book for this order.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Counter roles.\n\nSource: `apps/ffl_woo_sync/ffl_woo_sync/woocommerce/unit_assign.py:134`",
         "operationId": "ffl_woo_sync.woocommerce.unit_assign.assign_web_unit_serial",
         "responses": {
           "200": {
@@ -30226,7 +30226,7 @@
           "webhooks"
         ],
         "summary": "Single WooCommerce webhook entry point (guest, HMAC-verified).",
-        "description": "**Auth (derived from code):** Guest — no session; the endpoint verifies the caller itself (HMAC signature, HTTP Basic credentials or a one-time token).\n\n**Payload:** WooCommerce's webhook JSON body; the X-WC-Webhook-Topic header selects the handler (order.created/updated, product.*, ...). The X-WC-Webhook-Signature header must carry a valid HMAC over the raw body (secret configured in Woo Sync Settings).\n\nSource: `apps/ffl_woo_sync/ffl_woo_sync/woocommerce/webhook.py:3077`",
+        "description": "**Auth (derived from code):** Guest — no session; the endpoint verifies the caller itself (HMAC signature, HTTP Basic credentials or a one-time token).\n\n**Payload:** WooCommerce's webhook JSON body; the X-WC-Webhook-Topic header selects the handler (order.created/updated, product.*, ...). The X-WC-Webhook-Signature header must carry a valid HMAC over the raw body (secret configured in Woo Sync Settings).\n\nSource: `apps/ffl_woo_sync/ffl_woo_sync/woocommerce/webhook.py:3076`",
         "operationId": "ffl_woo_sync.woocommerce.webhook.woo_event",
         "responses": {
           "200": {

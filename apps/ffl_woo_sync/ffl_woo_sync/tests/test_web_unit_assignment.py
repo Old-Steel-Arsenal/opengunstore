@@ -132,6 +132,23 @@ class NamingAGun(UnitAssignCase):
 
 
 class RefusalsChangeNothing(UnitAssignCase):
+	def test_one_gun_cannot_fill_two_units_of_the_order(self):
+		gun = self.sn(1)
+		order = _order(units=2)
+		self.assign(order, gun, 0)
+		with self.assertRaises(frappe.ValidationError):
+			self.assign(order, gun, 1)
+		self.assertFalse(_row(order.name, 1).confirmed_serial)
+
+	def test_the_refusal_does_not_promise_a_woocommerce_retry(self):
+		gun = self.sn(1)
+		theirs = _order(confirmed_serial=gun)
+		frappe.db.set_value("Serial No", gun, {"woo_reserved": 1, "woo_order": theirs.name},
+			update_modified=False)
+		with self.assertRaises(frappe.ValidationError) as caught:
+			self.assign(_order(), gun)
+		self.assertNotIn("re-applies", str(caught.exception))
+
 	def test_a_gun_another_web_order_confirmed_is_refused(self):
 		gun = self.sn(1)
 		theirs = _order(confirmed_serial=gun)
@@ -175,6 +192,18 @@ class TheCard(UnitAssignCase):
 		self.assertEqual(second[0]["suggested"], new)
 		self.assertEqual([p["serial"] for p in picks[UNIFORM] if p["serial"] in mine], mine)
 
+	def test_the_placeholder_held_for_the_unit_is_its_suggestion(self):
+		hold = self.sn(1)
+		order = _order(stock_hold_serial=hold)
+		frappe.db.set_value("Serial No", hold, {"woo_reserved": 1, "woo_order": order.name},
+			update_modified=False)
+		units, picks = unit_assign.assign_units(frappe.get_doc("Woo Online Order", order.name),
+			SuggestionPool())
+		self.assertEqual(units[0]["suggested"], hold)
+		self.assertEqual(picks[UNIFORM][0]["serial"], hold)
+		self.assign(order, hold)
+		self.assertEqual(_held_by(hold), order.name)
+
 	def test_a_per_gun_listing_has_no_unit_rows(self):
 		units, _ = unit_assign.assign_units(_order(item=PER_GUN), SuggestionPool())
 		self.assertEqual(units, [])
@@ -209,6 +238,15 @@ class LastEditWins(UnitAssignCase):
 		self.assertEqual(_row(order.name).confirmed_serial, typed)
 		self.assertEqual(_held_by(picked), "")
 
+	def test_an_old_woocommerce_value_does_not_undo_an_unassign(self):
+		typed = self.sn(1)
+		order = _order()
+		self._apply(order.name, typed)
+		self.assign(order, "")
+		self._apply(order.name, typed)
+		self.assertFalse(_row(order.name).confirmed_serial)
+		self.assertEqual(_held_by(typed), "")
+
 	def test_a_refused_value_is_still_retried(self):
 		gun = self.sn(1)
 		other = _order(confirmed_serial=gun)
@@ -229,7 +267,7 @@ class WriteBack(UnitAssignCase):
 		order = _order(units=2)
 		self.assign(order, gun, 1)
 		with patch("ffl_woo_sync.woocommerce.client.WooCommerceClient.from_settings") as client:
-			self.assertTrue(unit_assign.push_unit_serials(order.name, by="Clerk"))
+			self.assertEqual(unit_assign.push_unit_serials(order.name, by="Clerk"), unit_assign.WRITTEN)
 		method, path = client.return_value._request.call_args.args
 		kwargs = client.return_value._request.call_args.kwargs
 		self.assertEqual((method, path), ("PUT", f"orders/{order.woo_order_id}/serials"))
@@ -245,8 +283,54 @@ class WriteBack(UnitAssignCase):
 		self.assign(order, gun)
 		with patch("ffl_woo_sync.woocommerce.client.WooCommerceClient.from_settings") as client:
 			client.return_value._request.side_effect = WooCommerceError("404", status_code=404)
-			self.assertFalse(unit_assign.push_unit_serials(order.name))
+			self.assertEqual(unit_assign.push_unit_serials(order.name), unit_assign.NO_ROUTE)
 		self.assertEqual(_row(order.name).woo_serial_unsynced, 1)
+
+	def test_a_pick_made_while_a_write_was_out_stays_marked(self):
+		first, second = self.sn(1), self.sn(2)
+		order = _order()
+		self.assign(order, first)
+
+		def _meanwhile(*args, **kwargs):
+			self.assign(order, second)  # staff change the gun while the PUT is out
+
+		with patch("ffl_woo_sync.woocommerce.client.WooCommerceClient.from_settings") as client:
+			client.return_value._request.side_effect = _meanwhile
+			unit_assign.push_unit_serials(order.name)
+		row = _row(order.name)
+		self.assertEqual((row.confirmed_serial, row.woo_serial_unsynced), (second, 1))
+
+	def test_a_pick_disposed_straight_away_is_still_written(self):
+		gun = self.sn(1)
+		order = _order()
+		self.assign(order, gun)
+		frappe.db.set_value("Woo Online Order", order.name, "order_status", "Transferred")
+		with patch("ffl_woo_sync.woocommerce.client.WooCommerceClient.from_settings") as client:
+			self.assertEqual(unit_assign.push_unit_serials(order.name), unit_assign.WRITTEN)
+		client.return_value._request.assert_called_once()
+
+	def test_the_sweep_asks_a_store_without_the_route_once_per_run(self):
+		orders = []
+		for n in (1, 2):
+			order = _order()
+			self.assign(order, self.sn(n))
+			orders.append(order.name)
+		with patch("ffl_woo_sync.woocommerce.tasks._site_sync_enabled", return_value=True), \
+				patch("ffl_woo_sync.woocommerce.client.WooCommerceClient.from_settings") as client, \
+				patch.object(unit_assign, "safe_commit"):
+			client.return_value._request.side_effect = WooCommerceError("404", status_code=404)
+			out = unit_assign.push_unsynced_unit_serials()
+		self.assertEqual(client.return_value._request.call_count, 1)
+		self.assertEqual(out[unit_assign.NO_ROUTE], 1)
+		self.assertGreaterEqual(out["skipped"], 1)
+
+	def test_the_sweep_skips_a_store_that_is_switched_off(self):
+		order = _order()
+		self.assign(order, self.sn(1))
+		with patch("ffl_woo_sync.woocommerce.tasks._site_sync_enabled", return_value=False), \
+				patch("ffl_woo_sync.woocommerce.client.WooCommerceClient.from_settings") as client:
+			unit_assign.push_unsynced_unit_serials()
+		client.return_value._request.assert_not_called()
 
 	def test_an_unassign_clears_the_unit_on_woocommerce(self):
 		gun = self.sn(1)

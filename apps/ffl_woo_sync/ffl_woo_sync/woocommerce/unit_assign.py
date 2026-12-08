@@ -18,7 +18,7 @@ Two rules keep the two sides from fighting:
   item meta only — wc/v3's PUT with line items would recalculate the order's
   taxes). A WooCommerce value is applied only when it differs from the last one
   read for that unit (``woo_serial_seen``), so an older value still on the order
-  never undoes a newer POS pick. A write that fails is retried by the 2-hourly
+  never undoes a newer POS pick. A write that fails is retried by the hourly
   sweep; until then the card says the order does not have it yet.
 """
 
@@ -72,13 +72,19 @@ def assign_units(order, pool: SuggestionPool) -> tuple[list[dict], dict]:
 	for r in order.serials or []:
 		of_line[r.woo_line_id or ""] = of_line.get(r.woo_line_id or "", 0) + 1
 	names: dict[str, str] = {}
+	holds: dict[str, list[str]] = {}
 	units: list[dict] = []
 	for r in rows:
 		item_code = r.item_code
 		if item_code not in names:
 			names[item_code] = frappe.db.get_value("Item", item_code, "item_name") or item_code
 		serial = (r.confirmed_serial or "").strip()
-		suggested = "" if serial else pool.take(item_code)
+		# The last free gun is already held for this unit as a placeholder, so the
+		# pool (free guns only) cannot offer it: it is this unit's suggestion.
+		hold = "" if serial else (r.stock_hold_serial or "").strip()
+		suggested = hold or ("" if serial else pool.take(item_code))
+		if hold:
+			holds.setdefault(item_code, []).append(hold)
 		units.append({
 			"row": unit_key(r),
 			"item_code": item_code,
@@ -93,8 +99,8 @@ def assign_units(order, pool: SuggestionPool) -> tuple[list[dict], dict]:
 			"error": "" if serial else (r.reservation_error or "").strip(),
 			"unsynced": bool(cint(r.get("woo_serial_unsynced"))),
 		})
-	candidates = {code: pool.candidates(code)
-		for code in dict.fromkeys(u["item_code"] for u in units)}
+	candidates = {code: [{"serial": h, "label": pool.label(code, h)} for h in holds.get(code, [])]
+		+ pool.candidates(code) for code in dict.fromkeys(u["item_code"] for u in units)}
 	return units, candidates
 
 
@@ -172,6 +178,10 @@ def assign_web_unit_serial(woo_online_order: str, row_name: str, serial_no: str 
 			if serial == current and not (unit.reservation_error or "").strip():
 				return {"ok": True, "serial": serial}
 			_refuse_if_already_booked(order, current)
+			for other in order.serials or []:
+				if other.name != unit.name and (other.confirmed_serial or "").strip() == serial:
+					frappe.throw(_("{0} is already assigned to another unit of {1}.").format(
+						serial, order.name), title=_("Already Assigned"))
 			# A gun filed under a sister pool is re-filed by a background job that
 			# then re-reads the serial from WooCommerce, which would not have this
 			# pick yet. GunBroker's card asks for the same step first.
@@ -186,7 +196,7 @@ def assign_web_unit_serial(woo_online_order: str, row_name: str, serial_no: str 
 			if error and (unit.confirmed_serial or "").strip() != serial:
 				# A refusal recorded on the row (and a note queued for WooCommerce):
 				# the throw rolls both back, so nothing changes but the message.
-				frappe.throw(error, title=_("Cannot Assign"))
+				frappe.throw(_for_the_card(error), title=_("Cannot Assign"))
 		unit.woo_serial_unsynced = 1
 		order.flags.ignore_permissions = True
 		order.save()
@@ -198,65 +208,112 @@ def assign_web_unit_serial(woo_online_order: str, row_name: str, serial_no: str 
 	return {"ok": True, "serial": (unit.confirmed_serial or "").strip()}
 
 
+# The webhook's reasons end with what happens on WooCommerce's side; a refusal
+# on the card changes nothing, so nothing re-applies it there.
+_WOO_ONLY_TAILS = (
+	" Once that order lets the gun go, POS re-applies this serial on its own — no "
+	"need to re-enter it here.",
+	" — if that is the gun, correct the serial on the WooCommerce order and it will "
+	"re-sync automatically.",
+)
+
+
+def _for_the_card(reason: str) -> str:
+	for tail in _WOO_ONLY_TAILS:
+		reason = reason.replace(tail, "." if tail.startswith(" —") else "")
+	return reason
+
+
 def _user_name() -> str:
 	user = frappe.session.user
 	return frappe.db.get_value("User", user, "full_name") or user
 
 
-def push_unit_serials(woo_online_order: str, by: str = "") -> bool:
-	"""Write every unit of the order picked on the POS and not yet on WooCommerce
-	to the order. True when there was nothing left to write.
+# What push_unit_serials did, for the sweep.
+WRITTEN, NOTHING, NO_ROUTE, FAILED = "written", "nothing", "no_route", "failed"
 
-	The whole line's units go in one request, each by its index, so a unit typed
-	on WooCommerce in the meantime is left alone. A refusal or an outage leaves
-	the flag set for the next sweep; a plugin too old to have the route is logged
-	once per order, not per try.
+# A disposed order still gets its serial: staff often press Dispose seconds
+# after the pick, before the write-back job runs.
+_PUSHABLE_STATUSES = ("Pending Fulfillment", "Transferred")
+
+
+def push_unit_serials(woo_online_order: str, by: str = "") -> str:
+	"""Write every unit of the order picked on the POS and not yet on WooCommerce
+	to the order.
+
+	Each unit goes by its line and index, so a unit typed on WooCommerce in the
+	meantime is left alone. A unit is marked written only if it still holds the
+	serial that was sent: a pick made while the request was out stays marked and
+	goes with the next job. A refusal or an outage leaves the mark for the hourly
+	sweep; a store whose plugin has no write-back route yet (404) is not logged,
+	the card's "Not on WooCommerce yet" says it.
+
+	Returns:
+	    One of WRITTEN, NOTHING, NO_ROUTE, FAILED.
 	"""
 	from ffl_woo_sync.woocommerce.client import WooCommerceClient, WooCommerceError
 
 	order = frappe.get_doc(ORDER_DOCTYPE, woo_online_order)
-	if (order.order_status or "") != "Pending Fulfillment":
-		return True
+	if (order.order_status or "") not in _PUSHABLE_STATUSES:
+		return NOTHING
 	rows = [r for r in (order.serials or []) if cint(r.get("woo_serial_unsynced"))]
 	if not rows:
-		return True
+		return NOTHING
+	sent = {r.name: (r.confirmed_serial or "").strip() for r in rows}
 	units = [{"item_id": cint(r.woo_line_id), "index": cint(r.unit_index),
-		"serial": (r.confirmed_serial or "").strip()} for r in rows]
+		"serial": sent[r.name]} for r in rows]
 	try:
 		WooCommerceClient.from_settings(order.site or "retail")._request(
 			"PUT", f"orders/{order.woo_order_id}/serials", namespace=WOO_ROUTE_NAMESPACE,
 			json={"units": units, "by": by})
 	except WooCommerceError as exc:
-		if getattr(exc, "status_code", None) != _ROUTE_MISSING:
-			frappe.log_error(title=f"Web order serial write-back failed: {order.name}",
-				message=str(exc))
-		return False
-	for r in rows:
-		frappe.db.set_value(SERIAL_DOCTYPE, r.name, {
-			"woo_serial_unsynced": 0,
-			"woo_serial_seen": (r.confirmed_serial or "").strip(),
-		}, update_modified=False)
-	return True
+		if getattr(exc, "status_code", None) == _ROUTE_MISSING:
+			return NO_ROUTE
+		frappe.log_error(title=f"Web order serial write-back failed: {order.name}",
+			message=str(exc))
+		return FAILED
+	for name, serial in sent.items():
+		frappe.db.sql(
+			"""UPDATE `tabWoo Online Order Serial`
+			SET woo_serial_unsynced = 0, woo_serial_seen = %(serial)s
+			WHERE name = %(name)s AND IFNULL(confirmed_serial, '') = %(serial)s""",
+			{"name": name, "serial": serial})
+	return WRITTEN
 
 
 def push_unsynced_unit_serials() -> dict:
 	"""Retry the write-backs that did not land (an outage, or the storefront
-	plugin not yet updated). Oldest orders first, bounded per run."""
-	names = frappe.db.sql(
-		"""SELECT DISTINCT o.name FROM `tabWoo Online Order` o
+	plugin not yet updated). Oldest orders first, bounded per run; a store that
+	is switched off is skipped, and a store without the route is asked once per
+	run, so its backlog does not hold up another store's."""
+	from ffl_woo_sync.woocommerce.tasks import _site_sync_enabled
+
+	rows = frappe.db.sql(
+		"""SELECT DISTINCT o.name, o.site, o.creation FROM `tabWoo Online Order` o
 		JOIN `tabWoo Online Order Serial` s ON s.parent = o.name AND s.parenttype = %s
-		WHERE o.order_status = 'Pending Fulfillment' AND s.woo_serial_unsynced = 1
-		ORDER BY o.creation ASC LIMIT %s""",
-		(ORDER_DOCTYPE, _SWEEP_LIMIT), pluck=True)
-	out = {"written": 0, "pending": 0}
-	for name in names:
+		WHERE o.order_status IN %s AND s.woo_serial_unsynced = 1
+		ORDER BY o.creation ASC""",
+		(ORDER_DOCTYPE, _PUSHABLE_STATUSES), as_dict=True)
+	out = {WRITTEN: 0, NOTHING: 0, NO_ROUTE: 0, FAILED: 0, "skipped": 0}
+	usable: dict[str, bool] = {}
+	tried = 0
+	for row in rows:
+		site = row.site or "retail"
+		if site not in usable:
+			usable[site] = _site_sync_enabled(site)
+		if not usable[site] or tried >= _SWEEP_LIMIT:
+			out["skipped"] += 1
+			continue
+		tried += 1
 		try:
-			ok = push_unit_serials(name)
+			result = push_unit_serials(row.name)
 		except Exception:  # noqa: BLE001 — one order must not strand the rest
 			frappe.db.rollback()
-			frappe.log_error(title=f"Web order serial write-back failed: {name}",
+			frappe.log_error(title=f"Web order serial write-back failed: {row.name}",
 				message=frappe.get_traceback())
-			ok = False
+			result = FAILED
 		safe_commit()  # one order per transaction
-		out["written" if ok else "pending"] += 1
+		out[result] += 1
+		if result == NO_ROUTE:
+			usable[site] = False
 	return out

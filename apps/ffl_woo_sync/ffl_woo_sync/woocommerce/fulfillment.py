@@ -348,9 +348,11 @@ def list_pending_web_orders() -> list[dict]:
 	# read walks off the end of their sequence.
 	pickup_names = {o.name for o in orders if is_own_license(o.ffl_license or "")}
 	pickup_map = open_drafts_for_orders(sorted(pickup_names))
-	# One pool for the whole page, oldest order first: two cards are not offered
-	# the same rifle, and the order that has waited longest gets the gun that has
-	# been on the shelf longest (the GunBroker card does the same).
+	# One pool for the web cards, oldest order first: two web cards are not
+	# offered the same rifle, and the order that has waited longest gets the gun
+	# that has been on the shelf longest. GunBroker's cards draw on their own pool
+	# (lazy: a model sold on both channels can be suggested to one card of each;
+	# the server refuses the second Confirm, and one shared pool is the upgrade).
 	pool = SuggestionPool()
 	out: list[dict] = []
 	for o in orders:
