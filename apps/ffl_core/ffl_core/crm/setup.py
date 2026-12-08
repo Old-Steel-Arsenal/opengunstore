@@ -511,7 +511,7 @@ _REPLY_SCRIPT_TEMPLATE = """class %(cls)s {
 	fflMessage(e) {
 		return e?.messages?.[0] || e?.message || __("Something went wrong.")
 	}
-	fflComposer() {
+	fflComposer({ quiet = false } = {}) {
 		try {
 			const found = [...window.document.querySelectorAll(".ProseMirror")].filter((el) => {
 				const editor = el.editor
@@ -522,7 +522,32 @@ _REPLY_SCRIPT_TEMPLATE = """class %(cls)s {
 		} catch (e) {
 			// fall through: the dialog takes the draft
 		}
-		console.warn("[OpenGunstore] composer not found")
+		if (!quiet) console.warn("[OpenGunstore] composer not found")
+		return null
+	}
+	async fflOpenReply(name) {
+		// CRM's Reply on that mail (its timeline entry carries the Communication's name as its id; Reply is the
+		// entry's first button). It keeps what is typed above the quote. Off the mail tabs, Emails shows it.
+		let entry = window.document.getElementById(name)
+		if (!entry) {
+			const tab = [...window.document.querySelectorAll("button")].find((b) => b.textContent.trim() === __("Emails"))
+			tab?.click()
+			entry = await this.fflWaitFor(() => window.document.getElementById(name))
+		}
+		const reply = entry?.querySelector("button")
+		if (!reply) return false
+		reply.click()
+		return true
+	}
+	fflWaitComposer() {
+		return this.fflWaitFor(() => this.fflComposer({ quiet: true }))
+	}
+	async fflWaitFor(find) {
+		for (let i = 0; i < 30; i++) {
+			const found = find()
+			if (found) return found
+			await new Promise((resolve) => setTimeout(resolve, 50))
+		}
 		return null
 	}
 	fflQuoteAt(editor) {
@@ -623,8 +648,10 @@ _REPLY_SCRIPT_TEMPLATE = """class %(cls)s {
 				doctype: "%(dt)s", name: this.doc.name, composer: open ? 1 : 0, points,
 				quote_text: quote ? quote.text.replace(/\\s+/g, " ").trim().slice(0, 1000) : "",
 			})
-			const editor = this.fflComposer()
-			if (editor && draft.native_ok) {
+			// A mail needs its own To, subject and thread: CRM's Reply on it sets them in the composer.
+			const placed = draft.native_ok || (draft.in_reply_to && await this.fflOpenReply(draft.in_reply_to))
+			const editor = placed && await this.fflWaitComposer()
+			if (editor) {
 				const at = this.fflQuoteAt(editor)
 				const pos = at ? at.pos : editor.state.doc.content.size
 				editor.chain().insertContentAt(pos, draft.content_html).setTextSelection(pos + 1).focus().scrollIntoView().run()
