@@ -17,7 +17,7 @@ from ffl_core.marketing.contacts import (BOUNCED, CLICKED, NOT_SUBSCRIBED, OPENE
 from ffl_core.marketing.mailer import MARKETING, send
 from ffl_core.marketing.signing import CLICK, contact_token, email_of, sign
 from ffl_core.marketing.unsubscribe import unsubscribe
-from ffl_core.tests.marketing_mail_support import MailTestCase, contact
+from ffl_core.tests.marketing_mail_support import MailTestCase, contact, locks_queued_mail, queue_rows, refused
 from ffl_core.tests.marketing_support import address, events_of, status_of
 
 ASK = "Stop marketing emails from"
@@ -170,17 +170,32 @@ class TestUnsubscribePage(MailTestCase):
 		self.assertEqual(frappe.parse_json(event.detail)["via"], "legacy_email")
 		self.assertTrue(frappe.db.exists("Email Unsubscribe", {"email": email, "reference_name": email, "global_unsubscribe": 0}))
 
-	def test_a_typed_address_with_no_contact_gets_the_same_page_and_makes_no_contact(self):
+	def test_a_typed_address_with_no_contact_gets_the_same_page_and_is_put_on_file_unsubscribed(self):
 		known, unknown = contact(SUBSCRIBED), address("nobody")
 		legacy = frappe.generate_hash(length=32)
-		contacts_before = frappe.db.count("Marketing Contact")
 		for_known = self._page("POST", {"legacy": legacy, "email": known})
-		for_unknown = self._page("POST", {"legacy": legacy, "email": unknown})
+		for_unknown = self._page("POST", {"legacy": legacy, "email": f" {unknown.upper()} "})
 		self.assertIn(DONE, for_unknown)
-		self.assertEqual(for_unknown, for_known, "the page does not say whether the address is on file")
-		self.assertFalse(frappe.db.exists("Marketing Contact", unknown))
-		self.assertEqual(frappe.db.count("Marketing Contact"), contacts_before)
-		self.assertEqual(frappe.db.count("Marketing Event", {"contact": unknown}), 0)
+		self.assertEqual(for_unknown, for_known, "the page does not say whether the address was on file")
+		made = frappe.db.get_value("Marketing Contact", unknown, ["status", "source", "consent_at"], as_dict=True)
+		self.assertEqual((made.status, made.source, made.consent_at), (UNSUBSCRIBED, "web", None))
+		(event,) = events_of(unknown)
+		self.assertEqual((event.kind, frappe.parse_json(event.detail)["via"]), (UNSUBSCRIBED, "legacy_email"))
+		self.assertTrue(frappe.db.exists("Email Unsubscribe", {"email": unknown, "reference_name": unknown, "global_unsubscribe": 0}))
+
+	def test_an_address_unsubscribed_before_it_was_on_file_is_not_subscribed_by_the_website_later(self):
+		from ffl_core.marketing import events
+
+		unknown = address("nobody")
+		self._page("POST", {"legacy": frappe.generate_hash(length=32), "email": unknown})
+		out = events.receive([{"id": f"evt-{frappe.generate_hash(length=8)}", "type": "contact.subscribed",
+			"occurred_at": "2026-12-01T10:00:00Z", "data": {"email": unknown, "source": "footer", "tags": ["new-arrivals"]}}])
+		self.assertEqual((len(out["accepted"]), out["rejected"]), (1, []))
+		self.assertEqual(status_of(unknown), UNSUBSCRIBED, "the form is on record and does not undo the unsubscribe")
+		self.assertEqual([e.kind for e in events_of(unknown)], [UNSUBSCRIBED, "Skipped"])
+		self.assertEqual(frappe.db.get_value("Marketing Contact", unknown, "_user_tags") or "", "")
+		self.assertFalse(send(unknown, "test", "Hello", "test", {"sent_by": "t", "link": "https://e.example/"},
+			category=MARKETING, campaign="c1"))
 
 	def test_text_that_is_not_an_address_gets_the_form_again(self):
 		email = contact(SUBSCRIBED)
@@ -345,3 +360,114 @@ class TestClick(MailTestCase):
 		self.assertTrue(follow(self.URL).startswith(frappe.utils.get_url(track.CLICK_PATH)))
 		self.assertEqual(follow("mailto:shop@example.com"), "mailto:shop@example.com")
 		self.assertEqual(track.tracker(self.email, "c1", clicks=False)(self.URL), self.URL)
+
+
+class TestCampaignOnTheLink(MailTestCase):
+	"""An unsubscribe link says which mail it was in (``&c=``); a link without it (every mail sent before)
+	works as it always did."""
+
+	def _page(self, method: str, form: dict) -> str:
+		with self.web_request(method, "/unsubscribe", form):
+			return get_response_content("/unsubscribe")
+
+	def _sent(self, campaign: str = "spring-sale") -> str:
+		email = contact(SUBSCRIBED)
+		self.assertTrue(send(email, "news", "Hello", "test", {"sent_by": "t", "link": "https://e.example/"},
+			category=MARKETING, campaign=campaign))
+		frappe.db.set_value("Email Queue", {"reference_name": email}, "status", "Sent")   # it went out
+		return email
+
+	def test_the_link_names_its_campaign_and_the_token_is_the_same_as_ever(self):
+		email = address()
+		with_campaign = urlsplit(unsubscribe_page.url(email, "spring-sale"))
+		self.assertEqual(parse_qs(with_campaign.query), {"t": [contact_token(email)], "c": ["spring-sale"]})
+		self.assertEqual(parse_qs(urlsplit(unsubscribe_page.url(email)).query), {"t": [contact_token(email)]})
+		odd = unsubscribe_page.url(email, "test:1:a b&c=d")
+		self.assertEqual(parse_qs(urlsplit(odd).query)["c"], ["test:1:a b&c=d"])
+
+	def test_an_unsubscribe_from_a_campaigns_link_is_that_campaigns(self):
+		for how, extra in (("page", {"reason": "too_many"}), ("one_click", {"List-Unsubscribe": "One-Click"})):
+			with self.subTest(how=how):
+				email = self._sent()
+				html = self._page("GET", {"t": contact_token(email), "c": "spring-sale"})
+				self.assertIn('name="c" value="spring-sale"', html)
+				self.assertEqual(status_of(email), SUBSCRIBED)
+				self._page("POST", {"t": contact_token(email), "c": "spring-sale", **extra})
+				(event,) = events_of(email, UNSUBSCRIBED)
+				self.assertEqual((status_of(email), event.campaign, frappe.parse_json(event.detail)["via"]), (UNSUBSCRIBED, "spring-sale", how))
+				self.assertEqual(frappe.db.get_value("Marketing Event", {"contact": email, "kind": UNSUBSCRIBED}, "mail"), "news")
+
+	def test_a_link_from_before_campaigns_were_on_it_still_unsubscribes(self):
+		email = self._sent()
+		old_link = f"/unsubscribe?t={contact_token(email)}"
+		self.assertEqual(urlsplit(old_link).query, urlsplit(unsubscribe_page.url(email)).query, "the token did not change")
+		self.assertIn(ASK, self._page("GET", {"t": contact_token(email)}))
+		self.assertIn(DONE, self._page("POST", {"t": contact_token(email), "List-Unsubscribe": "One-Click"}))
+		(event,) = events_of(email, UNSUBSCRIBED)
+		self.assertEqual((status_of(email), event.campaign), (UNSUBSCRIBED, None))
+
+	def test_a_campaign_the_address_was_never_sent_is_not_taken_from_the_link(self):
+		for claimed in ("summer-sale", "x" * 500, "", "sent:spring-sale", "<script>"):
+			with self.subTest(claimed=claimed):
+				email = self._sent()
+				self.assertIn(DONE, self._page("POST", {"t": contact_token(email), "c": claimed}))
+				(event,) = events_of(email, UNSUBSCRIBED)
+				self.assertEqual((status_of(email), event.campaign), (UNSUBSCRIBED, None))
+
+	def test_the_campaign_is_never_echoed_unescaped(self):
+		email = contact(SUBSCRIBED)
+		html = self._page("GET", {"t": contact_token(email), "c": '"><script>alert(1)</script>'})
+		self.assertNotIn("<script>alert", html)
+
+
+class TestAgainstAMailBeingQueued(MailTestCase):
+	"""An unsubscribe waits for a mail being queued to (or sent to) the same contact, and the database
+	then refuses it: what it locked changed after its transaction began. The page does it again from
+	the start. (Two real processes cannot run in a test's transaction; the refusal is the database's.)"""
+
+	def _queued(self) -> str:
+		email = contact(SUBSCRIBED)
+		self.assertTrue(send(email, "news", "Hello", "test", {"sent_by": "t", "link": "https://e.example/"},
+			category=MARKETING, campaign="spring-sale"))
+		return email
+
+	def test_the_page_unsubscribes_all_the_same(self):
+		for form in ({"List-Unsubscribe": "One-Click"}, {"reason": "too_many"}):
+			with self.subTest(form=form):
+				email = self._queued()
+				frappe.db.savepoint("request")
+				with refused("frappe.db.get_values", locks_queued_mail, back_to="request") as rolled_back:
+					out = unsubscribe_page.page({"t": contact_token(email), "c": "spring-sale", **form}, "POST")
+				self.assertEqual((out, rolled_back.call_count), ({"state": "done"}, 1))
+				self.assertEqual((status_of(email), queue_rows(email)), (UNSUBSCRIBED, []))
+				self.assertEqual([e.campaign for e in events_of(email, UNSUBSCRIBED)], ["spring-sale"], "once, not once a try")
+				self.assertTrue(frappe.db.exists("Email Unsubscribe", {"email": email, "reference_name": email}))
+
+	def test_an_address_typed_on_an_old_link_is_put_on_file_all_the_same(self):
+		typed = address("typed")
+		frappe.db.savepoint("request")
+		with refused("frappe.db.get_values", locks_queued_mail, back_to="request") as rolled_back:
+			out = unsubscribe_page.page({"legacy": "a" * 32, "email": typed}, "POST")
+		self.assertEqual((out, rolled_back.call_count, status_of(typed)), ({"state": "done"}, 1, UNSUBSCRIBED))
+
+	def test_it_gives_up_with_the_error_rather_than_say_done(self):
+		email = self._queued()
+		frappe.db.savepoint("request")
+		with refused("frappe.db.get_values", locks_queued_mail, back_to="request", times=contacts.ATTEMPTS) as rolled_back, \
+				self.assertRaises(frappe.QueryDeadlockError):
+			unsubscribe_page.page({"t": contact_token(email)}, "POST")
+		self.assertEqual(rolled_back.call_count, contacts.ATTEMPTS)
+		self.assertEqual((status_of(email), len(queue_rows(email)), events_of(email, UNSUBSCRIBED)), (SUBSCRIBED, 1, []))
+
+	def test_the_staff_unsubscribe_and_the_feedback_endpoint_do_it_again_too(self):
+		import inspect
+
+		from ffl_core.api import marketing as api
+		from ffl_core.marketing.providers import ses
+
+		email = self._queued()
+		frappe.db.savepoint("request")
+		with refused("frappe.db.get_values", locks_queued_mail, back_to="request") as rolled_back:
+			out = api.unsubscribe(email, "Asked at the counter")
+		self.assertEqual((out["changed"], out["status"], rolled_back.call_count, queue_rows(email)), (True, UNSUBSCRIBED, 1, []))
+		self.assertIn("return retried(handle, ", inspect.getsource(ses.notify))

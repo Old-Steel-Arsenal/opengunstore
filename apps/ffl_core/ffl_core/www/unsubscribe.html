@@ -25,6 +25,7 @@
 	<p>Stop marketing emails from {{ (store_name or "this store") | e }}.</p>
 	<form method="post">
 		{% if t %}<input type="hidden" name="t" value="{{ t | e }}">{% endif %}
+		{% if c %}<input type="hidden" name="c" value="{{ c | e }}">{% endif %}
 		{% if legacy %}<input type="hidden" name="legacy" value="{{ legacy | e }}">{% endif %}
 		{% if csrf_token %}<input type="hidden" name="csrf_token" value="{{ csrf_token | e }}">{% endif %}
 		<label for="reason">Reason (optional)</label>

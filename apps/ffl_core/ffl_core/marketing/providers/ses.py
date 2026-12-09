@@ -17,6 +17,16 @@ Then, by ``Type``:
 
 A message is processed once: its events are keyed ``sns:<MessageId>:<email>``, and a status already
 reached does not move again, so SNS retrying a delivery changes nothing.
+
+Which campaign a bounce or complaint answers: SES event publishing hands back the message tags the mail
+was sent with (``mail.tags``), and the mailer tags every mail ``campaign=<key>`` (``mailer.SES_TAGS``).
+The event is filed under the campaign, among those sent to that address, whose tag it is
+(:func:`_sent_mail`). A notification without the tag (SES's plain feedback notifications carry none) is
+filed without a campaign.
+
+The first verified message from the configured topic is noted in Marketing Settings
+(:func:`feedback_problem` reads it): until then nothing says bounces and complaints reach this site,
+and a campaign is not sent.
 """
 from __future__ import annotations
 
@@ -33,9 +43,22 @@ import frappe
 from frappe import _
 from frappe.rate_limiter import rate_limit
 
-from ffl_core.marketing import CONTACT, SETTINGS
-from ffl_core.marketing.contacts import BOUNCED, COMPLAINED, event_detail, log_event, normalize_email, plain_text, set_status
+from ffl_core.marketing import CONTACT, EVENT, SETTINGS
+from ffl_core.marketing.contacts import (
+	BOUNCED, COMPLAINED, SENT, event_detail, log_event, normalize_email, plain_text, retried, set_status,
+)
 from ffl_core.utils import single_raw
+
+SES_TAG_CAP = 256
+_NOT_TAG = re.compile(r"[^A-Za-z0-9_-]")
+
+
+def ses_tag(campaign: str) -> str:
+	"""*campaign* as an Amazon SES message tag's value: letters, digits, ``_`` and ``-`` (anything else
+	becomes ``_``), at most 256. A Marketing Campaign's key is already one; :func:`_sent_mail` finds the
+	campaign a changed key stands for among the mails sent to the address."""
+	return _NOT_TAG.sub("_", campaign)[:SES_TAG_CAP]
+
 
 SNS_HOST = re.compile(r"^sns\.[a-z0-9-]+\.amazonaws\.com$")
 # The fields signed for each message type, in the order AWS documents.
@@ -69,7 +92,7 @@ def notify():
 	request = frappe.request
 	if request.content_length and request.content_length > BODY_CAP:
 		frappe.throw(_("Message too large."), Refused)
-	return handle(request.get_data(cache=False, as_text=True))
+	return retried(handle, request.get_data(cache=False, as_text=True))
 
 
 def handle(body: str, *, http_get: Callable[[str], bytes] | None = None) -> dict:
@@ -91,10 +114,31 @@ def handle(body: str, *, http_get: Callable[[str], bytes] | None = None) -> dict
 		if not is_sns_url(url):
 			frappe.throw(_("Not an SNS address."), Refused)
 		(http_get or _get)(url)
+		_note_verified(topic.strip())
 		return {"type": kind, "processed": 0}
 	if kind == "Notification":
+		_note_verified(topic.strip())
 		return {"type": kind, "processed": _notification(message)}
 	return {"type": kind, "processed": 0}
+
+
+def _note_verified(topic: str) -> None:
+	"""Marketing Settings remembers the topic a verified message came from (once per topic)."""
+	if single_raw(SETTINGS, "sns_confirmed_topic") != topic:
+		frappe.db.set_single_value(SETTINGS, {"sns_confirmed_topic": topic, "sns_confirmed_at": frappe.utils.now_datetime()})
+
+
+def feedback_problem() -> str | None:
+	"""Why bounces and complaints cannot be relied on to reach this site, or None when they can: an SNS
+	topic is set in Marketing Settings and a verified message has arrived from that same topic (its
+	subscription confirmation, or a notification)."""
+	topic = (single_raw(SETTINGS, "sns_topic_arn") or "").strip()
+	if not topic:
+		return _("Bounces and complaints are not connected: set the SNS topic ARN in Marketing Settings.")
+	if (single_raw(SETTINGS, "sns_confirmed_topic") or "") != topic:
+		return _("Nothing has arrived from the SNS topic in Marketing Settings yet: subscribe the topic to this "
+			"site and wait for the subscription to be confirmed.")
+	return None
 
 
 def is_sns_url(url, *, pem: bool = False) -> bool:
@@ -161,6 +205,7 @@ def _notification(message: dict) -> int:
 		return 0
 	kind = event.get("notificationType") or event.get("eventType")
 	key = f"sns:{plain_text(message['MessageId'], 100)}"
+	tag = _campaign_tag(event)
 	done = 0
 	if kind == "Bounce":
 		bounce = event.get("bounce") or {}
@@ -169,13 +214,14 @@ def _notification(message: dict) -> int:
 			email = _known(row.get("emailAddress"))
 			if not email:
 				continue
+			sent = _sent_mail(email, tag)
 			detail = event_detail(provider="ses", bounce_type=bounce.get("bounceType"), bounce_subtype=bounce.get("bounceSubType"),
 				diagnostic=row.get("diagnosticCode"), message_id=message["MessageId"])
 			if permanent:
 				done += set_status(email, BOUNCED, reason=_reason("Bounce", bounce.get("bounceSubType")), detail=detail,
-					dedupe_key=f"{key}:{email}")
+					dedupe_key=f"{key}:{email}", **sent)
 			else:   # transient / undetermined: the address may work tomorrow
-				done += bool(log_event(email, BOUNCED, detail=detail, dedupe_key=f"{key}:{email}"))
+				done += bool(log_event(email, BOUNCED, detail=detail, dedupe_key=f"{key}:{email}", **sent))
 	elif kind == "Complaint":
 		complaint = event.get("complaint") or {}
 		for row in _rows(complaint.get("complainedRecipients")):
@@ -183,8 +229,30 @@ def _notification(message: dict) -> int:
 			if email:
 				done += set_status(email, COMPLAINED, reason=_reason("Complaint", complaint.get("complaintFeedbackType")),
 					detail=event_detail(provider="ses", feedback=complaint.get("complaintFeedbackType"),
-						message_id=message["MessageId"]), dedupe_key=f"{key}:{email}")
+						message_id=message["MessageId"]), dedupe_key=f"{key}:{email}", **_sent_mail(email, tag))
 	return done
+
+
+def _campaign_tag(event: dict) -> str:
+	"""The ``campaign`` message tag SES hands back with an event (``mail.tags.campaign``, a list), or ""."""
+	mail = event.get("mail")
+	tags = mail.get("tags") if isinstance(mail, dict) else None
+	values = tags.get("campaign") if isinstance(tags, dict) else None
+	value = values[0] if isinstance(values, list) and values else values
+	return value if isinstance(value, str) and len(value) <= SES_TAG_CAP else ""
+
+
+def _sent_mail(email: str, tag: str) -> dict:
+	"""``{"mail", "campaign"}`` of the mail to *email* that was tagged *tag*: the newest ``Sent`` event of
+	that address whose campaign makes that tag (``mailer.ses_tag``). Empty when *tag* is, or when no such
+	mail was sent to the address: a tag is never taken for a campaign on its own word."""
+	if not tag:
+		return {}
+	for sent in frappe.get_all(EVENT, filters={"contact": email, "kind": SENT, "campaign": ("is", "set")},
+			fields=["mail", "campaign"], order_by="occurred_at desc, creation desc"):
+		if ses_tag(sent.campaign) == tag:
+			return {"mail": sent.mail, "campaign": sent.campaign}
+	return {}
 
 
 def _rows(value) -> list[dict]:

@@ -48,7 +48,7 @@ def unsubscribe(contact: str, reason: str | None = None) -> dict:
 	"""
 	frappe.only_for(MARKETING_ROLES)
 	name = _existing(contact)
-	changed = contacts.set_status(name, contacts.UNSUBSCRIBED, reason=reason,
+	changed = contacts.retried(contacts.set_status, name, contacts.UNSUBSCRIBED, reason=reason,
 		detail=contacts.event_detail(reason=reason, by=frappe.session.user, via="desk"))
 	return {"contact": name, "status": frappe.db.get_value(CONTACT, name, "status"), "changed": changed}
 

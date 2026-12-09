@@ -14,6 +14,8 @@
   "track_clicks",
   "section_feedback",
   "sns_topic_arn",
+  "sns_confirmed_at",
+  "sns_confirmed_topic",
   "section_automations",
   "automations"
  ],
@@ -74,6 +76,19 @@
    "label": "SNS topic ARN"
   },
   {
+   "fieldname": "sns_confirmed_at",
+   "fieldtype": "Datetime",
+   "label": "Last verified message",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sns_confirmed_topic",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "label": "Verified topic",
+   "read_only": 1
+  },
+  {
    "fieldname": "section_automations",
    "fieldtype": "Section Break",
    "label": "Automations"
@@ -87,7 +102,7 @@
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-11-13 12:00:00.000000",
+ "modified": "2026-12-09 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "FFL Core",
  "name": "Marketing Settings",

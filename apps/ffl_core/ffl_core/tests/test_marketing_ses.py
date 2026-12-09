@@ -14,7 +14,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from cryptography.x509.oid import NameOID
 
-from ffl_core.marketing import SETTINGS
+from ffl_core.marketing import SETTINGS, mailer
 from ffl_core.marketing.contacts import BOUNCED, COMPLAINED, SUBSCRIBED, UNSUBSCRIBED
 from ffl_core.marketing.providers import ses
 from ffl_core.tests.marketing_mail_support import MailTestCase, contact
@@ -51,15 +51,21 @@ def _notification(event: dict, message_id: str | None = None, topic: str = TOPIC
 		"TopicArn": topic, "Message": json.dumps(event), "Timestamp": "2026-11-13T10:00:00.000Z"}, **kwargs)
 
 
-def _bounce(email: str, kind: str = "Permanent", **kwargs) -> dict:
-	return _notification({"notificationType": "Bounce", "bounce": {"bounceType": kind, "bounceSubType": "General",
-		"bouncedRecipients": [{"emailAddress": email, "diagnosticCode": "smtp; 550 5.1.1 user unknown"}]},
-		"mail": {"destination": [email]}}, **kwargs)
+def _mail(email: str, tag: str | None) -> dict:
+	"""The ``mail`` object of an SES event; with *tag*, the message tags event publishing hands back."""
+	tags = {"ses:configuration-set": ["store"], "campaign": [tag]} if tag is not None else None
+	return {"destination": [email], **({"tags": tags} if tags else {})}
 
 
-def _complaint(email: str, **kwargs) -> dict:
+def _bounce(email: str, kind: str = "Permanent", tag: str | None = None, **kwargs) -> dict:
+	return _notification({"eventType" if tag is not None else "notificationType": "Bounce", "bounce": {"bounceType": kind,
+		"bounceSubType": "General", "bouncedRecipients": [{"emailAddress": email, "diagnosticCode": "smtp; 550 5.1.1 user unknown"}]},
+		"mail": _mail(email, tag)}, **kwargs)
+
+
+def _complaint(email: str, tag: str | None = None, **kwargs) -> dict:
 	return _notification({"eventType": "Complaint", "complaint": {"complaintFeedbackType": "abuse",
-		"complainedRecipients": [{"emailAddress": email}]}}, **kwargs)
+		"complainedRecipients": [{"emailAddress": email}]}, "mail": _mail(email, tag)}, **kwargs)
 
 
 class SESCase(MailTestCase):
@@ -136,6 +142,26 @@ class TestSubscription(SESCase):
 		self.assertEqual(self.handle(self._confirmation()), {"type": "SubscriptionConfirmation", "processed": 0})
 		self.assertEqual(self.fetched, [CERT_URL, SUBSCRIBE_URL])
 
+	def test_a_verified_message_is_what_lets_campaigns_be_sent(self):
+		self.assertIn("Nothing has arrived", ses.feedback_problem())
+		with self.assertRaises(ses.Refused):
+			self.handle(self._confirmation(topic="arn:aws:sns:us-east-1:999999999999:other"))
+		with self.assertRaises(ses.Refused):
+			self.handle({**self._confirmation(), "Signature": "AAAA"})
+		self.assertIn("Nothing has arrived", ses.feedback_problem(), "a message that is refused verifies nothing")
+		self.handle(self._confirmation())
+		self.assertIsNone(ses.feedback_problem())
+		self.assertEqual(frappe.db.get_single_value(SETTINGS, "sns_confirmed_topic"), TOPIC)
+		self.assertIsNotNone(frappe.db.get_single_value(SETTINGS, "sns_confirmed_at"))
+
+	def test_a_notification_verifies_the_topic_too_and_another_topic_needs_its_own(self):
+		self.handle(_notification({"eventType": "Delivery"}))
+		self.assertIsNone(ses.feedback_problem())
+		self.set_single(SETTINGS, "sns_topic_arn", "arn:aws:sns:us-east-1:123456789012:another-topic")
+		self.assertIn("Nothing has arrived", ses.feedback_problem(), "the verified message was the old topic's")
+		self.set_single(SETTINGS, "sns_topic_arn", None)
+		self.assertIn("set the SNS topic ARN", ses.feedback_problem())
+
 	def test_another_topic_or_a_foreign_confirm_address_is_not(self):
 		with self.assertRaises(ses.Refused):
 			self.handle(self._confirmation(topic="arn:aws:sns:us-east-1:999999999999:other"))
@@ -195,3 +221,62 @@ class TestFeedback(SESCase):
 			with self.subTest(event=event):
 				self.assertEqual(self.handle(_notification(event))["processed"], 0)
 		self.assertEqual(status_of(email), SUBSCRIBED)
+
+
+class TestCampaignOfAFeedback(SESCase):
+	"""The mailer tags every mail ``campaign=<key>``; SES event publishing hands the tag back."""
+
+	def _send(self, email: str, campaign: str) -> None:
+		self.assertTrue(mailer.send(email, "news", "Hello", "test", {"sent_by": "t", "link": "https://e.example/"},
+			category=mailer.MARKETING, campaign=campaign))
+
+	def test_a_bounce_and_a_complaint_are_filed_under_the_campaign_they_answer(self):
+		bounced, complained = contact(SUBSCRIBED), contact(SUBSCRIBED)
+		for email in (bounced, complained):
+			self._send(email, "spring-sale")
+			self._send(email, "summer-sale")
+		self.handle(_bounce(bounced, tag="spring-sale"))
+		self.handle(_complaint(complained, tag="summer-sale"))
+		(event,) = events_of(bounced, BOUNCED)
+		self.assertEqual((event.campaign, status_of(bounced)), ("spring-sale", BOUNCED))
+		(event,) = events_of(complained, COMPLAINED)
+		self.assertEqual((event.campaign, status_of(complained)), ("summer-sale", COMPLAINED))
+		self.assertEqual(frappe.db.get_value("Marketing Event", {"contact": bounced, "kind": BOUNCED}, "mail"), "news")
+
+	def test_a_transient_bounce_is_filed_under_its_campaign_too(self):
+		email = contact(SUBSCRIBED)
+		self._send(email, "spring-sale")
+		self.handle(_bounce(email, kind="Transient", tag="spring-sale"))
+		self.assertEqual(([e.campaign for e in events_of(email, BOUNCED)], status_of(email)), (["spring-sale"], SUBSCRIBED))
+
+	def test_a_key_that_is_not_a_legal_tag_is_found_by_the_tag_it_was_sent_with(self):
+		email = contact(SUBSCRIBED)
+		key = "test:20261209:a1b2 c3"
+		self.assertEqual(ses.ses_tag(key), "test_20261209_a1b2_c3")
+		self.assertRegex(ses.ses_tag("né" * 300), r"^[A-Za-z0-9_-]{256}$")
+		self._send(email, key)
+		self.handle(_bounce(email, tag=ses.ses_tag(key)))
+		self.assertEqual([e.campaign for e in events_of(email, BOUNCED)], [key])
+
+	def test_a_tag_is_not_taken_for_a_campaign_on_its_own_word(self):
+		"""Without a tag, with a tag of a campaign this address was never sent, or with a malformed one:
+		the status still moves, and the event names no campaign."""
+		for tags in (None, {"campaign": ["never-sent-to-them"]}, {"campaign": []}, {"campaign": "spring-sale-x"},
+				{"campaign": [{"x": 1}]}, {"campaign": ["x" * 300]}, ["campaign"], {"other": ["spring-sale"]}):
+			with self.subTest(tags=tags):
+				email = contact(SUBSCRIBED)
+				self._send(email, "spring-sale")
+				event = {"eventType": "Bounce", "bounce": {"bounceType": "Permanent", "bouncedRecipients": [{"emailAddress": email}]},
+					"mail": {"destination": [email], **({"tags": tags} if tags is not None else {})}}
+				self.assertEqual(self.handle(_notification(event))["processed"], 1)
+				self.assertEqual((status_of(email), [e.campaign for e in events_of(email, BOUNCED)]), (BOUNCED, [None]))
+
+	def test_the_queued_mail_carries_the_tag(self):
+		from ffl_core.tests.marketing_mail_support import head_and_body, queue_rows
+
+		email = contact(SUBSCRIBED)
+		self._send(email, "spring-sale")
+		self._send(email, "test:1:x y")
+		heads = [head_and_body(row.message)[0].split("\r\n") for row in queue_rows(email)]
+		self.assertIn("X-SES-MESSAGE-TAGS: campaign=spring-sale", heads[0])
+		self.assertIn("X-SES-MESSAGE-TAGS: campaign=test_1_x_y", heads[1])

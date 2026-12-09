@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import email as email_lib
 from contextlib import contextmanager
+from pkgutil import resolve_name
+from unittest.mock import patch
 
 import frappe
 from frappe.utils import set_request
@@ -11,6 +13,7 @@ from frappe.utils import set_request
 from ffl_core.marketing import CONTACT, SETTINGS, contacts
 from ffl_core.marketing.contacts import NOT_SUBSCRIBED
 from ffl_core.tests.marketing_support import MarketingTestCase, address
+from ffl_core.tests.narrow_stubs import answer_only
 
 ACCOUNT = "_T Marketing Mail"
 SENDER = "mkt-news@store.test"
@@ -25,6 +28,37 @@ def contact(status: str = NOT_SUBSCRIBED, **names) -> str:
 	if status != NOT_SUBSCRIBED:
 		contacts.set_status(email, status, channel="test")
 	return email
+
+
+def locks_queued_mail(doctype=None, *args, **kwargs) -> bool:
+	"""An ``applies`` (narrow_stubs) for the locking read of a contact's queued mail (``contacts.withdraw_queued_mail``)."""
+	return doctype == "Email Queue" and bool(kwargs.get("for_update"))
+
+
+@contextmanager
+def refused(target: str, applies, *, back_to: str | None, times: int = 1):
+	"""The database refusing a locking read over a concurrent change, as MariaDB does with error 1020
+	(``frappe.QueryDeadlockError``, the transaction rolled back): the first *times* calls of *target*
+	that *applies* accepts raise it, the later ones go through.
+
+	A real refusal has rolled the transaction back to its start, which a test cannot do to its own. So
+	inside, ``frappe.db.rollback()`` goes back to savepoint *back_to* (taken where the code under test
+	would have begun its transaction), or does nothing when *back_to* is None (the refused read was
+	the transaction's first statement). Yields the mock that stands for ``rollback``."""
+	real, rollback, left = resolve_name(target), frappe.db.rollback, [times]
+
+	def answer(*args, **kwargs):
+		if left[0] > 0:
+			left[0] -= 1
+			raise frappe.QueryDeadlockError("(1020, \"Record has changed since last read in table\")")
+		return real(*args, **kwargs)
+
+	def roll_back(*args, save_point=None, **kwargs):
+		if save_point or back_to:
+			rollback(save_point=save_point or back_to)
+
+	with answer_only(target, applies, side_effect=answer), patch.object(frappe.db, "rollback", side_effect=roll_back) as rolled:
+		yield rolled
 
 
 def queue_rows(email: str) -> list[dict]:

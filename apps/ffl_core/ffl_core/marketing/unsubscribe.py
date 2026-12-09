@@ -2,6 +2,9 @@
 
 * ``GET /unsubscribe?t=<token>`` shows the store's name and an Unsubscribe button and changes nothing
   (mail scanners fetch every link in a message);
+* ``&c=<campaign>`` says which mail the link was in. It is kept on the ``Unsubscribed`` event when that
+  campaign was sent to the address, and ignored otherwise; a link without it (every mail sent before
+  links carried it) works the same;
 * ``POST`` to the same address unsubscribes: the page's button (with an optional reason), and the
   one-click unsubscribe mailbox providers send for ``List-Unsubscribe-Post`` (no page, no cookie, no
   CSRF token: a Guest request);
@@ -13,7 +16,8 @@
 
 Every unsubscribe goes through :func:`ffl_core.marketing.contacts.set_status`. A validly signed token
 for an address with no contact gets the same page and the same "done" as one that has a contact, and
-so does a typed address: the page never says whether an address is on file.
+so does a typed address: the page never says whether an address is on file. A typed address that is
+not on file is put on file as ``Unsubscribed``, so that no later path takes it for a new subscriber.
 """
 from __future__ import annotations
 
@@ -24,9 +28,11 @@ import frappe
 from frappe import _
 from frappe.rate_limiter import rate_limit
 
-from ffl_core.marketing import CONTACT, site_url
-from ffl_core.marketing.contacts import UNSUBSCRIBED, event_detail, normalize_email, set_status
+from ffl_core.marketing import CONTACT, EVENT, site_url
+from ffl_core.marketing.contacts import (UNSUBSCRIBED, event_detail, get_or_create, normalize_email, plain_text, retried,
+	set_status)
 from ffl_core.marketing.signing import contact_token, email_of
+from ffl_core.marketing.track import CAMPAIGN_CAP
 
 PATH = "/unsubscribe"
 ONE_CLICK = "One-Click"   # the body a provider posts: List-Unsubscribe=One-Click (RFC 8058)
@@ -48,28 +54,34 @@ LIMIT = 300
 EMAIL_LIMIT = 30
 
 
-def url(email: str) -> str:
-	"""The unsubscribe link (and ``List-Unsubscribe`` target) for *email*."""
-	return site_url(PATH) + "?" + urlencode({"t": contact_token(email)})
+WEB = "web"   # the source of a contact the unsubscribe page itself puts on file
+
+
+def url(email: str, campaign: str | None = None) -> str:
+	"""The unsubscribe link (and ``List-Unsubscribe`` target) for *email*, in a mail of *campaign*."""
+	return site_url(PATH) + "?" + urlencode({"t": contact_token(email), **({"c": campaign} if campaign else {})})
 
 
 def page(form: dict, method: str) -> dict:
 	"""What ``/unsubscribe`` shows for a request, after doing what a POST asks. A request without a validly
 	signed token is rate-limited per IP address (:data:`LIMIT` an hour); one with is not.
 
-	Returns ``{"state": "invalid"}`` for a link that is not one; ``{"state": "ask", "t", "legacy",
+	Returns ``{"state": "invalid"}`` for a link that is not one; ``{"state": "ask", "t", "c", "legacy",
 	"reasons"}`` for a GET; ``{"state": "done"}`` after a POST; ``{"state": "lookup", "legacy"}`` for an
 	old link whose hash is on no contact, until a POST names an address (:data:`EMAIL_LIMIT` an hour
-	per IP address)."""
+	per IP address).
+
+	An unsubscribe that meets a mail being queued or sent to the same contact is done again from the
+	start (``contacts.retried``) rather than answered with an error."""
 	form, method = dict(form or {}), (method or "GET").upper()
 	if email_of(form.get("t")):
-		return _page(form, method)
+		return retried(_page, form, method)
 	return _unsigned(form, method)
 
 
 @rate_limit(limit=LIMIT, seconds=3600)
 def _unsigned(form: dict, method: str) -> dict:
-	return _page(form, method)
+	return retried(_page, form, method)
 
 
 def _page(form: dict, method: str) -> dict:
@@ -82,21 +94,25 @@ def _page(form: dict, method: str) -> dict:
 		if method != "POST" or not form.get("email"):
 			return {"state": "lookup", "legacy": legacy}
 		return _by_email(form.get("email"), legacy)
+	campaign = form.get("c") if token and isinstance(form.get("c"), str) else ""
 	if method != "POST":
-		return {"state": "ask", "t": token, "legacy": legacy, "reasons": REASONS}
+		return {"state": "ask", "t": token, "c": campaign, "legacy": legacy, "reasons": REASONS}
 	one_click = form.get("List-Unsubscribe") == ONE_CLICK
 	unsubscribe(email, reason=None if one_click else form.get("reason"),
-		via="one_click" if one_click else ("legacy_link" if legacy else "page"))
+		via="one_click" if one_click else ("legacy_link" if legacy else "page"), campaign=campaign)
 	return {"state": "done"}
 
 
 @rate_limit(limit=EMAIL_LIMIT, seconds=3600)
 def _by_email(email, legacy: str) -> dict:
-	"""Unsubscribe the address typed on an old link's page. "done" whether or not it has a contact; back
-	to the form for text that is not an address."""
+	"""Unsubscribe the address typed on an old link's page. "done" whether or not it had a contact; back
+	to the form for text that is not an address. An address with no contact gets one (source ``web``),
+	so the unsubscribe is on file whatever brings the address in later."""
 	address = normalize_email(email)
 	if not address:
 		return {"state": "lookup", "legacy": legacy}
+	if not frappe.db.exists(CONTACT, address):
+		get_or_create(address, source=WEB)
 	unsubscribe(address, via="legacy_email")
 	return {"state": "done"}
 
@@ -116,16 +132,28 @@ def _resolve(token, legacy) -> str | None:
 	return None
 
 
-def unsubscribe(email: str | None, *, reason: str | None = None, via: str = "page") -> bool:
+def unsubscribe(email: str | None, *, reason: str | None = None, via: str = "page", campaign: str | None = None) -> bool:
 	"""Unsubscribe *email*'s contact (no-op without one); True when its status changed. *reason* is a
 	key of :data:`REASONS` (anything else is dropped); *via* is how: ``page``, ``one_click``,
-	``legacy_link``, ``legacy_email``."""
+	``legacy_link``, ``legacy_email``. *campaign* is the mail the link was in, as the link says it: it
+	goes on the event (with that mail's name) only when that campaign was sent to this address."""
 	if not email or not frappe.db.exists(CONTACT, email):
 		return False
 	reason = reason if reason in REASONS else None
 	label = REASONS[reason] if reason else ("One-click unsubscribe" if via == "one_click" else "Unsubscribe link")
-	return set_status(email, UNSUBSCRIBED, reason=label,
+	sent = _sent(email, campaign)
+	return set_status(email, UNSUBSCRIBED, reason=label, mail=sent.mail if sent else None,
+		campaign=sent.campaign if sent else None,
 		detail=event_detail(via=via, reason=reason, ip=getattr(frappe.local, "request_ip", None)))
+
+
+def _sent(email: str, campaign) -> dict | None:
+	"""The ``Sent`` event of *campaign* to *email*, or None: a link's ``c`` is not signed, so it counts
+	only for a mail that was sent."""
+	campaign = plain_text(campaign, CAMPAIGN_CAP) if isinstance(campaign, str) else ""
+	if not campaign:
+		return None
+	return frappe.db.get_value(EVENT, {"dedupe_key": f"sent:{campaign}:{email}"}, ["mail", "campaign"], as_dict=True)
 
 
 def store_name() -> str:
