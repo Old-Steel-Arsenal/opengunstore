@@ -10,6 +10,8 @@ email.
 """
 from __future__ import annotations
 
+from collections import Counter
+
 import frappe
 from frappe import _
 from frappe.query_builder.functions import Count
@@ -23,6 +25,9 @@ CONTACT_FIELDS = ("email", "first_name", "last_name", "status", "source", "conse
 	"status_changed_at", "status_reason", "customer", "creation")
 EVENT_FIELDS = ("kind", "occurred_at", "mail", "campaign", "detail")
 MAX_LIMIT = 200
+MAX_BULK = 500   # contacts per call of the list's bulk actions: one page of the Desk list at most
+# lazy: the tag filter sends the list the tagged addresses; upgrade path past this: filter on the server.
+MAX_TAGGED = 20000
 
 
 def _existing(contact) -> str:
@@ -340,6 +345,122 @@ def import_contacts(contacts: list | str, tags: list | str | None = None, consen
 	rows = frappe.parse_json(contacts) if isinstance(contacts, str) else contacts
 	return lists.import_contacts(rows, tag_names=_tag_list(tags), consent_channel=consent_channel, source=source,
 		write=dry_run in (0, "0", False, "false"))
+
+
+def _contact_names(value) -> list[str]:
+	"""Marketing Contacts (their emails) from a list or its JSON, each once; refused over MAX_BULK or when
+	one is not on file."""
+	values = frappe.parse_json(value) if isinstance(value, str) else value
+	if not isinstance(values, list) or not values:
+		frappe.throw(_("Choose one or more contacts."))
+	if len(values) > MAX_BULK:
+		frappe.throw(_("Choose at most {0} contacts at a time.").format(MAX_BULK))
+	return list(dict.fromkeys(_existing(v) for v in values))
+
+
+@frappe.whitelist(methods=["GET"])
+def tag_counts() -> list[dict]:
+	"""Every tag on a marketing contact and how many contacts have it, the most used first.
+
+	Counted from the tag links themselves, so a tag is counted on its own and never inside a longer one
+	("gun" does not count "gunsmith"). Refused while marketing is switched off.
+
+	Returns:
+	    [{tag, contacts}], most contacts first, then by name.
+	"""
+	frappe.has_permission("Marketing Contact", "read", throw=True)   # a literal: the API docs read the gate
+	_require_enabled()
+	link = frappe.qb.DocType("Tag Link")
+	rows = (frappe.qb.from_(link).select(link.tag, Count(link.document_name).distinct().as_("contacts"))
+		.where(link.document_type == CONTACT).groupby(link.tag)
+		.orderby(Count(link.document_name).distinct(), order=frappe.qb.desc).orderby(link.tag)).run(as_dict=True)
+	return [{"tag": row.tag, "contacts": row.contacts} for row in rows]
+
+
+@frappe.whitelist(methods=["GET"])
+def tagged(tag: str) -> dict:
+	"""The marketing contacts that have exactly this tag, for the contact list's tag filter.
+
+	Exact: "gun" is not "gunsmith". Refused while marketing is switched off.
+
+	Args:
+	    tag: The tag.
+
+	Returns:
+	    {"tag": the tag, "contacts": their emails in email order (at most 20000), "truncated": True when
+	    there are more}.
+	"""
+	frappe.has_permission("Marketing Contact", "read", throw=True)   # a literal: the API docs read the gate
+	_require_enabled()
+	tag = _tag_list([tag])[0] if isinstance(tag, str) and tag.strip() else None
+	if not tag:
+		frappe.throw(_("Name a tag."))
+	emails = tags.contacts_with(tag)
+	return {"tag": tag, "contacts": emails[:MAX_TAGGED], "truncated": len(emails) > MAX_TAGGED}
+
+
+@frappe.whitelist(methods=["POST"])
+def tag_contacts(contacts: list | str, add: list | str | None = None, remove: list | str | None = None) -> dict:
+	"""Add tags to several marketing contacts at once and take tags off them, the contact list's Add tag
+	and Remove tag.
+
+	All or nothing: a contact that is not on file, or a tag that is not a slug, refuses the whole call.
+	Tags never send anything. Refused while marketing is switched off.
+
+	Args:
+	    contacts: The Marketing Contacts (their emails; a list, or its JSON), at most 500.
+	    add: Tags to add (a list, or a comma-separated string).
+	    remove: Tags to take off.
+
+	Returns:
+	    {"contacts": how many were named, "added": {tag: how many contacts it was new to}, "removed":
+	    {tag: how many contacts had it}}.
+	"""
+	frappe.only_for(MARKETING_ROLES)
+	_require_enabled()
+	names = _contact_names(contacts)
+	add, remove = _tag_list(add), _tag_list(remove)
+	if not add and not remove:
+		frappe.throw(_("Name a tag to add or to remove."))
+	if set(add) & set(remove):
+		frappe.throw(_("A tag cannot be added and removed at once."))
+	added, removed = Counter(), Counter()
+	for name in names:
+		removed.update(tags.remove(name, *remove) if remove else [])
+		added.update(tags.add(name, *add) if add else [])
+	return {"contacts": len(names), "added": {t: added[t] for t in add}, "removed": {t: removed[t] for t in remove}}
+
+
+def _unsubscribe_many(names: list[str], reason: str | None) -> int:
+	"""Unsubscribe *names* in one transaction, started again whole when the database refuses it over a
+	concurrent change (``contacts.retried``); how many changed."""
+	detail = contacts.event_detail(reason=reason, by=frappe.session.user, via="desk")
+
+	def run() -> int:
+		return sum(1 for name in names if contacts.set_status(name, contacts.UNSUBSCRIBED, reason=reason, detail=detail))
+
+	return contacts.retried(run)
+
+
+@frappe.whitelist(methods=["POST"])
+def unsubscribe_contacts(contacts: list | str, reason: str | None = None) -> dict:
+	"""Stop marketing email to several contacts at once, the contact list's Unsubscribe.
+
+	Each becomes Unsubscribed, with who did it and the reason on its log; one already Unsubscribed,
+	Bounced or Complained is left as it is. All or nothing: a contact that is not on file refuses the
+	whole call.
+
+	Args:
+	    contacts: The Marketing Contacts (their emails; a list, or its JSON), at most 500.
+	    reason: Why, in a few words. Optional.
+
+	Returns:
+	    {"unsubscribed": how many were changed, "unchanged": how many were already suppressed}.
+	"""
+	frappe.only_for(MARKETING_ROLES)
+	names = _contact_names(contacts)
+	changed = _unsubscribe_many(names, reason)
+	return {"unsubscribed": changed, "unchanged": len(names) - changed}
 
 
 @frappe.whitelist(methods=["GET"])
