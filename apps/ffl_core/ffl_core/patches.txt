@@ -111,3 +111,5 @@ ffl_core.patches.add_inventory_import_workspace_entry
 ffl_core.patches.add_price_hub_workspace_entry
 # Builder print formats (Sales Invoice Classic, ...) still on WeasyPrint move to PlutoPrint: the frozen generator ignores conditions and overlaps the letter head in a browser PDF.
 ffl_core.patches.builder_print_formats_off_weasyprint
+# Automatic emails start Off: placeholder rows saved before any code sent them are switched Off.
+ffl_core.patches.marketing_automations_start_off

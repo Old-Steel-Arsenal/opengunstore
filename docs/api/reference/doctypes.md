@@ -694,6 +694,7 @@ app: `ffl_core` · module: FFL Core · child table
 |---|---|---|---|---|
 | `key` | Data | Automation | ✓ |  |
 | `mode` | Select | Mode | ✓ | Off, Dry run, Live |
+| `since` | Datetime | Since |  |  |
 
 ## Marketing Campaign
 
@@ -751,7 +752,7 @@ What happened with a marketing contact: a consent, an unsubscribe, a request, a 
 | field | type | label | reqd | options |
 |---|---|---|---|---|
 | `contact` | Link | Contact | ✓ | Marketing Contact |
-| `kind` | Select | Kind | ✓ | Subscribed, Unsubscribed, Bounced, Complained, Requested, Sent, Skipped, Opened, Clicked, Imported, Failed |
+| `kind` | Select | Kind | ✓ | Subscribed, Unsubscribed, Bounced, Complained, Requested, Sent, Skipped, Opened, Clicked, Imported, Failed, Would send |
 | `occurred_at` | Datetime | When | ✓ |  |
 | `mail` | Data | Mail |  |  |
 | `campaign` | Data | Campaign |  |  |

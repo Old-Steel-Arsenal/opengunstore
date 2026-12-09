@@ -2363,6 +2363,10 @@
               "Live"
             ],
             "description": "Mode"
+          },
+          "since": {
+            "type": "string",
+            "description": "Since"
           }
         },
         "required": [
@@ -2546,7 +2550,8 @@
               "Opened",
               "Clicked",
               "Imported",
-              "Failed"
+              "Failed",
+              "Would send"
             ],
             "description": "Kind"
           },
