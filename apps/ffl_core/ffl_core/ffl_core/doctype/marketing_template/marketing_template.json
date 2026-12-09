@@ -3,15 +3,18 @@
  "allow_rename": 0,
  "autoname": "field:template_name",
  "creation": "2026-12-09 12:00:00.000000",
- "description": "A marketing email's subject, preheader and body. The store's name, address and the unsubscribe link are added around it when it is sent.",
+ "description": "A marketing email's subject, preview line and body. The store's name, address and the unsubscribe link are added around it when it is sent.",
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
   "template_name",
   "subject",
   "preheader",
-  "section_body",
   "body",
+  "checks",
+  "variables_list",
+  "column_break_preview",
+  "preview",
   "section_sample",
   "sample"
  ],
@@ -36,12 +39,8 @@
   {
    "fieldname": "preheader",
    "fieldtype": "Data",
-   "label": "Preheader",
+   "label": "Preview line",
    "length": 255
-  },
-  {
-   "fieldname": "section_body",
-   "fieldtype": "Section Break"
   },
   {
    "fieldname": "body",
@@ -51,8 +50,29 @@
    "reqd": 1
   },
   {
+   "fieldname": "checks",
+   "fieldtype": "HTML",
+   "label": "Checks"
+  },
+  {
+   "fieldname": "variables_list",
+   "fieldtype": "HTML",
+   "label": "Variables"
+  },
+  {
+   "fieldname": "column_break_preview",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "preview",
+   "fieldtype": "HTML",
+   "label": "Preview"
+  },
+  {
    "fieldname": "section_sample",
-   "fieldtype": "Section Break"
+   "fieldtype": "Section Break",
+   "label": "Sample values",
+   "collapsible": 1
   },
   {
    "fieldname": "sample",
@@ -63,7 +83,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-09 12:00:00.000000",
+ "modified": "2026-12-09 13:00:00.000000",
  "modified_by": "Administrator",
  "module": "FFL Core",
  "name": "Marketing Template",
