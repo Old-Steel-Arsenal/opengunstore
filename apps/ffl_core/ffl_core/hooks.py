@@ -1291,6 +1291,8 @@ scheduler_events = {
 	# (queued mail of unsubscribed contacts taken back, mail the queue gave up on recorded) (marketing/campaigns.py).
 	"all": [
 		"ffl_core.marketing.campaigns.tick",
+		# Welcome emails to new subscribers, while that automatic email is on (marketing/welcome.py).
+		"ffl_core.marketing.welcome.due",
 	],
 	"hourly": [
 		# Backstop for the Stock Ledger Entry hook: clear the storage location of any
@@ -1300,6 +1302,8 @@ scheduler_events = {
 		"ffl_core.receipts.send_paid_off",
 		# Review invites for web orders completed a week ago, while that automatic email is on (marketing/reviews.py).
 		"ffl_core.marketing.reviews.due",
+		# Signup coupon reminders on a coupon's last day, while that automatic email is on (marketing/signup_reminder.py).
+		"ffl_core.marketing.signup_reminder.due",
 	],
 	# Extension Auto-update (Extensions page switch, off by default): settle the last one, then
 	# ask the update service and start the next upgrade. Off, it calls nothing (extensions/auto_update.py).
