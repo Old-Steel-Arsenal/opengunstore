@@ -787,6 +787,8 @@ app: `ffl_core` · module: FFL Core · single · roles: System Manager
 |---|---|---|---|---|
 | `enabled` | Check | Enabled |  |  |
 | `auto_subscribe_customers` | Check | Subscribe store customers |  |  |
+| `review_url` | Data | Review link |  | URL |
+| `automations` | Table | Automations |  | Marketing Automation |
 | `email_account` | Link | Email account |  | Email Account |
 | `reply_to` | Data | Reply-To |  | Email |
 | `track_opens` | Check | Track opens |  |  |
@@ -794,8 +796,6 @@ app: `ffl_core` · module: FFL Core · single · roles: System Manager
 | `sns_topic_arn` | Data | SNS topic ARN |  |  |
 | `sns_confirmed_at` | Datetime | Last verified message |  |  |
 | `sns_confirmed_topic` | Data | Verified topic |  |  |
-| `review_url` | Data | Review link |  | URL |
-| `automations` | Table | Automations |  | Marketing Automation |
 
 ## Marketing Template
 
