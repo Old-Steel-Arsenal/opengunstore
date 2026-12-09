@@ -2739,6 +2739,64 @@
           }
         }
       },
+      "Marketing_Signup_Coupon": {
+        "type": "object",
+        "description": "Custom DocType (ffl_core); CRUD via /api/resource/Marketing%20Signup%20Coupon — see docs/api/frappe-rest.md.",
+        "properties": {
+          "contact": {
+            "type": "string",
+            "description": "Contact (Link: Marketing Contact)"
+          },
+          "code": {
+            "type": "string",
+            "description": "Code"
+          },
+          "reason": {
+            "type": "string",
+            "description": "No code because"
+          },
+          "label": {
+            "type": "string",
+            "description": "Offer"
+          },
+          "minimum": {
+            "type": "string",
+            "description": "Minimum order"
+          },
+          "has_exclusions": {
+            "type": "integer",
+            "enum": [
+              0,
+              1
+            ],
+            "description": "Some products excluded"
+          },
+          "asked_at": {
+            "type": "string",
+            "description": "Asked"
+          },
+          "expires_at": {
+            "type": "string",
+            "description": "Expires"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "redeemed",
+              "expired",
+              "missing"
+            ],
+            "description": "State"
+          },
+          "checked_at": {
+            "type": "string",
+            "description": "Checked"
+          }
+        },
+        "required": [
+          "contact"
+        ]
+      },
       "Marketing_Template": {
         "type": "object",
         "description": "Custom DocType (ffl_core); CRUD via /api/resource/Marketing%20Template — see docs/api/frappe-rest.md.",

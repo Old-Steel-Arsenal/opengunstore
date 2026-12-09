@@ -807,6 +807,25 @@ app: `ffl_core` · module: FFL Core · single · roles: System Manager
 | `sns_confirmed_at` | Datetime | Last verified message |  |  |
 | `sns_confirmed_topic` | Data | Verified topic |  |  |
 
+## Marketing Signup Coupon
+
+app: `ffl_core` · module: FFL Core · roles: Marketing User, Sales Manager, System Manager
+
+What the website answered when asked for a new subscriber's signup coupon. Written by the system only.
+
+| field | type | label | reqd | options |
+|---|---|---|---|---|
+| `contact` | Link | Contact | ✓ | Marketing Contact |
+| `code` | Data | Code |  |  |
+| `reason` | Data | No code because |  |  |
+| `label` | Data | Offer |  |  |
+| `minimum` | Data | Minimum order |  |  |
+| `has_exclusions` | Check | Some products excluded |  |  |
+| `asked_at` | Datetime | Asked |  |  |
+| `expires_at` | Datetime | Expires |  |  |
+| `state` | Select | State |  | , redeemed, expired, missing |
+| `checked_at` | Datetime | Checked |  |  |
+
 ## Marketing Template
 
 app: `ffl_core` · module: FFL Core · roles: Marketing User, Sales Manager, System Manager
