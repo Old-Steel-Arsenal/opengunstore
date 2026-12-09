@@ -192,3 +192,96 @@ class TestImport(MarketingTestCase):
 		for bad in ({"error": "fluentcrm_missing"}, {"contacts": "x"}, []):
 			with self.assertRaises(frappe.ValidationError):
 				migrate.import_document(bad, write=False)
+
+
+def _model() -> str:
+	return f"example-rifle-{frappe.generate_hash(length=6).lower()}"
+
+
+def _alerts(email: str) -> list[dict]:
+	return frappe.get_all(REQUEST, filters={"contact": email, "kind": requests.MODEL_ALERT},
+		fields=["name", "status", "model_key", "label"], order_by="creation asc, name asc")
+
+
+class TestModelAlertBackfill(MarketingTestCase):
+	"""``migrate.backfill_model_alerts``: the ``model-alert-<model>`` tags of the previous plugin become
+	Open Model alert requests, once."""
+
+	def _tagged(self, *tag_names: str, status: str = contacts.SUBSCRIBED) -> str:
+		email = address("alert")
+		contacts.get_or_create(email)
+		if status != contacts.NOT_SUBSCRIBED:
+			contacts.set_status(email, status, channel="test")
+		tags.add(email, *tag_names)
+		return email
+
+	def test_a_dry_run_reports_and_writes_nothing(self):
+		one, two = _model(), _model()
+		both = self._tagged(f"model-alert-{one}", f"model-alert-{two}", "new-arrivals")
+		single = self._tagged(f"model-alert-{one}")
+		before = _counts()
+		for dry_run in (1, "1", True, None, "yes"):
+			report = migrate.backfill_model_alerts(dry_run)
+			self.assertTrue(report["dry_run"])
+			self.assertEqual((report["by_model"][one], report["by_model"][two]), (2, 1))   # the site may hold other tags
+		self.assertEqual(_counts(), before)
+		self.assertEqual(_alerts(both) + _alerts(single), [])
+
+	def test_the_real_run_makes_what_the_dry_run_reported_and_a_second_run_nothing(self):
+		model = _model()
+		email = self._tagged(f"model-alert-{model}", "new-arrivals")
+		planned = migrate.backfill_model_alerts(1)
+		report = migrate.backfill_model_alerts(0, labels={model: "Example Rifles"})
+		self.assertFalse(report["dry_run"])
+		self.assertEqual({k: report[k] for k in ("create", "by_model", "by_status", "existing", "skipped_tags")},
+			{k: planned[k] for k in ("create", "by_model", "by_status", "existing", "skipped_tags")})
+		(request,) = _alerts(email)
+		self.assertEqual((request.status, request.model_key, request.label), (requests.OPEN, model, "Example Rifles"))
+		self.assertEqual(len(events_of(email, contacts.REQUESTED)), 1)
+		self.assertEqual(tags.of(email), [f"model-alert-{model}", "new-arrivals"])   # the tag stays
+		self.assertEqual(status_of(email), contacts.SUBSCRIBED)
+		before = _counts()
+		again = migrate.backfill_model_alerts(0)
+		self.assertNotIn(model, again["by_model"])
+		self.assertEqual(again["existing"], report["existing"] + report["create"])
+		self.assertEqual(_counts(), before)
+
+	def test_a_request_that_exists_in_any_status_is_not_made_again(self):
+		model = _model()
+		for status in (requests.OPEN, requests.NOTIFIED, requests.CLOSED):
+			email = self._tagged(f"model-alert-{model}")
+			name, _made = requests.add(email, requests.MODEL_ALERT, model_key=model, label="Example Rifles")
+			frappe.db.set_value(REQUEST, name, "status", status)
+			report = migrate.backfill_model_alerts(0)
+			self.assertNotIn(model, report["by_model"], status)
+			self.assertEqual([(r.name, r.status) for r in _alerts(email)], [(name, status)], status)
+
+	def test_a_request_staff_closed_after_the_backfill_stays_closed(self):
+		model = _model()
+		email = self._tagged(f"model-alert-{model}")
+		migrate.backfill_model_alerts(0)
+		(request,) = _alerts(email)
+		self.assertTrue(requests.close(request.name))
+		migrate.backfill_model_alerts(0)
+		self.assertEqual([r.status for r in _alerts(email)], [requests.CLOSED])
+
+	def test_a_tag_that_names_no_model_slug_is_skipped_and_reported(self):
+		odd = ("model-alert-", "model-alert-Example Rifle", "model-alert-example_rifle", "Model-Alert-example")
+		emails = [self._tagged(tag) for tag in odd]   # tags a person can type in Desk
+		other = self._tagged("model-alerts", "new-arrivals")
+		report = migrate.backfill_model_alerts(0)
+		for tag in odd:
+			self.assertGreaterEqual(report["skipped_tags"].get(tag, 0), 1, tag)
+		self.assertNotIn("model-alerts", report["skipped_tags"])
+		self.assertEqual([_alerts(email) for email in [*emails, other]], [[] for _ in range(5)])
+
+	def test_a_suppressed_contact_gets_its_request_and_keeps_its_status(self):
+		model = _model()
+		by_status = {status: self._tagged(f"model-alert-{model}", status=status)
+			for status in (contacts.NOT_SUBSCRIBED, contacts.UNSUBSCRIBED, contacts.BOUNCED, contacts.COMPLAINED)}
+		report = migrate.backfill_model_alerts(0)
+		self.assertEqual(report["by_model"][model], 4)
+		for status, email in by_status.items():
+			self.assertEqual([r.status for r in _alerts(email)], [requests.OPEN], status)
+			self.assertEqual(status_of(email), status)
+			self.assertGreaterEqual(report["by_status"][status], 1)
