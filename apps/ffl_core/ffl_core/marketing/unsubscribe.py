@@ -6,11 +6,14 @@
   one-click unsubscribe mailbox providers send for ``List-Unsubscribe-Post`` (no page, no cookie, no
   CSRF token: a Guest request);
 * ``?legacy=<hash>`` finds the contact by the previous mail plugin's hashes (``legacy_hash`` /
-  ``legacy_hash_2``) instead of a token, for links in mail sent before the switch.
+  ``legacy_hash_2``) instead of a token, for links in mail sent before the switch;
+* a ``legacy`` hash that is on no contact (the previous plugin replaced its hashes over time, and made
+  new ones after the last import) asks for the email address instead, and a ``POST`` with ``email``
+  unsubscribes that address.
 
 Every unsubscribe goes through :func:`ffl_core.marketing.contacts.set_status`. A validly signed token
-for an address with no contact gets the same page and the same "done" as one that has a contact: the
-page never says whether an address is on file.
+for an address with no contact gets the same page and the same "done" as one that has a contact, and
+so does a typed address: the page never says whether an address is on file.
 """
 from __future__ import annotations
 
@@ -22,7 +25,7 @@ from frappe import _
 from frappe.rate_limiter import rate_limit
 
 from ffl_core.marketing import CONTACT, site_url
-from ffl_core.marketing.contacts import UNSUBSCRIBED, event_detail, set_status
+from ffl_core.marketing.contacts import UNSUBSCRIBED, event_detail, normalize_email, set_status
 from ffl_core.marketing.signing import contact_token, email_of
 
 PATH = "/unsubscribe"
@@ -40,6 +43,9 @@ _LEGACY = re.compile(r"^[A-Za-z0-9_-]{8,128}$")
 # one-click posts come from a mailbox provider's servers (few addresses, many readers) and a limit there
 # would silently keep real people on the list.
 LIMIT = 300
+# Per IP address and hour, for a POST that names its address in ``email``: no link stands behind it, so
+# anyone can type anyone's address.
+EMAIL_LIMIT = 30
 
 
 def url(email: str) -> str:
@@ -52,7 +58,9 @@ def page(form: dict, method: str) -> dict:
 	signed token is rate-limited per IP address (:data:`LIMIT` an hour); one with is not.
 
 	Returns ``{"state": "invalid"}`` for a link that is not one; ``{"state": "ask", "t", "legacy",
-	"reasons"}`` for a GET; ``{"state": "done"}`` after a POST."""
+	"reasons"}`` for a GET; ``{"state": "done"}`` after a POST; ``{"state": "lookup", "legacy"}`` for an
+	old link whose hash is on no contact, until a POST names an address (:data:`EMAIL_LIMIT` an hour
+	per IP address)."""
 	form, method = dict(form or {}), (method or "GET").upper()
 	if email_of(form.get("t")):
 		return _page(form, method)
@@ -69,7 +77,11 @@ def _page(form: dict, method: str) -> dict:
 	legacy = "" if token else (form.get("legacy") or "")
 	email = _resolve(token, legacy)
 	if not email:
-		return {"state": "invalid"}
+		if not _is_legacy(legacy):
+			return {"state": "invalid"}
+		if method != "POST" or not form.get("email"):
+			return {"state": "lookup", "legacy": legacy}
+		return _by_email(form.get("email"), legacy)
 	if method != "POST":
 		return {"state": "ask", "t": token, "legacy": legacy, "reasons": REASONS}
 	one_click = form.get("List-Unsubscribe") == ONE_CLICK
@@ -78,12 +90,27 @@ def _page(form: dict, method: str) -> dict:
 	return {"state": "done"}
 
 
+@rate_limit(limit=EMAIL_LIMIT, seconds=3600)
+def _by_email(email, legacy: str) -> dict:
+	"""Unsubscribe the address typed on an old link's page. "done" whether or not it has a contact; back
+	to the form for text that is not an address."""
+	address = normalize_email(email)
+	if not address:
+		return {"state": "lookup", "legacy": legacy}
+	unsubscribe(address, via="legacy_email")
+	return {"state": "done"}
+
+
+def _is_legacy(legacy) -> bool:
+	return isinstance(legacy, str) and bool(_LEGACY.match(legacy))
+
+
 def _resolve(token, legacy) -> str | None:
 	"""The address a link stands for, or None for a link that is not one. A signed token stands for
 	its address whether or not it has a contact; a legacy hash only for a contact that has it."""
 	if token:
 		return email_of(token)
-	if isinstance(legacy, str) and _LEGACY.match(legacy):
+	if _is_legacy(legacy):
 		return (frappe.db.get_value(CONTACT, {"legacy_hash": legacy}, "name")
 			or frappe.db.get_value(CONTACT, {"legacy_hash_2": legacy}, "name"))
 	return None
@@ -92,7 +119,7 @@ def _resolve(token, legacy) -> str | None:
 def unsubscribe(email: str | None, *, reason: str | None = None, via: str = "page") -> bool:
 	"""Unsubscribe *email*'s contact (no-op without one); True when its status changed. *reason* is a
 	key of :data:`REASONS` (anything else is dropped); *via* is how: ``page``, ``one_click``,
-	``legacy_link``."""
+	``legacy_link``, ``legacy_email``."""
 	if not email or not frappe.db.exists(CONTACT, email):
 		return False
 	reason = reason if reason in REASONS else None
