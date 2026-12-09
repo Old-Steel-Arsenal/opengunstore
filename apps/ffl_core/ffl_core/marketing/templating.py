@@ -164,7 +164,7 @@ def render(content: Stored, values: dict | None, *, contact: dict, brand: dict, 
 	if not subject:
 		raise TemplateError(_("The subject is empty."))
 	return Rendered(subject,
-		Markup(_render(content.preheader, context, autoescape=True, part="preheader").strip()),
+		Markup(_render(content.preheader, context, autoescape=True, part="preview line").strip()),
 		Markup(_render(content.body, context, autoescape=True, part="body")))
 
 
@@ -186,7 +186,7 @@ def problems(content: Stored, values: dict | None, *, contact: dict | None = Non
 	if not out.body.strip():
 		found.append(_("The body is empty."))
 	if BeautifulSoup(out.preheader, "html.parser").find(True):
-		found.append(_("The preheader is one line of text, without HTML tags."))
+		found.append(_("The preview line is one line of text, without HTML tags."))
 	found += _markup_problems(str(out.body), tracked)
 	return list(dict.fromkeys(found))
 

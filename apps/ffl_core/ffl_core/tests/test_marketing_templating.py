@@ -158,7 +158,7 @@ class TestChecks(MailTestCase):
 		self.assertEqual(len(found), 3, found)
 
 	def test_the_preheader_is_text_and_the_body_is_not_empty(self):
-		self.assertIn("preheader", _problems(f"<p>{LINK}</p>", preheader="<b>Sale</b>")[0])
+		self.assertIn("preview line", _problems(f"<p>{LINK}</p>", preheader="<b>Sale</b>")[0])
 		self.assertIn("empty", _problems("  ")[0])
 
 
