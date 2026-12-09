@@ -2702,6 +2702,10 @@
             "type": "string",
             "description": "Verified topic"
           },
+          "review_url": {
+            "type": "string",
+            "description": "Review link"
+          },
           "automations": {
             "type": "array",
             "items": {
@@ -6203,6 +6207,10 @@
           "transferred_at": {
             "type": "string",
             "description": "Transferred At"
+          },
+          "completed_at": {
+            "type": "string",
+            "description": "Completed At"
           },
           "paid_at": {
             "type": "string",

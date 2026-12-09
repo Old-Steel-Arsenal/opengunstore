@@ -794,6 +794,7 @@ app: `ffl_core` · module: FFL Core · single · roles: System Manager
 | `sns_topic_arn` | Data | SNS topic ARN |  |  |
 | `sns_confirmed_at` | Datetime | Last verified message |  |  |
 | `sns_confirmed_topic` | Data | Verified topic |  |  |
+| `review_url` | Data | Review link |  | URL |
 | `automations` | Table | Automations |  | Marketing Automation |
 
 ## Marketing Template
@@ -1734,6 +1735,7 @@ app: `ffl_woo_sync` · module: FFL Woo Sync · roles: System Manager
 | `site` | Select | Site |  | retail |
 | `dropship_status` | Select | Drop-ship Status |  | , Pending Route, Ordered, Complete, Error |
 | `transferred_at` | Datetime | Transferred At |  |  |
+| `completed_at` | Datetime | Completed At |  |  |
 | `paid_at` | Datetime | Paid At |  |  |
 | `customer_name` | Data | Customer Name |  |  |
 | `customer_phone` | Data | Phone |  |  |

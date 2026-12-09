@@ -9,6 +9,7 @@ from frappe.utils import now_datetime
 from ffl_core.compliance.ffl_number import FFL_NUMBER_RE, is_cr_license
 
 TRANSFERRED = "Transferred"
+COMPLETED = "completed"   # WooCommerce's status of a shipped order
 
 
 def mark_transferred(order_name: str, *, at=None) -> str:
@@ -51,6 +52,7 @@ class WooOnlineOrder(Document):
 		self._validate_ffl_license()
 		self._validate_unique_woo_order()
 		self._stamp_transferred_at()
+		self._stamp_completed_at()
 		# The POS customer was found by the old email; the invoice finds it again by the new one.
 		if not self.is_new() and self.has_value_changed("customer_email"):
 			self.customer = None
@@ -80,6 +82,21 @@ class WooOnlineOrder(Document):
 			# Un-Transferred (a voided pickup): the stamp goes with the status,
 			# so a second Transferred re-stamps honestly.
 			self.transferred_at = None
+
+	def _stamp_completed_at(self):
+		"""Record the first moment this POS saw the order turn ``completed`` on WooCommerce (it shipped):
+		the review invitation goes out a week after it (ffl_core.marketing.reviews).
+
+		Stamped once and never changed or cleared. Only on the TRANSITION of an order already on file:
+		an order that is first seen already completed (created straight into it, or completed before
+		this field existed) carries NULL, because when it really completed is not known here, and a
+		guess would mail a customer about an old order. Orders normally arrive while ``pending`` /
+		``processing`` and complete later through the ``order.updated`` webhook, which saves the
+		document."""
+		if self.is_new() or self.completed_at or not self.has_value_changed("woo_status"):
+			return
+		if (self.woo_status or "").strip().lower() == COMPLETED:
+			self.completed_at = now_datetime()
 
 	def _validate_ffl_license(self):
 		"""Check the FFL number's shape and derive the C&R flag from it.

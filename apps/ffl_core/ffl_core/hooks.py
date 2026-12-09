@@ -1293,6 +1293,8 @@ scheduler_events = {
 		"ffl_core.storage.sweep_departed",
 		# Receipts of orders paid off without a Payment Entry submit (receipts.send_paid_off).
 		"ffl_core.receipts.send_paid_off",
+		# Review invites for web orders completed a week ago, while that automatic email is on (marketing/reviews.py).
+		"ffl_core.marketing.reviews.due",
 	],
 	# Extension Auto-update (Extensions page switch, off by default): settle the last one, then
 	# ask the update service and start the next upgrade. Off, it calls nothing (extensions/auto_update.py).

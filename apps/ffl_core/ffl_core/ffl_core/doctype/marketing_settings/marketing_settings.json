@@ -17,6 +17,7 @@
   "sns_confirmed_at",
   "sns_confirmed_topic",
   "section_automations",
+  "review_url",
   "automations"
  ],
  "fields": [
@@ -92,6 +93,12 @@
    "fieldname": "section_automations",
    "fieldtype": "Section Break",
    "label": "Automations"
+  },
+  {
+   "fieldname": "review_url",
+   "fieldtype": "Data",
+   "options": "URL",
+   "label": "Review link"
   },
   {
    "fieldname": "automations",
