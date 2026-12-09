@@ -227,6 +227,26 @@ class TestDeskFiles(MarketingTestCase):
 		self.assertIn("ffl_core.api.marketing_mail.send_test_email", script)
 		self.assertIn("Failed to get method", script, "a server without the sender is told plainly")
 
+	def test_the_list_filters_tags_through_the_exact_endpoints_never_a_like(self):
+		script = self._file("Marketing Contact", "_list.js")
+		for method in ("tag_counts", "tagged", "tag_contacts", "unsubscribe_contacts"):
+			self.assertIn(f"{method}'", script)
+		self.assertNotIn("'like'", script, "a LIKE on _user_tags finds gun inside gunsmith")
+
+	def test_the_campaign_form_sends_only_with_the_previews_code_and_drops_it_on_any_change(self):
+		script = self._file("Marketing Campaign", ".js")
+		for method in ("campaign_preview", "campaign_send", "campaign_schedule", "campaign_back_to_draft"):
+			self.assertIn(f"'{method}'", script)
+		self.assertIn("confirm: p.confirm", script)
+		self.assertIn("on('dirty'", script)
+
+	def test_the_import_previews_with_a_dry_run_and_only_a_manager_opens_it(self):
+		script = self._file("Marketing Import", ".js")
+		self.assertIn("ffl_core.api.marketing.import_contacts", script)
+		self.assertIn("dry_run: dryRun ? 1 : 0", script)
+		roles = {p.role for p in frappe.get_meta("Marketing Import").permissions if p.read}
+		self.assertEqual(roles, {"Sales Manager", "System Manager"})
+
 	def test_the_filters_the_list_offers(self):
 		meta = frappe.get_meta(CONTACT)
 		for fieldname in ("status", "source", "customer"):

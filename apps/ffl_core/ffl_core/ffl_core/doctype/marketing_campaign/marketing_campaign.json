@@ -9,23 +9,27 @@
  "field_order": [
   "key",
   "template",
-  "column_break_status",
-  "status",
+  "content_html",
+  "audience_html",
+  "when_html",
   "scheduled_at",
-  "section_audience",
-  "all_subscribed",
-  "include_tags",
-  "column_break_audience",
-  "exclude_tags",
-  "not_opened",
+  "column_break_preview",
+  "preview_html",
+  "section_results",
+  "results_html",
   "section_content",
   "variables",
   "utm_campaign",
+  "section_audience",
+  "all_subscribed",
+  "include_tags",
+  "exclude_tags",
+  "not_opened",
+  "status",
   "section_sent",
   "sent_subject",
   "sent_preheader",
   "sent_body",
-  "column_break_sent",
   "confirmed_by",
   "started_at",
   "finished_at",
@@ -47,64 +51,53 @@
    "fieldtype": "Link",
    "label": "Template",
    "options": "Marketing Template",
-   "reqd": 1,
-   "in_list_view": 1
+   "reqd": 1
   },
   {
-   "fieldname": "column_break_status",
-   "fieldtype": "Column Break"
+   "fieldname": "content_html",
+   "fieldtype": "HTML",
+   "label": "Content"
   },
   {
-   "fieldname": "status",
-   "fieldtype": "Select",
-   "label": "Status",
-   "options": "Draft\nScheduled\nSending\nPaused\nSent\nCancelled",
-   "default": "Draft",
-   "in_list_view": 1,
-   "in_standard_filter": 1,
-   "search_index": 1,
-   "read_only": 1
+   "fieldname": "audience_html",
+   "fieldtype": "HTML",
+   "label": "Audience"
+  },
+  {
+   "fieldname": "when_html",
+   "fieldtype": "HTML",
+   "label": "When"
   },
   {
    "fieldname": "scheduled_at",
    "fieldtype": "Datetime",
-   "label": "Send at"
+   "label": "Send at",
+   "depends_on": "eval:doc.scheduled_at || doc.__mkt_at",
+   "in_list_view": 1
   },
   {
-   "fieldname": "section_audience",
-   "fieldtype": "Section Break",
-   "label": "Audience"
-  },
-  {
-   "fieldname": "all_subscribed",
-   "fieldtype": "Check",
-   "label": "Everyone subscribed",
-   "default": "0"
-  },
-  {
-   "fieldname": "include_tags",
-   "fieldtype": "Small Text",
-   "label": "With any of these tags"
-  },
-  {
-   "fieldname": "column_break_audience",
+   "fieldname": "column_break_preview",
    "fieldtype": "Column Break"
   },
   {
-   "fieldname": "exclude_tags",
-   "fieldtype": "Small Text",
-   "label": "Without these tags"
+   "fieldname": "preview_html",
+   "fieldtype": "HTML",
+   "label": "Preview"
   },
   {
-   "fieldname": "not_opened",
-   "fieldtype": "Data",
-   "label": "Did not open campaign",
-   "length": 80
+   "fieldname": "section_results",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "results_html",
+   "fieldtype": "HTML",
+   "label": "Results"
   },
   {
    "fieldname": "section_content",
    "fieldtype": "Section Break",
-   "label": "Content"
+   "label": "Variables",
+   "collapsible": 1
   },
   {
    "fieldname": "variables",
@@ -119,9 +112,50 @@
    "length": 80
   },
   {
+   "fieldname": "section_audience",
+   "fieldtype": "Section Break",
+   "label": "Audience",
+   "hidden": 1
+  },
+  {
+   "fieldname": "all_subscribed",
+   "fieldtype": "Check",
+   "label": "Everyone subscribed",
+   "default": "0"
+  },
+  {
+   "fieldname": "include_tags",
+   "fieldtype": "Small Text",
+   "label": "With any of these tags",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "exclude_tags",
+   "fieldtype": "Small Text",
+   "label": "Except tags"
+  },
+  {
+   "fieldname": "not_opened",
+   "fieldtype": "Data",
+   "label": "Only if they did not open",
+   "length": 80
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "Draft\nScheduled\nSending\nPaused\nSent\nCancelled",
+   "default": "Draft",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "search_index": 1,
+   "read_only": 1
+  },
+  {
    "fieldname": "section_sent",
    "fieldtype": "Section Break",
-   "label": "As sent"
+   "label": "As sent",
+   "hidden": 1
   },
   {
    "fieldname": "sent_subject",
@@ -133,7 +167,7 @@
   {
    "fieldname": "sent_preheader",
    "fieldtype": "Data",
-   "label": "Preheader",
+   "label": "Preview line",
    "length": 255,
    "read_only": 1
   },
@@ -143,10 +177,6 @@
    "label": "Body",
    "options": "Jinja",
    "read_only": 1
-  },
-  {
-   "fieldname": "column_break_sent",
-   "fieldtype": "Column Break"
   },
   {
    "fieldname": "confirmed_by",
@@ -176,7 +206,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-09 12:00:00.000000",
+ "modified": "2026-12-09 13:00:00.000000",
  "modified_by": "Administrator",
  "module": "FFL Core",
  "name": "Marketing Campaign",
