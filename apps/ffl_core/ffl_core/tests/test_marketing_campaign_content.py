@@ -9,7 +9,7 @@ import frappe
 from frappe.utils import add_to_date, now_datetime
 
 from ffl_core.marketing import SETTINGS, campaigns, mailer
-from ffl_core.marketing.campaigns import DRAFT, PAUSED, SCHEDULED, SENDING
+from ffl_core.marketing.campaigns import DRAFT, PAUSED, SENDING
 from ffl_core.marketing.contacts import SENT, SUBSCRIBED
 from ffl_core.tests.marketing_campaign_support import (SAMPLE, CampaignTestCase, audience, confirm_and_send, make_campaign,
 	make_template, slug, status_of_campaign)

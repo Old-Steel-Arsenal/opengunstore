@@ -110,7 +110,7 @@ class Content:
 
 _CONTENT: dict[str, Content] = {}
 # The modules that register a kind of content: imported by :func:`content_kind`, so every process knows them.
-CONTENT_MODULES: tuple[str, ...] = ()
+CONTENT_MODULES: tuple[str, ...] = ("ffl_core.marketing.arrivals_campaign",)
 
 
 def register_content(kind: str, content: Content) -> Content:

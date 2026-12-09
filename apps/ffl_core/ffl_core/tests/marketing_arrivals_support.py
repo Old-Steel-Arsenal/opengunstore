@@ -100,6 +100,40 @@ def set_mode(mode: str, since=LONG_AGO) -> None:
 		"idx": 99, "key": arrivals.KEY, "mode": mode, "since": since}).db_insert()
 
 
+def factory_template() -> None:
+	"""The New arrivals template as a new site has it, whatever this site's copy was edited into (saved
+	through the template's own checks)."""
+	from ffl_core.marketing import arrivals_campaign
+
+	default, sample = arrivals_campaign.automation.default, frappe.as_json(arrivals_campaign.automation.sample)
+	if not frappe.db.exists("Marketing Template", arrivals.KEY):
+		automations.seed_templates()
+	doc = frappe.get_doc("Marketing Template", arrivals.KEY)
+	doc.update({"subject": default.subject, "preheader": default.preheader, "body": default.body, "sample": sample})
+	doc.save()
+
+
+def subscribers(count: int = 1, status: str = "Subscribed", tag: str = "new-arrivals", **names) -> list[str]:
+	"""*count* new contacts in *status* on the new-arrivals list, in address order."""
+	from ffl_core.tests.marketing_campaign_support import audience
+
+	return audience(tag, count, status, **names)
+
+
+def subject_of(message: str) -> str:
+	import email as email_lib
+	from email.header import decode_header, make_header
+
+	return str(make_header(decode_header(email_lib.message_from_string(message)["Subject"])))
+
+
+def mails_of(email: str, campaign: str) -> list[str]:
+	"""The HTML of every mail queued for *email* under *campaign*."""
+	from ffl_core.tests.marketing_mail_support import html_of, queue_rows
+
+	return [html_of(row.message) for row in queue_rows(email) if f"utm_campaign={campaign}" in html_of(row.message)]
+
+
 def waiting_ids() -> list[int]:
 	return [int(row.web_product_id) for row in arrivals.waiting()]
 
@@ -119,6 +153,7 @@ class ArrivalsTestCase(CampaignTestCase):
 		answering = patch("ffl_woo_sync.woocommerce.client.WooCommerceClient.from_settings", return_value=self.site)
 		answering.start()
 		self.addCleanup(answering.stop)
+		factory_template()
 
 	def list_product(self, at=None, **product) -> int:
 		"""A product on the website, reported as listed (now, or *at*); its id."""
