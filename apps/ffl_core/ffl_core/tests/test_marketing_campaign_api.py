@@ -170,15 +170,16 @@ class TestCampaignEndpoints(ApiCase):
 	def test_marketing_staff_build_preview_and_test_a_campaign(self):
 		self.as_user(STAFF)
 		key = slug("camp")
-		created = api.campaign_save(key, template=self.template.name, variables=SAMPLE, include_tags=[self.tag, "vip"],
+		other = slug("tag")   # a tag nobody has: a fixed name would count whoever the site already tagged with it
+		created = api.campaign_save(key, template=self.template.name, variables=SAMPLE, include_tags=[self.tag, other],
 			exclude_tags="staff, test")
 		self.assertEqual({k: created[k] for k in ("campaign", "status", "template", "all_subscribed", "include_tags", "exclude_tags",
 			"variables", "utm_campaign", "created")}, {"campaign": key, "status": DRAFT, "template": self.template.name,
-			"all_subscribed": False, "include_tags": [self.tag, "vip"], "exclude_tags": ["staff", "test"], "variables": SAMPLE,
+			"all_subscribed": False, "include_tags": [self.tag, other], "exclude_tags": ["staff", "test"], "variables": SAMPLE,
 			"utm_campaign": key, "created": True})
 		changed = api.campaign_save(key, exclude_tags=[], utm_campaign="spring-sale")
 		self.assertEqual((changed["created"], changed["exclude_tags"], changed["include_tags"], changed["utm_campaign"]),
-			(False, [], [self.tag, "vip"], "spring-sale"))
+			(False, [], [self.tag, other], "spring-sale"))
 		self.assertEqual(api.campaign_get(key)["stats"]["remaining"], 3)
 		self.assertIn(key, [row["campaign"] for row in api.campaign_list(status=DRAFT, limit=200)])
 		who = api.campaign_audience(key)
