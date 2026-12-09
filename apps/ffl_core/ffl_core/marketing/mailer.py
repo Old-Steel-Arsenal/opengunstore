@@ -23,6 +23,8 @@ mail that was not queued can be sent again.
 
 Frappe's queue is the second gate: it drops a recipient with an ``Email Unsubscribe`` for the same
 reference, which :func:`ffl_core.marketing.contacts.set_status` files for every suppressed contact.
+It reads that only when a mail is queued, so ``set_status`` also takes back a newly suppressed
+contact's mail that is queued and not sent, and replaces its ``Sent`` event with a ``Skipped`` one.
 """
 from __future__ import annotations
 

@@ -1,6 +1,6 @@
 """The marketing mailer (ffl_core.marketing.mailer): who each category reaches, one mail per campaign and
 address, the claim rolled back with a mail that was not queued, the List-Unsubscribe headers on the queued
-row, Frappe's second gate, the shell and its escaping, the refusals, the test email endpoint, and the scan
+row, Frappe's second gate, queued mail taken back when its contact is suppressed, the shell and its escaping, the refusals, the test email endpoint, and the scan
 that keeps every other module off ``reference_doctype="Marketing Contact"``. Real queue rows throughout."""
 from __future__ import annotations
 
@@ -116,6 +116,104 @@ class TestSecondGate(MailTestCase):
 		plain = frappe.sendmail(recipients=[email], sender=SENDER, subject="Agreement", message="<p>Sign</p>", delayed=True)
 		self.assertTrue(plain)
 		self.assertFalse(frappe.db.exists("Email Unsubscribe", {"email": email, "global_unsubscribe": 1}))
+
+
+def _queue_status(name: str) -> str | None:
+	return frappe.db.get_value("Email Queue", name, "status")
+
+
+class TestTakenBackWhenSuppressed(MailTestCase):
+	"""Frappe reads ``Email Unsubscribe`` when a mail is queued and never again: a mail queued before its
+	contact was suppressed is deleted from the queue by ``set_status``, and its ``Sent`` event corrected."""
+
+	def test_mail_queued_before_the_contact_was_suppressed_is_taken_back(self):
+		for status in (UNSUBSCRIBED, BOUNCED, COMPLAINED):
+			with self.subTest(status=status):
+				email = contact(SUBSCRIBED)
+				self.assertTrue(_send(email, campaign="digest-7"))
+				(row,) = queue_rows(email)
+				self.assertEqual((row.status, queue_rows_to(email)), ("Not Sent", [row.name]))
+				set_status(email, status)
+				self.assertEqual(queue_rows(email), [])
+				self.assertEqual(queue_rows_to(email), [], "the recipient row goes with it")
+				self.assertEqual(events_of(email, SENT), [], "'Sent' is only ever a mail that was queued and not taken back")
+				(skipped,) = events_of(email, SKIPPED)
+				self.assertEqual((skipped.campaign, skipped.dedupe_key), ("digest-7", f"skipped:digest-7:{email}"))
+				self.assertEqual(frappe.parse_json(skipped.detail), {"reason": "suppressed_before_send", "category": MARKETING})
+
+	def test_a_one_click_unsubscribe_takes_it_back_as_guest(self):
+		from frappe.website.serve import get_response_content
+
+		email = contact(SUBSCRIBED)
+		_send(email)
+		with self.web_request("POST", "/unsubscribe", {"t": contact_token(email), "List-Unsubscribe": "One-Click"}):
+			self.assertEqual(frappe.session.user, "Guest")
+			get_response_content("/unsubscribe")
+		self.assertEqual(status_of(email), UNSUBSCRIBED)
+		self.assertEqual((queue_rows(email), queue_rows_to(email), events_of(email, SENT)), ([], [], []))
+		self.assertEqual(len(events_of(email, SKIPPED)), 1)
+
+	def test_other_mail_to_the_same_address_is_not_touched(self):
+		email, neighbour = contact(SUBSCRIBED), contact(SUBSCRIBED)
+		_send(email)
+		_send(neighbour)
+		receipt = frappe.sendmail(recipients=[email], sender=SENDER, subject="Your receipt", message="<p>Thanks</p>",
+			reference_doctype="User", reference_name="Administrator", delayed=True)
+		agreement = frappe.sendmail(recipients=[email], sender=SENDER, subject="Agreement", message="<p>Sign</p>", delayed=True)
+		# Not marketing mail, whatever its reference name says.
+		lookalike = frappe.sendmail(recipients=[email], sender=SENDER, subject="Order", message="<p>Order</p>",
+			reference_doctype="User", reference_name=email, delayed=True)
+		set_status(email, UNSUBSCRIBED)
+		self.assertEqual(queue_rows(email), [])
+		self.assertEqual(sorted(queue_rows_to(email)), sorted([receipt.name, agreement.name, lookalike.name]))
+		for other in (receipt, agreement, lookalike):
+			self.assertEqual(_queue_status(other.name), "Not Sent")
+		self.assertEqual(len(queue_rows(neighbour)), 1, "another contact's mail stays queued")
+		self.assertEqual(len(events_of(neighbour, SENT)), 1)
+
+	def test_mail_that_went_out_or_is_going_out_keeps_its_row_and_its_sent_event(self):
+		for status in ("Sent", "Sending", "Partially Sent"):
+			with self.subTest(status=status):
+				email = contact(SUBSCRIBED)
+				_send(email, campaign="went-out")
+				(gone,) = queue_rows(email)
+				frappe.db.set_value("Email Queue", gone.name, "status", status)
+				_send(email, campaign="still-queued")
+				set_status(email, UNSUBSCRIBED)
+				self.assertEqual([r.name for r in queue_rows(email)], [gone.name])
+				self.assertEqual(_queue_status(gone.name), status)
+				self.assertEqual(queue_rows_to(email), [gone.name])
+				(sent,) = events_of(email, SENT)
+				self.assertEqual((sent.campaign, frappe.parse_json(sent.detail)["queue"]), ("went-out", gone.name))
+				self.assertEqual([e.campaign for e in events_of(email, SKIPPED)], ["still-queued"])
+
+	def test_a_failed_mail_cannot_be_retried_after_the_contact_is_suppressed(self):
+		"""An "Error" row goes out when someone presses Retry; one whose recipient was reached before the
+		error is a mail that was sent."""
+		email = contact(SUBSCRIBED)
+		_send(email, campaign="failed")
+		_send(email, campaign="reached")
+		failed, reached = queue_rows(email)
+		frappe.db.set_value("Email Queue", {"name": ("in", [failed.name, reached.name])}, "status", "Error")
+		frappe.db.set_value("Email Queue Recipient", {"parent": reached.name}, "status", "Sent")
+		set_status(email, UNSUBSCRIBED)
+		self.assertEqual([r.name for r in queue_rows(email)], [reached.name])
+		self.assertEqual([e.campaign for e in events_of(email, SENT)], ["reached"])
+		self.assertEqual([e.campaign for e in events_of(email, SKIPPED)], ["failed"])
+
+	def test_the_same_campaign_is_still_not_sent_afterwards(self):
+		email = contact(SUBSCRIBED)
+		_send(email, campaign="digest-7")
+		set_status(email, UNSUBSCRIBED)
+		self.assertFalse(_send(email, campaign="digest-7"))
+		self.assertEqual((queue_rows(email), events_of(email, SENT)), ([], []))
+		self.assertEqual(len(events_of(email, SKIPPED)), 1, "one Skipped per campaign and address")
+
+	def test_a_contact_with_nothing_queued_is_suppressed_as_before(self):
+		email = contact(SUBSCRIBED)
+		set_status(email, UNSUBSCRIBED)
+		self.assertEqual(status_of(email), UNSUBSCRIBED)
+		self.assertEqual([e.kind for e in events_of(email)], [SUBSCRIBED, UNSUBSCRIBED])
 
 
 class TestHeaders(MailTestCase):
