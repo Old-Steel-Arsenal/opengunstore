@@ -71,8 +71,9 @@ NEW_CUSTOMERS = "New customers"   # an earlier version's shared Leads view
 SIDEBAR_FLAG = "ffl_crm_sidebar_seeded"
 # My conversations: every conversation assigned to me. CRM makes the latest assignee the owner, so a
 # clerk who adds a colleague stops owning it but is still on it. Earlier versions filtered on the owner.
-MINE = {"_assign": ["like", "%@me%"]}
-MINE_BEFORE = {"deal_owner": "@me"}
+# Operators as CRM's filter panel names them (LIKE, not like): one it does not know shows as a greyed-out Equals.
+MINE = {"_assign": ["LIKE", "%@me%"]}
+MINE_BEFORE = ({"deal_owner": "@me"}, {"_assign": ["like", "%@me%"]})   # by owner; by assignment, lowercase
 DONE_FLAG = "ffl_crm_done_status_seeded"
 WAITING = "awaiting_reply_since"   # CRM's own (16.5): when the customer's unanswered mail came in
 # CRM's own morning email (FCRM Settings › enable_morning_digest, on by default since CRM 16.5): off once
@@ -1527,15 +1528,18 @@ def ensure_follow_up_status() -> list[str]:
 
 
 def ensure_my_conversations_by_assignment() -> bool:
-	"""The shared My conversations view as earlier versions made it filters on the owner: it filters
-	on the assignment instead. A view a manager changed is left alone. Returns whether it changed."""
+	"""The shared My conversations view as earlier versions made it (on the owner, or on the assignment with
+	an operator CRM's filter panel does not show) filters on the assignment as :data:`MINE` says. A view a
+	manager changed is left alone. Returns whether it changed."""
 	name = frappe.db.get_value("CRM View Settings", {"dt": DEAL, "label": MY_CONVERSATIONS, "public": 1}, "name")
 	if not name:
 		return False
 	filters = json.loads(frappe.db.get_value("CRM View Settings", name, "filters") or "{}")
-	if {k: v for k, v in filters.items() if k != "status"} != MINE_BEFORE:
+	rest = {k: v for k, v in filters.items() if k != "status"}
+	if rest not in MINE_BEFORE:
 		return False
-	filters.pop("deal_owner")
+	for key in rest:
+		filters.pop(key)
 	frappe.db.set_value("CRM View Settings", name, "filters", json.dumps({**MINE, **filters}))
 	return True
 
