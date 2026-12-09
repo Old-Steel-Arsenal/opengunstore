@@ -12,6 +12,7 @@
   "column_break_head",
   "dropship_status",
   "transferred_at",
+  "completed_at",
   "paid_at",
   "section_customer",
   "customer_name",
@@ -121,6 +122,14 @@
    "fieldtype": "Datetime",
    "label": "Transferred At",
    "read_only": 1
+  },
+  {
+   "fieldname": "completed_at",
+   "fieldtype": "Datetime",
+   "label": "Completed At",
+   "no_copy": 1,
+   "read_only": 1,
+   "search_index": 1
   },
   {
    "fieldname": "paid_at",
@@ -441,7 +450,7 @@
   }
  ],
  "links": [],
- "modified": "2026-11-17 18:00:00.000000",
+ "modified": "2026-12-09 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "FFL Woo Sync",
  "name": "Woo Online Order",

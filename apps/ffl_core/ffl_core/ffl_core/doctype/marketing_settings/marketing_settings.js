@@ -1,14 +1,138 @@
-// Marketing Settings: the primary action queues a test email for the logged-in employee through the whole
-// sending path (it is the mail queue that sends it, a moment later). The sender is ffl_core.api.marketing_mail.send_test_email; a server without it is
-// told so plainly.
+// Marketing Settings: four cards on top (the marketing switch, whether bounces and complaints come back,
+// the sender, store customers), the Automatic emails table (one row per automatic email: its mode, its
+// template, the last seven days), then the sending fields. The cards and the table are drawn from
+// ffl_core.api.marketing_automations.overview; the switches and modes are the form's own fields
+// (enabled, auto_subscribe_customers, the automations child table), saved with Save. Turning an email
+// Live asks once before the save. "Send test to me" queues a test email for the logged-in employee
+// through the whole sending path (ffl_core.api.marketing_mail.send_test_email).
 (function () {
 	'use strict';
 
+	var MODES = ['Off', 'Dry run', 'Live'];
+
 	frappe.ui.form.on('Marketing Settings', {
 		refresh: function (frm) {
-			frm.add_custom_button(__('Send test email'), function () { sendTestEmail(frm); }).addClass('btn-primary');
+			frm.add_custom_button(__('Send test to me'), function () { sendTestEmail(frm); });
+			frm.__saved_modes = modesOf(frm);
+			frm.__live_confirmed = false;
+			load(frm);
+		},
+		enabled: function (frm) { drawCards(frm); },
+		auto_subscribe_customers: function (frm) { drawCards(frm); },
+		validate: function (frm) {
+			if (frm.__live_confirmed) return;
+			var turning = (frm.__overview ? frm.__overview.automations : []).filter(function (a) {
+				return modeOf(frm, a.key) === 'Live' && (frm.__saved_modes[a.key] || 'Off') !== 'Live';
+			});
+			if (!turning.length) return;
+			frappe.validated = false;
+			var names = turning.map(function (a) { return a.label; }).join(', ');
+			frappe.confirm(__('Turn on {0}? It emails customers from now on.', [frappe.utils.escape_html(names)]),
+				function () { frm.__live_confirmed = true; frm.save(); });
 		},
 	});
+
+	function load(frm) {
+		frappe.call({
+			method: 'ffl_core.api.marketing_automations.overview',
+			type: 'GET',
+			callback: function (r) {
+				frm.__overview = (r && r.message) || null;
+				drawCards(frm);
+				drawTable(frm);
+			},
+		});
+	}
+
+	function modesOf(frm) {
+		var out = {};
+		(frm.doc.automations || []).forEach(function (row) { out[row.key] = row.mode; });
+		return out;
+	}
+
+	function modeOf(frm, key) {
+		var row = (frm.doc.automations || []).find(function (r) { return r.key === key; });
+		return row ? row.mode : 'Off';
+	}
+
+	function setMode(frm, key, mode) {
+		var row = (frm.doc.automations || []).find(function (r) { return r.key === key; });
+		if (!row) row = frm.add_child('automations', { key: key });
+		frappe.model.set_value(row.doctype, row.name, 'mode', mode);
+		frm.dirty();
+	}
+
+	function card(title, inner) {
+		return '<div style="flex:1 1 160px;padding:12px 14px;border:1px solid var(--border-color);border-radius:10px">'
+			+ '<div class="text-muted" style="margin-bottom:4px">' + title + '</div>' + inner + '</div>';
+	}
+
+	function checkbox(field, label, checked) {
+		return '<label style="display:flex;align-items:center;gap:8px;margin:0">'
+			+ '<input type="checkbox" data-field="' + field + '"' + (checked ? ' checked' : '') + '> ' + label + '</label>';
+	}
+
+	function drawCards(frm) {
+		var field = frm.get_field('overview_html');
+		if (!field) return;
+		var o = frm.__overview || {};
+		var esc = frappe.utils.escape_html;
+		var feedback = o.connected
+			? '<span class="indicator-pill green">' + __('Connected') + '</span>'
+				+ (o.verified_at ? ' <span class="text-muted" style="margin-left:6px;white-space:nowrap">'
+					+ esc(frappe.datetime.prettyDate(o.verified_at)) + '</span>' : '')
+			: '<span class="indicator-pill orange">' + __('Not connected') + '</span>';
+		var html = '<div style="display:flex;flex-wrap:wrap;gap:12px;max-width:860px">'
+			+ card(__('Marketing email'), checkbox('enabled', __('Enabled'), frm.doc.enabled))
+			+ card(__('Bounces and complaints'), feedback)
+			+ card(__('From'), o.sender ? esc(o.sender) : '')
+			+ card(__('Store customers'), checkbox('auto_subscribe_customers', __('Subscribe store customers'),
+				frm.doc.auto_subscribe_customers))
+			+ '</div>';
+		var $wrap = $(field.wrapper).html(html);
+		$wrap.find('input[data-field]').on('change', function () {
+			frm.set_value($(this).attr('data-field'), this.checked ? 1 : 0);
+		});
+	}
+
+	function drawTable(frm) {
+		var field = frm.get_field('automations_html');
+		if (!field) return;
+		var esc = frappe.utils.escape_html;
+		var rows = (frm.__overview && frm.__overview.automations) || [];
+		var body = rows.map(function (a) {
+			var options = MODES.map(function (m) {
+				return '<option value="' + m + '"' + (modeOf(frm, a.key) === m ? ' selected' : '') + '>' + __(m) + '</option>';
+			}).join('');
+			return '<tr data-key="' + esc(a.key) + '">'
+				+ '<td>' + esc(a.label) + '</td>'
+				+ '<td><select class="form-control input-xs" aria-label="' + esc(a.label + ' mode') + '">' + options + '</select></td>'
+				+ '<td><a style="text-decoration:underline" href="/app/marketing-template/' + encodeURIComponent(a.template) + '">' + esc(a.template) + '</a></td>'
+				+ '<td>' + lastWeek(a) + '</td></tr>';
+		}).join('');
+		var html = '<div style="overflow-x:auto;max-width:860px"><table class="table table-bordered" style="margin:0">'
+			+ '<thead><tr><th style="width:30%">' + __('Email') + '</th><th style="width:20%">' + __('Mode') + '</th>'
+			+ '<th style="width:25%">' + __('Template') + '</th><th style="width:25%">' + __('Last 7 days') + '</th></tr></thead>'
+			+ '<tbody>' + body + '</tbody></table></div>';
+		var $wrap = $(field.wrapper).html(html);
+		$wrap.find('select').on('change', function () {
+			setMode(frm, $(this).closest('tr').attr('data-key'), $(this).val());
+		});
+		$wrap.find('a[data-kind]').on('click', function (e) {
+			e.preventDefault();
+			frappe.route_options = { mail: $(this).closest('tr').attr('data-key'), kind: $(this).attr('data-kind') };
+			frappe.set_route('List', 'Marketing Event');
+		});
+	}
+
+	// The saved mode's number: "N sent" while Live, "N would send" in a dry run; blank otherwise or when 0.
+	function lastWeek(a) {
+		if (a.mode === 'Live' && a.sent) return '<a href="#" style="text-decoration:underline" data-kind="Sent">' + __('{0} sent', [a.sent]) + '</a>';
+		if (a.mode === 'Dry run' && a.would_send) {
+			return '<a href="#" style="text-decoration:underline" data-kind="Would send">' + __('{0} would send', [a.would_send]) + '</a>';
+		}
+		return '';
+	}
 
 	function sendTestEmail(frm) {
 		if (frm.is_dirty()) {

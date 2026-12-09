@@ -1168,9 +1168,9 @@ def build_serial_product_payload(
     page keeps its own (see ``sync._ITEM_ONLY_KEYS``).
     """
     condition = _pa_condition(condition_grade, is_used, is_antique)
-    stock_qty = 0 if (
-        sold_archived or woo_reserved or channel_reserved or counter_held
-        or consigned_out or not is_active) else 1
+    stock_qty = serial_stock_qty(
+        woo_reserved=woo_reserved, channel_reserved=channel_reserved, counter_held=counter_held,
+        consigned_out=consigned_out, is_active=is_active, sold_archived=sold_archived)
     # A gun another channel has sold goes to DRAFT, not to the publish-at-stock-0
     # shape a SOLD gun gets. The two look similar and mean opposite things: the
     # SOLD archive is a deliberate storefront page ("sold for $X") that keeps its
@@ -1696,6 +1696,35 @@ def stock_payload(item_code: str, *, variation: bool = False) -> dict:
     return payload
 
 
+def web_product_in_stock(product_id, site: str = "retail") -> bool:
+    """True when this POS publishes the store's product *product_id* for sale with stock: the quantity
+    it pushes (:func:`serial_web_qty` for a per-serial gun, :func:`stock_for_item` for an item-level
+    product, distributor stock included) is above 0, the listing is not delisted and has a price.
+
+    False for anything else, including a product no Item or Serial No is listed as, a variable
+    (template) product, whose variations hold the stock, and a pre-order's slots (not stock)."""
+    from ffl_woo_sync.woocommerce.sync import _f, effective_item_price
+
+    pid = str(product_id or "").strip()
+    if not pid:
+        return False
+    id_field, delisted = _f(site, "product_id"), _f(site, "delisted")
+    serial = frappe.db.get_value("Serial No", {id_field: pid}, ["name", "item_code", "sell_price", delisted],
+        as_dict=True)
+    if serial:
+        item = frappe.db.get_value("Item", serial.item_code, ["uniform_sell_price", "standard_rate"], as_dict=True) or {}
+        price = serial_sell_price(item.get("uniform_sell_price"), item.get("standard_rate"), serial.sell_price)
+        return not serial.get(delisted) and float(price or 0) > 0 and serial_web_qty(serial.name, site) > 0
+    item = frappe.db.get_value("Item", {id_field: pid}, ["name", "disabled", "has_variants", _f(site, "listed"), delisted],
+        as_dict=True)
+    if not item or item.disabled or item.has_variants or not item.get(_f(site, "listed")) or item.get(delisted):
+        return False
+    try:
+        return effective_item_price(item.name) > 0 and stock_for_item(item.name) > 0
+    except ValueError:   # a per-serial gun's Item: each gun is its own product
+        return False
+
+
 def store_stock_for_item(item_code: str) -> dict | None:
     """``store_stock_for_item`` hook: the store's own sellable stock of an Item, for
     ffl_integrations' source switcher when the store's stock competes with the
@@ -2136,6 +2165,71 @@ def variant_to_variation_payload(item_code: str, attr_ids: dict[str, int] | None
     return payload
 
 
+def serial_stock_qty(*, woo_reserved: bool, channel_reserved: bool, counter_held: bool,
+        consigned_out: bool, is_active: bool, sold_archived: bool) -> int:
+    """A per-serial firearm product's ``stock_quantity``: 1 while the gun is Active and nothing holds
+    it (our own web order, another channel, a counter order, a consignee) and it is not sold, else 0."""
+    return 0 if (
+        sold_archived or woo_reserved or channel_reserved or counter_held
+        or consigned_out or not is_active) else 1
+
+
+def serial_stock_inputs(serial, site: str = "retail") -> dict:
+    """The facts :func:`serial_stock_qty` reads, for the Serial No document *serial* on *site*: what
+    :func:`serial_to_product_payload` builds a gun's stock from, and nothing else."""
+    # Imported here, not at module scope: the rulebook is patched per-test as
+    # `ffl_core.reservations.counter_holds`, which only reaches a call-time lookup.
+    from ffl_core.reservations import counter_holds
+    from ffl_core.warehouses import is_consigned_out
+    from ffl_woo_sync.woocommerce.sync import _f, is_sold_state
+
+    serial_no = serial.name
+    archived = serial.get(_f(site, "sold_archived"))
+    return dict(
+        woo_reserved=bool(serial.get("woo_reserved")),
+        # ANOTHER channel's hold — resolved through the one predicate rather
+        # than by naming a field this app does not own. Without it a gun sold on
+        # GunBroker keeps publishing stock 1 on the storefront until the delist
+        # lands, and if that delist fails, forever.
+        #
+        # `own=CHANNEL_WOO` is load-bearing, and the two parameters below it are
+        # why the distinction cannot be collapsed: `woo_reserved` and
+        # `channel_reserved` both zero the stock, but only `channel_reserved`
+        # sends the page to DRAFT. Our own pending web order must keep a
+        # published page — the customer is looking at it, and it becomes the
+        # SOLD archive when the order completes.
+        channel_reserved=other_channel_reservation(
+            serial_no, own=CHANNEL_WOO,
+            row={f: serial.get(f) for f in channel_reserve_columns()},
+        ) is not None,
+        # An open COUNTER order. `stock_for_item`'s uniform-price branch has
+        # subtracted these since then; this per-serial path — the OTHER half of
+        # the same registry — never did, which is the direct trigger of
+        # DISP-2026-02000: a gun parked on a Draft POS Invoice with a pending
+        # 4473 kept publishing stock 1 for eleven days and sold online.
+        #
+        # `counter_holds`, NOT the whitelisted `reserved_counter_serials`: this
+        # runs inside the Guest webhook request too, and the gated wrapper
+        # answers a Guest with a silent {} that reads as "nothing is held"
+        # (reservations.py:110 spells out why {} is the worst possible answer
+        # for a caller that DECIDES something).
+        counter_held=bool(counter_holds(serial.item_code).get(serial_no)),
+        # At a partner FFL on consignment (flag or location — the two-key rule):
+        # Active, but not ours to sell here. Without it a consigned gun pushed by
+        # the listing flow went out publish + stock 1 (7237k / 157598, 2026-10).
+        consigned_out=is_consigned_out(
+            consigned_out=serial.get("consigned_out"), warehouse=serial.get("warehouse")),
+        is_active=(serial.status == "Active"),
+        sold_archived=is_sold_state(serial.status, archived),
+    )
+
+
+def serial_web_qty(serial_no: str, site: str = "retail") -> int:
+    """The ``stock_quantity`` this POS publishes for the per-serial product of *serial_no*
+    (:func:`serial_stock_qty`), read without building the rest of the payload."""
+    return serial_stock_qty(**serial_stock_inputs(frappe.get_doc("Serial No", serial_no), site))
+
+
 def serial_to_product_payload(
     serial_no: str,
     attr_ids: dict[str, int] | None = None,
@@ -2166,12 +2260,6 @@ def serial_to_product_payload(
 
     ``attr_ids`` — optional ``{slug: id}`` map of global WC taxonomy IDs.
     """
-    # Imported here, not at module scope, for the same reason `free_units` does
-    # it: the rulebook is patched per-test as `ffl_core.reservations.counter_holds`,
-    # which only reaches a call-time lookup.
-    from ffl_core.reservations import counter_holds
-    from ffl_core.warehouses import is_consigned_out
-
     serial = frappe.get_doc("Serial No", serial_no)
     item = frappe.get_doc("Item", serial.item_code)
 
@@ -2222,7 +2310,7 @@ def serial_to_product_payload(
     # SOLD lifecycle.  Imported lazily: sync imports this module at
     # module scope, so a top-level import back into sync would be circular.
     # The archive flag is PER SITE.
-    from ffl_woo_sync.woocommerce.sync import _f, is_relisted_state, is_sold_state
+    from ffl_woo_sync.woocommerce.sync import _f, is_relisted_state
     archived = serial.get(_f(site, "sold_archived"))
 
     payload = build_serial_product_payload(
@@ -2236,41 +2324,7 @@ def serial_to_product_payload(
         sale_to=sale_to,
         **_serial_attribute_inputs(serial, item),
         upc=(item.get("upc") or ""),
-        woo_reserved=bool(serial.get("woo_reserved")),
-        # ANOTHER channel's hold — resolved through the one predicate rather
-        # than by naming a field this app does not own. Without it a gun sold on
-        # GunBroker keeps publishing stock 1 on the storefront until the delist
-        # lands, and if that delist fails, forever.
-        #
-        # `own=CHANNEL_WOO` is load-bearing, and the two parameters below it are
-        # why the distinction cannot be collapsed: `woo_reserved` and
-        # `channel_reserved` both zero the stock, but only `channel_reserved`
-        # sends the page to DRAFT. Our own pending web order must keep a
-        # published page — the customer is looking at it, and it becomes the
-        # SOLD archive when the order completes.
-        channel_reserved=other_channel_reservation(
-            serial_no, own=CHANNEL_WOO,
-            row={f: serial.get(f) for f in channel_reserve_columns()},
-        ) is not None,
-        # An open COUNTER order. `stock_for_item`'s uniform-price branch has
-        # subtracted these since then; this per-serial path — the OTHER half of
-        # the same registry — never did, which is the direct trigger of
-        # DISP-2026-02000: a gun parked on a Draft POS Invoice with a pending
-        # 4473 kept publishing stock 1 for eleven days and sold online.
-        #
-        # `counter_holds`, NOT the whitelisted `reserved_counter_serials`: this
-        # runs inside the Guest webhook request too, and the gated wrapper
-        # answers a Guest with a silent {} that reads as "nothing is held"
-        # (reservations.py:110 spells out why {} is the worst possible answer
-        # for a caller that DECIDES something).
-        counter_held=bool(counter_holds(serial.item_code).get(serial_no)),
-        # At a partner FFL on consignment (flag or location — the two-key rule):
-        # Active, but not ours to sell here. Without it a consigned gun pushed by
-        # the listing flow went out publish + stock 1 (7237k / 157598, 2026-10).
-        consigned_out=is_consigned_out(
-            consigned_out=serial.get("consigned_out"), warehouse=serial.get("warehouse")),
-        is_active=(serial.status == "Active"),
-        sold_archived=is_sold_state(serial.status, archived),
+        **serial_stock_inputs(serial, site),
         clear_sold=is_relisted_state(serial.status, archived),
         image_srcs=image_srcs,
         attr_ids=attr_ids,

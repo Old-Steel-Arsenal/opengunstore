@@ -2363,6 +2363,10 @@
               "Live"
             ],
             "description": "Mode"
+          },
+          "since": {
+            "type": "string",
+            "description": "Since"
           }
         },
         "required": [
@@ -2546,7 +2550,8 @@
               "Opened",
               "Clicked",
               "Imported",
-              "Failed"
+              "Failed",
+              "Would send"
             ],
             "description": "Kind"
           },
@@ -2685,6 +2690,17 @@
             ],
             "description": "Subscribe store customers"
           },
+          "review_url": {
+            "type": "string",
+            "description": "Review link"
+          },
+          "automations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Marketing_Automation"
+            },
+            "description": "Automations"
+          },
           "email_account": {
             "type": "string",
             "description": "Email account (Link: Email Account)"
@@ -2720,13 +2736,6 @@
           "sns_confirmed_topic": {
             "type": "string",
             "description": "Verified topic"
-          },
-          "automations": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Marketing_Automation"
-            },
-            "description": "Automations"
           }
         }
       },
@@ -6222,6 +6231,10 @@
           "transferred_at": {
             "type": "string",
             "description": "Transferred At"
+          },
+          "completed_at": {
+            "type": "string",
+            "description": "Completed At"
           },
           "paid_at": {
             "type": "string",
@@ -14453,6 +14466,36 @@
                 ]
               }
             }
+          }
+        }
+      }
+    },
+    "/api/method/ffl_core.api.marketing_automations.overview": {
+      "get": {
+        "tags": [
+          "ffl_core"
+        ],
+        "summary": "What the Marketing Settings page shows besides its fields.",
+        "description": "**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/api/marketing_automations.py:15`",
+        "operationId": "ffl_core.api.marketing_automations.overview",
+        "responses": {
+          "200": {
+            "description": "{\"connected\": true when bounces and complaints are known to reach this site, \"verified_at\": when the last verified message from the SNS topic arrived (or null), \"sender\": the marketing Email Account as \"Name <address>\" (\"\" when none is chosen), \"automations\": [{\"key\", \"label\", \"template\", \"mode\", \"sent\", \"would_send\"}, ...] one per automatic email, with the last seven days' counts}.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/FrappeError"
           }
         }
       }
