@@ -69,6 +69,7 @@ class MarketingCampaign(Document):
 	def on_trash(self):
 		from ffl_core.marketing import campaigns
 
-		if self.status not in (campaigns.DRAFT, campaigns.CANCELLED):
-			frappe.throw(_("Campaign {0} is {1}: only a draft or a cancelled campaign can be deleted.").format(
-				escape_html(self.name), _(self.status)))
+		# A campaign cancelled after a pause has mailed people: its record stays with their events.
+		if self.status != campaigns.DRAFT and (self.status != campaigns.CANCELLED or self.started_at):
+			frappe.throw(_("Campaign {0} is {1}: only a draft, or a campaign cancelled before any of it was sent, "
+				"can be deleted.").format(escape_html(self.name), _(self.status)))

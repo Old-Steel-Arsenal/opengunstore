@@ -14301,12 +14301,12 @@
         "tags": [
           "ffl_core"
         ],
-        "summary": "Cancel a draft or scheduled campaign before anything is queued. It cannot be brought back.",
-        "description": "**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing_campaigns.py:449`",
+        "summary": "Cancel a campaign. It cannot be brought back.",
+        "description": "A draft or scheduled campaign is cancelled before anything is queued. A paused campaign is\ncancelled for everyone not queued yet: mail already in the queue still goes out, and the numbers of\nwhat was sent stay. A campaign that is being sent is paused first, then cancelled.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing_campaigns.py:452`",
         "operationId": "ffl_core.api.marketing_campaigns.campaign_cancel",
         "responses": {
           "200": {
-            "description": "{campaign, status: \"Cancelled\"}. Refused for a campaign that is Sending, Paused or Sent (pause a campaign that is being sent).",
+            "description": "{campaign, status: \"Cancelled\"}. Refused for a campaign that is Sending or Sent.",
             "content": {
               "application/json": {
                 "schema": {
@@ -14453,7 +14453,7 @@
           "ffl_core"
         ],
         "summary": "Pause a campaign that is Sending: no more recipients are queued until it is resumed.",
-        "description": "Mail already in the queue (at most the last batch) still goes out.\n\n**Auth (derived from code):** Roles: Marketing User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing_campaigns.py:412`",
+        "description": "Mail already in the queue (at most the last batch) still goes out.\n\n**Auth (derived from code):** Roles: Marketing User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing_campaigns.py:415`",
         "operationId": "ffl_core.api.marketing_campaigns.campaign_pause",
         "responses": {
           "200": {
@@ -14505,7 +14505,7 @@
         "operationId": "ffl_core.api.marketing_campaigns.campaign_preview",
         "responses": {
           "200": {
-            "description": "{campaign, status, scheduled_at, recipients, sample, by_source, by_consent_channel, skipped (as campaign_audience returns them), subject, to: the address it is rendered for, html, text, cannot_send: why a send would be refused right now (None when it would not), confirm: the confirmation code (None unless the campaign is a draft)}.",
+            "description": "{campaign, status, scheduled_at, recipients, sample, by_source, by_consent_channel, skipped (as campaign_audience returns them), subject, to: the address it is rendered for, html, text, in_flight: [{campaign, status, scheduled_at}], the other campaigns that are Sending or Paused and may reach some of the same people (either one goes to everyone subscribed, or they share an include tag; nobody is counted, and it does not stop a send), cannot_send: why a send would be refused right now (None when it would not), confirm: the confirmation code (None unless the campaign is a draft)}.",
             "content": {
               "application/json": {
                 "schema": {
@@ -14542,7 +14542,7 @@
           "ffl_core"
         ],
         "summary": "Resume a paused campaign. THIS EMAILS REAL CUSTOMERS: the recipients not queued yet.",
-        "description": "Nobody who was already queued or skipped gets it again. Refused for a campaign that is not Paused,\nand under the same conditions as campaign_send.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing_campaigns.py:430`",
+        "description": "Nobody who was already queued or skipped gets it again. Refused for a campaign that is not Paused,\nand under the same conditions as campaign_send.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing_campaigns.py:433`",
         "operationId": "ffl_core.api.marketing_campaigns.campaign_resume",
         "responses": {
           "200": {
@@ -14678,7 +14678,7 @@
           "ffl_core"
         ],
         "summary": "Schedule a draft campaign for its send time. THIS EMAILS REAL CUSTOMERS at that time.",
-        "description": "The campaign becomes Scheduled; nothing is queued before its send time, and the audience is read\nthen, so whoever unsubscribes in between gets nothing. Refused unless confirm is the code of a\npreview of the campaign as it is now (send time included), unless the send time is still ahead,\nand under the same conditions as campaign_send.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing_campaigns.py:390`",
+        "description": "The campaign becomes Scheduled; nothing is queued before its send time, and the audience is read\nthen, so whoever unsubscribes in between gets nothing. Refused unless confirm is the code of a\npreview of the campaign as it is now (send time included), unless the send time is still ahead,\nand under the same conditions as campaign_send.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing_campaigns.py:393`",
         "operationId": "ffl_core.api.marketing_campaigns.campaign_schedule",
         "responses": {
           "200": {
@@ -14731,7 +14731,7 @@
           "ffl_core"
         ],
         "summary": "Send a draft campaign now. THIS EMAILS REAL CUSTOMERS.",
-        "description": "The campaign becomes Sending and the mail queue takes it from there: up to 500 recipients every few\nminutes, each of them once. Refused unless confirm is the code of a preview of the campaign as it is\nnow; while bounces and complaints are not connected (Marketing Settings: the SNS topic, and a\nverified message from it); while marketing mail is not set up; and for a campaign with a send time\n(use campaign_schedule).\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing_campaigns.py:367`",
+        "description": "The campaign becomes Sending and the mail queue takes it from there: up to 500 recipients every few\nminutes, each of them once. Refused unless confirm is the code of a preview of the campaign as it is\nnow; while bounces and complaints are not connected (Marketing Settings: the SNS topic, and a\nverified message from it); while marketing mail is not set up; and for a campaign with a send time\n(use campaign_schedule).\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing_campaigns.py:370`",
         "operationId": "ffl_core.api.marketing_campaigns.campaign_send",
         "responses": {
           "200": {
@@ -14784,7 +14784,7 @@
           "ffl_core"
         ],
         "summary": "A campaign's numbers, counted from its marketing events.",
-        "description": "For any campaign key that is on events: a Marketing Campaign, an automatic mail's key, or a\ncampaign imported from the previous email plugin.\n\n**Auth (derived from code):** Requires read permission on Marketing Event (Frappe DocType permission check).\n\nSource: `apps/ffl_core/ffl_core/api/marketing_campaigns.py:466`",
+        "description": "For any campaign key that is on events: a Marketing Campaign, an automatic mail's key, or a\ncampaign imported from the previous email plugin.\n\n**Auth (derived from code):** Requires read permission on Marketing Event (Frappe DocType permission check).\n\nSource: `apps/ffl_core/ffl_core/api/marketing_campaigns.py:472`",
         "operationId": "ffl_core.api.marketing_campaigns.campaign_stats",
         "responses": {
           "200": {
@@ -14825,7 +14825,7 @@
           "ffl_core"
         ],
         "summary": "Queue a campaign's email as a test to the signed-in staff member's own address.",
-        "description": "The campaign's template and variables, sent under a test key of its own: nothing is taken from the\ncampaign, and the campaign can be tested any number of times.\n\n**Auth (derived from code):** Roles: Marketing User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing_campaigns.py:346`",
+        "description": "The campaign's template and variables, sent under a test key of its own: nothing is taken from the\ncampaign, and the campaign can be tested any number of times.\n\n**Auth (derived from code):** Roles: Marketing User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing_campaigns.py:349`",
         "operationId": "ffl_core.api.marketing_campaigns.campaign_test",
         "responses": {
           "200": {

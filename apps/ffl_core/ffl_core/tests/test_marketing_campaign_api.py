@@ -233,6 +233,22 @@ class TestCampaignEndpoints(ApiCase):
 		with self.assertRaises(frappe.ValidationError):
 			api.campaign_save(key, include_tags=["other"])
 
+	def test_a_manager_cancels_a_paused_campaign_and_staff_cannot(self):
+		key = self._draft()
+		self.as_user(MANAGER)
+		api.campaign_send(key, api.campaign_preview(key)["confirm"])
+		with self.assertRaises(frappe.ValidationError):
+			api.campaign_cancel(key)   # being sent: paused first
+		self.as_user(STAFF)
+		api.campaign_pause(key)
+		with self.assertRaises(frappe.PermissionError):
+			api.campaign_cancel(key)
+		self.as_user(MANAGER)
+		self.assertEqual(api.campaign_cancel(key), {"campaign": key, "status": CANCELLED})
+		got = api.campaign_get(key)
+		self.assertEqual((got["status"], got["stats"]["remaining"], got["finished_at"] is not None), (CANCELLED, None, True))
+		self.assertEqual(api.campaign_preview(self._draft())["in_flight"], [])
+
 	def test_a_send_time_is_read_with_its_offset_and_cleared_by_an_empty_one(self):
 		key = self._draft(scheduled_at="2031-05-01T18:00:00Z")
 		stored = frappe.db.get_value("Marketing Campaign", key, "scheduled_at")

@@ -334,8 +334,11 @@ def campaign_preview(campaign: str) -> dict:
 	Returns:
 	    {campaign, status, scheduled_at, recipients, sample, by_source, by_consent_channel, skipped
 	    (as campaign_audience returns them), subject, to: the address it is rendered for, html, text,
-	    cannot_send: why a send would be refused right now (None when it would not), confirm: the
-	    confirmation code (None unless the campaign is a draft)}.
+	    in_flight: [{campaign, status, scheduled_at}], the other campaigns that are Sending or Paused
+	    and may reach some of the same people (either one goes to everyone subscribed, or they share
+	    an include tag; nobody is counted, and it does not stop a send), cannot_send: why a send would
+	    be refused right now (None when it would not), confirm: the confirmation code (None unless the
+	    campaign is a draft)}.
 	"""
 	frappe.has_permission("Marketing Campaign", "read", throw=True)   # a literal: the API docs read the gate
 	_require_enabled()
@@ -447,14 +450,17 @@ def campaign_resume(campaign: str) -> dict:
 
 @frappe.whitelist(methods=["POST"])
 def campaign_cancel(campaign: str) -> dict:
-	"""Cancel a draft or scheduled campaign before anything is queued. It cannot be brought back.
+	"""Cancel a campaign. It cannot be brought back.
+
+	A draft or scheduled campaign is cancelled before anything is queued. A paused campaign is
+	cancelled for everyone not queued yet: mail already in the queue still goes out, and the numbers of
+	what was sent stay. A campaign that is being sent is paused first, then cancelled.
 
 	Args:
 	    campaign: The campaign's key.
 
 	Returns:
-	    {campaign, status: "Cancelled"}. Refused for a campaign that is Sending, Paused or Sent (pause a
-	    campaign that is being sent).
+	    {campaign, status: "Cancelled"}. Refused for a campaign that is Sending or Sent.
 	"""
 	frappe.only_for(MARKETING_MANAGER_ROLES)
 	_require_enabled()

@@ -68,6 +68,53 @@ class TestAudienceAndPreview(CampaignTestCase):
 		self.assertIsNone(preview["cannot_send"])
 		self.assertEqual((events_of(preview["to"], SENT), queue_rows(preview["to"])), ([], []), "a preview sends nothing")
 
+	def test_the_preview_names_the_other_campaigns_on_their_way_to_the_same_people(self):
+		tag, other_tag = slug("tag"), slug("other")
+		audience(tag, 2)
+		audience(other_tag, 1)
+		doc = make_campaign(tag=tag)
+		made: list[str] = []
+
+		def in_status(status: str, **fields) -> str:
+			"""Another campaign brought to *status* the way a campaign gets there."""
+			if status == SCHEDULED:
+				fields["scheduled_at"] = add_to_date(now_datetime(), hours=2)
+			other = make_campaign(**{"tag": tag, **fields})
+			made.append(other.name)
+			if status == SCHEDULED:
+				campaigns.schedule(other.name, _code(other.name))
+			elif status != DRAFT:
+				confirm_and_send(other)
+			if status in (PAUSED, CANCELLED):
+				campaigns.pause(other.name)
+			if status == CANCELLED:
+				campaigns.cancel(other.name)
+			if status == DONE:
+				campaigns.tick()
+			self.assertEqual(status_of_campaign(other.name), status)
+			return other.name
+
+		def in_flight(of) -> list[tuple]:
+			"""What the preview names, of the campaigns this test made."""
+			rows = campaigns.preview(of)["in_flight"]
+			self.assertEqual({frozenset(row) for row in rows} - {frozenset(("campaign", "status", "scheduled_at"))}, set())
+			return [(row["campaign"], row["status"]) for row in rows if row["campaign"] in made]
+
+		for status in (DRAFT, CANCELLED, DONE, SCHEDULED):   # not on their way now: a scheduled one is not named either
+			in_status(status)
+		in_status(SCHEDULED, tag=None, all_subscribed=1)
+		elsewhere = in_status(SENDING, tag=other_tag)   # being sent, to other people
+		self.assertEqual(in_flight(doc), [])
+		sending, paused = in_status(SENDING, include_tags=f"{other_tag},{tag}"), in_status(PAUSED)
+		to_everyone = in_status(PAUSED, tag=None, all_subscribed=1)
+		self.assertEqual(in_flight(doc), [(sending, SENDING), (paused, PAUSED), (to_everyone, PAUSED)])
+		everyone = make_campaign(all_subscribed=1)
+		self.assertEqual([name for name, _status in in_flight(everyone)], [elsewhere, sending, paused, to_everyone],
+			"a campaign to everyone meets every one on its way")
+		self.assertNotIn(doc.name, [row["campaign"] for row in campaigns.preview(doc)["in_flight"]])
+		campaigns.send(doc.name, _code(doc.name))   # told, not stopped
+		self.assertEqual(status_of_campaign(doc.name), SENDING)
+
 	def test_a_campaign_that_names_nobody_is_not_previewed(self):
 		doc = make_campaign(include_tags="")
 		contact(SUBSCRIBED)
@@ -256,6 +303,25 @@ class TestTheDocument(CampaignTestCase):
 			frappe.client.set_value(CAMPAIGN, doc.name, "status", SENDING)
 		self.assertEqual(status_of_campaign(doc.name), DRAFT)
 
+	def test_a_saved_document_cannot_claim_to_come_from_the_send(self):
+		"""The status changes mark their own saves with a document flag. Frappe never takes ``flags`` from
+		a document's values, so a save through the document API cannot carry it."""
+		tag = slug("tag")
+		audience(tag, 1)
+		doc = make_campaign(tag=tag)
+		forged = frappe.get_doc({**doc.as_dict(), "status": SENDING, "sent_body": BODY, "flags": {"via_campaigns": True}})
+		self.assertFalse(forged.flags.via_campaigns)
+		with self.assertRaises(frappe.ValidationError):
+			forged.save()
+		edited = _doc(doc.name)
+		edited.update({"status": SENDING, "flags": {"via_campaigns": True}})
+		with self.assertRaises(frappe.ValidationError):
+			edited.save()
+		made = frappe.get_doc({"doctype": CAMPAIGN, "key": slug("camp"), "template": doc.template, "include_tags": tag,
+			"status": SENDING, "sent_body": BODY, "flags": {"via_campaigns": True}}).insert()
+		self.assertEqual((made.status, made.sent_body, status_of_campaign(doc.name)), (DRAFT, None, DRAFT))
+		self.assertFalse({doc.name, made.name} & set(campaigns.tick()["campaigns"]))
+
 	def test_only_a_draft_can_be_edited_or_deleted(self):
 		tag = slug("tag")
 		audience(tag, 1)
@@ -313,10 +379,13 @@ class TestTheDocument(CampaignTestCase):
 		confirm_and_send(sending)
 		with self.assertRaises(frappe.ValidationError):
 			campaigns.cancel(sending.name)
+		self.assertEqual(status_of_campaign(sending.name), SENDING, "a campaign being sent is paused first")
 		campaigns.pause(sending.name)
-		with self.assertRaises(frappe.ValidationError):
-			campaigns.cancel(sending.name)
-		self.assertEqual(status_of_campaign(sending.name), PAUSED)
+		campaigns.cancel(sending.name)
+		self.assertEqual(status_of_campaign(sending.name), CANCELLED)
+		for call in (campaigns.resume, campaigns.pause, campaigns.cancel):
+			with self.assertRaises(frappe.ValidationError):
+				call(sending.name)
 		with self.assertRaises(frappe.DoesNotExistError):
 			campaigns.pause(slug("nothing"))
 
@@ -537,6 +606,33 @@ class TestSending(CampaignTestCase):
 		frappe.db.set_value(CAMPAIGN, doc.name, "scheduled_at", now_datetime() - timedelta(minutes=1), update_modified=False)
 		self.assertEqual(campaigns.tick()["campaigns"], {})
 		self.assertEqual((status_of_campaign(doc.name), queue_rows(emails[0])), (CANCELLED, []))
+
+	def test_a_paused_campaign_can_be_cancelled_and_the_rest_of_it_never_goes(self):
+		doc, emails = self._campaign(5)
+		confirm_and_send(doc)
+		with patch.object(campaigns, "BATCH", 2), patch.object(campaigns, "CHUNK", 2):
+			campaigns.tick()
+		campaigns.pause(doc.name)
+		sent = [email for email in emails if events_of(email, SENT)]
+		self.assertEqual(len(sent), 2)
+		campaigns.cancel(doc.name)
+		cancelled = _doc(doc.name)
+		self.assertEqual(cancelled.status, CANCELLED)
+		self.assertIsNotNone(cancelled.finished_at)
+		for _run in range(2):
+			self.assertEqual(campaigns.tick()["campaigns"], {})
+		self.assertEqual([email for email in emails if events_of(email, SENT)], sent, "nobody new")
+		self.assert_one_mail_each(sent, doc.name)   # what was already queued still goes out
+		self.assertEqual(campaigns.push(doc.name)["queued"], 0)
+		progress = campaigns.progress(cancelled)
+		self.assertEqual((progress["sent"], progress["remaining"]), (2, None))
+		with self.assertRaises(frappe.ValidationError):
+			campaigns.resume(doc.name)
+		with self.assertRaises(frappe.ValidationError):
+			frappe.delete_doc(CAMPAIGN, doc.name)   # it mailed people: its record stays with their events
+		never_sent, _emails = self._campaign(1)
+		campaigns.cancel(never_sent.name)
+		frappe.delete_doc(CAMPAIGN, never_sent.name)
 
 	def test_a_paused_campaign_queues_nothing_until_it_is_resumed(self):
 		doc, emails = self._campaign(5)

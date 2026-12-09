@@ -1,7 +1,8 @@
 """Marketing Campaign: one send of a stored template to an audience.
 
 **Status** moves ``Draft`` → ``Scheduled`` → ``Sending`` ⇄ ``Paused`` → ``Sent``, and ``Draft`` /
-``Scheduled`` → ``Cancelled``, only through the functions here (the DocType refuses any other change).
+``Scheduled`` / ``Paused`` → ``Cancelled``, only through the functions here (the DocType refuses any
+other change).
 A campaign can be edited while it is a ``Draft`` and never after.
 
 **The gate.** :func:`preview` answers the audience, the first recipient's mail and a confirmation code.
@@ -201,12 +202,26 @@ def confirmation(doc, content: templating.Stored) -> str:
 	return sign(CONFIRM, json.dumps(signed, sort_keys=True, default=str))[:CONFIRM_LENGTH]
 
 
+def in_flight(doc) -> list[dict]:
+	"""The other campaigns that are ``Sending`` or ``Paused`` and may reach some of the same people as
+	*doc*: one of the two goes to everyone subscribed, or they share an include tag.
+	``[{"campaign", "status", "scheduled_at"}]``, oldest first. By definition only: nobody is counted,
+	and exclude tags and ``not_opened`` are not looked at. A ``Scheduled`` campaign is not one of them
+	(an announcement due in ten days would be named on every preview until then). Something to tell
+	whoever confirms the send, not a reason to refuse it."""
+	mine = set(tag_list(doc.include_tags))
+	others = frappe.get_all(CAMPAIGN, filters={"status": ("in", (SENDING, PAUSED)), "name": ("!=", doc.name)},
+		fields=["name", "status", "scheduled_at", "all_subscribed", "include_tags"], order_by="creation asc")
+	return [{"campaign": other.name, "status": other.status, "scheduled_at": other.scheduled_at} for other in others
+		if cint(doc.all_subscribed) or cint(other.all_subscribed) or mine & set(tag_list(other.include_tags))]
+
+
 def preview(doc) -> dict:
 	"""*doc*'s audience (:func:`audience`), its mail as the first recipient gets it (the sample contact
-	when there is none), ``cannot_send`` (why a send would be refused right now, or None) and, for a
-	``Draft``, the confirmation code :func:`send` and :func:`schedule` take. Refused when the campaign
-	has no audience, or when its template may not be sent as it is with this campaign's variables
-	(``templating.check``)."""
+	when there is none), ``in_flight`` (:func:`in_flight`), ``cannot_send`` (why a send would be refused
+	right now, or None) and, for a ``Draft``, the confirmation code :func:`send` and :func:`schedule`
+	take. Refused when the campaign has no audience, or when its template may not be sent as it is with
+	this campaign's variables (``templating.check``)."""
 	content, values = content_of(doc), templating.variables(doc.variables)
 	report = audience(doc)
 	first = report["sample"][0] if report["sample"] else None
@@ -217,7 +232,8 @@ def preview(doc) -> dict:
 		contact=contact)
 	return {"campaign": doc.name, "status": doc.status, "scheduled_at": doc.scheduled_at, **report,
 		"subject": subject, "to": contact.email, "html": html, "text": mailer.text_part(html, contact.email, doc.name),
-		"cannot_send": cannot_send(), "confirm": confirmation(doc, content) if doc.status == DRAFT else None}
+		"in_flight": in_flight(doc), "cannot_send": cannot_send(),
+		"confirm": confirmation(doc, content) if doc.status == DRAFT else None}
 
 
 def _confirmed(doc, confirm) -> templating.Stored:
@@ -305,10 +321,12 @@ def resume(name: str):
 
 
 def cancel(name: str):
-	"""Give up a ``Draft`` or ``Scheduled`` campaign before anything is queued: ``Cancelled``, for good."""
+	"""Give up a campaign: ``Cancelled``, for good. A ``Draft`` or ``Scheduled`` one, before anything
+	is queued; or a ``Paused`` one, for everyone not queued yet (``finished_at`` is set; mail already in
+	the queue still goes out, as with a pause). A ``Sending`` campaign is paused first."""
 	doc = get(name, for_update=True)
-	_only_from(doc, DRAFT, SCHEDULED)
-	_set(doc, CANCELLED)
+	_only_from(doc, DRAFT, SCHEDULED, PAUSED)
+	_set(doc, CANCELLED, **({"finished_at": now_datetime()} if doc.status == PAUSED else {}))
 	return doc
 
 
