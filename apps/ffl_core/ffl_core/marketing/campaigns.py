@@ -33,15 +33,25 @@ contacts that are suppressed (a send that failed goes back to "Not Sent" after i
 unsubscribed), and :func:`record_failures` writes a ``Failed`` event for a marketing mail the queue
 gave up on (Frappe sets "Error" with a plain UPDATE, which no document hook sees).
 
+**Content checked when it is sent.** A campaign can carry a kind of content that lives outside it
+(the products of a new-arrivals mail are the website's). The code that makes such a campaign names the
+kind in its ``content`` field and registers a :class:`Content` for it: a question, "why can this not be
+sent right now?", asked by the preview, by every send, schedule and resume and by :func:`tick`; and what
+to do in the transaction that makes the campaign ``Sending``. A campaign with no ``content`` is not
+asked anything.
+
 # lazy: one mail at a time through ``mailer.send`` and Frappe's single-connection flush, a few mails a
 # second; upgrade path for lists of tens of thousands: parallel senders with a rate limit of their own.
 """
 from __future__ import annotations
 
 import hmac
+import importlib
 import json
 import re
 from collections import Counter
+from collections.abc import Callable
+from dataclasses import dataclass
 
 import frappe
 from frappe import _
@@ -64,6 +74,10 @@ UTM_SOURCE, UTM_MEDIUM = "newsletter", "email"
 # What a draft's author sets; what the confirmation code signs (with the template's text).
 CONTENT_FIELDS = ("template", "variables", "all_subscribed", "include_tags", "exclude_tags", "not_opened",
 	"scheduled_at", "utm_campaign")
+# What is set where a campaign is made (``doc.flags.origin``), or taken from the campaign it is sent again
+# for (``not_opened``), and never changes: the kind of content (:class:`Content`), and links that are
+# never tracked links (``mailer.send``'s ``direct_links``).
+ORIGIN_FIELDS = ("content", "direct_links")
 # What only this module sets.
 SYSTEM_FIELDS = ("status", "sent_subject", "sent_preheader", "sent_body", "confirmed_by", "started_at", "finished_at",
 	"last_error")
@@ -74,6 +88,55 @@ CONFIRM = "campaign-confirm"
 CONFIRM_LENGTH = 12
 SAMPLE_SIZE = 10
 _CHUNK_SAVEPOINT, _CONTACT_SAVEPOINT = "mkt_campaign_chunk", "mkt_campaign_contact"
+
+
+@dataclass(frozen=True)
+class Content:
+	"""A kind of campaign content that is checked when the campaign is sent (module docstring).
+
+	Attributes:
+	    problem: ``problem(doc)``: why *doc* cannot be sent as it is right now, one plain-text sentence
+	        for staff, or None. The preview answers it as ``cannot_send``; :func:`send`,
+	        :func:`schedule` and :func:`resume` refuse with it; :func:`tick` holds the campaign with it.
+	    started: ``started(doc)``: called once, in the transaction that makes *doc* ``Sending``, before
+	        any of its audience is queued. A mail it queues under the campaign's key
+	        (``mailer.send(..., campaign=doc.name)``) is that recipient's mail of this campaign: the
+	        campaign's own is not queued for them.
+	"""
+
+	problem: Callable[[object], str | None]
+	started: Callable[[object], None]
+
+
+_CONTENT: dict[str, Content] = {}
+# The modules that register a kind of content: imported by :func:`content_kind`, so every process knows them.
+CONTENT_MODULES: tuple[str, ...] = ()
+
+
+def register_content(kind: str, content: Content) -> Content:
+	"""Register *content* for the campaigns whose ``content`` field is *kind* (at import time of its
+	own module, which is listed in :data:`CONTENT_MODULES`); returns it."""
+	_CONTENT[kind] = content
+	return content
+
+
+def content_kind(doc) -> Content | None:
+	"""The :class:`Content` of *doc*'s kind, or None for a campaign that names none. A campaign whose
+	kind nothing is registered for (an extension that is gone) cannot be sent: see :func:`cannot_send`."""
+	if not doc.get("content"):
+		return None
+	for module in CONTENT_MODULES:
+		importlib.import_module(module)
+	return _CONTENT.get(doc.content) or _UNKNOWN
+
+
+_UNKNOWN = Content(problem=lambda doc: _("Nothing on this POS can check this campaign's content ({0}) any more.").format(
+	contacts.plain_text(doc.get("content"), 60)), started=lambda doc: None)
+
+
+def direct_links(doc) -> bool:
+	"""True when *doc*'s links are never tracked links (``mailer.send``'s ``direct_links``)."""
+	return bool(cint(doc.get("direct_links")))
 
 
 def tag_list(value) -> list[str]:
@@ -219,7 +282,7 @@ def in_flight(doc) -> list[dict]:
 def preview(doc) -> dict:
 	"""*doc*'s audience (:func:`audience`), its mail as the first recipient gets it (the sample contact
 	when there is none), ``in_flight`` (:func:`in_flight`), ``cannot_send`` (why a send would be refused
-	right now, or None) and, for a ``Draft``, the confirmation code :func:`send` and :func:`schedule`
+	right now, or None: :func:`cannot_send`) and, for a ``Draft``, the confirmation code :func:`send` and :func:`schedule`
 	take. Refused when the campaign has no audience, or when its template may not be sent as it is with
 	this campaign's variables (``templating.check``)."""
 	content, values = content_of(doc), templating.variables(doc.variables)
@@ -229,10 +292,10 @@ def preview(doc) -> dict:
 		else frappe._dict(templating.SAMPLE_CONTACT)
 	templating.check(content, values, contact=contact)
 	subject, html = mailer.render_stored(content, values, email=contact.email, campaign=doc.name, utm=utm_of(doc),
-		contact=contact)
+		contact=contact, direct_links=direct_links(doc))
 	return {"campaign": doc.name, "status": doc.status, "scheduled_at": doc.scheduled_at, **report,
 		"subject": subject, "to": contact.email, "html": html, "text": mailer.text_part(html, contact.email, doc.name),
-		"in_flight": in_flight(doc), "cannot_send": cannot_send(),
+		"in_flight": in_flight(doc), "cannot_send": cannot_send(doc),
 		"confirm": confirmation(doc, content) if doc.status == DRAFT else None}
 
 
@@ -246,11 +309,16 @@ def _confirmed(doc, confirm) -> templating.Stored:
 
 
 def _require_sendable(doc) -> None:
-	"""Refuse when mail could not go out, or its bounces and complaints could not come back."""
+	"""Refuse when mail could not go out, or its bounces and complaints could not come back, or when
+	*doc*'s kind of content says it cannot be sent as it is (:class:`Content`)."""
 	problem = feedback_problem()
 	if problem:
 		frappe.throw(problem, title=_("Not sent"))
 	mailer.sending_address()
+	kind = content_kind(doc)
+	problem = kind.problem(doc) if kind else None
+	if problem:
+		frappe.throw(escape_html(problem), title=_("Not sent"))
 
 
 def _set(doc, status: str, **fields) -> None:
@@ -276,7 +344,16 @@ def _confirm(name: str, confirm, status: str, **fields):
 	_require_sendable(doc)
 	_set(doc, status, sent_subject=content.subject, sent_preheader=content.preheader, sent_body=content.body,
 		confirmed_by=frappe.session.user, last_error=None, **fields)
+	if status == SENDING:
+		_started(doc)
 	return doc
+
+
+def _started(doc) -> None:
+	"""*doc* has just become ``Sending``, in this transaction: its kind of content takes its turn first."""
+	kind = content_kind(doc)
+	if kind:
+		kind.started(doc)
 
 
 # ── the status changes ────────────────────────────────────────────────────────────────────────────────
@@ -330,10 +407,12 @@ def cancel(name: str):
 	return doc
 
 
-def send_test(content: templating.Stored, values: dict, *, mail: str, utm: dict | None = None) -> dict:
+def send_test(content: templating.Stored, values: dict, *, mail: str, utm: dict | None = None,
+		direct_links: bool = False) -> dict:
 	"""Queue *content* once to the signed-in user's own address, the way every marketing mail goes,
 	under a campaign key of its own (``test:<time>:<random>``): it takes nothing from a real campaign's
-	key. A test reaches its sender unless that address unsubscribed, bounced or complained."""
+	key. A test reaches its sender unless that address unsubscribed, bounced or complained.
+	*direct_links*: the campaign's (:func:`direct_links`), so the test's links are the campaign's."""
 	user = frappe.db.get_value("User", frappe.session.user, ["email", "first_name", "last_name"], as_dict=True)
 	email = contacts.normalize_email(user.email if user else "")
 	if not email:
@@ -341,7 +420,8 @@ def send_test(content: templating.Stored, values: dict, *, mail: str, utm: dict 
 	contact = contacts.get_or_create(email, first_name=user.first_name, last_name=user.last_name, source="staff-test")
 	templating.check(content, values, contact=contact.as_dict())
 	campaign = f"test:{now_datetime():%Y%m%d%H%M%S}:{frappe.generate_hash(length=8)}"
-	queued = mailer.send(contact, mail, None, content, values, category=mailer.SERVICE, campaign=campaign, utm=utm)
+	queued = mailer.send(contact, mail, None, content, values, category=mailer.SERVICE, campaign=campaign, utm=utm,
+		direct_links=direct_links)
 	return {"queued": queued, "email": email, "status": frappe.db.get_value(CONTACT, email, "status")}
 
 
@@ -354,15 +434,17 @@ def tick() -> dict:
 
 	Returns ``{"withdrawn", "failed", "campaigns": {key: {"queued", "skipped", "errors", "status"}}}``.
 	A campaign is left as it is, with the reason in its ``last_error``, while marketing mail cannot be
-	sent or its bounces cannot come back (:func:`cannot_send`)."""
+	sent or its bounces cannot come back, or while its kind of content says it cannot be sent
+	(:func:`cannot_send`)."""
 	out = {"withdrawn": sweep_suppressed(), "failed": record_failures(), "campaigns": {}}
 	commit()
 	due = frappe.get_all(CAMPAIGN, or_filters=[["status", "=", SENDING],
-		["status", "=", SCHEDULED]], fields=["name", "status", "scheduled_at", "last_error"], order_by="creation asc")
+		["status", "=", SCHEDULED]], fields=["name", "status", "scheduled_at", "last_error", "content"], order_by="creation asc")
 	now = now_datetime()
 	due = [row for row in due if row.status == SENDING or (row.scheduled_at and get_datetime(row.scheduled_at) <= now)]
-	problem = cannot_send() if due else None
+	everywhere = cannot_send() if due else None
 	for row in due:
+		problem = everywhere or (cannot_send(frappe.get_doc(CAMPAIGN, row.name)) if row.content else None)
 		if problem:
 			if row.last_error != problem:
 				frappe.db.set_value(CAMPAIGN, row.name, "last_error", problem, update_modified=False)
@@ -373,9 +455,11 @@ def tick() -> dict:
 	return out
 
 
-def cannot_send() -> str | None:
+def cannot_send(doc=None) -> str | None:
 	"""Why no campaign mail can be queued right now, or None: marketing is off, bounces and complaints
-	are not known to reach this site, or the mailer is not set up (``mailer.sending_address``)."""
+	are not known to reach this site, or the mailer is not set up (``mailer.sending_address``). With
+	*doc* (a campaign), also why that one cannot be sent as it is: what its kind of content says
+	(:class:`Content`)."""
 	if not enabled():
 		return _("Marketing is switched off (Marketing Settings › Enabled).")
 	problem = feedback_problem()
@@ -386,7 +470,8 @@ def cannot_send() -> str | None:
 	except mailer.MarketingMailError as error:
 		frappe.clear_last_message()
 		return contacts.plain_text(frappe.utils.strip_html(str(error)), 300)
-	return None
+	kind = content_kind(doc) if doc is not None else None
+	return kind.problem(doc) if kind else None
 
 
 def push(name: str, limit: int | None = None) -> dict:
@@ -439,6 +524,7 @@ def _push_chunk(name: str, size: int, report: dict, failed: list[str]) -> bool:
 	report["status"] = doc.status
 	if doc.status == SCHEDULED and doc.scheduled_at and get_datetime(doc.scheduled_at) <= now_datetime():
 		_set(doc, SENDING, started_at=now_datetime())
+		_started(doc)
 	if doc.status != SENDING:
 		return True
 	emails = pending(doc, size, skip=tuple(failed))
@@ -455,7 +541,7 @@ def _push_chunk(name: str, size: int, report: dict, failed: list[str]) -> bool:
 		frappe.db.savepoint(_CONTACT_SAVEPOINT)
 		try:
 			queued = mailer.send(email, doc.template, None, content, values, category=mailer.MARKETING,
-				campaign=doc.name, utm=utm)
+				campaign=doc.name, utm=utm, direct_links=direct_links(doc))
 		except frappe.QueryDeadlockError:
 			raise   # the transaction is rolled back, this chunk's earlier mails with it: push starts the chunk again
 		except Exception as failure:

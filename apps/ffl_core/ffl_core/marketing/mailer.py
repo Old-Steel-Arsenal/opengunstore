@@ -91,7 +91,7 @@ class MarketingMailError(frappe.ValidationError):
 
 
 def send(contact, mail: str, subject: str | None, template, context: dict | None = None, *,
-		category: str, campaign: str, utm: dict[str, str] | None = None) -> bool:
+		category: str, campaign: str, utm: dict[str, str] | None = None, direct_links: bool = False) -> bool:
 	"""Queue one marketing mail to *contact*; True when it was queued.
 
 	Args:
@@ -106,6 +106,8 @@ def send(contact, mail: str, subject: str | None, template, context: dict | None
 	    category: ``marketing`` or ``service`` (who it may reach, see the module docstring).
 	    campaign: This send's key; one mail per campaign and address, ever.
 	    utm: ``utm_*`` parameters for the links the template passes through ``track``.
+	    direct_links: True for a mail whose links go straight to their address (with *utm*) whatever
+	        Marketing Settings › Track clicks says; opens are still tracked as the settings say.
 
 	Returns:
 	    True when queued; False when the contact's status does not allow it (a ``Skipped`` event),
@@ -145,9 +147,11 @@ def send(contact, mail: str, subject: str | None, template, context: dict | None
 		return False
 	try:
 		if stored:
-			subject, html = render_stored(template, context, email=email, campaign=campaign, utm=utm)
+			subject, html = render_stored(template, context, email=email, campaign=campaign, utm=utm,
+				direct_links=direct_links)
 		else:
-			html = render(template, context, email=email, campaign=campaign, subject=subject, utm=utm)
+			html = render(template, context, email=email, campaign=campaign, subject=subject, utm=utm,
+				direct_links=direct_links)
 		link = unsubscribe_url(email, campaign)
 		queued = frappe.sendmail(
 			recipients=[email], sender=sender, subject=subject,
@@ -196,34 +200,36 @@ def sending_address() -> str:
 	return formataddr((store_name(), account.email_id))
 
 
-def _shell(email: str, campaign: str, utm: dict[str, str] | None, contact: dict | None = None) -> dict:
-	"""What every mail's template gets: the recipient, the store, ``track`` and the shell's links."""
+def _shell(email: str, campaign: str, utm: dict[str, str] | None, contact: dict | None = None,
+		direct_links: bool = False) -> dict:
+	"""What every mail's template gets: the recipient, the store, ``track`` and the shell's links.
+	*direct_links*: ``track`` never makes a tracked link, whatever the settings say."""
 	tracking = switches()
 	return {
 		"contact": contact or frappe.db.get_value(CONTACT, email, ["email", "first_name", "last_name"], as_dict=True)
 			or frappe._dict(email=email, first_name="", last_name=""),
 		"brand": company_brand(default_company()),
-		"track": tracker(email, campaign, clicks=tracking["track_clicks"], utm=utm),
+		"track": tracker(email, campaign, clicks=tracking["track_clicks"] and not direct_links, utm=utm),
 		"unsubscribe_url": unsubscribe_url(email, campaign),
 		"open_pixel_url": open_url(email, campaign) if tracking["track_opens"] else "",
 	}
 
 
 def render(template: str, context: dict | None, *, email: str, campaign: str, subject: str = "",
-		utm: dict[str, str] | None = None) -> str:
+		utm: dict[str, str] | None = None, direct_links: bool = False) -> str:
 	"""The full HTML of the file template *template* for *email* in *campaign*: the shell, the body, the
 	links. Every value is HTML-escaped where the template prints it (Jinja autoescape)."""
-	values = {**(context or {}), "subject": subject, **_shell(email, campaign, utm)}
+	values = {**(context or {}), "subject": subject, **_shell(email, campaign, utm, direct_links=direct_links)}
 	return _jenv().get_template(f"{template}.html").render(values)
 
 
 def render_stored(content: templating.Stored, variables: dict | None, *, email: str, campaign: str,
-		utm: dict[str, str] | None = None, contact: dict | None = None) -> tuple[str, str]:
+		utm: dict[str, str] | None = None, contact: dict | None = None, direct_links: bool = False) -> tuple[str, str]:
 	"""(subject, full HTML) of a stored template for *email* in *campaign*. The subject, preheader and
 	body are rendered in the sandbox with the recipient, the store, ``track`` and *variables* and
 	nothing else; the shell around them is this module's. *contact* stands in for a recipient that is
-	not on file (a preview). Raises ``templating.TemplateError``."""
-	shell = _shell(email, campaign, utm, contact)
+	not on file (a preview). *direct_links* as in :func:`send`. Raises ``templating.TemplateError``."""
+	shell = _shell(email, campaign, utm, contact, direct_links)
 	parts = templating.render(content, variables, contact=shell["contact"], brand=shell["brand"], track=shell["track"])
 	html = _jenv().get_template(f"{STORED}.html").render(
 		{**shell, "subject": parts.subject, "preheader": parts.preheader, "body": parts.body})

@@ -21,6 +21,8 @@
   "section_content",
   "variables",
   "utm_campaign",
+  "content",
+  "direct_links",
   "section_sent",
   "sent_subject",
   "sent_preheader",
@@ -119,6 +121,24 @@
    "length": 80
   },
   {
+   "fieldname": "content",
+   "fieldtype": "Data",
+   "label": "Content kind",
+   "length": 60,
+   "hidden": 1,
+   "read_only": 1,
+   "description": "The kind of content this campaign carries, when it is one that is checked as the campaign is sent. Set when the campaign is made."
+  },
+  {
+   "fieldname": "direct_links",
+   "fieldtype": "Check",
+   "label": "Direct links",
+   "default": "0",
+   "hidden": 1,
+   "read_only": 1,
+   "description": "This campaign's links go straight to their address, whatever Track clicks says. Set when the campaign is made."
+  },
+  {
    "fieldname": "section_sent",
    "fieldtype": "Section Break",
    "label": "As sent"
@@ -176,7 +196,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-09 12:00:00.000000",
+ "modified": "2026-12-09 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "FFL Core",
  "name": "Marketing Campaign",
