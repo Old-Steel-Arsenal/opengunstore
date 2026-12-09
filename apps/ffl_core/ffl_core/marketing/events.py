@@ -72,7 +72,8 @@ def contact_subscribed(data: dict, key: str, when) -> None:
 	"""``contact.subscribed``: someone gave their email on a website form. The contact is made or
 	updated and becomes ``Subscribed`` (consent channel ``web``; the form and page stay in ``source`` and
 	on the event), takes the event's tags, and the event is logged with its source page, IP and coupon:
-	the record of the consent.
+	the record of the consent. A form that moved the contact from ``Not Subscribed`` (its first consent)
+	carries ``joined`` on its event.
 
 	A contact already unsubscribed, bounced or complained is left exactly as it is: no tags, no status
 	change, and the form is logged as a ``Skipped`` event (``reason`` ``suppressed``, ``kept_status``)
@@ -91,7 +92,9 @@ def contact_subscribed(data: dict, key: str, when) -> None:
 			detail=contacts.event_detail(**form, reason="suppressed", kept_status=contact.status))
 		return
 	tags.add(contact.name, *wanted)
-	detail = contacts.event_detail(**form, tags=wanted)
+	# ``joined``: this form is the contact's first consent (nothing moves a contact back to Not
+	# Subscribed), the one the welcome email answers (marketing/welcome.py).
+	detail = contacts.event_detail(**form, tags=wanted, joined=contact.status == contacts.NOT_SUBSCRIBED or None)
 	if not contacts.set_status(contact, contacts.SUBSCRIBED, channel=WEB, occurred_at=when, detail=detail,
 			dedupe_key=key):   # already Subscribed: the consent time is refreshed, the event still logged
 		contacts.log_event(contact.name, contacts.SUBSCRIBED, occurred_at=when, detail=detail, dedupe_key=key)

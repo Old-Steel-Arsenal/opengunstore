@@ -56,7 +56,7 @@ UTM_SOURCE, UTM_MEDIUM = "automation", "email"
 MAX_ERRORS = 3   # failures in a row that end a trigger's run (:func:`run`)
 _SAVEPOINT = "mkt_automation"
 # The modules that register an automation: imported by :func:`registry`, so every caller sees all of them.
-MODULES = ("ffl_core.marketing.reviews", "ffl_core.marketing.back_in_stock")
+MODULES = ("ffl_core.marketing.reviews", "ffl_core.marketing.back_in_stock", "ffl_core.marketing.welcome")
 
 # What deliver() did.
 NOT_ON = "off"            # Off, or marketing switched off

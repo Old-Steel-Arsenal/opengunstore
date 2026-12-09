@@ -1289,6 +1289,8 @@ scheduler_events = {
 	# (queued mail of unsubscribed contacts taken back, mail the queue gave up on recorded) (marketing/campaigns.py).
 	"all": [
 		"ffl_core.marketing.campaigns.tick",
+		# Welcome emails to new subscribers, while that automatic email is on (marketing/welcome.py).
+		"ffl_core.marketing.welcome.due",
 	],
 	"hourly": [
 		# Backstop for the Stock Ledger Entry hook: clear the storage location of any
