@@ -18,6 +18,9 @@ campaign like any other (preview, confirmation code, tick, pause), of the conten
 * **as the send is confirmed** (:func:`started`, the transaction that makes the campaign ``Sending``):
   the products it announces leave the list (``Sent``), and so do those waiting that can no longer be
   announced (``Dropped``). The rows are locked first, so two campaigns never announce the same ones;
+* **the model alert version goes first** (``ffl_core.marketing.model_alerts``): in that same
+  transaction, under the campaign's key, to the subscribed contacts who asked about a model one of the
+  products belongs to; the campaign then leaves them out, so nobody gets two;
 * **its links go straight to the website** (the campaign's ``direct_links``), with the campaign's
   ``utm_*`` and, per tile, ``utm_content`` (the product) and ``utm_term`` (its place).
 
@@ -269,8 +272,25 @@ def record_dry_run(doc, values: dict) -> int:
 
 
 def would_reach(doc, values: dict) -> list[tuple[str, str]]:
-	"""(email, version) for everyone *doc* would be queued for now: its audience, version ``""``."""
-	return [(email, "") for email in campaigns.pending(doc, DRY_RUN_CAP)]
+	"""(email, version) for everyone *doc* would mail if it were sent now: those who would get the
+	model alert version (version: the models pinned for them), then the rest of its audience
+	(version ``""``)."""
+	from ffl_core.marketing import model_alerts
+
+	alerted = [(email, ", ".join(version["alert"]["labels"]))
+		for email, version, _answered in model_alerts.versions(doc, counted_cards(values), values)]
+	return alerted + [(email, "") for email in campaigns.pending(doc, DRY_RUN_CAP, skip=tuple(email for email, _v in alerted))]
+
+
+def counted_cards(values: dict, answer: dict | None = None) -> list[dict]:
+	"""The cards the mail with the variables *values* counts, first listed first: from the website's
+	*answer*, else from its last answer on file."""
+	ids = values["counted"]
+	if answer:
+		return [answer["cards"][pid] for pid in ids]
+	rows = {int(row.web_product_id): row for row in frappe.get_all(arrivals.ARRIVAL,
+		filters={"name": ("in", [str(pid) for pid in ids])}, fields=list(arrivals.FIELDS))}
+	return [arrivals.card_of(rows[pid]) for pid in ids if pid in rows]
 
 
 # ── the campaign's content kind ───────────────────────────────────────────────────────────────────────
@@ -355,7 +375,8 @@ def same(shown_card: dict, card: dict, slot: int) -> bool:
 def started(doc) -> None:
 	"""*doc* has just become ``Sending``, in this transaction: the products it shows leave New
 	arrivals, with those waiting that can no longer be announced (by the website's answer to the check
-	that came just before, else its last answer on file). The rows are locked first; when one
+	that came just before), after the model alert version has been queued for those it is for
+	(``model_alerts.send``). The rows are locked first; when one
 	of the campaign's products is no longer waiting (another campaign took it since the check), the
 	send is refused and the request's rollback undoes it. Nothing leaves the list for a campaign sent
 	again to who did not open another."""
@@ -369,9 +390,16 @@ def started(doc) -> None:
 		frappe.throw(_("Already in another campaign, or no longer in New arrivals: {0}.").format(
 			frappe.utils.escape_html(names(taken))), title=_("Not sent"))
 	arrivals.close([rows[pid].name for pid in ids], arrivals.SENT, doc.name)
-	answered = (doc.flags.get("arrivals_answer") or {}).get("cards") or {}
+	answer = doc.flags.get("arrivals_answer")
+	if not answer:   # not reached through the check (problem), which always comes first
+		frappe.throw(_("Preview this campaign again."), title=_("Not sent"))
+	from ffl_core.marketing import model_alerts
+
+	values = templating.variables(doc.variables)
+	model_alerts.send(doc, counted_cards(values, answer), values)
+	answered = answer["cards"]
 	arrivals.close([row.name for pid, row in rows.items()
-		if pid not in counted and (answered[pid]["state"] if pid in answered else row.state or LISTABLE) != LISTABLE],
+		if pid not in counted and pid in answered and answered[pid]["state"] != LISTABLE],
 		arrivals.DROPPED, doc.name)
 
 
