@@ -161,8 +161,8 @@ def file_inquiry(kind: str, event_id: str, email: str, full_name: str = "", phon
 		item, serial = _gun_of(sku)
 		gun = item and frappe.db.get_value("Item", item, "item_name")
 		filed = _file_mail(doctype, name, event_id, address, name_, f"{title}: {gun}" if gun else title, content)
-		if filed and not sell:   # nobody owns it: assigned as Who handles what says, as customer mail is
-			routing.mail_routed(filed, (doctype, name))   # never raises
+		if filed and kind != SELL_GUN:   # a sell request's form details never go to the router
+			routing.mail_routed(filed, (doctype, name))   # assigned by Who handles what when nobody owns it
 		if item and not sell:   # a gun of the store's on the store buying one would be a sale
 			add_product_row(doctype, name, item, serial)
 		if sell and photos:

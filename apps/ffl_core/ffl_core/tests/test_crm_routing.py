@@ -117,11 +117,13 @@ class TestRouting(RoutingCase):
 		ANSWER[0] = {"user": TOM}
 		with hooks(routing.HOOK, [f"{HERE}.provider"]):
 			out = inquiries.file_inquiry(kind="ask", event_id="evt-route-" + frappe.generate_hash(length=6),
-				email="web-asker@example.org", full_name="Web Asker", message="When does my order ship?")
+				email="web-asker@example.org", full_name="Web Asker", phone="555-123-4567", message="When does my order ship?")
 			self.assertEqual(self.run_jobs(), [TOM])
 			self.assertEqual(frappe.db.get_value(out["doctype"], out["name"], mail.OWNER_FIELD[out["doctype"]]), TOM)
 			[ctx] = ASKED
 			self.assertIn("When does my order ship?", ctx["mail"]["body"])
+			self.assertNotIn("555-123-4567", frappe.as_json(ctx))
+			self.assertNotIn("Web Asker", frappe.as_json(ctx))
 			inquiries.file_inquiry(kind="map_price", event_id="evt-route-" + frappe.generate_hash(length=6),
 				email="web-asker@example.org", message="Price?")
 			self.assertEqual(self.run_jobs(), [], "an owned conversation is not asked about again")
