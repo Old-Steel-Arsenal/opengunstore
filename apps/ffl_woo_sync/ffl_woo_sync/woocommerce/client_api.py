@@ -545,7 +545,7 @@ def web_inquiry(kind: str, event_id: str, email: str, full_name: str = "", phone
 
 @frappe.whitelist(methods=["POST"])
 def web_events(events) -> dict:
-	"""Take the website's visitor events: a newsletter signup, a back-in-stock or model alert request.
+	"""Take the website's visitor events: a newsletter signup, an unsubscribe, a back-in-stock or model alert request.
 
 	Each event is processed on its own; one that fails leaves nothing behind and does not stop the
 	rest. A repeated event id is answered as accepted again and processed only once. Nothing is
@@ -555,8 +555,10 @@ def web_events(events) -> dict:
 	Args:
 	    events: A list (or its JSON) of at most 100 events, each ``{"id", "type", "occurred_at",
 	        "data"}``. Types: ``contact.subscribed`` (data: email, first_name, last_name, source,
-	        page_url, ip, tags, interests, coupon) and ``alert.requested`` (data: email, kind
-	        ``back_in_stock`` or ``model``, sku, product_id, product_name, url, model_key, model_label).
+	        page_url, ip, tags, interests, coupon), ``contact.unsubscribed`` (data: email, status
+	        ``unsubscribed`` (the default), ``bounced`` or ``complained``, reason) and
+	        ``alert.requested`` (data: email, kind ``back_in_stock`` or ``model``, sku, product_id,
+	        product_name, url, model_key, model_label).
 
 	Returns:
 	    {"accepted": [id, ...], "rejected": [{"id": ..., "reason": ...}, ...]}. ``reason`` is

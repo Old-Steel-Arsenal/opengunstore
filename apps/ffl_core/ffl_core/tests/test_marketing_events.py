@@ -1,5 +1,5 @@
 """Website events (ffl_core.marketing.events.receive): accepted / rejected / neither, one savepoint per
-event, a repeated id processed once, the off switch, public input capped and filtered, and the two
+event, a repeated id processed once, the off switch, public input capped and filtered, and the
 handlers' records. The endpoint and its role gate: ffl_woo_sync.tests.test_web_events."""
 from __future__ import annotations
 
@@ -30,6 +30,19 @@ def _subscribed(email: str, **data) -> dict:
 
 def _alert(email: str, **data) -> dict:
 	return _event("alert.requested", {"email": email, **data})
+
+
+def _unsubscribed(email: str, **data) -> dict:
+	return _event("contact.unsubscribed", {"email": email, **data})
+
+
+SUPPRESSIONS = (("unsubscribed", contacts.UNSUBSCRIBED), ("bounced", contacts.BOUNCED), ("complained", contacts.COMPLAINED))
+# ``contact.unsubscribed`` exactly as the website's bridge sends it; the website's own tests assert that
+# it produces this shape.
+WEBSITE_UNSUBSCRIBED = """
+{"id":"0b9f6c1e-5d1c-4a57-9a3e-6f2d0c8b7e41","type":"contact.unsubscribed","occurred_at":"2026-12-09T18:04:05+00:00",
+ "data":{"email":"pat@example.com","status":"unsubscribed","reason":"Too many emails"}}
+"""
 
 
 class TestBatch(MarketingTestCase):
@@ -189,6 +202,109 @@ class TestContactSubscribed(MarketingTestCase):
 				"https://e.example/" + "u" * 500, "https:///no-host", "http://", "https://e.example/`x"):
 			self.assertEqual(events.url(bad), "", bad)
 		self.assertEqual(events.url(" HTTPS://e.example/p?a=1&b=2 "), "HTTPS://e.example/p?a=1&b=2")
+
+
+class TestContactUnsubscribed(MarketingTestCase):
+	def _subscriber(self) -> str:
+		email = address()
+		contacts.get_or_create(email, source="footer")
+		contacts.set_status(email, contacts.SUBSCRIBED, channel="web")
+		return email
+
+	def test_the_event_as_the_website_sends_it(self):
+		contacts.get_or_create("pat@example.com", source="footer")
+		contacts.set_status("pat@example.com", contacts.SUBSCRIBED, channel="web")
+		self.assertEqual(events.receive(f"[{WEBSITE_UNSUBSCRIBED}]"), {"accepted": ["0b9f6c1e-5d1c-4a57-9a3e-6f2d0c8b7e41"], "rejected": []})
+		doc = frappe.get_doc(CONTACT, "pat@example.com")
+		self.assertEqual((doc.status, doc.status_reason, doc.source), (contacts.UNSUBSCRIBED, "Too many emails", "footer"))
+		self.assertEqual(str(doc.status_changed_at), str(contacts.to_system_datetime("2026-12-09T18:04:05+00:00")))
+		(logged,) = events_of("pat@example.com", contacts.UNSUBSCRIBED)
+		self.assertEqual((logged.dedupe_key, str(logged.occurred_at)),
+			("web:0b9f6c1e-5d1c-4a57-9a3e-6f2d0c8b7e41", str(contacts.to_system_datetime("2026-12-09T18:04:05+00:00"))))
+		self.assertEqual(json.loads(logged.detail), {"via": "website", "reason": "Too many emails"})
+
+	def test_each_status_lands_on_its_own_and_none_is_the_plain_unsubscribe(self):
+		for sent, status in (("unsubscribed", contacts.UNSUBSCRIBED), ("bounced", contacts.BOUNCED),
+				("complained", contacts.COMPLAINED), (None, contacts.UNSUBSCRIBED), ("", contacts.UNSUBSCRIBED)):
+			with self.subTest(status=sent):
+				email = self._subscriber()
+				event = _unsubscribed(email.upper(), **({} if sent is None else {"status": sent}))
+				self.assertEqual(events.receive([event]), {"accepted": [event["id"]], "rejected": []})
+				self.assertEqual(status_of(email), status)
+				(logged,) = events_of(email, status)
+				self.assertEqual((logged.dedupe_key, json.loads(logged.detail)), (f"web:{event['id']}", {"via": "website"}))
+				self.assertTrue(frappe.db.exists("Email Unsubscribe", {"email": email, "reference_doctype": CONTACT,
+					"reference_name": email, "global_unsubscribe": 0}), "Frappe's queue is told too")
+
+	def test_an_address_with_no_contact_is_made_already_suppressed(self):
+		for sent, status in SUPPRESSIONS:
+			with self.subTest(status=sent):
+				email = address()
+				events.receive([_unsubscribed(email, status=sent)])
+				doc = frappe.get_doc(CONTACT, email)
+				self.assertEqual((doc.status, doc.source, doc.consent_at), (status, "web", None))
+				self.assertEqual([e.kind for e in events_of(email)], [status])
+
+	def test_a_later_signup_does_not_bring_the_contact_back(self):
+		for email in (self._subscriber(), address()):   # one that was subscribed, one the POS never saw
+			with self.subTest(email=email):
+				events.receive([_unsubscribed(email)])
+				again = _subscribed(email, tags=["new-arrivals"])
+				self.assertEqual(events.receive([again])["accepted"], [again["id"]])
+				self.assertEqual(status_of(email), contacts.UNSUBSCRIBED)
+				self.assertEqual(tags.of(email), [])
+				self.assertEqual(events_of(email)[-1].kind, contacts.SKIPPED)
+
+	def test_a_contact_suppressed_at_that_rank_or_above_is_left_as_it_is(self):
+		for held, sent in ((contacts.COMPLAINED, "unsubscribed"), (contacts.COMPLAINED, "bounced"),
+				(contacts.BOUNCED, "unsubscribed"), (contacts.UNSUBSCRIBED, "unsubscribed")):
+			with self.subTest(held=held, sent=sent):
+				email = address()
+				contacts.get_or_create(email)
+				contacts.set_status(email, held, reason="first")
+				before = frappe.db.get_value(CONTACT, email, ["status", "status_reason", "status_changed_at", "modified"])
+				event = _unsubscribed(email, status=sent, reason="Too many emails")
+				self.assertEqual(events.receive([event]), {"accepted": [event["id"]], "rejected": []})
+				self.assertEqual(frappe.db.get_value(CONTACT, email, ["status", "status_reason", "status_changed_at", "modified"]), before)
+				self.assertEqual([e.kind for e in events_of(email)], [held], "nothing more on the log")
+
+	def test_a_higher_rank_still_moves_up(self):
+		email = address()
+		events.receive([_unsubscribed(email), _unsubscribed(email, status="complained")])
+		self.assertEqual(status_of(email), contacts.COMPLAINED)
+		self.assertEqual([e.kind for e in events_of(email)], [contacts.UNSUBSCRIBED, contacts.COMPLAINED])
+
+	def test_a_repeated_id_is_logged_once(self):
+		email = self._subscriber()
+		event = _unsubscribed(email, reason="Too many emails")
+		self.assertEqual(events.receive([event, event])["accepted"], [event["id"]] * 2)
+		self.assertEqual(events.receive(json.dumps([event]))["accepted"], [event["id"]])
+		(only,) = events_of(email, contacts.UNSUBSCRIBED)
+		self.assertEqual(only.dedupe_key, f"web:{event['id']}")
+		self.assertEqual(frappe.db.count(EVENT, {"contact": email}), 2, "the subscription and the one unsubscribe")
+
+	def test_an_unknown_status_or_a_bad_address_is_refused_with_its_code(self):
+		email = self._subscriber()
+		batch = [_unsubscribed(email, status=bad) for bad in ("subscribed", "Unsubscribed", "spam", 7, ["bounced"], True)]
+		batch.append(_unsubscribed("not-an-address", status="bounced"))
+		out = events.receive(batch)
+		self.assertEqual(out["accepted"], [])
+		self.assertEqual([(r["id"], r["reason"]) for r in out["rejected"]],
+			[(e["id"], "invalid_data") for e in batch[:-1]] + [(batch[-1]["id"], "invalid_email")])
+		self.assertEqual(status_of(email), contacts.SUBSCRIBED)
+		unknown = address()
+		events.receive([_unsubscribed(unknown, status="spam")])
+		self.assertFalse(frappe.db.exists(CONTACT, unknown), "a refused event makes no contact")
+
+	def test_the_reason_is_public_text_kept_to_one_capped_line(self):
+		email = self._subscriber()
+		events.receive([_unsubscribed(email, reason="Too\r\nmany <b>emails</b>\x00 " + "x" * 300)])
+		reason = json.loads(events_of(email, contacts.UNSUBSCRIBED)[0].detail)["reason"]
+		self.assertEqual(reason, ("Toomany <b>emails</b> " + "x" * 300)[:140])
+		self.assertEqual(frappe.db.get_value(CONTACT, email, "status_reason"), reason)
+		other = self._subscriber()
+		events.receive([_unsubscribed(other, reason={"not": "text"})])
+		self.assertEqual(json.loads(events_of(other, contacts.UNSUBSCRIBED)[0].detail), {"via": "website"})
 
 
 class TestAlertRequested(MarketingTestCase):
