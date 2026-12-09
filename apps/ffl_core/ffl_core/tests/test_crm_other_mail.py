@@ -291,17 +291,28 @@ class TestLists(TeamMailCase):
 			finally:
 				frappe.set_user("Administrator")
 
-	def test_an_owner_filtered_my_conversations_moves_to_the_assignment_once(self):
+	def test_an_earlier_my_conversations_moves_to_the_assignment_once(self):
 		my = self._view(setup.MY_CONVERSATIONS)
 		status = json.loads(my.filters)["status"]
-		frappe.db.set_value("CRM View Settings", my.name, "filters", json.dumps({**setup.MINE_BEFORE, "status": status}))
-		self.assertTrue(setup.ensure_my_conversations_by_assignment())
-		self.assertEqual(json.loads(frappe.db.get_value("CRM View Settings", my.name, "filters")),
-			{**setup.MINE, "status": status})
-		self.assertFalse(setup.ensure_my_conversations_by_assignment())
-		changed = {**setup.MINE_BEFORE, "status": status, "probability": [">", 10]}
+		for before in setup.MINE_BEFORE:   # on the owner; on the assignment with a lowercase like
+			frappe.db.set_value("CRM View Settings", my.name, "filters", json.dumps({**before, "status": status}))
+			self.assertTrue(setup.ensure_my_conversations_by_assignment(), before)
+			self.assertEqual(json.loads(frappe.db.get_value("CRM View Settings", my.name, "filters")),
+				{**setup.MINE, "status": status})
+			self.assertFalse(setup.ensure_my_conversations_by_assignment())
+		changed = {**setup.MINE_BEFORE[0], "status": status, "probability": [">", 10]}
 		frappe.db.set_value("CRM View Settings", my.name, "filters", json.dumps(changed))
 		self.assertFalse(setup.ensure_my_conversations_by_assignment(), "a manager's view stays as it is")
+
+	def test_the_shared_views_use_operators_crms_filter_panel_shows(self):
+		# CRM 16.5 frontend/src/components/Filter.vue oppositeOperatorMap: any other operator shows as a
+		# greyed-out Equals. Use the spelling on the left (LIKE, not like).
+		shown = {"is", "=", "!=", "equals", "is not", "LIKE", "NOT LIKE", "in", "not in", ">", "<", ">=", "<=",
+			"between", "timespan", "descendants of (inclusive)"}
+		for _doctype, _route, label, spec in setup.sidebar_views():
+			for field, value in spec["filters"].items():
+				if isinstance(value, list):
+					self.assertIn(value[0], shown, f"{label}: {field}")
 
 	def test_the_shared_views_are_in_sidebar_order(self):
 		from crm.api.views import get_views
