@@ -1,18 +1,23 @@
-"""Automatic emails: the modes and the one way they send (``marketing.automations``) and the review
-invite (``marketing.reviews``).
+"""Automatic emails: the modes and the one way they send (``marketing.automations``), the review invite
+(``marketing.reviews``) and the back-in-stock notice (``marketing.back_in_stock``).
 
-Site tests: real contacts, real Woo Online Orders, the real mailer queueing into the real Email Queue.
+Site tests: real contacts, real Woo Online Orders and Marketing Requests, the real mailer queueing into
+the real Email Queue. The only doubles: ``frappe.enqueue`` while stock is received (the website push it
+queues), and, in the back-in-stock rules, whether the website product is for sale (tested for real in
+``WebProductInStock``).
 """
 from __future__ import annotations
 
 import random
 from datetime import timedelta
+from unittest.mock import patch
 
 import frappe
 from frappe.utils import now_datetime
 
-from ffl_core.marketing import EVENT, SETTINGS, automations, contacts, reviews
+from ffl_core.marketing import EVENT, REQUEST, SETTINGS, automations, back_in_stock, contacts, reviews
 from ffl_core.marketing.contacts import BOUNCED, COMPLAINED, NOT_SUBSCRIBED, SUBSCRIBED, UNSUBSCRIBED
+from ffl_core.marketing.requests import BACK_IN_STOCK, NOTIFIED, OPEN
 from ffl_core.tests.marketing_campaign_support import TOPIC
 from ffl_core.tests.marketing_mail_support import MailTestCase, contact, queue_rows, refused
 from ffl_core.tests.marketing_support import address
@@ -92,6 +97,14 @@ class Base(_Automations):
 			self.assertEqual(queue_rows(email), [], status)
 			self.assertNotIn(automations.WOULD_SEND, kinds(email))
 
+	def test_marketing_mail_never_reaches_a_not_subscribed_contact(self):
+		email = contact(NOT_SUBSCRIBED)
+		self.set_mode(back_in_stock.KEY, automations.DRY_RUN)
+		self.assertEqual(automations.deliver(back_in_stock.KEY, email, "bis:x", self._bis()), automations.UNREACHABLE)
+		self.set_mode(back_in_stock.KEY, automations.LIVE)
+		self.assertEqual(automations.deliver(back_in_stock.KEY, email, "bis:x", self._bis()), automations.NOT_QUEUED)
+		self.assertEqual(queue_rows(email), [])
+
 	def test_live_holds_without_bounces_connected_and_takes_no_key(self):
 		email = contact(SUBSCRIBED)
 		self.set_mode(reviews.KEY, automations.LIVE)
@@ -114,6 +127,7 @@ class Base(_Automations):
 		errors = frappe.db.count("Error Log")
 		self.assertEqual(automations.deliver(reviews.KEY, email, "review:7", self._values()), automations.NOT_ON)
 		self.assertEqual(reviews.due(), {})
+		self.assertEqual(back_in_stock.due(), {})
 		self.assertEqual(kinds(email), [SUBSCRIBED])
 		self.assertEqual(frappe.db.count("Error Log"), errors)
 
@@ -123,6 +137,14 @@ class Base(_Automations):
 		frappe.db.set_value(automations.ROW, {"key": reviews.KEY}, "since", None)   # a placeholder row from before
 		self.assertEqual(automations.mode(reviews.KEY), automations.OFF)
 		self.assertEqual(automations.deliver(reviews.KEY, email, "review:8", self._values()), automations.NOT_ON)
+
+	def test_the_upgrade_switches_every_existing_row_off(self):
+		from ffl_core.patches import marketing_automations_start_off
+
+		self.set_mode(back_in_stock.KEY, automations.LIVE)
+		marketing_automations_start_off.execute()
+		self.assertEqual(automations.mode(back_in_stock.KEY), automations.OFF)
+		self.assertEqual(frappe.db.get_value(automations.ROW, {"key": back_in_stock.KEY}, "mode"), automations.OFF)
 
 	def test_since_moves_only_when_the_mode_changes(self):
 		self.set_mode(reviews.KEY, automations.DRY_RUN, since=None)
@@ -188,6 +210,8 @@ class Base(_Automations):
 	def _values(self) -> dict:
 		return {"order_number": "1", "item_name": "Example", "review_url": REVIEW_LINK}
 
+	def _bis(self) -> dict:
+		return {"product_name": "Example", "product_url": "https://shop.example.com/p/1"}
 
 
 # ── the review invite ─────────────────────────────────────────────────────────────────────────────────
@@ -373,3 +397,130 @@ class ReviewInvite(_Automations):
 		self.assertEqual(len(queue_rows(first)) + len(queue_rows(second)), 1)
 		reviews.due()
 		self.assertEqual((len(queue_rows(first)), len(queue_rows(second))), (1, 1))
+
+
+# ── back in stock ─────────────────────────────────────────────────────────────────────────────────────
+
+
+def make_request(email: str, *, product_id: str | None = "501", status: str = OPEN, url: str = "") -> str:
+	return frappe.get_doc({"doctype": REQUEST, "contact": email, "kind": BACK_IN_STOCK, "status": status,
+		"web_product_id": product_id, "label": "Example Rifle", "url": url or "https://shop.example.com/p/rifle/",
+		"requested_at": now_datetime()}).insert(ignore_permissions=True).name
+
+
+class BackInStock(_Automations):
+
+	def setUp(self):
+		super().setUp()
+		self.set_mode(back_in_stock.KEY, automations.LIVE)
+		self.for_sale = set()
+		patcher = patch.object(back_in_stock, "product_in_stock", side_effect=lambda pid: pid in self.for_sale)
+		patcher.start()
+		self.addCleanup(patcher.stop)
+
+	def test_back_for_sale_one_notice_and_the_request_is_notified(self):
+		email = contact(SUBSCRIBED)
+		request = make_request(email, product_id="601")
+		back_in_stock.due()
+		self.assertEqual(queue_rows(email), [])
+		self.for_sale.add("601")
+		back_in_stock.due()
+		back_in_stock.due()
+		rows = queue_rows(email)
+		self.assertEqual(len(rows), 1)
+		self.assertNotIn("$", rows[0].message)
+		self.assertEqual(frappe.db.get_value(REQUEST, request, "status"), NOTIFIED)
+		self.assertTrue(frappe.db.exists(EVENT, {"contact": email, "kind": "Sent", "campaign": f"bis:{request}"}))
+
+	def test_only_the_same_website_product(self):
+		email = contact(SUBSCRIBED)
+		make_request(email, product_id="602")
+		self.for_sale.add("603")
+		back_in_stock.due()
+		self.assertEqual(queue_rows(email), [])
+
+	def test_a_request_without_a_website_product_is_never_notified(self):
+		email = contact(SUBSCRIBED)
+		make_request(email, product_id=None)
+		self.for_sale.add(None)
+		back_in_stock.due()
+		self.assertEqual(queue_rows(email), [])
+
+	def test_not_subscribed_contacts_are_never_notified_and_stay_open(self):
+		email = contact(NOT_SUBSCRIBED)
+		request = make_request(email, product_id="604")
+		self.for_sale.add("604")
+		back_in_stock.due()
+		self.assertEqual(queue_rows(email), [])
+		self.assertEqual(frappe.db.get_value(REQUEST, request, "status"), OPEN)
+		self.assertEqual(kinds(email), [])
+
+	def test_suppressed_contacts_are_never_notified(self):
+		for status in (UNSUBSCRIBED, BOUNCED, COMPLAINED):
+			email = contact(SUBSCRIBED)
+			make_request(email, product_id="605")
+			contacts.set_status(email, status)
+			self.for_sale.add("605")
+			back_in_stock.due()
+			self.assertEqual(queue_rows(email), [], status)
+
+	def test_closed_or_notified_requests_are_left_alone(self):
+		email = contact(SUBSCRIBED)
+		make_request(email, product_id="606", status="Closed")
+		make_request(email, product_id="606", status=NOTIFIED)
+		self.for_sale.add("606")
+		back_in_stock.due()
+		self.assertEqual(queue_rows(email), [])
+
+	def test_dry_run_then_live_sends_once_and_the_dry_run_leaves_the_request_open(self):
+		self.set_mode(back_in_stock.KEY, automations.DRY_RUN)
+		email = contact(SUBSCRIBED)
+		request = make_request(email, product_id="607")
+		self.for_sale.add("607")
+		back_in_stock.due()
+		back_in_stock.due()
+		self.assertEqual(queue_rows(email), [])
+		self.assertEqual(kinds(email).count(automations.WOULD_SEND), 1)
+		self.assertEqual(frappe.db.get_value(REQUEST, request, "status"), OPEN)
+		self.set_mode(back_in_stock.KEY, automations.LIVE)
+		back_in_stock.due()
+		back_in_stock.due()
+		self.assertEqual(len(queue_rows(email)), 1)
+
+	def test_at_most_fifty_a_run_oldest_first(self):
+		self.for_sale.add("608")
+		emails = []
+		for n in range(back_in_stock.BATCH + 2):
+			email = contact(SUBSCRIBED)
+			request = make_request(email, product_id="608")
+			frappe.db.set_value(REQUEST, request, "requested_at", LONG_AGO + timedelta(minutes=n))
+			emails.append(email)
+		back_in_stock.due()
+		sent = [email for email in emails if queue_rows(email)]
+		self.assertEqual(sent, emails[:back_in_stock.BATCH])
+		back_in_stock.due()
+		self.assertTrue(all(queue_rows(email) for email in emails))
+
+
+class WebProductInStock(_Automations):
+	"""``mapping.web_product_in_stock``: the quantity this POS publishes, for real."""
+
+	def test_an_item_level_product(self):
+		from ffl_core.tests.test_preorder_handover import _units_in
+		from ffl_woo_sync.woocommerce.mapping import web_product_in_stock
+
+		code = f"_T BIS {frappe.generate_hash(length=6)}"
+		frappe.get_doc({"doctype": "Item", "item_code": code, "item_name": code, "item_group": "All Item Groups",
+			"stock_uom": "Nos", "is_stock_item": 1, "standard_rate": 25}).insert(ignore_permissions=True)
+		product = str(random.randint(10**8, 9 * 10**8))
+		frappe.db.set_value("Item", code, {"woo_product_id": product, "woo_listed": 1})
+		self.assertFalse(web_product_in_stock(product))   # nothing on the shelf
+		with patch("frappe.enqueue"):
+			_units_in(code, 2)
+		self.assertTrue(web_product_in_stock(product))
+		frappe.db.set_value("Item", code, "woo_delisted", 1)
+		self.assertFalse(web_product_in_stock(product))
+		frappe.db.set_value("Item", code, {"woo_delisted": 0, "woo_listed": 0})
+		self.assertFalse(web_product_in_stock(product))
+		self.assertFalse(web_product_in_stock("no-such-product"))
+		self.assertFalse(web_product_in_stock(""))

@@ -1244,6 +1244,9 @@ scheduler_events = {
 		# an invoice keeps failing. See api/pos_consolidate.
 		"*/15 * * * *": [
 			"ffl_core.api.pos_consolidate.reconsolidate_stuck_pos_invoices",
+			# Back-in-stock notices for products for sale again, while that automatic email is on
+			# (marketing/back_in_stock.py).
+			"ffl_core.marketing.back_in_stock.due",
 		],
 		# Membership renewals at 7 AM store-local (site timezone): charge the saved cards that are
 		# due, retry past-due ones once a day, suspend when the grace runs out, yearly reminders
