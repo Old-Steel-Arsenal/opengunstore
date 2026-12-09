@@ -607,6 +607,38 @@ class TestSending(CampaignTestCase):
 		self.assertEqual(campaigns.tick()["campaigns"], {})
 		self.assertEqual((status_of_campaign(doc.name), queue_rows(emails[0])), (CANCELLED, []))
 
+	def test_a_scheduled_campaign_taken_back_to_draft_can_be_edited_and_never_goes_by_itself(self):
+		at = add_to_date(now_datetime(), hours=2)
+		doc, emails = self._campaign(2, scheduled_at=at)
+		campaigns.schedule(doc.name, _code(doc.name))
+		self.assertTrue(frappe.db.get_value(CAMPAIGN, doc.name, "sent_body"))
+		campaigns.back_to_draft(doc.name)
+		back = _doc(doc.name)
+		self.assertEqual((back.status, back.sent_subject, back.sent_preheader, back.sent_body, back.confirmed_by),
+			(DRAFT, None, None, None, None))
+		self.assertIsNotNone(back.scheduled_at, "the send time stays, to be changed in the draft")
+		# Its time comes: a draft is not sent.
+		frappe.db.set_value(CAMPAIGN, doc.name, "scheduled_at", now_datetime() - timedelta(minutes=1), update_modified=False)
+		self.assertEqual(campaigns.tick()["campaigns"], {})
+		self.assertEqual((status_of_campaign(doc.name), sum(len(queue_rows(e)) for e in emails)), (DRAFT, 0))
+		# It can be edited, and goes out again only through a new preview and confirmation.
+		edited = _doc(doc.name)
+		edited.scheduled_at = add_to_date(now_datetime(), hours=3)
+		edited.save()
+		with self.assertRaises(frappe.ValidationError):
+			campaigns.schedule(doc.name, "000000000000")
+		campaigns.schedule(doc.name, _code(doc.name))
+		self.assertEqual(status_of_campaign(doc.name), SCHEDULED)
+		self.assertEqual(frappe.db.get_value(CAMPAIGN, doc.name, "sent_body"), BODY)
+
+	def test_only_a_scheduled_campaign_goes_back_to_draft(self):
+		doc, _emails = self._campaign(2)
+		for status in (DRAFT, SENDING, PAUSED, DONE, CANCELLED):
+			frappe.db.set_value(CAMPAIGN, doc.name, "status", status, update_modified=False)
+			with self.subTest(status=status), self.assertRaises(frappe.ValidationError):
+				campaigns.back_to_draft(doc.name)
+			self.assertEqual(status_of_campaign(doc.name), status)
+
 	def test_a_paused_campaign_can_be_cancelled_and_the_rest_of_it_never_goes(self):
 		doc, emails = self._campaign(5)
 		confirm_and_send(doc)

@@ -1,5 +1,6 @@
 """The template and campaign endpoints (ffl_core.api.marketing_campaigns): what each returns, who may
-call it (marketing staff write, preview and test; only a manager sends, schedules, resumes or cancels),
+call it (marketing staff read templates and write, preview and test campaigns; only a manager writes or
+tests a template, and sends, schedules, resumes, cancels or takes a campaign back to draft),
 and that a staff member's own writes cannot do what the endpoints refuse. Real documents and queue rows."""
 from __future__ import annotations
 
@@ -34,11 +35,14 @@ class ApiCase(CampaignTestCase):
 
 
 class TestRoleAndMethods(ApiCase):
-	def test_marketing_staff_write_templates_and_campaigns_and_delete_neither(self):
+	def test_marketing_staff_write_campaigns_only_read_templates_and_delete_neither(self):
 		self.as_user(STAFF)
+		for ptype in ("read", "write", "create"):
+			self.assertTrue(frappe.has_permission("Marketing Campaign", ptype), ptype)
+		self.assertTrue(frappe.has_permission("Marketing Template", "read"))
+		for ptype in ("write", "create"):
+			self.assertFalse(frappe.has_permission("Marketing Template", ptype), ptype)
 		for doctype in ("Marketing Template", "Marketing Campaign"):
-			for ptype in ("read", "write", "create"):
-				self.assertTrue(frappe.has_permission(doctype, ptype), f"{doctype} {ptype}")
 			self.assertFalse(frappe.has_permission(doctype, "delete"), doctype)
 		frappe.set_user(CLERK)
 		for doctype in ("Marketing Template", "Marketing Campaign"):
@@ -48,7 +52,8 @@ class TestRoleAndMethods(ApiCase):
 		reads = (api.template_list, api.template_get, api.campaign_list, api.campaign_get, api.campaign_audience,
 			api.campaign_preview, api.campaign_stats)
 		writes = (api.template_save, api.template_preview, api.template_test, api.campaign_save, api.campaign_test,
-			api.campaign_send, api.campaign_schedule, api.campaign_pause, api.campaign_resume, api.campaign_cancel)
+			api.campaign_send, api.campaign_schedule, api.campaign_pause, api.campaign_resume, api.campaign_cancel,
+			api.campaign_back_to_draft)
 		for fns, method in ((reads, "GET"), (writes, "POST")):
 			for fn in fns:
 				self.assertIn(fn, frappe.whitelisted)
@@ -56,8 +61,8 @@ class TestRoleAndMethods(ApiCase):
 
 
 class TestTemplateEndpoints(ApiCase):
-	def test_marketing_staff_write_read_and_preview_a_template(self):
-		self.as_user(STAFF)
+	def test_a_manager_writes_reads_and_previews_a_template(self):
+		self.as_user(MANAGER)
 		name = slug("tpl")
 		saved = api.template_save(name, subject=SUBJECT, body=BODY, preheader="{{ headline }}", sample=SAMPLE)
 		self.assertEqual({k: saved[k] for k in ("name", "subject", "preheader", "body", "sample", "created")},
@@ -73,8 +78,25 @@ class TestTemplateEndpoints(ApiCase):
 		self.assertIn('id="mkt-footer"', preview["html"])
 		self.assertIn("Unsubscribe: ", preview["text"])
 
-	def test_a_template_that_fails_the_checks_is_not_saved(self):
+	def test_marketing_staff_read_and_preview_a_template_but_do_not_save_or_test_it(self):
+		template = make_template()
 		self.as_user(STAFF)
+		self.assertEqual(api.template_get(template.name)["body"], BODY)
+		self.assertIn(template.name, [row["name"] for row in api.template_list(search=template.name[4:])])
+		self.assertIn("use code SPRING10", api.template_preview(template.name)["html"])
+		for call in (lambda: api.template_save(template.name, subject="Changed {{ headline }}"),
+				lambda: api.template_save(slug("tpl"), subject=SUBJECT, body=BODY), lambda: api.template_test(template.name)):
+			with self.assertRaises(frappe.PermissionError):
+				call()
+		with self.assertRaises(frappe.PermissionError):
+			doc = frappe.get_doc("Marketing Template", template.name)
+			doc.subject = "Changed {{ headline }}"
+			doc.save()
+		self.assertEqual(frappe.db.get_value("Marketing Template", template.name, "subject"), SUBJECT)
+		self.assertEqual(queue_rows(STAFF), [])
+
+	def test_a_template_that_fails_the_checks_is_not_saved(self):
+		self.as_user(MANAGER)
 		name = slug("tpl")
 		with self.assertRaises(templating.TemplateError) as refused:
 			api.template_save(name, subject="Hi", body='<p>{{ frappe.db }}</p>')
@@ -86,32 +108,33 @@ class TestTemplateEndpoints(ApiCase):
 		self.assertFalse(frappe.db.exists("Marketing Template", name))
 
 	def test_a_preview_of_text_that_is_not_saved_lists_what_is_wrong_instead_of_refusing(self):
+		saved = make_template()
 		self.as_user(STAFF)
 		preview = api.template_preview(subject="Hi {{ contact.first_name }}", body='<p><a href="#">x</a></p>')
 		self.assertEqual(preview["subject"], "Hi Alex")
 		self.assertEqual(len(preview["problems"]), 1)
 		broken = api.template_preview(subject="Hi", body="<p>{{ frappe.db }}</p>")
 		self.assertEqual((broken["html"], len(broken["problems"])), (None, 1))
-		saved = make_template()
 		edited = api.template_preview(saved.name, body="<p>{{ code }}</p>", sample={"headline": "x", "code": "NEW"})
 		self.assertIn("<p>NEW</p>", edited["html"])
 		self.assertEqual(frappe.db.get_value("Marketing Template", saved.name, "body"), BODY, "a preview saves nothing")
 
 	def test_a_preview_for_a_real_contact(self):
 		(email,) = audience(slug("tag"), 1, first_name="Robin")
+		template = make_template()
 		self.as_user(STAFF)
-		self.assertIn("Hello Robin,", api.template_preview(make_template().name, contact=email)["html"])
+		self.assertIn("Hello Robin,", api.template_preview(template.name, contact=email)["html"])
 		with self.assertRaises(frappe.DoesNotExistError):
-			api.template_preview(make_template().name, contact="nobody@example.org")
+			api.template_preview(template.name, contact="nobody@example.org")
 
 	def test_a_template_test_goes_to_the_sender_only(self):
 		template = make_template()
-		self.as_user(STAFF)
+		self.as_user(MANAGER)
 		out = api.template_test(template.name)
-		self.assertEqual(out, {"queued": True, "email": STAFF, "status": NOT_SUBSCRIBED})
-		(row,) = queue_rows(STAFF)
+		self.assertEqual(out, {"queued": True, "email": MANAGER, "status": NOT_SUBSCRIBED})
+		(row,) = queue_rows(MANAGER)
 		self.assertIn("use code SPRING10", html_of(row.message))
-		(sent,) = events_of(STAFF, SENT)
+		(sent,) = events_of(MANAGER, SENT)
 		self.assertTrue(sent.campaign.startswith("test:"))
 
 	def test_who_may_not(self):
@@ -233,6 +256,24 @@ class TestCampaignEndpoints(ApiCase):
 		with self.assertRaises(frappe.ValidationError):
 			api.campaign_save(key, include_tags=["other"])
 
+	def test_a_manager_takes_a_scheduled_campaign_back_to_draft_and_staff_cannot(self):
+		key = self._draft(scheduled_at=add_to_date(now_datetime(), hours=3).replace(microsecond=0).isoformat())
+		self.as_user(MANAGER)
+		api.campaign_schedule(key, api.campaign_preview(key)["confirm"])
+		self.as_user(STAFF)
+		with self.assertRaises(frappe.PermissionError):
+			api.campaign_back_to_draft(key)
+		self.assertEqual(status_of_campaign(key), SCHEDULED)
+		self.as_user(MANAGER)
+		self.assertEqual(api.campaign_back_to_draft(key), {"campaign": key, "status": DRAFT})
+		got = api.campaign_get(key)
+		self.assertEqual((got["status"], got["sent_body"], got["confirmed_by"]), (DRAFT, None, None))
+		changed = api.campaign_save(key, exclude_tags=["staff"])
+		self.assertEqual(changed["exclude_tags"], ["staff"], "a draft again: it can be changed")
+		with self.assertRaises(frappe.ValidationError):
+			api.campaign_back_to_draft(key)
+		self.assertEqual(api.campaign_schedule(key, api.campaign_preview(key)["confirm"])["status"], SCHEDULED)
+
 	def test_a_manager_cancels_a_paused_campaign_and_staff_cannot(self):
 		key = self._draft()
 		self.as_user(MANAGER)
@@ -263,7 +304,8 @@ class TestCampaignEndpoints(ApiCase):
 		for call in (lambda: api.campaign_list(), lambda: api.campaign_get(key), lambda: api.campaign_audience(key),
 				lambda: api.campaign_preview(key), lambda: api.campaign_save(slug("camp"), template=self.template.name),
 				lambda: api.campaign_test(key), lambda: api.campaign_send(key, "x"), lambda: api.campaign_schedule(key, "x"),
-				lambda: api.campaign_pause(key), lambda: api.campaign_resume(key), lambda: api.campaign_cancel(key)):
+				lambda: api.campaign_pause(key), lambda: api.campaign_resume(key), lambda: api.campaign_cancel(key),
+				lambda: api.campaign_back_to_draft(key)):
 			with self.assertRaises(frappe.PermissionError):
 				call()
 

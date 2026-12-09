@@ -1,8 +1,8 @@
 """Marketing Campaign: one send of a stored template to an audience.
 
-**Status** moves ``Draft`` → ``Scheduled`` → ``Sending`` ⇄ ``Paused`` → ``Sent``, and ``Draft`` /
-``Scheduled`` / ``Paused`` → ``Cancelled``, only through the functions here (the DocType refuses any
-other change).
+**Status** moves ``Draft`` → ``Scheduled`` → ``Sending`` ⇄ ``Paused`` → ``Sent``, ``Scheduled`` →
+``Draft`` (:func:`back_to_draft`), and ``Draft`` / ``Scheduled`` / ``Paused`` → ``Cancelled``, only through
+the functions here (the DocType refuses any other change).
 A campaign can be edited while it is a ``Draft`` and never after.
 
 **The gate.** :func:`preview` answers the audience, the first recipient's mail and a confirmation code.
@@ -317,6 +317,16 @@ def resume(name: str):
 	_only_from(doc, PAUSED)
 	_require_sendable(doc)
 	_set(doc, SENDING, last_error=None)
+	return doc
+
+
+def back_to_draft(name: str):
+	"""Take a ``Scheduled`` campaign back to ``Draft`` before its time, so it can be edited: the copy of
+	the template made when it was confirmed, and who confirmed it, are cleared; the send time stays. It
+	needs a new preview and confirmation to be scheduled or sent again."""
+	doc = get(name, for_update=True)
+	_only_from(doc, SCHEDULED)
+	_set(doc, DRAFT, sent_subject=None, sent_preheader=None, sent_body=None, confirmed_by=None)
 	return doc
 
 

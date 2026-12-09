@@ -13573,7 +13573,7 @@
           "ffl_core"
         ],
         "summary": "Stop waiting on a reminder request: an Open request becomes Closed and is never notified.",
-        "description": "Refused while marketing is switched off.\n\n**Auth (derived from code):** Roles: Marketing User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing.py:290`",
+        "description": "Refused while marketing is switched off.\n\n**Auth (derived from code):** Roles: Marketing User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing.py:295`",
         "operationId": "ffl_core.api.marketing.close_request",
         "responses": {
           "200": {
@@ -13621,7 +13621,7 @@
           "ffl_core"
         ],
         "summary": "One marketing contact: its record, tags, latest events and the reminders still waiting.",
-        "description": "Refused while marketing is switched off.\n\n**Auth (derived from code):** Requires read permission on Marketing Contact (Frappe DocType permission check).\n\nSource: `apps/ffl_core/ffl_core/api/marketing.py:173`",
+        "description": "Refused while marketing is switched off.\n\n**Auth (derived from code):** Requires read permission on Marketing Contact (Frappe DocType permission check).\n\nSource: `apps/ffl_core/ffl_core/api/marketing.py:178`",
         "operationId": "ffl_core.api.marketing.contact_card",
         "responses": {
           "200": {
@@ -13671,7 +13671,7 @@
           "ffl_core"
         ],
         "summary": "The line the Customer form shows about a customer's marketing email.",
-        "description": "Nothing (None) when marketing is off, the user may not read Marketing Contacts or the customer,\nor no marketing contact is linked to the customer.\n\n**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/api/marketing.py:80`",
+        "description": "Nothing (None) when marketing is off, the user may not read Marketing Contacts or the customer,\nor no marketing contact is linked to the customer.\n\n**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/api/marketing.py:85`",
         "operationId": "ffl_core.api.marketing.customer_card",
         "responses": {
           "200": {
@@ -13722,7 +13722,7 @@
           "ffl_core"
         ],
         "summary": "Find marketing contacts, newest first.",
-        "description": "Any of the filters, together. Refused while marketing is switched off.\n\n**Auth (derived from code):** Requires read permission on Marketing Contact (Frappe DocType permission check).\n\nSource: `apps/ffl_core/ffl_core/api/marketing.py:123`",
+        "description": "Any of the filters, together. Refused while marketing is switched off.\n\n**Auth (derived from code):** Requires read permission on Marketing Contact (Frappe DocType permission check).\n\nSource: `apps/ffl_core/ffl_core/api/marketing.py:128`",
         "operationId": "ffl_core.api.marketing.find_contacts",
         "responses": {
           "200": {
@@ -13832,7 +13832,7 @@
           "ffl_core"
         ],
         "summary": "Add a batch of contacts to the marketing list. A dry run unless dry_run is 0.",
-        "description": "An address not on file becomes a Not Subscribed contact; a blank first or last name is filled,\nnever overwritten; every contact gets the tags. With consent_channel, a Not Subscribed contact\nbecomes Subscribed, with that channel recorded as where it agreed; without it nobody's status\nchanges. A contact that unsubscribed, bounced or complained is never touched: no status, no tag,\nno name. Nothing is sent. Refused while marketing is switched off.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing.py:312`",
+        "description": "An address not on file becomes a Not Subscribed contact; a blank first or last name is filled,\nnever overwritten; every contact gets the tags. With consent_channel, a Not Subscribed contact\nbecomes Subscribed, with that channel recorded as where it agreed; without it nobody's status\nchanges. A contact that unsubscribed, bounced or complained is never touched: no status, no tag,\nno name. Nothing is sent. Refused while marketing is switched off.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing.py:317`",
         "operationId": "ffl_core.api.marketing.import_contacts",
         "responses": {
           "200": {
@@ -13900,7 +13900,7 @@
           "ffl_core"
         ],
         "summary": "Back-in-stock and model-alert reminder requests, newest first.",
-        "description": "Refused while marketing is switched off.\n\n**Auth (derived from code):** Requires read permission on Marketing Request (Frappe DocType permission check).\n\nSource: `apps/ffl_core/ffl_core/api/marketing.py:260`",
+        "description": "Refused while marketing is switched off.\n\n**Auth (derived from code):** Requires read permission on Marketing Request (Frappe DocType permission check).\n\nSource: `apps/ffl_core/ffl_core/api/marketing.py:265`",
         "operationId": "ffl_core.api.marketing.list_requests",
         "responses": {
           "200": {
@@ -13998,7 +13998,7 @@
           "ffl_core"
         ],
         "summary": "The marketing list at a glance. Refused while marketing is switched off.",
-        "description": "**Auth (derived from code):** Requires read permission on Marketing Contact (Frappe DocType permission check).\n\nSource: `apps/ffl_core/ffl_core/api/marketing.py:346`",
+        "description": "**Auth (derived from code):** Requires read permission on Marketing Contact (Frappe DocType permission check).\n\nSource: `apps/ffl_core/ffl_core/api/marketing.py:467`",
         "operationId": "ffl_core.api.marketing.overview",
         "responses": {
           "200": {
@@ -14039,7 +14039,7 @@
           "ffl_core"
         ],
         "summary": "Record that a contact agreed to marketing email: Not Subscribed becomes Subscribed.",
-        "description": "For a consent given outside the website (at the counter, on the phone, on a paper form). A contact\nthat unsubscribed, bounced or complained is refused: this never puts one back (a manager can, on\nthe contact's form, with a reason). Who recorded it, the channel and the note go on the log.\nRefused while marketing is switched off.\n\n**Auth (derived from code):** Roles: Marketing User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing.py:227`",
+        "description": "For a consent given outside the website (at the counter, on the phone, on a paper form). A contact\nthat unsubscribed, bounced or complained is refused: this never puts one back (a manager can, on\nthe contact's form, with a reason). Who recorded it, the channel and the note go on the log.\nRefused while marketing is switched off.\n\n**Auth (derived from code):** Roles: Marketing User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing.py:232`",
         "operationId": "ffl_core.api.marketing.record_consent",
         "responses": {
           "200": {
@@ -14099,7 +14099,7 @@
           "ffl_core"
         ],
         "summary": "Put a suppressed contact back to Subscribed.",
-        "description": "For a contact that unsubscribed, bounced or complained. The reason is required and goes on the log\nwith who did it.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing.py:58`",
+        "description": "For a contact that unsubscribed, bounced or complained. The reason is required and goes on the log\nwith who did it.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing.py:63`",
         "operationId": "ffl_core.api.marketing.resubscribe",
         "responses": {
           "200": {
@@ -14152,7 +14152,7 @@
           "ffl_core"
         ],
         "summary": "Add tags to a marketing contact and take tags off it.",
-        "description": "A tag is a slug (lowercase letters, digits and dashes); anything else is refused, nothing changed.\nTags never send anything. Refused while marketing is switched off.\n\n**Auth (derived from code):** Roles: Marketing User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing.py:198`",
+        "description": "A tag is a slug (lowercase letters, digits and dashes); anything else is refused, nothing changed.\nTags never send anything. Refused while marketing is switched off.\n\n**Auth (derived from code):** Roles: Marketing User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing.py:203`",
         "operationId": "ffl_core.api.marketing.tag_contact",
         "responses": {
           "200": {
@@ -14200,13 +14200,137 @@
         }
       }
     },
+    "/api/method/ffl_core.api.marketing.tag_contacts": {
+      "post": {
+        "tags": [
+          "ffl_core"
+        ],
+        "summary": "Add tags to several marketing contacts at once and take tags off them, the contact list's Add tag",
+        "description": "and Remove tag.\n\nAll or nothing: a contact that is not on file, or a tag that is not a slug, refuses the whole call.\nTags never send anything. Refused while marketing is switched off.\n\n**Auth (derived from code):** Roles: Marketing User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing.py:403`",
+        "operationId": "ffl_core.api.marketing.tag_contacts",
+        "responses": {
+          "200": {
+            "description": "{\"contacts\": how many were named, \"added\": {tag: how many contacts it was new to}, \"removed\": {tag: how many contacts had it}}.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/FrappeError"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "contacts": {
+                    "description": "The Marketing Contacts (their emails; a list, or its JSON), at most 500."
+                  },
+                  "add": {
+                    "description": "Tags to add (a list, or a comma-separated string)."
+                  },
+                  "remove": {
+                    "description": "Tags to take off."
+                  }
+                },
+                "required": [
+                  "contacts"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/method/ffl_core.api.marketing.tag_counts": {
+      "get": {
+        "tags": [
+          "ffl_core"
+        ],
+        "summary": "Every tag on a marketing contact and how many contacts have it, the most used first.",
+        "description": "Counted from the tag links themselves, so a tag is counted on its own and never inside a longer one\n(\"gun\" does not count \"gunsmith\"). Refused while marketing is switched off.\n\n**Auth (derived from code):** Requires read permission on Marketing Contact (Frappe DocType permission check).\n\nSource: `apps/ffl_core/ffl_core/api/marketing.py:362`",
+        "operationId": "ffl_core.api.marketing.tag_counts",
+        "responses": {
+          "200": {
+            "description": "[{tag, contacts}], most contacts first, then by name.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "array"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/FrappeError"
+          }
+        }
+      }
+    },
+    "/api/method/ffl_core.api.marketing.tagged": {
+      "get": {
+        "tags": [
+          "ffl_core"
+        ],
+        "summary": "The marketing contacts that have exactly this tag, for the contact list's tag filter.",
+        "description": "Exact: \"gun\" is not \"gunsmith\". Refused while marketing is switched off.\n\n**Auth (derived from code):** Requires read permission on Marketing Contact (Frappe DocType permission check).\n\nSource: `apps/ffl_core/ffl_core/api/marketing.py:381`",
+        "operationId": "ffl_core.api.marketing.tagged",
+        "responses": {
+          "200": {
+            "description": "{\"tag\": the tag, \"contacts\": their emails in email order (at most 20000), \"truncated\": True when there are more}.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/FrappeError"
+          }
+        },
+        "parameters": [
+          {
+            "name": "tag",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The tag."
+          }
+        ]
+      }
+    },
     "/api/method/ffl_core.api.marketing.unsubscribe": {
       "post": {
         "tags": [
           "ffl_core"
         ],
         "summary": "Stop marketing email to a contact.",
-        "description": "Its status becomes Unsubscribed, with who did it and the reason on the log. A contact already\nUnsubscribed, Bounced or Complained is left as it is.\n\n**Auth (derived from code):** Roles: Marketing User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing.py:36`",
+        "description": "Its status becomes Unsubscribed, with who did it and the reason on the log. A contact already\nUnsubscribed, Bounced or Complained is left as it is.\n\n**Auth (derived from code):** Roles: Marketing User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing.py:41`",
         "operationId": "ffl_core.api.marketing.unsubscribe",
         "responses": {
           "200": {
@@ -14255,6 +14379,60 @@
         }
       }
     },
+    "/api/method/ffl_core.api.marketing.unsubscribe_contacts": {
+      "post": {
+        "tags": [
+          "ffl_core"
+        ],
+        "summary": "Stop marketing email to several contacts at once, the contact list's Unsubscribe.",
+        "description": "Each becomes Unsubscribed, with who did it and the reason on its log; one already Unsubscribed,\nBounced or Complained is left as it is. All or nothing: a contact that is not on file refuses the\nwhole call.\n\n**Auth (derived from code):** Roles: Marketing User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing.py:446`",
+        "operationId": "ffl_core.api.marketing.unsubscribe_contacts",
+        "responses": {
+          "200": {
+            "description": "{\"unsubscribed\": how many were changed, \"unchanged\": how many were already suppressed}.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/FrappeError"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "contacts": {
+                    "description": "The Marketing Contacts (their emails; a list, or its JSON), at most 500."
+                  },
+                  "reason": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "Why, in a few words. Optional."
+                  }
+                },
+                "required": [
+                  "contacts"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/method/ffl_core.api.marketing_campaigns.campaign_audience": {
       "get": {
         "tags": [
@@ -14296,13 +14474,61 @@
         ]
       }
     },
+    "/api/method/ffl_core.api.marketing_campaigns.campaign_back_to_draft": {
+      "post": {
+        "tags": [
+          "ffl_core"
+        ],
+        "summary": "Take a scheduled campaign back to a draft, so it can be changed before it goes out.",
+        "description": "Nothing is sent and nothing is lost: the send time and everything the draft says stay as they were.\nIt needs a new preview and confirmation (campaign_schedule or campaign_send) to go out again.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing_campaigns.py:452`",
+        "operationId": "ffl_core.api.marketing_campaigns.campaign_back_to_draft",
+        "responses": {
+          "200": {
+            "description": "{campaign, status: \"Draft\"}. Refused for a campaign that is not Scheduled.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/FrappeError"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "campaign": {
+                    "type": "string",
+                    "description": "The campaign's key."
+                  }
+                },
+                "required": [
+                  "campaign"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/method/ffl_core.api.marketing_campaigns.campaign_cancel": {
       "post": {
         "tags": [
           "ffl_core"
         ],
         "summary": "Cancel a campaign. It cannot be brought back.",
-        "description": "A draft or scheduled campaign is cancelled before anything is queued. A paused campaign is\ncancelled for everyone not queued yet: mail already in the queue still goes out, and the numbers of\nwhat was sent stay. A campaign that is being sent is paused first, then cancelled.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing_campaigns.py:452`",
+        "description": "A draft or scheduled campaign is cancelled before anything is queued. A paused campaign is\ncancelled for everyone not queued yet: mail already in the queue still goes out, and the numbers of\nwhat was sent stay. A campaign that is being sent is paused first, then cancelled.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing_campaigns.py:471`",
         "operationId": "ffl_core.api.marketing_campaigns.campaign_cancel",
         "responses": {
           "200": {
@@ -14784,7 +15010,7 @@
           "ffl_core"
         ],
         "summary": "A campaign's numbers, counted from its marketing events.",
-        "description": "For any campaign key that is on events: a Marketing Campaign, an automatic mail's key, or a\ncampaign imported from the previous email plugin.\n\n**Auth (derived from code):** Requires read permission on Marketing Event (Frappe DocType permission check).\n\nSource: `apps/ffl_core/ffl_core/api/marketing_campaigns.py:472`",
+        "description": "For any campaign key that is on events: a Marketing Campaign, an automatic mail's key, or a\ncampaign imported from the previous email plugin.\n\n**Auth (derived from code):** Requires read permission on Marketing Event (Frappe DocType permission check).\n\nSource: `apps/ffl_core/ffl_core/api/marketing_campaigns.py:491`",
         "operationId": "ffl_core.api.marketing_campaigns.campaign_stats",
         "responses": {
           "200": {
@@ -15055,7 +15281,7 @@
           "ffl_core"
         ],
         "summary": "Create a marketing template, or change one.",
-        "description": "A template is only the body of an email: the store's name, address and the unsubscribe link are\nadded around it when it is sent. It can print contact.first_name, contact.last_name,\ncontact.email, brand.name and the other brand values, and the variables of the send; every link\nmust be written href=\"{{ track(url) }}\" with an http(s) address. It is rendered with the sample\nvalues and checked before it is saved, and refused with the list of what is wrong: a link that\ngoes nowhere or is not tracked, an image that is not an http(s) address, flex or grid layout, a\nmedia query, pseudo-class, @import or @font-face in a style block, a script, form, iframe or link\ntag, a named character reference outside HTML 4, or a name it cannot reach. Saving a template does\nnot change a campaign that was already confirmed.\n\n**Auth (derived from code):** Roles: Marketing User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing_campaigns.py:103`",
+        "description": "A template is only the body of an email: the store's name, address and the unsubscribe link are\nadded around it when it is sent. It can print contact.first_name, contact.last_name,\ncontact.email, brand.name and the other brand values, and the variables of the send; every link\nmust be written href=\"{{ track(url) }}\" with an http(s) address. It is rendered with the sample\nvalues and checked before it is saved, and refused with the list of what is wrong: a link that\ngoes nowhere or is not tracked, an image that is not an http(s) address, flex or grid layout, a\nmedia query, pseudo-class, @import or @font-face in a style block, a script, form, iframe or link\ntag, a named character reference outside HTML 4, or a name it cannot reach. Saving a template does\nnot change a campaign that was already confirmed.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing_campaigns.py:103`",
         "operationId": "ffl_core.api.marketing_campaigns.template_save",
         "responses": {
           "200": {
@@ -15127,7 +15353,7 @@
           "ffl_core"
         ],
         "summary": "Queue a saved template as a test email to the signed-in staff member's own address.",
-        "description": "It is rendered with the template's sample values and goes the way every marketing email goes\n(queue, headers, tracking, a working unsubscribe link). Each test is a campaign of its own.\n\n**Auth (derived from code):** Roles: Marketing User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing_campaigns.py:184`",
+        "description": "It is rendered with the template's sample values and goes the way every marketing email goes\n(queue, headers, tracking, a working unsubscribe link). Each test is a campaign of its own.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing_campaigns.py:184`",
         "operationId": "ffl_core.api.marketing_campaigns.template_test",
         "responses": {
           "200": {

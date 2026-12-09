@@ -126,7 +126,7 @@ def template_save(template: str, subject: str | None = None, body: str | None = 
 	Returns:
 	    {name, subject, preheader, body, sample, modified, created: True for a new template}.
 	"""
-	frappe.only_for(MARKETING_ROLES)
+	frappe.only_for(MARKETING_MANAGER_ROLES)
 	_require_enabled()
 	created = not (isinstance(template, str) and frappe.db.exists(TEMPLATE, template))
 	doc = frappe.new_doc(TEMPLATE, template_name=template) if created else frappe.get_doc(TEMPLATE, template)
@@ -194,7 +194,7 @@ def template_test(template: str) -> dict:
 	    {"queued": true when it is in the mail queue, "email": the address, "status": that address's
 	    marketing status (a test is refused for an unsubscribed, bounced or complained one)}.
 	"""
-	frappe.only_for(MARKETING_ROLES)
+	frappe.only_for(MARKETING_MANAGER_ROLES)
 	_require_enabled()
 	saved = _template(template)
 	return campaigns.send_test(templating.stored(saved["name"]), templating.variables(saved["sample"]), mail=saved["name"])
@@ -445,6 +445,25 @@ def campaign_resume(campaign: str) -> dict:
 	frappe.only_for(MARKETING_MANAGER_ROLES)
 	_require_enabled()
 	doc = contacts.retried(campaigns.resume, campaign)
+	return {"campaign": doc.name, "status": doc.status}
+
+
+@frappe.whitelist(methods=["POST"])
+def campaign_back_to_draft(campaign: str) -> dict:
+	"""Take a scheduled campaign back to a draft, so it can be changed before it goes out.
+
+	Nothing is sent and nothing is lost: the send time and everything the draft says stay as they were.
+	It needs a new preview and confirmation (campaign_schedule or campaign_send) to go out again.
+
+	Args:
+	    campaign: The campaign's key.
+
+	Returns:
+	    {campaign, status: "Draft"}. Refused for a campaign that is not Scheduled.
+	"""
+	frappe.only_for(MARKETING_MANAGER_ROLES)
+	_require_enabled()
+	doc = contacts.retried(campaigns.back_to_draft, campaign)
 	return {"campaign": doc.name, "status": doc.status}
 
 
