@@ -25,6 +25,9 @@ Frappe's queue is the second gate: it drops a recipient with an ``Email Unsubscr
 reference, which :func:`ffl_core.marketing.contacts.set_status` files for every suppressed contact.
 It reads that only when a mail is queued, so ``set_status`` also takes back a newly suppressed
 contact's mail that is queued and not sent, and replaces its ``Sent`` event with a ``Skipped`` one.
+
+``marketing`` mail is queued at a lower priority than Frappe's default (:data:`PRIORITY`): a campaign of
+thousands goes out behind the receipts and agreement links queued after it.
 """
 from __future__ import annotations
 
@@ -52,6 +55,9 @@ MARKETING = "marketing"
 SERVICE = "service"
 # Who each category of mail may reach.
 REACHES = {MARKETING: (SUBSCRIBED,), SERVICE: (SUBSCRIBED, NOT_SUBSCRIBED)}
+# Email Queue priority: a flush takes the higher number first, and 1 is Frappe's default (what every
+# other mail of the store has).
+PRIORITY = {MARKETING: 0, SERVICE: 1}
 
 TEMPLATES = Path(__file__).parent / "templates" / "marketing"
 # Frappe wraps a queued mail's HTML in a template of its own; this one adds nothing to ours.
@@ -119,7 +125,7 @@ def send(contact, mail: str, subject: str, template: str, context: dict | None =
 			recipients=[email], sender=sender, subject=subject,
 			template=CARRIER, args={"html": html, "text": text_part(html, email)},
 			reference_doctype=CONTACT, reference_name=email,
-			add_unsubscribe_link=0, delayed=True, wrapper=WRAPPER, add_css=False,
+			add_unsubscribe_link=0, delayed=True, wrapper=WRAPPER, add_css=False, send_priority=PRIORITY[category],
 			reply_to=single_raw(SETTINGS, "reply_to") or None,
 			email_headers={"List-Unsubscribe": f"<{unsubscribe_url(email)}>",
 				"List-Unsubscribe-Post": f"List-Unsubscribe={ONE_CLICK}"},

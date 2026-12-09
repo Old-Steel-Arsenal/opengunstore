@@ -63,6 +63,17 @@ class TestWhoIsReached(MailTestCase):
 		event = events_of(email, SENT)[0]
 		self.assertEqual((event.campaign, frappe.parse_json(event.detail)["queue"]), ("c1", queue_rows(email)[0].name))
 
+	def test_marketing_mail_queues_behind_everything_else(self):
+		"""A flush takes the higher priority first; 1 is Frappe's default, what a receipt gets."""
+		email = contact(SUBSCRIBED)
+		_send(email, MARKETING, campaign="digest")
+		_send(email, SERVICE, campaign="back-in-stock")
+		receipt = frappe.sendmail(recipients=[email], sender=SENDER, subject="Your receipt", message="<p>Thanks</p>", delayed=True)
+		priority = {e.campaign: frappe.db.get_value("Email Queue", frappe.parse_json(e.detail)["queue"], "priority")
+			for e in events_of(email, SENT)}
+		self.assertEqual(priority, {"digest": 0, "back-in-stock": 1})
+		self.assertEqual(frappe.db.get_value("Email Queue", receipt.name, "priority"), 1)
+
 	def test_an_unknown_address_is_an_error_not_a_skip(self):
 		with self.assertRaises(frappe.DoesNotExistError):
 			_send(address("nobody"))
