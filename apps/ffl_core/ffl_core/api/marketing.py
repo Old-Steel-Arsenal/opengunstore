@@ -1,6 +1,7 @@
 """Marketing on the Desk and the connector: the Marketing Contact form's Unsubscribe and Resubscribe
 buttons, the Marketing line on the Customer form, and the marketing reads and writes the POS connector's
-tools call (find contacts, one contact, tags, a recorded consent, reminder requests).
+tools call (find contacts, one contact, tags, a recorded consent, reminder requests, importing a batch
+of contacts, the list at a glance). Templates and campaigns are in ``api/marketing_campaigns.py``.
 
 Every status change goes through ``marketing.contacts.set_status``, the one function that changes a
 contact's status; the form's status field is read-only. Tags go through ``marketing.tags``, requests
@@ -15,7 +16,7 @@ from frappe.query_builder.functions import Count
 from frappe.utils import escape_html
 
 from ffl_core.marketing import CONTACT, EVENT, REQUEST, enabled
-from ffl_core.marketing import contacts, customers, requests, tags
+from ffl_core.marketing import contacts, customers, lists, requests, tags
 from ffl_core.roles import MARKETING_MANAGER_ROLES, MARKETING_ROLES
 
 CONTACT_FIELDS = ("email", "first_name", "last_name", "status", "source", "consent_at", "consent_channel",
@@ -305,3 +306,55 @@ def close_request(request: str) -> dict:
 			frappe.DoesNotExistError)
 	changed = requests.close(request)
 	return {"request": request, "status": frappe.db.get_value(REQUEST, request, "status"), "changed": changed}
+
+
+@frappe.whitelist(methods=["POST"])
+def import_contacts(contacts: list | str, tags: list | str | None = None, consent_channel: str | None = None,
+		source: str | None = None, dry_run: bool | int | str = 1) -> dict:
+	"""Add a batch of contacts to the marketing list. A dry run unless dry_run is 0.
+
+	An address not on file becomes a Not Subscribed contact; a blank first or last name is filled,
+	never overwritten; every contact gets the tags. With consent_channel, a Not Subscribed contact
+	becomes Subscribed, with that channel recorded as where it agreed; without it nobody's status
+	changes. A contact that unsubscribed, bounced or complained is never touched: no status, no tag,
+	no name. Nothing is sent. Refused while marketing is switched off.
+
+	Args:
+	    contacts: [{email, first_name, last_name}] (a list, or its JSON), at most 5000. A plain list of
+	        addresses also works.
+	    tags: Tags every contact gets (a list, or a comma-separated string).
+	    consent_channel: Where these people agreed to marketing email, in a word or two ("gun show
+	        sign-up sheet"). Give it only for people who did agree.
+	    source: Where the list came from, in a word; kept on new contacts as import:<source>.
+	    dry_run: Anything but 0 / "0" / false only reports what the import would do.
+
+	Returns:
+	    {dry_run, rows, created, existing: contacts already on file and not suppressed, subscribed:
+	    moved to Subscribed, already_subscribed, left_not_subscribed, kept_suppressed and suppressed
+	    (their addresses), unchanged, invalid and duplicates (rows skipped), tagged: per tag, how many
+	    contacts it is new to}. The address lists hold at most 50 each. A dry run reports the same
+	    numbers the real run then does.
+	"""
+	frappe.only_for(MARKETING_MANAGER_ROLES)
+	_require_enabled()
+	rows = frappe.parse_json(contacts) if isinstance(contacts, str) else contacts
+	return lists.import_contacts(rows, tag_names=_tag_list(tags), consent_channel=consent_channel, source=source,
+		write=dry_run in (0, "0", False, "false"))
+
+
+@frappe.whitelist(methods=["GET"])
+def overview(campaigns: int = 5) -> dict:
+	"""The marketing list at a glance. Refused while marketing is switched off.
+
+	Args:
+	    campaigns: How many of the latest campaigns to include (at most 200).
+
+	Returns:
+	    {contacts: {Not Subscribed, Subscribed, Unsubscribed, Bounced, Complained, total}, tags: [{tag,
+	    contacts, subscribed}] largest first, campaigns: [{campaign, status, template, scheduled_at,
+	    started_at, finished_at, last_error, stats}] latest change first, cannot_send: why a campaign
+	    would not be sent right now (None when it would)}.
+	"""
+	frappe.has_permission("Marketing Contact", "read", throw=True)   # a literal: the API docs read the gate
+	_require_enabled()
+	return lists.overview(_limit(campaigns, 5))
