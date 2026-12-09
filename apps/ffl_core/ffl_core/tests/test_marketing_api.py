@@ -248,9 +248,11 @@ class TestWiring(MarketingTestCase):
 	def test_the_sidebar_link_follows_the_module_switch(self):
 		from ffl_core.setup import gunshop_sidebar
 
-		self.assertNotIn("Marketing Contact", gunshop_sidebar.integrations_off())
+		lists = {"Marketing Contact", "Marketing Template", "Marketing Campaign"}
+		self.assertFalse(lists & gunshop_sidebar.integrations_off())
 		self.set_single("Marketing Settings", "enabled", 0)
-		self.assertIn("Marketing Contact", gunshop_sidebar.integrations_off())
+		self.assertLessEqual(lists, gunshop_sidebar.integrations_off())
+		self.assertNotIn("Marketing Settings", gunshop_sidebar.integrations_off(), "where marketing is switched back on")
 		self.assertIn("ffl_core.setup.gunshop_sidebar.on_settings_update",
 			frappe.get_hooks("doc_events")["Marketing Settings"]["on_update"])
 

@@ -206,6 +206,8 @@ app_include_js = [
 	# Desk password fields: autocomplete="new-password", so the browser never fills
 	# the store's saved login into a key/secret pair on some form.
 	_hashed("js/password_no_autofill.js"),
+	# The sidebar's Marketing › Templates link only for managers (who may change a template).
+	_hashed("js/marketing_nav.js"),
 	# aamva.js parses a driver-licence PDF417 payload (pure); customer_quick_entry.js
 	# subclasses ERPNext's CustomerQuickEntryForm (name parts once + Scan ID).
 	_hashed("js/aamva.js"),
