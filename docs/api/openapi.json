@@ -2382,21 +2382,17 @@
             "type": "string",
             "description": "Template (Link: Marketing Template)"
           },
-          "status": {
-            "type": "string",
-            "enum": [
-              "Draft",
-              "Scheduled",
-              "Sending",
-              "Paused",
-              "Sent",
-              "Cancelled"
-            ],
-            "description": "Status"
-          },
           "scheduled_at": {
             "type": "string",
             "description": "Send at"
+          },
+          "variables": {
+            "type": "string",
+            "description": "Variables"
+          },
+          "utm_campaign": {
+            "type": "string",
+            "description": "UTM campaign"
           },
           "all_subscribed": {
             "type": "integer",
@@ -2412,19 +2408,23 @@
           },
           "exclude_tags": {
             "type": "string",
-            "description": "Without these tags"
+            "description": "Except tags"
           },
           "not_opened": {
             "type": "string",
-            "description": "Did not open campaign"
+            "description": "Only if they did not open"
           },
-          "variables": {
+          "status": {
             "type": "string",
-            "description": "Variables"
-          },
-          "utm_campaign": {
-            "type": "string",
-            "description": "UTM campaign"
+            "enum": [
+              "Draft",
+              "Scheduled",
+              "Sending",
+              "Paused",
+              "Sent",
+              "Cancelled"
+            ],
+            "description": "Status"
           },
           "sent_subject": {
             "type": "string",
@@ -2432,7 +2432,7 @@
           },
           "sent_preheader": {
             "type": "string",
-            "description": "Preheader"
+            "description": "Preview line"
           },
           "sent_body": {
             "type": "string",
@@ -2577,6 +2577,30 @@
           "occurred_at"
         ]
       },
+      "Marketing_Import": {
+        "type": "object",
+        "description": "Custom DocType (ffl_core); CRUD via /api/resource/Marketing%20Import — see docs/api/frappe-rest.md.",
+        "properties": {
+          "csv_file": {
+            "type": "string",
+            "description": "File"
+          },
+          "agreed": {
+            "type": "string",
+            "enum": [
+              "No",
+              "Yes, on a sign-up sheet",
+              "Yes, in store",
+              "Yes, on another list"
+            ],
+            "description": "Agreed to marketing email"
+          },
+          "tags": {
+            "type": "string",
+            "description": "Tags"
+          }
+        }
+      },
       "Marketing_Request": {
         "type": "object",
         "description": "Custom DocType (ffl_core); CRUD via /api/resource/Marketing%20Request — see docs/api/frappe-rest.md.",
@@ -2720,7 +2744,7 @@
           },
           "preheader": {
             "type": "string",
-            "description": "Preheader"
+            "description": "Preview line"
           },
           "body": {
             "type": "string",

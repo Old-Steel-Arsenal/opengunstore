@@ -705,16 +705,16 @@ One send of a marketing email to an audience. Its key is on every event the send
 |---|---|---|---|---|
 | `key` | Data | Key | ✓ |  |
 | `template` | Link | Template | ✓ | Marketing Template |
-| `status` | Select | Status |  | Draft, Scheduled, Sending, Paused, Sent, Cancelled |
 | `scheduled_at` | Datetime | Send at |  |  |
-| `all_subscribed` | Check | Everyone subscribed |  |  |
-| `include_tags` | Small Text | With any of these tags |  |  |
-| `exclude_tags` | Small Text | Without these tags |  |  |
-| `not_opened` | Data | Did not open campaign |  |  |
 | `variables` | Code | Variables |  | JSON |
 | `utm_campaign` | Data | UTM campaign |  |  |
+| `all_subscribed` | Check | Everyone subscribed |  |  |
+| `include_tags` | Small Text | With any of these tags |  |  |
+| `exclude_tags` | Small Text | Except tags |  |  |
+| `not_opened` | Data | Only if they did not open |  |  |
+| `status` | Select | Status |  | Draft, Scheduled, Sending, Paused, Sent, Cancelled |
 | `sent_subject` | Data | Subject |  |  |
-| `sent_preheader` | Data | Preheader |  |  |
+| `sent_preheader` | Data | Preview line |  |  |
 | `sent_body` | Code | Body |  | Jinja |
 | `confirmed_by` | Link | Confirmed by |  | User |
 | `started_at` | Datetime | Started |  |  |
@@ -758,6 +758,16 @@ What happened with a marketing contact: a consent, an unsubscribe, a request, a 
 | `dedupe_key` | Data | Dedupe key |  |  |
 | `detail` | Small Text | Detail |  |  |
 
+## Marketing Import
+
+app: `ffl_core` · module: FFL Core · single · roles: Sales Manager, System Manager
+
+| field | type | label | reqd | options |
+|---|---|---|---|---|
+| `csv_file` | Attach | File |  |  |
+| `agreed` | Select | Agreed to marketing email |  | No, Yes, on a sign-up sheet, Yes, in store, Yes, on another list |
+| `tags` | MultiSelect | Tags |  |  |
+
 ## Marketing Request
 
 app: `ffl_core` · module: FFL Core · roles: Marketing User, Sales Manager, Sales User, System Manager
@@ -799,13 +809,13 @@ app: `ffl_core` · module: FFL Core · single · roles: System Manager
 
 app: `ffl_core` · module: FFL Core · roles: Marketing User, Sales Manager, System Manager
 
-A marketing email's subject, preheader and body. The store's name, address and the unsubscribe link are added around it when it is sent.
+A marketing email's subject, preview line and body. The store's name, address and the unsubscribe link are added around it when it is sent.
 
 | field | type | label | reqd | options |
 |---|---|---|---|---|
 | `template_name` | Data | Name | ✓ |  |
 | `subject` | Data | Subject | ✓ |  |
-| `preheader` | Data | Preheader |  |  |
+| `preheader` | Data | Preview line |  |  |
 | `body` | Code | Body | ✓ | Jinja |
 | `sample` | Code | Sample values |  | JSON |
 
