@@ -695,6 +695,32 @@ app: `ffl_core` · module: FFL Core · child table
 | `key` | Data | Automation | ✓ |  |
 | `mode` | Select | Mode | ✓ | Off, Dry run, Live |
 
+## Marketing Campaign
+
+app: `ffl_core` · module: FFL Core · roles: Marketing User, Sales Manager, System Manager
+
+One send of a marketing email to an audience. Its key is on every event the send leaves.
+
+| field | type | label | reqd | options |
+|---|---|---|---|---|
+| `key` | Data | Key | ✓ |  |
+| `template` | Link | Template | ✓ | Marketing Template |
+| `status` | Select | Status |  | Draft, Scheduled, Sending, Paused, Sent, Cancelled |
+| `scheduled_at` | Datetime | Send at |  |  |
+| `all_subscribed` | Check | Everyone subscribed |  |  |
+| `include_tags` | Small Text | With any of these tags |  |  |
+| `exclude_tags` | Small Text | Without these tags |  |  |
+| `not_opened` | Data | Did not open campaign |  |  |
+| `variables` | Code | Variables |  | JSON |
+| `utm_campaign` | Data | UTM campaign |  |  |
+| `sent_subject` | Data | Subject |  |  |
+| `sent_preheader` | Data | Preheader |  |  |
+| `sent_body` | Code | Body |  | Jinja |
+| `confirmed_by` | Link | Confirmed by |  | User |
+| `started_at` | Datetime | Started |  |  |
+| `finished_at` | Datetime | Finished |  |  |
+| `last_error` | Small Text | Last error |  |  |
+
 ## Marketing Contact
 
 app: `ffl_core` · module: FFL Core · roles: Marketing User, Sales Manager, Sales User, System Manager
@@ -725,7 +751,7 @@ What happened with a marketing contact: a consent, an unsubscribe, a request, a 
 | field | type | label | reqd | options |
 |---|---|---|---|---|
 | `contact` | Link | Contact | ✓ | Marketing Contact |
-| `kind` | Select | Kind | ✓ | Subscribed, Unsubscribed, Bounced, Complained, Requested, Sent, Skipped, Opened, Clicked, Imported |
+| `kind` | Select | Kind | ✓ | Subscribed, Unsubscribed, Bounced, Complained, Requested, Sent, Skipped, Opened, Clicked, Imported, Failed |
 | `occurred_at` | Datetime | When | ✓ |  |
 | `mail` | Data | Mail |  |  |
 | `campaign` | Data | Campaign |  |  |
@@ -765,7 +791,23 @@ app: `ffl_core` · module: FFL Core · single · roles: System Manager
 | `track_opens` | Check | Track opens |  |  |
 | `track_clicks` | Check | Track clicks |  |  |
 | `sns_topic_arn` | Data | SNS topic ARN |  |  |
+| `sns_confirmed_at` | Datetime | Last verified message |  |  |
+| `sns_confirmed_topic` | Data | Verified topic |  |  |
 | `automations` | Table | Automations |  | Marketing Automation |
+
+## Marketing Template
+
+app: `ffl_core` · module: FFL Core · roles: Marketing User, Sales Manager, System Manager
+
+A marketing email's subject, preheader and body. The store's name, address and the unsubscribe link are added around it when it is sent.
+
+| field | type | label | reqd | options |
+|---|---|---|---|---|
+| `template_name` | Data | Name | ✓ |  |
+| `subject` | Data | Subject | ✓ |  |
+| `preheader` | Data | Preheader |  |  |
+| `body` | Code | Body | ✓ | Jinja |
+| `sample` | Code | Sample values |  | JSON |
 
 ## Membership
 
