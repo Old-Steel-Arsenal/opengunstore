@@ -110,6 +110,26 @@ class TestRouting(RoutingCase):
 			self.assertEqual(self.run_jobs(), [None])
 		self.assertEqual(self.owner_of(kept), TOM)
 
+	def test_a_website_question_nobody_owns_is_routed_and_one_someone_owns_is_left_alone(self):
+		from ffl_core.crm import inquiries
+
+		self.table()
+		ANSWER[0] = {"user": TOM}
+		with hooks(routing.HOOK, [f"{HERE}.provider"]):
+			out = inquiries.file_inquiry(kind="ask", event_id="evt-route-" + frappe.generate_hash(length=6),
+				email="web-asker@example.org", full_name="Web Asker", message="When does my order ship?")
+			self.assertEqual(self.run_jobs(), [TOM])
+			self.assertEqual(frappe.db.get_value(out["doctype"], out["name"], mail.OWNER_FIELD[out["doctype"]]), TOM)
+			[ctx] = ASKED
+			self.assertIn("When does my order ship?", ctx["mail"]["body"])
+			inquiries.file_inquiry(kind="map_price", event_id="evt-route-" + frappe.generate_hash(length=6),
+				email="web-asker@example.org", message="Price?")
+			self.assertEqual(self.run_jobs(), [], "an owned conversation is not asked about again")
+			inquiries.file_inquiry(kind="sell_gun", event_id="evt-route-" + frappe.generate_hash(length=6),
+				email="web-seller@example.org", full_name="Web Seller", message="Selling a rifle")
+			self.assertEqual(self.run_jobs(), [], "a sell request is assigned by its own rule")
+		self.assertEqual(len(ASKED), 1)
+
 	def test_a_disabled_employee_is_not_offered(self):
 		self.table()
 		frappe.db.set_value("User", TOM, "enabled", 0)
