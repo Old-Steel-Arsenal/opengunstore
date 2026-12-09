@@ -2,9 +2,9 @@
 
 Pure functions, no database. Three uses (``crm.memory``):
 
-1. :func:`redact` runs on every customer message before it is put in front of a provider: ID and card
-   numbers, dates of birth and background-check numbers become ``[removed]``, and a whole sentence that
-   speaks of something that can bar a purchase (a conviction, a protective order, a denial) does too.
+1. :func:`redact` runs on every customer message before it is put in front of a provider: ID, card and
+   phone numbers, dates of birth and background-check numbers become ``[removed]``, and a whole sentence
+   that speaks of something that can bar a purchase (a conviction, a protective order, a denial) does too.
 2. :func:`memory_problems` checks a provider's answer against the context it was given; the provider may
    retry with the problems listed, and drops what is still wrong.
 3. :func:`has_sensitive` / :func:`has_price_or_stock` run once more on every memory row before it is
@@ -45,6 +45,11 @@ _BIRTH = re.compile(_BIRTH_LABEL + r"[^\n]{0,15}?(" + _DATE + ")", _I)
 # A year alone only right after the label ("born in 1975"), not "a birthday gift, a 1911".
 _BIRTH_YEAR = re.compile(_BIRTH_LABEL + r"[\s:]*(?:in\s+)?((?:19|20)\d{2})\b", _I)
 _CARD = re.compile(r"\b(?:\d[ -]?){12,18}\d\b")
+# A phone number: after its label, or written as one (555-123-4567, (555) 123 4567, +1 555.123.4567).
+# Ten bare digits stay: a GunBroker item number looks the same.
+_PHONE_LABELLED = re.compile(r"\b(?:phone|cell|mobile|tel|telephone)\b[^\d\n]{0,15}(\+?\d[\d\s().-]{5,18}\d)", _I)
+_PHONE = re.compile(r"(?<![\w-])(?:\+?1[\s.-]?)?(?:\(\d{3}\)\s?|\d{3}[\s.-])\d{3}[\s.-]\d{4}(?![\w-])")
+_PHONE_DIGITS = 7
 
 # A sentence with one of these is about something that can bar a purchase: removed whole.
 _BARRING = re.compile(r"|".join((
@@ -111,12 +116,14 @@ def _numbers(text: str) -> str:
 	text = _CARD.sub(lambda m: REMOVED if _card(m) else m.group(0), text)
 	text = _sub_group(_BIRTH, text)
 	text = _sub_group(_BIRTH_YEAR, text)
+	text = _sub_group(_PHONE_LABELLED, text, lambda m: len(re.sub(r"\D", "", m.group(1))) >= _PHONE_DIGITS)
+	text = _PHONE.sub(REMOVED, text)
 	text = _sub_group(_CHECK_LABELLED, text, _id_number(_CHECK_DIGITS))
 	return _sub_group(_ID_LABELLED, text, _id_number(_ID_DIGITS))
 
 
 def redact(text: str | None) -> str:
-	"""*text* with ID, card and check numbers and dates of birth blanked, and every sentence about
+	"""*text* with ID, card, check and phone numbers and dates of birth blanked, and every sentence about
 	something that can bar a purchase replaced by ``[removed]``. Line breaks are kept."""
 	if not text:
 		return text or ""
