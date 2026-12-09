@@ -1,4 +1,5 @@
-"""The welcome email and its signup coupon (``marketing.welcome``).
+"""The welcome email and its signup coupon (``marketing.welcome``), and the coupon's last-day reminder
+(``marketing.signup_reminder``).
 
 Site tests: subscriptions arrive as the website sends them (``events.receive``), real contacts, the real
 mailer queueing into the real Email Queue. The one double is the website itself: the WooCommerce client
@@ -6,13 +7,14 @@ the POS asks it through (:class:`Website`), scripted per test.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from unittest.mock import patch
 
 import frappe
 from frappe.utils import now_datetime
 
-from ffl_core.marketing import EVENT, SETTINGS, automations, contacts, events, tags, welcome
+from ffl_core.marketing import EVENT, SETTINGS, automations, contacts, events, signup_reminder, tags, welcome
 from ffl_core.marketing.contacts import SENT, SKIPPED, SUBSCRIBED, UNSUBSCRIBED
 from ffl_core.tests.marketing_campaign_support import TOPIC
 from ffl_core.tests.marketing_mail_support import contact, html_of, queue_rows
@@ -329,7 +331,7 @@ class Welcome(_Welcome):
 		subscribe(email)
 		self.set_single(SETTINGS, "enabled", 0)
 		errors = frappe.db.count("Error Log")
-		self.assertEqual(welcome.due(), {})
+		self.assertEqual((welcome.due(), signup_reminder.due()), ({}, {}))
 		self.assertEqual((self.site.posts, frappe.db.count("Error Log")), ([], errors))
 
 	def test_off_by_default_does_nothing(self):
@@ -352,3 +354,119 @@ class WelcomeDryRun(_Welcome):
 		self.assertIsNone(self.kept(email))
 		self.set_mode(welcome.KEY, automations.LIVE, since=None)   # since moves to now: that form is from before
 		self.assertEqual(welcome.due(), {})
+
+
+# ── the reminder ────────────────────────────────────────────────────────────────────────────────────
+
+
+@contextmanager
+def clock(at: datetime):
+	"""The site's clock at *at* for both modules."""
+	with patch.object(signup_reminder, "now_datetime", return_value=at), patch.object(welcome, "now_datetime", return_value=at):
+		yield
+
+
+class Reminder(_Welcome):
+
+	def setUp(self):
+		super().setUp()
+		self.set_mode(welcome.KEY, automations.LIVE)
+		self.set_mode(signup_reminder.KEY, automations.LIVE)
+		self.morning = now_datetime().replace(hour=10, minute=0, second=0, microsecond=0)
+
+	def welcomed(self, code: str, *, expires_in: timedelta = timedelta(hours=12)) -> str:
+		"""A subscriber welcomed with *code*, which dies *expires_in* after :attr:`morning`."""
+		email = address("rm")
+		subscribe(email)
+		self.site.coupons = [coupon(code)]
+		welcome.due()
+		frappe.db.set_value(welcome.COUPON, email, "expires_at", self.morning + expires_in)
+		return email
+
+	def test_a_live_coupon_on_its_last_day_gets_one_reminder(self):
+		email = self.welcomed("LAST2345")
+		self.site.states["LAST2345"] = {"code": "LAST2345", "state": "live"}
+		with clock(self.morning):
+			self.assertEqual(signup_reminder.due(), {automations.QUEUED: 1})
+			self.assertEqual(signup_reminder.due(), {})
+		reminders = [m for m in mails(email) if "is good through" in m]
+		self.assertEqual(len(reminders), 1)
+		self.assertIn("LAST2345", reminders[0])
+		self.assertTrue(frappe.db.exists(EVENT, {"dedupe_key": f"sent:signup-reminder:LAST2345:{email}"}))
+		self.assertEqual(self.site.posts, [email], "the reminder never asks for a coupon")
+
+	def test_nothing_before_nine_or_before_the_last_day(self):
+		self.welcomed("EARL2345")
+		other = self.welcomed("NEXT2345", expires_in=timedelta(hours=30))
+		self.site.states.update({c: {"code": c, "state": "live"} for c in ("EARL2345", "NEXT2345")})
+		with clock(self.morning.replace(hour=8, minute=59)):
+			self.assertEqual(signup_reminder.due(), {})
+		with clock(self.morning):
+			signup_reminder.due()
+		self.assertEqual(len(queue_rows(other)), 1, "only the welcome")
+		self.assertEqual(self.site.gets, ["EARL2345"])
+
+	def test_redeemed_expired_or_missing_is_not_reminded_and_not_asked_again(self):
+		for state in ("redeemed", "expired", "missing"):
+			code = f"{state[:4].upper()}2345"
+			email = self.welcomed(code)
+			self.site.states[code] = {"code": code, "state": state}
+			with clock(self.morning):
+				signup_reminder.due()
+				signup_reminder.due()
+			self.assertEqual(len(queue_rows(email)), 1, state)
+			self.assertEqual(self.kept(email).state, state)
+			self.assertEqual(self.site.gets.count(code), 1, state)
+
+	def test_no_answer_sends_nothing_takes_no_key_and_asks_again_next_run(self):
+		email = self.welcomed("UNKN2345")
+		for answer in (RuntimeError("404"), {"code": "UNKN2345"}, {"code": "UNKN2345", "state": "spent"},
+				{"code": "OTHER234", "state": "live"}):
+			self.site.states["UNKN2345"] = answer
+			with clock(self.morning):
+				self.assertEqual(signup_reminder.due(), {"unknown": 1})
+		self.assertEqual(len(queue_rows(email)), 1)
+		self.assertFalse(self.kept(email).state)
+		self.site.states["UNKN2345"] = {"code": "UNKN2345", "state": "live"}
+		with clock(self.morning):
+			self.assertEqual(signup_reminder.due(), {automations.QUEUED: 1})
+
+	def test_a_coupon_whose_welcome_was_not_sent_is_not_reminded(self):
+		email = address("rm")
+		contacts.get_or_create(email)
+		contacts.set_status(email, SUBSCRIBED, channel="test")
+		frappe.get_doc({"doctype": welcome.COUPON, "contact": email, "code": "NOWL2345",
+			"expires_at": self.morning + timedelta(hours=5)}).insert(ignore_permissions=True)
+		self.site.states["NOWL2345"] = {"code": "NOWL2345", "state": "live"}
+		with clock(self.morning):
+			self.assertEqual(signup_reminder.due(), {})
+		self.assertEqual((queue_rows(email), self.site.gets), ([], []))
+
+	def test_an_unsubscribed_contact_gets_no_reminder(self):
+		email = self.welcomed("UNSB2345")
+		contacts.set_status(email, UNSUBSCRIBED)
+		self.site.states["UNSB2345"] = {"code": "UNSB2345", "state": "live"}
+		with clock(self.morning):
+			signup_reminder.due()
+		self.assertFalse(any("is good through" in m for m in mails(email)))
+		self.assertFalse(frappe.db.exists(EVENT, {"contact": email, "kind": SENT, "campaign": "signup-reminder:UNSB2345"}))
+
+	def test_a_dry_run_records_would_send_and_queues_nothing(self):
+		email = self.welcomed("DRYR2345")
+		self.set_mode(signup_reminder.KEY, automations.DRY_RUN)
+		self.site.states["DRYR2345"] = {"code": "DRYR2345", "state": "live"}
+		with clock(self.morning):
+			self.assertEqual(signup_reminder.due(), {automations.WOULD: 1})
+		self.assertEqual(len(queue_rows(email)), 1)
+
+	def test_off_by_default_asks_nothing(self):
+		self.welcomed("OFFR2345")
+		self.set_mode(signup_reminder.KEY, automations.OFF)
+		with clock(self.morning):
+			self.assertEqual(signup_reminder.due(), {})
+		self.assertEqual(self.site.gets, [])
+
+	def test_the_last_day_is_printed_one_second_before_the_coupon_dies(self):
+		self.assertEqual(welcome.last_day(datetime(2026, 12, 13, 0, 0, 0)), "Saturday, December 12")
+		self.assertEqual(welcome.money(100.0), "$100")
+		self.assertEqual(welcome.money(49.5), "$49.50")
