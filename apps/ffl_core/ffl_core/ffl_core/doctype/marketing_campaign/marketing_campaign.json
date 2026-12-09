@@ -1,0 +1,216 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "autoname": "field:key",
+ "creation": "2026-12-09 12:00:00.000000",
+ "description": "One send of a marketing email to an audience. Its key is on every event the send leaves.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "key",
+  "template",
+  "column_break_status",
+  "status",
+  "scheduled_at",
+  "section_audience",
+  "all_subscribed",
+  "include_tags",
+  "column_break_audience",
+  "exclude_tags",
+  "not_opened",
+  "section_content",
+  "variables",
+  "utm_campaign",
+  "section_sent",
+  "sent_subject",
+  "sent_preheader",
+  "sent_body",
+  "column_break_sent",
+  "confirmed_by",
+  "started_at",
+  "finished_at",
+  "last_error"
+ ],
+ "fields": [
+  {
+   "fieldname": "key",
+   "fieldtype": "Data",
+   "label": "Key",
+   "reqd": 1,
+   "unique": 1,
+   "set_only_once": 1,
+   "length": 80,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "template",
+   "fieldtype": "Link",
+   "label": "Template",
+   "options": "Marketing Template",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "column_break_status",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "Draft\nScheduled\nSending\nPaused\nSent\nCancelled",
+   "default": "Draft",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "search_index": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "scheduled_at",
+   "fieldtype": "Datetime",
+   "label": "Send at"
+  },
+  {
+   "fieldname": "section_audience",
+   "fieldtype": "Section Break",
+   "label": "Audience"
+  },
+  {
+   "fieldname": "all_subscribed",
+   "fieldtype": "Check",
+   "label": "Everyone subscribed",
+   "default": "0"
+  },
+  {
+   "fieldname": "include_tags",
+   "fieldtype": "Small Text",
+   "label": "With any of these tags"
+  },
+  {
+   "fieldname": "column_break_audience",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "exclude_tags",
+   "fieldtype": "Small Text",
+   "label": "Without these tags"
+  },
+  {
+   "fieldname": "not_opened",
+   "fieldtype": "Data",
+   "label": "Did not open campaign",
+   "length": 80
+  },
+  {
+   "fieldname": "section_content",
+   "fieldtype": "Section Break",
+   "label": "Content"
+  },
+  {
+   "fieldname": "variables",
+   "fieldtype": "Code",
+   "label": "Variables",
+   "options": "JSON"
+  },
+  {
+   "fieldname": "utm_campaign",
+   "fieldtype": "Data",
+   "label": "UTM campaign",
+   "length": 80
+  },
+  {
+   "fieldname": "section_sent",
+   "fieldtype": "Section Break",
+   "label": "As sent"
+  },
+  {
+   "fieldname": "sent_subject",
+   "fieldtype": "Data",
+   "label": "Subject",
+   "length": 255,
+   "read_only": 1
+  },
+  {
+   "fieldname": "sent_preheader",
+   "fieldtype": "Data",
+   "label": "Preheader",
+   "length": 255,
+   "read_only": 1
+  },
+  {
+   "fieldname": "sent_body",
+   "fieldtype": "Code",
+   "label": "Body",
+   "options": "Jinja",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_sent",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "confirmed_by",
+   "fieldtype": "Link",
+   "label": "Confirmed by",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "started_at",
+   "fieldtype": "Datetime",
+   "label": "Started",
+   "read_only": 1
+  },
+  {
+   "fieldname": "finished_at",
+   "fieldtype": "Datetime",
+   "label": "Finished",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_error",
+   "fieldtype": "Small Text",
+   "label": "Last error",
+   "read_only": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-09 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "FFL Core",
+ "name": "Marketing Campaign",
+ "naming_rule": "By fieldname",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "export": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Sales Manager",
+   "write": 1
+  },
+  {
+   "create": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Marketing User",
+   "write": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "key",
+ "track_changes": 1
+}

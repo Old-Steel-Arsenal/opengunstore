@@ -5,6 +5,11 @@
 * ``tags``: the slugs the code relies on, and adding / removing / reading Frappe's own tags;
 * ``events``: the website's events (``ffl_woo_sync.woocommerce.client_api.web_events``), one
   handler per event type;
+* ``mailer``: the one function that queues mail to a contact; ``track``, ``unsubscribe`` and
+  ``providers.ses``: what comes back (opens, clicks, unsubscribes, bounces, complaints);
+* ``templating``: stored templates (Marketing Template), rendered in a sandbox and checked when saved;
+* ``campaigns``: Marketing Campaign, the confirmation a send needs, and the scheduler tick that sends;
+* ``lists``: importing a batch of contacts, and the list's numbers at a glance;
 * ``migrate``: the one-off import from the shop's previous email plugin (FluentCRM);
 * ``setup``: install / migrate plumbing.
 

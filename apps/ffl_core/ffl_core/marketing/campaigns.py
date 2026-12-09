@@ -1,0 +1,546 @@
+"""Marketing Campaign: one send of a stored template to an audience.
+
+**Status** moves ``Draft`` → ``Scheduled`` → ``Sending`` ⇄ ``Paused`` → ``Sent``, and ``Draft`` /
+``Scheduled`` → ``Cancelled``, only through the functions here (the DocType refuses any other change).
+A campaign can be edited while it is a ``Draft`` and never after.
+
+**The gate.** :func:`preview` answers the audience, the first recipient's mail and a confirmation code.
+The code is this site's signature of everything that decides what is sent and to whom: the template's
+subject, preheader and body as they are now, the variables, the audience definition, the send time and
+the UTM campaign (:func:`confirmation`). :func:`send` and :func:`schedule` take the code and refuse
+one that is not the code of the campaign as it is at that moment, so any edit after the preview, to the
+campaign or to its template, needs a new preview. They also refuse while bounces and complaints are not
+known to reach this site (``providers.ses.feedback_problem``), and they copy the template onto the
+campaign: a later edit of the template does not change a send that was confirmed.
+
+**The audience** is read when mail is queued, not when the campaign is previewed: ``Subscribed``
+contacts, with any of the include tags (or every subscribed contact, when the campaign says so
+explicitly), without any of the exclude tags, and, when ``not_opened`` names a campaign, who were sent
+that one and did not open it. A campaign with neither a tag nor "everyone" has no audience and is not
+previewed.
+
+**Sending** is :func:`tick`, on the scheduler's ``all`` event. There is no recipient table: for each
+``Sending`` campaign (and each ``Scheduled`` one whose time has come) it reads the audience members
+with no ``Sent`` or ``Skipped`` event of this campaign yet, and hands up to :data:`BATCH` of them to
+``mailer.send``, which claims ``sent:<campaign>:<email>`` before it queues. A run that died, a pause, a
+second run at the same time: the next one reads the same question again and the unique key answers
+it. When nobody is left the campaign is ``Sent``. A campaign's row is locked while a chunk of it is
+queued, and a run that finds it locked leaves that campaign to the run that holds it.
+
+:func:`tick` also keeps the queue honest: :func:`sweep_suppressed` takes back queued marketing mail of
+contacts that are suppressed (a send that failed goes back to "Not Sent" after its contact
+unsubscribed), and :func:`record_failures` writes a ``Failed`` event for a marketing mail the queue
+gave up on (Frappe sets "Error" with a plain UPDATE, which no document hook sees).
+
+# lazy: one mail at a time through ``mailer.send`` and Frappe's single-connection flush, a few mails a
+# second; upgrade path for lists of tens of thousands: parallel senders with a rate limit of their own.
+"""
+from __future__ import annotations
+
+import hmac
+import json
+import re
+from collections import Counter
+
+import frappe
+from frappe import _
+from frappe.query_builder.functions import Concat, Count
+from frappe.utils import cint, escape_html, get_datetime, now_datetime
+
+from ffl_core.marketing import CONTACT, EVENT, contacts, enabled, mailer, templating
+from ffl_core.marketing.contacts import (
+	FAILED, OPENED, QUEUE, SENT, SKIPPED, STATUSES, SUBSCRIBED, SUPPRESSED, UNSENT, event_detail, log_event,
+)
+from ffl_core.marketing.providers.ses import feedback_problem
+from ffl_core.marketing.signing import sign
+from ffl_core.utils import commit
+
+CAMPAIGN = "Marketing Campaign"
+DRAFT, SCHEDULED, SENDING, PAUSED, DONE, CANCELLED = "Draft", "Scheduled", "Sending", "Paused", "Sent", "Cancelled"
+KEY = re.compile(r"^[a-z0-9-]{1,80}$")
+UTM = re.compile(r"^[A-Za-z0-9_.-]{1,80}$")
+UTM_SOURCE, UTM_MEDIUM = "newsletter", "email"
+# What a draft's author sets; what the confirmation code signs (with the template's text).
+CONTENT_FIELDS = ("template", "variables", "all_subscribed", "include_tags", "exclude_tags", "not_opened",
+	"scheduled_at", "utm_campaign")
+# What only this module sets.
+SYSTEM_FIELDS = ("status", "sent_subject", "sent_preheader", "sent_body", "confirmed_by", "started_at", "finished_at",
+	"last_error")
+BATCH = 500   # recipients per campaign per tick: one flush of Frappe's queue
+CHUNK = 50    # recipients per transaction: a pause, or an unsubscribe of one of them, waits at most this long
+MAX_CONSECUTIVE_ERRORS = 5
+CONFIRM = "campaign-confirm"
+CONFIRM_LENGTH = 12
+SAMPLE_SIZE = 10
+_CHUNK_SAVEPOINT, _CONTACT_SAVEPOINT = "mkt_campaign_chunk", "mkt_campaign_contact"
+
+
+def tag_list(value) -> list[str]:
+	"""A campaign's stored tags (comma-separated slugs) as a list."""
+	return [tag for tag in (part.strip() for part in str(value or "").split(",")) if tag]
+
+
+def utm_of(doc) -> dict[str, str]:
+	"""The ``utm_*`` parameters of *doc*'s links."""
+	return {"utm_source": UTM_SOURCE, "utm_medium": UTM_MEDIUM, "utm_campaign": doc.utm_campaign or doc.name}
+
+
+def get(name: str, *, for_update: bool = False):
+	"""The Marketing Campaign *name*; refused when there is none."""
+	if not isinstance(name, str) or not frappe.db.exists(CAMPAIGN, name):
+		frappe.throw(_("No marketing campaign {0}.").format(escape_html(contacts.clip(name))), frappe.DoesNotExistError)
+	return frappe.get_doc(CAMPAIGN, name, for_update=for_update)
+
+
+# ── audience ──────────────────────────────────────────────────────────────────────────────────────────
+
+
+def require_audience(doc) -> None:
+	"""Refuse a campaign that names nobody: no include tag and not "everyone subscribed"."""
+	if not cint(doc.all_subscribed) and not tag_list(doc.include_tags):
+		frappe.throw(_("Choose who gets this campaign: at least one tag, or Everyone subscribed."),
+			title=_("No audience"))
+
+
+def _audience(doc, *, statuses=(SUBSCRIBED,), excluded: bool = True, pending: bool = False, skip: tuple = ()):
+	"""(contact table, conditions) for *doc*'s audience: contacts in *statuses* that match its
+	definition. *excluded* False leaves the exclude tags out of it; *pending* keeps only those with no
+	``Sent`` or ``Skipped`` event of this campaign; *skip* leaves those addresses out."""
+	contact, link, event = frappe.qb.DocType(CONTACT), frappe.qb.DocType("Tag Link"), frappe.qb.DocType(EVENT)
+
+	def tagged(names: list[str]):
+		return frappe.qb.from_(link).select(link.document_name).where((link.document_type == CONTACT) & link.tag.isin(names))
+
+	def with_event(campaign: str, kinds: tuple[str, ...]):
+		return frappe.qb.from_(event).select(event.contact).where((event.campaign == campaign) & event.kind.isin(kinds))
+
+	where = [contact.status.isin(list(statuses))]
+	if not cint(doc.all_subscribed):
+		where.append(contact.name.isin(tagged(tag_list(doc.include_tags) or [""])))
+	if excluded and tag_list(doc.exclude_tags):
+		where.append(contact.name.notin(tagged(tag_list(doc.exclude_tags))))
+	if doc.not_opened:
+		where.append(contact.name.isin(with_event(doc.not_opened, (SENT,))))
+		where.append(contact.name.notin(with_event(doc.not_opened, (OPENED,))))
+	if pending:
+		where.append(contact.name.notin(with_event(doc.name, (SENT, SKIPPED))))
+	if skip:
+		where.append(contact.name.notin(list(skip)))
+	return contact, where
+
+
+def _count(doc, **kwargs) -> int:
+	contact, where = _audience(doc, **kwargs)
+	query = frappe.qb.from_(contact).select(Count("*"))
+	for condition in where:
+		query = query.where(condition)
+	return query.run()[0][0]
+
+
+def _grouped(doc, column: str, **kwargs) -> dict[str, int]:
+	contact, where = _audience(doc, **kwargs)
+	query = frappe.qb.from_(contact).select(contact[column], Count("*")).groupby(contact[column])
+	for condition in where:
+		query = query.where(condition)
+	return {value or "": count for value, count in query.run()}
+
+
+def pending(doc, limit: int, skip: tuple = ()) -> list[str]:
+	"""The next *limit* addresses of *doc*'s audience that have no ``Sent`` or ``Skipped`` event of it,
+	in address order."""
+	contact, where = _audience(doc, pending=True, skip=skip)
+	query = frappe.qb.from_(contact).select(contact.name).orderby(contact.name).limit(limit)
+	for condition in where:
+		query = query.where(condition)
+	return query.run(pluck=True)
+
+
+def audience(doc) -> dict:
+	"""Who *doc* would be queued for if it were sent now.
+
+	``recipients``: how many; ``sample``: the first few addresses; ``by_source`` / ``by_consent_channel``:
+	the recipients by where each contact first came from (the part of its source before a colon) and by
+	how its consent was recorded; ``skipped``: who matches the tags and gets nothing, by reason: the
+	four other statuses (``not_subscribed``, ``unsubscribed``, ``bounced``, ``complained``),
+	``excluded_tag`` (subscribed, but has an exclude tag) and ``already_done`` (already has a ``Sent``
+	or ``Skipped`` event of this campaign)."""
+	require_audience(doc)
+	recipients = _count(doc, pending=True)
+	by_source: Counter = Counter()
+	for source, count in _grouped(doc, "source", pending=True).items():
+		by_source[source.partition(":")[0] or "unknown"] += count
+	channels = {channel or "unknown": count for channel, count in _grouped(doc, "consent_channel", pending=True).items()}
+	others = _grouped(doc, "status", statuses=[status for status in STATUSES if status != SUBSCRIBED])
+	skipped = {status.lower().replace(" ", "_"): count for status, count in others.items()}
+	if tag_list(doc.exclude_tags):
+		skipped["excluded_tag"] = _count(doc, excluded=False) - _count(doc)
+	skipped["already_done"] = _count(doc) - recipients
+	return {"recipients": recipients, "sample": pending(doc, SAMPLE_SIZE), "by_source": dict(sorted(by_source.items())),
+		"by_consent_channel": dict(sorted(channels.items())), "skipped": {k: v for k, v in sorted(skipped.items()) if v}}
+
+
+# ── content, preview, confirmation ────────────────────────────────────────────────────────────────────
+
+
+def content_of(doc) -> templating.Stored:
+	"""What *doc* sends: its template as saved now while it is a ``Draft``, its own copy afterwards."""
+	if doc.status == DRAFT:
+		return templating.stored(doc.template)
+	return templating.Stored(doc.sent_subject or "", doc.sent_preheader or "", doc.sent_body or "")
+
+
+def confirmation(doc, content: templating.Stored) -> str:
+	"""The confirmation code of *doc* as it is now, sending *content*."""
+	signed = {
+		"key": doc.name, "subject": content.subject, "preheader": content.preheader, "body": content.body,
+		"variables": templating.variables(doc.variables), "all_subscribed": cint(doc.all_subscribed),
+		"include_tags": sorted(tag_list(doc.include_tags)), "exclude_tags": sorted(tag_list(doc.exclude_tags)),
+		"not_opened": doc.not_opened or "", "scheduled_at": str(get_datetime(doc.scheduled_at)) if doc.scheduled_at else "",
+		"utm_campaign": doc.utm_campaign or "",
+	}
+	return sign(CONFIRM, json.dumps(signed, sort_keys=True, default=str))[:CONFIRM_LENGTH]
+
+
+def preview(doc) -> dict:
+	"""*doc*'s audience (:func:`audience`), its mail as the first recipient gets it (the sample contact
+	when there is none), ``cannot_send`` (why a send would be refused right now, or None) and, for a
+	``Draft``, the confirmation code :func:`send` and :func:`schedule` take. Refused when the campaign
+	has no audience, or when its template may not be sent as it is with this campaign's variables
+	(``templating.check``)."""
+	content, values = content_of(doc), templating.variables(doc.variables)
+	report = audience(doc)
+	first = report["sample"][0] if report["sample"] else None
+	contact = frappe.db.get_value(CONTACT, first, ["email", "first_name", "last_name"], as_dict=True) if first \
+		else frappe._dict(templating.SAMPLE_CONTACT)
+	templating.check(content, values, contact=contact)
+	subject, html = mailer.render_stored(content, values, email=contact.email, campaign=doc.name, utm=utm_of(doc),
+		contact=contact)
+	return {"campaign": doc.name, "status": doc.status, "scheduled_at": doc.scheduled_at, **report,
+		"subject": subject, "to": contact.email, "html": html, "text": mailer.text_part(html, contact.email, doc.name),
+		"cannot_send": cannot_send(), "confirm": confirmation(doc, content) if doc.status == DRAFT else None}
+
+
+def _confirmed(doc, confirm) -> templating.Stored:
+	"""*doc*'s content, after checking that *confirm* is the code of the campaign as it is now."""
+	content = content_of(doc)
+	if not isinstance(confirm, str) or not hmac.compare_digest(confirmation(doc, content), confirm.strip()):
+		frappe.throw(_("This confirmation code is not the code of the campaign as it is now. Preview it again: "
+			"the campaign or its template changed since the preview."), title=_("Preview again"))
+	return content
+
+
+def _require_sendable(doc) -> None:
+	"""Refuse when mail could not go out, or its bounces and complaints could not come back."""
+	problem = feedback_problem()
+	if problem:
+		frappe.throw(problem, title=_("Not sent"))
+	mailer.sending_address()
+
+
+def _set(doc, status: str, **fields) -> None:
+	doc.update({"status": status, **fields})
+	doc.flags.via_campaigns = True
+	try:
+		doc.save(ignore_permissions=True)
+	finally:
+		doc.flags.via_campaigns = False
+
+
+def _only_from(doc, *statuses: str) -> None:
+	if doc.status not in statuses:
+		frappe.throw(_("Campaign {0} is {1}.").format(escape_html(doc.name), _(doc.status)), title=_("Not changed"))
+
+
+def _confirm(name: str, confirm, status: str, **fields):
+	doc = get(name, for_update=True)
+	_only_from(doc, DRAFT)
+	require_audience(doc)
+	content = _confirmed(doc, confirm)
+	templating.check(content, templating.variables(doc.variables))
+	_require_sendable(doc)
+	_set(doc, status, sent_subject=content.subject, sent_preheader=content.preheader, sent_body=content.body,
+		confirmed_by=frappe.session.user, last_error=None, **fields)
+	return doc
+
+
+# ── the status changes ────────────────────────────────────────────────────────────────────────────────
+
+
+def send(name: str, confirm: str):
+	"""Start sending a ``Draft`` now: it becomes ``Sending`` and the next :func:`tick` queues its first
+	batch. Needs the confirmation code of a preview of the campaign as it is. Refused for a campaign
+	with a send time (:func:`schedule` is for those)."""
+	if frappe.db.get_value(CAMPAIGN, name, "scheduled_at"):
+		frappe.throw(_("This campaign has a send time. Schedule it, or clear the time and preview again."),
+			title=_("Not sent"))
+	return _confirm(name, confirm, SENDING, started_at=now_datetime())
+
+
+def schedule(name: str, confirm: str):
+	"""Leave a ``Draft`` to be sent at its send time: it becomes ``Scheduled``, and nothing is queued
+	until a :func:`tick` at or after that time. Needs the confirmation code of a preview of the campaign
+	as it is, send time included; the time must be ahead."""
+	at = frappe.db.get_value(CAMPAIGN, name, "scheduled_at")
+	if not at or get_datetime(at) <= now_datetime():
+		frappe.throw(_("Set a send time that is still ahead, then preview again."), title=_("Not scheduled"))
+	return _confirm(name, confirm, SCHEDULED)
+
+
+def pause(name: str):
+	"""Stop queueing a ``Sending`` campaign: ``Paused``. Mail already in the queue still goes out."""
+	doc = get(name, for_update=True)
+	_only_from(doc, SENDING)
+	_set(doc, PAUSED)
+	return doc
+
+
+def resume(name: str):
+	"""Go on queueing a ``Paused`` campaign: ``Sending``. Whoever already has a ``Sent`` or ``Skipped``
+	event of it is not queued again."""
+	doc = get(name, for_update=True)
+	_only_from(doc, PAUSED)
+	_require_sendable(doc)
+	_set(doc, SENDING, last_error=None)
+	return doc
+
+
+def cancel(name: str):
+	"""Give up a ``Draft`` or ``Scheduled`` campaign before anything is queued: ``Cancelled``, for good."""
+	doc = get(name, for_update=True)
+	_only_from(doc, DRAFT, SCHEDULED)
+	_set(doc, CANCELLED)
+	return doc
+
+
+def send_test(content: templating.Stored, values: dict, *, mail: str, utm: dict | None = None) -> dict:
+	"""Queue *content* once to the signed-in user's own address, the way every marketing mail goes,
+	under a campaign key of its own (``test:<time>:<random>``): it takes nothing from a real campaign's
+	key. A test reaches its sender unless that address unsubscribed, bounced or complained."""
+	user = frappe.db.get_value("User", frappe.session.user, ["email", "first_name", "last_name"], as_dict=True)
+	email = contacts.normalize_email(user.email if user else "")
+	if not email:
+		frappe.throw(_("Your user account has no valid email address to send the test to."))
+	contact = contacts.get_or_create(email, first_name=user.first_name, last_name=user.last_name, source="staff-test")
+	templating.check(content, values, contact=contact.as_dict())
+	campaign = f"test:{now_datetime():%Y%m%d%H%M%S}:{frappe.generate_hash(length=8)}"
+	queued = mailer.send(contact, mail, None, content, values, category=mailer.SERVICE, campaign=campaign, utm=utm)
+	return {"queued": queued, "email": email, "status": frappe.db.get_value(CONTACT, email, "status")}
+
+
+# ── the scheduler ─────────────────────────────────────────────────────────────────────────────────────
+
+
+def tick() -> dict:
+	"""Scheduler (``all``): take back queued mail of suppressed contacts, record the mail the queue gave
+	up on, then queue the next batch of every campaign that is ``Sending`` or ``Scheduled`` and due.
+
+	Returns ``{"withdrawn", "failed", "campaigns": {key: {"queued", "skipped", "errors", "status"}}}``.
+	A campaign is left as it is, with the reason in its ``last_error``, while marketing mail cannot be
+	sent or its bounces cannot come back (:func:`cannot_send`)."""
+	out = {"withdrawn": sweep_suppressed(), "failed": record_failures(), "campaigns": {}}
+	commit()
+	due = frappe.get_all(CAMPAIGN, or_filters=[["status", "=", SENDING],
+		["status", "=", SCHEDULED]], fields=["name", "status", "scheduled_at", "last_error"], order_by="creation asc")
+	now = now_datetime()
+	due = [row for row in due if row.status == SENDING or (row.scheduled_at and get_datetime(row.scheduled_at) <= now)]
+	problem = cannot_send() if due else None
+	for row in due:
+		if problem:
+			if row.last_error != problem:
+				frappe.db.set_value(CAMPAIGN, row.name, "last_error", problem, update_modified=False)
+			out["campaigns"][row.name] = {"queued": 0, "skipped": 0, "errors": 0, "status": row.status}
+		else:
+			out["campaigns"][row.name] = push(row.name)
+		commit()
+	return out
+
+
+def cannot_send() -> str | None:
+	"""Why no campaign mail can be queued right now, or None: marketing is off, bounces and complaints
+	are not known to reach this site, or the mailer is not set up (``mailer.sending_address``)."""
+	if not enabled():
+		return _("Marketing is switched off (Marketing Settings › Enabled).")
+	problem = feedback_problem()
+	if problem:
+		return problem
+	try:
+		mailer.sending_address()
+	except mailer.MarketingMailError as error:
+		frappe.clear_last_message()
+		return contacts.plain_text(frappe.utils.strip_html(str(error)), 300)
+	return None
+
+
+def push(name: str, limit: int | None = None) -> dict:
+	"""Queue up to *limit* (:data:`BATCH` by default) of campaign *name*'s pending recipients,
+	:data:`CHUNK` to a transaction.
+
+	Each chunk locks the campaign's row and reads its status again, so a pause between chunks is
+	honoured and two runs never queue the same campaign at once (a run that finds the row locked stops).
+	A ``Scheduled`` campaign whose time has come becomes ``Sending`` here; when nobody is left it
+	becomes ``Sent``. A recipient whose mail raises is left pending and the error kept in
+	``last_error``; :data:`MAX_CONSECUTIVE_ERRORS` in a row, or nobody left but failures, pauses the
+	campaign. A chunk the database refused because a contact in it changed meanwhile (an unsubscribe, a
+	bounce: ``frappe.QueryDeadlockError``) is rolled back whole and the next chunk reads who is pending
+	again; a chunk that fails as a whole in any other way is rolled back, logged, and ends this run.
+
+	Returns ``{"queued", "skipped", "errors", "status"}`` (``status`` None when the row was locked)."""
+	report = {"queued": 0, "skipped": 0, "errors": 0, "status": None}
+	failed: list[str] = []
+	limit = BATCH if limit is None else limit
+	while limit > 0:
+		frappe.db.savepoint(_CHUNK_SAVEPOINT)
+		try:
+			done = _push_chunk(name, min(CHUNK, limit), report, failed)
+		except frappe.QueryDeadlockError:
+			# A contact of this chunk (or the campaign) changed after the chunk began, an unsubscribe
+			# or a bounce say, and the database rolled the chunk back. The next chunk reads afresh.
+			frappe.db.rollback()
+			done = False
+		except Exception:
+			trace = frappe.get_traceback()
+			try:
+				frappe.db.rollback(save_point=_CHUNK_SAVEPOINT)
+			except Exception:   # the transaction itself is gone, and the savepoint with it
+				frappe.db.rollback()
+			frappe.log_error(title=f"Marketing campaign {name}: batch not queued", message=trace)
+			break
+		commit()
+		limit -= CHUNK
+		if done:
+			break
+	return report
+
+
+def _push_chunk(name: str, size: int, report: dict, failed: list[str]) -> bool:
+	"""One transaction of :func:`push`; True when this run is finished with the campaign. *report* and
+	*failed* (the addresses whose mail raised in this run) are added to only when the chunk is through."""
+	if not frappe.db.get_value(CAMPAIGN, name, "name", for_update=True, skip_locked=True):
+		return True   # another run holds it (or it is gone)
+	doc = frappe.get_doc(CAMPAIGN, name)
+	report["status"] = doc.status
+	if doc.status == SCHEDULED and doc.scheduled_at and get_datetime(doc.scheduled_at) <= now_datetime():
+		_set(doc, SENDING, started_at=now_datetime())
+	if doc.status != SENDING:
+		return True
+	emails = pending(doc, size, skip=tuple(failed))
+	if not emails:
+		if failed:
+			_set(doc, PAUSED)
+		else:
+			_set(doc, DONE, finished_at=now_datetime(), last_error=None)
+		report["status"] = doc.status
+		return True
+	content, values, utm = content_of(doc), templating.variables(doc.variables), utm_of(doc)
+	counts, raised, consecutive, error = Counter(), [], 0, None
+	for email in emails:
+		frappe.db.savepoint(_CONTACT_SAVEPOINT)
+		try:
+			queued = mailer.send(email, doc.template, None, content, values, category=mailer.MARKETING,
+				campaign=doc.name, utm=utm)
+		except frappe.QueryDeadlockError:
+			raise   # the transaction is rolled back, this chunk's earlier mails with it: push starts the chunk again
+		except Exception as failure:
+			trace = frappe.get_traceback()
+			frappe.db.rollback(save_point=_CONTACT_SAVEPOINT)
+			frappe.clear_last_message()
+			if error is None:   # one Error Log a chunk, written after the rollback so that it stays
+				frappe.log_error(title=f"Marketing campaign {name}: mail not queued", message=trace)
+			error = contacts.plain_text(frappe.utils.strip_html(str(failure)) or type(failure).__name__, 300)
+			raised.append(email)
+			consecutive += 1
+			if consecutive >= MAX_CONSECUTIVE_ERRORS:
+				break
+			continue
+		consecutive = 0
+		counts["queued" if queued else "skipped"] += 1
+	if consecutive >= MAX_CONSECUTIVE_ERRORS:
+		_set(doc, PAUSED, last_error=error)
+	elif (error or None) != (doc.last_error or None):
+		_set(doc, SENDING, last_error=error)
+	failed.extend(raised)
+	report.update(queued=report["queued"] + counts["queued"], skipped=report["skipped"] + counts["skipped"],
+		errors=report["errors"] + len(raised), status=doc.status)
+	return doc.status != SENDING
+
+
+def sweep_suppressed() -> int:
+	"""Take back the queued marketing mail of every contact that is suppressed; how many mails.
+
+	``contacts.set_status`` already does this at the moment a contact is suppressed. A mail a worker
+	was sending at that moment is left alone then, and comes back: Frappe returns it to "Not Sent" when
+	the send fails, or 15 minutes after the worker died (``retry_sending_emails``). This finds those,
+	and anything else that ended up queued for a suppressed contact, by the same rule
+	(``contacts.withdraw_queued_mail``)."""
+	queue, contact = frappe.qb.DocType(QUEUE), frappe.qb.DocType(CONTACT)
+	emails = (frappe.qb.from_(queue).join(contact).on(contact.name == queue.reference_name)
+		.select(queue.reference_name).distinct()
+		.where((queue.reference_doctype == CONTACT) & queue.status.isin(list(UNSENT))
+			& contact.status.isin(list(SUPPRESSED)))).run(pluck=True)
+	withdrawn = 0
+	for email in emails:
+		try:
+			withdrawn += contacts.withdraw_queued_mail(email)
+		except frappe.QueryDeadlockError:   # a worker took one of the rows this moment: the next sweep looks again
+			frappe.db.rollback()
+			continue
+		commit()
+	return withdrawn
+
+
+def record_failures() -> int:
+	"""Write a ``Failed`` event for each marketing mail the queue gave up on ("Error": Frappe's retries
+	ran out); how many were written. Once per queue row (``failed:<row>``), on the mail and campaign of
+	the row's ``Sent`` event. A ``Failed`` event whose mail went out after all (someone pressed Retry
+	in the queue) is removed, so the count is of mail that is still not sent."""
+	queue, event, contact = frappe.qb.DocType(QUEUE), frappe.qb.DocType(EVENT), frappe.qb.DocType(CONTACT)
+	rows = (frappe.qb.from_(queue).join(contact).on(contact.name == queue.reference_name)
+		.left_join(event).on(event.dedupe_key == Concat("failed:", queue.name))
+		.select(queue.name, queue.reference_name, queue.error)
+		.where((queue.reference_doctype == CONTACT) & (queue.status == "Error") & event.name.isnull())).run(as_dict=True)
+	for row in rows:
+		sent = contacts.sent_by_queue(row.reference_name).get(row.name) or frappe._dict()
+		lines = [line.strip() for line in (row.error or "").splitlines() if line.strip()]
+		log_event(row.reference_name, FAILED, mail=sent.get("mail"), campaign=sent.get("campaign"),
+			dedupe_key=f"failed:{row.name}", detail=event_detail(queue=row.name, error=lines[-1] if lines else None))
+	recovered = (frappe.qb.from_(event).join(queue).on(event.dedupe_key == Concat("failed:", queue.name))
+		.select(event.name).where((event.kind == FAILED) & (queue.status == "Sent"))).run(pluck=True)
+	if recovered:
+		frappe.db.delete(EVENT, {"name": ("in", recovered)})
+	return len(rows)
+
+
+# ── statistics ────────────────────────────────────────────────────────────────────────────────────────
+
+
+# lazy: counted from Marketing Event on every call (indexed by campaign); upgrade path: cache per
+# campaign once a list reaches tens of thousands.
+def stats(campaign: str) -> dict:
+	"""What happened with *campaign* (a campaign key), counted from its Marketing Events.
+
+	``sent``: mails queued and not taken back; ``skipped`` with ``skip_reasons``: recipients it was not
+	queued for (``status``: no longer subscribed when their turn came; ``dropped_by_queue``;
+	``suppressed_before_send``: queued, then taken back because they unsubscribed before it went out);
+	``failed``: queued mails the mail queue gave up on; ``opened`` / ``clicked``: recipients who opened
+	it / clicked a link, ``clicks``: links clicked; ``bounced`` / ``complained`` / ``unsubscribed``:
+	recipients whose bounce, complaint or unsubscribe names this campaign."""
+	event = frappe.qb.DocType(EVENT)
+	rows = (frappe.qb.from_(event).select(event.kind, Count("*"), Count(event.contact).distinct())
+		.where(event.campaign == campaign).groupby(event.kind)).run()
+	events = {kind: total for kind, total, _people in rows}
+	people = {kind: distinct for kind, _total, distinct in rows}
+	reasons: Counter = Counter()
+	for detail in frappe.get_all(EVENT, filters={"campaign": campaign, "kind": SKIPPED}, pluck="detail"):
+		reasons[(frappe.parse_json(detail) or {}).get("reason") or "unknown"] += 1
+	return {"campaign": campaign, "sent": events.get(SENT, 0), "skipped": events.get(SKIPPED, 0),
+		"skip_reasons": dict(sorted(reasons.items())), "failed": events.get(FAILED, 0),
+		"opened": people.get(OPENED, 0), "clicked": people.get(contacts.CLICKED, 0), "clicks": events.get(contacts.CLICKED, 0),
+		"bounced": people.get(contacts.BOUNCED, 0), "complained": people.get(contacts.COMPLAINED, 0),
+		"unsubscribed": people.get(contacts.UNSUBSCRIBED, 0)}
+
+
+def progress(doc) -> dict:
+	"""*doc*'s :func:`stats`, plus ``remaining``: how many of its audience are still to be queued (None
+	once it is ``Sent`` or ``Cancelled``, and for a campaign with no audience)."""
+	open_ = doc.status not in (DONE, CANCELLED) and (cint(doc.all_subscribed) or tag_list(doc.include_tags))
+	return {**stats(doc.name), "remaining": _count(doc, pending=True) if open_ else None}
