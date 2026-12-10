@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import frappe
 
-from ffl_core.marketing import REQUEST, arrivals, arrivals_campaign, automations, campaigns, contacts, model_alerts, requests, tags
+from ffl_core.marketing import REQUEST, SETTINGS, arrivals, arrivals_campaign, automations, campaigns, contacts, model_alerts, requests, tags
 from ffl_core.marketing.contacts import BOUNCED, COMPLAINED, NOT_SUBSCRIBED, SUBSCRIBED, UNSUBSCRIBED
 from ffl_core.tests.marketing_arrivals_support import SHOP, ArrivalsTestCase, set_mode, subject_of, subscribers, waiting_ids
 from ffl_core.tests.marketing_campaign_support import confirm_and_send, status_of_campaign
@@ -261,6 +261,7 @@ class TestOnceAndAfter(ArrivalsTestCase):
 		self.assertEqual(queue_rows(email), [])
 
 	def test_a_campaign_sent_again_has_no_alert_version(self):
+		self.set_single(SETTINGS, "track_opens", 1)   # who did not open is known only where opens are recorded
 		rifle = _model("Example Rifles")
 		carbine = self.list_product(hubs=(rifle,))
 		subscribers(1)
