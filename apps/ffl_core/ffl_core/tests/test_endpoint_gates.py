@@ -46,6 +46,9 @@ OPEN_BY_DESIGN = {
 	# Reviewed 2026-12-10: stands in for CRM's own filterable-fields endpoint, which has no gate
 	# either; it lists field names and adds the caller's My note, no record data.
 	"ffl_core.api.crm.crm_filterable_fields",
+	# Reviewed 2026-12-10: stands in for Frappe's report export, which checks the caller's read
+	# permission itself; only drops the My note column from a CRM Lead/Deal export.
+	"ffl_core.api.crm.crm_export_query",
 	# Reviewed 2026-10-30: the action catalog lists only what the caller's roles and
 	# DocType permissions reach; desk users only (_require_desk_user), and every
 	# listed endpoint still checks the caller when it is called.

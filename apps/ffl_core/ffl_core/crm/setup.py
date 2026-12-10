@@ -964,6 +964,7 @@ _LIST_MY_NOTE_JS = """function setupList({ list, call, toast }) {
 		const box = shade.querySelector("textarea")
 		const close = () => shade.remove()
 		const done = async () => {
+			if (save.disabled) return
 			save.disabled = true
 			try {
 				const saved = await call("ffl_core.api.crm.my_note_save", { doctype, name, text: box.value })

@@ -35,7 +35,7 @@ PLACED = "ffl_crm_my_note_placed"   # site default: the section was placed once
 _MUTED = "color:var(--ink-gray-5)"
 # A filter on the column, by CRM's operator: (operator on the note's text, whether the match is excluded).
 _OPERATORS = {"like": ("like", False), "not like": ("like", True), "=": ("=", False), "equals": ("=", False),
-	"!=": ("=", True), "not equals": ("=", True)}
+	"!=": ("=", True), "not equals": ("=", True), "in": ("in", False), "not in": ("in", True)}
 
 
 def _user() -> str:
@@ -134,7 +134,7 @@ def apply_filter(doctype: str, filters: dict) -> None:
 		match, out = _OPERATORS[operator]
 		on = (match, operand)
 	else:
-		frappe.throw(_("Filter {0} with Like or Is.").format(_(LABEL)))
+		frappe.throw(_("Filter {0} with Like, Equals, In or Is.").format(_(LABEL)))
 	matched = frappe.get_all(NOTE, filters={"user": _user(), "reference_doctype": doctype, "content": list(on)},
 		pluck="reference_name", limit_page_length=0)
 	if "name" not in filters:
@@ -142,6 +142,22 @@ def apply_filter(doctype: str, filters: dict) -> None:
 		return
 	scoped = set(frappe.get_all(doctype, filters={"name": filters["name"]}, pluck="name", limit_page_length=0))
 	filters["name"] = ["in", list(scoped - set(matched) if out else scoped & set(matched))]
+
+
+def strip_export(form: dict) -> None:
+	"""CRM's Export on a Leads or Deals list asks for the columns on screen and the list's filters: the column
+	is left out of the file, and a filter on it becomes one on the record's name (``ffl_core.api.crm.
+	crm_export_query``)."""
+	doctype = form.get("doctype")
+	if doctype not in DOCTYPES:
+		return
+	fields = frappe.parse_json(form.get("fields") or "[]") or []
+	if isinstance(fields, list) and KEY in fields:
+		form["fields"] = json.dumps([f for f in fields if f != KEY])
+	filters = frappe.parse_json(form.get("filters") or "{}") or {}
+	if isinstance(filters, dict) and KEY in filters:
+		apply_filter(doctype, filters)
+		form["filters"] = json.dumps(filters)
 
 
 def add_column(doctype: str, data: dict) -> dict:

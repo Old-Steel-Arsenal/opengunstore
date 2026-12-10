@@ -107,6 +107,8 @@ class TestMyNote(CRMTestCase):
 		self.assertEqual(names(["NOT LIKE", "%friday%"]), {monday.name, bare.name})
 		self.assertEqual(names(["is", "set"]), {friday.name, monday.name})
 		self.assertEqual(names(["is", "not set"]), {bare.name})
+		self.assertEqual(names(["in", ["calls Monday", "nothing"]]), {monday.name})
+		self.assertEqual(names(["not in", ["calls Monday"]]), {friday.name, bare.name})
 		self.assertEqual(names(["LIKE", "%calls%"], name=["in", [monday.name, bare.name]]), {monday.name})
 		_as(OTHER)
 		self.assertEqual(names(["LIKE", "%friday%"]), set())
@@ -183,3 +185,26 @@ class TestMyNote(CRMTestCase):
 		names = [s["name"] for s in json.loads(frappe.db.get_value("CRM Fields Layout", name, "layout"))]
 		self.assertEqual(names.index(my_note.SECTION) + 1, names.index(notes.SECTION))
 		self.assertFalse(my_note.place())   # once
+
+	def test_crm_export_leaves_the_column_out_and_keeps_its_filter(self):
+		friday, other = M._deal(), M._deal()
+		_as(CLERK)
+		my_note.save(friday, "calls Friday")
+		form = frappe._dict(doctype="CRM Deal", fields=json.dumps(["name", my_note.KEY]),
+			filters=json.dumps({my_note.KEY: ["LIKE", "%friday%"]}))
+		my_note.strip_export(form)
+		self.assertEqual(json.loads(form.fields), ["name"])
+		self.assertEqual(json.loads(form.filters), {"name": ["in", [friday.name]]})
+		untouched = frappe._dict(doctype="Item", fields=json.dumps(["name", my_note.KEY]))
+		my_note.strip_export(untouched)
+		self.assertIn(my_note.KEY, json.loads(untouched.fields))
+		# The export itself, as CRM's Export button calls it: a file, no unknown column.
+		frappe.local.form_dict = frappe._dict(doctype="CRM Deal", file_format_type="CSV", title="CRM Deal",
+			fields=json.dumps(["name", my_note.KEY]), filters=json.dumps({my_note.KEY: ["LIKE", "%friday%"]}))
+		frappe.local.response = frappe._dict()
+		api.crm_export_query()
+		content = frappe.local.response.get("filecontent")
+		self.assertTrue(content)
+		text = content.decode() if isinstance(content, bytes) else content
+		self.assertIn(friday.name, text)
+		self.assertNotIn(other.name, text)

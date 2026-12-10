@@ -1385,6 +1385,8 @@ override_whitelisted_methods = {
 	"crm.api.doc.get_data": "ffl_core.api.crm.crm_list_data",
 	# The My note column can be filtered on (ffl_core.crm.my_note).
 	"crm.api.doc.get_filterable_fields": "ffl_core.api.crm.crm_filterable_fields",
+	# CRM's Export leaves the My note column out (ffl_core.crm.my_note).
+	"frappe.desk.reportview.export_query": "ffl_core.api.crm.crm_export_query",
 }
 
 # override_whitelisted_methods = {

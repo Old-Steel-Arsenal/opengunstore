@@ -435,6 +435,23 @@ def crm_filterable_fields(doctype: str) -> list:
 	return my_note.filterable_fields(doctype, frappe.call(get_filterable_fields, doctype=doctype))
 
 
+@frappe.whitelist()
+def crm_export_query():
+	"""Frappe's report export (hooks.py overrides ``frappe.desk.reportview.export_query``), which CRM's Export
+	button calls; on a Leads or Deals list the **My note** column, no field of the record, is left out and a
+	filter on it applied as on screen. Any other export is Frappe's, unchanged.
+
+	Returns:
+	    None: Frappe's export answer, the file.
+	"""
+	from frappe.desk.reportview import export_query
+
+	from ffl_core.crm import my_note
+
+	my_note.strip_export(frappe.form_dict)
+	return export_query()
+
+
 def _with_caller(value):
 	if isinstance(value, list):
 		return [_with_caller(entry) for entry in value]
