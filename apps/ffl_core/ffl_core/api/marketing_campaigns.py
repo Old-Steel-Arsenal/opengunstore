@@ -144,7 +144,8 @@ def template_preview(template: str | None = None, subject: str | None = None, pr
 
 	Either a saved template, or text that is not saved yet, or a saved template with some of its parts
 	replaced by the text given. What is wrong with it comes back as a list instead of a refusal, so a
-	draft can be previewed while it is being written.
+	draft can be previewed while it is being written. It works with marketing switched off, so a store can
+	get its templates ready before it switches marketing on; it sends nothing.
 
 	Args:
 	    template: A saved template's name. Optional when subject and body are given.
@@ -160,7 +161,6 @@ def template_preview(template: str | None = None, subject: str | None = None, pr
 	    reasons it would be refused on save (empty when it would be saved).
 	"""
 	frappe.has_permission("Marketing Template", "read", throw=True)   # a literal: the API docs read the gate
-	_require_enabled()
 	saved = _template(template) if template else {"subject": "", "preheader": "", "body": "", "sample": {}}
 	content = templating.Stored(*(saved[part] or "" if given is None else given
 		for part, given in (("subject", subject), ("preheader", preheader), ("body", body))))

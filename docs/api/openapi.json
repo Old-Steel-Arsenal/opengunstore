@@ -15875,7 +15875,7 @@
           "ffl_core"
         ],
         "summary": "Render a marketing template as an email, without saving or sending anything.",
-        "description": "Either a saved template, or text that is not saved yet, or a saved template with some of its parts\nreplaced by the text given. What is wrong with it comes back as a list instead of a refusal, so a\ndraft can be previewed while it is being written.\n\n**Auth (derived from code):** Requires read permission on Marketing Template (Frappe DocType permission check).\n\nSource: `apps/ffl_core/ffl_core/api/marketing_campaigns.py:141`",
+        "description": "Either a saved template, or text that is not saved yet, or a saved template with some of its parts\nreplaced by the text given. What is wrong with it comes back as a list instead of a refusal, so a\ndraft can be previewed while it is being written. It works with marketing switched off, so a store can\nget its templates ready before it switches marketing on; it sends nothing.\n\n**Auth (derived from code):** Requires read permission on Marketing Template (Frappe DocType permission check).\n\nSource: `apps/ffl_core/ffl_core/api/marketing_campaigns.py:141`",
         "operationId": "ffl_core.api.marketing_campaigns.template_preview",
         "responses": {
           "200": {
