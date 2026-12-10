@@ -67,31 +67,33 @@ if (typeof frappe !== 'undefined') {
 	frappe.pages['new-arrivals'].on_page_load = function (wrapper) {
 		const page = frappe.ui.make_app_page({ parent: wrapper, title: __('New arrivals'), single_column: true });
 		$('<style>').text(`
-			.narr { padding: 0 15px 32px; }
+			.narr { padding: 0 15px 32px 17px; container-type: inline-size; }
 			.narr-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; margin: 4px 0 14px; }
 			.narr-count { font-weight: 600; }
 			.narr-checked { color: var(--text-muted); }
 			.narr-bar { border-radius: 8px; padding: 9px 12px; margin-bottom: 12px; background: var(--bg-orange); color: var(--text-on-orange); }
 			.narr-cols { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; }
-			.narr-grid { flex: 999 1 520px; min-width: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; }
-			.narr-card { position: relative; margin: 0; padding: 10px; border: 1px solid var(--gray-800); border-radius: 10px; font-weight: normal; cursor: pointer; background: var(--card-bg); }
+			.narr-grid { flex: 999 1 380px; min-width: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; }
+			.narr-card { position: relative; margin: 0; padding: 10px; border: 1px solid var(--text-color); border-radius: 10px; font-weight: normal; cursor: pointer; background: var(--card-bg); }
 			.narr-card.is-out { border: 1px dashed var(--border-color); color: var(--text-muted); cursor: default; }
-			.narr-card input { position: absolute; top: 18px; left: 18px; width: 16px; height: 16px; margin: 0; z-index: 1; }
+			.narr-card input { position: absolute; top: 18px; left: 18px; margin: 0; z-index: 1; }
 			.narr-card:focus-within { outline: 2px solid var(--primary); outline-offset: 2px; }
 			.narr-photo { aspect-ratio: 4 / 3; border-radius: 6px; background: var(--subtle-fg) center / cover no-repeat; }
 			.narr-card.is-out .narr-photo { opacity: .45; }
 			.narr-name { font-weight: 500; margin-top: 8px; overflow-wrap: anywhere; }
-			.narr-line { display: flex; justify-content: space-between; gap: 8px; color: var(--text-muted); }
-			.narr-line span + span { white-space: nowrap; }
-			.narr-side { flex: 1 1 260px; max-width: 320px; display: flex; flex-direction: column; gap: 16px; padding: 14px 16px; border: 1px solid var(--border-color); border-radius: 10px; }
+			.narr-line { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 8px; color: var(--text-muted); }
+			.narr-line span + span { white-space: nowrap; margin-left: auto; }
+			.narr-side { flex: 1 1 260px; max-width: 320px; min-width: 0; overflow-wrap: break-word; display: flex; flex-direction: column; gap: 16px; padding: 14px 16px; border: 1px solid var(--border-color); border-radius: 10px; }
 			.narr-picked b { font-size: 22px; font-weight: 600; }
 			.narr-row { display: flex; justify-content: space-between; gap: 12px; }
 			.narr-side label { font-size: 12px; color: var(--text-muted); margin-bottom: 4px; }
 			.narr-side table { width: 100%; }
 			.narr-side th { font-weight: normal; color: var(--text-muted); font-size: 12px; padding-bottom: 4px; }
-			.narr-side td:last-child, .narr-side th:last-child { text-align: right; }
-			.narr-error { color: var(--red-600); margin-top: 4px; }
+			.narr-side td:last-child, .narr-side th:last-child { text-align: right; white-space: nowrap; padding-left: 8px; }
+			.narr-error { color: var(--text-on-red); margin-top: 4px; }
 			.narr-empty { flex: 999 1 520px; padding: 64px 0; text-align: center; color: var(--text-muted); }
+			/* too narrow for the cards and the panel side by side (380 + 24 + 260): the panel goes first, not under every card */
+			@container (max-width: 663px) { .narr-side { order: -1; flex-basis: 100%; max-width: none; } }
 		`).appendTo(page.body);
 		const $body = $('<div class="narr"></div>').appendTo(page.body);
 		// mine: the picks once staff changed them (null: whatever the server offers); picked: what is ticked now.
