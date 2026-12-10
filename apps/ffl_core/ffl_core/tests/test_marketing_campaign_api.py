@@ -145,7 +145,17 @@ class TestTemplateEndpoints(ApiCase):
 			with self.assertRaises(frappe.PermissionError):
 				call()
 
-	def test_everything_is_refused_while_marketing_is_off(self):
+	def test_preview_works_while_marketing_is_off(self):
+		template = make_template()
+		self.set_single(SETTINGS, "enabled", 0)
+		self.as_user(MANAGER)
+		preview = api.template_preview(template.name)
+		self.assertTrue(preview["html"])
+		self.assertEqual(preview["problems"], [])
+		with self.assertRaises(frappe.ValidationError):
+			api.template_test(template.name)
+
+	def test_everything_else_is_refused_while_marketing_is_off(self):
 		template = make_template()
 		self.set_single(SETTINGS, "enabled", 0)
 		for call in (lambda: api.template_list(), lambda: api.template_get(template.name), lambda: api.campaign_list(),

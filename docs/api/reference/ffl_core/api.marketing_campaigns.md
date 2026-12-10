@@ -313,7 +313,8 @@ Render a marketing template as an email, without saving or sending anything.
 
 Either a saved template, or text that is not saved yet, or a saved template with some of its parts
 replaced by the text given. What is wrong with it comes back as a list instead of a refusal, so a
-draft can be previewed while it is being written.
+draft can be previewed while it is being written. It works with marketing switched off, so a store can
+get its templates ready before it switches marketing on; it sends nothing.
 
 | arg | type | required | default | description |
 |---|---|---|---|---|
