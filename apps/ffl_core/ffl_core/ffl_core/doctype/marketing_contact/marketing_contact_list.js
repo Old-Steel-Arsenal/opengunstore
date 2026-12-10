@@ -214,6 +214,9 @@
 		}).parent('li').addBack().hide();
 	}
 
+	// Desk's own selector for a column's 400px cap, so that a cap set here is the one that counts.
+	var COL = '.mkt-contact-list .layout-main-section-wrapper:not(.disable-scrolling) .frappe-list .result-container .result .level-left .list-row-col';
+
 	function style() {
 		if (document.getElementById('mkt-contact-list-style')) return;
 		$('<style id="mkt-contact-list-style">'
@@ -234,6 +237,24 @@
 			+ '.mkt-contact-list .list-row-col.tag-col{flex:0 0 180px;width:180px;display:flex;flex-wrap:wrap;gap:2px 4px;white-space:normal}'
 			+ '.mkt-contact-list .tag-col .tag-pill{display:inline-block;width:auto;max-width:100%;margin:0}'
 			+ '.mkt-contact-list .tag-col .tag-pill{background:var(--subtle-fg)!important;color:var(--text-color)!important}'
+			// A Desk list is as wide as its widest text and scrolls sideways when that is more than the window has: a
+			// long address or name is enough. So each column is capped at its share of the room beside the tags and the
+			// right side (the numbers are the app sidebar, the tag panel, the paddings, the right side, the tag column
+			// and the gaps), and a window with too little room shows fewer columns: under 1440px no last name and
+			// source, under 1240px no tag panel, under 992px the address and the status alone.
+			+ COL + ':not(.tag-col){max-width:calc((100vw - 1043px) / 5.2)}'
+			+ COL + '[data-fieldname="email"]{max-width:calc((100vw - 1043px) * 2.2 / 5.2)}'
+			+ '@media (max-width:1439px){' + COL + '[data-fieldname="last_name"],' + COL + '[data-fieldname="source"]{display:none!important}'
+			+ COL + ':not(.tag-col){max-width:calc((100vw - 1013px) / 3.2)}'
+			+ COL + '[data-fieldname="email"]{max-width:calc((100vw - 1013px) * 2.2 / 3.2)}}'
+			+ '@media (max-width:1239px){.mkt-contact-list .layout-side-section{display:none!important}'
+			+ COL + ':not(.tag-col){max-width:calc((100vw - 793px) / 3.2)}'
+			+ COL + '[data-fieldname="email"]{max-width:calc((100vw - 793px) * 2.2 / 3.2)}}'
+			+ '@media (max-width:991px){' + COL + '.tag-col,' + COL + '[data-fieldname="first_name"]{display:none!important}'
+			+ COL + '[data-fieldname="email"]{max-width:calc(100vw - 583px)}'
+			// (Desk keeps the left at 80% of the row, which is more than is left beside the right side here)
+			+ '.mkt-contact-list .frappe-list .list-row-head .level-left,.mkt-contact-list .frappe-list .list-row .level-left{min-width:0}}'
+			+ COL + '[data-fieldname^="status"]{max-width:110px}'
 			+ '</style>').appendTo(document.head);
 	}
 
