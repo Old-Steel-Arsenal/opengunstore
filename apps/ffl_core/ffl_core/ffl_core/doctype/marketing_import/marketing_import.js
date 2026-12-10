@@ -221,10 +221,9 @@
 		var current = p && p.asked === [frm.doc.csv_file, frm.doc.agreed, frm.doc.tags].join('\n');
 		var ready = current ? p.report.created + p.report.existing : 0;
 		if (ready) {
-			frm.add_custom_button(__('Import {0} contacts', [format_number(ready, null, 0)]), function () { run(frm); })
-				.removeClass('btn-default').addClass('btn-primary');
+			frm.add_custom_button(__('Import {0} contacts', [format_number(ready, null, 0)]), function () { run(frm); }, null, 'primary');
 		} else if (!current) {
-			frm.add_custom_button(__('Preview'), function () { preview(frm); }).removeClass('btn-default').addClass('btn-primary');
+			frm.add_custom_button(__('Preview'), function () { preview(frm); }, null, 'primary');
 		}
 	}
 
@@ -237,7 +236,7 @@
 			+ '.mkt-tile{border:1px solid var(--border-color);border-radius:var(--border-radius-md);padding:12px 14px}'
 			+ '.mkt-tile-n{font-size:var(--text-2xl);font-weight:600}'
 			+ '.mkt-tile-l{color:var(--text-muted)}'
-			+ '.mkt-import-table{margin-bottom:8px}.mkt-import-table td{overflow-wrap:anywhere}.mkt-import-table th:first-child,.mkt-import-table td:first-child{padding-left:0}'
+			+ '.mkt-import-table{margin-bottom:8px}.mkt-import-table td{overflow-wrap:anywhere}.mkt-import-table td .indicator-pill{white-space:nowrap}.mkt-import-table th:first-child,.mkt-import-table td:first-child{padding-left:0}'
 			+ '.mkt-import-foot{margin-bottom:16px}'
 			+ '</style>').appendTo(document.head);
 	}
@@ -259,7 +258,16 @@
 		},
 		// The file is kept (it is attached to this form); the answer and the tags only live on the screen,
 		// with the preview they belong to.
-		csv_file: function (frm) { frm.save().then(function () { reset(frm); }); },
+		csv_file: function (frm) {
+			var agreed = frm.doc.agreed, tags = frm.doc.tags;
+			frm.save().then(function () {
+				frm.doc.agreed = agreed;   // the save stores neither: back on the screen as they were
+				frm.doc.tags = tags;
+				frm.refresh_field('agreed');
+				frm.refresh_field('tags');
+				reset(frm);
+			});
+		},
 		agreed: function (frm) { quiet(frm); reset(frm); },
 		tags: function (frm) { quiet(frm); reset(frm); },
 	});

@@ -499,7 +499,7 @@
 		if (doc.status === 'Draft') {
 			if (staff) frm.add_custom_button(__('Send test to me'), function () { sendTest(frm); });
 			if (!frm.mkt_preview) {
-				frm.add_custom_button(__('Preview'), function () { preview(frm); }).removeClass('btn-default').addClass('btn-primary');
+				frm.add_custom_button(__('Preview'), function () { preview(frm); }, null, 'primary');
 			}
 		} else if (doc.status === 'Scheduled' && manager) {
 			frm.add_custom_button(__('Back to draft'), function () { call(frm, 'campaign_back_to_draft', __('Back to draft')); });

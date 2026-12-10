@@ -247,6 +247,15 @@ class TestDeskFiles(MarketingTestCase):
 		roles = {p.role for p in frappe.get_meta("Marketing Import").permissions if p.read}
 		self.assertEqual(roles, {"Sales Manager", "System Manager"})
 
+	def test_the_import_form_keeps_neither_the_consent_answer_nor_the_tags(self):
+		"""Saved with the file, they would be the next import's answer before anyone gave one."""
+		form = frappe.get_single("Marketing Import")
+		form.update({"agreed": "Yes, in store", "tags": "gun-show"})
+		form.save()
+		stored = frappe.get_single("Marketing Import")
+		self.assertEqual(stored.agreed, "No")
+		self.assertFalse(stored.get("tags"))
+
 	def test_the_filters_the_list_offers(self):
 		meta = frappe.get_meta(CONTACT)
 		for fieldname in ("status", "source", "customer"):

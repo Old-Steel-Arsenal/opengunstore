@@ -44,9 +44,11 @@
 
 	// ── tags ───────────────────────────────────────────────────────────────────────────────────────────
 
-	function tagPrompt(listview, title, button, options, call) {
+	// anyTag: a tag that is not among the options is kept as typed (Desk's control empties it otherwise)
+	function tagPrompt(listview, title, button, options, call, anyTag) {
 		frappe.prompt([{
 			fieldname: 'tag', fieldtype: 'Autocomplete', label: __('Tag'), reqd: 1, options: options,
+			ignore_validation: anyTag ? 1 : 0,
 		}], function (values) {
 			call((values.tag || '').trim());
 		}, title, button);
@@ -65,7 +67,7 @@
 					done(listview);
 				},
 			});
-		});
+		}, true);
 	}
 
 	function removeTag(listview) {
@@ -202,6 +204,23 @@
 				filters.push([listview.doctype, 'name', 'in', listview.mkt_members.length ? listview.mkt_members : ['']]);
 			}
 			return filters;
+		};
+		// Desk writes the list's filters into the address: the members stay out of it (a tag of thousands
+		// is an address no server takes, and a reload would bring them back as a filter-bar filter).
+		var params = listview.get_search_params;
+		listview.get_search_params = function () {
+			var tag = listview.mkt_tag;
+			listview.mkt_tag = null;
+			try { return params.apply(listview, arguments); } finally { listview.mkt_tag = tag; }
+		};
+		// Desk counts with a GET when it counts up to a bound, the filters in its address: with a tag on, an
+		// exact count, which Desk asks for by POST.
+		var count = listview.get_count_str;
+		listview.get_count_str = function () {
+			if (!listview.mkt_tag) return count.apply(listview, arguments);
+			var bound = listview.count_upper_bound;
+			listview.count_upper_bound = 0;
+			return count.apply(listview, arguments).finally(function () { listview.count_upper_bound = bound; });
 		};
 	}
 
