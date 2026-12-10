@@ -961,6 +961,7 @@ _LIST_MY_NOTE_JS = """function setupList({ list, call, toast }) {
 		shade.querySelector("[data-cancel]").textContent = __("Cancel")
 		const save = shade.querySelector("[data-save]")
 		save.textContent = __("Save")
+		save.disabled = true   // until the note is in the box: an early Save would clear it
 		const box = shade.querySelector("textarea")
 		const close = () => shade.remove()
 		const done = async () => {
@@ -986,7 +987,7 @@ _LIST_MY_NOTE_JS = """function setupList({ list, call, toast }) {
 		})
 		window.document.body.appendChild(shade)
 		call("ffl_core.api.crm.my_note", { doctype, name })
-			.then((note) => { box.value = note.text; box.disabled = false; box.focus() })
+			.then((note) => { box.value = note.text; box.disabled = save.disabled = false; box.focus() })
 			.catch((e) => { close(); toast.error(e?.messages?.[0] || e?.message || __("Something went wrong.")) })
 	}
 	return {}
