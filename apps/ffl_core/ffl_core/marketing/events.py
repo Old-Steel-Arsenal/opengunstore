@@ -144,10 +144,23 @@ def alert_requested(data: dict, key: str, when) -> None:
 		detail=contacts.event_detail(kind=kind, request=name))
 
 
+def product_listed(data: dict, key: str, when) -> None:
+	"""``product.listed``: the website published a product (``product_id``, and ``sku`` when it was
+	written by then). It joins New arrivals (``arrivals.listed``): the same listing reported again
+	changes nothing, and what it looks like is asked of the website when it is shown or sent."""
+	from ffl_core.marketing import arrivals
+
+	product_id = data.get("product_id")
+	if type(product_id) is not int or product_id <= 0:
+		raise Rejected(INVALID_DATA)
+	arrivals.listed(str(product_id), sku=_text(data.get("sku"), "label"), when=when, event=key)
+
+
 HANDLERS: dict[str, Callable[[dict, str, object], None]] = {
 	"contact.subscribed": contact_subscribed,
 	"contact.unsubscribed": contact_unsubscribed,
 	"alert.requested": alert_requested,
+	"product.listed": product_listed,
 }
 
 

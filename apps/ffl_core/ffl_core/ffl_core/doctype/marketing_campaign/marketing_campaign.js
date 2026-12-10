@@ -174,6 +174,14 @@
 	function drawContent(frm) {
 		var $w = frm.get_field('content_html').$wrapper.empty();
 		if (frm.doc.status !== 'Draft' || !frm.doc.template) return;
+		if (frm.doc.content) {   // made from New arrivals: what it shows is the website's, changed there and not here
+			var cards = json(frm.doc.variables).cards;
+			if (frm.doc.content === 'new-arrivals' && Array.isArray(cards)) {
+				$w.html('<div class="mkt-from"><a href="/app/new-arrivals"></a></div>');
+				$w.find('a').text(cards.length === 1 ? __('1 item from New arrivals') : __('{0} items from New arrivals', [cards.length]));
+			}
+			return;
+		}
 		templateSample(frm).then(function (sample) {
 			var values = json(frm.doc.variables);
 			if (!frm.doc.variables && Object.keys(sample).length) {
@@ -541,7 +549,7 @@
 			+ '.mkt-first{margin-bottom:6px}'
 			+ '.mkt-frame-wrap{background:var(--subtle-fg);border-radius:var(--border-radius-md);padding:12px;margin-bottom:16px}'
 			+ '.mkt-frame{display:block;width:100%;border:0;background:#fff;min-height:400px}'
-			+ '.mkt-content{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}'
+			+ '.mkt-content{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}.mkt-from{margin-bottom:16px}'
 			+ '.mkt-run{max-width:960px;margin-bottom:16px;container-type:inline-size}'
 			+ '.mkt-run-head{display:flex;justify-content:space-between;align-items:baseline}'
 			+ '.mkt-big{font-size:var(--text-3xl);font-weight:600}.mkt-big-line{font-size:var(--text-lg);font-weight:600;margin-bottom:8px}'
@@ -584,6 +592,10 @@
 			clearTimeout(frm.mkt_poll);
 			frm.toggle_display(['content_html', 'audience_html', 'when_html', 'preview_html', 'section_content'], draft);
 			frm.toggle_display('section_results', !draft);
+			// Content that is checked as it is sent (a new-arrivals campaign) is not written here, and goes out now.
+			frm.toggle_display(['variables'], !frm.doc.content);
+			frm.toggle_display(['when_html'], draft && !frm.doc.content);
+			frm.set_df_property('template', 'read_only', frm.doc.content ? 1 : 0);
 			if (!draft) {
 				frm.disable_form();
 				frm.toggle_display('scheduled_at', false);

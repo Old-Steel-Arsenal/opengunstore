@@ -1,0 +1,191 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "autoname": "field:web_product_id",
+ "creation": "2026-12-09 18:00:00.000000",
+ "description": "A product listed on the website, waiting for a new-arrivals campaign, or the record of the campaign that announced it. Written by the system only.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "web_product_id",
+  "status",
+  "listed_at",
+  "column_break_listing",
+  "sku",
+  "event_id",
+  "section_card",
+  "state",
+  "title",
+  "price_label",
+  "sort_price",
+  "column_break_card",
+  "url",
+  "image",
+  "hubs",
+  "checked_at",
+  "section_campaign",
+  "campaign",
+  "column_break_campaign",
+  "closed_at"
+ ],
+ "fields": [
+  {
+   "fieldname": "web_product_id",
+   "fieldtype": "Data",
+   "label": "Website product ID",
+   "reqd": 1,
+   "unique": 1,
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "Waiting\nSent\nDropped\nCleared",
+   "default": "Waiting",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "search_index": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "listed_at",
+   "fieldtype": "Datetime",
+   "label": "Listed",
+   "reqd": 1,
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_listing",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "sku",
+   "fieldtype": "Data",
+   "label": "SKU",
+   "read_only": 1
+  },
+  {
+   "fieldname": "event_id",
+   "fieldtype": "Data",
+   "label": "Website event",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_card",
+   "fieldtype": "Section Break",
+   "label": "On the website"
+  },
+  {
+   "fieldname": "state",
+   "fieldtype": "Data",
+   "label": "State",
+   "read_only": 1
+  },
+  {
+   "fieldname": "title",
+   "fieldtype": "Data",
+   "label": "Name",
+   "in_list_view": 1,
+   "length": 200,
+   "read_only": 1
+  },
+  {
+   "fieldname": "price_label",
+   "fieldtype": "Data",
+   "label": "Price shown",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sort_price",
+   "fieldtype": "Data",
+   "label": "Advertised price",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_card",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "url",
+   "fieldtype": "Small Text",
+   "label": "Page",
+   "read_only": 1
+  },
+  {
+   "fieldname": "image",
+   "fieldtype": "Small Text",
+   "label": "Image",
+   "read_only": 1
+  },
+  {
+   "fieldname": "hubs",
+   "fieldtype": "Small Text",
+   "label": "Models",
+   "read_only": 1
+  },
+  {
+   "fieldname": "checked_at",
+   "fieldtype": "Datetime",
+   "label": "Checked with the website",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_campaign",
+   "fieldtype": "Section Break",
+   "label": "Campaign"
+  },
+  {
+   "fieldname": "campaign",
+   "fieldtype": "Link",
+   "label": "Campaign",
+   "options": "Marketing Campaign",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_campaign",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "closed_at",
+   "fieldtype": "Datetime",
+   "label": "Left the list",
+   "read_only": 1
+  }
+ ],
+ "in_create": 1,
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-09 18:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "FFL Core",
+ "name": "Marketing New Arrival",
+ "naming_rule": "By fieldname",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "export": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager"
+  },
+  {
+   "export": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Sales Manager"
+  },
+  {
+   "read": 1,
+   "report": 1,
+   "role": "Marketing User"
+  }
+ ],
+ "sort_field": "listed_at",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "title"
+}

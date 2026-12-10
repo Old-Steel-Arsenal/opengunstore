@@ -721,6 +721,8 @@ One send of a marketing email to an audience. Its key is on every event the send
 | `started_at` | Datetime | Started |  |  |
 | `finished_at` | Datetime | Finished |  |  |
 | `last_error` | Small Text | Last error |  |  |
+| `content` | Data | Content kind |  |  |
+| `direct_links` | Check | Direct links |  |  |
 
 ## Marketing Contact
 
@@ -768,6 +770,30 @@ app: `ffl_core` · module: FFL Core · single · roles: Sales Manager, System Ma
 | `csv_file` | Attach | File |  |  |
 | `agreed` | Select | Agreed to marketing email |  | No, Yes, on a sign-up sheet, Yes, in store, Yes, on another list |
 | `tags` | MultiSelect | Tags |  |  |
+
+## Marketing New Arrival
+
+app: `ffl_core` · module: FFL Core · roles: Marketing User, Sales Manager, System Manager
+
+A product listed on the website, waiting for a new-arrivals campaign, or the record of the campaign that announced it. Written by the system only.
+
+| field | type | label | reqd | options |
+|---|---|---|---|---|
+| `web_product_id` | Data | Website product ID | ✓ |  |
+| `status` | Select | Status | ✓ | Waiting, Sent, Dropped, Cleared |
+| `listed_at` | Datetime | Listed | ✓ |  |
+| `sku` | Data | SKU |  |  |
+| `event_id` | Data | Website event |  |  |
+| `state` | Data | State |  |  |
+| `title` | Data | Name |  |  |
+| `price_label` | Data | Price shown |  |  |
+| `sort_price` | Data | Advertised price |  |  |
+| `url` | Small Text | Page |  |  |
+| `image` | Small Text | Image |  |  |
+| `hubs` | Small Text | Models |  |  |
+| `checked_at` | Datetime | Checked with the website |  |  |
+| `campaign` | Link | Campaign |  | Marketing Campaign |
+| `closed_at` | Datetime | Left the list |  |  |
 
 ## Marketing Request
 

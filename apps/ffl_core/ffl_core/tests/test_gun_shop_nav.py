@@ -114,7 +114,8 @@ class TestShippedSidebar(FrappeTestCase):
 				current.append(i["label"])
 		self.assertEqual(sections, {
 			"Sales": ["Orders", "POS invoices", "Create order", "Gunsmith work orders", "Cash drawer", "Card payments", "Sales report", "Sales summary"],
-			"Customers": ["Customers", "Memberships", "Agreements", "Agreement templates", "Signing tablets", "Marketing contacts"],
+			"Customers": ["Customers", "Memberships", "Agreements", "Agreement templates", "Signing tablets"],
+			"Marketing": ["Contacts", "Templates", "Campaigns", "New arrivals", "Settings"],
 			"Compliance": ["4473 records", "Acquisitions", "Dispositions", "Transfer pickups", "Firearms in stock"],
 			"Inventory": ["Items", "Serial numbers", "Stock on hand", "Inventory count", "Storage locations"],
 			"Purchasing": ["Price hub", "Distributor orders", "Receive goods", "Suppliers"],

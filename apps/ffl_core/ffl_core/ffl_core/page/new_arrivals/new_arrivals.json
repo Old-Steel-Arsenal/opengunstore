@@ -1,0 +1,24 @@
+{
+ "content": null,
+ "creation": "2026-12-09 18:00:00",
+ "docstatus": 0,
+ "doctype": "Page",
+ "icon": "octicon octicon-mail",
+ "idx": 0,
+ "modified": "2026-12-09 18:00:00",
+ "modified_by": "Administrator",
+ "module": "FFL Core",
+ "name": "new-arrivals",
+ "owner": "Administrator",
+ "page_name": "new-arrivals",
+ "roles": [
+  {"role": "System Manager"},
+  {"role": "Sales Manager"},
+  {"role": "Marketing User"}
+ ],
+ "script": null,
+ "standard": "Yes",
+ "style": null,
+ "system_page": 0,
+ "title": "New arrivals"
+}

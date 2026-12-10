@@ -42,6 +42,14 @@ class MarketingCampaign(Document):
 		values = templating.variables(self.variables)
 		self.variables = frappe.as_json(values) if values else None
 		self.not_opened = plain_text(self.not_opened, 80) or None
+		# The kind of content and the direct links: from the code that makes the campaign, else from the
+		# campaign this one is sent again for; never from an edit.
+		if not before:
+			origin = self.flags.origin or (frappe.db.get_value(campaigns.CAMPAIGN, self.not_opened,
+				list(campaigns.ORIGIN_FIELDS), as_dict=True) if self.not_opened else None) or {}
+			self.content, self.direct_links = plain_text(origin.get("content"), 60) or None, cint(origin.get("direct_links"))
+		else:
+			self.content, self.direct_links = before.content, cint(before.direct_links)
 		self.utm_campaign = plain_text(self.utm_campaign, 80) or self.key
 		if not campaigns.UTM.match(self.utm_campaign):
 			frappe.throw(_("The UTM campaign is letters, digits, dashes, dots and underscores, up to 80."))

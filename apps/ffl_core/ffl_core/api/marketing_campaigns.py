@@ -371,7 +371,7 @@ def campaign_test(campaign: str) -> dict:
 	_require_enabled()
 	doc = campaigns.get(campaign)
 	return campaigns.send_test(campaigns.content_of(doc), templating.variables(doc.variables), mail=doc.template,
-		utm=campaigns.utm_of(doc))
+		utm=campaigns.utm_of(doc), direct_links=campaigns.direct_links(doc))
 
 
 @frappe.whitelist(methods=["POST"])
