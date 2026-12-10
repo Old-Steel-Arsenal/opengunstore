@@ -21,7 +21,7 @@ Refused for a campaign with neither a tag nor all_subscribed.
 
 **Returns:** {recipients: how many, sample: the first ten addresses, by_source: recipients by where each contact first came from, by_consent_channel: recipients by how their consent was recorded, skipped: contacts that match the tags and get nothing, by reason (not_subscribed, unsubscribed, bounced, complained, excluded_tag, already_done)}.
 
-<sub>`apps/ffl_core/ffl_core/api/marketing_campaigns.py:300`</sub>
+<sub>`apps/ffl_core/ffl_core/api/marketing_campaigns.py:308`</sub>
 
 ## `campaign_back_to_draft`
 
@@ -40,7 +40,7 @@ It needs a new preview and confirmation (campaign_schedule or campaign_send) to 
 
 **Returns:** {campaign, status: "Draft"}. Refused for a campaign that is not Scheduled.
 
-<sub>`apps/ffl_core/ffl_core/api/marketing_campaigns.py:452`</sub>
+<sub>`apps/ffl_core/ffl_core/api/marketing_campaigns.py:460`</sub>
 
 ## `campaign_cancel`
 
@@ -60,7 +60,7 @@ what was sent stay. A campaign that is being sent is paused first, then cancelle
 
 **Returns:** {campaign, status: "Cancelled"}. Refused for a campaign that is Sending or Sent.
 
-<sub>`apps/ffl_core/ffl_core/api/marketing_campaigns.py:471`</sub>
+<sub>`apps/ffl_core/ffl_core/api/marketing_campaigns.py:479`</sub>
 
 ## `campaign_get`
 
@@ -76,7 +76,7 @@ One marketing campaign: what it sends, to whom, where it stands and its numbers.
 
 **Returns:** {campaign, status, template, scheduled_at, all_subscribed, include_tags, exclude_tags, not_opened, variables, utm_campaign, sent_subject, sent_preheader, sent_body, confirmed_by, started_at, finished_at, last_error, modified, stats}. The sent_ fields are the template as it was copied when the campaign was confirmed (empty for a draft). stats is what campaign_stats returns, plus remaining: how many of the audience are still to be queued.
 
-<sub>`apps/ffl_core/ffl_core/api/marketing_campaigns.py:229`</sub>
+<sub>`apps/ffl_core/ffl_core/api/marketing_campaigns.py:237`</sub>
 
 ## `campaign_list`
 
@@ -92,7 +92,7 @@ Marketing campaigns, latest change first, each with its numbers.
 | `limit` | integer | no | `20` | How many to return (at most 200). |
 | `start` | integer | no | `0` | How many to skip, for the next page. |
 
-**Returns:** [{campaign, status, template, scheduled_at, started_at, finished_at, last_error, modified, stats}]. stats is what campaign_stats returns.
+**Returns:** [{campaign, status, template, scheduled_at, started_at, finished_at, last_error, modified, stats}]. stats is what campaign_stats returns; for a campaign being sent or paused it also has remaining, how many of the audience are still to be queued.
 
 <sub>`apps/ffl_core/ffl_core/api/marketing_campaigns.py:207`</sub>
 
@@ -112,7 +112,7 @@ Mail already in the queue (at most the last batch) still goes out.
 
 **Returns:** {campaign, status: "Paused"}. Refused for a campaign that is not Sending.
 
-<sub>`apps/ffl_core/ffl_core/api/marketing_campaigns.py:415`</sub>
+<sub>`apps/ffl_core/ffl_core/api/marketing_campaigns.py:423`</sub>
 
 ## `campaign_preview`
 
@@ -136,7 +136,7 @@ variables.
 
 **Returns:** {campaign, status, scheduled_at, recipients, sample, by_source, by_consent_channel, skipped (as campaign_audience returns them), subject, to: the address it is rendered for, html, text, in_flight: [{campaign, status, scheduled_at}], the other campaigns that are Sending or Paused and may reach some of the same people (either one goes to everyone subscribed, or they share an include tag; nobody is counted, and it does not stop a send), cannot_send: why a send would be refused right now (None when it would not), confirm: the confirmation code (None unless the campaign is a draft)}.
 
-<sub>`apps/ffl_core/ffl_core/api/marketing_campaigns.py:321`</sub>
+<sub>`apps/ffl_core/ffl_core/api/marketing_campaigns.py:329`</sub>
 
 ## `campaign_resume`
 
@@ -155,7 +155,7 @@ and under the same conditions as campaign_send.
 
 **Returns:** {campaign, status: "Sending"}.
 
-<sub>`apps/ffl_core/ffl_core/api/marketing_campaigns.py:433`</sub>
+<sub>`apps/ffl_core/ffl_core/api/marketing_campaigns.py:441`</sub>
 
 ## `campaign_save`
 
@@ -184,7 +184,7 @@ not open it.
 
 **Returns:** The campaign as campaign_get returns it, plus created: True for a new campaign. An argument that is omitted leaves the draft's value as it is; "" (or an empty list) clears it.
 
-<sub>`apps/ffl_core/ffl_core/api/marketing_campaigns.py:249`</sub>
+<sub>`apps/ffl_core/ffl_core/api/marketing_campaigns.py:257`</sub>
 
 ## `campaign_schedule`
 
@@ -206,7 +206,7 @@ and under the same conditions as campaign_send.
 
 **Returns:** {campaign, status: "Scheduled", scheduled_at}.
 
-<sub>`apps/ffl_core/ffl_core/api/marketing_campaigns.py:393`</sub>
+<sub>`apps/ffl_core/ffl_core/api/marketing_campaigns.py:401`</sub>
 
 ## `campaign_send`
 
@@ -229,7 +229,7 @@ verified message from it); while marketing mail is not set up; and for a campaig
 
 **Returns:** {campaign, status: "Sending", started_at}.
 
-<sub>`apps/ffl_core/ffl_core/api/marketing_campaigns.py:370`</sub>
+<sub>`apps/ffl_core/ffl_core/api/marketing_campaigns.py:378`</sub>
 
 ## `campaign_stats`
 
@@ -248,7 +248,7 @@ campaign imported from the previous email plugin.
 
 **Returns:** {campaign, sent: mails queued and not taken back, skipped and skip_reasons: recipients it was not queued for and why (status, dropped_by_queue, suppressed_before_send), failed: queued mails the mail queue gave up on, opened and clicked: recipients who opened it or clicked a link, clicks: links clicked, bounced, complained, unsubscribed: recipients whose bounce, complaint or unsubscribe names this campaign}.
 
-<sub>`apps/ffl_core/ffl_core/api/marketing_campaigns.py:491`</sub>
+<sub>`apps/ffl_core/ffl_core/api/marketing_campaigns.py:499`</sub>
 
 ## `campaign_test`
 
@@ -267,7 +267,7 @@ campaign, and the campaign can be tested any number of times.
 
 **Returns:** {"queued": true when it is in the mail queue, "email": the address, "status": that address's marketing status (a test is refused for an unsubscribed, bounced or complained one)}.
 
-<sub>`apps/ffl_core/ffl_core/api/marketing_campaigns.py:349`</sub>
+<sub>`apps/ffl_core/ffl_core/api/marketing_campaigns.py:357`</sub>
 
 ## `template_get`
 

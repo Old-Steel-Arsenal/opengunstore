@@ -217,7 +217,7 @@
 	function style() {
 		if (document.getElementById('mkt-contact-list-style')) return;
 		$('<style id="mkt-contact-list-style">'
-			+ '.mkt-tags{padding:4px 12px 12px 0;min-width:200px;max-width:240px}'
+			+ '.mkt-tags{padding:4px 12px 12px 8px;max-width:240px}'
 			+ '.mkt-tags .mkt-head{color:var(--text-muted);font-size:var(--text-sm);padding:6px 8px}'
 			+ '.mkt-tags .mkt-tag{display:flex;justify-content:space-between;gap:8px;padding:5px 8px;border-radius:var(--border-radius);color:var(--text-color)}'
 			+ '.mkt-tags .mkt-tag:hover{background:var(--subtle-fg);text-decoration:none}'
@@ -225,10 +225,14 @@
 			+ '.mkt-tags .mkt-n{color:var(--text-muted);font-variant-numeric:tabular-nums}'
 			+ '.mkt-tags .mkt-all-tags{display:block;padding:7px 8px;color:var(--text-muted);text-decoration:underline}'
 			+ '.mkt-tags-all{max-height:60vh;overflow:auto;max-width:none}'
-			+ '.mkt-contact-list .layout-side-section{flex:0 0 220px!important;width:220px!important;max-width:220px!important;padding-right:0}'
+			+ '.mkt-contact-list .layout-side-section{flex:0 0 220px!important;width:220px!important;min-width:0!important;max-width:220px!important;padding-right:0}'
+			// Beside the tags the list takes the room that is left: Desk's own minimum pushed it past the window's edge.
+			+ '.mkt-contact-list .layout-main-section-wrapper{min-width:0}'
 			+ '.mkt-contact-list .list-row-col.list-subject{flex:2.2}'
-			+ '.mkt-contact-list .list-row-col.tag-col{flex:1.6;display:flex;flex-wrap:wrap;gap:2px 4px;white-space:normal}'
-			+ '.mkt-contact-list .tag-col .tag-pill{max-width:100%;margin:0}'
+			// Desk sizes the other columns in pixels and lets the list grow to its widest row, so the tags get a width of
+			// their own: one long tag would otherwise widen every row and push the last columns out of view.
+			+ '.mkt-contact-list .list-row-col.tag-col{flex:0 0 180px;width:180px;display:flex;flex-wrap:wrap;gap:2px 4px;white-space:normal}'
+			+ '.mkt-contact-list .tag-col .tag-pill{display:inline-block;width:auto;max-width:100%;margin:0}'
 			+ '.mkt-contact-list .tag-col .tag-pill{background:var(--subtle-fg)!important;color:var(--text-color)!important}'
 			+ '</style>').appendTo(document.head);
 	}

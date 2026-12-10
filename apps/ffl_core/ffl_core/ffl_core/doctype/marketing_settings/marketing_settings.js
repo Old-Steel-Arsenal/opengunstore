@@ -68,8 +68,8 @@
 	}
 
 	function checkbox(field, label, checked) {
-		return '<label style="display:flex;align-items:center;gap:8px;margin:0">'
-			+ '<input type="checkbox" data-field="' + field + '"' + (checked ? ' checked' : '') + '> ' + label + '</label>';
+		return '<label style="display:flex;align-items:flex-start;gap:8px;margin:0">'
+			+ '<input type="checkbox" style="flex:none;margin-top:3px" data-field="' + field + '"' + (checked ? ' checked' : '') + '> ' + label + '</label>';
 	}
 
 	function drawCards(frm) {
@@ -82,7 +82,7 @@
 				+ (o.verified_at ? ' <span class="text-muted" style="margin-left:6px;white-space:nowrap">'
 					+ esc(frappe.datetime.prettyDate(o.verified_at)) + '</span>' : '')
 			: '<span class="indicator-pill orange">' + __('Not connected') + '</span>';
-		var html = '<div style="display:flex;flex-wrap:wrap;gap:12px;max-width:860px">'
+		var html = '<div style="display:flex;flex-wrap:wrap;gap:12px;max-width:960px;margin-bottom:16px">'
 			+ card(__('Marketing email'), checkbox('enabled', __('Enabled'), frm.doc.enabled))
 			+ card(__('Bounces and complaints'), feedback)
 			+ card(__('From'), o.sender ? esc(o.sender) : '')
@@ -110,7 +110,8 @@
 				+ '<td><a style="text-decoration:underline" href="/app/marketing-template/' + encodeURIComponent(a.template) + '">' + esc(a.template) + '</a></td>'
 				+ '<td>' + lastWeek(a) + '</td></tr>';
 		}).join('');
-		var html = '<div style="overflow-x:auto;max-width:860px"><table class="table table-bordered" style="margin:0">'
+		var html = '<div class="mkt-auto" style="overflow-x:auto;max-width:960px;margin-bottom:16px"><style>.mkt-auto td{vertical-align:middle}</style>'
+			+ '<table class="table table-bordered" style="margin:0">'
 			+ '<thead><tr><th style="width:30%">' + __('Email') + '</th><th style="width:20%">' + __('Mode') + '</th>'
 			+ '<th style="width:25%">' + __('Template') + '</th><th style="width:25%">' + __('Last 7 days') + '</th></tr></thead>'
 			+ '<tbody>' + body + '</tbody></table></div>';

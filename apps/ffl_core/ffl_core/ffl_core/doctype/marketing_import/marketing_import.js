@@ -132,7 +132,7 @@
 	}
 
 	function tile(n, label, colour) {
-		var tone = colour ? ' style="color:var(--' + colour + '-600, var(--text-color))"' : '';
+		var tone = colour ? ' style="color:var(--text-on-' + colour + ', var(--text-color))"' : '';
 		return '<div class="mkt-tile"><div class="mkt-tile-n"' + tone + '>' + esc(format_number(n, null, 0)) + '</div>'
 			+ '<div class="mkt-tile-l">' + esc(label) + '</div></div>';
 	}
@@ -152,7 +152,7 @@
 			+ tile(notImported, __('Not imported'), notImported ? 'red' : '') + '</div>'
 			+ '<table class="table table-sm mkt-import-table"><thead><tr><th>' + esc(__('Email')) + '</th><th>' + esc(__('Name'))
 			+ '</th><th>' + esc(__('Now')) + '</th><th>' + esc(__('After import')) + '</th></tr></thead><tbody>' + lines + '</tbody></table>'
-			+ '<div class="text-muted">' + esc(__('{0} of {1}', [Math.min(SHOWN, p.lines.length), p.lines.length]))
+			+ '<div class="text-muted mkt-import-foot">' + esc(__('{0} of {1}', [Math.min(SHOWN, p.lines.length), p.lines.length]))
 			+ ' <a href="#" class="mkt-download">' + esc(__('Download full preview')) + '</a></div>');
 		area(frm).find('.mkt-download').on('click', function (e) {
 			e.preventDefault();
@@ -231,11 +231,14 @@
 	function style() {
 		if (document.getElementById('mkt-import-style')) return;
 		$('<style id="mkt-import-style">'
+			+ 'body[data-route^="Form/Marketing Import"] .frappe-control[data-fieldname="result"]{container-type:inline-size}'
 			+ '.mkt-tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:4px 0 16px}'
+			+ '@container (max-width:560px){.mkt-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}}'
 			+ '.mkt-tile{border:1px solid var(--border-color);border-radius:var(--border-radius-md);padding:12px 14px}'
 			+ '.mkt-tile-n{font-size:var(--text-2xl);font-weight:600}'
 			+ '.mkt-tile-l{color:var(--text-muted)}'
-			+ '.mkt-import-table{margin-bottom:8px}'
+			+ '.mkt-import-table{margin-bottom:8px}.mkt-import-table td{overflow-wrap:anywhere}.mkt-import-table th:first-child,.mkt-import-table td:first-child{padding-left:0}'
+			+ '.mkt-import-foot{margin-bottom:16px}'
 			+ '</style>').appendTo(document.head);
 	}
 

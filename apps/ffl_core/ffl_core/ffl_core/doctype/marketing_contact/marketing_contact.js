@@ -38,13 +38,18 @@
 	}
 
 	function table(head, rows, empty) {
+		// The first column starts at the field labels' edge, not a cell padding to the right of it.
 		if (!rows.length) return '<div class="text-muted">' + esc(empty) + '</div>';
-		return '<table class="table table-sm table-borderless" style="margin:0"><thead><tr>' +
-			head.map(function (h) { return '<th class="text-muted font-weight-normal">' + esc(h) + '</th>'; }).join('') +
+		var first = function (i) { return i ? '' : ' style="padding-left:0"'; };
+		return '<table class="table table-sm table-borderless" style="margin:0;overflow-wrap:anywhere"><thead><tr>' +
+			head.map(function (h, i) { return '<th class="text-muted font-weight-normal"' + first(i) + '>' + esc(h) + '</th>'; }).join('') +
 			'</tr></thead><tbody>' + rows.map(function (cells) {
-				return '<tr>' + cells.map(function (c) { return '<td>' + c + '</td>'; }).join('') + '</tr>';
+				return '<tr>' + cells.map(function (c, i) { return '<td' + first(i) + '>' + c + '</td>'; }).join('') + '</tr>';
 			}).join('') + '</tbody></table>';
 	}
+
+	// What a standard field leaves below it, so the block does not sit on the section line.
+	function block(html) { return '<div style="margin-bottom:16px">' + html + '</div>'; }
 
 	function when(value) {
 		return value ? esc(frappe.datetime.str_to_user(value)) : '';
@@ -65,7 +70,7 @@
 					return [when(r.occurred_at), esc(__(r.kind)), esc(r.mail || r.campaign || ''), esc(detailText(r.detail))];
 				}), __('Nothing yet.'));
 			if (more) html += '<a class="mkt-all-events" href="#">' + esc(__('All activity')) + '</a>';
-			field.$wrapper.html(html);
+			field.$wrapper.html(block(html));
 			field.$wrapper.find('.mkt-all-events').on('click', function (e) {
 				e.preventDefault();
 				frappe.set_route('List', 'Marketing Event', { contact: frm.doc.name });
@@ -82,10 +87,10 @@
 			order_by: 'requested_at desc, creation desc',
 			limit: REQUEST_LIMIT,
 		}).then(function (rows) {
-			field.$wrapper.html(table([__('Asked'), __('Kind'), __('What')],
+			field.$wrapper.html(block(table([__('Asked'), __('Kind'), __('What')],
 				rows.map(function (r) {
 					return [when(r.requested_at), esc(__(r.kind)), safeLink(r.url, r.label || r.sku || r.url)];
-				}), __('No reminders waiting.')));
+				}), __('No reminders waiting.'))));
 		});
 	}
 

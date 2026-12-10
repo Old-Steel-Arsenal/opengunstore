@@ -131,12 +131,12 @@
 		if (document.getElementById('mkt-template-style')) return;
 		$('<style id="mkt-template-style">'
 			+ '.mkt-label{color:var(--text-muted);font-size:var(--text-sm);margin-bottom:4px}'
-			+ '.mkt-chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}'
+			+ '.mkt-chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:16px}'
 			+ '.mkt-chip{background:var(--subtle-fg);border-radius:999px;padding:2px 8px;font-size:var(--text-sm);color:var(--text-color)}'
 			+ '.mkt-checks{display:flex;flex-wrap:wrap;gap:16px;margin:4px 0 12px}'
-			+ '.mkt-problems{color:var(--red-600);margin:4px 0 12px;padding-left:18px}'
-			+ '.mkt-preview-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}'
-			+ '.mkt-frame-wrap{background:var(--subtle-fg);border-radius:var(--border-radius-md);padding:12px;overflow:auto}'
+			+ '.mkt-problems{color:var(--text-on-red);margin:4px 0 12px;padding-left:18px}'
+			+ '.mkt-preview-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}.mkt-preview-head .mkt-label{margin-bottom:0}'
+			+ '.mkt-frame-wrap{background:var(--subtle-fg);border-radius:var(--border-radius-md);padding:12px;overflow:auto;margin-bottom:16px}'
 			+ '.mkt-frame{display:block;margin:0 auto;border:0;background:#fff;min-height:400px;max-width:100%}'
 			+ '</style>').appendTo(document.head);
 	}

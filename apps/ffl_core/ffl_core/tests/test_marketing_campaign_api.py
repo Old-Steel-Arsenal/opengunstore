@@ -235,8 +235,11 @@ class TestCampaignEndpoints(ApiCase):
 		self.assertEqual(api.campaign_pause(key), {"campaign": key, "status": PAUSED})
 		campaigns.tick()
 		self.assertEqual(sum(len(queue_rows(e)) for e in self.emails), 0)
+		listed = {row["campaign"]: row["stats"] for row in api.campaign_list(limit=200)}
+		self.assertEqual((listed[key]["sent"], listed[key]["remaining"]), (0, 3), "the list counts who is still to come")
 		self.assertEqual(api.campaign_resume(key), {"campaign": key, "status": SENDING})
 		campaigns.tick()
+		self.assertNotIn("remaining", {r["campaign"]: r["stats"] for r in api.campaign_list(limit=200)}[key])
 		got = api.campaign_get(key)
 		self.assertEqual((got["status"], got["stats"]["sent"], got["stats"]["remaining"], got["sent_body"]), (DONE, 3, None, BODY))
 		self.assertIsNone(api.campaign_preview(key)["confirm"], "only a draft has a code")

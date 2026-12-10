@@ -214,15 +214,23 @@ def campaign_list(status: str | None = None, limit: int = 20, start: int = 0) ->
 
 	Returns:
 	    [{campaign, status, template, scheduled_at, started_at, finished_at, last_error, modified,
-	    stats}]. stats is what campaign_stats returns.
+	    stats}]. stats is what campaign_stats returns; for a campaign being sent or paused it also has
+	    remaining, how many of the audience are still to be queued.
 	"""
 	frappe.has_permission("Marketing Campaign", "read", throw=True)   # a literal: the API docs read the gate
 	_require_enabled()
 	rows = frappe.get_all(CAMPAIGN, filters={"status": status} if status else None,
 		fields=["name", "status", "template", "scheduled_at", "started_at", "finished_at", "last_error", "modified"],
 		order_by="modified desc", offset=max(frappe.utils.cint(start), 0), limit=_limit(limit, 20))
-	return [{"campaign": row.name, **{k: v for k, v in row.items() if k != "name"}, "stats": campaigns.stats(row.name)}
+	return [{"campaign": row.name, **{k: v for k, v in row.items() if k != "name"}, "stats": _list_stats(row)}
 		for row in rows]
+
+
+def _list_stats(row) -> dict:
+	"""A list row's numbers: the campaign's stats, with ``remaining`` while it is on its way."""
+	if row.status in (campaigns.SENDING, campaigns.PAUSED):
+		return campaigns.progress(frappe.get_doc(CAMPAIGN, row.name))
+	return campaigns.stats(row.name)
 
 
 @frappe.whitelist(methods=["GET"])
