@@ -438,3 +438,26 @@ class MyTasks(AssignmentNoticeCase):
 		self.assertTrue(frappe.db.exists("Page", "my-tasks"))
 		self.assertFalse(frappe.get_all("Has Role", filters={"parent": "my-tasks", "parenttype": "Page"}),
 			"anyone can be assigned a task, so anyone opens the page")
+
+
+class TodoList(AssignmentNoticeCase):
+	"""The To Do list (any get_list of ToDo) shows each person their own assignments only."""
+
+	def test_your_own_and_unassigned_never_anothers_or_team_mail_shares(self):
+		from ffl_core.crm.mail import SHARED_NOTE
+
+		note = _note()
+		mine = _todo(allocated_to=BOSS, reference_type="Note", reference_name=note).name
+		theirs = _todo(allocated_to=CLERK, reference_type="Note", reference_name=note).name
+		queue = _todo(reference_type="Note", reference_name=note).name   # unassigned: anyone claims it
+		shared = _todo(allocated_to=BOSS, status="Closed", description=SHARED_NOTE,
+			reference_type="Note", reference_name=note).name
+		listed = lambda who: set(_as(who, frappe.get_list, "ToDo",
+			filters={"reference_name": note}, pluck="name"))
+		# A System Manager / Sales Manager too: roles do not widen it.
+		self.assertEqual(listed(BOSS), {mine, queue})
+		# Frappe's own rule already limits a Sales User to ToDos they hold, gave or made.
+		self.assertEqual(listed(CLERK), {theirs})
+		self.assertEqual(listed("Administrator"), {mine, theirs, queue, shared})
+		# Server code reading ToDo directly is unaffected.
+		self.assertEqual(len(_as(CLERK, frappe.get_all, "ToDo", filters={"reference_name": note})), 4)
