@@ -694,6 +694,37 @@ app: `ffl_core` · module: FFL Core · child table
 |---|---|---|---|---|
 | `key` | Data | Automation | ✓ |  |
 | `mode` | Select | Mode | ✓ | Off, Dry run, Live |
+| `since` | Datetime | Since |  |  |
+
+## Marketing Campaign
+
+app: `ffl_core` · module: FFL Core · roles: Marketing User, Sales Manager, System Manager
+
+One send of a marketing email to an audience. Its key is on every event the send leaves.
+
+| field | type | label | reqd | options |
+|---|---|---|---|---|
+| `key` | Data | Key | ✓ |  |
+| `template` | Link | Template | ✓ | Marketing Template |
+| `scheduled_at` | Datetime | Send at |  |  |
+| `variables` | Code | Variables |  | JSON |
+| `utm_campaign` | Data | UTM campaign |  |  |
+| `all_subscribed` | Check | Everyone subscribed |  |  |
+| `include_tags` | Small Text | With any of these tags |  |  |
+| `exclude_tags` | Small Text | Except tags |  |  |
+| `not_opened` | Data | Only if they did not open |  |  |
+| `status` | Select | Status |  | Draft, Scheduled, Sending, Paused, Sent, Cancelled |
+| `sent_subject` | Data | Subject |  |  |
+| `sent_preheader` | Data | Preview line |  |  |
+| `sent_body` | Code | Body |  | Jinja |
+| `confirmed_by` | Link | Confirmed by |  | User |
+| `started_at` | Datetime | Started |  |  |
+| `finished_at` | Datetime | Finished |  |  |
+| `last_error` | Small Text | Last error |  |  |
+| `content` | Data | Content kind |  |  |
+| `direct_links` | Check | Direct links |  |  |
+| `opens_tracked` | Check | Opens tracked |  |  |
+| `cancelled_remaining` | Int | Cancelled remaining |  |  |
 
 ## Marketing Contact
 
@@ -725,12 +756,46 @@ What happened with a marketing contact: a consent, an unsubscribe, a request, a 
 | field | type | label | reqd | options |
 |---|---|---|---|---|
 | `contact` | Link | Contact | ✓ | Marketing Contact |
-| `kind` | Select | Kind | ✓ | Subscribed, Unsubscribed, Bounced, Complained, Requested, Sent, Skipped, Opened, Clicked, Imported |
+| `kind` | Select | Kind | ✓ | Subscribed, Unsubscribed, Bounced, Complained, Requested, Sent, Skipped, Opened, Clicked, Imported, Failed, Would send |
 | `occurred_at` | Datetime | When | ✓ |  |
 | `mail` | Data | Mail |  |  |
 | `campaign` | Data | Campaign |  |  |
 | `dedupe_key` | Data | Dedupe key |  |  |
 | `detail` | Small Text | Detail |  |  |
+
+## Marketing Import
+
+app: `ffl_core` · module: FFL Core · single · roles: Sales Manager, System Manager
+
+| field | type | label | reqd | options |
+|---|---|---|---|---|
+| `csv_file` | Attach | File |  |  |
+| `agreed` | Select | Agreed to marketing email |  | No, Yes, on a sign-up sheet, Yes, in store, Yes, on another list |
+| `tags` | MultiSelect | Tags |  |  |
+
+## Marketing New Arrival
+
+app: `ffl_core` · module: FFL Core · roles: Marketing User, Sales Manager, System Manager
+
+A product listed on the website, waiting for a new-arrivals campaign, or the record of the campaign that announced it. Written by the system only.
+
+| field | type | label | reqd | options |
+|---|---|---|---|---|
+| `web_product_id` | Data | Website product ID | ✓ |  |
+| `status` | Select | Status | ✓ | Waiting, Sent, Dropped, Cleared |
+| `listed_at` | Datetime | Listed | ✓ |  |
+| `sku` | Data | SKU |  |  |
+| `event_id` | Data | Website event |  |  |
+| `state` | Data | State |  |  |
+| `title` | Data | Name |  |  |
+| `price_label` | Data | Price shown |  |  |
+| `sort_price` | Data | Advertised price |  |  |
+| `url` | Small Text | Page |  |  |
+| `image` | Small Text | Image |  |  |
+| `hubs` | Small Text | Models |  |  |
+| `checked_at` | Datetime | Checked with the website |  |  |
+| `campaign` | Link | Campaign |  | Marketing Campaign |
+| `closed_at` | Datetime | Left the list |  |  |
 
 ## Marketing Request
 
@@ -760,12 +825,48 @@ app: `ffl_core` · module: FFL Core · single · roles: System Manager
 |---|---|---|---|---|
 | `enabled` | Check | Enabled |  |  |
 | `auto_subscribe_customers` | Check | Subscribe store customers |  |  |
+| `review_url` | Data | Review link |  | URL |
+| `automations` | Table | Automations |  | Marketing Automation |
 | `email_account` | Link | Email account |  | Email Account |
 | `reply_to` | Data | Reply-To |  | Email |
 | `track_opens` | Check | Track opens |  |  |
 | `track_clicks` | Check | Track clicks |  |  |
 | `sns_topic_arn` | Data | SNS topic ARN |  |  |
-| `automations` | Table | Automations |  | Marketing Automation |
+| `sns_confirmed_at` | Datetime | Last verified message |  |  |
+| `sns_confirmed_topic` | Data | Verified topic |  |  |
+
+## Marketing Signup Coupon
+
+app: `ffl_core` · module: FFL Core · roles: Marketing User, Sales Manager, System Manager
+
+What the website answered when asked for a new subscriber's signup coupon. Written by the system only.
+
+| field | type | label | reqd | options |
+|---|---|---|---|---|
+| `contact` | Link | Contact | ✓ | Marketing Contact |
+| `code` | Data | Code |  |  |
+| `reason` | Data | No code because |  |  |
+| `label` | Data | Offer |  |  |
+| `minimum` | Data | Minimum order |  |  |
+| `has_exclusions` | Check | Some products excluded |  |  |
+| `asked_at` | Datetime | Asked |  |  |
+| `expires_at` | Datetime | Expires |  |  |
+| `state` | Select | State |  | , redeemed, expired, missing |
+| `checked_at` | Datetime | Checked |  |  |
+
+## Marketing Template
+
+app: `ffl_core` · module: FFL Core · roles: Marketing User, Sales Manager, System Manager
+
+A marketing email's subject, preview line and body. The store's name, address and the unsubscribe link are added around it when it is sent.
+
+| field | type | label | reqd | options |
+|---|---|---|---|---|
+| `template_name` | Data | Name | ✓ |  |
+| `subject` | Data | Subject | ✓ |  |
+| `preheader` | Data | Preview line |  |  |
+| `body` | Code | Body | ✓ | Jinja |
+| `sample` | Code | Sample values |  | JSON |
 
 ## Membership
 
@@ -1691,6 +1792,7 @@ app: `ffl_woo_sync` · module: FFL Woo Sync · roles: System Manager
 | `site` | Select | Site |  | retail |
 | `dropship_status` | Select | Drop-ship Status |  | , Pending Route, Ordered, Complete, Error |
 | `transferred_at` | Datetime | Transferred At |  |  |
+| `completed_at` | Datetime | Completed At |  |  |
 | `paid_at` | Datetime | Paid At |  |  |
 | `customer_name` | Data | Customer Name |  |  |
 | `customer_phone` | Data | Phone |  |  |

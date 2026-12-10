@@ -66,7 +66,7 @@ def integrations_off() -> set[str]:
 		if not _site_sync_enabled("retail"):
 			off.add("Woo Online Order")
 	if not marketing_enabled():
-		off.add("Marketing Contact")
+		off |= {"Marketing Contact", "Marketing Template", "Marketing Campaign", "new-arrivals"}
 	return off
 
 

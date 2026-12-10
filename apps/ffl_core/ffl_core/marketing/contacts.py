@@ -10,7 +10,9 @@ event on the log.
 Every status change goes through :func:`set_status`; the DocType's ``validate`` refuses any other.
 Entering a suppressed status also files a reference-level ``Email Unsubscribe`` (this contact only,
 never global: a global one would stop the same address's receipts and agreement links), which Frappe's
-mail queue honours for mail sent with ``reference_doctype="Marketing Contact"``.
+mail queue honours for mail sent with ``reference_doctype="Marketing Contact"``, and takes back the
+contact's marketing mail that is queued and not sent yet (:func:`withdraw_queued_mail`): Frappe checks
+the unsubscribe only when a mail is queued.
 
 Every change, and anything else worth keeping (a request, a send, an import), is a ``Marketing Event``.
 An event may carry a ``dedupe_key``, unique on the table: a second insert of the same key is the same
@@ -44,10 +46,18 @@ SUPPRESSED = (UNSUBSCRIBED, BOUNCED, COMPLAINED)
 CARRIED = (UNSUBSCRIBED, COMPLAINED)
 POS_SOURCE = "pos"   # where a contact came from when the store's own records made it
 
-# Marketing Event kinds besides the five statuses' own names.
+# Marketing Event kinds besides the five statuses' own names. ``Failed``: a queued mail the mail queue
+# gave up on (``campaigns.record_failures``).
 REQUESTED, SENT, SKIPPED, OPENED, CLICKED, IMPORTED = "Requested", "Sent", "Skipped", "Opened", "Clicked", "Imported"
+FAILED = "Failed"
 
 UNSUBSCRIBE = "Email Unsubscribe"
+QUEUE = "Email Queue"
+# The Email Queue statuses a mail still goes out from: at the next flush ("Not Sent"), or when someone
+# presses Retry ("Error"). "Sending" is in a worker's hands; "Sent" and, on a mail with one recipient,
+# "Partially Sent" have reached the recipient.
+UNSENT = ("Not Sent", "Error")
+ATTEMPTS = 3   # of a request the database refused over a concurrent change (:func:`retried`)
 EMAIL_CAP = 140   # the name column
 TEXT_CAP = 140    # a Data field
 DETAIL_CAP = 500   # one value in an event's detail
@@ -97,6 +107,24 @@ def is_suppressed(status: str | None) -> bool:
 	return status in SUPPRESSED
 
 
+def retried(fn, *args, **kwargs):
+	"""Call *fn*, which is the whole of its request, and call it again from the start when the database
+	refused it over a concurrent change (``frappe.QueryDeadlockError``); :data:`ATTEMPTS` times at most.
+
+	A status change locks the contact and the mail queued for it, and so do a mail being queued and
+	the queue sending one. Whichever comes second waits, and MariaDB then refuses it (error 1020: what
+	it locked changed after its transaction began) and rolls its transaction back; so does a deadlock.
+	Started again it reads what the other one committed. Only for an entry point: anything the
+	transaction wrote before *fn* is gone with the rollback."""
+	for attempt in range(1, ATTEMPTS + 1):
+		try:
+			return fn(*args, **kwargs)
+		except frappe.QueryDeadlockError:
+			frappe.db.rollback()
+			if attempt == ATTEMPTS:
+				raise
+
+
 def _doc(contact):
 	if isinstance(contact, str):
 		return frappe.get_doc(CONTACT, normalize_email(contact) or contact)
@@ -134,7 +162,8 @@ def get_or_create(email: str, *, first_name: str | None = None, last_name: str |
 
 
 def set_status(contact, status: str, *, reason: str | None = None, channel: str | None = None, manual: bool = False,
-		occurred_at=None, detail: str | None = None, dedupe_key: str | None = None) -> bool:
+		occurred_at=None, detail: str | None = None, dedupe_key: str | None = None, mail: str | None = None,
+		campaign: str | None = None) -> bool:
 	"""Move *contact* (a Marketing Contact or its email) to *status*; True when it moved.
 
 	Up the order (``STATUSES``) always moves. Down the order moves only with *manual*, only from a
@@ -143,10 +172,11 @@ def set_status(contact, status: str, *, reason: str | None = None, channel: str 
 	path never undoes a suppression. Staying ``Subscribed`` with a *channel* refreshes the consent
 	time when *occurred_at* is later than the one on file.
 
-	A move writes one Marketing Event of the new status's kind (*detail*, *dedupe_key* and
-	*occurred_at* go on it) and files (suppressed) or removes (put back) the contact's
-	reference-level ``Email Unsubscribe``. *reason* is stored on the contact; *channel* is where a
-	consent came from.
+	A move writes one Marketing Event of the new status's kind (*detail*, *dedupe_key*, *occurred_at*
+	and, when the move answers one mail, that *mail* and its *campaign* go on it) and files
+	(suppressed) or removes (put back) the contact's reference-level ``Email Unsubscribe``; a move to a
+	suppressed status also takes back the contact's queued marketing mail. *reason* is stored on the
+	contact; *channel* is where a consent came from.
 	"""
 	if status not in RANK:
 		frappe.throw(_("Unknown marketing status: {0}").format(escape_html(clip(status))))
@@ -173,11 +203,12 @@ def set_status(contact, status: str, *, reason: str | None = None, channel: str 
 	_save(doc)
 	if status in SUPPRESSED:
 		_suppress_mail(doc.name)
+		withdraw_queued_mail(doc.name)
 	else:
 		frappe.db.delete(UNSUBSCRIBE, {"email": doc.name, "reference_doctype": CONTACT, "reference_name": doc.name})
 	if manual and not detail:
 		detail = event_detail(reason=reason, by=frappe.session.user, previous=old)
-	log_event(doc.name, status, occurred_at=when, detail=detail, dedupe_key=dedupe_key)
+	log_event(doc.name, status, mail=mail, campaign=campaign, occurred_at=when, detail=detail, dedupe_key=dedupe_key)
 	return True
 
 
@@ -195,6 +226,55 @@ def _suppress_mail(email: str) -> None:
 	if not frappe.db.exists(UNSUBSCRIBE, {"email": email, "reference_doctype": CONTACT, "reference_name": email}):
 		frappe.get_doc({"doctype": UNSUBSCRIBE, "email": email, "reference_doctype": CONTACT,
 			"reference_name": email, "global_unsubscribe": 0}).insert(ignore_permissions=True)
+
+
+def withdraw_queued_mail(email: str) -> int:
+	"""Take back the marketing mail queued for a contact and not sent yet. Frappe's queue reads
+	``Email Unsubscribe`` when a mail is queued and never again, so without this a mail queued before
+	the contact was suppressed still goes out at the next flush.
+
+	Only Email Queue rows sent on this Marketing Contact (never other mail to the same address), in a
+	status mail still goes out from (:data:`UNSENT`), whose recipient has not been reached. The rows are
+	locked as they are read: a worker that claimed one first has made it "Sending" and it is left
+	alone; a worker that comes after finds it gone. Each mail's ``Sent`` event (``mailer.send`` wrote
+	the queue row's name on it) is replaced by a ``Skipped`` one, ``reason``
+	``suppressed_before_send``, so "Sent" on the log stays a mail that was queued and not taken back.
+
+	Returns how many mails were taken back. ``set_status`` calls it as a contact is suppressed;
+	``campaigns.sweep_suppressed`` calls it again for a suppressed contact whose mail is back in the queue
+	(a send that failed and went back to "Not Sent")."""
+	rows = frappe.db.get_values(QUEUE, {"reference_doctype": CONTACT, "reference_name": email,
+		"status": ("in", UNSENT)}, "name", for_update=True, pluck=True)
+	if not rows:
+		return 0
+	reached = set(frappe.get_all("Email Queue Recipient", filters={"parent": ("in", rows), "status": "Sent"},
+		pluck="parent"))
+	rows = [row for row in rows if row not in reached]
+	if not rows:
+		return 0
+	# Frappe clears its queue the same way (``EmailQueue.clear_old_logs``); the document API refuses
+	# anyone but Administrator, and an unsubscribe is a Guest request.
+	frappe.db.delete("Email Queue Recipient", {"parent": ("in", rows), "parenttype": QUEUE})
+	frappe.db.delete(QUEUE, {"name": ("in", rows)})
+	for queue, sent in sent_by_queue(email).items():
+		if queue not in rows:
+			continue
+		frappe.db.delete(EVENT, {"name": sent.name})
+		log_event(email, SKIPPED, mail=sent.mail, campaign=sent.campaign, dedupe_key=f"skipped:{sent.campaign}:{email}",
+			detail=event_detail(reason="suppressed_before_send", category=sent.category))
+	return len(rows)
+
+
+def sent_by_queue(email: str) -> dict[str, dict]:
+	"""*email*'s ``Sent`` events (name, mail, campaign, category) by the Email Queue row each one queued
+	(``mailer.send`` writes the row's name on the event)."""
+	out = {}
+	for sent in frappe.get_all(EVENT, filters={"contact": email, "kind": SENT}, fields=["name", "mail", "campaign", "detail"]):
+		detail = frappe.parse_json(sent.detail) or {}
+		if detail.get("queue"):
+			out[detail["queue"]] = frappe._dict(name=sent.name, mail=sent.mail, campaign=sent.campaign,
+				category=detail.get("category"))
+	return out
 
 
 def carry_suppression(old_email: str, new_email: str) -> bool:

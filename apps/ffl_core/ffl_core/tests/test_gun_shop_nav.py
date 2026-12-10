@@ -94,7 +94,7 @@ class TestShippedSidebar(FrappeTestCase):
 	def test_overview_first_then_the_sections_in_order(self):
 		items = _app_json("ffl_core", "sidebar", "gun_shop", "gun_shop.json")["items"]
 		sections = [i["label"] for i in items if i["type"] == "Section Break"]
-		self.assertEqual(sections, ["Sales", "Customers", "Compliance", "Inventory", "Purchasing", "Online"])
+		self.assertEqual(sections, ["Sales", "Customers", "Marketing", "Compliance", "Inventory", "Purchasing", "Online"])
 		# No Notifications row: Frappe's own sidebar entry opens the same Notification Log.
 		self.assertEqual([(i["label"], i["link_type"], i["link_to"]) for i in items[:3]], [
 			("Dashboard", "Page", "store-overview"), ("Point of sale", "Page", "point-of-sale"),
@@ -114,7 +114,8 @@ class TestShippedSidebar(FrappeTestCase):
 				current.append(i["label"])
 		self.assertEqual(sections, {
 			"Sales": ["Orders", "POS invoices", "Create order", "Gunsmith work orders", "Cash drawer", "Card payments", "Sales report", "Sales summary"],
-			"Customers": ["Customers", "Memberships", "Agreements", "Agreement templates", "Signing tablets", "Marketing contacts"],
+			"Customers": ["Customers", "Memberships", "Agreements", "Agreement templates", "Signing tablets"],
+			"Marketing": ["Contacts", "Templates", "Campaigns", "New arrivals", "Settings"],
 			"Compliance": ["4473 records", "Acquisitions", "Dispositions", "Transfer pickups", "Firearms in stock"],
 			"Inventory": ["Items", "Serial numbers", "Stock on hand", "Inventory count", "Storage locations"],
 			"Purchasing": ["Price hub", "Distributor orders", "Receive goods", "Suppliers"],

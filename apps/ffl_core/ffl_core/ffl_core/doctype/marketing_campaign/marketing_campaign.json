@@ -1,0 +1,285 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "autoname": "field:key",
+ "creation": "2026-12-09 12:00:00.000000",
+ "description": "One send of a marketing email to an audience. Its key is on every event the send leaves.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "key",
+  "template",
+  "content_html",
+  "audience_html",
+  "when_html",
+  "scheduled_at",
+  "column_break_preview",
+  "preview_html",
+  "section_results",
+  "results_html",
+  "section_content",
+  "variables",
+  "utm_campaign",
+  "section_audience",
+  "all_subscribed",
+  "include_tags",
+  "exclude_tags",
+  "not_opened",
+  "status",
+  "section_sent",
+  "sent_subject",
+  "sent_preheader",
+  "sent_body",
+  "confirmed_by",
+  "started_at",
+  "finished_at",
+  "last_error",
+  "content",
+  "direct_links",
+  "opens_tracked",
+  "cancelled_remaining"
+ ],
+ "fields": [
+  {
+   "fieldname": "key",
+   "fieldtype": "Data",
+   "label": "Key",
+   "reqd": 1,
+   "unique": 1,
+   "set_only_once": 1,
+   "length": 80,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "template",
+   "fieldtype": "Link",
+   "label": "Template",
+   "options": "Marketing Template",
+   "reqd": 1
+  },
+  {
+   "fieldname": "content_html",
+   "fieldtype": "HTML",
+   "label": "Content"
+  },
+  {
+   "fieldname": "audience_html",
+   "fieldtype": "HTML",
+   "label": "Audience"
+  },
+  {
+   "fieldname": "when_html",
+   "fieldtype": "HTML",
+   "label": "When"
+  },
+  {
+   "fieldname": "scheduled_at",
+   "fieldtype": "Datetime",
+   "label": "Send at",
+   "depends_on": "eval:doc.scheduled_at || doc.__mkt_at",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "column_break_preview",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "preview_html",
+   "fieldtype": "HTML",
+   "label": "Preview"
+  },
+  {
+   "fieldname": "section_results",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "results_html",
+   "fieldtype": "HTML",
+   "label": "Results"
+  },
+  {
+   "fieldname": "section_content",
+   "fieldtype": "Section Break",
+   "label": "Variables",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "variables",
+   "fieldtype": "Code",
+   "label": "Variables",
+   "options": "JSON"
+  },
+  {
+   "fieldname": "utm_campaign",
+   "fieldtype": "Data",
+   "label": "UTM campaign",
+   "length": 80
+  },
+  {
+   "fieldname": "section_audience",
+   "fieldtype": "Section Break",
+   "label": "Audience",
+   "hidden": 1
+  },
+  {
+   "fieldname": "all_subscribed",
+   "fieldtype": "Check",
+   "label": "Everyone subscribed",
+   "default": "0"
+  },
+  {
+   "fieldname": "include_tags",
+   "fieldtype": "Small Text",
+   "label": "With any of these tags",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "exclude_tags",
+   "fieldtype": "Small Text",
+   "label": "Except tags"
+  },
+  {
+   "fieldname": "not_opened",
+   "fieldtype": "Data",
+   "label": "Only if they did not open",
+   "length": 80
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "Draft\nScheduled\nSending\nPaused\nSent\nCancelled",
+   "default": "Draft",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "search_index": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_sent",
+   "fieldtype": "Section Break",
+   "label": "As sent",
+   "hidden": 1
+  },
+  {
+   "fieldname": "sent_subject",
+   "fieldtype": "Data",
+   "label": "Subject",
+   "length": 255,
+   "read_only": 1
+  },
+  {
+   "fieldname": "sent_preheader",
+   "fieldtype": "Data",
+   "label": "Preview line",
+   "length": 255,
+   "read_only": 1
+  },
+  {
+   "fieldname": "sent_body",
+   "fieldtype": "Code",
+   "label": "Body",
+   "options": "Jinja",
+   "read_only": 1
+  },
+  {
+   "fieldname": "confirmed_by",
+   "fieldtype": "Link",
+   "label": "Confirmed by",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "started_at",
+   "fieldtype": "Datetime",
+   "label": "Started",
+   "read_only": 1
+  },
+  {
+   "fieldname": "finished_at",
+   "fieldtype": "Datetime",
+   "label": "Finished",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_error",
+   "fieldtype": "Small Text",
+   "label": "Last error",
+   "read_only": 1
+  },
+  {
+   "fieldname": "content",
+   "fieldtype": "Data",
+   "label": "Content kind",
+   "length": 60,
+   "hidden": 1,
+   "read_only": 1,
+   "description": "The kind of content this campaign carries, when it is one that is checked as the campaign is sent. Set when the campaign is made."
+  },
+  {
+   "fieldname": "direct_links",
+   "fieldtype": "Check",
+   "label": "Direct links",
+   "default": "0",
+   "hidden": 1,
+   "read_only": 1,
+   "description": "This campaign's links go straight to their address, whatever Track clicks says. Set when the campaign is made."
+  },
+  {
+   "default": "0",
+   "fieldname": "opens_tracked",
+   "fieldtype": "Check",
+   "hidden": 1,
+   "label": "Opens tracked",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "cancelled_remaining",
+   "fieldtype": "Int",
+   "hidden": 1,
+   "label": "Cancelled remaining",
+   "read_only": 1,
+   "no_copy": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-10 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "FFL Core",
+ "name": "Marketing Campaign",
+ "naming_rule": "By fieldname",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "export": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Sales Manager",
+   "write": 1
+  },
+  {
+   "create": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Marketing User",
+   "write": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "key",
+ "track_changes": 1
+}

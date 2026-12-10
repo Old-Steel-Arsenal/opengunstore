@@ -206,6 +206,8 @@ app_include_js = [
 	# Desk password fields: autocomplete="new-password", so the browser never fills
 	# the store's saved login into a key/secret pair on some form.
 	_hashed("js/password_no_autofill.js"),
+	# The sidebar's Marketing › Templates link only for managers (who may change a template).
+	_hashed("js/marketing_nav.js"),
 	# aamva.js parses a driver-licence PDF417 payload (pure); customer_quick_entry.js
 	# subclasses ERPNext's CustomerQuickEntryForm (name parts once + Scan ID).
 	_hashed("js/aamva.js"),
@@ -1244,6 +1246,9 @@ scheduler_events = {
 		# an invoice keeps failing. See api/pos_consolidate.
 		"*/15 * * * *": [
 			"ffl_core.api.pos_consolidate.reconsolidate_stuck_pos_invoices",
+			# Back-in-stock notices for products for sale again, while that automatic email is on
+			# (marketing/back_in_stock.py).
+			"ffl_core.marketing.back_in_stock.due",
 		],
 		# Membership renewals at 7 AM store-local (site timezone): charge the saved cards that are
 		# due, retry past-due ones once a day, suspend when the grace runs out, yearly reminders
@@ -1260,6 +1265,9 @@ scheduler_events = {
 		# (staff mailboxes included) is left as is (crm/mail.py).
 		"* * * * *": [
 			"ffl_core.crm.mail.pull_team_mailboxes",
+			# Queued marketing mail of a contact that unsubscribed is taken back within a minute, ahead of
+			# the mail queue's next flush (every fourth minute); the campaign tick does the same (marketing/campaigns.py).
+			"ffl_core.marketing.campaigns.sweep_suppressed",
 		],
 		# The AI's look at each team mailbox's spam folder (crm/mail.py).
 		"*/10 * * * *": [
@@ -1279,12 +1287,23 @@ scheduler_events = {
 			"ffl_core.crm.arrival_draft.sweep",
 		],
 	},
+	# Marketing campaigns: the next batch of each one being sent, after the queue's housekeeping
+	# (queued mail of unsubscribed contacts taken back, mail the queue gave up on recorded) (marketing/campaigns.py).
+	"all": [
+		"ffl_core.marketing.campaigns.tick",
+		# Welcome emails to new subscribers, while that automatic email is on (marketing/welcome.py).
+		"ffl_core.marketing.welcome.due",
+	],
 	"hourly": [
 		# Backstop for the Stock Ledger Entry hook: clear the storage location of any
 		# gun that left stock by a path that hook did not see.
 		"ffl_core.storage.sweep_departed",
 		# Receipts of orders paid off without a Payment Entry submit (receipts.send_paid_off).
 		"ffl_core.receipts.send_paid_off",
+		# Review invites for web orders completed a week ago, while that automatic email is on (marketing/reviews.py).
+		"ffl_core.marketing.reviews.due",
+		# Signup coupon reminders on a coupon's last day, while that automatic email is on (marketing/signup_reminder.py).
+		"ffl_core.marketing.signup_reminder.due",
 	],
 	# Extension Auto-update (Extensions page switch, off by default): settle the last one, then
 	# ask the update service and start the next upgrade. Off, it calls nothing (extensions/auto_update.py).

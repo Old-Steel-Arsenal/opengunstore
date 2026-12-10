@@ -1,4 +1,4 @@
-"""Marketing mail from the Desk: the test email (Marketing Settings › Send test email)."""
+"""Marketing mail from the Desk: the test email (Marketing Settings › Send test to me)."""
 from __future__ import annotations
 
 import frappe

@@ -227,6 +227,46 @@ class TestDeskFiles(MarketingTestCase):
 		self.assertIn("ffl_core.api.marketing_mail.send_test_email", script)
 		self.assertIn("Failed to get method", script, "a server without the sender is told plainly")
 
+	def test_the_list_filters_tags_through_the_exact_endpoints_never_a_like(self):
+		script = self._file("Marketing Contact", "_list.js")
+		for method in ("tag_counts", "tagged", "tag_contacts", "unsubscribe_contacts"):
+			self.assertIn(f"{method}'", script)
+		self.assertNotIn("'like'", script, "a LIKE on _user_tags finds gun inside gunsmith")
+
+	def test_the_campaign_form_sends_only_with_the_previews_code_and_drops_it_on_any_change(self):
+		script = self._file("Marketing Campaign", ".js")
+		for method in ("campaign_preview", "campaign_send", "campaign_schedule", "campaign_back_to_draft"):
+			self.assertIn(f"'{method}'", script)
+		self.assertIn("confirm: p.confirm", script)
+		self.assertIn("on('dirty'", script)
+
+	def test_the_import_previews_with_a_dry_run_and_only_a_manager_opens_it(self):
+		script = self._file("Marketing Import", ".js")
+		self.assertIn("ffl_core.api.marketing.import_contacts", script)
+		self.assertIn("dry_run: dryRun ? 1 : 0", script)
+		roles = {p.role for p in frappe.get_meta("Marketing Import").permissions if p.read}
+		self.assertEqual(roles, {"Sales Manager", "System Manager"})
+
+	def test_the_import_form_keeps_neither_the_consent_answer_nor_the_tags(self):
+		"""Saved with the file, they would be the next import's answer before anyone gave one."""
+		form = frappe.get_single("Marketing Import")
+		form.update({"agreed": "Yes, in store", "tags": "gun-show"})
+		form.save()
+		stored = frappe.get_single("Marketing Import")
+		self.assertEqual(stored.agreed, "No")
+		self.assertFalse(stored.get("tags"))
+
+	def test_the_import_form_lets_go_of_the_list_once_it_is_imported(self):
+		from ffl_core.ffl_core.doctype.marketing_import.marketing_import import forget_file
+
+		file = frappe.get_doc({"doctype": "File", "file_name": "show-list.csv", "is_private": 1, "content": "email\na@example.com\n",
+			"attached_to_doctype": "Marketing Import", "attached_to_name": "Marketing Import"}).insert()
+		frappe.db.set_single_value("Marketing Import", "csv_file", file.file_url)
+		self.assertEqual(forget_file(), {"removed": 1})
+		self.assertFalse(frappe.db.exists("File", file.name))
+		self.assertFalse(frappe.db.get_single_value("Marketing Import", "csv_file"))
+		self.assertEqual(forget_file(), {"removed": 0})
+
 	def test_the_filters_the_list_offers(self):
 		meta = frappe.get_meta(CONTACT)
 		for fieldname in ("status", "source", "customer"):
@@ -248,9 +288,11 @@ class TestWiring(MarketingTestCase):
 	def test_the_sidebar_link_follows_the_module_switch(self):
 		from ffl_core.setup import gunshop_sidebar
 
-		self.assertNotIn("Marketing Contact", gunshop_sidebar.integrations_off())
+		lists = {"Marketing Contact", "Marketing Template", "Marketing Campaign"}
+		self.assertFalse(lists & gunshop_sidebar.integrations_off())
 		self.set_single("Marketing Settings", "enabled", 0)
-		self.assertIn("Marketing Contact", gunshop_sidebar.integrations_off())
+		self.assertLessEqual(lists, gunshop_sidebar.integrations_off())
+		self.assertNotIn("Marketing Settings", gunshop_sidebar.integrations_off(), "where marketing is switched back on")
 		self.assertIn("ffl_core.setup.gunshop_sidebar.on_settings_update",
 			frappe.get_hooks("doc_events")["Marketing Settings"]["on_update"])
 
@@ -263,3 +305,112 @@ class TestWiring(MarketingTestCase):
 		self.assertIn("Marketing Settings", links)
 		self.assertTrue(frappe.db.exists("Workspace Link", {"parent": "Settings", "link_to": "Marketing Settings"}),
 			"the migrate or the patch put it on a site that already had the workspace")
+
+
+class TestTagFilter(MarketingTestCase):
+	"""The contact list's tag sidebar and filter: exact tags, never a part of a longer one."""
+
+	def test_a_tag_is_matched_exactly_never_inside_a_longer_one(self):
+		gun, gunsmith = _contact(), _contact()
+		tags.add(gun, "mkt-gun")
+		tags.add(gunsmith, "mkt-gunsmith")
+		self.assertEqual(api.tagged("mkt-gun"), {"tag": "mkt-gun", "contacts": [gun], "truncated": False})
+		self.assertEqual(api.tagged("mkt-gunsmith")["contacts"], [gunsmith])
+		counts = {row["tag"]: row["contacts"] for row in api.tag_counts()}
+		self.assertEqual((counts["mkt-gun"], counts["mkt-gunsmith"]), (1, 1))
+		like = frappe.get_all(CONTACT, filters={"_user_tags": ("like", "%mkt-gun%")}, pluck="name")
+		self.assertIn(gunsmith, like, "the Desk's own tag filter is a substring match: the reason for these two")
+
+	def test_the_counts_are_most_used_first_and_count_every_status(self):
+		names = [_contact(), _contact(), _contact(UNSUBSCRIBED)]
+		for email in names:
+			tags.add(email, "mkt-many")
+		tags.add(names[0], "mkt-few")
+		rows = [row for row in api.tag_counts() if row["tag"] in ("mkt-many", "mkt-few")]
+		self.assertEqual(rows, [{"tag": "mkt-many", "contacts": 3}, {"tag": "mkt-few", "contacts": 1}])
+
+	def test_a_tag_that_is_not_a_slug_is_refused(self):
+		with self.assertRaises(frappe.ValidationError):
+			api.tagged("Gun Show")
+
+	def test_refused_while_marketing_is_off(self):
+		self.set_single("Marketing Settings", "enabled", 0)
+		for call in (api.tag_counts, lambda: api.tagged("mkt-gun")):
+			with self.assertRaises(frappe.ValidationError):
+				call()
+
+
+class TestBulkTags(MarketingTestCase):
+	def test_tags_go_on_and_come_off_several_contacts_and_the_counts_say_how_many(self):
+		a, b = _contact(), _contact()
+		tags.add(a, "mkt-old")
+		out = api.tag_contacts([a, b], add="mkt-new,mkt-other", remove=["mkt-old"])
+		self.assertEqual(out, {"contacts": 2, "added": {"mkt-new": 2, "mkt-other": 2}, "removed": {"mkt-old": 1}})
+		self.assertEqual(tags.of(a), ["mkt-new", "mkt-other"])
+		self.assertEqual(tags.of(b), ["mkt-new", "mkt-other"])
+		self.assertEqual(api.tag_contacts(frappe.as_json([a]), add="mkt-new")["added"], {"mkt-new": 0})
+
+	def test_all_or_nothing_a_bad_tag_or_an_unknown_contact_changes_nobody(self):
+		a = _contact()
+		with self.assertRaises(frappe.ValidationError):
+			api.tag_contacts([a], add=["mkt-ok", "Not A Tag"])
+		with self.assertRaises(frappe.DoesNotExistError):
+			api.tag_contacts([a, address("ui")], add="mkt-ok")
+		self.assertEqual(tags.of(a), [])
+
+	def test_a_limit_and_a_tag_are_required(self):
+		a = _contact()
+		with self.assertRaises(frappe.ValidationError):
+			api.tag_contacts([a])
+		with self.assertRaises(frappe.ValidationError):
+			api.tag_contacts([a], add="mkt-x", remove="mkt-x")
+		with self.assertRaises(frappe.ValidationError):
+			api.tag_contacts([], add="mkt-x")
+		with self.assertRaises(frappe.ValidationError):
+			api.tag_contacts([f"x{i}@example.org" for i in range(api.MAX_BULK + 1)], add="mkt-x")
+
+	def test_a_sales_user_cannot_tag(self):
+		user(CLERK, "Sales User")
+		a = _contact()
+		frappe.set_user(CLERK)
+		with self.assertRaises(frappe.PermissionError):
+			api.tag_contacts([a], add="mkt-x")
+		frappe.set_user("Administrator")
+		self.assertEqual(tags.of(a), [])
+
+
+class TestBulkUnsubscribe(MarketingTestCase):
+	def test_only_those_who_still_get_mail_change_and_each_is_logged_with_who(self):
+		user(CLERK, "Marketing User")
+		live, waiting, bounced = _contact(), _contact(NOT_SUBSCRIBED), _contact(BOUNCED)
+		frappe.set_user(CLERK)
+		out = api.unsubscribe_contacts([live, waiting, bounced], "Asked by phone")
+		frappe.set_user("Administrator")
+		self.assertEqual(out, {"unsubscribed": 2, "unchanged": 1})
+		self.assertEqual([status_of(e) for e in (live, waiting, bounced)], [UNSUBSCRIBED, UNSUBSCRIBED, BOUNCED])
+		for email in (live, waiting):
+			last = events_of(email)[-1]
+			self.assertEqual(last.kind, UNSUBSCRIBED)
+			self.assertIn("Asked by phone", last.detail)
+			self.assertIn(CLERK, last.detail)
+
+	def test_an_unknown_contact_refuses_the_whole_call(self):
+		live = _contact()
+		with self.assertRaises(frappe.DoesNotExistError):
+			api.unsubscribe_contacts([live, address("ui")])
+		self.assertEqual(status_of(live), SUBSCRIBED)
+
+	def test_a_sales_user_cannot_unsubscribe(self):
+		user(CLERK, "Sales User")
+		live = _contact()
+		frappe.set_user(CLERK)
+		with self.assertRaises(frappe.PermissionError):
+			api.unsubscribe_contacts([live])
+		frappe.set_user("Administrator")
+		self.assertEqual(status_of(live), SUBSCRIBED)
+
+	def test_the_bulk_actions_are_post_only_and_the_reads_get_only(self):
+		for fn in (api.tag_contacts, api.unsubscribe_contacts):
+			self.assertEqual(frappe.allowed_http_methods_for_whitelisted_func[fn], ["POST"])
+		for fn in (api.tag_counts, api.tagged):
+			self.assertEqual(frappe.allowed_http_methods_for_whitelisted_func[fn], ["GET"])

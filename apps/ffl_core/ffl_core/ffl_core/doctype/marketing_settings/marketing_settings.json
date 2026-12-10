@@ -4,8 +4,13 @@
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
+  "overview_html",
   "enabled",
   "auto_subscribe_customers",
+  "section_automations",
+  "automations_html",
+  "review_url",
+  "automations",
   "section_sending",
   "email_account",
   "reply_to",
@@ -14,21 +19,51 @@
   "track_clicks",
   "section_feedback",
   "sns_topic_arn",
-  "section_automations",
-  "automations"
+  "sns_confirmed_at",
+  "sns_confirmed_topic"
  ],
  "fields": [
+  {
+   "fieldname": "overview_html",
+   "fieldtype": "HTML",
+   "label": "Overview"
+  },
   {
    "default": "0",
    "fieldname": "enabled",
    "fieldtype": "Check",
-   "label": "Enabled"
+   "label": "Enabled",
+   "hidden": 1
   },
   {
    "default": "0",
    "fieldname": "auto_subscribe_customers",
    "fieldtype": "Check",
-   "label": "Subscribe store customers"
+   "label": "Subscribe store customers",
+   "hidden": 1
+  },
+  {
+   "fieldname": "section_automations",
+   "fieldtype": "Section Break",
+   "label": "Automatic emails"
+  },
+  {
+   "fieldname": "automations_html",
+   "fieldtype": "HTML",
+   "label": "Automatic emails"
+  },
+  {
+   "fieldname": "review_url",
+   "fieldtype": "Data",
+   "options": "URL",
+   "label": "Review link"
+  },
+  {
+   "fieldname": "automations",
+   "fieldtype": "Table",
+   "label": "Automations",
+   "options": "Marketing Automation",
+   "hidden": 1
   },
   {
    "fieldname": "section_sending",
@@ -74,20 +109,22 @@
    "label": "SNS topic ARN"
   },
   {
-   "fieldname": "section_automations",
-   "fieldtype": "Section Break",
-   "label": "Automations"
+   "fieldname": "sns_confirmed_at",
+   "fieldtype": "Datetime",
+   "label": "Last verified message",
+   "read_only": 1
   },
   {
-   "fieldname": "automations",
-   "fieldtype": "Table",
-   "label": "Automations",
-   "options": "Marketing Automation"
+   "fieldname": "sns_confirmed_topic",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "label": "Verified topic",
+   "read_only": 1
   }
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-11-13 12:00:00.000000",
+ "modified": "2026-12-09 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "FFL Core",
  "name": "Marketing Settings",

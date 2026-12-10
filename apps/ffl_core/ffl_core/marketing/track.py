@@ -1,7 +1,8 @@
 """Open and click tracking for marketing mail (Guest endpoints).
 
 A mail template asks for tracking explicitly: ``{{ track(url) }}`` for a link (the mailer passes
-``track``), and the shell adds the open pixel. Nothing rewrites a mail's HTML. Both follow Marketing
+``track``), and the shell adds the open pixel. Nothing rewrites a mail's HTML. ``track`` is also where a
+campaign's ``utm_*`` parameters are added to a link (:func:`with_utm`), whether or not clicks are tracked. Both follow Marketing
 Settings › Track opens / Track clicks when the mail is built; the endpoints keep answering for mail
 already sent, and record only while their switch is on.
 
@@ -20,7 +21,7 @@ import base64
 import hashlib
 import re
 from collections.abc import Callable
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 import frappe
 from frappe.rate_limiter import rate_limit
@@ -68,10 +69,27 @@ def click_url(url: str, email: str, campaign: str) -> str:
 	return site_url(CLICK_PATH) + "?" + urlencode({"u": url, "c": campaign, "t": contact_token(email), "s": sign(CLICK, url)})
 
 
-def tracker(email: str, campaign: str, *, clicks: bool) -> Callable[[str], str]:
-	"""``track(url)`` for a template: the tracked link when *clicks* and *url* is a web address, else *url*."""
+def with_utm(url: str, utm: dict[str, str]) -> str:
+	"""*url* with each of *utm*'s parameters it does not already carry, before its fragment. What is
+	already in *url* is left exactly as written."""
+	base, hash_, fragment = url.partition("#")
+	have = {key for key, _value in parse_qsl(urlsplit(base).query, keep_blank_values=True)}
+	extra = urlencode([(key, value) for key, value in utm.items() if value and key not in have])
+	if not extra:
+		return url
+	joiner = "" if base.endswith(("?", "&")) else ("&" if "?" in base else "?")
+	return f"{base}{joiner}{extra}{hash_}{fragment}"
+
+
+def tracker(email: str, campaign: str, *, clicks: bool, utm: dict[str, str] | None = None) -> Callable[[str], str]:
+	"""``track(url)`` for a template: *url* with *utm*'s parameters, as a tracked link when *clicks*. A
+	*url* that is not a web address is returned as it is."""
 	def track(url) -> str:
 		url = str(url or "")
+		if not is_web_url(url):
+			return url
+		if utm:
+			url = with_utm(url, utm)
 		return click_url(url, email, campaign) if clicks and is_web_url(url) else url
 	return track
 
