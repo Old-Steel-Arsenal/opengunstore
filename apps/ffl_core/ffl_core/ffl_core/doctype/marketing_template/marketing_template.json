@@ -13,7 +13,6 @@
   "body",
   "checks",
   "variables_list",
-  "column_break_preview",
   "preview",
   "section_sample",
   "sample"
@@ -60,10 +59,6 @@
    "label": "Variables"
   },
   {
-   "fieldname": "column_break_preview",
-   "fieldtype": "Column Break"
-  },
-  {
    "fieldname": "preview",
    "fieldtype": "HTML",
    "label": "Preview"
@@ -83,7 +78,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-09 13:00:00.000000",
+ "modified": "2026-12-10 20:00:00.000000",
  "modified_by": "Administrator",
  "module": "FFL Core",
  "name": "Marketing Template",
