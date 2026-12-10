@@ -149,6 +149,10 @@ class ArrivalsTestCase(CampaignTestCase):
 	def setUp(self):
 		super().setUp()
 		set_mode(automations.LIVE)
+		# Whatever this site itself holds is out of the way (and back when the test is rolled back): its
+		# own list, and its own contacts on the new-arrivals list.
+		frappe.db.delete(arrivals.ARRIVAL)
+		frappe.db.delete("Tag Link", {"document_type": "Marketing Contact", "tag": "new-arrivals"})
 		self.site = Website()
 		answering = patch("ffl_woo_sync.woocommerce.client.WooCommerceClient.from_settings", return_value=self.site)
 		answering.start()

@@ -2430,6 +2430,18 @@
             "type": "string",
             "description": "UTM campaign"
           },
+          "content": {
+            "type": "string",
+            "description": "Content kind"
+          },
+          "direct_links": {
+            "type": "integer",
+            "enum": [
+              0,
+              1
+            ],
+            "description": "Direct links"
+          },
           "sent_subject": {
             "type": "string",
             "description": "Subject"
@@ -2580,6 +2592,83 @@
           "contact",
           "kind",
           "occurred_at"
+        ]
+      },
+      "Marketing_New_Arrival": {
+        "type": "object",
+        "description": "Custom DocType (ffl_core); CRUD via /api/resource/Marketing%20New%20Arrival — see docs/api/frappe-rest.md.",
+        "properties": {
+          "web_product_id": {
+            "type": "string",
+            "description": "Website product ID"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "Waiting",
+              "Sent",
+              "Dropped",
+              "Cleared"
+            ],
+            "description": "Status"
+          },
+          "listed_at": {
+            "type": "string",
+            "description": "Listed"
+          },
+          "sku": {
+            "type": "string",
+            "description": "SKU"
+          },
+          "event_id": {
+            "type": "string",
+            "description": "Website event"
+          },
+          "state": {
+            "type": "string",
+            "description": "State"
+          },
+          "title": {
+            "type": "string",
+            "description": "Name"
+          },
+          "price_label": {
+            "type": "string",
+            "description": "Price shown"
+          },
+          "sort_price": {
+            "type": "string",
+            "description": "Advertised price"
+          },
+          "url": {
+            "type": "string",
+            "description": "Page"
+          },
+          "image": {
+            "type": "string",
+            "description": "Image"
+          },
+          "hubs": {
+            "type": "string",
+            "description": "Models"
+          },
+          "checked_at": {
+            "type": "string",
+            "description": "Checked with the website"
+          },
+          "campaign": {
+            "type": "string",
+            "description": "Campaign (Link: Marketing Campaign)"
+          },
+          "closed_at": {
+            "type": "string",
+            "description": "Left the list"
+          }
+        },
+        "required": [
+          "web_product_id",
+          "status",
+          "listed_at"
         ]
       },
       "Marketing_Request": {
@@ -14266,6 +14355,175 @@
             }
           }
         }
+      }
+    },
+    "/api/method/ffl_core.api.marketing_arrivals.clear": {
+      "post": {
+        "tags": [
+          "ffl_core"
+        ],
+        "summary": "Take every waiting product off New arrivals, so that no campaign announces it.",
+        "description": "The products stay on the website; one the website lists again later waits again. A draft campaign\nmade from them can no longer be sent.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing_arrivals.py:157`",
+        "operationId": "ffl_core.api.marketing_arrivals.clear",
+        "responses": {
+          "200": {
+            "description": "{cleared: how many products were taken off}.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/FrappeError"
+          }
+        }
+      }
+    },
+    "/api/method/ffl_core.api.marketing_arrivals.create_campaign": {
+      "post": {
+        "tags": [
+          "ffl_core"
+        ],
+        "summary": "Make a draft Marketing Campaign that announces these products. Sends nothing.",
+        "description": "The draft shows each product as the website shows it at this moment (name, picture, the price the\nwebsite may show), goes to the subscribed contacts tagged new-arrivals, and can only be sent now,\nnot scheduled. Sending it (``marketing_campaigns.campaign_send``) is refused when a product was\nsold, unpublished or changed since, or the website does not answer; a sent campaign takes its\nproducts off New arrivals. Refused while the New arrivals email is Off, when the website does not\nanswer or refuses the coupon, and when a product is not waiting or cannot be announced. While the\nemail is in Dry run the draft is made, cannot be sent, and a would send event is logged for\neveryone it would reach.\n\n**Auth (derived from code):** Roles: Marketing User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing_arrivals.py:131`",
+        "operationId": "ffl_core.api.marketing_arrivals.create_campaign",
+        "responses": {
+          "200": {
+            "description": "{campaign: the new campaign's key, status: \"Draft\", mode: Dry run or Live}.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/FrappeError"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "product_ids": {
+                    "description": "1 to 8 website product ids from ``overview`` whose state is listable (a list, or its JSON)."
+                  },
+                  "coupon": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "A coupon code of the website to feature, or empty."
+                  }
+                },
+                "required": [
+                  "product_ids"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/method/ffl_core.api.marketing_arrivals.overview": {
+      "get": {
+        "tags": [
+          "ffl_core"
+        ],
+        "summary": "The New arrivals page: the products that wait, as the website shows each of them right now.",
+        "description": "Asks the website about every waiting product (and about the coupon, when one is named) and keeps\nits answer. When the website does not answer, or answers only in part, the products come back as\nit last showed them, with answered false. Changes nothing else and sends nothing.\n\nOnly products listed since the New arrivals email was last switched (Marketing Settings ›\nAutomatic emails) wait here, and only while that email is in Dry run or Live: with mode Off the\nlist is empty.\n\n**Auth (derived from code):** Roles: Marketing User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing_arrivals.py:44`",
+        "operationId": "ffl_core.api.marketing_arrivals.overview",
+        "responses": {
+          "200": {
+            "description": "{mode: Off, Dry run or Live; since: when a listing started to count (null while Off); products: [{id, state, name, price_label, image, url, listed_at, models, no_coupon}, ...] first listed first, where state is listable (can be announced), out_of_stock, unpublished, dropship or missing (\"\" when the website was never asked), name and price_label are the website's (kept from its last answer for a product that can no longer be announced), models the names of its model pages, and no_coupon true when the coupon does not apply to it; picked: the ids offered as this email's products (the first max that can be announced); max: the most products one email shows; answered: false when the website did not answer; checked_at: when it last did (null when never); coupon: {code, label, minimum, expires} as the email would print it, or null; coupon_error: why the website refused the coupon, or null; cannot_send: why a campaign could not be sent right now (marketing mail not set up, bounces and complaints not connected, the email not Live), or null; can_create / can_clear: whether the caller may call create_campaign / clear}.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/FrappeError"
+          }
+        },
+        "parameters": [
+          {
+            "name": "coupon",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "description": "A coupon code of the website to feature in the email, or empty."
+          }
+        ]
+      }
+    },
+    "/api/method/ffl_core.api.marketing_arrivals.recipients": {
+      "get": {
+        "tags": [
+          "ffl_core"
+        ],
+        "summary": "Who a new-arrivals campaign of these products would mail if it were sent now.",
+        "description": "Counted from the website's last answer about the products (``overview`` asks); the website is\nnot asked again.\n\n**Auth (derived from code):** Roles: Marketing User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing_arrivals.py:104`",
+        "operationId": "ffl_core.api.marketing_arrivals.recipients",
+        "responses": {
+          "200": {
+            "description": "{recipients: everyone who would get one mail; list: the subscribed contacts tagged new-arrivals; alert_version: how many of the recipients would get the model alert version instead of the usual one; alert_only: how many of those are not on the list; models: [{model_key, label, people}, ...] the models among the products that someone watches, by name}.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/FrappeError"
+          }
+        },
+        "parameters": [
+          {
+            "name": "product_ids",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "(list | str)"
+            },
+            "description": "The website product ids picked for the email (a list, or its JSON). Empty for the products ``overview`` offers."
+          }
+        ]
       }
     },
     "/api/method/ffl_core.api.marketing_automations.overview": {
@@ -30450,7 +30708,7 @@
         "tags": [
           "ffl_woo_sync"
         ],
-        "summary": "Take the website's visitor events: a newsletter signup, an unsubscribe, a back-in-stock or model alert request.",
+        "summary": "Take the website's events: a newsletter signup, an unsubscribe, a back-in-stock or model alert request, a product listed.",
         "description": "Each event is processed on its own; one that fails leaves nothing behind and does not stop the\nrest. A repeated event id is answered as accepted again and processed only once. Nothing is\nemailed. The whole call is refused while Marketing Settings › Enabled is off, and the website\nsends the events again later.\n\n**Auth (derived from code):** Roles: Stock Manager / System Manager\n\nSource: `apps/ffl_woo_sync/ffl_woo_sync/woocommerce/client_api.py:547`",
         "operationId": "ffl_woo_sync.woocommerce.client_api.web_events",
         "responses": {
@@ -30480,7 +30738,7 @@
                 "type": "object",
                 "properties": {
                   "events": {
-                    "description": "A list (or its JSON) of at most 100 events, each ``{\"id\", \"type\", \"occurred_at\", \"data\"}``. Types: ``contact.subscribed`` (data: email, first_name, last_name, source, page_url, ip, tags, interests, coupon), ``contact.unsubscribed`` (data: email, status ``unsubscribed`` (the default), ``bounced`` or ``complained``, reason) and ``alert.requested`` (data: email, kind ``back_in_stock`` or ``model``, sku, product_id, product_name, url, model_key, model_label)."
+                    "description": "A list (or its JSON) of at most 100 events, each ``{\"id\", \"type\", \"occurred_at\", \"data\"}``. Types: ``contact.subscribed`` (data: email, first_name, last_name, source, page_url, ip, tags, interests, coupon), ``contact.unsubscribed`` (data: email, status ``unsubscribed`` (the default), ``bounced`` or ``complained``, reason), ``alert.requested`` (data: email, kind ``back_in_stock`` or ``model``, sku, product_id, product_name, url, model_key, model_label) and ``product.listed`` (data: product_id, sku; the product joins New arrivals, once per listing)."
                   }
                 },
                 "required": [

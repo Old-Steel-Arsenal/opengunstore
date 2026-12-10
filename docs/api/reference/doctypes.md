@@ -714,6 +714,8 @@ One send of a marketing email to an audience. Its key is on every event the send
 | `not_opened` | Data | Did not open campaign |  |  |
 | `variables` | Code | Variables |  | JSON |
 | `utm_campaign` | Data | UTM campaign |  |  |
+| `content` | Data | Content kind |  |  |
+| `direct_links` | Check | Direct links |  |  |
 | `sent_subject` | Data | Subject |  |  |
 | `sent_preheader` | Data | Preheader |  |  |
 | `sent_body` | Code | Body |  | Jinja |
@@ -758,6 +760,30 @@ What happened with a marketing contact: a consent, an unsubscribe, a request, a 
 | `campaign` | Data | Campaign |  |  |
 | `dedupe_key` | Data | Dedupe key |  |  |
 | `detail` | Small Text | Detail |  |  |
+
+## Marketing New Arrival
+
+app: `ffl_core` · module: FFL Core · roles: Marketing User, Sales Manager, System Manager
+
+A product listed on the website, waiting for a new-arrivals campaign, or the record of the campaign that announced it. Written by the system only.
+
+| field | type | label | reqd | options |
+|---|---|---|---|---|
+| `web_product_id` | Data | Website product ID | ✓ |  |
+| `status` | Select | Status | ✓ | Waiting, Sent, Dropped, Cleared |
+| `listed_at` | Datetime | Listed | ✓ |  |
+| `sku` | Data | SKU |  |  |
+| `event_id` | Data | Website event |  |  |
+| `state` | Data | State |  |  |
+| `title` | Data | Name |  |  |
+| `price_label` | Data | Price shown |  |  |
+| `sort_price` | Data | Advertised price |  |  |
+| `url` | Small Text | Page |  |  |
+| `image` | Small Text | Image |  |  |
+| `hubs` | Small Text | Models |  |  |
+| `checked_at` | Datetime | Checked with the website |  |  |
+| `campaign` | Link | Campaign |  | Marketing Campaign |
+| `closed_at` | Datetime | Left the list |  |  |
 
 ## Marketing Request
 
