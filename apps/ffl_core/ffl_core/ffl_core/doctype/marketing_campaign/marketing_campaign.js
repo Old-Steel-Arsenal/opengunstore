@@ -517,8 +517,9 @@
 			});
 			frm.add_custom_button(__('Resume'), function () { call(frm, 'campaign_resume', __('Sending')); });
 		} else if (doc.status === 'Sent' && staff && !frm.mkt_resend && frm.mkt_stats) {
+			// Offered only where opens were recorded: with none on file, "did not open" is not known.
 			var unopened = Math.max((frm.mkt_stats.sent || 0) - (frm.mkt_stats.opened || 0), 0);
-			if (unopened) {
+			if (unopened && frm.mkt_stats.opened) {
 				frm.add_custom_button(__('Draft a resend to {0} who did not open', [num(unopened)]), function () { draftResend(frm); });
 			}
 		}

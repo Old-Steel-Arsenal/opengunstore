@@ -336,7 +336,8 @@ def problem(doc) -> str | None:
 	asked = counted
 	if doc.not_opened:   # sent again: what that campaign announced, and only what it shows is checked
 		asked = counted = ids
-		announced = frappe.get_all(arrivals.ARRIVAL, filters={"campaign": doc.not_opened, "status": arrivals.SENT}, pluck="name")
+		announced = frappe.get_all(arrivals.ARRIVAL, filters={"campaign": announcer(doc.not_opened), "status": arrivals.SENT},
+			pluck="name")
 		left = [pid for pid in ids if str(pid) not in announced]
 	else:
 		waiting = [int(row.web_product_id) for row in arrivals.waiting()]
@@ -364,6 +365,17 @@ def problem(doc) -> str | None:
 		return _("The shop's address changed on the website since this campaign was made.") + " " + again
 	doc.flags.arrivals_answer = answer   # for started(), which follows in the same request
 	return None
+
+
+def announcer(campaign: str) -> str:
+	"""The campaign that announced what *campaign* shows: itself, or, for one sent again (and again),
+	the first of the line, the only one the products' rows name."""
+	for _step in range(20):   # a line of resends is a handful long; the bound only ends a loop in the data
+		earlier = frappe.db.get_value(campaigns.CAMPAIGN, campaign, "not_opened")
+		if not earlier or earlier == campaign:
+			break
+		campaign = earlier
+	return campaign
 
 
 def same(shown_card: dict, card: dict, slot: int) -> bool:

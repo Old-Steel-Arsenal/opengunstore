@@ -17,7 +17,8 @@ class MarketingCampaign(Document):
 
 	def validate(self):
 		from ffl_core.marketing import EVENT, campaigns, tags, templating
-		from ffl_core.marketing.contacts import SENT, plain_text
+		from ffl_core.marketing.contacts import OPENED, SENT, plain_text
+		from ffl_core.marketing.track import switches
 
 		before = self.get_doc_before_save()
 		if not before:
@@ -67,6 +68,14 @@ class MarketingCampaign(Document):
 		if (self.status or campaigns.DRAFT) == campaigns.DRAFT and self.not_opened:
 			if self.not_opened == self.key or not frappe.db.exists(EVENT, {"campaign": self.not_opened, "kind": SENT}):
 				frappe.throw(_("No mail was sent as campaign {0}.").format(escape_html(self.not_opened)))
+			# Who did not open a mail is known only where opens were recorded: with tracking off, and no
+			# open of that campaign on file, "did not open" would be everyone it was sent to.
+			# lazy: a campaign sent with tracking off and nobody opening after it was turned on still
+			# passes; upgrade path: keep on the campaign whether its mail carried the open pixel.
+			if (not self.flags.via_campaigns and not switches()["track_opens"]
+					and not frappe.db.exists(EVENT, {"campaign": self.not_opened, "kind": OPENED})):
+				frappe.throw(_("Opens of {0} were not recorded (Marketing Settings › Track opens is off), so who did "
+					"not open it is not known.").format(escape_html(self.not_opened)), title=_("Not saved"))
 
 	def _changed(self, before, field: str) -> bool:
 		old, new = before.get(field), self.get(field)

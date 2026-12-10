@@ -274,6 +274,7 @@ def campaign_save(campaign: str, template: str | None = None, variables: dict | 
 	    include_tags: Contacts with any of these tags (a list, or a comma-separated string).
 	    exclude_tags: Contacts with any of these tags are left out.
 	    not_opened: A campaign key: only contacts who were sent that campaign and did not open it.
+	        Refused when no open of that campaign is on file and opens are not being tracked.
 	    scheduled_at: When to send (ISO 8601; without an offset, the store's time). Empty for a
 	        campaign that is sent when it is confirmed.
 	    utm_campaign: The utm_campaign value on the mail's links. The campaign's key when empty.

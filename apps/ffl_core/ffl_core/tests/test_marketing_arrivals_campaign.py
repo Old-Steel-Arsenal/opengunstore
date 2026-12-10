@@ -504,6 +504,7 @@ class TestWhatLeavesTheList(_Arrivals):
 class TestSentAgain(_Arrivals):
 
 	def _again(self, first, **over):
+		self.set_single(SETTINGS, "track_opens", 1)   # who did not open is known only where opens are recorded
 		return frappe.get_doc({"doctype": CAMPAIGN, "key": f"{first.name}-again", "template": first.template,
 			"variables": _doc(first.name).variables, "include_tags": first.include_tags, "utm_campaign": first.utm_campaign,
 			"not_opened": first.name, **over}).insert()
@@ -521,6 +522,21 @@ class TestSentAgain(_Arrivals):
 		campaigns.tick()
 		self.assertEqual([len(queue_rows(email)) for email in emails], [2, 2])
 		self.assertEqual(waiting_ids(), [waits])
+		self.assertEqual(frappe.db.get_value(arrivals.ARRIVAL, str(pid), "campaign"), first.name)
+
+	def test_again_after_it_was_sent_again(self):
+		pid = self.list_product(name="Example Carbine")
+		emails = subscribers(2)
+		first = arrivals_campaign.draft([pid])
+		confirm_and_send(first)
+		campaigns.tick()
+		again = self._again(first)
+		confirm_and_send(again)
+		campaigns.tick()
+		third = self._again(again)   # the products' rows name the first campaign, not the one sent again
+		confirm_and_send(third)
+		campaigns.tick()
+		self.assertEqual([len(queue_rows(email)) for email in emails], [3, 3])
 		self.assertEqual(frappe.db.get_value(arrivals.ARRIVAL, str(pid), "campaign"), first.name)
 
 	def test_not_when_its_product_was_sold_meanwhile_or_was_never_in_that_campaign(self):

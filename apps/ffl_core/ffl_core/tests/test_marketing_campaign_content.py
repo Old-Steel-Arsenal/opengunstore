@@ -204,6 +204,7 @@ class TestWhereAKindComesFrom(_Content):
 
 	def test_a_campaign_sent_again_to_who_did_not_open_it_is_of_the_same_kind(self):
 		tag = slug("tag")
+		self.set_single(SETTINGS, "track_opens", 1)   # who did not open is known only where opens are recorded
 		first = with_origin(tag, content=KIND, direct_links=1)
 		audience(tag, 1)
 		confirm_and_send(first)

@@ -146,6 +146,20 @@ class TestAudienceAndPreview(CampaignTestCase):
 		with self.assertRaises(frappe.ValidationError):
 			make_campaign(tag=tag, not_opened=slug("never-sent"))
 
+	def test_not_opened_is_refused_where_opens_were_not_recorded(self):
+		tag, earlier = slug("tag"), slug("earlier")
+		email = audience(tag, 1)[0]
+		log_event(email, SENT, campaign=earlier, dedupe_key=f"sent:{earlier}:{email}")
+		self.set_single(SETTINGS, "track_opens", 0)
+		with self.assertRaises(frappe.ValidationError) as refused:   # everyone it was sent to "did not open" it
+			make_campaign(tag=tag, not_opened=earlier)
+		self.assertIn("were not recorded", str(refused.exception))
+		self.set_single(SETTINGS, "track_opens", 1)   # recorded from now on: nobody has opened it yet
+		self.assertEqual(campaigns.pending(make_campaign(tag=tag, not_opened=earlier), 10), [email])
+		self.set_single(SETTINGS, "track_opens", 0)   # switched off since, but its opens are on file
+		log_event(email, OPENED, campaign=earlier, dedupe_key=f"opened:{earlier}:{email}")
+		self.assertEqual(campaigns.pending(make_campaign(tag=tag, not_opened=earlier), 10), [])
+
 	def test_a_template_that_fails_with_this_campaigns_variables_is_not_previewed(self):
 		tag = slug("tag")
 		audience(tag, 1)
