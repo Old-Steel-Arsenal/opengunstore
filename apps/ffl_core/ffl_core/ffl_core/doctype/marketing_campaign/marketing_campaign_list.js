@@ -79,13 +79,16 @@
 			+ '.mkt-meter span{display:block;height:100%;background:var(--blue-500)}'
 			+ '.mkt-dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--red-500);margin-right:6px;vertical-align:middle}'
 			// A Desk list is as wide as its content and scrolls sideways under its right side when that is wider than
-			// the window. Desk also keeps the left at 80% of the row, which with the numbers on the right always
-			// overflows, so here the left gives way; one long key may not widen the list either; and below the width
-			// at which the numbers fit beside the columns they are left out.
+			// the window: every column takes the width of the widest one. Desk also keeps the left at 80% of the row,
+			// which with the numbers on the right always overflows, so here the left gives way. Where the numbers
+			// show, the four columns are capped at what is left beside them (806px = app sidebar, page padding, the
+			// right side and the gaps between the columns); in a narrower window the numbers are left out.
 			+ 'body[data-route^="List/Marketing Campaign"] .frappe-list .list-row-head .level-left,'
 			+ 'body[data-route^="List/Marketing Campaign"] .frappe-list .list-row .level-left{min-width:0}'
-			+ 'body[data-route^="List/Marketing Campaign"] .frappe-list .list-row-col.list-subject{max-width:260px}'
-			+ '@media (max-width:1339px){.frappe-list .list-row .list-row-activity > .mkt-numbers{display:none}}'
+			// (the selector is Desk's own for a column's 400px cap, so that this cap is the one that counts)
+			+ '@media (min-width:1366px){body[data-route^="List/Marketing Campaign"] .layout-main-section-wrapper:not(.disable-scrolling)'
+			+ ' .frappe-list .result-container .result .level-left .list-row-col{max-width:calc((100vw - 806px) / 4)}}'
+			+ '@media (max-width:1365px){.frappe-list .list-row .list-row-activity > .mkt-numbers{display:none}}'
 			+ '</style>').appendTo(document.head);
 	}
 
