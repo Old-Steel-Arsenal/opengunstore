@@ -1,6 +1,6 @@
-// Marketing Template: the email as it would arrive, beside the source, redrawn as the source changes
+// Marketing Template: the email as it would arrive, under the source, redrawn as the source changes
 // (ffl_core.api.marketing_campaigns.template_preview renders unsaved text and lists what is wrong instead
-// of refusing); a Desktop / Phone width; the names a template can use; and Send test to me for a manager.
+// of refusing) at the width it is read at, Desktop or Phone; the names a template can use; and Send test to me for a manager.
 (function () {
 	'use strict';
 
@@ -8,6 +8,7 @@
 	var MANAGER_ROLES = ['Sales Manager', 'System Manager'];
 	var ALWAYS = ['contact.first_name', 'contact.last_name', 'contact.email', 'brand.name', 'track(url)'];
 	var PHONE = 375;
+	var DESKTOP = 640;   // the email shell's 600px column and its 16px side padding
 	var WAIT = 500;   // ms of quiet typing before the preview is drawn again
 	var esc = function (value) { return frappe.utils.escape_html(String(value == null ? '' : value)); };
 
@@ -47,13 +48,11 @@
 	function drawFrame(frm) {
 		var $w = frm.get_field('preview').$wrapper;
 		if (!$w.find('.mkt-frame').length) {
-			// Desk's own label over the frame and the width buttons under it, so the frame starts where the first
-			// field's box does (beside the label the buttons pushed it 10px down).
 			$w.html('<div class="control-label">' + esc(__('Preview')) + '</div>'
 				+ '<div class="mkt-frame-wrap"><iframe class="mkt-frame" title="' + esc(__('Preview')) + '"'
 				+ ' sandbox="allow-same-origin"></iframe></div>'
 				+ '<div class="mkt-preview-foot"><div class="btn-group btn-group-sm" role="group">'
-				+ '<button type="button" class="btn btn-default mkt-width" data-width="">' + esc(__('Desktop')) + '</button>'
+				+ '<button type="button" class="btn btn-default mkt-width" data-width="' + DESKTOP + '">' + esc(__('Desktop')) + '</button>'
 				+ '<button type="button" class="btn btn-default mkt-width" data-width="' + PHONE + '">' + esc(__('Phone')) + '</button>'
 				+ '</div></div>');
 			$w.on('click', '.mkt-width', function () {
@@ -67,12 +66,12 @@
 
 	function setWidth(frm) {
 		var $w = frm.get_field('preview').$wrapper;
-		var width = frm.mkt_width || '';
+		var width = frm.mkt_width || String(DESKTOP);
 		$w.find('.mkt-width').each(function () {
 			var on = $(this).attr('data-width') === width;
 			$(this).toggleClass('btn-primary', on).toggleClass('btn-default', !on).attr('aria-pressed', on ? 'true' : 'false');
 		});
-		$w.find('.mkt-frame').css('width', width ? width + 'px' : '100%');
+		$w.find('.mkt-frame').css('width', width + 'px');
 	}
 
 	function fitFrame($frame) {
@@ -142,7 +141,7 @@
 			+ '.mkt-problems{color:var(--text-on-red);margin:4px 0 12px;padding-left:18px}'
 			+ '.mkt-frame-wrap{background:var(--subtle-fg);border-radius:var(--border-radius-md);padding:12px;overflow:auto;margin-bottom:8px}'
 			+ '.mkt-preview-foot{display:flex;justify-content:flex-end;margin-bottom:16px}'
-			+ '.mkt-frame{display:block;margin:0 auto;border:0;background:#fff;min-height:400px;max-width:100%}'
+			+ '.mkt-frame{display:block;margin:0 auto;border:0;background:#fff;min-height:400px}'
 			+ '</style>').appendTo(document.head);
 	}
 
