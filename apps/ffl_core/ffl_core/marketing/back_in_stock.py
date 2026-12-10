@@ -11,7 +11,8 @@ Who gets one (each rule keeps someone from mail, none adds anyone):
 * the contact is ``Subscribed`` (``marketing`` mail): a ``Not Subscribed`` contact's request stays Open
   and is not looked at;
 * :data:`BATCH` per run, oldest request first; once per request, ever (``bis:<request>``). A live
-  mail makes the request ``Notified``; a dry run leaves it Open.
+  mail makes the request ``Notified``; a dry run leaves it Open. A request with no page to link to
+  (no URL of its own, and no store address to build one from) is logged as skipped and not tried again.
 
 The mail names the product and links to its page; it shows no price (whether a price may be shown is
 the website's call).
@@ -22,7 +23,7 @@ import frappe
 from frappe.utils import now_datetime
 
 from ffl_core.marketing import CONTACT, EVENT, REQUEST, automations, mailer, templating
-from ffl_core.marketing.contacts import SENT, SUBSCRIBED
+from ffl_core.marketing.contacts import SENT, SKIPPED, SUBSCRIBED, event_detail, log_event
 from ffl_core.marketing.requests import BACK_IN_STOCK, NOTIFIED, OPEN
 from ffl_core.marketing.track import is_web_url
 
@@ -110,6 +111,11 @@ def notify(name: str) -> str:
 		return "not_in_stock"
 	url = product_url(row)
 	if not url:
+		# On the log, so the next run looks past this request instead of trying it first every time.
+		dry = automations.active_mode(KEY) == automations.DRY_RUN
+		campaign = f"{automations.DRY}{dedupe(row.name)}" if dry else dedupe(row.name)
+		log_event(row.contact, SKIPPED, mail=KEY, campaign=campaign, dedupe_key=f"skipped:{campaign}:{row.contact}",
+			detail=event_detail(reason="no_link"))
 		return "no_link"
 	name_ = row.label or (frappe.db.get_value("Item", row.item, "item_name") if row.item else "") or "product"
 	key = dedupe(row.name)

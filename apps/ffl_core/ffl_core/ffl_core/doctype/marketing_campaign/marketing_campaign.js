@@ -343,7 +343,9 @@
 			frappe.call({ method: API + 'campaign_test', args: { campaign: frm.doc.name }, freeze: true }).then(function (r) {
 				var out = r.message || {};
 				if (out.queued) frappe.show_alert({ message: __('Test sent to {0}', [esc(out.email)]), indicator: 'green' });
-				else frappe.msgprint(__('No test was sent: {0} is {1}.', [esc(out.email), esc(__(out.status))]));
+				else frappe.msgprint(['Unsubscribed', 'Bounced', 'Complained'].indexOf(out.status) !== -1
+					? __('No test was sent: {0} is {1}.', [esc(out.email), esc(__(out.status))])
+					: __('No test was sent: the mail queue holds an unsubscribe for {0} (Email Unsubscribe).', [esc(out.email)]));
 			});
 		};
 		if (frm.is_dirty() || frm.is_new()) frm.save().then(go);
@@ -469,9 +471,7 @@
 				});
 			} else if (doc.status === 'Cancelled') {
 				if (!doc.started_at) { $r.html(footer(frm)); return; }
-				frappe.call({ method: API + 'campaign_audience', type: 'GET', args: { campaign: doc.name },
-					error: function () { drawProgress(frm, stats, 0); } })
-					.then(function (a) { if (a && a.message) drawProgress(frm, stats, a.message.recipients); });
+				drawProgress(frm, stats, doc.cancelled_remaining || 0);   // counted when it was cancelled
 			} else {
 				drawProgress(frm, stats);
 				drawButtons(frm);
@@ -517,9 +517,9 @@
 			});
 			frm.add_custom_button(__('Resume'), function () { call(frm, 'campaign_resume', __('Sending')); });
 		} else if (doc.status === 'Sent' && staff && !frm.mkt_resend && frm.mkt_stats) {
-			// Offered only where opens were recorded: with none on file, "did not open" is not known.
+			// Offered only where opens were recorded: without that, "did not open" is not known.
 			var unopened = Math.max((frm.mkt_stats.sent || 0) - (frm.mkt_stats.opened || 0), 0);
-			if (unopened && frm.mkt_stats.opened) {
+			if (unopened && (Number(doc.opens_tracked) || frm.mkt_stats.opened)) {
 				frm.add_custom_button(__('Draft a resend to {0} who did not open', [num(unopened)]), function () { draftResend(frm); });
 			}
 		}

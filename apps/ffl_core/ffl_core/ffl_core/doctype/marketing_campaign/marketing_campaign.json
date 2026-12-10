@@ -35,7 +35,9 @@
   "finished_at",
   "last_error",
   "content",
-  "direct_links"
+  "direct_links",
+  "opens_tracked",
+  "cancelled_remaining"
  ],
  "fields": [
   {
@@ -222,11 +224,28 @@
    "hidden": 1,
    "read_only": 1,
    "description": "This campaign's links go straight to their address, whatever Track clicks says. Set when the campaign is made."
+  },
+  {
+   "default": "0",
+   "fieldname": "opens_tracked",
+   "fieldtype": "Check",
+   "hidden": 1,
+   "label": "Opens tracked",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "cancelled_remaining",
+   "fieldtype": "Int",
+   "hidden": 1,
+   "label": "Cancelled remaining",
+   "read_only": 1,
+   "no_copy": 1
   }
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-09 20:00:00.000000",
+ "modified": "2026-12-10 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "FFL Core",
  "name": "Marketing Campaign",

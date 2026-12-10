@@ -64,6 +64,7 @@ from ffl_core.marketing.contacts import (
 )
 from ffl_core.marketing.providers.ses import feedback_problem
 from ffl_core.marketing.signing import sign
+from ffl_core.marketing.track import switches
 from ffl_core.utils import commit
 
 CAMPAIGN = "Marketing Campaign"
@@ -80,7 +81,7 @@ CONTENT_FIELDS = ("template", "variables", "all_subscribed", "include_tags", "ex
 ORIGIN_FIELDS = ("content", "direct_links")
 # What only this module sets.
 SYSTEM_FIELDS = ("status", "sent_subject", "sent_preheader", "sent_body", "confirmed_by", "started_at", "finished_at",
-	"last_error")
+	"last_error", "opens_tracked", "cancelled_remaining")
 BATCH = 500   # recipients per campaign per tick: one flush of Frappe's queue
 CHUNK = 50    # recipients per transaction: a pause, or an unsubscribe of one of them, waits at most this long
 MAX_CONSECUTIVE_ERRORS = 5
@@ -366,7 +367,13 @@ def send(name: str, confirm: str):
 	if frappe.db.get_value(CAMPAIGN, name, "scheduled_at"):
 		frappe.throw(_("This campaign has a send time. Schedule it, or clear the time and preview again."),
 			title=_("Not sent"))
-	return _confirm(name, confirm, SENDING, started_at=now_datetime())
+	return _confirm(name, confirm, SENDING, started_at=now_datetime(), opens_tracked=_opens_tracked())
+
+
+def _opens_tracked() -> int:
+	"""1 when mail built now carries the open pixel: kept on a campaign as it starts, so that "who did
+	not open it" is asked later only of a campaign whose opens were recorded."""
+	return cint(switches()["track_opens"])
 
 
 def schedule(name: str, confirm: str):
@@ -409,11 +416,13 @@ def back_to_draft(name: str):
 
 def cancel(name: str):
 	"""Give up a campaign: ``Cancelled``, for good. A ``Draft`` or ``Scheduled`` one, before anything
-	is queued; or a ``Paused`` one, for everyone not queued yet (``finished_at`` is set; mail already in
-	the queue still goes out, as with a pause). A ``Sending`` campaign is paused first."""
+	is queued; or a ``Paused`` one, for everyone not queued yet (``finished_at`` is set, and
+	``cancelled_remaining`` keeps how many that was; mail already in the queue still goes out, as with a
+	pause). A ``Sending`` campaign is paused first."""
 	doc = get(name, for_update=True)
 	_only_from(doc, DRAFT, SCHEDULED, PAUSED)
-	_set(doc, CANCELLED, **({"finished_at": now_datetime()} if doc.status == PAUSED else {}))
+	_set(doc, CANCELLED, **({"finished_at": now_datetime(), "cancelled_remaining": _count(doc, pending=True)}
+		if doc.status == PAUSED else {}))
 	return doc
 
 
@@ -533,7 +542,7 @@ def _push_chunk(name: str, size: int, report: dict, failed: list[str]) -> bool:
 	doc = frappe.get_doc(CAMPAIGN, name)
 	report["status"] = doc.status
 	if doc.status == SCHEDULED and doc.scheduled_at and get_datetime(doc.scheduled_at) <= now_datetime():
-		_set(doc, SENDING, started_at=now_datetime())
+		_set(doc, SENDING, started_at=now_datetime(), opens_tracked=_opens_tracked())
 		_started(doc)
 	if doc.status != SENDING:
 		return True

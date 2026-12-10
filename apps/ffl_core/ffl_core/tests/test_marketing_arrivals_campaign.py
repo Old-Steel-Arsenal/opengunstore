@@ -146,12 +146,13 @@ class TestDraft(_Arrivals):
 		self.site.coupon("OLD", expired=True)
 		local = datetime(2027, 1, 2, 7, 59, tzinfo=timezone.utc).astimezone(ZoneInfo(frappe.utils.get_system_timezone()))
 		self.assertEqual(_values(arrivals_campaign.draft([pid], " winter20 "))["coupon"],
-			{"code": "WINTER20", "label": "$20 off", "minimum": "100", "expires": arrivals_campaign.deadline(local)})
+			{"code": "WINTER20", "label": "$20 off", "minimum": "100", "expires": arrivals_campaign.deadline(local),
+				"excluded": False})
 		at = datetime(2027, 1, 1, 23, 59, tzinfo=ZoneInfo("America/Los_Angeles"))   # the moment above, where the store is
 		self.assertEqual(arrivals_campaign.deadline(at), "Friday, Jan 1 at 11:59pm PST")
 		self.assertEqual(arrivals_campaign.deadline(at.replace(month=7, day=4, hour=0, minute=5)), "Sunday, Jul 4 at 12:05am PDT")
 		self.assertEqual(_values(arrivals_campaign.draft([pid], "plain"))["coupon"],
-			{"code": "PLAIN", "label": "10% off", "minimum": "", "expires": ""})
+			{"code": "PLAIN", "label": "10% off", "minimum": "", "expires": "", "excluded": False})
 		self.assertIn("no coupon NOPE", self.refused(arrivals_campaign.draft, [pid], "nope"))
 		self.assertIn("OLD has expired", self.refused(arrivals_campaign.draft, [pid], "old"))
 
@@ -325,6 +326,19 @@ class TestWhatKeepsItFromBeingSent(_Arrivals):
 			self.assertIn("Changed on the website since this campaign was made: Example Carbine", self.send_refused(doc), what)
 			self.assert_nothing_sent(doc, emails, [pid])
 			arrivals.clear()
+
+	def test_the_mail_says_when_the_coupon_leaves_out_one_of_its_products(self):
+		one, two, other = self.list_product(), self.list_product(), self.list_product()
+		(email,) = subscribers(1)
+		self.site.coupon("WINTER20", label="$20 off", excluded=(other,))   # not one of the products shown
+		self.assertFalse(_values(arrivals_campaign.draft([one, two], "WINTER20"))["coupon"]["excluded"])
+		self.site.coupon("WINTER20", label="$20 off", excluded=(two,))
+		doc = arrivals_campaign.draft([one, two], "WINTER20")
+		self.assertTrue(_values(doc)["coupon"]["excluded"])
+		confirm_and_send(doc)
+		campaigns.tick()
+		(row,) = queue_rows(email)
+		self.assertIn("Not valid on every item above.", html_of(row.message))
 
 	def test_not_when_the_coupon_changed_or_ran_out(self):
 		pid = self.list_product()
@@ -503,8 +517,11 @@ class TestWhatLeavesTheList(_Arrivals):
 
 class TestSentAgain(_Arrivals):
 
-	def _again(self, first, **over):
+	def setUp(self):
+		super().setUp()
 		self.set_single(SETTINGS, "track_opens", 1)   # who did not open is known only where opens are recorded
+
+	def _again(self, first, **over):
 		return frappe.get_doc({"doctype": CAMPAIGN, "key": f"{first.name}-again", "template": first.template,
 			"variables": _doc(first.name).variables, "include_tags": first.include_tags, "utm_campaign": first.utm_campaign,
 			"not_opened": first.name, **over}).insert()

@@ -2469,6 +2469,18 @@
               1
             ],
             "description": "Direct links"
+          },
+          "opens_tracked": {
+            "type": "integer",
+            "enum": [
+              0,
+              1
+            ],
+            "description": "Opens tracked"
+          },
+          "cancelled_remaining": {
+            "type": "integer",
+            "description": "Cancelled remaining"
           }
         },
         "required": [
@@ -19388,6 +19400,36 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/method/ffl_core.ffl_core.doctype.marketing_import.marketing_import.forget_file": {
+      "post": {
+        "tags": [
+          "ffl_core"
+        ],
+        "summary": "Remove the list file from the Marketing Import form, once it has been imported.",
+        "description": "The file holds customers' email addresses and has no use after the import: every file attached to\nthe form is deleted and the form is left empty.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/ffl_core/doctype/marketing_import/marketing_import.py:16`",
+        "operationId": "ffl_core.ffl_core.doctype.marketing_import.marketing_import.forget_file",
+        "responses": {
+          "200": {
+            "description": "{\"removed\": how many files were deleted}.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/FrappeError"
           }
         }
       }

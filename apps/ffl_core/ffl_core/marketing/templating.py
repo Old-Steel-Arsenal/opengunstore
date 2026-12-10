@@ -49,6 +49,7 @@ SAMPLE_CONTACT = {"first_name": "Alex", "last_name": "Sample", "email": "alex.sa
 REFUSED_TAGS = ("script", "iframe", "object", "embed", "form", "link", "base")
 _NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,59}$")
 _FORBIDDEN_NODES = (nodes.Extends, nodes.Include, nodes.Import, nodes.FromImport, nodes.EvalContextModifier)
+_PADDING = ("ljust", "rjust", "center", "zfill", "expandtabs", "format", "format_map")   # str methods that take a width
 _TRACKED = "mkt-tracked:"   # what track() answers while a template is being checked
 _ENTITY = re.compile(r"&([A-Za-z][A-Za-z0-9]*);")
 _LAYOUT = re.compile(r"display\s*:\s*(?:inline-)?(flex|grid)\b", re.IGNORECASE)
@@ -81,10 +82,11 @@ class Rendered:
 
 
 class _Sandbox(ImmutableSandboxedEnvironment):
-	"""Jinja's sandbox, plus: ``*`` only between numbers and no ``**`` (``"x" * 10**9`` is a string the
-	size of the server's memory)."""
+	"""Jinja's sandbox, plus: ``*`` and ``%`` only between numbers, no ``**``, and no padding of a string
+	to a width (``"x" * 10**9``, ``"%999999999d" % 1`` and ``"x".ljust(999999999)`` are each a string the
+	size of the server's memory in one expression)."""
 
-	intercepted_binops = frozenset(("*", "**"))
+	intercepted_binops = frozenset(("*", "**", "%"))
 
 	def call_binop(self, context, operator, left, right):
 		numbers = isinstance(left, (int, float)) and isinstance(right, (int, float))
@@ -92,12 +94,27 @@ class _Sandbox(ImmutableSandboxedEnvironment):
 			raise SecurityError(f"{operator} is not available in a marketing template")
 		return super().call_binop(context, operator, left, right)
 
+	def wrap_str_format(self, value):   # Jinja hands out str.format before it asks is_safe_attribute
+		if super().wrap_str_format(value) is None:
+			return None
+
+		def refused(*args, **kwargs):   # "{:>999999999}".format("x")
+			raise SecurityError("format is not available in a marketing template")
+		return refused
+
+	def is_safe_attribute(self, obj, attr, value):
+		if isinstance(obj, str) and attr in _PADDING:
+			return False
+		return super().is_safe_attribute(obj, attr, value)
+
 
 @lru_cache(maxsize=2)
 def _env(autoescape: bool) -> _Sandbox:
 	env = _Sandbox(autoescape=autoescape, undefined=StrictUndefined)
 	env.globals.clear()        # range, dict, lipsum, cycler, joiner, namespace
 	env.filters.pop("safe")    # a contact's name printed unescaped
+	for name in ("center", "format", "indent"):   # a width, as the padding methods take
+		env.filters.pop(name)
 	return env
 
 

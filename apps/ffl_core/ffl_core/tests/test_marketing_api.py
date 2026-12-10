@@ -256,6 +256,17 @@ class TestDeskFiles(MarketingTestCase):
 		self.assertEqual(stored.agreed, "No")
 		self.assertFalse(stored.get("tags"))
 
+	def test_the_import_form_lets_go_of_the_list_once_it_is_imported(self):
+		from ffl_core.ffl_core.doctype.marketing_import.marketing_import import forget_file
+
+		file = frappe.get_doc({"doctype": "File", "file_name": "show-list.csv", "is_private": 1, "content": "email\na@example.com\n",
+			"attached_to_doctype": "Marketing Import", "attached_to_name": "Marketing Import"}).insert()
+		frappe.db.set_single_value("Marketing Import", "csv_file", file.file_url)
+		self.assertEqual(forget_file(), {"removed": 1})
+		self.assertFalse(frappe.db.exists("File", file.name))
+		self.assertFalse(frappe.db.get_single_value("Marketing Import", "csv_file"))
+		self.assertEqual(forget_file(), {"removed": 0})
+
 	def test_the_filters_the_list_offers(self):
 		meta = frappe.get_meta(CONTACT)
 		for fieldname in ("status", "source", "customer"):

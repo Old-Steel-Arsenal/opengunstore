@@ -487,6 +487,19 @@ class BackInStock(_Automations):
 		back_in_stock.due()
 		self.assertEqual(len(queue_rows(email)), 1)
 
+	def test_a_request_with_no_page_to_link_to_is_skipped_once_and_does_not_hold_up_the_rest(self):
+		stuck, fine = contact(SUBSCRIBED), contact(SUBSCRIBED)
+		request = make_request(stuck, product_id="608")
+		frappe.db.set_value(REQUEST, request, "url", None, update_modified=False)
+		make_request(fine, product_id="608")
+		self.for_sale.add("608")
+		with patch.object(back_in_stock, "product_url", side_effect=lambda row: row.url or ""), \
+				patch.object(back_in_stock, "BATCH", 1):
+			first, second = back_in_stock.due(), back_in_stock.due()
+		self.assertEqual((first, second), ({"no_link": 1}, {automations.QUEUED: 1}))
+		self.assertEqual((kinds(stuck).count("Skipped"), queue_rows(stuck), len(queue_rows(fine))), (1, [], 1))
+		self.assertEqual(frappe.db.get_value(REQUEST, request, "status"), OPEN)
+
 	def test_at_most_fifty_a_run_oldest_first(self):
 		self.for_sale.add("608")
 		emails = []

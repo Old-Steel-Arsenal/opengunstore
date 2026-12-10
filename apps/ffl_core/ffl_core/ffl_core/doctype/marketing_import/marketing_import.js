@@ -207,6 +207,11 @@
 			.then(function (r) {
 				var done = (r.message.created || 0) + (r.message.existing || 0);
 				frm.mkt_preview = null;
+				// The list has done its work: it is not kept on the form.
+				return frappe.call({ method: 'ffl_core.ffl_core.doctype.marketing_import.marketing_import.forget_file' })
+					.then(function () { return done; }, function () { return done; });
+			}).then(function (done) {
+				if (done === undefined) return;
 				frappe.set_route('List', 'Marketing Contact').then(function () {
 					frappe.show_alert({ message: __('{0} imported', [format_number(done, null, 0)]), indicator: 'green' });
 				});

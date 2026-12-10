@@ -84,6 +84,7 @@ BODY = """<table role="presentation" width="100%" cellpadding="0" cellspacing="0
 <p style="margin:0 0 6px 0;font-size:13px;color:#3a382f;">Use code</p>
 <p style="margin:0 0 10px 0;font-family:Courier,monospace;font-size:26px;line-height:1.1;font-weight:bold;letter-spacing:2px;color:#1c1c1c;">{{ coupon.code }}</p>
 {% if coupon.expires %}<p style="margin:0;font-size:13px;color:#6b6759;">Expires {{ coupon.expires }}</p>{% endif %}
+{% if coupon.excluded %}<p style="margin:6px 0 0 0;font-size:13px;color:#6b6759;">Not valid on every item above.</p>{% endif %}
 </td></tr></table>
 </td></tr>
 {% endif %}<tr><td align="center" style="padding:4px 8px 8px 8px;">
@@ -112,7 +113,8 @@ automation = automations.register(automations.Automation(
 		],
 		"total": 3, "more": 1, "counted": [101, 102, 103],
 		"shop_url": "https://example.com/shop/?orderby=date&utm_content=cta-shop-new-arrivals",
-		"coupon": {"code": "EXAMPLE20", "label": "$20 off", "minimum": "100", "expires": "Saturday, Dec 12 at 11:59pm PST"},
+		"coupon": {"code": "EXAMPLE20", "label": "$20 off", "minimum": "100", "expires": "Saturday, Dec 12 at 11:59pm PST",
+			"excluded": True},
 		"alert": None,
 	},
 ))
@@ -129,9 +131,10 @@ def tile(card: dict, slot: int, term: str = "tile") -> dict:
 		"url": with_utm(card["url"], {"utm_content": str(card["id"]), "utm_term": f"{term}{slot:02d}"})}
 
 
-def coupon_of(coupon: dict | None) -> dict | None:
+def coupon_of(coupon: dict | None, shown: list[int] | tuple = ()) -> dict | None:
 	"""The website's coupon as the template prints it: ``minimum`` is "" when there is none, ``expires``
-	the moment it stops working, in words, or ""."""
+	the moment it stops working, in words, or "", ``excluded`` True when it does not apply to one of the
+	products *shown* (their ids)."""
 	if not coupon:
 		return None
 	minimum, expires = flt(coupon["minimum"]), ""
@@ -140,7 +143,7 @@ def coupon_of(coupon: dict | None) -> dict | None:
 		# website's zone in its answer.
 		expires = deadline(get_datetime(coupon["expires_at"]).astimezone(ZoneInfo(get_system_timezone())))
 	return {"code": coupon["code"], "label": coupon["label"], "minimum": f"{minimum:,.0f}" if minimum > 0 else "",
-		"expires": expires}
+		"expires": expires, "excluded": bool(set(shown) & set(coupon["excluded_ids"]))}
 
 
 def deadline(at) -> str:
@@ -155,7 +158,7 @@ def values_of(universe: list[dict], listed: list[dict], answer: dict) -> dict:
 	return {"headline": HEADLINE, "cards": [tile(card, slot) for slot, card in enumerate(listed, start=1)],
 		"total": len(universe), "more": len(universe) - len(listed), "counted": [card["id"] for card in universe],
 		"shop_url": with_utm(answer["shop_url"], {"orderby": "date", "utm_content": CTA}),
-		"coupon": coupon_of(answer["coupon"]), "alert": None}
+		"coupon": coupon_of(answer["coupon"], [card["id"] for card in listed]), "alert": None}
 
 
 def pick(cards: list[dict], product_ids: list[int] | None = None) -> tuple[list[dict], list[dict]]:
@@ -359,7 +362,7 @@ def problem(doc) -> str | None:
 	changed = [card["id"] for slot, card in enumerate(cards, start=1) if not same(card, answer["cards"][card["id"]], slot)]
 	if changed:
 		return _("Changed on the website since this campaign was made: {0}.").format(names(changed)) + " " + again
-	if values.get("coupon") != coupon_of(answer["coupon"]):
+	if values.get("coupon") != coupon_of(answer["coupon"], ids):
 		return _("The coupon changed on the website since this campaign was made.") + " " + again
 	if values.get("shop_url") != with_utm(answer["shop_url"], {"orderby": "date", "utm_content": CTA}):
 		return _("The shop's address changed on the website since this campaign was made.") + " " + again

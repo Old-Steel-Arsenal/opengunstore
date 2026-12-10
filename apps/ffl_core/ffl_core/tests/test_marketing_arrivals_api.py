@@ -117,7 +117,7 @@ class TestOverview(ApiCase):
 		self.site.coupon("OLD", expired=True)
 		view = api.overview("winter20")
 		self.assertEqual((view["coupon"], view["coupon_error"]),
-			({"code": "WINTER20", "label": "$20 off", "minimum": "100", "expires": ""}, None))
+			({"code": "WINTER20", "label": "$20 off", "minimum": "100", "expires": "", "excluded": False}, None))
 		self.assertEqual([p["no_coupon"] for p in view["products"]], [False, True])
 		for code, said in (("nope", "The website has no coupon NOPE."), ("old", "The coupon OLD has expired.")):
 			view = api.overview(code)

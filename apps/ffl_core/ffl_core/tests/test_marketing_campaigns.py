@@ -156,6 +156,13 @@ class TestAudienceAndPreview(CampaignTestCase):
 		self.assertIn("were not recorded", str(refused.exception))
 		self.set_single(SETTINGS, "track_opens", 1)   # recorded from now on: nobody has opened it yet
 		self.assertEqual(campaigns.pending(make_campaign(tag=tag, not_opened=earlier), 10), [email])
+		sent = make_campaign(tag=tag)   # a campaign of this POS keeps whether its own mail was tracked
+		self.set_single(SETTINGS, "track_opens", 0)
+		confirm_and_send(sent)
+		campaigns.tick()
+		self.set_single(SETTINGS, "track_opens", 1)   # switched on after it went out: its opens were not recorded
+		with self.assertRaises(frappe.ValidationError):
+			make_campaign(tag=tag, not_opened=sent.name)
 		self.set_single(SETTINGS, "track_opens", 0)   # switched off since, but its opens are on file
 		log_event(email, OPENED, campaign=earlier, dedupe_key=f"opened:{earlier}:{email}")
 		self.assertEqual(campaigns.pending(make_campaign(tag=tag, not_opened=earlier), 10), [])
@@ -665,6 +672,9 @@ class TestSending(CampaignTestCase):
 		cancelled = _doc(doc.name)
 		self.assertEqual(cancelled.status, CANCELLED)
 		self.assertIsNotNone(cancelled.finished_at)
+		self.assertEqual(cancelled.cancelled_remaining, 3)
+		audience(self.tag, 2)   # two more join the tag afterwards: the campaign's number stays
+		self.assertEqual(_doc(doc.name).cancelled_remaining, 3)
 		for _run in range(2):
 			self.assertEqual(campaigns.tick()["campaigns"], {})
 		self.assertEqual([email for email in emails if events_of(email, SENT)], sent, "nobody new")

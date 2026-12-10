@@ -114,7 +114,9 @@
 				if (out.queued) {
 					frappe.show_alert({ message: __('Test sent to {0}', [esc(out.email)]), indicator: 'green' });
 				} else {
-					frappe.msgprint(__('No test was sent: {0} is {1}.', [esc(out.email), esc(__(out.status))]));
+					frappe.msgprint(['Unsubscribed', 'Bounced', 'Complained'].indexOf(out.status) !== -1
+					? __('No test was sent: {0} is {1}.', [esc(out.email), esc(__(out.status))])
+					: __('No test was sent: the mail queue holds an unsubscribe for {0} (Email Unsubscribe).', [esc(out.email)]));
 				}
 			});
 		};

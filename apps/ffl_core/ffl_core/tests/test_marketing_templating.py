@@ -38,11 +38,19 @@ class TestSandbox(MailTestCase):
 				self.assertEqual(len(found), 1, found)
 				self.assertIn("does not render", found[0])
 
+	def test_there_is_no_filter_that_pads_to_a_width(self):
+		for expression in ("'x'|center(99999999)", "'%099999999d'|format(1)", "'x'|indent(99999999)"):
+			with self.subTest(expression=expression):
+				found = _problems(f"<p>{{{{ {expression} }}}}</p>")
+				self.assertEqual(len(found), 1, found)
+				self.assertIn("No filter named", found[0])
+
 	def test_python_internals_are_refused(self):
 		for expression in ("''.__class__", "contact.__class__", "().__class__.__bases__", "track.__globals__",
 				"brand.__init__", "contact|attr('__class__')", "'{0.__class__}'.format(contact)",
 				"'%s' % contact.__class__", "contact.items.__self__.__class__", "brand.update({'name': 'x'})",
-				"'x' * 99999999", "2 ** 99999999", "[1] * 99999999"):
+				"'x' * 99999999", "2 ** 99999999", "[1] * 99999999", "'%099999999d' % 1", "'x'.ljust(99999999)",
+				"'x'.center(99999999)", "'x'.zfill(99999999)", "'{:>99999999}'.format('x')"):
 			with self.subTest(expression=expression):
 				found = _problems(f"<p>{{{{ {expression} }}}}</p>")
 				self.assertEqual(len(found), 1, found)

@@ -723,6 +723,8 @@ One send of a marketing email to an audience. Its key is on every event the send
 | `last_error` | Small Text | Last error |  |  |
 | `content` | Data | Content kind |  |  |
 | `direct_links` | Check | Direct links |  |  |
+| `opens_tracked` | Check | Opens tracked |  |  |
+| `cancelled_remaining` | Int | Cancelled remaining |  |  |
 
 ## Marketing Contact
 
