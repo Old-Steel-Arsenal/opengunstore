@@ -303,12 +303,124 @@ class Pos4473Recovery(FrappeTestCase):
 		_ensure_serial(ser, self.company)
 		inv = self._draft_invoice(ser, form_4473="Completed", nics="Proceed")
 		try:
+			self._seed_retail_disposition(inv, ser, fastbound_id="FB-RF-DONE")
 			with patch.object(recovery, "_probe_fastbound") as probe:
 				res = recovery.refresh_4473_status(inv)
 			self.assertEqual(res["state"], recovery.STATE_COMPLETED)
 			probe.assert_not_called()  # layer 1 short-circuits before any network
 		finally:
 			self._cleanup(inv, ser)
+
+	def test_refresh_does_not_call_flags_alone_completed(self):
+		"""Completed / Proceed on the order with a gun that has no disposition is
+		exactly what the submit gate refuses — the button must not say otherwise."""
+		from ffl_integrations.fastbound import pos_4473_recovery as recovery
+		ser = "RCV-RF-FLAGONLY"
+		_ensure_serial(ser, self.company)
+		inv = self._draft_invoice(ser, form_4473="Completed", nics="Proceed")
+		try:
+			with patch.object(recovery, "_probe_fastbound", return_value=([], None)) as probe:
+				res = recovery.refresh_4473_status(inv)
+			self.assertEqual(res["state"], recovery.STATE_NOT_READY)
+			self.assertEqual(res["missing"], [ser])
+			probe.assert_called_once()
+		finally:
+			self._cleanup(inv, ser)
+
+	# ------------------- backfill: a gun added after the 4473 webhook ran
+
+	def _seed_4473_log(self, inv: str, serials, *, form_id: str, fb_id: str = "FB-LATE",
+			nics: str = "Proceed", source: str = "FastBound",
+			customer: str = RECOVERY_CUSTOMER) -> str:
+		from ffl_core.ffl_core.doctype.form_4473_log.form_4473_log import record_4473
+		return record_4473(
+			form4473_id=form_id if source == "FastBound" else None,
+			pos_invoices=[inv], customer=customer, serials=list(serials),
+			nics_status=nics, source=source, fastbound_disposition_id=fb_id)
+
+	def _drop_4473_logs(self, inv: str) -> None:
+		# Form 4473 Log refuses on_trash, so delete the rows directly (committed).
+		frappe.db.delete("Form 4473 Log", {"pos_invoice": ("like", f"%{inv}%")})
+		frappe.db.commit()
+
+	def test_refresh_books_a_gun_added_after_the_4473_synced(self):
+		"""The webhook booked the first gun; the second was added to the cart a
+		minute later. Both are on the FastBound 4473 with NICS Proceed, so the
+		refresh books the second from that record, and the order can submit."""
+		from ffl_integrations.fastbound import pos_4473_recovery as recovery
+		ser_a, ser_b = "RCV-LATE-A", "RCV-LATE-B"
+		for s in (ser_a, ser_b):
+			_ensure_serial(s, self.company)
+		inv = self._draft_invoice(ser_a, ser_b, form_4473="Completed", nics="Proceed",
+			disposition_id="FB-LATE")
+		try:
+			self._seed_retail_disposition(inv, ser_a, fastbound_id="FB-LATE")
+			log = self._seed_4473_log(inv, [ser_a, ser_b], form_id="RCV-LATE-FORM")
+			with patch.object(recovery, "_probe_fastbound") as probe:
+				res = recovery.refresh_4473_status(inv)
+				again = recovery.refresh_4473_status(inv)
+			probe.assert_not_called()
+			self.assertEqual(res["state"], recovery.STATE_REPAIRED)
+			self.assertEqual(res["missing"], [])
+			self.assertEqual(again["state"], recovery.STATE_COMPLETED)
+			booked = frappe.get_all("FFL Disposition",
+				filters={"linked_pos_invoice": inv, "serial": ser_b},
+				fields=["fastbound_id", "manual_override", "docstatus", "nics_status"])
+			self.assertEqual(len(booked), 1, "booked once, not per click")
+			self.assertEqual(booked[0].fastbound_id, "FB-LATE")
+			self.assertEqual(booked[0].manual_override, 0)
+			self.assertEqual(booked[0].docstatus, 1)
+			comments = frappe.get_all("Comment", filters={
+				"reference_doctype": "POS Invoice", "reference_name": inv,
+				"comment_type": "Comment"}, pluck="content")
+			self.assertEqual(len(comments), 1)
+			self.assertIn(log, comments[0])
+			from ffl_core.compliance.firearm import require_4473_and_nics_for_firearm_sale
+			gate_doc = frappe.get_doc("POS Invoice", inv)
+			gate_doc.docstatus = 1
+			require_4473_and_nics_for_firearm_sale(gate_doc)
+		finally:
+			self._drop_4473_logs(inv)
+			self._cleanup(inv, ser_a, ser_b)
+
+	def test_refresh_backfills_only_from_a_matching_fastbound_proceed(self):
+		"""No disposition is booked from a 4473 that is not FastBound's, did not
+		proceed, belongs to another buyer, or does not list the gun."""
+		from ffl_integrations.fastbound import pos_4473_recovery as recovery
+		other = "_Test RCV4473 Other Buyer"
+		if not frappe.db.exists("Customer", other):
+			frappe.get_doc({
+				"doctype": "Customer", "customer_name": other,
+				"customer_group": "Individual", "territory": "All Territories",
+			}).insert(ignore_permissions=True)
+		ser_a, ser_b = "RCV-NOFILL-A", "RCV-NOFILL-B"
+		for s in (ser_a, ser_b):
+			_ensure_serial(s, self.company)
+		cases = {
+			"override": dict(source="Paper / override"),
+			"denied": dict(nics="Denied"),
+			"other buyer": dict(customer=other),
+			"gun not on the 4473": dict(serials=[ser_a]),
+			"no FastBound id": dict(fb_id=""),
+		}
+		for label, kw in cases.items():
+			with self.subTest(label):
+				inv = self._draft_invoice(ser_a, ser_b, form_4473="Completed", nics="Proceed")
+				try:
+					self._seed_retail_disposition(inv, ser_a, fastbound_id="FB-LATE")
+					serials = kw.pop("serials", [ser_a, ser_b])
+					self._seed_4473_log(inv, serials, form_id=f"RCV-NOFILL-{label}", **kw)
+					with patch.object(recovery, "_probe_fastbound", return_value=([], None)):
+						res = recovery.refresh_4473_status(inv)
+					self.assertEqual(res["missing"], [ser_b])
+					self.assertFalse(frappe.db.exists("FFL Disposition",
+						{"linked_pos_invoice": inv, "serial": ser_b}))
+				finally:
+					self._drop_4473_logs(inv)
+					self._cleanup(inv)
+		for s in (ser_a, ser_b):
+			frappe.db.delete("Serial No", {"name": s})
+		frappe.db.commit()
 
 	def test_refresh_reports_no_serials_before_a_4473_is_started(self):
 		"""A firearm sits in the cart but no serial has been picked yet: there is
