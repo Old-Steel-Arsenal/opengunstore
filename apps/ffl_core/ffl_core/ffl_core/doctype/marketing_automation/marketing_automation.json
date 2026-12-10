@@ -6,7 +6,8 @@
  "engine": "InnoDB",
  "field_order": [
   "key",
-  "mode"
+  "mode",
+  "since"
  ],
  "fields": [
   {
@@ -24,12 +25,19 @@
    "label": "Mode",
    "options": "Off\nDry run\nLive",
    "reqd": 1
+  },
+  {
+   "fieldname": "since",
+   "fieldtype": "Datetime",
+   "label": "Since",
+   "read_only": 1,
+   "no_copy": 1
   }
  ],
  "index_web_pages_for_search": 0,
  "istable": 1,
  "links": [],
- "modified": "2026-11-13 12:00:00.000000",
+ "modified": "2026-12-09 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "FFL Core",
  "name": "Marketing Automation",

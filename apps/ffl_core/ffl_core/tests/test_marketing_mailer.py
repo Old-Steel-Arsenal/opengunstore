@@ -1,6 +1,6 @@
 """The marketing mailer (ffl_core.marketing.mailer): who each category reaches, one mail per campaign and
 address, the claim rolled back with a mail that was not queued, the List-Unsubscribe headers on the queued
-row, Frappe's second gate, the shell and its escaping, the refusals, the test email endpoint, and the scan
+row, Frappe's second gate, queued mail taken back when its contact is suppressed, the shell and its escaping, the refusals, the test email endpoint, and the scan
 that keeps every other module off ``reference_doctype="Marketing Contact"``. Real queue rows throughout."""
 from __future__ import annotations
 
@@ -63,6 +63,17 @@ class TestWhoIsReached(MailTestCase):
 		event = events_of(email, SENT)[0]
 		self.assertEqual((event.campaign, frappe.parse_json(event.detail)["queue"]), ("c1", queue_rows(email)[0].name))
 
+	def test_marketing_mail_queues_behind_everything_else(self):
+		"""A flush takes the higher priority first; 1 is Frappe's default, what a receipt gets."""
+		email = contact(SUBSCRIBED)
+		_send(email, MARKETING, campaign="digest")
+		_send(email, SERVICE, campaign="back-in-stock")
+		receipt = frappe.sendmail(recipients=[email], sender=SENDER, subject="Your receipt", message="<p>Thanks</p>", delayed=True)
+		priority = {e.campaign: frappe.db.get_value("Email Queue", frappe.parse_json(e.detail)["queue"], "priority")
+			for e in events_of(email, SENT)}
+		self.assertEqual(priority, {"digest": 0, "back-in-stock": 1})
+		self.assertEqual(frappe.db.get_value("Email Queue", receipt.name, "priority"), 1)
+
 	def test_an_unknown_address_is_an_error_not_a_skip(self):
 		with self.assertRaises(frappe.DoesNotExistError):
 			_send(address("nobody"))
@@ -118,6 +129,104 @@ class TestSecondGate(MailTestCase):
 		self.assertFalse(frappe.db.exists("Email Unsubscribe", {"email": email, "global_unsubscribe": 1}))
 
 
+def _queue_status(name: str) -> str | None:
+	return frappe.db.get_value("Email Queue", name, "status")
+
+
+class TestTakenBackWhenSuppressed(MailTestCase):
+	"""Frappe reads ``Email Unsubscribe`` when a mail is queued and never again: a mail queued before its
+	contact was suppressed is deleted from the queue by ``set_status``, and its ``Sent`` event corrected."""
+
+	def test_mail_queued_before_the_contact_was_suppressed_is_taken_back(self):
+		for status in (UNSUBSCRIBED, BOUNCED, COMPLAINED):
+			with self.subTest(status=status):
+				email = contact(SUBSCRIBED)
+				self.assertTrue(_send(email, campaign="digest-7"))
+				(row,) = queue_rows(email)
+				self.assertEqual((row.status, queue_rows_to(email)), ("Not Sent", [row.name]))
+				set_status(email, status)
+				self.assertEqual(queue_rows(email), [])
+				self.assertEqual(queue_rows_to(email), [], "the recipient row goes with it")
+				self.assertEqual(events_of(email, SENT), [], "'Sent' is only ever a mail that was queued and not taken back")
+				(skipped,) = events_of(email, SKIPPED)
+				self.assertEqual((skipped.campaign, skipped.dedupe_key), ("digest-7", f"skipped:digest-7:{email}"))
+				self.assertEqual(frappe.parse_json(skipped.detail), {"reason": "suppressed_before_send", "category": MARKETING})
+
+	def test_a_one_click_unsubscribe_takes_it_back_as_guest(self):
+		from frappe.website.serve import get_response_content
+
+		email = contact(SUBSCRIBED)
+		_send(email)
+		with self.web_request("POST", "/unsubscribe", {"t": contact_token(email), "List-Unsubscribe": "One-Click"}):
+			self.assertEqual(frappe.session.user, "Guest")
+			get_response_content("/unsubscribe")
+		self.assertEqual(status_of(email), UNSUBSCRIBED)
+		self.assertEqual((queue_rows(email), queue_rows_to(email), events_of(email, SENT)), ([], [], []))
+		self.assertEqual(len(events_of(email, SKIPPED)), 1)
+
+	def test_other_mail_to_the_same_address_is_not_touched(self):
+		email, neighbour = contact(SUBSCRIBED), contact(SUBSCRIBED)
+		_send(email)
+		_send(neighbour)
+		receipt = frappe.sendmail(recipients=[email], sender=SENDER, subject="Your receipt", message="<p>Thanks</p>",
+			reference_doctype="User", reference_name="Administrator", delayed=True)
+		agreement = frappe.sendmail(recipients=[email], sender=SENDER, subject="Agreement", message="<p>Sign</p>", delayed=True)
+		# Not marketing mail, whatever its reference name says.
+		lookalike = frappe.sendmail(recipients=[email], sender=SENDER, subject="Order", message="<p>Order</p>",
+			reference_doctype="User", reference_name=email, delayed=True)
+		set_status(email, UNSUBSCRIBED)
+		self.assertEqual(queue_rows(email), [])
+		self.assertEqual(sorted(queue_rows_to(email)), sorted([receipt.name, agreement.name, lookalike.name]))
+		for other in (receipt, agreement, lookalike):
+			self.assertEqual(_queue_status(other.name), "Not Sent")
+		self.assertEqual(len(queue_rows(neighbour)), 1, "another contact's mail stays queued")
+		self.assertEqual(len(events_of(neighbour, SENT)), 1)
+
+	def test_mail_that_went_out_or_is_going_out_keeps_its_row_and_its_sent_event(self):
+		for status in ("Sent", "Sending", "Partially Sent"):
+			with self.subTest(status=status):
+				email = contact(SUBSCRIBED)
+				_send(email, campaign="went-out")
+				(gone,) = queue_rows(email)
+				frappe.db.set_value("Email Queue", gone.name, "status", status)
+				_send(email, campaign="still-queued")
+				set_status(email, UNSUBSCRIBED)
+				self.assertEqual([r.name for r in queue_rows(email)], [gone.name])
+				self.assertEqual(_queue_status(gone.name), status)
+				self.assertEqual(queue_rows_to(email), [gone.name])
+				(sent,) = events_of(email, SENT)
+				self.assertEqual((sent.campaign, frappe.parse_json(sent.detail)["queue"]), ("went-out", gone.name))
+				self.assertEqual([e.campaign for e in events_of(email, SKIPPED)], ["still-queued"])
+
+	def test_a_failed_mail_cannot_be_retried_after_the_contact_is_suppressed(self):
+		"""An "Error" row goes out when someone presses Retry; one whose recipient was reached before the
+		error is a mail that was sent."""
+		email = contact(SUBSCRIBED)
+		_send(email, campaign="failed")
+		_send(email, campaign="reached")
+		failed, reached = queue_rows(email)
+		frappe.db.set_value("Email Queue", {"name": ("in", [failed.name, reached.name])}, "status", "Error")
+		frappe.db.set_value("Email Queue Recipient", {"parent": reached.name}, "status", "Sent")
+		set_status(email, UNSUBSCRIBED)
+		self.assertEqual([r.name for r in queue_rows(email)], [reached.name])
+		self.assertEqual([e.campaign for e in events_of(email, SENT)], ["reached"])
+		self.assertEqual([e.campaign for e in events_of(email, SKIPPED)], ["failed"])
+
+	def test_the_same_campaign_is_still_not_sent_afterwards(self):
+		email = contact(SUBSCRIBED)
+		_send(email, campaign="digest-7")
+		set_status(email, UNSUBSCRIBED)
+		self.assertFalse(_send(email, campaign="digest-7"))
+		self.assertEqual((queue_rows(email), events_of(email, SENT)), ([], []))
+		self.assertEqual(len(events_of(email, SKIPPED)), 1, "one Skipped per campaign and address")
+
+	def test_a_contact_with_nothing_queued_is_suppressed_as_before(self):
+		email = contact(SUBSCRIBED)
+		set_status(email, UNSUBSCRIBED)
+		self.assertEqual(status_of(email), UNSUBSCRIBED)
+		self.assertEqual([e.kind for e in events_of(email)], [SUBSCRIBED, UNSUBSCRIBED])
+
+
 class TestHeaders(MailTestCase):
 	def test_the_queued_row_has_list_unsubscribe_and_one_click(self):
 		email = contact(SUBSCRIBED)
@@ -125,7 +234,8 @@ class TestHeaders(MailTestCase):
 		row = queue_rows(email)[0]
 		head, _ = head_and_body(row.message)
 		lines = head.split("\r\n")
-		url = f"<{frappe.utils.get_url('/unsubscribe')}?t={contact_token(email)}>"
+		url = f"<{frappe.utils.get_url('/unsubscribe')}?t={contact_token(email)}&c=c1>"
+		self.assertEqual(url, f"<{unsubscribe_url(email, 'c1')}>", "the link names the campaign it was mailed in")
 		self.assertIn(f"List-Unsubscribe: {url}", lines)
 		self.assertIn("List-Unsubscribe-Post: List-Unsubscribe=One-Click", lines)
 		self.assertNotIn("X-List-Unsubscribe", head)
@@ -142,7 +252,7 @@ class TestHeaders(MailTestCase):
 		brand = company_brand(default_company())
 		self.assertIn("Hello Pat,", text, "the body text is what Frappe derives from the HTML")
 		self.assertFalse(brand["phone"], "the test store has no phone, so the store block is name + address")
-		self.assertTrue(text.endswith(f"\n\n{brand['name']}\n{brand['address_line']}\n\nUnsubscribe: {unsubscribe_url(email)}"), text)
+		self.assertTrue(text.endswith(f"\n\n{brand['name']}\n{brand['address_line']}\n\nUnsubscribe: {unsubscribe_url(email, 'c1')}"), text)
 		self.assertEqual(text.count("Unsubscribe:"), 1, "the shell's footer is not repeated")
 		self.assertNotIn("<", text)
 
@@ -188,7 +298,7 @@ class TestShell(MailTestCase):
 		html = self._html(email)
 		self.assertTrue(brand["address_line"], "the test company has an address (test_bootstrap)")
 		self.assertIn(frappe.utils.escape_html(brand["address_line"]), html)
-		self.assertIn(f'href="{frappe.utils.get_url("/unsubscribe")}?t={contact_token(email)}"', html)
+		self.assertIn(f'href="{frappe.utils.get_url("/unsubscribe")}?t={contact_token(email)}&amp;c=c1"', html)
 		self.assertIn("<title>S&amp;W &lt;sale&gt;</title>", html)
 		self.assertNotIn("<img", html.split("<body", 1)[1].split("</td>", 1)[0], "no logo: the name as text")
 		self.assertNotIn("fonts.googleapis", html)
@@ -375,3 +485,84 @@ class TestOnlyTheMailerSends(MailTestCase):
 				self.assertEqual(marketing_sends(code), [1])
 		self.assertEqual(marketing_sends('frappe.sendmail(recipients=[e], reference_doctype="Customer")'), [])
 		self.assertTrue(marketing_sends(Path(mailer.__file__).read_text()), "the mailer itself is what it finds")
+
+
+class TestStoredTemplate(MailTestCase):
+	"""``send`` takes a stored template (a Marketing Template, or a campaign's copy) where it takes a file's name."""
+
+	def _stored(self, body: str = '<p>Hello {{ contact.first_name }}, {{ code }}</p><p><a href="{{ track(link) }}">Shop</a></p>'):
+		from ffl_core.marketing.templating import Stored
+
+		return Stored("{{ code }} for {{ contact.first_name }}", "{{ code }} inside", body)
+
+	def test_a_stored_template_goes_out_like_a_file_template(self):
+		email = contact(SUBSCRIBED, first_name="Pat")
+		self.assertTrue(send(email, "promo", None, self._stored(), {"code": "SPRING10", "link": "https://shop.example.com/x"},
+			category=MARKETING, campaign="spring-sale"))
+		(row,) = queue_rows(email)
+		head, _body = head_and_body(row.message)
+		self.assertIn("Subject: SPRING10 for Pat", head)
+		self.assertIn(f"List-Unsubscribe: <{unsubscribe_url(email, 'spring-sale')}>", head.split("\r\n"))
+		html = html_of(row.message)
+		for part in ("<p>Hello Pat, SPRING10</p>", 'href="https://shop.example.com/x"', "SPRING10 inside</div>", 'id="mkt-footer"'):
+			self.assertIn(part, html)
+		self.assertIn("Hello Pat, SPRING10", text_of(row.message))
+		self.assertEqual([(e.kind, e.campaign) for e in events_of(email, SENT)], [(SENT, "spring-sale")])
+		self.assertFalse(send(email, "promo", None, self._stored(), {"code": "X", "link": "https://shop.example.com/x"},
+			category=MARKETING, campaign="spring-sale"), "once per campaign, as ever")
+
+	def test_a_stored_template_that_does_not_render_leaves_no_claim(self):
+		email = contact(SUBSCRIBED)
+		for body, values in (("<p>{{ frappe.db }}</p>", {"code": "x"}), ("<p>{{ missing }}</p>", {"code": "x"}),
+				("<p>{{ contact.__class__ }}</p>", {"code": "x"})):
+			with self.subTest(body=body), self.assertRaises(frappe.ValidationError):
+				send(email, "promo", None, self._stored(body), values, category=MARKETING, campaign="c9")
+		self.assertEqual((events_of(email, SENT), queue_rows(email)), ([], []))
+
+	def test_a_stored_template_cannot_reach_the_shells_values_or_another_contact(self):
+		email, other = contact(SUBSCRIBED), contact(SUBSCRIBED, first_name="Other")
+		for expression in ("unsubscribe_url", "open_pixel_url", "contact.name", f"frappe.get_doc('Marketing Contact', '{other}')"):
+			with self.subTest(expression=expression), self.assertRaises(frappe.ValidationError):
+				mailer.render_stored(self._stored(f"<p>{{{{ {expression} }}}}</p>"), {"code": "x"}, email=email, campaign="c1")
+		# A send's variables cannot stand in for the recipient either (templating.variables refuses the name).
+		from ffl_core.marketing import templating
+
+		with self.assertRaises(templating.TemplateError):
+			templating.variables({"contact": {"first_name": "Other"}})
+
+	def test_utm_parameters_are_added_by_track_and_not_to_the_unsubscribe_link(self):
+		utm = {"utm_source": "newsletter", "utm_medium": "email", "utm_campaign": "spring-sale"}
+		email = contact(SUBSCRIBED)
+		self.set_single(SETTINGS, "track_clicks", 0)
+		_subject, html = mailer.render_stored(self._stored(), {"code": "x", "link": "https://shop.example.com/x?a=1#top"},
+			email=email, campaign="c1", utm=utm)
+		self.assertIn('href="https://shop.example.com/x?a=1&amp;utm_source=newsletter&amp;utm_medium=email&amp;utm_campaign=spring-sale#top"', html)
+		self.assertNotIn("utm_", html.split('id="mkt-footer"')[1])
+		self.set_single(SETTINGS, "track_clicks", 1)
+		_subject, html = mailer.render_stored(self._stored(), {"code": "x", "link": "https://shop.example.com/x"},
+			email=email, campaign="c1", utm=utm)
+		target = "https://shop.example.com/x?utm_source=newsletter&utm_medium=email&utm_campaign=spring-sale"
+		self.assertIn(click_url(target, email, "c1").replace("&", "&amp;"), html, "the tracked link goes to the address with them")
+
+	def test_with_utm(self):
+		utm = {"utm_source": "newsletter", "utm_campaign": "c 1"}
+		for url, expected in (
+				("https://e.example/", "https://e.example/?utm_source=newsletter&utm_campaign=c+1"),
+				("https://e.example/p?a=1", "https://e.example/p?a=1&utm_source=newsletter&utm_campaign=c+1"),
+				("https://e.example/p?utm_source=own", "https://e.example/p?utm_source=own&utm_campaign=c+1"),
+				("https://e.example/p?utm_source=own&utm_campaign=theirs#x", "https://e.example/p?utm_source=own&utm_campaign=theirs#x"),
+				("https://e.example/p?q=a%20b+c&", "https://e.example/p?q=a%20b+c&utm_source=newsletter&utm_campaign=c+1")):
+			with self.subTest(url=url):
+				self.assertEqual(track.with_utm(url, utm), expected)
+		self.assertEqual(track.tracker("a@example.org", "c1", clicks=False, utm=utm)("mailto:x@example.org"), "mailto:x@example.org")
+
+	def test_send_locks_the_contact_as_it_reads_the_status(self):
+		"""An unsubscribe of the same contact then waits for this transaction, and finds the queued mail."""
+		from ffl_core.tests.narrow_stubs import answer_only
+
+		email = contact(SUBSCRIBED)
+		real = frappe.db.get_value
+		the_status_read = lambda doctype=None, name=None, field=None, *args, **kwargs: (doctype, name, field) == (CONTACT, email, "status")
+		with answer_only("frappe.db.get_value", the_status_read, side_effect=lambda *args, **kwargs: real(*args, **kwargs)) as status_read:
+			self.assertTrue(_send(email))
+		status_read.assert_called_once_with(CONTACT, email, "status", for_update=True)

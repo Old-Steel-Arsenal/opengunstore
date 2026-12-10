@@ -63,8 +63,11 @@ PRICE_APPROVER_ROLES = ("Sales Manager", "System Manager")
 # (marketing/contacts.set_status, by hand and with a reason).
 MARKETING_MANAGER_ROLES = ("Sales Manager", "System Manager")
 
-# Marketing staff: Desk access to the marketing records only (Marketing Contact / Event / Request, read;
-# no sale, customer, lead, deal, item or A&D record). Its DocPerms are in those DocTypes' JSON.
+# Marketing staff: Desk access to the marketing records only (Marketing Contact / Event / Request /
+# Template, read; Marketing Campaign, write but not delete; no sale, customer, lead, deal, item or A&D
+# record). Its DocPerms are in those DocTypes' JSON. Writing or test-sending a template, and sending,
+# scheduling, resuming, cancelling or taking back to draft a campaign stay MARKETING_MANAGER_ROLES
+# (api/marketing_campaigns.py).
 MARKETING_ROLE = "Marketing User"
 # Who may tag a marketing contact, record one's consent to marketing email, unsubscribe one (honouring an
 # opt-out moves the status forward) and close a reminder request (api/marketing.py). Resubscribing stays

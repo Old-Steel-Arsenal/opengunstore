@@ -26,6 +26,16 @@ class TestRedact(unittest.TestCase):
 		self.assertEqual(sensitive.redact("born March 3, 1975 in Ohio"), "born [removed] in Ohio")
 		self.assertEqual(sensitive.redact("My CCW permit number: P-1234567"), "My CCW permit number: [removed]")
 
+	def test_phone_numbers_are_blanked_and_item_numbers_stay(self):
+		for text in ("Call me at 555-123-4567.", "(555) 123 4567", "+1 555.123.4567", "Phone: 5551234567",
+				"cell 555 0100 after 5"):
+			self.assertNotIn("4567", sensitive.redact(text).replace("0100", "4567"), text)
+			self.assertTrue(sensitive.has_sensitive(text), text)
+		self.assertEqual(sensitive.redact("Phone: 555-0100"), "Phone: [removed]")
+		for text in ("Question regarding GunBroker.com Item #1225200500", "Sent from my iPhone", "Mosin 91/30, 7.62x54R",
+				"phone me about the 1911"):
+			self.assertEqual(sensitive.redact(text), text)
+
 	def test_a_sentence_about_eligibility_goes_whole(self):
 		out = sensitive.redact("I was convicted of a misdemeanor in 2010. Can I still buy? Also want a Glock 19.")
 		self.assertEqual(out, "[removed] Can I still buy? Also want a Glock 19.")

@@ -17,4 +17,4 @@ topic in Marketing Settings and its signature verifies. 10000 calls an hour per 
 
 **Returns:** {"type": the SNS message type, "processed": how many addresses changed or were logged}.
 
-<sub>`apps/ffl_core/ffl_core/marketing/providers/ses.py:60`</sub>
+<sub>`apps/ffl_core/ffl_core/marketing/providers/ses.py:83`</sub>

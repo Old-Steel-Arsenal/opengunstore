@@ -158,7 +158,9 @@ class GunShopSidebarAsStaff(FrappeTestCase):
 			self._migrate()
 		self._assert_every_top_level_link()
 		labels = [i.get("label") for i in self._booted()]
-		self.assertLess(labels.index("Ext Things"), labels.index(sidebar.SETTINGS_LINK))
+		# the Settings link that ends the sidebar: the Marketing section has a row of the same name
+		last = len(labels) - 1 - labels[::-1].index(sidebar.SETTINGS_LINK)
+		self.assertLess(labels.index("Ext Things"), last)
 
 	def test_the_migrate_step_only_adds_the_domain_and_is_idempotent(self):
 		from ffl_core.setup import pos_compat

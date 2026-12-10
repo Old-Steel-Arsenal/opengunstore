@@ -24,6 +24,12 @@ What becomes what:
 Running it again changes nothing that the first run wrote (every write is keyed: the contact by
 email, events by ``dedupe_key``, requests by contact + target + request time). The dry run reports
 exactly what the real run then writes, the same numbers.
+
+Model alerts come over as the tags they were (``model-alert-<model>``). :func:`backfill_model_alerts`
+turns those tags into Model alert requests, which is what the POS mails by; run it after the import
+and before the New arrivals email is switched Live, dry first::
+
+    bench --site <site> execute ffl_core.marketing.migrate.backfill_model_alerts --kwargs "{'dry_run': 1}"
 """
 from __future__ import annotations
 
@@ -35,7 +41,7 @@ import frappe
 from frappe import _
 from frappe.utils import now_datetime
 
-from ffl_core.marketing import CONTACT, contacts, requests, tags
+from ffl_core.marketing import CONTACT, REQUEST, contacts, requests, tags
 from ffl_core.utils import commit
 
 SOURCE = "import:fluentcrm"
@@ -49,6 +55,9 @@ STATUS_MAP = {
 CAMPAIGN_TAG_PREFIXES = ("sent-", "opened-")
 CAMPAIGN_CAP = 100   # keeps "opened:<campaign>:<email>" inside the dedupe key column
 INTEREST_LABEL = "interest: "   # how a refused interest is named in the report
+
+MODEL_ALERT_TAG = "model-alert-"   # + the website's model page slug: how the previous plugin kept a model alert
+BACKFILL = "import:model-alert-tag"
 
 _NOTE_PREFIX = "Asked about:"
 _ID = re.compile(r"\(#(\d+)\)")
@@ -288,3 +297,64 @@ def _campaign(campaign: dict, report: dict, state: dict, exported_at, write: boo
 			report["events"][kind] += 1
 			if write:
 				contacts.log_event(email, kind, campaign=name, occurred_at=exported_at, dedupe_key=key)
+
+
+# lazy: one request insert per tag (a store has a few hundred); upgrade path: bulk insert.
+def backfill_model_alerts(dry_run=1, labels: dict | None = None) -> dict:
+	"""Give every contact tagged ``model-alert-<model>`` an ``Open`` Model alert request for that model
+	(``model_key`` = the tag's ``<model>``, as a request the website reports has it), and report.
+	Writes only when *dry_run* is exactly 0 / "0" / False.
+
+	* a contact that already has a Model alert request for the model, in any status, gets none: a
+	  request staff closed stays closed, and running this again changes nothing;
+	* a tag whose ``<model>`` is not a slug (lowercase letters, digits and dashes) is skipped and reported;
+	* the contact's status is not read or changed, as when the website reports a request: who is
+	  mailed is decided when a mail goes out, and only ``Subscribed`` contacts are;
+	* nothing is mailed, no tag is removed. Each new request logs one ``Requested`` event.
+
+	*labels*: ``{model: name}`` for the requests' labels (the names of the website's model pages);
+	a model without one is labelled with its slug.
+
+	The report: ``dry_run``, ``create`` (requests made, or that would be), ``by_model`` ({model: new
+	requests}), ``by_status`` (the contacts' statuses, per new request), ``existing`` (skipped: already
+	has one), ``skipped_tags`` ({tag: contacts}, not a model slug)."""
+	write = dry_run in (0, "0", False)
+	labels = labels if isinstance(labels, dict) else {}
+	link, contact = frappe.qb.DocType("Tag Link"), frappe.qb.DocType(CONTACT)
+	rows = (frappe.qb.from_(link).join(contact).on(contact.name == link.document_name)
+		.select(contact.name, contact.status, link.tag).distinct()
+		.where((link.document_type == CONTACT) & link.tag.like(MODEL_ALERT_TAG + "%"))
+		.orderby(contact.name).orderby(link.tag)).run(as_dict=True)
+	have = {(row.contact, row.model_key) for row in frappe.get_all(REQUEST,
+		filters={"kind": requests.MODEL_ALERT, "model_key": ("is", "set")}, fields=["contact", "model_key"])}
+	report = {"dry_run": not write, "create": 0, "by_model": Counter(), "by_status": Counter(), "existing": 0,
+		"skipped_tags": Counter()}
+	now = now_datetime()
+	if write:
+		frappe.db.savepoint("mkt_backfill")
+	try:
+		for row in rows:
+			model = row.tag[len(MODEL_ALERT_TAG):]
+			if not row.tag.startswith(MODEL_ALERT_TAG) or not tags.is_slug(model):
+				report["skipped_tags"][contacts.clip(row.tag, 60)] += 1
+				continue
+			if (row.name, model) in have:
+				report["existing"] += 1
+				continue
+			have.add((row.name, model))
+			report["create"] += 1
+			report["by_model"][model] += 1
+			report["by_status"][row.status] += 1
+			if write:
+				name, _created = requests.add(row.name, requests.MODEL_ALERT, model_key=model,
+					label=contacts.plain_text(labels.get(model)) or model, requested_at=now)
+				contacts.log_event(row.name, contacts.REQUESTED, occurred_at=now,
+					dedupe_key=f"{BACKFILL}:{model}:{row.name}",
+					detail=contacts.event_detail(kind=requests.MODEL_ALERT, request=name, source=BACKFILL))
+	except Exception:
+		if write:
+			frappe.db.rollback(save_point="mkt_backfill")
+		raise
+	if write:
+		commit()
+	return {k: dict(sorted(v.items())) if isinstance(v, Counter) else v for k, v in report.items()}

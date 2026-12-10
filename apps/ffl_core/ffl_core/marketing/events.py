@@ -10,7 +10,8 @@ The shop sends ``{"events": [{id, type, occurred_at, data}]}`` and is answered
 * neither: an unexpected error; logged here, and the shop sends the event again later.
 
 Each event runs in its own savepoint, so one that fails leaves nothing behind and does not stop the
-rest. Adding an event type is adding a handler to :data:`HANDLERS`. Nothing here sends mail.
+rest. The event types are ``contact.subscribed``, ``contact.unsubscribed`` and ``alert.requested``;
+adding one is adding a handler to :data:`HANDLERS`. Nothing here sends mail.
 
 Every field is public input: capped, tags kept only when they are slugs, URLs only when they are
 plain http(s) (``track.is_web_url``: a host, no quotes, angle brackets or spaces), and text kept to one line (``contacts.plain_text``).
@@ -23,15 +24,17 @@ from collections.abc import Callable
 import frappe
 from frappe import _
 
-from ffl_core.marketing import EVENT, contacts, enabled, requests, tags
+from ffl_core.marketing import CONTACT, EVENT, contacts, enabled, requests, tags
 from ffl_core.marketing.track import is_web_url
 
 UNKNOWN_TYPE, INVALID_EMAIL, INVALID_DATA = "unknown_type", "invalid_email", "invalid_data"
 WEB = "web"   # the consent channel of everything the website sends
 # lazy: 100 events per call (the shop sends one today); upgrade path: raise it with the shop's batch size.
 MAX_EVENTS = 100
-CAP = {"id": 80, "name": 140, "source": 140, "url": 500, "ip": 45, "code": 60, "label": 140, "key": 140}
+CAP = {"id": 80, "name": 140, "source": 140, "url": 500, "ip": 45, "code": 60, "label": 140, "key": 140, "reason": 140}
 ALERT_KINDS = {"back_in_stock": requests.BACK_IN_STOCK, "model": requests.MODEL_ALERT}
+# ``contact.unsubscribed``: the website's word for each suppressed status.
+SUPPRESSIONS = {"unsubscribed": contacts.UNSUBSCRIBED, "bounced": contacts.BOUNCED, "complained": contacts.COMPLAINED}
 
 
 class Rejected(Exception):
@@ -69,7 +72,8 @@ def contact_subscribed(data: dict, key: str, when) -> None:
 	"""``contact.subscribed``: someone gave their email on a website form. The contact is made or
 	updated and becomes ``Subscribed`` (consent channel ``web``; the form and page stay in ``source`` and
 	on the event), takes the event's tags, and the event is logged with its source page, IP and coupon:
-	the record of the consent.
+	the record of the consent. A form that moved the contact from ``Not Subscribed`` (its first consent)
+	carries ``joined`` on its event.
 
 	A contact already unsubscribed, bounced or complained is left exactly as it is: no tags, no status
 	change, and the form is logged as a ``Skipped`` event (``reason`` ``suppressed``, ``kept_status``)
@@ -88,10 +92,31 @@ def contact_subscribed(data: dict, key: str, when) -> None:
 			detail=contacts.event_detail(**form, reason="suppressed", kept_status=contact.status))
 		return
 	tags.add(contact.name, *wanted)
-	detail = contacts.event_detail(**form, tags=wanted)
+	# ``joined``: this form is the contact's first consent (nothing moves a contact back to Not
+	# Subscribed), the one the welcome email answers (marketing/welcome.py).
+	detail = contacts.event_detail(**form, tags=wanted, joined=contact.status == contacts.NOT_SUBSCRIBED or None)
 	if not contacts.set_status(contact, contacts.SUBSCRIBED, channel=WEB, occurred_at=when, detail=detail,
 			dedupe_key=key):   # already Subscribed: the consent time is refreshed, the event still logged
 		contacts.log_event(contact.name, contacts.SUBSCRIBED, occurred_at=when, detail=detail, dedupe_key=key)
+
+
+def contact_unsubscribed(data: dict, key: str, when) -> None:
+	"""``contact.unsubscribed``: someone unsubscribed on the website, or the website marked the address
+	bounced or complained (``status`` = ``unsubscribed``, the default, ``bounced`` or ``complained``;
+	anything else is refused). The contact is made if new (source ``web``), so that no later path takes
+	the address for a new subscriber, and moved to that status at the event's time, with ``via``
+	``website`` and the website's ``reason`` on the event.
+
+	A contact already suppressed at that rank or above is left exactly as it is, and nothing is logged."""
+	email = _email(data)
+	wanted = data.get("status")
+	status = contacts.UNSUBSCRIBED if wanted in (None, "") else SUPPRESSIONS.get(wanted if isinstance(wanted, str) else "")
+	if not status:
+		raise Rejected(INVALID_DATA)
+	reason = _text(data.get("reason"), "reason")
+	contact = email if frappe.db.exists(CONTACT, email) else contacts.get_or_create(email, source=WEB)
+	contacts.set_status(contact, status, reason=reason or "Website", occurred_at=when,
+		detail=contacts.event_detail(via="website", reason=reason), dedupe_key=key)
 
 
 def alert_requested(data: dict, key: str, when) -> None:
@@ -119,9 +144,23 @@ def alert_requested(data: dict, key: str, when) -> None:
 		detail=contacts.event_detail(kind=kind, request=name))
 
 
+def product_listed(data: dict, key: str, when) -> None:
+	"""``product.listed``: the website published a product (``product_id``, and ``sku`` when it was
+	written by then). It joins New arrivals (``arrivals.listed``): the same listing reported again
+	changes nothing, and what it looks like is asked of the website when it is shown or sent."""
+	from ffl_core.marketing import arrivals
+
+	product_id = data.get("product_id")
+	if type(product_id) is not int or product_id <= 0:
+		raise Rejected(INVALID_DATA)
+	arrivals.listed(str(product_id), sku=_text(data.get("sku"), "label"), when=when, event=key)
+
+
 HANDLERS: dict[str, Callable[[dict, str, object], None]] = {
 	"contact.subscribed": contact_subscribed,
+	"contact.unsubscribed": contact_unsubscribed,
 	"alert.requested": alert_requested,
+	"product.listed": product_listed,
 }
 
 

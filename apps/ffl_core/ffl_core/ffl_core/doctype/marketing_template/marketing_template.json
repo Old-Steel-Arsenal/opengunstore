@@ -1,0 +1,116 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "autoname": "field:template_name",
+ "creation": "2026-12-09 12:00:00.000000",
+ "description": "A marketing email's subject, preview line and body. The store's name, address and the unsubscribe link are added around it when it is sent.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "template_name",
+  "subject",
+  "preheader",
+  "body",
+  "checks",
+  "variables_list",
+  "preview",
+  "section_sample",
+  "sample"
+ ],
+ "fields": [
+  {
+   "fieldname": "template_name",
+   "fieldtype": "Data",
+   "label": "Name",
+   "reqd": 1,
+   "unique": 1,
+   "set_only_once": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "subject",
+   "fieldtype": "Data",
+   "label": "Subject",
+   "reqd": 1,
+   "length": 255,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "preheader",
+   "fieldtype": "Data",
+   "label": "Preview line",
+   "length": 255
+  },
+  {
+   "fieldname": "body",
+   "fieldtype": "Code",
+   "label": "Body",
+   "options": "Jinja",
+   "reqd": 1
+  },
+  {
+   "fieldname": "checks",
+   "fieldtype": "HTML",
+   "label": "Checks"
+  },
+  {
+   "fieldname": "variables_list",
+   "fieldtype": "HTML",
+   "label": "Variables"
+  },
+  {
+   "fieldname": "preview",
+   "fieldtype": "HTML",
+   "label": "Preview"
+  },
+  {
+   "fieldname": "section_sample",
+   "fieldtype": "Section Break",
+   "label": "Sample values",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "sample",
+   "fieldtype": "Code",
+   "label": "Sample values",
+   "options": "JSON"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-10 20:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "FFL Core",
+ "name": "Marketing Template",
+ "naming_rule": "By fieldname",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "export": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Sales Manager",
+   "write": 1
+  },
+  {
+   "read": 1,
+   "report": 1,
+   "role": "Marketing User"
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "template_name",
+ "track_changes": 1
+}

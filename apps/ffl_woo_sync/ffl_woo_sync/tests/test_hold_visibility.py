@@ -314,9 +314,14 @@ class TestSerialPayloadHonoursCounterHolds(FrappeTestCase):
 		import inspect
 		import re
 
-		src = inspect.getsource(mapping.serial_to_product_payload)
+		# The payload takes a gun's stock facts from `serial_stock_inputs` (shared
+		# with `serial_web_qty`), so that is where the call has to be.
+		payload_src = inspect.getsource(mapping.serial_to_product_payload)
+		self.assertRegex(payload_src, r"\bserial_stock_inputs\s*\(")
+		src = inspect.getsource(mapping.serial_stock_inputs)
 		self.assertRegex(src, r"\bcounter_holds\s*\(")
-		self.assertIsNone(re.search(r"\breserved_counter_serials\s*\(", src))
+		for source in (payload_src, src):
+			self.assertIsNone(re.search(r"\breserved_counter_serials\s*\(", source))
 
 
 class TestDraftPosInvoiceReachesTheStorefront(FrappeTestCase):

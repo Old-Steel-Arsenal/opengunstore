@@ -75,10 +75,11 @@ READ_POINTS = (
 	("ffl_core.reservations", "uniform_free_serials", "channel_reserved_serials",
 		ANY, "the shared pool every channel's quantity is derived from — the "
 		"storefront count, and the web store's `free_serials` delegates to it"),
-	("ffl_woo_sync.woocommerce.mapping", "serial_to_product_payload",
+	("ffl_woo_sync.woocommerce.mapping", "serial_stock_inputs",
 		"other_channel_reservation", OTHERS,
 		"a per-serial product's status: draft for another channel's gun, "
-		"published-at-stock-0 for one of our own web orders"),
+		"published-at-stock-0 for one of our own web orders (what "
+		"serial_to_product_payload and serial_web_qty both build a gun's stock from)"),
 	("ffl_woo_sync.woocommerce.tasks", "sync_serial_listing_task",
 		"serial_shelf_state", ANY,
 		"the per-serial listing reconcile"),

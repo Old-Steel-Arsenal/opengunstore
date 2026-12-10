@@ -206,6 +206,8 @@ app_include_js = [
 	# Desk password fields: autocomplete="new-password", so the browser never fills
 	# the store's saved login into a key/secret pair on some form.
 	_hashed("js/password_no_autofill.js"),
+	# The sidebar's Marketing › Templates link only for managers (who may change a template).
+	_hashed("js/marketing_nav.js"),
 	# aamva.js parses a driver-licence PDF417 payload (pure); customer_quick_entry.js
 	# subclasses ERPNext's CustomerQuickEntryForm (name parts once + Scan ID).
 	_hashed("js/aamva.js"),
@@ -331,9 +333,11 @@ doc_events = {
 	"CRM Lead": {"validate": "ffl_core.crm.mail.other_mail_on_validate",
 		"on_change": "ffl_core.crm.assignments.lead_changed",
 		# Its customer memory loses the key (ffl_core.crm.memory).
-		"on_trash": "ffl_core.crm.memory.lead_trashed"},
+		"on_trash": ["ffl_core.crm.memory.lead_trashed", "ffl_core.crm.my_note.record_trashed"]},
 	# A Deals list view saved on CRM's own columns shows the person's name first (ffl_core.crm.setup).
-	"CRM View Settings": {"validate": "ffl_core.crm.setup.name_column_on_validate"},
+	# A list view is saved without the My note column, which is no field (ffl_core.crm.my_note).
+	"CRM View Settings": {"validate": ["ffl_core.crm.setup.name_column_on_validate",
+		"ffl_core.crm.my_note.view_on_validate"]},
 	"CRM Deal": {
 		# The quote's lines priced; the value pinned to the deal's invoices (ffl_core.crm.orders).
 		# A deal with no title gets the person's name (ffl_core.crm.deals).
@@ -344,14 +348,15 @@ doc_events = {
 		# A deal converted from a lead takes the lead's customer memory (ffl_core.crm.memory).
 		# The lead's reply drafted ahead is not kept on the deal (ffl_core.crm.arrival_draft).
 		"after_insert": ["ffl_core.crm.mail.share_converted_deal", "ffl_core.crm.customer.deal_inserted",
-			"ffl_core.crm.memory.deal_inserted", "ffl_core.crm.arrival_draft.deal_inserted"],
+			"ffl_core.crm.memory.deal_inserted", "ffl_core.crm.arrival_draft.deal_inserted",
+			"ffl_core.crm.my_note.deal_inserted"],
 		# A gun held for the deal (crm/holds.py): Won / Lost, a gun off its lines, deleted or renamed
 		# ends or follows its holds. Won marks the customer memory for an update (ffl_core.crm.memory).
 		"on_update": ["ffl_core.crm.holds.on_deal_update", "ffl_core.crm.memory.deal_updated"],
 		# Won / Lost closes the deal's assignments, reopened back to an open status reopens them
 		# (ffl_core.crm.assignments).
 		"on_change": "ffl_core.crm.assignments.deal_changed",
-		"on_trash": "ffl_core.crm.holds.on_deal_trash",
+		"on_trash": ["ffl_core.crm.holds.on_deal_trash", "ffl_core.crm.my_note.record_trashed"],
 		"after_rename": "ffl_core.crm.holds.on_deal_rename",
 	},
 	# A trade-in taken as credit for a CRM sell request is booked at checkout: the deal is won then
@@ -1199,9 +1204,10 @@ after_app_uninstall = ["ffl_core.extensions.registry.on_app_change", "ffl_core.s
 # -----------
 # Permissions evaluated in scripted ways
 
-# permission_query_conditions = {
-# 	"Event": "frappe.desk.doctype.event.event.get_permission_query_conditions",
-# }
+# The To Do list shows each person their own assignments (assignment_notice.todo_query).
+permission_query_conditions = {
+	"ToDo": "ffl_core.assignment_notice.todo_query",
+}
 #
 # has_permission = {
 # 	"Event": "frappe.desk.doctype.event.event.has_permission",
@@ -1244,6 +1250,9 @@ scheduler_events = {
 		# an invoice keeps failing. See api/pos_consolidate.
 		"*/15 * * * *": [
 			"ffl_core.api.pos_consolidate.reconsolidate_stuck_pos_invoices",
+			# Back-in-stock notices for products for sale again, while that automatic email is on
+			# (marketing/back_in_stock.py).
+			"ffl_core.marketing.back_in_stock.due",
 		],
 		# Membership renewals at 7 AM store-local (site timezone): charge the saved cards that are
 		# due, retry past-due ones once a day, suspend when the grace runs out, yearly reminders
@@ -1260,6 +1269,9 @@ scheduler_events = {
 		# (staff mailboxes included) is left as is (crm/mail.py).
 		"* * * * *": [
 			"ffl_core.crm.mail.pull_team_mailboxes",
+			# Queued marketing mail of a contact that unsubscribed is taken back within a minute, ahead of
+			# the mail queue's next flush (every fourth minute); the campaign tick does the same (marketing/campaigns.py).
+			"ffl_core.marketing.campaigns.sweep_suppressed",
 		],
 		# The AI's look at each team mailbox's spam folder (crm/mail.py).
 		"*/10 * * * *": [
@@ -1279,12 +1291,23 @@ scheduler_events = {
 			"ffl_core.crm.arrival_draft.sweep",
 		],
 	},
+	# Marketing campaigns: the next batch of each one being sent, after the queue's housekeeping
+	# (queued mail of unsubscribed contacts taken back, mail the queue gave up on recorded) (marketing/campaigns.py).
+	"all": [
+		"ffl_core.marketing.campaigns.tick",
+		# Welcome emails to new subscribers, while that automatic email is on (marketing/welcome.py).
+		"ffl_core.marketing.welcome.due",
+	],
 	"hourly": [
 		# Backstop for the Stock Ledger Entry hook: clear the storage location of any
 		# gun that left stock by a path that hook did not see.
 		"ffl_core.storage.sweep_departed",
 		# Receipts of orders paid off without a Payment Entry submit (receipts.send_paid_off).
 		"ffl_core.receipts.send_paid_off",
+		# Review invites for web orders completed a week ago, while that automatic email is on (marketing/reviews.py).
+		"ffl_core.marketing.reviews.due",
+		# Signup coupon reminders on a coupon's last day, while that automatic email is on (marketing/signup_reminder.py).
+		"ffl_core.marketing.signup_reminder.due",
 	],
 	# Extension Auto-update (Extensions page switch, off by default): settle the last one, then
 	# ask the update service and start the next upgrade. Off, it calls nothing (extensions/auto_update.py).
@@ -1361,6 +1384,10 @@ override_whitelisted_methods = {
 		"ffl_core.api.crm.deals_use_no_quotes",
 	# The Leads list without other mail; "mine or nobody's" in My follow-ups (ffl_core.api.crm).
 	"crm.api.doc.get_data": "ffl_core.api.crm.crm_list_data",
+	# The My note column can be filtered on (ffl_core.crm.my_note).
+	"crm.api.doc.get_filterable_fields": "ffl_core.api.crm.crm_filterable_fields",
+	# CRM's Export leaves the My note column out (ffl_core.crm.my_note).
+	"frappe.desk.reportview.export_query": "ffl_core.api.crm.crm_export_query",
 }
 
 # override_whitelisted_methods = {

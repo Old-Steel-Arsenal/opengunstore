@@ -1,7 +1,8 @@
 """/unsubscribe?t=<token> — unsubscribe from the store's marketing mail (Guest).
 
 GET shows the store's name and one button; POST (the button, or a mailbox provider's one-click
-unsubscribe) unsubscribes. What each request does: ``ffl_core.marketing.unsubscribe``.
+unsubscribe) unsubscribes. An old link whose hash is on no contact asks for the email address.
+What each request does: ``ffl_core.marketing.unsubscribe``.
 """
 from __future__ import annotations
 

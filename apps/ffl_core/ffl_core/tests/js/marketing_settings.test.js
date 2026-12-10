@@ -16,7 +16,12 @@ function press(message) {
 	const frappe = {
 		session: { user: 'clerk@example.com', user_email: 'clerk@example.com' },
 		ui: { form: { on: (doctype, h) => { handlers[doctype] = h; } } },
-		call: (opts) => { seen.opts = opts; opts.callback({ message }); },
+		call: (opts) => {
+			// The page also reads its overview when it opens; that is not the button under test.
+			if (opts.method === 'ffl_core.api.marketing_automations.overview') return opts.callback({ message: null });
+			seen.opts = opts;
+			opts.callback({ message });
+		},
 		show_alert: (a) => alerts.push(a),
 		msgprint: () => { throw new Error('unexpected msgprint'); },
 	};
@@ -24,8 +29,10 @@ function press(message) {
 	vm.runInNewContext(SOURCE, { frappe, __ });
 	const buttons = [];
 	handlers['Marketing Settings'].refresh({
+		doc: {},
 		add_custom_button: (label, fn) => { buttons.push(fn); return { addClass: () => {} }; },
 		is_dirty: () => false,
+		get_field: () => null,   // the cards and the table have nowhere to draw here
 	});
 	buttons[0]();
 	return { alerts: JSON.parse(JSON.stringify(alerts)), seen };   // plain objects of this realm

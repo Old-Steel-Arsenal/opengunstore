@@ -37,6 +37,7 @@ from ffl_core.crm.mail import AUTO_LEAD, CATEGORY, CATEGORY_FIELD, LEAD, OTHER_M
 from ffl_core.crm import memory
 from ffl_core.crm import arrival_draft
 from ffl_core.crm import matches
+from ffl_core.crm import my_note
 from ffl_core.crm import notes
 from ffl_core.crm.orders import DEAL_FIELD
 from ffl_core.crm import sell_requests
@@ -71,8 +72,9 @@ NEW_CUSTOMERS = "New customers"   # an earlier version's shared Leads view
 SIDEBAR_FLAG = "ffl_crm_sidebar_seeded"
 # My conversations: every conversation assigned to me. CRM makes the latest assignee the owner, so a
 # clerk who adds a colleague stops owning it but is still on it. Earlier versions filtered on the owner.
-MINE = {"_assign": ["like", "%@me%"]}
-MINE_BEFORE = {"deal_owner": "@me"}
+# Operators as CRM's filter panel names them (LIKE, not like): one it does not know shows as a greyed-out Equals.
+MINE = {"_assign": ["LIKE", "%@me%"]}
+MINE_BEFORE = ({"deal_owner": "@me"}, {"_assign": ["like", "%@me%"]})   # by owner; by assignment, lowercase
 DONE_FLAG = "ffl_crm_done_status_seeded"
 WAITING = "awaiting_reply_since"   # CRM's own (16.5): when the customer's unanswered mail came in
 # CRM's own morning email (FCRM Settings › enable_morning_digest, on by default since CRM 16.5): off once
@@ -380,6 +382,35 @@ _REPLY_SCRIPT_TEMPLATE = """class %(cls)s {
 		window.fflLoadMatches = () => this.fflLoadMatches()
 		this.fflLoadMatches()
 		this.fflLoadNotes()
+		this.fflLoadMyNote()
+	}
+	fflLoadMyNote() {
+		call("ffl_core.api.crm.my_note_card", { doctype: "%(dt)s", name: this.doc.name })
+			.then((card) => this.setFieldHtml("%(my_note)s", card.html))
+			.catch((e) => console.warn("[OpenGunstore] my note card", e))
+		window.fflMyNotePage = this
+		if (window.fflMyNoteWatched) return
+		window.fflMyNoteWatched = true
+		window.document.addEventListener("click", async (ev) => {
+			const button = ev.target.closest && ev.target.closest("[data-ffl-my-note-save]")
+			if (!button || button.disabled) return
+			ev.preventDefault()
+			const { fflMyNoteDoctype: doctype, fflMyNoteName: name } = button.dataset
+			const holder = button.closest(".html-control")
+			const text = holder?.querySelector("[data-ffl-my-note-text]")?.value || ""
+			button.disabled = true
+			try {
+				const saved = await call("ffl_core.api.crm.my_note_save", { doctype, name, text })
+				const page = window.fflMyNotePage
+				if (page?.doc?.name === name) page.setFieldHtml("%(my_note)s", saved.html)
+				else if (holder) holder.innerHTML = saved.html   // escaped by the server
+				toast.success(__("Saved"))
+			} catch (e) {
+				toast.error(e?.messages?.[0] || e?.message || __("Something went wrong."))
+			} finally {
+				button.disabled = false
+			}
+		}, true)
 	}
 	fflLoadNotes() {
 		call("ffl_core.api.crm.notes_card", { doctype: "%(dt)s", name: this.doc.name })
@@ -850,7 +881,7 @@ def reply_script_js(doctype: str) -> str:
 	"""The Draft reply / Insert price script of the Lead or Deal page, with its Memory card and the card's
 	Edit memory / Update memory / Clear memory in the "..." menu (crm/memory.py)."""
 	return _REPLY_SCRIPT_TEMPLATE % {"cls": doctype.replace(" ", ""), "dt": doctype, "card": memory.CARD_FIELD,
-		"matches": matches.CARD_FIELD, "notes": notes.CARD_FIELD}
+		"matches": matches.CARD_FIELD, "notes": notes.CARD_FIELD, "my_note": my_note.CARD_FIELD}
 
 
 # Close on the Deal page: the conversation is finished (stage Done, crm.deals.DONE) until the customer writes again.
@@ -882,8 +913,88 @@ _DEAL_LIST_CLOSE_JS = """function setupList() {
 		}
 	} }] }
 }"""
+# A click on a Leads or Deals list's My note cell opens the clerk's own note to change, instead of the record
+# (crm.my_note). CRM's list scripts add buttons only, so the cell is found on the page: the row's link names
+# the record, the header cell above it says My note. lazy: tied to CRM's list markup (a row is a link around
+# a grid, the header a grid outside any link); if CRM changes it the click opens the record, where the side
+# panel's My note card still works. Check the cell by hand after a CRM upgrade.
+DEAL_LIST_MY_NOTE_SCRIPT = "OpenGunstore: Deal list my note"
+LEAD_LIST_MY_NOTE_SCRIPT = "OpenGunstore: Lead list my note"
+_LIST_MY_NOTE_JS = """function setupList({ list, call, toast }) {
+	window.fflMyNoteList = { list, call, toast }
+	if (window.fflMyNoteCells) return {}
+	window.fflMyNoteCells = true
+	window.addEventListener("click", (ev) => {
+		if (ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return
+		const link = ev.target.closest && ev.target.closest("a[href]")
+		const path = link && new URL(link.href, window.location.href).pathname.match(/\\/crm\\/(deals|leads)\\/([^/]+)\\/?$/)
+		if (!path) return
+		// The header cell that says My note, and the row's cell under it: an empty cell has no height, so
+		// the click is placed by its x.
+		const label = __("%(label)s")
+		const header = Array.from(window.document.querySelectorAll(".grid")).find((g) => !g.closest("a[href]")
+			&& Array.from(g.children).some((c) => c.textContent.trim() === label))
+		if (!header) return
+		const at = Array.from(header.children).findIndex((c) => c.textContent.trim() === label)
+		const row = Array.from(link.querySelectorAll(".grid")).find((g) => g.children.length === header.children.length)
+		const box = row && row.children[at].getBoundingClientRect()
+		if (!box || ev.clientX < box.left || ev.clientX > box.right) return
+		ev.preventDefault()
+		ev.stopImmediatePropagation()
+		fflMyNoteDialog(path[1] === "deals" ? "CRM Deal" : "CRM Lead", decodeURIComponent(path[2]), label)
+	}, true)
+	function fflMyNoteDialog(doctype, name, label) {
+		const { list, call, toast } = window.fflMyNoteList
+		const shade = window.document.createElement("div")
+		shade.style.cssText = "position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.3);display:flex;"
+			+ "align-items:flex-start;justify-content:center;padding-top:15vh"
+		shade.innerHTML = '<div class="bg-surface-modal rounded-xl shadow-2xl p-4" style="width:28rem;max-width:92vw">'
+			+ '<div data-title class="text-lg font-semibold text-ink-gray-9" style="margin-bottom:12px"></div>'
+			+ '<textarea rows="5" maxlength="%(limit)s" disabled class="form-textarea w-full rounded text-base"'
+			+ ' style="resize:vertical;min-height:7rem"></textarea>'
+			+ '<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px">'
+			+ '<button data-cancel type="button" class="inline-flex items-center rounded px-2 h-7 text-base'
+			+ ' bg-surface-gray-2 text-ink-gray-8 hover:bg-surface-gray-3"></button>'
+			+ '<button data-save type="button" class="inline-flex items-center rounded px-2 h-7 text-base'
+			+ ' bg-surface-gray-7 text-ink-white hover:bg-surface-gray-6"></button></div></div>'
+		shade.querySelector("[data-title]").textContent = label
+		shade.querySelector("[data-cancel]").textContent = __("Cancel")
+		const save = shade.querySelector("[data-save]")
+		save.textContent = __("Save")
+		save.disabled = true   // until the note is in the box: an early Save would clear it
+		const box = shade.querySelector("textarea")
+		const close = () => shade.remove()
+		const done = async () => {
+			if (save.disabled) return
+			save.disabled = true
+			try {
+				const saved = await call("ffl_core.api.crm.my_note_save", { doctype, name, text: box.value })
+				const row = (Array.isArray(list?.data?.data) ? list.data.data : []).find((r) => r.name === name)
+				if (row) row.%(key)s = saved.text
+				else list?.reload()
+				close()
+			} catch (e) {
+				save.disabled = false
+				toast.error(e?.messages?.[0] || e?.message || __("Something went wrong."))
+			}
+		}
+		shade.addEventListener("click", (e) => { if (e.target === shade) close() })
+		shade.querySelector("[data-cancel]").addEventListener("click", close)
+		save.addEventListener("click", done)
+		shade.addEventListener("keydown", (e) => {
+			if (e.key === "Escape") close()
+			else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) done()
+		})
+		window.document.body.appendChild(shade)
+		call("ffl_core.api.crm.my_note", { doctype, name })
+			.then((note) => { box.value = note.text; box.disabled = save.disabled = false; box.focus() })
+			.catch((e) => { close(); toast.error(e?.messages?.[0] || e?.message || __("Something went wrong.")) })
+	}
+	return {}
+}""" % {"label": my_note.LABEL, "limit": my_note.TEXT_LIMIT, "key": my_note.KEY}
 REPLY_SCRIPTS = {LEAD_SCRIPT: (LEAD, reply_script_js(LEAD)), DEAL_REPLY_SCRIPT: (DEAL, reply_script_js(DEAL)),
-	DEAL_CLOSE_SCRIPT: (DEAL, _DEAL_CLOSE_JS), DEAL_LIST_CLOSE_SCRIPT: (DEAL, _DEAL_LIST_CLOSE_JS, "List")}
+	DEAL_CLOSE_SCRIPT: (DEAL, _DEAL_CLOSE_JS), DEAL_LIST_CLOSE_SCRIPT: (DEAL, _DEAL_LIST_CLOSE_JS, "List"),
+	DEAL_LIST_MY_NOTE_SCRIPT: (DEAL, _LIST_MY_NOTE_JS, "List"), LEAD_LIST_MY_NOTE_SCRIPT: (LEAD, _LIST_MY_NOTE_JS, "List")}
 # Where the card sits on the Deal page: after Contacts, as CRM places its own Lost Reason section.
 SIDE_PANEL = f"{DEAL}-Side Panel"
 CARD_SECTION = "ffl_customer_section"
@@ -962,6 +1073,8 @@ DRAFT_FIELDS = [{"read_only": 1, "hidden": 1, "no_copy": 1, "permlevel": 1, **fi
 MATCHES_FIELD = {"fieldname": matches.CARD_FIELD, "fieldtype": "HTML", "label": "Matches", "hidden": 1}
 # The side panel's Notes card (crm.notes): filled by the page script.
 NOTES_FIELD = {"fieldname": notes.CARD_FIELD, "fieldtype": "HTML", "label": "Notes"}
+# The side panel's My note card (crm.my_note): filled by the page script.
+MY_NOTE_FIELD = {"fieldname": my_note.CARD_FIELD, "fieldtype": "HTML", "label": "My note"}
 
 CUSTOM_FIELDS = {
 	"CRM Deal": [*map(dict, MEMORY_FIELDS), {
@@ -987,7 +1100,7 @@ CUSTOM_FIELDS = {
 		"no_copy": 1,
 		"search_index": 1,
 		"insert_after": "lead",
-	}, *sell_requests.DEAL_FIELDS, dict(MATCHES_FIELD), dict(NOTES_FIELD), *map(dict, DRAFT_FIELDS)],
+	}, *sell_requests.DEAL_FIELDS, dict(MATCHES_FIELD), dict(NOTES_FIELD), dict(MY_NOTE_FIELD), *map(dict, DRAFT_FIELDS)],
 	# The website event an inquiry note was filed for (crm.inquiries): a repeat of it files nothing.
 	"FCRM Note": [{
 		"fieldname": EVENT_FIELD,
@@ -1043,7 +1156,7 @@ CUSTOM_FIELDS = {
 		"hidden": 1,
 		"no_copy": 1,
 		"insert_after": MSGID_FIELD,
-	}, *map(dict, MEMORY_FIELDS), dict(MATCHES_FIELD), dict(NOTES_FIELD), *map(dict, DRAFT_FIELDS)],
+	}, *map(dict, MEMORY_FIELDS), dict(MATCHES_FIELD), dict(NOTES_FIELD), dict(MY_NOTE_FIELD), *map(dict, DRAFT_FIELDS)],
 	"Email Account": [{
 		"fieldname": AUTO_LEAD,
 		"fieldtype": "Check",
@@ -1099,6 +1212,7 @@ def ensure(backfill: bool = True) -> dict:
 		_as_administrator(apply_pos_link)
 		_as_administrator(lambda: memory.refresh_layout(on_migrate=True))
 		_as_administrator(notes.place)
+		_as_administrator(my_note.place)
 		_as_administrator(team.apply)
 		if backfill:
 			enqueue_backfill()
@@ -1527,15 +1641,18 @@ def ensure_follow_up_status() -> list[str]:
 
 
 def ensure_my_conversations_by_assignment() -> bool:
-	"""The shared My conversations view as earlier versions made it filters on the owner: it filters
-	on the assignment instead. A view a manager changed is left alone. Returns whether it changed."""
+	"""The shared My conversations view as earlier versions made it (on the owner, or on the assignment with
+	an operator CRM's filter panel does not show) filters on the assignment as :data:`MINE` says. A view a
+	manager changed is left alone. Returns whether it changed."""
 	name = frappe.db.get_value("CRM View Settings", {"dt": DEAL, "label": MY_CONVERSATIONS, "public": 1}, "name")
 	if not name:
 		return False
 	filters = json.loads(frappe.db.get_value("CRM View Settings", name, "filters") or "{}")
-	if {k: v for k, v in filters.items() if k != "status"} != MINE_BEFORE:
+	rest = {k: v for k, v in filters.items() if k != "status"}
+	if rest not in MINE_BEFORE:
 		return False
-	filters.pop("deal_owner")
+	for key in rest:
+		filters.pop(key)
 	frappe.db.set_value("CRM View Settings", name, "filters", json.dumps({**MINE, **filters}))
 	return True
 

@@ -42,12 +42,14 @@
   {
    "fieldname": "first_name",
    "fieldtype": "Data",
-   "label": "First name"
+   "label": "First name",
+   "in_list_view": 1
   },
   {
    "fieldname": "last_name",
    "fieldtype": "Data",
-   "label": "Last name"
+   "label": "Last name",
+   "in_list_view": 1
   },
   {
    "fieldname": "customer",

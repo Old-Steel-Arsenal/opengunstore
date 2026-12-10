@@ -13,7 +13,7 @@
 	h1 { font-size: 24px; margin: 0 0 12px; }
 	p { margin: 0 0 16px; }
 	label { display: block; margin: 0 0 6px; font-size: 14px; }
-	select { width: 100%; font: inherit; padding: 8px; margin: 0 0 20px; border: 1px solid #111; border-radius: 4px; background: #fff; color: #111; }
+	select, input[type="email"] { box-sizing: border-box; width: 100%; font: inherit; padding: 8px; margin: 0 0 20px; border: 1px solid #111; border-radius: 4px; background: #fff; color: #111; }
 	button { font: inherit; font-weight: 600; padding: 10px 20px; border: 1px solid #111; border-radius: 4px; background: #111; color: #fff; cursor: pointer; }
 </style>
 </head>
@@ -25,6 +25,7 @@
 	<p>Stop marketing emails from {{ (store_name or "this store") | e }}.</p>
 	<form method="post">
 		{% if t %}<input type="hidden" name="t" value="{{ t | e }}">{% endif %}
+		{% if c %}<input type="hidden" name="c" value="{{ c | e }}">{% endif %}
 		{% if legacy %}<input type="hidden" name="legacy" value="{{ legacy | e }}">{% endif %}
 		{% if csrf_token %}<input type="hidden" name="csrf_token" value="{{ csrf_token | e }}">{% endif %}
 		<label for="reason">Reason (optional)</label>
@@ -32,6 +33,16 @@
 			<option value="">—</option>
 			{% for key, label in reasons.items() %}<option value="{{ key | e }}">{{ label | e }}</option>{% endfor %}
 		</select>
+		<button type="submit">Unsubscribe</button>
+	</form>
+	{% elif state == "lookup" %}
+	<h1>Unsubscribe</h1>
+	<p>Stop marketing emails from {{ (store_name or "this store") | e }}.</p>
+	<form method="post">
+		<input type="hidden" name="legacy" value="{{ legacy | e }}">
+		{% if csrf_token %}<input type="hidden" name="csrf_token" value="{{ csrf_token | e }}">{% endif %}
+		<label for="email">Email</label>
+		<input id="email" name="email" type="email" autocomplete="email" required>
 		<button type="submit">Unsubscribe</button>
 	</form>
 	{% elif state == "done" %}

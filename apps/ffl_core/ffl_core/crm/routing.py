@@ -1,10 +1,11 @@
 """Who gets a customer's mail, as it arrives: Lead Mail Settings › Who handles what.
 
 The table lists each employee and, in the manager's words, the mail they handle. When a customer's mail
-lands on a lead or deal nobody owns (``crm.mail.route``), a short background job asks the providers of
-``gunshop_crm_mail_route`` (docs/extensions/hooks.md) whom of them it is for, and assigns the record
-to that employee (``crm.assignments.give``: they are told as on any assignment). No answer (no provider, a
-failure, or an employee not on the table) gives it to Lead Mail Settings › Unclaimed mail goes to, at once.
+lands on a lead or deal nobody owns (``crm.mail.route``; a website inquiry too, ``crm.inquiries``), a
+short background job asks the providers of ``gunshop_crm_mail_route`` (docs/extensions/hooks.md) whom of
+them it is for, and assigns the record to that employee (``crm.assignments.give``: they are told as on
+any assignment). No answer (no provider, a failure, or an employee not on the table) gives it to Lead
+Mail Settings › Unclaimed mail goes to, at once.
 With the table empty nothing happens here: the two-hour rule (``crm.assignments.assign_unclaimed``) stays
 the only one, and it still catches whatever this misses.
 
