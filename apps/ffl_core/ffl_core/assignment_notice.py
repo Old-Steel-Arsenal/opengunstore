@@ -231,7 +231,7 @@ def todo_query(user: str | None = None, doctype: str | None = None) -> str:
 	person's, whatever their roles. The Closed ToDos that only share team mail with everyone
 	(``crm.mail.share_with_team``) are not assignments and are left out. Administrator sees all. Server code reading ToDo with
 	``get_all`` / query builder is not affected."""
-	from ffl_core.crm.mail import SHARED_NOTE
+	from ffl_core.crm.interface import SHARED_NOTE
 
 	user = user or frappe.session.user
 	if user == "Administrator":
