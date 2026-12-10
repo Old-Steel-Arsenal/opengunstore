@@ -238,7 +238,7 @@ jobs:
           set -euo pipefail
           TAG="main-${GITHUB_SHA:0:7}"
           if docker buildx imagetools create -t "${IMG}:${TAG}" "${IMG}@${DIGEST}" \
-              && [ "$(docker buildx imagetools inspect "${IMG}:${TAG}" --format '{{json .Manifest.Digest}}')" = "\"${DIGEST}\"" ]; then
+              && [ "$(scripts/ci/registry_digest.sh "${IMG}:${TAG}")" = "${DIGEST}" ]; then
             echo "${IMG}:${TAG} -> ${DIGEST} (built and tested by the release PR): build and tests skipped"
             { echo "hit=true"; echo "tag=${TAG}"; } >> "$GITHUB_OUTPUT"
           else
@@ -461,7 +461,8 @@ jobs:
         run: |
           set -euo pipefail
           docker push "$REF"
-          digest=$(docker buildx imagetools inspect "$REF" --format '{{json .Manifest.Digest}}' | tr -d '"')
+          # GHCR can say "not found" for a few seconds right after the push: asked again for about a minute.
+          digest=$(scripts/ci/registry_digest.sh "$REF")
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::no digest for $REF: '$digest'"; exit 1; }
           echo "$REF -> $digest"
           echo "digest=${digest}" >> "$GITHUB_OUTPUT"
@@ -615,7 +616,7 @@ jobs:
           set -euo pipefail
           [ "$CREATE" != create ] || docker buildx imagetools create -t "${IMG}:${TAG}" "${IMG}:${BUILT}"
           [ "$LATEST" != true ] || docker buildx imagetools create -t "${IMG}:latest" "${IMG}:${TAG}"
-          docker buildx imagetools inspect "${IMG}:${TAG}" --format '{{json .Manifest.Digest}}'
+          scripts/ci/registry_digest.sh "${IMG}:${TAG}"
 
 
       - name: Tell the deploy repo
