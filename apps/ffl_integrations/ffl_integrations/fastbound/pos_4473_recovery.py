@@ -209,6 +209,62 @@ def _probe_fastbound(serials: list[str]) -> tuple[list[dict], str | None]:
 	return rows, None
 
 
+def _backfill_from_4473_log(doc, missing: list[str]) -> list[str]:
+	"""Mint the missing Retail Sale dispositions from this order's FastBound 4473.
+
+	The form4473.completed webhook mints one disposition per gun that sits on
+	the Draft at that moment. A gun the cashier adds to the cart a minute later
+	is on the signed 4473 (FastBound lists it, NICS said Proceed) but never gets
+	its record, so the submit gate blocks a legal sale and nothing at the
+	counter could repair it short of a manager override.
+
+	The evidence is our own Form 4473 Log row, which only the signed webhook
+	writes with source FastBound and which keeps the NICS outcome from that
+	payload. It must name this order, this buyer, a Proceed and a FastBound
+	disposition id, and list the gun. Minting goes through the webhook's own
+	writer, so the record is identical to one the webhook would have booked and
+	stays idempotent on (fastbound_id, serial). Override / paper log rows never
+	count. Returns the log rows used.
+	"""
+	if not missing or int(doc.docstatus or 0) != 0:
+		return []
+	from ffl_integrations.fastbound.webhook import _record_disposition_audit
+
+	wanted = {s.casefold(): s for s in missing}
+	used: list[str] = []
+	for log in frappe.get_all(
+		"Form 4473 Log",
+		filters={
+			"source": "FastBound",
+			"nics_status": NICS_PROCEED,
+			"customer": doc.customer,
+			"pos_invoice": ("like", f"%{doc.name}%"),
+		},
+		fields=["name", "pos_invoice", "serials", "fastbound_disposition_id"],
+		order_by="completed_on asc",
+	):
+		if doc.name not in (log.pos_invoice or "").split(", "):
+			continue  # LIKE superset only
+		fb_id = (log.fastbound_disposition_id or "").strip()
+		hits = [wanted[s.casefold()] for s in (log.serials or "").split(", ")
+			if s and s.casefold() in wanted]
+		if not fb_id or not hits:
+			continue
+		_record_disposition_audit(invoice_name=doc.name, serials=hits,
+			disposition_id=fb_id, nics_status=NICS_PROCEED)
+		used.append(log.name)
+		for s in hits:
+			wanted.pop(s.casefold(), None)
+	if used:
+		_add_comment(doc.name, _(
+			"<b>Missing 4473 dispositions booked from the FastBound 4473</b><br>"
+			"Firearm(s) added to this order after the 4473 synced had no Retail Sale "
+			"record. The completed FastBound 4473 on file lists them with NICS Proceed.<br>"
+			"Evidence: {0}"
+		).format(frappe.utils.escape_html(", ".join(used))))
+	return used
+
+
 @frappe.whitelist()
 def refresh_4473_status(invoice_name: str) -> dict:
 	"""Re-read the authoritative 4473 state for a POS Invoice.
@@ -219,6 +275,12 @@ def refresh_4473_status(invoice_name: str) -> dict:
 	but the doc-level flags say otherwise: the flags are stale, restore them from
 	the ledger. This is the past invoice shape.
 	Layer 3 — coverage is incomplete: ask FastBound what it knows and REPORT it.
+
+	Before any of that, a gun with no disposition is backfilled from this
+	order's own FastBound Form 4473 Log (see _backfill_from_4473_log): a gun
+	added to the cart after the form4473.completed webhook ran is on the 4473
+	but got no Retail Sale record. Doc-level flags alone never count as
+	"completed" — the submit gate reads per-gun coverage, so this does too.
 
 	Never writes NICS from a FastBound probe: the API does not carry the outcome,
 	so inferring Proceed from "the gun left the bound book" would fabricate a
@@ -251,16 +313,27 @@ def refresh_4473_status(invoice_name: str) -> dict:
 		# started the 4473 yet.
 		return _result(STATE_NO_SERIALS, invoice_name)
 
+	covered = covered_serials_for_invoice(invoice_name, serials)
+	missing = [s for s in serials if s not in covered]
+	backfilled_from = _backfill_from_4473_log(doc, missing)
+	if backfilled_from:
+		covered = covered_serials_for_invoice(invoice_name, serials)
+		missing = [s for s in serials if s not in covered]
+
 	flags = _flags(invoice_name)
-	if ((flags.get("form_4473_status") or "") == FORM_4473_REQUIRED
+	if (not missing and not backfilled_from
+			and (flags.get("form_4473_status") or "") == FORM_4473_REQUIRED
 			and (flags.get("nics_status") or "") == NICS_PROCEED):
 		return _result(STATE_COMPLETED, invoice_name, covered=serials)
 
-	covered = covered_serials_for_invoice(invoice_name, serials)
-	missing = [s for s in serials if s not in covered]
-
 	if not missing and int(doc.docstatus or 0) == 0:
 		rows = _ledger_rows(invoice_name, serials)
+		if ((flags.get("form_4473_status") or "") == FORM_4473_REQUIRED
+				and (flags.get("nics_status") or "") == NICS_PROCEED):
+			# Only the backfill above was missing; the flags were already right.
+			_notify_pos(invoice_name)
+			return _result(STATE_REPAIRED, invoice_name, covered=covered, missing=[],
+				dispositions=sorted(r.name for r in rows))
 		updates = {"form_4473_status": FORM_4473_REQUIRED, "nics_status": NICS_PROCEED}
 		if not (flags.get("fastbound_disposition_id") or "").strip():
 			fb_id = next((r.fastbound_id for r in rows if (r.fastbound_id or "").strip()), "")
