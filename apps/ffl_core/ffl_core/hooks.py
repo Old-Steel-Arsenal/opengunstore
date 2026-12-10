@@ -1201,9 +1201,10 @@ after_app_uninstall = ["ffl_core.extensions.registry.on_app_change", "ffl_core.s
 # -----------
 # Permissions evaluated in scripted ways
 
-# permission_query_conditions = {
-# 	"Event": "frappe.desk.doctype.event.event.get_permission_query_conditions",
-# }
+# The To Do list shows each person their own assignments (assignment_notice.todo_query).
+permission_query_conditions = {
+	"ToDo": "ffl_core.assignment_notice.todo_query",
+}
 #
 # has_permission = {
 # 	"Event": "frappe.desk.doctype.event.event.has_permission",

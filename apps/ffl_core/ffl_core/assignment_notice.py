@@ -224,6 +224,24 @@ def open_count(user: str) -> int:
 	return frappe.db.count("ToDo", {"allocated_to": user, "status": "Open"})
 
 
+def todo_query(user: str | None = None, doctype: str | None = None) -> str:
+	"""permission_query_conditions for ToDo: lists (the desk To Do list, REST, reports) show each
+	person the ToDos assigned to them, plus the unassigned ones (the gunsmith service queue,
+	``firearm._ensure_service_todo``) to those Frappe's own ToDo rule lets see them; never another
+	person's, whatever their roles. The
+	Closed ToDos that only share team mail with everyone (``crm.mail.share_with_team``) are not
+	assignments and are left out. Administrator sees all. Server code reading ToDo with
+	``get_all`` / query builder is not affected."""
+	from ffl_core.crm.mail import SHARED_NOTE
+
+	user = user or frappe.session.user
+	if user == "Administrator":
+		return ""
+	me = frappe.db.escape(user)
+	return (f"(ifnull(`tabToDo`.allocated_to, '') in ({me}, '')"
+		f" and ifnull(`tabToDo`.description, '') != {frappe.db.escape(SHARED_NOTE)})")
+
+
 def extend_bootinfo(bootinfo) -> None:
 	"""The signed-in person's assignments waiting for an acknowledgement, for the first paint."""
 	if frappe.session.user == "Guest":
