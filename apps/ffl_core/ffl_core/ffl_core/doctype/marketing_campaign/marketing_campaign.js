@@ -127,7 +127,7 @@
 		var go = function () {
 			frappe.call({ method: API + 'campaign_preview', type: 'GET', args: { campaign: frm.doc.name }, freeze: true })
 				.then(function (r) {
-					frm.mkt_preview = Object.assign({ counted: new Date() }, r.message);
+					frm.mkt_preview = Object.assign({ counted: frappe.datetime.now_datetime() }, r.message);   // the site's clock, as every other time here
 					drawPreview(frm, r.message);
 					drawButtons(frm);
 					drawBar(frm);
