@@ -125,6 +125,29 @@ app: `ffl_core` · module: FFL Core · child table
 | `user` | Link | Employee | ✓ | User |
 | `handles` | Small Text | Handles | ✓ |  |
 
+## CRM Private Note
+
+app: `ffl_core` · module: FFL Core · roles: Administrator
+
+A clerk's own note on a CRM lead or conversation, seen by the clerk alone (ffl_core.crm.my_note). Only the Administrator role holds a permission here, to export the notes; without one Frappe would give System Manager one.
+
+| field | type | label | reqd | options |
+|---|---|---|---|---|
+| `user` | Link | User | ✓ | User |
+| `reference_doctype` | Link | Reference type | ✓ | DocType |
+| `reference_name` | Dynamic Link | Reference | ✓ | reference_doctype |
+| `content` | Small Text | Note |  |  |
+| `history` | Table | Earlier texts |  | CRM Private Note Version |
+
+## CRM Private Note Version
+
+app: `ffl_core` · module: FFL Core · child table
+
+| field | type | label | reqd | options |
+|---|---|---|---|---|
+| `content` | Small Text | Content |  |  |
+| `saved_on` | Datetime | Saved on |  |  |
+
 ## CRM Want
 
 app: `ffl_core` · module: FFL Core · roles: Sales Manager, Sales User, System Manager

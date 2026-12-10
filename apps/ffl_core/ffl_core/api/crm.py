@@ -373,10 +373,11 @@ def add_want(deal: str, keywords: str | None = None, item: str | None = None, bu
 @frappe.whitelist()
 def crm_list_data(**kwargs) -> dict:
 	"""CRM's list data for its Leads and Deals pages (hooks.py overrides ``crm.api.doc.get_data``), with
-	three changes: a Leads list leaves out other mail unless it filters on the status or category,
+	four changes: a Leads list leaves out other mail unless it filters on the status or category,
 	``@me`` inside a filter's list of values is the caller (CRM's page replaces only a plain ``@me``, and
-	**My follow-ups** asks for "mine or nobody's"), and a Deals list on CRM's own columns shows the
-	person's name first.
+	**My follow-ups** asks for "mine or nobody's"), a Deals list on CRM's own columns shows the
+	person's name first, and every Leads and Deals list ends with the caller's **My note** column,
+	which can be filtered on (ffl_core.crm.my_note).
 
 	Args:
 	    kwargs: CRM's own arguments, unchanged, chiefly doctype and filters.
@@ -386,14 +387,20 @@ def crm_list_data(**kwargs) -> dict:
 	"""
 	from crm.api.doc import get_data
 
-	if kwargs.get("doctype") in ("CRM Lead", "CRM Deal"):
+	from ffl_core.crm import my_note
+
+	doctype = kwargs.get("doctype")
+	if doctype in my_note.DOCTYPES:
 		filters = frappe.parse_json(kwargs.get("filters") or {}) or {}
 		filters = {key: _with_caller(value) for key, value in filters.items()}
 		fixed = frappe.parse_json(kwargs.get("default_filters") or {}) or {}
-		if kwargs["doctype"] == "CRM Lead" and not ({"status", mail.CATEGORY_FIELD} & (set(filters) | set(fixed))):
+		if doctype == "CRM Lead" and not ({"status", mail.CATEGORY_FIELD} & (set(filters) | set(fixed))):
 			filters[mail.CATEGORY_FIELD] = ["is", "not set"]
+		my_note.apply_filter(doctype, filters)
+		my_note.apply_filter(doctype, fixed)
 		kwargs["filters"] = filters
 		kwargs["default_filters"] = fixed or None
+		my_note.strip_column(kwargs)
 	view = frappe.parse_json(kwargs.get("view") or {}) or {}
 	named = kwargs.get("doctype") == "CRM Deal" and view.get("view_type", "list") != "kanban" \
 		and not kwargs.get("columns") and not kwargs.get("rows") \
@@ -405,7 +412,27 @@ def crm_list_data(**kwargs) -> dict:
 	data = frappe.call(get_data, **kwargs)
 	if named and not view.get("custom_view_name"):
 		data["is_default"] = True   # still the default list: no "reset" offered
+	if doctype in my_note.DOCTYPES:
+		my_note.add_column(doctype, data)
 	return data
+
+
+@frappe.whitelist()
+def crm_filterable_fields(doctype: str) -> list:
+	"""CRM's filterable fields of a list (hooks.py overrides ``crm.api.doc.get_filterable_fields``), and on a
+	Leads or Deals list the caller's **My note** too.
+
+	Args:
+	    doctype: The list's doctype.
+
+	Returns:
+	    list: CRM's field entries.
+	"""
+	from crm.api.doc import get_filterable_fields
+
+	from ffl_core.crm import my_note
+
+	return my_note.filterable_fields(doctype, frappe.call(get_filterable_fields, doctype=doctype))
 
 
 def _with_caller(value):
@@ -862,6 +889,65 @@ def notes_add(doctype: str, name: str, text: str) -> dict:
 	from ffl_core.crm.reply_draft import record
 
 	return notes.add(record(doctype, name, "write"), str(text or ""))
+
+
+@frappe.whitelist()
+def my_note(doctype: str, name: str) -> dict:
+	"""Your own note on a Lead or Deal, which no one else sees.
+
+	Args:
+	    doctype: "CRM Lead" or "CRM Deal".
+	    name: The record's name.
+
+	Returns:
+	    dict: {"text"}: "" when you have none.
+	"""
+	frappe.only_for(CRM_ROLES)
+	from ffl_core.crm import my_note as notes
+	from ffl_core.crm.reply_draft import record
+
+	doc = record(doctype, name, "read")
+	return {"text": notes.text(doc.doctype, doc.name)}
+
+
+@frappe.whitelist()
+def my_note_card(doctype: str, name: str) -> dict:
+	"""The My note card of a Lead or Deal page: your own note, a box to change it, and its earlier texts.
+
+	Args:
+	    doctype: "CRM Lead" or "CRM Deal".
+	    name: The record's name.
+
+	Returns:
+	    dict: {"html"}.
+	"""
+	frappe.only_for(CRM_ROLES)
+	from ffl_core.crm import my_note as notes
+	from ffl_core.crm.reply_draft import record
+
+	return {"html": notes.card_html(record(doctype, name, "read"))}
+
+
+@frappe.whitelist(methods=["POST"])
+def my_note_save(doctype: str, name: str, text: str = "") -> dict:
+	"""Set your own note on a Lead or Deal; the text it had is kept in its history. Anyone who may open the
+	record may keep a note on it.
+
+	Args:
+	    doctype: "CRM Lead" or "CRM Deal".
+	    name: The record's name.
+	    text: The note, plain text, 1000 characters at most; empty clears it.
+
+	Returns:
+	    dict: {"text", "html"}: the note as saved, and the page's My note card.
+	"""
+	frappe.only_for(CRM_ROLES)
+	from ffl_core.crm import my_note as notes
+	from ffl_core.crm.reply_draft import record
+
+	doc = record(doctype, name, "read")
+	saved = notes.save(doc, str(text or ""))
+	return {"text": saved, "html": notes.card_html(doc)}
 
 
 @frappe.whitelist()

@@ -333,9 +333,11 @@ doc_events = {
 	"CRM Lead": {"validate": "ffl_core.crm.mail.other_mail_on_validate",
 		"on_change": "ffl_core.crm.assignments.lead_changed",
 		# Its customer memory loses the key (ffl_core.crm.memory).
-		"on_trash": "ffl_core.crm.memory.lead_trashed"},
+		"on_trash": ["ffl_core.crm.memory.lead_trashed", "ffl_core.crm.my_note.record_trashed"]},
 	# A Deals list view saved on CRM's own columns shows the person's name first (ffl_core.crm.setup).
-	"CRM View Settings": {"validate": "ffl_core.crm.setup.name_column_on_validate"},
+	# A list view is saved without the My note column, which is no field (ffl_core.crm.my_note).
+	"CRM View Settings": {"validate": ["ffl_core.crm.setup.name_column_on_validate",
+		"ffl_core.crm.my_note.view_on_validate"]},
 	"CRM Deal": {
 		# The quote's lines priced; the value pinned to the deal's invoices (ffl_core.crm.orders).
 		# A deal with no title gets the person's name (ffl_core.crm.deals).
@@ -346,14 +348,15 @@ doc_events = {
 		# A deal converted from a lead takes the lead's customer memory (ffl_core.crm.memory).
 		# The lead's reply drafted ahead is not kept on the deal (ffl_core.crm.arrival_draft).
 		"after_insert": ["ffl_core.crm.mail.share_converted_deal", "ffl_core.crm.customer.deal_inserted",
-			"ffl_core.crm.memory.deal_inserted", "ffl_core.crm.arrival_draft.deal_inserted"],
+			"ffl_core.crm.memory.deal_inserted", "ffl_core.crm.arrival_draft.deal_inserted",
+			"ffl_core.crm.my_note.deal_inserted"],
 		# A gun held for the deal (crm/holds.py): Won / Lost, a gun off its lines, deleted or renamed
 		# ends or follows its holds. Won marks the customer memory for an update (ffl_core.crm.memory).
 		"on_update": ["ffl_core.crm.holds.on_deal_update", "ffl_core.crm.memory.deal_updated"],
 		# Won / Lost closes the deal's assignments, reopened back to an open status reopens them
 		# (ffl_core.crm.assignments).
 		"on_change": "ffl_core.crm.assignments.deal_changed",
-		"on_trash": "ffl_core.crm.holds.on_deal_trash",
+		"on_trash": ["ffl_core.crm.holds.on_deal_trash", "ffl_core.crm.my_note.record_trashed"],
 		"after_rename": "ffl_core.crm.holds.on_deal_rename",
 	},
 	# A trade-in taken as credit for a CRM sell request is booked at checkout: the deal is won then
@@ -1380,6 +1383,8 @@ override_whitelisted_methods = {
 		"ffl_core.api.crm.deals_use_no_quotes",
 	# The Leads list without other mail; "mine or nobody's" in My follow-ups (ffl_core.api.crm).
 	"crm.api.doc.get_data": "ffl_core.api.crm.crm_list_data",
+	# The My note column can be filtered on (ffl_core.crm.my_note).
+	"crm.api.doc.get_filterable_fields": "ffl_core.api.crm.crm_filterable_fields",
 }
 
 # override_whitelisted_methods = {
