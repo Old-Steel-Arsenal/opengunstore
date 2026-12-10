@@ -924,21 +924,23 @@ _LIST_MY_NOTE_JS = """function setupList({ list, call, toast }) {
 	window.fflMyNoteList = { list, call, toast }
 	if (window.fflMyNoteCells) return {}
 	window.fflMyNoteCells = true
-	window.document.addEventListener("click", (ev) => {
+	window.addEventListener("click", (ev) => {
 		if (ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return
 		const link = ev.target.closest && ev.target.closest("a[href]")
-		const grid = link && ev.target.closest(".grid")
-		if (!grid || !link.contains(grid)) return
-		const path = new URL(link.href, window.location.href).pathname.match(/\\/crm\\/(deals|leads)\\/([^/]+)\\/?$/)
+		const path = link && new URL(link.href, window.location.href).pathname.match(/\\/crm\\/(deals|leads)\\/([^/]+)\\/?$/)
 		if (!path) return
-		const cells = Array.from(grid.children)
-		const at = cells.findIndex((cell) => cell.contains(ev.target))
+		// The header cell that says My note, and the row's cell under it: an empty cell has no height, so
+		// the click is placed by its x.
 		const label = __("%(label)s")
-		const header = at < 0 ? null : Array.from(window.document.querySelectorAll(".grid")).find((g) =>
-			!g.closest("a[href]") && g.children.length === cells.length && g.children[at].textContent.trim() === label)
+		const header = Array.from(window.document.querySelectorAll(".grid")).find((g) => !g.closest("a[href]")
+			&& Array.from(g.children).some((c) => c.textContent.trim() === label))
 		if (!header) return
+		const at = Array.from(header.children).findIndex((c) => c.textContent.trim() === label)
+		const row = Array.from(link.querySelectorAll(".grid")).find((g) => g.children.length === header.children.length)
+		const box = row && row.children[at].getBoundingClientRect()
+		if (!box || ev.clientX < box.left || ev.clientX > box.right) return
 		ev.preventDefault()
-		ev.stopPropagation()
+		ev.stopImmediatePropagation()
 		fflMyNoteDialog(path[1] === "deals" ? "CRM Deal" : "CRM Lead", decodeURIComponent(path[2]), label)
 	}, true)
 	function fflMyNoteDialog(doctype, name, label) {
@@ -949,7 +951,7 @@ _LIST_MY_NOTE_JS = """function setupList({ list, call, toast }) {
 		shade.innerHTML = '<div class="bg-surface-modal rounded-xl shadow-2xl p-4" style="width:28rem;max-width:92vw">'
 			+ '<div data-title class="text-lg font-semibold text-ink-gray-9" style="margin-bottom:12px"></div>'
 			+ '<textarea rows="5" maxlength="%(limit)s" disabled class="form-textarea w-full rounded text-base"'
-			+ ' style="resize:vertical"></textarea>'
+			+ ' style="resize:vertical;min-height:7rem"></textarea>'
 			+ '<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px">'
 			+ '<button data-cancel type="button" class="inline-flex items-center rounded px-2 h-7 text-base'
 			+ ' bg-surface-gray-2 text-ink-gray-8 hover:bg-surface-gray-3"></button>'

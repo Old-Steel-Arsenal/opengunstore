@@ -92,8 +92,8 @@ def card_html(doc) -> str:
 	renders it as HTML)."""
 	current = text(doc.doctype, doc.name)
 	parts = [f'<textarea data-ffl-my-note-text rows="3" maxlength="{TEXT_LIMIT}" class="form-textarea w-full'
-		f' rounded text-base" style="resize:vertical">{escape_html(current)}</textarea>'
-		'<div style="display:flex;align-items:center;justify-content:space-between;margin-top:6px">']
+		f' rounded text-base" style="resize:vertical;min-height:4.5rem">{escape_html(current)}</textarea>'
+		'<div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;margin-top:6px">']
 	earlier = _history(doc.doctype, doc.name)
 	parts.append(f'<details style="{_MUTED}"><summary style="cursor:pointer">{escape_html(_("History"))}</summary>'
 		+ "".join('<div style="margin-top:8px">'
