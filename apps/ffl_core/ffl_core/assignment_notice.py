@@ -228,9 +228,8 @@ def todo_query(user: str | None = None, doctype: str | None = None) -> str:
 	"""permission_query_conditions for ToDo: lists (the desk To Do list, REST, reports) show each
 	person the ToDos assigned to them, plus the unassigned ones (the gunsmith service queue,
 	``firearm._ensure_service_todo``) to those Frappe's own ToDo rule lets see them; never another
-	person's, whatever their roles. The
-	Closed ToDos that only share team mail with everyone (``crm.mail.share_with_team``) are not
-	assignments and are left out. Administrator sees all. Server code reading ToDo with
+	person's, whatever their roles. The Closed ToDos that only share team mail with everyone
+	(``crm.mail.share_with_team``) are not assignments and are left out. Administrator sees all. Server code reading ToDo with
 	``get_all`` / query builder is not affected."""
 	from ffl_core.crm.mail import SHARED_NOTE
 
