@@ -53,23 +53,20 @@ CTA = "cta-shop-new-arrivals"   # the Shop New Arrivals button's utm_content
 DRY_RUN_CAP = 100_000
 
 BODY = """<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
-<tr><td align="center" style="background-color:#1c1c1c;padding:22px 24px;">
-<p style="margin:0 0 6px 0;font-size:11px;letter-spacing:3px;text-transform:uppercase;color:#d9b36a;">First look</p>
-<p style="margin:0;font-family:Georgia,'Times New Roman',serif;font-size:26px;line-height:1.2;font-weight:bold;color:#ffffff;">{{ headline }}</p>
-</td></tr>
-<tr><td style="height:4px;line-height:4px;font-size:0;background-color:#a67c2e;">&nbsp;</td></tr>
-<tr><td style="padding:24px 8px 4px 8px;">
-<p style="margin:0 0 20px 0;font-size:16px;line-height:1.6;color:#3a382f;">Thanks for being with us{% if contact.first_name %}, {{ contact.first_name }}{% endif %} &#8212; here&#8217;s what just landed.{% if alert %} You asked us to tell you when we list more {{ alert.labels|join(" / ") }} &#8212; {% if alert.pinned == 1 %}it&#8217;s{% else %}they&#8217;re{% endif %} first below.{% endif %}</p>
+<tr><td style="padding:0 0 4px 0;">
+<p style="margin:0 0 6px 0;font-size:11px;letter-spacing:.22em;text-transform:uppercase;color:{{ brand.accent_text }};">First look</p>
+<p style="margin:0 0 18px 0;font-family:Georgia,'Times New Roman',serif;font-size:26px;line-height:1.2;font-weight:bold;color:#1c1c1c;">{{ headline }}</p>
+<p style="margin:0 0 24px 0;font-size:16px;line-height:1.6;color:#3a382f;">Thanks for being with us{% if contact.first_name %}, {{ contact.first_name }}{% endif %} &#8212; here&#8217;s what just landed.{% if alert %} You asked us to tell you when we list more {{ alert.labels|join(" / ") }} &#8212; {% if alert.pinned == 1 %}it&#8217;s{% else %}they&#8217;re{% endif %} first below.{% endif %}{% if coupon %} There&#8217;s {{ coupon.label }} on it below, but not for long.{% endif %}</p>
 </td></tr>
 <tr><td align="center" style="padding:0;font-size:0;text-align:center;">
 <!--[if mso]><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><![endif]-->
 {% for card in cards %}<!--[if mso]><td width="{{ 100 if cards|length == 1 else 50 }}%" valign="top"><![endif]-->
-<div style="display:inline-block;width:100%;max-width:{{ 580 if cards|length == 1 else 290 }}px;vertical-align:top;">
+<div style="display:inline-block;width:100%;max-width:{{ 492 if cards|length == 1 else 246 }}px;vertical-align:top;">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td style="padding:0 8px 22px 8px;text-align:left;font-size:14px;">
 <a href="{{ track(card.url) }}" style="text-decoration:none;color:#1c1c1c;">
-<img src="{{ card.image }}" width="{{ 564 if cards|length == 1 else 274 }}" alt="" style="display:block;width:100%;height:auto;border:1px solid #d8d5cd;">
+<img src="{{ card.image }}" width="{{ 476 if cards|length == 1 else 230 }}" alt="" style="display:block;width:100%;height:auto;border:1px solid #d8d5cd;">
 <span style="display:block;padding:9px 0 3px 0;font-size:14px;line-height:1.35;font-weight:bold;color:#1c1c1c;">{{ card.name }}</span>
-<span style="display:block;font-size:14px;line-height:1.35;color:#7d5a1c;">{{ card.price }}</span>
+<span style="display:block;font-size:14px;line-height:1.35;color:{{ brand.accent_text }};">{{ card.price }}</span>
 </a></td></tr></table>
 </div>
 <!--[if mso]></td>{% if loop.index is even and not loop.last %}</tr><tr>{% endif %}<![endif]-->{% endfor %}
@@ -77,9 +74,9 @@ BODY = """<table role="presentation" width="100%" cellpadding="0" cellspacing="0
 </td></tr>
 {% if more %}<tr><td style="padding:0 8px 16px 8px;font-size:13px;line-height:1.5;color:#6b6759;">&#8230;plus {{ more }} more new arrival{% if more != 1 %}s{% endif %} on the floor.</td></tr>
 {% endif %}{% if coupon %}<tr><td style="padding:4px 8px 22px 8px;">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:2px dashed #a67c2e;background-color:#fbf8f1;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:2px dashed {{ brand.accent }};background-color:#fbf8f1;">
 <tr><td align="center" style="padding:18px 18px 16px 18px;">
-<p style="margin:0 0 8px 0;font-size:11px;letter-spacing:3px;text-transform:uppercase;color:#7d5a1c;">Limited time</p>
+<p style="margin:0 0 8px 0;font-size:11px;letter-spacing:3px;text-transform:uppercase;color:{{ brand.accent_text }};">Limited time</p>
 <p style="margin:0 0 10px 0;font-size:22px;line-height:1.25;font-weight:bold;color:#1c1c1c;">{{ coupon.label }} your order{% if coupon.minimum %} on orders over ${{ coupon.minimum }}{% endif %}</p>
 <p style="margin:0 0 6px 0;font-size:13px;color:#3a382f;">Use code</p>
 <p style="margin:0 0 10px 0;font-family:Courier,monospace;font-size:26px;line-height:1.1;font-weight:bold;letter-spacing:2px;color:#1c1c1c;">{{ coupon.code }}</p>
@@ -88,7 +85,7 @@ BODY = """<table role="presentation" width="100%" cellpadding="0" cellspacing="0
 </td></tr></table>
 </td></tr>
 {% endif %}<tr><td align="center" style="padding:4px 8px 8px 8px;">
-<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td align="center" style="background-color:#7d5a1c;">
+<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td align="center" style="background-color:{{ brand.accent_text }};">
 <a href="{{ track(shop_url) }}" style="display:inline-block;padding:15px 34px;font-size:16px;font-weight:bold;letter-spacing:1px;color:#ffffff;text-decoration:none;text-transform:uppercase;">Shop New Arrivals</a>
 </td></tr></table>
 </td></tr>

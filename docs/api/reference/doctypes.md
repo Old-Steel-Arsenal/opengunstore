@@ -854,6 +854,8 @@ app: `ffl_core` · module: FFL Core · single · roles: System Manager
 | `reply_to` | Data | Reply-To |  | Email |
 | `track_opens` | Check | Track opens |  |  |
 | `track_clicks` | Check | Track clicks |  |  |
+| `email_accent` | Color | Accent color |  |  |
+| `email_logo` | Attach Image | Masthead logo |  |  |
 | `sns_topic_arn` | Data | SNS topic ARN |  |  |
 | `sns_confirmed_at` | Datetime | Last verified message |  |  |
 | `sns_confirmed_topic` | Data | Verified topic |  |  |

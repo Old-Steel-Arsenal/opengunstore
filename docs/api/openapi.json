@@ -2874,6 +2874,14 @@
             ],
             "description": "Track clicks"
           },
+          "email_accent": {
+            "type": "string",
+            "description": "Accent color"
+          },
+          "email_logo": {
+            "type": "string",
+            "description": "Masthead logo"
+          },
           "sns_topic_arn": {
             "type": "string",
             "description": "SNS topic ARN"

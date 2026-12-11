@@ -303,10 +303,8 @@ class TestShell(MailTestCase):
 		self.assertNotIn("<img", html.split("<body", 1)[1].split("</td>", 1)[0], "no logo: the name as text")
 		self.assertNotIn("fonts.googleapis", html)
 
-	def test_a_logo_is_shown_when_the_company_has_one(self):
-		from ffl_core.utils import default_company
-
-		frappe.db.set_value("Company", default_company(), "company_logo", "/files/store-logo.png")
+	def test_the_masthead_logo_is_shown_when_one_is_set(self):
+		self.set_single(SETTINGS, "email_logo", "/files/store-logo.png")
 		html = self._html(contact(SUBSCRIBED))
 		self.assertIn(f'src="{frappe.utils.get_url("/files/store-logo.png")}"', html)
 

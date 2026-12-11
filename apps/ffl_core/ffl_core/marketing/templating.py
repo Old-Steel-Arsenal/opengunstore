@@ -10,7 +10,7 @@ recipient, so it is treated as input:
   send's own variables. There is no ``frappe``, no Jinja global, no ``safe`` filter, and no
   ``include`` / ``import`` / ``extends`` / ``autoescape`` tag;
 * **checked when saved** (:func:`problems`): it renders with its sample values; every link is an
-  ``<a href="{{ track(url) }}">`` to an http(s) address; every image is an http(s) address; and it
+  ``<a href="{{ track(url) }}">`` to an http(s) address, or a ``mailto:`` one address; every image is an http(s) address; and it
   keeps to what mail clients render (:data:`REFUSED_TAGS`, no flex or grid layout, no media query,
   pseudo-class, ``@import`` or ``@font-face`` in a ``<style>``, no named character reference outside
   HTML 4);
@@ -171,7 +171,7 @@ def render(content: Stored, values: dict | None, *, contact: dict, brand: dict, 
 	    content: The stored subject, preheader and body.
 	    values: The send's variables (:func:`variables`).
 	    contact: The recipient; only ``first_name``, ``last_name`` and ``email`` reach the template.
-	    brand: The store (``store_identity.company_brand``).
+	    brand: The store (``mailer.mail_brand``).
 	    track: ``track(url)`` for the template's links.
 	"""
 	context = {**(values or {}),
@@ -217,10 +217,9 @@ def check(content: Stored, values: dict | None, **kwargs) -> None:
 
 
 def _brand() -> dict:
-	from ffl_core.store_identity import company_brand
-	from ffl_core.utils import default_company
+	from ffl_core.marketing.mailer import mail_brand
 
-	return company_brand(default_company())
+	return mail_brand()
 
 
 def _markup_problems(body: str, tracked: list[str]) -> list[str]:
@@ -247,6 +246,10 @@ def _link_problem(href, tracked: list[str]) -> str | None:
 	href = href.strip() if isinstance(href, str) else ""
 	if not href or href == "#":
 		return _("A link goes nowhere: give every <a> an href=\"{{ track(url) }}\".")
+	if href.lower().startswith("mailto:"):   # a reply address: nothing to track
+		address = href[len("mailto:"):]
+		return None if frappe.utils.validate_email_address(address) == address else \
+			_("A mailto: link must hold one email address: {0}").format(_shown(href))
 	if _TRACKED in href:
 		index = href[len(_TRACKED):] if href.startswith(_TRACKED) else ""
 		if not index.isdigit() or int(index) >= len(tracked):
