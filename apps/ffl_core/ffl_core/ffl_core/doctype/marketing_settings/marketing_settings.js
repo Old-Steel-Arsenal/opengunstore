@@ -1,6 +1,6 @@
 // Marketing Settings: four cards on top (the marketing switch, whether bounces and complaints come back,
 // the sender, store customers), the Automatic emails table (one row per automatic email: its mode, its
-// template, the last seven days), then the sending fields. The cards and the table are drawn from
+// template, the last seven days; Add email makes a Marketing Custom Email, whose name links to it), then the sending fields. The cards and the table are drawn from
 // ffl_core.api.marketing_automations.overview; the switches and modes are the form's own fields
 // (enabled, auto_subscribe_customers, the automations child table), saved with Save. Turning an email
 // Live asks once before the save. "Send test to me" queues a test email for the logged-in employee
@@ -105,7 +105,9 @@
 				return '<option value="' + m + '"' + (modeOf(frm, a.key) === m ? ' selected' : '') + '>' + __(m) + '</option>';
 			}).join('');
 			return '<tr data-key="' + esc(a.key) + '">'
-				+ '<td>' + esc(a.label) + '</td>'
+				+ '<td>' + (a.custom
+					? '<a style="text-decoration:underline" href="/app/marketing-custom-email/' + encodeURIComponent(a.key) + '">' + esc(a.label) + '</a>'
+					: esc(a.label)) + '</td>'
 				+ '<td><select class="form-control input-xs" aria-label="' + esc(a.label + ' mode') + '">' + options + '</select></td>'
 				+ '<td><a style="text-decoration:underline" href="/app/marketing-template/' + encodeURIComponent(a.template) + '">' + esc(a.template) + '</a></td>'
 				+ '<td>' + lastWeek(a) + '</td></tr>';
@@ -114,10 +116,18 @@
 			+ '<table class="table table-bordered" style="margin:0">'
 			+ '<thead><tr><th style="width:30%">' + __('Email') + '</th><th style="width:20%">' + __('Mode') + '</th>'
 			+ '<th style="width:25%">' + __('Template') + '</th><th style="width:25%">' + __('Last 7 days') + '</th></tr></thead>'
-			+ '<tbody>' + body + '</tbody></table></div>';
+			+ '<tbody>' + body + '</tbody></table>'
+			+ '<button type="button" class="btn btn-default btn-xs mkt-auto-add" style="margin-top:8px">' + __('Add email') + '</button></div>';
 		var $wrap = $(field.wrapper).html(html);
 		$wrap.find('select').on('change', function () {
 			setMode(frm, $(this).closest('tr').attr('data-key'), $(this).val());
+		});
+		$wrap.find('.mkt-auto-add').on('click', function () {
+			if (frm.is_dirty()) {
+				frappe.msgprint(__('Save the settings first.'));
+				return;
+			}
+			frappe.new_doc('Marketing Custom Email');
 		});
 		$wrap.find('a[data-kind]').on('click', function (e) {
 			e.preventDefault();

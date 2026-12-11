@@ -19,8 +19,9 @@ def overview() -> dict:
 	    {"connected": true when bounces and complaints are known to reach this site,
 	    "verified_at": when the last verified message from the SNS topic arrived (or null),
 	    "sender": the marketing Email Account as "Name <address>" ("" when none is chosen),
-	    "automations": [{"key", "label", "template", "mode", "sent", "would_send"}, ...] one per automatic
-	    email, with the last seven days' counts}.
+	    "automations": [{"key", "label", "template", "mode", "custom", "sent", "would_send"}, ...] one per
+	    automatic email (custom: one staff added, a Marketing Custom Email named key), with the last seven
+	    days' counts}.
 	"""
 	frappe.has_permission(SETTINGS, "read", throw=True)
 	account = single_raw(SETTINGS, "email_account")

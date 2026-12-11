@@ -179,10 +179,9 @@ def has_orders(email: str) -> bool:
 	to (the contact's customer link, or a Customer whose email is the address)."""
 	if frappe.db.table_exists("Woo Online Order") and frappe.db.exists("Woo Online Order", {"customer_email": email}):
 		return True
-	customers = set(frappe.get_all("Customer", filters={"email_id": email}, pluck="name"))
-	linked = frappe.db.get_value(CONTACT, email, "customer")
-	if linked:
-		customers.add(linked)
+	from ffl_core.marketing.customers import customers_of
+
+	customers = customers_of(email)
 	if not customers:
 		return False
 	return any(frappe.db.exists(doctype, {"customer": ("in", list(customers)), "docstatus": 1})

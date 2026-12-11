@@ -65,9 +65,11 @@ def _names(customer_type: str | None, customer_name: str | None, contact: str | 
 # ----------------------------------------------------------------- intake
 
 
-def add_customer(email, *, customer: str | None = None, first_name: str = "", last_name: str = "", host: str | None = None) -> str:
+def add_customer(email, *, customer: str | None = None, first_name: str = "", last_name: str = "", host: str | None = None,
+		backfill: bool = False) -> str:
 	"""Make sure a store customer's address is on the marketing list; ``created``, ``existing`` or
-	``skipped`` (no usable address). Does not check the switch: the hooks and the backfill do."""
+	``skipped`` (no usable address). Does not check the switch: the hooks and the backfill do. *backfill*
+	marks the consent as the one-off subscribing of customers already on file (not a join)."""
 	address = usable_email(email, host)
 	if not address:
 		return SKIPPED
@@ -75,7 +77,8 @@ def add_customer(email, *, customer: str | None = None, first_name: str = "", la
 		outcome = EXISTING
 	else:
 		get_or_create(address, first_name=first_name, last_name=last_name, source=SOURCE)
-		set_status(address, SUBSCRIBED, channel=CHANNEL, detail=event_detail(source=SOURCE, customer=customer))
+		set_status(address, SUBSCRIBED, channel=CHANNEL,
+			detail=event_detail(source=SOURCE, customer=customer, backfill=backfill or None))
 		tags.add(address, tags.NEW_ARRIVALS)
 		outcome = CREATED
 	tags.add(address, tags.IN_STORE)
@@ -179,6 +182,16 @@ def resolve_customer(email, exclude: str | None = None) -> str | None:
 		return owner
 	found = [c for c in _customers_by_contact_email(address) if c != exclude]
 	return found[0] if len(found) == 1 else None
+
+
+def customers_of(email: str) -> set[str]:
+	"""The Customers *email* belongs to: the contact's customer link, and every Customer whose email is it."""
+	address = normalize_email(email)
+	out = set(frappe.get_all("Customer", filters={"email_id": address}, pluck="name")) if address else set()
+	linked = frappe.db.get_value(CONTACT, address, "customer") if address else None
+	if linked:
+		out.add(linked)
+	return out
 
 
 def relink(email, exclude: str | None = None) -> bool:
@@ -304,7 +317,8 @@ def _backfill_one(row, host: str, report: dict) -> None:
 	frappe.db.savepoint(BACKFILL_SAVEPOINT)
 	try:
 		first, last = _names(row.customer_type, row.customer_name, row.customer_primary_contact)
-		outcome = add_customer(row.email_id, customer=row.name, first_name=first, last_name=last, host=host)
+		outcome = add_customer(row.email_id, customer=row.name, first_name=first, last_name=last, host=host,
+			backfill=True)
 	except Exception as exc:
 		frappe.db.rollback(save_point=BACKFILL_SAVEPOINT)
 		report["failed"] += 1

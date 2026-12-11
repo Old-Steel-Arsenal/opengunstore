@@ -204,6 +204,8 @@ class Base(_Automations):
 		from ffl_core.marketing import templating
 
 		for key, automation in automations.registry().items():
+			if automation.custom:   # staff-added: no factory content (test_marketing_custom_emails)
+				continue
 			self.assertEqual(automations.mode(key), automations.OFF)
 			self.assertEqual(templating.problems(automation.default, automation.sample), [], key)
 
