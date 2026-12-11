@@ -259,20 +259,24 @@ def stamp_modes(doc) -> None:
 
 
 def seed_templates() -> list[str]:
-	"""after_install / after_migrate: each registered automation's template, made from its factory
-	content when there is no template of that name. One that exists is never touched. Returns the names
-	made."""
+	"""after_install / after_migrate: each registered automation's template from its factory content: made
+	when there is no template of that name, and brought up to the factory content when no one has saved
+	it since it was made (``modified`` still equals ``creation``; this rewrite keeps it so). One someone
+	saved is never touched. Returns the names made or brought up to date."""
 	from ffl_core.marketing.templating import TEMPLATE
 
 	if not frappe.db.table_exists(TEMPLATE):
 		return []
-	made = []
+	done = []
 	for automation in registry().values():
-		if frappe.db.exists(TEMPLATE, automation.template):
-			continue
-		frappe.get_doc({"doctype": TEMPLATE, "template_name": automation.template,
-			"subject": automation.default.subject, "preheader": automation.default.preheader,
-			"body": automation.default.body, "sample": frappe.as_json(automation.sample) if automation.sample else None,
-		}).insert(ignore_permissions=True)
-		made.append(automation.template)
-	return made
+		factory = {"subject": automation.default.subject, "preheader": automation.default.preheader,
+			"body": automation.default.body, "sample": frappe.as_json(automation.sample) if automation.sample else None}
+		row = frappe.db.get_value(TEMPLATE, automation.template, ["creation", "modified", *factory], as_dict=True)
+		if not row:
+			frappe.get_doc({"doctype": TEMPLATE, "template_name": automation.template, **factory}).insert(
+				ignore_permissions=True)
+			done.append(automation.template)
+		elif row.modified == row.creation and any((row[key] or None) != (value or None) for key, value in factory.items()):
+			frappe.db.set_value(TEMPLATE, automation.template, factory, update_modified=False)
+			done.append(automation.template)
+	return done

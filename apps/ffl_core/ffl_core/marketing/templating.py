@@ -171,7 +171,7 @@ def render(content: Stored, values: dict | None, *, contact: dict, brand: dict, 
 	    content: The stored subject, preheader and body.
 	    values: The send's variables (:func:`variables`).
 	    contact: The recipient; only ``first_name``, ``last_name`` and ``email`` reach the template.
-	    brand: The store (``store_identity.company_brand``).
+	    brand: The store (``mailer.mail_brand``).
 	    track: ``track(url)`` for the template's links.
 	"""
 	context = {**(values or {}),
@@ -217,10 +217,9 @@ def check(content: Stored, values: dict | None, **kwargs) -> None:
 
 
 def _brand() -> dict:
-	from ffl_core.store_identity import company_brand
-	from ffl_core.utils import default_company
+	from ffl_core.marketing.mailer import mail_brand
 
-	return company_brand(default_company())
+	return mail_brand()
 
 
 def _markup_problems(body: str, tracked: list[str]) -> list[str]:

@@ -25,7 +25,7 @@ from datetime import timedelta
 import frappe
 from frappe.utils import flt, get_datetime, now_datetime
 
-from ffl_core.marketing import SETTINGS, automations, contacts, mailer, templating
+from ffl_core.marketing import SETTINGS, automations, contacts, house, mailer, templating
 from ffl_core.marketing.track import is_web_url
 from ffl_core.utils import single_raw
 
@@ -45,13 +45,14 @@ automation = automations.register(automations.Automation(
 		subject="How did we do{% if contact.first_name %}, {{ contact.first_name }}{% endif %}?",
 		preheader="A minute of your time helps other customers find us.",
 		body=(
-			'<p style="margin:0 0 16px 0;">Hello {{ contact.first_name or "there" }},</p>\n'
-			'<p style="margin:0 0 16px 0;">Thank you for your order{% if item_name %} of the '
-			'<strong>{{ item_name }}</strong>{% endif %} (order #{{ order_number }}). We hope it arrived the way you expected.</p>\n'
-			'<p style="margin:0 0 24px 0;">If you have a minute, a short review helps other customers find {{ brand.name }}.</p>\n'
-			'<p style="margin:0 0 24px 0;"><a href="{{ track(review_url) }}" style="display:inline-block;padding:10px 20px;'
-			'background-color:#111111;color:#ffffff;text-decoration:none;font-weight:bold;border-radius:4px;">Leave a review</a></p>\n'
-			'<p style="margin:0;">Something not right? Reply to this email and we will make it right.</p>'
+			house.headline("Thanks for trusting us{% if contact.first_name %}, {{ contact.first_name }}{% endif %}.")
+			+ house.para("Now that {% if item_name %}the <strong>{{ item_name }}</strong>{% else %}your piece{% endif %} "
+				"is in your hands, we hope you&#8217;re happy with it.")
+			+ house.para("If the service held up, a quick Google review helps the next customer buy with confidence.",
+				last=True)
+			+ house.button("review_url", "Leave a Google review")
+			+ house.questions("Something not right? Please don&#8217;t leave it there &#8212; just reply to this note",
+				" and we&#8217;ll make it right.")
 		)),
 	sample={"order_number": "1001", "item_name": "Example Rifle", "review_url": "https://example.com/review"},
 ))

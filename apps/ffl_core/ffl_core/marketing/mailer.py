@@ -208,11 +208,44 @@ def _shell(email: str, campaign: str, utm: dict[str, str] | None, contact: dict 
 	return {
 		"contact": contact or frappe.db.get_value(CONTACT, email, ["email", "first_name", "last_name"], as_dict=True)
 			or frappe._dict(email=email, first_name="", last_name=""),
-		"brand": company_brand(default_company()),
+		"brand": mail_brand(),
 		"track": tracker(email, campaign, clicks=tracking["track_clicks"] and not direct_links, utm=utm),
 		"unsubscribe_url": unsubscribe_url(email, campaign),
 		"open_pixel_url": open_url(email, campaign) if tracking["track_opens"] else "",
 	}
+
+
+ACCENT = "#a67c2e"   # the house accent (Marketing Settings › Accent colour when it is not set)
+_HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
+
+
+def mail_brand() -> dict:
+	"""The store as every marketing mail prints it: ``store_identity.company_brand`` plus the mail's own
+	look from Marketing Settings: ``accent`` (rules and borders), ``accent_text`` (the accent darkened
+	until white text on it and it on white read at 4.5:1), ``masthead_logo`` (the logo on the dark
+	masthead, "" for the store's name in type) and ``reply_to`` (the address the mails offer: Reply-To,
+	else the marketing account's)."""
+	accent = (single_raw(SETTINGS, "email_accent") or "").strip()
+	accent = accent if _HEX.match(accent) else ACCENT
+	logo = (single_raw(SETTINGS, "email_logo") or "").strip()
+	account = single_raw(SETTINGS, "email_account")
+	reply = (single_raw(SETTINGS, "reply_to") or "").strip() or (
+		frappe.db.get_value("Email Account", account, "email_id") if account else "") or ""
+	return {**company_brand(default_company()), "accent": accent, "accent_text": readable_on_white(accent),
+		"masthead_logo": frappe.utils.get_url(logo) if logo else "", "reply_to": reply}
+
+
+def readable_on_white(colour: str) -> str:
+	"""*colour* (``#rrggbb``), darkened in steps until its contrast with white is at least 4.5:1."""
+	rgb = [int(colour[i:i + 2], 16) for i in (1, 3, 5)]
+
+	def luminance(channels) -> float:
+		lin = [c / 255 / 12.92 if c / 255 <= 0.03928 else ((c / 255 + 0.055) / 1.055) ** 2.4 for c in channels]
+		return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+
+	while 1.05 / (luminance(rgb) + 0.05) < 4.5:
+		rgb = [int(c * 0.95) for c in rgb]
+	return "#" + "".join(f"{c:02x}" for c in rgb)
 
 
 def render(template: str, context: dict | None, *, email: str, campaign: str, subject: str = "",

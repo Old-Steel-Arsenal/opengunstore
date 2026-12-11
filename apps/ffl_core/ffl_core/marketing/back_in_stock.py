@@ -22,7 +22,7 @@ from __future__ import annotations
 import frappe
 from frappe.utils import now_datetime
 
-from ffl_core.marketing import CONTACT, EVENT, REQUEST, automations, mailer, templating
+from ffl_core.marketing import CONTACT, EVENT, REQUEST, automations, house, mailer, templating
 from ffl_core.marketing.contacts import SENT, SKIPPED, SUBSCRIBED, event_detail, log_event
 from ffl_core.marketing.requests import BACK_IN_STOCK, NOTIFIED, OPEN
 from ffl_core.marketing.track import is_web_url
@@ -37,12 +37,13 @@ automation = automations.register(automations.Automation(
 		subject="Back in stock: {{ product_name }}",
 		preheader="The {{ product_name }} you asked about is available again.",
 		body=(
-			'<p style="margin:0 0 16px 0;">Hello {{ contact.first_name or "there" }},</p>\n'
-			'<p style="margin:0 0 16px 0;">You asked us to let you know when the <strong>{{ product_name }}</strong> '
-			'was available again. It is back in stock now.</p>\n'
-			'<p style="margin:0 0 24px 0;"><a href="{{ track(product_url) }}" style="display:inline-block;padding:10px 20px;'
-			'background-color:#111111;color:#ffffff;text-decoration:none;font-weight:bold;border-radius:4px;">See it</a></p>\n'
-			'<p style="margin:0;">Quantities are limited, so it may not wait long.</p>'
+			house.eyebrow("Back in stock")
+			+ house.headline("It&#8217;s back &#8212; and it won&#8217;t wait.")
+			+ house.para("You asked us to alert you when the <strong>{{ product_name }}</strong> was available again "
+				"&#8212; it&#8217;s on the floor right now.")
+			+ house.para("Stock is limited &#8212; when it&#8217;s gone, it may not come back.", last=True)
+			+ house.button("product_url", "View &amp; claim it")
+			+ house.questions("Questions about this piece? Just reply &#8212; a real person answers &#8212;")
 		)),
 	sample={"product_name": "Example Rifle", "product_url": "https://example.com/product/example-rifle/"},
 ))

@@ -29,7 +29,8 @@ def ensure() -> None:
 
 def ensure_templates() -> None:
 	"""Each automatic email's Marketing Template, from its factory content, when the store has none of that
-	name (``automations.seed_templates``); one the store has is never touched. A failure is logged and
+	name or has never saved the one it has (``automations.seed_templates``); one the store saved is never
+	touched. A failure is logged and
 	does not stop the migration: the automation stays Off until someone turns it on anyway."""
 	from ffl_core.marketing import automations
 

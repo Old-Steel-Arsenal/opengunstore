@@ -6,22 +6,23 @@
 <meta name="color-scheme" content="light only">
 <title>{{ subject }}</title>
 </head>
-<body style="margin:0;padding:0;background-color:#ffffff;color:#111111;">
+<body style="margin:0;padding:0;background-color:#e9e7e2;color:#3a382f;-webkit-text-size-adjust:100%;">
 <div style="display:none;max-height:0;max-width:0;overflow:hidden;opacity:0;">{% block preheader %}{% endblock %}</div>
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#ffffff;">
-<tr><td align="center" style="padding:24px 16px;">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;font-family:Helvetica,Arial,sans-serif;font-size:16px;line-height:1.5;color:#111111;text-align:left;">
-<tr><td style="padding:0 0 20px 0;border-bottom:2px solid #111111;">
-{% if brand.logo_url %}<img src="{{ brand.logo_url }}" alt="{{ brand.name }}" style="display:block;max-width:240px;max-height:64px;height:auto;border:0;">{% else %}<span style="font-size:22px;font-weight:bold;color:#111111;">{{ brand.name }}</span>{% endif %}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#e9e7e2;">
+<tr><td align="center" style="padding:24px 12px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;background-color:#ffffff;border:1px solid #d8d5cd;font-family:Helvetica,Arial,sans-serif;font-size:16px;line-height:1.6;color:#3a382f;text-align:left;">
+<tr><td align="center" style="background-color:#1c1c1c;padding:26px 24px;">
+{% if brand.masthead_logo %}<img src="{{ brand.masthead_logo }}" width="150" alt="{{ brand.name }}" style="display:block;width:150px;max-width:60%;height:auto;margin:0 auto;border:0;">{% else %}<p style="margin:0;font-size:20px;font-weight:bold;letter-spacing:.04em;text-transform:uppercase;color:#ffffff;">{{ brand.name }}</p>{% endif %}
 </td></tr>
-<tr><td style="padding:24px 0;">
+<tr><td style="height:4px;line-height:4px;font-size:0;background-color:{{ brand.accent }};">&nbsp;</td></tr>
+<tr><td style="padding:34px 32px 34px 32px;">
 {% block body %}{% endblock %}
 </td></tr>
-<tr><td id="mkt-footer" style="padding:20px 0 0 0;border-top:1px solid #111111;font-size:12px;line-height:1.6;color:#444444;">
-<p style="margin:0;font-weight:bold;color:#111111;">{{ brand.name }}</p>
+<tr><td id="mkt-footer" style="background-color:#f4f2ec;padding:22px 32px;border-top:1px solid #d8d5cd;font-size:12px;line-height:1.5;color:#6b6759;">
+<p style="margin:0 0 6px 0;font-size:13px;font-weight:bold;color:#3a382f;">{{ brand.name }}</p>
 <p style="margin:0;">{{ brand.address_line }}</p>
 {% if brand.phone %}<p style="margin:0;">{{ brand.phone }}</p>{% endif %}
-<p style="margin:12px 0 0 0;"><a href="{{ unsubscribe_url }}" style="color:#111111;text-decoration:underline;">Unsubscribe</a></p>
+<p style="margin:10px 0 0 0;"><a href="{{ unsubscribe_url }}" style="color:#6b6759;text-decoration:underline;">Unsubscribe</a> anytime.</p>
 </td></tr>
 </table>
 </td></tr>
