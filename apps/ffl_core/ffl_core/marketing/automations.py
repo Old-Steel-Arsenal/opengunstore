@@ -228,9 +228,9 @@ def done(dedupe: str, *, dry: bool) -> bool:
 
 def summary() -> list[dict]:
 	"""What the settings page shows, one entry per registered automation:
-	``{key, label, template, mode, custom, sent, would_send, opened, clicked, orders, revenue}``; the counts
+	``{key, label, template, mode, custom, sent, would_send, opened, clicks, orders, revenue}``; the counts
 	are of what happened in the last :data:`WINDOW_DAYS` days (``sent``: mails queued and not taken back;
-	``opened`` / ``clicked``: mails opened / with a link clicked; ``orders`` / ``revenue``: purchases
+	``opened``: mails opened; ``clicks``: links clicked, each link once per mail; ``orders`` / ``revenue``: purchases
 	credited to it, ``marketing.attribution``)."""
 	from ffl_core.marketing.campaigns import purchases
 
@@ -239,13 +239,11 @@ def summary() -> list[dict]:
 	out = []
 	for key, automation in registry().items():
 		counts = dict((frappe.qb.from_(event).select(event.kind, Count("*"))
-			.where((event.mail == key) & event.kind.isin((SENT, WOULD_SEND, OPENED)) & (event.occurred_at >= start))
+			.where((event.mail == key) & event.kind.isin((SENT, WOULD_SEND, OPENED, CLICKED)) & (event.occurred_at >= start))
 			.groupby(event.kind)).run())
-		clicked = (frappe.qb.from_(event).select(event.campaign, event.contact).distinct()
-			.where((event.mail == key) & (event.kind == CLICKED) & (event.occurred_at >= start))).run()
 		out.append({"key": key, "label": automation.label, "template": automation.template, "mode": mode(key),
 			"custom": automation.custom, "sent": counts.get(SENT, 0), "would_send": counts.get(WOULD_SEND, 0),
-			"opened": counts.get(OPENED, 0), "clicked": len(clicked),
+			"opened": counts.get(OPENED, 0), "clicks": counts.get(CLICKED, 0),
 			**purchases({"mail": key, "occurred_at": (">=", start)})})
 	return out
 

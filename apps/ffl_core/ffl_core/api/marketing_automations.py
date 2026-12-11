@@ -20,7 +20,7 @@ def overview() -> dict:
 	    "verified_at": when the last verified message from the SNS topic arrived (or null),
 	    "sender": the marketing Email Account as "Name <address>" ("" when none is chosen),
 	    "automations": [{"key", "label", "template", "mode", "custom", "sent", "would_send", "opened",
-	    "clicked", "orders", "revenue"}, ...] one per automatic email (custom: one staff added, a Marketing
+	    "clicks", "orders", "revenue"}, ...] one per automatic email (custom: one staff added, a Marketing
 	    Custom Email named key), with the last seven days' counts}.
 	"""
 	frappe.has_permission(SETTINGS, "read", throw=True)

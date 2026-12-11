@@ -644,7 +644,7 @@ def stats(campaign: str) -> dict:
 	``sent``: mails queued and not taken back; ``skipped`` with ``skip_reasons``: recipients it was not
 	queued for (``status``: no longer subscribed when their turn came; ``dropped_by_queue``;
 	``suppressed_before_send``: queued, then taken back because they unsubscribed before it went out);
-	``failed``: queued mails the mail queue gave up on; ``delivered``: recipients whose server took it
+	``failed``: queued mails the mail queue gave up on; ``delivered``: mails the recipient's server took
 	(Amazon SES delivery events); ``opened`` / ``clicked``: recipients who opened it / clicked a link,
 	``clicks``: links clicked; ``bounced`` / ``complained`` / ``unsubscribed``: recipients whose bounce,
 	complaint or unsubscribe names this campaign; ``orders`` / ``revenue``: purchases credited to it
@@ -661,7 +661,7 @@ def stats(campaign: str) -> dict:
 		"skip_reasons": dict(sorted(reasons.items())), "failed": events.get(FAILED, 0),
 		"opened": people.get(OPENED, 0), "clicked": people.get(contacts.CLICKED, 0), "clicks": events.get(contacts.CLICKED, 0),
 		"bounced": people.get(contacts.BOUNCED, 0), "complained": people.get(contacts.COMPLAINED, 0),
-		"unsubscribed": people.get(contacts.UNSUBSCRIBED, 0), "delivered": people.get(contacts.DELIVERED, 0),
+		"unsubscribed": people.get(contacts.UNSUBSCRIBED, 0), "delivered": events.get(contacts.DELIVERED, 0),
 		**purchases({"campaign": campaign})}
 
 

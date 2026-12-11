@@ -30,9 +30,9 @@ def credited(email: str) -> list[dict]:
 
 
 def paid_order(email: str, total: float = 250.0, **utm) -> str:
+	"""A web order paid just now (``placed_at``, as the webhook stamps it)."""
 	name = make_order(email, total=total)
-	if utm:
-		frappe.db.set_value(ORDER, name, utm, update_modified=False)
+	frappe.db.set_value(ORDER, name, {"placed_at": now_datetime(), **utm}, update_modified=False)
 	return name
 
 
@@ -76,10 +76,25 @@ class WebOrders(_Automations):
 	def test_the_visits_utm_credits_a_campaign_by_its_utm_campaign(self):
 		doc = make_campaign(utm_campaign="black-friday-2026")
 		email = contact(SUBSCRIBED)
+		event(email, SENT, mail=doc.template, campaign=doc.name, days_ago=1)
 		paid_order(email, 120, utm_source=campaigns.UTM_SOURCE, utm_campaign="black-friday-2026")
 		attribution.due()
 		(row,) = credited(email)
 		self.assertEqual(row.campaign, doc.name)
+
+	def test_a_utm_of_a_mail_the_buyer_was_never_sent_is_not_credited(self):
+		email = contact(SUBSCRIBED)
+		paid_order(email, utm_source=automations.UTM_SOURCE, utm_campaign=welcome.KEY)
+		attribution.due()
+		self.assertEqual(credited(email), [])
+
+	def test_nothing_is_credited_while_marketing_is_off(self):
+		email = contact(SUBSCRIBED)
+		event(email, CLICKED, mail="spring", campaign="spring", days_ago=1)
+		paid_order(email)
+		self.set_single("Marketing Settings", "enabled", 0)
+		self.assertEqual(attribution.due(), {})
+		self.assertEqual(credited(email), [])
 
 	def test_a_utm_that_is_not_ours_falls_back_to_the_click(self):
 		email = contact(SUBSCRIBED)
@@ -95,7 +110,7 @@ class WebOrders(_Automations):
 		event(email, CLICKED, mail=welcome.KEY, campaign="welcome")
 		event(email, CLICKED, mail=welcome.KEY, campaign="welcome")   # a second link
 		summary = next(a for a in automations.summary() if a["key"] == welcome.KEY)
-		self.assertEqual((summary["sent"], summary["opened"], summary["clicked"]), (1, 1, 1))
+		self.assertEqual((summary["sent"], summary["opened"], summary["clicks"]), (1, 1, 2))
 
 
 class CounterSales(_Automations, SummaryFixtures):
@@ -120,6 +135,9 @@ class TheOrdersUtm(_Automations):
 		meta = [{"key": "_wc_order_attribution_utm_source", "value": "automation"},
 			{"key": "_wc_order_attribution_utm_campaign", "value": "welcome"}, {"key": "_other", "value": "x"}]
 		self.assertTrue(_apply_attribution(order, meta))
-		self.assertEqual((order.utm_source, order.utm_campaign), ("automation", "welcome"))
+		self.assertEqual((order.utm_source, order.utm_campaign, order.placed_at), ("automation", "welcome", None))
+		order.woo_status = "processing"
+		self.assertTrue(_apply_attribution(order, []))
+		self.assertIsNotNone(order.placed_at)
 		self.assertFalse(_apply_attribution(order, [{"key": "_wc_order_attribution_utm_campaign", "value": "other"}]))
 		self.assertEqual(order.utm_campaign, "welcome")

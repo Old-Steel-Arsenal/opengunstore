@@ -5,22 +5,22 @@ campaign page and the automatic emails table add these up (``campaigns.stats``, 
 Purchases looked at (:func:`due`, hourly, those of the last :data:`LOOKBACK`):
 
 * a web order (Woo Online Order) that is paid (``woo_status`` processing or completed) and not cancelled,
-  bought with the address of a Marketing Contact; its amount is the order total;
+  bought with the address of a Marketing Contact, at the moment the POS first saw it paid
+  (``placed_at``); its amount is the order total;
 * a counter sale (``custom_emails.counter_sale``: a submitted POS Invoice that is not a return nor a
   pickup ticket), of a customer with a Marketing Contact; its amount is the grand total.
 
 Credited to, in this order:
 
 1. **the visit's utm** (web orders only): WooCommerce's order attribution, kept on the order
-   (``utm_source`` / ``utm_campaign``), when it names one of our mails: ``automation`` + an automatic
-   email's key, or ``newsletter`` + a campaign's utm campaign;
+   (``utm_source`` / ``utm_campaign``), when it names one of our mails that was sent to the buyer:
+   ``automation`` + an automatic email's key, or ``newsletter`` + a campaign's utm campaign;
 2. **the contact's last click** on a marketing mail in the :data:`WINDOW` before the purchase (needs
    Marketing Settings › Track clicks).
 
 Nothing else is credited (an open is not). Once per purchase, ever (``purchased:<w|s>:<name>``).
 Refunds and returns after the credit are not taken off.
-# lazy: a purchase is looked at only within LOOKBACK of being made (an order paid later than that is
-# not credited); upgrade path: look at web orders by the time they turned paid.
+Nothing is credited while marketing is switched off.
 """
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ from datetime import timedelta
 import frappe
 from frappe.utils import flt, get_datetime, now_datetime
 
-from ffl_core.marketing import CONTACT, EVENT, automations, campaigns, custom_emails
+from ffl_core.marketing import CONTACT, EVENT, automations, campaigns, custom_emails, enabled
 from ffl_core.marketing.contacts import CLICKED, PURCHASED, SENT, event_detail, log_event, normalize_email
 
 WINDOW = timedelta(days=5)      # a click this recent before a purchase is credited with it
@@ -41,6 +41,8 @@ _SAVEPOINT = "mkt_attribution"
 
 def due() -> dict:
 	"""Scheduler (hourly): credit the recent purchases not credited yet. Returns ``{via: count}``."""
+	if not enabled():
+		return {}
 	counts: dict[str, int] = {}
 	start = now_datetime() - LOOKBACK
 	for ref, emails, at, amount, utm in _web_orders(start) + _counter_sales(start):
@@ -83,13 +85,12 @@ def from_utm(email: str, utm: tuple[str, str], at) -> dict | None:
 	if not name:
 		return None
 	if source == automations.UTM_SOURCE and name in automations.registry():
-		return {"mail": name, "campaign": _last_sent(email, at, mail=name)}
+		return _last_sent(email, at, {"mail": name})
 	if source == campaigns.UTM_SOURCE:
-		campaign = (frappe.db.get_value(campaigns.CAMPAIGN, {"utm_campaign": name}, "name")
-			or frappe.db.get_value(campaigns.CAMPAIGN, name, "name"))
-		if campaign:
-			mail = frappe.db.get_value(EVENT, {"contact": email, "kind": SENT, "campaign": campaign}, "mail")
-			return {"mail": mail, "campaign": campaign}
+		named = set(frappe.get_all(campaigns.CAMPAIGN, filters={"utm_campaign": name}, pluck="name"))
+		if frappe.db.exists(campaigns.CAMPAIGN, name):
+			named.add(name)
+		return _last_sent(email, at, {"campaign": ("in", list(named))}) if named else None
 	return None
 
 
@@ -101,24 +102,29 @@ def last_click(email: str, at) -> dict | None:
 	return {"mail": rows[0].mail, "campaign": rows[0].campaign} if rows else None
 
 
-def _last_sent(email: str, at, *, mail: str) -> str | None:
-	rows = frappe.get_all(EVENT, filters={"contact": email, "kind": SENT, "mail": mail, "occurred_at": ("<=", at)},
-		pluck="campaign", order_by="occurred_at desc, creation desc", limit=1)
-	return rows[0] if rows else None
+def _last_sent(email: str, at, filters: dict) -> dict | None:
+	"""``{mail, campaign}`` of the last mail matching *filters* sent to *email* before *at*: a utm is credited
+	only to a mail the buyer was sent (a forwarded or typed-in link is not), and of several campaigns
+	sharing a utm campaign, to the one they got last."""
+	rows = frappe.get_all(EVENT, filters={**filters, "contact": email, "kind": SENT, "occurred_at": ("<=", at)},
+		fields=["mail", "campaign"], order_by="occurred_at desc, creation desc", limit=1)
+	return {"mail": rows[0].mail, "campaign": rows[0].campaign} if rows else None
 
 
 def _web_orders(start) -> list[tuple]:
 	if not frappe.db.table_exists(ORDER):
 		return []
-	has_utm = frappe.db.has_column(ORDER, "utm_campaign")
-	fields = ["name", "customer_email", "creation", "order_total"] + (["utm_source", "utm_campaign"] if has_utm else [])
+	if not frappe.db.has_column(ORDER, "placed_at"):
+		return []
 	out = []
-	for row in frappe.get_all(ORDER, filters={"creation": (">=", start), "woo_status": ("in", PAID),
-			"order_status": ("!=", custom_emails.CANCELLED)}, fields=fields, order_by="creation asc"):
+	for row in frappe.get_all(ORDER, filters={"placed_at": (">=", start), "woo_status": ("in", PAID),
+			"order_status": ("!=", custom_emails.CANCELLED)},
+			fields=["name", "customer_email", "placed_at", "order_total", "utm_source", "utm_campaign"],
+			order_by="placed_at asc"):
 		email = normalize_email(row.customer_email)
 		if email and frappe.db.exists(CONTACT, email):
-			utm = (row.get("utm_source") or "", row.get("utm_campaign") or "") if has_utm else None
-			out.append((f"w:{row.name}", [email], row.creation, flt(row.order_total), utm))
+			out.append((f"w:{row.name}", [email], row.placed_at, flt(row.order_total),
+				(row.utm_source or "", row.utm_campaign or "")))
 	return out
 
 

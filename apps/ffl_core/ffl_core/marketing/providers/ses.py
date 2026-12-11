@@ -251,14 +251,21 @@ def _campaign_tag(event: dict) -> str:
 	return value if isinstance(value, str) and len(value) <= SES_TAG_CAP else ""
 
 
+SENT_SCAN = 200
+
+
 def _sent_mail(email: str, tag: str) -> dict:
 	"""``{"mail", "campaign"}`` of the mail to *email* that was tagged *tag*: the newest ``Sent`` event of
 	that address whose campaign makes that tag (``mailer.ses_tag``). Empty when *tag* is, or when no such
 	mail was sent to the address: a tag is never taken for a campaign on its own word."""
 	if not tag:
 		return {}
+	exact = frappe.db.get_value(EVENT, {"dedupe_key": f"sent:{tag}:{email}"}, ["mail", "campaign"], as_dict=True)
+	if exact:   # the usual case: the campaign key is a legal tag as it is
+		return {"mail": exact.mail, "campaign": exact.campaign}
+	# lazy: a key that had to be changed to make a tag is looked for among the address's last SENT_SCAN mails.
 	for sent in frappe.get_all(EVENT, filters={"contact": email, "kind": SENT, "campaign": ("is", "set")},
-			fields=["mail", "campaign"], order_by="occurred_at desc, creation desc"):
+			fields=["mail", "campaign"], order_by="occurred_at desc, creation desc", limit=SENT_SCAN):
 		if ses_tag(sent.campaign) == tag:
 			return {"mail": sent.mail, "campaign": sent.campaign}
 	return {}

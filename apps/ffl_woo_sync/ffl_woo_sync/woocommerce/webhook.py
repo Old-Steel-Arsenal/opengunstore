@@ -313,9 +313,15 @@ ATTRIBUTION_META = {"utm_source": "_wc_order_attribution_utm_source",
 	"utm_campaign": "_wc_order_attribution_utm_campaign"}
 
 
+# WooCommerce statuses of an order that is paid for.
+PAID_STATUSES = ("processing", "completed")
+
+
 def _apply_attribution(order, meta_data: list) -> bool:
-	"""Fill the order's empty ``utm_source`` / ``utm_campaign`` from WooCommerce's order attribution meta
-	(what marketing reads to credit an email with the order); True when one was filled. Never overwrites.
+	"""What marketing reads to credit an email with the order (ffl_core.marketing.attribution); True when
+	anything was filled. Never overwrites: the empty ``utm_source`` / ``utm_campaign`` from WooCommerce's
+	order attribution meta, and ``placed_at``, the moment this POS first sees the order paid (a block
+	checkout files the order as a draft when the shopper opens checkout, long before they pay).
 	# lazy: read from the webhook's meta_data only; a WooCommerce that leaves protected meta out of
 	# webhooks gives no utm here (marketing then credits a recent click). Upgrade path: the REST fallback
 	# _fetch_order_ffl already makes.
@@ -327,6 +333,9 @@ def _apply_attribution(order, meta_data: list) -> bool:
 		if not order.get(field) and isinstance(value, str) and value.strip():
 			order.set(field, value.strip()[:140])
 			changed = True
+	if not order.get("placed_at") and (order.get("woo_status") or "").strip().lower() in PAID_STATUSES:
+		order.placed_at = frappe.utils.now_datetime()
+		changed = True
 	return changed
 
 
@@ -2711,6 +2720,8 @@ def _handle_order_updated(body: dict) -> None:
 	# Always mirror the live WC status + amounts onto the order (status changes,
 	# edits), regardless of fulfillment state — order-level and per-line.
 	changed = _sync_woo_status_and_pricing(order, body) or revived
+	if _apply_attribution(order, body.get("meta_data") or []):
+		changed = True
 	if _sync_line_amounts(order, body.get("line_items") or []):
 		changed = True
 
@@ -2719,8 +2730,6 @@ def _handle_order_updated(body: dict) -> None:
 	# Runs first: when it handles the payload the fill-only-when-empty fallback
 	# below must not run, or a removal would immediately be re-filled from the
 	# same body's meta.
-	if _apply_attribution(order, body.get("meta_data") or []):
-		changed = True
 	if _apply_authoritative_ffl_change(order, body):
 		changed = True
 	# Store-API draft race: the create path may have landed an empty FFL; a later

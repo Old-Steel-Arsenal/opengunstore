@@ -1848,6 +1848,7 @@ app: `ffl_woo_sync` · module: FFL Woo Sync · roles: System Manager
 | `customer` | Link | POS Customer |  | Customer |
 | `utm_source` | Data | UTM source |  |  |
 | `utm_campaign` | Data | UTM campaign |  |  |
+| `placed_at` | Datetime | Placed |  |  |
 | `lines` | Table | Lines |  | Woo Online Order Line |
 | `serials` | Table | Firearm Serials |  | Woo Online Order Serial |
 | `currency` | Data | Currency |  |  |
