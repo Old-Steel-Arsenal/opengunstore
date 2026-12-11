@@ -67,6 +67,22 @@ class Base(_Automations):
 		self.assertEqual(queue_rows(email), [])
 		self.assertEqual(kinds(email), [SUBSCRIBED])
 
+	def test_the_api_sets_one_mode_by_key_and_leaves_the_others(self):
+		from ffl_core.api import marketing_automations as api
+
+		self.set_mode(back_in_stock.KEY, automations.LIVE)
+		kept = frappe.db.get_value(automations.ROW, {"key": back_in_stock.KEY}, "since")
+		out = api.set_mode(reviews.KEY, automations.DRY_RUN)
+		self.assertEqual((out["key"], out["mode"]), (reviews.KEY, automations.DRY_RUN))
+		self.assertEqual(automations.mode(reviews.KEY), automations.DRY_RUN)
+		self.assertEqual(automations.mode(back_in_stock.KEY), automations.LIVE)
+		self.assertEqual(frappe.db.get_value(automations.ROW, {"key": back_in_stock.KEY}, "since"), kept)
+		with self.assertRaises(frappe.DoesNotExistError):
+			api.set_mode("no-such-email", automations.LIVE)
+		with self.assertRaises(frappe.ValidationError):
+			api.set_mode(reviews.KEY, "On")
+		self.assertEqual(automations.mode(reviews.KEY), automations.DRY_RUN)
+
 	def test_a_dry_run_queues_nothing_and_logs_one_would_send(self):
 		email = contact(SUBSCRIBED)
 		self.set_mode(reviews.KEY, automations.DRY_RUN)

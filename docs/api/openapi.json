@@ -15172,7 +15172,7 @@
           "ffl_core"
         ],
         "summary": "What the Marketing Settings page shows besides its fields.",
-        "description": "**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/api/marketing_automations.py:17`",
+        "description": "**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/api/marketing_automations.py:19`",
         "operationId": "ffl_core.api.marketing_automations.overview",
         "responses": {
           "200": {
@@ -15192,6 +15192,59 @@
           },
           "default": {
             "$ref": "#/components/responses/FrappeError"
+          }
+        }
+      }
+    },
+    "/api/method/ffl_core.api.marketing_automations.set_mode": {
+      "post": {
+        "tags": [
+          "ffl_core"
+        ],
+        "summary": "Switch one automatic email Off, to Dry run or Live, as its row on Marketing Settings does.",
+        "description": "Only that row changes: the other emails keep their modes and since stamps, whatever changed since the\ncaller last read them. Live emails customers from then on.\n\n**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/api/marketing_automations.py:44`",
+        "operationId": "ffl_core.api.marketing_automations.set_mode",
+        "responses": {
+          "200": {
+            "description": "The automatic email's entry as overview lists it under automations.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/FrappeError"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "key": {
+                    "type": "string",
+                    "description": "The automatic email's key, as overview lists it (a built-in one, or a custom email's)."
+                  },
+                  "mode": {
+                    "type": "string",
+                    "description": "Off, Dry run or Live."
+                  }
+                },
+                "required": [
+                  "key",
+                  "mode"
+                ]
+              }
+            }
           }
         }
       }
