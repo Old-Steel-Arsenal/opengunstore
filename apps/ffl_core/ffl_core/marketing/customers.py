@@ -181,6 +181,16 @@ def resolve_customer(email, exclude: str | None = None) -> str | None:
 	return found[0] if len(found) == 1 else None
 
 
+def customers_of(email: str) -> set[str]:
+	"""The Customers *email* belongs to: the contact's customer link, and every Customer whose email is it."""
+	address = normalize_email(email)
+	out = set(frappe.get_all("Customer", filters={"email_id": address}, pluck="name")) if address else set()
+	linked = frappe.db.get_value(CONTACT, address, "customer") if address else None
+	if linked:
+		out.add(linked)
+	return out
+
+
 def relink(email, exclude: str | None = None) -> bool:
 	"""Set the Marketing Contact's customer link from :func:`resolve_customer` (cleared when there is
 	none); True when it changed. No contact for *email*: nothing."""

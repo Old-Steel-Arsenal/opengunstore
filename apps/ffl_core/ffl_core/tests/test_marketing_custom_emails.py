@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import random
 from datetime import timedelta
+from unittest.mock import patch
 
 import frappe
 from frappe.utils import now_datetime
@@ -106,6 +107,32 @@ class Setup(_Custom):
 		self.assertNotIn(key, automations.registry())
 		frappe.get_doc(SETTINGS).save(ignore_permissions=True)   # the settings still save
 
+	def test_a_settings_form_opened_before_an_edit_does_not_undo_its_restart(self):
+		key = make_custom(custom_emails.JOINED)
+		self.set_mode(key, automations.LIVE)
+		stale_form = frappe.get_doc(SETTINGS)
+		frappe.get_doc(custom_emails.DOCTYPE, key).save(ignore_permissions=True)
+		restarted = automations.since(key)
+		self.assertGreater(restarted, now_datetime() - timedelta(minutes=1))
+		stale_form.save(ignore_permissions=True)
+		self.assertEqual(automations.since(key), restarted)
+
+	def test_a_settings_form_opened_before_a_delete_still_saves(self):
+		key = make_custom(custom_emails.JOINED)
+		self.set_mode(key, automations.LIVE)
+		stale_form = frappe.get_doc(SETTINGS)
+		frappe.delete_doc(custom_emails.DOCTYPE, key, ignore_permissions=True)
+		stale_form.save(ignore_permissions=True)
+		self.assertFalse(frappe.db.exists(automations.ROW, {"key": key}))
+
+	def test_a_deleted_emails_key_is_never_given_again(self):
+		key = make_custom(custom_emails.JOINED, label="Reuse me")
+		self.set_mode(key, automations.LIVE)
+		joined(4)
+		custom_emails.due()
+		frappe.delete_doc(custom_emails.DOCTYPE, key, ignore_permissions=True)
+		self.assertNotEqual(make_custom(custom_emails.JOINED, label="Reuse me"), key)
+
 	def test_an_edit_while_on_starts_it_over(self):
 		key = make_custom(custom_emails.JOINED)
 		self.set_mode(key, automations.LIVE)
@@ -166,6 +193,28 @@ class Joined(_Custom):
 		custom_emails.due()
 		self.assertEqual(queue_rows(email), [])
 
+	def test_an_unpaid_order_or_the_order_they_joined_at_is_not_buying_again(self):
+		failed = joined(4)
+		make_order(failed, status="failed")
+		at_checkout = joined(4)
+		order = make_order(at_checkout)
+		frappe.db.set_value(ORDER, order, "creation", now_datetime() - timedelta(days=4) + timedelta(minutes=5),
+			update_modified=False)
+		custom_emails.due()
+		self.assertEqual([len(queue_rows(e)) for e in (failed, at_checkout)], [1, 1])
+
+	def test_those_who_must_wait_do_not_take_the_batch_from_those_who_can_go(self):
+		doc = frappe.get_doc(custom_emails.DOCTYPE, self.key)
+		doc.include_tags = "vip"
+		doc.save(ignore_permissions=True)
+		self.set_mode(self.key, automations.LIVE)
+		untagged = joined(4.5)
+		vip = joined(4)
+		tags.add(vip, "vip")
+		with patch.object(custom_emails, "BATCH", 1):
+			custom_emails.due()
+		self.assertEqual((queue_rows(untagged), len(queue_rows(vip))), ([], 1))
+
 	def test_frequency_cap_waits_and_sends_later(self):
 		email = joined(4)
 		log_event(email, SENT, mail="other", campaign="other-campaign")
@@ -212,6 +261,15 @@ class WebOrder(_Custom):
 		self.assertEqual(queue_rows(other), [])
 		woo_id = frappe.db.get_value(ORDER, name, "woo_order_id")
 		self.assertTrue(frappe.db.exists(EVENT, {"contact": email, "kind": SENT, "campaign": f"{self.key}:w{woo_id}"}))
+
+	def test_without_a_filter_an_order_with_no_known_item_still_counts(self):
+		key = make_custom(custom_emails.WEB_ORDER)
+		self.set_mode(key, automations.LIVE)
+		email = contact(SUBSCRIBED)
+		name = make_order(email)
+		complete(name, days_ago=4)
+		custom_emails.due()
+		self.assertTrue(frappe.db.exists(EVENT, {"contact": email, "kind": SENT, "mail": key}))
 
 	def test_a_refunded_order_or_a_buyer_not_subscribed_gets_nothing(self):
 		refunded, name = self.order(IN_CHILD)

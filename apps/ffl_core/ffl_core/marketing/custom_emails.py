@@ -21,8 +21,9 @@ Every one is ``marketing`` mail, so only ``Subscribed`` contacts get it, and it 
 not sent (and asked again on the next run, until it is :data:`STALE`):
 
 * while the contact is not ``Subscribed``, or not in the tag audience;
-* when the contact bought again (a web order or a counter sale) after the trigger: the newer purchase
-  has its own turn;
+* when the contact bought again (a paid web order or a counter sale) after the trigger: the newer
+  purchase has its own turn (for Joined the list, a purchase within :data:`GRACE` of joining is the one
+  they joined at, and does not count);
 * when the contact was sent any marketing mail in the last :data:`QUIET` (the frequency cap).
 
 Like the built-in ones, it answers only what came due (trigger + delay) while it was in its current
@@ -52,6 +53,8 @@ PREFIX = "custom-"
 MAX_DELAY = 365
 STALE = timedelta(days=3)    # due longer ago than this: not sent
 QUIET = timedelta(hours=16)  # no custom email within this long of any marketing mail to the same contact
+GRACE = timedelta(hours=1)   # a purchase this soon after joining is the one they joined at, not a new one
+PAID = ("processing", "completed")   # a web order's WooCommerce statuses that are a purchase
 # lazy: 100 mails per custom email per run (hourly); upgrade path: raise it.
 BATCH = 100
 ORDER, COMPLETED, CANCELLED = "Woo Online Order", "completed", "Cancelled"
@@ -86,7 +89,8 @@ def new_key(label: str) -> str:
 	slug = re.sub(r"[^a-z0-9]+", "-", (label or "").lower()).strip("-")[:_SLUG_CAP].strip("-") or "email"
 	taken = set(automations.registry())
 	key, n = f"{PREFIX}{slug}", 2
-	while key in taken or frappe.db.exists(DOCTYPE, key):
+	# A key a deleted email used is never given again: its mail and events would count as this one's.
+	while key in taken or frappe.db.exists(DOCTYPE, key) or frappe.db.exists(EVENT, {"mail": key}):
 		key, n = f"{PREFIX}{slug}-{n}", n + 1
 	return key
 
@@ -134,17 +138,19 @@ def due() -> dict:
 	``{key: automations.run's counts}`` for the ones looked at."""
 	if not frappe.db.table_exists(DOCTYPE):
 		return {}
+	from ffl_core.marketing.campaigns import cannot_send
+
 	out = {}
+	held = None
 	for key in frappe.get_all(DOCTYPE, pluck="name", order_by="creation asc"):
 		current, start = automations.active_mode(key), automations.since(key)
 		if current == automations.OFF or not start:
 			continue
 		dry = current == automations.DRY_RUN
 		if not dry:
-			from ffl_core.marketing.campaigns import cannot_send
-
-			if cannot_send():   # held: nothing written, the next run looks again
-				return out
+			held = bool(cannot_send()) if held is None else held
+			if held:   # nothing written, the next run looks again
+				continue
 		out[key] = run(frappe.get_doc(DOCTYPE, key), start, dry=dry)
 	return out
 
@@ -156,29 +162,41 @@ def run(doc, start, *, dry: bool) -> dict:
 	found = {JOINED: _joined, WEB_ORDER: _web_orders, STORE_SALE: _store_sales}[doc.trigger](doc, earliest, now - delay)
 	picked: dict[str, Candidate] = {}
 	for candidate in found:
-		if not _done(candidate, dry=dry):
+		# Only what can go now takes a place in the batch: what waits (status, audience, bought again,
+		# quiet) logs nothing and would otherwise take the same places every run.
+		if not _done(candidate, dry=dry) and not blocked(doc, candidate):
 			picked[f"{len(picked)}:{candidate.order or candidate.invoice or ''}"] = candidate
 			if len(picked) >= BATCH:
 				break
 	return automations.run(list(picked), lambda ref: send(doc, picked[ref]), title=f"{doc.label} email failed")
 
 
-def send(doc, candidate: Candidate) -> str:
-	"""One mail, if it should go now: ``automations.deliver``'s answer, or why not (``not_subscribed``,
-	``not_in_audience``, ``bought_again``, ``quiet``)."""
+def blocked(doc, candidate: Candidate) -> str | None:
+	"""Why *candidate*'s mail waits (``not_subscribed``, ``not_in_audience``, ``bought_again``, ``quiet``),
+	or None when it can go."""
 	email = candidate.email
 	if frappe.db.get_value(CONTACT, email, "status") != SUBSCRIBED:
 		return "not_subscribed"
 	if not in_audience(doc, email):
 		return "not_in_audience"
-	if bought_since(email, candidate.at, order=candidate.order, invoice=candidate.invoice):
+	# Someone who subscribes at checkout buys at the same moment: that purchase is not "again".
+	after = get_datetime(candidate.at) + (GRACE if doc.trigger == JOINED else timedelta())
+	if bought_since(email, after, order=candidate.order, invoice=candidate.invoice):
 		return "bought_again"
 	if frappe.db.exists(EVENT, {"contact": email, "kind": SENT, "occurred_at": (">=", now_datetime() - QUIET)}):
 		return "quiet"
+	return None
+
+
+def send(doc, candidate: Candidate) -> str:
+	"""One mail, if it should go now: ``automations.deliver``'s answer, or why it waits (:func:`blocked`)."""
+	why = blocked(doc, candidate)
+	if why:
+		return why
 	from ffl_core.marketing.welcome import shop_url
 
 	values = {"shop_url": shop_url(), "item_name": "", "order_number": "", **candidate.values}
-	return automations.deliver(doc.name, email, candidate.dedupe, values)
+	return automations.deliver(doc.name, candidate.email, candidate.dedupe, values)
 
 
 def _done(candidate: Candidate, *, dry: bool) -> bool:
@@ -260,8 +278,11 @@ def _store_sales(doc, start, end) -> list[Candidate]:
 
 
 def _first_item(items, groups: set[str] | None):
-	"""The first of *items* in *groups* (any first item when there is no filter); None when none is."""
-	return next((item for item in items if groups is None or item.item_group in groups), None)
+	"""The first of *items* in *groups*; None when none is. Without a filter the first item, or one with no
+	name when there is none (an order of lines the POS has no Item for still counts)."""
+	if groups is None:
+		return items[0] if items else frappe._dict(item_name="")
+	return next((item for item in items if item.item_group in groups), None)
 
 
 def allowed_groups(doc) -> set[str] | None:
@@ -285,20 +306,15 @@ def contacts_of(customer: str) -> list[str]:
 	return found
 
 
-def customers_of(email: str) -> set[str]:
-	out = set(frappe.get_all("Customer", filters={"email_id": email}, pluck="name"))
-	linked = frappe.db.get_value(CONTACT, email, "customer")
-	if linked:
-		out.add(linked)
-	return out
-
-
 def bought_since(email: str, at, *, order: str | None = None, invoice: str | None = None) -> bool:
-	"""True when *email* placed a web order, or its customer made a counter sale, after *at* (other than
-	the *order* or *invoice* that triggered the mail)."""
+	"""True when *email* placed a web order that is paid (:data:`PAID`, not cancelled), or its customer made
+	a counter sale, after *at* (other than the *order* or *invoice* that triggered the mail)."""
 	if frappe.db.table_exists(ORDER) and frappe.db.exists(ORDER, {"customer_email": email,
-			"creation": (">", at), "order_status": ("!=", CANCELLED), "name": ("!=", order or "")}):
+			"creation": (">", at), "woo_status": ("in", PAID), "order_status": ("!=", CANCELLED),
+			"name": ("!=", order or "")}):
 		return True
+	from ffl_core.marketing.customers import customers_of
+
 	customers = customers_of(email)
 	if not customers:
 		return False

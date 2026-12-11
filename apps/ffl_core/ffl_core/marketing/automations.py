@@ -244,24 +244,34 @@ def summary() -> list[dict]:
 
 def stamp_modes(doc) -> None:
 	"""Marketing Settings validate: refuse a repeated automation, and one this version does not know unless
-	it is Off; stamp ``since`` on every row whose mode changed (or that is new)."""
+	it is Off; drop the row of a custom email that was deleted; stamp ``since`` on every row whose mode
+	changed (or that is new), and keep the stored one on the others (a form opened before a custom email's
+	edit restarted it must not put the old one back)."""
+	from ffl_core.marketing.custom_emails import PREFIX
+
 	known = registry()
-	before = {row.name: row.mode for row in frappe.get_all(ROW, filters={"parent": SETTINGS, "parenttype": SETTINGS},
-		fields=["name", "mode"])}
+	before = {row.name: row for row in frappe.get_all(ROW, filters={"parent": SETTINGS, "parenttype": SETTINGS},
+		fields=["name", "mode", "since"])}
 	seen = set()
 	now = now_datetime()
+	kept = []
 	for row in doc.get("automations") or []:
 		if row.mode not in MODES:
 			row.mode = OFF
 		if row.key not in known:
+			if str(row.key).startswith(PREFIX):   # a custom email deleted since the form was opened
+				continue
 			if row.mode != OFF:   # a row for an email this version does not send may stay, Off
 				frappe.throw(_("No automatic email {0}.").format(frappe.utils.escape_html(str(row.key))))
+			kept.append(row)
 			continue
 		if row.key in seen:
 			frappe.throw(_("{0} is listed twice.").format(known[row.key].label))
 		seen.add(row.key)
-		if before.get(row.name) != row.mode:
-			row.since = now
+		stored = before.get(row.name)
+		row.since = stored.since if stored and stored.mode == row.mode else now
+		kept.append(row)
+	doc.set("automations", kept)
 
 
 def seed_templates() -> list[str]:
