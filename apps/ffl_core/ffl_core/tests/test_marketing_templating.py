@@ -115,7 +115,8 @@ class TestChecks(MailTestCase):
 			'<a href="{{ link }}">Shop</a>': "Write a link as",
 			'<a href="{{ track(link) }}#top">Shop</a>': "Write a link as",
 			'<a href="/shop">Shop</a>': "http:// or https://",
-			'<a href="mailto:shop@example.com">Write</a>': "http:// or https://",
+			'<a href="mailto:shop@example.com,b@example.com">Write</a>': "one email address",
+			'<a href="mailto:{{ link }}">Write</a>': "one email address",
 			'<a href="javascript:alert(1)">Shop</a>': "http:// or https://",
 			'<a href="{{ track(\'ftp://shop.example.com/x\') }}">Shop</a>': "http:// or https://",
 			'<a href="{{ track(\'#\') }}">Shop</a>': "http:// or https://",
@@ -127,6 +128,7 @@ class TestChecks(MailTestCase):
 				found = _problems(f"<p>{body}</p>")
 				self.assertEqual(len(found), 1, found)
 				self.assertIn(expected, found[0])
+		self.assertEqual(_problems('<p><a href="mailto:shop@example.com">Write</a></p>'), [])
 
 	def test_a_link_from_an_empty_variable_is_a_dead_link(self):
 		found = _problems(f"<p>{LINK}</p>", sample={**SAMPLE, "link": ""})
@@ -181,7 +183,7 @@ class TestTemplateDocument(MailTestCase):
 
 	def test_what_cannot_be_saved(self):
 		for body in ("<p>{{ frappe.db }}</p>", "<p>{{ ''.__class__ }}</p>", '<p><a href="#">Shop</a></p>',
-				'<p><a href="mailto:a@example.com">Write</a></p>', '<p><a href="https://shop.example.com/">Shop</a></p>',
+				'<p><a href="mailto:not-an-address">Write</a></p>', '<p><a href="https://shop.example.com/">Shop</a></p>',
 				'<div style="display:flex">x</div>', "<style>@media (max-width:600px) { p { margin: 0; } }</style><p>x</p>",
 				"<p>{{ not_in_the_sample }}</p>"):
 			with self.subTest(body=body):
