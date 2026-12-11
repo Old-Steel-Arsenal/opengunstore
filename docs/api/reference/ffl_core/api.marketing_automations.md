@@ -12,6 +12,6 @@ Source: `apps/ffl_core/ffl_core/api/marketing_automations.py` · 1 endpoint(s)
 
 What the Marketing Settings page shows besides its fields.
 
-**Returns:** {"connected": true when bounces and complaints are known to reach this site, "verified_at": when the last verified message from the SNS topic arrived (or null), "sender": the marketing Email Account as "Name <address>" ("" when none is chosen), "automations": [{"key", "label", "template", "mode", "custom", "sent", "would_send"}, ...] one per automatic email (custom: one staff added, a Marketing Custom Email named key), with the last seven days' counts}.
+**Returns:** {"connected": true when bounces and complaints are known to reach this site, "verified_at": when the last verified message from the SNS topic arrived (or null), "sender": the marketing Email Account as "Name <address>" ("" when none is chosen), "automations": [{"key", "label", "template", "mode", "custom", "sent", "would_send", "opened", "clicks", "orders", "revenue"}, ...] one per automatic email (custom: one staff added, a Marketing Custom Email named key), with the last seven days' counts, "window_start": when those seven days began}.
 
-<sub>`apps/ffl_core/ffl_core/api/marketing_automations.py:15`</sub>
+<sub>`apps/ffl_core/ffl_core/api/marketing_automations.py:17`</sub>

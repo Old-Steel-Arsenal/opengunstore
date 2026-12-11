@@ -246,7 +246,7 @@ campaign imported from the previous email plugin.
 |---|---|---|---|---|
 | `campaign` | string | yes | — | The campaign's key. |
 
-**Returns:** {campaign, sent: mails queued and not taken back, skipped and skip_reasons: recipients it was not queued for and why (status, dropped_by_queue, suppressed_before_send), failed: queued mails the mail queue gave up on, opened and clicked: recipients who opened it or clicked a link, clicks: links clicked, bounced, complained, unsubscribed: recipients whose bounce, complaint or unsubscribe names this campaign}.
+**Returns:** {campaign, sent: mails queued and not taken back, skipped and skip_reasons: recipients it was not queued for and why (status, dropped_by_queue, suppressed_before_send), failed: queued mails the mail queue gave up on, opened and clicked: recipients who opened it or clicked a link, clicks: links clicked, bounced, complained, unsubscribed: recipients whose bounce, complaint or unsubscribe names this campaign, delivered: recipients whose server took it, orders and revenue: purchases credited to it and their amount}.
 
 <sub>`apps/ffl_core/ffl_core/api/marketing_campaigns.py:500`</sub>
 

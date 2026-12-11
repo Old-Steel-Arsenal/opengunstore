@@ -131,18 +131,26 @@
 		});
 		$wrap.find('a[data-kind]').on('click', function (e) {
 			e.preventDefault();
-			frappe.route_options = { mail: $(this).closest('tr').attr('data-key'), kind: $(this).attr('data-kind') };
+			frappe.route_options = { mail: $(this).closest('tr').attr('data-key'), kind: $(this).attr('data-kind'),
+				occurred_at: ['>=', frm.__overview.window_start] };
 			frappe.set_route('List', 'Marketing Event');
 		});
 	}
 
-	// The saved mode's number: "N sent" while Live, "N would send" in a dry run; blank otherwise or when 0.
+	// The last seven days: "N sent", then what came of them (opened, clicks, orders and their amount),
+	// each a link to its events; "N would send" in a dry run. Blank when there is nothing.
 	function lastWeek(a) {
-		if (a.mode === 'Live' && a.sent) return '<a href="#" style="text-decoration:underline" data-kind="Sent">' + __('{0} sent', [a.sent]) + '</a>';
-		if (a.mode === 'Dry run' && a.would_send) {
-			return '<a href="#" style="text-decoration:underline" data-kind="Would send">' + __('{0} would send', [a.would_send]) + '</a>';
+		function link(kind, text) { return '<a href="#" style="text-decoration:underline" data-kind="' + kind + '">' + text + '</a>'; }
+		if (a.mode === 'Dry run' && a.would_send) return link('Would send', __('{0} would send', [a.would_send]));
+		var parts = [];
+		if (a.sent) parts.push(link('Sent', __('{0} sent', [a.sent])));
+		if (a.opened) parts.push(link('Opened', __('{0} opened', [a.opened])));
+		if (a.clicks) parts.push(link('Clicked', __('{0} clicks', [a.clicks])));
+		if (a.orders) {
+			parts.push(link('Purchased', __('{0} orders', [a.orders]) + ' · '
+				+ frappe.utils.escape_html(format_currency(a.revenue))));
 		}
-		return '';
+		return parts.join('<br>');
 	}
 
 	function sendTestEmail(frm) {

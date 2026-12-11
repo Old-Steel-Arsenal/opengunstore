@@ -308,6 +308,43 @@ def _ffl_is_empty(ffl: dict) -> bool:
 	return not any([ffl.get("license"), ffl.get("business_name"), ffl.get("street")])
 
 
+# Where WooCommerce's own order attribution (WooCommerce 8.5+) keeps the visit's utm parameters.
+ATTRIBUTION_META = {"utm_source": "_wc_order_attribution_utm_source",
+	"utm_campaign": "_wc_order_attribution_utm_campaign"}
+
+
+def _apply_attribution(order, body: dict) -> bool:
+	"""What marketing reads to credit an email with the order (ffl_core.marketing.attribution); True when
+	anything was filled. Never overwrites: the empty ``utm_source`` / ``utm_campaign`` from WooCommerce's
+	order attribution meta, and ``placed_at``, when the order was paid (WooCommerce's ``date_paid_gmt``,
+	read once the order is in a paid status; a block checkout files the order as a draft when the shopper
+	opens checkout, long before they pay). An order paid before this field existed gets its real, old
+	paid date, never the time of a later edit.
+	# lazy: read from the webhook's meta_data only; a WooCommerce that leaves protected meta out of
+	# webhooks gives no utm here (marketing then credits a recent click). Upgrade path: the REST fallback
+	# _fetch_order_ffl already makes.
+	"""
+	values = {row.get("key"): row.get("value") for row in body.get("meta_data") or [] if isinstance(row, dict)}
+	changed = False
+	for field, key in ATTRIBUTION_META.items():
+		value = values.get(key)
+		if not order.get(field) and isinstance(value, str) and value.strip():
+			order.set(field, value.strip()[:140])
+			changed = True
+	from frappe.utils import convert_utc_to_system_timezone, get_datetime
+
+	from ffl_woo_sync.woocommerce.fulfillment import _is_paid_woo_status
+
+	paid = body.get("date_paid_gmt")
+	if not order.get("placed_at") and isinstance(paid, str) and paid and _is_paid_woo_status(order.get("woo_status")):
+		try:
+			order.placed_at = convert_utc_to_system_timezone(get_datetime(paid)).replace(tzinfo=None)
+			changed = True
+		except (TypeError, ValueError):
+			pass
+	return changed
+
+
 def _fetch_order_ffl(woo_order_id: str) -> dict:
 	"""Fetch the WC order via REST API and re-extract FFL from its meta_data.
 
@@ -1787,6 +1824,7 @@ def _handle_order_created(body: dict) -> None:
 	# (rev 2+) is recognised as newer instead of tying with a default 0 and
 	# being dropped as a replay. The C&R flag is derived from the number itself.
 	order.woo_ffl_rev = _extract_ffl_signal(meta_data)["rev"] or 0
+	_apply_attribution(order, body)
 	order.is_cr_transfer = 1 if is_cr_license(ffl["license"]) else 0
 
 	# Process lines (appends child rows; returns list of serials to reserve)
@@ -2688,6 +2726,8 @@ def _handle_order_updated(body: dict) -> None:
 	# Always mirror the live WC status + amounts onto the order (status changes,
 	# edits), regardless of fulfillment state — order-level and per-line.
 	changed = _sync_woo_status_and_pricing(order, body) or revived
+	if _apply_attribution(order, body):
+		changed = True
 	if _sync_line_amounts(order, body.get("line_items") or []):
 		changed = True
 

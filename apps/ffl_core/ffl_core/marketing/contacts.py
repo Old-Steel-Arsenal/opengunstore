@@ -50,6 +50,9 @@ POS_SOURCE = "pos"   # where a contact came from when the store's own records ma
 # gave up on (``campaigns.record_failures``).
 REQUESTED, SENT, SKIPPED, OPENED, CLICKED, IMPORTED = "Requested", "Sent", "Skipped", "Opened", "Clicked", "Imported"
 FAILED = "Failed"
+# ``Delivered``: the receiving server took the mail (Amazon SES, ``providers.ses``). ``Purchased``: a purchase
+# credited to a mail (``marketing.attribution``).
+DELIVERED, PURCHASED = "Delivered", "Purchased"
 
 UNSUBSCRIBE = "Email Unsubscribe"
 QUEUE = "Email Queue"
