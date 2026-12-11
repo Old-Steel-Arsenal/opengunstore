@@ -675,9 +675,10 @@ def purchases(filters: dict) -> dict:
 def amount_of(detail) -> float:
 	"""The ``amount`` in a ``Purchased`` event's detail (0 when there is none)."""
 	try:
-		value = (frappe.parse_json(detail) or {}).get("amount") if detail else 0
+		parsed = frappe.parse_json(detail) if detail else {}
 	except ValueError:
 		return 0.0
+	value = parsed.get("amount") if isinstance(parsed, dict) else None
 	return float(value) if isinstance(value, (int, float)) else 0.0
 
 

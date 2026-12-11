@@ -132,7 +132,7 @@
 		$wrap.find('a[data-kind]').on('click', function (e) {
 			e.preventDefault();
 			frappe.route_options = { mail: $(this).closest('tr').attr('data-key'), kind: $(this).attr('data-kind'),
-				occurred_at: ['>=', frappe.datetime.add_days(frappe.datetime.now_datetime(), -7)] };
+				occurred_at: ['>=', frm.__overview.window_start] };
 			frappe.set_route('List', 'Marketing Event');
 		});
 	}

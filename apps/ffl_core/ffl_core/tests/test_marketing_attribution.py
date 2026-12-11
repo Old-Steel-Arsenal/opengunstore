@@ -128,16 +128,20 @@ class CounterSales(_Automations, SummaryFixtures):
 
 class TheOrdersUtm(_Automations):
 
-	def test_woocommerce_order_attribution_fills_the_utm_once(self):
+	def test_woocommerce_order_attribution_fills_the_utm_and_the_paid_date_once(self):
 		from ffl_woo_sync.woocommerce.webhook import _apply_attribution
 
 		order = frappe.new_doc(ORDER)
 		meta = [{"key": "_wc_order_attribution_utm_source", "value": "automation"},
 			{"key": "_wc_order_attribution_utm_campaign", "value": "welcome"}, {"key": "_other", "value": "x"}]
-		self.assertTrue(_apply_attribution(order, meta))
+		body = {"meta_data": meta, "date_paid_gmt": "2026-11-01T15:00:00"}
+		order.woo_status = "pending"
+		self.assertTrue(_apply_attribution(order, body))
 		self.assertEqual((order.utm_source, order.utm_campaign, order.placed_at), ("automation", "welcome", None))
 		order.woo_status = "processing"
-		self.assertTrue(_apply_attribution(order, []))
-		self.assertIsNotNone(order.placed_at)
-		self.assertFalse(_apply_attribution(order, [{"key": "_wc_order_attribution_utm_campaign", "value": "other"}]))
-		self.assertEqual(order.utm_campaign, "welcome")
+		self.assertTrue(_apply_attribution(order, body))
+		placed = order.placed_at
+		self.assertEqual(placed.date().isoformat(), "2026-11-01")   # the real paid date, not now
+		self.assertFalse(_apply_attribution(order, {"meta_data": [{"key": "_wc_order_attribution_utm_campaign",
+			"value": "other"}], "date_paid_gmt": "2026-12-01T00:00:00"}))
+		self.assertEqual((order.utm_campaign, order.placed_at), ("welcome", placed))

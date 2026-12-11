@@ -60,7 +60,6 @@ QUIET = timedelta(hours=16)  # no custom email within this long of any marketing
 # A purchase this soon after joining is the one they joined at (checkout), not a new one; a day, because the
 # POS may file a web order hours after it was placed.
 GRACE = timedelta(days=1)
-PAID = ("processing", "completed")   # a web order's WooCommerce statuses that are a purchase
 # lazy: 100 mails per custom email per run (hourly); upgrade path: raise it.
 BATCH = 100
 ORDER, COMPLETED, CANCELLED = "Woo Online Order", "completed", "Cancelled"
@@ -345,7 +344,7 @@ def bought_since(email: str, at, *, order: str | None = None, invoice: str | Non
 	"""True when *email* placed a web order that is paid (:data:`PAID`, not cancelled), or its customer made
 	a counter sale, after *at* (other than the *order* or *invoice* that triggered the mail)."""
 	if frappe.db.table_exists(ORDER) and frappe.db.exists(ORDER, {"customer_email": email,
-			"creation": (">", at), "woo_status": ("in", PAID), "order_status": ("!=", CANCELLED),
+			"creation": (">", at), "woo_status": ("in", paid_statuses()), "order_status": ("!=", CANCELLED),
 			"name": ("!=", order or "")}):
 		return True
 	from ffl_core.marketing.customers import customers_of
@@ -367,3 +366,11 @@ def counter_sale(alias: str) -> str:
 
 	return "".join(f" and coalesce({alias}.`{field}`, '') = ''"
 		for field in (*CHANNEL_INVOICE_FIELDS, "ffl_counter_order") if frappe.db.has_column("POS Invoice", field))
+
+
+def paid_statuses() -> list[str]:
+	"""The WooCommerce statuses of a paid web order, as the web-order fulfilment reads them (only asked
+	where Woo Online Order exists, so ffl_woo_sync is installed)."""
+	from ffl_woo_sync.woocommerce.fulfillment import _PAID_STATUSES
+
+	return sorted(_PAID_STATUSES)

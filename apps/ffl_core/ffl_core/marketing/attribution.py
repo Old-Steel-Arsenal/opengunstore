@@ -4,9 +4,9 @@ campaign page and the automatic emails table add these up (``campaigns.stats``, 
 
 Purchases looked at (:func:`due`, hourly, those of the last :data:`LOOKBACK`):
 
-* a web order (Woo Online Order) that is paid (``woo_status`` processing or completed) and not cancelled,
-  bought with the address of a Marketing Contact, at the moment the POS first saw it paid
-  (``placed_at``); its amount is the order total;
+* a web order (Woo Online Order) that was paid (``placed_at``, WooCommerce's paid date) and is not
+  cancelled, refunded or failed, bought with the address of a Marketing Contact; its amount is the
+  order total;
 * a counter sale (``custom_emails.counter_sale``: a submitted POS Invoice that is not a return nor a
   pickup ticket), of a customer with a Marketing Contact; its amount is the grand total.
 
@@ -35,7 +35,7 @@ from ffl_core.marketing.contacts import CLICKED, PURCHASED, SENT, event_detail, 
 WINDOW = timedelta(days=5)      # a click this recent before a purchase is credited with it
 LOOKBACK = timedelta(days=2)    # purchases looked at by each run
 ORDER = "Woo Online Order"
-PAID = custom_emails.PAID
+UNPAID = ("cancelled", "refunded", "failed")   # a placed order that turned out not to be a purchase
 _SAVEPOINT = "mkt_attribution"
 
 
@@ -88,8 +88,8 @@ def from_utm(email: str, utm: tuple[str, str], at) -> dict | None:
 		return _last_sent(email, at, {"mail": name})
 	if source == campaigns.UTM_SOURCE:
 		named = set(frappe.get_all(campaigns.CAMPAIGN, filters={"utm_campaign": name}, pluck="name"))
-		if frappe.db.exists(campaigns.CAMPAIGN, name):
-			named.add(name)
+		if not frappe.db.get_value(campaigns.CAMPAIGN, name, "utm_campaign") and frappe.db.exists(campaigns.CAMPAIGN, name):
+			named.add(name)   # its links carry its name only while it has no utm campaign of its own
 		return _last_sent(email, at, {"campaign": ("in", list(named))}) if named else None
 	return None
 
@@ -117,7 +117,7 @@ def _web_orders(start) -> list[tuple]:
 	if not frappe.db.has_column(ORDER, "placed_at"):
 		return []
 	out = []
-	for row in frappe.get_all(ORDER, filters={"placed_at": (">=", start), "woo_status": ("in", PAID),
+	for row in frappe.get_all(ORDER, filters={"placed_at": (">=", start), "woo_status": ("not in", UNPAID),
 			"order_status": ("!=", custom_emails.CANCELLED)},
 			fields=["name", "customer_email", "placed_at", "order_total", "utm_source", "utm_campaign"],
 			order_by="placed_at asc"):
