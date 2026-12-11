@@ -160,6 +160,23 @@ class Joined(_Custom):
 		self.assertEqual(sent_of(self.key, email), [SENT])
 		self.assertEqual(queue_rows(early), [])
 
+	def test_a_re_subscribe_an_import_or_the_customer_backfill_is_not_a_join(self):
+		from ffl_core.marketing import customers, lists
+
+		again = joined(4)
+		frappe.db.set_value(EVENT, {"contact": again, "kind": SUBSCRIBED}, "occurred_at",
+			now_datetime() - timedelta(days=30), update_modified=False)
+		log_event(again, SUBSCRIBED, occurred_at=now_datetime() - timedelta(days=4))   # a form sent again
+		imported = f"imp-{random.randint(1, 10**9)}@example.org"
+		lists.import_contacts([{"email": imported}], consent_channel="show", write=True)
+		backfilled = f"bf-{random.randint(1, 10**9)}@example.org"
+		customers.add_customer(backfilled, backfill=True)
+		for email in (imported, backfilled):
+			frappe.db.set_value(EVENT, {"contact": email, "kind": SUBSCRIBED}, "occurred_at",
+				now_datetime() - timedelta(days=4), update_modified=False)
+		custom_emails.due()
+		self.assertEqual([queue_rows(e) for e in (again, imported, backfilled)], [[], [], []])
+
 	def test_only_subscribed_contacts_and_nothing_logged_for_the_others(self):
 		gone = joined(4)
 		set_status(gone, UNSUBSCRIBED)
@@ -198,7 +215,7 @@ class Joined(_Custom):
 		make_order(failed, status="failed")
 		at_checkout = joined(4)
 		order = make_order(at_checkout)
-		frappe.db.set_value(ORDER, order, "creation", now_datetime() - timedelta(days=4) + timedelta(minutes=5),
+		frappe.db.set_value(ORDER, order, "creation", now_datetime() - timedelta(days=4) + timedelta(hours=5),
 			update_modified=False)
 		custom_emails.due()
 		self.assertEqual([len(queue_rows(e)) for e in (failed, at_checkout)], [1, 1])
@@ -214,6 +231,14 @@ class Joined(_Custom):
 		with patch.object(custom_emails, "BATCH", 1):
 			custom_emails.due()
 		self.assertEqual((queue_rows(untagged), len(queue_rows(vip))), ([], 1))
+
+	def test_in_a_dry_run_the_cap_counts_what_would_send(self):
+		second = make_custom(custom_emails.JOINED)
+		self.set_mode(self.key, automations.DRY_RUN)
+		self.set_mode(second, automations.DRY_RUN)
+		email = joined(4)
+		custom_emails.due()
+		self.assertEqual(len(frappe.get_all(EVENT, {"contact": email, "kind": automations.WOULD_SEND})), 1)
 
 	def test_frequency_cap_waits_and_sends_later(self):
 		email = joined(4)
@@ -303,6 +328,12 @@ class StoreSale(_Custom, SummaryFixtures):
 		custom_emails.due()
 		self.assertEqual(len(queue_rows(self.email)), 1)
 		self.assertTrue(frappe.db.exists(EVENT, {"contact": self.email, "kind": SENT, "campaign": f"{self.key}:s{name}"}))
+
+	def test_a_pickup_ticket_of_a_web_or_counter_order_is_not_a_store_purchase(self):
+		name = self.sale(IN_CHILD)
+		frappe.db.set_value("POS Invoice", name, "ffl_counter_order", "X-1", update_modified=False)
+		custom_emails.due()
+		self.assertEqual(queue_rows(self.email), [])
 
 	def test_a_sale_outside_the_group_or_a_newer_sale_sends_nothing(self):
 		self.sale(IN_OTHER)

@@ -122,7 +122,13 @@
 		$wrap.find('select').on('change', function () {
 			setMode(frm, $(this).closest('tr').attr('data-key'), $(this).val());
 		});
-		$wrap.find('.mkt-auto-add').on('click', function () { frappe.new_doc('Marketing Custom Email'); });
+		$wrap.find('.mkt-auto-add').on('click', function () {
+			if (frm.is_dirty()) {
+				frappe.msgprint(__('Save the settings first.'));
+				return;
+			}
+			frappe.new_doc('Marketing Custom Email');
+		});
 		$wrap.find('a[data-kind]').on('click', function (e) {
 			e.preventDefault();
 			frappe.route_options = { mail: $(this).closest('tr').attr('data-key'), kind: $(this).attr('data-kind') };

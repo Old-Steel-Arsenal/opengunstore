@@ -3,11 +3,13 @@ Email), beside the five the code ships.
 
 A custom email is a trigger, a delay in days, an optional filter and a Marketing Template:
 
-* **Joined the list**: a contact moved to ``Subscribed`` (its ``Subscribed`` event). Once per contact, ever.
+* **Joined the list**: a contact's first ``Subscribed`` event, ever: a form sent again, a re-subscribe, a
+  list import and the one-off subscribing of the store's existing customers are not joins. Once per
+  contact, ever.
 * **Web order completed**: a web order this POS saw turn ``completed`` (``completed_at``), still completed,
   not cancelled in the POS, not fully refunded. Once per order.
-* **Store purchase**: a submitted counter sale (POS Invoice, not a return) that nothing was returned
-  against, sent to the marketing contacts of its customer (the contact's customer link, or the
+* **Store purchase**: a submitted counter sale (POS Invoice, not a return, not the pickup ticket of a web,
+  GunBroker or counter order) that nothing was returned against, sent to the marketing contacts of its customer (the contact's customer link, or the
   customer's own address). Once per sale and address.
   # lazy: counter sales only; a Sales Invoice made at the counter (special orders) is not a trigger.
   # Upgrade path: read non-consolidated Sales Invoices that are not web, GunBroker or membership ones.
@@ -24,7 +26,9 @@ not sent (and asked again on the next run, until it is :data:`STALE`):
 * when the contact bought again (a paid web order or a counter sale) after the trigger: the newer
   purchase has its own turn (for Joined the list, a purchase within :data:`GRACE` of joining is the one
   they joined at, and does not count);
-* when the contact was sent any marketing mail in the last :data:`QUIET` (the frequency cap).
+* when the contact was sent any mail from the marketing system (campaigns, automatic emails, service
+  notices included) in the last :data:`QUIET` (the frequency cap; in a dry run, its own ``Would send``
+  count too).
 
 Like the built-in ones, it answers only what came due (trigger + delay) while it was in its current
 mode and within :data:`STALE` of now; saving its settings counts as a new start, so an edit never mails
@@ -53,7 +57,9 @@ PREFIX = "custom-"
 MAX_DELAY = 365
 STALE = timedelta(days=3)    # due longer ago than this: not sent
 QUIET = timedelta(hours=16)  # no custom email within this long of any marketing mail to the same contact
-GRACE = timedelta(hours=1)   # a purchase this soon after joining is the one they joined at, not a new one
+# A purchase this soon after joining is the one they joined at (checkout), not a new one; a day, because the
+# POS may file a web order hours after it was placed.
+GRACE = timedelta(days=1)
 PAID = ("processing", "completed")   # a web order's WooCommerce statuses that are a purchase
 # lazy: 100 mails per custom email per run (hourly); upgrade path: raise it.
 BATCH = 100
@@ -159,19 +165,20 @@ def run(doc, start, *, dry: bool) -> dict:
 	now = now_datetime()
 	delay = timedelta(days=cint(doc.delay_days))
 	earliest = max(get_datetime(start), now - STALE) - delay
-	found = {JOINED: _joined, WEB_ORDER: _web_orders, STORE_SALE: _store_sales}[doc.trigger](doc, earliest, now - delay)
+	found = {JOINED: _joined, WEB_ORDER: _web_orders, STORE_SALE: _store_sales}[doc.trigger](
+		doc, earliest, now - delay, dry=dry)
 	picked: dict[str, Candidate] = {}
 	for candidate in found:
 		# Only what can go now takes a place in the batch: what waits (status, audience, bought again,
 		# quiet) logs nothing and would otherwise take the same places every run.
-		if not _done(candidate, dry=dry) and not blocked(doc, candidate):
+		if not _done(candidate, dry=dry) and not blocked(doc, candidate, dry=dry):
 			picked[f"{len(picked)}:{candidate.order or candidate.invoice or ''}"] = candidate
 			if len(picked) >= BATCH:
 				break
-	return automations.run(list(picked), lambda ref: send(doc, picked[ref]), title=f"{doc.label} email failed")
+	return automations.run(list(picked), lambda ref: send(doc, picked[ref], dry=dry), title=f"{doc.label} email failed")
 
 
-def blocked(doc, candidate: Candidate) -> str | None:
+def blocked(doc, candidate: Candidate, *, dry: bool) -> str | None:
 	"""Why *candidate*'s mail waits (``not_subscribed``, ``not_in_audience``, ``bought_again``, ``quiet``),
 	or None when it can go."""
 	email = candidate.email
@@ -183,14 +190,16 @@ def blocked(doc, candidate: Candidate) -> str | None:
 	after = get_datetime(candidate.at) + (GRACE if doc.trigger == JOINED else timedelta())
 	if bought_since(email, after, order=candidate.order, invoice=candidate.invoice):
 		return "bought_again"
-	if frappe.db.exists(EVENT, {"contact": email, "kind": SENT, "occurred_at": (">=", now_datetime() - QUIET)}):
+	recent = {"contact": email, "occurred_at": (">=", now_datetime() - QUIET)}
+	if frappe.db.exists(EVENT, {**recent, "kind": SENT}) or (dry and frappe.db.exists(EVENT,
+			{**recent, "kind": automations.WOULD_SEND, "campaign": ("like", f"{automations.DRY}%")})):
 		return "quiet"
 	return None
 
 
-def send(doc, candidate: Candidate) -> str:
+def send(doc, candidate: Candidate, *, dry: bool) -> str:
 	"""One mail, if it should go now: ``automations.deliver``'s answer, or why it waits (:func:`blocked`)."""
-	why = blocked(doc, candidate)
+	why = blocked(doc, candidate, dry=dry)
 	if why:
 		return why
 	from ffl_core.marketing.welcome import shop_url
@@ -217,18 +226,40 @@ def _tags(value) -> set[str]:
 # ── the triggers ───────────────────────────────────────────────────────────────────────────────────────
 
 
-def _joined(doc, start, end) -> list[Candidate]:
+def _joined(doc, start, end, *, dry: bool) -> list[Candidate]:
 	rows = frappe.get_all(EVENT, filters={"kind": SUBSCRIBED, "occurred_at": ("between", (start, end))},
-		fields=["contact", "occurred_at"], order_by="occurred_at asc, creation asc")
+		fields=["name", "contact", "occurred_at", "detail"], order_by="occurred_at asc, creation asc")
 	seen, out = set(), []
 	for row in rows:
-		if row.contact and row.contact not in seen:
-			seen.add(row.contact)
+		if not row.contact or row.contact in seen:
+			continue
+		seen.add(row.contact)
+		if is_join(row):
 			out.append(Candidate(row.contact, row.occurred_at, doc.name))
 	return out
 
 
-def _web_orders(doc, start, end) -> list[Candidate]:
+def is_join(event) -> bool:
+	"""*event* (a ``Subscribed`` event) is its contact's first, and not from a list import or the one-off
+	subscribing of existing store customers."""
+	from ffl_core.marketing.lists import IMPORT
+
+	detail = _json(event.detail)
+	if str(detail.get("source") or "").startswith(IMPORT) or detail.get("backfill"):
+		return False
+	return not frappe.db.exists(EVENT, {"contact": event.contact, "kind": SUBSCRIBED, "name": ("!=", event.name),
+		"occurred_at": ("<=", event.occurred_at)})
+
+
+def _json(value) -> dict:
+	try:
+		parsed = frappe.parse_json(value) if value else {}
+	except ValueError:
+		return {}
+	return parsed if isinstance(parsed, dict) else {}
+
+
+def _web_orders(doc, start, end, *, dry: bool) -> list[Candidate]:
 	if not frappe.db.table_exists(ORDER):
 		return []
 	from ffl_core.marketing.reviews import fully_refunded
@@ -241,6 +272,9 @@ def _web_orders(doc, start, end) -> list[Candidate]:
 		email = normalize_email(row.customer_email)
 		if not row.woo_order_id or not email or not frappe.db.exists(CONTACT, email):
 			continue
+		candidate = Candidate(email, row.completed_at, f"{doc.name}:w{row.woo_order_id}", order=row.name)
+		if _done(candidate, dry=dry):
+			continue
 		order = frappe.get_doc(ORDER, row.name)
 		if fully_refunded(order):
 			continue
@@ -250,16 +284,17 @@ def _web_orders(doc, start, end) -> list[Candidate]:
 		item = _first_item([items[code] for code in codes if code in items], groups)
 		if item is None:
 			continue
-		out.append(Candidate(email, row.completed_at, f"{doc.name}:w{row.woo_order_id}", order=row.name,
-			values={"item_name": item.item_name or "", "order_number": str(row.woo_order_id)}))
+		candidate.values = {"item_name": item.item_name or "", "order_number": str(row.woo_order_id)}
+		out.append(candidate)
 	return out
 
 
-def _store_sales(doc, start, end) -> list[Candidate]:
+def _store_sales(doc, start, end, *, dry: bool) -> list[Candidate]:
 	groups = allowed_groups(doc)
-	sales = frappe.db.sql("""select p.name, p.customer, timestamp(p.posting_date, p.posting_time) as at
+	sales = frappe.db.sql(f"""select p.name, p.customer, timestamp(p.posting_date, p.posting_time) as at
 		from `tabPOS Invoice` p
-		where p.docstatus = 1 and p.is_return = 0 and p.customer is not null
+		where p.docstatus = 1 and p.is_return = 0 and p.customer is not null{_counter_sale("p")}
+			and p.posting_date between date(%(start)s) and date(%(end)s)
 			and timestamp(p.posting_date, p.posting_time) between %(start)s and %(end)s
 			and not exists (select 1 from `tabPOS Invoice` r
 				where r.return_against = p.name and r.is_return = 1 and r.docstatus = 1)
@@ -318,7 +353,17 @@ def bought_since(email: str, at, *, order: str | None = None, invoice: str | Non
 	customers = customers_of(email)
 	if not customers:
 		return False
-	return bool(frappe.db.sql("""select 1 from `tabPOS Invoice`
-		where customer in %(customers)s and docstatus = 1 and is_return = 0 and name != %(invoice)s
-			and timestamp(posting_date, posting_time) > %(at)s limit 1""",
+	return bool(frappe.db.sql(f"""select 1 from `tabPOS Invoice` p
+		where p.customer in %(customers)s and p.docstatus = 1 and p.is_return = 0 and p.name != %(invoice)s{_counter_sale("p")}
+			and p.posting_date >= date(%(at)s) and timestamp(p.posting_date, p.posting_time) > %(at)s limit 1""",
 		{"customers": tuple(customers), "invoice": invoice or "", "at": at}))
+
+
+def _counter_sale(alias: str) -> str:
+	"""SQL that keeps out the POS Invoices that are not a sale made at the counter: the pickup ticket of a
+	web or GunBroker order (``channel_invoice``) or of a counter order (``ffl_counter_order``), whose
+	purchase is that order's."""
+	from ffl_core.compliance.channel_invoice import CHANNEL_INVOICE_FIELDS
+
+	return "".join(f" and coalesce({alias}.`{field}`, '') = ''"
+		for field in (*CHANNEL_INVOICE_FIELDS, "ffl_counter_order") if frappe.db.has_column("POS Invoice", field))
