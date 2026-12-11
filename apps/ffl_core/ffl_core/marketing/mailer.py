@@ -228,6 +228,7 @@ def mail_brand() -> dict:
 	accent = (single_raw(SETTINGS, "email_accent") or "").strip()
 	accent = accent if _HEX.match(accent) else ACCENT
 	logo = (single_raw(SETTINGS, "email_logo") or "").strip()
+	logo = logo if logo.startswith(("/files/", "https://")) else ""   # a private file would not load in mail
 	account = single_raw(SETTINGS, "email_account")
 	reply = (single_raw(SETTINGS, "reply_to") or "").strip() or (
 		frappe.db.get_value("Email Account", account, "email_id") if account else "") or ""

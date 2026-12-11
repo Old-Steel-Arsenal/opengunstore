@@ -39,6 +39,20 @@ class MailBrand(MailTestCase):
 		self.assertEqual(brand["accent"], "#3fa9f5")
 		self.assertTrue(brand["masthead_logo"].startswith("http") and brand["masthead_logo"].endswith("/files/masthead.png"))
 
+	def test_a_private_logo_is_left_out(self):
+		self.set_single(SETTINGS, "email_logo", "/private/files/masthead.png")
+		self.assertEqual(mailer.mail_brand()["masthead_logo"], "")
+
+	def test_the_review_invite_says_google_only_for_a_google_link(self):
+		automation = automations.get("review-invite")
+		person = {"email": "pat@example.com", "first_name": "Pat", "last_name": ""}
+		for link, google in (("https://g.page/r/abc/review", True), ("https://www.google.com/maps/place/x", True),
+				("https://www.yelp.com/biz/x", False)):
+			_, html = mailer.render_stored(automation.default, {**automation.sample, "review_url": link},
+				email="pat@example.com", campaign="preview", contact=person)
+			self.assertEqual("Leave a Google review" in html, google, link)
+			self.assertIn("Leave a" + (" Google" if google else "") + " review", html, link)
+
 	def test_the_reply_address_is_reply_to_else_the_sending_account(self):
 		self.set_single(SETTINGS, "reply_to", "")
 		self.assertEqual(mailer.mail_brand()["reply_to"], SENDER)

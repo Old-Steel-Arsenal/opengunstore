@@ -45,16 +45,17 @@ automation = automations.register(automations.Automation(
 		subject="How did we do{% if contact.first_name %}, {{ contact.first_name }}{% endif %}?",
 		preheader="A minute of your time helps other customers find us.",
 		body=(
-			house.headline("Thanks for trusting us{% if contact.first_name %}, {{ contact.first_name }}{% endif %}.")
+			'{% set google = " Google" if ("google." in review_url or "g.page" in review_url) else "" %}'
+			+ house.headline("Thanks for trusting us{% if contact.first_name %}, {{ contact.first_name }}{% endif %}.")
 			+ house.para("Now that {% if item_name %}the <strong>{{ item_name }}</strong>{% else %}your piece{% endif %} "
 				"is in your hands, we hope you&#8217;re happy with it.")
-			+ house.para("If the service held up, a quick Google review helps the next customer buy with confidence.",
+			+ house.para("If the service held up, a quick{{ google }} review helps the next customer buy with confidence.",
 				last=True)
-			+ house.button("review_url", "Leave a Google review")
+			+ house.button("review_url", "Leave a{{ google }} review")
 			+ house.questions("Something not right? Please don&#8217;t leave it there &#8212; just reply to this note",
 				" and we&#8217;ll make it right.")
 		)),
-	sample={"order_number": "1001", "item_name": "Example Rifle", "review_url": "https://example.com/review"},
+	sample={"order_number": "1001", "item_name": "Example Rifle", "review_url": "https://g.page/r/example/review"},
 ))
 
 
