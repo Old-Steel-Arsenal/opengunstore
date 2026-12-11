@@ -78,16 +78,19 @@ class Automation:
 	    label: What staff see (``Review invite``).
 	    template: The Marketing Template it is sent from; seeded with *default* when missing.
 	    category: ``mailer.MARKETING`` or ``mailer.SERVICE``.
-	    default: The template's factory subject, preview line and body.
+	    default: The template's factory subject, preview line and body (None for a custom email, whose
+	        template staff picked).
 	    sample: The template's sample values: every variable its trigger passes, with an example value.
+	    custom: Added by staff (``marketing.custom_emails``), not shipped with the code.
 	"""
 
 	key: str
 	label: str
 	template: str
 	category: str
-	default: templating.Stored
+	default: templating.Stored | None = None
 	sample: dict = field(default_factory=dict)
+	custom: bool = False
 
 
 _REGISTRY: dict[str, Automation] = {}
@@ -102,10 +105,13 @@ def register(automation: Automation) -> Automation:
 
 
 def registry() -> dict[str, Automation]:
-	"""Every registered automation by key, in :data:`MODULES` order."""
+	"""Every registered automation by key, in :data:`MODULES` order, then the custom ones staff added
+	(``marketing.custom_emails``), oldest first."""
+	from ffl_core.marketing import custom_emails
+
 	for module in MODULES:
 		importlib.import_module(module)
-	return dict(_REGISTRY)
+	return {**_REGISTRY, **custom_emails.automations_on_file()}
 
 
 def get(key: str) -> Automation:
@@ -222,7 +228,7 @@ def done(dedupe: str, *, dry: bool) -> bool:
 
 def summary() -> list[dict]:
 	"""What the settings page shows, one entry per registered automation:
-	``{key, label, template, mode, sent, would_send}``; the counts are of the last
+	``{key, label, template, mode, custom, sent, would_send}``; the counts are of the last
 	:data:`WINDOW_DAYS` days (``sent``: mails queued and not taken back)."""
 	start = now_datetime() - timedelta(days=WINDOW_DAYS)
 	event = frappe.qb.DocType(EVENT)
@@ -232,7 +238,7 @@ def summary() -> list[dict]:
 			.where((event.mail == key) & event.kind.isin((SENT, WOULD_SEND)) & (event.occurred_at >= start))
 			.groupby(event.kind)).run())
 		out.append({"key": key, "label": automation.label, "template": automation.template, "mode": mode(key),
-			"sent": counts.get(SENT, 0), "would_send": counts.get(WOULD_SEND, 0)})
+			"custom": automation.custom, "sent": counts.get(SENT, 0), "would_send": counts.get(WOULD_SEND, 0)})
 	return out
 
 
@@ -269,6 +275,8 @@ def seed_templates() -> list[str]:
 		return []
 	done = []
 	for automation in registry().values():
+		if automation.default is None:
+			continue
 		factory = {"subject": automation.default.subject, "preheader": automation.default.preheader,
 			"body": automation.default.body, "sample": frappe.as_json(automation.sample) if automation.sample else None}
 		row = frappe.db.get_value(TEMPLATE, automation.template, ["creation", "modified", *factory], as_dict=True)

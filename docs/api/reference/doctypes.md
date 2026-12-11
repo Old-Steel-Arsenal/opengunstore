@@ -770,6 +770,29 @@ Someone the store may email about products and offers, with their consent status
 | `legacy_hash` | Data | Unsubscribe link key |  |  |
 | `legacy_hash_2` | Data | Unsubscribe link key 2 |  |  |
 
+## Marketing Custom Email
+
+app: `ffl_core` · module: FFL Core · roles: System Manager
+
+| field | type | label | reqd | options |
+|---|---|---|---|---|
+| `label` | Data | Email | ✓ |  |
+| `trigger` | Select | Trigger | ✓ | Joined the list, Web order completed, Store purchase |
+| `delay_days` | Int | Days after |  |  |
+| `item_groups` | Table MultiSelect | Item groups |  | Marketing Custom Email Group |
+| `template` | Link | Template | ✓ | Marketing Template |
+| `include_tags` | Small Text | Include tags |  |  |
+| `exclude_tags` | Small Text | Exclude tags |  |  |
+| `key` | Data | Key |  |  |
+
+## Marketing Custom Email Group
+
+app: `ffl_core` · module: FFL Core · child table
+
+| field | type | label | reqd | options |
+|---|---|---|---|---|
+| `item_group` | Link | Item Group | ✓ | Item Group |
+
 ## Marketing Event
 
 app: `ffl_core` · module: FFL Core · roles: Marketing User, Sales Manager, Sales User, System Manager

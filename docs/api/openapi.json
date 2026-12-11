@@ -2601,6 +2601,70 @@
           "status"
         ]
       },
+      "Marketing_Custom_Email": {
+        "type": "object",
+        "description": "Custom DocType (ffl_core); CRUD via /api/resource/Marketing%20Custom%20Email — see docs/api/frappe-rest.md.",
+        "properties": {
+          "label": {
+            "type": "string",
+            "description": "Email"
+          },
+          "trigger": {
+            "type": "string",
+            "enum": [
+              "Joined the list",
+              "Web order completed",
+              "Store purchase"
+            ],
+            "description": "Trigger"
+          },
+          "delay_days": {
+            "type": "integer",
+            "description": "Days after"
+          },
+          "item_groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Marketing_Custom_Email_Group"
+            },
+            "description": "Item groups"
+          },
+          "template": {
+            "type": "string",
+            "description": "Template (Link: Marketing Template)"
+          },
+          "include_tags": {
+            "type": "string",
+            "description": "Include tags"
+          },
+          "exclude_tags": {
+            "type": "string",
+            "description": "Exclude tags"
+          },
+          "key": {
+            "type": "string",
+            "description": "Key"
+          }
+        },
+        "required": [
+          "label",
+          "trigger",
+          "template"
+        ]
+      },
+      "Marketing_Custom_Email_Group": {
+        "type": "object",
+        "description": "Custom DocType (ffl_core); CRUD via /api/resource/Marketing%20Custom%20Email%20Group — see docs/api/frappe-rest.md.",
+        "properties": {
+          "item_group": {
+            "type": "string",
+            "description": "Item Group (Link: Item Group)"
+          }
+        },
+        "required": [
+          "item_group"
+        ]
+      },
       "Marketing_Event": {
         "type": "object",
         "description": "Custom DocType (ffl_core); CRUD via /api/resource/Marketing%20Event — see docs/api/frappe-rest.md.",
@@ -15094,7 +15158,7 @@
         "operationId": "ffl_core.api.marketing_automations.overview",
         "responses": {
           "200": {
-            "description": "{\"connected\": true when bounces and complaints are known to reach this site, \"verified_at\": when the last verified message from the SNS topic arrived (or null), \"sender\": the marketing Email Account as \"Name <address>\" (\"\" when none is chosen), \"automations\": [{\"key\", \"label\", \"template\", \"mode\", \"sent\", \"would_send\"}, ...] one per automatic email, with the last seven days' counts}.",
+            "description": "{\"connected\": true when bounces and complaints are known to reach this site, \"verified_at\": when the last verified message from the SNS topic arrived (or null), \"sender\": the marketing Email Account as \"Name <address>\" (\"\" when none is chosen), \"automations\": [{\"key\", \"label\", \"template\", \"mode\", \"custom\", \"sent\", \"would_send\"}, ...] one per automatic email (custom: one staff added, a Marketing Custom Email named key), with the last seven days' counts}.",
             "content": {
               "application/json": {
                 "schema": {
