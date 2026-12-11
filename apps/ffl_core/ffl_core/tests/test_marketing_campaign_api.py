@@ -177,6 +177,18 @@ class TestCampaignEndpoints(ApiCase):
 		api.campaign_save(key, template=self.template.name, variables=SAMPLE, include_tags=[self.tag], **fields)
 		return key
 
+	def test_a_campaign_is_made_from_its_name(self):
+		self.as_user(STAFF)
+		made = api.campaign_save(title="Spring sale", template=self.template.name, include_tags=[self.tag])
+		self.assertTrue(made["created"])
+		self.assertEqual(made["title"], "Spring sale")
+		self.assertTrue(made["campaign"].startswith("spring-sale-"))
+		renamed = api.campaign_save(made["campaign"], title="Spring sale, first week")
+		self.assertEqual((renamed["campaign"], renamed["title"], renamed["created"]),
+			(made["campaign"], "Spring sale, first week", False))
+		with self.assertRaises(frappe.MandatoryError):
+			api.campaign_save(template=self.template.name, include_tags=[self.tag])
+
 	def test_marketing_staff_build_preview_and_test_a_campaign(self):
 		self.as_user(STAFF)
 		key = slug("camp")

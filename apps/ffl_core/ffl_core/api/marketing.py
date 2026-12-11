@@ -472,7 +472,7 @@ def overview(campaigns: int = 5) -> dict:
 
 	Returns:
 	    {contacts: {Not Subscribed, Subscribed, Unsubscribed, Bounced, Complained, total}, tags: [{tag,
-	    contacts, subscribed}] largest first, campaigns: [{campaign, status, template, scheduled_at,
+	    contacts, subscribed}] largest first, campaigns: [{campaign, title, status, template, scheduled_at,
 	    started_at, finished_at, last_error, stats}] latest change first, cannot_send: why a campaign
 	    would not be sent right now (None when it would)}.
 	"""

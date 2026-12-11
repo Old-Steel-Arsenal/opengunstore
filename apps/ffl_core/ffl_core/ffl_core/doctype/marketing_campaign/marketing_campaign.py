@@ -12,7 +12,13 @@ from frappe.utils import cint, escape_html, get_datetime
 
 class MarketingCampaign(Document):
 	def autoname(self):
-		self.key = (self.key or "").strip()
+		from ffl_core.marketing import campaigns
+		from ffl_core.marketing.contacts import plain_text
+
+		# Staff name a campaign; its key (on every event, in the links' utm_campaign) is made from the name.
+		# Code that makes a campaign (New arrivals, the API) may still give a key of its own.
+		self.title = plain_text(self.title, 140) or None
+		self.key = (self.key or "").strip() or campaigns.key_for(self.title)
 		self.name = self.key
 
 	def validate(self):
@@ -32,6 +38,7 @@ class MarketingCampaign(Document):
 		elif self.key != self.name:
 			frappe.throw(_("A campaign's key cannot change."))
 
+		self.title = plain_text(self.title, 140) or self.name
 		self.all_subscribed = cint(self.all_subscribed)
 		for field in ("include_tags", "exclude_tags"):
 			wanted = campaigns.tag_list(self.get(field))

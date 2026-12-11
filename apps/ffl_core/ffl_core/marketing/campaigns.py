@@ -247,6 +247,26 @@ def audience(doc) -> dict:
 # ── content, preview, confirmation ────────────────────────────────────────────────────────────────────
 
 
+def free_key(base: str) -> str:
+	"""*base* as a campaign key (lowercase letters, digits and dashes), or with the first ``-2``, ``-3``… that no
+	campaign and no mail has used: a key on events (an imported campaign, a deleted draft's test) would add
+	those events to the new campaign's numbers and keep its people from getting it."""
+	slug = re.sub(r"[^a-z0-9]+", "-", (base or "").lower()).strip("-") or "campaign"
+	n = 1
+	while True:
+		suffix = "" if n == 1 else f"-{n}"
+		key = slug[:80 - len(suffix)].strip("-") + suffix
+		if not frappe.db.exists(CAMPAIGN, key) and not frappe.db.exists(EVENT, {"campaign": key}):
+			return key
+		n += 1
+
+
+def key_for(title: str, today=None) -> str:
+	"""The key of a new campaign named *title*: its slug and the date, ``holiday-sale-20261211``."""
+	slug = re.sub(r"[^a-z0-9]+", "-", (title or "").lower()).strip("-")[:60].strip("-") or "campaign"
+	return free_key(f"{slug}-{(today or frappe.utils.now_datetime()):%Y%m%d}")
+
+
 def content_of(doc) -> templating.Stored:
 	"""What *doc* sends: its template as saved now while it is a ``Draft``, its own copy afterwards."""
 	if doc.status == DRAFT:

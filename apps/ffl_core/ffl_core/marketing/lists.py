@@ -121,7 +121,7 @@ def overview(campaign_limit: int = 5) -> dict:
 	tag_rows = (frappe.qb.from_(link).join(contact).on(contact.name == link.document_name)
 		.select(link.tag, Count("*"), subscribed).where(link.document_type == CONTACT)
 		.groupby(link.tag).orderby(subscribed, order=frappe.qb.desc).orderby(link.tag)).run()
-	latest = frappe.get_all(campaigns.CAMPAIGN, fields=["name", "status", "template", "scheduled_at", "started_at",
+	latest = frappe.get_all(campaigns.CAMPAIGN, fields=["name", "title", "status", "template", "scheduled_at", "started_at",
 		"finished_at", "last_error"], order_by="modified desc", limit=campaign_limit)
 	return {
 		"contacts": {**by_status, "total": sum(by_status.values())},

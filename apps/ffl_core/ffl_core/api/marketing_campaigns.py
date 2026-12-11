@@ -20,7 +20,7 @@ TEMPLATE = templating.TEMPLATE
 CAMPAIGN = campaigns.CAMPAIGN
 MAX_LIMIT = 200
 TEMPLATE_FIELDS = ("name", "subject", "preheader", "body", "sample", "modified")
-CAMPAIGN_FIELDS = ("status", "template", "scheduled_at", "all_subscribed", "include_tags", "exclude_tags", "not_opened",
+CAMPAIGN_FIELDS = ("title", "status", "template", "scheduled_at", "all_subscribed", "include_tags", "exclude_tags", "not_opened",
 	"variables", "utm_campaign", "sent_subject", "sent_preheader", "sent_body", "confirmed_by", "started_at",
 	"finished_at", "last_error", "modified")
 
@@ -213,14 +213,14 @@ def campaign_list(status: str | None = None, limit: int = 20, start: int = 0) ->
 	    start: How many to skip, for the next page.
 
 	Returns:
-	    [{campaign, status, template, scheduled_at, started_at, finished_at, last_error, modified,
+	    [{campaign, title, status, template, scheduled_at, started_at, finished_at, last_error, modified,
 	    stats}]. stats is what campaign_stats returns; for a campaign being sent or paused it also has
 	    remaining, how many of the audience are still to be queued.
 	"""
 	frappe.has_permission("Marketing Campaign", "read", throw=True)   # a literal: the API docs read the gate
 	_require_enabled()
 	rows = frappe.get_all(CAMPAIGN, filters={"status": status} if status else None,
-		fields=["name", "status", "template", "scheduled_at", "started_at", "finished_at", "last_error", "modified"],
+		fields=["name", "title", "status", "template", "scheduled_at", "started_at", "finished_at", "last_error", "modified"],
 		order_by="modified desc", offset=max(frappe.utils.cint(start), 0), limit=_limit(limit, 20))
 	return [{"campaign": row.name, **{k: v for k, v in row.items() if k != "name"}, "stats": _list_stats(row)}
 		for row in rows]
@@ -241,8 +241,8 @@ def campaign_get(campaign: str) -> dict:
 	    campaign: The campaign's key.
 
 	Returns:
-	    {campaign, status, template, scheduled_at, all_subscribed, include_tags, exclude_tags,
-	    not_opened, variables, utm_campaign, sent_subject, sent_preheader, sent_body, confirmed_by,
+	    {campaign: its key, title: its name, status, template, scheduled_at, all_subscribed, include_tags,
+	    exclude_tags, not_opened, variables, utm_campaign, sent_subject, sent_preheader, sent_body, confirmed_by,
 	    started_at, finished_at, last_error, modified, stats}. The sent_ fields are the template as it
 	    was copied when the campaign was confirmed (empty for a draft). stats is what campaign_stats
 	    returns, plus remaining: how many of the audience are still to be queued.
@@ -254,7 +254,7 @@ def campaign_get(campaign: str) -> dict:
 
 
 @frappe.whitelist(methods=["POST"])
-def campaign_save(campaign: str, template: str | None = None, variables: dict | str | None = None,
+def campaign_save(campaign: str | None = None, title: str | None = None, template: str | None = None, variables: dict | str | None = None,
 		all_subscribed: bool | int | str | None = None, include_tags: list | str | None = None,
 		exclude_tags: list | str | None = None, not_opened: str | None = None, scheduled_at: str | None = None,
 		utm_campaign: str | None = None) -> dict:
@@ -266,8 +266,12 @@ def campaign_save(campaign: str, template: str | None = None, variables: dict | 
 	not open it.
 
 	Args:
-	    campaign: The campaign's key: lowercase letters, digits and dashes, up to 80, never used for a
-	        mail before. A new key creates the campaign; the key cannot change afterwards.
+	    campaign: The key of the draft to change. Omitted, a new campaign is made, keyed from its title
+	        and the date (``holiday-sale-20261211``). A key that is not on file makes a new campaign with
+	        that key: lowercase letters, digits and dashes, up to 80, never used for a mail before. A key
+	        cannot change.
+	    title: The campaign's name, as staff see it. Required for a new campaign without a key; a new
+	        campaign with a key and no title is named by its key.
 	    template: The Marketing Template to send. Required for a new campaign.
 	    variables: The values this send gives the template (an object, or its JSON).
 	    all_subscribed: True to send to every subscribed contact instead of by tag.
@@ -285,10 +289,13 @@ def campaign_save(campaign: str, template: str | None = None, variables: dict | 
 	"""
 	frappe.only_for(MARKETING_ROLES)
 	_require_enabled()
-	created = not (isinstance(campaign, str) and frappe.db.exists(CAMPAIGN, campaign))
+	campaign = (campaign or "").strip() or None
+	created = not (campaign and frappe.db.exists(CAMPAIGN, campaign))
+	if created and not campaign and not (title or "").strip():
+		frappe.throw(_("Name the campaign."), frappe.MandatoryError)
 	doc = frappe.new_doc(CAMPAIGN, key=campaign) if created else frappe.get_doc(CAMPAIGN, campaign)
 	given = {
-		"template": template,
+		"title": title, "template": template,
 		"variables": frappe.as_json(variables) if isinstance(variables, dict) else variables,
 		"all_subscribed": None if all_subscribed is None else frappe.utils.cint(frappe.utils.sbool(all_subscribed)),
 		"include_tags": None if include_tags is None else _tags(include_tags),

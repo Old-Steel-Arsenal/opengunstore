@@ -723,15 +723,16 @@ app: `ffl_core` · module: FFL Core · child table
 
 app: `ffl_core` · module: FFL Core · roles: Marketing User, Sales Manager, System Manager
 
-One send of a marketing email to an audience. Its key is on every event the send leaves.
+One send of a marketing email to an audience. Staff name it; its key, made from the name, is on every event the send leaves.
 
 | field | type | label | reqd | options |
 |---|---|---|---|---|
-| `key` | Data | Key | ✓ |  |
+| `title` | Data | Name | ✓ |  |
 | `template` | Link | Template | ✓ | Marketing Template |
 | `scheduled_at` | Datetime | Send at |  |  |
-| `variables` | Code | Variables |  | JSON |
+| `key` | Data | Key |  |  |
 | `utm_campaign` | Data | UTM campaign |  |  |
+| `variables` | Code | Variables |  | JSON |
 | `all_subscribed` | Check | Everyone subscribed |  |  |
 | `include_tags` | Small Text | With any of these tags |  |  |
 | `exclude_tags` | Small Text | Except tags |  |  |
