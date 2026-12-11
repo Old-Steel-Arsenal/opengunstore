@@ -65,6 +65,8 @@ class MailBrand(MailTestCase):
 		self.set_single(SETTINGS, "reply_to", "help@example.com")
 		shade = mailer.readable_on_white("#3fa9f5")
 		for key, automation in automations.registry().items():
+			if automation.custom:   # staff-added: no factory content (test_marketing_custom_emails)
+				continue
 			_, html = mailer.render_stored(automation.default, automation.sample, email="pat@example.com",
 				campaign="preview", contact={"email": "pat@example.com", "first_name": "Pat", "last_name": ""})
 			self.assertIn("background-color:#3fa9f5", html, key)
