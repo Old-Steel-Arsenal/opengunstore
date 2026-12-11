@@ -289,7 +289,7 @@ def campaign_save(campaign: str | None = None, title: str | None = None, templat
 	"""
 	frappe.only_for(MARKETING_ROLES)
 	_require_enabled()
-	campaign = (campaign or "").strip() or None
+	campaign = str(campaign or "").strip() or None
 	created = not (campaign and frappe.db.exists(CAMPAIGN, campaign))
 	if created and not campaign and not (title or "").strip():
 		frappe.throw(_("Name the campaign."), frappe.MandatoryError)

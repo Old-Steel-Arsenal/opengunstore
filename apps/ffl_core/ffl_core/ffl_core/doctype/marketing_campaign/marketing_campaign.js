@@ -126,6 +126,7 @@
 			frappe.call({ method: API + 'campaign_preview', type: 'GET', args: { campaign: frm.doc.name }, freeze: true })
 				.then(function (r) {
 					frm.mkt_preview = Object.assign({ counted: frappe.datetime.now_datetime() }, r.message);   // the site's clock, as every other time here
+					frm.mkt_preview_seq = (frm.mkt_preview_seq || 0) + 1;   // a quiet preview still on its way is older
 					drawPreview(frm, r.message);
 					drawButtons(frm);
 					drawBar(frm);
@@ -211,7 +212,8 @@
 		});
 	}
 
-	// A new campaign is saved as a draft as soon as it has a name and a template, so the email shows at once.
+	// A new campaign is saved as a draft once it has a name and a template, so the email shows at once: on picking
+	// the template, or on leaving the name field (not while typing it: the key is made from the name).
 	function saveNew(frm) {
 		if (frm.is_new() && frm.doc.title && frm.doc.template && !frm.mkt_saving) {
 			frm.mkt_saving = true;
@@ -265,7 +267,12 @@
 		filled.push(sentCampaigns(frm).then(function (rows) {
 			var current = frm.doc.not_opened;
 			if (current && !rows.some(function (r) { return r.name === current; })) rows.unshift({ name: current, title: current });
-			notOpened.df.options = [{ label: '—', value: '' }].concat(rows.map(function (r) { return { label: r.title || r.name, value: r.name }; }));
+			var seen = {};
+			rows.forEach(function (r) { seen[r.title || r.name] = (seen[r.title || r.name] || 0) + 1; });
+			notOpened.df.options = [{ label: '—', value: '' }].concat(rows.map(function (r) {
+				var label = r.title || r.name;
+				return { label: seen[label] > 1 ? label + ' · ' + r.name : label, value: r.name };
+			}));
 			notOpened.refresh();
 			return notOpened.set_value(current || '');
 		}));
@@ -332,6 +339,8 @@
 
 	// The email as it stands, without a confirmation bar: drawn when the draft opens.
 	function quietPreview(frm) {
+		var seq = frm.mkt_preview_seq = (frm.mkt_preview_seq || 0) + 1;
+		var draw = function (p) { if (seq === frm.mkt_preview_seq) drawPreview(frm, p); };
 		if (!frm.doc.template) {
 			drawPreview(frm, null);
 			return;
@@ -339,13 +348,13 @@
 		if (frm.is_new() || !(Number(frm.doc.all_subscribed) || tags(frm.doc.include_tags).length)) {
 			// No audience yet: the template with this campaign's values, for a sample contact.
 			frappe.call({ method: API + 'template_preview', args: { template: frm.doc.template, sample: frm.doc.variables || null },
-				error: function () { drawPreview(frm, null); } })
-				.then(function (r) { if (r && r.message && r.message.html) drawPreview(frm, { subject: r.message.subject, html: r.message.html }); });
+				error: function () { draw(null); } })
+				.then(function (r) { if (r && r.message && r.message.html) draw({ subject: r.message.subject, html: r.message.html }); });
 			return;
 		}
 		frappe.call({ method: API + 'campaign_preview', type: 'GET', args: { campaign: frm.doc.name }, async: true,
-			error: function () { drawPreview(frm, null); } })
-			.then(function (r) { if (r && r.message) drawPreview(frm, r.message); });
+			error: function () { draw(null); } })
+			.then(function (r) { if (r && r.message) draw(r.message); });
 	}
 
 	function sendTest(frm) {
@@ -575,6 +584,8 @@
 	var events = {
 		setup: function (frm) {
 			style();
+			// The name's change fires after a pause in typing: wait until the field is left (and its value is set).
+			$(frm.wrapper).on('blur', '[data-fieldname="title"] input', function () { setTimeout(function () { saveNew(frm); }, 600); });
 			// Any change takes the confirmation bar away: it stands for the campaign as it was previewed.
 			$(frm.wrapper).on('dirty', function () { clearBar(frm); });
 		},
@@ -616,7 +627,6 @@
 				frm.set_value('variables', '').then(function () { return drawContent(frm); }).then(function () { saveNew(frm); });
 			}
 		},
-		title: function (frm) { saveNew(frm); },
 	};
 	CONTENT_FIELDS.forEach(function (field) {
 		var own = events[field];

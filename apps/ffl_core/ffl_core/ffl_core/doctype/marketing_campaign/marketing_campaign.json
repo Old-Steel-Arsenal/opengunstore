@@ -110,13 +110,15 @@
    "unique": 1,
    "set_only_once": 1,
    "length": 80,
-   "read_only": 1
+   "read_only": 1,
+   "no_copy": 1
   },
   {
    "fieldname": "utm_campaign",
    "fieldtype": "Data",
    "label": "UTM campaign",
-   "length": 80
+   "length": 80,
+   "no_copy": 1
   },
   {
    "fieldname": "variables",
