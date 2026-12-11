@@ -43,7 +43,7 @@ from frappe.query_builder.functions import Count
 from frappe.utils import get_datetime, now_datetime
 
 from ffl_core.marketing import CONTACT, EVENT, SETTINGS, contacts, enabled, mailer, templating
-from ffl_core.marketing.contacts import SENT, normalize_email
+from ffl_core.marketing.contacts import CLICKED, OPENED, SENT, normalize_email
 from ffl_core.utils import commit
 
 ROW = "Marketing Automation"
@@ -228,17 +228,25 @@ def done(dedupe: str, *, dry: bool) -> bool:
 
 def summary() -> list[dict]:
 	"""What the settings page shows, one entry per registered automation:
-	``{key, label, template, mode, custom, sent, would_send}``; the counts are of the last
-	:data:`WINDOW_DAYS` days (``sent``: mails queued and not taken back)."""
+	``{key, label, template, mode, custom, sent, would_send, opened, clicked, orders, revenue}``; the counts
+	are of what happened in the last :data:`WINDOW_DAYS` days (``sent``: mails queued and not taken back;
+	``opened`` / ``clicked``: mails opened / with a link clicked; ``orders`` / ``revenue``: purchases
+	credited to it, ``marketing.attribution``)."""
+	from ffl_core.marketing.campaigns import purchases
+
 	start = now_datetime() - timedelta(days=WINDOW_DAYS)
 	event = frappe.qb.DocType(EVENT)
 	out = []
 	for key, automation in registry().items():
 		counts = dict((frappe.qb.from_(event).select(event.kind, Count("*"))
-			.where((event.mail == key) & event.kind.isin((SENT, WOULD_SEND)) & (event.occurred_at >= start))
+			.where((event.mail == key) & event.kind.isin((SENT, WOULD_SEND, OPENED)) & (event.occurred_at >= start))
 			.groupby(event.kind)).run())
+		clicked = (frappe.qb.from_(event).select(event.campaign, event.contact).distinct()
+			.where((event.mail == key) & (event.kind == CLICKED) & (event.occurred_at >= start))).run()
 		out.append({"key": key, "label": automation.label, "template": automation.template, "mode": mode(key),
-			"custom": automation.custom, "sent": counts.get(SENT, 0), "would_send": counts.get(WOULD_SEND, 0)})
+			"custom": automation.custom, "sent": counts.get(SENT, 0), "would_send": counts.get(WOULD_SEND, 0),
+			"opened": counts.get(OPENED, 0), "clicked": len(clicked),
+			**purchases({"mail": key, "occurred_at": (">=", start)})})
 	return out
 
 

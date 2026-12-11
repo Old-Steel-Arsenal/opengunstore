@@ -20,6 +20,8 @@
   "column_break_customer",
   "customer_email",
   "customer",
+  "utm_source",
+  "utm_campaign",
   "section_lines",
   "lines",
   "section_serials",
@@ -171,6 +173,20 @@
    "options": "Customer",
    "read_only": 1,
    "search_index": 1
+  },
+  {
+   "fieldname": "utm_source",
+   "fieldtype": "Data",
+   "label": "UTM source",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "utm_campaign",
+   "fieldtype": "Data",
+   "label": "UTM campaign",
+   "read_only": 1,
+   "no_copy": 1
   },
   {
    "fieldname": "section_lines",
@@ -450,7 +466,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-09 12:00:00.000000",
+ "modified": "2026-12-11 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "FFL Woo Sync",
  "name": "Woo Online Order",

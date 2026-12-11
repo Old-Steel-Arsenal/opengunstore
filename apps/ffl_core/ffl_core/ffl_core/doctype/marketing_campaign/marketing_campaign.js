@@ -400,8 +400,11 @@
 			return '<tr><td>' + esc(__(SKIP_TEXT[r] || frappe.unscrub(r))) + '</td><td>' + esc(num(s.skip_reasons[r])) + '</td></tr>';
 		}).join('');
 		frm.get_field('results_html').$wrapper.html('<div class="mkt-run">'
-			+ '<div class="mkt-tiles mkt-tiles-4">' + tile(s.sent, __('Sent')) + tile(s.opened, __('Opened'), pct(s.opened, s.sent))
-			+ tile(s.clicked, __('Clicked'), pct(s.clicked, s.sent)) + tile(s.unsubscribed, __('Unsubscribed'))
+			+ '<div class="mkt-tiles mkt-tiles-4">' + tile(s.sent, __('Sent'))
+			+ (s.delivered ? tile(s.delivered, __('Delivered'), pct(s.delivered, s.sent)) : '')
+			+ tile(s.opened, __('Opened'), pct(s.opened, s.sent))
+			+ tile(s.clicked, __('Clicked'), pct(s.clicked, s.sent)) + tile(s.orders, __('Orders'), s.orders ? format_currency(s.revenue || 0) : '')
+			+ tile(s.unsubscribed, __('Unsubscribed'))
 			+ tile(s.bounced, __('Bounced')) + tile(s.complained, __('Complained')) + tile(s.failed, __('Failed'), '', s.failed > 0)
 			+ tile(s.skipped, __('Skipped')) + '</div>'
 			+ (reasons ? '<div class="mkt-skipped"><div class="mkt-h">' + esc(__('Skipped')) + '</div><table class="table table-sm"><thead><tr><th>'

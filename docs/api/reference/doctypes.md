@@ -802,7 +802,7 @@ What happened with a marketing contact: a consent, an unsubscribe, a request, a 
 | field | type | label | reqd | options |
 |---|---|---|---|---|
 | `contact` | Link | Contact | ✓ | Marketing Contact |
-| `kind` | Select | Kind | ✓ | Subscribed, Unsubscribed, Bounced, Complained, Requested, Sent, Skipped, Opened, Clicked, Imported, Failed, Would send |
+| `kind` | Select | Kind | ✓ | Subscribed, Unsubscribed, Bounced, Complained, Requested, Sent, Skipped, Opened, Clicked, Imported, Failed, Would send, Delivered, Purchased |
 | `occurred_at` | Datetime | When | ✓ |  |
 | `mail` | Data | Mail |  |  |
 | `campaign` | Data | Campaign |  |  |
@@ -1846,6 +1846,8 @@ app: `ffl_woo_sync` · module: FFL Woo Sync · roles: System Manager
 | `customer_phone` | Data | Phone |  |  |
 | `customer_email` | Data | Email |  | Email |
 | `customer` | Link | POS Customer |  | Customer |
+| `utm_source` | Data | UTM source |  |  |
+| `utm_campaign` | Data | UTM campaign |  |  |
 | `lines` | Table | Lines |  | Woo Online Order Line |
 | `serials` | Table | Firearm Serials |  | Woo Online Order Serial |
 | `currency` | Data | Currency |  |  |

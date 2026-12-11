@@ -33,7 +33,7 @@
    "in_list_view": 1,
    "in_standard_filter": 1,
    "label": "Kind",
-   "options": "Subscribed\nUnsubscribed\nBounced\nComplained\nRequested\nSent\nSkipped\nOpened\nClicked\nImported\nFailed\nWould send",
+   "options": "Subscribed\nUnsubscribed\nBounced\nComplained\nRequested\nSent\nSkipped\nOpened\nClicked\nImported\nFailed\nWould send\nDelivered\nPurchased",
    "read_only": 1,
    "reqd": 1
   },
@@ -85,7 +85,7 @@
  "in_create": 1,
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-09 12:00:00.000000",
+ "modified": "2026-12-11 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "FFL Core",
  "name": "Marketing Event",

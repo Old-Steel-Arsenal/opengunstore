@@ -931,6 +931,7 @@ class TestStats(CampaignTestCase):
 		set_status(emails[3], COMPLAINED, campaign=doc.name)
 		other = make_campaign(tag=tag)
 		self.assertEqual(campaigns.stats(doc.name), {"campaign": doc.name, "sent": 4, "skipped": 0, "skip_reasons": {},
-			"failed": 0, "opened": 2, "clicked": 1, "clicks": 2, "bounced": 2, "complained": 1, "unsubscribed": 1})
+			"failed": 0, "opened": 2, "clicked": 1, "clicks": 2, "bounced": 2, "complained": 1, "unsubscribed": 1,
+			"delivered": 0, "orders": 0, "revenue": 0})
 		self.assertEqual(campaigns.stats(other.name)["sent"], 0)
 		self.assertEqual(campaigns.progress(_doc(doc.name))["remaining"], None)

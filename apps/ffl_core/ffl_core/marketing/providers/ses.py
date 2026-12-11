@@ -1,4 +1,4 @@
-"""Bounces and complaints from Amazon SES, delivered by an SNS topic subscribed to :func:`notify` over HTTPS.
+"""Bounces, complaints and deliveries from Amazon SES, delivered by an SNS topic subscribed to :func:`notify` over HTTPS.
 
 Every message is checked before anything is read from it:
 
@@ -12,8 +12,10 @@ Then, by ``Type``:
   ``https://sns.<region>.amazonaws.com`` address);
 * ``Notification`` carrying an SES event: a ``Permanent`` bounce moves the contact to ``Bounced``; a
   ``Transient`` or ``Undetermined`` one is only logged (a ``Bounced`` event, status unchanged); a
-  complaint moves the contact to ``Complained``. Deliveries and other event types are ignored, and so
-  is any address with no Marketing Contact (the same SES identity sends the store's transactional mail).
+  complaint moves the contact to ``Complained``; a delivery is a ``Delivered`` event, only for a mail
+  whose campaign tag names one sent to that address (the store's transactional mail, sent by the same
+  SES identity, carries none). Other event types are ignored, and so is any address with no Marketing
+  Contact.
 
 A message is processed once: its events are keyed ``sns:<MessageId>:<email>``, and a status already
 reached does not move again, so SNS retrying a delivery changes nothing.
@@ -45,7 +47,7 @@ from frappe.rate_limiter import rate_limit
 
 from ffl_core.marketing import CONTACT, EVENT, SETTINGS
 from ffl_core.marketing.contacts import (
-	BOUNCED, COMPLAINED, SENT, event_detail, log_event, normalize_email, plain_text, retried, set_status,
+	BOUNCED, COMPLAINED, DELIVERED, SENT, event_detail, log_event, normalize_email, plain_text, retried, set_status,
 )
 from ffl_core.utils import single_raw
 
@@ -222,6 +224,13 @@ def _notification(message: dict) -> int:
 					dedupe_key=f"{key}:{email}", **sent)
 			else:   # transient / undetermined: the address may work tomorrow
 				done += bool(log_event(email, BOUNCED, detail=detail, dedupe_key=f"{key}:{email}", **sent))
+	elif kind == "Delivery":
+		for address in _rows_of_text((event.get("delivery") or {}).get("recipients")):
+			email = _known(address)
+			sent = _sent_mail(email, tag) if email else {}
+			if sent:
+				done += bool(log_event(email, DELIVERED, dedupe_key=f"{key}:{email}",
+					detail=event_detail(provider="ses", message_id=message["MessageId"]), **sent))
 	elif kind == "Complaint":
 		complaint = event.get("complaint") or {}
 		for row in _rows(complaint.get("complainedRecipients")):
@@ -253,6 +262,10 @@ def _sent_mail(email: str, tag: str) -> dict:
 		if ses_tag(sent.campaign) == tag:
 			return {"mail": sent.mail, "campaign": sent.campaign}
 	return {}
+
+
+def _rows_of_text(value) -> list[str]:
+	return [r for r in value if isinstance(r, str)] if isinstance(value, list) else []
 
 
 def _rows(value) -> list[dict]:

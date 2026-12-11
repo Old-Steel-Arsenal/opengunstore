@@ -293,7 +293,7 @@ def _store_sales(doc, start, end, *, dry: bool) -> list[Candidate]:
 	groups = allowed_groups(doc)
 	sales = frappe.db.sql(f"""select p.name, p.customer, timestamp(p.posting_date, p.posting_time) as at
 		from `tabPOS Invoice` p
-		where p.docstatus = 1 and p.is_return = 0 and p.customer is not null{_counter_sale("p")}
+		where p.docstatus = 1 and p.is_return = 0 and p.customer is not null{counter_sale("p")}
 			and p.posting_date between date(%(start)s) and date(%(end)s)
 			and timestamp(p.posting_date, p.posting_time) between %(start)s and %(end)s
 			and not exists (select 1 from `tabPOS Invoice` r
@@ -354,12 +354,12 @@ def bought_since(email: str, at, *, order: str | None = None, invoice: str | Non
 	if not customers:
 		return False
 	return bool(frappe.db.sql(f"""select 1 from `tabPOS Invoice` p
-		where p.customer in %(customers)s and p.docstatus = 1 and p.is_return = 0 and p.name != %(invoice)s{_counter_sale("p")}
+		where p.customer in %(customers)s and p.docstatus = 1 and p.is_return = 0 and p.name != %(invoice)s{counter_sale("p")}
 			and p.posting_date >= date(%(at)s) and timestamp(p.posting_date, p.posting_time) > %(at)s limit 1""",
 		{"customers": tuple(customers), "invoice": invoice or "", "at": at}))
 
 
-def _counter_sale(alias: str) -> str:
+def counter_sale(alias: str) -> str:
 	"""SQL that keeps out the POS Invoices that are not a sale made at the counter: the pickup ticket of a
 	web or GunBroker order (``channel_invoice``) or of a counter order (``ffl_counter_order``), whose
 	purchase is that order's."""

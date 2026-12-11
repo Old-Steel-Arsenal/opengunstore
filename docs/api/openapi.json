@@ -2687,7 +2687,9 @@
               "Clicked",
               "Imported",
               "Failed",
-              "Would send"
+              "Would send",
+              "Delivered",
+              "Purchased"
             ],
             "description": "Kind"
           },
@@ -6534,6 +6536,14 @@
           "customer": {
             "type": "string",
             "description": "POS Customer (Link: Customer)"
+          },
+          "utm_source": {
+            "type": "string",
+            "description": "UTM source"
+          },
+          "utm_campaign": {
+            "type": "string",
+            "description": "UTM campaign"
           },
           "lines": {
             "type": "array",
@@ -15158,7 +15168,7 @@
         "operationId": "ffl_core.api.marketing_automations.overview",
         "responses": {
           "200": {
-            "description": "{\"connected\": true when bounces and complaints are known to reach this site, \"verified_at\": when the last verified message from the SNS topic arrived (or null), \"sender\": the marketing Email Account as \"Name <address>\" (\"\" when none is chosen), \"automations\": [{\"key\", \"label\", \"template\", \"mode\", \"custom\", \"sent\", \"would_send\"}, ...] one per automatic email (custom: one staff added, a Marketing Custom Email named key), with the last seven days' counts}.",
+            "description": "{\"connected\": true when bounces and complaints are known to reach this site, \"verified_at\": when the last verified message from the SNS topic arrived (or null), \"sender\": the marketing Email Account as \"Name <address>\" (\"\" when none is chosen), \"automations\": [{\"key\", \"label\", \"template\", \"mode\", \"custom\", \"sent\", \"would_send\", \"opened\", \"clicked\", \"orders\", \"revenue\"}, ...] one per automatic email (custom: one staff added, a Marketing Custom Email named key), with the last seven days' counts}.",
             "content": {
               "application/json": {
                 "schema": {
@@ -15759,7 +15769,7 @@
         "operationId": "ffl_core.api.marketing_campaigns.campaign_stats",
         "responses": {
           "200": {
-            "description": "{campaign, sent: mails queued and not taken back, skipped and skip_reasons: recipients it was not queued for and why (status, dropped_by_queue, suppressed_before_send), failed: queued mails the mail queue gave up on, opened and clicked: recipients who opened it or clicked a link, clicks: links clicked, bounced, complained, unsubscribed: recipients whose bounce, complaint or unsubscribe names this campaign}.",
+            "description": "{campaign, sent: mails queued and not taken back, skipped and skip_reasons: recipients it was not queued for and why (status, dropped_by_queue, suppressed_before_send), failed: queued mails the mail queue gave up on, opened and clicked: recipients who opened it or clicked a link, clicks: links clicked, bounced, complained, unsubscribed: recipients whose bounce, complaint or unsubscribe names this campaign, delivered: recipients whose server took it, orders and revenue: purchases credited to it and their amount}.",
             "content": {
               "application/json": {
                 "schema": {
@@ -21275,7 +21285,7 @@
           "webhooks"
         ],
         "summary": "Amazon SNS posts SES bounce and complaint notifications here (Guest).",
-        "description": "The body is the SNS message (JSON, sent as text/plain). Refused with a 403 unless it comes from the\ntopic in Marketing Settings and its signature verifies. 10000 calls an hour per IP address.\n\n**Auth (derived from code):** Guest — no session; the endpoint verifies the caller itself (HMAC signature, HTTP Basic credentials or a one-time token).\n\nSource: `apps/ffl_core/ffl_core/marketing/providers/ses.py:83`",
+        "description": "The body is the SNS message (JSON, sent as text/plain). Refused with a 403 unless it comes from the\ntopic in Marketing Settings and its signature verifies. 10000 calls an hour per IP address.\n\n**Auth (derived from code):** Guest — no session; the endpoint verifies the caller itself (HMAC signature, HTTP Basic credentials or a one-time token).\n\nSource: `apps/ffl_core/ffl_core/marketing/providers/ses.py:85`",
         "operationId": "ffl_core.marketing.providers.ses.notify",
         "responses": {
           "200": {
@@ -32438,7 +32448,7 @@
           "webhooks"
         ],
         "summary": "Single WooCommerce webhook entry point (guest, HMAC-verified).",
-        "description": "**Auth (derived from code):** Guest — no session; the endpoint verifies the caller itself (HMAC signature, HTTP Basic credentials or a one-time token).\n\n**Payload:** WooCommerce's webhook JSON body; the X-WC-Webhook-Topic header selects the handler (order.created/updated, product.*, ...). The X-WC-Webhook-Signature header must carry a valid HMAC over the raw body (secret configured in Woo Sync Settings).\n\nSource: `apps/ffl_woo_sync/ffl_woo_sync/woocommerce/webhook.py:3083`",
+        "description": "**Auth (derived from code):** Guest — no session; the endpoint verifies the caller itself (HMAC signature, HTTP Basic credentials or a one-time token).\n\n**Payload:** WooCommerce's webhook JSON body; the X-WC-Webhook-Topic header selects the handler (order.created/updated, product.*, ...). The X-WC-Webhook-Signature header must carry a valid HMAC over the raw body (secret configured in Woo Sync Settings).\n\nSource: `apps/ffl_woo_sync/ffl_woo_sync/woocommerce/webhook.py:3108`",
         "operationId": "ffl_woo_sync.woocommerce.webhook.woo_event",
         "responses": {
           "200": {
