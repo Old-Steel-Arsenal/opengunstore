@@ -770,6 +770,29 @@ Someone the store may email about products and offers, with their consent status
 | `legacy_hash` | Data | Unsubscribe link key |  |  |
 | `legacy_hash_2` | Data | Unsubscribe link key 2 |  |  |
 
+## Marketing Custom Email
+
+app: `ffl_core` · module: FFL Core · roles: System Manager
+
+| field | type | label | reqd | options |
+|---|---|---|---|---|
+| `label` | Data | Email | ✓ |  |
+| `trigger` | Select | Trigger | ✓ | Joined the list, Web order completed, Store purchase |
+| `delay_days` | Int | Days after |  |  |
+| `item_groups` | Table MultiSelect | Item groups |  | Marketing Custom Email Group |
+| `template` | Link | Template | ✓ | Marketing Template |
+| `include_tags` | Small Text | Include tags |  |  |
+| `exclude_tags` | Small Text | Exclude tags |  |  |
+| `key` | Data | Key |  |  |
+
+## Marketing Custom Email Group
+
+app: `ffl_core` · module: FFL Core · child table
+
+| field | type | label | reqd | options |
+|---|---|---|---|---|
+| `item_group` | Link | Item Group | ✓ | Item Group |
+
 ## Marketing Event
 
 app: `ffl_core` · module: FFL Core · roles: Marketing User, Sales Manager, Sales User, System Manager
@@ -779,7 +802,7 @@ What happened with a marketing contact: a consent, an unsubscribe, a request, a 
 | field | type | label | reqd | options |
 |---|---|---|---|---|
 | `contact` | Link | Contact | ✓ | Marketing Contact |
-| `kind` | Select | Kind | ✓ | Subscribed, Unsubscribed, Bounced, Complained, Requested, Sent, Skipped, Opened, Clicked, Imported, Failed, Would send |
+| `kind` | Select | Kind | ✓ | Subscribed, Unsubscribed, Bounced, Complained, Requested, Sent, Skipped, Opened, Clicked, Imported, Failed, Would send, Delivered, Purchased |
 | `occurred_at` | Datetime | When | ✓ |  |
 | `mail` | Data | Mail |  |  |
 | `campaign` | Data | Campaign |  |  |
@@ -854,6 +877,8 @@ app: `ffl_core` · module: FFL Core · single · roles: System Manager
 | `reply_to` | Data | Reply-To |  | Email |
 | `track_opens` | Check | Track opens |  |  |
 | `track_clicks` | Check | Track clicks |  |  |
+| `email_accent` | Color | Accent color |  |  |
+| `email_logo` | Attach Image | Masthead logo |  |  |
 | `sns_topic_arn` | Data | SNS topic ARN |  |  |
 | `sns_confirmed_at` | Datetime | Last verified message |  |  |
 | `sns_confirmed_topic` | Data | Verified topic |  |  |
@@ -1821,6 +1846,9 @@ app: `ffl_woo_sync` · module: FFL Woo Sync · roles: System Manager
 | `customer_phone` | Data | Phone |  |  |
 | `customer_email` | Data | Email |  | Email |
 | `customer` | Link | POS Customer |  | Customer |
+| `utm_source` | Data | UTM source |  |  |
+| `utm_campaign` | Data | UTM campaign |  |  |
+| `placed_at` | Datetime | Placed |  |  |
 | `lines` | Table | Lines |  | Woo Online Order Line |
 | `serials` | Table | Firearm Serials |  | Woo Online Order Serial |
 | `currency` | Data | Currency |  |  |

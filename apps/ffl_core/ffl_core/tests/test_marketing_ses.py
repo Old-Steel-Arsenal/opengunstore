@@ -243,6 +243,18 @@ class TestCampaignOfAFeedback(SESCase):
 		self.assertEqual((event.campaign, status_of(complained)), ("summer-sale", COMPLAINED))
 		self.assertEqual(frappe.db.get_value("Marketing Event", {"contact": bounced, "kind": BOUNCED}, "mail"), "news")
 
+	def test_a_delivery_of_one_of_our_mails_is_logged_under_it_once(self):
+		email = contact(SUBSCRIBED)
+		self._send(email, "spring-sale")
+		delivery = _notification({"eventType": "Delivery", "delivery": {"recipients": [email]}, "mail": _mail(email, "spring-sale")})
+		self.handle(delivery)
+		self.handle(delivery)
+		(event,) = events_of(email, "Delivered")
+		self.assertEqual((event.campaign, status_of(email)), ("spring-sale", SUBSCRIBED))
+		other = contact(SUBSCRIBED)   # a mail tagged with a campaign never sent to the address: not ours
+		self.handle(_notification({"eventType": "Delivery", "delivery": {"recipients": [other]}, "mail": _mail(other, "spring-sale")}))
+		self.assertEqual(events_of(other, "Delivered"), [])
+
 	def test_a_transient_bounce_is_filed_under_its_campaign_too(self):
 		email = contact(SUBSCRIBED)
 		self._send(email, "spring-sale")

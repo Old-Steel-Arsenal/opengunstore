@@ -1,6 +1,6 @@
 // Marketing Settings: four cards on top (the marketing switch, whether bounces and complaints come back,
 // the sender, store customers), the Automatic emails table (one row per automatic email: its mode, its
-// template, the last seven days), then the sending fields. The cards and the table are drawn from
+// template, the last seven days; Add email makes a Marketing Custom Email, whose name links to it), then the sending fields. The cards and the table are drawn from
 // ffl_core.api.marketing_automations.overview; the switches and modes are the form's own fields
 // (enabled, auto_subscribe_customers, the automations child table), saved with Save. Turning an email
 // Live asks once before the save. "Send test to me" queues a test email for the logged-in employee
@@ -105,7 +105,9 @@
 				return '<option value="' + m + '"' + (modeOf(frm, a.key) === m ? ' selected' : '') + '>' + __(m) + '</option>';
 			}).join('');
 			return '<tr data-key="' + esc(a.key) + '">'
-				+ '<td>' + esc(a.label) + '</td>'
+				+ '<td>' + (a.custom
+					? '<a style="text-decoration:underline" href="/app/marketing-custom-email/' + encodeURIComponent(a.key) + '">' + esc(a.label) + '</a>'
+					: esc(a.label)) + '</td>'
 				+ '<td><select class="form-control input-xs" aria-label="' + esc(a.label + ' mode') + '">' + options + '</select></td>'
 				+ '<td><a style="text-decoration:underline" href="/app/marketing-template/' + encodeURIComponent(a.template) + '">' + esc(a.template) + '</a></td>'
 				+ '<td>' + lastWeek(a) + '</td></tr>';
@@ -114,25 +116,41 @@
 			+ '<table class="table table-bordered" style="margin:0">'
 			+ '<thead><tr><th style="width:30%">' + __('Email') + '</th><th style="width:20%">' + __('Mode') + '</th>'
 			+ '<th style="width:25%">' + __('Template') + '</th><th style="width:25%">' + __('Last 7 days') + '</th></tr></thead>'
-			+ '<tbody>' + body + '</tbody></table></div>';
+			+ '<tbody>' + body + '</tbody></table>'
+			+ '<button type="button" class="btn btn-default btn-xs mkt-auto-add" style="margin-top:8px">' + __('Add email') + '</button></div>';
 		var $wrap = $(field.wrapper).html(html);
 		$wrap.find('select').on('change', function () {
 			setMode(frm, $(this).closest('tr').attr('data-key'), $(this).val());
 		});
+		$wrap.find('.mkt-auto-add').on('click', function () {
+			if (frm.is_dirty()) {
+				frappe.msgprint(__('Save the settings first.'));
+				return;
+			}
+			frappe.new_doc('Marketing Custom Email');
+		});
 		$wrap.find('a[data-kind]').on('click', function (e) {
 			e.preventDefault();
-			frappe.route_options = { mail: $(this).closest('tr').attr('data-key'), kind: $(this).attr('data-kind') };
+			frappe.route_options = { mail: $(this).closest('tr').attr('data-key'), kind: $(this).attr('data-kind'),
+				occurred_at: ['>=', frm.__overview.window_start] };
 			frappe.set_route('List', 'Marketing Event');
 		});
 	}
 
-	// The saved mode's number: "N sent" while Live, "N would send" in a dry run; blank otherwise or when 0.
+	// The last seven days: "N sent", then what came of them (opened, clicks, orders and their amount),
+	// each a link to its events; "N would send" in a dry run. Blank when there is nothing.
 	function lastWeek(a) {
-		if (a.mode === 'Live' && a.sent) return '<a href="#" style="text-decoration:underline" data-kind="Sent">' + __('{0} sent', [a.sent]) + '</a>';
-		if (a.mode === 'Dry run' && a.would_send) {
-			return '<a href="#" style="text-decoration:underline" data-kind="Would send">' + __('{0} would send', [a.would_send]) + '</a>';
+		function link(kind, text) { return '<a href="#" style="text-decoration:underline" data-kind="' + kind + '">' + text + '</a>'; }
+		if (a.mode === 'Dry run' && a.would_send) return link('Would send', __('{0} would send', [a.would_send]));
+		var parts = [];
+		if (a.sent) parts.push(link('Sent', __('{0} sent', [a.sent])));
+		if (a.opened) parts.push(link('Opened', __('{0} opened', [a.opened])));
+		if (a.clicks) parts.push(link('Clicked', __('{0} clicks', [a.clicks])));
+		if (a.orders) {
+			parts.push(link('Purchased', __('{0} orders', [a.orders]) + ' · '
+				+ frappe.utils.escape_html(format_currency(a.revenue))));
 		}
-		return '';
+		return parts.join('<br>');
 	}
 
 	function sendTestEmail(frm) {

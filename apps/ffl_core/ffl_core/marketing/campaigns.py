@@ -644,9 +644,11 @@ def stats(campaign: str) -> dict:
 	``sent``: mails queued and not taken back; ``skipped`` with ``skip_reasons``: recipients it was not
 	queued for (``status``: no longer subscribed when their turn came; ``dropped_by_queue``;
 	``suppressed_before_send``: queued, then taken back because they unsubscribed before it went out);
-	``failed``: queued mails the mail queue gave up on; ``opened`` / ``clicked``: recipients who opened
-	it / clicked a link, ``clicks``: links clicked; ``bounced`` / ``complained`` / ``unsubscribed``:
-	recipients whose bounce, complaint or unsubscribe names this campaign."""
+	``failed``: queued mails the mail queue gave up on; ``delivered``: mails the recipient's server took
+	(Amazon SES delivery events); ``opened`` / ``clicked``: recipients who opened it / clicked a link,
+	``clicks``: links clicked; ``bounced`` / ``complained`` / ``unsubscribed``: recipients whose bounce,
+	complaint or unsubscribe names this campaign; ``orders`` / ``revenue``: purchases credited to it
+	(``marketing.attribution``) and their amount."""
 	event = frappe.qb.DocType(EVENT)
 	rows = (frappe.qb.from_(event).select(event.kind, Count("*"), Count(event.contact).distinct())
 		.where(event.campaign == campaign).groupby(event.kind)).run()
@@ -659,7 +661,25 @@ def stats(campaign: str) -> dict:
 		"skip_reasons": dict(sorted(reasons.items())), "failed": events.get(FAILED, 0),
 		"opened": people.get(OPENED, 0), "clicked": people.get(contacts.CLICKED, 0), "clicks": events.get(contacts.CLICKED, 0),
 		"bounced": people.get(contacts.BOUNCED, 0), "complained": people.get(contacts.COMPLAINED, 0),
-		"unsubscribed": people.get(contacts.UNSUBSCRIBED, 0)}
+		"unsubscribed": people.get(contacts.UNSUBSCRIBED, 0), "delivered": events.get(contacts.DELIVERED, 0),
+		**purchases({"campaign": campaign})}
+
+
+def purchases(filters: dict) -> dict:
+	"""``{orders, revenue}``: the ``Purchased`` events matching *filters* and their amounts."""
+	details = frappe.get_all(EVENT, filters={**filters, "kind": contacts.PURCHASED}, pluck="detail")
+	revenue = sum(amount_of(detail) for detail in details)
+	return {"orders": len(details), "revenue": round(revenue, 2)}
+
+
+def amount_of(detail) -> float:
+	"""The ``amount`` in a ``Purchased`` event's detail (0 when there is none)."""
+	try:
+		parsed = frappe.parse_json(detail) if detail else {}
+	except ValueError:
+		return 0.0
+	value = parsed.get("amount") if isinstance(parsed, dict) else None
+	return float(value) if isinstance(value, (int, float)) else 0.0
 
 
 def progress(doc) -> dict:

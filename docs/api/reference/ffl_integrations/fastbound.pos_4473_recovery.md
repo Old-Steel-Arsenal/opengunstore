@@ -45,7 +45,7 @@ is free.
 
 **Permissions:** Sales Manager / System Manager (manager gate) + required reason.
 
-<sub>`apps/ffl_integrations/ffl_integrations/fastbound/pos_4473_recovery.py:468`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/fastbound/pos_4473_recovery.py:541`</sub>
 
 ## `manager_redo_4473`
 
@@ -86,7 +86,7 @@ Does NOT touch FastBound — void the disposition there first.
 
 **Permissions:** Sales Manager / System Manager (manager gate) + required reason.
 
-<sub>`apps/ffl_integrations/ffl_integrations/fastbound/pos_4473_recovery.py:296`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/fastbound/pos_4473_recovery.py:369`</sub>
 
 ## `refresh_4473_status`
 
@@ -103,6 +103,12 @@ but the doc-level flags say otherwise: the flags are stale, restore them from
 the ledger. This is the past invoice shape.
 Layer 3 — coverage is incomplete: ask FastBound what it knows and REPORT it.
 
+Before any of that, a gun with no disposition is backfilled from this
+order's own FastBound Form 4473 Log (see _backfill_from_4473_log): a gun
+added to the cart after the form4473.completed webhook ran is on the 4473
+but got no Retail Sale record. Doc-level flags alone never count as
+"completed" — the submit gate reads per-gun coverage, so this does too.
+
 Never writes NICS from a FastBound probe: the API does not carry the outcome,
 so inferring Proceed from "the gun left the bound book" would fabricate a
 compliance fact.
@@ -115,4 +121,4 @@ compliance fact.
 
 **Permissions:** POS 4473 roles (_check_perm).
 
-<sub>`apps/ffl_integrations/ffl_integrations/fastbound/pos_4473_recovery.py:213`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/fastbound/pos_4473_recovery.py:269`</sub>

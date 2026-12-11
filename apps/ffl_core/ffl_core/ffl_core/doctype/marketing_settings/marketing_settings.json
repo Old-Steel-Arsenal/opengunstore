@@ -17,6 +17,10 @@
   "column_break_tracking",
   "track_opens",
   "track_clicks",
+  "section_design",
+  "email_accent",
+  "column_break_design",
+  "email_logo",
   "section_feedback",
   "sns_topic_arn",
   "sns_confirmed_at",
@@ -99,6 +103,26 @@
    "label": "Track clicks"
   },
   {
+   "fieldname": "section_design",
+   "fieldtype": "Section Break",
+   "label": "Email design"
+  },
+  {
+   "fieldname": "email_accent",
+   "fieldtype": "Color",
+   "label": "Accent color",
+   "default": "#a67c2e"
+  },
+  {
+   "fieldname": "column_break_design",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "email_logo",
+   "fieldtype": "Attach Image",
+   "label": "Masthead logo"
+  },
+  {
    "fieldname": "section_feedback",
    "fieldtype": "Section Break",
    "label": "Bounces and complaints"
@@ -124,7 +148,7 @@
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-12-09 12:00:00.000000",
+ "modified": "2026-12-11 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "FFL Core",
  "name": "Marketing Settings",
@@ -140,5 +164,6 @@
  "sort_field": "modified",
  "sort_order": "DESC",
  "states": [],
- "track_changes": 1
+ "track_changes": 1,
+ "make_attachments_public": 1
 }

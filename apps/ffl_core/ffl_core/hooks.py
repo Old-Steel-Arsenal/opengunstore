@@ -1308,6 +1308,10 @@ scheduler_events = {
 		"ffl_core.marketing.reviews.due",
 		# Signup coupon reminders on a coupon's last day, while that automatic email is on (marketing/signup_reminder.py).
 		"ffl_core.marketing.signup_reminder.due",
+		# The automatic emails staff added, while each is on (marketing/custom_emails.py).
+		"ffl_core.marketing.custom_emails.due",
+		# Purchases credited to the marketing mail they came from (marketing/attribution.py).
+		"ffl_core.marketing.attribution.due",
 	],
 	# Extension Auto-update (Extensions page switch, off by default): settle the last one, then
 	# ask the update service and start the next upgrade. Off, it calls nothing (extensions/auto_update.py).

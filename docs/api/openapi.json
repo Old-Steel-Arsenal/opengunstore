@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "OpenGunstore API",
-    "version": "2.1.0",
+    "version": "2.1.1",
     "description": "RPC API of the OpenGunstore custom apps (Frappe/ERPNext v16): ffl_core, ffl_integrations, ffl_woo_sync.\n\nAll endpoints are Frappe *whitelisted methods* invoked as `/api/method/<dotted.path>`. Unless an endpoint declares explicit HTTP verbs, it is documented here as POST (Frappe also accepts GET for read-only calls; always POST mutations). Arguments may be sent as JSON body, form data, or query string — JSON body is recommended.\n\nEvery operation carries an **Auth (derived from code)** line statically resolved from the role gate the function actually executes; the prose Permissions note adds semantics the machine can't infer.\n\nStandard CRUD on DocTypes is served by Frappe's REST layer (`/api/resource/<DocType>`) — see docs/api/frappe-rest.md; the custom DocTypes are modelled under components.schemas and listed in reference/doctypes.md."
   },
   "servers": [
@@ -2601,6 +2601,70 @@
           "status"
         ]
       },
+      "Marketing_Custom_Email": {
+        "type": "object",
+        "description": "Custom DocType (ffl_core); CRUD via /api/resource/Marketing%20Custom%20Email — see docs/api/frappe-rest.md.",
+        "properties": {
+          "label": {
+            "type": "string",
+            "description": "Email"
+          },
+          "trigger": {
+            "type": "string",
+            "enum": [
+              "Joined the list",
+              "Web order completed",
+              "Store purchase"
+            ],
+            "description": "Trigger"
+          },
+          "delay_days": {
+            "type": "integer",
+            "description": "Days after"
+          },
+          "item_groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Marketing_Custom_Email_Group"
+            },
+            "description": "Item groups"
+          },
+          "template": {
+            "type": "string",
+            "description": "Template (Link: Marketing Template)"
+          },
+          "include_tags": {
+            "type": "string",
+            "description": "Include tags"
+          },
+          "exclude_tags": {
+            "type": "string",
+            "description": "Exclude tags"
+          },
+          "key": {
+            "type": "string",
+            "description": "Key"
+          }
+        },
+        "required": [
+          "label",
+          "trigger",
+          "template"
+        ]
+      },
+      "Marketing_Custom_Email_Group": {
+        "type": "object",
+        "description": "Custom DocType (ffl_core); CRUD via /api/resource/Marketing%20Custom%20Email%20Group — see docs/api/frappe-rest.md.",
+        "properties": {
+          "item_group": {
+            "type": "string",
+            "description": "Item Group (Link: Item Group)"
+          }
+        },
+        "required": [
+          "item_group"
+        ]
+      },
       "Marketing_Event": {
         "type": "object",
         "description": "Custom DocType (ffl_core); CRUD via /api/resource/Marketing%20Event — see docs/api/frappe-rest.md.",
@@ -2623,7 +2687,9 @@
               "Clicked",
               "Imported",
               "Failed",
-              "Would send"
+              "Would send",
+              "Delivered",
+              "Purchased"
             ],
             "description": "Kind"
           },
@@ -2873,6 +2939,14 @@
               1
             ],
             "description": "Track clicks"
+          },
+          "email_accent": {
+            "type": "string",
+            "description": "Accent color"
+          },
+          "email_logo": {
+            "type": "string",
+            "description": "Masthead logo"
           },
           "sns_topic_arn": {
             "type": "string",
@@ -6462,6 +6536,18 @@
           "customer": {
             "type": "string",
             "description": "POS Customer (Link: Customer)"
+          },
+          "utm_source": {
+            "type": "string",
+            "description": "UTM source"
+          },
+          "utm_campaign": {
+            "type": "string",
+            "description": "UTM campaign"
+          },
+          "placed_at": {
+            "type": "string",
+            "description": "Placed"
           },
           "lines": {
             "type": "array",
@@ -15082,11 +15168,11 @@
           "ffl_core"
         ],
         "summary": "What the Marketing Settings page shows besides its fields.",
-        "description": "**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/api/marketing_automations.py:15`",
+        "description": "**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/api/marketing_automations.py:17`",
         "operationId": "ffl_core.api.marketing_automations.overview",
         "responses": {
           "200": {
-            "description": "{\"connected\": true when bounces and complaints are known to reach this site, \"verified_at\": when the last verified message from the SNS topic arrived (or null), \"sender\": the marketing Email Account as \"Name <address>\" (\"\" when none is chosen), \"automations\": [{\"key\", \"label\", \"template\", \"mode\", \"sent\", \"would_send\"}, ...] one per automatic email, with the last seven days' counts}.",
+            "description": "{\"connected\": true when bounces and complaints are known to reach this site, \"verified_at\": when the last verified message from the SNS topic arrived (or null), \"sender\": the marketing Email Account as \"Name <address>\" (\"\" when none is chosen), \"automations\": [{\"key\", \"label\", \"template\", \"mode\", \"custom\", \"sent\", \"would_send\", \"opened\", \"clicks\", \"orders\", \"revenue\"}, ...] one per automatic email (custom: one staff added, a Marketing Custom Email named key), with the last seven days' counts, \"window_start\": when those seven days began}.",
             "content": {
               "application/json": {
                 "schema": {
@@ -15687,7 +15773,7 @@
         "operationId": "ffl_core.api.marketing_campaigns.campaign_stats",
         "responses": {
           "200": {
-            "description": "{campaign, sent: mails queued and not taken back, skipped and skip_reasons: recipients it was not queued for and why (status, dropped_by_queue, suppressed_before_send), failed: queued mails the mail queue gave up on, opened and clicked: recipients who opened it or clicked a link, clicks: links clicked, bounced, complained, unsubscribed: recipients whose bounce, complaint or unsubscribe names this campaign}.",
+            "description": "{campaign, sent: mails queued and not taken back, skipped and skip_reasons: recipients it was not queued for and why (status, dropped_by_queue, suppressed_before_send), failed: queued mails the mail queue gave up on, opened and clicked: recipients who opened it or clicked a link, clicks: links clicked, bounced, complained, unsubscribed: recipients whose bounce, complaint or unsubscribe names this campaign, delivered: recipients whose server took it, orders and revenue: purchases credited to it and their amount}.",
             "content": {
               "application/json": {
                 "schema": {
@@ -21203,7 +21289,7 @@
           "webhooks"
         ],
         "summary": "Amazon SNS posts SES bounce and complaint notifications here (Guest).",
-        "description": "The body is the SNS message (JSON, sent as text/plain). Refused with a 403 unless it comes from the\ntopic in Marketing Settings and its signature verifies. 10000 calls an hour per IP address.\n\n**Auth (derived from code):** Guest — no session; the endpoint verifies the caller itself (HMAC signature, HTTP Basic credentials or a one-time token).\n\nSource: `apps/ffl_core/ffl_core/marketing/providers/ses.py:83`",
+        "description": "The body is the SNS message (JSON, sent as text/plain). Refused with a 403 unless it comes from the\ntopic in Marketing Settings and its signature verifies. 10000 calls an hour per IP address.\n\n**Auth (derived from code):** Guest — no session; the endpoint verifies the caller itself (HMAC signature, HTTP Basic credentials or a one-time token).\n\nSource: `apps/ffl_core/ffl_core/marketing/providers/ses.py:85`",
         "operationId": "ffl_core.marketing.providers.ses.notify",
         "responses": {
           "200": {
@@ -25815,7 +25901,7 @@
           "ffl_integrations"
         ],
         "summary": "Clear an abandoned counter order: drop FastBound's pending disposition",
-        "description": "for every gun on it, then delete the draft that has been holding them.\n\nThe counter half of the DISP-2026-02000 fix, and deliberately a BUTTON. The\ndaily watch (``ffl_core.api.pending_4473.alert_overdue_pending_4473``) only\never raises a ToDo: deleting a bound-book record is an ATF-visible act and\nan unattended job may not decide to perform one.\n\nSame shape as :func:`manager_redo_4473` — manager gate, reason required,\naudit trail — with one difference that matters: the invoice does not\nsurvive, so the trail is an Error Log entry rather than a comment on a\ndocument that is about to disappear. The draft itself is *deleted*, not\ncancelled (a draft cannot be cancelled), which is how the POS closes an\nabandoned order anyway — ``ffl_core.api.pos_recycle_bin`` keeps it\nrestorable for as long as its Deleted Document row lives.\n\nFastBound goes FIRST, and is then RE-READ. A failure leaves everything as it\nwas; doing it the other way round would release the gun while the bound book\nstill held it, which is the state this whole change exists to end. The\nre-read is there because DELETE is not always the end of the hold — it can\nleave the item carrying a dangling ``dispositionId`` (observed 2026-07-07;\nsee :meth:`FastBoundClient.undispose_item`). The draft is the only POS trace\nof the order, so it is given up only once FastBound itself confirms every gun\nis free.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\n**Permissions:** Sales Manager / System Manager (manager gate) + required reason.\n\nSource: `apps/ffl_integrations/ffl_integrations/fastbound/pos_4473_recovery.py:468`",
+        "description": "for every gun on it, then delete the draft that has been holding them.\n\nThe counter half of the DISP-2026-02000 fix, and deliberately a BUTTON. The\ndaily watch (``ffl_core.api.pending_4473.alert_overdue_pending_4473``) only\never raises a ToDo: deleting a bound-book record is an ATF-visible act and\nan unattended job may not decide to perform one.\n\nSame shape as :func:`manager_redo_4473` — manager gate, reason required,\naudit trail — with one difference that matters: the invoice does not\nsurvive, so the trail is an Error Log entry rather than a comment on a\ndocument that is about to disappear. The draft itself is *deleted*, not\ncancelled (a draft cannot be cancelled), which is how the POS closes an\nabandoned order anyway — ``ffl_core.api.pos_recycle_bin`` keeps it\nrestorable for as long as its Deleted Document row lives.\n\nFastBound goes FIRST, and is then RE-READ. A failure leaves everything as it\nwas; doing it the other way round would release the gun while the bound book\nstill held it, which is the state this whole change exists to end. The\nre-read is there because DELETE is not always the end of the hold — it can\nleave the item carrying a dangling ``dispositionId`` (observed 2026-07-07;\nsee :meth:`FastBoundClient.undispose_item`). The draft is the only POS trace\nof the order, so it is given up only once FastBound itself confirms every gun\nis free.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\n**Permissions:** Sales Manager / System Manager (manager gate) + required reason.\n\nSource: `apps/ffl_integrations/ffl_integrations/fastbound/pos_4473_recovery.py:541`",
         "operationId": "ffl_integrations.fastbound.pos_4473_recovery.manager_abandon_4473",
         "responses": {
           "200": {
@@ -25868,7 +25954,7 @@
           "ffl_integrations"
         ],
         "summary": "Re-open a COMPLETED 4473 — the only sanctioned way past the reset guard.",
-        "description": "The counter path (``pos_4473.start_4473_for_pos_invoice``) refuses to reset a\ncompleted order, because a stale page clicking that button is exactly what\nbroke a past invoice. A genuine redo — wrong serial on the 4473, buyer\ndenied after the fact, the disposition voided in FastBound — comes through\nhere instead:\n\n* manager-gated (Sales Manager / System Manager) and reason-required;\n* cancels this order's committed Retail Sale dispositions — the bound-book\n  mirror of the 4473 being voided — so coverage drops to zero and\n  ``refresh_4473_status`` has nothing left to restore Completed from;\n* clears the webhook-owned field group as a WHOLE, keeping \"Pending while\n  still carrying a fastbound_disposition_id\" an impossible state. That shape\n  is the fingerprint of the bug this change closes, so it must not be\n  reachable through a legitimate path either. ``fastbound_url`` goes too: it\n  is the \"electronic 4473 in flight\" marker that makes ``attest_paper_4473``\n  refuse, and whose error message sends the cashier here;\n* marks this order's Paper / override Form 4473 Log rows Cancelled (the\n  status the webhook gives a voided electronic 4473), so the row the redone\n  form left behind can be told apart from the corrected one logged next.\n\nDoes NOT touch FastBound — void the disposition there first.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\n**Permissions:** Sales Manager / System Manager (manager gate) + required reason.\n\nSource: `apps/ffl_integrations/ffl_integrations/fastbound/pos_4473_recovery.py:296`",
+        "description": "The counter path (``pos_4473.start_4473_for_pos_invoice``) refuses to reset a\ncompleted order, because a stale page clicking that button is exactly what\nbroke a past invoice. A genuine redo — wrong serial on the 4473, buyer\ndenied after the fact, the disposition voided in FastBound — comes through\nhere instead:\n\n* manager-gated (Sales Manager / System Manager) and reason-required;\n* cancels this order's committed Retail Sale dispositions — the bound-book\n  mirror of the 4473 being voided — so coverage drops to zero and\n  ``refresh_4473_status`` has nothing left to restore Completed from;\n* clears the webhook-owned field group as a WHOLE, keeping \"Pending while\n  still carrying a fastbound_disposition_id\" an impossible state. That shape\n  is the fingerprint of the bug this change closes, so it must not be\n  reachable through a legitimate path either. ``fastbound_url`` goes too: it\n  is the \"electronic 4473 in flight\" marker that makes ``attest_paper_4473``\n  refuse, and whose error message sends the cashier here;\n* marks this order's Paper / override Form 4473 Log rows Cancelled (the\n  status the webhook gives a voided electronic 4473), so the row the redone\n  form left behind can be told apart from the corrected one logged next.\n\nDoes NOT touch FastBound — void the disposition there first.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\n**Permissions:** Sales Manager / System Manager (manager gate) + required reason.\n\nSource: `apps/ffl_integrations/ffl_integrations/fastbound/pos_4473_recovery.py:369`",
         "operationId": "ffl_integrations.fastbound.pos_4473_recovery.manager_redo_4473",
         "responses": {
           "200": {
@@ -25921,7 +26007,7 @@
           "ffl_integrations"
         ],
         "summary": "Re-read the authoritative 4473 state for a POS Invoice.",
-        "description": "Layer 1 — the DB already says Completed/Proceed: the caller's page was just\nstale. Report and stop.\nLayer 2 — every firearm on the order has a committed Retail Sale disposition\nbut the doc-level flags say otherwise: the flags are stale, restore them from\nthe ledger. This is the past invoice shape.\nLayer 3 — coverage is incomplete: ask FastBound what it knows and REPORT it.\n\nNever writes NICS from a FastBound probe: the API does not carry the outcome,\nso inferring Proceed from \"the gun left the bound book\" would fabricate a\ncompliance fact.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\n**Permissions:** POS 4473 roles (_check_perm).\n\nSource: `apps/ffl_integrations/ffl_integrations/fastbound/pos_4473_recovery.py:213`",
+        "description": "Layer 1 — the DB already says Completed/Proceed: the caller's page was just\nstale. Report and stop.\nLayer 2 — every firearm on the order has a committed Retail Sale disposition\nbut the doc-level flags say otherwise: the flags are stale, restore them from\nthe ledger. This is the past invoice shape.\nLayer 3 — coverage is incomplete: ask FastBound what it knows and REPORT it.\n\nBefore any of that, a gun with no disposition is backfilled from this\norder's own FastBound Form 4473 Log (see _backfill_from_4473_log): a gun\nadded to the cart after the form4473.completed webhook ran is on the 4473\nbut got no Retail Sale record. Doc-level flags alone never count as\n\"completed\" — the submit gate reads per-gun coverage, so this does too.\n\nNever writes NICS from a FastBound probe: the API does not carry the outcome,\nso inferring Proceed from \"the gun left the bound book\" would fabricate a\ncompliance fact.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\n**Permissions:** POS 4473 roles (_check_perm).\n\nSource: `apps/ffl_integrations/ffl_integrations/fastbound/pos_4473_recovery.py:269`",
         "operationId": "ffl_integrations.fastbound.pos_4473_recovery.refresh_4473_status",
         "responses": {
           "200": {
@@ -32366,7 +32452,7 @@
           "webhooks"
         ],
         "summary": "Single WooCommerce webhook entry point (guest, HMAC-verified).",
-        "description": "**Auth (derived from code):** Guest — no session; the endpoint verifies the caller itself (HMAC signature, HTTP Basic credentials or a one-time token).\n\n**Payload:** WooCommerce's webhook JSON body; the X-WC-Webhook-Topic header selects the handler (order.created/updated, product.*, ...). The X-WC-Webhook-Signature header must carry a valid HMAC over the raw body (secret configured in Woo Sync Settings).\n\nSource: `apps/ffl_woo_sync/ffl_woo_sync/woocommerce/webhook.py:3083`",
+        "description": "**Auth (derived from code):** Guest — no session; the endpoint verifies the caller itself (HMAC signature, HTTP Basic credentials or a one-time token).\n\n**Payload:** WooCommerce's webhook JSON body; the X-WC-Webhook-Topic header selects the handler (order.created/updated, product.*, ...). The X-WC-Webhook-Signature header must carry a valid HMAC over the raw body (secret configured in Woo Sync Settings).\n\nSource: `apps/ffl_woo_sync/ffl_woo_sync/woocommerce/webhook.py:3123`",
         "operationId": "ffl_woo_sync.woocommerce.webhook.woo_event",
         "responses": {
           "200": {

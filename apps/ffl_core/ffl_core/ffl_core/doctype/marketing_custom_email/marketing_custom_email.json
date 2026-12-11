@@ -1,0 +1,101 @@
+{
+ "actions": [],
+ "creation": "2026-12-11 12:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "label",
+  "trigger",
+  "delay_days",
+  "item_groups",
+  "column_break_audience",
+  "template",
+  "include_tags",
+  "exclude_tags",
+  "key"
+ ],
+ "fields": [
+  {
+   "fieldname": "label",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Email",
+   "reqd": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "trigger",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Trigger",
+   "options": "Joined the list\nWeb order completed\nStore purchase",
+   "reqd": 1
+  },
+  {
+   "default": "3",
+   "fieldname": "delay_days",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "Days after",
+   "non_negative": 1
+  },
+  {
+   "depends_on": "eval:doc.trigger !== 'Joined the list'",
+   "fieldname": "item_groups",
+   "fieldtype": "Table MultiSelect",
+   "label": "Item groups",
+   "options": "Marketing Custom Email Group"
+  },
+  {
+   "fieldname": "column_break_audience",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "template",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Template",
+   "options": "Marketing Template",
+   "reqd": 1
+  },
+  {
+   "fieldname": "include_tags",
+   "fieldtype": "Small Text",
+   "label": "Include tags"
+  },
+  {
+   "fieldname": "exclude_tags",
+   "fieldtype": "Small Text",
+   "label": "Exclude tags"
+  },
+  {
+   "fieldname": "key",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "label": "Key",
+   "no_copy": 1,
+   "read_only": 1,
+   "unique": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-11 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "FFL Core",
+ "name": "Marketing Custom Email",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "read": 1,
+   "role": "System Manager",
+   "write": 1
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "ASC",
+ "states": [],
+ "title_field": "label"
+}

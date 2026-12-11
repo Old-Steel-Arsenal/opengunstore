@@ -511,7 +511,8 @@ def campaign_stats(campaign: str) -> dict:
 	    not queued for and why (status, dropped_by_queue, suppressed_before_send), failed: queued mails
 	    the mail queue gave up on, opened and clicked: recipients who opened it or clicked a link,
 	    clicks: links clicked, bounced, complained, unsubscribed: recipients whose bounce, complaint or
-	    unsubscribe names this campaign}.
+	    unsubscribe names this campaign, delivered: recipients whose server took it, orders and revenue:
+	    purchases credited to it and their amount}.
 	"""
 	frappe.has_permission("Marketing Event", "read", throw=True)   # a literal: the API docs read the gate
 	_require_enabled()

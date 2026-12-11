@@ -40,7 +40,7 @@ from datetime import timedelta
 import frappe
 from frappe.utils import flt, get_datetime, now_datetime
 
-from ffl_core.marketing import CONTACT, EVENT, automations, contacts, mailer, tags, templating
+from ffl_core.marketing import CONTACT, EVENT, automations, contacts, house, mailer, tags, templating
 from ffl_core.marketing.contacts import SUBSCRIBED
 from ffl_core.marketing.track import is_web_url
 from ffl_core.utils import commit
@@ -68,25 +68,14 @@ automation = automations.register(automations.Automation(
 		subject="Welcome to {{ brand.name }}{% if coupon_code %}: {{ coupon_label }} inside{% endif %}",
 		preheader="{% if coupon_code %}Your {{ coupon_label }} code is inside.{% else %}First look at what comes in.{% endif %}",
 		body=(
-			'<p style="margin:0 0 16px 0;">Hello {{ contact.first_name or "there" }},</p>\n'
-			'<p style="margin:0 0 16px 0;">Thanks for joining the {{ brand.name }} list. You will hear from us '
-			'when new pieces come in, before most people see them.</p>\n'
-			'{% if coupon_code %}'
-			'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 24px 0;'
-			'border:2px dashed #111111;"><tr><td align="center" style="padding:20px;">\n'
-			'<p style="margin:0 0 8px 0;font-size:18px;font-weight:bold;">{{ coupon_label }} your first order</p>\n'
-			'<p style="margin:0 0 8px 0;font-size:24px;font-weight:bold;letter-spacing:2px;font-family:Courier,monospace;">'
-			'{{ coupon_code }}</p>\n'
-			'{% if coupon_last_day %}<p style="margin:0 0 8px 0;font-weight:bold;">Good through {{ coupon_last_day }}</p>\n{% endif %}'
-			'{% if coupon_minimum %}<p style="margin:0 0 4px 0;font-size:13px;">Valid on orders over {{ coupon_minimum }}.</p>\n{% endif %}'
-			'{% if coupon_has_exclusions %}<p style="margin:0 0 4px 0;font-size:13px;">A small number of products are excluded.</p>\n{% endif %}'
-			'<p style="margin:0;font-size:13px;">Single use, tied to this email address.</p>\n'
-			'</td></tr></table>\n'
-			'{% endif %}'
-			'{% if shop_url %}<p style="margin:0 0 24px 0;"><a href="{{ track(shop_url) }}" style="display:inline-block;'
-			'padding:10px 20px;background-color:#111111;color:#ffffff;text-decoration:none;font-weight:bold;'
-			'border-radius:4px;">Shop now</a></p>\n{% endif %}'
-			'<p style="margin:0;">Questions? Reply to this email.</p>'
+			house.eyebrow("You&#8217;re on the list")
+			+ house.headline("First look. First dibs.")
+			+ house.para('Thanks for joining us{% if contact.first_name %}, {{ contact.first_name }}{% endif %}. We&#8217;re glad to have you.')
+			+ house.para("As a subscriber, you&#8217;ll see new arrivals in your inbox <em>before they&#8217;re gone</em>.", last=True)
+			+ "{% if coupon_code %}"
+			+ house.coupon("coupon_label", "coupon_code", "coupon_last_day", "coupon_minimum", "coupon_has_exclusions")
+			+ "{% endif %}{% if shop_url %}" + house.button("shop_url", "Shop now") + "{% endif %}"
+			+ house.questions("Questions? Just reply &#8212; a real person answers &#8212;")
 		)),
 	sample={"shop_url": "https://example.com/shop/", "coupon_code": "ABCD2345", "coupon_label": "$20 off",
 		"coupon_last_day": "Saturday, December 12", "coupon_minimum": "$100", "coupon_has_exclusions": True},
@@ -190,10 +179,9 @@ def has_orders(email: str) -> bool:
 	to (the contact's customer link, or a Customer whose email is the address)."""
 	if frappe.db.table_exists("Woo Online Order") and frappe.db.exists("Woo Online Order", {"customer_email": email}):
 		return True
-	customers = set(frappe.get_all("Customer", filters={"email_id": email}, pluck="name"))
-	linked = frappe.db.get_value(CONTACT, email, "customer")
-	if linked:
-		customers.add(linked)
+	from ffl_core.marketing.customers import customers_of
+
+	customers = customers_of(email)
 	if not customers:
 		return False
 	return any(frappe.db.exists(doctype, {"customer": ("in", list(customers)), "docstatus": 1})

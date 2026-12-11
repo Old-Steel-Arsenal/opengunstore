@@ -21,7 +21,7 @@ from datetime import time, timedelta
 import frappe
 from frappe.utils import get_datetime, now_datetime
 
-from ffl_core.marketing import EVENT, automations, mailer, templating, welcome
+from ffl_core.marketing import EVENT, automations, house, mailer, templating, welcome
 from ffl_core.marketing.contacts import SENT
 
 KEY = "signup-reminder"
@@ -38,22 +38,13 @@ automation = automations.register(automations.Automation(
 		subject="Your {{ coupon_label }} code expires {{ coupon_last_day }}",
 		preheader="The code we sent when you joined is good through {{ coupon_last_day }}.",
 		body=(
-			'<p style="margin:0 0 16px 0;">Hello {{ contact.first_name or "there" }},</p>\n'
-			'<p style="margin:0 0 16px 0;">The code we sent when you joined {{ brand.name }} is good through '
-			'<strong>{{ coupon_last_day }}</strong>, then it is gone.</p>\n'
-			'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 24px 0;'
-			'border:2px dashed #111111;"><tr><td align="center" style="padding:20px;">\n'
-			'<p style="margin:0 0 8px 0;font-size:18px;font-weight:bold;">{{ coupon_label }} your first order</p>\n'
-			'<p style="margin:0 0 8px 0;font-size:24px;font-weight:bold;letter-spacing:2px;font-family:Courier,monospace;">'
-			'{{ coupon_code }}</p>\n'
-			'{% if coupon_minimum %}<p style="margin:0 0 4px 0;font-size:13px;">Valid on orders over {{ coupon_minimum }}.</p>\n{% endif %}'
-			'{% if coupon_has_exclusions %}<p style="margin:0 0 4px 0;font-size:13px;">A small number of products are excluded.</p>\n{% endif %}'
-			'<p style="margin:0;font-size:13px;">Single use, tied to this email address.</p>\n'
-			'</td></tr></table>\n'
-			'{% if shop_url %}<p style="margin:0 0 24px 0;"><a href="{{ track(shop_url) }}" style="display:inline-block;'
-			'padding:10px 20px;background-color:#111111;color:#ffffff;text-decoration:none;font-weight:bold;'
-			'border-radius:4px;">Shop now</a></p>\n{% endif %}'
-			'<p style="margin:0;">Questions? Reply to this email.</p>'
+			house.eyebrow("Last call")
+			+ house.headline("Your signup gift is about to expire.")
+			+ house.para("Quick heads-up &#8212; the code we sent when you joined is good through "
+				"<strong>{{ coupon_last_day }}</strong>, then it&#8217;s gone for good.", last=True)
+			+ house.coupon("coupon_label", "coupon_code", "coupon_last_day", "coupon_minimum", "coupon_has_exclusions")
+			+ "{% if shop_url %}" + house.button("shop_url", "Shop now") + "{% endif %}"
+			+ house.questions("Questions? Just reply &#8212; a real person answers &#8212;")
 		)),
 	sample={"shop_url": "https://example.com/shop/", "coupon_code": "ABCD2345", "coupon_label": "$20 off",
 		"coupon_last_day": "Saturday, December 12", "coupon_minimum": "$100", "coupon_has_exclusions": True},
