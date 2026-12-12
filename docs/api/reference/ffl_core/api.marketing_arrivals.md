@@ -40,7 +40,7 @@ everyone it would reach.
 |---|---|---|---|---|
 | `product_ids` | list | str | yes | — | 1 to 8 website product ids from ``overview`` whose state is listable (a list, or its JSON). |
 | `coupon` | string \| null | no | `None` | A coupon code of the website to feature, or empty. |
-| `title` | string \| null | no | `None` | The campaign's name, or empty for ``Featured products <date>``. |
+| `title` | string \| null | no | `None` | The campaign's name, or empty for ``New arrivals <date>``. |
 | `subject` | string \| null | no | `None` | The mail's subject, or empty for the template's own. |
 | `headline` | string \| null | no | `None` | The headline at the top of the mail, or empty for "Just in.". |
 

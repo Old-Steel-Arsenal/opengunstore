@@ -220,9 +220,9 @@ def draft(product_ids: list[int], coupon: str = "", title: str = "", subject: st
 
 
 def default_title(today=None) -> str:
-	"""The name a campaign gets when staff leave it empty: ``Featured products Dec 12``."""
+	"""The name a campaign gets when staff leave it empty: ``New arrivals Dec 12``."""
 	today = today or now_datetime()
-	return _("Featured products {0}").format(f"{today:%b} {today.day}")
+	return _("New arrivals {0}").format(f"{today:%b} {today.day}")
 
 
 def default_subject(universe: list[dict], listed: list[dict]) -> str:
