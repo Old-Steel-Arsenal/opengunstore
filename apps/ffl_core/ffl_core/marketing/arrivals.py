@@ -47,11 +47,12 @@ FIELDS = ("name", "web_product_id", "sku", "status", "listed_at", "state", "titl
 
 class WebsiteError(Exception):
 	"""The website did not answer, or not with everything that was asked. *status* is its HTTP status
-	when it answered with an error (404: its plugin has no such route yet)."""
+	when it answered with an error, *route* the route asked (a 404 from :data:`SEARCH`: its plugin is
+	older than the route)."""
 
-	def __init__(self, message: str, status: int | None = None):
+	def __init__(self, message: str, status: int | None = None, route: str = ""):
 		super().__init__(message)
-		self.status = status
+		self.status, self.route = status, route
 
 
 class CouponError(Exception):
@@ -220,7 +221,7 @@ def _ask(route: str, params: dict):
 		refused = _COUPON_CODE.search(str(error)) if error.status_code == 400 else None
 		if refused:
 			raise CouponError(refused.group(1)) from error
-		raise WebsiteError(f"HTTP {error.status_code}", error.status_code) from error
+		raise WebsiteError(f"HTTP {error.status_code}", error.status_code, route) from error
 	except Exception as error:   # no connection, a timeout, settings that cannot be read
 		raise WebsiteError(type(error).__name__) from error
 

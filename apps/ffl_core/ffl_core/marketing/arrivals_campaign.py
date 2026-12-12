@@ -225,7 +225,7 @@ def free_key(today) -> str:
 
 
 def website_down(error: Exception | None = None) -> str:
-	if getattr(error, "status", None) == 404:
+	if getattr(error, "status", None) == 404 and getattr(error, "route", "") == arrivals.SEARCH:
 		return _("The website's OpenGunstore plugin is out of date: update it to 1.6.0 or later.")
 	return _("The website did not answer.")
 

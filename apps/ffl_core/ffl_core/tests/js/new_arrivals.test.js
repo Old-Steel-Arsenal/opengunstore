@@ -7,7 +7,7 @@ const {
 } = require('../../ffl_core/page/new_arrivals/new_arrivals.js');
 
 const p = (id, extra = {}) => ({ id, name: `P${id}`, ...extra });
-const view = { can_create: true, coupon_error: null, max: 2 };
+const view = { can_create: true, answered: true, coupon_error: null, max: 2 };
 
 test('a click picks and unpicks, never past the most; picks keep the product as it was shown', () => {
 	assert.deepStrictEqual(narrToggle([], p(1), 2), [p(1)]);
@@ -23,13 +23,14 @@ test('the first page replaces what is shown; a later one is added, each product 
 	assert.deepStrictEqual(narrMerge([], 1, []), []);
 });
 
-test('a campaign can be made from one to the most products, while the website takes the coupon', () => {
+test('a campaign can be made from one to the most products, while the website answers and takes the coupon', () => {
 	assert.strictEqual(narrCanCreate(view, [p(1)]), true);
 	assert.strictEqual(narrCanCreate(view, [p(1), p(3)]), true);
 	assert.strictEqual(narrCanCreate(view, []), false);
 	assert.strictEqual(narrCanCreate(view, [p(1), p(3), p(8)]), false);
 	assert.strictEqual(narrCanCreate({ ...view, coupon_error: 'The website has no coupon NOPE.' }, [p(1)]), false);
 	assert.strictEqual(narrCanCreate({ ...view, can_create: false }, [p(1)]), false);
+	assert.strictEqual(narrCanCreate({ ...view, answered: false }, [p(1)]), false);
 });
 
 test('a card says when it was last featured, else whether the coupon leaves it out', () => {

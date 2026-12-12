@@ -32,7 +32,7 @@ function narrMerge(shown, page, products) {
 
 // Whether Create campaign can be pressed.
 function narrCanCreate(view, picked) {
-	return Boolean(view.can_create && !view.coupon_error && picked.length >= 1 && picked.length <= view.max);
+	return Boolean(view.can_create && view.answered && !view.coupon_error && picked.length >= 1 && picked.length <= view.max);
 }
 
 // "2026-12-05 14:03:11" -> "Dec 5"
@@ -53,7 +53,7 @@ if (typeof frappe !== 'undefined') {
 		const page = frappe.ui.make_app_page({ parent: wrapper, title: __('Featured products'), single_column: true });
 		$('<style>').text(`
 			.narr { padding: 0 15px 32px 17px; container-type: inline-size; }
-			.narr-head { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 4px 0 14px; }
+			.narr.narr-head { padding-bottom: 0; margin: 4px 0 14px; }
 			.narr-search { max-width: 420px; }
 			.narr-bar { border-radius: 8px; padding: 9px 12px; margin-bottom: 12px; background: var(--bg-orange); color: var(--text-on-orange); }
 			.narr-cols { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; }
@@ -83,6 +83,8 @@ if (typeof frappe !== 'undefined') {
 			/* too narrow for the cards and the panel side by side (380 + 24 + 260): the panel goes first, not under every card */
 			@container (max-width: 663px) { .narr-side { order: -1; flex-basis: 100%; max-width: none; } }
 		`).appendTo(page.body);
+		const $head = $(`<div class="narr narr-head"><input class="form-control narr-search" type="search" autocomplete="off"
+			aria-label="${narrEsc(__('Search'))}" placeholder="${narrEsc(__('Search'))}"></div>`).appendTo(page.body);
 		const $body = $('<div class="narr"></div>').appendTo(page.body);
 		// products: what the website showed for query, pages 1..page. picked: the products ticked, kept
 		// across searches. title, subject, headline: as staff typed them (empty: the defaults).
@@ -154,20 +156,13 @@ if (typeof frappe !== 'undefined') {
 					: (v.answered ? `<div class="narr-empty">${narrEsc(state.query ? __('No products found') : __('Nothing for sale on the website'))}</div>` : '');
 				main = `<div class="narr-cols"><div class="narr-main">${grid}</div><div class="narr-side"></div></div>`;
 			}
-			const typing = $body.find('.narr-search').is(':focus');
+			$head.toggle(v.mode !== 'Off');
 			const box = scroller();
 			const scrolled = box.scrollTop;
 			$body.html(`
-				${v.mode === 'Off' ? '' : `<div class="narr-head"><input class="form-control narr-search" type="search" autocomplete="off"
-					aria-label="${narrEsc(__('Search'))}" placeholder="${narrEsc(__('Search'))}" value="${narrEsc(state.query)}"></div>`}
 				${bars.map((text) => `<div class="narr-bar" role="status">${narrEsc(text)}</div>`).join('')}
 				${main}`);
 			box.scrollTop = scrolled;   // a re-render (another page, a pick) keeps the place
-			if (typing) {
-				const el = $body.find('.narr-search')[0];
-				el.focus();
-				el.setSelectionRange(el.value.length, el.value.length);
-			}
 			render_side();
 		}
 
@@ -212,7 +207,7 @@ if (typeof frappe !== 'undefined') {
 		}
 
 		let searching = null;
-		$body.on('input', '.narr-search', function () {
+		$head.on('input', '.narr-search', function () {
 			clearTimeout(searching);
 			const query = this.value.trim();
 			searching = setTimeout(() => {
