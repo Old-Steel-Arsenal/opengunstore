@@ -18,7 +18,7 @@ from frappe.query_builder.functions import Count
 from frappe.utils import escape_html
 
 from ffl_core.marketing import CONTACT, EVENT, REQUEST, enabled
-from ffl_core.marketing import contacts, customers, lists, requests, tags
+from ffl_core.marketing import campaigns, contacts, custom_emails, customers, lists, requests, tags
 from ffl_core.roles import MARKETING_MANAGER_ROLES, MARKETING_ROLES
 
 CONTACT_FIELDS = ("email", "first_name", "last_name", "status", "source", "consent_at", "consent_channel",
@@ -429,6 +429,88 @@ def tag_contacts(contacts: list | str, add: list | str | None = None, remove: li
 		removed.update(tags.remove(name, *remove) if remove else [])
 		added.update(tags.add(name, *add) if add else [])
 	return {"contacts": len(names), "added": {t: added[t] for t in add}, "removed": {t: removed[t] for t in remove}}
+
+
+@frappe.whitelist(methods=["POST"])
+def manage_tag(tag: str, to: str | None = None) -> dict:
+	"""Rename a tag, merge it into another, or delete it, on every marketing contact at once: the contact
+	list's Manage tags.
+
+	With *to*, every contact tagged *tag* is tagged *to* instead (a merge when some contacts have *to*
+	already), and the draft campaigns and the custom automatic emails that name *tag* name *to*. Without
+	*to*, *tag* is taken off every contact. Refused, with nothing changed, when a campaign that is
+	scheduled, sending or paused names *tag*; when a merge would leave a draft campaign or a custom
+	automatic email both including and excluding *to*; for a delete while a draft campaign or a custom
+	automatic email names *tag*; and for the tags the POS reads or writes by name
+	(new-arrivals, back-in-stock, in-store, welcomed), which cannot be renamed or deleted. Another tag
+	can be merged into one of them, except welcomed (it means the welcome email went out). Nothing is
+	sent. Refused while marketing is switched off.
+
+	Args:
+	    tag: The tag to rename, merge or delete.
+	    to: The tag it becomes. Leave out to delete it.
+
+	Returns:
+	    {"tag": the tag, "to": the tag it became (None when deleted), "contacts": how many contacts had
+	    it, "campaigns": the draft campaigns that now name *to*, "custom_emails": the custom automatic
+	    emails that now name *to*}.
+	"""
+	frappe.only_for(MARKETING_MANAGER_ROLES)
+	_require_enabled()
+	old = (_tag_list([tag]) or [None])[0]
+	new = None
+	if to is not None:
+		new = (_tag_list([to]) or [None])[0]
+		if not new:
+			frappe.throw(_("Name the new tag, or leave it out to delete the tag."))
+	if not old:
+		frappe.throw(_("Name the tag."))
+	if old in tags.FIXED:
+		frappe.throw(_("{0} is used by the POS itself and cannot be renamed or deleted.").format(escape_html(old)))
+	if new == tags.WELCOMED:
+		frappe.throw(_("{0} means the welcome email went out: nothing can be merged into it.").format(escape_html(new)))
+	if old == new:
+		frappe.throw(_("Choose another name."))
+	if not frappe.db.exists("Tag Link", {"document_type": CONTACT, "tag": old}):
+		frappe.throw(_("No contact has the tag {0}.").format(escape_html(old)), frappe.DoesNotExistError)
+	refs = _tag_references(old)
+	live = [label for doctype, _name, label, status, _fields in refs if status not in (None, campaigns.DRAFT)]
+	if live:
+		frappe.throw(_("{0} is in a campaign that is scheduled, sending or paused: {1}. Take it back to a draft or "
+			"wait until it is sent.").format(escape_html(old), escape_html(", ".join(live))))
+	if not new and refs:
+		frappe.throw(_("{0} is used by {1}. Take it off there first.").format(
+			escape_html(old), escape_html(", ".join(label for _d, _n, label, _s, _f in refs))))
+	rewritten = [(doctype, name, label, {field: list(dict.fromkeys(new if t == old else t for t in values))
+		for field, values in fields.items()}) for doctype, name, label, _status, fields in refs]
+	both = [label for _d, _n, label, fields in rewritten
+		if set(fields.get("include_tags", [])) & set(fields.get("exclude_tags", []))]
+	if both:
+		frappe.throw(_("{0} would both include and exclude {1}: {2}.").format(
+			escape_html(old), escape_html(new), escape_html(", ".join(both))))
+	had = tags.move(old, new)
+	for doctype, name, _label, fields in rewritten:
+		separator = ", " if doctype == custom_emails.DOCTYPE else ","
+		frappe.db.set_value(doctype, name, {field: separator.join(values) for field, values in fields.items()},
+			update_modified=False)
+	return {"tag": old, "to": new, "contacts": len(had),
+		"campaigns": [name for doctype, name, _l, _f in rewritten if doctype == campaigns.CAMPAIGN],
+		"custom_emails": [name for doctype, name, _l, _f in rewritten if doctype == custom_emails.DOCTYPE]}
+
+
+def _tag_references(tag: str) -> list[tuple[str, str, str, str | None, dict[str, list[str]]]]:
+	"""The campaigns not yet sent and the custom automatic emails whose include or exclude tags name *tag*:
+	(doctype, name, label, the campaign's status or None, {field: its tags}), every field of each."""
+	out = []
+	for doctype, filters, label, status in (
+			(campaigns.CAMPAIGN, {"status": ["not in", [campaigns.DONE, campaigns.CANCELLED]]}, "title", "status"),
+			(custom_emails.DOCTYPE, {}, "label", None)):
+		fields = ["name", label, "include_tags", "exclude_tags"] + ([status] if status else [])
+		for row in frappe.get_all(doctype, filters=filters, fields=fields, order_by="creation asc"):
+			named = {field: campaigns.tag_list(row[field]) for field in ("include_tags", "exclude_tags")}
+			if any(tag in values for values in named.values()):
+				out.append((doctype, row.name, row[label] or row.name, row[status] if status else None, named))
+	return out
 
 
 def _unsubscribe_many(names: list[str], reason: str | None) -> int:

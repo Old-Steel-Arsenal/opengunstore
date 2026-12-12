@@ -49,7 +49,7 @@ KEY = "welcome"
 DEDUPE = "welcome"   # one campaign for every welcome: ``sent:welcome:<email>`` is once per address
 COUPON = "Marketing Signup Coupon"
 FLUENT_FORMS = "Fluent Forms: "
-WELCOMED = "welcomed"
+WELCOMED = tags.WELCOMED
 STALE = timedelta(days=3)   # a welcome this late is not sent
 # lazy: 100 welcomes per run (every few minutes; a busy shop signs up a few dozen a day); upgrade path: raise it.
 BATCH = 100

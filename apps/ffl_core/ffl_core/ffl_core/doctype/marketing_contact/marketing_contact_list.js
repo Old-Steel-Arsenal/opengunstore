@@ -1,5 +1,6 @@
 // Marketing Contact list: a coloured status and, until someone picks another view, Subscribed contacts only.
-// Ticked contacts get Add tag, Remove tag and Unsubscribe (ffl_core.api.marketing, the server loops); a tag
+// Ticked contacts get Add tag, Remove tag and Unsubscribe (ffl_core.api.marketing, the server loops); a manager
+// renames, merges or deletes a whole tag with Manage tags; a tag
 // column beside the list counts contacts per tag and filters by one, exactly: Frappe's own tag filter is a
 // LIKE on _user_tags, where "gun" would also find "gunsmith".
 (function () {
@@ -89,6 +90,65 @@
 				},
 			});
 		});
+	}
+
+	// A whole tag, on every contact at once (ffl_core.api.marketing.manage_tag): Rename becomes Merge when the
+	// new name is a tag already.
+	function manageTags(listview) {
+		var known = (listview.mkt_tags || []).map(function (t) { return t.tag; });
+		var count = function (tag) {
+			var hit = (listview.mkt_tags || []).filter(function (t) { return t.tag === tag; })[0];
+			return hit ? hit.contacts : 0;
+		};
+		var d = new frappe.ui.Dialog({
+			title: __('Manage tags'),
+			fields: [
+				{ fieldname: 'tag', fieldtype: 'Autocomplete', label: __('Tag'), reqd: 1, options: known,
+					'default': listview.mkt_tag || '' },
+				{ fieldname: 'to', fieldtype: 'Autocomplete', label: __('New name'), options: known, ignore_validation: 1,
+					onchange: function () { label(); } },
+			],
+			primary_action_label: __('Rename'),
+			primary_action: function (values) {
+				var tag = (values.tag || '').trim(), to = (values.to || '').trim();
+				if (!to) {
+					frappe.show_alert({ message: __('Type the new name.'), indicator: 'orange' });
+					return;
+				}
+				var merge = known.indexOf(to) !== -1;
+				var question = merge
+					? __('Merge {0} into {1} on {2} contacts?', [esc(tag), esc(to), count(tag)])
+					: __('Rename {0} to {1} on {2} contacts?', [esc(tag), esc(to), count(tag)]);
+				frappe.confirm(question, function () { run(tag, to); });
+			},
+			secondary_action_label: __('Delete'),
+			secondary_action: function () {
+				var tag = (d.get_value('tag') || '').trim();
+				if (!tag) return;
+				frappe.confirm(__('Delete {0} from {1} contacts?', [esc(tag), count(tag)]), function () { run(tag, null); });
+			},
+		});
+		function label() {
+			var to = (d.get_value('to') || '').trim();
+			d.set_primary_action(known.indexOf(to) !== -1 ? __('Merge') : __('Rename'), d.primary_action);
+		}
+		function run(tag, to) {
+			frappe.call({
+				method: API + 'manage_tag', freeze: true, args: to ? { tag: tag, to: to } : { tag: tag },
+				callback: function (r) {
+					var m = r.message;
+					frappe.show_alert({ message: m.to ? __('{0} is now {1} on {2} contacts', [esc(m.tag), esc(m.to), m.contacts])
+						: __('{0} deleted from {1} contacts', [esc(m.tag), m.contacts]), indicator: 'green' });
+					d.hide();
+					if (listview.mkt_tag === m.tag || listview.mkt_tag === m.to) {
+						listview.mkt_tag = null;
+						listview.mkt_members = null;
+					}
+					done(listview);
+				},
+			});
+		}
+		d.show();
 	}
 
 	// ── unsubscribe ────────────────────────────────────────────────────────────────────────────────────
@@ -300,6 +360,7 @@
 			filterByTag(listview);
 			if (hasAny(MANAGER_ROLES)) {
 				listview.page.add_inner_button(__('Import'), function () { frappe.set_route('Form', 'Marketing Import'); });
+				listview.page.add_inner_button(__('Manage tags'), function () { manageTags(listview); });
 			}
 			if (hasAny(MARKETING_ROLES)) {
 				listview.page.add_actions_menu_item(__('Add tag'), function () { addTag(listview); }, false);
