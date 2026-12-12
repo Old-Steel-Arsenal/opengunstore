@@ -70,7 +70,7 @@ class TestManageTag(MarketingTestCase):
 	def test_rename_carries_the_campaigns_not_yet_sent_and_the_custom_emails(self):
 		old, new = slug("old"), slug("new")
 		_contact(old)
-		draft = make_campaign(tag=f"{old},other-1", exclude_tags=old)
+		draft = make_campaign(tag=f"{old},other-1", exclude_tags="other-2")
 		sent = make_campaign(tag=old)
 		frappe.db.set_value(campaigns.CAMPAIGN, sent.name, "status", campaigns.DONE)
 		custom = _custom_email(include=f"other-1, {old}")
@@ -79,7 +79,7 @@ class TestManageTag(MarketingTestCase):
 		self.assertEqual(out["campaigns"], [draft.name])
 		self.assertEqual(out["custom_emails"], [custom])
 		self.assertEqual(frappe.db.get_value(campaigns.CAMPAIGN, draft.name, ["include_tags", "exclude_tags"]),
-			(f"{new},other-1", new))
+			(f"{new},other-1", "other-2"))
 		self.assertEqual(frappe.db.get_value(campaigns.CAMPAIGN, sent.name, "include_tags"), old, "a sent campaign is history")
 		self.assertEqual(frappe.db.get_value(custom_emails.DOCTYPE, custom, "include_tags"), f"other-1, {new}")
 
@@ -102,6 +102,25 @@ class TestManageTag(MarketingTestCase):
 			api.manage_tag(old)
 		self.assertEqual(tags.of(a), [old])
 
+	def test_a_campaign_past_its_draft_keeps_its_tag(self):
+		old = slug("old")
+		a = _contact(old)
+		for status in (campaigns.SCHEDULED, campaigns.SENDING, campaigns.PAUSED):
+			doc = make_campaign(tag=old)
+			frappe.db.set_value(campaigns.CAMPAIGN, doc.name, "status", status)
+			with self.assertRaises(frappe.ValidationError, msg=status):
+				api.manage_tag(old, slug("new"))
+			frappe.db.set_value(campaigns.CAMPAIGN, doc.name, "status", campaigns.CANCELLED)
+		self.assertEqual(tags.of(a), [old])
+
+	def test_a_merge_that_would_include_and_exclude_one_tag_is_refused(self):
+		old, new = slug("old"), slug("new")
+		a = _contact(old)
+		_custom_email(include=old, exclude=new)
+		with self.assertRaises(frappe.ValidationError):
+			api.manage_tag(old, new)
+		self.assertEqual(tags.of(a), [old])
+
 	def test_delete(self):
 		old = slug("old")
 		a = _contact(old, "keep-1")
@@ -122,7 +141,7 @@ class TestManageTag(MarketingTestCase):
 	def test_bad_input_is_refused(self):
 		old = slug("old")
 		a = _contact(old)
-		for args in ((old, old), (old, "Not A Tag"), ("", None), (slug("nobody"), None)):
+		for args in ((old, old), (old, "Not A Tag"), (old, " "), (old, tags.WELCOMED), ("", None), (slug("nobody"), None)):
 			with self.assertRaises(frappe.ValidationError):
 				api.manage_tag(*args)
 		self.assertEqual(tags.of(a), [old])

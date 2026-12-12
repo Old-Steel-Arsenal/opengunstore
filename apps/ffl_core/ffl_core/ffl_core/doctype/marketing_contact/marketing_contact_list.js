@@ -134,13 +134,13 @@
 		}
 		function run(tag, to) {
 			frappe.call({
-				method: API + 'manage_tag', freeze: true, args: { tag: tag, to: to },
+				method: API + 'manage_tag', freeze: true, args: to ? { tag: tag, to: to } : { tag: tag },
 				callback: function (r) {
 					var m = r.message;
 					frappe.show_alert({ message: m.to ? __('{0} is now {1} on {2} contacts', [esc(m.tag), esc(m.to), m.contacts])
 						: __('{0} deleted from {1} contacts', [esc(m.tag), m.contacts]), indicator: 'green' });
 					d.hide();
-					if (listview.mkt_tag === m.tag) {
+					if (listview.mkt_tag === m.tag || listview.mkt_tag === m.to) {
 						listview.mkt_tag = null;
 						listview.mkt_members = null;
 					}

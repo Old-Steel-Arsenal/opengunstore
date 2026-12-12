@@ -14561,12 +14561,12 @@
         "tags": [
           "ffl_core"
         ],
-        "summary": "Rename a tag, merge it into another, or delete it, on every marketing contact at once: the tag",
-        "description": "column's Manage tag.\n\nWith *to*, every contact tagged *tag* is tagged *to* instead (a merge when some contacts have *to*\nalready), and the campaigns not yet sent and the custom automatic emails that name *tag* name *to*.\nWithout *to*, *tag* is taken off every contact; refused while a campaign not yet sent or a custom\nautomatic email names it. The tags the POS reads or writes by name (new-arrivals, back-in-stock,\nin-store, welcomed) cannot be renamed or deleted; another tag can be merged into one. Nothing is\nsent. Refused while marketing is switched off.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing.py:435`",
+        "summary": "Rename a tag, merge it into another, or delete it, on every marketing contact at once: the contact",
+        "description": "list's Manage tags.\n\nWith *to*, every contact tagged *tag* is tagged *to* instead (a merge when some contacts have *to*\nalready), and the draft campaigns and the custom automatic emails that name *tag* name *to*. Without\n*to*, *tag* is taken off every contact. Refused, with nothing changed, when a campaign that is\nscheduled, sending or paused names *tag*; when a merge would leave a draft campaign or a custom\nautomatic email both including and excluding *to*; for a delete while a draft campaign or a custom\nautomatic email names *tag*; and for the tags the POS reads or writes by name\n(new-arrivals, back-in-stock, in-store, welcomed), which cannot be renamed or deleted. Another tag\ncan be merged into one of them, except welcomed (it means the welcome email went out). Nothing is\nsent. Refused while marketing is switched off.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing.py:435`",
         "operationId": "ffl_core.api.marketing.manage_tag",
         "responses": {
           "200": {
-            "description": "{\"tag\": the tag, \"to\": the tag it became (None when deleted), \"contacts\": how many contacts had it, \"campaigns\": the campaigns that now name *to*, \"custom_emails\": the custom automatic emails that now name *to*}.",
+            "description": "{\"tag\": the tag, \"to\": the tag it became (None when deleted), \"contacts\": how many contacts had it, \"campaigns\": the draft campaigns that now name *to*, \"custom_emails\": the custom automatic emails that now name *to*}.",
             "content": {
               "application/json": {
                 "schema": {
@@ -14617,7 +14617,7 @@
           "ffl_core"
         ],
         "summary": "The marketing list at a glance. Refused while marketing is switched off.",
-        "description": "**Auth (derived from code):** Requires read permission on Marketing Contact (Frappe DocType permission check).\n\nSource: `apps/ffl_core/ffl_core/api/marketing.py:530`",
+        "description": "**Auth (derived from code):** Requires read permission on Marketing Contact (Frappe DocType permission check).\n\nSource: `apps/ffl_core/ffl_core/api/marketing.py:549`",
         "operationId": "ffl_core.api.marketing.overview",
         "responses": {
           "200": {
@@ -15004,7 +15004,7 @@
           "ffl_core"
         ],
         "summary": "Stop marketing email to several contacts at once, the contact list's Unsubscribe.",
-        "description": "Each becomes Unsubscribed, with who did it and the reason on its log; one already Unsubscribed,\nBounced or Complained is left as it is. All or nothing: a contact that is not on file refuses the\nwhole call.\n\n**Auth (derived from code):** Roles: Marketing User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing.py:509`",
+        "description": "Each becomes Unsubscribed, with who did it and the reason on its log; one already Unsubscribed,\nBounced or Complained is left as it is. All or nothing: a contact that is not on file refuses the\nwhole call.\n\n**Auth (derived from code):** Roles: Marketing User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing.py:528`",
         "operationId": "ffl_core.api.marketing.unsubscribe_contacts",
         "responses": {
           "200": {

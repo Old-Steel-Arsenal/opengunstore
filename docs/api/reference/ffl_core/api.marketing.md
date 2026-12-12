@@ -139,15 +139,18 @@ Refused while marketing is switched off.
 
 **Auth (derived from code):** Roles: Sales Manager / System Manager
 
-Rename a tag, merge it into another, or delete it, on every marketing contact at once: the tag
+Rename a tag, merge it into another, or delete it, on every marketing contact at once: the contact
 
-column's Manage tag.
+list's Manage tags.
 
 With *to*, every contact tagged *tag* is tagged *to* instead (a merge when some contacts have *to*
-already), and the campaigns not yet sent and the custom automatic emails that name *tag* name *to*.
-Without *to*, *tag* is taken off every contact; refused while a campaign not yet sent or a custom
-automatic email names it. The tags the POS reads or writes by name (new-arrivals, back-in-stock,
-in-store, welcomed) cannot be renamed or deleted; another tag can be merged into one. Nothing is
+already), and the draft campaigns and the custom automatic emails that name *tag* name *to*. Without
+*to*, *tag* is taken off every contact. Refused, with nothing changed, when a campaign that is
+scheduled, sending or paused names *tag*; when a merge would leave a draft campaign or a custom
+automatic email both including and excluding *to*; for a delete while a draft campaign or a custom
+automatic email names *tag*; and for the tags the POS reads or writes by name
+(new-arrivals, back-in-stock, in-store, welcomed), which cannot be renamed or deleted. Another tag
+can be merged into one of them, except welcomed (it means the welcome email went out). Nothing is
 sent. Refused while marketing is switched off.
 
 | arg | type | required | default | description |
@@ -155,7 +158,7 @@ sent. Refused while marketing is switched off.
 | `tag` | string | yes | — | The tag to rename, merge or delete. |
 | `to` | string \| null | no | `None` | The tag it becomes. Leave out to delete it. |
 
-**Returns:** {"tag": the tag, "to": the tag it became (None when deleted), "contacts": how many contacts had it, "campaigns": the campaigns that now name *to*, "custom_emails": the custom automatic emails that now name *to*}.
+**Returns:** {"tag": the tag, "to": the tag it became (None when deleted), "contacts": how many contacts had it, "campaigns": the draft campaigns that now name *to*, "custom_emails": the custom automatic emails that now name *to*}.
 
 <sub>`apps/ffl_core/ffl_core/api/marketing.py:435`</sub>
 
@@ -173,7 +176,7 @@ The marketing list at a glance. Refused while marketing is switched off.
 
 **Returns:** {contacts: {Not Subscribed, Subscribed, Unsubscribed, Bounced, Complained, total}, tags: [{tag, contacts, subscribed}] largest first, campaigns: [{campaign, title, status, template, scheduled_at, started_at, finished_at, last_error, stats}] latest change first, cannot_send: why a campaign would not be sent right now (None when it would)}.
 
-<sub>`apps/ffl_core/ffl_core/api/marketing.py:530`</sub>
+<sub>`apps/ffl_core/ffl_core/api/marketing.py:549`</sub>
 
 ## `record_consent`
 
@@ -334,4 +337,4 @@ whole call.
 
 **Returns:** {"unsubscribed": how many were changed, "unchanged": how many were already suppressed}.
 
-<sub>`apps/ffl_core/ffl_core/api/marketing.py:509`</sub>
+<sub>`apps/ffl_core/ffl_core/api/marketing.py:528`</sub>
