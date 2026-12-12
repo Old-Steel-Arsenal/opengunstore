@@ -332,7 +332,11 @@
 
 	function drawPreview(frm, p) {
 		var $w = frm.get_field('preview_html').$wrapper;
-		if (!p || !p.html) { $w.empty(); return; }
+		if (!p || !p.html) {
+			// An empty email until there is one to show: the form keeps its two columns from the start.
+			$w.html('<div class="mkt-frame-wrap"><div class="mkt-frame mkt-frame-empty"></div></div>');
+			return;
+		}
 		$w.html('<div class="mkt-frame-wrap"><div class="mkt-meta"><div class="text-muted">' + esc(p.to ? __('To {0}', [p.to]) : '')
 			+ '</div><div class="mkt-subject">' + esc(p.subject || '') + '</div></div><iframe class="mkt-frame" sandbox="allow-same-origin" title="' + esc(__('Preview')) + '"></iframe></div>');
 		var $f = $w.find('iframe');
@@ -562,7 +566,7 @@
 			+ '.mkt-meta{background:var(--card-bg);border-radius:var(--border-radius-md);padding:10px 14px;margin-bottom:10px}'
 			+ '.mkt-subject{font-weight:600;color:var(--text-color)}'
 			+ '.mkt-frame-wrap{background:var(--subtle-fg);border-radius:var(--border-radius-md);padding:12px;margin-bottom:16px}'
-			+ '.mkt-frame{display:block;width:100%;border:0;background:#fff;min-height:400px}'
+			+ '.mkt-frame{display:block;width:100%;border:0;background:#fff;min-height:400px}.mkt-frame-empty{min-height:560px}'
 			+ '.mkt-content{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}.mkt-from{margin-bottom:16px}'
 			+ '.mkt-run{max-width:960px;margin-bottom:16px;container-type:inline-size}'
 			+ '.mkt-run-head{display:flex;justify-content:space-between;align-items:baseline}'
@@ -606,7 +610,8 @@
 			frm.mkt_preview = null;
 			frm.dashboard.clear_headline();
 			clearTimeout(frm.mkt_poll);
-			frm.toggle_display(['content_html', 'audience_html', 'when_html', 'preview_html', 'section_content'], draft);
+			frm.toggle_display(['content_html', 'audience_html', 'when_html', 'preview_html'], draft);
+			frm.toggle_display('section_content', draft && !frm.is_new());   // nothing to set there before it is saved
 			frm.toggle_display('section_results', !draft);
 			// Content that is checked as it is sent (a new-arrivals campaign) is not written here, and goes out now.
 			frm.toggle_display(['variables'], !frm.doc.content);
@@ -632,7 +637,10 @@
 		template: function (frm) {
 			frm.mkt_sample = null;
 			if (frm.doc.status === 'Draft' && frm.doc.template) {
-				frm.set_value('variables', '').then(function () { return drawContent(frm); }).then(function () { saveNew(frm); });
+				frm.set_value('variables', '').then(function () { return drawContent(frm); }).then(function () {
+					if (frm.is_new()) quietPreview(frm);   // the email at once, before it has a name
+					saveNew(frm);
+				});
 			}
 		},
 	};
