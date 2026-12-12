@@ -3,7 +3,7 @@
  "allow_rename": 0,
  "autoname": "field:web_product_id",
  "creation": "2026-12-09 18:00:00.000000",
- "description": "A product listed on the website, waiting for a new-arrivals campaign, or the record of the campaign that announced it. Written by the system only.",
+ "description": "A product of the website, as it last showed it, and the campaign that last featured it. Written by the system only.",
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
@@ -152,14 +152,14 @@
   {
    "fieldname": "closed_at",
    "fieldtype": "Datetime",
-   "label": "Left the list",
+   "label": "Last featured",
    "read_only": 1
   }
  ],
  "in_create": 1,
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-09 18:00:00.000000",
+ "modified": "2026-12-12 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "FFL Core",
  "name": "Marketing New Arrival",

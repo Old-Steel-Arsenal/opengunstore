@@ -1,7 +1,6 @@
-"""Test support for New arrivals: the website's cards route as a stand-in (the only double: the HTTP
-call to the store's website, replaced the way every website call is in these suites, at
-``WooCommerceClient.from_settings``), the New arrivals email's mode, and a listing event as the
-website sends it."""
+"""Test support for Featured products: the website's search and cards routes as a stand-in (the only
+double: the HTTP call to the store's website, replaced the way every website call is in these suites,
+at ``WooCommerceClient.from_settings``), the email's mode, and a listing event as the website sends it."""
 from __future__ import annotations
 
 import random
@@ -27,8 +26,10 @@ def product_id() -> int:
 
 
 class Website:
-	"""The store's website as the POS sees it: products, coupons and the cards route's answers about
-	them (the shapes of the storefront plugin's ``GET ffl-core/v1/digest-cards``)."""
+	"""The store's website as the POS sees it: products (newest last put on it), coupons, and the answers
+	of the storefront plugin's ``GET ffl-core/v1/digest-search`` and ``GET ffl-core/v1/digest-cards``."""
+
+	PER_PAGE = 24
 
 	def __init__(self):
 		self.products: dict[int, dict] = {}
@@ -69,6 +70,8 @@ class Website:
 		self.calls.append({"path": path, "namespace": namespace, **(params or {})})
 		if self.fail:
 			raise self.fail
+		if path == arrivals.SEARCH:
+			return self.search(params.get("q") or "", params["page"])
 		ids = list(dict.fromkeys(int(part) for part in params["ids"].split(",")))
 		coupon = None
 		if params.get("coupon"):
@@ -81,6 +84,16 @@ class Website:
 				"expires_at": known["expires_at"],
 				"excluded_ids": [pid for pid in ids if pid in known["excluded"] and self.card(pid)["state"] == arrivals.LISTABLE]}
 		answer = {"shop_url": f"{SHOP}/shop/", "cards": [self.card(pid) for pid in ids], "coupon": coupon}
+		return self.tamper(answer) if self.tamper else answer
+
+
+	def search(self, q: str, page: int) -> dict:
+		"""What the search route answers: the listable products (not sold out, not drop-ship, published),
+		newest first, those whose name or SKU has *q* when there is one."""
+		found = [pid for pid, product in reversed(self.products.items())
+			if product["state"] == arrivals.LISTABLE and (q.lower() in product["name"].lower() or (q and q.lower() in product["sku"].lower()))]
+		start = (page - 1) * self.PER_PAGE
+		answer = {"ids": found[start:start + self.PER_PAGE], "more": len(found) > start + self.PER_PAGE}
 		return self.tamper(answer) if self.tamper else answer
 
 
@@ -134,8 +147,9 @@ def mails_of(email: str, campaign: str) -> list[str]:
 	return [html_of(row.message) for row in queue_rows(email) if f"utm_campaign={campaign}" in html_of(row.message)]
 
 
-def waiting_ids() -> list[int]:
-	return [int(row.web_product_id) for row in arrivals.waiting()]
+def featured_ids() -> list[int]:
+	"""The products a campaign featured, by website id."""
+	return sorted(int(name) for name in frappe.get_all(arrivals.ARRIVAL, filters={"status": arrivals.SENT}, pluck="name"))
 
 
 def status_of_arrival(pid: int) -> str | None:
@@ -143,14 +157,14 @@ def status_of_arrival(pid: int) -> str | None:
 
 
 class ArrivalsTestCase(CampaignTestCase):
-	"""Marketing on, mail and feedback connected, the New arrivals email Live since long ago, and a
+	"""Marketing on, mail and feedback connected, the Featured products email Live since long ago, and a
 	website (``self.site``) that answers."""
 
 	def setUp(self):
 		super().setUp()
 		set_mode(automations.LIVE)
 		# Whatever this site itself holds is out of the way (and back when the test is rolled back): its
-		# own list, and its own contacts on the new-arrivals list.
+		# own record of products, and its own contacts on the new-arrivals list.
 		frappe.db.delete(arrivals.ARRIVAL)
 		frappe.db.delete("Tag Link", {"document_type": "Marketing Contact", "tag": "new-arrivals"})
 		self.site = Website()
@@ -160,7 +174,7 @@ class ArrivalsTestCase(CampaignTestCase):
 		factory_template()
 
 	def list_product(self, at=None, **product) -> int:
-		"""A product on the website, reported as listed (now, or *at*); its id."""
+		"""A product on the website (the newest), reported as listed (now, or *at*); its id."""
 		pid = self.site.product(**product)
 		self.assertEqual(events.receive([listing(pid, at=at)])["rejected"], [])
 		return pid

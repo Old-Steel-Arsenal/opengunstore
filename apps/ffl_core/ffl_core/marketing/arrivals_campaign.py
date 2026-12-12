@@ -1,36 +1,31 @@
-"""The new-arrivals email: a Marketing Campaign whose content is products from New arrivals
-(``ffl_core.marketing.arrivals``), announced to the subscribed contacts tagged ``new-arrivals``.
+"""The featured-products email (formerly new arrivals): a Marketing Campaign whose content is products
+of the website staff picked (``ffl_core.marketing.arrivals``), sent to the subscribed contacts tagged
+``new-arrivals``.
 
-It is made as a draft (:func:`draft`) from the products staff picked, at most :data:`MAX_LISTED`, with
+It is made as a draft (:func:`draft`) from 1 to :data:`MAX_LISTED` products the website can show, with
 the website's answer about each of them at that moment as the campaign's variables. From there it is a
 campaign like any other (preview, confirmation code, tick, pause), of the content kind :data:`KEY`
 (``campaigns.Content``), which adds:
 
 * **it is sent now or not at all**: a send time is refused, because what it shows is checked with the
   website as it is sent (:func:`problem`);
-* **only while the New arrivals email is Live** (Marketing Settings › Automatic emails; Off on a new
-  site and after an upgrade). In a Dry run a draft can be made and previewed, sending is refused, and
-  making the draft logs a ``Would send`` event for everyone the mail would reach (:func:`record_dry_run`);
-* **every product in it must still wait in New arrivals** (``arrivals.waiting``: listed since the
-  email was switched, in no campaign yet), and the website must answer about each of them exactly as
-  the draft shows it: sold, unpublished, a changed name, picture or price, a coupon that changed or
-  ran out, no answer or part of one all refuse the send, and the list stays as it is;
+* **only while the email is Live** (Marketing Settings › Automatic emails; Off on a new site and after
+  an upgrade). In a Dry run a draft can be made and previewed, sending is refused, and making the draft
+  logs a ``Would send`` event for everyone the mail would reach (:func:`record_dry_run`);
+* **the website must answer about each product exactly as the draft shows it**: sold, unpublished, a
+  changed name, picture or price, a coupon that changed or ran out, no answer or part of one all refuse
+  the send;
 * **as the send is confirmed** (:func:`started`, the transaction that makes the campaign ``Sending``):
-  the products it announces leave the list (``Sent``), and so do those waiting that can no longer be
-  announced (``Dropped``). The rows are locked first, so two campaigns never announce the same ones;
+  its products are recorded as featured by it (``arrivals.close``). A product may be featured again by
+  a later campaign;
 * **the model alert version goes first** (``ffl_core.marketing.model_alerts``): in that same
   transaction, under the campaign's key, to the subscribed contacts who asked about a model one of the
   products belongs to; the campaign then leaves them out, so nobody gets two;
 * **its links go straight to the website** (the campaign's ``direct_links``), with the campaign's
   ``utm_*`` and, per tile, ``utm_content`` (the product) and ``utm_term`` (its place).
 
-A campaign sent again to those who did not open one of these (``not_opened``) is of the same kind: it
-may show only products that campaign announced, they must still be for sale and unchanged, and nothing
-leaves the list for it.
-
-Which products count toward "N new arrivals" in the mail: when staff keep the picks the page offers
-(the first :data:`MAX_LISTED` that can be announced), everything that waits and can be announced, the
-rest being "more on the floor"; when they pick others, only what they picked.
+A campaign sent again to those who did not open one of these (``not_opened``) is of the same kind: its
+products must still be for sale and unchanged, and nothing is recorded for it.
 """
 from __future__ import annotations
 
@@ -150,63 +145,48 @@ def deadline(at) -> str:
 	return f"{at:%A, %b} {at.day} at {at.hour % 12 or 12}:{at:%M}{'am' if at.hour < 12 else 'pm'} {at:%Z}"
 
 
-def values_of(universe: list[dict], listed: list[dict], answer: dict, headline: str = "", subject: str = "") -> dict:
-	"""The campaign's variables: *listed* (cards, in the order they are shown) of *universe* (every
-	card that counts toward "N new arrivals", kept as ``counted``), with the shop's address and the
-	coupon of *answer*; *headline* and *subject* as staff typed them (empty: :data:`HEADLINE`, and the
-	template's own subject)."""
+def values_of(listed: list[dict], answer: dict, headline: str = "", subject: str = "") -> dict:
+	"""The campaign's variables: the cards *listed*, in the order they are shown, with the shop's
+	address and the coupon of *answer*; *headline* and *subject* as staff typed them (empty:
+	:data:`HEADLINE`, and the template's own subject). ``total``/``counted`` are the products shown,
+	``more`` 0 (the template's "plus N more" is for mails made before products could be picked)."""
 	return {"headline": contacts.plain_text(headline, HEADLINE_CAP) or HEADLINE,
 		"subject": contacts.plain_text(subject, templating.SUBJECT_CAP), "cards": [tile(card, slot) for slot, card in enumerate(listed, start=1)],
-		"total": len(universe), "more": len(universe) - len(listed), "counted": [card["id"] for card in universe],
+		"total": len(listed), "more": 0, "counted": [card["id"] for card in listed],
 		"shop_url": with_utm(answer["shop_url"], {"orderby": "date", "utm_content": CTA}),
 		"coupon": coupon_of(answer["coupon"], [card["id"] for card in listed]), "alert": None}
-
-
-def pick(cards: list[dict], product_ids: list[int] | None = None) -> tuple[list[dict], list[dict]]:
-	"""(universe, listed) for a mail that shows *product_ids* of *cards* (the waiting products'
-	cards, first listed first). The picks the page offers, also when none are named: the first
-	:data:`MAX_LISTED` that can be announced, and everything that can be announced counts. Other
-	picks: only they count. *listed* is cheapest first."""
-	listable = [card for card in cards if card["state"] == LISTABLE]
-	offered = [card["id"] for card in listable[:MAX_LISTED]]
-	wanted = list(dict.fromkeys(product_ids)) if product_ids is not None else offered
-	chosen = [card for card in listable if card["id"] in wanted]
-	universe = listable if sorted(wanted) == sorted(offered) else chosen
-	return universe, arrivals.by_price(chosen)
 
 
 # ── making the draft ──────────────────────────────────────────────────────────────────────────────────
 
 
 def draft(product_ids: list[int], coupon: str = "", title: str = "", subject: str = "", headline: str = ""):
-	"""A draft Marketing Campaign that announces *product_ids* (1 to :data:`MAX_LISTED` products that
-	wait in New arrivals and can be announced), featuring *coupon* when one is named. Sends nothing.
-	*title*, *subject* and *headline* are the campaign's name, the mail's subject and its headline as
-	staff typed them; each left empty gets its default (:func:`default_title`, the template's subject,
-	:data:`HEADLINE`).
+	"""A draft Marketing Campaign that features *product_ids* (1 to :data:`MAX_LISTED` website
+	products), with *coupon* when one is named. Sends nothing. *title*, *subject* and *headline* are
+	the campaign's name, the mail's subject and its headline as staff typed them; each left empty gets
+	its default (:func:`default_title`, the template's subject, :data:`HEADLINE`).
 
-	The website is asked now, and its answer is what the draft shows; refused when it does not answer
-	whole, when it refuses the coupon, when a pick cannot be announced, and while the New arrivals
+	The website is asked now, and its answer is what the draft shows, cheapest first; refused when it
+	does not answer whole, when it refuses the coupon, when a product cannot be shown, and while the
 	email is Off. In a Dry run it also logs who the mail would reach (:func:`record_dry_run`)."""
 	mode = automations.active_mode(KEY)
 	if mode == automations.OFF:
 		frappe.throw(off_reason(mode), title=_("Not created"))
 	wanted = list(dict.fromkeys(product_ids or []))
-	if not wanted or len(wanted) > MAX_LISTED or any(type(pid) is not int for pid in wanted):
-		frappe.throw(_("Choose 1 to {0} products from Featured products.").format(MAX_LISTED), title=_("Not created"))
+	if not wanted or len(wanted) > MAX_LISTED or any(type(pid) is not int or pid <= 0 for pid in wanted):
+		frappe.throw(_("Choose 1 to {0} products.").format(MAX_LISTED), title=_("Not created"))
 	try:
-		answer = arrivals.check(coupon)
-	except arrivals.WebsiteError:
-		frappe.throw(website_down(), title=_("Not created"))
+		answer = arrivals.fetch_cards(wanted, coupon)
+	except arrivals.WebsiteError as error:
+		frappe.throw(website_down(error), title=_("Not created"))
 	except arrivals.CouponError as refused:
 		frappe.throw(frappe.utils.escape_html(coupon_reason(refused.code, coupon)), title=_("Not created"))
-	cards = [answer["cards"][int(row.web_product_id)] for row in arrivals.waiting() if int(row.web_product_id) in answer["cards"]]
-	universe, listed = pick(cards, wanted)
-	gone = sorted(set(wanted) - {card["id"] for card in listed})
+	arrivals.remember(list(answer["cards"].values()))
+	gone = [pid for pid in wanted if answer["cards"][pid]["state"] != LISTABLE]
 	if gone:
-		frappe.throw(_("Not in Featured products, or no longer for sale on the website: {0}.").format(
-			frappe.utils.escape_html(names(gone))), title=_("Not created"))
-	values = values_of(universe, listed, answer, headline, subject)
+		frappe.throw(_("No longer for sale on the website: {0}.").format(frappe.utils.escape_html(names(gone))),
+			title=_("Not created"))
+	values = values_of(arrivals.by_price([answer["cards"][pid] for pid in wanted]), answer, headline, subject)
 	templating.check(templating.stored(automation.template), values)
 	today = now_datetime()
 	doc = frappe.get_doc({"doctype": campaigns.CAMPAIGN, "key": free_key(today),
@@ -225,11 +205,11 @@ def default_title(today=None) -> str:
 	return _("New arrivals {0}").format(f"{today:%b} {today.day}")
 
 
-def default_subject(universe: list[dict], listed: list[dict]) -> str:
-	"""The subject the template gives a mail of *listed* of *universe* when staff type none, or "" when
-	it does not render without the website's answer."""
-	values = {**automation.sample, "subject": "", "alert": None, "total": len(universe),
-		"more": len(universe) - len(listed), "cards": [tile(card, slot) for slot, card in enumerate(listed, start=1)]}
+def default_subject(listed: list[dict]) -> str:
+	"""The subject the template gives a mail of the cards *listed* when staff type none, or "" when it
+	does not render without the website's answer."""
+	values = {**automation.sample, "subject": "", "alert": None, "total": len(listed), "more": 0,
+		"cards": [tile(card, slot) for slot, card in enumerate(listed, start=1)]}
 	try:
 		content = templating.stored(automation.template)
 		return templating.render(templating.Stored(content.subject, "", ""), values,
@@ -244,7 +224,9 @@ def free_key(today) -> str:
 	return campaigns.free_key(f"{KEY}-{today:%Y-%m-%d}")
 
 
-def website_down() -> str:
+def website_down(error: Exception | None = None) -> str:
+	if getattr(error, "status", None) == 404:
+		return _("The website's OpenGunstore plugin is out of date: update it to 1.6.0 or later.")
 	return _("The website did not answer.")
 
 
@@ -311,9 +293,7 @@ def counted_cards(values: dict, answer: dict | None = None) -> list[dict]:
 	ids = values["counted"]
 	if answer:
 		return [answer["cards"][pid] for pid in ids]
-	rows = {int(row.web_product_id): row for row in frappe.get_all(arrivals.ARRIVAL,
-		filters={"name": ("in", [str(pid) for pid in ids])}, fields=list(arrivals.FIELDS))}
-	return [arrivals.card_of(rows[pid]) for pid in ids if pid in rows]
+	return arrivals.on_file(ids)
 
 
 # ── the campaign's content kind ───────────────────────────────────────────────────────────────────────
@@ -356,24 +336,14 @@ def problem(doc) -> str | None:
 		return _("This campaign does not show products from Featured products.") + " " + again
 	cards, counted = content
 	ids = [card["id"] for card in cards]
-	asked = counted
-	if doc.not_opened:   # sent again: what that campaign announced, and only what it shows is checked
-		asked = counted = ids
-		announced = frappe.get_all(arrivals.ARRIVAL, filters={"campaign": announcer(doc.not_opened), "status": arrivals.SENT},
-			pluck="name")
-		left = [pid for pid in ids if str(pid) not in announced]
-	else:
-		waiting = [int(row.web_product_id) for row in arrivals.waiting()]
-		left = [pid for pid in counted if pid not in waiting]
-		asked = list(dict.fromkeys([*counted, *waiting]))   # the others too: started() drops those no longer for sale
-	if left:
-		return _("Already in another campaign, or no longer in Featured products: {0}.").format(names(left)) + " " + again
+	if doc.not_opened:   # sent again: only what it shows is checked
+		counted = ids
 	values = templating.variables(doc.variables)
 	coupon = values.get("coupon") if isinstance(values.get("coupon"), dict) else None
 	try:
-		answer = arrivals.fetch_cards(asked, (coupon or {}).get("code") or "")
-	except arrivals.WebsiteError:
-		return website_down()
+		answer = arrivals.fetch_cards(counted, (coupon or {}).get("code") or "")
+	except arrivals.WebsiteError as error:
+		return website_down(error)
 	except arrivals.CouponError as refused:
 		return coupon_reason(refused.code, coupon["code"]) + " " + again
 	gone = [pid for pid in counted if answer["cards"][pid]["state"] != LISTABLE]
@@ -390,17 +360,6 @@ def problem(doc) -> str | None:
 	return None
 
 
-def announcer(campaign: str) -> str:
-	"""The campaign that announced what *campaign* shows: itself, or, for one sent again (and again),
-	the first of the line, the only one the products' rows name."""
-	for _step in range(20):   # a line of resends is a handful long; the bound only ends a loop in the data
-		earlier = frappe.db.get_value(campaigns.CAMPAIGN, campaign, "not_opened")
-		if not earlier or earlier == campaign:
-			break
-		campaign = earlier
-	return campaign
-
-
 def same(shown_card: dict, card: dict, slot: int) -> bool:
 	"""True when the tile *shown_card* is what the website's *card* makes in a place *slot* (as a
 	plain tile or as a pinned one)."""
@@ -408,34 +367,23 @@ def same(shown_card: dict, card: dict, slot: int) -> bool:
 
 
 def started(doc) -> None:
-	"""*doc* has just become ``Sending``, in this transaction: the products it shows leave New
-	arrivals, with those waiting that can no longer be announced (by the website's answer to the check
-	that came just before), after the model alert version has been queued for those it is for
-	(``model_alerts.send``). The rows are locked first; when one
-	of the campaign's products is no longer waiting (another campaign took it since the check), the
-	send is refused and the request's rollback undoes it. Nothing leaves the list for a campaign sent
-	again to who did not open another."""
+	"""*doc* has just become ``Sending``, in this transaction: its products are recorded as featured by
+	it, after the model alert version has been queued for those it is for (``model_alerts.send``), from
+	the website's answer to the check that came just before (:func:`problem`). Nothing is recorded for
+	a campaign sent again to who did not open another."""
 	if doc.not_opened:
 		return
-	rows = {int(row.web_product_id): row for row in arrivals.waiting(for_update=True)}
-	cards, counted = shown(doc) or ([], [])
-	ids = [card["id"] for card in cards]
-	taken = [pid for pid in counted if pid not in rows]
-	if not ids or taken:
-		frappe.throw(_("Already in another campaign, or no longer in Featured products: {0}.").format(
-			frappe.utils.escape_html(names(taken))), title=_("Not sent"))
-	arrivals.close([rows[pid].name for pid in ids], arrivals.SENT, doc.name)
 	answer = doc.flags.get("arrivals_answer")
-	if not answer:   # not reached through the check (problem), which always comes first
+	content = shown(doc)
+	if not answer or not content:   # not reached through the check (problem), which always comes first
 		frappe.throw(_("Preview this campaign again."), title=_("Not sent"))
 	from ffl_core.marketing import model_alerts
 
+	cards, counted = content
 	values = templating.variables(doc.variables)
+	arrivals.remember([answer["cards"][pid] for pid in counted])
 	model_alerts.send(doc, counted_cards(values, answer), values)
-	answered = answer["cards"]
-	arrivals.close([row.name for pid, row in rows.items()
-		if pid not in counted and pid in answered and answered[pid]["state"] != LISTABLE],
-		arrivals.DROPPED, doc.name)
+	arrivals.close([card["id"] for card in cards], doc.name)
 
 
 campaigns.register_content(KEY, campaigns.Content(problem=problem, started=started))

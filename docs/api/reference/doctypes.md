@@ -824,7 +824,7 @@ app: `ffl_core` · module: FFL Core · single · roles: Sales Manager, System Ma
 
 app: `ffl_core` · module: FFL Core · roles: Marketing User, Sales Manager, System Manager
 
-A product listed on the website, waiting for a new-arrivals campaign, or the record of the campaign that announced it. Written by the system only.
+A product of the website, as it last showed it, and the campaign that last featured it. Written by the system only.
 
 | field | type | label | reqd | options |
 |---|---|---|---|---|
@@ -842,7 +842,7 @@ A product listed on the website, waiting for a new-arrivals campaign, or the rec
 | `hubs` | Small Text | Models |  |  |
 | `checked_at` | Datetime | Checked with the website |  |  |
 | `campaign` | Link | Campaign |  | Marketing Campaign |
-| `closed_at` | Datetime | Left the list |  |  |
+| `closed_at` | Datetime | Last featured |  |  |
 
 ## Marketing Request
 

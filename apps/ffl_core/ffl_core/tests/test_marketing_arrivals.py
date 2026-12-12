@@ -1,5 +1,5 @@
-"""New arrivals (ffl_core.marketing.arrivals): what the website's ``product.listed`` puts on the list and
-what it does not, which listings count after the email is switched, clearing, and the website's cards
+"""Featured products (ffl_core.marketing.arrivals): what the website's ``product.listed`` records, the
+website's products a campaign can feature (search, pages), what is kept of its answers, and its cards
 taken whole or not at all. Real rows and events; the website's route is the stand-in of
 ``marketing_arrivals_support``."""
 from __future__ import annotations
@@ -10,10 +10,9 @@ from datetime import timedelta
 import frappe
 from frappe.utils import now_datetime
 
-from ffl_core.marketing import SETTINGS, arrivals, automations, events
-from ffl_core.marketing.arrivals import CLEARED, DROPPED, LISTABLE, SENT, WAITING
-from ffl_core.tests.marketing_arrivals_support import (SHOP, ArrivalsTestCase, listing, product_id, set_mode,
-	status_of_arrival, waiting_ids)
+from ffl_core.marketing import SETTINGS, arrivals, events
+from ffl_core.marketing.arrivals import LISTABLE, SENT, WAITING
+from ffl_core.tests.marketing_arrivals_support import SHOP, ArrivalsTestCase, listing, product_id, status_of_arrival
 
 HOUR = timedelta(hours=1)
 # ``product.listed`` exactly as the website's bridge sends it (its own tests assert this shape).
@@ -35,7 +34,6 @@ class TestListed(ArrivalsTestCase):
 		self.assertEqual(events.receive([event]), {"accepted": [event["id"]], "rejected": []})
 		row = _row(pid)
 		self.assertEqual((row.status, row.sku, row.event_id), (WAITING, "EX-100::SN1", f"web:{event['id']}"))
-		self.assertEqual(waiting_ids(), [pid])
 
 	def test_the_sku_may_be_missing_and_the_product_id_may_not(self):
 		pid = product_id()
@@ -58,112 +56,29 @@ class TestListed(ArrivalsTestCase):
 			self.assertEqual(events.receive([event])["accepted"], [event["id"]])
 		self.assertEqual(frappe.db.count(arrivals.ARRIVAL, {"web_product_id": str(pid)}), 1)
 
-	def test_listed_again_while_waiting_it_keeps_its_place(self):
-		first, second = product_id(), product_id()
-		start = now_datetime() - 5 * HOUR
-		events.receive([listing(first, at=start), listing(second, at=start + HOUR), listing(first, at=start + 2 * HOUR)])
-		self.assertEqual(waiting_ids(), [first, second])
-		self.assertEqual(_row(first).listed_at, start.replace(microsecond=0))
-
-	def test_an_event_that_arrives_again_after_the_product_was_announced_does_not_bring_it_back(self):
+	def test_a_newer_listing_moves_when_it_was_listed_and_an_older_one_or_the_same_again_does_not(self):
 		pid = product_id()
 		start = now_datetime() - 5 * HOUR
-		event, again_while_waiting = listing(pid, at=start), listing(pid, at=start + HOUR)
-		events.receive([event, again_while_waiting])
-		arrivals.close([str(pid)], SENT, None)
-		older = listing(pid, at=start - HOUR)
-		self.assertEqual(len(events.receive([event, again_while_waiting, older])["accepted"]), 3)
-		self.assertEqual(status_of_arrival(pid), SENT)
-		self.assertEqual(waiting_ids(), [])
+		event = listing(pid, at=start)
+		events.receive([event, listing(pid, at=start - HOUR)])
+		self.assertEqual(_row(pid).listed_at, start.replace(microsecond=0))
+		events.receive([listing(pid, at=start + HOUR), event])
+		self.assertEqual(_row(pid).listed_at, (start + HOUR).replace(microsecond=0))
 
-	def test_a_product_listed_again_after_it_was_announced_waits_again(self):
+	def test_a_listing_does_not_change_whether_it_was_featured(self):
 		pid = product_id()
 		start = now_datetime() - 5 * HOUR
 		events.receive([listing(pid, at=start)])
-		for status in (SENT, DROPPED, CLEARED):
-			arrivals.close([str(pid)], status, None)
-			start += HOUR
-			events.receive([listing(pid, at=start)])
-			row = _row(pid)
-			self.assertEqual((row.status, row.listed_at, row.closed_at), (WAITING, start.replace(microsecond=0), None), status)
+		arrivals.close([pid], "a-campaign")
+		events.receive([listing(pid, at=start + HOUR)])
+		row = _row(pid)
+		self.assertEqual((row.status, row.campaign, row.listed_at), (SENT, "a-campaign", (start + HOUR).replace(microsecond=0)))
+		self.assertEqual(status_of_arrival(pid), SENT)
 
 	def test_marketing_off_refuses_the_event_so_the_website_sends_it_again(self):
 		self.set_single(SETTINGS, "enabled", 0)
 		with self.assertRaises(frappe.ValidationError):
 			events.receive([listing(product_id())])
-
-
-class TestWhatCounts(ArrivalsTestCase):
-
-	def test_nothing_counts_while_the_email_is_off_or_has_no_row(self):
-		pid = product_id()
-		events.receive([listing(pid)])
-		for mode in (automations.OFF, None):
-			frappe.db.delete(automations.ROW, {"parent": SETTINGS, "key": arrivals.KEY})
-			if mode:
-				set_mode(mode)
-			self.assertEqual(waiting_ids(), [], mode)
-		set_mode(automations.DRY_RUN)
-		self.assertEqual(waiting_ids(), [pid])
-
-	def test_nothing_counts_while_marketing_is_off(self):
-		pid = product_id()
-		events.receive([listing(pid)])
-		self.assertEqual(waiting_ids(), [pid])
-		self.set_single(SETTINGS, "enabled", 0)
-		self.assertEqual(waiting_ids(), [])
-
-	def test_what_was_listed_before_the_switch_never_counts(self):
-		switched = now_datetime() - 2 * HOUR
-		before, during_off, after = product_id(), product_id(), product_id()
-		set_mode(automations.OFF, since=switched - 10 * HOUR)
-		events.receive([listing(before, at=switched - 5 * HOUR), listing(during_off, at=switched - HOUR)])
-		set_mode(automations.LIVE, since=switched)
-		events.receive([listing(after, at=switched + HOUR)])
-		self.assertEqual(waiting_ids(), [after])
-
-	def test_what_was_listed_during_a_dry_run_does_not_count_once_live(self):
-		dry, live = now_datetime() - 6 * HOUR, now_datetime() - 2 * HOUR
-		in_dry_run, in_live = product_id(), product_id()
-		set_mode(automations.DRY_RUN, since=dry)
-		events.receive([listing(in_dry_run, at=dry + HOUR)])
-		self.assertEqual(waiting_ids(), [in_dry_run])
-		set_mode(automations.LIVE, since=live)
-		events.receive([listing(in_live, at=live + HOUR)])
-		self.assertEqual(waiting_ids(), [in_live])
-
-	def test_an_event_delivered_late_counts_by_when_the_product_was_listed(self):
-		switched = now_datetime() - 2 * HOUR
-		set_mode(automations.LIVE, since=switched)
-		late = product_id()
-		events.receive([listing(late, at=switched - timedelta(seconds=1))])   # delivered now, listed before
-		self.assertEqual(status_of_arrival(late), WAITING)
-		self.assertEqual(waiting_ids(), [])
-
-	def test_a_product_from_before_the_switch_that_is_listed_again_after_it_counts(self):
-		switched = now_datetime() - 2 * HOUR
-		pid = product_id()
-		events.receive([listing(pid, at=switched - HOUR)])
-		set_mode(automations.LIVE, since=switched)
-		self.assertEqual(waiting_ids(), [])
-		events.receive([listing(pid, at=switched + HOUR)])
-		self.assertEqual(waiting_ids(), [pid])
-
-
-class TestClear(ArrivalsTestCase):
-
-	def test_clearing_takes_everything_that_counts_off_the_list(self):
-		switched = now_datetime() - 2 * HOUR
-		before, one, two = product_id(), product_id(), product_id()
-		events.receive([listing(before, at=switched - HOUR)])
-		set_mode(automations.LIVE, since=switched)
-		events.receive([listing(one, at=switched + HOUR), listing(two, at=switched + HOUR)])
-		self.assertEqual(arrivals.clear(), 2)
-		self.assertEqual([status_of_arrival(pid) for pid in (before, one, two)], [WAITING, CLEARED, CLEARED])
-		self.assertEqual(waiting_ids(), [])
-		self.assertEqual(arrivals.clear(), 0)
-		events.receive([listing(one, at=now_datetime())])
-		self.assertEqual(waiting_ids(), [one])
 
 
 class TestCards(ArrivalsTestCase):
@@ -262,31 +177,88 @@ class TestCards(ArrivalsTestCase):
 		self.assertEqual([card["id"] for card in arrivals.by_price(cards)], [4, 5, 1, 2, 3])
 
 
-class TestCheck(ArrivalsTestCase):
+class TestBrowse(ArrivalsTestCase):
 
-	def test_the_answer_is_kept_on_the_rows(self):
+	def test_newest_first_only_what_can_be_featured_a_page_at_a_time(self):
+		ids = [self.list_product(price=100.0 + n) for n in range(30)]
+		for state in ("out_of_stock", "unpublished", "dropship"):
+			self.list_product(state=state)
+		first = arrivals.browse()
+		self.assertEqual(([card["id"] for card in first["cards"]], first["more"]), (ids[::-1][:24], True))
+		second = arrivals.browse(page=2)
+		self.assertEqual(([card["id"] for card in second["cards"]], second["more"]), (ids[::-1][24:], False))
+		self.assertEqual(first["cards"][0], self.site.card(ids[-1]))
+
+	def test_a_search_by_name_or_sku(self):
+		carbine = self.list_product(name="Example Carbine", sku="EX-CAR::1")
+		self.list_product(name="Example Pistol", sku="EX-PIS::2")
+		self.assertEqual([card["id"] for card in arrivals.browse("carbine")["cards"]], [carbine])
+		self.assertEqual([card["id"] for card in arrivals.browse("ex-car")["cards"]], [carbine])
+		self.assertEqual(arrivals.browse("nothing like it"), {"cards": [], "more": False, "coupon": None})
+		self.assertEqual(self.site.calls[-1]["q"], "nothing like it")
+
+	def test_a_product_the_cards_route_cannot_show_is_left_out(self):
+		shown, sold = self.list_product(), self.list_product()
+		self.site.tamper = lambda answer: {**answer, "ids": [sold, shown]} if "ids" in answer else answer
+		self.site.product(sold, state="out_of_stock")   # sold between the search and the cards
+		self.assertEqual([card["id"] for card in arrivals.browse()["cards"]], [shown])
+
+	def test_a_search_answer_that_is_not_whole_is_no_answer(self):
+		self.list_product()
+		for bad in ({"ids": ["1"], "more": False}, {"ids": [0], "more": False}, {"ids": [], "more": "no"}, {"more": False}, []):
+			self.site.tamper = lambda answer, bad=bad: bad if "ids" in answer else answer
+			with self.assertRaises(arrivals.WebsiteError):
+				arrivals.browse()
+
+	def test_a_website_without_the_search_route_says_so(self):
+		from ffl_woo_sync.woocommerce.client import WooCommerceError
+
+		with self.website_down(WooCommerceError("GET digest-search → 404: rest_no_route", status_code=404)):
+			with self.assertRaises(arrivals.WebsiteError) as caught:
+				arrivals.browse()
+		self.assertEqual(caught.exception.status, 404)
+
+	def test_a_coupon_comes_with_the_page(self):
+		one, two = self.list_product(), self.list_product()
+		self.site.coupon("WINTER20", excluded=(one,))
+		self.assertEqual(arrivals.browse(coupon="winter20")["coupon"]["excluded_ids"], [one])
+		with self.assertRaises(arrivals.CouponError):
+			arrivals.browse(coupon="nope")
+
+
+class TestRemember(ArrivalsTestCase):
+
+	def test_what_the_website_showed_is_kept_and_named_by(self):
 		gun = self.list_product(name="Example Carbine", price=1295.0, hubs=(("example-model", "Example Model"),))
 		no_price = self.list_product(price=None)
-		arrivals.check()
-		by_id = {int(row.web_product_id): arrivals.card_of(row) for row in arrivals.waiting()}
+		arrivals.browse()
+		by_id = {card["id"]: card for card in arrivals.on_file([gun, no_price, product_id()])}
+		self.assertEqual(list(by_id), [gun, no_price])
 		self.assertEqual(by_id[gun], {**self.site.card(gun), "sku": ""})
 		self.assertEqual((by_id[no_price]["sort_price"], by_id[no_price]["price_label"]), (None, "Call for price"))
+		self.assertEqual(_row(gun).status, WAITING)
+
+	def test_a_product_never_reported_as_listed_gets_a_row_and_a_listed_one_keeps_its_listing(self):
+		start = now_datetime() - 5 * HOUR
+		listed = self.list_product(at=start, sku="EX-1")
+		unlisted = self.site.product(name="Example Shotgun")
+		arrivals.browse()
+		self.assertEqual((_row(listed).listed_at, _row(listed).sku, _row(listed).title), (start.replace(microsecond=0), "EX-1", f"Example Rifle {listed}"))
+		self.assertEqual((_row(unlisted).title, _row(unlisted).state), ("Example Shotgun", LISTABLE))
 
 	def test_a_product_that_was_sold_keeps_the_name_and_price_it_was_last_seen_with(self):
 		gun = self.list_product(name="Example Carbine", price=1295.0)
-		arrivals.check()
-		self.site.product(gun, state="out_of_stock")
-		arrivals.check()
-		row = arrivals.waiting()[0]
-		self.assertEqual((row.state, row.title, row.price_label), ("out_of_stock", "Example Carbine", "$1,295.00"))
+		arrivals.browse()
+		self.site.product(gun, state="out_of_stock", name="Changed")
+		arrivals.browse()
+		self.assertEqual(arrivals.on_file([gun])[0]["name"], "Example Carbine")
 
-	def test_while_the_website_does_not_answer_the_last_answer_stays(self):
-		gun = self.list_product(name="Example Carbine")
-		arrivals.check()
-		checked = arrivals.waiting()[0].checked_at
-		self.site.product(gun, name="Changed meanwhile")
-		with self.website_down():
-			with self.assertRaises(arrivals.WebsiteError):
-				arrivals.check()
-		row = arrivals.waiting()[0]
-		self.assertEqual((row.title, row.checked_at, row.state), ("Example Carbine", checked, LISTABLE))
+	def test_featured_says_when_and_by_which_campaign_last(self):
+		one, two = self.list_product(), self.list_product()
+		arrivals.browse()
+		self.assertEqual(arrivals.featured([one, two]), {})
+		arrivals.close([one], "first")
+		arrivals.close([one], "second")
+		last = arrivals.featured([one, two])
+		self.assertEqual((list(last), last[one]["campaign"]), ([one], "second"))
+		self.assertIsNotNone(last[one]["at"])

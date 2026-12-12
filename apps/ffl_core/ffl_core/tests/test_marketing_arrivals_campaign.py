@@ -1,5 +1,5 @@
-"""The new-arrivals email (ffl_core.marketing.arrivals_campaign): the draft made from New arrivals, what
-keeps it from being sent, what it mails to whom, and what leaves the list when it goes. Real campaigns,
+"""The featured-products email (ffl_core.marketing.arrivals_campaign): the draft made from the website's
+products, what keeps it from being sent, what it mails to whom, and what is recorded when it goes. Real campaigns,
 contacts, queue rows and the real mailer; only the website's cards route is a stand-in
 (``marketing_arrivals_support.Website``)."""
 from __future__ import annotations
@@ -11,11 +11,11 @@ import frappe
 from frappe.utils import add_to_date, now_datetime
 
 from ffl_core.marketing import SETTINGS, arrivals, arrivals_campaign, automations, campaigns, events
-from ffl_core.marketing.arrivals import CLEARED, DROPPED, SENT
+from ffl_core.marketing.arrivals import SENT, WAITING
 from ffl_core.marketing.campaigns import DRAFT, SENDING
 from ffl_core.marketing.contacts import BOUNCED, COMPLAINED, NOT_SUBSCRIBED, UNSUBSCRIBED
-from ffl_core.tests.marketing_arrivals_support import (SHOP, ArrivalsTestCase, listing, set_mode,
-	status_of_arrival, subject_of, subscribers, waiting_ids)
+from ffl_core.tests.marketing_arrivals_support import (SHOP, ArrivalsTestCase, featured_ids, listing, product_id,
+	set_mode, status_of_arrival, subject_of, subscribers)
 from ffl_core.tests.marketing_campaign_support import confirm_and_send, status_of_campaign
 from ffl_core.tests.marketing_mail_support import html_of, queue_rows
 from ffl_core.tests.marketing_support import events_of
@@ -52,10 +52,10 @@ class _Arrivals(ArrivalsTestCase):
 		code = _preview(doc)["confirm"]
 		return self.refused(campaigns.send, doc.name, code)
 
-	def assert_nothing_sent(self, doc, emails, waiting: list[int]):
+	def assert_nothing_sent(self, doc, emails):
 		self.assertEqual(status_of_campaign(doc.name), DRAFT)
 		self.assertEqual([queue_rows(email) for email in emails], [[] for _ in emails])
-		self.assertEqual(waiting_ids(), waiting)
+		self.assertEqual(featured_ids(), [])
 
 
 class TestDraft(_Arrivals):
@@ -75,10 +75,10 @@ class TestDraft(_Arrivals):
 			 (dear, "Example Carbine", "$1,295.00")])
 		self.assertEqual(values["cards"][0]["url"], f"{SHOP}/product/p{cheap}/?utm_content={cheap}&utm_term=tile01")
 		self.assertEqual(values["cards"][2]["url"], f"{SHOP}/product/p{dear}/?utm_content={dear}&utm_term=tile03")
-		self.assertEqual((values["total"], values["more"], values["counted"]), (3, 0, [dear, cheap, hidden]))
+		self.assertEqual((values["total"], values["more"], values["counted"]), (3, 0, [cheap, hidden, dear]))
 		self.assertEqual(values["shop_url"], f"{SHOP}/shop/?orderby=date&utm_content=cta-shop-new-arrivals")
 		self.assertIsNone(values["coupon"])
-		self.assertEqual(waiting_ids(), [dear, cheap, hidden])   # making a draft takes nothing off the list
+		self.assertEqual(featured_ids(), [])   # making a draft records nothing as featured
 
 	def test_staff_name_the_campaign_or_it_is_named_by_the_day(self):
 		pid = self.list_product()
@@ -92,42 +92,38 @@ class TestDraft(_Arrivals):
 		self.assertEqual(second.name, f"{first.name}-2")
 		self.assertEqual(first.utm_campaign, second.utm_campaign)
 
-	def test_the_offered_picks_count_everything_that_can_be_announced(self):
+	def test_only_the_picks_count(self):
 		ids = [self.list_product(price=100.0 + n) for n in range(11)]
-		sold = self.list_product(state="out_of_stock")
-		doc = arrivals_campaign.draft(ids[:8])
-		values = _values(doc)
-		self.assertEqual((values["total"], values["more"], sorted(values["counted"])), (11, 3, ids))
-		other = _values(arrivals_campaign.draft(ids[1:9]))   # not the offered picks: only they count
-		self.assertEqual((other["total"], other["more"], sorted(other["counted"])), (8, 0, ids[1:9]))
-		self.assertNotIn(sold, values["counted"])
+		values = _values(arrivals_campaign.draft(ids[:8]))
+		self.assertEqual((values["total"], values["more"], sorted(values["counted"])), (8, 0, ids[:8]))
 
-	def test_one_to_eight_products_that_wait_and_can_be_announced(self):
+	def test_one_to_eight_products_the_website_can_show(self):
 		ids = [self.list_product() for _ in range(9)]
 		sold = self.list_product(state="out_of_stock")
 		unpublished = self.list_product(state="unpublished")
 		dropship = self.list_product(state="dropship")
-		never_listed = self.site.product()
-		cleared = self.list_product()
-		arrivals.close([str(cleared)], CLEARED)
-		for picks in ([], ids, [sold], [unpublished], [dropship], [never_listed], [cleared], [ids[0], sold], [str(ids[0])], None):
+		gone = product_id()   # not on the website
+		for picks in ([], ids, [sold], [unpublished], [dropship], [gone], [ids[0], sold], [str(ids[0])], [0], None):
 			self.refused(arrivals_campaign.draft, picks)
+		self.assertIn("No longer for sale on the website", self.refused(arrivals_campaign.draft, [ids[0], sold]))
 		self.assertEqual(frappe.db.count(CAMPAIGN, {"content": "new-arrivals"}), 0)
+		never_listed = self.site.product()   # on the website, never reported as listed
+		self.assertEqual(_values(arrivals_campaign.draft([never_listed]))["counted"], [never_listed])
 
-	def test_no_draft_when_nothing_waits(self):
-		self.assertEqual(waiting_ids(), [])
-		self.refused(arrivals_campaign.draft, [self.site.product()])
-
-	def test_a_product_listed_before_the_email_was_switched_on_cannot_be_drafted(self):
+	def test_any_product_whenever_it_was_listed_and_again_after_it_was_featured(self):
 		switched = now_datetime() - 2 * HOUR
 		set_mode(automations.OFF, since=switched - 10 * HOUR)
 		before = self.site.product()
 		events.receive([listing(before, at=switched - HOUR)])
 		set_mode(automations.LIVE, since=switched)
-		after = self.list_product(at=switched + HOUR)
-		self.assertIn("Not in Featured products", self.refused(arrivals_campaign.draft, [before]))
-		self.refused(arrivals_campaign.draft, [before, after])
-		self.assertEqual(_values(arrivals_campaign.draft([after]))["counted"], [after])
+		subscribers(1)
+		first = arrivals_campaign.draft([before])
+		confirm_and_send(first)
+		again = arrivals_campaign.draft([before])
+		self.assertIsNone(_preview(again)["cannot_send"])
+		confirm_and_send(again)
+		self.assertEqual(status_of_campaign(again.name), SENDING)
+		self.assertEqual(frappe.db.get_value(arrivals.ARRIVAL, str(before), ["status", "campaign"]), (SENT, again.name))
 
 	def test_no_draft_while_the_website_does_not_answer_or_answers_in_part(self):
 		pid = self.list_product()
@@ -195,17 +191,15 @@ class TestTheMail(_Arrivals):
 		self.assertNotIn("more new arrival", html)
 		self.assertNotIn("You asked us to tell you", html)
 
-	def test_one_product_is_named_in_the_subject_and_the_rest_are_counted(self):
-		ids = [self.list_product(name=f"Example Rifle No. {n}", price=100.0 + n) for n in range(10)]
+	def test_one_product_is_named_in_the_subject_and_more_are_counted(self):
+		ids = [self.list_product(name=f"Example Rifle No. {n}", price=100.0 + n) for n in range(8)]
 		(email,) = subscribers(1)
-		confirm_and_send(arrivals_campaign.draft(ids[:8]))
+		confirm_and_send(arrivals_campaign.draft(ids))
 		campaigns.tick()
 		(row,) = queue_rows(email)
-		self.assertEqual(subject_of(row.message), "10 new arrivals just hit the floor")
-		self.assertIn("plus 2 more new arrivals on the floor.", html_of(row.message))
+		self.assertEqual(subject_of(row.message), "8 new arrivals just hit the floor")
+		self.assertNotIn("more new arrival", html_of(row.message))
 		self.assertEqual(html_of(row.message).count("utm_term=tile"), 8)
-		for pid in waiting_ids():
-			arrivals.close([str(pid)], CLEARED)
 		only = self.list_product(name="Example Shotgun")
 		other = subscribers(1)[0]
 		confirm_and_send(arrivals_campaign.draft([only]))
@@ -226,11 +220,9 @@ class TestTheMail(_Arrivals):
 
 	def test_left_empty_the_subject_and_headline_are_the_defaults(self):
 		ids = [self.list_product(price=100.0 + n) for n in range(2)]
-		arrivals.check()   # the website's answer, as the page asks for it before the defaults are shown
-		cards = [arrivals.card_of(row) for row in arrivals.waiting()]
-		universe, listed = arrivals_campaign.pick(cards, ids)
-		self.assertEqual(arrivals_campaign.default_subject(universe, listed), "2 new arrivals just hit the floor")
-		self.assertEqual(arrivals_campaign.default_subject(universe[:1], listed[:1]), f"New arrival: {listed[0]['name']}")
+		cards = [self.site.card(pid) for pid in ids]
+		self.assertEqual(arrivals_campaign.default_subject(cards), "2 new arrivals just hit the floor")
+		self.assertEqual(arrivals_campaign.default_subject(cards[:1]), f"New arrival: {cards[0]['name']}")
 		values = _values(arrivals_campaign.draft(ids, subject=" ", headline=""))
 		self.assertEqual((values["subject"], values["headline"]), ("", "Just in."))
 
@@ -285,7 +277,7 @@ class TestWhatKeepsItFromBeingSent(_Arrivals):
 		self.assertIn("is Off", self.send_refused(doc))
 		campaigns.tick()
 		set_mode(automations.LIVE)
-		self.assert_nothing_sent(doc, emails, [pid])
+		self.assert_nothing_sent(doc, emails)
 
 	def test_not_while_marketing_is_switched_off(self):
 		pid = self.list_product()
@@ -295,7 +287,7 @@ class TestWhatKeepsItFromBeingSent(_Arrivals):
 		self.send_refused(doc)
 		campaigns.tick()
 		self.set_single(SETTINGS, "enabled", 1)
-		self.assert_nothing_sent(doc, emails, [pid])
+		self.assert_nothing_sent(doc, emails)
 
 	def test_not_while_bounces_and_complaints_are_not_connected(self):
 		pid = self.list_product()
@@ -303,7 +295,7 @@ class TestWhatKeepsItFromBeingSent(_Arrivals):
 		doc = arrivals_campaign.draft([pid])
 		self.set_single(SETTINGS, "sns_confirmed_topic", "")
 		self.send_refused(doc)
-		self.assert_nothing_sent(doc, emails, [pid])
+		self.assert_nothing_sent(doc, emails)
 
 	def test_not_at_a_later_time(self):
 		pid = self.list_product()
@@ -314,7 +306,7 @@ class TestWhatKeepsItFromBeingSent(_Arrivals):
 		self.assertIn("not at a later time", _preview(doc)["cannot_send"])
 		self.assertIn("not at a later time", self.refused(campaigns.schedule, doc.name, code))
 		self.refused(campaigns.send, doc.name, code)
-		self.assert_nothing_sent(doc, emails, [pid])
+		self.assert_nothing_sent(doc, emails)
 
 	def test_not_when_a_product_was_sold_or_unpublished_since_the_draft(self):
 		for state in ("out_of_stock", "unpublished", "dropship", None):
@@ -327,16 +319,7 @@ class TestWhatKeepsItFromBeingSent(_Arrivals):
 				del self.site.products[lost]   # deleted on the website
 			self.assertIn("No longer for sale on the website: Example Carbine", _preview(doc)["cannot_send"])
 			self.assertIn("No longer for sale", self.send_refused(doc))
-			self.assert_nothing_sent(doc, emails, [keep, lost])
-			arrivals.clear()
-
-	def test_not_when_one_that_is_only_counted_was_sold(self):
-		ids = [self.list_product(price=100.0 + n) for n in range(9)]
-		emails = subscribers(1)
-		doc = arrivals_campaign.draft(ids[:8])
-		self.site.product(ids[8], state="out_of_stock")   # the "plus 1 more"
-		self.assertIn("No longer for sale", self.send_refused(doc))
-		self.assert_nothing_sent(doc, emails, ids)
+			self.assert_nothing_sent(doc, emails)
 
 	def test_not_when_what_the_draft_shows_changed_on_the_website(self):
 		changes = {
@@ -350,8 +333,7 @@ class TestWhatKeepsItFromBeingSent(_Arrivals):
 			doc = arrivals_campaign.draft([pid])
 			self.site.product(pid, **{"name": "Example Carbine", **change})
 			self.assertIn("Changed on the website since this campaign was made: Example Carbine", self.send_refused(doc), what)
-			self.assert_nothing_sent(doc, emails, [pid])
-			arrivals.clear()
+			self.assert_nothing_sent(doc, emails)
 
 	def test_the_mail_says_when_the_coupon_leaves_out_one_of_its_products(self):
 		one, two, other = self.list_product(), self.list_product(), self.list_product()
@@ -377,7 +359,7 @@ class TestWhatKeepsItFromBeingSent(_Arrivals):
 		self.assertIn("WINTER20 has expired", self.send_refused(doc))
 		del self.site.coupons["WINTER20"]
 		self.assertIn("no coupon WINTER20", self.send_refused(doc))
-		self.assert_nothing_sent(doc, emails, [pid])
+		self.assert_nothing_sent(doc, emails)
 
 	def test_not_while_the_website_does_not_answer_or_answers_in_part(self):
 		one, two = self.list_product(), self.list_product()
@@ -396,7 +378,7 @@ class TestWhatKeepsItFromBeingSent(_Arrivals):
 		self.site.tamper = no_picture
 		self.assertIn("The website did not answer", self.send_refused(doc))
 		self.site.tamper = None
-		self.assert_nothing_sent(doc, emails, [one, two])
+		self.assert_nothing_sent(doc, emails)
 		confirm_and_send(doc)   # and once it answers again, the same draft goes
 		self.assertEqual(status_of_campaign(doc.name), SENDING)
 
@@ -406,7 +388,7 @@ class TestWhatKeepsItFromBeingSent(_Arrivals):
 		edits = {
 			"another product's page under this one's name": lambda v: v["cards"][0].update(url=f"{SHOP}/product/p{other}/"),
 			"a price of the store's own": lambda v: v["cards"][0].update(price="$1.00"),
-			"a product that is not in New arrivals": lambda v: (v["cards"][0].update(id=1), v.update(counted=[1])),
+			"a product the website does not have": lambda v: (v["cards"][0].update(id=1), v.update(counted=[1])),
 			"a count that is not the list's": lambda v: v.update(total=40),
 			"no products": lambda v: v.update(cards=[]),
 			"the shop somewhere else": lambda v: v.update(shop_url="https://elsewhere.example.com/"),
@@ -423,7 +405,7 @@ class TestWhatKeepsItFromBeingSent(_Arrivals):
 				frappe.clear_messages()
 			else:
 				self.send_refused(doc)
-			self.assert_nothing_sent(doc, emails, [pid, other])
+			self.assert_nothing_sent(doc, emails)
 		doc = arrivals_campaign.draft([pid])
 		values = _values(doc)
 		values["headline"] = "Fresh on the rack."
@@ -448,27 +430,17 @@ class TestOnce(_Arrivals):
 		for email in emails:
 			self.assertEqual([event.dedupe_key for event in events_of(email, "Sent")], [f"sent:{doc.name}:{email}"])
 
-	def test_two_drafts_of_the_same_products_send_once(self):
+	def test_the_same_products_can_be_featured_by_another_campaign(self):
 		one, two = self.list_product(), self.list_product()
 		emails = subscribers(2)
-		first, second = arrivals_campaign.draft([one, two]), arrivals_campaign.draft([one, two])
-		overlapping = arrivals_campaign.draft([two])
+		first, second = arrivals_campaign.draft([one, two]), arrivals_campaign.draft([two])
 		confirm_and_send(first)
-		for late in (second, overlapping):
-			self.assertIn("Already in another campaign", _preview(late)["cannot_send"])
-			self.assertIn("Already in another campaign", self.send_refused(late))
-			self.assertEqual(status_of_campaign(late.name), DRAFT)
+		self.assertIsNone(_preview(second)["cannot_send"])
+		confirm_and_send(second)
 		campaigns.tick()
-		self.assertEqual([len(queue_rows(email)) for email in emails], [1, 1])
-		self.assertEqual(waiting_ids(), [])
-
-	def test_two_sends_that_both_passed_the_check_do_not_both_take_the_products(self):
-		pid = self.list_product()
-		first, second = arrivals_campaign.draft([pid]), arrivals_campaign.draft([pid])
-		confirm_and_send(first)
-		# The second send's check ran before the first one's products left the list; its turn comes after.
-		self.assertIn("Already in another campaign", self.refused(arrivals_campaign.started, _doc(second.name)))
-		self.assertEqual(frappe.db.get_value(arrivals.ARRIVAL, str(pid), ["status", "campaign"]), (SENT, first.name))
+		self.assertEqual([len(queue_rows(email)) for email in emails], [2, 2])
+		self.assertEqual({pid: last["campaign"] for pid, last in arrivals.featured([one, two]).items()},
+			{one: first.name, two: second.name})
 
 	def test_a_send_that_fails_half_way_goes_on_without_mailing_anyone_twice(self):
 		pid = self.list_product()
@@ -493,29 +465,23 @@ class TestOnce(_Arrivals):
 			with self.assertRaises(RuntimeError):
 				campaigns.send(doc.name, _preview(doc)["confirm"])
 			frappe.db.rollback(save_point="a_request")
-		self.assert_nothing_sent(doc, emails, [pid])
+		self.assert_nothing_sent(doc, emails)
 		confirm_and_send(doc)
 		campaigns.tick()
 		self.assertEqual([len(queue_rows(email)) for email in emails], [1, 1])
 
 
-class TestWhatLeavesTheList(_Arrivals):
+class TestWhatIsRecorded(_Arrivals):
 
-	def test_the_products_shown_leave_with_those_no_longer_for_sale_and_the_rest_wait(self):
-		ids = [self.list_product(price=100.0 + n) for n in range(10)]
+	def test_the_products_shown_are_recorded_as_featured_and_nothing_else(self):
+		ids = [self.list_product(price=100.0 + n) for n in range(3)]
 		sold = self.list_product(state="out_of_stock")
 		subscribers(1)
-		doc = arrivals_campaign.draft(ids[:8])
-		sold_since = self.list_product()   # listed after the draft, sold before the send: never announced
-		self.site.product(sold_since, state="out_of_stock")
-		listed_since = self.list_product()
+		doc = arrivals_campaign.draft(ids[:2])
 		confirm_and_send(doc)
-		self.assertEqual({status_of_arrival(pid) for pid in ids[:8]}, {SENT})
-		self.assertEqual([status_of_arrival(pid) for pid in (sold, sold_since)], [DROPPED, DROPPED])
-		self.assertEqual(waiting_ids(), [ids[8], ids[9], listed_since])
-		self.assertEqual(frappe.db.get_value(arrivals.ARRIVAL, str(ids[0]), "campaign"), doc.name)
-		again = arrivals_campaign.draft([ids[8], ids[9], listed_since])   # the next issue shows them
-		self.assertEqual(sorted(_values(again)["counted"]), [ids[8], ids[9], listed_since])
+		self.assertEqual([status_of_arrival(pid) for pid in (*ids, sold)], [SENT, SENT, WAITING, WAITING])
+		self.assertEqual(featured_ids(), ids[:2])
+		self.assertEqual({last["campaign"] for last in arrivals.featured(ids).values()}, {doc.name})
 
 	def test_a_cancelled_or_paused_campaign_gives_nothing_back(self):
 		pid = self.list_product()
@@ -525,7 +491,6 @@ class TestWhatLeavesTheList(_Arrivals):
 		campaigns.pause(doc.name)
 		campaigns.cancel(doc.name)
 		self.assertEqual(status_of_arrival(pid), SENT)
-		self.assertEqual(waiting_ids(), [])
 
 	def test_a_paused_campaign_is_held_while_the_email_is_not_live(self):
 		pid = self.list_product()
@@ -552,19 +517,17 @@ class TestSentAgain(_Arrivals):
 			"variables": _doc(first.name).variables, "include_tags": first.include_tags, "utm_campaign": first.utm_campaign,
 			"not_opened": first.name, **over}).insert()
 
-	def test_to_who_did_not_open_it_with_nothing_more_leaving_the_list(self):
+	def test_to_who_did_not_open_it_with_nothing_more_recorded(self):
 		pid = self.list_product(name="Example Carbine")
 		emails = subscribers(2)
 		first = arrivals_campaign.draft([pid])
 		confirm_and_send(first)
 		campaigns.tick()
-		waits = self.list_product()
 		again = self._again(first)
 		self.assertEqual((again.content, again.direct_links), ("new-arrivals", 1))
 		confirm_and_send(again)
 		campaigns.tick()
 		self.assertEqual([len(queue_rows(email)) for email in emails], [2, 2])
-		self.assertEqual(waiting_ids(), [waits])
 		self.assertEqual(frappe.db.get_value(arrivals.ARRIVAL, str(pid), "campaign"), first.name)
 
 	def test_again_after_it_was_sent_again(self):
@@ -576,22 +539,18 @@ class TestSentAgain(_Arrivals):
 		again = self._again(first)
 		confirm_and_send(again)
 		campaigns.tick()
-		third = self._again(again)   # the products' rows name the first campaign, not the one sent again
+		third = self._again(again)   # the products' rows name the first campaign, not those sent again
 		confirm_and_send(third)
 		campaigns.tick()
 		self.assertEqual([len(queue_rows(email)) for email in emails], [3, 3])
 		self.assertEqual(frappe.db.get_value(arrivals.ARRIVAL, str(pid), "campaign"), first.name)
 
-	def test_not_when_its_product_was_sold_meanwhile_or_was_never_in_that_campaign(self):
+	def test_not_when_its_product_was_sold_meanwhile(self):
 		pid = self.list_product(name="Example Carbine")
-		other = self.list_product(name="Example Pistol")
 		emails = subscribers(1)
 		first = arrivals_campaign.draft([pid])
 		confirm_and_send(first)
 		campaigns.tick()
-		foreign = _values(arrivals_campaign.draft([other]))
-		swapped = self._again(first, key=f"{first.name}-swapped", variables=frappe.as_json(foreign))
-		self.assertIn("Already in another campaign, or no longer in Featured products: Example Pistol", self.send_refused(swapped))
 		again = self._again(first)
 		self.site.product(pid, state="out_of_stock")
 		self.assertIn("No longer for sale on the website: Example Carbine", self.send_refused(again))
@@ -613,7 +572,7 @@ class TestDryRun(_Arrivals):
 			self.assertTrue(event.dedupe_key.endswith(f":{email}"))
 		self.assertEqual(events_of(unsubscribed, automations.WOULD_SEND), [])
 		self.assertIn("Dry run", self.send_refused(doc))
-		self.assert_nothing_sent(doc, emails, [pid])
+		self.assert_nothing_sent(doc, emails)
 		self.assertEqual([events_of(email, "Sent") for email in emails], [[], []])
 
 	def test_the_same_products_drafted_again_count_nobody_twice(self):
