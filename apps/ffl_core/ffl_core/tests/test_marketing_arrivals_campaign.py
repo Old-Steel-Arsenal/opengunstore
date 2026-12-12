@@ -226,9 +226,11 @@ class TestTheMail(_Arrivals):
 
 	def test_left_empty_the_subject_and_headline_are_the_defaults(self):
 		ids = [self.list_product(price=100.0 + n) for n in range(2)]
+		arrivals.check()   # the website's answer, as the page asks for it before the defaults are shown
 		cards = [arrivals.card_of(row) for row in arrivals.waiting()]
 		universe, listed = arrivals_campaign.pick(cards, ids)
 		self.assertEqual(arrivals_campaign.default_subject(universe, listed), "2 new arrivals just hit the floor")
+		self.assertEqual(arrivals_campaign.default_subject(universe[:1], listed[:1]), f"New arrival: {listed[0]['name']}")
 		values = _values(arrivals_campaign.draft(ids, subject=" ", headline=""))
 		self.assertEqual((values["subject"], values["headline"]), ("", "Just in."))
 
