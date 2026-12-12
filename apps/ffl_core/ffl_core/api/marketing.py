@@ -18,7 +18,7 @@ from frappe.query_builder.functions import Count
 from frappe.utils import escape_html
 
 from ffl_core.marketing import CONTACT, EVENT, REQUEST, enabled
-from ffl_core.marketing import contacts, customers, lists, requests, tags
+from ffl_core.marketing import campaigns, contacts, custom_emails, customers, lists, requests, tags
 from ffl_core.roles import MARKETING_MANAGER_ROLES, MARKETING_ROLES
 
 CONTACT_FIELDS = ("email", "first_name", "last_name", "status", "source", "consent_at", "consent_channel",
@@ -429,6 +429,69 @@ def tag_contacts(contacts: list | str, add: list | str | None = None, remove: li
 		removed.update(tags.remove(name, *remove) if remove else [])
 		added.update(tags.add(name, *add) if add else [])
 	return {"contacts": len(names), "added": {t: added[t] for t in add}, "removed": {t: removed[t] for t in remove}}
+
+
+@frappe.whitelist(methods=["POST"])
+def manage_tag(tag: str, to: str | None = None) -> dict:
+	"""Rename a tag, merge it into another, or delete it, on every marketing contact at once: the tag
+	column's Manage tag.
+
+	With *to*, every contact tagged *tag* is tagged *to* instead (a merge when some contacts have *to*
+	already), and the campaigns not yet sent and the custom automatic emails that name *tag* name *to*.
+	Without *to*, *tag* is taken off every contact; refused while a campaign not yet sent or a custom
+	automatic email names it. The tags the POS reads or writes by name (new-arrivals, back-in-stock,
+	in-store, welcomed) cannot be renamed or deleted; another tag can be merged into one. Nothing is
+	sent. Refused while marketing is switched off.
+
+	Args:
+	    tag: The tag to rename, merge or delete.
+	    to: The tag it becomes. Leave out to delete it.
+
+	Returns:
+	    {"tag": the tag, "to": the tag it became (None when deleted), "contacts": how many contacts had
+	    it, "campaigns": the campaigns that now name *to*, "custom_emails": the custom automatic emails
+	    that now name *to*}.
+	"""
+	frappe.only_for(MARKETING_MANAGER_ROLES)
+	_require_enabled()
+	old = (_tag_list([tag]) or [None])[0]
+	new = (_tag_list([to]) or [None])[0] if to else None
+	if not old:
+		frappe.throw(_("Name the tag."))
+	if old in tags.FIXED:
+		frappe.throw(_("{0} is used by the POS itself and cannot be renamed or deleted.").format(escape_html(old)))
+	if old == new:
+		frappe.throw(_("Choose another name."))
+	if not frappe.db.exists("Tag Link", {"document_type": CONTACT, "tag": old}):
+		frappe.throw(_("No contact has the tag {0}.").format(escape_html(old)), frappe.DoesNotExistError)
+	refs = _tag_references(old)
+	if refs and not new:
+		frappe.throw(_("{0} is used by {1}. Take it off there first.").format(
+			escape_html(old), escape_html(", ".join(label for _doctype, _name, label, _fields in refs))))
+	had = tags.move(old, new)
+	for doctype, name, _label, fields in refs:
+		separator = ", " if doctype == custom_emails.DOCTYPE else ","
+		frappe.db.set_value(doctype, name, {field: separator.join(dict.fromkeys(new if t == old else t for t in values))
+			for field, values in fields.items()}, update_modified=False)
+	return {"tag": old, "to": new, "contacts": len(had),
+		"campaigns": [name for doctype, name, _label, _fields in refs if doctype == campaigns.CAMPAIGN],
+		"custom_emails": [name for doctype, name, _label, _fields in refs if doctype == custom_emails.DOCTYPE]}
+
+
+def _tag_references(tag: str) -> list[tuple[str, str, str, dict[str, list[str]]]]:
+	"""The campaigns not yet sent and the custom automatic emails whose include or exclude tags name
+	*tag*: (doctype, name, label, {field: its tags}) for the fields that name it."""
+	out = []
+	for doctype, filters, label in (
+			(campaigns.CAMPAIGN, {"status": ["not in", [campaigns.DONE, campaigns.CANCELLED]]}, "name"),
+			(custom_emails.DOCTYPE, {}, "label")):
+		for row in frappe.get_all(doctype, filters=filters, fields=["name", label, "include_tags", "exclude_tags"],
+				order_by="creation asc"):
+			fields = {field: campaigns.tag_list(row[field]) for field in ("include_tags", "exclude_tags")}
+			fields = {field: values for field, values in fields.items() if tag in values}
+			if fields:
+				out.append((doctype, row.name, row[label], fields))
+	return out
 
 
 def _unsubscribe_many(names: list[str], reason: str | None) -> int:

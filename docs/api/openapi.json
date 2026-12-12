@@ -14556,13 +14556,68 @@
         ]
       }
     },
+    "/api/method/ffl_core.api.marketing.manage_tag": {
+      "post": {
+        "tags": [
+          "ffl_core"
+        ],
+        "summary": "Rename a tag, merge it into another, or delete it, on every marketing contact at once: the tag",
+        "description": "column's Manage tag.\n\nWith *to*, every contact tagged *tag* is tagged *to* instead (a merge when some contacts have *to*\nalready), and the campaigns not yet sent and the custom automatic emails that name *tag* name *to*.\nWithout *to*, *tag* is taken off every contact; refused while a campaign not yet sent or a custom\nautomatic email names it. The tags the POS reads or writes by name (new-arrivals, back-in-stock,\nin-store, welcomed) cannot be renamed or deleted; another tag can be merged into one. Nothing is\nsent. Refused while marketing is switched off.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing.py:435`",
+        "operationId": "ffl_core.api.marketing.manage_tag",
+        "responses": {
+          "200": {
+            "description": "{\"tag\": the tag, \"to\": the tag it became (None when deleted), \"contacts\": how many contacts had it, \"campaigns\": the campaigns that now name *to*, \"custom_emails\": the custom automatic emails that now name *to*}.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/FrappeError"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "tag": {
+                    "type": "string",
+                    "description": "The tag to rename, merge or delete."
+                  },
+                  "to": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "The tag it becomes. Leave out to delete it."
+                  }
+                },
+                "required": [
+                  "tag"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/method/ffl_core.api.marketing.overview": {
       "get": {
         "tags": [
           "ffl_core"
         ],
         "summary": "The marketing list at a glance. Refused while marketing is switched off.",
-        "description": "**Auth (derived from code):** Requires read permission on Marketing Contact (Frappe DocType permission check).\n\nSource: `apps/ffl_core/ffl_core/api/marketing.py:467`",
+        "description": "**Auth (derived from code):** Requires read permission on Marketing Contact (Frappe DocType permission check).\n\nSource: `apps/ffl_core/ffl_core/api/marketing.py:530`",
         "operationId": "ffl_core.api.marketing.overview",
         "responses": {
           "200": {
@@ -14949,7 +15004,7 @@
           "ffl_core"
         ],
         "summary": "Stop marketing email to several contacts at once, the contact list's Unsubscribe.",
-        "description": "Each becomes Unsubscribed, with who did it and the reason on its log; one already Unsubscribed,\nBounced or Complained is left as it is. All or nothing: a contact that is not on file refuses the\nwhole call.\n\n**Auth (derived from code):** Roles: Marketing User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing.py:446`",
+        "description": "Each becomes Unsubscribed, with who did it and the reason on its log; one already Unsubscribed,\nBounced or Complained is left as it is. All or nothing: a contact that is not on file refuses the\nwhole call.\n\n**Auth (derived from code):** Roles: Marketing User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing.py:509`",
         "operationId": "ffl_core.api.marketing.unsubscribe_contacts",
         "responses": {
           "200": {

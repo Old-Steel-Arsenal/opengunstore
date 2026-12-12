@@ -229,7 +229,7 @@ class TestDeskFiles(MarketingTestCase):
 
 	def test_the_list_filters_tags_through_the_exact_endpoints_never_a_like(self):
 		script = self._file("Marketing Contact", "_list.js")
-		for method in ("tag_counts", "tagged", "tag_contacts", "unsubscribe_contacts"):
+		for method in ("tag_counts", "tagged", "tag_contacts", "manage_tag", "unsubscribe_contacts"):
 			self.assertIn(f"{method}'", script)
 		self.assertNotIn("'like'", script, "a LIKE on _user_tags finds gun inside gunsmith")
 
