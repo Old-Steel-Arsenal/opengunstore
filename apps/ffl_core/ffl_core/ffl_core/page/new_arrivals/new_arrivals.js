@@ -9,6 +9,7 @@
 // The functions below are a PURE KERNEL (no DOM, no frappe, no __()), unit-tested under Node in
 // tests/js/new_arrivals.test.js. The `narr` prefix keeps them clear of the other desk pages.
 
+const NARR_TEXTS = { title: 'Name', subject: 'Subject', headline: 'Headline' };
 const NARR_CHIPS = { out_of_stock: 'Sold', unpublished: 'Unpublished', dropship: 'Drop-ship', missing: 'Deleted' };
 
 function narrEsc(text) {
@@ -65,7 +66,7 @@ function narrTime(text) {
 
 if (typeof frappe !== 'undefined') {
 	frappe.pages['new-arrivals'].on_page_load = function (wrapper) {
-		const page = frappe.ui.make_app_page({ parent: wrapper, title: __('New arrivals'), single_column: true });
+		const page = frappe.ui.make_app_page({ parent: wrapper, title: __('Featured products'), single_column: true });
 		$('<style>').text(`
 			.narr { padding: 0 15px 32px 17px; container-type: inline-size; }
 			.narr-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; margin: 4px 0 14px; }
@@ -97,7 +98,8 @@ if (typeof frappe !== 'undefined') {
 		`).appendTo(page.body);
 		const $body = $('<div class="narr"></div>').appendTo(page.body);
 		// mine: the picks once staff changed them (null: whatever the server offers); picked: what is ticked now.
-		const state = { view: null, mine: null, picked: [], coupon: '', people: null, loads: 0 };
+		// title, subject, headline: as staff typed them (empty: the defaults the recipients call names).
+		const state = { view: null, mine: null, picked: [], coupon: '', title: '', subject: '', headline: '', people: null, loads: 0 };
 		page.set_secondary_action(__('Refresh'), () => load());
 
 		function load() {
@@ -173,7 +175,8 @@ if (typeof frappe !== 'undefined') {
 			const v = state.view;
 			const $side = $body.find('.narr-side');
 			if (!$side.length) return;
-			const typing = $side.find('.narr-coupon').is(':focus');
+			const focused = $side.find('input:focus')[0];
+			const typing = focused && { id: focused.id, at: focused.selectionStart };
 			const people = state.people;
 			const models = people && people.models.length ? `
 				<div><label>${narrEsc(__('Model alert version'))}</label>
@@ -189,10 +192,16 @@ if (typeof frappe !== 'undefined') {
 						${v.coupon_error ? 'aria-invalid="true" aria-describedby="narr-coupon-error"' : ''}>
 					${v.coupon_error ? `<div class="narr-error" id="narr-coupon-error">${narrEsc(v.coupon_error)}</div>` : ''}
 					${v.coupon ? `<div class="text-muted">${narrEsc([v.coupon.label, v.coupon.expires && __('Expires {0}', [v.coupon.expires])].filter(Boolean).join(' · '))}</div>` : ''}</div>
+				${['title', 'subject', 'headline'].map((field) => `<div><label for="narr-${field}">${narrEsc(__(NARR_TEXTS[field]))}</label>
+					<input id="narr-${field}" class="form-control narr-text" data-field="${field}" type="text" autocomplete="off"
+						value="${narrEsc(state[field])}" placeholder="${narrEsc(people && people.defaults ? people.defaults[field] : '')}"></div>`).join('')}
 				${models}
 				<button class="btn btn-primary narr-create" ${narrCanCreate(v, state.picked) ? '' : 'disabled'}>${narrEsc(__('Create campaign'))}</button>
 				${v.can_clear ? `<button class="btn btn-default narr-clear">${narrEsc(__('Clear all {0}', [v.products.length]))}</button>` : ''}`);
-			if (typing) $side.find('.narr-coupon').trigger('focus');
+			if (typing) {
+				const el = $side.find('#' + typing.id)[0];
+				if (el) { el.focus(); if (typing.at != null) el.setSelectionRange(typing.at, typing.at); }
+			}
 		}
 
 		$body.on('change', '.narr-card input', function () {
@@ -206,6 +215,9 @@ if (typeof frappe !== 'undefined') {
 			state.coupon = this.value.trim();
 			load();
 		});
+		$body.on('input', '.narr-text', function () {
+			state[this.dataset.field] = this.value;
+		});
 		$body.on('click', '.narr-people', (e) => {
 			e.preventDefault();
 			frappe.set_route('List', 'Marketing Contact', { status: 'Subscribed', _user_tags: ['like', '%new-arrivals%'] });
@@ -213,16 +225,18 @@ if (typeof frappe !== 'undefined') {
 		$body.on('click', '.narr-create', () => {
 			frappe.call({
 				method: 'ffl_core.api.marketing_arrivals.create_campaign',
-				args: { product_ids: JSON.stringify(state.picked), coupon: state.coupon },
+				args: { product_ids: JSON.stringify(state.picked), coupon: state.coupon,
+					title: state.title.trim(), subject: state.subject.trim(), headline: state.headline.trim() },
 				freeze: true,
 			}).then((r) => {
 				state.mine = null;
+				state.title = state.subject = state.headline = '';
 				frappe.set_route('Form', 'Marketing Campaign', r.message.campaign);
 			});
 		});
 		$body.on('click', '.narr-clear', () => {
 			const n = state.view.products.length;
-			frappe.confirm(__('Clear all {0} from New arrivals? They stay on the website.', [n]), () => {
+			frappe.confirm(__('Clear all {0} from Featured products? They stay on the website.', [n]), () => {
 				frappe.call({ method: 'ffl_core.api.marketing_arrivals.clear', freeze: true }).then(() => {
 					state.mine = null;
 					load();

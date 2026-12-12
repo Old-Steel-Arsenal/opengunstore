@@ -7,7 +7,7 @@
 	var API = 'ffl_core.api.marketing_campaigns.';
 	var MANAGER_ROLES = ['Sales Manager', 'System Manager'];
 	var ALWAYS = ['contact.first_name', 'contact.last_name', 'contact.email', 'brand.name', 'track(url)'];
-	var PHONE = 375;
+	var PHONE = 390;   // a common phone's width in CSS pixels
 	var DESKTOP = 640;   // the email shell's 600px column and its 16px side padding
 	var WAIT = 500;   // ms of quiet typing before the preview is drawn again
 	var esc = function (value) { return frappe.utils.escape_html(String(value == null ? '' : value)); };
@@ -71,12 +71,15 @@
 			var on = $(this).attr('data-width') === width;
 			$(this).toggleClass('btn-primary', on).toggleClass('btn-default', !on).attr('aria-pressed', on ? 'true' : 'false');
 		});
-		$w.find('.mkt-frame').css('width', width + 'px');
+		var $frame = $w.find('.mkt-frame').css('width', width + 'px');
+		if ($frame.length) fitFrame($frame);   // taller at a narrower width: no scrollbar eating into it
 	}
 
 	function fitFrame($frame) {
 		var doc = $frame[0].contentDocument;
-		if (doc && doc.body) $frame.css('height', Math.max(400, doc.documentElement.scrollHeight + 8) + 'px');
+		if (!doc || !doc.body) return;
+		$frame.css('height', '400px');   // measured from the floor, or a wider width could never shrink it
+		$frame.css('height', Math.max(400, doc.documentElement.scrollHeight + 8) + 'px');
 	}
 
 	function preview(frm) {
