@@ -65,7 +65,7 @@ function narrTime(text) {
 
 if (typeof frappe !== 'undefined') {
 	frappe.pages['new-arrivals'].on_page_load = function (wrapper) {
-		const page = frappe.ui.make_app_page({ parent: wrapper, title: __('New arrivals'), single_column: true });
+		const page = frappe.ui.make_app_page({ parent: wrapper, title: __('Featured products'), single_column: true });
 		$('<style>').text(`
 			.narr { padding: 0 15px 32px 17px; container-type: inline-size; }
 			.narr-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; margin: 4px 0 14px; }
@@ -222,7 +222,7 @@ if (typeof frappe !== 'undefined') {
 		});
 		$body.on('click', '.narr-clear', () => {
 			const n = state.view.products.length;
-			frappe.confirm(__('Clear all {0} from New arrivals? They stay on the website.', [n]), () => {
+			frappe.confirm(__('Clear all {0} from Featured products? They stay on the website.', [n]), () => {
 				frappe.call({ method: 'ffl_core.api.marketing_arrivals.clear', freeze: true }).then(() => {
 					state.mine = null;
 					load();

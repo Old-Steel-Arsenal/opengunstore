@@ -92,7 +92,7 @@ BODY = """<table role="presentation" width="100%" cellpadding="0" cellspacing="0
 </table>"""
 
 automation = automations.register(automations.Automation(
-	key=KEY, label="New arrivals", template=KEY, category=mailer.MARKETING,
+	key=KEY, label="Featured products", template=KEY, category=mailer.MARKETING,
 	default=templating.Stored(
 		subject=("{% if alert %}{{ alert.subject }}{% elif total == 1 %}New arrival: {{ cards[0].name }}"
 			"{% else %}{{ total }} new arrivals just hit the floor{% endif %}"),
@@ -186,7 +186,7 @@ def draft(product_ids: list[int], coupon: str = ""):
 		frappe.throw(off_reason(mode), title=_("Not created"))
 	wanted = list(dict.fromkeys(product_ids or []))
 	if not wanted or len(wanted) > MAX_LISTED or any(type(pid) is not int for pid in wanted):
-		frappe.throw(_("Choose 1 to {0} products from New arrivals.").format(MAX_LISTED), title=_("Not created"))
+		frappe.throw(_("Choose 1 to {0} products from Featured products.").format(MAX_LISTED), title=_("Not created"))
 	try:
 		answer = arrivals.check(coupon)
 	except arrivals.WebsiteError:
@@ -197,13 +197,13 @@ def draft(product_ids: list[int], coupon: str = ""):
 	universe, listed = pick(cards, wanted)
 	gone = sorted(set(wanted) - {card["id"] for card in listed})
 	if gone:
-		frappe.throw(_("Not in New arrivals, or no longer for sale on the website: {0}.").format(
+		frappe.throw(_("Not in Featured products, or no longer for sale on the website: {0}.").format(
 			frappe.utils.escape_html(names(gone))), title=_("Not created"))
 	values = values_of(universe, listed, answer)
 	templating.check(templating.stored(automation.template), values)
 	today = now_datetime()
 	doc = frappe.get_doc({"doctype": campaigns.CAMPAIGN, "key": free_key(today),
-		"title": _("New arrivals {0}").format(f"{today:%b} {today.day}"), "template": automation.template,
+		"title": _("Featured products {0}").format(f"{today:%b} {today.day}"), "template": automation.template,
 		"variables": frappe.as_json(values), "include_tags": tags.NEW_ARRIVALS, "utm_campaign": f"{KEY}-{today:%Y%m%d}"})
 	doc.flags.origin = {"content": KEY, "direct_links": 1}
 	doc.insert()
@@ -233,8 +233,8 @@ def off_reason(mode: str) -> str | None:
 	if mode == automations.LIVE:
 		return None
 	if mode == automations.DRY_RUN:
-		return _("New arrivals is in Dry run: nothing is sent (Marketing Settings › Automatic emails).")
-	return _("New arrivals is Off (Marketing Settings › Automatic emails).")
+		return _("Featured products is in Dry run: nothing is sent (Marketing Settings › Automatic emails).")
+	return _("Featured products is Off (Marketing Settings › Automatic emails).")
 
 
 def names(product_ids) -> str:
@@ -318,15 +318,15 @@ def problem(doc) -> str | None:
 	if doc.status in (campaigns.DONE, campaigns.CANCELLED):
 		return None
 	if doc.status == campaigns.DRAFT and doc.scheduled_at:
-		return _("A new arrivals campaign is sent now, not at a later time: what it shows is checked with the "
+		return _("A Featured products campaign is sent now, not at a later time: what it shows is checked with the "
 			"website as it is sent. Clear the send time.")
 	off = off_reason(automations.active_mode(KEY))
 	if off or doc.status != campaigns.DRAFT:
 		return off
-	again = _("Create the campaign again from New arrivals.")
+	again = _("Create the campaign again from Featured products.")
 	content = shown(doc)
 	if content is None:
-		return _("This campaign does not show products from New arrivals.") + " " + again
+		return _("This campaign does not show products from Featured products.") + " " + again
 	cards, counted = content
 	ids = [card["id"] for card in cards]
 	asked = counted
@@ -340,7 +340,7 @@ def problem(doc) -> str | None:
 		left = [pid for pid in counted if pid not in waiting]
 		asked = list(dict.fromkeys([*counted, *waiting]))   # the others too: started() drops those no longer for sale
 	if left:
-		return _("Already in another campaign, or no longer in New arrivals: {0}.").format(names(left)) + " " + again
+		return _("Already in another campaign, or no longer in Featured products: {0}.").format(names(left)) + " " + again
 	values = templating.variables(doc.variables)
 	coupon = values.get("coupon") if isinstance(values.get("coupon"), dict) else None
 	try:
@@ -395,7 +395,7 @@ def started(doc) -> None:
 	ids = [card["id"] for card in cards]
 	taken = [pid for pid in counted if pid not in rows]
 	if not ids or taken:
-		frappe.throw(_("Already in another campaign, or no longer in New arrivals: {0}.").format(
+		frappe.throw(_("Already in another campaign, or no longer in Featured products: {0}.").format(
 			frappe.utils.escape_html(names(taken))), title=_("Not sent"))
 	arrivals.close([rows[pid].name for pid in ids], arrivals.SENT, doc.name)
 	answer = doc.flags.get("arrivals_answer")

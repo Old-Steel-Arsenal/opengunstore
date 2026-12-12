@@ -177,7 +177,7 @@
 			var cards = json(frm.doc.variables).cards;
 			if (frm.doc.content === 'new-arrivals' && Array.isArray(cards)) {
 				$w.html('<div class="mkt-from"><a href="/app/new-arrivals"></a></div>');
-				$w.find('a').text(cards.length === 1 ? __('1 item from New arrivals') : __('{0} items from New arrivals', [cards.length]));
+				$w.find('a').text(cards.length === 1 ? __('1 item from Featured products') : __('{0} items from Featured products', [cards.length]));
 			}
 			return Promise.resolve();
 		}

@@ -119,7 +119,7 @@ class TestDraft(_Arrivals):
 		events.receive([listing(before, at=switched - HOUR)])
 		set_mode(automations.LIVE, since=switched)
 		after = self.list_product(at=switched + HOUR)
-		self.assertIn("Not in New arrivals", self.refused(arrivals_campaign.draft, [before]))
+		self.assertIn("Not in Featured products", self.refused(arrivals_campaign.draft, [before]))
 		self.refused(arrivals_campaign.draft, [before, after])
 		self.assertEqual(_values(arrivals_campaign.draft([after]))["counted"], [after])
 
@@ -565,7 +565,7 @@ class TestSentAgain(_Arrivals):
 		campaigns.tick()
 		foreign = _values(arrivals_campaign.draft([other]))
 		swapped = self._again(first, key=f"{first.name}-swapped", variables=frappe.as_json(foreign))
-		self.assertIn("Already in another campaign, or no longer in New arrivals: Example Pistol", self.send_refused(swapped))
+		self.assertIn("Already in another campaign, or no longer in Featured products: Example Pistol", self.send_refused(swapped))
 		again = self._again(first)
 		self.site.product(pid, state="out_of_stock")
 		self.assertIn("No longer for sale on the website: Example Carbine", self.send_refused(again))
@@ -619,7 +619,7 @@ class TestInstalled(_Arrivals):
 	def test_the_email_is_registered_off_and_its_template_passes_the_checks(self):
 		frappe.db.delete(automations.ROW, {"parent": SETTINGS, "key": arrivals.KEY})
 		row = next(row for row in automations.summary() if row["key"] == "new-arrivals")
-		self.assertEqual((row["label"], row["template"], row["mode"]), ("New arrivals", "new-arrivals", automations.OFF))
+		self.assertEqual((row["label"], row["template"], row["mode"]), ("Featured products", "new-arrivals", automations.OFF))
 		self.assertEqual(automations.active_mode("new-arrivals"), automations.OFF)
 		from ffl_core.marketing import templating
 

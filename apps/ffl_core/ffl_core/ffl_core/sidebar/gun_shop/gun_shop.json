@@ -347,7 +347,7 @@
    "open_in_new_tab": 0,
    "show_arrow": 0,
    "type": "Link",
-   "label": "New arrivals",
+   "label": "Featured products",
    "link_type": "Page",
    "link_to": "new-arrivals"
   },
@@ -679,7 +679,7 @@
    "icon": "settings"
   }
  ],
- "modified": "2026-12-09 20:00:00.000000",
+ "modified": "2026-12-12 17:00:00.000000",
  "modified_by": "Administrator",
  "module": "FFL Core",
  "name": "Gun Shop",
