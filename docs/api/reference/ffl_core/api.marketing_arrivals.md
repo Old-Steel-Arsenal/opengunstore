@@ -18,7 +18,7 @@ only be sent now, not scheduled. Sending it (``marketing_campaigns.campaign_send
 a product was sold, unpublished or changed since, or the website does not answer; a sent campaign
 records its products as featured (a product can be featured again later). Refused while the
 Featured products email is Off, when the website does not answer or refuses the coupon, and when a
-product cannot be shown (sold, unpublished, drop-ship, deleted). While the email is in Dry run the
+product cannot be shown (sold, unpublished, deleted, or drop-ship unless dropship is true). While the email is in Dry run the
 draft is made, cannot be sent, and a would send event is logged for everyone it would reach.
 
 | arg | type | required | default | description |
@@ -28,10 +28,11 @@ draft is made, cannot be sent, and a would send event is logged for everyone it 
 | `title` | string \| null | no | `None` | The campaign's name, or empty for ``New arrivals <date>``. |
 | `subject` | string \| null | no | `None` | The mail's subject, or empty for the template's own. |
 | `headline` | string \| null | no | `None` | The headline at the top of the mail, or empty for "Just in.". |
+| `dropship` | bool | int | str | no | `None` | True when drop-ship listings may be among the products. |
 
 **Returns:** {campaign: the new campaign's key, status: "Draft", mode: Dry run or Live}.
 
-<sub>`apps/ffl_core/ffl_core/api/marketing_arrivals.py:136`</sub>
+<sub>`apps/ffl_core/ffl_core/api/marketing_arrivals.py:143`</sub>
 
 ## `overview`
 
@@ -42,7 +43,8 @@ draft is made, cannot be sent, and a would send event is logged for everyone it 
 The Featured products page: what the website can feature, as it shows each product right now.
 
 Asks the website for one page of its products that a featured-products email could show
-(published, not sold out, not a drop-ship listing), newest first, or those a search finds, and
+(published, not sold out, not a drop-ship listing unless asked), newest first, or those a search
+finds, and
 about the coupon when one is named. Changes nothing but the POS's copy of what the website
 answered, and sends nothing. While the email is Off (Marketing Settings › Automatic emails) the
 website is not asked and products is empty.
@@ -52,10 +54,11 @@ website is not asked and products is empty.
 | `query` | string \| null | no | `None` | Words of a product's name, or its SKU; empty for every product. |
 | `page` | int | str | no | `None` | Which page of the results, from 1 (24 a page). |
 | `coupon` | string \| null | no | `None` | A coupon code of the website to feature in the email, or empty. |
+| `dropship` | bool | int | str | no | `None` | True to list drop-ship listings too (off by default). |
 
 **Returns:** {mode: Off, Dry run or Live; products: [{id, name, price_label, image, url, models, featured_at, featured_in, no_coupon}, ...] where name and price_label are as the website shows them (price_label is the store's MAP text when the price is hidden), models the names of its model pages, featured_at / featured_in when and by which campaign it was last featured (null when never), and no_coupon true when the coupon does not apply to it; more: whether there is a next page; max: the most products one email shows; answered: false when the website did not answer (website_error says why); coupon: {code, label, minimum, expires} as the email would print it, or null; coupon_error: why the website refused the coupon, or null; cannot_send: why a campaign could not be sent right now (marketing mail not set up, bounces and complaints not connected, the email not Live), or null; can_create: whether create_campaign may be called}.
 
-<sub>`apps/ffl_core/ffl_core/api/marketing_arrivals.py:53`</sub>
+<sub>`apps/ffl_core/ffl_core/api/marketing_arrivals.py:57`</sub>
 
 ## `recipients`
 
@@ -74,4 +77,4 @@ not asked again.
 
 **Returns:** {recipients: everyone who would get one mail; list: the subscribed contacts tagged new-arrivals; alert_version: how many of the recipients would get the model alert version instead of the usual one; alert_only: how many of those are not on the list; models: [{model_key, label, people}, ...] the models among the products that someone watches, by name; defaults: {title, subject, headline} what ``create_campaign`` uses for each left empty}.
 
-<sub>`apps/ffl_core/ffl_core/api/marketing_arrivals.py:107`</sub>
+<sub>`apps/ffl_core/ffl_core/api/marketing_arrivals.py:114`</sub>

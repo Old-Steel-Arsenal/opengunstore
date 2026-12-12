@@ -2,8 +2,8 @@
 of when each was last featured.
 
 **What can be featured** (:func:`browse`). Whatever the website says a featured-products email could
-show: published, not sold out, not a drop-ship listing (its ``digest-search`` route, newest first,
-searchable by name or SKU), each as the website's card says it may be shown (:func:`fetch_cards`).
+show: published, not sold out, not a drop-ship listing unless staff ask for those too (its
+``digest-search`` route, newest first, searchable by name or SKU), each as the website's card says it may be shown (:func:`fetch_cards`).
 Any of them can be featured, as often as staff like.
 
 **The record** (Marketing New Arrival, one row per website product). A row is written for every product
@@ -132,20 +132,21 @@ def on_file(product_ids) -> list[dict]:
 # ── the website ───────────────────────────────────────────────────────────────────────────────────────
 
 
-def browse(query: str = "", page: int = 1, coupon: str = "") -> dict:
+def browse(query: str = "", page: int = 1, coupon: str = "", dropship: bool = False) -> dict:
 	"""The products the website says a featured-products email could show, newest first: page *page*
-	of them, only those *query* finds when there is one (name or SKU). Returns ``{"cards": [...],
+	of them, only those *query* finds when there is one (name or SKU), drop-ship listings too when
+	*dropship*. Returns ``{"cards": [...],
 	"more": bool, "coupon": ...}``: the listable cards, kept on file (:func:`remember`), whether there
 	is a next page, and *coupon* as the website knows it (:func:`fetch_cards`). Raises
 	:class:`WebsiteError` or :class:`CouponError`."""
-	answer = _ask(SEARCH, {"q": plain_text(query, QUERY_CAP), "page": int(page)})
+	answer = _ask(SEARCH, {"q": plain_text(query, QUERY_CAP), "page": int(page), **({"dropship": 1} if dropship else {})})
 	try:
 		ids, more = list(answer["ids"]), answer["more"]
 		if type(more) is not bool or any(type(pid) is not int or pid <= 0 for pid in ids):
 			raise ValueError("ids")
 	except (KeyError, TypeError, ValueError) as error:
 		raise WebsiteError(f"incomplete answer: {type(error).__name__}") from error
-	found = fetch_cards(ids, coupon) if ids else {"cards": {}, "coupon": None}
+	found = fetch_cards(ids, coupon, dropship) if ids else {"cards": {}, "coupon": None}
 	cards = [found["cards"][pid] for pid in dict.fromkeys(ids) if found["cards"][pid]["state"] == LISTABLE]
 	remember(cards)
 	return {"cards": cards, "more": more, "coupon": found["coupon"]}
@@ -173,8 +174,9 @@ def card_of(row) -> dict:
 
 
 # lazy: the website client's own timeout and retries (up to 30 s a try); upgrade path: a shorter one here.
-def fetch_cards(ids: list[int], coupon: str = "") -> dict:
-	"""The website's cards for the products *ids*, and *coupon* as the website knows it.
+def fetch_cards(ids: list[int], coupon: str = "", dropship: bool = False) -> dict:
+	"""The website's cards for the products *ids*, and *coupon* as the website knows it. With
+	*dropship* a drop-ship listing that is otherwise for sale is ``listable``.
 
 	Returns ``{"shop_url", "cards": {id: card}, "coupon": {...} or None}``. A card is ``{"id",
 	"state"}`` plus, when its state is ``listable``, ``name``, ``url``, ``image``, ``price_label``
@@ -192,7 +194,8 @@ def fetch_cards(ids: list[int], coupon: str = "") -> dict:
 	excluded: list[int] = []
 	for start in range(0, len(ids), MAX_IDS):
 		chunk = ids[start:start + MAX_IDS]
-		answer = _ask(ROUTE, {"ids": ",".join(str(i) for i in chunk), **({"coupon": coupon} if coupon else {})})
+		answer = _ask(ROUTE, {"ids": ",".join(str(i) for i in chunk), **({"coupon": coupon} if coupon else {}),
+			**({"dropship": 1} if dropship else {})})
 		try:
 			out["shop_url"] = _web(answer["shop_url"])
 			found = {card["id"]: _card(card) for card in answer["cards"]}

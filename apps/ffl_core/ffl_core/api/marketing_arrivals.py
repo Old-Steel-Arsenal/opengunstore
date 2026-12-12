@@ -39,6 +39,10 @@ def _product(card: dict, featured: dict, coupon: dict | None) -> dict:
 		"no_coupon": bool(coupon and card["id"] in coupon["excluded_ids"])}
 
 
+def _yes(value) -> bool:
+	return value is True or value == 1 or str(value).lower() in ("1", "true")
+
+
 def _page(value) -> int:
 	try:
 		page = 1 if value in (None, "") else int(value)
@@ -50,11 +54,13 @@ def _page(value) -> int:
 
 
 @frappe.whitelist(methods=["GET"])
-def overview(query: str | None = None, page: int | str | None = None, coupon: str | None = None) -> dict:
+def overview(query: str | None = None, page: int | str | None = None, coupon: str | None = None,
+		dropship: bool | int | str | None = None) -> dict:
 	"""The Featured products page: what the website can feature, as it shows each product right now.
 
 	Asks the website for one page of its products that a featured-products email could show
-	(published, not sold out, not a drop-ship listing), newest first, or those a search finds, and
+	(published, not sold out, not a drop-ship listing unless asked), newest first, or those a search
+	finds, and
 	about the coupon when one is named. Changes nothing but the POS's copy of what the website
 	answered, and sends nothing. While the email is Off (Marketing Settings › Automatic emails) the
 	website is not asked and products is empty.
@@ -63,6 +69,7 @@ def overview(query: str | None = None, page: int | str | None = None, coupon: st
 	    query: Words of a product's name, or its SKU; empty for every product.
 	    page: Which page of the results, from 1 (24 a page).
 	    coupon: A coupon code of the website to feature in the email, or empty.
+	    dropship: True to list drop-ship listings too (off by default).
 
 	Returns:
 	    {mode: Off, Dry run or Live; products: [{id, name, price_label, image, url, models,
@@ -84,10 +91,10 @@ def overview(query: str | None = None, page: int | str | None = None, coupon: st
 	if mode != automations.OFF:
 		try:
 			try:
-				found = arrivals.browse(query or "", page, coupon or "")
+				found = arrivals.browse(query or "", page, coupon or "", _yes(dropship))
 			except arrivals.CouponError as refused:
 				coupon_error = arrivals_campaign.coupon_reason(refused.code, coupon)
-				found = arrivals.browse(query or "", page)
+				found = arrivals.browse(query or "", page, dropship=_yes(dropship))
 		except arrivals.WebsiteError as error:
 			website_error = arrivals_campaign.website_down(error)
 	commit()   # the website's answer is kept, though this is a read (Frappe keeps nothing a GET writes)
@@ -134,7 +141,7 @@ def recipients(product_ids: list | str | None = None) -> dict:
 
 @frappe.whitelist(methods=["POST"])
 def create_campaign(product_ids: list | str, coupon: str | None = None, title: str | None = None,
-		subject: str | None = None, headline: str | None = None) -> dict:
+		subject: str | None = None, headline: str | None = None, dropship: bool | int | str | None = None) -> dict:
 	"""Make a draft Marketing Campaign that features these products. Sends nothing.
 
 	The draft shows each product as the website shows it at this moment (name, picture, the price the
@@ -143,7 +150,7 @@ def create_campaign(product_ids: list | str, coupon: str | None = None, title: s
 	a product was sold, unpublished or changed since, or the website does not answer; a sent campaign
 	records its products as featured (a product can be featured again later). Refused while the
 	Featured products email is Off, when the website does not answer or refuses the coupon, and when a
-	product cannot be shown (sold, unpublished, drop-ship, deleted). While the email is in Dry run the
+	product cannot be shown (sold, unpublished, deleted, or drop-ship unless dropship is true). While the email is in Dry run the
 	draft is made, cannot be sent, and a would send event is logged for everyone it would reach.
 
 	Args:
@@ -152,10 +159,12 @@ def create_campaign(product_ids: list | str, coupon: str | None = None, title: s
 	    title: The campaign's name, or empty for ``New arrivals <date>``.
 	    subject: The mail's subject, or empty for the template's own.
 	    headline: The headline at the top of the mail, or empty for "Just in.".
+	    dropship: True when drop-ship listings may be among the products.
 
 	Returns:
 	    {campaign: the new campaign's key, status: "Draft", mode: Dry run or Live}.
 	"""
 	frappe.only_for(MARKETING_ROLES)
-	doc = arrivals_campaign.draft(_ids(product_ids), coupon or "", title or "", subject or "", headline or "")
+	doc = arrivals_campaign.draft(_ids(product_ids), coupon or "", title or "", subject or "", headline or "",
+		_yes(dropship))
 	return {"campaign": doc.name, "status": doc.status, "mode": automations.active_mode(arrivals.KEY)}

@@ -110,6 +110,21 @@ class TestDraft(_Arrivals):
 		never_listed = self.site.product()   # on the website, never reported as listed
 		self.assertEqual(_values(arrivals_campaign.draft([never_listed]))["counted"], [never_listed])
 
+	def test_a_drop_ship_listing_only_when_staff_include_them_and_the_send_checks_it_so(self):
+		dropship = self.list_product(name="Example Scope", state="dropship")
+		(email,) = subscribers(1)
+		self.assertIn("No longer for sale", self.refused(arrivals_campaign.draft, [dropship]))
+		doc = arrivals_campaign.draft([dropship], dropship=True)
+		self.assertIs(_values(doc)["dropship"], True)
+		self.assertNotIn("dropship", _values(arrivals_campaign.draft([self.list_product()])))
+		self.assertIsNone(_preview(doc)["cannot_send"])
+		self.site.product(dropship, name="Example Scope", state="out_of_stock")
+		self.assertIn("No longer for sale", self.send_refused(doc))
+		self.site.product(dropship, name="Example Scope", state="dropship")
+		confirm_and_send(doc)
+		campaigns.tick()
+		self.assertIn("Example Scope", html_of(queue_rows(email)[0].message))
+
 	def test_any_product_whenever_it_was_listed_and_again_after_it_was_featured(self):
 		switched = now_datetime() - 2 * HOUR
 		set_mode(automations.OFF, since=switched - 10 * HOUR)

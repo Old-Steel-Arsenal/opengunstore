@@ -189,6 +189,14 @@ class TestBrowse(ArrivalsTestCase):
 		self.assertEqual(([card["id"] for card in second["cards"]], second["more"]), (ids[::-1][24:], False))
 		self.assertEqual(first["cards"][0], self.site.card(ids[-1]))
 
+	def test_drop_ship_listings_only_when_asked(self):
+		shop = self.list_product()
+		dropship = self.list_product(state="dropship")
+		self.assertEqual([card["id"] for card in arrivals.browse()["cards"]], [shop])
+		self.assertEqual([card["id"] for card in arrivals.browse(dropship=True)["cards"]], [dropship, shop])
+		self.assertEqual([call.get("dropship") for call in self.site.calls[-2:]], [1, 1])   # the search, then the cards
+		self.assertEqual(arrivals.fetch_cards([dropship])["cards"][dropship]["state"], "dropship")
+
 	def test_a_search_by_name_or_sku(self):
 		carbine = self.list_product(name="Example Carbine", sku="EX-CAR::1")
 		self.list_product(name="Example Pistol", sku="EX-PIS::2")

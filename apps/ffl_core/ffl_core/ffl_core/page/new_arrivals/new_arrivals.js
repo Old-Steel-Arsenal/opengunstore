@@ -53,7 +53,8 @@ if (typeof frappe !== 'undefined') {
 		const page = frappe.ui.make_app_page({ parent: wrapper, title: __('Featured products'), single_column: true });
 		$('<style>').text(`
 			.narr { padding: 0 15px 32px 17px; container-type: inline-size; }
-			.narr.narr-head { padding-bottom: 0; margin: 4px 0 14px; }
+			.narr.narr-head { padding-bottom: 0; margin: 4px 0 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+			.narr-dropship { margin: 0; font-weight: normal; white-space: nowrap; }
 			.narr-search { max-width: 420px; }
 			.narr-bar { border-radius: 8px; padding: 9px 12px; margin-bottom: 12px; background: var(--bg-orange); color: var(--text-on-orange); }
 			.narr-cols { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; }
@@ -84,11 +85,12 @@ if (typeof frappe !== 'undefined') {
 			@container (max-width: 663px) { .narr-side { order: -1; flex-basis: 100%; max-width: none; } }
 		`).appendTo(page.body);
 		const $head = $(`<div class="narr narr-head"><input class="form-control narr-search" type="search" autocomplete="off"
-			aria-label="${narrEsc(__('Search'))}" placeholder="${narrEsc(__('Search'))}"></div>`).appendTo(page.body);
+			aria-label="${narrEsc(__('Search'))}" placeholder="${narrEsc(__('Search'))}">
+			<label class="narr-dropship"><input type="checkbox" class="narr-dropship-box"> ${narrEsc(__('Include drop-ship'))}</label></div>`).appendTo(page.body);
 		const $body = $('<div class="narr"></div>').appendTo(page.body);
 		// products: what the website showed for query, pages 1..page. picked: the products ticked, kept
 		// across searches. title, subject, headline: as staff typed them (empty: the defaults).
-		const state = { view: null, products: [], query: '', page: 1, picked: [], coupon: '',
+		const state = { view: null, products: [], query: '', dropship: false, page: 1, picked: [], coupon: '',
 			title: '', subject: '', headline: '', people: null, loads: 0, counts: 0 };
 		page.set_secondary_action(__('Refresh'), () => load(1));
 
@@ -96,7 +98,7 @@ if (typeof frappe !== 'undefined') {
 			const mine = ++state.loads;
 			return frappe.call({
 				method: 'ffl_core.api.marketing_arrivals.overview', type: 'GET',
-				args: { query: state.query, page: at, coupon: state.coupon },
+				args: { query: state.query, page: at, coupon: state.coupon, dropship: state.dropship ? 1 : 0 },
 				freeze: state.view !== null,
 			}).then((r) => {
 				if (mine !== state.loads) return;
@@ -201,7 +203,8 @@ if (typeof frappe !== 'undefined') {
 		}
 
 		function pick(product) {
-			state.picked = narrToggle(state.picked, product, state.view.max);
+			// a pick remembers whether drop-ship listings were shown, so the draft is asked for the same
+			state.picked = narrToggle(state.picked, { ...product, dropship: state.dropship }, state.view.max);
 			render();
 			count();
 		}
@@ -215,6 +218,10 @@ if (typeof frappe !== 'undefined') {
 				state.query = query;
 				load(1);
 			}, 350);
+		});
+		$head.on('change', '.narr-dropship-box', function () {
+			state.dropship = this.checked;
+			load(1);
 		});
 		$body.on('click', '.narr-more', () => load(state.page + 1));
 		$body.on('change', '.narr-card input', function () {
@@ -241,7 +248,8 @@ if (typeof frappe !== 'undefined') {
 			frappe.call({
 				method: 'ffl_core.api.marketing_arrivals.create_campaign',
 				args: { product_ids: JSON.stringify(state.picked.map((p) => p.id)), coupon: state.coupon,
-					title: state.title.trim(), subject: state.subject.trim(), headline: state.headline.trim() },
+					title: state.title.trim(), subject: state.subject.trim(), headline: state.headline.trim(),
+					dropship: state.picked.some((p) => p.dropship) ? 1 : 0 },
 				freeze: true,
 			}).then((r) => {
 				state.picked = [];

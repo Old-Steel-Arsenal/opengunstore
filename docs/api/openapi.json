@@ -15058,7 +15058,7 @@
           "ffl_core"
         ],
         "summary": "Make a draft Marketing Campaign that features these products. Sends nothing.",
-        "description": "The draft shows each product as the website shows it at this moment (name, picture, the price the\nwebsite may show), cheapest first, goes to the subscribed contacts tagged new-arrivals, and can\nonly be sent now, not scheduled. Sending it (``marketing_campaigns.campaign_send``) is refused when\na product was sold, unpublished or changed since, or the website does not answer; a sent campaign\nrecords its products as featured (a product can be featured again later). Refused while the\nFeatured products email is Off, when the website does not answer or refuses the coupon, and when a\nproduct cannot be shown (sold, unpublished, drop-ship, deleted). While the email is in Dry run the\ndraft is made, cannot be sent, and a would send event is logged for everyone it would reach.\n\n**Auth (derived from code):** Roles: Marketing User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing_arrivals.py:136`",
+        "description": "The draft shows each product as the website shows it at this moment (name, picture, the price the\nwebsite may show), cheapest first, goes to the subscribed contacts tagged new-arrivals, and can\nonly be sent now, not scheduled. Sending it (``marketing_campaigns.campaign_send``) is refused when\na product was sold, unpublished or changed since, or the website does not answer; a sent campaign\nrecords its products as featured (a product can be featured again later). Refused while the\nFeatured products email is Off, when the website does not answer or refuses the coupon, and when a\nproduct cannot be shown (sold, unpublished, deleted, or drop-ship unless dropship is true). While the email is in Dry run the\ndraft is made, cannot be sent, and a would send event is logged for everyone it would reach.\n\n**Auth (derived from code):** Roles: Marketing User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing_arrivals.py:143`",
         "operationId": "ffl_core.api.marketing_arrivals.create_campaign",
         "responses": {
           "200": {
@@ -15116,6 +15116,9 @@
                       "null"
                     ],
                     "description": "The headline at the top of the mail, or empty for \"Just in.\"."
+                  },
+                  "dropship": {
+                    "description": "True when drop-ship listings may be among the products."
                   }
                 },
                 "required": [
@@ -15133,7 +15136,7 @@
           "ffl_core"
         ],
         "summary": "The Featured products page: what the website can feature, as it shows each product right now.",
-        "description": "Asks the website for one page of its products that a featured-products email could show\n(published, not sold out, not a drop-ship listing), newest first, or those a search finds, and\nabout the coupon when one is named. Changes nothing but the POS's copy of what the website\nanswered, and sends nothing. While the email is Off (Marketing Settings › Automatic emails) the\nwebsite is not asked and products is empty.\n\n**Auth (derived from code):** Roles: Marketing User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing_arrivals.py:53`",
+        "description": "Asks the website for one page of its products that a featured-products email could show\n(published, not sold out, not a drop-ship listing unless asked), newest first, or those a search\nfinds, and\nabout the coupon when one is named. Changes nothing but the POS's copy of what the website\nanswered, and sends nothing. While the email is Off (Marketing Settings › Automatic emails) the\nwebsite is not asked and products is empty.\n\n**Auth (derived from code):** Roles: Marketing User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing_arrivals.py:57`",
         "operationId": "ffl_core.api.marketing_arrivals.overview",
         "responses": {
           "200": {
@@ -15188,6 +15191,15 @@
               ]
             },
             "description": "A coupon code of the website to feature in the email, or empty."
+          },
+          {
+            "name": "dropship",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "(bool | int | str)"
+            },
+            "description": "True to list drop-ship listings too (off by default)."
           }
         ]
       }
@@ -15198,7 +15210,7 @@
           "ffl_core"
         ],
         "summary": "Who a featured-products campaign of these products would mail if it were sent now.",
-        "description": "Counted from the website's last answer about the products (``overview`` asks); the website is\nnot asked again.\n\n**Auth (derived from code):** Roles: Marketing User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing_arrivals.py:107`",
+        "description": "Counted from the website's last answer about the products (``overview`` asks); the website is\nnot asked again.\n\n**Auth (derived from code):** Roles: Marketing User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing_arrivals.py:114`",
         "operationId": "ffl_core.api.marketing_arrivals.recipients",
         "responses": {
           "200": {

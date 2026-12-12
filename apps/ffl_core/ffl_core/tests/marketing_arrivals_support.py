@@ -51,11 +51,11 @@ class Website:
 		self.coupons[code.upper()] = {"label": label, "minimum": minimum, "expires_at": expires_at,
 			"excluded": list(excluded), "expired": expired}
 
-	def card(self, pid: int) -> dict:
+	def card(self, pid: int, dropship: bool = False) -> dict:
 		product = self.products.get(pid)
 		if not product:
 			return {"id": pid, "state": "missing"}
-		if product["state"] != arrivals.LISTABLE:
+		if product["state"] != arrivals.LISTABLE and not (dropship and product["state"] == "dropship"):
 			return {"id": pid, "state": product["state"]}
 		price = product["price"]
 		return {"id": pid, "state": arrivals.LISTABLE, "name": product["name"], "url": f"{SHOP}/product/p{pid}/",
@@ -71,7 +71,7 @@ class Website:
 		if self.fail:
 			raise self.fail
 		if path == arrivals.SEARCH:
-			return self.search(params.get("q") or "", params["page"])
+			return self.search(params.get("q") or "", params["page"], bool(params.get("dropship")))
 		ids = list(dict.fromkeys(int(part) for part in params["ids"].split(",")))
 		coupon = None
 		if params.get("coupon"):
@@ -83,15 +83,15 @@ class Website:
 			coupon = {"code": params["coupon"].upper(), "label": known["label"], "minimum": known["minimum"],
 				"expires_at": known["expires_at"],
 				"excluded_ids": [pid for pid in ids if pid in known["excluded"] and self.card(pid)["state"] == arrivals.LISTABLE]}
-		answer = {"shop_url": f"{SHOP}/shop/", "cards": [self.card(pid) for pid in ids], "coupon": coupon}
+		answer = {"shop_url": f"{SHOP}/shop/", "cards": [self.card(pid, bool(params.get("dropship"))) for pid in ids], "coupon": coupon}
 		return self.tamper(answer) if self.tamper else answer
 
 
-	def search(self, q: str, page: int) -> dict:
-		"""What the search route answers: the listable products (not sold out, not drop-ship, published),
-		newest first, those whose name or SKU has *q* when there is one."""
+	def search(self, q: str, page: int, dropship: bool = False) -> dict:
+		"""What the search route answers: the listable products (not sold out, not drop-ship unless
+		*dropship*, published), newest first, those whose name or SKU has *q* when there is one."""
 		found = [pid for pid, product in reversed(self.products.items())
-			if product["state"] == arrivals.LISTABLE and (q.lower() in product["name"].lower() or (q and q.lower() in product["sku"].lower()))]
+			if (product["state"] == arrivals.LISTABLE or (dropship and product["state"] == "dropship")) and (q.lower() in product["name"].lower() or (q and q.lower() in product["sku"].lower()))]
 		start = (page - 1) * self.PER_PAGE
 		answer = {"ids": found[start:start + self.PER_PAGE], "more": len(found) > start + self.PER_PAGE}
 		return self.tamper(answer) if self.tamper else answer

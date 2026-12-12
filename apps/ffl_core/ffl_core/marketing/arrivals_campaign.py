@@ -145,12 +145,13 @@ def deadline(at) -> str:
 	return f"{at:%A, %b} {at.day} at {at.hour % 12 or 12}:{at:%M}{'am' if at.hour < 12 else 'pm'} {at:%Z}"
 
 
-def values_of(listed: list[dict], answer: dict, headline: str = "", subject: str = "") -> dict:
+def values_of(listed: list[dict], answer: dict, headline: str = "", subject: str = "", dropship: bool = False) -> dict:
 	"""The campaign's variables: the cards *listed*, in the order they are shown, with the shop's
 	address and the coupon of *answer*; *headline* and *subject* as staff typed them (empty:
 	:data:`HEADLINE`, and the template's own subject). ``total``/``counted`` are the products shown,
-	``more`` 0 (the template's "plus N more" is for mails made before products could be picked)."""
-	return {"headline": contacts.plain_text(headline, HEADLINE_CAP) or HEADLINE,
+	``more`` 0 (the template's "plus N more" is for mails made before products could be picked);
+	``dropship`` when drop-ship listings may be among them (the send's check asks the website so)."""
+	return {**({"dropship": True} if dropship else {}),"headline": contacts.plain_text(headline, HEADLINE_CAP) or HEADLINE,
 		"subject": contacts.plain_text(subject, templating.SUBJECT_CAP), "cards": [tile(card, slot) for slot, card in enumerate(listed, start=1)],
 		"total": len(listed), "more": 0, "counted": [card["id"] for card in listed],
 		"shop_url": with_utm(answer["shop_url"], {"orderby": "date", "utm_content": CTA}),
@@ -160,11 +161,13 @@ def values_of(listed: list[dict], answer: dict, headline: str = "", subject: str
 # ── making the draft ──────────────────────────────────────────────────────────────────────────────────
 
 
-def draft(product_ids: list[int], coupon: str = "", title: str = "", subject: str = "", headline: str = ""):
+def draft(product_ids: list[int], coupon: str = "", title: str = "", subject: str = "", headline: str = "",
+		dropship: bool = False):
 	"""A draft Marketing Campaign that features *product_ids* (1 to :data:`MAX_LISTED` website
 	products), with *coupon* when one is named. Sends nothing. *title*, *subject* and *headline* are
 	the campaign's name, the mail's subject and its headline as staff typed them; each left empty gets
-	its default (:func:`default_title`, the template's subject, :data:`HEADLINE`).
+	its default (:func:`default_title`, the template's subject, :data:`HEADLINE`). *dropship*: drop-ship
+	listings may be among them.
 
 	The website is asked now, and its answer is what the draft shows, cheapest first; refused when it
 	does not answer whole, when it refuses the coupon, when a product cannot be shown, and while the
@@ -176,7 +179,7 @@ def draft(product_ids: list[int], coupon: str = "", title: str = "", subject: st
 	if not wanted or len(wanted) > MAX_LISTED or any(type(pid) is not int or pid <= 0 for pid in wanted):
 		frappe.throw(_("Choose 1 to {0} products.").format(MAX_LISTED), title=_("Not created"))
 	try:
-		answer = arrivals.fetch_cards(wanted, coupon)
+		answer = arrivals.fetch_cards(wanted, coupon, dropship)
 	except arrivals.WebsiteError as error:
 		frappe.throw(website_down(error), title=_("Not created"))
 	except arrivals.CouponError as refused:
@@ -186,7 +189,7 @@ def draft(product_ids: list[int], coupon: str = "", title: str = "", subject: st
 	if gone:
 		frappe.throw(_("No longer for sale on the website: {0}.").format(frappe.utils.escape_html(names(gone))),
 			title=_("Not created"))
-	values = values_of(arrivals.by_price([answer["cards"][pid] for pid in wanted]), answer, headline, subject)
+	values = values_of(arrivals.by_price([answer["cards"][pid] for pid in wanted]), answer, headline, subject, dropship)
 	templating.check(templating.stored(automation.template), values)
 	today = now_datetime()
 	doc = frappe.get_doc({"doctype": campaigns.CAMPAIGN, "key": free_key(today),
@@ -341,7 +344,7 @@ def problem(doc) -> str | None:
 	values = templating.variables(doc.variables)
 	coupon = values.get("coupon") if isinstance(values.get("coupon"), dict) else None
 	try:
-		answer = arrivals.fetch_cards(counted, (coupon or {}).get("code") or "")
+		answer = arrivals.fetch_cards(counted, (coupon or {}).get("code") or "", values.get("dropship") is True)
 	except arrivals.WebsiteError as error:
 		return website_down(error)
 	except arrivals.CouponError as refused:

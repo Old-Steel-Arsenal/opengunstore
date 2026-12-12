@@ -92,6 +92,15 @@ class TestOverview(ApiCase):
 			with self.assertRaises(frappe.ValidationError):
 				api.overview(page=bad)
 
+	def test_drop_ship_listings_when_asked(self):
+		shop, dropship = self.list_product(), self.list_product(state="dropship")
+		self.assertEqual([p["id"] for p in api.overview()["products"]], [shop])
+		for yes in (1, "1", True, "true"):
+			self.assertEqual([p["id"] for p in api.overview(dropship=yes)["products"]], [dropship, shop])
+		with self.assertRaises(frappe.ValidationError):
+			api.create_campaign([dropship])
+		self.assertEqual(api.create_campaign([dropship], dropship=1)["status"], "Draft")
+
 	def test_a_product_a_campaign_featured_says_when_and_which(self):
 		one, two = self.list_product(), self.list_product()
 		subscribers(1)
