@@ -376,6 +376,23 @@ class TestTheDocument(CampaignTestCase):
 		with self.assertRaises(frappe.ValidationError):
 			doc.save()
 
+	def test_a_named_campaign_is_keyed_from_its_name(self):
+		word = slug("sale")
+		title = f"Holiday {word.upper()}! Sale"
+		first = frappe.get_doc({"doctype": CAMPAIGN, "title": title, "template": make_template().name,
+			"include_tags": slug("tag")}).insert()
+		key = f"holiday-{word}-sale-{now_datetime():%Y%m%d}"
+		self.assertEqual((first.name, first.key, first.title, first.utm_campaign), (key, key, title, key))
+		again = frappe.get_doc({"doctype": CAMPAIGN, "title": title, "template": first.template,
+			"include_tags": first.include_tags}).insert()
+		self.assertEqual(again.name, f"{key}-2")
+		# A key on mail already (an imported campaign) is skipped, as a campaign's own is.
+		email = contact(SUBSCRIBED)
+		log_event(email, SENT, campaign=f"{key}-3", dedupe_key=f"sent:{key}-3:{email}")
+		self.assertEqual(campaigns.free_key(key), f"{key}-4")
+		self.assertEqual(len(campaigns.free_key("x" * 100)), 80)
+		self.assertEqual(make_campaign(key=slug("given")).title[:6], "given-")
+
 	def test_tags_and_variables_are_checked(self):
 		for fields in ({"include_tags": "Not A Tag"}, {"exclude_tags": "ok,BAD"}, {"variables": "[1]"},
 				{"variables": '{"contact": {}}'}, {"utm_campaign": "a b"}):

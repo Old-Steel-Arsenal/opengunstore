@@ -3,11 +3,11 @@
  "allow_rename": 0,
  "autoname": "field:key",
  "creation": "2026-12-09 12:00:00.000000",
- "description": "One send of a marketing email to an audience. Its key is on every event the send leaves.",
+ "description": "One send of a marketing email to an audience. Staff name it; its key, made from the name, is on every event the send leaves.",
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
-  "key",
+  "title",
   "template",
   "content_html",
   "audience_html",
@@ -18,8 +18,9 @@
   "section_results",
   "results_html",
   "section_content",
-  "variables",
+  "key",
   "utm_campaign",
+  "variables",
   "section_audience",
   "all_subscribed",
   "include_tags",
@@ -41,14 +42,13 @@
  ],
  "fields": [
   {
-   "fieldname": "key",
+   "fieldname": "title",
    "fieldtype": "Data",
-   "label": "Key",
+   "label": "Name",
    "reqd": 1,
-   "unique": 1,
-   "set_only_once": 1,
-   "length": 80,
-   "in_list_view": 1
+   "length": 140,
+   "in_list_view": 1,
+   "bold": 1
   },
   {
    "fieldname": "template",
@@ -100,20 +100,31 @@
   {
    "fieldname": "section_content",
    "fieldtype": "Section Break",
-   "label": "Variables",
+   "label": "Advanced",
    "collapsible": 1
+  },
+  {
+   "fieldname": "key",
+   "fieldtype": "Data",
+   "label": "Key",
+   "unique": 1,
+   "set_only_once": 1,
+   "length": 80,
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "utm_campaign",
+   "fieldtype": "Data",
+   "label": "UTM campaign",
+   "length": 80,
+   "no_copy": 1
   },
   {
    "fieldname": "variables",
    "fieldtype": "Code",
    "label": "Variables",
    "options": "JSON"
-  },
-  {
-   "fieldname": "utm_campaign",
-   "fieldtype": "Data",
-   "label": "UTM campaign",
-   "length": 80
   },
   {
    "fieldname": "section_audience",
@@ -245,7 +256,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-10 12:00:00.000000",
+ "modified": "2026-12-11 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "FFL Core",
  "name": "Marketing Campaign",
@@ -280,6 +291,8 @@
  "sort_field": "modified",
  "sort_order": "DESC",
  "states": [],
- "title_field": "key",
- "track_changes": 1
+ "title_field": "title",
+ "track_changes": 1,
+ "show_title_field_in_link": 1,
+ "search_fields": "title"
 }

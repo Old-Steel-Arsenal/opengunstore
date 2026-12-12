@@ -113,3 +113,5 @@ ffl_core.patches.add_price_hub_workspace_entry
 ffl_core.patches.builder_print_formats_off_weasyprint
 # Automatic emails start Off: placeholder rows saved before any code sent them are switched Off.
 ffl_core.patches.marketing_automations_start_off
+# Marketing campaigns made before they had a name are named by their key.
+ffl_core.patches.marketing_campaign_title

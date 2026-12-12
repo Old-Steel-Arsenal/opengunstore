@@ -202,7 +202,8 @@ def draft(product_ids: list[int], coupon: str = ""):
 	values = values_of(universe, listed, answer)
 	templating.check(templating.stored(automation.template), values)
 	today = now_datetime()
-	doc = frappe.get_doc({"doctype": campaigns.CAMPAIGN, "key": free_key(today), "template": automation.template,
+	doc = frappe.get_doc({"doctype": campaigns.CAMPAIGN, "key": free_key(today),
+		"title": _("New arrivals {0}").format(f"{today:%b} {today.day}"), "template": automation.template,
 		"variables": frappe.as_json(values), "include_tags": tags.NEW_ARRIVALS, "utm_campaign": f"{KEY}-{today:%Y%m%d}"})
 	doc.flags.origin = {"content": KEY, "direct_links": 1}
 	doc.insert()
@@ -213,12 +214,7 @@ def draft(product_ids: list[int], coupon: str = ""):
 
 def free_key(today) -> str:
 	"""``new-arrivals-<date>``, or the first ``-2``, ``-3``… that no campaign and no mail has used."""
-	base, n = f"{KEY}-{today:%Y-%m-%d}", 1
-	while True:
-		key = base if n == 1 else f"{base}-{n}"
-		if not frappe.db.exists(campaigns.CAMPAIGN, key) and not frappe.db.exists("Marketing Event", {"campaign": key}):
-			return key
-		n += 1
+	return campaigns.free_key(f"{KEY}-{today:%Y-%m-%d}")
 
 
 def website_down() -> str:

@@ -15,7 +15,6 @@
 	var MANAGER_ROLES = ['Sales Manager', 'System Manager'];
 	var MARKETING_ROLES = ['Marketing User'].concat(MANAGER_ROLES);
 	var POLL = 10000;   // ms between progress reads while a campaign is being sent
-	var KEY_CAP = 80;
 	var SKIP_TEXT = {
 		not_subscribed: 'not subscribed',
 		unsubscribed: 'unsubscribed',
@@ -26,7 +25,6 @@
 		suppressed_before_send: 'Unsubscribed before it went out',
 		dropped_by_queue: 'Dropped by the mail queue',
 	};
-	var SOURCES = { 'sign-up-form': 'Sign-up form', 'pos': 'In store', 'import': 'Import', 'woo': 'Order' };
 	var esc = function (value) { return frappe.utils.escape_html(String(value == null ? '' : value)); };
 	var num = function (n) { return format_number(n || 0, null, 0); };
 
@@ -128,6 +126,7 @@
 			frappe.call({ method: API + 'campaign_preview', type: 'GET', args: { campaign: frm.doc.name }, freeze: true })
 				.then(function (r) {
 					frm.mkt_preview = Object.assign({ counted: frappe.datetime.now_datetime() }, r.message);   // the site's clock, as every other time here
+					frm.mkt_preview_seq = (frm.mkt_preview_seq || 0) + 1;   // a quiet preview still on its way is older
 					drawPreview(frm, r.message);
 					drawButtons(frm);
 					drawBar(frm);
@@ -173,25 +172,26 @@
 	// items, say) is edited in Variables.
 	function drawContent(frm) {
 		var $w = frm.get_field('content_html').$wrapper.empty();
-		if (frm.doc.status !== 'Draft' || !frm.doc.template) return;
+		if (frm.doc.status !== 'Draft' || !frm.doc.template) return Promise.resolve();
 		if (frm.doc.content) {   // made from New arrivals: what it shows is the website's, changed there and not here
 			var cards = json(frm.doc.variables).cards;
 			if (frm.doc.content === 'new-arrivals' && Array.isArray(cards)) {
 				$w.html('<div class="mkt-from"><a href="/app/new-arrivals"></a></div>');
 				$w.find('a').text(cards.length === 1 ? __('1 item from New arrivals') : __('{0} items from New arrivals', [cards.length]));
 			}
-			return;
+			return Promise.resolve();
 		}
-		templateSample(frm).then(function (sample) {
+		return templateSample(frm).then(function (sample) {
 			var values = json(frm.doc.variables);
+			var filled = Promise.resolve();
 			if (!frm.doc.variables && Object.keys(sample).length) {
-				frm.set_value('variables', JSON.stringify(sample, null, 2));
+				filled = frm.set_value('variables', JSON.stringify(sample, null, 2));
 				values = sample;
 			}
 			var keys = Object.keys(sample).filter(function (k) {
 				return ['string', 'number'].indexOf(typeof sample[k]) !== -1;
 			});
-			if (!keys.length) return;
+			if (!keys.length) return filled;
 			$w.html('<div class="mkt-content"></div>');
 			keys.forEach(function (key) {
 				var control = frappe.ui.form.make_control({
@@ -208,14 +208,24 @@
 				});
 				control.set_value(values[key] == null ? '' : values[key]);
 			});
+			return filled;
 		});
+	}
+
+	// A new campaign is saved as a draft once it has a name and a template, so the email shows at once: on picking
+	// the template, or on leaving the name field (not while typing it: the key is made from the name).
+	function saveNew(frm) {
+		if (frm.is_new() && frm.doc.title && frm.doc.template && !frm.mkt_saving) {
+			frm.mkt_saving = true;
+			frm.save().finally(function () { frm.mkt_saving = false; });
+		}
 	}
 
 	function sentCampaigns(frm) {
 		return frappe.db.get_list('Marketing Campaign', {
 			filters: { status: ['in', ['Sent', 'Sending', 'Paused', 'Cancelled']], name: ['!=', frm.doc.name || ''] },
-			fields: ['name'], order_by: 'modified desc', limit: 50,
-		}).then(function (rows) { return rows.map(function (r) { return r.name; }); });
+			fields: ['name', 'title'], order_by: 'modified desc', limit: 50,
+		});
 	}
 
 	function drawAudience(frm) {
@@ -224,13 +234,12 @@
 		if (!draft) return;
 		var everyone = Number(frm.doc.all_subscribed) === 1;
 		var name = 'mkt-aud-' + frappe.utils.get_random(6);
-		$w.html('<fieldset class="mkt-box"><legend>' + esc(__('Audience')) + '</legend>'
+		$w.html('<fieldset class="mkt-box"><legend>' + esc(__('Audience')) + '</legend><div class="mkt-recipients"></div>'
 			+ '<label class="mkt-radio"><input type="radio" name="' + name + '" value="all"' + (everyone ? ' checked' : '') + '> '
 			+ esc(__('Everyone subscribed')) + '</label>'
 			+ '<div class="mkt-radio-row"><label class="mkt-radio"><input type="radio" name="' + name + '" value="tags"'
 			+ (everyone ? '' : ' checked') + '> ' + esc(__('With any of these tags')) + '</label><div class="mkt-include"></div></div>'
-			+ '<div class="mkt-two"><div class="mkt-exclude"></div><div class="mkt-notopened"></div></div>'
-			+ '<div class="mkt-recipients"></div></fieldset>');
+			+ '<div class="mkt-two"><div class="mkt-exclude"></div><div class="mkt-notopened"></div></div></fieldset>');
 		var options = (frm.mkt_tags || []).map(function (t) { return t.tag; }).join('\n');
 		frm.mkt_drawing = true;
 		var include = frappe.ui.form.make_control({
@@ -255,10 +264,15 @@
 				change: function () { setIf(frm, 'not_opened', notOpened.get_value()); } },
 			render_input: true,
 		});
-		filled.push(sentCampaigns(frm).then(function (names) {
+		filled.push(sentCampaigns(frm).then(function (rows) {
 			var current = frm.doc.not_opened;
-			if (current && names.indexOf(current) === -1) names.unshift(current);
-			notOpened.df.options = [{ label: '—', value: '' }].concat(names.map(function (n) { return { label: n, value: n }; }));
+			if (current && !rows.some(function (r) { return r.name === current; })) rows.unshift({ name: current, title: current });
+			var seen = {};
+			rows.forEach(function (r) { seen[r.title || r.name] = (seen[r.title || r.name] || 0) + 1; });
+			notOpened.df.options = [{ label: '—', value: '' }].concat(rows.map(function (r) {
+				var label = r.title || r.name;
+				return { label: seen[label] > 1 ? label + ' · ' + r.name : label, value: r.name };
+			}));
 			notOpened.refresh();
 			return notOpened.set_value(current || '');
 		}));
@@ -277,21 +291,17 @@
 		var old = frm.doc[field];
 		if (field === 'include_tags' || field === 'exclude_tags') old = tags(old).join(',');
 		if ((old || '') === (value || '') || (field === 'all_subscribed' && Number(old) === Number(value))) return;
-		// The draft is saved at once, so that Recipients now counts what is on the screen.
+		// The draft is saved at once, so that the recipient count is of what is on the screen.
 		frm.set_value(field, value).then(function () { if (!frm.is_new()) frm.save(); });
 	}
 
-	// Recipients now, by where each first came from: read from the saved draft.
+	// How many it reaches now, top right of the audience: read from the saved draft.
 	function drawRecipients(frm) {
 		var $r = frm.get_field('audience_html').$wrapper.find('.mkt-recipients').empty();
 		if (frm.is_new() || frm.is_dirty() || !(Number(frm.doc.all_subscribed) || tags(frm.doc.include_tags).length)) return;
 		frappe.call({ method: API + 'campaign_audience', type: 'GET', args: { campaign: frm.doc.name } }).then(function (r) {
-			var a = r.message || {};
-			var rows = Object.keys(a.by_source || {}).map(function (s) {
-				return '<tr><td>' + esc(__(SOURCES[s] || frappe.unscrub(s))) + '</td><td class="text-right">' + esc(num(a.by_source[s])) + '</td></tr>';
-			}).join('');
-			$r.html('<table class="mkt-recipients-table"><tr class="mkt-total"><td>' + esc(__('Recipients now')) + '</td><td class="text-right">'
-				+ esc(num(a.recipients)) + '</td></tr>' + rows + '</table>');
+			var n = (r.message || {}).recipients || 0;
+			$r.html('<span class="mkt-count">' + esc(num(n)) + '</span> ' + esc(n === 1 ? __('recipient') : __('recipients')));
 		});
 	}
 
@@ -317,8 +327,8 @@
 	function drawPreview(frm, p) {
 		var $w = frm.get_field('preview_html').$wrapper;
 		if (!p || !p.html) { $w.empty(); return; }
-		$w.html('<div class="text-muted mkt-first">' + esc(__('First recipient · {0}', [p.to])) + '</div>'
-			+ '<div class="mkt-frame-wrap"><iframe class="mkt-frame" sandbox="allow-same-origin" title="' + esc(__('Preview')) + '"></iframe></div>');
+		$w.html('<div class="mkt-frame-wrap"><div class="mkt-meta"><div class="text-muted">' + esc(p.to ? __('To {0}', [p.to]) : '')
+			+ '</div><div class="mkt-subject">' + esc(p.subject || '') + '</div></div><iframe class="mkt-frame" sandbox="allow-same-origin" title="' + esc(__('Preview')) + '"></iframe></div>');
 		var $f = $w.find('iframe');
 		$f.on('load', function () {
 			var d = $f[0].contentDocument;
@@ -329,13 +339,22 @@
 
 	// The email as it stands, without a confirmation bar: drawn when the draft opens.
 	function quietPreview(frm) {
-		if (frm.is_new() || !(Number(frm.doc.all_subscribed) || tags(frm.doc.include_tags).length)) {
+		var seq = frm.mkt_preview_seq = (frm.mkt_preview_seq || 0) + 1;
+		var draw = function (p) { if (seq === frm.mkt_preview_seq) drawPreview(frm, p); };
+		if (!frm.doc.template) {
 			drawPreview(frm, null);
 			return;
 		}
+		if (frm.is_new() || !(Number(frm.doc.all_subscribed) || tags(frm.doc.include_tags).length)) {
+			// No audience yet: the template with this campaign's values, for a sample contact.
+			frappe.call({ method: API + 'template_preview', args: { template: frm.doc.template, sample: frm.doc.variables || null },
+				error: function () { draw(null); } })
+				.then(function (r) { if (r && r.message && r.message.html) draw({ subject: r.message.subject, html: r.message.html }); });
+			return;
+		}
 		frappe.call({ method: API + 'campaign_preview', type: 'GET', args: { campaign: frm.doc.name }, async: true,
-			error: function () { drawPreview(frm, null); } })
-			.then(function (r) { if (r && r.message) drawPreview(frm, r.message); });
+			error: function () { draw(null); } })
+			.then(function (r) { if (r && r.message) draw(r.message); });
 	}
 
 	function sendTest(frm) {
@@ -413,28 +432,13 @@
 			+ footer(frm) + '</div>');
 	}
 
-	function freeKey(base) {
-		base = base.slice(0, KEY_CAP);
-		return frappe.db.get_list('Marketing Campaign', { filters: { name: ['like', base.slice(0, KEY_CAP - 3) + '%'] }, pluck: 'name', limit: 500 })
-			.then(function (taken) {
-				if (taken.indexOf(base) === -1) return base;
-				for (var i = 2; i < 100; i++) {
-					var suffix = '-' + i;
-					var key = base.slice(0, KEY_CAP - suffix.length) + suffix;
-					if (taken.indexOf(key) === -1) return key;
-				}
-				return base.slice(0, KEY_CAP - 9) + '-' + frappe.utils.get_random(8).toLowerCase();
-			});
-	}
-
 	function draftResend(frm) {
 		var doc = frm.doc;
-		freeKey(doc.name + '-again').then(function (key) {
-			return frappe.call({
-				method: API + 'campaign_save', freeze: true,
-				args: { campaign: key, template: doc.template, variables: doc.variables || '', all_subscribed: doc.all_subscribed,
-					include_tags: doc.include_tags || '', exclude_tags: doc.exclude_tags || '', not_opened: doc.name },
-			});
+		frappe.call({
+			method: API + 'campaign_save', freeze: true,
+			args: { title: __('{0} (resend)', [doc.title || doc.name]), template: doc.template, variables: doc.variables || '',
+				all_subscribed: doc.all_subscribed, include_tags: doc.include_tags || '', exclude_tags: doc.exclude_tags || '',
+				not_opened: doc.name },
 		}).then(function (r) {
 			if (r && r.message) frappe.set_route('Form', 'Marketing Campaign', r.message.campaign);
 		});
@@ -496,12 +500,12 @@
 		var manager = hasAny(MANAGER_ROLES);
 		var staff = hasAny(MARKETING_ROLES);
 		frm.clear_custom_buttons();
-		frm.remove_custom_button(__('Preview'));
+		frm.remove_custom_button(__('Review & send'));
 		if (frm.is_new()) return;
 		if (doc.status === 'Draft') {
 			if (staff) frm.add_custom_button(__('Send test to me'), function () { sendTest(frm); });
 			if (!frm.mkt_preview) {
-				frm.add_custom_button(__('Preview'), function () { preview(frm); }, null, 'primary');
+				frm.add_custom_button(__('Review & send'), function () { preview(frm); }, null, 'primary');
 			}
 		} else if (doc.status === 'Scheduled' && manager) {
 			frm.add_custom_button(__('Back to draft'), function () { call(frm, 'campaign_back_to_draft', __('Back to draft')); });
@@ -546,10 +550,11 @@
 			+ '.mkt-radio-row{display:grid;grid-template-columns:1fr 1fr;align-items:center;gap:12px}'
 			+ '.mkt-radio-row .frappe-control,.mkt-radio-row .form-group{margin-bottom:0}.mkt-radio-row .mkt-radio{margin:0}'
 			+ '.mkt-two{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:16px}'
-			+ '.mkt-recipients-table{width:calc(50% - 6px);margin-top:4px;border-top:1px solid var(--border-color)}'
-			+ '.mkt-recipients-table td{padding:3px 0;color:var(--text-muted)}.mkt-recipients-table .mkt-total td{color:var(--text-color);font-weight:600;padding-top:8px}'
+			+ '.mkt-box{position:relative}.mkt-recipients{position:absolute;top:10px;right:14px;color:var(--text-muted)}'
+			+ '.mkt-recipients .mkt-count{color:var(--text-color);font-size:var(--text-lg)}'
 			+ '.mkt-zone{margin-left:8px}'
-			+ '.mkt-first{margin-bottom:6px}'
+			+ '.mkt-meta{background:var(--card-bg);border-radius:var(--border-radius-md);padding:10px 14px;margin-bottom:10px}'
+			+ '.mkt-subject{font-weight:600;color:var(--text-color)}'
 			+ '.mkt-frame-wrap{background:var(--subtle-fg);border-radius:var(--border-radius-md);padding:12px;margin-bottom:16px}'
 			+ '.mkt-frame{display:block;width:100%;border:0;background:#fff;min-height:400px}'
 			+ '.mkt-content{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}.mkt-from{margin-bottom:16px}'
@@ -571,7 +576,7 @@
 			// In a narrow column (a small window with both sidebars open) the pairs stack instead of squeezing.
 			+ 'body[data-route^="Form/Marketing Campaign"] .frappe-control[data-fieldname="content_html"],'
 			+ 'body[data-route^="Form/Marketing Campaign"] .frappe-control[data-fieldname="audience_html"]{container-type:inline-size}'
-			+ '@container (max-width:340px){.mkt-content,.mkt-two,.mkt-radio-row{grid-template-columns:1fr}.mkt-recipients-table{width:100%}}'
+			+ '@container (max-width:340px){.mkt-content,.mkt-two,.mkt-radio-row{grid-template-columns:1fr}}'
 			+ '</style>').appendTo(document.head);
 	}
 
@@ -579,6 +584,8 @@
 	var events = {
 		setup: function (frm) {
 			style();
+			// The name's change fires after a pause in typing: wait until the field is left (and its value is set).
+			$(frm.wrapper).on('blur', '[data-fieldname="title"] input', function () { setTimeout(function () { saveNew(frm); }, 600); });
 			// Any change takes the confirmation bar away: it stands for the campaign as it was previewed.
 			$(frm.wrapper).on('dirty', function () { clearBar(frm); });
 		},
@@ -616,7 +623,9 @@
 		},
 		template: function (frm) {
 			frm.mkt_sample = null;
-			if (frm.doc.status === 'Draft' && frm.doc.template) frm.set_value('variables', '').then(function () { drawContent(frm); });
+			if (frm.doc.status === 'Draft' && frm.doc.template) {
+				frm.set_value('variables', '').then(function () { return drawContent(frm); }).then(function () { saveNew(frm); });
+			}
 		},
 	};
 	CONTENT_FIELDS.forEach(function (field) {

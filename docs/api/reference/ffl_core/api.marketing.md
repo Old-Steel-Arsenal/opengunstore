@@ -145,7 +145,7 @@ The marketing list at a glance. Refused while marketing is switched off.
 |---|---|---|---|---|
 | `campaigns` | integer | no | `5` | How many of the latest campaigns to include (at most 200). |
 
-**Returns:** {contacts: {Not Subscribed, Subscribed, Unsubscribed, Bounced, Complained, total}, tags: [{tag, contacts, subscribed}] largest first, campaigns: [{campaign, status, template, scheduled_at, started_at, finished_at, last_error, stats}] latest change first, cannot_send: why a campaign would not be sent right now (None when it would)}.
+**Returns:** {contacts: {Not Subscribed, Subscribed, Unsubscribed, Bounced, Complained, total}, tags: [{tag, contacts, subscribed}] largest first, campaigns: [{campaign, title, status, template, scheduled_at, started_at, finished_at, last_error, stats}] latest change first, cannot_send: why a campaign would not be sent right now (None when it would)}.
 
 <sub>`apps/ffl_core/ffl_core/api/marketing.py:467`</sub>
 
