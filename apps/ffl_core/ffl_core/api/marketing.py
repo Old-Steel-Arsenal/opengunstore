@@ -503,13 +503,13 @@ def _tag_references(tag: str) -> list[tuple[str, str, str, str | None, dict[str,
 	(doctype, name, label, the campaign's status or None, {field: its tags}), every field of each."""
 	out = []
 	for doctype, filters, label, status in (
-			(campaigns.CAMPAIGN, {"status": ["not in", [campaigns.DONE, campaigns.CANCELLED]]}, "name", "status"),
+			(campaigns.CAMPAIGN, {"status": ["not in", [campaigns.DONE, campaigns.CANCELLED]]}, "title", "status"),
 			(custom_emails.DOCTYPE, {}, "label", None)):
 		fields = ["name", label, "include_tags", "exclude_tags"] + ([status] if status else [])
 		for row in frappe.get_all(doctype, filters=filters, fields=fields, order_by="creation asc"):
 			named = {field: campaigns.tag_list(row[field]) for field in ("include_tags", "exclude_tags")}
 			if any(tag in values for values in named.values()):
-				out.append((doctype, row.name, row[label], row[status] if status else None, named))
+				out.append((doctype, row.name, row[label] or row.name, row[status] if status else None, named))
 	return out
 
 
