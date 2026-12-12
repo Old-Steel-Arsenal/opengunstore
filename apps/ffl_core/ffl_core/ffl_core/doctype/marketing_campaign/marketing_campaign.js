@@ -277,6 +277,7 @@
 			return notOpened.set_value(current || '');
 		}));
 		Promise.all(filled).then(function () { setTimeout(function () { frm.mkt_drawing = false; }, 0); });
+		frm.mkt_audience = { name: frm.doc.name, $w: $w, include: include, exclude: exclude, notOpened: notOpened };
 		$w.find('input[type=radio]').on('change', function () {
 			var all = $w.find('input[type=radio]:checked').val() === 'all';
 			include.$input.prop('disabled', all);
@@ -291,14 +292,40 @@
 		var old = frm.doc[field];
 		if (field === 'include_tags' || field === 'exclude_tags') old = tags(old).join(',');
 		if ((old || '') === (value || '') || (field === 'all_subscribed' && Number(old) === Number(value))) return;
-		// The draft is saved at once, so that the recipient count is of what is on the screen. The controls already
-		// show what was saved: the refresh after this save leaves them as they are (and the cursor in them), so a
-		// second tag can be typed after the first.
-		frm.set_value(field, value).then(function () {
-			if (frm.is_new()) return;
-			frm.mkt_keep_audience = true;
-			frm.save().catch(function () { frm.mkt_keep_audience = false; });
+		// The draft is saved at once, so that the recipient count is of what is on the screen.
+		frm.set_value(field, value).then(function () { if (!frm.is_new()) saveAudience(frm); });
+	}
+
+	// One save at a time: a change made while one is on its way is saved after it, from what the controls show
+	// (the first save's answer replaces the form's values with what it saved).
+	function saveAudience(frm) {
+		if (frm.mkt_audience_saving) {
+			frm.mkt_audience_again = true;
+			return;
+		}
+		frm.mkt_audience_saving = true;
+		frm.save().finally(function () {
+			frm.mkt_audience_saving = false;
+			if (!frm.mkt_audience_again) return;
+			frm.mkt_audience_again = false;
+			var a = frm.mkt_audience;
+			if (!a || a.name !== frm.doc.name) return;
+			setIf(frm, 'include_tags', a.include.get_value());
+			setIf(frm, 'exclude_tags', a.exclude.get_value());
+			setIf(frm, 'not_opened', a.notOpened.get_value());
+			setIf(frm, 'all_subscribed', a.$w.find('input[type=radio]:checked').val() === 'all' ? 1 : 0);
 		});
+	}
+
+	// Whether the audience controls on the page show this draft's saved audience: then a refresh leaves them as they
+	// are, with the cursor in them (a second tag can be typed after the first); otherwise they are drawn again.
+	function audienceShown(frm) {
+		var a = frm.mkt_audience;
+		if (!a || a.name !== frm.doc.name || !$.contains(document, a.$w[0]) || !a.$w.find('.mkt-box').length) return false;
+		return tags(a.include.get_value()).join(',') === tags(frm.doc.include_tags).join(',')
+			&& tags(a.exclude.get_value()).join(',') === tags(frm.doc.exclude_tags).join(',')
+			&& (a.notOpened.get_value() || '') === (frm.doc.not_opened || '')
+			&& (a.$w.find('input[type=radio]:checked').val() === 'all') === (Number(frm.doc.all_subscribed) === 1);
 	}
 
 	// How many it reaches now, top right of the audience: read from the saved draft.
@@ -333,8 +360,8 @@
 	function drawPreview(frm, p) {
 		var $w = frm.get_field('preview_html').$wrapper;
 		if (!p || !p.html) {
-			// An empty email until there is one to show: the form keeps its two columns from the start.
-			$w.html('<div class="mkt-frame-wrap"><div class="mkt-frame mkt-frame-empty"></div></div>');
+			// Before a template is picked, an empty email: the form has its two columns from the start.
+			$w.html(frm.doc.template ? '' : '<div class="mkt-frame-wrap"><div class="mkt-frame mkt-frame-empty"></div></div>');
 			return;
 		}
 		$w.html('<div class="mkt-frame-wrap"><div class="mkt-meta"><div class="text-muted">' + esc(p.to ? __('To {0}', [p.to]) : '')
@@ -623,9 +650,7 @@
 			}
 			drawButtons(frm);
 			drawContent(frm);
-			if (frm.mkt_keep_audience && frm.doc.status === 'Draft') drawRecipients(frm);
-			else drawAudience(frm);
-			frm.mkt_keep_audience = false;
+			if (!(draft && !frm.is_new() && audienceShown(frm))) drawAudience(frm);   // after_save counts again
 			drawWhen(frm);
 			drawRun(frm);
 			if (draft) quietPreview(frm);
@@ -638,7 +663,7 @@
 			frm.mkt_sample = null;
 			if (frm.doc.status === 'Draft' && frm.doc.template) {
 				frm.set_value('variables', '').then(function () { return drawContent(frm); }).then(function () {
-					if (frm.is_new()) quietPreview(frm);   // the email at once, before it has a name
+					if (frm.is_new() && !frm.doc.title) quietPreview(frm);   // the email at once; with a name, the save draws it
 					saveNew(frm);
 				});
 			}
