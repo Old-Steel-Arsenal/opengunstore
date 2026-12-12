@@ -115,20 +115,24 @@ def recipients(product_ids: list | str | None = None) -> dict:
 	    {recipients: everyone who would get one mail; list: the subscribed contacts tagged
 	    new-arrivals; alert_version: how many of the recipients would get the model alert version
 	    instead of the usual one; alert_only: how many of those are not on the list; models:
-	    [{model_key, label, people}, ...] the models among the products that someone watches, by name}.
+	    [{model_key, label, people}, ...] the models among the products that someone watches, by name;
+	    defaults: {title, subject, headline} what ``create_campaign`` uses for each left empty}.
 	"""
 	frappe.only_for(MARKETING_ROLES)
 	picked = _ids(product_ids) if product_ids else None
 	cards = [arrivals.card_of(row) for row in arrivals.waiting()]
-	universe, _listed = arrivals_campaign.pick(cards, picked)
+	universe, listed = arrivals_campaign.pick(cards, picked)
 	on_list = set(tags.contacts_with(tags.NEW_ARRIVALS, statuses=(SUBSCRIBED,)))
 	alerted = set(model_alerts.watchers(model_alerts.models_of(universe)))
 	return {"recipients": len(on_list | alerted), "list": len(on_list), "alert_version": len(alerted),
-		"alert_only": len(alerted - on_list), "models": model_alerts.watching(universe)}
+		"alert_only": len(alerted - on_list), "models": model_alerts.watching(universe),
+		"defaults": {"title": arrivals_campaign.default_title(), "subject": arrivals_campaign.default_subject(universe, listed),
+			"headline": arrivals_campaign.HEADLINE}}
 
 
 @frappe.whitelist(methods=["POST"])
-def create_campaign(product_ids: list | str, coupon: str | None = None) -> dict:
+def create_campaign(product_ids: list | str, coupon: str | None = None, title: str | None = None,
+		subject: str | None = None, headline: str | None = None) -> dict:
 	"""Make a draft Marketing Campaign that announces these products. Sends nothing.
 
 	The draft shows each product as the website shows it at this moment (name, picture, the price the
@@ -144,12 +148,15 @@ def create_campaign(product_ids: list | str, coupon: str | None = None) -> dict:
 	    product_ids: 1 to 8 website product ids from ``overview`` whose state is listable (a list,
 	        or its JSON).
 	    coupon: A coupon code of the website to feature, or empty.
+	    title: The campaign's name, or empty for ``Featured products <date>``.
+	    subject: The mail's subject, or empty for the template's own.
+	    headline: The headline at the top of the mail, or empty for "Just in.".
 
 	Returns:
 	    {campaign: the new campaign's key, status: "Draft", mode: Dry run or Live}.
 	"""
 	frappe.only_for(MARKETING_ROLES)
-	doc = arrivals_campaign.draft(_ids(product_ids), coupon or "")
+	doc = arrivals_campaign.draft(_ids(product_ids), coupon or "", title or "", subject or "", headline or "")
 	return {"campaign": doc.name, "status": doc.status, "mode": automations.active_mode(arrivals.KEY)}
 
 

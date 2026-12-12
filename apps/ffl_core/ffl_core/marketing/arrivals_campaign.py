@@ -46,7 +46,8 @@ from ffl_core.marketing.arrivals import KEY, LISTABLE
 from ffl_core.marketing.track import with_utm
 
 MAX_LISTED = 8   # products with a tile in one mail
-HEADLINE = "Just in."
+HEADLINE = "Just in."   # the headline when staff type none
+HEADLINE_CAP, TITLE_CAP = 140, 140   # the headline, and the campaign's name (its field's length)
 CTA = "cta-shop-new-arrivals"   # the Shop New Arrivals button's utm_content
 # lazy: a dry run's Would send events are written in the request that makes the draft (a list of a few
 # thousand takes seconds); upgrade path: a background job.
@@ -94,12 +95,13 @@ BODY = """<table role="presentation" width="100%" cellpadding="0" cellspacing="0
 automation = automations.register(automations.Automation(
 	key=KEY, label="Featured products", template=KEY, category=mailer.MARKETING,
 	default=templating.Stored(
-		subject=("{% if alert %}{{ alert.subject }}{% elif total == 1 %}New arrival: {{ cards[0].name }}"
+		subject=("{% if alert %}{{ alert.subject }}{% elif subject is defined and subject %}{{ subject }}"
+			"{% elif total == 1 %}New arrival: {{ cards[0].name }}"
 			"{% else %}{{ total }} new arrivals just hit the floor{% endif %}"),
 		preheader="A first look at what just landed at {{ brand.name }}.",
 		body=BODY),
 	sample={
-		"headline": HEADLINE,
+		"headline": HEADLINE, "subject": "",
 		"cards": [
 			{"id": 101, "name": "Example Rifle, walnut stock", "price": "$1,295.00",
 				"url": "https://example.com/product/example-rifle/?utm_content=101&utm_term=tile01",
@@ -148,11 +150,13 @@ def deadline(at) -> str:
 	return f"{at:%A, %b} {at.day} at {at.hour % 12 or 12}:{at:%M}{'am' if at.hour < 12 else 'pm'} {at:%Z}"
 
 
-def values_of(universe: list[dict], listed: list[dict], answer: dict) -> dict:
+def values_of(universe: list[dict], listed: list[dict], answer: dict, headline: str = "", subject: str = "") -> dict:
 	"""The campaign's variables: *listed* (cards, in the order they are shown) of *universe* (every
 	card that counts toward "N new arrivals", kept as ``counted``), with the shop's address and the
-	coupon of *answer*."""
-	return {"headline": HEADLINE, "cards": [tile(card, slot) for slot, card in enumerate(listed, start=1)],
+	coupon of *answer*; *headline* and *subject* as staff typed them (empty: :data:`HEADLINE`, and the
+	template's own subject)."""
+	return {"headline": contacts.plain_text(headline, HEADLINE_CAP) or HEADLINE,
+		"subject": contacts.plain_text(subject, templating.SUBJECT_CAP), "cards": [tile(card, slot) for slot, card in enumerate(listed, start=1)],
 		"total": len(universe), "more": len(universe) - len(listed), "counted": [card["id"] for card in universe],
 		"shop_url": with_utm(answer["shop_url"], {"orderby": "date", "utm_content": CTA}),
 		"coupon": coupon_of(answer["coupon"], [card["id"] for card in listed]), "alert": None}
@@ -174,9 +178,12 @@ def pick(cards: list[dict], product_ids: list[int] | None = None) -> tuple[list[
 # ── making the draft ──────────────────────────────────────────────────────────────────────────────────
 
 
-def draft(product_ids: list[int], coupon: str = ""):
+def draft(product_ids: list[int], coupon: str = "", title: str = "", subject: str = "", headline: str = ""):
 	"""A draft Marketing Campaign that announces *product_ids* (1 to :data:`MAX_LISTED` products that
 	wait in New arrivals and can be announced), featuring *coupon* when one is named. Sends nothing.
+	*title*, *subject* and *headline* are the campaign's name, the mail's subject and its headline as
+	staff typed them; each left empty gets its default (:func:`default_title`, the template's subject,
+	:data:`HEADLINE`).
 
 	The website is asked now, and its answer is what the draft shows; refused when it does not answer
 	whole, when it refuses the coupon, when a pick cannot be announced, and while the New arrivals
@@ -199,17 +206,37 @@ def draft(product_ids: list[int], coupon: str = ""):
 	if gone:
 		frappe.throw(_("Not in Featured products, or no longer for sale on the website: {0}.").format(
 			frappe.utils.escape_html(names(gone))), title=_("Not created"))
-	values = values_of(universe, listed, answer)
+	values = values_of(universe, listed, answer, headline, subject)
 	templating.check(templating.stored(automation.template), values)
 	today = now_datetime()
 	doc = frappe.get_doc({"doctype": campaigns.CAMPAIGN, "key": free_key(today),
-		"title": _("Featured products {0}").format(f"{today:%b} {today.day}"), "template": automation.template,
+		"title": contacts.plain_text(title, TITLE_CAP) or default_title(today), "template": automation.template,
 		"variables": frappe.as_json(values), "include_tags": tags.NEW_ARRIVALS, "utm_campaign": f"{KEY}-{today:%Y%m%d}"})
 	doc.flags.origin = {"content": KEY, "direct_links": 1}
 	doc.insert()
 	if mode == automations.DRY_RUN:
 		record_dry_run(doc, values)
 	return doc
+
+
+def default_title(today=None) -> str:
+	"""The name a campaign gets when staff leave it empty: ``Featured products Dec 12``."""
+	today = today or now_datetime()
+	return _("Featured products {0}").format(f"{today:%b} {today.day}")
+
+
+def default_subject(universe: list[dict], listed: list[dict]) -> str:
+	"""The subject the template gives a mail of *listed* of *universe* when staff type none, or "" when
+	it does not render without the website's answer."""
+	values = {**automation.sample, "subject": "", "alert": None, "total": len(universe),
+		"more": len(universe) - len(listed), "cards": [tile(card, slot) for slot, card in enumerate(listed, start=1)]}
+	try:
+		content = templating.stored(automation.template)
+		return templating.render(templating.Stored(content.subject, "", ""), values,
+			contact=templating.SAMPLE_CONTACT, brand=mailer.mail_brand(), track=lambda url: url).subject
+	except (templating.TemplateError, frappe.DoesNotExistError):
+		frappe.clear_last_message()
+		return ""
 
 
 def free_key(today) -> str:
