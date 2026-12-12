@@ -24,7 +24,10 @@ SLUG = re.compile(r"^[a-z0-9-]{1,60}$")
 NEW_ARRIVALS = "new-arrivals"    # the new-arrivals digest's audience
 BACK_IN_STOCK = "back-in-stock"  # asked to be told when an out-of-stock product returns
 IN_STORE = "in-store"            # a store customer
+WELCOMED = "welcomed"            # the welcome email went out (marketing/welcome.py sends it once)
 INTEREST = "interest-"           # + an interest's slug
+# The tags above that the code reads or writes by name: renaming or deleting one breaks that code.
+FIXED = frozenset({NEW_ARRIVALS, BACK_IN_STOCK, IN_STORE, WELCOMED})
 
 
 def is_slug(value) -> bool:
@@ -88,6 +91,38 @@ def contacts_with(tag: str, *, statuses: tuple[str, ...] | list[str] | None = No
 	if statuses:
 		query = query.where(contact.status.isin(list(statuses)))
 	return query.run(pluck=True)
+
+
+def move(old: str, new: str | None = None) -> list[str]:
+	"""Take *old* off every contact that has it and, given *new*, put *new* on each of them that does not
+	have it yet: a rename when nobody has *new*, a merge when some do, a delete without *new*. The contacts
+	that had *old*, in email order.
+
+	The contacts are locked first, as :func:`add` and :func:`remove` lock one, so a concurrent add or
+	remove on one of them waits; a contact tagged *old* after that keeps it. *new* takes *old*'s place in
+	each contact's order."""
+	link, contact = frappe.qb.DocType("Tag Link"), frappe.qb.DocType(CONTACT)
+	tagged = frappe.qb.from_(link).select(link.document_name).where((link.document_type == CONTACT) & (link.tag == old))
+	names = (frappe.qb.from_(contact).select(contact.name, contact._user_tags).where(contact.name.isin(tagged))
+		.orderby(contact.name).for_update()).run(as_dict=True)
+	if not names:
+		return []
+	emails = [row.name for row in names]
+	if new:
+		_ensure_master(new)
+		has_new = set(frappe.qb.from_(link).select(link.document_name)
+			.where((link.document_type == CONTACT) & (link.tag == new) & link.document_name.isin(emails)).run(pluck=True))
+		moving = [email for email in emails if email not in has_new]
+		if moving:
+			(frappe.qb.update(link).set(link.tag, new)
+				.where((link.document_type == CONTACT) & (link.tag == old) & link.document_name.isin(moving))).run()
+	frappe.db.delete("Tag Link", {"document_type": CONTACT, "tag": old, "document_name": ["in", emails]})
+	# lazy: one write per contact (a store has a few thousand); upgrade path: one UPDATE with REPLACE().
+	for row in names:
+		current = [t for t in (row._user_tags or "").split(",") if t]
+		out = [t for t in dict.fromkeys(new if t == old and new else t for t in current) if t != old]
+		_write(row.name, out + [new] if new and new not in out else out)
+	return emails
 
 
 def _write(contact: str, tags: list[str]) -> None:

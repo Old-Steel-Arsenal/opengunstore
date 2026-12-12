@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "OpenGunstore API",
-    "version": "2.1.1",
+    "version": "2.1.2",
     "description": "RPC API of the OpenGunstore custom apps (Frappe/ERPNext v16): ffl_core, ffl_integrations, ffl_woo_sync.\n\nAll endpoints are Frappe *whitelisted methods* invoked as `/api/method/<dotted.path>`. Unless an endpoint declares explicit HTTP verbs, it is documented here as POST (Frappe also accepts GET for read-only calls; always POST mutations). Arguments may be sent as JSON body, form data, or query string — JSON body is recommended.\n\nEvery operation carries an **Auth (derived from code)** line statically resolved from the role gate the function actually executes; the prose Permissions note adds semantics the machine can't infer.\n\nStandard CRUD on DocTypes is served by Frappe's REST layer (`/api/resource/<DocType>`) — see docs/api/frappe-rest.md; the custom DocTypes are modelled under components.schemas and listed in reference/doctypes.md."
   },
   "servers": [
@@ -2426,9 +2426,9 @@
         "type": "object",
         "description": "Custom DocType (ffl_core); CRUD via /api/resource/Marketing%20Campaign — see docs/api/frappe-rest.md.",
         "properties": {
-          "key": {
+          "title": {
             "type": "string",
-            "description": "Key"
+            "description": "Name"
           },
           "template": {
             "type": "string",
@@ -2438,13 +2438,17 @@
             "type": "string",
             "description": "Send at"
           },
-          "variables": {
+          "key": {
             "type": "string",
-            "description": "Variables"
+            "description": "Key"
           },
           "utm_campaign": {
             "type": "string",
             "description": "UTM campaign"
+          },
+          "variables": {
+            "type": "string",
+            "description": "Variables"
           },
           "all_subscribed": {
             "type": "integer",
@@ -2532,7 +2536,7 @@
           }
         },
         "required": [
-          "key",
+          "title",
           "template"
         ]
       },
@@ -14552,17 +14556,72 @@
         ]
       }
     },
+    "/api/method/ffl_core.api.marketing.manage_tag": {
+      "post": {
+        "tags": [
+          "ffl_core"
+        ],
+        "summary": "Rename a tag, merge it into another, or delete it, on every marketing contact at once: the contact",
+        "description": "list's Manage tags.\n\nWith *to*, every contact tagged *tag* is tagged *to* instead (a merge when some contacts have *to*\nalready), and the draft campaigns and the custom automatic emails that name *tag* name *to*. Without\n*to*, *tag* is taken off every contact. Refused, with nothing changed, when a campaign that is\nscheduled, sending or paused names *tag*; when a merge would leave a draft campaign or a custom\nautomatic email both including and excluding *to*; for a delete while a draft campaign or a custom\nautomatic email names *tag*; and for the tags the POS reads or writes by name\n(new-arrivals, back-in-stock, in-store, welcomed), which cannot be renamed or deleted. Another tag\ncan be merged into one of them, except welcomed (it means the welcome email went out). Nothing is\nsent. Refused while marketing is switched off.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing.py:435`",
+        "operationId": "ffl_core.api.marketing.manage_tag",
+        "responses": {
+          "200": {
+            "description": "{\"tag\": the tag, \"to\": the tag it became (None when deleted), \"contacts\": how many contacts had it, \"campaigns\": the draft campaigns that now name *to*, \"custom_emails\": the custom automatic emails that now name *to*}.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/FrappeError"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "tag": {
+                    "type": "string",
+                    "description": "The tag to rename, merge or delete."
+                  },
+                  "to": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "The tag it becomes. Leave out to delete it."
+                  }
+                },
+                "required": [
+                  "tag"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/method/ffl_core.api.marketing.overview": {
       "get": {
         "tags": [
           "ffl_core"
         ],
         "summary": "The marketing list at a glance. Refused while marketing is switched off.",
-        "description": "**Auth (derived from code):** Requires read permission on Marketing Contact (Frappe DocType permission check).\n\nSource: `apps/ffl_core/ffl_core/api/marketing.py:467`",
+        "description": "**Auth (derived from code):** Requires read permission on Marketing Contact (Frappe DocType permission check).\n\nSource: `apps/ffl_core/ffl_core/api/marketing.py:549`",
         "operationId": "ffl_core.api.marketing.overview",
         "responses": {
           "200": {
-            "description": "{contacts: {Not Subscribed, Subscribed, Unsubscribed, Bounced, Complained, total}, tags: [{tag, contacts, subscribed}] largest first, campaigns: [{campaign, status, template, scheduled_at, started_at, finished_at, last_error, stats}] latest change first, cannot_send: why a campaign would not be sent right now (None when it would)}.",
+            "description": "{contacts: {Not Subscribed, Subscribed, Unsubscribed, Bounced, Complained, total}, tags: [{tag, contacts, subscribed}] largest first, campaigns: [{campaign, title, status, template, scheduled_at, started_at, finished_at, last_error, stats}] latest change first, cannot_send: why a campaign would not be sent right now (None when it would)}.",
             "content": {
               "application/json": {
                 "schema": {
@@ -14945,7 +15004,7 @@
           "ffl_core"
         ],
         "summary": "Stop marketing email to several contacts at once, the contact list's Unsubscribe.",
-        "description": "Each becomes Unsubscribed, with who did it and the reason on its log; one already Unsubscribed,\nBounced or Complained is left as it is. All or nothing: a contact that is not on file refuses the\nwhole call.\n\n**Auth (derived from code):** Roles: Marketing User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing.py:446`",
+        "description": "Each becomes Unsubscribed, with who did it and the reason on its log; one already Unsubscribed,\nBounced or Complained is left as it is. All or nothing: a contact that is not on file refuses the\nwhole call.\n\n**Auth (derived from code):** Roles: Marketing User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing.py:528`",
         "operationId": "ffl_core.api.marketing.unsubscribe_contacts",
         "responses": {
           "200": {
@@ -15168,7 +15227,7 @@
           "ffl_core"
         ],
         "summary": "What the Marketing Settings page shows besides its fields.",
-        "description": "**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/api/marketing_automations.py:17`",
+        "description": "**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/api/marketing_automations.py:19`",
         "operationId": "ffl_core.api.marketing_automations.overview",
         "responses": {
           "200": {
@@ -15192,13 +15251,66 @@
         }
       }
     },
+    "/api/method/ffl_core.api.marketing_automations.set_mode": {
+      "post": {
+        "tags": [
+          "ffl_core"
+        ],
+        "summary": "Switch one automatic email Off, to Dry run or Live, as its row on Marketing Settings does.",
+        "description": "Only that row changes: the other emails keep their modes and since stamps, whatever changed since the\ncaller last read them. Live emails customers from then on.\n\n**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/api/marketing_automations.py:44`",
+        "operationId": "ffl_core.api.marketing_automations.set_mode",
+        "responses": {
+          "200": {
+            "description": "The automatic email's entry as overview lists it under automations.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/FrappeError"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "key": {
+                    "type": "string",
+                    "description": "The automatic email's key, as overview lists it (a built-in one, or a custom email's)."
+                  },
+                  "mode": {
+                    "type": "string",
+                    "description": "Off, Dry run or Live."
+                  }
+                },
+                "required": [
+                  "key",
+                  "mode"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/method/ffl_core.api.marketing_campaigns.campaign_audience": {
       "get": {
         "tags": [
           "ffl_core"
         ],
         "summary": "Who a campaign would be queued for if it were sent now.",
-        "description": "The audience is read again when mail is actually queued, so these are the numbers of this moment.\nRefused for a campaign with neither a tag nor all_subscribed.\n\n**Auth (derived from code):** Requires read permission on Marketing Campaign (Frappe DocType permission check).\n\nSource: `apps/ffl_core/ffl_core/api/marketing_campaigns.py:309`",
+        "description": "The audience is read again when mail is actually queued, so these are the numbers of this moment.\nRefused for a campaign with neither a tag nor all_subscribed.\n\n**Auth (derived from code):** Requires read permission on Marketing Campaign (Frappe DocType permission check).\n\nSource: `apps/ffl_core/ffl_core/api/marketing_campaigns.py:316`",
         "operationId": "ffl_core.api.marketing_campaigns.campaign_audience",
         "responses": {
           "200": {
@@ -15239,7 +15351,7 @@
           "ffl_core"
         ],
         "summary": "Take a scheduled campaign back to a draft, so it can be changed before it goes out.",
-        "description": "Nothing is sent and nothing is lost: the send time and everything the draft says stay as they were.\nIt needs a new preview and confirmation (campaign_schedule or campaign_send) to go out again.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing_campaigns.py:461`",
+        "description": "Nothing is sent and nothing is lost: the send time and everything the draft says stay as they were.\nIt needs a new preview and confirmation (campaign_schedule or campaign_send) to go out again.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing_campaigns.py:468`",
         "operationId": "ffl_core.api.marketing_campaigns.campaign_back_to_draft",
         "responses": {
           "200": {
@@ -15287,7 +15399,7 @@
           "ffl_core"
         ],
         "summary": "Cancel a campaign. It cannot be brought back.",
-        "description": "A draft or scheduled campaign is cancelled before anything is queued. A paused campaign is\ncancelled for everyone not queued yet: mail already in the queue still goes out, and the numbers of\nwhat was sent stay. A campaign that is being sent is paused first, then cancelled.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing_campaigns.py:480`",
+        "description": "A draft or scheduled campaign is cancelled before anything is queued. A paused campaign is\ncancelled for everyone not queued yet: mail already in the queue still goes out, and the numbers of\nwhat was sent stay. A campaign that is being sent is paused first, then cancelled.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing_campaigns.py:487`",
         "operationId": "ffl_core.api.marketing_campaigns.campaign_cancel",
         "responses": {
           "200": {
@@ -15339,7 +15451,7 @@
         "operationId": "ffl_core.api.marketing_campaigns.campaign_get",
         "responses": {
           "200": {
-            "description": "{campaign, status, template, scheduled_at, all_subscribed, include_tags, exclude_tags, not_opened, variables, utm_campaign, sent_subject, sent_preheader, sent_body, confirmed_by, started_at, finished_at, last_error, modified, stats}. The sent_ fields are the template as it was copied when the campaign was confirmed (empty for a draft). stats is what campaign_stats returns, plus remaining: how many of the audience are still to be queued.",
+            "description": "{campaign: its key, title: its name, status, template, scheduled_at, all_subscribed, include_tags, exclude_tags, not_opened, variables, utm_campaign, sent_subject, sent_preheader, sent_body, confirmed_by, started_at, finished_at, last_error, modified, stats}. The sent_ fields are the template as it was copied when the campaign was confirmed (empty for a draft). stats is what campaign_stats returns, plus remaining: how many of the audience are still to be queued.",
             "content": {
               "application/json": {
                 "schema": {
@@ -15380,7 +15492,7 @@
         "operationId": "ffl_core.api.marketing_campaigns.campaign_list",
         "responses": {
           "200": {
-            "description": "[{campaign, status, template, scheduled_at, started_at, finished_at, last_error, modified, stats}]. stats is what campaign_stats returns; for a campaign being sent or paused it also has remaining, how many of the audience are still to be queued.",
+            "description": "[{campaign, title, status, template, scheduled_at, started_at, finished_at, last_error, modified, stats}]. stats is what campaign_stats returns; for a campaign being sent or paused it also has remaining, how many of the audience are still to be queued.",
             "content": {
               "application/json": {
                 "schema": {
@@ -15438,7 +15550,7 @@
           "ffl_core"
         ],
         "summary": "Pause a campaign that is Sending: no more recipients are queued until it is resumed.",
-        "description": "Mail already in the queue (at most the last batch) still goes out.\n\n**Auth (derived from code):** Roles: Marketing User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing_campaigns.py:424`",
+        "description": "Mail already in the queue (at most the last batch) still goes out.\n\n**Auth (derived from code):** Roles: Marketing User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing_campaigns.py:431`",
         "operationId": "ffl_core.api.marketing_campaigns.campaign_pause",
         "responses": {
           "200": {
@@ -15486,7 +15598,7 @@
           "ffl_core"
         ],
         "summary": "Preview a campaign: its audience, the email as its first recipient would get it, and the",
-        "description": "confirmation code that campaign_send and campaign_schedule need. Sends nothing.\n\nThe code stands for the campaign exactly as it is now: its template's subject, preheader and body,\nits variables, its audience definition, its send time and its UTM campaign. Changing any of those,\non the campaign or on its template, makes the code useless and needs a new preview. Refused when\nthe campaign has no audience, or when its template does not pass the checks with this campaign's\nvariables.\n\n**Auth (derived from code):** Requires read permission on Marketing Campaign (Frappe DocType permission check).\n\nSource: `apps/ffl_core/ffl_core/api/marketing_campaigns.py:330`",
+        "description": "confirmation code that campaign_send and campaign_schedule need. Sends nothing.\n\nThe code stands for the campaign exactly as it is now: its template's subject, preheader and body,\nits variables, its audience definition, its send time and its UTM campaign. Changing any of those,\non the campaign or on its template, makes the code useless and needs a new preview. Refused when\nthe campaign has no audience, or when its template does not pass the checks with this campaign's\nvariables.\n\n**Auth (derived from code):** Requires read permission on Marketing Campaign (Frappe DocType permission check).\n\nSource: `apps/ffl_core/ffl_core/api/marketing_campaigns.py:337`",
         "operationId": "ffl_core.api.marketing_campaigns.campaign_preview",
         "responses": {
           "200": {
@@ -15527,7 +15639,7 @@
           "ffl_core"
         ],
         "summary": "Resume a paused campaign. THIS EMAILS REAL CUSTOMERS: the recipients not queued yet.",
-        "description": "Nobody who was already queued or skipped gets it again. Refused for a campaign that is not Paused,\nand under the same conditions as campaign_send.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing_campaigns.py:442`",
+        "description": "Nobody who was already queued or skipped gets it again. Refused for a campaign that is not Paused,\nand under the same conditions as campaign_send.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing_campaigns.py:449`",
         "operationId": "ffl_core.api.marketing_campaigns.campaign_resume",
         "responses": {
           "200": {
@@ -15604,8 +15716,18 @@
                 "type": "object",
                 "properties": {
                   "campaign": {
-                    "type": "string",
-                    "description": "The campaign's key: lowercase letters, digits and dashes, up to 80, never used for a mail before. A new key creates the campaign; the key cannot change afterwards."
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "The key of the draft to change. Omitted, a new campaign is made, keyed from its title and the date (``holiday-sale-20261211``). A key that is not on file makes a new campaign with that key: lowercase letters, digits and dashes, up to 80, never used for a mail before. A key cannot change."
+                  },
+                  "title": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "The campaign's name, as staff see it. Required for a new campaign without a key; a new campaign with a key and no title is named by its key."
                   },
                   "template": {
                     "type": [
@@ -15647,10 +15769,7 @@
                     ],
                     "description": "The utm_campaign value on the mail's links. The campaign's key when empty."
                   }
-                },
-                "required": [
-                  "campaign"
-                ]
+                }
               }
             }
           }
@@ -15663,7 +15782,7 @@
           "ffl_core"
         ],
         "summary": "Schedule a draft campaign for its send time. THIS EMAILS REAL CUSTOMERS at that time.",
-        "description": "The campaign becomes Scheduled; nothing is queued before its send time, and the audience is read\nthen, so whoever unsubscribes in between gets nothing. Refused unless confirm is the code of a\npreview of the campaign as it is now (send time included), unless the send time is still ahead,\nand under the same conditions as campaign_send.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing_campaigns.py:402`",
+        "description": "The campaign becomes Scheduled; nothing is queued before its send time, and the audience is read\nthen, so whoever unsubscribes in between gets nothing. Refused unless confirm is the code of a\npreview of the campaign as it is now (send time included), unless the send time is still ahead,\nand under the same conditions as campaign_send.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing_campaigns.py:409`",
         "operationId": "ffl_core.api.marketing_campaigns.campaign_schedule",
         "responses": {
           "200": {
@@ -15716,7 +15835,7 @@
           "ffl_core"
         ],
         "summary": "Send a draft campaign now. THIS EMAILS REAL CUSTOMERS.",
-        "description": "The campaign becomes Sending and the mail queue takes it from there: up to 500 recipients every few\nminutes, each of them once. Refused unless confirm is the code of a preview of the campaign as it is\nnow; while bounces and complaints are not connected (Marketing Settings: the SNS topic, and a\nverified message from it); while marketing mail is not set up; and for a campaign with a send time\n(use campaign_schedule).\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing_campaigns.py:379`",
+        "description": "The campaign becomes Sending and the mail queue takes it from there: up to 500 recipients every few\nminutes, each of them once. Refused unless confirm is the code of a preview of the campaign as it is\nnow; while bounces and complaints are not connected (Marketing Settings: the SNS topic, and a\nverified message from it); while marketing mail is not set up; and for a campaign with a send time\n(use campaign_schedule).\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing_campaigns.py:386`",
         "operationId": "ffl_core.api.marketing_campaigns.campaign_send",
         "responses": {
           "200": {
@@ -15769,7 +15888,7 @@
           "ffl_core"
         ],
         "summary": "A campaign's numbers, counted from its marketing events.",
-        "description": "For any campaign key that is on events: a Marketing Campaign, an automatic mail's key, or a\ncampaign imported from the previous email plugin.\n\n**Auth (derived from code):** Requires read permission on Marketing Event (Frappe DocType permission check).\n\nSource: `apps/ffl_core/ffl_core/api/marketing_campaigns.py:500`",
+        "description": "For any campaign key that is on events: a Marketing Campaign, an automatic mail's key, or a\ncampaign imported from the previous email plugin.\n\n**Auth (derived from code):** Requires read permission on Marketing Event (Frappe DocType permission check).\n\nSource: `apps/ffl_core/ffl_core/api/marketing_campaigns.py:507`",
         "operationId": "ffl_core.api.marketing_campaigns.campaign_stats",
         "responses": {
           "200": {
@@ -15810,7 +15929,7 @@
           "ffl_core"
         ],
         "summary": "Queue a campaign's email as a test to the signed-in staff member's own address.",
-        "description": "The campaign's template and variables, sent under a test key of its own: nothing is taken from the\ncampaign, and the campaign can be tested any number of times.\n\n**Auth (derived from code):** Roles: Marketing User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing_campaigns.py:358`",
+        "description": "The campaign's template and variables, sent under a test key of its own: nothing is taken from the\ncampaign, and the campaign can be tested any number of times.\n\n**Auth (derived from code):** Roles: Marketing User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing_campaigns.py:365`",
         "operationId": "ffl_core.api.marketing_campaigns.campaign_test",
         "responses": {
           "200": {
