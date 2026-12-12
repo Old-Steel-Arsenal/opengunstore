@@ -2816,7 +2816,7 @@
           },
           "closed_at": {
             "type": "string",
-            "description": "Left the list"
+            "description": "Last featured"
           }
         },
         "required": [
@@ -15052,43 +15052,13 @@
         }
       }
     },
-    "/api/method/ffl_core.api.marketing_arrivals.clear": {
-      "post": {
-        "tags": [
-          "ffl_core"
-        ],
-        "summary": "Take every waiting product off New arrivals, so that no campaign announces it.",
-        "description": "The products stay on the website; one the website lists again later waits again. A draft campaign\nmade from them can no longer be sent.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing_arrivals.py:164`",
-        "operationId": "ffl_core.api.marketing_arrivals.clear",
-        "responses": {
-          "200": {
-            "description": "{cleared: how many products were taken off}.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "message": {
-                      "type": "object"
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "default": {
-            "$ref": "#/components/responses/FrappeError"
-          }
-        }
-      }
-    },
     "/api/method/ffl_core.api.marketing_arrivals.create_campaign": {
       "post": {
         "tags": [
           "ffl_core"
         ],
-        "summary": "Make a draft Marketing Campaign that announces these products. Sends nothing.",
-        "description": "The draft shows each product as the website shows it at this moment (name, picture, the price the\nwebsite may show), goes to the subscribed contacts tagged new-arrivals, and can only be sent now,\nnot scheduled. Sending it (``marketing_campaigns.campaign_send``) is refused when a product was\nsold, unpublished or changed since, or the website does not answer; a sent campaign takes its\nproducts off New arrivals. Refused while the New arrivals email is Off, when the website does not\nanswer or refuses the coupon, and when a product is not waiting or cannot be announced. While the\nemail is in Dry run the draft is made, cannot be sent, and a would send event is logged for\neveryone it would reach.\n\n**Auth (derived from code):** Roles: Marketing User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing_arrivals.py:134`",
+        "summary": "Make a draft Marketing Campaign that features these products. Sends nothing.",
+        "description": "The draft shows each product as the website shows it at this moment (name, picture, the price the\nwebsite may show), cheapest first, goes to the subscribed contacts tagged new-arrivals, and can\nonly be sent now, not scheduled. Sending it (``marketing_campaigns.campaign_send``) is refused when\na product was sold, unpublished or changed since, or the website does not answer; a sent campaign\nrecords its products as featured (a product can be featured again later). Refused while the\nFeatured products email is Off, when the website does not answer or refuses the coupon, and when a\nproduct cannot be shown (sold, unpublished, deleted, or drop-ship unless dropship is true). While the email is in Dry run the\ndraft is made, cannot be sent, and a would send event is logged for everyone it would reach.\n\n**Auth (derived from code):** Roles: Marketing User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing_arrivals.py:143`",
         "operationId": "ffl_core.api.marketing_arrivals.create_campaign",
         "responses": {
           "200": {
@@ -15117,7 +15087,7 @@
                 "type": "object",
                 "properties": {
                   "product_ids": {
-                    "description": "1 to 8 website product ids from ``overview`` whose state is listable (a list, or its JSON)."
+                    "description": "1 to 8 website product ids, as ``overview`` lists them (a list, or its JSON)."
                   },
                   "coupon": {
                     "type": [
@@ -15146,6 +15116,9 @@
                       "null"
                     ],
                     "description": "The headline at the top of the mail, or empty for \"Just in.\"."
+                  },
+                  "dropship": {
+                    "description": "True when drop-ship listings may be among the products."
                   }
                 },
                 "required": [
@@ -15162,12 +15135,12 @@
         "tags": [
           "ffl_core"
         ],
-        "summary": "The New arrivals page: the products that wait, as the website shows each of them right now.",
-        "description": "Asks the website about every waiting product (and about the coupon, when one is named) and keeps\nits answer. When the website does not answer, or answers only in part, the products come back as\nit last showed them, with answered false. Changes nothing else and sends nothing.\n\nOnly products listed since the New arrivals email was last switched (Marketing Settings ›\nAutomatic emails) wait here, and only while that email is in Dry run or Live: with mode Off the\nlist is empty.\n\n**Auth (derived from code):** Roles: Marketing User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing_arrivals.py:44`",
+        "summary": "The Featured products page: what the website can feature, as it shows each product right now.",
+        "description": "Asks the website for one page of its products that a featured-products email could show\n(published, not sold out, not a drop-ship listing unless asked), newest first, or those a search\nfinds, and\nabout the coupon when one is named. Changes nothing but the POS's copy of what the website\nanswered, and sends nothing. While the email is Off (Marketing Settings › Automatic emails) the\nwebsite is not asked and products is empty.\n\n**Auth (derived from code):** Roles: Marketing User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing_arrivals.py:57`",
         "operationId": "ffl_core.api.marketing_arrivals.overview",
         "responses": {
           "200": {
-            "description": "{mode: Off, Dry run or Live; since: when a listing started to count (null while Off); products: [{id, state, name, price_label, image, url, listed_at, models, no_coupon}, ...] first listed first, where state is listable (can be announced), out_of_stock, unpublished, dropship or missing (\"\" when the website was never asked), name and price_label are the website's (kept from its last answer for a product that can no longer be announced), models the names of its model pages, and no_coupon true when the coupon does not apply to it; picked: the ids offered as this email's products (the first max that can be announced); max: the most products one email shows; answered: false when the website did not answer; checked_at: when it last did (null when never); coupon: {code, label, minimum, expires} as the email would print it, or null; coupon_error: why the website refused the coupon, or null; cannot_send: why a campaign could not be sent right now (marketing mail not set up, bounces and complaints not connected, the email not Live), or null; can_create / can_clear: whether the caller may call create_campaign / clear}.",
+            "description": "{mode: Off, Dry run or Live; products: [{id, name, price_label, image, url, models, featured_at, featured_in, no_coupon}, ...] where name and price_label are as the website shows them (price_label is the store's MAP text when the price is hidden), models the names of its model pages, featured_at / featured_in when and by which campaign it was last featured (null when never), and no_coupon true when the coupon does not apply to it; more: whether there is a next page; max: the most products one email shows; answered: false when the website did not answer (website_error says why); coupon: {code, label, minimum, expires} as the email would print it, or null; coupon_error: why the website refused the coupon, or null; cannot_send: why a campaign could not be sent right now (marketing mail not set up, bounces and complaints not connected, the email not Live), or null; can_create: whether create_campaign may be called}.",
             "content": {
               "application/json": {
                 "schema": {
@@ -15187,6 +15160,27 @@
         },
         "parameters": [
           {
+            "name": "query",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "description": "Words of a product's name, or its SKU; empty for every product."
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "(int | str)"
+            },
+            "description": "Which page of the results, from 1 (24 a page)."
+          },
+          {
             "name": "coupon",
             "in": "query",
             "required": false,
@@ -15197,6 +15191,15 @@
               ]
             },
             "description": "A coupon code of the website to feature in the email, or empty."
+          },
+          {
+            "name": "dropship",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "(bool | int | str)"
+            },
+            "description": "True to list drop-ship listings too (off by default)."
           }
         ]
       }
@@ -15206,8 +15209,8 @@
         "tags": [
           "ffl_core"
         ],
-        "summary": "Who a new-arrivals campaign of these products would mail if it were sent now.",
-        "description": "Counted from the website's last answer about the products (``overview`` asks); the website is\nnot asked again.\n\n**Auth (derived from code):** Roles: Marketing User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing_arrivals.py:104`",
+        "summary": "Who a featured-products campaign of these products would mail if it were sent now.",
+        "description": "Counted from the website's last answer about the products (``overview`` asks); the website is\nnot asked again.\n\n**Auth (derived from code):** Roles: Marketing User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/marketing_arrivals.py:114`",
         "operationId": "ffl_core.api.marketing_arrivals.recipients",
         "responses": {
           "200": {
@@ -15237,7 +15240,7 @@
             "schema": {
               "description": "(list | str)"
             },
-            "description": "The website product ids picked for the email (a list, or its JSON). Empty for the products ``overview`` offers."
+            "description": "The website product ids picked for the email (a list, or its JSON); empty for none yet."
           }
         ]
       }

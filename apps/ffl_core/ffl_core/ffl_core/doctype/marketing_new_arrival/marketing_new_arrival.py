@@ -1,4 +1,4 @@
-"""Marketing New Arrival: a product listed on the website, waiting for a new-arrivals campaign. Written by ffl_core.marketing.arrivals."""
+"""Marketing New Arrival: a product of the website and the campaign that last featured it. Written by ffl_core.marketing.arrivals."""
 from frappe.model.document import Document
 
 
