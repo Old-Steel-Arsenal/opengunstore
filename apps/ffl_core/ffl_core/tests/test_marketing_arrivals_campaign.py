@@ -83,7 +83,7 @@ class TestDraft(_Arrivals):
 	def test_staff_name_the_campaign_or_it_is_named_by_the_day(self):
 		pid = self.list_product()
 		today = now_datetime()
-		self.assertEqual(arrivals_campaign.draft([pid]).title, f"Featured products {today:%b} {today.day}")
+		self.assertEqual(arrivals_campaign.draft([pid]).title, f"New arrivals {today:%b} {today.day}")
 		self.assertEqual(arrivals_campaign.draft([pid], title="  Holiday picks  ").title, "Holiday picks")
 
 	def test_a_second_draft_on_the_same_day_gets_its_own_key(self):

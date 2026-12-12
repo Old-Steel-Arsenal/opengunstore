@@ -15131,7 +15131,7 @@
                       "string",
                       "null"
                     ],
-                    "description": "The campaign's name, or empty for ``Featured products <date>``."
+                    "description": "The campaign's name, or empty for ``New arrivals <date>``."
                   },
                   "subject": {
                     "type": [

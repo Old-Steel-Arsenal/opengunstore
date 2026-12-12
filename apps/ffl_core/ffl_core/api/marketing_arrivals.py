@@ -148,7 +148,7 @@ def create_campaign(product_ids: list | str, coupon: str | None = None, title: s
 	    product_ids: 1 to 8 website product ids from ``overview`` whose state is listable (a list,
 	        or its JSON).
 	    coupon: A coupon code of the website to feature, or empty.
-	    title: The campaign's name, or empty for ``Featured products <date>``.
+	    title: The campaign's name, or empty for ``New arrivals <date>``.
 	    subject: The mail's subject, or empty for the template's own.
 	    headline: The headline at the top of the mail, or empty for "Just in.".
 
