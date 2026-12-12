@@ -132,7 +132,7 @@ class TestOverview(ApiCase):
 		set_mode(automations.OFF)
 		view = api.overview()
 		self.assertEqual((view["mode"], view["products"], view["picked"], view["can_create"], view["since"]), ("Off", [], [], False, None))
-		self.assertIn("New arrivals is Off", view["cannot_send"])
+		self.assertIn("Featured products is Off", view["cannot_send"])
 		self.assertEqual(self.site.calls, [])   # and the website is not asked
 		with self.assertRaises(frappe.ValidationError):
 			api.create_campaign([pid])
@@ -197,7 +197,7 @@ class TestClear(ApiCase):
 		self.assertEqual([status_of_arrival(pid) for pid in (one, two)], [CLEARED, CLEARED])
 		self.assertEqual(api.overview()["products"], [])
 		preview = campaign_api.campaign_preview(made["campaign"])
-		self.assertIn("no longer in New arrivals", preview["cannot_send"])
+		self.assertIn("no longer in Featured products", preview["cannot_send"])
 		with self.assertRaises(frappe.ValidationError):
 			campaign_api.campaign_send(made["campaign"], preview["confirm"])
 		self.assertEqual(queue_rows(emails[0]), [])

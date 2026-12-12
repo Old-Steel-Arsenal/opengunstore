@@ -17,7 +17,7 @@ made from them can no longer be sent.
 
 **Returns:** {cleared: how many products were taken off}.
 
-<sub>`apps/ffl_core/ffl_core/api/marketing_arrivals.py:157`</sub>
+<sub>`apps/ffl_core/ffl_core/api/marketing_arrivals.py:164`</sub>
 
 ## `create_campaign`
 
@@ -40,10 +40,13 @@ everyone it would reach.
 |---|---|---|---|---|
 | `product_ids` | list | str | yes | — | 1 to 8 website product ids from ``overview`` whose state is listable (a list, or its JSON). |
 | `coupon` | string \| null | no | `None` | A coupon code of the website to feature, or empty. |
+| `title` | string \| null | no | `None` | The campaign's name, or empty for ``Featured products <date>``. |
+| `subject` | string \| null | no | `None` | The mail's subject, or empty for the template's own. |
+| `headline` | string \| null | no | `None` | The headline at the top of the mail, or empty for "Just in.". |
 
 **Returns:** {campaign: the new campaign's key, status: "Draft", mode: Dry run or Live}.
 
-<sub>`apps/ffl_core/ffl_core/api/marketing_arrivals.py:131`</sub>
+<sub>`apps/ffl_core/ffl_core/api/marketing_arrivals.py:134`</sub>
 
 ## `overview`
 
@@ -84,6 +87,6 @@ not asked again.
 |---|---|---|---|---|
 | `product_ids` | list | str | no | `None` | The website product ids picked for the email (a list, or its JSON). Empty for the products ``overview`` offers. |
 
-**Returns:** {recipients: everyone who would get one mail; list: the subscribed contacts tagged new-arrivals; alert_version: how many of the recipients would get the model alert version instead of the usual one; alert_only: how many of those are not on the list; models: [{model_key, label, people}, ...] the models among the products that someone watches, by name}.
+**Returns:** {recipients: everyone who would get one mail; list: the subscribed contacts tagged new-arrivals; alert_version: how many of the recipients would get the model alert version instead of the usual one; alert_only: how many of those are not on the list; models: [{model_key, label, people}, ...] the models among the products that someone watches, by name; defaults: {title, subject, headline} what ``create_campaign`` uses for each left empty}.
 
 <sub>`apps/ffl_core/ffl_core/api/marketing_arrivals.py:104`</sub>

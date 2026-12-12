@@ -80,6 +80,12 @@ class TestDraft(_Arrivals):
 		self.assertIsNone(values["coupon"])
 		self.assertEqual(waiting_ids(), [dear, cheap, hidden])   # making a draft takes nothing off the list
 
+	def test_staff_name_the_campaign_or_it_is_named_by_the_day(self):
+		pid = self.list_product()
+		today = now_datetime()
+		self.assertEqual(arrivals_campaign.draft([pid]).title, f"Featured products {today:%b} {today.day}")
+		self.assertEqual(arrivals_campaign.draft([pid], title="  Holiday picks  ").title, "Holiday picks")
+
 	def test_a_second_draft_on_the_same_day_gets_its_own_key(self):
 		pid = self.list_product()
 		first, second = arrivals_campaign.draft([pid]), arrivals_campaign.draft([pid])
@@ -119,7 +125,7 @@ class TestDraft(_Arrivals):
 		events.receive([listing(before, at=switched - HOUR)])
 		set_mode(automations.LIVE, since=switched)
 		after = self.list_product(at=switched + HOUR)
-		self.assertIn("Not in New arrivals", self.refused(arrivals_campaign.draft, [before]))
+		self.assertIn("Not in Featured products", self.refused(arrivals_campaign.draft, [before]))
 		self.refused(arrivals_campaign.draft, [before, after])
 		self.assertEqual(_values(arrivals_campaign.draft([after]))["counted"], [after])
 
@@ -207,6 +213,26 @@ class TestTheMail(_Arrivals):
 		row = queue_rows(other)[-1]
 		self.assertEqual(subject_of(row.message), "New arrival: Example Shotgun")
 		self.assertNotIn("more new arrival", html_of(row.message))
+
+	def test_staff_write_the_subject_and_the_headline(self):
+		pid = self.list_product(name="Example Pistol")
+		(email,) = subscribers(1)
+		confirm_and_send(arrivals_campaign.draft([pid], subject="Holiday picks for you", headline="Gift ideas."))
+		campaigns.tick()
+		(row,) = queue_rows(email)
+		self.assertEqual(subject_of(row.message), "Holiday picks for you")
+		self.assertIn("Gift ideas.", html_of(row.message))
+		self.assertNotIn("Just in.", html_of(row.message))
+
+	def test_left_empty_the_subject_and_headline_are_the_defaults(self):
+		ids = [self.list_product(price=100.0 + n) for n in range(2)]
+		arrivals.check()   # the website's answer, as the page asks for it before the defaults are shown
+		cards = [arrivals.card_of(row) for row in arrivals.waiting()]
+		universe, listed = arrivals_campaign.pick(cards, ids)
+		self.assertEqual(arrivals_campaign.default_subject(universe, listed), "2 new arrivals just hit the floor")
+		self.assertEqual(arrivals_campaign.default_subject(universe[:1], listed[:1]), f"New arrival: {listed[0]['name']}")
+		values = _values(arrivals_campaign.draft(ids, subject=" ", headline=""))
+		self.assertEqual((values["subject"], values["headline"]), ("", "Just in."))
 
 	def test_the_preview_is_the_mail(self):
 		pid = self.list_product(name="Example Carbine")
@@ -565,7 +591,7 @@ class TestSentAgain(_Arrivals):
 		campaigns.tick()
 		foreign = _values(arrivals_campaign.draft([other]))
 		swapped = self._again(first, key=f"{first.name}-swapped", variables=frappe.as_json(foreign))
-		self.assertIn("Already in another campaign, or no longer in New arrivals: Example Pistol", self.send_refused(swapped))
+		self.assertIn("Already in another campaign, or no longer in Featured products: Example Pistol", self.send_refused(swapped))
 		again = self._again(first)
 		self.site.product(pid, state="out_of_stock")
 		self.assertIn("No longer for sale on the website: Example Carbine", self.send_refused(again))
@@ -619,7 +645,7 @@ class TestInstalled(_Arrivals):
 	def test_the_email_is_registered_off_and_its_template_passes_the_checks(self):
 		frappe.db.delete(automations.ROW, {"parent": SETTINGS, "key": arrivals.KEY})
 		row = next(row for row in automations.summary() if row["key"] == "new-arrivals")
-		self.assertEqual((row["label"], row["template"], row["mode"]), ("New arrivals", "new-arrivals", automations.OFF))
+		self.assertEqual((row["label"], row["template"], row["mode"]), ("Featured products", "new-arrivals", automations.OFF))
 		self.assertEqual(automations.active_mode("new-arrivals"), automations.OFF)
 		from ffl_core.marketing import templating
 
