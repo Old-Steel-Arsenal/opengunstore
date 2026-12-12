@@ -291,8 +291,14 @@
 		var old = frm.doc[field];
 		if (field === 'include_tags' || field === 'exclude_tags') old = tags(old).join(',');
 		if ((old || '') === (value || '') || (field === 'all_subscribed' && Number(old) === Number(value))) return;
-		// The draft is saved at once, so that the recipient count is of what is on the screen.
-		frm.set_value(field, value).then(function () { if (!frm.is_new()) frm.save(); });
+		// The draft is saved at once, so that the recipient count is of what is on the screen. The controls already
+		// show what was saved: the refresh after this save leaves them as they are (and the cursor in them), so a
+		// second tag can be typed after the first.
+		frm.set_value(field, value).then(function () {
+			if (frm.is_new()) return;
+			frm.mkt_keep_audience = true;
+			frm.save().catch(function () { frm.mkt_keep_audience = false; });
+		});
 	}
 
 	// How many it reaches now, top right of the audience: read from the saved draft.
@@ -612,7 +618,9 @@
 			}
 			drawButtons(frm);
 			drawContent(frm);
-			drawAudience(frm);
+			if (frm.mkt_keep_audience && frm.doc.status === 'Draft') drawRecipients(frm);
+			else drawAudience(frm);
+			frm.mkt_keep_audience = false;
 			drawWhen(frm);
 			drawRun(frm);
 			if (draft) quietPreview(frm);
