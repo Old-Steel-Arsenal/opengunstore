@@ -30,8 +30,8 @@ queued, and a run that finds it locked leaves that campaign to the run that hold
 
 A queued batch does not wait for Frappe's flush: a send job of the campaign (:func:`run`, one at a time)
 sends it over one connection to the mail server, no faster than Marketing Settings › Emails per second
-(shared among the campaigns sending), and then queues and sends the next batch, until nobody is left.
-The tick leaves a campaign alone while its send job runs. Frappe's ``Email Queue.send`` claims a row
+(shared among the campaigns sending), and then queues the next batch for the next job, until nobody is
+left. The tick leaves a campaign alone while a send job holds it. Frappe's ``Email Queue.send`` claims a row
 before it sends it, so a row the flush took first is not sent twice, and a row the job could not send
 stays in the queue for the flush to retry.
 
@@ -63,7 +63,6 @@ import frappe
 from frappe import _
 from frappe.query_builder.functions import Concat, Count
 from frappe.utils import cint, escape_html, get_datetime, now_datetime
-from frappe.utils.background_jobs import is_job_enqueued
 
 from ffl_core.marketing import CONTACT, EVENT, SETTINGS, contacts, enabled, mailer, templating
 from ffl_core.marketing.contacts import (
@@ -93,7 +92,7 @@ BATCH = 500   # recipients per campaign queued at a time
 CHUNK = 50    # recipients per transaction: a pause, or an unsubscribe of one of them, waits at most this long
 MAX_CONSECUTIVE_ERRORS = 5
 DEFAULT_RATE = 14   # emails a second when Marketing Settings › Emails per second is not set
-RUN_SECONDS = 20 * 60   # how long one send job (:func:`run`) keeps going before it leaves the rest to the next tick
+HOLD_SECONDS = 15 * 60   # how long a send job's hold on its campaign lasts unless renewed (:func:`run`)
 CONFIRM = "campaign-confirm"
 CONFIRM_LENGTH = 12
 SAMPLE_SIZE = 10
@@ -504,20 +503,46 @@ def tick() -> dict:
 
 
 def _batch(name: str) -> dict:
-	"""The tick's part in campaign *name*: nothing while a send job of it is running or waiting
-	(:func:`run`); otherwise :func:`push` one batch and start a send job for what it queued.
-	Returns :func:`push`'s report (``status`` None when a send job has the campaign)."""
-	if is_job_enqueued(_job_id(name)):
+	"""The tick's part in campaign *name*: nothing while its send job holds it (:func:`run`); otherwise
+	:func:`push` one batch and start a send job for what it queued. Returns :func:`push`'s report
+	(``status`` None when a send job holds the campaign)."""
+	if not _take(name):
 		return {"queued": 0, "skipped": 0, "errors": 0, "status": None}
-	rows, more, report = _next(name)
-	if rows or more:
-		_enqueue("ffl_core.marketing.campaigns.run", queue="default", timeout=RUN_SECONDS + 600,
-			job_id=_job_id(name), deduplicate=True, name=name, rows=rows, more=more)
+	try:
+		rows, more, report = _next(name)
+		if rows or more:
+			_start(name, rows, more)
+		else:
+			_release(name)
+	except BaseException:
+		_release(name)
+		raise
 	return report
 
 
-def _job_id(name: str) -> str:
-	return f"marketing-campaign-send::{name}"
+def run(name: str, rows: list[str], more: bool) -> None:
+	"""Background job, one batch of campaign *name*: send the queued mails *rows* (:func:`deliver`), then,
+	while *more* may be pending and the campaign can be sent, queue the next batch and start the job that
+	sends it.
+
+	A batch is queued only once the last one has been handed to the mail server, so a pause leaves at most
+	one batch in the queue, and one job at a time sends a campaign: the job holds it (:func:`_take`) until
+	nobody is left, and the tick leaves it alone meanwhile. A job that dies lets go when the hold runs
+	out (:data:`HOLD_SECONDS`) or the cache is cleared (a deploy)."""
+	_hold(name)
+	handed_on = False
+	try:
+		deliver(rows, send_rate() / max(1, frappe.db.count(CAMPAIGN, {"status": SENDING})))
+		doc = frappe.get_doc(CAMPAIGN, name)
+		if more and doc.status == SENDING and not cannot_send(doc if doc.content else None):
+			rows, more, _report = _next(name)
+			if rows or more:
+				_start(name, rows, more)
+				handed_on = True
+		frappe.clear_last_message()
+	finally:
+		if not handed_on:
+			_release(name)
 
 
 def _next(name: str) -> tuple[list[str], bool, dict]:
@@ -530,23 +555,28 @@ def _next(name: str) -> tuple[list[str], bool, dict]:
 	return rows, more, report
 
 
-def run(name: str, rows: list[str], more: bool) -> None:
-	"""Background job, one at a time for each campaign: send the queued mails *rows* (:func:`deliver`),
-	then, while *more* may be pending and the campaign can be sent, queue the next batch and send it.
+def _start(name: str, rows: list[str], more: bool) -> None:
+	_hold(name)
+	rate = send_rate() or DEFAULT_RATE
+	_enqueue("ffl_core.marketing.campaigns.run", queue="long", timeout=int(len(rows) / rate * 2) + 900,
+		name=name, rows=rows, more=more)
 
-	One batch is queued only once the last one has been handed to the mail server, so a pause leaves at
-	most one batch in the queue, as between two ticks. After :data:`RUN_SECONDS` the job stops and the next
-	tick starts another."""
-	deadline = time.monotonic() + RUN_SECONDS
-	while True:
-		deliver(rows, send_rate() / max(1, frappe.db.count(CAMPAIGN, {"status": SENDING})))
-		if not more or time.monotonic() > deadline:
-			return
-		doc = frappe.get_doc(CAMPAIGN, name)
-		if doc.status != SENDING or cannot_send(doc if doc.content else None):
-			frappe.clear_last_message()
-			return
-		rows, more, _report = _next(name)
+
+def _hold_key(name: str) -> str:
+	return frappe.cache.make_key(f"marketing-campaign-send::{name}")
+
+
+def _take(name: str) -> bool:
+	"""Hold campaign *name* for its send job; False when one holds it already."""
+	return bool(frappe.cache.set(_hold_key(name), 1, nx=True, ex=HOLD_SECONDS))
+
+
+def _hold(name: str) -> None:
+	frappe.cache.set(_hold_key(name), 1, ex=HOLD_SECONDS)
+
+
+def _release(name: str) -> None:
+	frappe.cache.delete(_hold_key(name))
 
 
 def send_rate() -> int:
