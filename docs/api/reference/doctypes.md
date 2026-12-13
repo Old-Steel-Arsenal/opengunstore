@@ -876,6 +876,7 @@ app: `ffl_core` · module: FFL Core · single · roles: System Manager
 | `automations` | Table | Automations |  | Marketing Automation |
 | `email_account` | Link | Email account |  | Email Account |
 | `reply_to` | Data | Reply-To |  | Email |
+| `send_rate` | Int | Emails per second |  |  |
 | `track_opens` | Check | Track opens |  |  |
 | `track_clicks` | Check | Track clicks |  |  |
 | `email_accent` | Color | Accent color |  |  |
