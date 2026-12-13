@@ -146,8 +146,8 @@ def alert_requested(data: dict, key: str, when) -> None:
 
 def product_listed(data: dict, key: str, when) -> None:
 	"""``product.listed``: the website published a product (``product_id``, and ``sku`` when it was
-	written by then). It joins New arrivals (``arrivals.listed``): the same listing reported again
-	changes nothing, and what it looks like is asked of the website when it is shown or sent."""
+	written by then). It is recorded on the product's Featured products row (``arrivals.listed``): the
+	same listing reported again changes nothing. What can be featured is asked of the website."""
 	from ffl_core.marketing import arrivals
 
 	product_id = data.get("product_id")

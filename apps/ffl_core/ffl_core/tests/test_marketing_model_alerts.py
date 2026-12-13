@@ -8,7 +8,7 @@ import frappe
 
 from ffl_core.marketing import REQUEST, SETTINGS, arrivals, arrivals_campaign, automations, campaigns, contacts, model_alerts, requests, tags
 from ffl_core.marketing.contacts import BOUNCED, COMPLAINED, NOT_SUBSCRIBED, SUBSCRIBED, UNSUBSCRIBED
-from ffl_core.tests.marketing_arrivals_support import SHOP, ArrivalsTestCase, set_mode, subject_of, subscribers, waiting_ids
+from ffl_core.tests.marketing_arrivals_support import SHOP, ArrivalsTestCase, featured_ids, set_mode, subject_of, subscribers
 from ffl_core.tests.marketing_campaign_support import confirm_and_send, status_of_campaign
 from ffl_core.tests.marketing_mail_support import contact, html_of, queue_rows
 from ffl_core.tests.marketing_support import events_of
@@ -179,11 +179,11 @@ class TestWhoGetsIt(ArrivalsTestCase):
 
 	def test_one_version_per_set_of_models(self):
 		rifle, pistol = _model("Example Rifles"), _model("Example Pistols")
-		self.list_product(name="Example Carbine", price=900.0, hubs=(rifle,))
-		self.list_product(name="Example Pistol", price=400.0, hubs=(pistol,))
-		self.list_product(name="Example Shotgun", price=100.0)
+		ids = [self.list_product(name="Example Carbine", price=900.0, hubs=(rifle,)),
+			self.list_product(name="Example Pistol", price=400.0, hubs=(pistol,)),
+			self.list_product(name="Example Shotgun", price=100.0)]
 		rifles, pistols, both = watcher(rifle), watcher(pistol), watcher(rifle, pistol)
-		confirm_and_send(arrivals_campaign.draft(waiting_ids()))
+		confirm_and_send(arrivals_campaign.draft(ids))
 		subjects = {email: subject_of(queue_rows(email)[0].message) for email in (rifles, pistols, both)}
 		self.assertEqual(subjects[rifles], "New Example Carbine just listed + 2 more")
 		self.assertEqual(subjects[pistols], "New Example Pistol just listed + 2 more")
@@ -229,23 +229,16 @@ class TestOnceAndAfter(ArrivalsTestCase):
 		from unittest.mock import patch
 
 		rifle = _model("Example Rifles")
-		carbine, sold = self.list_product(hubs=(rifle,)), self.list_product(state="out_of_stock")
+		carbine = self.list_product(hubs=(rifle,))
 		email = watcher(rifle)
 		doc = arrivals_campaign.draft([carbine])
-		real, calls = arrivals.close, []
-
-		def fails_on_the_second(names, status, campaign=None):   # the first call takes the shown products, then the mail, then this
-			calls.append(status)
-			if len(calls) == 2:
-				raise RuntimeError("lost the database")
-			return real(names, status, campaign)
 
 		frappe.db.savepoint("a_request")
-		with patch.object(arrivals, "close", side_effect=fails_on_the_second):
+		with patch.object(arrivals, "close", side_effect=RuntimeError("lost the database")):   # after the alert version is queued
 			with self.assertRaises(RuntimeError):
 				campaigns.send(doc.name, campaigns.preview(frappe.get_doc(CAMPAIGN, doc.name))["confirm"])
 		frappe.db.rollback(save_point="a_request")   # what the failed request does
-		self.assertEqual((queue_rows(email), events_of(email, "Sent"), waiting_ids()), ([], [], [carbine, sold]))
+		self.assertEqual((queue_rows(email), events_of(email, "Sent"), featured_ids()), ([], [], []))
 		confirm_and_send(doc)
 		campaigns.tick()
 		self.assertEqual(len(queue_rows(email)), 1)
