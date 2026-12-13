@@ -3,9 +3,11 @@ campaign with its audience, and the settings a send needs (the mail account of `
 SNS topic a verified message has arrived from)."""
 from __future__ import annotations
 
+from unittest.mock import patch
+
 import frappe
 
-from ffl_core.marketing import SETTINGS, tags
+from ffl_core.marketing import SETTINGS, campaigns, tags
 from ffl_core.marketing.contacts import SUBSCRIBED
 from ffl_core.tests.marketing_mail_support import MailTestCase, contact
 
@@ -56,9 +58,21 @@ def status_of_campaign(name: str) -> str:
 
 
 class CampaignTestCase(MailTestCase):
-	"""MailTestCase, with bounces and complaints connected: an SNS topic, verified."""
+	"""MailTestCase, with bounces and complaints connected: an SNS topic, verified. ``self.enqueued``:
+	the ``(method, kwargs)`` of every background job the campaigns module started."""
 
 	def setUp(self):
 		super().setUp()
 		self.set_single(SETTINGS, "sns_topic_arn", TOPIC)
 		self.set_single(SETTINGS, "sns_confirmed_topic", TOPIC)
+		# A campaign's send job is recorded, not put on a queue, and lets go of its campaign as if it had
+		# ended at once: each tick queues the next batch.
+		self.enqueued: list[tuple[str, dict]] = []
+
+		def record(method, **kwargs):
+			self.enqueued.append((method, kwargs))
+			campaigns._release(kwargs["name"])
+
+		patcher = patch.object(campaigns, "_enqueue", side_effect=record)
+		patcher.start()
+		self.addCleanup(patcher.stop)

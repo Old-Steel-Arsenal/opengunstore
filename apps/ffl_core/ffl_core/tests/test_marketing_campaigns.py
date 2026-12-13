@@ -952,3 +952,147 @@ class TestStats(CampaignTestCase):
 			"delivered": 0, "orders": 0, "revenue": 0})
 		self.assertEqual(campaigns.stats(other.name)["sent"], 0)
 		self.assertEqual(campaigns.progress(_doc(doc.name))["remaining"], None)
+
+
+class _Session:
+	"""An SMTP session that records the mail handed to it; *fail* raises for those recipients."""
+
+	def __init__(self, fail=()):
+		self.sent, self.fail = [], set(fail)
+
+	def has_extn(self, name):
+		return False
+
+	def sendmail(self, from_addr, to_addrs, msg, **kwargs):
+		if to_addrs in self.fail:
+			raise ConnectionError("the mail server went away")
+		self.sent.append(to_addrs)
+
+
+class _Server:
+	def __init__(self, fail=()):
+		self.session, self.quits = _Session(fail), 0
+
+	def quit(self):
+		self.quits += 1
+
+
+class TestDelivery(CampaignTestCase):
+	def setUp(self):
+		super().setUp()
+		self.tag = slug("tag")
+
+	def _sending(self, count: int):
+		emails = audience(self.tag, count)
+		doc = make_campaign(tag=self.tag)
+		confirm_and_send(doc)
+		return doc, emails
+
+	def _jobs(self, method: str) -> list[dict]:
+		return [kwargs for name, kwargs in self.enqueued if name == f"ffl_core.marketing.campaigns.{method}"]
+
+	def test_a_queued_batch_goes_to_a_send_job(self):
+		doc, emails = self._sending(5)
+		campaigns.tick()
+		[job] = self._jobs("run")
+		self.assertEqual(job["queue"], "long")
+		self.assertEqual((job["name"], job["more"]), (doc.name, False), "nobody is left after a batch that was not full")
+		self.assertEqual(sorted(job["rows"]), sorted(queue_rows(email)[0].name for email in emails))
+
+	def test_a_tick_leaves_a_campaign_to_the_send_job_that_holds_it(self):
+		doc, emails = self._sending(3)
+		self.assertTrue(campaigns._take(doc.name))
+		self.addCleanup(campaigns._release, doc.name)
+		self.assertFalse(campaigns._take(doc.name), "one hold at a time")
+		self.assertIsNone(campaigns.tick()["campaigns"][doc.name]["status"])
+		self.assertEqual(sum(len(queue_rows(email)) for email in emails), 0)
+		self.assertEqual(self.enqueued, [])
+
+	def test_the_send_job_lets_go_when_nobody_is_left(self):
+		doc, _ = self._sending(1)
+		self.assertTrue(campaigns._take(doc.name))
+		with patch.object(campaigns, "deliver"):
+			campaigns.run(doc.name, [], False)
+		self.assertTrue(campaigns._take(doc.name), "released")
+		campaigns._release(doc.name)
+
+	def test_the_rate_is_the_default_until_it_is_set(self):
+		self.set_single(SETTINGS, "send_rate", 0)
+		self.assertEqual(campaigns.send_rate(), campaigns.DEFAULT_RATE)
+		self.set_single(SETTINGS, "send_rate", 35)
+		self.assertEqual(campaigns.send_rate(), 35)
+
+	def _run_jobs(self, deliver):
+		"""Run the recorded send jobs one after another, each with *deliver* standing in for the mail server."""
+		with patch.object(campaigns, "deliver", side_effect=deliver):
+			while self._jobs("run"):
+				job = self._jobs("run")[0]
+				self.enqueued.clear()
+				campaigns.run(job["name"], job["rows"], job["more"])
+
+	def test_each_batch_is_queued_after_the_last_was_sent(self):
+		doc, emails = self._sending(7)
+		calls = []
+		with patch.object(campaigns, "BATCH", 3), patch.object(campaigns, "CHUNK", 2):
+			campaigns.tick()
+			self._run_jobs(lambda rows, rate, renew: calls.append((len(rows), campaigns.stats(doc.name)["sent"])))
+		self.assertEqual(calls, [(3, 3), (3, 6), (1, 7)], "one batch in the queue at a time")
+		self.assertEqual(status_of_campaign(doc.name), DONE)
+		self.assertEqual({email: len(queue_rows(email)) for email in emails}, dict.fromkeys(emails, 1))
+
+	def test_a_pause_stops_the_send_jobs_after_the_batch_in_the_queue(self):
+		doc, emails = self._sending(7)
+		with patch.object(campaigns, "BATCH", 3), patch.object(campaigns, "CHUNK", 2):
+			campaigns.tick()
+			self._run_jobs(lambda rows, rate, renew: campaigns.pause(doc.name))
+		self.assertEqual(status_of_campaign(doc.name), PAUSED)
+		self.assertEqual(campaigns.stats(doc.name)["sent"], 3)
+
+	def test_campaigns_sending_at_once_share_the_rate(self):
+		first, _ = self._sending(1)
+		second = make_campaign(tag=self.tag)
+		confirm_and_send(second)
+		self.set_single(SETTINGS, "send_rate", 10)
+		with patch.object(campaigns, "deliver") as deliver:
+			campaigns.run(first.name, [], False)
+		self.assertEqual(deliver.call_args.args[1], 5)
+
+	def _deliver(self, names, rate, server):
+		"""Run deliver with *server* as the mail server, on a clock that only sleeping moves; the seconds slept."""
+		from frappe.email.doctype.email_account.email_account import EmailAccount
+
+		clock = [0.0]
+		with patch.object(EmailAccount, "get_smtp_server", return_value=server) as opened, \
+				patch.object(campaigns.time, "monotonic", side_effect=lambda: clock[0]), \
+				patch.object(campaigns.time, "sleep", side_effect=lambda s: clock.__setitem__(0, clock[0] + s)), \
+				patch.object(frappe.db, "commit"), patch.dict(frappe.flags, {"mute_emails": False, "testing_email": True}):
+			handed = campaigns.deliver(names, rate)
+		self.assertEqual(opened.call_count, 1, "one connection for the whole share")
+		return handed, clock[0]
+
+	def test_deliver_sends_each_mail_over_one_connection_at_the_rate(self):
+		doc, emails = self._sending(5)
+		campaigns.tick()
+		rows = [queue_rows(email)[0].name for email in emails]
+		# One taken back (an unsubscribe deletes it) and one the flush sent already: both passed over.
+		frappe.db.delete("Email Queue Recipient", {"parent": rows[0]})
+		frappe.db.delete("Email Queue", {"name": rows[0]})
+		frappe.db.set_value("Email Queue", rows[1], "status", "Sent")
+		server = _Server()
+		handed, slept = self._deliver(rows, 2, server)
+		self.assertEqual(handed, 3)
+		self.assertEqual(server.session.sent, emails[2:])
+		self.assertEqual(slept, 1.0, "three mails at two a second: two half-second waits")
+		self.assertEqual(server.quits, 1)
+		self.assertEqual({frappe.db.get_value("Email Queue", name, "status") for name in rows[2:]}, {"Sent"})
+
+	def test_a_mail_the_server_refuses_stays_in_the_queue_for_the_flush(self):
+		doc, emails = self._sending(3)
+		campaigns.tick()
+		rows = [queue_rows(email)[0].name for email in emails]
+		server = _Server(fail={emails[0]})
+		handed, _slept = self._deliver(rows, 100, server)
+		self.assertEqual(handed, 2)
+		self.assertEqual(server.session.sent, emails[1:])
+		failed = frappe.db.get_value("Email Queue", rows[0], ["status", "retry"], as_dict=True)
+		self.assertEqual((failed.status, failed.retry), ("Not Sent", 1))

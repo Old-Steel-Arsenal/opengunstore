@@ -2928,6 +2928,10 @@
             "type": "string",
             "description": "Reply-To"
           },
+          "send_rate": {
+            "type": "integer",
+            "description": "Emails per second"
+          },
           "track_opens": {
             "type": "integer",
             "enum": [
