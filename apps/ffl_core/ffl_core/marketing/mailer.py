@@ -33,8 +33,9 @@ reference, which :func:`ffl_core.marketing.contacts.set_status` files for every 
 It reads that only when a mail is queued, so ``set_status`` also takes back a newly suppressed
 contact's mail that is queued and not sent, and replaces its ``Sent`` event with a ``Skipped`` one.
 
-``marketing`` mail is queued at a lower priority than Frappe's default (:data:`PRIORITY`): a campaign of
-thousands goes out behind the receipts and agreement links queued after it.
+``marketing`` mail is queued at a lower priority than Frappe's default (:data:`PRIORITY`): what Frappe's
+flush finds of a campaign goes out behind the receipts and agreement links queued after it. A campaign's
+mail is mostly sent by jobs of its own (``campaigns.deliver``), beside the flush.
 """
 from __future__ import annotations
 
@@ -80,9 +81,6 @@ SES_TAGS = "X-SES-MESSAGE-TAGS"
 FOOTER_ID = "mkt-footer"   # the shell's footer; the text part builds its own (links do not survive HTML-to-text)
 _TEMPLATE_NAME = re.compile(r"^[a-z0-9_]{1,60}$")
 _env: Environment | None = None
-
-# lazy: no send-rate limit of our own; Frappe's queue sends in batches, enough for a few thousand
-# contacts. Add a per-minute cap here when a list reaches tens of thousands.
 
 
 class MarketingMailError(frappe.ValidationError):

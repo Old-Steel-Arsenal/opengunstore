@@ -28,6 +28,13 @@ second run at the same time: the next one reads the same question again and the 
 it. When nobody is left the campaign is ``Sent``. A campaign's row is locked while a chunk of it is
 queued, and a run that finds it locked leaves that campaign to the run that holds it.
 
+A queued batch does not wait for Frappe's flush: :func:`hand_over` splits it among :data:`SENDERS`
+background jobs (:func:`deliver`), each sending its share over one connection to the mail server, and
+together no faster than Marketing Settings › Emails per second. A full batch queues the next one at once
+(:func:`next_batch`) instead of at the next tick. Frappe's ``Email Queue.send`` claims a row before it
+sends it, so a row the flush took first is not sent twice, and a row a job could not send stays in the
+queue for the flush to retry.
+
 :func:`tick` also keeps the queue honest: :func:`sweep_suppressed` takes back queued marketing mail of
 contacts that are suppressed (a send that failed goes back to "Not Sent" after its contact
 unsubscribed), and :func:`record_failures` writes a ``Failed`` event for a marketing mail the queue
@@ -40,8 +47,6 @@ sent right now?", asked by the preview, by every send, schedule and resume and b
 to do in the transaction that makes the campaign ``Sending``. A campaign with no ``content`` is not
 asked anything.
 
-# lazy: one mail at a time through ``mailer.send`` and Frappe's single-connection flush, a few mails a
-# second; upgrade path for lists of tens of thousands: parallel senders with a rate limit of their own.
 """
 from __future__ import annotations
 
@@ -49,6 +54,7 @@ import hmac
 import importlib
 import json
 import re
+import time
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -58,14 +64,14 @@ from frappe import _
 from frappe.query_builder.functions import Concat, Count
 from frappe.utils import cint, escape_html, get_datetime, now_datetime
 
-from ffl_core.marketing import CONTACT, EVENT, contacts, enabled, mailer, templating
+from ffl_core.marketing import CONTACT, EVENT, SETTINGS, contacts, enabled, mailer, templating
 from ffl_core.marketing.contacts import (
 	FAILED, OPENED, QUEUE, SENT, SKIPPED, STATUSES, SUBSCRIBED, SUPPRESSED, UNSENT, event_detail, log_event,
 )
 from ffl_core.marketing.providers.ses import feedback_problem
 from ffl_core.marketing.signing import sign
 from ffl_core.marketing.track import switches
-from ffl_core.utils import commit
+from ffl_core.utils import commit, single_raw
 
 CAMPAIGN = "Marketing Campaign"
 DRAFT, SCHEDULED, SENDING, PAUSED, DONE, CANCELLED = "Draft", "Scheduled", "Sending", "Paused", "Sent", "Cancelled"
@@ -82,9 +88,11 @@ ORIGIN_FIELDS = ("content", "direct_links")
 # What only this module sets.
 SYSTEM_FIELDS = ("status", "sent_subject", "sent_preheader", "sent_body", "confirmed_by", "started_at", "finished_at",
 	"last_error", "opens_tracked", "cancelled_remaining")
-BATCH = 500   # recipients per campaign per tick: one flush of Frappe's queue
+BATCH = 500   # recipients per campaign per tick or next_batch
 CHUNK = 50    # recipients per transaction: a pause, or an unsubscribe of one of them, waits at most this long
 MAX_CONSECUTIVE_ERRORS = 5
+SENDERS = 2   # jobs a batch is split among (:func:`hand_over`); more than the site's short-queue workers only wait
+DEFAULT_RATE = 20   # emails a second when Marketing Settings › Emails per second is not set
 CONFIRM = "campaign-confirm"
 CONFIRM_LENGTH = 12
 SAMPLE_SIZE = 10
@@ -489,9 +497,97 @@ def tick() -> dict:
 				frappe.db.set_value(CAMPAIGN, row.name, "last_error", problem, update_modified=False)
 			out["campaigns"][row.name] = {"queued": 0, "skipped": 0, "errors": 0, "status": row.status}
 		else:
-			out["campaigns"][row.name] = push(row.name)
+			out["campaigns"][row.name] = _batch(row.name)
 		commit()
 	return out
+
+
+def _batch(name: str) -> dict:
+	""":func:`push` one batch of campaign *name*, hand what it queued to the mail server
+	(:func:`hand_over`) and, when the batch was full and went through, queue the next batch now
+	(:func:`next_batch`). Returns :func:`push`'s report."""
+	queued: list[str] = []
+	report = push(name, queued=queued)
+	commit()
+	hand_over(queued)
+	if report["status"] == SENDING and not report["errors"] and report["queued"] + report["skipped"] >= BATCH:
+		_enqueue("ffl_core.marketing.campaigns.next_batch", queue="long", name=name)
+	return report
+
+
+def next_batch(name: str) -> None:
+	"""Background job: the next batch of campaign *name*, right after the last one, while it is
+	``Sending`` and can be sent (:func:`cannot_send`; :func:`tick` records why not)."""
+	status, content = frappe.db.get_value(CAMPAIGN, name, ["status", "content"]) or (None, None)
+	if status != SENDING or cannot_send(frappe.get_doc(CAMPAIGN, name) if content else None):
+		frappe.clear_last_message()
+		return
+	_batch(name)
+
+
+def send_rate() -> int:
+	"""Emails a second all of :func:`deliver`'s jobs together may send (Marketing Settings)."""
+	return cint(single_raw(SETTINGS, "send_rate")) or DEFAULT_RATE
+
+
+def hand_over(names: list[str]) -> None:
+	"""Split the queued mails *names* among :data:`SENDERS` :func:`deliver` jobs on the short queue,
+	at an equal share of :func:`send_rate` each."""
+	parts = [part for part in (names[i::SENDERS] for i in range(SENDERS)) if part]
+	for part in parts:
+		rate = send_rate() / len(parts)
+		_enqueue("ffl_core.marketing.campaigns.deliver", queue="short", timeout=int(len(part) / rate * 2) + 300,
+			names=part, rate=rate)
+
+
+def _enqueue(method: str, **kwargs) -> None:
+	frappe.enqueue(method, **kwargs)
+
+
+def deliver(names: list[str], rate: float) -> int:
+	"""Background job: send the queued mails *names* over one connection to the mail server, at most
+	*rate* a second. Returns how many were handed to ``Email Queue.send``.
+
+	A row that is gone (taken back from an unsubscribed contact) or no longer waiting is passed over. A
+	row whose send raises keeps the error and its place in the queue (Frappe's flush retries it);
+	:data:`MAX_CONSECUTIVE_ERRORS` in a row end the job and leave the rest to the flush."""
+	interval = 1 / rate if rate > 0 else 0
+	server = client = None
+	handed = consecutive = 0
+	due = time.monotonic()
+	try:
+		for name in names:
+			try:
+				row = frappe.get_doc(QUEUE, name)
+			except frappe.DoesNotExistError:
+				continue
+			if not row.can_send_now():
+				continue
+			if server is None and client is None:
+				account = row.get_email_account(raise_error=True)
+				if account.service == "Frappe Mail":
+					client = account.get_frappe_mail_client()
+				else:
+					server = account.get_smtp_server()
+			wait = due - time.monotonic()
+			if wait > 0:
+				time.sleep(wait)
+			due = max(due, time.monotonic()) + interval
+			try:
+				row.send(smtp_server_instance=server, frappe_mail_client=client)
+			except Exception:
+				if not consecutive:
+					frappe.log_error(title="Marketing mail not sent", reference_doctype=QUEUE, reference_name=name)
+				consecutive += 1
+				if consecutive >= MAX_CONSECUTIVE_ERRORS:
+					break
+				continue
+			consecutive = 0
+			handed += 1
+	finally:
+		if server:
+			server.quit()
+	return handed
 
 
 def cannot_send(doc=None) -> str | None:
@@ -513,7 +609,7 @@ def cannot_send(doc=None) -> str | None:
 	return kind.problem(doc) if kind else None
 
 
-def push(name: str, limit: int | None = None) -> dict:
+def push(name: str, limit: int | None = None, queued: list[str] | None = None) -> dict:
 	"""Queue up to *limit* (:data:`BATCH` by default) of campaign *name*'s pending recipients,
 	:data:`CHUNK` to a transaction.
 
@@ -526,14 +622,15 @@ def push(name: str, limit: int | None = None) -> dict:
 	bounce: ``frappe.QueryDeadlockError``) is rolled back whole and the next chunk reads who is pending
 	again; a chunk that fails as a whole in any other way is rolled back, logged, and ends this run.
 
-	Returns ``{"queued", "skipped", "errors", "status"}`` (``status`` None when the row was locked)."""
+	Returns ``{"queued", "skipped", "errors", "status"}`` (``status`` None when the row was locked). The
+	Email Queue rows of the chunks that went through are added to *queued*."""
 	report = {"queued": 0, "skipped": 0, "errors": 0, "status": None}
 	failed: list[str] = []
 	limit = BATCH if limit is None else limit
 	while limit > 0:
 		frappe.db.savepoint(_CHUNK_SAVEPOINT)
 		try:
-			done = _push_chunk(name, min(CHUNK, limit), report, failed)
+			done = _push_chunk(name, min(CHUNK, limit), report, failed, queued)
 		except frappe.QueryDeadlockError:
 			# A contact of this chunk (or the campaign) changed after the chunk began, an unsubscribe
 			# or a bounce say, and the database rolled the chunk back. The next chunk reads afresh.
@@ -554,9 +651,10 @@ def push(name: str, limit: int | None = None) -> dict:
 	return report
 
 
-def _push_chunk(name: str, size: int, report: dict, failed: list[str]) -> bool:
-	"""One transaction of :func:`push`; True when this run is finished with the campaign. *report* and
-	*failed* (the addresses whose mail raised in this run) are added to only when the chunk is through."""
+def _push_chunk(name: str, size: int, report: dict, failed: list[str], queued: list[str] | None = None) -> bool:
+	"""One transaction of :func:`push`; True when this run is finished with the campaign. *report*,
+	*failed* (the addresses whose mail raised in this run) and *queued* (Email Queue rows) are added to
+	only when the chunk is through."""
 	if not frappe.db.get_value(CAMPAIGN, name, "name", for_update=True, skip_locked=True):
 		return True   # another run holds it (or it is gone)
 	doc = frappe.get_doc(CAMPAIGN, name)
@@ -575,11 +673,11 @@ def _push_chunk(name: str, size: int, report: dict, failed: list[str]) -> bool:
 		report["status"] = doc.status
 		return True
 	content, values, utm = content_of(doc), templating.variables(doc.variables), utm_of(doc)
-	counts, raised, consecutive, error = Counter(), [], 0, None
+	counts, raised, claims, consecutive, error = Counter(), [], [], 0, None
 	for email in emails:
 		frappe.db.savepoint(_CONTACT_SAVEPOINT)
 		try:
-			queued = mailer.send(email, doc.template, None, content, values, category=mailer.MARKETING,
+			queued_one = mailer.send(email, doc.template, None, content, values, category=mailer.MARKETING,
 				campaign=doc.name, utm=utm, direct_links=direct_links(doc))
 		except frappe.QueryDeadlockError:
 			raise   # the transaction is rolled back, this chunk's earlier mails with it: push starts the chunk again
@@ -596,12 +694,17 @@ def _push_chunk(name: str, size: int, report: dict, failed: list[str]) -> bool:
 				break
 			continue
 		consecutive = 0
-		counts["queued" if queued else "skipped"] += 1
+		counts["queued" if queued_one else "skipped"] += 1
+		if queued_one:
+			claims.append(f"sent:{doc.name}:{email}")
 	if consecutive >= MAX_CONSECUTIVE_ERRORS:
 		_set(doc, PAUSED, last_error=error)
 	elif (error or None) != (doc.last_error or None):
 		_set(doc, SENDING, last_error=error)
 	failed.extend(raised)
+	if queued is not None and claims:   # each claim names the Email Queue row it queued
+		queued.extend(json.loads(detail)["queue"] for detail in frappe.get_all(EVENT,
+			filters={"dedupe_key": ("in", claims)}, pluck="detail", order_by="creation asc"))
 	report.update(queued=report["queued"] + counts["queued"], skipped=report["skipped"] + counts["skipped"],
 		errors=report["errors"] + len(raised), status=doc.status)
 	return doc.status != SENDING
