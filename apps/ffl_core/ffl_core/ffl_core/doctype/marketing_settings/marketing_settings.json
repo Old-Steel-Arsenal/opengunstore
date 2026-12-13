@@ -88,7 +88,7 @@
    "options": "Email"
   },
   {
-   "default": "20",
+   "default": "14",
    "fieldname": "send_rate",
    "fieldtype": "Int",
    "label": "Emails per second",

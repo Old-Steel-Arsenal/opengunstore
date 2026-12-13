@@ -991,41 +991,60 @@ class TestDelivery(CampaignTestCase):
 	def _jobs(self, method: str) -> list[dict]:
 		return [kwargs for name, kwargs in self.enqueued if name == f"ffl_core.marketing.campaigns.{method}"]
 
-	def test_a_queued_batch_is_split_among_the_senders_at_a_share_of_the_rate(self):
+	def test_a_queued_batch_goes_to_the_campaigns_send_job(self):
 		doc, emails = self._sending(5)
-		self.set_single(SETTINGS, "send_rate", 10)
 		campaigns.tick()
-		jobs = self._jobs("deliver")
-		self.assertEqual(len(jobs), campaigns.SENDERS)
-		self.assertEqual({job["queue"] for job in jobs}, {"short"})
-		self.assertEqual(sum(job["rate"] for job in jobs), 10)
-		names = [name for job in jobs for name in job["names"]]
-		self.assertEqual(sorted(names), sorted(queue_rows(email)[0].name for email in emails))
-		self.assertEqual(self._jobs("next_batch"), [], "nobody is left after a batch that was not full")
+		[job] = self._jobs("run")
+		self.assertEqual(job["job_id"], f"marketing-campaign-send::{doc.name}")
+		self.assertTrue(job["deduplicate"])
+		self.assertEqual(sorted(job["rows"]), sorted(queue_rows(email)[0].name for email in emails))
+		self.assertFalse(job["more"], "nobody is left after a batch that was not full")
+
+	def test_a_tick_leaves_a_campaign_to_its_send_job(self):
+		doc, emails = self._sending(3)
+		with patch.object(campaigns, "is_job_enqueued", return_value=True):
+			report = campaigns.tick()["campaigns"][doc.name]
+		self.assertEqual(report["queued"], 0)
+		self.assertEqual(sum(len(queue_rows(email)) for email in emails), 0)
+		self.assertEqual(self.enqueued, [])
 
 	def test_the_rate_is_the_default_until_it_is_set(self):
+		self.set_single(SETTINGS, "send_rate", 0)
 		self.assertEqual(campaigns.send_rate(), campaigns.DEFAULT_RATE)
 		self.set_single(SETTINGS, "send_rate", 35)
 		self.assertEqual(campaigns.send_rate(), 35)
 
-	def test_a_full_batch_queues_the_next_one_at_once_until_nobody_is_left(self):
+	def test_the_send_job_queues_each_batch_after_the_last_was_sent(self):
+		doc, emails = self._sending(7)
+		calls = []
+		with patch.object(campaigns, "BATCH", 3), patch.object(campaigns, "CHUNK", 2):
+			campaigns.tick()
+			[job] = self._jobs("run")
+			with patch.object(campaigns, "deliver", side_effect=lambda rows, rate: calls.append(
+					(len(rows), campaigns.stats(doc.name)["sent"]))):
+				campaigns.run(doc.name, job["rows"], job["more"])
+		self.assertEqual(calls, [(3, 3), (3, 6), (1, 7)], "one batch in the queue at a time")
+		self.assertEqual(status_of_campaign(doc.name), DONE)
+		self.assertEqual({email: len(queue_rows(email)) for email in emails}, dict.fromkeys(emails, 1))
+
+	def test_a_pause_stops_the_send_job_after_the_batch_in_the_queue(self):
 		doc, emails = self._sending(7)
 		with patch.object(campaigns, "BATCH", 3), patch.object(campaigns, "CHUNK", 2):
 			campaigns.tick()
-			while self._jobs("next_batch"):
-				job = self._jobs("next_batch")[0]
-				self.enqueued.clear()
-				campaigns.next_batch(**{k: v for k, v in job.items() if k != "queue"})
-		self.assertEqual(status_of_campaign(doc.name), DONE)
-		self.assertEqual(campaigns.stats(doc.name)["sent"], 7)
-		self.assertEqual({email: len(queue_rows(email)) for email in emails}, dict.fromkeys(emails, 1))
+			[job] = self._jobs("run")
+			with patch.object(campaigns, "deliver", side_effect=lambda rows, rate: campaigns.pause(doc.name)):
+				campaigns.run(doc.name, job["rows"], job["more"])
+		self.assertEqual(status_of_campaign(doc.name), PAUSED)
+		self.assertEqual(campaigns.stats(doc.name)["sent"], 3)
 
-	def test_the_next_batch_waits_while_the_campaign_is_paused(self):
-		doc, emails = self._sending(4)
-		campaigns.pause(doc.name)
-		campaigns.next_batch(doc.name)
-		self.assertEqual(sum(len(queue_rows(email)) for email in emails), 0)
-		self.assertEqual(self.enqueued, [])
+	def test_campaigns_sending_at_once_share_the_rate(self):
+		first, _ = self._sending(1)
+		second = make_campaign(tag=self.tag)
+		confirm_and_send(second)
+		self.set_single(SETTINGS, "send_rate", 10)
+		with patch.object(campaigns, "deliver") as deliver:
+			campaigns.run(first.name, [], False)
+		self.assertEqual(deliver.call_args.args[1], 5)
 
 	def _deliver(self, names, rate, server):
 		"""Run deliver with *server* as the mail server, on a clock that only sleeping moves; the seconds slept."""

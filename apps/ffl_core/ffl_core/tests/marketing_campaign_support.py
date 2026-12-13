@@ -65,7 +65,7 @@ class CampaignTestCase(MailTestCase):
 		super().setUp()
 		self.set_single(SETTINGS, "sns_topic_arn", TOPIC)
 		self.set_single(SETTINGS, "sns_confirmed_topic", TOPIC)
-		# Background jobs the tick starts (delivery, the next batch) are recorded, not put on a queue.
+		# Background jobs the tick starts (a campaign's send job) are recorded, not put on a queue.
 		self.enqueued: list[tuple[str, dict]] = []
 		patcher = patch.object(campaigns, "_enqueue", side_effect=lambda method, **kw: self.enqueued.append((method, kw)))
 		patcher.start()
