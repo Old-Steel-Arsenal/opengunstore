@@ -532,7 +532,7 @@ def run(name: str, rows: list[str], more: bool) -> None:
 	_hold(name)
 	handed_on = False
 	try:
-		deliver(rows, send_rate() / max(1, frappe.db.count(CAMPAIGN, {"status": SENDING})))
+		deliver(rows, _share(), renew=lambda: _hold(name))
 		doc = frappe.get_doc(CAMPAIGN, name)
 		if more and doc.status == SENDING and not cannot_send(doc if doc.content else None):
 			rows, more, _report = _next(name)
@@ -557,9 +557,13 @@ def _next(name: str) -> tuple[list[str], bool, dict]:
 
 def _start(name: str, rows: list[str], more: bool) -> None:
 	_hold(name)
-	rate = send_rate() or DEFAULT_RATE
-	_enqueue("ffl_core.marketing.campaigns.run", queue="long", timeout=int(len(rows) / rate * 2) + 900,
+	_enqueue("ffl_core.marketing.campaigns.run", queue="long", timeout=int(len(rows) / _share() * 2) + 900,
 		name=name, rows=rows, more=more)
+
+
+def _share() -> float:
+	"""A campaign's share of :func:`send_rate`: an equal part with every campaign that is sending."""
+	return send_rate() / max(1, frappe.db.count(CAMPAIGN, {"status": SENDING}))
 
 
 def _hold_key(name: str) -> str:
@@ -589,9 +593,9 @@ def _enqueue(method: str, **kwargs) -> None:
 	frappe.enqueue(method, **kwargs)
 
 
-def deliver(names: list[str], rate: float) -> int:
-	"""Background job: send the queued mails *names* over one connection to the mail server, at most
-	*rate* a second. Returns on how many ``Email Queue.send`` was called.
+def deliver(names: list[str], rate: float, renew: Callable[[], None] | None = None) -> int:
+	"""Send the queued mails *names* over one connection to the mail server, at most *rate* a second,
+	calling *renew* every minute or so. Returns on how many ``Email Queue.send`` was called.
 
 	A row that is gone (taken back from an unsubscribed contact) or no longer waiting is passed over. A
 	row whose send raises keeps the error and its place in the queue (Frappe's flush retries it);
@@ -599,9 +603,12 @@ def deliver(names: list[str], rate: float) -> int:
 	interval = 1 / rate if rate > 0 else 0
 	server = client = None
 	handed = consecutive = 0
-	due = time.monotonic()
+	due = renewed = time.monotonic()
 	try:
 		for name in names:
+			if renew and time.monotonic() - renewed > 60:
+				renew()
+				renewed = time.monotonic()
 			try:
 				row = frappe.get_doc(QUEUE, name)
 			except frappe.DoesNotExistError:

@@ -1035,7 +1035,7 @@ class TestDelivery(CampaignTestCase):
 		calls = []
 		with patch.object(campaigns, "BATCH", 3), patch.object(campaigns, "CHUNK", 2):
 			campaigns.tick()
-			self._run_jobs(lambda rows, rate: calls.append((len(rows), campaigns.stats(doc.name)["sent"])))
+			self._run_jobs(lambda rows, rate, renew: calls.append((len(rows), campaigns.stats(doc.name)["sent"])))
 		self.assertEqual(calls, [(3, 3), (3, 6), (1, 7)], "one batch in the queue at a time")
 		self.assertEqual(status_of_campaign(doc.name), DONE)
 		self.assertEqual({email: len(queue_rows(email)) for email in emails}, dict.fromkeys(emails, 1))
@@ -1044,7 +1044,7 @@ class TestDelivery(CampaignTestCase):
 		doc, emails = self._sending(7)
 		with patch.object(campaigns, "BATCH", 3), patch.object(campaigns, "CHUNK", 2):
 			campaigns.tick()
-			self._run_jobs(lambda rows, rate: campaigns.pause(doc.name))
+			self._run_jobs(lambda rows, rate, renew: campaigns.pause(doc.name))
 		self.assertEqual(status_of_campaign(doc.name), PAUSED)
 		self.assertEqual(campaigns.stats(doc.name)["sent"], 3)
 
