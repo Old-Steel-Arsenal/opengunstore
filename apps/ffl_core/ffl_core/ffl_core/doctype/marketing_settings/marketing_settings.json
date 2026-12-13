@@ -14,6 +14,7 @@
   "section_sending",
   "email_account",
   "reply_to",
+  "send_rate",
   "column_break_tracking",
   "track_opens",
   "track_clicks",
@@ -87,6 +88,13 @@
    "options": "Email"
   },
   {
+   "default": "14",
+   "fieldname": "send_rate",
+   "fieldtype": "Int",
+   "label": "Emails per second",
+   "non_negative": 1
+  },
+  {
    "fieldname": "column_break_tracking",
    "fieldtype": "Column Break"
   },
@@ -148,7 +156,7 @@
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-12-11 12:00:00.000000",
+ "modified": "2026-12-12 20:00:00.000000",
  "modified_by": "Administrator",
  "module": "FFL Core",
  "name": "Marketing Settings",

@@ -1270,7 +1270,9 @@ scheduler_events = {
 		"* * * * *": [
 			"ffl_core.crm.mail.pull_team_mailboxes",
 			# Queued marketing mail of a contact that unsubscribed is taken back within a minute, ahead of
-			# the mail queue's next flush (every fourth minute); the campaign tick does the same (marketing/campaigns.py).
+			# the mail queue's next flush (every fourth minute); the campaign tick does the same. A campaign's own
+			# send job sends its batch within seconds, so this mostly catches mail that failed and came back
+			# (marketing/campaigns.py).
 			"ffl_core.marketing.campaigns.sweep_suppressed",
 		],
 		# The AI's look at each team mailbox's spam folder (crm/mail.py).
