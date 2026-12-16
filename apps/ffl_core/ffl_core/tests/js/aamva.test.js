@@ -88,6 +88,17 @@ test('glued keyboard-wedge output (no separators) parses name and address', () =
 	assert.ok(!JSON.stringify(parse(GLUED)).match(/1990|0000000/));
 });
 
+// Same glued run, but the scanner types line breaks around it: after "@" and
+// "ANSI", before the ZT subfile, and trailing ones (real scan 2026-12-16).
+const GLUED_WITH_BREAKS = GLUED.replace('ANSI', 'ANSI \n').replace('ZTZTAN', '\nZTZTAN') + '\n\n';
+
+test('glued run with line breaks around it still parses (not read as one element per line)', () => {
+	assert.ok((GLUED_WITH_BREAKS.match(/\n/g) || []).length >= 3);
+	assert.deepStrictEqual(parse(GLUED_WITH_BREAKS), parse(GLUED));
+	assert.deepStrictEqual(parse(GLUED_WITH_BREAKS, { ids: true }), parse(GLUED, { ids: true }));
+	assert.deepStrictEqual(parse(GLUED_WITH_BREAKS.replace(/\n/g, '\r\n')), parse(GLUED));
+});
+
 test('switch on: the glued keyboard-wedge shape returns licence number, DOB and expiry', () => {
 	const p = parse(GLUED, { ids: true });
 	assert.strictEqual(p.idNumber, '00000000');
