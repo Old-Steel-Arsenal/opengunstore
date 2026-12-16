@@ -208,8 +208,11 @@
 		var upper = String(raw || '').toUpperCase();
 		if (!/[A-Z]/.test(raw || '') && /ANSI\s*\d{6}|AAMVA/.test(upper)) raw = upper;
 		if (!looksLikeAamva(raw)) return null;
-		var separated = (String(raw || '').match(/[\r\n\x1e]/g) || []).length >= 3;
-		var e = separated ? elements(raw) : gluedElements(raw);
+		// The spec's shape has one element per line. A scanner that glues the elements
+		// can still type a few line breaks around the run ("@", before the ZT subfile,
+		// a trailing CR): judge by lines that hold an element, not by line breaks.
+		var lined = elements(raw);
+		var e = Object.keys(lined).length >= 3 ? lined : gluedElements(raw);
 		var first = e.first, middle = e.middle, last = e.last, suffix = e.suffix;
 		if (!first && !last && e.legacyName) {
 			var parts = e.legacyName.indexOf(',') >= 0 ? e.legacyName.split(',') : e.legacyName.split(/\s+/);
