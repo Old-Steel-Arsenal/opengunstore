@@ -1304,6 +1304,74 @@
           "id_type"
         ]
       },
+      "Customer_Verification": {
+        "type": "object",
+        "description": "Custom DocType (ffl_core); CRUD via /api/resource/Customer%20Verification — see docs/api/frappe-rest.md.",
+        "properties": {
+          "customer": {
+            "type": "string",
+            "description": "Customer (Link: Customer)"
+          },
+          "customer_name": {
+            "type": "string",
+            "description": "Customer Name"
+          },
+          "category": {
+            "type": "string",
+            "description": "Category (Link: Verification Category)"
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "In person",
+              "Document",
+              "Other"
+            ],
+            "description": "Method"
+          },
+          "attachment": {
+            "type": "string",
+            "description": "Attachment"
+          },
+          "verified_by": {
+            "type": "string",
+            "description": "Verified By (Link: User)"
+          },
+          "verified_on": {
+            "type": "string",
+            "description": "Verified On"
+          },
+          "valid_until": {
+            "type": "string",
+            "description": "Valid Until"
+          },
+          "revoked": {
+            "type": "integer",
+            "enum": [
+              0,
+              1
+            ],
+            "description": "Revoked"
+          },
+          "revoked_by": {
+            "type": "string",
+            "description": "Revoked By (Link: User)"
+          },
+          "revoked_on": {
+            "type": "string",
+            "description": "Revoked On"
+          },
+          "revoke_reason": {
+            "type": "string",
+            "description": "Reason"
+          }
+        },
+        "required": [
+          "customer",
+          "category",
+          "method"
+        ]
+      },
       "FFL_Acquisition": {
         "type": "object",
         "description": "Custom DocType (ffl_core); CRUD via /api/resource/FFL%20Acquisition — see docs/api/frappe-rest.md.",
@@ -3310,6 +3378,17 @@
             "type": "integer",
             "description": "Grace Days"
           },
+          "eligibility": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Membership_Plan_Eligibility"
+            },
+            "description": "Verified Categories"
+          },
+          "fallback_plan": {
+            "type": "string",
+            "description": "Renew Without Verification As (Link: Membership Plan)"
+          },
           "benefits": {
             "type": "array",
             "items": {
@@ -3397,6 +3476,19 @@
         "required": [
           "applies_to",
           "benefit_type"
+        ]
+      },
+      "Membership_Plan_Eligibility": {
+        "type": "object",
+        "description": "Custom DocType (ffl_core); CRUD via /api/resource/Membership%20Plan%20Eligibility — see docs/api/frappe-rest.md.",
+        "properties": {
+          "category": {
+            "type": "string",
+            "description": "Category (Link: Verification Category)"
+          }
+        },
+        "required": [
+          "category"
         ]
       },
       "Membership_Plan_Fee": {
@@ -3894,6 +3986,24 @@
         "required": [
           "address",
           "address_type"
+        ]
+      },
+      "Verification_Category": {
+        "type": "object",
+        "description": "Custom DocType (ffl_core); CRUD via /api/resource/Verification%20Category — see docs/api/frappe-rest.md.",
+        "properties": {
+          "category_name": {
+            "type": "string",
+            "description": "Category"
+          },
+          "valid_days": {
+            "type": "integer",
+            "description": "Valid for (days)"
+          }
+        },
+        "required": [
+          "category_name",
+          "valid_days"
         ]
       },
       "Card_Charge": {
@@ -21977,7 +22087,7 @@
           "ffl_core"
         ],
         "summary": "Add a person to a family or group membership: they get its benefits (member prices, uses,",
-        "description": "the member badge) from now on, on their own customer record. The holder is still the one\ninvoiced and charged.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:719`",
+        "description": "the member badge) from now on, on their own customer record. The holder is still the one\ninvoiced and charged.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:744`",
         "operationId": "ffl_core.membership.add_member",
         "responses": {
           "200": {
@@ -22037,7 +22147,7 @@
           "ffl_core"
         ],
         "summary": "Cancel a membership. By default it runs to the end of the period it is paid for and is not",
-        "description": "renewed. ``end_now`` ends it today: the current invoice's deferred lines get today as their\nservice stop date, so what is still deferred becomes income today. The invoice itself is never\ncancelled; a refund is a credit note.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:889`",
+        "description": "renewed. ``end_now`` ends it today: the current invoice's deferred lines get today as their\nservice stop date, so what is still deferred becomes income today. The invoice itself is never\ncancelled; a refund is a credit note.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:914`",
         "operationId": "ffl_core.membership.cancel_membership",
         "responses": {
           "200": {
@@ -22094,7 +22204,7 @@
           "ffl_core"
         ],
         "summary": "Charge a membership's renewals to another of the customer's cards saved for recurring",
-        "description": "charges.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:863`",
+        "description": "charges.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:888`",
         "operationId": "ffl_core.membership.change_card",
         "responses": {
           "200": {
@@ -22147,7 +22257,7 @@
           "ffl_core"
         ],
         "summary": "Drop a Pending membership the customer did not pay for. Its unpaid invoice is cancelled —",
-        "description": "refused once any payment or card charge touched it.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:963`",
+        "description": "refused once any payment or card charge touched it.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:988`",
         "operationId": "ffl_core.membership.discard_membership",
         "responses": {
           "200": {
@@ -22200,11 +22310,11 @@
           "ffl_core"
         ],
         "summary": "A customer's memberships and the plans on sale, for the Customer form's Memberships panel.",
-        "description": "A membership whose invoice has since been paid another way is settled here.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager / Accounts User / Accounts Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:545`",
+        "description": "A membership whose invoice has since been paid another way is settled here.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager / Accounts User / Accounts Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:570`",
         "operationId": "ffl_core.membership.get_memberships",
         "responses": {
           "200": {
-            "description": "{plans: [{name, price, billing_period, fees: [{label, amount, charge}], auto_renew_default, terms_template}], memberships: [panel rows, live first; a row says whether its renewal is overdue, can be retried on the card, or has a card charge waiting], cards: the customer's active recurring-use saved cards [{name, card_summary}], can_cancel: whether the caller may cancel}. A row also lists its ``members`` [{customer, customer_name, relationship, added_on}], ``max_members``, ``people`` (who shares it now, the holder included unless a company), ``places_left`` and ``can_add_member``. ``relationships``: the Relationship choices. ``shared``: the memberships the customer is a member of [{name, plan, status, holder, holder_name, current_period_end, gives_benefits}]; ``family``: the customer's family (Family Of), offered first when adding a member [{name, customer_name, relationship}].",
+            "description": "{plans: [{name, price, billing_period, fees: [{label, amount, charge}], auto_renew_default, terms_template, eligibility: the verification categories it asks for (any one)}], memberships: [panel rows, live first; a row says whether its renewal is overdue, can be retried on the card, or has a card charge waiting], cards: the customer's active recurring-use saved cards [{name, card_summary}], can_cancel: whether the caller may cancel}. A row also lists its ``members`` [{customer, customer_name, relationship, added_on}], ``max_members``, ``people`` (who shares it now, the holder included unless a company), ``places_left`` and ``can_add_member``. ``relationships``: the Relationship choices. ``shared``: the memberships the customer is a member of [{name, plan, status, holder, holder_name, current_period_end, gives_benefits}]; ``family``: the customer's family (Family Of), offered first when adding a member [{name, customer_name, relationship}].",
             "content": {
               "application/json": {
                 "schema": {
@@ -22248,7 +22358,7 @@
           "ffl_core"
         ],
         "summary": "Build and submit the Pending membership's first Sales Invoice (or hand back the unpaid one",
-        "description": "already made), after the plan's terms are signed. The counter takes payment against it.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:313`",
+        "description": "already made), after the plan's terms are signed. The counter takes payment against it.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:318`",
         "operationId": "ffl_core.membership.invoice_membership",
         "responses": {
           "200": {
@@ -22296,7 +22406,7 @@
           "ffl_core"
         ],
         "summary": "The overdue renewal's invoice (the open one, else a new one for the next period from the",
-        "description": "original due date), for the counter to take payment by any tender. Paid: Active again.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:1461`",
+        "description": "original due date), for the counter to take payment by any tender. Paid: Active again.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:1521`",
         "operationId": "ffl_core.membership.invoice_renewal",
         "responses": {
           "200": {
@@ -22344,7 +22454,7 @@
           "ffl_core"
         ],
         "summary": "Memberships a manager should look at: Past Due, Suspended, a renewal charge the gateway never",
-        "description": "confirmed, a renewal the job could not charge, and sign-ups still unpaid after a few days.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:1515`",
+        "description": "confirmed, a renewal the job could not charge, sign-ups still unpaid after a few days, and\nrenewals coming up whose verification runs out before them.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:1580`",
         "operationId": "ffl_core.membership.needs_attention",
         "responses": {
           "200": {
@@ -22374,7 +22484,7 @@
           "ffl_core"
         ],
         "summary": "One page of the Memberships page's member list, by customer name.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager / Accounts User / Accounts Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:1719`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager / Accounts User / Accounts Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:1831`",
         "operationId": "ffl_core.membership.page_members",
         "responses": {
           "200": {
@@ -22441,11 +22551,11 @@
           "ffl_core"
         ],
         "summary": "Everything the Memberships page shows above the member list, in one round trip.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager / Accounts User / Accounts Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:1670`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager / Accounts User / Accounts Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:1782`",
         "operationId": "ffl_core.membership.page_overview",
         "responses": {
           "200": {
-            "description": "{plans: [{name, active, billing_period, price, fees: [{label, amount, charge}], auto_renew_default, grace_enabled, grace_days, terms_template, description, max_members (people per membership, the holder included), members, benefits: one line per member benefit}], totals: {active, monthly, renewing_soon, attention}, attention: the Needs attention answer (managers only, else null), can_manage: may act on memberships, can_edit_plans: may create and change plans}. ``monthly`` is what the Active and Past Due members bill per month (a yearly price counts a twelfth); ``renewing_soon`` counts auto-renewing Active members charged in the next 7 days.",
+            "description": "{plans: [{name, active, billing_period, price, fees: [{label, amount, charge}], auto_renew_default, grace_enabled, grace_days, terms_template, description, max_members (people per membership, the holder included), members, benefits: one line per member benefit, eligibility: the verification categories it asks for}], totals: {active, monthly, renewing_soon, attention}, attention: the Needs attention answer (managers only, else null), can_manage: may act on memberships, can_edit_plans: may create and change plans}. ``monthly`` is what the Active and Past Due members bill per month (a yearly price counts a twelfth); ``renewing_soon`` counts auto-renewing Active members charged in the next 7 days.",
             "content": {
               "application/json": {
                 "schema": {
@@ -22471,7 +22581,7 @@
           "ffl_core"
         ],
         "summary": "Take a person off a family or group membership. Their benefits end at once; their place is",
-        "description": "free for someone else. A sale already priced for them is refused at completion and priced again.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:776`",
+        "description": "free for someone else. A sale already priced for them is refused at completion and priced again.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:801`",
         "operationId": "ffl_core.membership.remove_member",
         "responses": {
           "200": {
@@ -22524,7 +22634,7 @@
           "ffl_core"
         ],
         "summary": "Charge a membership's saved card now for its overdue renewal (Past Due, Suspended, or Active",
-        "description": "past its period end). Paid: Active again, the new period starting at the original due date. A\ncard charge still waiting for the gateway's answer is looked up, never sent again.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:1432`",
+        "description": "past its period end). Paid: Active again, the new period starting at the original due date. A\ncard charge still waiting for the gateway's answer is looked up, never sent again.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:1492`",
         "operationId": "ffl_core.membership.retry_renewal",
         "responses": {
           "200": {
@@ -22572,7 +22682,7 @@
           "ffl_core"
         ],
         "summary": "Turn a membership's auto-renew on or off. On needs a card saved for recurring charges",
-        "description": "(the membership's own, else the customer's default one); a membership ending at period end\nis a manager's cancellation and stays off.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:821`",
+        "description": "(the membership's own, else the customer's default one); a membership ending at period end\nis a manager's cancellation and stays off.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:846`",
         "operationId": "ffl_core.membership.set_auto_renew",
         "responses": {
           "200": {
@@ -22624,7 +22734,7 @@
           "ffl_core"
         ],
         "summary": "Start selling a membership: the customer's Pending membership of the plan (a Pending one",
-        "description": "already there is picked up again, with the new auto-renew choice).\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:250`",
+        "description": "already there is picked up again, with the new auto-renew choice).\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:254`",
         "operationId": "ffl_core.membership.start_membership",
         "responses": {
           "200": {
@@ -23805,6 +23915,172 @@
                     "description": "Or their counter PIN."
                   }
                 }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/method/ffl_core.verification.get_verifications": {
+      "post": {
+        "tags": [
+          "ffl_core"
+        ],
+        "summary": "A customer's verifications and the categories a store checks, for the Customer form.",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager / Accounts User / Accounts Manager\n\nSource: `apps/ffl_core/ffl_core/verification.py:164`",
+        "operationId": "ffl_core.verification.get_verifications",
+        "responses": {
+          "200": {
+            "description": "{categories: [{name, valid_days}], rows: [{name, category, method, verified_by, verified_by_name, verified_on, valid_until, valid: counts today, revoked, revoked_by, revoked_by_name, revoked_on, revoke_reason, attachment: the file's url, managers only}], can_revoke}.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/FrappeError"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "customer": {
+                    "type": "string",
+                    "description": "Customer name (document id)."
+                  }
+                },
+                "required": [
+                  "customer"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/method/ffl_core.verification.revoke_verification": {
+      "post": {
+        "tags": [
+          "ffl_core"
+        ],
+        "summary": "Revoke a verification (managers): it counts for nothing from now on.",
+        "description": "**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/verification.py:137`",
+        "operationId": "ffl_core.verification.revoke_verification",
+        "responses": {
+          "200": {
+            "description": "The customer's verifications, as :func:`get_verifications`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/FrappeError"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "verification": {
+                    "type": "string",
+                    "description": "Customer Verification name."
+                  },
+                  "reason": {
+                    "type": "string",
+                    "description": "Why (required)."
+                  }
+                },
+                "required": [
+                  "verification",
+                  "reason"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/method/ffl_core.verification.verify_customer": {
+      "post": {
+        "tags": [
+          "ffl_core"
+        ],
+        "summary": "Record that the counter checked *customer*'s proof of *category* today.",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/verification.py:105`",
+        "operationId": "ffl_core.verification.verify_customer",
+        "responses": {
+          "200": {
+            "description": "The customer's verifications, as :func:`get_verifications`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/FrappeError"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "customer": {
+                    "type": "string",
+                    "description": "Customer name (document id)."
+                  },
+                  "category": {
+                    "type": "string",
+                    "description": "Verification Category name."
+                  },
+                  "method": {
+                    "type": "string",
+                    "description": "In person / Document / Other.",
+                    "default": "In person"
+                  },
+                  "attachment": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "file_url of a file the caller has just uploaded (optional); kept private."
+                  }
+                },
+                "required": [
+                  "customer",
+                  "category"
+                ]
               }
             }
           }
