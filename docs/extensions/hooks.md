@@ -333,3 +333,7 @@ Loaded on every Desk page (`app_include_js`). Read them through `window.ffl` and
 - To give your module's pages the Gun Shop sidebar, call `ffl_core.setup.sidebar.mirror_gun_shop_sidebar(<name>, module=<module>, extra_items=[...])` from `after_install` / `after_migrate`. Frappe lets it write a sidebar only during install, migrate, a patch or developer mode.
 - Declare `add_to_apps_screen` with a `has_permission` that returns `False`, so the extension does not appear as a separate app.
 - `ffl_core.workspace_shortcuts.ensure_shortcut(label, link_to, *, anchor, block_id, color="Blue", shortcut_type="DocType", workspace="Settings")` / `remove_shortcut(label, *, workspace="Settings")`; `shortcut_type` is `DocType`, `Page`, `Report` or `URL`. Call them from `gunshop_extension_toggled`.
+
+## Connector skills
+
+Put Agent Skills for the remote MCP connector in `<app>/connector_skills/<name>/SKILL.md` (next to your package folder, not inside it). The frontmatter is `name` (the folder name) and `description`, one line each. A store's connector serves them while the extension is installed and switched on, as `skill://<app>/<name>/SKILL.md`; other files in the skill's folder are served with it. Name only the connector's tools and their arguments; the connector repo's `tests/test_skills.py` checks that when `OPENGUNSTORE_SKILL_DIRS` points at your folder. `<app>/skills/` is a different set: Frappe's built-in agent (Flow) loads those, with Flow's own tools.

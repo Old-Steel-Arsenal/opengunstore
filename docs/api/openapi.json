@@ -8698,6 +8698,96 @@
         }
       }
     },
+    "/api/method/ffl_core.api.connector_skills.get_skill": {
+      "get": {
+        "tags": [
+          "ffl_core"
+        ],
+        "summary": "One skill's frontmatter and file manifest.",
+        "description": "**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/api/connector_skills.py:63`",
+        "operationId": "ffl_core.api.connector_skills.get_skill",
+        "responses": {
+          "200": {
+            "description": "dict: ``{\"skill\": {\"uri\", \"frontmatter\", \"resources\"}, \"ttlMs\", \"cacheScope\"}``."
+          },
+          "default": {
+            "$ref": "#/components/responses/FrappeError"
+          }
+        },
+        "parameters": [
+          {
+            "name": "uri",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The skill's ``skill://<app>/<name>/SKILL.md``."
+          }
+        ]
+      }
+    },
+    "/api/method/ffl_core.api.connector_skills.list_skills": {
+      "get": {
+        "tags": [
+          "ffl_core"
+        ],
+        "summary": "One page of the connector skills this store serves, each with its file manifest.",
+        "description": "**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/api/connector_skills.py:49`",
+        "operationId": "ffl_core.api.connector_skills.list_skills",
+        "responses": {
+          "200": {
+            "description": "dict: ``{\"skills\": [{\"uri\", \"frontmatter\", \"resources\": [{\"uri\", \"digest\", \"size\"}]}], \"ttlMs\", \"cacheScope\"}``, plus ``nextCursor`` when more remain."
+          },
+          "default": {
+            "$ref": "#/components/responses/FrappeError"
+          }
+        },
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "description": "The ``nextCursor`` of the previous page; omit for the first."
+          }
+        ]
+      }
+    },
+    "/api/method/ffl_core.api.connector_skills.read_skill_file": {
+      "get": {
+        "tags": [
+          "ffl_core"
+        ],
+        "summary": "One file of a skill.",
+        "description": "**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/api/connector_skills.py:76`",
+        "operationId": "ffl_core.api.connector_skills.read_skill_file",
+        "responses": {
+          "200": {
+            "description": "dict: ``{\"contents\": [{\"uri\", \"mimeType\", \"text\" | \"blob\"}], \"ttlMs\", \"cacheScope\"}``."
+          },
+          "default": {
+            "$ref": "#/components/responses/FrappeError"
+          }
+        },
+        "parameters": [
+          {
+            "name": "uri",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "A ``skill://<app>/<path>`` from a skill's manifest."
+          }
+        ]
+      }
+    },
     "/api/method/ffl_core.api.cost_correction.correct_serial_cost": {
       "post": {
         "tags": [
