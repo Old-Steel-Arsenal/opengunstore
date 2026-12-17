@@ -7,6 +7,10 @@ services:
     volumes:
       - ../prod/nginx/frappe.conf.template:/templates/nginx/frappe.conf.template:ro
     environment:
+      # Caddy on the host terminates TLS and is the only way in (the port is bound to 127.0.0.1),
+      # so its X-Forwarded-Proto is trusted. Without it nginx takes every request for http, and the
+      # template's socket.io origin check refuses the browser's https Origin with a 403 (realtime off).
+      TRUST_UPSTREAM_FORWARDED_PROTO: "on"
       # ext-replay.sh: link the extensions' built files and skip the lock and bench build when
       # every stamp is current (nginx needs neither assets.json nor sites/apps.txt).
       EXT_REPLAY_STATIC: "1"

@@ -65,7 +65,8 @@ class MemberBenefits(_Base):
 		line = inv.items[0]
 		self.assertEqual((flt(line.rate), line.get(BENEFICIARY_FIELD), line.get(MEMBERSHIP_FIELD)),
 			(20, kid, self.membership))
-		self.assertEqual(mb.benefit_usage(kid, self.benefit), {"limit": 1, "used": 1, "left": 0})
+		usage = mb.benefit_usage(kid, self.benefit)
+		self.assertEqual((usage["limit"], usage["used"], usage["left"]), (1, 1, 0))
 		self.assertEqual(mb.benefit_usage(self.holder, self.benefit)["used"], 1)
 		self.assertEqual(flt(tmb._ticket(kid, (self.lane, 1)).items[0].rate), 40, "the member's own use is spent")
 
