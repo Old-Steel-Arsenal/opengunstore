@@ -248,23 +248,33 @@
 	// No ctx.customer (the Memberships page): the dialog asks for the customer too.
 	function sell(ctx, plans) {
 		plans = plans || [];
-		const fees = (p) => (p.fees || []).map((f) => ` ${feeText(f, p)}`).join('');
-		const needs = (p) => ((p.eligibility || []).length ? ` · ${p.eligibility.join(' / ')}` : '');
-		const label = (p) => `${p.name} (${format_currency(p.price)} ${__(p.billing_period === 'Yearly' ? 'per year' : 'per month')}${fees(p)})${needs(p)}`;
-		const byLabel = {};
-		plans.forEach((p) => { byLabel[label(p)] = p; });
+		// The list names each plan and its price; the picked plan's fees and who may hold it show under it.
+		const label = (p) => `${p.name} · ${format_currency(p.price)} ${__(p.billing_period === 'Yearly' ? 'per year' : 'per month')}`;
+		const byName = {};
+		plans.forEach((p) => { byName[p.name] = p; });
+		const feesHtml = (p) => {
+			const lines = ((p && p.fees) || []).map((f) => feeText(f, p));
+			if (p && (p.eligibility || []).length) lines.push(p.eligibility.join(' / '));
+			return lines.length ? `<div class="text-muted small" style="margin-bottom:12px">${lines.map((t) => `<div>${esc(t)}</div>`).join('')}</div>` : '';
+		};
 		const d = new frappe.ui.Dialog({
 			title: __('Sell membership'),
 			fields: [
 				...(ctx.customer ? [] : [{ fieldtype: 'Link', fieldname: 'customer', label: __('Customer'), options: 'Customer', reqd: 1 }]),
-				{ fieldtype: 'Select', fieldname: 'plan', label: __('Plan'), reqd: 1, options: Object.keys(byLabel), default: Object.keys(byLabel)[0],
-					onchange: () => { const p = byLabel[d.get_value('plan')]; if (p) d.set_value('auto_renew', p.auto_renew_default ? 1 : 0); } },
+				{ fieldtype: 'Select', fieldname: 'plan', label: __('Plan'), reqd: 1, default: plans.length ? plans[0].name : undefined,
+					options: plans.map((p) => ({ value: p.name, label: label(p) })),
+					onchange: () => {
+						const p = byName[d.get_value('plan')];
+						if (p) d.set_value('auto_renew', p.auto_renew_default ? 1 : 0);
+						d.fields_dict.fees.$wrapper.html(feesHtml(p));
+					} },
+				{ fieldtype: 'HTML', fieldname: 'fees', options: feesHtml(plans[0]) },
 				{ fieldtype: 'Check', fieldname: 'auto_renew', label: __('Auto-renew'), default: plans.length && plans[0].auto_renew_default ? 1 : 0,
 					description: __('Charges the card on the terminal and saves it for the renewals. Untick to take cash or another tender.') },
 			],
 			primary_action_label: __('Continue'),
 			primary_action: async (v) => {
-				const p = byLabel[v.plan];
+				const p = byName[v.plan];
 				d.hide();
 				let c = ctx;
 				try {

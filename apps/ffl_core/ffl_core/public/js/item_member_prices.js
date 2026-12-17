@@ -1,11 +1,11 @@
 // Member prices on the Item and Item Group forms (server: ffl_core/item_member_prices.py).
 //
-// A section on a saved record's dashboard lists the plans' benefit rows that reach it: the plan,
+// A section on a saved Item (under its price fields) or Item Group (on its dashboard) lists the plans' benefit rows that reach it: the plan,
 // the deal, the daily limit and days, where the row comes from (this record, a parent item group, a
 // price list) and, on an Item, the member price of one unit today. Rows naming this record can be
 // changed or removed here (Sales Manager / System Manager: write on Membership Plan); Add member
 // price appends one to a plan. Each write saves the plan, so its own checks run. A row that reaches
-// the record another way links to its plan.
+// the record another way links to where it is set: its item group, else its plan.
 //
 // The pure half (deal, source, rowsHtml, args) is Node-tested.
 (function (root, factory) {
@@ -49,20 +49,34 @@
 		return bits.join(' · ');
 	}
 
+	// A row that reaches the record another way opens where it can be changed: its item group, else its plan.
+	function openLink(r) {
+		if (r.source === 'Item Group' && r.via) return '<a href="/app/item-group/' + encodeURIComponent(r.via) + '">Open group</a>';
+		return '<a href="/app/membership-plan/' + encodeURIComponent(r.plan) + '">Open plan</a>';
+	}
+
 	// out: get_member_prices' answer; opts: {money, item: an Item form}. → the section's HTML.
+	// Rows by plan, then the price a member pays first (the lowest wins while its uses last); a column
+	// no row fills is left out.
 	function rowsHtml(out, opts) {
 		var money = opts.money;
-		var rows = (out && out.rows) || [];
-		var head = '<tr><th>Plan</th><th>Member price</th><th>Limit</th><th>From</th>'
+		var rows = ((out && out.rows) || []).slice().sort(function (a, b) {
+			var pa = String(a.plan_name || a.plan), pb = String(b.plan_name || b.plan);
+			if (pa !== pb) return pa < pb ? -1 : 1;
+			return (a.member_price == null ? Infinity : num(a.member_price)) - (b.member_price == null ? Infinity : num(b.member_price));
+		});
+		var hasLimit = rows.some(function (r) { return limit(r); });
+		var hasFrom = rows.some(function (r) { return source(r); });
+		var head = '<tr><th>Plan</th><th>Member price</th>' + (hasLimit ? '<th>Limit</th>' : '') + (hasFrom ? '<th>From</th>' : '')
 			+ (opts.item ? '<th class="text-right">Today</th>' : '') + '<th></th></tr>';
 		var body = rows.map(function (r) {
 			var plan = esc(r.plan_name || r.plan) + (num(r.active) ? '' : ' <span class="text-muted">(inactive)</span>');
 			var actions = num(r.editable)
 				? '<button class="btn btn-xs btn-default" data-act="edit" data-name="' + esc(r.name) + '">Edit</button> '
 					+ '<button class="btn btn-xs btn-default" data-act="delete" data-name="' + esc(r.name) + '">Remove</button>'
-				: (r.source === 'Direct' ? '' : '<a href="/app/membership-plan/' + encodeURIComponent(r.plan) + '">Open plan</a>');
-			return '<tr><td>' + plan + '</td><td>' + esc(deal(r, money)) + '</td><td>' + esc(limit(r)) + '</td><td>'
-				+ esc(source(r)) + '</td>'
+				: (r.source === 'Direct' ? '' : openLink(r));
+			return '<tr><td>' + plan + '</td><td>' + esc(deal(r, money)) + '</td>'
+				+ (hasLimit ? '<td>' + esc(limit(r)) + '</td>' : '') + (hasFrom ? '<td>' + esc(source(r)) + '</td>' : '')
 				+ (opts.item ? '<td class="text-right">' + (r.member_price == null ? '' : esc(money(r.member_price))) + '</td>' : '')
 				+ '<td class="text-right">' + actions + '</td></tr>';
 		}).join('');
@@ -79,7 +93,8 @@
 		return {
 			doctype: ctx.doctype, name: ctx.name, plan: ctx.row ? ctx.row.plan : values.plan,
 			benefit: ctx.row ? ctx.row.name : null, benefit_type: values.benefit_type, value: num(values.value),
-			uses_per_day: Math.max(0, Math.floor(num(values.uses_per_day))), days: values.days || null,
+			uses_per_day: Math.max(0, Math.floor(num(values.uses_per_day))),
+			days: (Array.isArray(values.days) ? values.days.join(', ') : values.days) || null,
 			label: values.label || null, uses_period: values.uses_period || 'Day', for_guests: num(values.for_guests) ? 1 : 0,
 		};
 	}
@@ -95,16 +110,30 @@
 	var api = ffl.itemMemberPrices;
 	var money = function (v) { return format_currency(v); };
 
+	// On an Item the section sits under its price fields (the dashboard is the Connections tab, out
+	// of sight); on an Item Group, which has no tabs, at the top of the dashboard.
+	function pricesSection(frm) {
+		var f = frm.doctype === 'Item' && (frm.fields_dict.msrp || frm.fields_dict.standard_rate);
+		var $sec = f && f.$wrapper && f.$wrapper.closest('.form-section');
+		return $sec && $sec.length ? $sec : null;
+	}
+
 	function show(frm, out) {
 		var item = frm.doctype === 'Item';
-		var $parent = $(frm.dashboard.parent);
+		var $after = pricesSection(frm);
+		var $parent = $after ? $after.parent() : $(frm.dashboard.parent);
 		var empty = !out || out.never || (!(out.rows || []).length && !(Number(out.can_edit) && (out.plans || []).length));
 		if (empty) { $parent.find('.ffl-member-prices-section').remove(); return; }   // nothing to show or add
-		var $body = $parent.find('.ffl-member-prices-section .section-body');
+		var $body = $parent.find($after ? '.ffl-member-prices-section .form-column' : '.ffl-member-prices-section .section-body');
+		if (!$body.length && $after) {
+			$body = $('<div class="form-column col-sm-12"></div>');
+			$('<div class="form-section card-section visible-section ffl-member-prices-section">').attr('data-doc', frm.doc.name).append('<div class="section-head">' + frappe.utils.escape_html(__('Member prices')) + '</div>')
+				.append($('<div class="section-body"></div>').append($body)).insertAfter($after);
+		}
 		// "custom": the dashboard's reset on each refresh takes the section away with the others.
 		if (!$body.length) $body = frm.dashboard.add_section('', __('Member prices'), 'custom ffl-member-prices-section');
 		$body.html(api.rowsHtml(out, { money: money, item: item }));
-		frm.dashboard.show();
+		if (!$after) frm.dashboard.show();
 		$body.off('click.fflmp').on('click.fflmp', '[data-act]', function (e) {
 			var $b = $(e.currentTarget);
 			var row = ((out && out.rows) || []).find(function (r) { return r.name === $b.attr('data-name'); });
@@ -112,18 +141,35 @@
 		});
 	}
 
+	// The section under an Item's price fields outlives the refresh (only the dashboard is reset), so
+	// another record's section is taken away before this one loads.
 	function load(frm) {
+		$(frm.wrapper).find('.ffl-member-prices-section').filter(function () {
+			return $(this).attr('data-doc') !== frm.doc.name;
+		}).remove();
 		if (frm.is_new() || !frappe.user.has_role(READ_ROLES)) return;
 		var name = frm.doc.name;
 		frappe.call({ method: M + 'get_member_prices', args: { doctype: frm.doctype, name: name } }).then(function (r) {
 			if (frm.doc.name === name) show(frm, r && r.message);
-		}, function () { /* nothing to show */ });
+		}, function () { $(frm.wrapper).find('.ffl-member-prices-section').remove(); });
 	}
 
 	function write(method, a, frm) {
 		return frappe.call({ method: M + method, args: a, freeze: true }).then(function (r) {
 			if (r && r.message) show(frm, r.message);
 		});
+	}
+
+	var DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+	var VALUE_LABELS = { 'Percent off': __('Percent off'), 'Amount off': __('Amount off'), 'Fixed price': __('Member price') };
+	// As parse_days reads them: any separator, case or spelling that starts with the day's three letters.
+	function dayList(row) {
+		return String((row && row.days) || '').split(/[\s,;]+/).filter(Boolean).map(function (w) {
+			return w.slice(0, 3).charAt(0).toUpperCase() + w.slice(1, 3).toLowerCase();
+		});
+	}
+	function valueLabel(d) {
+		d.set_df_property('value', 'label', VALUE_LABELS[d.get_value('benefit_type')] || __('Value'));
 	}
 
 	function act(what, frm, out, row) {
@@ -141,18 +187,19 @@
 					options: row ? [row.plan] : (out.plans || []).map(function (p) { return { value: p.name, label: p.plan_name || p.name }; }),
 					default: row ? row.plan : undefined },
 				{ fieldname: 'benefit_type', fieldtype: 'Select', label: __('Benefit'), reqd: 1, options: api.TYPES,
-					default: row ? row.benefit_type : 'Percent off' },
-				{ fieldname: 'value', fieldtype: 'Float', label: __('Percent, Amount or Price'), reqd: 1,
+					default: row ? row.benefit_type : 'Percent off', onchange: function () { valueLabel(d); } },
+				{ fieldname: 'value', fieldtype: 'Float', label: VALUE_LABELS[row ? row.benefit_type : 'Percent off'], reqd: 1,
 					default: row ? row.value : undefined },
-				{ fieldname: 'uses_per_day', fieldtype: 'Int', label: __('Uses per Member (0 = No Limit)'),
-					default: row ? row.uses_per_day : 0 },
-				{ fieldname: 'uses_period', fieldtype: 'Select', label: __('Uses Counted per'),
+				{ fieldname: 'uses_per_day', fieldtype: 'Int', label: __('Uses per member'),
+					default: row && Number(row.uses_per_day) ? row.uses_per_day : undefined },
+				{ fieldname: 'uses_period', fieldtype: 'Select', label: __('Uses counted per'),
 					options: ['Day', 'Week', 'Month', 'Membership period'], default: row ? (row.uses_period || 'Day') : 'Day',
 					depends_on: 'eval:doc.uses_per_day>0' },
-				{ fieldname: 'for_guests', fieldtype: 'Check', label: __("For the Member's Guests"),
+				{ fieldname: 'for_guests', fieldtype: 'Check', label: __("For the member's guests"),
 					default: row ? row.for_guests : 0 },
-				{ fieldname: 'days', fieldtype: 'Data', label: __('Only on Days'), default: row ? row.days : undefined },
-				{ fieldname: 'label', fieldtype: 'Data', label: __('Reason Shown on the Sale'), default: row ? row.label : undefined },
+				{ fieldname: 'days', fieldtype: 'MultiCheck', label: __('Only on days'), columns: 7, sort_options: false,
+					options: DAYS.map(function (day) { return { label: __(day), value: day, checked: dayList(row).indexOf(day) >= 0 }; }) },
+				{ fieldname: 'label', fieldtype: 'Data', label: __('Reason shown on the sale'), default: row ? row.label : undefined },
 			],
 			primary_action_label: __('Save'),
 			primary_action: function (values) {

@@ -25,13 +25,15 @@ test('source: blank for a row naming this record, else where it comes from', () 
 	assert.strictEqual(imp.source({ source: 'Price List', via: 'Member' }), 'Price list Member');
 });
 
-test('rowsHtml: a row naming the item has Edit and Remove; one from its group links to the plan', () => {
+test('rowsHtml: a row naming the item has Edit and Remove; one from its group links to the group', () => {
 	const html = imp.rowsHtml({ rows: [direct, viaGroup], plans: [{ name: 'Basic' }], can_edit: 1, list_rate: 20 },
 		{ money, item: true });
 	assert.match(html, /data-act="edit" data-name="b1"/);
 	assert.match(html, /data-act="delete" data-name="b1"/);
 	assert.doesNotMatch(html, /data-name="b2"/);
-	assert.match(html, /href="\/app\/membership-plan\/Premium">Open plan/);
+	assert.match(html, /href="\/app\/item-group\/Ammunition">Open group/);
+	const viaList = imp.rowsHtml({ rows: [{ ...viaGroup, source: 'Price List', via: 'Member' }] }, { money, item: true });
+	assert.match(viaList, /href="\/app\/membership-plan\/Premium">Open plan/);
 	assert.match(html, /Regular price \$20\.00/);
 	assert.match(html, /\$18\.50/);
 	assert.match(html, /2 a day · Sat, Sun/);
@@ -46,6 +48,14 @@ test('rowsHtml: read-only — no buttons, no Add; an Item Group form has no Toda
 	assert.doesNotMatch(html, /data-act=/);
 	assert.doesNotMatch(html, /Today/);
 	assert.doesNotMatch(html, /Regular price/);
+});
+
+test('rowsHtml: rows by plan, then the lowest member price; columns no row fills are left out', () => {
+	const rows = [{ ...direct, name: 'z', plan: 'Z', plan_name: 'Zeta', member_price: 1 },
+		{ ...direct, name: 'a2', member_price: 15 }, { ...direct, name: 'a1', member_price: 12 }];
+	const html = imp.rowsHtml({ rows }, { money, item: true });
+	assert.deepStrictEqual([...html.matchAll(/data-name="(\w+)">Edit/g)].map((m) => m[1]), ['a1', 'a2', 'z']);
+	assert.doesNotMatch(html, /<th>Limit<\/th>|<th>From<\/th>/);
 });
 
 test('rowsHtml: names are escaped; an inactive plan says so', () => {
@@ -63,4 +73,6 @@ test('args: a new row takes the picked plan; an edit keeps its row and plan', ()
 	assert.strictEqual(edit.plan, 'Basic');
 	assert.strictEqual(edit.benefit, 'b1');
 	assert.strictEqual(edit.uses_per_day, 0);
+	assert.strictEqual(imp.args({ ...values, days: ['Sat', 'Sun'] }, { doctype: 'Item', name: 'AMMO-9' }).days, 'Sat, Sun');
+	assert.strictEqual(imp.args({ ...values, days: [] }, { doctype: 'Item', name: 'AMMO-9' }).days, null);
 });

@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
-from frappe.utils import add_days, flt, getdate, nowdate
+from frappe.utils import add_days, flt, formatdate, getdate, nowdate
 
 from ffl_core import membership_benefits as mb
 from ffl_core import price_approval
@@ -240,6 +240,11 @@ class PlanConfig(_Base):
 			_benefit(mb.ON_PRICE_LIST, MEMBER_LIST, mb.LIST_PRICE))
 		self.assertEqual(mb.summarize_benefits(plan.name),
 			[f"{item}: 50% off · 1 a day · Mon, Tue", f"{MEMBER_LIST}: member prices"])
+
+	def test_lines_name_the_item(self):
+		item = _item("NAMED", 30, item_name="Range lane hour")
+		plan = _plan(_benefit(mb.ON_ITEM, item, mb.PERCENT, 50, uses=2))
+		self.assertEqual(mb.summarize_benefits(plan.name), ["Range lane hour: 50% off · 2 a day"])
 
 
 class LinePrices(_Base):
@@ -653,7 +658,7 @@ class ExtensionSurface(_Base):
 			"left")}, {"limit": 2, "used": 1, "left": 1})
 		self.assertEqual(mb.member_price(self.cust, self.lane, exclude_invoice=inv.name)["uses_left"], 2)
 		badge = mb.membership_badge(self.cust)
-		until = str(add_days(getdate(nowdate()), 334))[:7]
+		until = formatdate(add_days(getdate(nowdate()), 334))
 		self.assertEqual(badge["text"], f"{self.plan.plan_name} · to {until} · Range 1/2 today")
 		self.assertEqual(badge["memberships"][0]["uses"][0]["used"], 1)
 		self.assertIsNone(mb.membership_badge(gw._customer().name))
