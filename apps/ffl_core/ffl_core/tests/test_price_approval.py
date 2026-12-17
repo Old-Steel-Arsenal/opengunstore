@@ -779,14 +779,14 @@ class GunsmithPickup(SettingsSandbox, _GunsmithBase):
 
 
 from ffl_core.tests.test_membership import _Base as _MembershipBase  # noqa: E402
-from ffl_core.tests.test_membership import _sell  # noqa: E402
+from ffl_core.tests.test_membership import _reg, _sell  # noqa: E402
 
 
 class MembershipBilling(_MembershipBase):
 
 	def test_the_plan_price_is_billed_whatever_the_item_price_says(self):
 		self.set_single("FFL Settings", pa.SETTING, 1)
-		for item in (self.plan.item, self.plan.registration_item):
+		for item in (self.plan.item, _reg(self.plan)):
 			_price(item, 999)
 		_no_own_approval(self)
 		_request(self, "ffl_core.membership.invoice_membership")

@@ -30,23 +30,21 @@ class MembershipPlan(Document):
 	def validate(self):
 		if flt(self.price) <= 0:
 			frappe.throw(_("Set the price per period."))
-		if flt(self.registration_fee) < 0:
-			frappe.throw(_("The registration fee cannot be negative."))
 		# A store does not make the billed items by hand: an empty one is made here.
 		if not self.item:
 			self.item = _make_item(self.plan_name)
-		if flt(self.registration_fee) > 0 and not self.registration_item:
-			self.registration_item = _make_item(_("{0} registration fee").format(self.plan_name))
-		if self.registration_item and self.registration_item == self.item:
-			frappe.throw(_("The registration fee needs its own item, not the plan's billed item."))
-		for code in filter(None, (self.item, self.registration_item)):
-			self._check_item(code)
+		self._check_item(self.item)
+		self._validate_fees()
 		self._check_not_another_plans_item()
 		if cint(self.grace_enabled) and cint(self.grace_days) <= 0:
 			frappe.throw(_("Set how many grace days a failed renewal gets (more than 0), or switch the grace "
 				"period off."))
 		if not cint(self.grace_enabled):
 			self.grace_days = 0
+		self.max_members = cint(self.max_members) or 1
+		if self.max_members < 1:
+			frappe.throw(_("People per Membership is at least 1 (the holder)."))
+		self._check_members_fit()
 		if self.terms_template:
 			tpl = frappe.db.get_value("Agreement Template", self.terms_template, ["scope", "active"], as_dict=True)
 			if not tpl or tpl.scope != "Per document":
@@ -61,6 +59,23 @@ class MembershipPlan(Document):
 			frappe.throw(_("This plan already has members: its billed item and billing period stay. Make a new "
 				"plan instead."))
 
+	def _check_members_fit(self) -> None:
+		"""Fewer people per membership than a live membership already shares is refused: remove members
+		first (a company holder takes no place)."""
+		before = self.get_doc_before_save()
+		if not before or cint(self.max_members) >= cint(before.max_members or 1):
+			return
+		from ffl_core.membership import LIVE, member_places, people_on
+
+		for m in frappe.db.sql("""select m.name, m.customer, m.plan, count(r.name) as n from `tabMembership` m
+				join `tabMembership Member` r on r.parent = m.name and r.parenttype = 'Membership'
+				where m.plan = %s and m.status in %s group by m.name, m.customer, m.plan""",
+				(self.name, LIVE), as_dict=True):
+			if m.n > member_places(m, self.max_members):
+				people = people_on(m, m.n)
+				frappe.throw(_("Membership {0} has {1} people. Remove members before setting fewer than {1}.").format(
+					m.name, people), title=_("People per Membership"))
+
 	def _check_item(self, code: str) -> None:
 		row = frappe.db.get_value("Item", code, ["is_stock_item", "has_serial_no", "is_firearm", "disabled"],
 			as_dict=True)
@@ -71,15 +86,42 @@ class MembershipPlan(Document):
 		if cint(row.disabled):
 			frappe.throw(_("{0} is disabled.").format(escape_html(code)))
 
+	def _validate_fees(self) -> None:
+		"""Each fee row: an amount, a label (from when it is charged, left empty) and its own
+		service item (made, left empty), never the plan's billed item nor another row's."""
+		from ffl_core.membership import FEE_CHARGES, fee_default_label
+
+		seen = set()
+		for fee in self.get("fees") or []:
+			where = _("Fee row {0}").format(fee.idx)
+			if fee.charge not in FEE_CHARGES:
+				frappe.throw(_("{0}: pick when it is charged.").format(where))
+			if flt(fee.amount) <= 0:
+				frappe.throw(_("{0}: set the amount (more than 0).").format(where))
+			fee.label = (fee.label or "").strip() or fee_default_label(fee.charge)
+			if not fee.item:
+				fee.item = _make_item(_("{0} {1}").format(self.plan_name, fee.label))
+			if fee.item == self.item:
+				frappe.throw(_("{0}: a fee needs its own item, not the plan's billed item.").format(where))
+			if fee.item in seen:
+				frappe.throw(_("{0}: {1} is already another fee of this plan.").format(where, escape_html(fee.item)))
+			seen.add(fee.item)
+			self._check_item(fee.item)
+
 	def _check_not_another_plans_item(self) -> None:
-		for other in frappe.get_all("Membership Plan", filters={"name": ("!=", self.name or "")},
-				fields=["name", "item", "registration_item"]):
-			if self.item in (other.item, other.registration_item):
-				frappe.throw(_("{0} is already billed by plan {1}: each plan needs its own item.").format(
-					escape_html(self.item), escape_html(other.name)))
-			if self.registration_item and self.registration_item == other.item:
-				frappe.throw(_("{0} is plan {1}'s billed item and cannot be a registration item.").format(
-					escape_html(self.registration_item), escape_html(other.name)))
+		fee_items = {f.item for f in self.get("fees") or [] if f.item}
+		others = frappe.get_all("Membership Plan", filters={"name": ("!=", self.name or "")}, fields=["name", "item"])
+		for other in others:
+			if other.item in fee_items:
+				frappe.throw(_("{0} is plan {1}'s billed item and cannot be a fee.").format(
+					escape_html(other.item), escape_html(other.name)))
+		taken = {other.item: other.name for other in others}
+		for row in frappe.get_all("Membership Plan Fee", filters={"parenttype": "Membership Plan",
+				"parent": ("!=", self.name or "")}, fields=["parent", "item"]):
+			taken.setdefault(row.item, row.parent)
+		if self.item in taken:
+			frappe.throw(_("{0} is already billed by plan {1}: each plan needs its own item.").format(
+				escape_html(self.item), escape_html(taken[self.item])))
 
 	def on_update(self):
 		from ffl_core.membership import sync_plan_item
