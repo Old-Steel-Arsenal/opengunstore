@@ -1077,7 +1077,7 @@ def membership_badge(customer: str | None) -> dict | None:
 
 	Returns:
 	    None for someone with no membership giving benefits today, else {"text", "memberships":
-	    [{"membership", "plan", "status", "until", "holder", "uses": [{"benefit", "label", "used", "limit",
+	    [{"membership", "plan", "status", "until", "holder", "text", "uses": [{"benefit", "label", "used", "limit",
 	    "period", "for_guests"}]}]}. A family or group member's line names the holder ("Premium · via
 	    Jane Doe · ..."); ``holder`` is the customer who holds the membership.
 	"""
