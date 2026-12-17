@@ -3444,7 +3444,7 @@
           },
           "uses_per_day": {
             "type": "integer",
-            "description": "Uses per Member (0 = No Limit)"
+            "description": "Uses per member"
           },
           "uses_period": {
             "type": "string",
@@ -3454,7 +3454,7 @@
               "Month",
               "Membership period"
             ],
-            "description": "Uses Counted per"
+            "description": "Uses counted per"
           },
           "for_guests": {
             "type": "integer",
@@ -3462,7 +3462,7 @@
               0,
               1
             ],
-            "description": "For the Member's Guests"
+            "description": "For the member's guests"
           },
           "days": {
             "type": "string",
@@ -22700,7 +22700,7 @@
           "ffl_core"
         ],
         "summary": "The member prices a save would give a register sale, for the screen to show at once.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership_benefits.py:1112`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership_benefits.py:1119`",
         "operationId": "ffl_core.membership_benefits.preview",
         "responses": {
           "200": {

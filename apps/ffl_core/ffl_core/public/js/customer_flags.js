@@ -52,8 +52,10 @@
 				? { label: L('Banned'), tone: 'red' }
 				: { label: L('Banned — override until {0}', [String(f.override_until || '').slice(11, 16)]), tone: 'red' });
 		}
-		// The member badge (membership_benefits.membership_badge): plans, their end, today's uses.
-		if (f.membership && f.membership.text) chips.push({ label: f.membership.text, tone: 'green' });
+		// The member badge (membership_benefits.membership_badge): one chip per membership, with its end and uses.
+		var held = (f.membership && f.membership.memberships || []).filter(function (m) { return m.text; });
+		if (held.length) held.forEach(function (m) { chips.push({ label: m.text, tone: 'green', wrap: true }); });
+		else if (f.membership && f.membership.text) chips.push({ label: f.membership.text, tone: 'green', wrap: true });
 		(f.ids || []).forEach(function (d) {
 			chips.push(d.expired
 				? { label: L('{0} expired {1}', [L(d.id_type), d.expiry_date]), tone: 'orange' }
@@ -98,7 +100,8 @@
 			var ask = c.request ? ' role="button" data-ffl-agreement-customer="' + escText(c.request.customer)
 				+ '" data-ffl-agreement-template="' + escText(c.request.template) + '"' : '';
 			return '<span class="indicator-pill ' + (TONES[c.tone] || 'gray') + '"' + ask
-				+ ' style="margin:2px 4px 0 0' + (ask ? '; cursor:pointer' : '') + '">'
+				+ ' style="margin:2px 4px 0 0' + (c.wrap ? '; height:auto; min-height:20px; white-space:normal' : '')
+				+ (ask ? '; cursor:pointer' : '') + '">'
 				+ escText(c.label) + '</span>';
 		});
 		if (s.alerts.length) {

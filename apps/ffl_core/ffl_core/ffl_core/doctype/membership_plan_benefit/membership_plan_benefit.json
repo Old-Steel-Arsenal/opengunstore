@@ -1,7 +1,7 @@
 {
  "actions": [],
  "creation": "2026-11-12 12:00:00.000000",
- "modified": "2026-12-17 12:00:00.000000",
+ "modified": "2026-12-17 13:46:32.000000",
  "modified_by": "Administrator",
  "doctype": "DocType",
  "engine": "InnoDB",
@@ -90,28 +90,28 @@
   {
    "fieldname": "uses_per_day",
    "fieldtype": "Int",
-   "label": "Uses per Member (0 = No Limit)",
+   "label": "Uses per member",
    "default": "0",
    "non_negative": 1,
    "in_list_view": 1,
    "columns": 1,
-   "description": "Stock units at this price in each period, counted for the member who uses them"
+   "description": "0 for no limit."
   },
   {
    "fieldname": "uses_period",
    "fieldtype": "Select",
-   "label": "Uses Counted per",
+   "label": "Uses counted per",
    "options": "Day\nWeek\nMonth\nMembership period",
    "default": "Day",
    "depends_on": "eval:doc.uses_per_day>0",
-   "description": "Week is Monday to Sunday; Membership period is the period the member has paid for"
+   "description": "A week runs Monday to Sunday."
   },
   {
    "fieldname": "for_guests",
    "fieldtype": "Check",
-   "label": "For the Member's Guests",
+   "label": "For the member's guests",
    "default": "0",
-   "description": "Prices a guest the member brings to the range, and the uses count for the member. The member's own lines do not get it"
+   "description": "Their uses count toward the member's."
   },
   {
    "fieldname": "days",
