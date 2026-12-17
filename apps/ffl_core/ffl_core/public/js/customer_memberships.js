@@ -7,6 +7,9 @@
 //   any other tender. The membership turns Active once its invoice is paid (server side).
 //   An overdue renewal (Past Due / Suspended / not charged) offers Retry card (managers) and Take
 //   payment (any tender on the renewal invoice); paid, it is Active again from the original due date.
+//   A family or group plan (People per Membership above 1) lists the membership's members under its
+//   row with Add member / Remove; a customer who is a member of someone else's membership sees it
+//   as a read-only row naming the holder.
 //   Shown only once the store has an active plan or the customer has a membership.
 //   The actions take a context {customer, customer_name, refresh} instead of the form, and are
 //   window.ffl.memberships — the Memberships page (page/memberships) sells and settles through
@@ -33,20 +36,22 @@
 		const customer = frm.doc.name;
 		frappe.call({ method: M + 'get_memberships', args: { customer } }).then((r) => {
 			const out = (r && r.message) || {};
-			if (frm.doc.name !== customer || (!(out.plans || []).length && !(out.memberships || []).length)) return;
+			if (frm.doc.name !== customer || (!(out.plans || []).length && !(out.memberships || []).length
+				&& !(out.shared || []).length)) return;
 			const $block = $(`<div class="ffl-memberships" style="margin-top:12px">
 				<div class="text-muted small" style="margin-bottom:4px">${esc(__('Memberships'))}</div>
 				<table class="table table-sm"><tbody></tbody></table>
 				${(out.plans || []).length ? `<button class="btn btn-xs btn-default" data-act="sell">${esc(__('Sell membership'))}</button>` : ''}
 			</div>`);
-			(out.memberships || []).forEach((m) => $block.find('tbody').append(rowHtml(m, out)));
+			(out.memberships || []).forEach((m) => $block.find('tbody').append(rowHtml(m, out) + membersHtml(m)));
+			(out.shared || []).forEach((m) => $block.find('tbody').append(sharedHtml(m)));
 			$anchor.siblings('.ffl-memberships').remove();
 			$anchor.after($block);
 			const ctx = { customer, customer_name: frm.doc.customer_name, refresh: () => render(frm) };
 			$block.on('click', '[data-act]', (e) => {
 				const $b = $(e.currentTarget);
 				const m = (out.memberships || []).find((x) => x.name === $b.attr('data-name'));
-				act($b.attr('data-act'), ctx, m, out);
+				act($b.attr('data-act'), ctx, m, out, $b.attr('data-member'));
 			});
 		}, () => { /* nothing to show */ });
 	}
@@ -84,9 +89,26 @@
 			<td class="text-right" style="white-space:nowrap">${buttons}</td></tr>`;
 	}
 
-	// what: sell | terms | collect | pay | retry | renew-off | renew-on | card | cancel | drop.
-	// m: the membership ({name, current_period_end, saved_card, terms_template}); out: {plans, cards}.
-	async function act(what, ctx, m, out) {
+	// Members of a family or group membership, under its row: each with Remove, then Add member.
+	function membersHtml(m) {
+		if (!(m.max_members > 1) || !['Pending', 'Active', 'Past Due', 'Suspended'].includes(m.status)) return '';
+		const people = (m.members || []).map((p) => `<span style="margin-right:10px">${esc(p.customer_name)}${p.relationship ? ` <span class="text-muted">(${esc(p.relationship)})</span>` : ''}`
+			+ ` <a href="#" class="text-muted" data-act="remove-member" data-name="${esc(m.name)}" data-member="${esc(p.customer)}" title="${esc(__('Remove'))}">×</a></span>`).join('');
+		const add = m.can_add_member ? `<button class="btn btn-xs btn-default" data-act="add-member" data-name="${esc(m.name)}">${esc(__('Add member'))}</button>` : '';
+		return `<tr class="ffl-membership-members"><td class="text-muted small">${esc(__('Members'))} ${(m.members || []).length}/${m.max_members - 1}</td>
+			<td colspan="2">${people}${add}</td></tr>`;
+	}
+
+	function sharedHtml(m) {
+		const link = `<a href="/app/customer/${encodeURIComponent(m.holder)}">${esc(m.holder_name)}</a>`;
+		return `<tr><td>${esc(m.plan)} <span class="indicator-pill ${m.gives_benefits ? 'green' : STATUS_COLOR[m.status] || 'gray'}">${esc(__(m.status))}</span></td>
+			<td class="text-muted">${__('Member via {0}', [link])}${m.current_period_end ? ` · ${date(m.current_period_end)}` : ''}</td><td></td></tr>`;
+	}
+
+	// what: sell | terms | collect | pay | retry | renew-off | renew-on | card | cancel | drop | add-member | remove-member.
+	// m: the membership ({name, current_period_end, saved_card, terms_template}); out: {plans, cards, family}.
+	// member: the customer to remove (remove-member).
+	async function act(what, ctx, m, out, member) {
 		const refresh = ctx.refresh;
 		out = out || {};
 		try {
@@ -106,6 +128,15 @@
 			if (what === 'card') return changeCard(ctx, out, m);
 			if (what === 'cancel') return cancel(ctx, m);
 			if (what === 'drop') return drop(ctx, m);
+			if (what === 'add-member') return addMember(ctx, m, out.family);
+			if (what === 'remove-member') {
+				const p = (m.members || []).find((x) => x.customer === member);
+				frappe.confirm(__('Remove {0} from {1}?', [esc(p ? p.customer_name : member), esc(m.plan)]), async () => {
+					try { await call('remove_member', { membership: m.name, customer: member }); } catch (e) { /* shown */ }
+					refresh();
+				});
+				return;
+			}
 		} catch (e) { refresh(); /* the server message already showed */ }
 	}
 
@@ -237,6 +268,34 @@
 				try { await call('cancel_membership', { membership: m.name, reason: v.reason, end_now: v.end_now ? 1 : 0 }); } catch (e) { /* shown */ }
 				ctx.refresh();
 			},
+		});
+		d.show();
+	}
+
+	// The holder's family (Family Of) first, one click each; anyone else by customer search.
+	function addMember(ctx, m, family) {
+		const taken = new Set((m.members || []).map((p) => p.customer));
+		const quick = (family || []).filter((f) => !taken.has(f.name));
+		const d = new frappe.ui.Dialog({
+			title: __('Add member to {0}', [m.plan]),
+			fields: [
+				...(quick.length ? [{ fieldtype: 'HTML', fieldname: 'family', options: `<div style="margin-bottom:8px">${quick.map((f) =>
+					`<button class="btn btn-xs btn-default" style="margin:0 4px 4px 0" data-customer="${esc(f.name)}" data-relationship="${esc(f.relationship || '')}">${esc(f.customer_name)}${f.relationship ? ` (${esc(f.relationship)})` : ''}</button>`).join('')}</div>` }] : []),
+				{ fieldtype: 'Link', fieldname: 'customer', label: __('Customer'), options: 'Customer', reqd: 1,
+					get_query: () => ({ filters: { customer_type: 'Individual', disabled: 0 } }) },
+				{ fieldtype: 'Data', fieldname: 'relationship', label: __('Relationship') },
+			],
+			primary_action_label: __('Add member'),
+			primary_action: (v) => add(v.customer, v.relationship),
+		});
+		const add = async (customer, relationship) => {
+			d.hide();
+			try { await call('add_member', { membership: m.name, customer, relationship: relationship || '' }); } catch (e) { /* shown */ }
+			ctx.refresh();
+		};
+		d.$wrapper.on('click', 'button[data-customer]', (e) => {
+			const $b = $(e.currentTarget);
+			add($b.attr('data-customer'), $b.attr('data-relationship'));
 		});
 		d.show();
 	}

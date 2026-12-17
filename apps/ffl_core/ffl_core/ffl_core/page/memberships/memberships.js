@@ -144,7 +144,7 @@ class MembershipsPage {
 		plans.forEach((p, i) => {
 			$g.append(`<div class="mshp-plan ${canEdit ? 'editable' : ''} ${p.active ? '' : 'off'}" ${canEdit ? `data-act="edit-plan" data-plan="${i}"` : ''}>
 				<div style="font-weight:600">${mshpEsc(p.name)}${p.active ? '' : ` <span class="indicator-pill gray">${mshpEsc(__('Off'))}</span>`}</div>
-				<div class="text-muted small">${format_currency(p.price)} / ${mshpEsc(period(p))} · ${mshpEsc(grace(p))}</div>
+				<div class="text-muted small">${format_currency(p.price)} / ${mshpEsc(period(p))} · ${mshpEsc(grace(p))}${p.max_members > 1 ? ` · ${mshpEsc(__('up to {0} people', [p.max_members]))}` : ''}</div>
 				${(p.benefits || []).map((b) => `<div class="small mshp-benefit">${mshpEsc(b)}</div>`).join('')}
 				<div style="margin-top:4px">${mshpEsc(p.members === 1 ? __('1 member') : __('{0} members', [p.members]))}</div></div>`);
 		});
@@ -193,7 +193,7 @@ class MembershipsPage {
 				: m.next_charge_date ? mshpDate(m.next_charge_date)
 					: m.auto_renew ? '' : __('Auto-renew off');
 			$tb.append(`<tr data-customer="${mshpEsc(m.customer)}">
-				<td>${mshpEsc(m.customer_name || m.customer)}</td><td>${mshpEsc(m.plan)}</td><td>${mshpPill(m.status)}</td>
+				<td>${mshpEsc(m.customer_name || m.customer)}${m.members ? ` <span class="text-muted">+${mshpEsc(m.members)}</span>` : ''}</td><td>${mshpEsc(m.plan)}</td><td>${mshpPill(m.status)}</td>
 				<td>${mshpEsc(next)}</td><td class="text-muted">${mshpEsc(m.card_summary)}</td></tr>`);
 		});
 		if (reset && !(out.rows || []).length) {
@@ -233,6 +233,7 @@ class MembershipsPage {
 				{ fieldtype: 'Select', fieldname: 'billing_period', label: __('Billed'), reqd: 1, options: 'Monthly\nYearly',
 					default: editing ? plan.billing_period : 'Monthly', read_only: editing && plan.members ? 1 : 0 },
 				{ fieldtype: 'Currency', fieldname: 'price', label: __('Price per period'), reqd: 1, default: editing ? plan.price : null },
+				{ fieldtype: 'Int', fieldname: 'max_members', label: __('People per membership'), default: editing ? (plan.max_members || 1) : 1 },
 				...(editing ? [{ fieldtype: 'Check', fieldname: 'active', label: __('On sale'), default: plan.active,
 					description: __('Off: no new sign-ups. Current members stay as they are.') }] : []),
 				{ fieldtype: 'Section Break', label: __('More options'), collapsible: 1 },
@@ -250,7 +251,7 @@ class MembershipsPage {
 			],
 			primary_action_label: editing ? __('Save') : __('Create plan'),
 			primary_action: async (v) => {
-				const fields = { billing_period: v.billing_period, price: v.price, registration_fee: v.registration_fee || 0,
+				const fields = { billing_period: v.billing_period, price: v.price, max_members: v.max_members || 1, registration_fee: v.registration_fee || 0,
 					auto_renew_default: v.auto_renew_default ? 1 : 0, grace_enabled: v.grace_enabled ? 1 : 0,
 					grace_days: v.grace_enabled ? v.grace_days : 0, terms_template: v.terms_template || null, description: v.description || null };
 				try {
