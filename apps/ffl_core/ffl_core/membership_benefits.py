@@ -2,7 +2,9 @@
 
 A Membership Plan lists its benefits (``Membership Plan Benefit``): what a member pays for an Item,
 an Item Group (sub-groups too) or the items of a Price List — a percentage or an amount off, a fixed
-price, or that price list's own price — on which days, and how many units a day.
+price, or that price list's own price — on which days, and how many units a day, a week, a month or
+a membership period (``uses_period``). A benefit marked ``for_guests`` prices the guests a member
+brings, not the member: a guest pass.
 
 * **One line, one answer** — :func:`price_line` prices a line for one member on one day, the day
   the document will be posted on (:func:`posting_day`: today, as ERPNext posts a sale saved or
@@ -19,10 +21,12 @@ price, or that price list's own price — on which days, and how many units a da
   3. The lowest member price wins, and only when it is below ``list_rate``: then the line's rate
      is the member price and the line records the benefit. Otherwise the line keeps its price and
      no benefit is used (the better of the two, never both).
-  4. A benefit with uses per day covers one stock unit per use; a line needs a use for each stock
+  4. A benefit with a limit covers one stock unit per use; a line needs a use for each stock
      unit (qty × conversion factor). Uses are counted, in stock units, from the lines that carry the
-     benefit for that member that day — register tickets and Sales Invoices other than POS
-     consolidation, drafts too; a line returned in full gives its uses back to the day it was sold.
+     benefit for that member in the period of the day (:func:`usage_window`: that day, its Monday to
+     Sunday week, its calendar month, or the membership's paid period) — register tickets and Sales
+     Invoices other than POS consolidation, drafts too; a line returned in full gives its uses back
+     to the period it was sold in.
      When too few are left the line keeps its price, and the notice names the sales holding the
      uses (drafts marked not completed: an abandoned ticket holds its use until deleted).
   5. A member price of 0 is never given on an item the store taxes (:func:`taxed_here`).
@@ -47,6 +51,10 @@ price, or that price list's own price — on which days, and how many units a da
 * **Who** — the document's customer, or the member an in-process ticket builder names per line
   (``pos_ticket.build_ticket``'s ``benefit_customer``). A name sent by a screen or the API is
   ignored; a stored line keeps the member it was built for.
+* **Guests** — a line an in-process builder marks as a guest's (``benefit_guest``: the guest, with
+  ``benefit_customer`` the member who brought them) is priced only by that member's ``for_guests``
+  benefits, and its uses count for the member; every other line only by benefits that are not
+  ``for_guests``. The line records the guest (``GUEST_FIELD``). Same trust rule as the member.
 * **Concurrency** — the member's memberships are row-locked before uses are counted, and the
   count reads with a shared lock (a plain read would see the transaction's older snapshot), so two
   tickets saved at once cannot both take the last use.
@@ -56,17 +64,22 @@ Extensions call :func:`member_price`, :func:`benefit_usage` and :func:`membershi
 """
 from __future__ import annotations
 
+from datetime import timedelta
+
 import frappe
 from frappe import _
 from frappe.utils import cint, escape_html, flt, fmt_money, formatdate, getdate, nowdate
 
-from ffl_core.setup.member_benefits import (BENEFICIARY_FIELD, BENEFIT_FIELD, MEMBER_RATE_FIELD,
+from ffl_core.setup.member_benefits import (BENEFICIARY_FIELD, BENEFIT_FIELD, GUEST_FIELD, MEMBER_RATE_FIELD,
 	MEMBERSHIP_FIELD, REASON_FIELD)
 
 BENEFIT = "Membership Plan Benefit"
 PERCENT, AMOUNT, FIXED, LIST_PRICE = "Percent off", "Amount off", "Fixed price", "Price-list price"
 ON_ITEM, ON_GROUP, ON_PRICE_LIST = "Item", "Item Group", "Price List"
 DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+# Membership Plan Benefit.uses_period: the window a limit's uses are counted in (blank = DAY).
+DAY, WEEK, MONTH, TERM = "Day", "Week", "Month", "Membership period"
+PERIODS = (DAY, WEEK, MONTH, TERM)
 PRICED = ("POS Invoice", "Sales Invoice")
 # doc.flags, server-only: an in-process builder named the member of some lines (pos_ticket.build_ticket).
 TRUSTED_MEMBERS = "ffl_benefit_members_trusted"
@@ -207,7 +220,7 @@ def validate_plan_benefits(plan) -> None:
 	which keep their price at the register). Warns of member prices under cost and of discounts on
 	taxed items (whether the membership fee stays untaxed is the store accountant's call)."""
 	company = _default_company()
-	own = {x for x in (plan.item, plan.registration_item) if x}
+	own = {x for x in (plan.item, *(f.item for f in plan.get("fees") or [])) if x}
 	warnings, taxed_scope = [], False
 	for b in plan.get("benefits") or []:
 		where = _("Benefit row {0}").format(b.idx)
@@ -231,7 +244,10 @@ def validate_plan_benefits(plan) -> None:
 		elif b.benefit_type == FIXED and flt(b.value) < 0:
 			frappe.throw(_("{0}: the fixed price cannot be negative.").format(where))
 		if cint(b.uses_per_day) < 0:
-			frappe.throw(_("{0}: uses per day cannot be negative.").format(where))
+			frappe.throw(_("{0}: the number of uses cannot be negative.").format(where))
+		if (b.get("uses_period") or DAY) not in PERIODS:
+			frappe.throw(_("{0}: count uses per Day, Week, Month or Membership period.").format(where))
+		b.uses_period = b.get("uses_period") or DAY
 		days = parse_days(b.days)
 		b.days = ", ".join(DAYS[d] for d in days) if days else None
 		items = _scope_items(b, 200)  # lazy: the save checks read the first 200 items of a group / list; pricing checks every line
@@ -260,7 +276,7 @@ def validate_plan_benefits(plan) -> None:
 
 def _benefit_rows(plan) -> list[tuple]:
 	return [(b.applies_to, b.item, b.item_group, b.price_list, b.benefit_type, flt(b.value), cint(b.uses_per_day),
-		b.days or "") for b in plan.get("benefits") or []]
+		b.get("uses_period") or DAY, cint(b.get("for_guests")), b.days or "") for b in plan.get("benefits") or []]
 
 
 def benefit_label(b, plan_name: str) -> str:
@@ -273,15 +289,29 @@ def benefit_label(b, plan_name: str) -> str:
 		what = _("Member {0} off").format(fmt_money(flt(b.value), currency=frappe.defaults.get_global_default("currency")))
 	else:
 		what = _("Member price")
+	if cint(b.get("for_guests")):
+		what = _("{0}, guest").format(what)
 	return f"{what} ({plan_name})"
+
+
+def period_phrase(period: str | None) -> str:
+	"""How a benefit's period reads after a count: "today", "this week", "this month", "this period"."""
+	return {WEEK: _("this week"), MONTH: _("this month"), TERM: _("this membership period")}.get(
+		period or DAY, _("today"))
+
+
+def _per_period(period: str | None) -> str:
+	"""How a benefit's limit reads on a plan card: "{0} a day" … "{0} a membership period"."""
+	return {WEEK: _("{0} a week"), MONTH: _("{0} a month"), TERM: _("{0} a membership period")}.get(
+		period or DAY, _("{0} a day"))
 
 
 def summarize_benefits(plan_name: str) -> list[str]:
 	"""One line per benefit of a plan, for the Memberships page's plan cards."""
 	out = []
 	for b in frappe.get_all(BENEFIT, filters={"parent": plan_name, "parenttype": "Membership Plan"},
-			fields=["applies_to", "item", "item_group", "price_list", "benefit_type", "value", "uses_per_day", "days",
-				"label"], order_by="idx asc"):
+			fields=["applies_to", "item", "item_group", "price_list", "benefit_type", "value", "uses_per_day",
+				"uses_period", "for_guests", "days", "label"], order_by="idx asc"):
 		target = {ON_ITEM: b.item, ON_GROUP: b.item_group, ON_PRICE_LIST: b.price_list}.get(b.applies_to) or ""
 		if b.benefit_type == PERCENT:
 			deal = _("{0}% off").format(f"{flt(b.value):g}")
@@ -293,7 +323,9 @@ def summarize_benefits(plan_name: str) -> list[str]:
 			deal = _("member prices")
 		parts = [f"{target}: {deal}"]
 		if cint(b.uses_per_day):
-			parts.append(_("{0} a day").format(cint(b.uses_per_day)))
+			parts.append(_per_period(b.uses_period).format(cint(b.uses_per_day)))
+		if cint(b.for_guests):
+			parts.append(_("for guests"))
 		if b.days:
 			parts.append(b.days)
 		out.append(" · ".join(parts))
@@ -309,7 +341,8 @@ def _live_memberships(customer: str, day) -> list:
 
 	if not customer:
 		return []
-	rows = frappe.db.sql("""select m.name, m.plan, m.status, m.grace_until, m.current_period_end,
+	rows = frappe.db.sql("""select m.name, m.plan, m.status, m.grace_until, m.start_date, m.current_period_start,
+			m.current_period_end,
 			coalesce(p.plan_name, m.plan) as plan_name
 		from `tabMembership` m left join `tabMembership Plan` p on p.name = m.plan
 		where m.customer = %s and m.status in %s order by m.name""", (customer, (ACTIVE, PAST_DUE)), as_dict=True)
@@ -325,7 +358,8 @@ def _benefits(customer: str, day, cache: dict) -> list:
 		plans = sorted({m.plan for m in live})
 		rows = frappe.get_all(BENEFIT, filters={"parenttype": "Membership Plan", "parent": ("in", plans)},
 			fields=["name", "parent", "idx", "applies_to", "item", "item_group", "price_list", "benefit_type",
-				"value", "uses_per_day", "days", "label"], order_by="parent asc, idx asc") if plans else []
+				"value", "uses_per_day", "uses_period", "for_guests", "days", "label"],
+			order_by="parent asc, idx asc") if plans else []
 		for m in live:
 			out.extend((b, m) for b in rows if b.parent == m.plan)
 		cache[key] = out
@@ -447,49 +481,89 @@ def _exclusions(doctype: str, name: str | None) -> tuple[str, str]:
 	return (name or "" if doctype == "POS Invoice" else ""), (name or "" if doctype == "Sales Invoice" else "")
 
 
+def usage_window(period: str | None, day, membership=None) -> tuple:
+	"""(first day, last day) a limit counted per *period* is counted over, for a use on *day*: the day
+	itself, its Monday-to-Sunday week, its calendar month, or the membership's paid period
+	(``current_period_start`` to ``current_period_end``; a Past Due membership in its grace keeps
+	counting the period it has not renewed yet). *membership*: a row with those dates; without one a
+	Membership period counts the day only."""
+	from frappe.utils import get_first_day, get_last_day
+
+	day = getdate(day)
+	period = period or DAY
+	if period == WEEK:
+		start = day - timedelta(days=day.weekday())
+		return start, start + timedelta(days=6)
+	if period == MONTH:
+		return getdate(get_first_day(day)), getdate(get_last_day(day))
+	if period == TERM and membership:
+		start = membership.get("current_period_start") or membership.get("start_date")
+		end = membership.get("current_period_end")
+		start = min(getdate(start), day) if start else day
+		end = max(getdate(end), day) if end else day
+		return start, end
+	return day, day
+
+
+def _window(benefit: str, customer: str, day, membership=None) -> tuple:
+	""":func:`usage_window` of a benefit row for *customer*: its period from the row, and, for a
+	Membership period, the customer's membership of the benefit's plan that gives benefits on *day*
+	(*membership* when the caller has it)."""
+	row = frappe.db.get_value(BENEFIT, benefit, ["uses_period", "parent"], as_dict=True) or frappe._dict()
+	period = row.get("uses_period") or DAY
+	if period == TERM and membership is None:
+		membership = next((m for m in _live_memberships(customer, day) if m.plan == row.get("parent")), None)
+	return usage_window(period, day, membership)
+
+
 def used_on(benefit: str, customer: str, day, *, exclude: tuple[str, str | None] = ("", None),
-		lock: bool = False) -> float:
-	"""Stock units of *benefit* the customer took on *day*: lines carrying it for them on register
-	tickets and on Sales Invoices other than POS consolidation, drafts and submitted, less lines
-	returned in full. *exclude*: (doctype, name) of the document being priced. *lock*: read with a
-	shared lock — the latest committed rows, not the transaction's snapshot (a caller holding the
-	membership lock)."""
+		lock: bool = False, membership=None) -> float:
+	"""Stock units of *benefit* the customer took in the benefit's period around *day*
+	(:func:`usage_window`): lines carrying it for them on register tickets and on Sales Invoices
+	other than POS consolidation, drafts and submitted, less lines returned in full. *exclude*:
+	(doctype, name) of the document being priced. *lock*: read with a shared lock — the latest
+	committed rows, not the transaction's snapshot (a caller holding the membership lock).
+	*membership*: the membership row the benefit comes from, when the caller has it."""
+	window = _window(benefit, customer, day, membership)
 	if lock:
 		try:
-			lines = _used_lines(benefit, customer, day, exclude, " lock in share mode")
+			lines = _used_lines(benefit, customer, window, exclude, " lock in share mode")
 		except frappe.QueryDeadlockError:
 			# A sale committed lines of this benefit after this transaction began (MariaDB's snapshot
 			# isolation answers a locking read of them with 1020): never price on the stale count.
-			frappe.throw(_("This member's daily benefit was just used on another sale. Save again to see what "
-				"is left today."), MemberUsesBusy, title=_("Member price"))
+			frappe.throw(_("This member's benefit was just used on another sale. Save again to see what "
+				"is left."), MemberUsesBusy, title=_("Member price"))
 	else:
-		lines = _used_lines(benefit, customer, day, exclude, "")
+		lines = _used_lines(benefit, customer, window, exclude, "")
 	return sum(flt(l.units) for l in lines)
 
 
-def used_by(benefit: str, customer: str, day, *, exclude: tuple[str, str | None] = ("", None)) -> list:
+def used_by(benefit: str, customer: str, day, *, exclude: tuple[str, str | None] = ("", None),
+		membership=None) -> list:
 	"""[(document, docstatus)] of the sales whose lines hold the uses :func:`used_on` counts, oldest
-	first: where a member's uses for the day went (an abandoned draft holds its use until deleted)."""
+	first: where a member's uses for the period went (an abandoned draft holds its use until deleted)."""
 	seen: dict = {}
-	for line in _used_lines(benefit, customer, day, exclude, ""):
+	for line in _used_lines(benefit, customer, _window(benefit, customer, day, membership), exclude, ""):
 		seen.setdefault(line.parent, cint(line.docstatus))
 	return list(seen.items())
 
 
-def _used_lines(benefit: str, customer: str, day, exclude: tuple, share: str) -> list:
-	"""The lines :func:`used_on` counts: {name, units, parent, docstatus}, not returned in full."""
-	# lazy: counted from the invoice lines on every read; a per-member, per-day count table once a
+def _used_lines(benefit: str, customer: str, window: tuple, exclude: tuple, share: str) -> list:
+	"""The lines :func:`used_on` counts: {name, units, parent, docstatus}, not returned in full, posted
+	within *window* (first day, last day)."""
+	# lazy: counted from the invoice lines on every read; a per-member, per-period count table once a
 	# store's volume makes this read show up.
 	pos_x, si_x = _exclusions(*exclude)
-	args = {"b": benefit, "c": customer, "d": getdate(day), "pos_x": pos_x, "si_x": si_x}
+	args = {"b": benefit, "c": customer, "d0": getdate(window[0]), "d1": getdate(window[1]), "pos_x": pos_x,
+		"si_x": si_x}
 	units = "i.qty * coalesce(nullif(i.conversion_factor, 0), 1) as units"
 	lines = frappe.db.sql(f"""select i.name, {units}, p.name as parent, p.docstatus, p.creation
 		from `tabPOS Invoice Item` i join `tabPOS Invoice` p on p.name = i.parent
-		where i.{BENEFIT_FIELD} = %(b)s and i.{BENEFICIARY_FIELD} = %(c)s and p.posting_date = %(d)s
+		where i.{BENEFIT_FIELD} = %(b)s and i.{BENEFICIARY_FIELD} = %(c)s and p.posting_date between %(d0)s and %(d1)s
 			and p.docstatus < 2 and p.is_return = 0 and p.name != %(pos_x)s{share}""", args, as_dict=True)
 	lines += frappe.db.sql(f"""select i.name, {units}, s.name as parent, s.docstatus, s.creation
 		from `tabSales Invoice Item` i join `tabSales Invoice` s on s.name = i.parent
-		where i.{BENEFIT_FIELD} = %(b)s and i.{BENEFICIARY_FIELD} = %(c)s and s.posting_date = %(d)s
+		where i.{BENEFIT_FIELD} = %(b)s and i.{BENEFICIARY_FIELD} = %(c)s and s.posting_date between %(d0)s and %(d1)s
 			and s.docstatus < 2 and s.is_return = 0 and s.is_consolidated = 0 and s.name != %(si_x)s{share}""",
 		args, as_dict=True)
 	if not lines:
@@ -561,12 +635,15 @@ def _pricing_view(doc, cache: dict):
 
 
 def price_line(doc, row, customer: str | None, *, consumed: dict | None = None, lock: bool = False,
-		cache: dict | None = None) -> frappe._dict:
+		cache: dict | None = None, guest: bool = False, held: list | None = None) -> frappe._dict:
 	"""The member price of one line (module docstring, steps 1-6) for *customer* on the day the
 	document will be posted on (:func:`posting_day`). Writes nothing.
 
 	*consumed*: {(benefit, customer): stock units} this document's earlier lines took. *lock*: count uses
-	with a shared lock (the caller holds the membership lock).
+	with a shared lock (the caller holds the membership lock). *guest*: the line is for a guest
+	*customer* brought: only their ``for_guests`` benefits price it (otherwise only the others).
+	*held*: [(benefit, membership)] to price with instead of the customer's own; with no customer no
+	uses are counted (the Item form's member prices, ``item_member_prices``).
 
 	Returns:
 	    {list_rate, rate, regular, benefit, membership, plan, reason, uses_left, limit, notice,
@@ -585,13 +662,13 @@ def price_line(doc, row, customer: str | None, *, consumed: dict | None = None, 
 		if row.get("item_code") else 0.0
 	out = frappe._dict(list_rate=listed, rate=listed, regular=listed, benefit=None, membership=None, plan=None,
 		reason=None, uses_left=None, limit=None, notice=None, percentage=0)
-	if listed <= 0 or not customer or flt(row.get("qty")) <= 0:
+	if listed <= 0 or not (customer or held) or flt(row.get("qty")) <= 0:
 		return out
 	item = _item(row.item_code, cache)
 	if not item or _never_priced(item, cache):
 		return out
 	day = posting_day(doc)
-	held = _benefits(customer, day, cache)
+	held = _benefits(customer, day, cache) if held is None else held
 	if not held:
 		return out
 	per_gun = bool(cint(item.has_serial_no) and not cint(item.uniform_sell_price))
@@ -600,6 +677,8 @@ def price_line(doc, row, customer: str | None, *, consumed: dict | None = None, 
 	qty = _units(row)
 	best = blocked = None
 	for b, m in held:
+		if bool(cint(b.get("for_guests"))) != bool(guest):
+			continue
 		if not _covers(b, item, doc, row, day, per_gun, cache):
 			continue
 		rate = _member_rate(b, regular, doc, row, item, p, cache)
@@ -608,11 +687,11 @@ def price_line(doc, row, customer: str | None, *, consumed: dict | None = None, 
 		if rate <= _EPS and _taxed(item.name, doc.get("company"), day, cache):
 			continue
 		left = None
-		if cint(b.uses_per_day):
+		if cint(b.uses_per_day) and customer:
 			key = ("used", b.name, customer, str(day))
 			if key not in cache:
 				cache[key] = used_on(b.name, customer, day, exclude=(doc.get("doctype") or "", doc.get("name")),
-					lock=lock)
+					lock=lock, membership=m)
 			left = max(0.0, cint(b.uses_per_day) - cache[key] - flt(consumed.get((b.name, customer))))
 			if left + _EPS < qty:
 				if blocked is None or rate < blocked[2]:
@@ -642,19 +721,21 @@ def price_line(doc, row, customer: str | None, *, consumed: dict | None = None, 
 	if blocked and (best is None or blocked[2] < best[2]):
 		b, m, _rate, left = blocked
 		label = benefit_label(b, m.plan_name)
-		out.notice = (_("{0}: no uses left today").format(label) if left <= _EPS else
-			_("{0}: {1} left today, this line has {2}").format(label, f"{left:g}", f"{qty:g}")) \
-			+ "." + _where_used(b.name, customer, day, doc, flt(consumed.get((b.name, customer))))
+		when = period_phrase(b.get("uses_period"))
+		out.notice = (_("{0}: no uses left {1}").format(label, when) if left <= _EPS else
+			_("{0}: {1} left {2}, this line has {3}").format(label, f"{left:g}", when, f"{qty:g}")) \
+			+ "." + _where_used(b.name, customer, day, doc, flt(consumed.get((b.name, customer))), m)
 		if best is None:
 			out.uses_left, out.limit = left, cint(b.uses_per_day)
 	return out
 
 
-def _where_used(benefit: str, customer: str, day, doc, here: float) -> str:
+def _where_used(benefit: str, customer: str, day, doc, here: float, membership=None) -> str:
 	"""The "Used on: X, Y (not completed)." tail of a no-uses notice: the sales holding the member's
-	uses of the day, so the counter can open the right one or delete a ticket left behind."""
+	uses of the period, so the counter can open the right one or delete a ticket left behind."""
 	where = [_("earlier lines of this sale")] if here > _EPS else []
-	tickets = used_by(benefit, customer, day, exclude=(doc.get("doctype") or "", doc.get("name")))
+	tickets = used_by(benefit, customer, day, exclude=(doc.get("doctype") or "", doc.get("name")),
+		membership=membership)
 	for name, docstatus in tickets[:3]:
 		where.append(name if docstatus else _("{0} (not completed)").format(name))
 	if len(tickets) > 3:
@@ -701,6 +782,20 @@ def _beneficiary(doc, row, stored: dict, stored_customer: str | None) -> tuple[s
 		if was is not None and was.get(BENEFICIARY_FIELD) == named and named != stored_customer:
 			return named, True
 	return customer, False
+
+
+def _guest(doc, row, stored: dict, member: str | None) -> str | None:
+	"""The guest *row* is for (module docstring, Guests), or None. Taken only from an in-process
+	builder (doc.flags) or from the stored line that already named that guest; never the member."""
+	named = (row.get(GUEST_FIELD) or "").strip()
+	if not named or named == member:
+		return None
+	if (getattr(doc, "flags", None) or {}).get(TRUSTED_MEMBERS) and frappe.db.exists("Customer", named):
+		return named
+	was = stored.get(row.get("name"))
+	if was is not None and was.get(GUEST_FIELD) == named:
+		return named
+	return None
 
 
 def _set(row, field: str, value) -> None:
@@ -772,16 +867,22 @@ def reprice(doc, before=None, *, submitting: bool = False, lock: bool = False) -
 	stored_customer = before.get("customer") if before else None
 	day = posting_day(doc)
 	members = {r.name if r.get("name") else id(r): _beneficiary(doc, r, stored, stored_customer) for r in rows}
+	guests = {key: _guest(doc, r, stored, members[key][0])
+		for key, r in ((r.name if r.get("name") else id(r), r) for r in rows)}
 	if lock:
 		_lock_memberships({m for m, _named in members.values() if m}, day)
 	cache: dict = {}
 	consumed: dict = {}
 	for row in sorted(rows, key=lambda r: cint(r.get("idx"))):
-		member, named = members[row.name if row.get("name") else id(row)]
+		key = row.name if row.get("name") else id(row)
+		member, named = members[key]
+		guest = guests[key]
+		_set(row, GUEST_FIELD, guest)   # a guest no builder named is dropped
 		rate = flt(row.get("rate"), p)
 		stamped = bool(row.get(BENEFIT_FIELD))
 		ours = stamped and abs(rate - flt(row.get(MEMBER_RATE_FIELD), p)) < _EPS
-		res = None if _excluded_row(row) else price_line(doc, row, member, consumed=consumed, lock=lock, cache=cache)
+		res = None if _excluded_row(row) else price_line(doc, row, member, consumed=consumed, lock=lock, cache=cache,
+			guest=bool(guest))
 		listed = res.list_rate if res else flt(row.get("price_list_rate"), p)
 		if res and res.benefit:
 			out["floors"][row.get("name") or row.get("idx")] = res.rate
@@ -849,7 +950,7 @@ def _floors_key(doc) -> tuple:
 	answer still describes the document's current lines."""
 	return (posting_day(doc), doc.get("customer"), doc.get("selling_price_list"), tuple(
 		(r.get("name") or r.get("idx"), r.get("idx"), r.get("item_code"), flt(r.get("qty")), r.get("uom"), _factor(r),
-			r.get("serial_no") or "", r.get("batch_no") or "", r.get(BENEFICIARY_FIELD) or "",
+			r.get("serial_no") or "", r.get("batch_no") or "", r.get(BENEFICIARY_FIELD) or "", r.get(GUEST_FIELD) or "",
 			flt(r.get("consignment_commission_pct")), cint(r.get("is_free_item")))
 		for r in doc.get("items") or []))
 
@@ -878,7 +979,8 @@ def member_floors(doc, before=None) -> dict:
 		if _excluded_row(row):
 			continue
 		member, _named = _beneficiary(doc, row, stored, stored_customer)
-		res = price_line(doc, row, member, consumed=consumed, cache=cache)
+		res = price_line(doc, row, member, consumed=consumed, cache=cache,
+			guest=bool(_guest(doc, row, stored, member)))
 		if res.benefit:
 			out[row.get("name") or row.get("idx")] = res.rate
 			consumed[(res.benefit, member)] = flt(consumed.get((res.benefit, member))) + _units(row)
@@ -897,16 +999,18 @@ def _quote_doc(customer: str, on_date=None):
 
 
 def member_price(customer: str, item_code: str, qty: float = 1, on_date=None, *,
-		exclude_invoice: str | None = None) -> dict:
+		exclude_invoice: str | None = None, for_guest: bool = False) -> dict:
 	"""What *customer* pays for *qty* of *item_code* on *on_date*, as the register would price it.
 
 	Args:
 	    customer: The member (the person who uses the benefit, not necessarily the payer).
 	    item_code: The Item.
-	    qty: Stock units on the line; a benefit with uses per day needs one use per stock unit.
+	    qty: Stock units on the line; a benefit with a limit needs one use per stock unit.
 	    on_date: The day (store-local); blank = today.
 	    exclude_invoice: A POS Invoice / Sales Invoice whose own lines must not count as used (the
 	        ticket being priced).
+	    for_guest: The line is for a guest *customer* brings: priced only by their benefits marked
+	        For the Member's Guests, whose uses count for *customer*.
 
 	Returns:
 	    {"list_rate", "rate", "benefit", "membership", "reason", "uses_left", "notice"}. With no
@@ -922,39 +1026,46 @@ def member_price(customer: str, item_code: str, qty: float = 1, on_date=None, *,
 	stock_uom = frappe.db.get_value("Item", item_code, "stock_uom")
 	row = frappe._dict(item_code=item_code, qty=flt(qty) or 1, uom=stock_uom, stock_uom=stock_uom,
 		conversion_factor=1)
-	res = price_line(doc, row, customer) if stock_uom else frappe._dict(list_rate=0.0, rate=0.0)
+	res = price_line(doc, row, customer, guest=for_guest) if stock_uom else frappe._dict(list_rate=0.0, rate=0.0)
 	return {"list_rate": flt(res.get("list_rate")), "rate": flt(res.get("rate")), "benefit": res.get("benefit"),
 		"membership": res.get("membership"), "reason": res.get("reason"), "uses_left": res.get("uses_left"),
 		"notice": res.get("notice")}
 
 
 def benefit_usage(customer: str, benefit: str, on_date=None) -> dict:
-	"""How much of a benefit *customer* has used on *on_date*.
+	"""How much of a benefit *customer* has used in its period around *on_date*.
 
 	Args:
-	    customer: The member.
+	    customer: The member (for a guest benefit, the member who brought the guests).
 	    benefit: A Membership Plan Benefit row name (``member_price``'s ``benefit``).
 	    on_date: The day; blank = today.
 
 	Returns:
-	    {"limit": uses per day (0 = no limit), "used": stock units taken that day, "left": uses left, or
-	    None with no limit}.
+	    {"limit": uses per period (0 = no limit), "period": Day, Week, Month or Membership period,
+	    "from", "to": the period's first and last day, "used": stock units taken in it, "left": uses
+	    left, or None with no limit}.
 	"""
-	limit = cint(frappe.db.get_value(BENEFIT, benefit, "uses_per_day"))
-	used = used_on(benefit, customer, on_date or nowdate())
-	return {"limit": limit, "used": used, "left": max(0.0, limit - used) if limit else None}
+	day = getdate(on_date or nowdate())
+	row = frappe.db.get_value(BENEFIT, benefit, ["uses_per_day", "uses_period"], as_dict=True) or frappe._dict()
+	limit = cint(row.get("uses_per_day"))
+	start, end = _window(benefit, customer, day)
+	used = used_on(benefit, customer, day)
+	return {"limit": limit, "period": row.get("uses_period") or DAY, "from": str(start), "to": str(end), "used": used,
+		"left": max(0.0, limit - used) if limit else None}
 
 
 def membership_badge(customer: str | None) -> dict | None:
-	"""One line for a counter or a check-in board: the member's plans, their end and today's limited
-	benefits, e.g. "Premium · to 2027-04 · Range 1/2 today".
+	"""One line for a counter or a check-in board: the member's plans, their end and the uses of their
+	limited benefits in each one's period, e.g. "Premium · to 2027-04 · Range 1/2 this month · Guest
+	pass 0/2 this month".
 
 	Args:
 	    customer: Customer name.
 
 	Returns:
 	    None for someone with no membership giving benefits today, else {"text", "memberships":
-	    [{"membership", "plan", "status", "until", "uses": [{"benefit", "label", "used", "limit"}]}]}.
+	    [{"membership", "plan", "status", "until", "uses": [{"benefit", "label", "used", "limit",
+	    "period", "for_guests"}]}]}.
 	"""
 	today = getdate(nowdate())
 	live = _live_memberships(customer, today)
@@ -970,15 +1081,18 @@ def membership_badge(customer: str | None) -> dict | None:
 			if owner.name != m.name or not cint(b.uses_per_day) or (days is not None and today.weekday() not in days):
 				continue
 			label = (b.label or "").strip() or b.item or b.item_group or b.price_list
-			uses.append({"benefit": b.name, "label": label, "used": used_on(b.name, customer, today),
-				"limit": cint(b.uses_per_day)})
+			if cint(b.for_guests) and not (b.label or "").strip():
+				label = _("{0} for guests").format(label)
+			uses.append({"benefit": b.name, "label": label, "used": used_on(b.name, customer, today, membership=m),
+				"limit": cint(b.uses_per_day), "period": b.uses_period or DAY, "for_guests": cint(b.for_guests)})
 		until = m.current_period_end
 		bits = [m.plan_name]
 		if m.status != "Active":
 			bits.append(_("past due"))
 		if until:
 			bits.append(_("to {0}").format(str(getdate(until))[:7]))
-		bits += [_("{0} {1}/{2} today").format(u["label"], f"{u['used']:g}", u["limit"]) for u in uses]
+		bits += [_("{0} {1}/{2} {3}").format(u["label"], f"{u['used']:g}", u["limit"], period_phrase(u["period"]))
+			for u in uses]
 		parts.append(" · ".join(bits))
 		out.append({"membership": m.name, "plan": m.plan, "status": m.status,
 			"until": str(until) if until else None, "uses": uses})
@@ -995,7 +1109,8 @@ def preview(doc) -> dict:
 	Returns:
 	    {"rows": {line name: {"rate", "price_list_rate", "discount_percentage", "discount_amount",
 	    "ffl_member_benefit", "ffl_membership", "ffl_benefit_customer", "ffl_member_rate",
-	    "ffl_discount_reason"}}, "notices": [str]}. The save works it out again; nothing is stored.
+	    "ffl_discount_reason", "ffl_benefit_guest"}}, "notices": [str]}. The save works it out again;
+	    nothing is stored.
 	"""
 	from ffl_core.roles import COUNTER_ROLES
 
@@ -1014,6 +1129,6 @@ def preview(doc) -> dict:
 	d.flags = frappe._dict()   # never trusted from a screen
 	found = reprice(d, before)
 	fields = ("rate", "price_list_rate", "discount_percentage", "discount_amount", BENEFIT_FIELD, MEMBERSHIP_FIELD,
-		BENEFICIARY_FIELD, MEMBER_RATE_FIELD, REASON_FIELD)
+		BENEFICIARY_FIELD, MEMBER_RATE_FIELD, REASON_FIELD, GUEST_FIELD)
 	return {"rows": {r.name: {f: r.get(f) for f in fields} for r in d.get("items") or [] if r.get("name")},
 		"notices": found["notices"]}

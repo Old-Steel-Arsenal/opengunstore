@@ -939,7 +939,10 @@ doctype_js = {
     "Customer": ["public/js/ffl_dealer_atf_form.js", "public/js/customer_form.js"],
     # item_options.js: "Comes in options" — the options editor, the combinations grid and the
     # saved item's panel (item_options.py); its pure kernel is Node-tested.
-    "Item": ["public/js/item_options.js", "public/js/item_form.js"],
+    # item_member_prices.js: the Member prices section, a window onto the plans' benefit rows
+    # (item_member_prices.py); also on Item Group.
+    "Item": ["public/js/item_options.js", "public/js/item_form.js", "public/js/item_member_prices.js"],
+    "Item Group": "public/js/item_member_prices.js",
     "Serial No": "public/js/serial_no.js",
     "Purchase Receipt": "public/js/purchase_receipt.js",
     "POS Invoice": "public/js/pos_invoice.js",

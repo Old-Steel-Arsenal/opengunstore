@@ -195,10 +195,19 @@
 		} catch (e) { refresh(); /* the server message already showed */ }
 	}
 
+	// One fee of a plan, as the plan card and the sell dialog show it: "+ $100.00 Registration fee, at sign-up".
+	function feeText(f, plan) {
+		const when = f.charge === 'Sign-up only' ? __('at sign-up')
+			: f.charge === 'Every term' ? __('per term')
+				: __(plan.billing_period === 'Yearly' ? 'per year' : 'per month');
+		return `+ ${format_currency(f.amount)} ${f.label}, ${when}`;
+	}
+
 	// No ctx.customer (the Memberships page): the dialog asks for the customer too.
 	function sell(ctx, plans) {
 		plans = plans || [];
-		const label = (p) => `${p.name} (${format_currency(p.price)} ${__(p.billing_period === 'Yearly' ? 'per year' : 'per month')})`;
+		const fees = (p) => (p.fees || []).map((f) => ` ${feeText(f, p)}`).join('');
+		const label = (p) => `${p.name} (${format_currency(p.price)} ${__(p.billing_period === 'Yearly' ? 'per year' : 'per month')}${fees(p)})`;
 		const byLabel = {};
 		plans.forEach((p) => { byLabel[label(p)] = p; });
 		const d = new frappe.ui.Dialog({
@@ -344,6 +353,6 @@
 	}
 
 	window.ffl = window.ffl || {};
-	window.ffl.memberships = { act, STATUS_COLOR };
+	window.ffl.memberships = { act, feeText, STATUS_COLOR };
 	frappe.ui.form.on('Customer', { refresh: render });
 })();
