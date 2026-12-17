@@ -15,6 +15,7 @@
   "active",
   "billing_period",
   "price",
+  "max_members",
   "column_break_a",
   "item",
   "description",
@@ -26,6 +27,10 @@
   "column_break_c",
   "grace_enabled",
   "grace_days",
+  "section_eligibility",
+  "eligibility",
+  "column_break_d",
+  "fallback_plan",
   "section_benefits",
   "benefits"
  ],
@@ -61,6 +66,14 @@
    "label": "Price per Period",
    "reqd": 1,
    "in_list_view": 1
+  },
+  {
+   "fieldname": "max_members",
+   "fieldtype": "Int",
+   "label": "People per Membership",
+   "default": "1",
+   "non_negative": 1,
+   "description": "Including the holder."
   },
   {
    "fieldname": "column_break_a",
@@ -126,6 +139,28 @@
    "label": "Grace Days",
    "depends_on": "grace_enabled",
    "mandatory_depends_on": "grace_enabled"
+  },
+  {
+   "fieldname": "section_eligibility",
+   "fieldtype": "Section Break",
+   "label": "Eligibility"
+  },
+  {
+   "fieldname": "eligibility",
+   "fieldtype": "Table MultiSelect",
+   "label": "Verified Categories",
+   "options": "Membership Plan Eligibility"
+  },
+  {
+   "fieldname": "column_break_d",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "fallback_plan",
+   "fieldtype": "Link",
+   "label": "Renew Without Verification As",
+   "options": "Membership Plan",
+   "depends_on": "eval:(doc.eligibility || []).length"
   },
   {
    "fieldname": "section_benefits",

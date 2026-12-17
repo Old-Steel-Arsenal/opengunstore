@@ -13,8 +13,9 @@ brings, not the member: a guest pass.
   1. ``list_rate`` is what the line costs anyone today (``price_approval.list_rate``: the
      document's Item Price, a sale already in it, a gun's own price). It is never raised back to
      a price before a sale.
-  2. Every benefit of every membership the member holds that day (Active, or Past Due within its
-     grace — ``membership.gives_benefits``, the rule of :func:`ffl_core.membership.is_member`) that
+  2. Every benefit of every membership the member holds or shares as a family or group member that
+     day (Active, or Past Due within its grace — ``membership.gives_benefits``, the rule of
+     :func:`ffl_core.membership.is_member`) that
      covers the item gives a member price, worked out from the item's *regular* price (before any
      sale). A benefit is defined per stock unit: an Amount off and a Fixed price are multiplied by
      the line's conversion factor (a box of 20 at $1 off a round is $20 off the box).
@@ -51,6 +52,8 @@ brings, not the member: a guest pass.
 * **Who** — the document's customer, or the member an in-process ticket builder names per line
   (``pos_ticket.build_ticket``'s ``benefit_customer``). A name sent by a screen or the API is
   ignored; a stored line keeps the member it was built for.
+  Uses are counted per person: each member of a family or group membership has the plan's uses
+  per day, recorded on their own name (the line's beneficiary), not the holder's.
 * **Guests** — a line an in-process builder marks as a guest's (``benefit_guest``: the guest, with
   ``benefit_customer`` the member who brought them) is priced only by that member's ``for_guests``
   benefits, and its uses count for the member; every other line only by benefits that are not
@@ -336,16 +339,19 @@ def summarize_benefits(plan_name: str) -> list[str]:
 
 
 def _live_memberships(customer: str, day) -> list:
-	"""The customer's memberships that give benefits on *day*: Active, or Past Due within grace."""
-	from ffl_core.membership import ACTIVE, PAST_DUE, gives_benefits
+	"""The memberships that give *customer* benefits on *day*: Active, or Past Due within grace, that
+	they hold or share as a family or group member (``holder`` is who holds it)."""
+	from ffl_core.membership import ACTIVE, MEMBER_ROW, PAST_DUE, gives_benefits
 
 	if not customer:
 		return []
-	rows = frappe.db.sql("""select m.name, m.plan, m.status, m.grace_until, m.start_date, m.current_period_start,
-			m.current_period_end,
-			coalesce(p.plan_name, m.plan) as plan_name
+	rows = frappe.db.sql(f"""select m.name, m.plan, m.status, m.grace_until, m.start_date, m.current_period_start,
+			m.current_period_end, coalesce(p.plan_name, m.plan) as plan_name, m.customer as holder,
+			coalesce(nullif(m.customer_name, ''), m.customer) as holder_name
 		from `tabMembership` m left join `tabMembership Plan` p on p.name = m.plan
-		where m.customer = %s and m.status in %s order by m.name""", (customer, (ACTIVE, PAST_DUE)), as_dict=True)
+		where (m.customer = %(c)s or exists (select 1 from `tab{MEMBER_ROW}` r where r.parent = m.name
+				and r.parenttype = 'Membership' and r.parentfield = 'members' and r.customer = %(c)s))
+			and m.status in %(s)s order by m.name""", {"c": customer, "s": (ACTIVE, PAST_DUE)}, as_dict=True)
 	return [r for r in rows if gives_benefits(r.status, r.grace_until, day)]
 
 
@@ -1064,8 +1070,9 @@ def membership_badge(customer: str | None) -> dict | None:
 
 	Returns:
 	    None for someone with no membership giving benefits today, else {"text", "memberships":
-	    [{"membership", "plan", "status", "until", "uses": [{"benefit", "label", "used", "limit",
-	    "period", "for_guests"}]}]}.
+	    [{"membership", "plan", "status", "until", "holder", "uses": [{"benefit", "label", "used", "limit",
+	    "period", "for_guests"}]}]}. A family or group member's line names the holder ("Premium · via
+	    Jane Doe · ..."); ``holder`` is the customer who holds the membership.
 	"""
 	today = getdate(nowdate())
 	live = _live_memberships(customer, today)
@@ -1087,6 +1094,8 @@ def membership_badge(customer: str | None) -> dict | None:
 				"limit": cint(b.uses_per_day), "period": b.uses_period or DAY, "for_guests": cint(b.for_guests)})
 		until = m.current_period_end
 		bits = [m.plan_name]
+		if m.holder != customer:
+			bits.append(_("via {0}").format(m.holder_name))
 		if m.status != "Active":
 			bits.append(_("past due"))
 		if until:
@@ -1095,7 +1104,7 @@ def membership_badge(customer: str | None) -> dict | None:
 			for u in uses]
 		parts.append(" · ".join(bits))
 		out.append({"membership": m.name, "plan": m.plan, "status": m.status,
-			"until": str(until) if until else None, "uses": uses})
+			"until": str(until) if until else None, "holder": m.holder, "uses": uses})
 	return {"text": "; ".join(parts), "memberships": out}
 
 

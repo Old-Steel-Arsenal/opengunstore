@@ -7,7 +7,13 @@
 //   any other tender. The membership turns Active once its invoice is paid (server side).
 //   An overdue renewal (Past Due / Suspended / not charged) offers Retry card (managers) and Take
 //   payment (any tender on the renewal invoice); paid, it is Active again from the original due date.
+//   A family or group plan (People per Membership above 1) lists the membership's members under its
+//   row with Add member / Remove; a customer who is a member of someone else's membership sees it
+//   as a read-only row naming the holder.
 //   Shown only once the store has an active plan or the customer has a membership.
+//   Verifications (rules: ffl_core/verification.py) sit under it once the store has a category:
+//   Verify (any counter role), Revoke (managers). A plan that asks for one opens Verify before
+//   the sale when the customer has none current; a row waiting on one shows Verify first.
 //   The actions take a context {customer, customer_name, refresh} instead of the form, and are
 //   window.ffl.memberships — the Memberships page (page/memberships) sells and settles through
 //   the same code. Loaded on every desk page (hooks app_include_js) for that reason.
@@ -23,43 +29,132 @@
 		return !!(Number(card && card.enabled) && window.ffl && window.ffl.chargeSalesInvoice);
 	};
 	const call = (method, args) => frappe.call({ method: M + method, args, freeze: true }).then((r) => r && r.message);
+	const V = 'ffl_core.verification.';
+	const vcall = (method, args) => frappe.call({ method: V + method, args, freeze: true }).then((r) => r && r.message);
 
 	function render(frm) {
 		const field = frm.fields_dict.customer_agreements_html;
 		const $anchor = field && field.$wrapper;
 		if (!$anchor) return;
 		$anchor.siblings('.ffl-memberships').remove();
+		renderVerifications(frm);
 		if (frm.is_new() || !frappe.user.has_role(READ_ROLES)) return;
 		const customer = frm.doc.name;
 		frappe.call({ method: M + 'get_memberships', args: { customer } }).then((r) => {
 			const out = (r && r.message) || {};
-			if (frm.doc.name !== customer || (!(out.plans || []).length && !(out.memberships || []).length)) return;
+			if (frm.doc.name !== customer || (!(out.plans || []).length && !(out.memberships || []).length
+				&& !(out.shared || []).length)) return;
 			const $block = $(`<div class="ffl-memberships" style="margin-top:12px">
 				<div class="text-muted small" style="margin-bottom:4px">${esc(__('Memberships'))}</div>
 				<table class="table table-sm"><tbody></tbody></table>
 				${(out.plans || []).length ? `<button class="btn btn-xs btn-default" data-act="sell">${esc(__('Sell membership'))}</button>` : ''}
 			</div>`);
-			(out.memberships || []).forEach((m) => $block.find('tbody').append(rowHtml(m, out)));
+			(out.memberships || []).forEach((m) => $block.find('tbody').append(rowHtml(m, out) + membersHtml(m)));
+			(out.shared || []).forEach((m) => $block.find('tbody').append(sharedHtml(m)));
 			$anchor.siblings('.ffl-memberships').remove();
 			$anchor.after($block);
 			const ctx = { customer, customer_name: frm.doc.customer_name, refresh: () => render(frm) };
 			$block.on('click', '[data-act]', (e) => {
 				const $b = $(e.currentTarget);
 				const m = (out.memberships || []).find((x) => x.name === $b.attr('data-name'));
-				act($b.attr('data-act'), ctx, m, out);
+				act($b.attr('data-act'), ctx, m, out, $b.attr('data-member'));
 			});
 		}, () => { /* nothing to show */ });
 	}
 
+	// Its own form section (setup/agreements.py), hidden until the store has a category.
+	function renderVerifications(frm) {
+		const field = frm.fields_dict.customer_verifications_html;
+		const $w = field && field.$wrapper;
+		if (!$w) return;
+		$w.off('click').empty();
+		frm.toggle_display('section_customer_verifications', false);
+		if (frm.is_new() || !frappe.user.has_role(READ_ROLES)) return;
+		const customer = frm.doc.name;
+		frappe.call({ method: V + 'get_verifications', args: { customer } }).then((r) => {
+			const out = (r && r.message) || {};
+			if (frm.doc.name !== customer || !(out.categories || []).length) return;
+			frm.toggle_display('section_customer_verifications', true);
+			const ctx = { customer, customer_name: frm.doc.customer_name, refresh: () => render(frm) };
+			const rows = (out.rows || []).map((v) => {
+				const state = v.revoked ? `<span class="indicator-pill gray">${esc(__('Revoked'))}</span>`
+					: v.valid ? `<span class="indicator-pill green">${esc(__('Until {0}', [date(v.valid_until)]))}</span>`
+						: `<span class="indicator-pill gray">${esc(__('Expired {0}', [date(v.valid_until)]))}</span>`;
+				const detail = [__(v.method), date(v.verified_on), v.verified_by_name || v.verified_by,
+					v.revoked ? `${date(v.revoked_on)} · ${v.revoked_by_name || ''} · ${v.revoke_reason || ''}` : ''].filter(Boolean).map(esc).join(' · ');
+				const file = v.attachment ? ` <a href="${encodeURI(v.attachment)}" target="_blank" rel="noopener">${esc(__('File'))}</a>` : '';
+				const revoke = out.can_revoke && !v.revoked ? `<button class="btn btn-xs btn-default" data-revoke="${esc(v.name)}">${esc(__('Revoke'))}</button>` : '';
+				return `<tr><td>${esc(v.category)} ${state}</td><td class="text-muted">${detail}${file}</td><td class="text-right">${revoke}</td></tr>`;
+			}).join('');
+			$w.html(`${rows ? `<table class="table table-sm"><tbody>${rows}</tbody></table>` : ''}
+				<button class="btn btn-xs btn-default" data-verify="1">${esc(__('Verify'))}</button>`);
+			$w.on('click', '[data-verify]', () => verify(ctx, (out.categories || []).map((c) => c.name)).then(ctx.refresh));
+			$w.on('click', '[data-revoke]', (e) => {
+				const v = (out.rows || []).find((x) => x.name === $(e.currentTarget).attr('data-revoke'));
+				if (v) revoke(ctx, v);
+			});
+		}, () => { /* nothing to show */ });
+	}
+
+	// Resolves true once a verification is saved for one of *categories*, false when closed.
+	function verify(ctx, categories) {
+		return new Promise((resolve) => {
+			let saved = false;
+			const d = new frappe.ui.Dialog({
+				title: __('Verify {0}', [ctx.customer_name || ctx.customer]),
+				fields: [
+					{ fieldtype: 'Select', fieldname: 'category', label: __('Category'), reqd: 1, options: categories, default: categories[0] },
+					{ fieldtype: 'Select', fieldname: 'method', label: __('Method'), reqd: 1, default: 'In person',
+						options: [{ value: 'In person', label: __('In person') }, { value: 'Document', label: __('Document') }, { value: 'Other', label: __('Other') }] },
+					{ fieldtype: 'Attach', fieldname: 'attachment', label: __('Attachment') },
+				],
+				primary_action_label: __('Verify'),
+				primary_action: async (v) => {
+					try {
+						await vcall('verify_customer', { customer: ctx.customer, category: v.category, method: v.method, attachment: v.attachment || '' });
+						saved = true;
+						d.hide();
+					} catch (e) { /* the server message already showed; the dialog stays open */ }
+				},
+			});
+			d.onhide = () => resolve(saved);
+			d.show();
+		});
+	}
+
+	// True when *categories* is empty or the customer has one of them current; else Verify first.
+	async function ensureVerified(ctx, categories) {
+		if (!(categories || []).length) return true;
+		const out = await vcall('get_verifications', { customer: ctx.customer });
+		if ((out.rows || []).some((v) => v.valid && categories.includes(v.category))) return true;
+		return verify(ctx, categories);
+	}
+
+	function revoke(ctx, v) {
+		const d = new frappe.ui.Dialog({
+			title: __('Revoke {0} verification', [v.category]),
+			fields: [{ fieldtype: 'Small Text', fieldname: 'reason', label: __('Reason'), reqd: 1 }],
+			primary_action_label: __('Revoke'),
+			primary_action: async (values) => {
+				d.hide();
+				try { await vcall('revoke_verification', { verification: v.name, reason: values.reason }); } catch (e) { /* shown */ }
+				ctx.refresh();
+			},
+		});
+		d.show();
+	}
+
 	function rowHtml(m, out) {
 		const btn = (act, label) => `<button class="btn btn-xs btn-default" style="margin-left:4px" data-act="${act}" data-name="${esc(m.name)}">${esc(label)}</button>`;
+		const needsVerify = (m.needs_verification || []).length > 0;
 		let detail = '';
 		let buttons = '';
 		if (m.status === 'Pending') {
 			const needsTerms = m.terms_template && !['signed', 'expiring'].includes(m.terms_state);
 			detail = m.unpaid_invoice ? __('Invoice {0}: {1} to pay', [esc(m.unpaid_invoice), format_currency(m.outstanding)])
 				: needsTerms ? __('Waiting for {0} to be signed', [esc(m.terms_template)]) : __('Not paid yet');
-			buttons = (needsTerms ? btn('terms', __('Get terms signed')) : btn('collect', __('Collect payment'))) + btn('drop', __('Drop'));
+			buttons = (needsVerify ? btn('verify', __('Verify')) : needsTerms ? btn('terms', __('Get terms signed')) : btn('collect', __('Collect payment')))
+				+ btn('drop', __('Drop'));
 		} else {
 			const period = m.current_period_start ? `${date(m.current_period_start)} – ${date(m.current_period_end)}` : '';
 			const renew = m.cancel_at_period_end ? __('Ends {0}', [date(m.current_period_end)])
@@ -68,7 +163,9 @@
 			const owed = m.overdue && m.unpaid_invoice ? __('Invoice {0}: {1} to pay', [esc(m.unpaid_invoice), format_currency(m.outstanding)]) : '';
 			const grace = m.status === 'Past Due' && m.grace_until ? __('Grace until {0}', [date(m.grace_until)]) : '';
 			detail = [period, renew, grace, owed].filter(Boolean).join(' · ');
-			if (m.overdue && !m.cancel_at_period_end) {
+			if (m.overdue && !m.cancel_at_period_end && needsVerify) {
+				buttons += btn('verify', __('Verify'));
+			} else if (m.overdue && !m.cancel_at_period_end) {
 				if (out.can_cancel && (m.can_retry || m.charge_waiting)) buttons += btn('retry', m.charge_waiting ? __('Look up card charge') : __('Retry card'));
 				if (!m.charge_waiting) buttons += btn('pay', __('Take payment'));
 			}
@@ -84,13 +181,35 @@
 			<td class="text-right" style="white-space:nowrap">${buttons}</td></tr>`;
 	}
 
-	// what: sell | terms | collect | pay | retry | renew-off | renew-on | card | cancel | drop.
-	// m: the membership ({name, current_period_end, saved_card, terms_template}); out: {plans, cards}.
-	async function act(what, ctx, m, out) {
+	// Members of a family or group membership, under its row: each linked, with Remove, then Add member.
+	function membersHtml(m) {
+		if (!(m.max_members > 1) || !['Pending', 'Active', 'Past Due', 'Suspended'].includes(m.status)) return '';
+		const people = (m.members || []).map((p) => `<span style="margin-right:12px;white-space:nowrap">`
+			+ `<a href="/app/customer/${encodeURIComponent(p.customer)}">${esc(p.customer_name)}</a>`
+			+ `${p.relationship ? ` <span class="text-muted">(${esc(__(p.relationship))})</span>` : ''}`
+			+ ` <button class="btn btn-xs btn-default" data-act="remove-member" data-name="${esc(m.name)}" data-member="${esc(p.customer)}"`
+			+ ` aria-label="${esc(__('Remove {0}', [p.customer_name]))}">${esc(__('Remove'))}</button></span>`).join('');
+		const add = m.can_add_member ? `<button class="btn btn-xs btn-default" data-act="add-member" data-name="${esc(m.name)}">${esc(__('Add member'))}</button>` : '';
+		return `<tr class="ffl-membership-members"><td class="text-muted small">${esc(__('{0}/{1} people', [m.people, m.max_members]))}</td>
+			<td colspan="2">${people}${add}</td></tr>`;
+	}
+
+	function sharedHtml(m) {
+		const link = `<a href="/app/customer/${encodeURIComponent(m.holder)}">${esc(m.holder_name)}</a>`;
+		const until = m.current_period_end ? ` · ${esc(__('to {0}', [date(m.current_period_end)]))}` : '';
+		return `<tr><td>${esc(m.plan)} <span class="indicator-pill ${m.gives_benefits ? 'green' : STATUS_COLOR[m.status] || 'gray'}">${esc(__(m.status))}</span></td>
+			<td class="text-muted">${__('Member via {0}', [link])}${until}</td><td></td></tr>`;
+	}
+
+	// what: sell | verify | terms | collect | pay | retry | renew-off | renew-on | card | cancel | drop | add-member | remove-member.
+	// m: the membership ({name, current_period_end, saved_card, terms_template}); out: {plans, cards, family}.
+	// member: the customer to remove (remove-member).
+	async function act(what, ctx, m, out, member) {
 		const refresh = ctx.refresh;
 		out = out || {};
 		try {
 			if (what === 'sell') return sell(ctx, out.plans);
+			if (what === 'verify') { await verify(ctx, m.needs_verification || []); return refresh(); }
 			if (what === 'terms') return askTerms(ctx, m);
 			if (what === 'collect') return collect(ctx, m);
 			if (what === 'pay') return collect(ctx, m, 'invoice_renewal');
@@ -106,6 +225,15 @@
 			if (what === 'card') return changeCard(ctx, out, m);
 			if (what === 'cancel') return cancel(ctx, m);
 			if (what === 'drop') return drop(ctx, m);
+			if (what === 'add-member') return addMember(ctx, m, out.family, out.relationships);
+			if (what === 'remove-member') {
+				const p = (m.members || []).find((x) => x.customer === member);
+				frappe.confirm(__('Remove {0} from {1}?', [esc(p ? p.customer_name : member), esc(m.plan)]), async () => {
+					try { await call('remove_member', { membership: m.name, customer: member }); } catch (e) { /* shown */ }
+					refresh();
+				});
+				return;
+			}
 		} catch (e) { refresh(); /* the server message already showed */ }
 	}
 
@@ -121,7 +249,8 @@
 	function sell(ctx, plans) {
 		plans = plans || [];
 		const fees = (p) => (p.fees || []).map((f) => ` ${feeText(f, p)}`).join('');
-		const label = (p) => `${p.name} (${format_currency(p.price)} ${__(p.billing_period === 'Yearly' ? 'per year' : 'per month')}${fees(p)})`;
+		const needs = (p) => ((p.eligibility || []).length ? ` · ${p.eligibility.join(' / ')}` : '');
+		const label = (p) => `${p.name} (${format_currency(p.price)} ${__(p.billing_period === 'Yearly' ? 'per year' : 'per month')}${fees(p)})${needs(p)}`;
 		const byLabel = {};
 		plans.forEach((p) => { byLabel[label(p)] = p; });
 		const d = new frappe.ui.Dialog({
@@ -143,6 +272,7 @@
 						const r = await frappe.db.get_value('Customer', v.customer, 'customer_name');
 						c = Object.assign({}, ctx, { customer: v.customer, customer_name: r.message.customer_name });
 					}
+					if (!(await ensureVerified(c, p.eligibility))) return c.refresh();
 					const m = await call('start_membership', { customer: c.customer, plan: p.name, auto_renew: v.auto_renew ? 1 : 0 });
 					if (m.terms_template && !['signed', 'expiring'].includes(m.terms_state)) return askTerms(c, m);
 					return collect(c, m);
@@ -248,6 +378,76 @@
 			},
 		});
 		d.show();
+	}
+
+	// The holder's family (Family Of) first, one click each; anyone else by a licence scan or a
+	// customer search. A scan finds the customer (the gunsmith work order's Scan ID lookup) or,
+	// with no match, opens New Customer filled from it.
+	const SCAN_QUIET_MS = 1200;
+	function addMember(ctx, m, family, relationships) {
+		const taken = new Set((m.members || []).map((p) => p.customer));
+		const quick = (family || []).filter((f) => !taken.has(f.name));
+		const d = new frappe.ui.Dialog({
+			title: __('Add member to {0}', [m.plan]),
+			fields: [
+				...(quick.length ? [{ fieldtype: 'HTML', fieldname: 'family', options: `<div style="margin-bottom:8px">${quick.map((f) =>
+					`<button class="btn btn-xs btn-default" style="margin:0 4px 4px 0" data-customer="${esc(f.name)}" data-relationship="${esc(f.relationship || '')}">${esc(f.customer_name)}${f.relationship ? ` (${esc(__(f.relationship))})` : ''}</button>`).join('')}</div>` }] : []),
+				{ fieldtype: 'Small Text', fieldname: 'scan', label: __('Scan ID') },
+				{ fieldtype: 'Link', fieldname: 'customer', label: __('Customer'), options: 'Customer', reqd: 1,
+					get_query: () => ({ filters: { customer_type: 'Individual', disabled: 0 } }) },
+				{ fieldtype: 'Select', fieldname: 'relationship', label: __('Relationship'),
+					options: [''].concat(relationships || []).map((r) => ({ value: r, label: r ? __(r) : '' })) },
+			],
+			primary_action_label: __('Add member'),
+			primary_action: (v) => add(v.customer, v.relationship),
+		});
+		const add = async (customer, relationship) => {
+			d.hide();
+			try { await call('add_member', { membership: m.name, customer, relationship: relationship || '' }); } catch (e) { /* shown */ }
+			ctx.refresh();
+		};
+		d.$wrapper.on('click', 'button[data-customer]', (e) => {
+			const $b = $(e.currentTarget);
+			add($b.attr('data-customer'), $b.attr('data-relationship'));
+		});
+		const scan = d.fields_dict.scan;
+		let timer;
+		scan.$input.on('input', () => {
+			clearTimeout(timer);
+			timer = setTimeout(() => takeScan(d, scan.$input.val()), SCAN_QUIET_MS);
+		});
+		d.show();
+		setTimeout(() => scan.$input.focus(), 150);
+	}
+
+	async function takeScan(d, raw) {
+		d.set_value('scan', '');
+		const p = window.ffl && ffl.aamva && ffl.aamva.parse(raw, { ids: true });
+		if (!p || !p.first || !p.last) {
+			frappe.show_alert({ indicator: 'red', message: __("That didn't read as a licence. Scan it again.") });
+			return;
+		}
+		const idsStored = !!frappe.boot.ffl_store_customer_id_numbers;
+		const r = await frappe.call({ method: 'ffl_core.customer_flags.find_customers_by_scan',
+			args: { first: p.first, last: p.last, id_number: idsStored ? p.idNumber : '' } });
+		const rows = (r && r.message) || [];
+		if (rows.length === 1 && rows[0].by_id) return d.set_value('customer', rows[0].name);
+		if (!rows.length) {
+			if (ffl.customerQuickEntry && ffl.customerQuickEntry.newFromScan) {
+				const name = await ffl.customerQuickEntry.newFromScan(raw);
+				if (name) d.set_value('customer', name);
+			}
+			return;
+		}
+		// A name match is only a guess: the clerk picks.
+		const pick = new frappe.ui.Dialog({
+			title: __('Who is this?'),
+			fields: [{ fieldtype: 'Select', fieldname: 'customer', label: __('Customer'), reqd: 1,
+				options: rows.map((x) => ({ value: x.name, label: x.customer_name + (x.address ? ' — ' + x.address : '') })) }],
+			primary_action_label: __('Use'),
+			primary_action: (v) => { pick.hide(); d.set_value('customer', v.customer); },
+		});
+		pick.show();
 	}
 
 	function drop(ctx, m) {

@@ -1039,7 +1039,7 @@ after_install = [
 	"ffl_core.setup.customer_identity.ensure",
 	# Customer Profile tab (status, alerts, IDs, family) + existing customers → Active.
 	"ffl_core.setup.customer_profile.ensure",
-	# Item "Agreement Required to Buy" + the Customer form's Agreements section.
+	# Item "Agreement Required to Buy" + the Customer form's Agreements and Verifications sections.
 	"ffl_core.setup.agreements.ensure",
 	"ffl_core.setup.buyer_type.ensure",
 	"ffl_core.setup.selling.ensure",
@@ -1133,7 +1133,7 @@ after_migrate = [
 	"ffl_core.setup.customer_identity.ensure",
 	# Customer Profile tab (status, alerts, IDs, family) + existing customers → Active.
 	"ffl_core.setup.customer_profile.ensure",
-	# Item "Agreement Required to Buy" + the Customer form's Agreements section.
+	# Item "Agreement Required to Buy" + the Customer form's Agreements and Verifications sections.
 	"ffl_core.setup.agreements.ensure",
 	# Gunsmith work orders: labor + deposit items, invoice links, the intake agreement (after
 	# tax / customer_deposits / agreements, which it builds on).
