@@ -58,6 +58,18 @@ test('rowsHtml: rows by plan, then the lowest member price; columns no row fills
 	assert.doesNotMatch(html, /<th>Limit<\/th>|<th>From<\/th>/);
 });
 
+test('rowsHtml: a second row of the same plan says when it applies', () => {
+	const limited = { ...direct, name: 'a1', uses_per_day: 2, member_price: 5 };
+	const after = { ...direct, name: 'a2', member_price: 15 };
+	const then = imp.rowsHtml({ rows: [after, limited] }, { money, item: true });
+	assert.match(then, /<td><span class="text-muted">then<\/span><\/td>/);
+	assert.ok(then.indexOf('data-name="a1"') < then.indexOf('data-name="a2"'));
+	const never = imp.rowsHtml({ rows: [{ ...limited, uses_per_day: 0 }, after] }, { money, item: true });
+	assert.match(never, /<td><span class="text-muted">not used<\/span><\/td>/);
+	const other = imp.rowsHtml({ rows: [direct, viaGroup] }, { money, item: true });
+	assert.doesNotMatch(other, /then|not used/);
+});
+
 test('rowsHtml: names are escaped; an inactive plan says so', () => {
 	const html = imp.rowsHtml({ rows: [{ ...viaGroup, plan_name: '<b>x</b>', active: 0 }], can_edit: 0 }, { money, item: true });
 	assert.match(html, /&lt;b&gt;x&lt;\/b&gt;/);
