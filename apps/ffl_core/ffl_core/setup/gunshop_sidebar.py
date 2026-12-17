@@ -28,7 +28,8 @@ from __future__ import annotations
 import json
 
 import frappe
-from frappe.desk.doctype.custom_sidebar.custom_sidebar import SITE_LAYER, get_customization, shape_row
+from frappe.desk.doctype.custom_sidebar.address import SITE_LAYER, SidebarAddress
+from frappe.desk.doctype.custom_sidebar.custom_sidebar import reduced_layer
 from frappe.desk.doctype.sidebar.sidebar import is_linked, item_key
 
 from ffl_core.extensions import effective
@@ -114,18 +115,18 @@ def _hidden_flags(base: list[dict], off: set[str]) -> list[bool]:
 	return flags
 
 
-def mirror_shells(base: list[dict], own_module: str) -> dict[str, list[dict]]:
-	"""module -> rows of every sidebar that mirrors the Gun Shop's (``mirror_gun_shop_sidebar``): an
+def mirror_shells(base: list[dict], own_module: str) -> dict[str, tuple[str, list[dict]]]:
+	"""module -> (sidebar name, rows) of every sidebar that mirrors the Gun Shop's (``mirror_gun_shop_sidebar``): an
 	extension module's own sidebar, which starts with the Gun Shop's links. Found by content (its
 	first row is the Gun Shop's first row), so nothing has to register. A shipped (standard) sidebar
 	is its app's to arrange and is skipped, and so is ``own_module`` (the Gun Shop's own layer is
 	built on the shipped sidebar, never on a copy in the same module)."""
 	first = {k: base[0].get(k) for k in ("type", "link_type", "link_to")}
-	shells: dict[str, list[dict]] = {}
+	shells: dict[str, tuple[str, list[dict]]] = {}
 	for name in frappe.get_all("Sidebar Item", filters={"parenttype": "Sidebar", "idx": 1, **first}, pluck="parent"):
 		module, standard = frappe.db.get_value("Sidebar", name, ["module", "standard"]) or (None, 1)
 		if module and module != own_module and not standard and name != SIDEBAR_NAME:
-			shells[module] = item_dicts(frappe.get_doc("Sidebar", name))
+			shells[module] = (name, item_dicts(frappe.get_doc("Sidebar", name)))
 	return shells
 
 
@@ -153,99 +154,101 @@ def sync_site_layer() -> bool:
 	off = integrations_off()
 	ext = extension_rows()
 	previous = _written()
-	shells = {module: base, **mirror_shells(base, module)}
+	shells = {module: (SIDEBAR_NAME, base), **mirror_shells(base, module)}
 	own, joined = split_sections(ext, {r.get("label") for r in base if r.get("type") == "Section Break"})
-	changed = any([_sync_layer(mod, rows, off, own, joined, set(previous.get(mod, []))) for mod, rows in shells.items()])
+	changed = any([_sync_layer(mod, rows, off, own, joined, set(previous.get(mod, [])), sidebar=name) for mod, (name, rows) in shells.items()])
 	written = {mod: [item_key(r) for r in ext] for mod in shells}
 	if written != previous:
 		frappe.defaults.set_global_default(WRITTEN_DEFAULT, json.dumps(written, sort_keys=True))
 	return changed
 
 
-def _sync_layer(module: str, base: list[dict], off: set[str], own: list[dict], joined: dict[str, list[dict]], written: set[str]) -> bool:
-	"""One module's site layer. ``base`` is the module's sidebar rows, ``own`` and ``joined`` the
+def _sync_layer(module: str, base: list[dict], off: set[str], own: list[dict], joined: dict[str, list[dict]], written: set[str], sidebar: str | None = None) -> bool:
+	"""One sidebar's site layer. ``base`` is the sidebar's rows, ``own`` and ``joined`` the
 	extension rows (``split_sections`` against the Gun Shop's sections, so a mirror's own extra
 	section is not taken for a shipped one), ``written`` the extension row keys the previous sync
-	put in this layer."""
-	def ref(row: dict, hidden: bool) -> dict:
-		# A reference names the base row and states whether it is hidden; it carries no label or
-		# icon, so a later rename in the shipped JSON is not frozen out by this layer.
-		named = {k: v for k, v in row.items() if k not in ("label", "icon")}
-		return shape_row({**named, "key": None if is_linked(row) else item_key(row), "hidden": int(hidden), "added": 0})
+	put in this layer.
 
-	def added(row: dict) -> dict:
-		return shape_row({**row, "key": item_key(row), "hidden": 0, "added": 1})
-
-	def placed(rows: list[dict]) -> list[dict]:
-		# A mirror module also lists the extension's own rows (extra_items) after Settings: an extension
-		# row the base already holds is moved into the section, not added a second time.
-		return [ref(r, False) if item_key(r) in base_keys else added(r) for r in rows]
-
+	The layer is written the way the sidebar editor's save writes one: the whole arrangement is
+	sent and Frappe stores only what differs from the shipped sidebar (``reduced_layer``), so a
+	row the app adds later lands where the app put it."""
+	address = SidebarAddress.of(sidebar=sidebar, module=None if sidebar else module)
 	base_keys = {item_key(r) for r in base}
 	hidden = _hidden_flags(base, off)
 	ext_rows = [*own, *(r for rows in joined.values() for r in rows)]
-	ext = placed(own)
 	moved = {item_key(r) for r in ext_rows} & base_keys
 	ours = written | {item_key(r) for r in ext_rows}
 
-	existing = get_customization(module, SITE_LAYER)
-	doc = frappe.get_doc("Custom Sidebar", existing.name) if existing else None
-	# Added rows the layer holds that are not an extension row of ours (Frappe adds one for a new
-	# workspace, an admin adds others) are carried along at the end rather than dropped. Ours are
-	# the rows this sync names or the last one wrote -- the hook that declared them is gone once
-	# the extension is uninstalled. A reference to a row the base no longer has names nothing and goes.
-	foreign = [shape_row(r.as_dict()) for r in doc.sidebar_items if r.added and item_key(r) not in ours] if doc else []
+	def ref(row: dict, hide: bool) -> dict:
+		# Names the base row and states whether it is hidden and which section it is in; no label or
+		# icon, so a later rename in the shipped JSON is not frozen out by this layer.
+		# A section is named by its key, which comes from its label: keep the key, drop the label.
+		named = {k: v for k, v in row.items() if k not in ("label", "icon")}
+		return {**named, "key": None if is_linked(row) else item_key(row), "hidden": int(hide), "added": 0}
 
-	if ext or joined or foreign:
-		# Positions matter: name the whole sidebar in order, extension sections before Settings,
-		# links that join a shipped section at its end.
-		rows: list[dict] = []
-		pending: list[dict] = []
-		for row, h in zip(base, hidden):
-			if not row.get("child"):
-				rows += pending
-				pending = []
-			if item_key(row) in moved:
-				continue
-			if row.get("link_type") == "Workspace" and row.get("link_to") == SETTINGS_LINK:
-				rows += ext
-			if row.get("type") == "Section Break" and row.get("label") in joined:
-				pending, h = placed(joined[row["label"]]), False
-			rows.append(ref(row, h))
-		rows += pending
-		if not any(r.get("link_to") == SETTINGS_LINK for r in base):
+	def added(row: dict) -> dict:
+		return {**row, "key": item_key(row), "hidden": 0, "added": 1}
+
+	def placed(rows: list[dict]) -> list[dict]:
+		# A mirror also lists the extension's own rows (extra_items) after Settings: an extension
+		# row the base already holds is moved into the section, not added a second time.
+		return [ref(r, False) if item_key(r) in base_keys else added(r) for r in rows]
+
+	# The layer as stored, read under its lock (``address.layer`` is the cached copy, which can
+	# outlive a delete).
+	doc = address.writable_layer(SITE_LAYER)
+	current = None if doc.is_new() else doc
+	# Added rows the layer holds that are not an extension row of ours (Frappe adds one for a new
+	# workspace, an admin adds others) are carried along at the end rather than dropped. Ours are the
+	# rows this sync names or the last one wrote: the hook that declared them is gone once the
+	# extension is uninstalled.
+	foreign = [{**r.as_dict(), "added": 1} for r in current.sidebar_items if r.added and item_key(r) not in ours] if current else []
+
+	# The whole sidebar in order: extension sections before Settings, links that join a shipped
+	# section at its end, foreign additions last.
+	ext = placed(own)
+	rows: list[dict] = []
+	pending: list[dict] = []
+	for row, h in zip(base, hidden):
+		if not row.get("child"):
+			rows += pending
+			pending = []
+		if item_key(row) in moved:
+			continue
+		if row.get("link_type") == "Workspace" and row.get("link_to") == SETTINGS_LINK:
 			rows += ext
-	else:
-		rows = [ref(row, True) for row, h in zip(base, hidden) if h]
+		if row.get("type") == "Section Break" and row.get("label") in joined:
+			pending, h = placed(joined[row["label"]]), False
+		rows.append(ref(row, h))
+	rows += pending
+	if not any(r.get("link_to") == SETTINGS_LINK for r in base):
+		rows += ext
 	rows += foreign
 
-	if not rows:
-		if doc:
-			frappe.delete_doc("Custom Sidebar", doc.name, ignore_permissions=True, force=True)
+	stored = reduced_layer(address, SITE_LAYER, doc, rows)
+	if not stored:
+		if current:
+			address.reset_layer(SITE_LAYER)
 			return True
 		return False
 
-	doc = doc or frappe.new_doc("Custom Sidebar").update({"module": module, "user": SITE_LAYER})
 	old = [_ident(r) for r in doc.sidebar_items]
-	doc.set("sidebar_items", [])
-	for row in rows:
-		doc.append("sidebar_items", row)
-	doc._set_defaults()      # what save would fill in (e.g. open_in_new_tab), so rows compare like for like
-	if old == [_ident(r) for r in doc.sidebar_items] and not doc.is_new():
+	doc.set("sidebar_items", stored)
+	doc._set_defaults()      # what save would fill in, so rows compare like for like
+	if old == [_ident(r) for r in doc.sidebar_items] and not doc.is_new() and not doc.flags.copied_rows:
 		return False
 	doc.save(ignore_permissions=True)
 	return True
 
 
 def _ident(row) -> tuple:
-	"""Everything a layer row says, comparable: all that ``shape_row`` keeps of it, a blank in any
-	spelling (None, "", 0) counting as the same, a linked row being identified by its columns (a
-	row that links nowhere has no ``link_type``, whatever default the column fills in)."""
-	shaped = shape_row(row.as_dict())
-	shaped["key"] = item_key(row)
+	"""Everything a stored layer row says, comparable: a blank in any spelling (None, "", 0) counting
+	as the same, a row that links nowhere having no link type."""
+	data = row.as_dict() if hasattr(row, "as_dict") else dict(row)
+	skip = {"__islocal", "__unsaved", "name", "owner", "creation", "modified", "modified_by", "parent", "parentfield", "parenttype", "idx", "docstatus", "doctype"}
 	if not is_linked(row):
-		shaped["link_type"] = None
-	return tuple(sorted((k, v or None) for k, v in shaped.items()))
+		data["link_type"] = data["link_doctype"] = None      # whatever default the column fills in
+	return tuple(sorted((k, v or None) for k, v in data.items() if k not in skip))
 
 
 def sync_attention_cards() -> bool:
