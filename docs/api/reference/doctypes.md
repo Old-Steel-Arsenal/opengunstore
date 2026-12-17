@@ -406,6 +406,27 @@ app: `ffl_core` · module: FFL Core · child table
 | `expiry_date` | Date | Expiry Date |  |  |
 | `attachment` | Attach | Copy of ID |  |  |
 
+## Customer Verification
+
+app: `ffl_core` · module: FFL Core · roles: Sales Manager, System Manager
+
+Proof a customer belongs to a category, checked at the counter. Kept as made; a manager can revoke it.
+
+| field | type | label | reqd | options |
+|---|---|---|---|---|
+| `customer` | Link | Customer | ✓ | Customer |
+| `customer_name` | Data | Customer Name |  |  |
+| `category` | Link | Category | ✓ | Verification Category |
+| `method` | Select | Method | ✓ | In person, Document, Other |
+| `attachment` | Attach | Attachment |  |  |
+| `verified_by` | Link | Verified By |  | User |
+| `verified_on` | Date | Verified On |  |  |
+| `valid_until` | Date | Valid Until |  |  |
+| `revoked` | Check | Revoked |  |  |
+| `revoked_by` | Link | Revoked By |  | User |
+| `revoked_on` | Date | Revoked On |  |  |
+| `revoke_reason` | Small Text | Reason |  |  |
+
 ## FFL Acquisition
 
 app: `ffl_core` · module: FFL Core · submittable · roles: Sales Manager, Sales User, Stock Manager, Stock User, System Manager
@@ -991,6 +1012,8 @@ A membership a customer can buy: what it costs, how often it bills, and its fees
 | `terms_template` | Link | Membership Terms |  | Agreement Template |
 | `grace_enabled` | Check | Grace Period on Failed Renewal |  |  |
 | `grace_days` | Int | Grace Days |  |  |
+| `eligibility` | Table MultiSelect | Verified Categories |  | Membership Plan Eligibility |
+| `fallback_plan` | Link | Renew Without Verification As |  | Membership Plan |
 | `benefits` | Table | Benefits |  | Membership Plan Benefit |
 
 ## Membership Plan Benefit
@@ -1010,6 +1033,14 @@ app: `ffl_core` · module: FFL Core · child table
 | `for_guests` | Check | For the Member's Guests |  |  |
 | `days` | Data | Only on Days |  |  |
 | `label` | Data | Reason Shown on the Sale |  |  |
+
+## Membership Plan Eligibility
+
+app: `ffl_core` · module: FFL Core · child table
+
+| field | type | label | reqd | options |
+|---|---|---|---|---|
+| `category` | Link | Category | ✓ | Verification Category |
 
 ## Membership Plan Fee
 
@@ -1176,6 +1207,17 @@ app: `ffl_core` · module: FFL Core · child table
 | `address_type` | Select | Type | ✓ | Group, Mailbox |
 | `collector` | Link | Collected by |  | Email Account |
 | `assignment` | Select | New leads |  | Pool, Round robin |
+
+## Verification Category
+
+app: `ffl_core` · module: FFL Core · roles: Sales Manager, Sales User, Stock Manager, System Manager
+
+A kind of proof a store checks before selling a plan at its price: Military, Law Enforcement, Medical.
+
+| field | type | label | reqd | options |
+|---|---|---|---|---|
+| `category_name` | Data | Category | ✓ |  |
+| `valid_days` | Int | Valid for (days) | ✓ |  |
 
 ## Card Charge
 

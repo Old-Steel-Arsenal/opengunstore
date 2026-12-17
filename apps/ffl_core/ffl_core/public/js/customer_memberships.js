@@ -11,6 +11,9 @@
 //   row with Add member / Remove; a customer who is a member of someone else's membership sees it
 //   as a read-only row naming the holder.
 //   Shown only once the store has an active plan or the customer has a membership.
+//   Verifications (rules: ffl_core/verification.py) sit under it once the store has a category:
+//   Verify (any counter role), Revoke (managers). A plan that asks for one opens Verify before
+//   the sale when the customer has none current; a row waiting on one shows Verify first.
 //   The actions take a context {customer, customer_name, refresh} instead of the form, and are
 //   window.ffl.memberships — the Memberships page (page/memberships) sells and settles through
 //   the same code. Loaded on every desk page (hooks app_include_js) for that reason.
@@ -26,12 +29,15 @@
 		return !!(Number(card && card.enabled) && window.ffl && window.ffl.chargeSalesInvoice);
 	};
 	const call = (method, args) => frappe.call({ method: M + method, args, freeze: true }).then((r) => r && r.message);
+	const V = 'ffl_core.verification.';
+	const vcall = (method, args) => frappe.call({ method: V + method, args, freeze: true }).then((r) => r && r.message);
 
 	function render(frm) {
 		const field = frm.fields_dict.customer_agreements_html;
 		const $anchor = field && field.$wrapper;
 		if (!$anchor) return;
 		$anchor.siblings('.ffl-memberships').remove();
+		renderVerifications(frm);
 		if (frm.is_new() || !frappe.user.has_role(READ_ROLES)) return;
 		const customer = frm.doc.name;
 		frappe.call({ method: M + 'get_memberships', args: { customer } }).then((r) => {
@@ -56,15 +62,99 @@
 		}, () => { /* nothing to show */ });
 	}
 
+	// Its own form section (setup/agreements.py), hidden until the store has a category.
+	function renderVerifications(frm) {
+		const field = frm.fields_dict.customer_verifications_html;
+		const $w = field && field.$wrapper;
+		if (!$w) return;
+		$w.off('click').empty();
+		frm.toggle_display('section_customer_verifications', false);
+		if (frm.is_new() || !frappe.user.has_role(READ_ROLES)) return;
+		const customer = frm.doc.name;
+		frappe.call({ method: V + 'get_verifications', args: { customer } }).then((r) => {
+			const out = (r && r.message) || {};
+			if (frm.doc.name !== customer || !(out.categories || []).length) return;
+			frm.toggle_display('section_customer_verifications', true);
+			const ctx = { customer, customer_name: frm.doc.customer_name, refresh: () => render(frm) };
+			const rows = (out.rows || []).map((v) => {
+				const state = v.revoked ? `<span class="indicator-pill gray">${esc(__('Revoked'))}</span>`
+					: v.valid ? `<span class="indicator-pill green">${esc(__('Until {0}', [date(v.valid_until)]))}</span>`
+						: `<span class="indicator-pill gray">${esc(__('Expired {0}', [date(v.valid_until)]))}</span>`;
+				const detail = [__(v.method), date(v.verified_on), v.verified_by_name || v.verified_by,
+					v.revoked ? `${date(v.revoked_on)} · ${v.revoked_by_name || ''} · ${v.revoke_reason || ''}` : ''].filter(Boolean).map(esc).join(' · ');
+				const file = v.attachment ? ` <a href="${encodeURI(v.attachment)}" target="_blank" rel="noopener">${esc(__('File'))}</a>` : '';
+				const revoke = out.can_revoke && !v.revoked ? `<button class="btn btn-xs btn-default" data-revoke="${esc(v.name)}">${esc(__('Revoke'))}</button>` : '';
+				return `<tr><td>${esc(v.category)} ${state}</td><td class="text-muted">${detail}${file}</td><td class="text-right">${revoke}</td></tr>`;
+			}).join('');
+			$w.html(`${rows ? `<table class="table table-sm"><tbody>${rows}</tbody></table>` : ''}
+				<button class="btn btn-xs btn-default" data-verify="1">${esc(__('Verify'))}</button>`);
+			$w.on('click', '[data-verify]', () => verify(ctx, (out.categories || []).map((c) => c.name)).then(ctx.refresh));
+			$w.on('click', '[data-revoke]', (e) => {
+				const v = (out.rows || []).find((x) => x.name === $(e.currentTarget).attr('data-revoke'));
+				if (v) revoke(ctx, v);
+			});
+		}, () => { /* nothing to show */ });
+	}
+
+	// Resolves true once a verification is saved for one of *categories*, false when closed.
+	function verify(ctx, categories) {
+		return new Promise((resolve) => {
+			let saved = false;
+			const d = new frappe.ui.Dialog({
+				title: __('Verify {0}', [ctx.customer_name || ctx.customer]),
+				fields: [
+					{ fieldtype: 'Select', fieldname: 'category', label: __('Category'), reqd: 1, options: categories, default: categories[0] },
+					{ fieldtype: 'Select', fieldname: 'method', label: __('Method'), reqd: 1, default: 'In person',
+						options: [{ value: 'In person', label: __('In person') }, { value: 'Document', label: __('Document') }, { value: 'Other', label: __('Other') }] },
+					{ fieldtype: 'Attach', fieldname: 'attachment', label: __('Attachment') },
+				],
+				primary_action_label: __('Verify'),
+				primary_action: async (v) => {
+					try {
+						await vcall('verify_customer', { customer: ctx.customer, category: v.category, method: v.method, attachment: v.attachment || '' });
+						saved = true;
+						d.hide();
+					} catch (e) { /* the server message already showed; the dialog stays open */ }
+				},
+			});
+			d.onhide = () => resolve(saved);
+			d.show();
+		});
+	}
+
+	// True when *categories* is empty or the customer has one of them current; else Verify first.
+	async function ensureVerified(ctx, categories) {
+		if (!(categories || []).length) return true;
+		const out = await vcall('get_verifications', { customer: ctx.customer });
+		if ((out.rows || []).some((v) => v.valid && categories.includes(v.category))) return true;
+		return verify(ctx, categories);
+	}
+
+	function revoke(ctx, v) {
+		const d = new frappe.ui.Dialog({
+			title: __('Revoke {0} verification', [v.category]),
+			fields: [{ fieldtype: 'Small Text', fieldname: 'reason', label: __('Reason'), reqd: 1 }],
+			primary_action_label: __('Revoke'),
+			primary_action: async (values) => {
+				d.hide();
+				try { await vcall('revoke_verification', { verification: v.name, reason: values.reason }); } catch (e) { /* shown */ }
+				ctx.refresh();
+			},
+		});
+		d.show();
+	}
+
 	function rowHtml(m, out) {
 		const btn = (act, label) => `<button class="btn btn-xs btn-default" style="margin-left:4px" data-act="${act}" data-name="${esc(m.name)}">${esc(label)}</button>`;
+		const needsVerify = (m.needs_verification || []).length > 0;
 		let detail = '';
 		let buttons = '';
 		if (m.status === 'Pending') {
 			const needsTerms = m.terms_template && !['signed', 'expiring'].includes(m.terms_state);
 			detail = m.unpaid_invoice ? __('Invoice {0}: {1} to pay', [esc(m.unpaid_invoice), format_currency(m.outstanding)])
 				: needsTerms ? __('Waiting for {0} to be signed', [esc(m.terms_template)]) : __('Not paid yet');
-			buttons = (needsTerms ? btn('terms', __('Get terms signed')) : btn('collect', __('Collect payment'))) + btn('drop', __('Drop'));
+			buttons = (needsVerify ? btn('verify', __('Verify')) : needsTerms ? btn('terms', __('Get terms signed')) : btn('collect', __('Collect payment')))
+				+ btn('drop', __('Drop'));
 		} else {
 			const period = m.current_period_start ? `${date(m.current_period_start)} – ${date(m.current_period_end)}` : '';
 			const renew = m.cancel_at_period_end ? __('Ends {0}', [date(m.current_period_end)])
@@ -73,7 +163,9 @@
 			const owed = m.overdue && m.unpaid_invoice ? __('Invoice {0}: {1} to pay', [esc(m.unpaid_invoice), format_currency(m.outstanding)]) : '';
 			const grace = m.status === 'Past Due' && m.grace_until ? __('Grace until {0}', [date(m.grace_until)]) : '';
 			detail = [period, renew, grace, owed].filter(Boolean).join(' · ');
-			if (m.overdue && !m.cancel_at_period_end) {
+			if (m.overdue && !m.cancel_at_period_end && needsVerify) {
+				buttons += btn('verify', __('Verify'));
+			} else if (m.overdue && !m.cancel_at_period_end) {
 				if (out.can_cancel && (m.can_retry || m.charge_waiting)) buttons += btn('retry', m.charge_waiting ? __('Look up card charge') : __('Retry card'));
 				if (!m.charge_waiting) buttons += btn('pay', __('Take payment'));
 			}
@@ -109,7 +201,7 @@
 			<td class="text-muted">${__('Member via {0}', [link])}${until}</td><td></td></tr>`;
 	}
 
-	// what: sell | terms | collect | pay | retry | renew-off | renew-on | card | cancel | drop | add-member | remove-member.
+	// what: sell | verify | terms | collect | pay | retry | renew-off | renew-on | card | cancel | drop | add-member | remove-member.
 	// m: the membership ({name, current_period_end, saved_card, terms_template}); out: {plans, cards, family}.
 	// member: the customer to remove (remove-member).
 	async function act(what, ctx, m, out, member) {
@@ -117,6 +209,7 @@
 		out = out || {};
 		try {
 			if (what === 'sell') return sell(ctx, out.plans);
+			if (what === 'verify') { await verify(ctx, m.needs_verification || []); return refresh(); }
 			if (what === 'terms') return askTerms(ctx, m);
 			if (what === 'collect') return collect(ctx, m);
 			if (what === 'pay') return collect(ctx, m, 'invoice_renewal');
@@ -156,7 +249,8 @@
 	function sell(ctx, plans) {
 		plans = plans || [];
 		const fees = (p) => (p.fees || []).map((f) => ` ${feeText(f, p)}`).join('');
-		const label = (p) => `${p.name} (${format_currency(p.price)} ${__(p.billing_period === 'Yearly' ? 'per year' : 'per month')}${fees(p)})`;
+		const needs = (p) => ((p.eligibility || []).length ? ` · ${p.eligibility.join(' / ')}` : '');
+		const label = (p) => `${p.name} (${format_currency(p.price)} ${__(p.billing_period === 'Yearly' ? 'per year' : 'per month')}${fees(p)})${needs(p)}`;
 		const byLabel = {};
 		plans.forEach((p) => { byLabel[label(p)] = p; });
 		const d = new frappe.ui.Dialog({
@@ -178,6 +272,7 @@
 						const r = await frappe.db.get_value('Customer', v.customer, 'customer_name');
 						c = Object.assign({}, ctx, { customer: v.customer, customer_name: r.message.customer_name });
 					}
+					if (!(await ensureVerified(c, p.eligibility))) return c.refresh();
 					const m = await call('start_membership', { customer: c.customer, plan: p.name, auto_renew: v.auto_renew ? 1 : 0 });
 					if (m.terms_template && !['signed', 'expiring'].includes(m.terms_state)) return askTerms(c, m);
 					return collect(c, m);
