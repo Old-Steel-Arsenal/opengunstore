@@ -3444,7 +3444,7 @@
           },
           "uses_per_day": {
             "type": "integer",
-            "description": "Uses per Member (0 = No Limit)"
+            "description": "Uses per member"
           },
           "uses_period": {
             "type": "string",
@@ -3454,7 +3454,7 @@
               "Month",
               "Membership period"
             ],
-            "description": "Uses Counted per"
+            "description": "Uses counted per"
           },
           "for_guests": {
             "type": "integer",
@@ -3462,7 +3462,7 @@
               0,
               1
             ],
-            "description": "For the Member's Guests"
+            "description": "For the member's guests"
           },
           "days": {
             "type": "string",
@@ -8906,6 +8906,96 @@
             }
           }
         }
+      }
+    },
+    "/api/method/ffl_core.api.connector_skills.get_skill": {
+      "get": {
+        "tags": [
+          "ffl_core"
+        ],
+        "summary": "One skill's frontmatter and file manifest.",
+        "description": "**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/api/connector_skills.py:72`",
+        "operationId": "ffl_core.api.connector_skills.get_skill",
+        "responses": {
+          "200": {
+            "description": "dict: ``{\"skill\": {\"uri\", \"frontmatter\", \"resources\"}, \"ttlMs\", \"cacheScope\"}``."
+          },
+          "default": {
+            "$ref": "#/components/responses/FrappeError"
+          }
+        },
+        "parameters": [
+          {
+            "name": "uri",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The skill's ``skill://<app>/<name>/SKILL.md``."
+          }
+        ]
+      }
+    },
+    "/api/method/ffl_core.api.connector_skills.list_skills": {
+      "get": {
+        "tags": [
+          "ffl_core"
+        ],
+        "summary": "One page of the connector skills this store serves, each with its file manifest.",
+        "description": "**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/api/connector_skills.py:57`",
+        "operationId": "ffl_core.api.connector_skills.list_skills",
+        "responses": {
+          "200": {
+            "description": "dict: ``{\"skills\": [{\"uri\", \"frontmatter\", \"resources\": [{\"uri\", \"digest\", \"size\"}]}], \"ttlMs\", \"cacheScope\"}``, plus ``nextCursor`` when more remain."
+          },
+          "default": {
+            "$ref": "#/components/responses/FrappeError"
+          }
+        },
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "description": "The ``nextCursor`` of the previous page; omit for the first."
+          }
+        ]
+      }
+    },
+    "/api/method/ffl_core.api.connector_skills.read_skill_file": {
+      "get": {
+        "tags": [
+          "ffl_core"
+        ],
+        "summary": "One file of a skill.",
+        "description": "**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/api/connector_skills.py:86`",
+        "operationId": "ffl_core.api.connector_skills.read_skill_file",
+        "responses": {
+          "200": {
+            "description": "dict: ``{\"contents\": [{\"uri\", \"mimeType\", \"text\" | \"blob\"}], \"ttlMs\", \"cacheScope\"}``."
+          },
+          "default": {
+            "$ref": "#/components/responses/FrappeError"
+          }
+        },
+        "parameters": [
+          {
+            "name": "uri",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "A ``skill://<app>/<path>`` from a skill's manifest."
+          }
+        ]
       }
     },
     "/api/method/ffl_core.api.cost_correction.correct_serial_cost": {
@@ -22792,7 +22882,7 @@
           "ffl_core"
         ],
         "summary": "The member prices a save would give a register sale, for the screen to show at once.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership_benefits.py:1112`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership_benefits.py:1119`",
         "operationId": "ffl_core.membership_benefits.preview",
         "responses": {
           "200": {

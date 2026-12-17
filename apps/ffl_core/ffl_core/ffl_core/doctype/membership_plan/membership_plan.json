@@ -1,7 +1,7 @@
 {
  "actions": [],
  "creation": "2026-10-27 12:00:00.000000",
- "modified": "2026-12-17 12:00:00.000000",
+ "modified": "2026-12-17 13:46:32.000000",
  "modified_by": "Administrator",
  "doctype": "DocType",
  "engine": "InnoDB",
@@ -93,15 +93,13 @@
   },
   {
    "fieldname": "section_fees",
-   "fieldtype": "Section Break",
-   "label": "Fees"
+   "fieldtype": "Section Break"
   },
   {
    "fieldname": "fees",
    "fieldtype": "Table",
    "label": "Fees",
-   "options": "Membership Plan Fee",
-   "description": "Billed on the membership invoice beside the price, over the same service dates."
+   "options": "Membership Plan Fee"
   },
   {
    "fieldname": "section_renewal",
