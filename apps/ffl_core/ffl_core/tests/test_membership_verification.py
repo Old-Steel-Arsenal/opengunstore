@@ -88,7 +88,8 @@ class Records(_VBase):
 		clerk = _user("verify-clerk@example.com", "Sales User")
 		frappe.set_user(clerk)
 		with _on("2026-02-01"):
-			self.assertEqual(len(vf.get_verifications(self.customer)["rows"]), 1)
+			row = vf.get_verifications(self.customer)["rows"][0]
+			self.assertEqual((row.verified_by_name, row.attachment), ("Administrator", None))
 			self.assertFalse(vf.get_verifications(self.customer)["can_revoke"])
 			with self.assertRaises(frappe.PermissionError):
 				vf.revoke_verification(name, "fake card")
@@ -184,3 +185,11 @@ class Renewal(_VBase):
 		with patch("ffl_core.membership.frappe.sendmail") as sendmail, _on("2027-11-08"):
 			ms.send_renewal_reminders()
 		self.assertIn("verify again", sendmail.call_args.kwargs["message"])
+
+	def test_customer_form_has_its_own_section(self):
+		from ffl_core.setup import agreements
+
+		agreements.ensure()
+		meta = frappe.get_meta("Customer")
+		self.assertEqual(meta.get_field("section_customer_verifications").fieldtype, "Section Break")
+		self.assertEqual(meta.get_field("customer_verifications_html").fieldtype, "HTML")

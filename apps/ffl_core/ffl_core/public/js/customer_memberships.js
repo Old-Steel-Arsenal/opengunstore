@@ -34,12 +34,9 @@
 		const $anchor = field && field.$wrapper;
 		if (!$anchor) return;
 		$anchor.siblings('.ffl-memberships').remove();
-		$anchor.siblings('.ffl-verifications').remove();
+		renderVerifications(frm);
 		if (frm.is_new() || !frappe.user.has_role(READ_ROLES)) return;
 		const customer = frm.doc.name;
-		const $verifications = $('<div class="ffl-verifications" style="margin-top:12px"></div>');
-		$anchor.after($verifications);
-		renderVerifications(frm, $verifications);
 		frappe.call({ method: M + 'get_memberships', args: { customer } }).then((r) => {
 			const out = (r && r.message) || {};
 			if (frm.doc.name !== customer || (!(out.plans || []).length && !(out.memberships || []).length)) return;
@@ -60,27 +57,37 @@
 		}, () => { /* nothing to show */ });
 	}
 
-	function renderVerifications(frm, $w) {
+	// Its own form section (setup/agreements.py), hidden until the store has a category.
+	function renderVerifications(frm) {
+		const field = frm.fields_dict.customer_verifications_html;
+		const $w = field && field.$wrapper;
+		if (!$w) return;
+		$w.off('click').empty();
+		frm.toggle_display('section_customer_verifications', false);
+		if (frm.is_new() || !frappe.user.has_role(READ_ROLES)) return;
 		const customer = frm.doc.name;
 		frappe.call({ method: V + 'get_verifications', args: { customer } }).then((r) => {
 			const out = (r && r.message) || {};
 			if (frm.doc.name !== customer || !(out.categories || []).length) return;
+			frm.toggle_display('section_customer_verifications', true);
 			const ctx = { customer, customer_name: frm.doc.customer_name, refresh: () => render(frm) };
 			const rows = (out.rows || []).map((v) => {
 				const state = v.revoked ? `<span class="indicator-pill gray">${esc(__('Revoked'))}</span>`
 					: v.valid ? `<span class="indicator-pill green">${esc(__('Until {0}', [date(v.valid_until)]))}</span>`
 						: `<span class="indicator-pill gray">${esc(__('Expired {0}', [date(v.valid_until)]))}</span>`;
-				const detail = [__(v.method), date(v.verified_on), v.verified_by,
-					v.revoked ? `${date(v.revoked_on)} · ${v.revoke_reason || ''}` : ''].filter(Boolean).map(esc).join(' · ');
+				const detail = [__(v.method), date(v.verified_on), v.verified_by_name || v.verified_by,
+					v.revoked ? `${date(v.revoked_on)} · ${v.revoked_by_name || ''} · ${v.revoke_reason || ''}` : ''].filter(Boolean).map(esc).join(' · ');
 				const file = v.attachment ? ` <a href="${encodeURI(v.attachment)}" target="_blank" rel="noopener">${esc(__('File'))}</a>` : '';
 				const revoke = out.can_revoke && !v.revoked ? `<button class="btn btn-xs btn-default" data-revoke="${esc(v.name)}">${esc(__('Revoke'))}</button>` : '';
 				return `<tr><td>${esc(v.category)} ${state}</td><td class="text-muted">${detail}${file}</td><td class="text-right">${revoke}</td></tr>`;
 			}).join('');
-			$w.html(`<div class="text-muted small" style="margin-bottom:4px">${esc(__('Verifications'))}</div>
-				${rows ? `<table class="table table-sm"><tbody>${rows}</tbody></table>` : ''}
+			$w.html(`${rows ? `<table class="table table-sm"><tbody>${rows}</tbody></table>` : ''}
 				<button class="btn btn-xs btn-default" data-verify="1">${esc(__('Verify'))}</button>`);
 			$w.on('click', '[data-verify]', () => verify(ctx, (out.categories || []).map((c) => c.name)).then(ctx.refresh));
-			$w.on('click', '[data-revoke]', (e) => revoke(ctx, $(e.currentTarget).attr('data-revoke')));
+			$w.on('click', '[data-revoke]', (e) => {
+				const v = (out.rows || []).find((x) => x.name === $(e.currentTarget).attr('data-revoke'));
+				if (v) revoke(ctx, v);
+			});
 		}, () => { /* nothing to show */ });
 	}
 
@@ -118,14 +125,14 @@
 		return verify(ctx, categories);
 	}
 
-	function revoke(ctx, name) {
+	function revoke(ctx, v) {
 		const d = new frappe.ui.Dialog({
-			title: __('Revoke {0}', [name]),
+			title: __('Revoke {0} verification', [v.category]),
 			fields: [{ fieldtype: 'Small Text', fieldname: 'reason', label: __('Reason'), reqd: 1 }],
 			primary_action_label: __('Revoke'),
-			primary_action: async (v) => {
+			primary_action: async (values) => {
 				d.hide();
-				try { await vcall('revoke_verification', { verification: name, reason: v.reason }); } catch (e) { /* shown */ }
+				try { await vcall('revoke_verification', { verification: v.name, reason: values.reason }); } catch (e) { /* shown */ }
 				ctx.refresh();
 			},
 		});
@@ -207,7 +214,8 @@
 	function sell(ctx, plans) {
 		plans = plans || [];
 		const fees = (p) => (p.fees || []).map((f) => ` ${feeText(f, p)}`).join('');
-		const label = (p) => `${p.name} (${format_currency(p.price)} ${__(p.billing_period === 'Yearly' ? 'per year' : 'per month')}${fees(p)})`;
+		const needs = (p) => ((p.eligibility || []).length ? ` · ${p.eligibility.join(' / ')}` : '');
+		const label = (p) => `${p.name} (${format_currency(p.price)} ${__(p.billing_period === 'Yearly' ? 'per year' : 'per month')}${fees(p)})${needs(p)}`;
 		const byLabel = {};
 		plans.forEach((p) => { byLabel[label(p)] = p; });
 		const d = new frappe.ui.Dialog({

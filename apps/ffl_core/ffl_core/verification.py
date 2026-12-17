@@ -169,8 +169,9 @@ def get_verifications(customer: str) -> dict:
 
 	Returns:
 	    {categories: [{name, valid_days}], rows: [{name, category, method, verified_by,
-	    verified_on, valid_until, valid: counts today, revoked, revoked_by, revoked_on,
-	    revoke_reason, attachment: the file's url, managers only}], can_revoke}.
+	    verified_by_name, verified_on, valid_until, valid: counts today, revoked, revoked_by,
+	    revoked_by_name, revoked_on, revoke_reason, attachment: the file's url, managers only}],
+	    can_revoke}.
 	"""
 	frappe.only_for(READ_ROLES)
 	frappe.has_permission("Customer", "read", doc=customer, throw=True)
@@ -179,8 +180,12 @@ def get_verifications(customer: str) -> dict:
 	rows = frappe.get_all(DOCTYPE, filters={"customer": customer or ""}, fields=["name", "category", "method",
 		"verified_by", "verified_on", "valid_until", "revoked", "revoked_by", "revoked_on", "revoke_reason",
 		"attachment"], order_by="verified_on desc, creation desc")
+	from frappe.utils import get_fullname
+
 	for r in rows:
 		r.valid = not cint(r.revoked) and getdate(r.verified_on) <= today <= getdate(r.valid_until)
+		r.verified_by_name = get_fullname(r.verified_by) if r.verified_by else None
+		r.revoked_by_name = get_fullname(r.revoked_by) if r.revoked_by else None
 		if not manager:
 			r.attachment = None
 	return {"categories": frappe.get_all(CATEGORY, fields=["name", "valid_days"], order_by="name asc"),

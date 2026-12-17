@@ -16,7 +16,7 @@ A customer's verifications and the categories a store checks, for the Customer f
 |---|---|---|---|---|
 | `customer` | string | yes | — | Customer name (document id). |
 
-**Returns:** {categories: [{name, valid_days}], rows: [{name, category, method, verified_by, verified_on, valid_until, valid: counts today, revoked, revoked_by, revoked_on, revoke_reason, attachment: the file's url, managers only}], can_revoke}.
+**Returns:** {categories: [{name, valid_days}], rows: [{name, category, method, verified_by, verified_by_name, verified_on, valid_until, valid: counts today, revoked, revoked_by, revoked_by_name, revoked_on, revoke_reason, attachment: the file's url, managers only}], can_revoke}.
 
 <sub>`apps/ffl_core/ffl_core/verification.py:164`</sub>
 

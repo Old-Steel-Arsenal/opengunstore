@@ -147,6 +147,7 @@ class MembershipsPage {
 				<div style="font-weight:600">${mshpEsc(p.name)}${p.active ? '' : ` <span class="indicator-pill gray">${mshpEsc(__('Off'))}</span>`}</div>
 				<div class="text-muted small">${format_currency(p.price)} / ${mshpEsc(period(p))} · ${mshpEsc(grace(p))}</div>
 				${(p.fees || []).map((f) => `<div class="text-muted small">${mshpEsc(mshpFee(f, p))}</div>`).join('')}
+				${(p.eligibility || []).length ? `<div class="small">${mshpEsc(p.eligibility.join(' / '))}</div>` : ''}
 				${(p.benefits || []).map((b) => `<div class="small mshp-benefit">${mshpEsc(b)}</div>`).join('')}
 				<div style="margin-top:4px">${mshpEsc(p.members === 1 ? __('1 member') : __('{0} members', [p.members]))}</div></div>`);
 		});
