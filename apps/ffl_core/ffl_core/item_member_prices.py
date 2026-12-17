@@ -33,7 +33,8 @@ FORMS = {"Item": mb.ON_ITEM, "Item Group": mb.ON_GROUP}
 # What the forms write; Price-list price needs a price list, so it stays on the plan.
 TYPES = (mb.PERCENT, mb.AMOUNT, mb.FIXED)
 _FIELDS = """b.name, b.parent as plan, coalesce(p.plan_name, p.name) as plan_name, p.active, b.idx, b.applies_to,
-	b.item, b.item_group, b.price_list, b.benefit_type, b.value, b.uses_per_day, b.days, b.label"""
+	b.item, b.item_group, b.price_list, b.benefit_type, b.value, b.uses_per_day, b.uses_period, b.for_guests, b.days,
+	b.label"""
 
 
 def _check_form(doctype: str, name: str) -> None:
@@ -87,7 +88,7 @@ def _item_rows(item_code: str) -> tuple[list, dict]:
 	for b in rows:
 		# The member price on the benefit's own days: the Days column says which.
 		res = mb.price_line(doc, line, None, held=[(frappe._dict(b, days=None),
-			frappe._dict(name=None, plan=b.plan, plan_name=b.plan_name))], cache=cache)
+			frappe._dict(name=None, plan=b.plan, plan_name=b.plan_name))], cache=cache, guest=bool(cint(b.for_guests)))
 		list_rate = flt(res.list_rate) if flt(res.list_rate) > 0 else list_rate
 		b.member_price = flt(res.rate) if flt(res.list_rate) > 0 else None
 	if list_rate is None:
@@ -110,7 +111,8 @@ def get_member_prices(doctype: str, name: str) -> dict:
 
 	Returns:
 	    {"rows": [{"name", "plan", "plan_name", "active", "applies_to", "item", "item_group",
-	    "price_list", "benefit_type", "value", "uses_per_day", "days", "label", "source" ("Direct",
+	    "price_list", "benefit_type", "value", "uses_per_day", "uses_period", "for_guests", "days", "label",
+	    "source" ("Direct",
 	    "Item Group" or "Price List"), "via" (that group or price list, else null), "editable",
 	    "member_price" (Item only: one stock unit today, its day rule aside; null without a
 	    price)}], "plans": active plans [{"name", "plan_name"}] the form can add a row to,
@@ -129,7 +131,8 @@ def get_member_prices(doctype: str, name: str) -> dict:
 	for b in rows:
 		b.source, b.via = _source(b, FORMS[doctype], name)
 		b.editable = int(can_edit and b.source == "Direct" and b.benefit_type in TYPES)
-		b.value, b.uses_per_day = flt(b.value), cint(b.uses_per_day)
+		b.value, b.uses_per_day, b.for_guests = flt(b.value), cint(b.uses_per_day), cint(b.for_guests)
+		b.uses_period = b.uses_period or mb.DAY
 	plans = frappe.get_all(PLAN, filters={"active": 1}, fields=["name", "plan_name"],
 		order_by="plan_name asc") if can_edit and not extra.get("never") else []
 	return {"rows": rows, "plans": plans, "can_edit": int(can_edit), **extra}
@@ -149,7 +152,7 @@ def _benefit_row(plan, benefit: str, applies_to: str, name: str):
 @frappe.whitelist(methods=["POST"])
 def save_member_price(doctype: str, name: str, plan: str, benefit_type: str, value: float,
 		uses_per_day: int = 0, days: str | None = None, label: str | None = None,
-		benefit: str | None = None) -> dict:
+		benefit: str | None = None, uses_period: str | None = None, for_guests: int = 0) -> dict:
 	"""Add or change a member price for an Item or an Item Group.
 
 	The price is a benefit row naming the record on the plan, saved through the plan, so its checks
@@ -161,10 +164,12 @@ def save_member_price(doctype: str, name: str, plan: str, benefit_type: str, val
 	    plan: The Membership Plan.
 	    benefit_type: "Percent off", "Amount off" or "Fixed price".
 	    value: The percentage, the amount off or the price, per stock unit.
-	    uses_per_day: Stock units a member gets it for each day (0 = no limit).
+	    uses_per_day: Stock units a member gets it for in each period (0 = no limit).
 	    days: Only on these days ("Sat, Sun"); blank = every day.
 	    label: The reason shown on the sale; blank = the plan's default ("Member 10% (Basic)").
 	    benefit: The row to change; blank = add a row.
+	    uses_period: What the limit counts per: "Day" (blank), "Week", "Month" or "Membership period".
+	    for_guests: 1 = a guest pass: prices the guests a member brings, counted for the member.
 
 	Returns:
 	    get_member_prices' answer for the form.
@@ -182,6 +187,7 @@ def save_member_price(doctype: str, name: str, plan: str, benefit_type: str, val
 	if doctype == "Item" and mb._never_priced(mb._item(name, {}), {}):
 		frappe.throw(_("{0} never takes a member price.").format(escape_html(name)))
 	values = {"benefit_type": benefit_type, "value": flt(value), "uses_per_day": cint(uses_per_day),
+		"uses_period": (uses_period or "").strip() or mb.DAY, "for_guests": 1 if cint(for_guests) else 0,
 		"days": (days or "").strip() or None, "label": (label or "").strip() or None}
 	if benefit:
 		_benefit_row(doc, benefit, FORMS[doctype], name).update(values)

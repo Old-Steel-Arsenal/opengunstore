@@ -42,7 +42,9 @@
 
 	function limit(row) {
 		var bits = [];
-		if (num(row.uses_per_day)) bits.push(plain(row.uses_per_day) + ' a day');
+		var per = { Week: ' a week', Month: ' a month', 'Membership period': ' a membership period' }[row.uses_period] || ' a day';
+		if (num(row.uses_per_day)) bits.push(plain(row.uses_per_day) + per);
+		if (num(row.for_guests)) bits.push('for guests');
 		if (row.days) bits.push(row.days);
 		return bits.join(' · ');
 	}
@@ -78,7 +80,7 @@
 			doctype: ctx.doctype, name: ctx.name, plan: ctx.row ? ctx.row.plan : values.plan,
 			benefit: ctx.row ? ctx.row.name : null, benefit_type: values.benefit_type, value: num(values.value),
 			uses_per_day: Math.max(0, Math.floor(num(values.uses_per_day))), days: values.days || null,
-			label: values.label || null,
+			label: values.label || null, uses_period: values.uses_period || 'Day', for_guests: num(values.for_guests) ? 1 : 0,
 		};
 	}
 
@@ -142,8 +144,13 @@
 					default: row ? row.benefit_type : 'Percent off' },
 				{ fieldname: 'value', fieldtype: 'Float', label: __('Percent, Amount or Price'), reqd: 1,
 					default: row ? row.value : undefined },
-				{ fieldname: 'uses_per_day', fieldtype: 'Int', label: __('Daily Limit per Member (0 = None)'),
+				{ fieldname: 'uses_per_day', fieldtype: 'Int', label: __('Uses per Member (0 = No Limit)'),
 					default: row ? row.uses_per_day : 0 },
+				{ fieldname: 'uses_period', fieldtype: 'Select', label: __('Uses Counted per'),
+					options: ['Day', 'Week', 'Month', 'Membership period'], default: row ? (row.uses_period || 'Day') : 'Day',
+					depends_on: 'eval:doc.uses_per_day>0' },
+				{ fieldname: 'for_guests', fieldtype: 'Check', label: __("For the Member's Guests"),
+					default: row ? row.for_guests : 0 },
 				{ fieldname: 'days', fieldtype: 'Data', label: __('Only on Days'), default: row ? row.days : undefined },
 				{ fieldname: 'label', fieldtype: 'Data', label: __('Reason Shown on the Sale'), default: row ? row.label : undefined },
 			],

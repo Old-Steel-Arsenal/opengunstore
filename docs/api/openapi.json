@@ -3318,7 +3318,25 @@
           },
           "uses_per_day": {
             "type": "integer",
-            "description": "Daily Limit per Member (0 = None)"
+            "description": "Uses per Member (0 = No Limit)"
+          },
+          "uses_period": {
+            "type": "string",
+            "enum": [
+              "Day",
+              "Week",
+              "Month",
+              "Membership period"
+            ],
+            "description": "Uses Counted per"
+          },
+          "for_guests": {
+            "type": "integer",
+            "enum": [
+              0,
+              1
+            ],
+            "description": "For the Member's Guests"
           },
           "days": {
             "type": "string",
@@ -17080,7 +17098,7 @@
           "ffl_core"
         ],
         "summary": "Open a draft register ticket (POS Invoice) on the open POS shift.",
-        "description": "A rate under the line's list price needs a manager's approval while the store requires one,\nas at the register: a manager signed in approves their own; anyone else sends the token a\nmanager's approval gave for this ticket. A rate past the item's Max Discount is refused. The\ncustomer's member price, worked out here, is the system's and asks nothing; a typed rate under\nit asks like any other.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/pos_ticket.py:123`",
+        "description": "A rate under the line's list price needs a manager's approval while the store requires one,\nas at the register: a manager signed in approves their own; anyone else sends the token a\nmanager's approval gave for this ticket. A rate past the item's Max Discount is refused. The\ncustomer's member price, worked out here, is the system's and asks nothing; a typed rate under\nit asks like any other.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/pos_ticket.py:133`",
         "operationId": "ffl_core.api.pos_ticket.open_ticket",
         "responses": {
           "200": {
@@ -21070,7 +21088,7 @@
           "ffl_core"
         ],
         "summary": "Remove a member price for an Item or an Item Group (the plan's benefit row that names it).",
-        "description": "**Auth (derived from code):** Roles: Sales Manager / System Manager\n\n**Permissions:** Sales Manager or System Manager, with write permission on the Membership Plan. Only a row naming this Item / Item Group is removed here.\n\nSource: `apps/ffl_core/ffl_core/item_member_prices.py:196`",
+        "description": "**Auth (derived from code):** Roles: Sales Manager / System Manager\n\n**Permissions:** Sales Manager or System Manager, with write permission on the Membership Plan. Only a row naming this Item / Item Group is removed here.\n\nSource: `apps/ffl_core/ffl_core/item_member_prices.py:202`",
         "operationId": "ffl_core.item_member_prices.delete_member_price",
         "responses": {
           "200": {
@@ -21133,11 +21151,11 @@
           "ffl_core"
         ],
         "summary": "The member prices that reach an Item or an Item Group, for the form's Member prices section.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager / Accounts User / Accounts Manager\n\nSource: `apps/ffl_core/ffl_core/item_member_prices.py:104`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager / Accounts User / Accounts Manager\n\nSource: `apps/ffl_core/ffl_core/item_member_prices.py:105`",
         "operationId": "ffl_core.item_member_prices.get_member_prices",
         "responses": {
           "200": {
-            "description": "{\"rows\": [{\"name\", \"plan\", \"plan_name\", \"active\", \"applies_to\", \"item\", \"item_group\", \"price_list\", \"benefit_type\", \"value\", \"uses_per_day\", \"days\", \"label\", \"source\" (\"Direct\", \"Item Group\" or \"Price List\"), \"via\" (that group or price list, else null), \"editable\", \"member_price\" (Item only: one stock unit today, its day rule aside; null without a price)}], \"plans\": active plans [{\"name\", \"plan_name\"}] the form can add a row to, \"can_edit\", \"list_rate\" (Item: the regular price today), \"per_gun\" (Item: a gun priced one by one, which only takes rows naming its Item), \"never\" (Item: never member-priced, nothing to show)}.",
+            "description": "{\"rows\": [{\"name\", \"plan\", \"plan_name\", \"active\", \"applies_to\", \"item\", \"item_group\", \"price_list\", \"benefit_type\", \"value\", \"uses_per_day\", \"uses_period\", \"for_guests\", \"days\", \"label\", \"source\" (\"Direct\", \"Item Group\" or \"Price List\"), \"via\" (that group or price list, else null), \"editable\", \"member_price\" (Item only: one stock unit today, its day rule aside; null without a price)}], \"plans\": active plans [{\"name\", \"plan_name\"}] the form can add a row to, \"can_edit\", \"list_rate\" (Item: the regular price today), \"per_gun\" (Item: a gun priced one by one, which only takes rows naming its Item), \"never\" (Item: never member-priced, nothing to show)}.",
             "content": {
               "application/json": {
                 "schema": {
@@ -21186,7 +21204,7 @@
           "ffl_core"
         ],
         "summary": "Add or change a member price for an Item or an Item Group.",
-        "description": "The price is a benefit row naming the record on the plan, saved through the plan, so its checks\nand warnings run.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\n**Permissions:** Sales Manager or System Manager, with write permission on the Membership Plan. Only a row naming this Item / Item Group is changed here.\n\nSource: `apps/ffl_core/ffl_core/item_member_prices.py:150`",
+        "description": "The price is a benefit row naming the record on the plan, saved through the plan, so its checks\nand warnings run.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\n**Permissions:** Sales Manager or System Manager, with write permission on the Membership Plan. Only a row naming this Item / Item Group is changed here.\n\nSource: `apps/ffl_core/ffl_core/item_member_prices.py:153`",
         "operationId": "ffl_core.item_member_prices.save_member_price",
         "responses": {
           "200": {
@@ -21236,7 +21254,7 @@
                   },
                   "uses_per_day": {
                     "type": "integer",
-                    "description": "Stock units a member gets it for each day (0 = no limit).",
+                    "description": "Stock units a member gets it for in each period (0 = no limit).",
                     "default": 0
                   },
                   "days": {
@@ -21259,6 +21277,18 @@
                       "null"
                     ],
                     "description": "The row to change; blank = add a row."
+                  },
+                  "uses_period": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "What the limit counts per: \"Day\" (blank), \"Week\", \"Month\" or \"Membership period\"."
+                  },
+                  "for_guests": {
+                    "type": "integer",
+                    "description": "1 = a guest pass: prices the guests a member brings, counted for the member.",
+                    "default": 0
                   }
                 },
                 "required": [
@@ -22369,11 +22399,11 @@
           "ffl_core"
         ],
         "summary": "The member prices a save would give a register sale, for the screen to show at once.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership_benefits.py:991`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership_benefits.py:1103`",
         "operationId": "ffl_core.membership_benefits.preview",
         "responses": {
           "200": {
-            "description": "{\"rows\": {line name: {\"rate\", \"price_list_rate\", \"discount_percentage\", \"discount_amount\", \"ffl_member_benefit\", \"ffl_membership\", \"ffl_benefit_customer\", \"ffl_member_rate\", \"ffl_discount_reason\"}}, \"notices\": [str]}. The save works it out again; nothing is stored.",
+            "description": "{\"rows\": {line name: {\"rate\", \"price_list_rate\", \"discount_percentage\", \"discount_amount\", \"ffl_member_benefit\", \"ffl_membership\", \"ffl_benefit_customer\", \"ffl_member_rate\", \"ffl_discount_reason\", \"ffl_benefit_guest\"}}, \"notices\": [str]}. The save works it out again; nothing is stored.",
             "content": {
               "application/json": {
                 "schema": {

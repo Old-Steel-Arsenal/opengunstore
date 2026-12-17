@@ -24,7 +24,7 @@
 	'use strict';
 
 	var NUMBERS = ['price_list_rate', 'discount_percentage', 'discount_amount', 'ffl_member_rate'];
-	var TEXTS = ['ffl_member_benefit', 'ffl_membership', 'ffl_benefit_customer', 'ffl_discount_reason'];
+	var TEXTS = ['ffl_member_benefit', 'ffl_membership', 'ffl_benefit_customer', 'ffl_discount_reason', 'ffl_benefit_guest'];
 
 	function num(v) { var n = Number(v); return isFinite(n) ? n : 0; }
 	function text(v) { return v == null ? '' : String(v); }

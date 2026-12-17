@@ -83,6 +83,14 @@ class ItemForm(tmb._Base):
 		self.assertNotIn(row.name, [r.name for r in out["rows"]])
 		self.assertEqual(len(frappe.get_doc("Membership Plan", self.premium.name).benefits), 2)
 
+	def test_a_monthly_guest_pass_is_saved_and_priced(self):
+		out = imp.save_member_price("Item", self.item, self.premium.name, mb.PERCENT, 50, uses_per_day=2,
+			uses_period=mb.MONTH, for_guests=1)
+		row = frappe.get_doc("Membership Plan", self.premium.name).benefits[-1]
+		self.assertEqual((row.uses_per_day, row.uses_period, row.for_guests), (2, mb.MONTH, 1))
+		shown = next(r for r in out["rows"] if r.name == row.name)
+		self.assertEqual((shown.uses_period, shown.for_guests, shown.member_price), (mb.MONTH, 1, 10))
+
 	def test_a_row_from_the_group_is_changed_on_its_plan(self):
 		group_row = self.premium.benefits[0].name
 		with self.assertRaisesRegex(frappe.ValidationError, "Change it there"):

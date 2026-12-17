@@ -27,4 +27,4 @@ it asks like any other.
 
 **Returns:** {"pos_invoice", "grand_total", "payment_modes": the profile's modes of payment on the ticket}. Refused when no shift is open, or when a lowered price has no approval.
 
-<sub>`apps/ffl_core/ffl_core/api/pos_ticket.py:123`</sub>
+<sub>`apps/ffl_core/ffl_core/api/pos_ticket.py:133`</sub>

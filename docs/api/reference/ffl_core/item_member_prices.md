@@ -23,7 +23,7 @@ Remove a member price for an Item or an Item Group (the plan's benefit row that 
 
 **Permissions:** Sales Manager or System Manager, with write permission on the Membership Plan. Only a row naming this Item / Item Group is removed here.
 
-<sub>`apps/ffl_core/ffl_core/item_member_prices.py:196`</sub>
+<sub>`apps/ffl_core/ffl_core/item_member_prices.py:202`</sub>
 
 ## `get_member_prices`
 
@@ -38,9 +38,9 @@ The member prices that reach an Item or an Item Group, for the form's Member pri
 | `doctype` | string | yes | — | "Item" or "Item Group". |
 | `name` | string | yes | — | The Item code or the Item Group name. |
 
-**Returns:** {"rows": [{"name", "plan", "plan_name", "active", "applies_to", "item", "item_group", "price_list", "benefit_type", "value", "uses_per_day", "days", "label", "source" ("Direct", "Item Group" or "Price List"), "via" (that group or price list, else null), "editable", "member_price" (Item only: one stock unit today, its day rule aside; null without a price)}], "plans": active plans [{"name", "plan_name"}] the form can add a row to, "can_edit", "list_rate" (Item: the regular price today), "per_gun" (Item: a gun priced one by one, which only takes rows naming its Item), "never" (Item: never member-priced, nothing to show)}.
+**Returns:** {"rows": [{"name", "plan", "plan_name", "active", "applies_to", "item", "item_group", "price_list", "benefit_type", "value", "uses_per_day", "uses_period", "for_guests", "days", "label", "source" ("Direct", "Item Group" or "Price List"), "via" (that group or price list, else null), "editable", "member_price" (Item only: one stock unit today, its day rule aside; null without a price)}], "plans": active plans [{"name", "plan_name"}] the form can add a row to, "can_edit", "list_rate" (Item: the regular price today), "per_gun" (Item: a gun priced one by one, which only takes rows naming its Item), "never" (Item: never member-priced, nothing to show)}.
 
-<sub>`apps/ffl_core/ffl_core/item_member_prices.py:104`</sub>
+<sub>`apps/ffl_core/ffl_core/item_member_prices.py:105`</sub>
 
 ## `save_member_price`
 
@@ -60,13 +60,15 @@ and warnings run.
 | `plan` | string | yes | — | The Membership Plan. |
 | `benefit_type` | string | yes | — | "Percent off", "Amount off" or "Fixed price". |
 | `value` | number | yes | — | The percentage, the amount off or the price, per stock unit. |
-| `uses_per_day` | integer | no | `0` | Stock units a member gets it for each day (0 = no limit). |
+| `uses_per_day` | integer | no | `0` | Stock units a member gets it for in each period (0 = no limit). |
 | `days` | string \| null | no | `None` | Only on these days ("Sat, Sun"); blank = every day. |
 | `label` | string \| null | no | `None` | The reason shown on the sale; blank = the plan's default ("Member 10% (Basic)"). |
 | `benefit` | string \| null | no | `None` | The row to change; blank = add a row. |
+| `uses_period` | string \| null | no | `None` | What the limit counts per: "Day" (blank), "Week", "Month" or "Membership period". |
+| `for_guests` | integer | no | `0` | 1 = a guest pass: prices the guests a member brings, counted for the member. |
 
 **Returns:** get_member_prices' answer for the form.
 
 **Permissions:** Sales Manager or System Manager, with write permission on the Membership Plan. Only a row naming this Item / Item Group is changed here.
 
-<sub>`apps/ffl_core/ffl_core/item_member_prices.py:150`</sub>
+<sub>`apps/ffl_core/ffl_core/item_member_prices.py:153`</sub>

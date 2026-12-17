@@ -35,6 +35,9 @@ test('rowsHtml: a row naming the item has Edit and Remove; one from its group li
 	assert.match(html, /Regular price \$20\.00/);
 	assert.match(html, /\$18\.50/);
 	assert.match(html, /2 a day · Sat, Sun/);
+	const monthly = imp.rowsHtml({ rows: [{ ...direct, uses_per_day: 2, uses_period: 'Month', for_guests: 1 }] },
+		{ money: (v) => '$' + v, item: false });
+	assert.match(monthly, /2 a month · for guests/);
 	assert.match(html, /data-act="add"/);
 });
 
@@ -54,7 +57,8 @@ test('rowsHtml: names are escaped; an inactive plan says so', () => {
 test('args: a new row takes the picked plan; an edit keeps its row and plan', () => {
 	const values = { plan: 'Basic', benefit_type: 'Fixed price', value: '12.5', uses_per_day: '2.7', days: '', label: '' };
 	assert.deepStrictEqual(imp.args(values, { doctype: 'Item', name: 'AMMO-9' }), { doctype: 'Item', name: 'AMMO-9',
-		plan: 'Basic', benefit: null, benefit_type: 'Fixed price', value: 12.5, uses_per_day: 2, days: null, label: null });
+		plan: 'Basic', benefit: null, benefit_type: 'Fixed price', value: 12.5, uses_per_day: 2, days: null, label: null,
+		uses_period: 'Day', for_guests: 0 });
 	const edit = imp.args({ ...values, plan: 'Other', uses_per_day: -1 }, { doctype: 'Item', name: 'AMMO-9', row: direct });
 	assert.strictEqual(edit.plan, 'Basic');
 	assert.strictEqual(edit.benefit, 'b1');
