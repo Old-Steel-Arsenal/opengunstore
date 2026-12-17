@@ -7,6 +7,8 @@ import json
 
 import frappe
 
+from ffl_core.tests.http_methods import allowed_methods
+
 from ffl_core.marketing import CONTACT
 from ffl_core.tests.crm_support import user
 from ffl_core.tests.marketing_support import MarketingTestCase, address
@@ -33,7 +35,7 @@ class TestWebEventsEndpoint(MarketingTestCase):
 
 	def test_post_only_and_whitelisted(self):
 		self.assertIn(client_api.web_events, frappe.whitelisted)
-		self.assertEqual(frappe.allowed_http_methods_for_whitelisted_func[client_api.web_events], ["POST"])
+		self.assertEqual(allowed_methods(client_api.web_events), ["POST"])
 
 	def test_the_website_user_files_events_from_json(self):
 		user(SITE_USER, "Stock Manager")

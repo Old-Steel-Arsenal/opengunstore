@@ -367,7 +367,7 @@ class TestTeamVisibility(TeamMailCase):
 
 		_pull(INFO, (raw := _raw("Convert Me <convert.me@example.org>", SALES), 75))
 		lead = _stored(raw)[0].reference_name
-		deal = convert_to_deal(lead=lead)
+		deal = convert_to_deal(lead=lead, if_converted="Return Existing")   # routing converted it (mail.to_deal)
 		self.assertTrue(_can_read(CLERK, "CRM Deal", deal))
 		self.assertEqual(_notices(), self.notices)
 		# A deal from a lead that is not shared is not shared either.
@@ -718,7 +718,7 @@ class TestContactNamedFromMail(TeamMailCase):
 		self.assertEqual((contact.first_name, contact.last_name, contact.full_name), ("Jane", "Q Public", "Jane Q Public"))
 		self.assertEqual(contact.name, "Jqp99", "the document keeps the name Frappe gave it")
 		with patch.object(frappe.db, "commit"):
-			deal = convert_to_deal(lead=lead)
+			deal = convert_to_deal(lead=lead, if_converted="Return Existing")   # routing converted it (mail.to_deal)
 		self.assertEqual(tuple(frappe.db.get_value("CRM Lead", lead, ["first_name", "last_name"])), ("Jane", "Q Public"))
 		deal_contact = frappe.get_doc("CRM Deal", deal).contacts[0].contact
 		self.assertEqual(deal_contact, "Jqp99")

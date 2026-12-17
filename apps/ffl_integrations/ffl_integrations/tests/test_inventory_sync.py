@@ -9,6 +9,8 @@ from __future__ import annotations
 from unittest.mock import MagicMock, patch
 
 import frappe
+
+from ffl_core.tests.http_methods import allowed_methods
 from frappe.tests.utils import FrappeTestCase
 
 from ffl_integrations.fastbound import inventory_sync
@@ -240,7 +242,7 @@ class BoundBookStockSyncReal(FrappeTestCase):
         import inspect
         self.assertEqual(list(inspect.signature(inventory_sync.boundbook_mismatches).parameters), [])
         self.assertEqual(
-            frappe.allowed_http_methods_for_whitelisted_func[inventory_sync.boundbook_mismatches], ["POST"])
+            allowed_methods(inventory_sync.boundbook_mismatches), ["POST"])
 
     def _as_roles(self, roles):
         """Run as a non-Administrator (frappe.only_for lets Administrator through) holding `roles`."""

@@ -5,6 +5,8 @@ and that a staff member's own writes cannot do what the endpoints refuse. Real d
 from __future__ import annotations
 
 import frappe
+
+from ffl_core.tests.http_methods import allowed_methods
 from frappe.utils import add_to_date, now_datetime
 
 from ffl_core.api import marketing_campaigns as api
@@ -57,7 +59,7 @@ class TestRoleAndMethods(ApiCase):
 		for fns, method in ((reads, "GET"), (writes, "POST")):
 			for fn in fns:
 				self.assertIn(fn, frappe.whitelisted)
-				self.assertEqual(frappe.allowed_http_methods_for_whitelisted_func[fn], [method], fn.__name__)
+				self.assertEqual(allowed_methods(fn), [method], fn.__name__)
 
 
 class TestTemplateEndpoints(ApiCase):

@@ -2299,7 +2299,7 @@ class PayrocEndpointMethods(FrappeTestCase):
         for fn, methods in frappe.allowed_http_methods_for_whitelisted_func.items():
             if (getattr(fn, "__module__", "") == module
                     and fn.__name__ == name):
-                return methods
+                return [m for m in methods if m != "QUERY"]   # Frappe 16.66 adds QUERY beside GET, as a tuple
         return None
 
     def test_write_endpoints_are_post_only(self):

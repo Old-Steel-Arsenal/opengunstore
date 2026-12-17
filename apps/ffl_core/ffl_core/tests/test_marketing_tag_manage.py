@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import frappe
 
+from ffl_core.tests.http_methods import allowed_methods
+
 from ffl_core.api import marketing as api
 from ffl_core.marketing import CONTACT, campaigns, contacts, custom_emails, tags
 from ffl_core.tests.crm_support import user
@@ -164,4 +166,4 @@ class TestManageTag(MarketingTestCase):
 
 	def test_post_only(self):
 		self.assertIn(api.manage_tag, frappe.whitelisted)
-		self.assertEqual(frappe.allowed_http_methods_for_whitelisted_func[api.manage_tag], ["POST"])
+		self.assertEqual(allowed_methods(api.manage_tag), ["POST"])

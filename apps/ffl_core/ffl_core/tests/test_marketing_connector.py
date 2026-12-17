@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import frappe
 
+from ffl_core.tests.http_methods import allowed_methods
+
 from ffl_core.api import marketing as api
 from ffl_core.marketing import CONTACT, EVENT, REQUEST, SETTINGS, contacts, requests, tags
 from ffl_core.marketing.contacts import BOUNCED, COMPLAINED, NOT_SUBSCRIBED, SUBSCRIBED, UNSUBSCRIBED, set_status
@@ -291,4 +293,4 @@ class TestEndpointMethods(MarketingTestCase):
 		for fn, method in ((api.find_contacts, "GET"), (api.contact_card, "GET"), (api.list_requests, "GET"),
 				(api.tag_contact, "POST"), (api.record_consent, "POST"), (api.close_request, "POST")):
 			self.assertIn(fn, frappe.whitelisted)
-			self.assertEqual(frappe.allowed_http_methods_for_whitelisted_func[fn], [method])
+			self.assertEqual(allowed_methods(fn), [method])

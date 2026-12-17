@@ -81,6 +81,10 @@ WAITING = "awaiting_reply_since"   # CRM's own (16.5): when the customer's unans
 # per site, because crm.digest is the store's daily mail and redacts what it carries; CRM's does not.
 MORNING_DIGEST = "enable_morning_digest"
 MORNING_DIGEST_FLAG = "ffl_crm_morning_digest_off"
+# CRM 16.9 writes, on every migrate, a public OAuth Client for Frappe Cloud's AI gateway with every scope
+# and no consent screen (crm.api.connector.ensure_gateway_client). The store's AI clients sign in through
+# its own MCP server; this one goes again on every migrate.
+GATEWAY_CLIENT = "mcp-gateway"
 # A deal is titled, listed first and searched by the person's name (lead_name, which crm.deals fills),
 # as a lead is; CRM's own Deal title is the organization, empty for a person. Kept on every migrate.
 DEAL_PROPERTIES = (
@@ -1206,6 +1210,7 @@ def ensure(backfill: bool = True) -> dict:
 		_as_administrator(ensure_deal_name_filter)
 		_as_administrator(ensure_follow_up_status)
 		_as_administrator(ensure_morning_digest_off)
+		_as_administrator(remove_gateway_client)
 		_as_administrator(take_over_lead_flags)
 		_as_administrator(ensure_contact_script)
 		_as_administrator(ensure_reply_scripts)
@@ -1622,6 +1627,26 @@ def ensure_morning_digest_off() -> bool:
 		frappe.clear_document_cache(FCRM_SETTINGS, FCRM_SETTINGS)
 	frappe.db.set_global(MORNING_DIGEST_FLAG, "1")
 	return changed
+
+
+def remove_gateway_client() -> bool:
+	"""CRM's OAuth Client for its AI gateway (:data:`GATEWAY_CLIENT`) gone, with any token or code issued
+	to it. Only the gateway's own client: one whose redirect points elsewhere is somebody's and stays.
+	Returns whether it removed one."""
+	redirect = frappe.db.get_value("OAuth Client", GATEWAY_CLIENT, "default_redirect_uri")
+	if not redirect:
+		return False
+	from crm.api.connector import is_gateway
+
+	if not is_gateway(redirect):
+		return False
+	for doctype in ("OAuth Bearer Token", "OAuth Authorization Code"):
+		frappe.db.delete(doctype, {"client": GATEWAY_CLIENT})
+	frappe.db.delete("OAuth Client Role", {"parent": GATEWAY_CLIENT, "parenttype": "OAuth Client"})
+	# Not delete_doc, which queues a dynamic-link sweep: nothing links to a client but the rows above.
+	frappe.db.delete("OAuth Client", {"name": GATEWAY_CLIENT})
+	frappe.clear_document_cache("OAuth Client", GATEWAY_CLIENT)
+	return True
 
 
 def ensure_follow_up_status() -> list[str]:
