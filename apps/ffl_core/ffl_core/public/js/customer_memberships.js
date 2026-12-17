@@ -74,7 +74,11 @@
 			const owed = m.overdue && m.unpaid_invoice ? __('Invoice {0}: {1} to pay', [esc(m.unpaid_invoice), format_currency(m.outstanding)]) : '';
 			const grace = m.status === 'Past Due' && m.grace_until ? __('Grace until {0}', [date(m.grace_until)]) : '';
 			const term = midTerm(m) && !m.cancel_at_term_end ? __('Term to {0}', [date(m.term_end)]) : '';
-			detail = [period, term, renew, grace, owed].filter(Boolean).join(' · ');
+			// The counter chose another term than the plan's when selling it.
+			const ownTerm = m.term_months !== m.plan_term_months
+				? (m.term_months ? __('{0}-month term', [m.term_months]) : __('No term')) : '';
+			const card = m.needs_card ? `<span class="text-warning">${esc(__('No saved card'))}</span>` : '';
+			detail = [period, ownTerm, term, renew, grace, card, owed].filter(Boolean).join(' · ');
 			if (m.overdue && !m.cancel_at_period_end) {
 				if (out.can_cancel && (m.can_retry || m.charge_waiting)) buttons += btn('retry', m.charge_waiting ? __('Look up card charge') : __('Retry card'));
 				if (!m.charge_waiting) buttons += btn('pay', __('Take payment'));
@@ -83,7 +87,7 @@
 				if (!m.cancel_at_period_end && !m.cancel_at_term_end && !(m.auto_renew && midTerm(m))) {
 					buttons += m.auto_renew ? btn('renew-off', __('Turn auto-renew off')) : btn('renew-on', __('Turn auto-renew on'));
 				}
-				if ((out.cards || []).length) buttons += btn('card', __('Change card'));
+				if ((out.cards || []).length) buttons += btn('card', m.needs_card ? __('Save card') : __('Change card'));
 				if (out.can_cancel) buttons += btn('cancel', __('Cancel'));
 			}
 		}
@@ -118,12 +122,22 @@
 		} catch (e) { refresh(); /* the server message already showed */ }
 	}
 
+	// One fee of a plan, as the plan card and the sell dialog show it: "+ $100.00 Registration fee, at sign-up".
+	function feeText(f, plan) {
+		const when = f.charge === 'Sign-up only' ? __('at sign-up')
+			: f.charge === 'Every term' ? (plan.term_months ? __('per {0}-month term', [plan.term_months]) : __('per year'))
+				: __(plan.billing_period === 'Yearly' ? 'per year' : 'per month');
+		return `+ ${format_currency(f.amount)} ${f.label}, ${when}`;
+	}
+
 	// No ctx.customer (the Memberships page): the dialog asks for the customer too.
 	function sell(ctx, plans) {
 		plans = plans || [];
-		const label = (p) => `${p.name} (${[`${format_currency(p.price)} ${perPeriod(p)}`, termNote(p)].filter(Boolean).join(', ')})`;
+		const fees = (p) => (p.fees || []).map((f) => ` ${feeText(f, p)}`).join('');
+		const label = (p) => `${p.name} (${[`${format_currency(p.price)} ${perPeriod(p)}${fees(p)}`, termNote(p)].filter(Boolean).join(', ')})`;
 		const byLabel = {};
 		plans.forEach((p) => { byLabel[label(p)] = p; });
+		const RENEW_NOTE = __('Charges the card on the terminal and saves it for the renewals. Untick to take cash or another tender.');
 		// A term longer than one billing period commits the member: auto-renew is then required.
 		const syncRenew = () => {
 			const p = byLabel[d.get_value('plan')];
@@ -132,6 +146,7 @@
 			const committed = (Number(d.get_value('term_months')) || 0) > months;
 			d.set_value('auto_renew', p.auto_renew_default || committed ? 1 : 0);
 			d.set_df_property('auto_renew', 'read_only', committed ? 1 : 0);
+			d.set_df_property('auto_renew', 'description', committed ? '' : RENEW_NOTE);
 		};
 		const d = new frappe.ui.Dialog({
 			title: __('Sell membership'),
@@ -141,16 +156,16 @@
 					onchange: () => {
 						const p = byLabel[d.get_value('plan')];
 						if (!p) return;
-						d.set_value('term_months', p.term_months || 0);
+						d.set_value('term_months', p.term_months || null);
 						d.set_df_property('term_months', 'hidden', p.billing_period === 'Whole term' ? 1 : 0);
 						syncRenew();
 					} },
-				{ fieldtype: 'Int', fieldname: 'term_months', label: __('Term (months)'), default: plans.length ? plans[0].term_months || 0 : 0,
+				{ fieldtype: 'Int', fieldname: 'term_months', label: __('Term (months)'), default: plans.length && plans[0].term_months ? plans[0].term_months : null,
 					hidden: plans.length && plans[0].billing_period === 'Whole term' ? 1 : 0, onchange: () => syncRenew() },
 				{ fieldtype: 'Check', fieldname: 'auto_renew', label: __('Auto-renew'),
 					default: plans.length && (plans[0].auto_renew_default || plans[0].committed) ? 1 : 0,
 					read_only: plans.length && plans[0].committed ? 1 : 0,
-					description: __('Charges the card on the terminal and saves it for the renewals. Untick to take cash or another tender.') },
+					description: plans.length && plans[0].committed ? '' : RENEW_NOTE },
 			],
 			primary_action_label: __('Continue'),
 			primary_action: async (v) => {
@@ -306,6 +321,6 @@
 	}
 
 	window.ffl = window.ffl || {};
-	window.ffl.memberships = { act, STATUS_COLOR };
+	window.ffl.memberships = { act, feeText, STATUS_COLOR };
 	frappe.ui.form.on('Customer', { refresh: render });
 })();

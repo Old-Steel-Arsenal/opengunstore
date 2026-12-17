@@ -20,6 +20,7 @@ if (typeof frappe !== 'undefined') {
 }
 
 const mshpEsc = (s) => frappe.utils.escape_html(s == null ? '' : String(s));
+const mshpFee = (f, plan) => window.ffl.memberships.feeText(f, plan);
 const mshpDate = (d) => (d ? frappe.datetime.str_to_user(d) : '');
 const mshpPill = (status) => {
 	const colors = (window.ffl && window.ffl.memberships && window.ffl.memberships.STATUS_COLOR) || {};
@@ -148,6 +149,7 @@ class MembershipsPage {
 			$g.append(`<div class="mshp-plan ${canEdit ? 'editable' : ''} ${p.active ? '' : 'off'}" ${canEdit ? `data-act="edit-plan" data-plan="${i}"` : ''}>
 				<div style="font-weight:600">${mshpEsc(p.name)}${p.active ? '' : ` <span class="indicator-pill gray">${mshpEsc(__('Off'))}</span>`}</div>
 				<div class="text-muted small">${format_currency(p.price)} / ${mshpEsc(period(p))}${mshpEsc(term(p))} · ${mshpEsc(grace(p))}</div>
+				${(p.fees || []).map((f) => `<div class="text-muted small">${mshpEsc(mshpFee(f, p))}</div>`).join('')}
 				${(p.benefits || []).map((b) => `<div class="small mshp-benefit">${mshpEsc(b)}</div>`).join('')}
 				<div style="margin-top:4px">${mshpEsc(p.members === 1 ? __('1 member') : __('{0} members', [p.members]))}</div></div>`);
 		});
@@ -227,7 +229,8 @@ class MembershipsPage {
 	}
 
 	// New plan: name, period and price; the rest folded under More options. Saving makes the
-	// plan's billed item (and the registration fee's, when there is a fee).
+	// plan's billed item (and the sign-up fee's, when there is one). A plan's fees are edited on
+	// the plan form (its Fees table).
 	planDialog(plan) {
 		const editing = !!plan;
 		const d = new frappe.ui.Dialog({
@@ -236,14 +239,14 @@ class MembershipsPage {
 				{ fieldtype: 'Data', fieldname: 'plan_name', label: __('Plan name'), reqd: 1, read_only: editing ? 1 : 0, default: editing ? plan.name : '' },
 				{ fieldtype: 'Select', fieldname: 'billing_period', label: __('Billed'), reqd: 1, options: 'Monthly\nYearly\nWhole term',
 					default: editing ? plan.billing_period : 'Monthly', read_only: editing && plan.members ? 1 : 0 },
-				{ fieldtype: 'Int', fieldname: 'term_months', label: __('Term (months)'), default: editing ? plan.term_months : 0,
+				{ fieldtype: 'Int', fieldname: 'term_months', label: __('Term (months)'), default: editing && plan.term_months ? plan.term_months : null,
 					read_only: editing && plan.members ? 1 : 0 },
 				{ fieldtype: 'Currency', fieldname: 'price', label: __('Price per period'), reqd: 1, default: editing ? plan.price : null },
 				...(editing ? [{ fieldtype: 'Check', fieldname: 'active', label: __('On sale'), default: plan.active,
 					description: __('Off: no new sign-ups. Current members stay as they are.') }] : []),
 				{ fieldtype: 'Section Break', label: __('More options'), collapsible: 1 },
-				{ fieldtype: 'Currency', fieldname: 'registration_fee', label: __('Registration fee'), default: editing ? plan.registration_fee : 0,
-					description: __('Charged once, on the first invoice.') },
+				...(editing ? [] : [{ fieldtype: 'Currency', fieldname: 'signup_fee', label: __('Sign-up fee'), default: 0,
+					description: __('Charged once, on the first invoice.') }]),
 				{ fieldtype: 'Check', fieldname: 'auto_renew_default', label: __('Auto-renew by default'), default: editing ? plan.auto_renew_default : 1 },
 				{ fieldtype: 'Check', fieldname: 'grace_enabled', label: __('Grace period when a renewal is declined'), default: editing ? plan.grace_enabled : 0 },
 				{ fieldtype: 'Int', fieldname: 'grace_days', label: __('Grace days'), depends_on: 'grace_enabled', default: editing ? plan.grace_days : 7 },
@@ -252,11 +255,11 @@ class MembershipsPage {
 					description: __('Signed on the tablet for each new membership.') },
 				{ fieldtype: 'Small Text', fieldname: 'description', label: __('Description'), default: editing ? plan.description : '' },
 				{ fieldtype: 'HTML', fieldname: 'tax_note', options: `<p class="text-muted small">${mshpEsc(__('Tax-exempt plan? Set an exempt tax template on the plan\'s item after saving.'))}</p>` },
-				...(editing ? [{ fieldtype: 'HTML', fieldname: 'benefits_link', options: `<p class="small"><a href="/app/membership-plan/${encodeURIComponent(plan.name)}">${mshpEsc(__('Member prices: set them on the plan form'))}</a></p>` }] : []),
+				...(editing ? [{ fieldtype: 'HTML', fieldname: 'benefits_link', options: `${(plan.fees || []).map((f) => `<div class="small">${mshpEsc(mshpFee(f, plan))}</div>`).join('')}<p class="small"><a href="/app/membership-plan/${encodeURIComponent(plan.name)}">${mshpEsc(__('Fees and member prices: set them on the plan form'))}</a></p>` }] : []),
 			],
 			primary_action_label: editing ? __('Save') : __('Create plan'),
 			primary_action: async (v) => {
-				const fields = { billing_period: v.billing_period, term_months: v.term_months || 0, price: v.price, registration_fee: v.registration_fee || 0,
+				const fields = { billing_period: v.billing_period, term_months: v.term_months || 0, price: v.price,
 					auto_renew_default: v.auto_renew_default ? 1 : 0, grace_enabled: v.grace_enabled ? 1 : 0,
 					grace_days: v.grace_enabled ? v.grace_days : 0, terms_template: v.terms_template || null, description: v.description || null };
 				try {
@@ -264,7 +267,8 @@ class MembershipsPage {
 						fields.active = v.active ? 1 : 0;
 						await frappe.xcall('frappe.client.set_value', { doctype: 'Membership Plan', name: plan.name, fieldname: fields });
 					} else {
-						await frappe.xcall('frappe.client.insert', { doc: Object.assign({ doctype: 'Membership Plan', plan_name: v.plan_name, active: 1 }, fields) });
+						const fees = v.signup_fee > 0 ? [{ charge: 'Sign-up only', amount: v.signup_fee }] : [];
+						await frappe.xcall('frappe.client.insert', { doc: Object.assign({ doctype: 'Membership Plan', plan_name: v.plan_name, active: 1, fees }, fields) });
 					}
 				} catch (e) { return; /* the server message already showed; the dialog stays open */ }
 				d.hide();

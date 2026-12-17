@@ -37,5 +37,23 @@ out="$(docker run --rm $PLATFORM -v "$NGX/frappe.conf.template:/templates/nginx/
 grep -q NGINX_T_OK <<<"$out" && ok "nginx -t" || bad "nginx -t failed: $out"
 grep -qx 1 <<<"$out" && ok "BACKEND substituted into the variable" || bad "BACKEND not substituted: $out"
 
+echo "== behind the host's TLS proxy, a browser's https socket.io request gets through"
+# The frontend's own TRUST_UPSTREAM_FORWARDED_PROTO, from compose.frontend.yaml. Off, nginx takes the
+# request for http and answers the browser's https Origin with 403: realtime never connects.
+trust="$(sed -n 's/^ *TRUST_UPSTREAM_FORWARDED_PROTO: *"\{0,1\}\([a-z]*\)"\{0,1\}$/\1/p' "$HERE/../compose.frontend.yaml")"
+codes="$(docker run --rm $PLATFORM -v "$NGX/frappe.conf.template:/templates/nginx/frappe.conf.template:ro" \
+	-e BACKEND=127.0.0.1:1 -e SOCKETIO=127.0.0.1:1 -e FRAPPE_SITE_NAME_HEADER=pos.example.com \
+	-e TRUST_UPSTREAM_FORWARDED_PROTO="$trust" \
+	--entrypoint bash "$IMAGE" -c 'sed "s/^exec nginx .*/nginx/" /usr/local/bin/nginx-entrypoint.sh > /tmp/e.sh && bash /tmp/e.sh >/dev/null 2>&1 && sleep 1
+		port=$(sed -n "s/^[[:space:]]*listen \([0-9]*\);/\1/p" /etc/nginx/conf.d/frappe.conf | head -1)
+		for o in https://pos.example.com https://evil.example.com; do
+			curl -s -o /dev/null -w "%{http_code} " -X POST -H "Host: pos.example.com" -H "X-Forwarded-Proto: https" \
+				-H "Origin: $o" "http://127.0.0.1:$port/socket.io/?EIO=4&transport=polling"
+		done' 2>&1)" || true
+read -r own other <<<"$codes"
+[ "$trust" = on ] && ok "compose.frontend.yaml trusts the proxy's X-Forwarded-Proto" || bad "compose.frontend.yaml: TRUST_UPSTREAM_FORWARDED_PROTO is '$trust', not on"
+[ -n "$own" ] && [ "$own" != 403 ] && ok "same-site https Origin passes ($own: no websocket here)" || bad "same-site https Origin refused: '$codes'"
+[ "$other" = 403 ] && ok "another site's Origin is still refused" || bad "another site's Origin not refused: '$codes'"
+
 echo; echo "passed $pass, failed $fail"
 [ "$fail" = 0 ]

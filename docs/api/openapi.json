@@ -3256,13 +3256,12 @@
             "type": "string",
             "description": "Description"
           },
-          "registration_item": {
-            "type": "string",
-            "description": "Registration Item (Link: Item)"
-          },
-          "registration_fee": {
-            "type": "number",
-            "description": "Registration Fee"
+          "fees": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Membership_Plan_Fee"
+            },
+            "description": "Fees"
           },
           "auto_renew_default": {
             "type": "integer",
@@ -3343,7 +3342,25 @@
           },
           "uses_per_day": {
             "type": "integer",
-            "description": "Daily Limit per Member (0 = None)"
+            "description": "Uses per Member (0 = No Limit)"
+          },
+          "uses_period": {
+            "type": "string",
+            "enum": [
+              "Day",
+              "Week",
+              "Month",
+              "Membership period"
+            ],
+            "description": "Uses Counted per"
+          },
+          "for_guests": {
+            "type": "integer",
+            "enum": [
+              0,
+              1
+            ],
+            "description": "For the Member's Guests"
           },
           "days": {
             "type": "string",
@@ -3357,6 +3374,37 @@
         "required": [
           "applies_to",
           "benefit_type"
+        ]
+      },
+      "Membership_Plan_Fee": {
+        "type": "object",
+        "description": "Custom DocType (ffl_core); CRUD via /api/resource/Membership%20Plan%20Fee — see docs/api/frappe-rest.md.",
+        "properties": {
+          "label": {
+            "type": "string",
+            "description": "Label"
+          },
+          "charge": {
+            "type": "string",
+            "enum": [
+              "Sign-up only",
+              "Every billing period",
+              "Every term"
+            ],
+            "description": "Charged"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Amount"
+          },
+          "item": {
+            "type": "string",
+            "description": "Item (Link: Item)"
+          }
+        },
+        "required": [
+          "charge",
+          "amount"
         ]
       },
       "Membership_Settings": {
@@ -17105,7 +17153,7 @@
           "ffl_core"
         ],
         "summary": "Open a draft register ticket (POS Invoice) on the open POS shift.",
-        "description": "A rate under the line's list price needs a manager's approval while the store requires one,\nas at the register: a manager signed in approves their own; anyone else sends the token a\nmanager's approval gave for this ticket. A rate past the item's Max Discount is refused. The\ncustomer's member price, worked out here, is the system's and asks nothing; a typed rate under\nit asks like any other.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/pos_ticket.py:123`",
+        "description": "A rate under the line's list price needs a manager's approval while the store requires one,\nas at the register: a manager signed in approves their own; anyone else sends the token a\nmanager's approval gave for this ticket. A rate past the item's Max Discount is refused. The\ncustomer's member price, worked out here, is the system's and asks nothing; a typed rate under\nit asks like any other.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/pos_ticket.py:133`",
         "operationId": "ffl_core.api.pos_ticket.open_ticket",
         "responses": {
           "200": {
@@ -21089,6 +21137,228 @@
         }
       }
     },
+    "/api/method/ffl_core.item_member_prices.delete_member_price": {
+      "post": {
+        "tags": [
+          "ffl_core"
+        ],
+        "summary": "Remove a member price for an Item or an Item Group (the plan's benefit row that names it).",
+        "description": "**Auth (derived from code):** Roles: Sales Manager / System Manager\n\n**Permissions:** Sales Manager or System Manager, with write permission on the Membership Plan. Only a row naming this Item / Item Group is removed here.\n\nSource: `apps/ffl_core/ffl_core/item_member_prices.py:202`",
+        "operationId": "ffl_core.item_member_prices.delete_member_price",
+        "responses": {
+          "200": {
+            "description": "get_member_prices' answer for the form.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/FrappeError"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "doctype": {
+                    "type": "string",
+                    "description": "\"Item\" or \"Item Group\"."
+                  },
+                  "name": {
+                    "type": "string",
+                    "description": "The Item code or the Item Group name."
+                  },
+                  "plan": {
+                    "type": "string",
+                    "description": "The Membership Plan."
+                  },
+                  "benefit": {
+                    "type": "string",
+                    "description": "The benefit row."
+                  }
+                },
+                "required": [
+                  "doctype",
+                  "name",
+                  "plan",
+                  "benefit"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/method/ffl_core.item_member_prices.get_member_prices": {
+      "post": {
+        "tags": [
+          "ffl_core"
+        ],
+        "summary": "The member prices that reach an Item or an Item Group, for the form's Member prices section.",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager / Accounts User / Accounts Manager\n\nSource: `apps/ffl_core/ffl_core/item_member_prices.py:105`",
+        "operationId": "ffl_core.item_member_prices.get_member_prices",
+        "responses": {
+          "200": {
+            "description": "{\"rows\": [{\"name\", \"plan\", \"plan_name\", \"active\", \"applies_to\", \"item\", \"item_group\", \"price_list\", \"benefit_type\", \"value\", \"uses_per_day\", \"uses_period\", \"for_guests\", \"days\", \"label\", \"source\" (\"Direct\", \"Item Group\" or \"Price List\"), \"via\" (that group or price list, else null), \"editable\", \"member_price\" (Item only: one stock unit today, its day rule aside; null without a price)}], \"plans\": active plans [{\"name\", \"plan_name\"}] the form can add a row to, \"can_edit\", \"list_rate\" (Item: the regular price today), \"per_gun\" (Item: a gun priced one by one, which only takes rows naming its Item), \"never\" (Item: never member-priced, nothing to show)}.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/FrappeError"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "doctype": {
+                    "type": "string",
+                    "description": "\"Item\" or \"Item Group\"."
+                  },
+                  "name": {
+                    "type": "string",
+                    "description": "The Item code or the Item Group name."
+                  }
+                },
+                "required": [
+                  "doctype",
+                  "name"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/method/ffl_core.item_member_prices.save_member_price": {
+      "post": {
+        "tags": [
+          "ffl_core"
+        ],
+        "summary": "Add or change a member price for an Item or an Item Group.",
+        "description": "The price is a benefit row naming the record on the plan, saved through the plan, so its checks\nand warnings run.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\n**Permissions:** Sales Manager or System Manager, with write permission on the Membership Plan. Only a row naming this Item / Item Group is changed here.\n\nSource: `apps/ffl_core/ffl_core/item_member_prices.py:153`",
+        "operationId": "ffl_core.item_member_prices.save_member_price",
+        "responses": {
+          "200": {
+            "description": "get_member_prices' answer for the form.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/FrappeError"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "doctype": {
+                    "type": "string",
+                    "description": "\"Item\" or \"Item Group\"."
+                  },
+                  "name": {
+                    "type": "string",
+                    "description": "The Item code or the Item Group name."
+                  },
+                  "plan": {
+                    "type": "string",
+                    "description": "The Membership Plan."
+                  },
+                  "benefit_type": {
+                    "type": "string",
+                    "description": "\"Percent off\", \"Amount off\" or \"Fixed price\"."
+                  },
+                  "value": {
+                    "type": "number",
+                    "description": "The percentage, the amount off or the price, per stock unit."
+                  },
+                  "uses_per_day": {
+                    "type": "integer",
+                    "description": "Stock units a member gets it for in each period (0 = no limit).",
+                    "default": 0
+                  },
+                  "days": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "Only on these days (\"Sat, Sun\"); blank = every day."
+                  },
+                  "label": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "The reason shown on the sale; blank = the plan's default (\"Member 10% (Basic)\")."
+                  },
+                  "benefit": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "The row to change; blank = add a row."
+                  },
+                  "uses_period": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "What the limit counts per: \"Day\" (blank), \"Week\", \"Month\" or \"Membership period\"."
+                  },
+                  "for_guests": {
+                    "type": "integer",
+                    "description": "1 = a guest pass: prices the guests a member brings, counted for the member.",
+                    "default": 0
+                  }
+                },
+                "required": [
+                  "doctype",
+                  "name",
+                  "plan",
+                  "benefit_type",
+                  "value"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/method/ffl_core.item_options.create_item_with_options": {
       "post": {
         "tags": [
@@ -21594,7 +21864,7 @@
           "ffl_core"
         ],
         "summary": "Cancel a membership. By default it runs to the end of what it is paid for and is not renewed;",
-        "description": "a membership committed to a term (a year billed monthly) runs, and keeps being charged, to its\nterm end. Ending it sooner is the manager's choice: ``when`` = period_end stops charging after\nthe period already paid, now ends it today: the current invoice's deferred lines get today as\ntheir service stop date, so what is still deferred becomes income today. The invoice itself is\nnever cancelled; a refund is a credit note. Nothing is charged for ending a term early.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:744`",
+        "description": "a membership committed to a term (a year billed monthly) runs, and keeps being charged, to its\nterm end. Ending it sooner is the manager's choice: ``when`` = period_end stops charging after\nthe period already paid, now ends it today: the current invoice's deferred lines get today as\ntheir service stop date, so what is still deferred becomes income today. The invoice itself is\nnever cancelled; a refund is a credit note. Nothing is charged for ending a term early.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:807`",
         "operationId": "ffl_core.membership.cancel_membership",
         "responses": {
           "200": {
@@ -21658,7 +21928,7 @@
           "ffl_core"
         ],
         "summary": "Charge a membership's renewals to another of the customer's cards saved for recurring",
-        "description": "charges.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:718`",
+        "description": "charges.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:781`",
         "operationId": "ffl_core.membership.change_card",
         "responses": {
           "200": {
@@ -21711,7 +21981,7 @@
           "ffl_core"
         ],
         "summary": "Drop a Pending membership the customer did not pay for. Its unpaid invoice is cancelled —",
-        "description": "refused once any payment or card charge touched it.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:834`",
+        "description": "refused once any payment or card charge touched it.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:897`",
         "operationId": "ffl_core.membership.discard_membership",
         "responses": {
           "200": {
@@ -21764,11 +22034,11 @@
           "ffl_core"
         ],
         "summary": "A customer's memberships and the plans on sale, for the Customer form's Memberships panel.",
-        "description": "A membership whose invoice has since been paid another way is settled here.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager / Accounts User / Accounts Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:591`",
+        "description": "A membership whose invoice has since been paid another way is settled here.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager / Accounts User / Accounts Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:653`",
         "operationId": "ffl_core.membership.get_memberships",
         "responses": {
           "200": {
-            "description": "{plans: [{name, price, billing_period, term_months, committed, registration_fee, auto_renew_default, terms_template}], memberships: [panel rows, live first; a row says whether its renewal is overdue, can be retried on the card, or has a card charge waiting], cards: the customer's active recurring-use saved cards [{name, card_summary}], can_cancel: whether the caller may cancel}.",
+            "description": "{plans: [{name, price, billing_period, term_months, committed, fees: [{label, amount, charge}], auto_renew_default, terms_template}], memberships: [panel rows, live first; a row says whether its renewal is overdue, can be retried on the card, or has a card charge waiting], cards: the customer's active recurring-use saved cards [{name, card_summary}], can_cancel: whether the caller may cancel}.",
             "content": {
               "application/json": {
                 "schema": {
@@ -21812,7 +22082,7 @@
           "ffl_core"
         ],
         "summary": "Build and submit the Pending membership's first Sales Invoice (or hand back the unpaid one",
-        "description": "already made), after the plan's terms are signed. The counter takes payment against it.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:354`",
+        "description": "already made), after the plan's terms are signed. The counter takes payment against it.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:408`",
         "operationId": "ffl_core.membership.invoice_membership",
         "responses": {
           "200": {
@@ -21860,11 +22130,11 @@
           "ffl_core"
         ],
         "summary": "The overdue renewal's invoice (the open one, else a new one for the next period from the",
-        "description": "original due date), for the counter to take payment by any tender. Paid: Active again.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:1333`",
+        "description": "original due date), for the counter to take payment by any tender. Paid: Active again.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:1396`",
         "operationId": "ffl_core.membership.invoice_renewal",
         "responses": {
           "200": {
-            "description": "{sales_invoice, outstanding, customer, auto_renew: 0 (no card charge from this flow)}.",
+            "description": "{sales_invoice, outstanding, customer, auto_renew: 1 only for a commitment with no card to charge (the counter then charges the terminal and saves the card), else 0}.",
             "content": {
               "application/json": {
                 "schema": {
@@ -21908,7 +22178,7 @@
           "ffl_core"
         ],
         "summary": "Memberships a manager should look at: Past Due, Suspended, a renewal charge the gateway never",
-        "description": "confirmed, a renewal the job could not charge, and sign-ups still unpaid after a few days.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:1383`",
+        "description": "confirmed, a renewal the job could not charge, and sign-ups still unpaid after a few days.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:1447`",
         "operationId": "ffl_core.membership.needs_attention",
         "responses": {
           "200": {
@@ -21938,7 +22208,7 @@
           "ffl_core"
         ],
         "summary": "One page of the Memberships page's member list, by customer name.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager / Accounts User / Accounts Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:1588`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager / Accounts User / Accounts Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:1668`",
         "operationId": "ffl_core.membership.page_members",
         "responses": {
           "200": {
@@ -22005,11 +22275,11 @@
           "ffl_core"
         ],
         "summary": "Everything the Memberships page shows above the member list, in one round trip.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager / Accounts User / Accounts Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:1541`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager / Accounts User / Accounts Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:1617`",
         "operationId": "ffl_core.membership.page_overview",
         "responses": {
           "200": {
-            "description": "{plans: [{name, active, billing_period, term_months, price, registration_fee, auto_renew_default, grace_enabled, grace_days, terms_template, description, members, benefits: one line per member benefit}], totals: {active, monthly, renewing_soon, attention}, attention: the Needs attention answer (managers only, else null), can_manage: may act on memberships, can_edit_plans: may create and change plans}. ``monthly`` is what the Active and Past Due members bill per month (a yearly price counts a twelfth, a Whole term price its months); ``renewing_soon`` counts auto-renewing Active members charged in the next 7 days.",
+            "description": "{plans: [{name, active, billing_period, term_months, committed, price, fees: [{label, amount, charge}], auto_renew_default, grace_enabled, grace_days, terms_template, description, members, benefits: one line per member benefit}], totals: {active, monthly, renewing_soon, attention}, attention: the Needs attention answer (managers only, else null), can_manage: may act on memberships, can_edit_plans: may create and change plans}. ``monthly`` is what the Active and Past Due members bill per month (a yearly price counts a twelfth, a Whole term price its months); ``renewing_soon`` counts auto-renewing Active members charged in the next 7 days.",
             "content": {
               "application/json": {
                 "schema": {
@@ -22035,7 +22305,7 @@
           "ffl_core"
         ],
         "summary": "Charge a membership's saved card now for its overdue renewal (Past Due, Suspended, or Active",
-        "description": "past its period end). Paid: Active again, the new period starting at the original due date. A\ncard charge still waiting for the gateway's answer is looked up, never sent again.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:1304`",
+        "description": "past its period end). Paid: Active again, the new period starting at the original due date. A\ncard charge still waiting for the gateway's answer is looked up, never sent again.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:1367`",
         "operationId": "ffl_core.membership.retry_renewal",
         "responses": {
           "200": {
@@ -22083,7 +22353,7 @@
           "ffl_core"
         ],
         "summary": "Turn a membership's auto-renew on or off. On needs a card saved for recurring charges",
-        "description": "(the membership's own, else the customer's default one); a membership ending at period end\nis a manager's cancellation and stays off.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:664`",
+        "description": "(the membership's own, else the customer's default one); a membership ending at period end\nis a manager's cancellation and stays off.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:727`",
         "operationId": "ffl_core.membership.set_auto_renew",
         "responses": {
           "200": {
@@ -22135,7 +22405,7 @@
           "ffl_core"
         ],
         "summary": "Start selling a membership: the customer's Pending membership of the plan (a Pending one",
-        "description": "already there is picked up again, with the new auto-renew choice).\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:280`",
+        "description": "already there is picked up again, with the new auto-renew choice).\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:334`",
         "operationId": "ffl_core.membership.start_membership",
         "responses": {
           "200": {
@@ -22194,11 +22464,11 @@
           "ffl_core"
         ],
         "summary": "The member prices a save would give a register sale, for the screen to show at once.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership_benefits.py:989`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership_benefits.py:1103`",
         "operationId": "ffl_core.membership_benefits.preview",
         "responses": {
           "200": {
-            "description": "{\"rows\": {line name: {\"rate\", \"price_list_rate\", \"discount_percentage\", \"discount_amount\", \"ffl_member_benefit\", \"ffl_membership\", \"ffl_benefit_customer\", \"ffl_member_rate\", \"ffl_discount_reason\"}}, \"notices\": [str]}. The save works it out again; nothing is stored.",
+            "description": "{\"rows\": {line name: {\"rate\", \"price_list_rate\", \"discount_percentage\", \"discount_amount\", \"ffl_member_benefit\", \"ffl_membership\", \"ffl_benefit_customer\", \"ffl_member_rate\", \"ffl_discount_reason\", \"ffl_benefit_guest\"}}, \"notices\": [str]}. The save works it out again; nothing is stored.",
             "content": {
               "application/json": {
                 "schema": {

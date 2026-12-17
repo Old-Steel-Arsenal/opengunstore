@@ -153,7 +153,8 @@ class Committed(_Base):
 		self.assertIn("next charge cannot go through", doc.last_charge_status)
 		with _on("2026-12-01"):
 			row = next(r for r in ms.get_memberships(self.customer)["memberships"] if r["name"] == m)
-		self.assertEqual((row["committed"], row["next_charge_date"]), (True, date(2026, 12, 15)))
+		self.assertEqual((row["committed"], row["next_charge_date"], row["needs_card"]), (True, date(2026, 12, 15), True))
+		self.assertTrue(next(p for p in ms.page_overview()["plans"] if p.name == self.year_monthly.name).committed)
 		with _on("2026-12-15"):
 			self.assertEqual(ms.renew_memberships().get(ms.NO_CARD), 1)   # charged as agreed: no card shows it
 
@@ -198,6 +199,7 @@ class Committed(_Base):
 		self._to_last_period(m)
 		with _on("2027-11-15"):
 			inv = ms.invoice_renewal(m)
+		self.assertEqual(inv["auto_renew"], 1)                # no card yet: the counter saves one with this payment
 		_pay(inv["sales_invoice"])
 		doc = frappe.get_doc(ms.DOCTYPE, m)
 		self.assertEqual((getdate(doc.current_period_start), getdate(doc.term_start), getdate(doc.term_end)),
