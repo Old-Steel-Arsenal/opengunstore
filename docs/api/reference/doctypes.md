@@ -967,7 +967,7 @@ app: `ffl_core` · module: FFL Core · child table
 |---|---|---|---|---|
 | `customer` | Link | Customer | ✓ | Customer |
 | `customer_name` | Data | Customer Name |  |  |
-| `relationship` | Data | Relationship |  |  |
+| `relationship` | Select | Relationship |  | , Spouse, Child, Parent, Sibling, Guest, Other |
 | `added_on` | Date | Added On |  |  |
 | `added_by` | Link | Added By |  | User |
 

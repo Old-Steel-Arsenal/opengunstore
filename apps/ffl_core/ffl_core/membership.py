@@ -63,6 +63,7 @@ from frappe.utils import (add_days, add_months, add_to_date, cint, escape_html, 
 
 from ffl_core.price_approval import mark_system_priced
 from ffl_core.roles import COUNTER_ROLES, CUSTOMER_MANAGER_ROLES
+from ffl_core.setup.customer_profile import RELATIONSHIPS
 from ffl_core.utils import commit, single_flag, single_raw
 
 DOCTYPE = "Membership"
@@ -520,7 +521,7 @@ def _row(doc) -> dict:
 	places = member_places(doc, plan.max_members)
 	return {"members": [{"customer": r.customer, "customer_name": r.customer_name or r.customer,
 			"relationship": r.relationship, "added_on": r.added_on} for r in doc.get("members") or []],
-		"max_members": cint(plan.max_members) or 1, "places_left": max(0, places - len(doc.get("members") or [])),
+		"max_members": cint(plan.max_members) or 1, "people": people_on(doc), "places_left": max(0, places - len(doc.get("members") or [])),
 		"can_add_member": doc.status in LIVE and places > len(doc.get("members") or []),
 		"grace_until": doc.grace_until, "overdue": overdue, "can_retry": overdue
 		and not cint(doc.cancel_at_period_end) and _chargeable(doc),
@@ -554,7 +555,8 @@ def get_memberships(customer: str) -> dict:
 	    overdue, can be retried on the card, or has a card charge waiting], cards: the customer's active
 	    recurring-use saved cards [{name, card_summary}], can_cancel: whether the caller may
 	    cancel}. A row also lists its ``members`` [{customer, customer_name, relationship,
-	    added_on}], ``max_members``, ``places_left`` and ``can_add_member``. ``shared``: the
+	    added_on}], ``max_members``, ``people`` (who shares it now, the holder included unless a
+	    company), ``places_left`` and ``can_add_member``. ``relationships``: the Relationship choices. ``shared``: the
 	    memberships the customer is a member of [{name, plan, status, holder, holder_name,
 	    current_period_end, gives_benefits}]; ``family``: the customer's family (Family Of), offered
 	    first when adding a member [{name, customer_name, relationship}].
@@ -580,6 +582,7 @@ def get_memberships(customer: str) -> dict:
 		"parenttype": DOCTYPE, "parentfield": "members"}, pluck="parent", order_by="creation desc")]
 	return {"plans": plans, "memberships": rows, "shared": [r for r in shared if r], "cards": cards,
 		"family": _family(customer) if any(r["can_add_member"] for r in rows) else [],
+		"relationships": list(RELATIONSHIPS),
 		"can_cancel": bool(set(frappe.get_roles()) & set(CUSTOMER_MANAGER_ROLES))}
 
 
@@ -611,6 +614,23 @@ def member_places(doc, max_members=None) -> int:
 	people = max(1, cint(max_members) or 1)
 	company = frappe.db.get_value("Customer", doc.customer, "customer_type") == "Company"
 	return people if company and people > 1 else people - 1
+
+
+def people_on(doc, members: int | None = None) -> int:
+	"""How many people share *doc*, counted as People per Membership counts them: the members, plus
+	the holder unless the holder is a company."""
+	if members is None:
+		members = len(doc.get("members") or [])
+	company = frappe.db.get_value("Customer", doc.customer, "customer_type") == "Company"
+	return members + (0 if company else 1)
+
+
+def _refuse_full(doc) -> None:
+	people = cint(frappe.db.get_value(PLAN, doc.plan, "max_members")) or 1
+	if people <= 1:
+		frappe.throw(_("{0} is for one person.").format(escape_html(doc.plan)), title=_("Membership members"))
+	frappe.throw(_("No place left: {0} is for {1} people.").format(escape_html(doc.plan), people),
+		title=_("Membership members"))
 
 
 def memberships_of(customer: str, statuses=None) -> list[str]:
@@ -692,10 +712,7 @@ def validate_members(doc) -> None:
 	before = doc.get_doc_before_save() if not doc.is_new() else None
 	had = {r.customer for r in (before.get("members") or [])} if before else set()
 	if seen - had and len(seen) > member_places(doc):
-		people = cint(frappe.db.get_value(PLAN, doc.plan, "max_members")) or 1
-		frappe.throw(_("{0} is for {1} people at most, the holder included: no place is left.").format(
-			escape_html(doc.plan), people) if people > 1 else _("{0} is for one person: it has no members.").format(
-			escape_html(doc.plan)), title=_("Membership members"))
+		_refuse_full(doc)
 
 
 @frappe.whitelist(methods=["POST"])
@@ -707,7 +724,8 @@ def add_member(membership: str, customer: str, relationship: str | None = None) 
 	Args:
 	    membership: Membership name (Pending, Active, Past Due or Suspended).
 	    customer: The person to add (a Customer, not a company, not the walk-in customer).
-	    relationship: How they are related to the holder (Spouse, Child, Employee...); optional.
+	    relationship: How they are related to the holder: Spouse, Child, Parent, Sibling, Guest or
+	        Other (the Customer form's Family choices); optional.
 
 	Returns:
 	    The membership's panel row.
@@ -734,10 +752,7 @@ def add_member(membership: str, customer: str, relationship: str | None = None) 
 	if person.name in current:
 		return _row(doc)
 	if len(current) >= member_places(doc):
-		people = cint(frappe.db.get_value(PLAN, doc.plan, "max_members")) or 1
-		frappe.throw(_("{0} is for {1} people at most, the holder included: no place is left.").format(
-			escape_html(doc.plan), people) if people > 1 else _("{0} is for one person: it has no members.").format(
-			escape_html(doc.plan)), title=_("Membership members"))
+		_refuse_full(doc)
 	held = frappe.db.get_value(DOCTYPE, {"customer": person.name, "plan": doc.plan, "status": ("in", LIVE)}, "name")
 	if held:
 		frappe.throw(_("{0} has their own {1} membership ({2}).").format(
@@ -747,8 +762,11 @@ def add_member(membership: str, customer: str, relationship: str | None = None) 
 		frappe.throw(_("{0} is already a member of {1}'s {2} membership ({3}).").format(
 			escape_html(person.customer_name or person.name), escape_html(shared.holder_name or shared.holder),
 			escape_html(doc.plan), shared.name), title=_("Already a member"))
+	relationship = (relationship or "").strip() or None
+	if relationship and relationship not in RELATIONSHIPS:
+		frappe.throw(_("Relationship: pick one of {0}.").format(", ".join(RELATIONSHIPS)))
 	doc.append("members", {"customer": person.name, "customer_name": person.customer_name,
-		"relationship": (relationship or "").strip()[:140] or None, "added_on": nowdate(),
+		"relationship": relationship, "added_on": nowdate(),
 		"added_by": frappe.session.user})
 	_save(doc)
 	return _row(doc)

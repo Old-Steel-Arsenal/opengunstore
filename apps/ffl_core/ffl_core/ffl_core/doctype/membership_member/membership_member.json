@@ -39,10 +39,11 @@
   },
   {
    "fieldname": "relationship",
-   "fieldtype": "Data",
+   "fieldtype": "Select",
    "label": "Relationship",
    "read_only": 1,
-   "in_list_view": 1
+   "in_list_view": 1,
+   "options": "\nSpouse\nChild\nParent\nSibling\nGuest\nOther"
   },
   {
    "fieldname": "column_break_a",

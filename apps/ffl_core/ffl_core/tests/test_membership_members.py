@@ -119,7 +119,7 @@ class Places(_Base):
 		self.assertEqual((row["places_left"], row["can_add_member"]), (0, False))
 		with self.assertRaises(frappe.ValidationError) as ctx:
 			ms.add_member(self.membership, c)
-		self.assertIn("3 people at most", str(ctx.exception))
+		self.assertIn("is for 3 people", str(ctx.exception))
 		ms.remove_member(self.membership, a)
 		self.assertEqual(ms.add_member(self.membership, c)["places_left"], 0, "a removed member's place is free")
 
@@ -149,7 +149,7 @@ class Places(_Base):
 		plan.max_members = 2
 		with self.assertRaises(frappe.ValidationError) as ctx:
 			plan.save(ignore_permissions=True)
-		self.assertIn(self.membership, str(ctx.exception))
+		self.assertIn(f"{self.membership} has 3 people", str(ctx.exception))
 		plan.reload()
 		plan.max_members = 5
 		plan.save(ignore_permissions=True)
@@ -208,7 +208,10 @@ class Panel(_Base):
 		self.assertEqual([f["name"] for f in out["family"]], [spouse])
 		ms.add_member(self.membership, kid, "Child")
 		row = ms.get_memberships(self.holder)["memberships"][0]
-		self.assertEqual((row["max_members"], row["places_left"], row["members"][0]["relationship"]), (3, 1, "Child"))
+		self.assertEqual((row["max_members"], row["people"], row["places_left"], row["members"][0]["relationship"]),
+			(3, 2, 1, "Child"))
+		with self.assertRaises(frappe.ValidationError):
+			ms.add_member(self.membership, gw._customer().name, "Cousin")
 		shared = ms.get_memberships(kid)
 		self.assertEqual(shared["memberships"], [])
 		self.assertEqual([(s["name"], s["holder"], s["gives_benefits"]) for s in shared["shared"]],

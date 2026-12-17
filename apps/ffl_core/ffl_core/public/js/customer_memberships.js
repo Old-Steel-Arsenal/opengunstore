@@ -89,20 +89,24 @@
 			<td class="text-right" style="white-space:nowrap">${buttons}</td></tr>`;
 	}
 
-	// Members of a family or group membership, under its row: each with Remove, then Add member.
+	// Members of a family or group membership, under its row: each linked, with Remove, then Add member.
 	function membersHtml(m) {
 		if (!(m.max_members > 1) || !['Pending', 'Active', 'Past Due', 'Suspended'].includes(m.status)) return '';
-		const people = (m.members || []).map((p) => `<span style="margin-right:10px">${esc(p.customer_name)}${p.relationship ? ` <span class="text-muted">(${esc(p.relationship)})</span>` : ''}`
-			+ ` <a href="#" class="text-muted" data-act="remove-member" data-name="${esc(m.name)}" data-member="${esc(p.customer)}" title="${esc(__('Remove'))}">×</a></span>`).join('');
+		const people = (m.members || []).map((p) => `<span style="margin-right:12px;white-space:nowrap">`
+			+ `<a href="/app/customer/${encodeURIComponent(p.customer)}">${esc(p.customer_name)}</a>`
+			+ `${p.relationship ? ` <span class="text-muted">(${esc(__(p.relationship))})</span>` : ''}`
+			+ ` <button class="btn btn-xs btn-default" data-act="remove-member" data-name="${esc(m.name)}" data-member="${esc(p.customer)}"`
+			+ ` aria-label="${esc(__('Remove {0}', [p.customer_name]))}">${esc(__('Remove'))}</button></span>`).join('');
 		const add = m.can_add_member ? `<button class="btn btn-xs btn-default" data-act="add-member" data-name="${esc(m.name)}">${esc(__('Add member'))}</button>` : '';
-		return `<tr class="ffl-membership-members"><td class="text-muted small">${esc(__('Members'))} ${(m.members || []).length}/${m.max_members - 1}</td>
+		return `<tr class="ffl-membership-members"><td class="text-muted small">${esc(__('{0}/{1} people', [m.people, m.max_members]))}</td>
 			<td colspan="2">${people}${add}</td></tr>`;
 	}
 
 	function sharedHtml(m) {
 		const link = `<a href="/app/customer/${encodeURIComponent(m.holder)}">${esc(m.holder_name)}</a>`;
+		const until = m.current_period_end ? ` · ${esc(__('to {0}', [date(m.current_period_end)]))}` : '';
 		return `<tr><td>${esc(m.plan)} <span class="indicator-pill ${m.gives_benefits ? 'green' : STATUS_COLOR[m.status] || 'gray'}">${esc(__(m.status))}</span></td>
-			<td class="text-muted">${__('Member via {0}', [link])}${m.current_period_end ? ` · ${date(m.current_period_end)}` : ''}</td><td></td></tr>`;
+			<td class="text-muted">${__('Member via {0}', [link])}${until}</td><td></td></tr>`;
 	}
 
 	// what: sell | terms | collect | pay | retry | renew-off | renew-on | card | cancel | drop | add-member | remove-member.
@@ -128,7 +132,7 @@
 			if (what === 'card') return changeCard(ctx, out, m);
 			if (what === 'cancel') return cancel(ctx, m);
 			if (what === 'drop') return drop(ctx, m);
-			if (what === 'add-member') return addMember(ctx, m, out.family);
+			if (what === 'add-member') return addMember(ctx, m, out.family, out.relationships);
 			if (what === 'remove-member') {
 				const p = (m.members || []).find((x) => x.customer === member);
 				frappe.confirm(__('Remove {0} from {1}?', [esc(p ? p.customer_name : member), esc(m.plan)]), async () => {
@@ -281,18 +285,23 @@
 		d.show();
 	}
 
-	// The holder's family (Family Of) first, one click each; anyone else by customer search.
-	function addMember(ctx, m, family) {
+	// The holder's family (Family Of) first, one click each; anyone else by a licence scan or a
+	// customer search. A scan finds the customer (the gunsmith work order's Scan ID lookup) or,
+	// with no match, opens New Customer filled from it.
+	const SCAN_QUIET_MS = 1200;
+	function addMember(ctx, m, family, relationships) {
 		const taken = new Set((m.members || []).map((p) => p.customer));
 		const quick = (family || []).filter((f) => !taken.has(f.name));
 		const d = new frappe.ui.Dialog({
 			title: __('Add member to {0}', [m.plan]),
 			fields: [
 				...(quick.length ? [{ fieldtype: 'HTML', fieldname: 'family', options: `<div style="margin-bottom:8px">${quick.map((f) =>
-					`<button class="btn btn-xs btn-default" style="margin:0 4px 4px 0" data-customer="${esc(f.name)}" data-relationship="${esc(f.relationship || '')}">${esc(f.customer_name)}${f.relationship ? ` (${esc(f.relationship)})` : ''}</button>`).join('')}</div>` }] : []),
+					`<button class="btn btn-xs btn-default" style="margin:0 4px 4px 0" data-customer="${esc(f.name)}" data-relationship="${esc(f.relationship || '')}">${esc(f.customer_name)}${f.relationship ? ` (${esc(__(f.relationship))})` : ''}</button>`).join('')}</div>` }] : []),
+				{ fieldtype: 'Small Text', fieldname: 'scan', label: __('Scan ID') },
 				{ fieldtype: 'Link', fieldname: 'customer', label: __('Customer'), options: 'Customer', reqd: 1,
 					get_query: () => ({ filters: { customer_type: 'Individual', disabled: 0 } }) },
-				{ fieldtype: 'Data', fieldname: 'relationship', label: __('Relationship') },
+				{ fieldtype: 'Select', fieldname: 'relationship', label: __('Relationship'),
+					options: [''].concat(relationships || []).map((r) => ({ value: r, label: r ? __(r) : '' })) },
 			],
 			primary_action_label: __('Add member'),
 			primary_action: (v) => add(v.customer, v.relationship),
@@ -306,7 +315,44 @@
 			const $b = $(e.currentTarget);
 			add($b.attr('data-customer'), $b.attr('data-relationship'));
 		});
+		const scan = d.fields_dict.scan;
+		let timer;
+		scan.$input.on('input', () => {
+			clearTimeout(timer);
+			timer = setTimeout(() => takeScan(d, scan.$input.val()), SCAN_QUIET_MS);
+		});
 		d.show();
+		setTimeout(() => scan.$input.focus(), 150);
+	}
+
+	async function takeScan(d, raw) {
+		d.set_value('scan', '');
+		const p = window.ffl && ffl.aamva && ffl.aamva.parse(raw, { ids: true });
+		if (!p || !p.first || !p.last) {
+			frappe.show_alert({ indicator: 'red', message: __("That didn't read as a licence. Scan it again.") });
+			return;
+		}
+		const idsStored = !!frappe.boot.ffl_store_customer_id_numbers;
+		const r = await frappe.call({ method: 'ffl_core.customer_flags.find_customers_by_scan',
+			args: { first: p.first, last: p.last, id_number: idsStored ? p.idNumber : '' } });
+		const rows = (r && r.message) || [];
+		if (rows.length === 1 && rows[0].by_id) return d.set_value('customer', rows[0].name);
+		if (!rows.length) {
+			if (ffl.customerQuickEntry && ffl.customerQuickEntry.newFromScan) {
+				const name = await ffl.customerQuickEntry.newFromScan(raw);
+				if (name) d.set_value('customer', name);
+			}
+			return;
+		}
+		// A name match is only a guess: the clerk picks.
+		const pick = new frappe.ui.Dialog({
+			title: __('Who is this?'),
+			fields: [{ fieldtype: 'Select', fieldname: 'customer', label: __('Customer'), reqd: 1,
+				options: rows.map((x) => ({ value: x.name, label: x.customer_name + (x.address ? ' — ' + x.address : '') })) }],
+			primary_action_label: __('Use'),
+			primary_action: (v) => { pick.hide(); d.set_value('customer', v.customer); },
+		});
+		pick.show();
 	}
 
 	function drop(ctx, m) {

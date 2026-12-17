@@ -65,15 +65,16 @@ class MembershipPlan(Document):
 		before = self.get_doc_before_save()
 		if not before or cint(self.max_members) >= cint(before.max_members or 1):
 			return
-		from ffl_core.membership import LIVE, member_places
+		from ffl_core.membership import LIVE, member_places, people_on
 
 		for m in frappe.db.sql("""select m.name, m.customer, m.plan, count(r.name) as n from `tabMembership` m
 				join `tabMembership Member` r on r.parent = m.name and r.parenttype = 'Membership'
 				where m.plan = %s and m.status in %s group by m.name, m.customer, m.plan""",
 				(self.name, LIVE), as_dict=True):
 			if m.n > member_places(m, self.max_members):
-				frappe.throw(_("Membership {0} has {1} members, more than {2} people allow. Remove members "
-					"first.").format(m.name, m.n, self.max_members), title=_("People per Membership"))
+				people = people_on(m, m.n)
+				frappe.throw(_("Membership {0} has {1} people. Remove members before setting fewer than {1}.").format(
+					m.name, people), title=_("People per Membership"))
 
 	def _check_item(self, code: str) -> None:
 		row = frappe.db.get_value("Item", code, ["is_stock_item", "has_serial_no", "is_firearm", "disabled"],
