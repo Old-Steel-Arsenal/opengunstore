@@ -1231,6 +1231,7 @@ app: `ffl_integrations` · module: FFL Integrations · child table
 | `unique_reference` | Data | Gateway Reference |  |  |
 | `refunded_amount` | Currency | Refunded Amount |  |  |
 | `attempt` | Int | Attempt |  |  |
+| `origin_invoice` | Data | Charged On |  |  |
 | `processor` | Data | Processor |  |  |
 | `card_reader` | Data | Card Reader |  |  |
 | `device_serial_number` | Data | Device Serial Number |  |  |

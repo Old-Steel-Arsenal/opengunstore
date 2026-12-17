@@ -47,6 +47,9 @@ def _payload(row) -> dict | None:
 		return None
 	if data.get("doctype") != DOCTYPE or cint(data.get("docstatus")) != 0:
 		return None
+	# Merged into another ticket (api.merge_tickets): its lines and card money live there now.
+	if data.get("ffl_merged_into"):
+		return None
 	return data
 
 
@@ -194,6 +197,13 @@ def restore_deleted_invoice(name: str):
 		frappe.throw(_("{0} was deleted more than {1} days ago; ask an administrator to restore it.")
 			.format(locked.deleted_name, RETENTION_DAYS))
 	data = _payload(locked)
+	try:
+		merged_into = (json.loads(locked.data or "{}") or {}).get("ffl_merged_into")
+	except ValueError:
+		merged_into = None
+	if merged_into:
+		frappe.throw(_("{0} was merged into {1}; its lines and payments are there.")
+			.format(locked.deleted_name, merged_into))
 	if data is None:
 		frappe.throw(_("Only deleted POS Invoice drafts can be restored from the POS; {0} is not one.")
 			.format(locked.deleted_name))

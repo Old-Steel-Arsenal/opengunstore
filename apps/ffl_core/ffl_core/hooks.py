@@ -203,6 +203,8 @@ app_include_js = [
 	_hashed("js/pos_charge_exactly.js"),
 	# Recent Orders draft chips (paid / entered / 4473); needs pos_tender_guard.js above.
 	_hashed("js/pos_order_status.js"),
+	# Recent Orders › draft summary › Merge Orders (api.merge_tickets); needs pos_tender_guard.js above.
+	_hashed("js/pos_merge_tickets.js"),
 	# Desk password fields: autocomplete="new-password", so the browser never fills
 	# the store's saved login into a key/secret pair on some form.
 	_hashed("js/password_no_autofill.js"),
