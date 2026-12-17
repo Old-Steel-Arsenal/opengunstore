@@ -635,13 +635,15 @@ def _pricing_view(doc, cache: dict):
 
 
 def price_line(doc, row, customer: str | None, *, consumed: dict | None = None, lock: bool = False,
-		cache: dict | None = None, guest: bool = False) -> frappe._dict:
+		cache: dict | None = None, guest: bool = False, held: list | None = None) -> frappe._dict:
 	"""The member price of one line (module docstring, steps 1-6) for *customer* on the day the
 	document will be posted on (:func:`posting_day`). Writes nothing.
 
 	*consumed*: {(benefit, customer): stock units} this document's earlier lines took. *lock*: count uses
 	with a shared lock (the caller holds the membership lock). *guest*: the line is for a guest
 	*customer* brought: only their ``for_guests`` benefits price it (otherwise only the others).
+	*held*: [(benefit, membership)] to price with instead of the customer's own; with no customer no
+	uses are counted (the Item form's member prices, ``item_member_prices``).
 
 	Returns:
 	    {list_rate, rate, regular, benefit, membership, plan, reason, uses_left, limit, notice,
@@ -660,13 +662,13 @@ def price_line(doc, row, customer: str | None, *, consumed: dict | None = None, 
 		if row.get("item_code") else 0.0
 	out = frappe._dict(list_rate=listed, rate=listed, regular=listed, benefit=None, membership=None, plan=None,
 		reason=None, uses_left=None, limit=None, notice=None, percentage=0)
-	if listed <= 0 or not customer or flt(row.get("qty")) <= 0:
+	if listed <= 0 or not (customer or held) or flt(row.get("qty")) <= 0:
 		return out
 	item = _item(row.item_code, cache)
 	if not item or _never_priced(item, cache):
 		return out
 	day = posting_day(doc)
-	held = _benefits(customer, day, cache)
+	held = _benefits(customer, day, cache) if held is None else held
 	if not held:
 		return out
 	per_gun = bool(cint(item.has_serial_no) and not cint(item.uniform_sell_price))
@@ -685,7 +687,7 @@ def price_line(doc, row, customer: str | None, *, consumed: dict | None = None, 
 		if rate <= _EPS and _taxed(item.name, doc.get("company"), day, cache):
 			continue
 		left = None
-		if cint(b.uses_per_day):
+		if cint(b.uses_per_day) and customer:
 			key = ("used", b.name, customer, str(day))
 			if key not in cache:
 				cache[key] = used_on(b.name, customer, day, exclude=(doc.get("doctype") or "", doc.get("name")),

@@ -21082,6 +21082,228 @@
         }
       }
     },
+    "/api/method/ffl_core.item_member_prices.delete_member_price": {
+      "post": {
+        "tags": [
+          "ffl_core"
+        ],
+        "summary": "Remove a member price for an Item or an Item Group (the plan's benefit row that names it).",
+        "description": "**Auth (derived from code):** Roles: Sales Manager / System Manager\n\n**Permissions:** Sales Manager or System Manager, with write permission on the Membership Plan. Only a row naming this Item / Item Group is removed here.\n\nSource: `apps/ffl_core/ffl_core/item_member_prices.py:202`",
+        "operationId": "ffl_core.item_member_prices.delete_member_price",
+        "responses": {
+          "200": {
+            "description": "get_member_prices' answer for the form.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/FrappeError"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "doctype": {
+                    "type": "string",
+                    "description": "\"Item\" or \"Item Group\"."
+                  },
+                  "name": {
+                    "type": "string",
+                    "description": "The Item code or the Item Group name."
+                  },
+                  "plan": {
+                    "type": "string",
+                    "description": "The Membership Plan."
+                  },
+                  "benefit": {
+                    "type": "string",
+                    "description": "The benefit row."
+                  }
+                },
+                "required": [
+                  "doctype",
+                  "name",
+                  "plan",
+                  "benefit"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/method/ffl_core.item_member_prices.get_member_prices": {
+      "post": {
+        "tags": [
+          "ffl_core"
+        ],
+        "summary": "The member prices that reach an Item or an Item Group, for the form's Member prices section.",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager / Accounts User / Accounts Manager\n\nSource: `apps/ffl_core/ffl_core/item_member_prices.py:105`",
+        "operationId": "ffl_core.item_member_prices.get_member_prices",
+        "responses": {
+          "200": {
+            "description": "{\"rows\": [{\"name\", \"plan\", \"plan_name\", \"active\", \"applies_to\", \"item\", \"item_group\", \"price_list\", \"benefit_type\", \"value\", \"uses_per_day\", \"uses_period\", \"for_guests\", \"days\", \"label\", \"source\" (\"Direct\", \"Item Group\" or \"Price List\"), \"via\" (that group or price list, else null), \"editable\", \"member_price\" (Item only: one stock unit today, its day rule aside; null without a price)}], \"plans\": active plans [{\"name\", \"plan_name\"}] the form can add a row to, \"can_edit\", \"list_rate\" (Item: the regular price today), \"per_gun\" (Item: a gun priced one by one, which only takes rows naming its Item), \"never\" (Item: never member-priced, nothing to show)}.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/FrappeError"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "doctype": {
+                    "type": "string",
+                    "description": "\"Item\" or \"Item Group\"."
+                  },
+                  "name": {
+                    "type": "string",
+                    "description": "The Item code or the Item Group name."
+                  }
+                },
+                "required": [
+                  "doctype",
+                  "name"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/method/ffl_core.item_member_prices.save_member_price": {
+      "post": {
+        "tags": [
+          "ffl_core"
+        ],
+        "summary": "Add or change a member price for an Item or an Item Group.",
+        "description": "The price is a benefit row naming the record on the plan, saved through the plan, so its checks\nand warnings run.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\n**Permissions:** Sales Manager or System Manager, with write permission on the Membership Plan. Only a row naming this Item / Item Group is changed here.\n\nSource: `apps/ffl_core/ffl_core/item_member_prices.py:153`",
+        "operationId": "ffl_core.item_member_prices.save_member_price",
+        "responses": {
+          "200": {
+            "description": "get_member_prices' answer for the form.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/FrappeError"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "doctype": {
+                    "type": "string",
+                    "description": "\"Item\" or \"Item Group\"."
+                  },
+                  "name": {
+                    "type": "string",
+                    "description": "The Item code or the Item Group name."
+                  },
+                  "plan": {
+                    "type": "string",
+                    "description": "The Membership Plan."
+                  },
+                  "benefit_type": {
+                    "type": "string",
+                    "description": "\"Percent off\", \"Amount off\" or \"Fixed price\"."
+                  },
+                  "value": {
+                    "type": "number",
+                    "description": "The percentage, the amount off or the price, per stock unit."
+                  },
+                  "uses_per_day": {
+                    "type": "integer",
+                    "description": "Stock units a member gets it for in each period (0 = no limit).",
+                    "default": 0
+                  },
+                  "days": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "Only on these days (\"Sat, Sun\"); blank = every day."
+                  },
+                  "label": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "The reason shown on the sale; blank = the plan's default (\"Member 10% (Basic)\")."
+                  },
+                  "benefit": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "The row to change; blank = add a row."
+                  },
+                  "uses_period": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "What the limit counts per: \"Day\" (blank), \"Week\", \"Month\" or \"Membership period\"."
+                  },
+                  "for_guests": {
+                    "type": "integer",
+                    "description": "1 = a guest pass: prices the guests a member brings, counted for the member.",
+                    "default": 0
+                  }
+                },
+                "required": [
+                  "doctype",
+                  "name",
+                  "plan",
+                  "benefit_type",
+                  "value"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/method/ffl_core.item_options.create_item_with_options": {
       "post": {
         "tags": [
@@ -22177,7 +22399,7 @@
           "ffl_core"
         ],
         "summary": "The member prices a save would give a register sale, for the screen to show at once.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership_benefits.py:1101`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership_benefits.py:1103`",
         "operationId": "ffl_core.membership_benefits.preview",
         "responses": {
           "200": {
