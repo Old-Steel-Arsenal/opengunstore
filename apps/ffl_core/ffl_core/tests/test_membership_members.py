@@ -188,10 +188,12 @@ class Places(_Base):
 
 	def test_the_counter_adds_and_removes(self):
 		kid = gw._customer().name
-		frappe.set_user(_user("family-clerk@example.com", "Sales User"))
+		clerk = _user("family-clerk@example.com", "Sales User")
+		books = _user("family-books@example.com", "Accounts User")
+		frappe.set_user(clerk)
 		self.assertEqual(ms.add_member(self.membership, kid)["members"][0]["customer"], kid)
 		ms.remove_member(self.membership, kid)
-		frappe.set_user(_user("family-books@example.com", "Accounts User"))
+		frappe.set_user(books)
 		with self.assertRaises(frappe.PermissionError):
 			ms.add_member(self.membership, kid)
 

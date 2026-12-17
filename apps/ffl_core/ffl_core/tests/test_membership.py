@@ -198,8 +198,8 @@ class RegisterGuard(_Base):
 		try:
 			frappe.db.sql("delete from `tabMembership Plan`")
 			ms.refuse_on_pos_invoice(frappe._dict(items=[frappe._dict(item_code=self.plan.item)]))   # no raise
-			self.assertEqual(ms.get_memberships(self.customer), {"plans": [], "memberships": [],
-				"cards": ms.get_memberships(self.customer)["cards"], "can_cancel": True})
+			self.assertEqual(ms.get_memberships(self.customer), {"plans": [], "memberships": [], "shared": [],
+				"cards": ms.get_memberships(self.customer)["cards"], "family": [], "can_cancel": True})
 		finally:
 			frappe.db.rollback(save_point="noplan")
 
