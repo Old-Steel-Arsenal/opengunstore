@@ -16389,7 +16389,7 @@
           "ffl_core"
         ],
         "summary": "Merge parked register tickets of one customer into one.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Counter roles; write on the kept ticket and delete on each other one.\n\nSource: `apps/ffl_core/ffl_core/api/merge_tickets.py:273`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Counter roles; write on the kept ticket and delete on each other one.\n\nSource: `apps/ffl_core/ffl_core/api/merge_tickets.py:294`",
         "operationId": "ffl_core.api.merge_tickets.merge_tickets",
         "responses": {
           "200": {
@@ -16436,7 +16436,7 @@
           "ffl_core"
         ],
         "summary": "The customer's other parked tickets, for the Merge dialog: each with its total and why it",
-        "description": "cannot merge (``reason``, None when it can). Whether a set merges as a whole (same tax, one\nticket with non-card money) is :func:`merge_tickets`' answer.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Counter roles.\n\nSource: `apps/ffl_core/ffl_core/api/merge_tickets.py:329`",
+        "description": "cannot merge (``reason``, None when it can). Whether a set merges as a whole (same tax, one\nticket with non-card money) is :func:`merge_tickets`' answer.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Counter roles.\n\nSource: `apps/ffl_core/ffl_core/api/merge_tickets.py:353`",
         "operationId": "ffl_core.api.merge_tickets.mergeable_tickets",
         "responses": {
           "200": {

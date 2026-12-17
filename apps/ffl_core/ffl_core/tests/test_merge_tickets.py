@@ -40,12 +40,12 @@ class MergeTickets(Pending4473Fixtures, FrappeTestCase):
 	def _stamp(self, name: str, **values) -> None:
 		frappe.db.set_value("POS Invoice", name, values, update_modified=False)
 
-	def _tender(self, name: str, mode: str, amount: float) -> None:
+	def _tender(self, name: str, mode: str, amount: float, ref: str = "") -> None:
 		frappe.db.delete("Sales Invoice Payment", {"parent": name, "mode_of_payment": mode})
 		abbr = frappe.get_cached_value("Company", self.company, "abbr")
 		frappe.get_doc({"doctype": "Sales Invoice Payment", "parent": name, "parenttype": "POS Invoice",
 			"parentfield": "payments", "mode_of_payment": mode, "amount": amount,
-			"account": f"Cash - {abbr}",
+			"account": f"Cash - {abbr}", "reference_no": ref,
 			"idx": 50 + frappe.db.count("Sales Invoice Payment", {"parent": name})}).db_insert()
 
 	def _charge(self, name: str, amount: float, ref: str, status: str = "CHARGED") -> None:
@@ -162,6 +162,27 @@ class MergeTickets(Pending4473Fixtures, FrappeTestCase):
 		self.assertEqual(out["name"], a)
 		kept = frappe.get_doc("POS Invoice", a)
 		self.assertEqual(sum(flt(p.amount) for p in kept.payments if p.mode_of_payment == "Cash"), 600)
+
+	def test_an_unstamped_payment_with_a_reference_is_money(self):
+		a, b = self._gun("MRG-R1"), self._gun("MRG-R2")
+		self._clear_tender(a, b)
+		self._tender(b, "Zelle", 75, ref="ZL-1")
+		out = merge_tickets([a, b])
+		self.assertEqual(out["name"], b)
+		c, d = self._gun("MRG-R3"), self._gun("MRG-R4")
+		self._clear_tender(c, d)
+		self._tender(c, "Zelle", 75, ref="ZL-2")
+		self._tender(d, "Cash", 40, ref="1001")
+		with self.assertRaisesRegex(frappe.ValidationError, "Only one ticket"):
+			merge_tickets([c, d])
+
+	def test_a_line_changed_without_touching_the_ticket_is_caught(self):
+		from ffl_core.api.merge_tickets import _lock_children
+		a = self._gun("MRG-L1")
+		doc = frappe.get_doc("POS Invoice", a)
+		frappe.db.delete("Sales Invoice Payment", {"parent": a})
+		with self.assertRaisesRegex(frappe.ValidationError, "just changed"):
+			_lock_children(doc)
 
 	def test_a_capture_without_a_card_tender_row_still_reaches_the_tender(self):
 		a, b = self._gun("MRG-C3"), self._gun("MRG-C4")

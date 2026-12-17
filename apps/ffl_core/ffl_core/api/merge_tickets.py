@@ -112,8 +112,25 @@ def _lock(names: list[str]) -> list:
 			frappe.throw(_("{0} was just changed. Try the merge again.").format(n))
 		# The header as the lock read it (a 4473 stamp or a payment committed while we waited).
 		doc.update({k: v for k, v in heads[n].items() if k not in ("name", "modified")})
+		_lock_children(doc)
 		docs.append(doc)
 	return sorted(docs, key=lambda d: (d.creation, d.name))
+
+
+def _lock_children(doc) -> None:
+	"""Child rows as a locking read sees them: a row written without touching the parent's
+	modified (update_modified=False) while we waited is not in this request's snapshot."""
+	for df in doc.meta.get_table_fields():
+		if df.options == "Card Charge":
+			continue  # read locking by _charges
+		rows = {r.name: r for r in frappe.db.sql(f"SELECT * FROM `tab{df.options}` WHERE parent=%s "
+			"AND parenttype=%s AND parentfield=%s ORDER BY idx FOR UPDATE",
+			(doc.name, DOCTYPE, df.fieldname), as_dict=True)}
+		mine = doc.get(df.fieldname) or []
+		if set(rows) != {r.name for r in mine}:
+			frappe.throw(_("{0} was just changed. Try the merge again.").format(doc.name))
+		for row in mine:
+			row.update({k: v for k, v in rows[row.name].items() if k not in ("name", "parent")})
 
 
 def _charges(name: str) -> list:
@@ -156,8 +173,12 @@ def pinned_money(doc) -> list[str]:
 			if mode == CARD_MODE and abs(amount - card) <= TOL:
 				continue
 			out.append(_("{0} {1}").format(mode, frappe.format_value(amount, {"fieldtype": "Currency"})))
-		if card > TOL and CARD_MODE not in tender:
-			out.append(_("{0} {1}").format(CARD_MODE, frappe.format_value(card, {"fieldtype": "Currency"})))
+	else:
+		# Not stamped as taken, but a reference number (Zelle, check) says money arrived.
+		for row in doc.payments:
+			if row.mode_of_payment != CARD_MODE and flt(row.amount) > TOL and (row.get("reference_no") or "").strip():
+				out.append(_("{0} {1} ref {2}").format(row.mode_of_payment,
+					frappe.format_value(row.amount, {"fieldtype": "Currency"}), row.reference_no))
 	if not charges and (doc.get("card_status") or "") in ("CHARGED", "PARTIAL"):
 		out.append(_("a card charge recorded before charge rows"))
 	if cint(doc.get("card_manual_settlement")):
@@ -239,7 +260,7 @@ def _copy_lines(kept, other) -> None:
 	for row, serials in zip(other.items, serials_for_lines(other.items)):
 		values = {k: v for k, v in row.as_dict().items() if k not in _LINE_IDENTITY}
 		bundle = row.get("serial_and_batch_bundle")
-		if bundle and not row.get("serial_no"):
+		if bundle:
 			batches = _bundle_batches(bundle)
 			if len(batches) > 1:
 				frappe.throw(_("{0} line {1} draws on several batches; split it before merging.")
@@ -283,6 +304,9 @@ def merge_tickets(invoices) -> dict:
 	    Counter roles; write on the kept ticket and delete on each other one.
 	"""
 	frappe.only_for(COUNTER_ROLES)
+	# Cheap doctype-level gate before taking row locks; _check_perm asks per ticket after.
+	for ptype in ("write", "delete"):
+		frappe.has_permission(DOCTYPE, ptype, throw=True)
 	frappe.flags.ffl_merging = True
 	try:
 		return _merge(_names(invoices))
