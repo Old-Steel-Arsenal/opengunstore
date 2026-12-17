@@ -23,13 +23,25 @@ A **Sales Manager** or **System Manager** does this.
 
 | Field | What it does |
 |---|---|
-| **Registration fee** | Charged once, on the customer's first invoice for this plan |
+| **Sign-up fee** | Charged once, on the customer's first invoice for this plan |
 | **Auto-renew by default** | Pre-ticks **Auto-renew** when the plan is sold |
 | **Grace period when a renewal is declined** and **Grace days** | Off: the first declined renewal suspends the membership. On: the card is retried every morning for the grace days first |
 | **Membership terms** | An agreement the customer signs on the tablet for each new membership |
 | **Description** | Your own note |
 
-Saving a plan makes its product, and a fee product when there is a registration fee. For a tax-exempt plan, open its **Billed Item** on the plan record afterwards and set an exempt tax template.
+Saving a plan makes its product, and a fee product when there is a sign-up fee. For a tax-exempt plan, open its **Billed Item** on the plan record afterwards and set an exempt tax template.
+
+### Plan fees
+
+Other fees go in the **Fees** table on the plan record (click the plan's card, then **Fees and member prices: set them on the plan form**). Each row has a **Label**, an **Amount**, an **Item** (left empty, saving makes one) and when it is **Charged**:
+
+| Charged | On which invoice |
+|---|---|
+| **Sign-up only** | The customer's first invoice for this plan |
+| **Every billing period** | Every invoice: the first one and every renewal |
+| **Every term** | The first invoice, then one invoice a year from the start date |
+
+A fee is on the same invoice as the price and covers the same dates. Its tax follows its item's tax template.
 
 ### Change or stop a plan
 

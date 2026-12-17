@@ -1,7 +1,7 @@
 {
  "actions": [],
  "creation": "2026-10-27 12:00:00.000000",
- "modified": "2026-11-12 12:00:00.000000",
+ "modified": "2026-12-17 12:00:00.000000",
  "modified_by": "Administrator",
  "doctype": "DocType",
  "engine": "InnoDB",
@@ -18,10 +18,8 @@
   "column_break_a",
   "item",
   "description",
-  "section_registration",
-  "registration_item",
-  "column_break_b",
-  "registration_fee",
+  "section_fees",
+  "fees",
   "section_renewal",
   "auto_renew_default",
   "terms_template",
@@ -81,25 +79,16 @@
    "label": "Description"
   },
   {
-   "fieldname": "section_registration",
+   "fieldname": "section_fees",
    "fieldtype": "Section Break",
-   "label": "Registration Fee"
+   "label": "Fees"
   },
   {
-   "fieldname": "registration_item",
-   "fieldtype": "Link",
-   "label": "Registration Item",
-   "options": "Item",
-   "description": "Charged on a customer's first invoice of this plan only; left empty with a fee set, saving the plan creates one."
-  },
-  {
-   "fieldname": "column_break_b",
-   "fieldtype": "Column Break"
-  },
-  {
-   "fieldname": "registration_fee",
-   "fieldtype": "Currency",
-   "label": "Registration Fee"
+   "fieldname": "fees",
+   "fieldtype": "Table",
+   "label": "Fees",
+   "options": "Membership Plan Fee",
+   "description": "Billed on the membership invoice beside the price, over the same service dates."
   },
   {
    "fieldname": "section_renewal",
@@ -156,7 +145,7 @@
  "autoname": "field:plan_name",
  "naming_rule": "By fieldname",
  "title_field": "plan_name",
- "description": "A membership a customer can buy: what it costs, how often it bills, and its registration fee.",
+ "description": "A membership a customer can buy: what it costs, how often it bills, and its fees.",
  "permissions": [
   {
    "role": "System Manager",

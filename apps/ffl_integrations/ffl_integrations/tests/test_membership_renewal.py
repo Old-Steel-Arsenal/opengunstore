@@ -46,8 +46,8 @@ def _plan(grace_days=0, period=ms.MONTHLY, price=30) -> str:
 			"stock_uom": "Nos", "is_stock_item": 0, "is_sales_item": 1}).insert(ignore_permissions=True)
 		codes.append(code)
 	return frappe.get_doc({"doctype": ms.PLAN, "plan_name": _uniq("Renewal plan"), "active": 1,
-		"billing_period": period, "price": price, "item": codes[0], "registration_item": codes[1],
-		"registration_fee": 100, "grace_enabled": 1 if grace_days else 0, "grace_days": grace_days or None,
+		"billing_period": period, "price": price, "item": codes[0],
+		"fees": [{"charge": ms.SIGN_UP, "amount": 100, "item": codes[1]}], "grace_enabled": 1 if grace_days else 0, "grace_days": grace_days or None,
 	}).insert(ignore_permissions=True).name
 
 

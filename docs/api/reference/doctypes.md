@@ -962,7 +962,7 @@ app: `ffl_core` · module: FFL Core · child table
 
 app: `ffl_core` · module: FFL Core · roles: Accounts Manager, Accounts User, Sales Manager, Sales User, System Manager
 
-A membership a customer can buy: what it costs, how often it bills, and its registration fee.
+A membership a customer can buy: what it costs, how often it bills, and its fees.
 
 | field | type | label | reqd | options |
 |---|---|---|---|---|
@@ -972,8 +972,7 @@ A membership a customer can buy: what it costs, how often it bills, and its regi
 | `price` | Currency | Price per Period | ✓ |  |
 | `item` | Link | Billed Item |  | Item |
 | `description` | Small Text | Description |  |  |
-| `registration_item` | Link | Registration Item |  | Item |
-| `registration_fee` | Currency | Registration Fee |  |  |
+| `fees` | Table | Fees |  | Membership Plan Fee |
 | `auto_renew_default` | Check | Auto-renew by Default |  |  |
 | `terms_template` | Link | Membership Terms |  | Agreement Template |
 | `grace_enabled` | Check | Grace Period on Failed Renewal |  |  |
@@ -995,6 +994,17 @@ app: `ffl_core` · module: FFL Core · child table
 | `uses_per_day` | Int | Daily Limit per Member (0 = None) |  |  |
 | `days` | Data | Only on Days |  |  |
 | `label` | Data | Reason Shown on the Sale |  |  |
+
+## Membership Plan Fee
+
+app: `ffl_core` · module: FFL Core · child table
+
+| field | type | label | reqd | options |
+|---|---|---|---|---|
+| `label` | Data | Label |  |  |
+| `charge` | Select | Charged | ✓ | Sign-up only, Every billing period, Every term |
+| `amount` | Currency | Amount | ✓ |  |
+| `item` | Link | Item |  | Item |
 
 ## Membership Settings
 
