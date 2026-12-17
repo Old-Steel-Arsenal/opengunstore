@@ -56,6 +56,7 @@ from frappe.utils import (add_days, add_months, add_to_date, cint, escape_html, 
 from ffl_core.price_approval import mark_system_priced
 from ffl_core.roles import COUNTER_ROLES, CUSTOMER_MANAGER_ROLES
 from ffl_core.utils import commit, single_flag, single_raw
+from ffl_core.verification import NOT_VERIFIED_TITLE, check_eligible
 
 DOCTYPE = "Membership"
 PLAN = "Membership Plan"
@@ -77,8 +78,11 @@ CHARGEABLE_HOOK = "ffl_membership_card_chargeable"
 # A sign-up still unpaid after this many days shows in Needs attention.
 STALE_PENDING_DAYS = 3
 # What one renewal attempt came to (the job's tally; Retry now's answer).
-RENEWED, DECLINED, NO_CARD, UNKNOWN, NOT_STARTED, SUSPENDED_NOW, SKIPPED = (
-	"renewed", "declined", "no_card", "unknown", "not_started", "suspended", "skipped")
+RENEWED, DECLINED, NO_CARD, UNKNOWN, NOT_STARTED, SUSPENDED_NOW, SKIPPED, NOT_VERIFIED = (
+	"renewed", "declined", "no_card", "unknown", "not_started", "suspended", "skipped", "not_verified")
+# Needs attention lists an auto-renewing membership whose verification will not cover its renewal
+# this many days ahead.
+VERIFICATION_WARN_DAYS = 30
 
 
 # ------------------------------------------------------------------ periods and plans
@@ -202,6 +206,7 @@ def start_membership(customer: str, plan: str, auto_renew=None) -> dict:
 		frappe.throw(_("Membership plan {0} not found.").format(escape_html(plan or "")))
 	if not p.active:
 		frappe.throw(_("{0} is switched off and cannot be sold.").format(escape_html(p.name)))
+	check_eligible(customer, p.name, nowdate())
 	renew = cint(p.auto_renew_default) if auto_renew in (None, "") else cint(auto_renew)
 	# Two screens selling the same plan to the same customer serialize on the customer.
 	frappe.db.get_value("Customer", customer, "name", for_update=True)
@@ -256,6 +261,7 @@ def invoice_membership(membership: str) -> dict:
 	plan = frappe.get_doc(PLAN, doc.plan)
 	if not plan.active:
 		frappe.throw(_("{0} is switched off and cannot be sold.").format(escape_html(plan.name)))
+	check_eligible(doc.customer, plan.name, nowdate())
 	state = _terms_state(doc, plan.terms_template)
 	if state is not None and state not in ("signed", "expiring"):
 		frappe.throw(_("{0} has not signed {1} for this membership yet.").format(
@@ -446,7 +452,8 @@ def _row(doc) -> dict:
 	unpaid = _unpaid_row(doc) if doc.status in LIVE else None
 	overdue = doc.status in (ACTIVE, PAST_DUE, SUSPENDED) and bool(doc.current_period_end) \
 		and getdate(doc.current_period_end) < getdate(nowdate())
-	return {"grace_until": doc.grace_until, "overdue": overdue, "can_retry": overdue
+	return {"needs_verification": _needs_verification(doc, plan, overdue),
+		"grace_until": doc.grace_until, "overdue": overdue, "can_retry": overdue
 		and not cint(doc.cancel_at_period_end) and _chargeable(doc),
 		"charge_waiting": bool(unpaid) and _charge_waiting(unpaid.sales_invoice),
 		"name": doc.name, "plan": doc.plan, "status": doc.status, "price": flt(plan.price),
@@ -464,6 +471,24 @@ def _row(doc) -> dict:
 			if unpaid else 0}
 
 
+def _needs_verification(doc, plan, overdue: bool) -> list[str]:
+	"""The categories the next step waits on: a Pending sign-up's plan, or an overdue renewal's
+	with no fallback plan, unverified today. [] when nothing waits on a verification."""
+	from ffl_core.verification import missing
+
+	if doc.status == PENDING or (overdue and not frappe.db.get_value(PLAN, doc.plan, "fallback_plan")):
+		return missing(doc.customer, doc.plan, nowdate())
+	return []
+
+
+def _with_eligibility(plans: list) -> list:
+	from ffl_core.verification import plan_categories
+
+	for p in plans:
+		p.eligibility = plan_categories(p.name)
+	return plans
+
+
 @frappe.whitelist()
 def get_memberships(customer: str) -> dict:
 	"""A customer's memberships and the plans on sale, for the Customer form's Memberships panel.
@@ -474,15 +499,15 @@ def get_memberships(customer: str) -> dict:
 
 	Returns:
 	    {plans: [{name, price, billing_period, registration_fee, auto_renew_default,
-	    terms_template}], memberships: [panel rows, live first; a row says whether its renewal is
+	    terms_template, eligibility: the verification categories it asks for (any one)}], memberships: [panel rows, live first; a row says whether its renewal is
 	    overdue, can be retried on the card, or has a card charge waiting], cards: the customer's active
 	    recurring-use saved cards [{name, card_summary}], can_cancel: whether the caller may
 	    cancel}.
 	"""
 	frappe.only_for(READ_ROLES)
 	frappe.has_permission("Customer", "read", doc=customer, throw=True)
-	plans = frappe.get_all(PLAN, filters={"active": 1}, fields=["name", "price", "billing_period",
-		"registration_fee", "auto_renew_default", "terms_template"], order_by="plan_name asc")
+	plans = _with_eligibility(frappe.get_all(PLAN, filters={"active": 1}, fields=["name", "price", "billing_period",
+		"registration_fee", "auto_renew_default", "terms_template"], order_by="plan_name asc"))
 	names = frappe.get_all(DOCTYPE, filters={"customer": customer}, pluck="name", order_by="creation desc")
 	rows = []
 	for name in names:
@@ -1025,6 +1050,14 @@ def _attempt(doc, plan, today, *, manual: bool = False) -> str:
 	twice."""
 	start, end = next_period(doc, plan.billing_period, today)
 	row = _open_renewal(doc, start)
+	if not row:
+		plan, why = _renewal_plan(doc, plan, today)
+		if why:
+			doc.last_charge_attempt = today
+			_fail(doc, plan, today, why)
+			_save(doc)
+			return NOT_VERIFIED
+		start, end = next_period(doc, plan.billing_period, today)
 	waiting = bool(row) and _charge_waiting(row.sales_invoice)
 	if waiting and not manual:
 		return UNKNOWN
@@ -1094,6 +1127,31 @@ def _attempt(doc, plan, today, *, manual: bool = False) -> str:
 	_fail(doc, plan, today, _("Renewal charge for {0} declined: {1}").format(invoice, why))
 	_save(doc)
 	return DECLINED
+
+
+def _renewal_plan(doc, plan, day):
+	"""(plan, None): the plan a renewal billed on *day* bills — *plan* itself while the customer's
+	verification for it is valid on *day* (or it asks for none), else its ``fallback_plan``: the
+	membership moves to that plan, its price and benefits, from this renewal on (a comment on the
+	membership says so). (plan, why): no fallback (or the customer already holds that plan) — the
+	renewal is not billed; *why* says so. Nothing is charged at the old price either way."""
+	from ffl_core.verification import missing
+
+	need = missing(doc.customer, plan.name, day)
+	if not need:
+		return plan, None
+	fallback = plan.fallback_plan
+	if fallback and frappe.db.exists(PLAN, fallback) and not frappe.db.exists(DOCTYPE, {"customer": doc.customer,
+			"plan": fallback, "status": ("in", LIVE), "name": ("!=", doc.name)}):
+		old = doc.plan
+		# Plan is set-only-once on the form; this move is the one code path that changes it.
+		frappe.db.set_value(DOCTYPE, doc.name, "plan", fallback, update_modified=False)
+		doc.plan = fallback
+		doc.add_comment("Info", _("No current verification ({0}) on {1}: renews as {2} instead of {3}.").format(
+			" / ".join(need), _fmt(day), fallback, old))
+		return frappe.get_doc(PLAN, fallback), None
+	return plan, _("Not renewed on {0}: no current verification ({1}). Verify the customer, then retry.").format(
+		_fmt(day), " / ".join(need))
 
 
 def _rollback_to(savepoint: str) -> bool:
@@ -1193,6 +1251,11 @@ def invoice_renewal(membership: str) -> dict:
 	plan = frappe.get_doc(PLAN, doc.plan)
 	start, end = next_period(doc, plan.billing_period, today)
 	row = _open_renewal(doc, start)
+	if not row:
+		plan, why = _renewal_plan(doc, plan, today)
+		if why:
+			frappe.throw(why, title=_(NOT_VERIFIED_TITLE))
+		start, end = next_period(doc, plan.billing_period, today)
 	if row and _charge_waiting(row.sales_invoice):
 		frappe.throw(_("A card charge on {0} is waiting for the gateway's answer. A manager looks it up first "
 			"(Look up card charge); taking another payment now could charge the customer twice.").format(row.sales_invoice),
@@ -1228,7 +1291,8 @@ def gives_benefits(status: str, grace_until, day) -> bool:
 @frappe.whitelist()
 def needs_attention() -> dict:
 	"""Memberships a manager should look at: Past Due, Suspended, a renewal charge the gateway never
-	confirmed, a renewal the job could not charge, and sign-ups still unpaid after a few days.
+	confirmed, a renewal the job could not charge, sign-ups still unpaid after a few days, and
+	renewals coming up whose verification runs out before them.
 
 	Returns:
 	    {renewals_on: whether the daily renewal job runs, rows: [{membership, customer,
@@ -1277,7 +1341,34 @@ def needs_attention() -> dict:
 			"can_retry": doc.status != PENDING and not cint(doc.cancel_at_period_end) and (waiting or _chargeable(doc)),
 			"can_cancel": doc.status in (ACTIVE, PAST_DUE, SUSPENDED) and not waiting,
 			"can_drop": doc.status == PENDING and not waiting})
+	listed = {r["membership"] for r in rows}
+	rows += [r for r in _verification_rows(today) if r["membership"] not in listed]
 	return {"renewals_on": renewals_enabled(), "rows": rows}
+
+
+def _verification_rows(today) -> list[dict]:
+	"""Active auto-renewing memberships of plans that ask for a verification, renewing within
+	:data:`VERIFICATION_WARN_DAYS`, whose customer's verification will not be valid that day."""
+	from ffl_core.verification import ELIGIBILITY, missing, valid_until
+
+	plans = set(frappe.get_all(ELIGIBILITY, filters={"parenttype": PLAN}, pluck="parent"))
+	if not plans:
+		return []
+	rows = []
+	for m in frappe.get_all(DOCTYPE, filters={"status": ACTIVE, "auto_renew": 1, "cancel_at_period_end": 0,
+			"plan": ("in", list(plans)), "current_period_end": ("between", (today, add_days(today,
+			VERIFICATION_WARN_DAYS - 1)))}, fields=["name", "customer", "customer_name", "plan", "status",
+			"current_period_end"], order_by="current_period_end asc"):
+		renews = add_days(m.current_period_end, 1)
+		if not missing(m.customer, m.plan, renews):
+			continue
+		until = valid_until(m.customer, m.plan, today)
+		rows.append({"membership": m.name, "customer": m.customer, "customer_name": m.customer_name,
+			"plan": m.plan, "status": m.status,
+			"reason": _("Verification runs out {0}").format(_fmt(until)) if until else _("Not verified"),
+			"detail": _("Renews {0}").format(_fmt(renews)), "current_period_end": m.current_period_end,
+			"sales_invoice": None, "outstanding": 0, "can_retry": False, "can_cancel": False, "can_drop": False})
+	return rows
 
 
 def send_renewal_reminders(today=None) -> int:
@@ -1292,7 +1383,7 @@ def send_renewal_reminders(today=None) -> int:
 
 	sent = 0
 	for m in frappe.db.sql(f"""select m.name, m.customer, m.customer_name, m.plan, m.current_period_end,
-			m.saved_card, m.company, m.renewal_reminder_for, p.plan_name, p.price
+			m.saved_card, m.company, m.renewal_reminder_for, p.plan_name, p.price, p.fallback_plan
 		from `tab{DOCTYPE}` m join `tab{PLAN}` p on p.name = m.plan
 		where m.status = %s and m.auto_renew = 1 and m.cancel_at_period_end = 0 and p.billing_period = %s
 			and m.current_period_end >= %s and m.current_period_end < %s""",
@@ -1318,7 +1409,8 @@ def send_renewal_reminders(today=None) -> int:
 					else _("Your {0} membership at {1} renews on {2} ({3}), but there is no card on file we can "
 						"charge. Please visit or call the store before then to keep your membership.").format(
 						plan, escape_html(store), when, fmt_money(flt(m.price), currency=cur)),
-					_("To change the card or stop the renewal, contact the store before then.")),
+					_("To change the card or stop the renewal, contact the store before then."))
+					+ _verification_note(m, cur),
 				reference_doctype=DOCTYPE, reference_name=m.name, now=False)
 			frappe.db.set_value(DOCTYPE, m.name, "renewal_reminder_for", m.current_period_end, update_modified=False)
 			commit()
@@ -1326,6 +1418,24 @@ def send_renewal_reminders(today=None) -> int:
 		except Exception:
 			frappe.log_error(title=f"Membership {m.name}: renewal reminder not sent", message=frappe.get_traceback())
 	return sent
+
+
+def _verification_note(m, currency) -> str:
+	"""A paragraph for the renewal reminder when the customer's verification for the plan runs out
+	before the renewal day; "" otherwise."""
+	from ffl_core.verification import missing, plan_categories
+
+	renews = add_days(m.current_period_end, 1)
+	if not plan_categories(m.plan) or not missing(m.customer, m.plan, renews):
+		return ""
+	if m.fallback_plan:
+		price = frappe.db.get_value(PLAN, m.fallback_plan, "price")
+		text = _("Your verification runs out before then. Unless you verify again at the store, it renews as {0} "
+			"({1}).").format(escape_html(m.fallback_plan), fmt_money(flt(price), currency=currency))
+	else:
+		text = _("Your verification runs out before then. Please bring your proof to the store to verify again, "
+			"or the membership is not renewed.")
+	return "<p>{0}</p>".format(text)
 
 
 # ------------------------------------------------------------------ daily
@@ -1375,16 +1485,16 @@ def page_overview() -> dict:
 	Returns:
 	    {plans: [{name, active, billing_period, price, registration_fee, auto_renew_default,
 	    grace_enabled, grace_days, terms_template, description, members, benefits: one line per
-	    member benefit}], totals: {active,
+	    member benefit, eligibility: the verification categories it asks for}], totals: {active,
 	    monthly, renewing_soon, attention}, attention: the Needs attention answer (managers only,
 	    else null), can_manage: may act on memberships, can_edit_plans: may create and change plans}.
 	    ``monthly`` is what the Active and Past Due members bill per month (a yearly price counts a
 	    twelfth); ``renewing_soon`` counts auto-renewing Active members charged in the next 7 days.
 	"""
 	frappe.only_for(READ_ROLES)
-	plans = frappe.get_all(PLAN, fields=["name", "active", "billing_period", "price", "registration_fee",
-		"auto_renew_default", "grace_enabled", "grace_days", "terms_template", "description"],
-		order_by="active desc, plan_name asc")
+	plans = _with_eligibility(frappe.get_all(PLAN, fields=["name", "active", "billing_period", "price",
+		"registration_fee", "auto_renew_default", "grace_enabled", "grace_days", "terms_template", "description"],
+		order_by="active desc, plan_name asc"))
 	today = getdate(nowdate())
 	live = frappe.get_all(DOCTYPE, filters={"status": ("in", (ACTIVE, PAST_DUE))}, fields=["plan", "status",
 		"auto_renew", "cancel_at_period_end", "current_period_end"])

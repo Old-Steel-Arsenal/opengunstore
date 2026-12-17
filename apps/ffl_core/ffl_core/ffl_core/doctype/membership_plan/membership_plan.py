@@ -52,6 +52,7 @@ class MembershipPlan(Document):
 			if not tpl or tpl.scope != "Per document":
 				frappe.throw(_("{0} must be a Per document agreement: it is signed for each membership.").format(
 					escape_html(self.terms_template)))
+		self._check_eligibility()
 		from ffl_core.membership_benefits import validate_plan_benefits
 
 		validate_plan_benefits(self)
@@ -60,6 +61,22 @@ class MembershipPlan(Document):
 				and frappe.db.exists("Membership", {"plan": self.name}):
 			frappe.throw(_("This plan already has members: its billed item and billing period stay. Make a new "
 				"plan instead."))
+
+	def _check_eligibility(self) -> None:
+		"""The renewal fallback is an ordinary plan: one that asks for no verification itself, so a
+		renewal that falls back never needs another fallback."""
+		if not self.get("eligibility"):
+			self.fallback_plan = None
+			return
+		if not self.fallback_plan:
+			return
+		if self.fallback_plan == self.name:
+			frappe.throw(_("A plan cannot fall back to itself."))
+		from ffl_core.verification import plan_categories
+
+		if plan_categories(self.fallback_plan):
+			frappe.throw(_("{0} asks for a verification too: renewals without one fall back to a plan that "
+				"does not.").format(escape_html(self.fallback_plan)))
 
 	def _check_item(self, code: str) -> None:
 		row = frappe.db.get_value("Item", code, ["is_stock_item", "has_serial_no", "is_firearm", "disabled"],
