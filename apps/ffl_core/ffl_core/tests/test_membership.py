@@ -17,6 +17,7 @@ from frappe.utils import add_days, flt, getdate, nowdate
 from ffl_core import membership as ms
 from ffl_core.api import manual_order
 from ffl_core.setup import membership as setup
+from ffl_core.setup.customer_profile import RELATIONSHIPS
 from ffl_core.tests.settings_sandbox import SettingsSandbox
 from ffl_core.tests.test_customer_profile import _customer, _uniq, _user
 
@@ -215,7 +216,8 @@ class RegisterGuard(_Base):
 			frappe.db.sql("delete from `tabMembership Plan`")
 			ms.refuse_on_pos_invoice(frappe._dict(items=[frappe._dict(item_code=self.plan.item)]))   # no raise
 			self.assertEqual(ms.get_memberships(self.customer), {"plans": [], "memberships": [], "shared": [],
-				"cards": ms.get_memberships(self.customer)["cards"], "family": [], "can_cancel": True})
+				"cards": ms.get_memberships(self.customer)["cards"], "family": [], "relationships": list(RELATIONSHIPS),
+				"can_cancel": True})
 		finally:
 			frappe.db.rollback(save_point="noplan")
 
