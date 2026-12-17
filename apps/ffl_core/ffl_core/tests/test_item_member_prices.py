@@ -103,7 +103,7 @@ class ItemForm(tmb._Base):
 		self.assertEqual(len(frappe.get_doc("Membership Plan", self.basic.name).benefits), 1)
 
 	def test_the_counter_reads_a_manager_writes(self):
-		clerk = _user(f"{_uniq('imp-clerk')}@example.com", "Sales User")
+		clerk = _user(f"imp-clerk-{frappe.generate_hash(length=6)}@example.com", "Sales User")
 		frappe.set_user(clerk)
 		try:
 			out = imp.get_member_prices("Item", self.item)
