@@ -138,14 +138,17 @@ class MembershipsPage {
 			</div>`);
 			return;
 		}
-		const period = (p) => (p.billing_period === 'Yearly' ? __('year') : __('month'));
+		const period = (p) => (p.billing_period === 'Whole term' ? __('{0} months', [p.term_months])
+			: p.billing_period === 'Yearly' ? __('year') : __('month'));
+		const term = (p) => (p.term_months && p.billing_period !== 'Whole term' && !(p.billing_period === 'Yearly' && p.term_months === 12)
+			? ` · ${__('{0}-month term', [p.term_months])}` : '');
 		const grace = (p) => (p.grace_enabled ? __('grace {0} days', [p.grace_days]) : __('no grace'));
 		$w.append(`<h5>${mshpEsc(__('Plans'))}</h5>`);
 		const $g = $('<div class="mshp-plans"></div>').appendTo($w);
 		plans.forEach((p, i) => {
 			$g.append(`<div class="mshp-plan ${canEdit ? 'editable' : ''} ${p.active ? '' : 'off'}" ${canEdit ? `data-act="edit-plan" data-plan="${i}"` : ''}>
 				<div style="font-weight:600">${mshpEsc(p.name)}${p.active ? '' : ` <span class="indicator-pill gray">${mshpEsc(__('Off'))}</span>`}</div>
-				<div class="text-muted small">${format_currency(p.price)} / ${mshpEsc(period(p))} · ${mshpEsc(grace(p))}${p.max_members > 1 ? ` · ${mshpEsc(__('up to {0} people', [p.max_members]))}` : ''}</div>
+				<div class="text-muted small">${format_currency(p.price)} / ${mshpEsc(period(p))}${mshpEsc(term(p))} · ${mshpEsc(grace(p))}${p.max_members > 1 ? ` · ${mshpEsc(__('up to {0} people', [p.max_members]))}` : ''}</div>
 				${(p.fees || []).map((f) => `<div class="text-muted small">${mshpEsc(mshpFee(f, p))}</div>`).join('')}
 				${(p.eligibility || []).length ? `<div class="small">${mshpEsc(p.eligibility.join(' / '))}</div>` : ''}
 				${(p.benefits || []).map((b) => `<div class="small mshp-benefit">${mshpEsc(b)}</div>`).join('')}
@@ -222,7 +225,8 @@ class MembershipsPage {
 		const row = ((this.data.attention && this.data.attention.rows) || [])[Number($b.attr('data-row'))];
 		if (!row) return;
 		const ctx = { customer: row.customer, customer_name: row.customer_name, refresh: () => this.load() };
-		window.ffl.memberships.act(what, ctx, { name: row.membership, current_period_end: row.current_period_end });
+		window.ffl.memberships.act(what, ctx, { name: row.membership, status: row.status, current_period_end: row.current_period_end,
+			term_end: row.term_end, committed: row.committed });
 	}
 
 	// New plan: name, period and price; the rest folded under More options. Saving makes the
@@ -234,8 +238,10 @@ class MembershipsPage {
 			title: editing ? __('Plan {0}', [plan.name]) : __('New plan'),
 			fields: [
 				{ fieldtype: 'Data', fieldname: 'plan_name', label: __('Plan name'), reqd: 1, read_only: editing ? 1 : 0, default: editing ? plan.name : '' },
-				{ fieldtype: 'Select', fieldname: 'billing_period', label: __('Billed'), reqd: 1, options: 'Monthly\nYearly',
+				{ fieldtype: 'Select', fieldname: 'billing_period', label: __('Billed'), reqd: 1, options: 'Monthly\nYearly\nWhole term',
 					default: editing ? plan.billing_period : 'Monthly', read_only: editing && plan.members ? 1 : 0 },
+				{ fieldtype: 'Int', fieldname: 'term_months', label: __('Term (months)'), default: editing && plan.term_months ? plan.term_months : null,
+					read_only: editing && plan.members ? 1 : 0 },
 				{ fieldtype: 'Currency', fieldname: 'price', label: __('Price per period'), reqd: 1, default: editing ? plan.price : null },
 				{ fieldtype: 'Int', fieldname: 'max_members', label: __('People per membership'), default: editing ? (plan.max_members || 1) : 1 },
 				...(editing ? [{ fieldtype: 'Check', fieldname: 'active', label: __('On sale'), default: plan.active,
@@ -255,7 +261,7 @@ class MembershipsPage {
 			],
 			primary_action_label: editing ? __('Save') : __('Create plan'),
 			primary_action: async (v) => {
-				const fields = { billing_period: v.billing_period, price: v.price, max_members: v.max_members || 1,
+				const fields = { billing_period: v.billing_period, term_months: v.term_months || 0, price: v.price, max_members: v.max_members || 1,
 					auto_renew_default: v.auto_renew_default ? 1 : 0, grace_enabled: v.grace_enabled ? 1 : 0,
 					grace_days: v.grace_enabled ? v.grace_days : 0, terms_template: v.terms_template || null, description: v.description || null };
 				try {

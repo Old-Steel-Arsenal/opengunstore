@@ -1,7 +1,7 @@
 {
  "actions": [],
  "creation": "2026-12-17 12:00:00.000000",
- "modified": "2026-12-17 13:46:32.000000",
+ "modified": "2026-12-17 15:30:00.000000",
  "modified_by": "Administrator",
  "doctype": "DocType",
  "engine": "InnoDB",
@@ -34,7 +34,7 @@
    "reqd": 1,
    "in_list_view": 1,
    "columns": 2,
-   "description": "Sign-up only: the first invoice of the plan. Every term: the first invoice of each term."
+   "description": "Sign-up only: the first invoice of the plan. Every term: the first invoice of each term (the membership's term; a year when it has none)."
   },
   {
    "fieldname": "column_break_a",

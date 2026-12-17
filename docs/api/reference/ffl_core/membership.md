@@ -23,7 +23,7 @@ invoiced and charged.
 
 **Returns:** The membership's panel row.
 
-<sub>`apps/ffl_core/ffl_core/membership.py:744`</sub>
+<sub>`apps/ffl_core/ffl_core/membership.py:891`</sub>
 
 ## `cancel_membership`
 
@@ -31,21 +31,28 @@ invoiced and charged.
 
 **Auth (derived from code):** Roles: Sales Manager / System Manager
 
-Cancel a membership. By default it runs to the end of the period it is paid for and is not
+Cancel a membership. By default it runs to the end of what it is paid for and is not renewed;
 
-renewed. ``end_now`` ends it today: the current invoice's deferred lines get today as their
-service stop date, so what is still deferred becomes income today. The invoice itself is never
-cancelled; a refund is a credit note.
+a membership committed to a term (a year billed monthly) runs, and keeps being charged, to its
+term end. Ending it sooner is the manager's choice: ``when`` = period_end stops charging after
+the period already paid, now ends it today: the current invoice's deferred lines get today as
+their service stop date, so what is still deferred becomes income today. The invoice itself is
+never cancelled. Ending today needs the refund decided at the same time (cpa): ``refund_amount``
+(0 = nothing given back, the reason says why) makes a credit note dated today, before any
+month-end books what is left; it stands on the customer's account until it is paid out.
+Nothing is charged for ending a term early.
 
 | arg | type | required | default | description |
 |---|---|---|---|---|
 | `membership` | string | yes | — | Membership name (Active, Past Due or Suspended). |
 | `reason` | string | yes | — | Why (kept on the membership). |
-| `end_now` | — | no | `0` | 1 to end it today instead of at the period end. |
+| `end_now` | — | no | `0` | 1 to end it today (the same as when = now). |
+| `when` | string \| null | no | `None` | term_end / period_end / now; blank = term_end for a committed membership mid-term, else period_end. |
+| `refund_amount` | — | no | `None` | with now, required: the amount given back, tax included (0 for none). |
 
 **Returns:** The membership's panel row.
 
-<sub>`apps/ffl_core/ffl_core/membership.py:914`</sub>
+<sub>`apps/ffl_core/ffl_core/membership.py:1073`</sub>
 
 ## `change_card`
 
@@ -64,7 +71,7 @@ charges.
 
 **Returns:** The membership's panel row.
 
-<sub>`apps/ffl_core/ffl_core/membership.py:888`</sub>
+<sub>`apps/ffl_core/ffl_core/membership.py:1047`</sub>
 
 ## `discard_membership`
 
@@ -83,7 +90,7 @@ refused once any payment or card charge touched it.
 
 **Returns:** The membership's panel row (status Cancelled).
 
-<sub>`apps/ffl_core/ffl_core/membership.py:988`</sub>
+<sub>`apps/ffl_core/ffl_core/membership.py:1226`</sub>
 
 ## `get_memberships`
 
@@ -99,9 +106,9 @@ A membership whose invoice has since been paid another way is settled here.
 |---|---|---|---|---|
 | `customer` | string | yes | — | Customer name (document id). |
 
-**Returns:** {plans: [{name, price, billing_period, fees: [{label, amount, charge}], auto_renew_default, terms_template, eligibility: the verification categories it asks for (any one)}], memberships: [panel rows, live first; a row says whether its renewal is overdue, can be retried on the card, or has a card charge waiting], cards: the customer's active recurring-use saved cards [{name, card_summary}], can_cancel: whether the caller may cancel}. A row also lists its ``members`` [{customer, customer_name, relationship, added_on}], ``max_members``, ``people`` (who shares it now, the holder included unless a company), ``places_left`` and ``can_add_member``. ``relationships``: the Relationship choices. ``shared``: the memberships the customer is a member of [{name, plan, status, holder, holder_name, current_period_end, gives_benefits}]; ``family``: the customer's family (Family Of), offered first when adding a member [{name, customer_name, relationship}].
+**Returns:** {plans: [{name, price, billing_period, term_months, committed, fees: [{label, amount, charge}], auto_renew_default, terms_template, eligibility: the verification categories it asks for (any one)}], memberships: [panel rows, live first; a row says whether its renewal is overdue, can be retried on the card, or has a card charge waiting], cards: the customer's active recurring-use saved cards [{name, card_summary}], can_cancel: whether the caller may cancel}. A row also lists its ``members`` [{customer, customer_name, relationship, added_on}], ``max_members``, ``people`` (who shares it now, the holder included unless a company), ``places_left`` and ``can_add_member``. ``relationships``: the Relationship choices. ``shared``: the memberships the customer is a member of [{name, plan, status, holder, holder_name, current_period_end, gives_benefits}]; ``family``: the customer's family (Family Of), offered first when adding a member [{name, customer_name, relationship}].
 
-<sub>`apps/ffl_core/ffl_core/membership.py:570`</sub>
+<sub>`apps/ffl_core/ffl_core/membership.py:715`</sub>
 
 ## `invoice_membership`
 
@@ -119,7 +126,7 @@ already made), after the plan's terms are signed. The counter takes payment agai
 
 **Returns:** {sales_invoice, outstanding, customer, auto_renew}.
 
-<sub>`apps/ffl_core/ffl_core/membership.py:318`</sub>
+<sub>`apps/ffl_core/ffl_core/membership.py:427`</sub>
 
 ## `invoice_renewal`
 
@@ -135,9 +142,9 @@ original due date), for the counter to take payment by any tender. Paid: Active 
 |---|---|---|---|---|
 | `membership` | string | yes | — | Membership name (Past Due, Suspended, or Active past its period end). |
 
-**Returns:** {sales_invoice, outstanding, customer, auto_renew: 0 (no card charge from this flow)}.
+**Returns:** {sales_invoice, outstanding, customer, auto_renew: 1 only for a commitment with no card to charge (the counter then charges the terminal and saves the card), else 0}.
 
-<sub>`apps/ffl_core/ffl_core/membership.py:1521`</sub>
+<sub>`apps/ffl_core/ffl_core/membership.py:1760`</sub>
 
 ## `needs_attention`
 
@@ -150,9 +157,9 @@ Memberships a manager should look at: Past Due, Suspended, a renewal charge the 
 confirmed, a renewal the job could not charge, sign-ups still unpaid after a few days, and
 renewals coming up whose verification runs out before them.
 
-**Returns:** {renewals_on: whether the daily renewal job runs, rows: [{membership, customer, customer_name, plan, status, reason, detail, current_period_end, sales_invoice, outstanding, can_retry, can_cancel, can_drop}]}.
+**Returns:** {renewals_on: whether the daily renewal job runs, rows: [{membership, customer, customer_name, plan, status, reason, detail, current_period_end, term_end, committed, sales_invoice, outstanding, can_retry, can_cancel, can_drop}]}.
 
-<sub>`apps/ffl_core/ffl_core/membership.py:1580`</sub>
+<sub>`apps/ffl_core/ffl_core/membership.py:1820`</sub>
 
 ## `page_members`
 
@@ -171,7 +178,7 @@ One page of the Memberships page's member list, by customer name.
 
 **Returns:** {rows: [{name, customer, customer_name, plan, status, next_charge_date, ends_on, auto_renew, card_summary, members: how many family or group members share it}], more: whether another page follows}. A search also finds the memberships a matching member shares.
 
-<sub>`apps/ffl_core/ffl_core/membership.py:1831`</sub>
+<sub>`apps/ffl_core/ffl_core/membership.py:2088`</sub>
 
 ## `page_overview`
 
@@ -181,9 +188,9 @@ One page of the Memberships page's member list, by customer name.
 
 Everything the Memberships page shows above the member list, in one round trip.
 
-**Returns:** {plans: [{name, active, billing_period, price, fees: [{label, amount, charge}], auto_renew_default, grace_enabled, grace_days, terms_template, description, max_members (people per membership, the holder included), members, benefits: one line per member benefit, eligibility: the verification categories it asks for}], totals: {active, monthly, renewing_soon, attention}, attention: the Needs attention answer (managers only, else null), can_manage: may act on memberships, can_edit_plans: may create and change plans}. ``monthly`` is what the Active and Past Due members bill per month (a yearly price counts a twelfth); ``renewing_soon`` counts auto-renewing Active members charged in the next 7 days.
+**Returns:** {plans: [{name, active, billing_period, term_months, committed, price, fees: [{label, amount, charge}], auto_renew_default, grace_enabled, grace_days, terms_template, description, max_members (people per membership, the holder included), members, benefits: one line per member benefit, eligibility: the verification categories it asks for}], totals: {active, monthly, renewing_soon, attention}, attention: the Needs attention answer (managers only, else null), can_manage: may act on memberships, can_edit_plans: may create and change plans}. ``monthly`` is what the Active and Past Due members bill per month (a yearly price counts a twelfth, a Whole term price its months); ``renewing_soon`` counts auto-renewing Active members charged in the next 7 days.
 
-<sub>`apps/ffl_core/ffl_core/membership.py:1782`</sub>
+<sub>`apps/ffl_core/ffl_core/membership.py:2037`</sub>
 
 ## `remove_member`
 
@@ -202,7 +209,7 @@ free for someone else. A sale already priced for them is refused at completion a
 
 **Returns:** The membership's panel row.
 
-<sub>`apps/ffl_core/ffl_core/membership.py:801`</sub>
+<sub>`apps/ffl_core/ffl_core/membership.py:948`</sub>
 
 ## `retry_renewal`
 
@@ -221,7 +228,7 @@ card charge still waiting for the gateway's answer is looked up, never sent agai
 
 **Returns:** {outcome: renewed / declined / unknown / not_started, message: what happened, row: the membership's panel row}.
 
-<sub>`apps/ffl_core/ffl_core/membership.py:1492`</sub>
+<sub>`apps/ffl_core/ffl_core/membership.py:1731`</sub>
 
 ## `set_auto_renew`
 
@@ -241,7 +248,7 @@ is a manager's cancellation and stays off.
 
 **Returns:** The membership's panel row.
 
-<sub>`apps/ffl_core/ffl_core/membership.py:846`</sub>
+<sub>`apps/ffl_core/ffl_core/membership.py:993`</sub>
 
 ## `start_membership`
 
@@ -258,7 +265,8 @@ already there is picked up again, with the new auto-renew choice).
 | `customer` | string | yes | — | Customer name (document id); not the walk-in customer. |
 | `plan` | string | yes | — | Membership Plan name; must be active. |
 | `auto_renew` | — | no | `None` | 1 / 0; blank = the plan's default. |
+| `term_months` | — | no | `None` | this membership's term in months; blank = the plan's. Not for a plan billed for the whole term (its price is the term's). |
 
 **Returns:** The panel row of the membership ({name, plan, status, auto_renew, terms_template, terms_state, ...}).
 
-<sub>`apps/ffl_core/ffl_core/membership.py:254`</sub>
+<sub>`apps/ffl_core/ffl_core/membership.py:347`</sub>

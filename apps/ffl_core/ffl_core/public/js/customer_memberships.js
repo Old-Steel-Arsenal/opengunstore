@@ -28,6 +28,11 @@
 		const card = frappe.boot && frappe.boot.ffl_card_processor;
 		return !!(Number(card && card.enabled) && window.ffl && window.ffl.chargeSalesInvoice);
 	};
+	// "per month" / "per year" / "per 36 months", and the term a commitment runs for.
+	const perPeriod = (p) => (p.billing_period === 'Whole term' ? __('per {0} months', [p.term_months])
+		: p.billing_period === 'Yearly' ? __('per year') : __('per month'));
+	const termNote = (p) => (p.committed ? __('{0}-month term', [p.term_months]) : '');
+	const midTerm = (m) => !!(m.committed && m.term_end && m.current_period_end && m.current_period_end < m.term_end);
 	const call = (method, args) => frappe.call({ method: M + method, args, freeze: true }).then((r) => r && r.message);
 	const V = 'ffl_core.verification.';
 	const vcall = (method, args) => frappe.call({ method: V + method, args, freeze: true }).then((r) => r && r.message);
@@ -158,11 +163,17 @@
 		} else {
 			const period = m.current_period_start ? `${date(m.current_period_start)} – ${date(m.current_period_end)}` : '';
 			const renew = m.cancel_at_period_end ? __('Ends {0}', [date(m.current_period_end)])
+				: m.cancel_at_term_end && m.term_end ? __('Ends {0}', [date(m.term_end)])
 				: m.next_charge_date ? __('Next charge {0}', [date(m.next_charge_date)]) + (m.card_summary ? ` · ${esc(m.card_summary)}` : '')
 					: m.auto_renew ? '' : __('Auto-renew off');
 			const owed = m.overdue && m.unpaid_invoice ? __('Invoice {0}: {1} to pay', [esc(m.unpaid_invoice), format_currency(m.outstanding)]) : '';
 			const grace = m.status === 'Past Due' && m.grace_until ? __('Grace until {0}', [date(m.grace_until)]) : '';
-			detail = [period, renew, grace, owed].filter(Boolean).join(' · ');
+			const term = midTerm(m) && !m.cancel_at_term_end ? __('Term to {0}', [date(m.term_end)]) : '';
+			// The counter chose another term than the plan's when selling it.
+			const ownTerm = m.term_months !== m.plan_term_months
+				? (m.term_months ? __('{0}-month term', [m.term_months]) : __('No term')) : '';
+			const card = m.needs_card ? `<span class="text-warning">${esc(__('No saved card'))}</span>` : '';
+			detail = [period, ownTerm, term, renew, grace, card, owed].filter(Boolean).join(' · ');
 			if (m.overdue && !m.cancel_at_period_end && needsVerify) {
 				buttons += btn('verify', __('Verify'));
 			} else if (m.overdue && !m.cancel_at_period_end) {
@@ -170,8 +181,10 @@
 				if (!m.charge_waiting) buttons += btn('pay', __('Take payment'));
 			}
 			if (['Active', 'Past Due', 'Suspended'].includes(m.status)) {
-				if (!m.cancel_at_period_end) buttons += m.auto_renew ? btn('renew-off', __('Turn auto-renew off')) : btn('renew-on', __('Turn auto-renew on'));
-				if ((out.cards || []).length) buttons += btn('card', __('Change card'));
+				if (!m.cancel_at_period_end && !m.cancel_at_term_end && !(m.auto_renew && midTerm(m))) {
+					buttons += m.auto_renew ? btn('renew-off', __('Turn auto-renew off')) : btn('renew-on', __('Turn auto-renew on'));
+				}
+				if ((out.cards || []).length) buttons += btn('card', m.needs_card ? __('Save card') : __('Change card'));
 				if (out.can_cancel) buttons += btn('cancel', __('Cancel'));
 			}
 		}
@@ -240,7 +253,7 @@
 	// One fee of a plan, as the plan card and the sell dialog show it: "+ $100.00 Registration fee, at sign-up".
 	function feeText(f, plan) {
 		const when = f.charge === 'Sign-up only' ? __('at sign-up')
-			: f.charge === 'Every term' ? __('per term')
+			: f.charge === 'Every term' ? (plan.term_months ? __('per {0}-month term', [plan.term_months]) : __('per year'))
 				: __(plan.billing_period === 'Yearly' ? 'per year' : 'per month');
 		return `+ ${format_currency(f.amount)} ${f.label}, ${when}`;
 	}
@@ -249,13 +262,24 @@
 	function sell(ctx, plans) {
 		plans = plans || [];
 		// The list names each plan and its price; the picked plan's fees and who may hold it show under it.
-		const label = (p) => `${p.name} · ${format_currency(p.price)} ${__(p.billing_period === 'Yearly' ? 'per year' : 'per month')}`;
+		const label = (p) => `${p.name} · ${[`${format_currency(p.price)} ${perPeriod(p)}`, termNote(p)].filter(Boolean).join(', ')}`;
 		const byName = {};
 		plans.forEach((p) => { byName[p.name] = p; });
 		const feesHtml = (p) => {
 			const lines = ((p && p.fees) || []).map((f) => feeText(f, p));
 			if (p && (p.eligibility || []).length) lines.push(p.eligibility.join(' / '));
 			return lines.length ? `<div class="text-muted small" style="margin-bottom:12px">${lines.map((t) => `<div>${esc(t)}</div>`).join('')}</div>` : '';
+		};
+		const RENEW_NOTE = __('Charges the card on the terminal and saves it for the renewals. Untick to take cash or another tender.');
+		// A term longer than one billing period commits the member: auto-renew is then required.
+		const syncRenew = () => {
+			const p = byName[d.get_value('plan')];
+			if (!p) return;
+			const months = p.billing_period === 'Yearly' ? 12 : p.billing_period === 'Whole term' ? (p.term_months || 1) : 1;
+			const committed = (Number(d.get_value('term_months')) || 0) > months;
+			d.set_value('auto_renew', p.auto_renew_default || committed ? 1 : 0);
+			d.set_df_property('auto_renew', 'read_only', committed ? 1 : 0);
+			d.set_df_property('auto_renew', 'description', committed ? '' : RENEW_NOTE);
 		};
 		const d = new frappe.ui.Dialog({
 			title: __('Sell membership'),
@@ -265,12 +289,19 @@
 					options: plans.map((p) => ({ value: p.name, label: label(p) })),
 					onchange: () => {
 						const p = byName[d.get_value('plan')];
-						if (p) d.set_value('auto_renew', p.auto_renew_default ? 1 : 0);
 						d.fields_dict.fees.$wrapper.html(feesHtml(p));
+						if (!p) return;
+						d.set_value('term_months', p.term_months || null);
+						d.set_df_property('term_months', 'hidden', p.billing_period === 'Whole term' ? 1 : 0);
+						syncRenew();
 					} },
 				{ fieldtype: 'HTML', fieldname: 'fees', options: feesHtml(plans[0]) },
-				{ fieldtype: 'Check', fieldname: 'auto_renew', label: __('Auto-renew'), default: plans.length && plans[0].auto_renew_default ? 1 : 0,
-					description: __('Charges the card on the terminal and saves it for the renewals. Untick to take cash or another tender.') },
+				{ fieldtype: 'Int', fieldname: 'term_months', label: __('Term (months)'), default: plans.length && plans[0].term_months ? plans[0].term_months : null,
+					hidden: plans.length && plans[0].billing_period === 'Whole term' ? 1 : 0, onchange: () => syncRenew() },
+				{ fieldtype: 'Check', fieldname: 'auto_renew', label: __('Auto-renew'),
+					default: plans.length && (plans[0].auto_renew_default || plans[0].committed) ? 1 : 0,
+					read_only: plans.length && plans[0].committed ? 1 : 0,
+					description: plans.length && plans[0].committed ? '' : RENEW_NOTE },
 			],
 			primary_action_label: __('Continue'),
 			primary_action: async (v) => {
@@ -283,7 +314,8 @@
 						c = Object.assign({}, ctx, { customer: v.customer, customer_name: r.message.customer_name });
 					}
 					if (!(await ensureVerified(c, p.eligibility))) return c.refresh();
-					const m = await call('start_membership', { customer: c.customer, plan: p.name, auto_renew: v.auto_renew ? 1 : 0 });
+					const m = await call('start_membership', { customer: c.customer, plan: p.name, auto_renew: v.auto_renew ? 1 : 0,
+						term_months: p.billing_period === 'Whole term' ? '' : (v.term_months || 0) });
 					if (m.terms_template && !['signed', 'expiring'].includes(m.terms_state)) return askTerms(c, m);
 					return collect(c, m);
 				} catch (e) { c.refresh(); }
@@ -308,6 +340,10 @@
 		const owed = flt(inv.outstanding);
 		if (owed <= 0.005) return ctx.refresh();
 		if (inv.auto_renew) return chargeAndSave(ctx, m, si, owed);
+		return tender(ctx, si, owed);
+	}
+
+	function tender(ctx, si, owed) {
 		const tr = window.ffl && window.ffl.tenderReference;
 		const d = new frappe.ui.Dialog({
 			title: __('Membership payment — {0}', [si]),
@@ -340,6 +376,13 @@
 	async function chargeAndSave(ctx, m, si, owed) {
 		const cof = window.ffl && window.ffl.cardOnFile;
 		const offer = terminalLive() && cof ? await cof.offer(ctx.customer) : null;
+		if (!offer && m.committed) {
+			// A commitment cannot drop auto-renew: take this payment; the next charge shows under
+			// Needs attention until a card is saved or it is paid at the counter.
+			frappe.confirm(__('This store cannot save the card on the terminal right now. Take this payment without saving the card?'),
+				() => tender(ctx, si, owed), ctx.refresh);
+			return;
+		}
 		if (!offer) {
 			// The Pending row has no auto-renew switch: offer to drop auto-renew here and take payment.
 			frappe.confirm(__('This store cannot save the card on the terminal right now, so auto-renew cannot be set up. Take this payment without auto-renew?'),
@@ -373,17 +416,31 @@
 	}
 
 	function cancel(ctx, m) {
+		// A commitment mid-term: ends at the term end by default; ending sooner is the manager's call.
+		const committed = midTerm(m) && m.status !== 'Suspended';
+		const whenOptions = [
+			{ value: 'term_end', label: __('At the term end ({0})', [date(m.term_end)]) },
+			{ value: 'period_end', label: __('At the end of the paid period ({0})', [date(m.current_period_end)]) },
+			{ value: 'now', label: __('Today') },
+		];
 		const d = new frappe.ui.Dialog({
 			title: __('Cancel membership {0}', [m.name]),
 			fields: [
 				{ fieldtype: 'Small Text', fieldname: 'reason', label: __('Reason'), reqd: 1 },
-				{ fieldtype: 'Check', fieldname: 'end_now', label: __('End it today'),
-					description: __('Off: it runs to {0} and is not renewed. On: it ends today. To give money back, use Card refund on the invoice.', [date(m.current_period_end)]) },
+				committed ? { fieldtype: 'Select', fieldname: 'when', label: __('Ends'), reqd: 1, options: whenOptions, default: 'term_end' }
+					: { fieldtype: 'Check', fieldname: 'end_now', label: __('End it today'),
+						description: __('Off: it runs to {0} and is not renewed. On: it ends today.', [date(m.current_period_end)]) },
+				// Ending today: the refund is decided now (0 = none); a credit note dated today holds it.
+				{ fieldtype: 'Currency', fieldname: 'refund_amount', label: __('Refund'),
+					depends_on: committed ? "eval:doc.when=='now'" : 'eval:doc.end_now',
+					mandatory_depends_on: committed ? "eval:doc.when=='now'" : 'eval:doc.end_now' },
 			],
 			primary_action_label: __('Cancel membership'),
 			primary_action: async (v) => {
 				d.hide();
-				try { await call('cancel_membership', { membership: m.name, reason: v.reason, end_now: v.end_now ? 1 : 0 }); } catch (e) { /* shown */ }
+				const args = committed ? { when: v.when } : { end_now: v.end_now ? 1 : 0 };
+				if (args.when === 'now' || args.end_now) args.refund_amount = v.refund_amount || 0;
+				try { await call('cancel_membership', Object.assign({ membership: m.name, reason: v.reason }, args)); } catch (e) { /* shown */ }
 				ctx.refresh();
 			},
 		});

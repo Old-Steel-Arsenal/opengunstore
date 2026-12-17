@@ -1,7 +1,7 @@
 {
  "actions": [],
  "creation": "2026-10-27 12:00:00.000000",
- "modified": "2026-12-17 13:46:32.000000",
+ "modified": "2026-12-17 15:30:00.000000",
  "modified_by": "Administrator",
  "doctype": "DocType",
  "engine": "InnoDB",
@@ -14,6 +14,7 @@
   "plan_name",
   "active",
   "billing_period",
+  "term_months",
   "price",
   "max_members",
   "column_break_a",
@@ -55,10 +56,17 @@
    "fieldname": "billing_period",
    "fieldtype": "Select",
    "label": "Billing Period",
-   "options": "Monthly\nYearly",
+   "options": "Monthly\nYearly\nWhole term",
    "default": "Monthly",
    "reqd": 1,
    "in_list_view": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "term_months",
+   "fieldtype": "Int",
+   "label": "Term (Months)",
+   "non_negative": 1
   },
   {
    "fieldname": "price",

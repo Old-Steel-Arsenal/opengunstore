@@ -30,6 +30,7 @@ class MembershipPlan(Document):
 	def validate(self):
 		if flt(self.price) <= 0:
 			frappe.throw(_("Set the price per period."))
+		self._check_term()
 		# A store does not make the billed items by hand: an empty one is made here.
 		if not self.item:
 			self.item = _make_item(self.plan_name)
@@ -55,10 +56,16 @@ class MembershipPlan(Document):
 
 		validate_plan_benefits(self)
 		before = self.get_doc_before_save()
-		if before and (before.item != self.item or before.billing_period != self.billing_period) \
+		if before and (before.item != self.item or before.billing_period != self.billing_period
+				or cint(before.term_months) != cint(self.term_months)) \
 				and frappe.db.exists("Membership", {"plan": self.name}):
-			frappe.throw(_("This plan already has members: its billed item and billing period stay. Make a new "
-				"plan instead."))
+			frappe.throw(_("This plan already has members: its billed item, billing period and term stay. Make a "
+				"new plan instead."))
+
+	def _check_term(self) -> None:
+		from ffl_core.membership import check_term
+
+		self.term_months = check_term(self.billing_period, self.term_months)
 
 	def _check_eligibility(self) -> None:
 		"""The renewal fallback is an ordinary plan: one that asks for no verification itself, so a
