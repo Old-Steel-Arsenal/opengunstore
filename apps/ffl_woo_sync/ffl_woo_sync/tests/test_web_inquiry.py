@@ -7,6 +7,8 @@ import json
 
 import frappe
 
+from ffl_core.tests.http_methods import allowed_methods
+
 from ffl_core.tests.crm_support import CLERK, CRMTestCase, user
 from ffl_woo_sync.woocommerce import client_api
 
@@ -27,7 +29,7 @@ class TestWebInquiryEndpoint(CRMTestCase):
 
 	def test_post_only_and_whitelisted(self):
 		self.assertIn(client_api.web_inquiry, frappe.whitelisted)
-		self.assertEqual(frappe.allowed_http_methods_for_whitelisted_func[client_api.web_inquiry], ["POST"])
+		self.assertEqual(allowed_methods(client_api.web_inquiry), ["POST"])
 
 	def test_the_website_user_files_an_inquiry_from_json_arguments(self):
 		user(SITE_USER, "Stock Manager")

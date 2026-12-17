@@ -70,15 +70,19 @@ class SecretSemantics(FrappeTestCase):
 class WhatTheFormatterPrints(FrappeTestCase):
 	"""One test per row of the measured matrix."""
 
-	def test_secret_inside_a_dict_prints_redacted(self):
+	def test_secret_under_a_credential_key_prints_redacted(self):
 		def boom():
-			# Not "Authorization": newer Frappe blanks a dict value under a key like that itself, before the
-			# value's own repr is asked, so the Secret would never be what is under test.
-			headers = {"X-Session": Secret(_mark("dict"))}
+			headers = {"X-DevKey": Secret(_mark("dict"))}
 			raise RuntimeError
-		tb = _traceback_of(boom)
-		self.assertNotIn(_mark("dict"), tb)
-		self.assertIn(REDACTED, tb)
+		self.assertNotIn(_mark("dict"), _traceback_of(boom))
+
+	def test_secret_under_any_other_key_is_NOT_protected(self):
+		"""Documented limit since Frappe 16.66: it rebuilds every str value of a dict, so the Secret's repr
+		is never asked. Pinned so a credential is never carried under a neutral key."""
+		def boom():
+			headers = {"X-Session": Secret(_mark("neutral"))}
+			raise RuntimeError
+		self.assertIn(_mark("neutral"), _traceback_of(boom))
 
 	def test_secret_on_session_headers_prints_redacted(self):
 		def boom():
@@ -106,13 +110,20 @@ class WhatTheFormatterPrints(FrappeTestCase):
 		self.assertNotIn(_mark("auth-user"), tb)
 		self.assertNotIn(_mark("auth-pass"), tb)
 
-	def test_bare_tuple_auth_is_NOT_protected(self):
-		"""The shape RedactedBasicAuth replaces, pinned as a leak."""
+	def test_objects_print_without_their_insides(self):
+		"""Frappe 16.66 prints an object as ``Class(-)``: a bare tuple on ``Session.auth`` and a plain
+		dataclass, the shapes RedactedBasicAuth and RedactedRepr replace, no longer leak through it."""
+		@dataclass
+		class Plain:
+			api_key: str
 		def boom():
 			s = requests.Session()
 			s.auth = (_mark("tuple-user"), "")
+			cfg = Plain(api_key=_mark("plain-dc"))
 			raise RuntimeError
-		self.assertIn(_mark("tuple-user"), _traceback_of(boom))
+		tb = _traceback_of(boom)
+		self.assertNotIn(_mark("tuple-user"), tb)
+		self.assertNotIn(_mark("plain-dc"), tb)
 
 	def test_redacted_repr_config_as_direct_local_and_as_attribute(self):
 		class Holder:
@@ -127,15 +138,6 @@ class WhatTheFormatterPrints(FrappeTestCase):
 		self.assertNotIn(_mark("cfg-attr"), tb)
 		self.assertIn("base_url='u'", tb)      # non-credential fields still diagnose
 
-	def test_plain_dataclass_config_is_NOT_protected(self):
-		"""The shape RedactedRepr replaces, pinned as a leak."""
-		@dataclass
-		class Plain:
-			api_key: str
-		def boom():
-			cfg = Plain(api_key=_mark("plain-dc"))
-			raise RuntimeError
-		self.assertIn(_mark("plain-dc"), _traceback_of(boom))
 
 
 class ThroughARealRequestsStack(FrappeTestCase):

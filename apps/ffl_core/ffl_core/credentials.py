@@ -12,13 +12,17 @@ a plain dict (frappe.utils._get_traceback_sanitizer). So a Merchant API Key in
 connection reset. An earlier fix closed that for Payroc; this module is the one
 carrier for every integration.
 
-What the formatter honours — measured on the bench, not read from docs:
+What the formatter honours — measured on the bench, not read from docs (Frappe 16.66,
+which renders locals only in developer mode):
 
-  value in a dict / CaseInsensitiveDict  → the value's ``__repr__``   (Secret works)
-  object with an explicit ``__repr__``   → that repr                   (RedactedBasicAuth, RedactedRepr)
-  bare ``str`` local, tuple member       → raw text, repr IGNORED      (rely on the name blocklist)
-  dataclass-generated repr               → attributes walked raw       (hence RedactedRepr + repr=False)
-  ``dict`` SUBCLASS                      → items walked, repr IGNORED  (never carry a secret that way)
+  dict value under a credential-like key → blanked by Frappe             (Authorization, X-DevKey, Password …)
+  dict value under any other key         → raw text, repr IGNORED       (Frappe 16.66 rebuilds each str value;
+                                                                        never carry a secret under such a key)
+  object                                 → ``Class(-)``, nothing inside (objects_details=0)
+  bare ``str`` local, tuple member       → raw text, repr IGNORED       (rely on the name blocklist)
+
+Secret, RedactedBasicAuth and RedactedRepr stay: they also cover ``repr`` and ``str`` outside the
+formatter (a log line, an f-string), and a later Frappe may walk objects again.
 
 Boundaries left open on purpose: the serialised wire body (``prepare_body``'s
 ``body``, http.client's ``_buffer``) is plain text and only in the traceback

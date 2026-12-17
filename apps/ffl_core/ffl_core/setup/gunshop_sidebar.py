@@ -110,18 +110,18 @@ def _hidden_flags(base: list[dict], off: set[str]) -> list[bool]:
 	return flags
 
 
-def mirror_shells(base: list[dict], own_module: str) -> dict[str, tuple[str, list[dict]]]:
-	"""module -> (sidebar name, rows) of every sidebar that mirrors the Gun Shop's (``mirror_gun_shop_sidebar``): an
+def mirror_shells(base: list[dict], own_module: str) -> dict[str, list[dict]]:
+	"""module -> rows of every sidebar that mirrors the Gun Shop's (``mirror_gun_shop_sidebar``): an
 	extension module's own sidebar, which starts with the Gun Shop's links. Found by content (its
 	first row is the Gun Shop's first row), so nothing has to register. A shipped (standard) sidebar
 	is its app's to arrange and is skipped, and so is ``own_module`` (the Gun Shop's own layer is
 	built on the shipped sidebar, never on a copy in the same module)."""
 	first = {k: base[0].get(k) for k in ("type", "link_type", "link_to")}
-	shells: dict[str, tuple[str, list[dict]]] = {}
+	shells: dict[str, list[dict]] = {}
 	for name in frappe.get_all("Sidebar Item", filters={"parenttype": "Sidebar", "idx": 1, **first}, pluck="parent"):
 		module, standard = frappe.db.get_value("Sidebar", name, ["module", "standard"]) or (None, 1)
 		if module and module != own_module and not standard and name != SIDEBAR_NAME:
-			shells[module] = (name, item_dicts(frappe.get_doc("Sidebar", name)))
+			shells[module] = item_dicts(frappe.get_doc("Sidebar", name))
 	return shells
 
 
@@ -149,9 +149,11 @@ def sync_site_layer() -> bool:
 	off = integrations_off()
 	ext = extension_rows()
 	previous = _written()
-	shells = {module: (SIDEBAR_NAME, base), **mirror_shells(base, module)}
+	shells = {module: base, **mirror_shells(base, module)}
 	own, joined = split_sections(ext, {r.get("label") for r in base if r.get("type") == "Section Break"})
-	changed = any([_sync_layer(mod, rows, off, own, joined, set(previous.get(mod, [])), sidebar=name) for mod, (name, rows) in shells.items()])
+	# The Gun Shop's own layer is keyed by its Sidebar (FFL Core has others); a mirror's module has one.
+	changed = any([_sync_layer(mod, rows, off, own, joined, set(previous.get(mod, [])), sidebar=SIDEBAR_NAME if mod == module else None)
+		for mod, rows in shells.items()])
 	written = {mod: [item_key(r) for r in ext] for mod in shells}
 	if written != previous:
 		frappe.defaults.set_global_default(WRITTEN_DEFAULT, json.dumps(written, sort_keys=True))
