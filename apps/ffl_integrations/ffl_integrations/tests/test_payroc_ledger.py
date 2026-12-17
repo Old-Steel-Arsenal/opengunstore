@@ -7,6 +7,7 @@ from unittest.mock import MagicMock, patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
+from ffl_core.tests.narrow_stubs import answer_only, doctype_is
 from ffl_integrations.payroc import ledger
 from ffl_integrations.payroc.client import PayrocClient
 
@@ -255,7 +256,8 @@ class TestPayrocLedger(FrappeTestCase):
 					"parenttype": "POS Invoice"}:
 				return "ACC-PSINV-2026-99003"
 			return 0 if (dt, name) == ("POS Invoice", "ACC-PSINV-2026-99003") else None
-		with patch.object(ledger.frappe.db, "get_value", side_effect=get_value):
+		with answer_only("frappe.db.get_value", doctype_is("POS Invoice", "Sales Invoice", "Card Charge"),
+				side_effect=get_value):
 			pos = ledger._pos_by_order("ACC-PSINV-2026-99002-A1")
 		self.assertEqual((pos.doctype, pos.name, pos.docstatus), ("POS Invoice", "ACC-PSINV-2026-99003", 0))
 
