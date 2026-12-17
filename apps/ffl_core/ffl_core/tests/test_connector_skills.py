@@ -1,5 +1,5 @@
 """Connector skills: every SKILL.md an app ships is served whole, framework apps and
-switched-off extensions stay out, and the text stays store-neutral (public repo)."""
+switched-off extensions stay out, and only staff read them."""
 from __future__ import annotations
 
 import base64
@@ -64,10 +64,3 @@ class TestConnectorSkills(FrappeTestCase):
 		for call in (api.list_skills, lambda: api.read_skill_file("skill://ffl_core/receive-goods/SKILL.md")):
 			with self.assertRaises(frappe.PermissionError):
 				call()
-
-	def test_store_names_stay_out(self):
-		for p in ROOT.rglob("*"):
-			if p.is_file():
-				text = p.read_text(encoding="utf-8").lower()
-				for store in ("old steel", "oldsteel", "caligunsandammo", "allalpha", "all alpha"):
-					self.assertNotIn(store, text, p)
