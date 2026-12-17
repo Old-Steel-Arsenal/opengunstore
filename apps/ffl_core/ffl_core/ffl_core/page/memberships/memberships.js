@@ -257,7 +257,7 @@ class MembershipsPage {
 					description: __('Signed on the tablet for each new membership.') },
 				{ fieldtype: 'Small Text', fieldname: 'description', label: __('Description'), default: editing ? plan.description : '' },
 				{ fieldtype: 'HTML', fieldname: 'tax_note', options: `<p class="text-muted small">${mshpEsc(__('Tax-exempt plan? Set an exempt tax template on the plan\'s item after saving.'))}</p>` },
-				...(editing ? [{ fieldtype: 'HTML', fieldname: 'benefits_link', options: `${(plan.fees || []).map((f) => `<div class="small">${mshpEsc(mshpFee(f, plan))}</div>`).join('')}<p class="small"><a href="/app/membership-plan/${encodeURIComponent(plan.name)}">${mshpEsc(__('Fees and member prices: set them on the plan form'))}</a></p>` }] : []),
+				...(editing ? [{ fieldtype: 'HTML', fieldname: 'benefits_link', options: `${(plan.fees || []).map((f) => `<div class="small">${mshpEsc(mshpFee(f, plan))}</div>`).join('')}<p><a class="btn btn-xs btn-default" href="/app/membership-plan/${encodeURIComponent(plan.name)}">${mshpEsc(__('Edit fees and member prices'))}</a></p>` }] : []),
 			],
 			primary_action_label: editing ? __('Save') : __('Create plan'),
 			primary_action: async (v) => {
