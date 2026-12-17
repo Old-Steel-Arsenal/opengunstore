@@ -247,6 +247,18 @@ class TestPayrocLedger(FrappeTestCase):
 			pos = ledger._pos_by_order("ACC-PSINV-2026-99001-A2")
 		self.assertEqual((pos.doctype, pos.name), ("POS Invoice", "ACC-PSINV-2026-99001"))
 
+	def test_a_merged_away_ticket_names_the_ticket_its_charges_moved_to(self):
+		# ffl_core.api.merge_tickets deletes the ticket the gateway's orderId names; the moved
+		# Card Charge row's origin_invoice leads to the kept one.
+		def get_value(dt, name, field):
+			if dt == "Card Charge" and name == {"origin_invoice": "ACC-PSINV-2026-99002",
+					"parenttype": "POS Invoice"}:
+				return "ACC-PSINV-2026-99003"
+			return 0 if (dt, name) == ("POS Invoice", "ACC-PSINV-2026-99003") else None
+		with patch.object(ledger.frappe.db, "get_value", side_effect=get_value):
+			pos = ledger._pos_by_order("ACC-PSINV-2026-99002-A1")
+		self.assertEqual((pos.doctype, pos.name, pos.docstatus), ("POS Invoice", "ACC-PSINV-2026-99003", 0))
+
 
 class TestSearchTransactions(FrappeTestCase):
 	def _client(self, pages):

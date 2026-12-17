@@ -145,6 +145,12 @@ def _pos_by_order(order_id: str) -> frappe._dict | None:
 		docstatus = frappe.db.get_value(doctype, doc, "docstatus")
 		if docstatus is not None:
 			return frappe._dict(doctype=doctype, name=doc, amount=None, docstatus=docstatus)
+	# A ticket merged into another (ffl_core.api.merge_tickets): its charges moved, stamped.
+	kept = frappe.db.get_value("Card Charge", {"origin_invoice": doc, "parenttype": "POS Invoice"},
+		"parent")
+	if kept:
+		return frappe._dict(doctype="POS Invoice", name=kept, amount=None,
+			docstatus=frappe.db.get_value("POS Invoice", kept, "docstatus"))
 	woo = frappe.get_all("Woo Online Order", filters={"woo_order_id": order_id},
 		fields=["name", "order_total as amount", "site"], limit=1)
 	if woo:
