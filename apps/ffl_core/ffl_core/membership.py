@@ -40,7 +40,14 @@ is what it was.
   waiting; the job never charges it again and a manager resolves it from **Needs attention**
   (Memberships page). At most one open renewal invoice per membership and period: a retry
   charges that one.
-* **Member or not** — :func:`is_member`: Active, or Past Due within its grace days.
+* **Family and group members** — a plan's ``max_members`` (People per Membership, the holder
+  included; 1 = one person) lets the counter add other customers to a membership
+  (:func:`add_member`, :func:`remove_member`, the ``members`` table). Each member keeps their own
+  Customer record and gets the membership's benefits as long as the membership gives them; the
+  holder alone is invoiced and charged. A company holder takes no place. A customer shares at most
+  one live membership of a plan, held or joined. Removing a member ends their benefits that day.
+* **Member or not** — :func:`is_member`: Active, or Past Due within its grace days, held or shared
+  as a member (:func:`memberships_of`).
 * **Member prices** — a plan's Benefits, priced at the register by ``ffl_core.membership_benefits``.
 * **Memberships page** (Gun Shop sidebar → Customers): :func:`page_overview` (totals, plans, Needs
   attention) and :func:`page_members` (the member list).
@@ -56,11 +63,13 @@ from frappe.utils import (add_days, add_months, add_to_date, cint, escape_html, 
 
 from ffl_core.price_approval import mark_system_priced
 from ffl_core.roles import COUNTER_ROLES, CUSTOMER_MANAGER_ROLES
+from ffl_core.setup.customer_profile import RELATIONSHIPS
 from ffl_core.utils import commit, single_flag, single_raw
 
 DOCTYPE = "Membership"
 PLAN = "Membership Plan"
 INVOICE_ROW = "Membership Invoice"
+MEMBER_ROW = "Membership Member"
 MONTHLY, YEARLY = "Monthly", "Yearly"
 PENDING, ACTIVE, PAST_DUE, SUSPENDED = "Pending", "Active", "Past Due", "Suspended"
 CANCELLED, EXPIRED = "Cancelled", "Expired"
@@ -270,6 +279,11 @@ def start_membership(customer: str, plan: str, auto_renew=None) -> dict:
 	if live and live.status != PENDING:
 		frappe.throw(_("{0} already has a {1} membership of {2} ({3}).").format(escape_html(customer),
 			_(live.status), escape_html(p.name), live.name), title=_("Already a member"))
+	shared = _shared_membership(customer, p.name)
+	if shared:
+		frappe.throw(_("{0} is a member of {1}'s {2} membership ({3}). Remove them from it first.").format(
+			escape_html(customer), escape_html(shared.holder_name or shared.holder), escape_html(p.name), shared.name),
+			title=_("Already a member"))
 	if live:
 		doc = frappe.get_doc(DOCTYPE, live.name)
 		doc.auto_renew = renew
@@ -498,13 +512,18 @@ def _card_summary(card: str | None) -> str:
 
 
 def _row(doc) -> dict:
-	plan = frappe.db.get_value(PLAN, doc.plan, ["price", "billing_period", "terms_template"], as_dict=True) \
-		or frappe._dict()
+	plan = frappe.db.get_value(PLAN, doc.plan, ["price", "billing_period", "terms_template", "max_members"],
+		as_dict=True) or frappe._dict()
 	renewing = cint(doc.auto_renew) and doc.status in (ACTIVE, PAST_DUE) and not cint(doc.cancel_at_period_end)
 	unpaid = _unpaid_row(doc) if doc.status in LIVE else None
 	overdue = doc.status in (ACTIVE, PAST_DUE, SUSPENDED) and bool(doc.current_period_end) \
 		and getdate(doc.current_period_end) < getdate(nowdate())
-	return {"grace_until": doc.grace_until, "overdue": overdue, "can_retry": overdue
+	places = member_places(doc, plan.max_members)
+	return {"members": [{"customer": r.customer, "customer_name": r.customer_name or r.customer,
+			"relationship": r.relationship, "added_on": r.added_on} for r in doc.get("members") or []],
+		"max_members": cint(plan.max_members) or 1, "people": people_on(doc), "places_left": max(0, places - len(doc.get("members") or [])),
+		"can_add_member": doc.status in LIVE and places > len(doc.get("members") or []),
+		"grace_until": doc.grace_until, "overdue": overdue, "can_retry": overdue
 		and not cint(doc.cancel_at_period_end) and _chargeable(doc),
 		"charge_waiting": bool(unpaid) and _charge_waiting(unpaid.sales_invoice),
 		"name": doc.name, "plan": doc.plan, "status": doc.status, "price": flt(plan.price),
@@ -535,12 +554,17 @@ def get_memberships(customer: str) -> dict:
 	    terms_template}], memberships: [panel rows, live first; a row says whether its renewal is
 	    overdue, can be retried on the card, or has a card charge waiting], cards: the customer's active
 	    recurring-use saved cards [{name, card_summary}], can_cancel: whether the caller may
-	    cancel}.
+	    cancel}. A row also lists its ``members`` [{customer, customer_name, relationship,
+	    added_on}], ``max_members``, ``people`` (who shares it now, the holder included unless a
+	    company), ``places_left`` and ``can_add_member``. ``relationships``: the Relationship choices. ``shared``: the
+	    memberships the customer is a member of [{name, plan, status, holder, holder_name,
+	    current_period_end, gives_benefits}]; ``family``: the customer's family (Family Of), offered
+	    first when adding a member [{name, customer_name, relationship}].
 	"""
 	frappe.only_for(READ_ROLES)
 	frappe.has_permission("Customer", "read", doc=customer, throw=True)
 	plans = frappe.get_all(PLAN, filters={"active": 1}, fields=["name", "price", "billing_period",
-		"auto_renew_default", "terms_template"], order_by="plan_name asc")
+		"auto_renew_default", "terms_template", "max_members"], order_by="plan_name asc")
 	_attach_fees(plans)
 	names = frappe.get_all(DOCTYPE, filters={"customer": customer}, pluck="name", order_by="creation desc")
 	rows = []
@@ -554,7 +578,11 @@ def get_memberships(customer: str) -> dict:
 	if frappe.db.exists("DocType", "Saved Card"):
 		cards = frappe.get_all("Saved Card", filters={"customer": customer, "status": "Active", "usage": RECURRING},
 			fields=["name", "card_summary"], order_by="is_default desc, creation desc")
-	return {"plans": plans, "memberships": rows, "cards": cards,
+	shared = [_shared_row(name, customer) for name in frappe.get_all(MEMBER_ROW, filters={"customer": customer,
+		"parenttype": DOCTYPE, "parentfield": "members"}, pluck="parent", order_by="creation desc")]
+	return {"plans": plans, "memberships": rows, "shared": [r for r in shared if r], "cards": cards,
+		"family": _family(customer) if any(r["can_add_member"] for r in rows) else [],
+		"relationships": list(RELATIONSHIPS),
 		"can_cancel": bool(set(frappe.get_roles()) & set(CUSTOMER_MANAGER_ROLES))}
 
 
@@ -573,6 +601,201 @@ def _settle_quietly(name: str) -> bool:
 	except frappe.QueryDeadlockError:
 		frappe.db.rollback(save_point="membership_panel_settle")
 		return False
+
+
+# ------------------------------------------------------------------ family and group members
+
+
+def member_places(doc, max_members=None) -> int:
+	"""How many members *doc* can have besides its holder: the plan's People per Membership less the
+	holder's own place (a company holder takes none)."""
+	if max_members is None:
+		max_members = frappe.db.get_value(PLAN, doc.plan, "max_members")
+	people = max(1, cint(max_members) or 1)
+	company = frappe.db.get_value("Customer", doc.customer, "customer_type") == "Company"
+	return people if company and people > 1 else people - 1
+
+
+def people_on(doc, members: int | None = None) -> int:
+	"""How many people share *doc*, counted as People per Membership counts them: the members, plus
+	the holder unless the holder is a company."""
+	if members is None:
+		members = len(doc.get("members") or [])
+	company = frappe.db.get_value("Customer", doc.customer, "customer_type") == "Company"
+	return members + (0 if company else 1)
+
+
+def _refuse_full(doc) -> None:
+	people = cint(frappe.db.get_value(PLAN, doc.plan, "max_members")) or 1
+	if people <= 1:
+		frappe.throw(_("{0} is for one person.").format(escape_html(doc.plan)), title=_("Membership members"))
+	frappe.throw(_("No place left: {0} is for {1} people.").format(escape_html(doc.plan), people),
+		title=_("Membership members"))
+
+
+def memberships_of(customer: str, statuses=None) -> list[str]:
+	"""The memberships *customer* holds or is a member of (of *statuses*, else any), by name."""
+	if not customer:
+		return []
+	cond, args = "", {"c": customer}
+	if statuses:
+		cond, args["s"] = " and m.status in %(s)s", tuple(statuses)
+	return frappe.db.sql_list(f"""select m.name from `tabMembership` m where (m.customer = %(c)s or exists (
+			select 1 from `tab{MEMBER_ROW}` r where r.parent = m.name and r.parenttype = '{DOCTYPE}'
+				and r.parentfield = 'members' and r.customer = %(c)s)){cond}
+		order by m.name""", args)
+
+
+def _shared_membership(customer: str, plan: str, *, exclude: str | None = None, lock: bool = False):
+	"""A live membership of *plan* that *customer* is a member of (not the holder), or None. *lock*:
+	a locking read (the caller holds a lock that serializes these writes)."""
+	try:
+		rows = frappe.db.sql(f"""select m.name, m.customer as holder, m.customer_name as holder_name
+			from `tab{MEMBER_ROW}` r join `tabMembership` m on m.name = r.parent
+			where r.parenttype = '{DOCTYPE}' and r.parentfield = 'members' and r.customer = %(c)s
+				and m.plan = %(p)s and m.status in %(s)s and m.name != %(x)s
+			order by m.name limit 1{" for update" if lock else ""}""",
+			{"c": customer, "p": plan, "s": LIVE, "x": exclude or ""}, as_dict=True)
+	except frappe.QueryDeadlockError:
+		_busy()
+	return rows[0] if rows else None
+
+
+def _busy():
+	frappe.throw(_("This membership was just changed on another screen. Reload and try again."),
+		frappe.TimestampMismatchError, title=_("Membership members"))
+
+
+def _member_rows(name: str) -> list[str]:
+	"""The members of *name* as committed: a locking read, under the membership's row lock."""
+	try:
+		return frappe.db.sql_list(f"""select customer from `tab{MEMBER_ROW}` where parent = %s
+			and parenttype = '{DOCTYPE}' and parentfield = 'members' order by idx for update""", (name,))
+	except frappe.QueryDeadlockError:
+		_busy()
+
+
+def _shared_row(name: str, customer: str) -> dict | None:
+	m = frappe.db.get_value(DOCTYPE, name, ["name", "plan", "status", "customer", "customer_name", "grace_until",
+		"current_period_end"], as_dict=True)
+	if not m or m.status not in LIVE:
+		return None
+	return {"name": m.name, "plan": m.plan, "status": m.status, "holder": m.customer,
+		"holder_name": m.customer_name or m.customer, "current_period_end": m.current_period_end,
+		"gives_benefits": gives_benefits(m.status, m.grace_until, getdate(nowdate()))}
+
+
+def _family(customer: str) -> list[dict]:
+	"""The customer's family (``primary_customer``, one level), offered first when adding a member."""
+	head = frappe.db.get_value("Customer", customer, "primary_customer") or customer
+	rows = frappe.get_all("Customer", filters={"primary_customer": head, "name": ("!=", customer), "disabled": 0},
+		fields=["name", "customer_name", "relationship"], order_by="customer_name asc", limit=50)
+	if head != customer:
+		rows.insert(0, frappe._dict(name=head, customer_name=frappe.db.get_value("Customer", head, "customer_name"),
+			relationship=None))
+	return [{"name": r.name, "customer_name": r.customer_name or r.name, "relationship": r.relationship}
+		for r in rows]
+
+
+def validate_members(doc) -> None:
+	"""Membership.validate: who can be on a membership's members table. The capacity is checked when
+	the table changes (a plan's places are never lowered under a membership's members)."""
+	seen = set()
+	for r in doc.get("members") or []:
+		if r.customer == doc.customer:
+			frappe.throw(_("{0} holds this membership and is not added as a member.").format(
+				escape_html(doc.customer_name or doc.customer)), title=_("Membership members"))
+		if r.customer in seen:
+			frappe.throw(_("{0} is already a member.").format(escape_html(r.customer_name or r.customer)),
+				title=_("Membership members"))
+		seen.add(r.customer)
+	before = doc.get_doc_before_save() if not doc.is_new() else None
+	had = {r.customer for r in (before.get("members") or [])} if before else set()
+	if seen - had and len(seen) > member_places(doc):
+		_refuse_full(doc)
+
+
+@frappe.whitelist(methods=["POST"])
+def add_member(membership: str, customer: str, relationship: str | None = None) -> dict:
+	"""Add a person to a family or group membership: they get its benefits (member prices, uses,
+	the member badge) from now on, on their own customer record. The holder is still the one
+	invoiced and charged.
+
+	Args:
+	    membership: Membership name (Pending, Active, Past Due or Suspended).
+	    customer: The person to add (a Customer, not a company, not the walk-in customer).
+	    relationship: How they are related to the holder: Spouse, Child, Parent, Sibling, Guest or
+	        Other (the Customer form's Family choices); optional.
+
+	Returns:
+	    The membership's panel row.
+	"""
+	frappe.only_for(COUNTER_ROLES)
+	doc = _locked(membership)
+	if doc.status not in LIVE:
+		frappe.throw(_("Membership {0} is {1}: it takes no new members.").format(doc.name, _(doc.status)))
+	person = frappe.db.get_value("Customer", customer or "", ["name", "customer_name", "customer_type", "disabled"],
+		as_dict=True, for_update=True)   # the same person added to two memberships at once serializes here
+	if not person:
+		frappe.throw(_("Customer {0} not found.").format(escape_html(customer or "")))
+	frappe.has_permission("Customer", "read", doc=person.name, throw=True)
+	if not _real_customer(person.name):
+		frappe.throw(_("Pick a customer: the walk-in customer cannot be a member."))
+	if cint(person.disabled):
+		frappe.throw(_("{0} is disabled.").format(escape_html(person.customer_name or person.name)))
+	if person.customer_type == "Company":
+		frappe.throw(_("{0} is a company. Members are people: add each person as their own customer.").format(
+			escape_html(person.customer_name or person.name)), title=_("Membership members"))
+	current = _member_rows(doc.name)
+	if current != [r.customer for r in doc.get("members") or []]:
+		_busy()
+	if person.name in current:
+		return _row(doc)
+	if len(current) >= member_places(doc):
+		_refuse_full(doc)
+	held = frappe.db.get_value(DOCTYPE, {"customer": person.name, "plan": doc.plan, "status": ("in", LIVE)}, "name")
+	if held:
+		frappe.throw(_("{0} has their own {1} membership ({2}).").format(
+			escape_html(person.customer_name or person.name), escape_html(doc.plan), held), title=_("Already a member"))
+	shared = _shared_membership(person.name, doc.plan, exclude=doc.name, lock=True)
+	if shared:
+		frappe.throw(_("{0} is already a member of {1}'s {2} membership ({3}).").format(
+			escape_html(person.customer_name or person.name), escape_html(shared.holder_name or shared.holder),
+			escape_html(doc.plan), shared.name), title=_("Already a member"))
+	relationship = (relationship or "").strip() or None
+	if relationship and relationship not in RELATIONSHIPS:
+		frappe.throw(_("Relationship: pick one of {0}.").format(", ".join(RELATIONSHIPS)))
+	doc.append("members", {"customer": person.name, "customer_name": person.customer_name,
+		"relationship": relationship, "added_on": nowdate(),
+		"added_by": frappe.session.user})
+	_save(doc)
+	return _row(doc)
+
+
+@frappe.whitelist(methods=["POST"])
+def remove_member(membership: str, customer: str) -> dict:
+	"""Take a person off a family or group membership. Their benefits end at once; their place is
+	free for someone else. A sale already priced for them is refused at completion and priced again.
+
+	Args:
+	    membership: Membership name.
+	    customer: The member to remove.
+
+	Returns:
+	    The membership's panel row.
+	"""
+	frappe.only_for(COUNTER_ROLES)
+	doc = _locked(membership)
+	if _member_rows(doc.name) != [r.customer for r in doc.get("members") or []]:
+		_busy()
+	rows = [r for r in doc.get("members") or [] if r.customer == customer]
+	if not rows:
+		frappe.throw(_("{0} is not a member of {1}.").format(escape_html(customer or ""), doc.name))
+	for r in rows:
+		doc.remove(r)
+	_save(doc)
+	doc.add_comment("Info", _("{0} removed from the members.").format(escape_html(rows[0].customer_name or customer)))
+	return _row(doc)
 
 
 # ------------------------------------------------------------------ renewal settings
@@ -1267,10 +1490,14 @@ def invoice_renewal(membership: str) -> dict:
 
 def is_member(customer: str, plan: str | None = None) -> bool:
 	"""Whether *customer* has a membership's benefits today (of *plan*, or of any plan): Active, or
-	Past Due while its grace lasts. Pending, Suspended, Cancelled and Expired do not count."""
+	Past Due while its grace lasts, held or shared as a family or group member. Pending, Suspended,
+	Cancelled and Expired do not count."""
 	if not customer:
 		return False
-	filters = {"customer": customer, "status": ("in", (ACTIVE, PAST_DUE))}
+	names = memberships_of(customer, (ACTIVE, PAST_DUE))
+	if not names:
+		return False
+	filters = {"name": ("in", names)}
 	if plan:
 		filters["plan"] = plan
 	today = getdate(nowdate())
@@ -1445,7 +1672,8 @@ def page_overview() -> dict:
 
 	Returns:
 	    {plans: [{name, active, billing_period, price, fees: [{label, amount, charge}], auto_renew_default,
-	    grace_enabled, grace_days, terms_template, description, members, benefits: one line per
+	    grace_enabled, grace_days, terms_template, description, max_members (people per
+	    membership, the holder included), members, benefits: one line per
 	    member benefit}], totals: {active,
 	    monthly, renewing_soon, attention}, attention: the Needs attention answer (managers only,
 	    else null), can_manage: may act on memberships, can_edit_plans: may create and change plans}.
@@ -1454,7 +1682,7 @@ def page_overview() -> dict:
 	"""
 	frappe.only_for(READ_ROLES)
 	plans = frappe.get_all(PLAN, fields=["name", "active", "billing_period", "price",
-		"auto_renew_default", "grace_enabled", "grace_days", "terms_template", "description"],
+		"auto_renew_default", "grace_enabled", "grace_days", "terms_template", "description", "max_members"],
 		order_by="active desc, plan_name asc")
 	_attach_fees(plans)
 	today = getdate(nowdate())
@@ -1495,12 +1723,13 @@ def page_members(plan: str | None = None, status: str | None = None, search: str
 	Args:
 	    plan: Membership Plan name; blank = every plan.
 	    status: Membership status; blank = every status.
-	    search: Part of the customer's name, id or mobile number; blank = everyone.
+	    search: Part of the holder's or a member's name, id or mobile number; blank = everyone.
 	    start: Rows to skip (paging, 50 a page).
 
 	Returns:
 	    {rows: [{name, customer, customer_name, plan, status, next_charge_date, ends_on, auto_renew,
-	    card_summary}], more: whether another page follows}.
+	    card_summary, members: how many family or group members share it}], more: whether another
+	    page follows}. A search also finds the memberships a matching member shares.
 	"""
 	frappe.only_for(READ_ROLES)
 	filters = {}
@@ -1515,7 +1744,11 @@ def page_members(plan: str | None = None, status: str | None = None, search: str
 			"mobile_no": ("like", like)}, pluck="name", limit=500)  # lazy: 500 matching customers, paginate if a store outgrows it
 		if not customers:
 			return {"rows": [], "more": False}
-		filters["customer"] = ("in", customers)
+		# A family or group member finds the membership they share too.
+		shared = frappe.get_all(MEMBER_ROW, filters={"customer": ("in", customers), "parenttype": DOCTYPE,
+			"parentfield": "members"}, pluck="parent")
+		held = frappe.get_all(DOCTYPE, filters={"customer": ("in", customers)}, pluck="name")
+		filters["name"] = ("in", sorted(set(held) | set(shared)) or [""])
 	found = frappe.get_all(DOCTYPE, filters=filters, fields=["name", "customer", "customer_name", "plan", "status",
 		"auto_renew", "cancel_at_period_end", "current_period_end", "saved_card"],
 		order_by="customer_name asc, name asc", limit_start=cint(start), limit_page_length=PAGE_SIZE + 1)
@@ -1526,6 +1759,9 @@ def page_members(plan: str | None = None, status: str | None = None, search: str
 	if card_names and frappe.db.exists("DocType", "Saved Card"):
 		cards = dict(frappe.get_all("Saved Card", filters={"name": ("in", card_names)},
 			fields=["name", "card_summary"], as_list=True))
+	counts = dict(frappe.db.sql(f"""select parent, count(*) from `tab{MEMBER_ROW}` where parenttype = %s
+		and parentfield = 'members' and parent in %s group by parent""", (DOCTYPE, [m.name for m in found])))\
+		if found else {}
 	today = getdate(nowdate())
 	rows = []
 	for m in found:
@@ -1536,5 +1772,5 @@ def page_members(plan: str | None = None, status: str | None = None, search: str
 			# An overdue renewal has no next charge to show (Needs attention lists it).
 			"next_charge_date": add_days(end, 1) if renewing and end and end >= today else None,
 			"ends_on": end if cint(m.cancel_at_period_end) and m.status in LIVE else None,
-			"card_summary": cards.get(m.saved_card) or ""})
+			"card_summary": cards.get(m.saved_card) or "", "members": cint(counts.get(m.name))})
 	return {"rows": rows, "more": more}

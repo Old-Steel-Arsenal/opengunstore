@@ -15,6 +15,7 @@
   "active",
   "billing_period",
   "price",
+  "max_members",
   "column_break_a",
   "item",
   "description",
@@ -61,6 +62,14 @@
    "label": "Price per Period",
    "reqd": 1,
    "in_list_view": 1
+  },
+  {
+   "fieldname": "max_members",
+   "fieldtype": "Int",
+   "label": "People per Membership",
+   "default": "1",
+   "non_negative": 1,
+   "description": "Including the holder."
   },
   {
    "fieldname": "column_break_a",

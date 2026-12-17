@@ -944,6 +944,7 @@ One customer's membership of a plan: its status, current period, renewal card an
 | `cancelled_on` | Date | Cancelled On |  |  |
 | `cancelled_by` | Link | Cancelled By |  | User |
 | `cancel_reason` | Small Text | Cancellation Reason |  |  |
+| `members` | Table | Members |  | Membership Member |
 | `invoices` | Table | Invoices |  | Membership Invoice |
 
 ## Membership Invoice
@@ -958,6 +959,18 @@ app: `ffl_core` · module: FFL Core · child table
 | `status` | Select | Status |  | Unpaid, Paid, Cancelled |
 | `credit_note` | Link | Credit Note |  | Sales Invoice |
 
+## Membership Member
+
+app: `ffl_core` · module: FFL Core · child table
+
+| field | type | label | reqd | options |
+|---|---|---|---|---|
+| `customer` | Link | Customer | ✓ | Customer |
+| `customer_name` | Data | Customer Name |  |  |
+| `relationship` | Select | Relationship |  | , Spouse, Child, Parent, Sibling, Guest, Other |
+| `added_on` | Date | Added On |  |  |
+| `added_by` | Link | Added By |  | User |
+
 ## Membership Plan
 
 app: `ffl_core` · module: FFL Core · roles: Accounts Manager, Accounts User, Sales Manager, Sales User, System Manager
@@ -970,6 +983,7 @@ A membership a customer can buy: what it costs, how often it bills, and its fees
 | `active` | Check | Active |  |  |
 | `billing_period` | Select | Billing Period | ✓ | Monthly, Yearly |
 | `price` | Currency | Price per Period | ✓ |  |
+| `max_members` | Int | People per Membership |  |  |
 | `item` | Link | Billed Item |  | Item |
 | `description` | Small Text | Description |  |  |
 | `fees` | Table | Fees |  | Membership Plan Fee |
