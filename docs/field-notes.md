@@ -533,7 +533,7 @@ Auto-filled from the RSR catalog on import (long_description); editable here.
 
 **Price per Period.** Membership Plan price is saved as the billed item's selling price.
 
-**Registration Item.** The registration fee is charged over the same service dates as the first period.
+**Fees.** Each fee is its own service item, charged over the same service dates as the invoice it is on: Sign-up only on the first invoice, Every billing period on every invoice, Every term on the first invoice of each year from the start date.
 
 ### POS Invoice
 

@@ -26,7 +26,7 @@ def _plan(people: int, *benefits) -> frappe._dict:
 	from ffl_core.tests.test_membership import _item as dues_item
 
 	return frappe.get_doc({"doctype": ms.PLAN, "plan_name": _uniq("Family"), "active": 1, "billing_period": "Yearly",
-		"price": 650, "item": dues_item("DUES"), "registration_fee": 0, "auto_renew_default": 0,
+		"price": 650, "item": dues_item("DUES"), "auto_renew_default": 0,
 		"max_members": people, "benefits": [dict(b) for b in benefits]}).insert(ignore_permissions=True)
 
 

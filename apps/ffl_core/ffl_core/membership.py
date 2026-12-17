@@ -4,18 +4,19 @@ Off until a store creates a **Membership Plan**: with no plan nothing here runs 
 is what it was.
 
 * **Plan** — a billed service item (non-stock), a billing period (Monthly / Yearly), a price and
-  an optional registration fee (its own item). Saving a plan points the items at the Deferred
+  optional fees (Fees table, each its own item; :func:`fee_lines` says which invoice carries
+  which). Saving a plan points the items at the Deferred
   Membership Revenue / Membership Revenue accounts with deferred revenue on, and sets their
   selling price (:func:`sync_plan_item`). Whether a line is taxed follows the item's own Item
   Tax Template: nothing here decides taxability.
 * **Sold only as Sales Invoices** — a POS Invoice is merged at the register's close, and the
   merge drops the service dates deferred revenue needs; so a POS Invoice holding a plan's item
-  (or its registration item) is refused (:func:`refuse_on_pos_invoice`).
+  (or one of its fee items) is refused (:func:`refuse_on_pos_invoice`).
 * **Sign-up** (Customer form → Memberships panel): :func:`start_membership` makes the Pending
   record; a plan's terms (a Per document Agreement Template) are signed for that record with
   the existing agreement flow; :func:`invoice_membership` builds and submits the Sales Invoice —
-  the plan line from today to the period end (:func:`period_end`), and the registration line
-  over the same dates on the customer's first membership of the plan only. The counter then
+  the plan line from today to the period end (:func:`period_end`), and the plan's fees due on it
+  over the same dates (:func:`fee_lines`). The counter then
   takes payment the usual way (terminal charge, saving the card for recurring charges when
   auto-renew is on — see :func:`saved_card_usage` — or any other tender).
 * **Active only once paid** — a Payment Entry against the invoice that leaves nothing
@@ -84,6 +85,11 @@ CHARGE_HOOK = "ffl_membership_charge_saved_card"
 CHARGEABLE_HOOK = "ffl_membership_card_chargeable"
 # A sign-up still unpaid after this many days shows in Needs attention.
 STALE_PENDING_DAYS = 3
+# When a Membership Plan Fee is charged (fee_lines).
+SIGN_UP, EVERY_PERIOD, EVERY_TERM = "Sign-up only", "Every billing period", "Every term"
+FEE_CHARGES = (SIGN_UP, EVERY_PERIOD, EVERY_TERM)
+# A term, until a plan says how long its own is: a year from the start date.
+DEFAULT_TERM_MONTHS = 12
 # What one renewal attempt came to (the job's tally; Retry now's answer).
 RENEWED, DECLINED, NO_CARD, UNKNOWN, NOT_STARTED, SUSPENDED_NOW, SKIPPED = (
 	"renewed", "declined", "no_card", "unknown", "not_started", "suspended", "skipped")
@@ -101,10 +107,62 @@ def period_end(start, billing_period: str):
 
 
 def plan_items() -> set[str]:
-	"""Every item a plan bills: the plan items and their registration items."""
-	out = set()
-	for row in frappe.get_all(PLAN, fields=["item", "registration_item"]):
-		out.update(x for x in (row.item, row.registration_item) if x)
+	"""Every item a plan bills: the plan items and their fee items."""
+	out = {x for x in frappe.get_all(PLAN, pluck="item") if x}
+	out.update(x for x in frappe.get_all("Membership Plan Fee", filters={"parenttype": PLAN}, pluck="item") if x)
+	return out
+
+
+def fee_default_label(charge: str) -> str:
+	"""The label of a fee row left without one."""
+	return {SIGN_UP: _("Registration fee"), EVERY_PERIOD: _("Period fee"), EVERY_TERM: _("Term fee")}.get(
+		charge, _("Fee"))
+
+
+def _fee_items(plan) -> list[str]:
+	return [f.item for f in plan.get("fees") or [] if f.item]
+
+
+def term_months(plan) -> int:
+	"""How many months one term of *plan* runs (Every term fees): the plan's own term when it has
+	one, else :data:`DEFAULT_TERM_MONTHS`."""
+	return cint(plan.get("term_months")) or DEFAULT_TERM_MONTHS
+
+
+def _starts_term(doc, start, months: int) -> bool:
+	"""The period from *start* is the first of a term: the membership has not started yet (its
+	first invoice), it rejoins after a suspension (paying starts it over from there — :func:`settle`),
+	or *start* is the start date plus a whole number of terms."""
+	if not doc.start_date or doc.status == SUSPENDED:
+		return True
+	anchor, start = getdate(doc.start_date), getdate(start)
+	n = max(0, ((start.year - anchor.year) * 12 + start.month - anchor.month) // months - 1)
+	while (day := getdate(add_months(anchor, n * months))) < start:
+		n += 1
+	return day == start
+
+
+def fee_lines(doc, plan, start, *, renewal: bool = False) -> list[tuple[str, float]]:
+	"""(item, amount) of each of *plan*'s fees the invoice of *doc*'s period from *start* carries:
+	Sign-up only on the customer's first membership of the plan, never on a renewal (the old
+	registration fee rule); Every billing period on every invoice; Every term on the first invoice
+	of each term (:func:`_starts_term`)."""
+	out, first = [], None
+	for fee in plan.get("fees") or []:
+		if not fee.item or flt(fee.amount) <= 0:
+			continue
+		if fee.charge == SIGN_UP:
+			if renewal:
+				continue
+			if first is None:
+				first = _first_of_plan(doc)
+			due = first
+		elif fee.charge == EVERY_TERM:
+			due = _starts_term(doc, start, term_months(plan))
+		else:
+			due = fee.charge == EVERY_PERIOD
+		if due:
+			out.append((fee.item, flt(fee.amount)))
 	return out
 
 
@@ -116,14 +174,16 @@ def sync_plan_item(plan) -> None:
 
 	months = 12 if plan.billing_period == YEARLY else 1
 	frappe.db.set_value("Item", plan.item, {"enable_deferred_revenue": 1, "no_of_months": months})
-	if plan.registration_item:
-		frappe.db.set_value("Item", plan.registration_item, "enable_deferred_revenue", 1)
-	for code in filter(None, (plan.item, plan.registration_item)):
+	for code in _fee_items(plan):
+		frappe.db.set_value("Item", code, "enable_deferred_revenue", 1)
+	codes = [plan.item, *_fee_items(plan)]
+	for code in codes:
 		_item_defaults(code, setup)
 	_item_price(plan.item, plan.price)
-	if plan.registration_item and flt(plan.registration_fee) > 0:
-		_item_price(plan.registration_item, plan.registration_fee)
-	for code in filter(None, (plan.item, plan.registration_item)):
+	for fee in plan.get("fees") or []:
+		if fee.item and flt(fee.amount) > 0:
+			_item_price(fee.item, fee.amount)
+	for code in codes:
 		frappe.clear_document_cache("Item", code)
 
 
@@ -294,9 +354,9 @@ def _unpaid_row(doc):
 
 def _make_invoice(doc, plan, start, *, end=None, posting=None, renewal=False):
 	"""The submitted Sales Invoice for one period from *start* (to *end*, default
-	:func:`period_end`), posted on *posting* (default *start*): the plan line, plus the registration
-	line on the customer's first membership of the plan — never on a renewal. Both lines carry the
-	service dates and the membership accounts, so ERPNext defers them day by day. A renewal
+	:func:`period_end`), posted on *posting* (default *start*): the plan line, plus the plan's fees
+	due on it (:func:`fee_lines`). Every line carries the period's service dates and the membership
+	accounts, so ERPNext defers them day by day. A renewal
 	invoice sends no receipt on submit: the card may yet decline it (:func:`settle` sends it once
 	paid)."""
 	from ffl_core.api.manual_order import _apply_default_tax_template
@@ -309,9 +369,7 @@ def _make_invoice(doc, plan, start, *, end=None, posting=None, renewal=False):
 			escape_html(company)))
 	end = getdate(end) if end else period_end(start, plan.billing_period)
 	posting = getdate(posting) if posting else getdate(start)
-	lines = [(plan.item, flt(plan.price))]
-	if not renewal and plan.registration_item and flt(plan.registration_fee) > 0 and _first_of_plan(doc):
-		lines.append((plan.registration_item, flt(plan.registration_fee)))
+	lines = [(plan.item, flt(plan.price)), *fee_lines(doc, plan, start, renewal=renewal)]
 	si = frappe.new_doc("Sales Invoice")
 	si.update({"customer": doc.customer, "company": company, "posting_date": posting, "set_posting_time": 1,
 		"due_date": posting})
@@ -491,7 +549,7 @@ def get_memberships(customer: str) -> dict:
 	    customer: Customer name (document id).
 
 	Returns:
-	    {plans: [{name, price, billing_period, registration_fee, auto_renew_default,
+	    {plans: [{name, price, billing_period, fees: [{label, amount, charge}], auto_renew_default,
 	    terms_template}], memberships: [panel rows, live first; a row says whether its renewal is
 	    overdue, can be retried on the card, or has a card charge waiting], cards: the customer's active
 	    recurring-use saved cards [{name, card_summary}], can_cancel: whether the caller may
@@ -504,7 +562,8 @@ def get_memberships(customer: str) -> dict:
 	frappe.only_for(READ_ROLES)
 	frappe.has_permission("Customer", "read", doc=customer, throw=True)
 	plans = frappe.get_all(PLAN, filters={"active": 1}, fields=["name", "price", "billing_period",
-		"registration_fee", "auto_renew_default", "terms_template", "max_members"], order_by="plan_name asc")
+		"auto_renew_default", "terms_template", "max_members"], order_by="plan_name asc")
+	_attach_fees(plans)
 	names = frappe.get_all(DOCTYPE, filters={"customer": customer}, pluck="name", order_by="creation desc")
 	rows = []
 	for name in names:
@@ -1573,6 +1632,18 @@ def agreement_context(doc) -> dict:
 # ------------------------------------------------------------------ Memberships page
 
 
+def _attach_fees(plans: list) -> None:
+	"""Set ``fees`` on each plan row: its fee rows [{label, amount, charge}], in table order."""
+	by_plan = {p.name: p for p in plans}
+	for p in plans:
+		p.fees = []
+	if not by_plan:
+		return
+	for f in frappe.get_all("Membership Plan Fee", filters={"parenttype": PLAN, "parent": ("in", list(by_plan))},
+			fields=["parent", "label", "amount", "charge"], order_by="parent asc, idx asc"):
+		by_plan[f.parent].fees.append({"label": f.label, "amount": flt(f.amount), "charge": f.charge})
+
+
 def _monthly(price, billing_period: str) -> float:
 	return flt(price) / 12 if billing_period == YEARLY else flt(price)
 
@@ -1582,7 +1653,7 @@ def page_overview() -> dict:
 	"""Everything the Memberships page shows above the member list, in one round trip.
 
 	Returns:
-	    {plans: [{name, active, billing_period, price, registration_fee, auto_renew_default,
+	    {plans: [{name, active, billing_period, price, fees: [{label, amount, charge}], auto_renew_default,
 	    grace_enabled, grace_days, terms_template, description, max_members (people per
 	    membership, the holder included), members, benefits: one line per
 	    member benefit}], totals: {active,
@@ -1592,9 +1663,10 @@ def page_overview() -> dict:
 	    twelfth); ``renewing_soon`` counts auto-renewing Active members charged in the next 7 days.
 	"""
 	frappe.only_for(READ_ROLES)
-	plans = frappe.get_all(PLAN, fields=["name", "active", "billing_period", "price", "registration_fee",
+	plans = frappe.get_all(PLAN, fields=["name", "active", "billing_period", "price",
 		"auto_renew_default", "grace_enabled", "grace_days", "terms_template", "description", "max_members"],
 		order_by="active desc, plan_name asc")
+	_attach_fees(plans)
 	today = getdate(nowdate())
 	live = frappe.get_all(DOCTYPE, filters={"status": ("in", (ACTIVE, PAST_DUE))}, fields=["plan", "status",
 		"auto_renew", "cancel_at_period_end", "current_period_end"])
