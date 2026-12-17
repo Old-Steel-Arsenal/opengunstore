@@ -220,7 +220,7 @@ def validate_plan_benefits(plan) -> None:
 	which keep their price at the register). Warns of member prices under cost and of discounts on
 	taxed items (whether the membership fee stays untaxed is the store accountant's call)."""
 	company = _default_company()
-	own = {x for x in (plan.item, plan.registration_item) if x}
+	own = {x for x in (plan.item, *(f.item for f in plan.get("fees") or [])) if x}
 	warnings, taxed_scope = [], False
 	for b in plan.get("benefits") or []:
 		where = _("Benefit row {0}").format(b.idx)
