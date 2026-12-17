@@ -292,12 +292,17 @@
 				{ fieldtype: 'Small Text', fieldname: 'reason', label: __('Reason'), reqd: 1 },
 				committed ? { fieldtype: 'Select', fieldname: 'when', label: __('Ends'), reqd: 1, options: whenOptions, default: 'term_end' }
 					: { fieldtype: 'Check', fieldname: 'end_now', label: __('End it today'),
-						description: __('Off: it runs to {0} and is not renewed. On: it ends today. To give money back, use Card refund on the invoice.', [date(m.current_period_end)]) },
+						description: __('Off: it runs to {0} and is not renewed. On: it ends today.', [date(m.current_period_end)]) },
+				// Ending today: the refund is decided now (0 = none); a credit note dated today holds it.
+				{ fieldtype: 'Currency', fieldname: 'refund_amount', label: __('Refund'),
+					depends_on: committed ? "eval:doc.when=='now'" : 'eval:doc.end_now',
+					mandatory_depends_on: committed ? "eval:doc.when=='now'" : 'eval:doc.end_now' },
 			],
 			primary_action_label: __('Cancel membership'),
 			primary_action: async (v) => {
 				d.hide();
 				const args = committed ? { when: v.when } : { end_now: v.end_now ? 1 : 0 };
+				if (args.when === 'now' || args.end_now) args.refund_amount = v.refund_amount || 0;
 				try { await call('cancel_membership', Object.assign({ membership: m.name, reason: v.reason }, args)); } catch (e) { /* shown */ }
 				ctx.refresh();
 			},

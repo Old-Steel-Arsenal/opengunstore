@@ -279,7 +279,7 @@ class SignUp(_Base):
 		self.assertEqual(len(frappe.get_doc("Sales Invoice", si1).items), 2)
 		_pay(si1)
 		with patch("ffl_core.membership.nowdate", return_value="2026-11-20"):
-			ms.cancel_membership(m1, "moving away", end_now=1)
+			ms.cancel_membership(m1, "moving away", end_now=1, refund_amount=0)
 		m2, si2 = _sell(self.customer, self.plan.name, start="2026-12-01")
 		self.assertEqual([r.item_code for r in frappe.get_doc("Sales Invoice", si2).items], [self.plan.item])
 
@@ -357,7 +357,7 @@ class DeferredRevenue(_Base):
 		m, si = _sell(self.customer, self.plan.name)
 		_pay(si)
 		with patch("ffl_core.membership.nowdate", return_value="2026-11-20"):
-			row = ms.cancel_membership(m, "moved away", end_now=1)
+			row = ms.cancel_membership(m, "moved away", end_now=1, refund_amount=0)
 		self.assertEqual(row["status"], ms.CANCELLED)
 		doc = frappe.get_doc("Sales Invoice", si)
 		self.assertEqual(doc.docstatus, 1)

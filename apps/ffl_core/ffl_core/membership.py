@@ -451,8 +451,10 @@ def _unpaid_row(doc):
 def _make_invoice(doc, plan, start, *, end=None, posting=None, renewal=False):
 	"""The submitted Sales Invoice for one period from *start* (to *end*, default
 	:func:`period_end`), posted on *posting* (default *start*): the plan line, plus the plan's fees
-	due on it (:func:`fee_lines`). Every line carries the period's service dates and the membership
-	accounts, so ERPNext defers them day by day. A renewal
+	due on it (:func:`fee_lines`). Every line carries service dates and the membership accounts, so
+	ERPNext defers it day by day: the period's, except a Sign-up only or Every term fee of a
+	committed membership (a year billed monthly), which is earned over the whole term (cpa: ASC
+	606-10-55-51, a material right over the term, not the first month). A renewal
 	invoice sends no receipt on submit: the card may yet decline it (:func:`settle` sends it once
 	paid)."""
 	from ffl_core.api.manual_order import _apply_default_tax_template
@@ -475,10 +477,11 @@ def _make_invoice(doc, plan, start, *, end=None, posting=None, renewal=False):
 		_apply_default_tax_template(si, company)
 	si.set_missing_values()
 	# Pinned after set_missing_values, which fills item details from the Item and its price.
-	for row, (_code, rate) in zip(si.items, lines):
+	term_items, term_end = _term_fee_items(doc, plan, start)
+	for row, (code, rate) in zip(si.items, lines):
 		row.update({"qty": 1, "rate": rate, "price_list_rate": rate, "enable_deferred_revenue": 1,
-			"service_start_date": start, "service_end_date": end, "deferred_revenue_account": deferred,
-			"income_account": income})
+			"service_start_date": start, "service_end_date": term_end if code in term_items else end,
+			"deferred_revenue_account": deferred, "income_account": income})
 	si.due_date = posting
 	si.flags.ignore_permissions = True
 	# The plan's own price: never a lowered one for the manager price approval to ask about.
@@ -492,6 +495,20 @@ def _make_invoice(doc, plan, start, *, end=None, posting=None, renewal=False):
 	finally:
 		frappe.flags.ffl_suppress_sale_receipt = suppressed
 	return si
+
+
+def _term_fee_items(doc, plan, start) -> tuple[set, object]:
+	"""The fee items earned over the whole term on the invoice from *start* (Sign-up only and Every
+	term fees of a committed membership), and that term's last day; (empty, None) otherwise. The
+	term is counted from the start date, or from *start* for a first or rejoining invoice."""
+	terms = terms_of(doc, plan)
+	if not is_committed(terms):
+		return set(), None
+	items = {f.item for f in plan.get("fees") or [] if f.item and f.charge in (SIGN_UP, EVERY_TERM)}
+	if not items:
+		return set(), None
+	anchor = start if not doc.get("start_date") or doc.status == SUSPENDED else doc.start_date
+	return items, _anchored(anchor, terms.term_months, start)[1]
 
 
 # ------------------------------------------------------------------ payment → Active
@@ -804,13 +821,17 @@ def change_card(membership: str, saved_card: str) -> dict:
 
 
 @frappe.whitelist(methods=["POST"])
-def cancel_membership(membership: str, reason: str, end_now=0, when: str | None = None) -> dict:
+def cancel_membership(membership: str, reason: str, end_now=0, when: str | None = None,
+		refund_amount=None) -> dict:
 	"""Cancel a membership. By default it runs to the end of what it is paid for and is not renewed;
 	a membership committed to a term (a year billed monthly) runs, and keeps being charged, to its
 	term end. Ending it sooner is the manager's choice: ``when`` = period_end stops charging after
 	the period already paid, now ends it today: the current invoice's deferred lines get today as
 	their service stop date, so what is still deferred becomes income today. The invoice itself is
-	never cancelled; a refund is a credit note. Nothing is charged for ending a term early.
+	never cancelled. Ending today needs the refund decided at the same time (cpa): ``refund_amount``
+	(0 = nothing given back, the reason says why) makes a credit note dated today, before any
+	month-end books what is left; it stands on the customer's account until it is paid out.
+	Nothing is charged for ending a term early.
 
 	Args:
 	    membership: Membership name (Active, Past Due or Suspended).
@@ -818,6 +839,7 @@ def cancel_membership(membership: str, reason: str, end_now=0, when: str | None 
 	    end_now: 1 to end it today (the same as when = now).
 	    when: term_end / period_end / now; blank = term_end for a committed membership mid-term,
 	        else period_end.
+	    refund_amount: with now, required: the amount given back, tax included (0 for none).
 
 	Returns:
 	    The membership's panel row.
@@ -832,6 +854,11 @@ def cancel_membership(membership: str, reason: str, end_now=0, when: str | None 
 	when = END_NOW if cint(end_now) else (when or "").strip()
 	if when and when not in (END_AT_TERM, END_AT_PERIOD, END_NOW):
 		frappe.throw(_("When must be one of: {0}.").format(", ".join((END_AT_TERM, END_AT_PERIOD, END_NOW))))
+	if when == END_NOW and refund_amount in (None, ""):
+		frappe.throw(_("Ending it today: say how much is refunded (0 for nothing)."), title=_("Refund"))
+	refund = flt(refund_amount)
+	if refund < 0:
+		frappe.throw(_("The refund cannot be negative."))
 	term_left = is_committed(terms_of(doc)) and doc.status != SUSPENDED and _mid_term(doc)
 	if not when:
 		when = END_AT_TERM if term_left else END_AT_PERIOD
@@ -846,7 +873,9 @@ def cancel_membership(membership: str, reason: str, end_now=0, when: str | None 
 		_void_open_renewals(doc, reason)
 		doc.update({"auto_renew": 0, "cancel_at_term_end": 0})
 		if when == END_NOW:
-			_stop_service(doc, today)
+			note = _refund_note(doc, _stop_service(doc, today), refund, reason, today)
+			if note:
+				doc.cancel_reason = _("{0} (refund {1}: {2})").format(reason, fmt_money(refund), note)[:1000]
 			doc.status = CANCELLED
 			doc.cancel_at_period_end = 0
 		else:
@@ -874,11 +903,13 @@ def _void_open_renewals(doc, reason: str) -> None:
 		row.status = CANCELLED
 
 
-def _stop_service(doc, day) -> None:
-	"""Set *day* as the service stop date on the deferred lines of the paid invoice whose period
-	holds it (ERPNext then books what is left deferred to income on that day)."""
+def _stop_service(doc, day) -> list[str]:
+	"""Set *day* as the service stop date on every paid invoice's deferred lines still running on it
+	(the current period's, and a term-long fee billed earlier); ERPNext then books what is left
+	deferred to income on that day. Returns the invoices changed, latest first."""
+	changed = []
 	for row in reversed(doc.get("invoices") or []):
-		if row.status != PAID or not (getdate(row.period_start) <= day <= getdate(row.period_end)):
+		if row.status != PAID:
 			continue
 		si = frappe.get_doc("Sales Invoice", row.sales_invoice)
 		touched = False
@@ -890,7 +921,38 @@ def _stop_service(doc, day) -> None:
 		if touched:
 			si.flags.ignore_permissions = True
 			si.save()
-		return
+			changed.append(si.name)
+	return changed
+
+
+def _refund_note(doc, invoices: list[str], amount: float, reason: str, day) -> str | None:
+	"""The credit note for what is given back when a membership ends today, posted today against
+	the latest of *invoices* (scaled across its lines, so its tax is reversed in proportion; never
+	deferred: :func:`book_refunds_at_once`). It leaves a credit on the customer's account, the
+	refund owed until it is paid out (cpa: no separate account). None for nothing given back."""
+	if amount <= 0:
+		return None
+	if not invoices:
+		frappe.throw(_("{0} has no paid invoice running today to refund against.").format(doc.name))
+	from erpnext.accounts.doctype.sales_invoice.sales_invoice import make_sales_return
+
+	si = frappe.get_doc("Sales Invoice", invoices[0])
+	total = flt(si.rounded_total or si.grand_total)
+	if amount > total + 0.005:
+		frappe.throw(_("The refund ({0}) is more than {1} came to ({2}).").format(
+			fmt_money(amount), si.name, fmt_money(total)), title=_("Refund"))
+	ret = make_sales_return(si.name)
+	factor = amount / total if total else 0
+	for item in ret.items:
+		item.rate = flt(flt(item.rate) * factor, item.precision("rate"))
+		item.price_list_rate = item.rate
+	ret.update({"set_posting_time": 1, "posting_date": day,
+		"remarks": _("Refund on ending membership {0}: {1}").format(doc.name, reason)[:1000]})
+	ret.flags.ignore_permissions = True
+	mark_system_priced(ret)
+	ret.insert()
+	ret.submit()
+	return ret.name
 
 
 @frappe.whitelist(methods=["POST"])

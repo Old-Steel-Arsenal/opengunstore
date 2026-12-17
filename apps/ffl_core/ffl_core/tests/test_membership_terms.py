@@ -272,3 +272,50 @@ def _customer_name() -> str:
 	from ffl_core.tests.test_customer_profile import _customer
 
 	return _customer().name
+
+
+class CpaRulings(_Base):
+	"""cpa 2026-12-17: a commitment's sign-up fee is earned over the term; ending today decides the
+	refund at once, as a credit note dated that day."""
+
+	def setUp(self):
+		super().setUp()
+		frappe.db.savepoint("cpa_rulings_test")
+		self.addCleanup(frappe.db.rollback, save_point="cpa_rulings_test")
+
+	def test_a_commitments_sign_up_fee_runs_over_the_term(self):
+		plan = _plan(period=ms.MONTHLY, price=55, fee=100, term_months=12)
+		_m, si = _sell(self.customer, plan.name)
+		dates = {r.item_code: (getdate(r.service_start_date), getdate(r.service_end_date))
+			for r in frappe.get_doc("Sales Invoice", si).items}
+		self.assertEqual(dates[plan.item], (date(2026, 11, 15), date(2026, 12, 14)))
+		self.assertEqual(dates[plan.fees[0].item], (date(2026, 11, 15), date(2027, 11, 14)))
+		uncommitted = _plan(period=ms.MONTHLY, price=55, fee=100)
+		_m, si = _sell(_customer_name(), uncommitted.name)
+		self.assertEqual({getdate(r.service_end_date) for r in frappe.get_doc("Sales Invoice", si).items},
+			{date(2026, 12, 14)})
+
+	def test_ending_today_needs_the_refund_and_books_it_that_day(self):
+		plan = _plan(period=ms.WHOLE_TERM, price=1500, fee=0, term_months=36)
+		m, si = _sell(self.customer, plan.name)
+		_pay(si)
+		with _on("2027-03-10"):
+			with self.assertRaises(frappe.ValidationError):
+				ms.cancel_membership(m, "moving", when=ms.END_NOW)
+			with self.assertRaises(frappe.ValidationError):
+				ms.cancel_membership(m, "moving", when=ms.END_NOW, refund_amount=2000)
+			row = ms.cancel_membership(m, "moving", when=ms.END_NOW, refund_amount=1000)
+		self.assertEqual(row["status"], ms.CANCELLED)
+		note = frappe.get_all("Sales Invoice", filters={"return_against": si, "docstatus": 1},
+			fields=["name", "posting_date", "grand_total"])
+		self.assertEqual(len(note), 1)
+		self.assertEqual((getdate(note[0].posting_date), flt(note[0].grand_total)), (date(2027, 3, 10), -1000))
+		self.assertEqual(getdate(frappe.get_doc("Sales Invoice", si).items[0].service_stop_date), date(2027, 3, 10))
+		self.assertIn(note[0].name, frappe.db.get_value(ms.DOCTYPE, m, "cancel_reason"))
+
+	def test_ending_today_with_nothing_refunded(self):
+		m, si = _sell(self.customer, self.plan.name)
+		_pay(si)
+		with _on("2026-11-20"):
+			ms.cancel_membership(m, "fraud", end_now=1, refund_amount=0)
+		self.assertFalse(frappe.db.exists("Sales Invoice", {"return_against": si, "docstatus": 1}))
