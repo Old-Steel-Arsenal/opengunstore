@@ -8,17 +8,12 @@ differ per store, and none of them may touch that content or the next migrate un
 * an extension the store has switched on contributes its sidebar section, declared as data in the
   extension's hooks.py (``gunshop_sidebar_items``, docs/extensions/hooks.md).
 
-Frappe's own place for a site's arrangement is the *site layer* of ``Custom Sidebar``
-(module FFL Core, no user). :func:`sync_site_layer` writes exactly that layer from the current
-switches, so it is idempotent and a toggle back leaves it clean. Layer semantics
-(frappe/desk/layers.py) that shape the writer:
-
-* a layer moves only the rows it names; app rows it never names still show, so an item the app
-  adds later reaches a store whose layer hides something;
-* a layer naming base rows is an *arrangement*: its rows come first, the unnamed ones after. Hiding
-  alone needs no position, so it stores only the hidden rows. Extension sections must sit before
-  Settings, which a lone append cannot say, so then the layer names the whole sidebar in order
-  (a row the app adds later trails Settings until the next migrate rebuilds the layer).
+Frappe's own place for a site's arrangement is the *site layer* of the Gun Shop ``Sidebar``
+(``Custom Sidebar`` with no user). :func:`sync_site_layer` sends Frappe the whole arrangement the
+switches call for, as the sidebar editor's save does, and Frappe stores only what differs from the
+shipped sidebar (``reduced_layer``): a hidden row, an extension section and where it sits. A row the
+app adds later is not named by the layer, so it lands where the app put it. With nothing to change
+the layer goes, so a toggle back leaves it clean.
 
 The layer is owned by this module: every migrate and every switch rebuilds it. Rows it does not
 recognise (added by Frappe for a new workspace, say) are carried along at the end.
