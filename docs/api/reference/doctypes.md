@@ -933,6 +933,8 @@ One customer's membership of a plan: its status, current period, renewal card an
 | `start_date` | Date | Member Since |  |  |
 | `current_period_start` | Date | Current Period Start |  |  |
 | `current_period_end` | Date | Current Period End |  |  |
+| `term_start` | Date | Term Start |  |  |
+| `term_end` | Date | Term End |  |  |
 | `company` | Link | Company |  | Company |
 | `auto_renew` | Check | Auto-renew |  |  |
 | `saved_card` | Link | Saved Card |  | Saved Card |
@@ -941,6 +943,7 @@ One customer's membership of a plan: its status, current period, renewal card an
 | `last_charge_attempt` | Date | Last Renewal Attempt |  |  |
 | `renewal_reminder_for` | Date | Renewal Reminder Sent For |  |  |
 | `cancel_at_period_end` | Check | Ends at Period End |  |  |
+| `cancel_at_term_end` | Check | Ends at Term End |  |  |
 | `cancelled_on` | Date | Cancelled On |  |  |
 | `cancelled_by` | Link | Cancelled By |  | User |
 | `cancel_reason` | Small Text | Cancellation Reason |  |  |
@@ -968,7 +971,8 @@ A membership a customer can buy: what it costs, how often it bills, and its regi
 |---|---|---|---|---|
 | `plan_name` | Data | Plan Name | ✓ |  |
 | `active` | Check | Active |  |  |
-| `billing_period` | Select | Billing Period | ✓ | Monthly, Yearly |
+| `billing_period` | Select | Billing Period | ✓ | Monthly, Yearly, Whole term |
+| `term_months` | Int | Term (Months) |  |  |
 | `price` | Currency | Price per Period | ✓ |  |
 | `item` | Link | Billed Item |  | Item |
 | `description` | Small Text | Description |  |  |

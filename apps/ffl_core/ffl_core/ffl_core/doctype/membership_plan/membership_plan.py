@@ -30,6 +30,7 @@ class MembershipPlan(Document):
 	def validate(self):
 		if flt(self.price) <= 0:
 			frappe.throw(_("Set the price per period."))
+		self._check_term()
 		if flt(self.registration_fee) < 0:
 			frappe.throw(_("The registration fee cannot be negative."))
 		# A store does not make the billed items by hand: an empty one is made here.
@@ -56,10 +57,25 @@ class MembershipPlan(Document):
 
 		validate_plan_benefits(self)
 		before = self.get_doc_before_save()
-		if before and (before.item != self.item or before.billing_period != self.billing_period) \
+		if before and (before.item != self.item or before.billing_period != self.billing_period
+				or cint(before.term_months) != cint(self.term_months)) \
 				and frappe.db.exists("Membership", {"plan": self.name}):
-			frappe.throw(_("This plan already has members: its billed item and billing period stay. Make a new "
-				"plan instead."))
+			frappe.throw(_("This plan already has members: its billed item, billing period and term stay. Make a "
+				"new plan instead."))
+
+	def _check_term(self) -> None:
+		"""A term is whole billing periods: Monthly any number of months, Yearly whole years, Whole term
+		needs the term (it is the period)."""
+		from ffl_core.membership import WHOLE_TERM, YEARLY
+
+		term = cint(self.term_months)
+		if term < 0:
+			frappe.throw(_("The term cannot be negative."))
+		if self.billing_period == WHOLE_TERM and term <= 0:
+			frappe.throw(_("Billed for the whole term: set the term in months."))
+		if self.billing_period == YEARLY and term % 12:
+			frappe.throw(_("Billed yearly: the term must be whole years (12, 24, 36 months), or 0 for no term."))
+		self.term_months = term
 
 	def _check_item(self, code: str) -> None:
 		row = frappe.db.get_value("Item", code, ["is_stock_item", "has_serial_no", "is_firearm", "disabled"],
