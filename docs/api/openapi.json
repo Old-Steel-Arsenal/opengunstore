@@ -8704,7 +8704,7 @@
           "ffl_core"
         ],
         "summary": "One skill's frontmatter and file manifest.",
-        "description": "**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/api/connector_skills.py:63`",
+        "description": "**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/api/connector_skills.py:72`",
         "operationId": "ffl_core.api.connector_skills.get_skill",
         "responses": {
           "200": {
@@ -8733,7 +8733,7 @@
           "ffl_core"
         ],
         "summary": "One page of the connector skills this store serves, each with its file manifest.",
-        "description": "**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/api/connector_skills.py:49`",
+        "description": "**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/api/connector_skills.py:57`",
         "operationId": "ffl_core.api.connector_skills.list_skills",
         "responses": {
           "200": {
@@ -8765,7 +8765,7 @@
           "ffl_core"
         ],
         "summary": "One file of a skill.",
-        "description": "**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/api/connector_skills.py:76`",
+        "description": "**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/api/connector_skills.py:86`",
         "operationId": "ffl_core.api.connector_skills.read_skill_file",
         "responses": {
           "200": {

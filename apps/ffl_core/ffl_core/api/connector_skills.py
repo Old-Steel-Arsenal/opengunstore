@@ -16,6 +16,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import frappe
+from frappe import _
 from frappe.mcp.protocol import McpError
 from frappe.mcp.skill_files import SkillFiles
 from frappe.mcp.skills import SkillCatalog
@@ -38,6 +39,13 @@ def catalog() -> SkillCatalog:
 	return cat
 
 
+def _gate() -> None:
+	"""Store staff (desk users) only: the connector signs staff in, and a website
+	customer has no use for the store's workflows."""
+	if frappe.get_cached_value("User", frappe.session.user, "user_type") != "System User":
+		frappe.throw(_("Only store staff can read connector skills."), frappe.PermissionError)
+
+
 def _answer(call):
 	try:
 		return call()
@@ -56,6 +64,7 @@ def list_skills(cursor: str | None = None):
 	    dict: ``{"skills": [{"uri", "frontmatter", "resources": [{"uri", "digest", "size"}]}],
 	    "ttlMs", "cacheScope"}``, plus ``nextCursor`` when more remain.
 	"""
+	_gate()
 	return _answer(lambda: catalog().list_skills(cursor))
 
 
@@ -69,6 +78,7 @@ def get_skill(uri: str):
 	Returns:
 	    dict: ``{"skill": {"uri", "frontmatter", "resources"}, "ttlMs", "cacheScope"}``.
 	"""
+	_gate()
 	return _answer(lambda: catalog().get_skill(uri))
 
 
@@ -82,4 +92,5 @@ def read_skill_file(uri: str):
 	Returns:
 	    dict: ``{"contents": [{"uri", "mimeType", "text" | "blob"}], "ttlMs", "cacheScope"}``.
 	"""
+	_gate()
 	return _answer(lambda: catalog().read_resource(uri))

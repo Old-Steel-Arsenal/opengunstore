@@ -18,7 +18,7 @@ One skill's frontmatter and file manifest.
 
 **Returns:** dict: ``{"skill": {"uri", "frontmatter", "resources"}, "ttlMs", "cacheScope"}``.
 
-<sub>`apps/ffl_core/ffl_core/api/connector_skills.py:63`</sub>
+<sub>`apps/ffl_core/ffl_core/api/connector_skills.py:72`</sub>
 
 ## `list_skills`
 
@@ -34,7 +34,7 @@ One page of the connector skills this store serves, each with its file manifest.
 
 **Returns:** dict: ``{"skills": [{"uri", "frontmatter", "resources": [{"uri", "digest", "size"}]}], "ttlMs", "cacheScope"}``, plus ``nextCursor`` when more remain.
 
-<sub>`apps/ffl_core/ffl_core/api/connector_skills.py:49`</sub>
+<sub>`apps/ffl_core/ffl_core/api/connector_skills.py:57`</sub>
 
 ## `read_skill_file`
 
@@ -50,4 +50,4 @@ One file of a skill.
 
 **Returns:** dict: ``{"contents": [{"uri", "mimeType", "text" | "blob"}], "ttlMs", "cacheScope"}``.
 
-<sub>`apps/ffl_core/ffl_core/api/connector_skills.py:76`</sub>
+<sub>`apps/ffl_core/ffl_core/api/connector_skills.py:86`</sub>

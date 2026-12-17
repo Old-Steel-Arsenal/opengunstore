@@ -54,6 +54,17 @@ class TestConnectorSkills(FrappeTestCase):
 			with self.subTest(uri), self.assertRaises(frappe.DoesNotExistError):
 				api.read_skill_file(uri)
 
+	def test_a_website_user_is_refused(self):
+		email = "connector-skills-web@example.com"
+		if not frappe.db.exists("User", email):
+			frappe.get_doc({"doctype": "User", "email": email, "first_name": "Web",
+				"user_type": "Website User", "send_welcome_email": 0}).insert(ignore_permissions=True)
+		self.addCleanup(frappe.set_user, "Administrator")
+		frappe.set_user(email)
+		for call in (api.list_skills, lambda: api.read_skill_file("skill://ffl_core/receive-goods/SKILL.md")):
+			with self.assertRaises(frappe.PermissionError):
+				call()
+
 	def test_store_names_stay_out(self):
 		for p in ROOT.rglob("*"):
 			if p.is_file():
