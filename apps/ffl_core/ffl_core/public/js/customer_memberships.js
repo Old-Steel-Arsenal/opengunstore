@@ -124,6 +124,15 @@
 		const label = (p) => `${p.name} (${[`${format_currency(p.price)} ${perPeriod(p)}`, termNote(p)].filter(Boolean).join(', ')})`;
 		const byLabel = {};
 		plans.forEach((p) => { byLabel[label(p)] = p; });
+		// A term longer than one billing period commits the member: auto-renew is then required.
+		const syncRenew = () => {
+			const p = byLabel[d.get_value('plan')];
+			if (!p) return;
+			const months = p.billing_period === 'Yearly' ? 12 : p.billing_period === 'Whole term' ? (p.term_months || 1) : 1;
+			const committed = (Number(d.get_value('term_months')) || 0) > months;
+			d.set_value('auto_renew', p.auto_renew_default || committed ? 1 : 0);
+			d.set_df_property('auto_renew', 'read_only', committed ? 1 : 0);
+		};
 		const d = new frappe.ui.Dialog({
 			title: __('Sell membership'),
 			fields: [
@@ -132,9 +141,12 @@
 					onchange: () => {
 						const p = byLabel[d.get_value('plan')];
 						if (!p) return;
-						d.set_value('auto_renew', p.auto_renew_default || p.committed ? 1 : 0);
-						d.set_df_property('auto_renew', 'read_only', p.committed ? 1 : 0);
+						d.set_value('term_months', p.term_months || 0);
+						d.set_df_property('term_months', 'hidden', p.billing_period === 'Whole term' ? 1 : 0);
+						syncRenew();
 					} },
+				{ fieldtype: 'Int', fieldname: 'term_months', label: __('Term (months)'), default: plans.length ? plans[0].term_months || 0 : 0,
+					hidden: plans.length && plans[0].billing_period === 'Whole term' ? 1 : 0, onchange: () => syncRenew() },
 				{ fieldtype: 'Check', fieldname: 'auto_renew', label: __('Auto-renew'),
 					default: plans.length && (plans[0].auto_renew_default || plans[0].committed) ? 1 : 0,
 					read_only: plans.length && plans[0].committed ? 1 : 0,
@@ -150,7 +162,8 @@
 						const r = await frappe.db.get_value('Customer', v.customer, 'customer_name');
 						c = Object.assign({}, ctx, { customer: v.customer, customer_name: r.message.customer_name });
 					}
-					const m = await call('start_membership', { customer: c.customer, plan: p.name, auto_renew: v.auto_renew ? 1 : 0 });
+					const m = await call('start_membership', { customer: c.customer, plan: p.name, auto_renew: v.auto_renew ? 1 : 0,
+						term_months: p.billing_period === 'Whole term' ? '' : (v.term_months || 0) });
 					if (m.terms_template && !['signed', 'expiring'].includes(m.terms_state)) return askTerms(c, m);
 					return collect(c, m);
 				} catch (e) { c.refresh(); }

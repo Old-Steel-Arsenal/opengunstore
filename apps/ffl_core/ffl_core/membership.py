@@ -153,9 +153,30 @@ def term_window(doc, plan, day=None):
 	return _anchored(anchor, term, day or doc.get("current_period_start") or anchor)
 
 
-def _set_term(doc, plan) -> None:
+def terms_of(doc, plan=None) -> frappe._dict:
+	"""The membership's own billing period and term: the term is set when it is sold (the plan's,
+	unless the counter chose another), so a later change to the plan never moves it."""
+	if plan is None:
+		plan = frappe.db.get_value(PLAN, doc.plan, ["billing_period", "term_months"], as_dict=True) or frappe._dict()
+	return frappe._dict(billing_period=plan.get("billing_period"), term_months=cint(doc.get("term_months")))
+
+
+def _set_term(doc, plan=None) -> None:
 	"""Keep the membership's term in step with its current period."""
-	doc.term_start, doc.term_end = term_window(doc, plan)
+	doc.term_start, doc.term_end = term_window(doc, terms_of(doc, plan))
+
+
+def check_term(billing_period: str, term) -> int:
+	"""A term is whole billing periods: Monthly any number of months, Yearly whole years, Whole term
+	needs one (it is the period). Returns the term as a number."""
+	term = cint(term)
+	if term < 0:
+		frappe.throw(_("The term cannot be negative."))
+	if billing_period == WHOLE_TERM and term <= 0:
+		frappe.throw(_("Billed for the whole term: set the term in months."))
+	if billing_period == YEARLY and term % 12:
+		frappe.throw(_("Billed yearly: the term must be whole years (12, 24, 36 months), or 0 for no term."))
+	return term
 
 
 def ends_with_term(doc) -> bool:
@@ -256,7 +277,7 @@ def _default_company() -> str | None:
 
 
 @frappe.whitelist(methods=["POST"])
-def start_membership(customer: str, plan: str, auto_renew=None) -> dict:
+def start_membership(customer: str, plan: str, auto_renew=None, term_months=None) -> dict:
 	"""Start selling a membership: the customer's Pending membership of the plan (a Pending one
 	already there is picked up again, with the new auto-renew choice).
 
@@ -264,6 +285,8 @@ def start_membership(customer: str, plan: str, auto_renew=None) -> dict:
 	    customer: Customer name (document id); not the walk-in customer.
 	    plan: Membership Plan name; must be active.
 	    auto_renew: 1 / 0; blank = the plan's default.
+	    term_months: this membership's term in months; blank = the plan's. Not for a plan billed for
+	        the whole term (its price is the term's).
 
 	Returns:
 	    The panel row of the membership ({name, plan, status, auto_renew, terms_template,
@@ -281,12 +304,19 @@ def start_membership(customer: str, plan: str, auto_renew=None) -> dict:
 		frappe.throw(_("Membership plan {0} not found.").format(escape_html(plan or "")))
 	if not p.active:
 		frappe.throw(_("{0} is switched off and cannot be sold.").format(escape_html(p.name)))
+	term = cint(p.term_months)
+	if term_months not in (None, "") and cint(term_months) != term:
+		if p.billing_period == WHOLE_TERM:
+			frappe.throw(_("{0} is billed for the whole {1}-month term at its price: sell another plan for "
+				"another term.").format(escape_html(p.name), term), title=_("Term"))
+		term = check_term(p.billing_period, term_months)
+	terms = frappe._dict(billing_period=p.billing_period, term_months=term)
 	renew = cint(p.auto_renew_default) if auto_renew in (None, "") else cint(auto_renew)
-	if is_committed(p):
+	if is_committed(terms):
 		if auto_renew not in (None, "") and not renew:
 			frappe.throw(_("{0} is a {1}-month commitment billed {2}: it renews automatically. Sell it with "
 				"auto-renew on and save the card on the terminal.").format(escape_html(p.name),
-				cint(p.term_months), _(p.billing_period).lower()), title=_("Auto-renew"))
+				term, _(p.billing_period).lower()), title=_("Auto-renew"))
 		renew = 1
 	# Two screens selling the same plan to the same customer serialize on the customer.
 	frappe.db.get_value("Customer", customer, "name", for_update=True)
@@ -297,10 +327,10 @@ def start_membership(customer: str, plan: str, auto_renew=None) -> dict:
 			_(live.status), escape_html(p.name), live.name), title=_("Already a member"))
 	if live:
 		doc = frappe.get_doc(DOCTYPE, live.name)
-		doc.auto_renew = renew
+		doc.update({"auto_renew": renew, "term_months": term})
 	else:
 		doc = frappe.get_doc({"doctype": DOCTYPE, "customer": customer, "plan": p.name, "status": PENDING,
-			"auto_renew": renew, "company": _default_company()})
+			"auto_renew": renew, "term_months": term, "company": _default_company()})
 	doc.flags.via_membership = True
 	doc.save(ignore_permissions=True)
 	return _row(doc)
@@ -471,9 +501,7 @@ def settle(membership: str) -> bool:
 			receipts.append(row.sales_invoice)
 	if not changed:
 		return False
-	plan = frappe.db.get_value(PLAN, doc.plan, ["billing_period", "term_months"], as_dict=True)
-	if plan:
-		_set_term(doc, plan)
+	_set_term(doc)
 	doc.flags.via_membership = True
 	doc.save(ignore_permissions=True)
 	if receipts:
@@ -493,7 +521,7 @@ def _activate(doc, row) -> None:
 		card = _card_saved_by(row.sales_invoice, doc.customer)
 		if card:
 			doc.saved_card = card
-		elif is_committed(frappe.db.get_value(PLAN, doc.plan, ["billing_period", "term_months"], as_dict=True) or {}):
+		elif is_committed(terms_of(doc)):
 			# A commitment keeps renewing: with no card its next charge fails and the membership shows
 			# under Needs attention (Take payment at the counter), rather than lapsing unseen.
 			doc.last_charge_status = _("Paid {0} without saving a card for recurring charges: the next charge "
@@ -543,8 +571,8 @@ def _row(doc) -> dict:
 		and not cint(doc.cancel_at_period_end) and _chargeable(doc),
 		"charge_waiting": bool(unpaid) and _charge_waiting(unpaid.sales_invoice),
 		"name": doc.name, "plan": doc.plan, "status": doc.status, "price": flt(plan.price),
-		"billing_period": plan.billing_period, "term_months": cint(plan.term_months),
-		"committed": is_committed(plan), "term_start": doc.get("term_start"), "term_end": doc.get("term_end"),
+		"billing_period": plan.billing_period, "term_months": cint(doc.get("term_months")),
+		"committed": is_committed(terms_of(doc, plan)), "term_start": doc.get("term_start"), "term_end": doc.get("term_end"),
 		"cancel_at_term_end": cint(doc.get("cancel_at_term_end")), "start_date": doc.start_date,
 		"current_period_start": doc.current_period_start, "current_period_end": doc.current_period_end,
 		# An overdue renewal has no "next charge" to show: its date has passed (the row says what is owed).
@@ -650,8 +678,7 @@ def set_auto_renew(membership: str, enabled) -> dict:
 	if doc.status in (CANCELLED, EXPIRED):
 		frappe.throw(_("{0} has ended.").format(doc.name))
 	on = cint(enabled)
-	plan = frappe.db.get_value(PLAN, doc.plan, ["billing_period", "term_months"], as_dict=True) or {}
-	if not on and is_committed(plan) and _mid_term(doc):
+	if not on and is_committed(terms_of(doc)) and _mid_term(doc):
 		frappe.throw(_("{0} is committed until {1}: it renews automatically until then. A manager can cancel it "
 			"at the end of the term, or end it early.").format(doc.name, _fmt(doc.term_end)), title=_("Committed term"))
 	if on and cint(doc.cancel_at_period_end):
@@ -742,8 +769,7 @@ def cancel_membership(membership: str, reason: str, end_now=0, when: str | None 
 	when = END_NOW if cint(end_now) else (when or "").strip()
 	if when and when not in (END_AT_TERM, END_AT_PERIOD, END_NOW):
 		frappe.throw(_("When must be one of: {0}.").format(", ".join((END_AT_TERM, END_AT_PERIOD, END_NOW))))
-	plan = frappe.db.get_value(PLAN, doc.plan, ["billing_period", "term_months"], as_dict=True) or {}
-	term_left = is_committed(plan) and doc.status != SUSPENDED and _mid_term(doc)
+	term_left = is_committed(terms_of(doc)) and doc.status != SUSPENDED and _mid_term(doc)
 	if not when:
 		when = END_AT_TERM if term_left else END_AT_PERIOD
 	if when == END_AT_TERM and not term_left:
@@ -1400,8 +1426,7 @@ def needs_attention() -> dict:
 		rows.append({"membership": doc.name, "customer": doc.customer, "customer_name": doc.customer_name,
 			"plan": doc.plan, "status": doc.status, "reason": reason, "detail": doc.last_charge_status or "",
 			"current_period_end": doc.current_period_end, "term_end": doc.get("term_end"),
-			"committed": is_committed(frappe.db.get_value(PLAN, doc.plan, ["billing_period", "term_months"],
-				as_dict=True) or {}),
+			"committed": is_committed(terms_of(doc)),
 			"sales_invoice": unpaid.sales_invoice if unpaid else None,
 			"outstanding": flt(frappe.db.get_value("Sales Invoice", unpaid.sales_invoice, "outstanding_amount"))
 				if unpaid else 0,
@@ -1495,10 +1520,11 @@ def agreement_context(doc) -> dict:
 	cur = frappe.get_cached_value("Company", doc.company, "default_currency") if doc.company else None
 	start = getdate(doc.current_period_start or nowdate())
 	end = getdate(doc.current_period_end) if doc.current_period_end else period_end(start, plan)
-	term_end = doc.get("term_end") or term_window(frappe._dict(start_date=start, current_period_start=start), plan)[1]
+	term_end = doc.get("term_end") or term_window(frappe._dict(start_date=start, current_period_start=start),
+		terms_of(doc, plan))[1]
 	return {"plan": plan.plan_name or doc.plan, "price": fmt_money(flt(plan.price), currency=cur),
 		"period": _(plan.billing_period or ""),
-		"term_months": str(cint(plan.term_months)) if cint(plan.term_months) else "",
+		"term_months": str(cint(doc.get("term_months"))) if cint(doc.get("term_months")) else "",
 		"term_end": frappe.format_value(term_end, {"fieldtype": "Date"}) if term_end else "",
 		"next_charge_date": frappe.format_value(add_days(end, 1), {"fieldtype": "Date"}) if cint(doc.auto_renew) else "",
 		"store_name": company_brand(doc.company).get("name") or ""}

@@ -64,18 +64,9 @@ class MembershipPlan(Document):
 				"new plan instead."))
 
 	def _check_term(self) -> None:
-		"""A term is whole billing periods: Monthly any number of months, Yearly whole years, Whole term
-		needs the term (it is the period)."""
-		from ffl_core.membership import WHOLE_TERM, YEARLY
+		from ffl_core.membership import check_term
 
-		term = cint(self.term_months)
-		if term < 0:
-			frappe.throw(_("The term cannot be negative."))
-		if self.billing_period == WHOLE_TERM and term <= 0:
-			frappe.throw(_("Billed for the whole term: set the term in months."))
-		if self.billing_period == YEARLY and term % 12:
-			frappe.throw(_("Billed yearly: the term must be whole years (12, 24, 36 months), or 0 for no term."))
-		self.term_months = term
+		self.term_months = check_term(self.billing_period, self.term_months)
 
 	def _check_item(self, code: str) -> None:
 		row = frappe.db.get_value("Item", code, ["is_stock_item", "has_serial_no", "is_firearm", "disabled"],

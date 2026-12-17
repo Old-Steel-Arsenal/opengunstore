@@ -933,6 +933,7 @@ One customer's membership of a plan: its status, current period, renewal card an
 | `start_date` | Date | Member Since |  |  |
 | `current_period_start` | Date | Current Period Start |  |  |
 | `current_period_end` | Date | Current Period End |  |  |
+| `term_months` | Int | Term (Months) |  |  |
 | `term_start` | Date | Term Start |  |  |
 | `term_end` | Date | Term End |  |  |
 | `company` | Link | Company |  | Company |

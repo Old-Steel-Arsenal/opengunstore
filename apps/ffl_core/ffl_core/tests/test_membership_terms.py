@@ -217,3 +217,56 @@ class Committed(_Base):
 			with _on("2029-11-10"):
 				self.assertEqual(ms.send_renewal_reminders(), 1)
 		self.assertEqual([c.kwargs["reference_name"] for c in sendmail.call_args_list], [monthly, whole])
+
+
+class TermPerSale(_Base):
+	"""The counter can set a membership's own term when selling it; the plan's term is the default."""
+
+	def setUp(self):
+		super().setUp()
+		frappe.db.savepoint("term_per_sale_test")
+		self.addCleanup(frappe.db.rollback, save_point="term_per_sale_test")
+
+	def _sell_term(self, plan, term=None):
+		with _on("2026-11-15"):
+			m = ms.start_membership(self.customer, plan.name, term_months=term)["name"]
+			si = ms.invoice_membership(m)["sales_invoice"]
+		_pay(si)
+		return frappe.get_doc(ms.DOCTYPE, m)
+
+	def test_a_plan_without_a_term_sold_for_18_months(self):
+		plan = _plan(period=ms.MONTHLY, price=55, fee=0)
+		doc = self._sell_term(plan, 18)
+		self.assertEqual((doc.term_months, doc.auto_renew, getdate(doc.term_end)), (18, 1, date(2028, 5, 14)))
+		with _on("2026-12-01"), self.assertRaises(frappe.ValidationError):
+			ms.set_auto_renew(doc.name, 0)                          # committed for its own term
+
+	def test_the_plans_term_is_the_default_and_a_later_plan_change_moves_nothing(self):
+		plan = _plan(period=ms.MONTHLY, price=55, fee=0, term_months=12)
+		doc = self._sell_term(plan)
+		self.assertEqual((doc.term_months, getdate(doc.term_end)), (12, date(2027, 11, 14)))
+		frappe.db.set_value(ms.PLAN, plan.name, "term_months", 24)   # behind the plan's own lock
+		with _on("2027-11-15"):
+			frappe.db.set_value(ms.DOCTYPE, doc.name, {"current_period_start": "2027-10-15",
+				"current_period_end": "2027-11-14"})
+			inv = ms.invoice_renewal(doc.name)
+		_pay(inv["sales_invoice"])
+		doc.reload()
+		self.assertEqual((getdate(doc.term_start), getdate(doc.term_end)), (date(2027, 11, 15), date(2028, 11, 14)))
+
+	def test_shorter_term_and_the_refusals(self):
+		plan = _plan(period=ms.MONTHLY, price=55, fee=0, term_months=12)
+		self.assertEqual(self._sell_term(plan, 0).auto_renew, 0)      # no term: not committed
+		with _on("2026-11-15"):
+			with self.assertRaises(frappe.ValidationError):
+				ms.start_membership(_customer_name(), _plan(period=ms.YEARLY, price=650, fee=0).name, term_months=18)
+			whole = _plan(period=ms.WHOLE_TERM, price=1500, fee=0, term_months=36)
+			with self.assertRaises(frappe.ValidationError):
+				ms.start_membership(_customer_name(), whole.name, term_months=24)
+			self.assertEqual(ms.start_membership(_customer_name(), whole.name, term_months=36)["term_months"], 36)
+
+
+def _customer_name() -> str:
+	from ffl_core.tests.test_customer_profile import _customer
+
+	return _customer().name
