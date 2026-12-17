@@ -34,6 +34,11 @@ FIELDS = {
 			"insert_after": "customer_aliases"},
 		{"fieldname": "customer_agreements_html", "fieldtype": "HTML", "label": "Agreements",
 			"insert_after": "section_customer_agreements"},
+		# Drawn by customer_memberships.js, shown once the store has a Verification Category.
+		{"fieldname": "section_customer_verifications", "fieldtype": "Section Break", "label": "Verifications",
+			"insert_after": "customer_agreements_html", "hidden": 1},
+		{"fieldname": "customer_verifications_html", "fieldtype": "HTML", "label": "Verifications",
+			"insert_after": "section_customer_verifications"},
 	],
 }
 

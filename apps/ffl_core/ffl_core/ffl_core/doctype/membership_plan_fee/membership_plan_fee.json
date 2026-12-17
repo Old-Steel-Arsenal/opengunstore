@@ -1,7 +1,7 @@
 {
  "actions": [],
  "creation": "2026-12-17 12:00:00.000000",
- "modified": "2026-12-17 13:45:00.000000",
+ "modified": "2026-12-17 15:30:00.000000",
  "modified_by": "Administrator",
  "doctype": "DocType",
  "engine": "InnoDB",
@@ -23,8 +23,7 @@
    "fieldtype": "Data",
    "label": "Label",
    "in_list_view": 1,
-   "columns": 3,
-   "description": "Left empty, a name from when it is charged."
+   "columns": 3
   },
   {
    "fieldname": "charge",
@@ -35,7 +34,7 @@
    "reqd": 1,
    "in_list_view": 1,
    "columns": 2,
-   "description": "Sign-up only: a customer's first invoice of this plan. Every billing period: every invoice. Every term: the first invoice of each term (the membership's term; a year from the start date when it has none)."
+   "description": "Sign-up only: the first invoice of the plan. Every term: the first invoice of each term (the membership's term; a year when it has none)."
   },
   {
    "fieldname": "column_break_a",
@@ -56,7 +55,7 @@
    "options": "Item",
    "in_list_view": 1,
    "columns": 3,
-   "description": "Left empty, saving the plan creates it; tax follows the item's Item Tax Template."
+   "description": "Left empty, created on save. Tax follows its Item Tax Template."
   }
  ],
  "states": [],
