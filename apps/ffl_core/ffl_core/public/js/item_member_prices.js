@@ -127,7 +127,7 @@
 		var $body = $parent.find($after ? '.ffl-member-prices-section .form-column' : '.ffl-member-prices-section .section-body');
 		if (!$body.length && $after) {
 			$body = $('<div class="form-column col-sm-12"></div>');
-			$('<div class="row form-section card-section visible-section ffl-member-prices-section">').attr('data-doc', frm.doc.name).append('<div class="section-head">' + frappe.utils.escape_html(__('Member prices')) + '</div>')
+			$('<div class="form-section card-section visible-section ffl-member-prices-section">').attr('data-doc', frm.doc.name).append('<div class="section-head">' + frappe.utils.escape_html(__('Member prices')) + '</div>')
 				.append($('<div class="section-body"></div>').append($body)).insertAfter($after);
 		}
 		// "custom": the dashboard's reset on each refresh takes the section away with the others.
