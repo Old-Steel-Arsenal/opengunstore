@@ -22202,7 +22202,7 @@
           "ffl_core"
         ],
         "summary": "Drop a Pending membership the customer did not pay for. Its unpaid invoice is cancelled —",
-        "description": "refused once any payment or card charge touched it.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:1208`",
+        "description": "refused once any payment or card charge touched it.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:1226`",
         "operationId": "ffl_core.membership.discard_membership",
         "responses": {
           "200": {
@@ -22351,7 +22351,7 @@
           "ffl_core"
         ],
         "summary": "The overdue renewal's invoice (the open one, else a new one for the next period from the",
-        "description": "original due date), for the counter to take payment by any tender. Paid: Active again.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:1742`",
+        "description": "original due date), for the counter to take payment by any tender. Paid: Active again.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:1760`",
         "operationId": "ffl_core.membership.invoice_renewal",
         "responses": {
           "200": {
@@ -22399,7 +22399,7 @@
           "ffl_core"
         ],
         "summary": "Memberships a manager should look at: Past Due, Suspended, a renewal charge the gateway never",
-        "description": "confirmed, a renewal the job could not charge, sign-ups still unpaid after a few days, and\nrenewals coming up whose verification runs out before them.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:1802`",
+        "description": "confirmed, a renewal the job could not charge, sign-ups still unpaid after a few days, and\nrenewals coming up whose verification runs out before them.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:1820`",
         "operationId": "ffl_core.membership.needs_attention",
         "responses": {
           "200": {
@@ -22429,7 +22429,7 @@
           "ffl_core"
         ],
         "summary": "One page of the Memberships page's member list, by customer name.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager / Accounts User / Accounts Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:2070`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager / Accounts User / Accounts Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:2088`",
         "operationId": "ffl_core.membership.page_members",
         "responses": {
           "200": {
@@ -22496,7 +22496,7 @@
           "ffl_core"
         ],
         "summary": "Everything the Memberships page shows above the member list, in one round trip.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager / Accounts User / Accounts Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:2019`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager / Accounts User / Accounts Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:2037`",
         "operationId": "ffl_core.membership.page_overview",
         "responses": {
           "200": {
@@ -22579,7 +22579,7 @@
           "ffl_core"
         ],
         "summary": "Charge a membership's saved card now for its overdue renewal (Past Due, Suspended, or Active",
-        "description": "past its period end). Paid: Active again, the new period starting at the original due date. A\ncard charge still waiting for the gateway's answer is looked up, never sent again.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:1713`",
+        "description": "past its period end). Paid: Active again, the new period starting at the original due date. A\ncard charge still waiting for the gateway's answer is looked up, never sent again.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:1731`",
         "operationId": "ffl_core.membership.retry_renewal",
         "responses": {
           "200": {

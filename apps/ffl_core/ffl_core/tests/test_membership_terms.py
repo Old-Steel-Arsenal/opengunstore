@@ -285,7 +285,7 @@ class CpaRulings(_Base):
 
 	def test_a_commitments_sign_up_fee_runs_over_the_term(self):
 		plan = _plan(period=ms.MONTHLY, price=55, fee=100, term_months=12)
-		_m, si = _sell(self.customer, plan.name)
+		_m, si = _sell(self.customer, plan.name, auto_renew=1)
 		dates = {r.item_code: (getdate(r.service_start_date), getdate(r.service_end_date))
 			for r in frappe.get_doc("Sales Invoice", si).items}
 		self.assertEqual(dates[plan.item], (date(2026, 11, 15), date(2026, 12, 14)))

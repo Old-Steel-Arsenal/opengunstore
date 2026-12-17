@@ -1114,6 +1114,9 @@ def cancel_membership(membership: str, reason: str, end_now=0, when: str | None 
 	if when == END_AT_TERM and not term_left:
 		when = END_AT_PERIOD                         # the term ends with this period anyway
 	today = getdate(nowdate())
+	running = _running_invoices(doc, today) if when == END_NOW else []
+	if when == END_NOW and refund > 0:
+		_check_refund(doc, running, refund)                # before anything changes
 	doc.update({"cancelled_on": today, "cancelled_by": frappe.session.user, "cancel_reason": reason[:1000]})
 	if when == END_AT_TERM:
 		# Charged as agreed to the term end, then nothing renews (close_ended_memberships).
@@ -1122,7 +1125,8 @@ def cancel_membership(membership: str, reason: str, end_now=0, when: str | None 
 		_void_open_renewals(doc, reason)
 		doc.update({"auto_renew": 0, "cancel_at_term_end": 0})
 		if when == END_NOW:
-			note = _refund_note(doc, _stop_service(doc, today), refund, reason, today)
+			_stop_service(running, today)
+			note = _refund_note(doc, running, refund, reason, today)
 			if note:
 				doc.cancel_reason = _("{0} (refund {1}: {2})").format(reason, fmt_money(refund), note)[:1000]
 			doc.status = CANCELLED
@@ -1152,26 +1156,45 @@ def _void_open_renewals(doc, reason: str) -> None:
 		row.status = CANCELLED
 
 
-def _stop_service(doc, day) -> list[str]:
-	"""Set *day* as the service stop date on every paid invoice's deferred lines still running on it
-	(the current period's, and a term-long fee billed earlier); ERPNext then books what is left
-	deferred to income on that day. Returns the invoices changed, latest first."""
-	changed = []
+def _running_invoices(doc, day) -> list[str]:
+	"""The paid invoices with deferred lines still running on *day* (the current period's, and a
+	term-long fee billed earlier), latest first."""
+	found = []
 	for row in reversed(doc.get("invoices") or []):
 		if row.status != PAID:
 			continue
-		si = frappe.get_doc("Sales Invoice", row.sales_invoice)
-		touched = False
+		lines = frappe.get_all("Sales Invoice Item", filters={"parent": row.sales_invoice,
+			"enable_deferred_revenue": 1, "service_start_date": ("<=", day), "service_end_date": (">=", day)},
+			fields=["service_stop_date"])
+		if any(not r.service_stop_date for r in lines):
+			found.append(row.sales_invoice)
+	return found
+
+
+def _stop_service(invoices: list[str], day) -> None:
+	"""Set *day* as the service stop date on the deferred lines of *invoices* still running on it;
+	ERPNext then books what is left deferred to income on that day."""
+	for name in invoices:
+		si = frappe.get_doc("Sales Invoice", name)
 		for item in si.items:
 			if cint(item.enable_deferred_revenue) and not item.service_stop_date \
 					and getdate(item.service_start_date) <= day <= getdate(item.service_end_date):
 				item.service_stop_date = day
-				touched = True
-		if touched:
-			si.flags.ignore_permissions = True
-			si.save()
-			changed.append(si.name)
-	return changed
+		si.flags.ignore_permissions = True
+		si.save()
+
+
+def _check_refund(doc, invoices: list[str], amount: float) -> float:
+	"""Refuse a refund with no running paid invoice to go against, or more than the latest one came
+	to. Returns that invoice's total."""
+	if not invoices:
+		frappe.throw(_("{0} has no paid invoice running today to refund against.").format(doc.name))
+	si = frappe.db.get_value("Sales Invoice", invoices[0], ["name", "rounded_total", "grand_total"], as_dict=True)
+	total = flt(si.rounded_total or si.grand_total)
+	if amount > total + 0.005:
+		frappe.throw(_("The refund ({0}) is more than {1} came to ({2}).").format(
+			fmt_money(amount), si.name, fmt_money(total)), title=_("Refund"))
+	return total
 
 
 def _refund_note(doc, invoices: list[str], amount: float, reason: str, day) -> str | None:
@@ -1181,15 +1204,10 @@ def _refund_note(doc, invoices: list[str], amount: float, reason: str, day) -> s
 	refund owed until it is paid out (cpa: no separate account). None for nothing given back."""
 	if amount <= 0:
 		return None
-	if not invoices:
-		frappe.throw(_("{0} has no paid invoice running today to refund against.").format(doc.name))
 	from erpnext.accounts.doctype.sales_invoice.sales_invoice import make_sales_return
 
 	si = frappe.get_doc("Sales Invoice", invoices[0])
-	total = flt(si.rounded_total or si.grand_total)
-	if amount > total + 0.005:
-		frappe.throw(_("The refund ({0}) is more than {1} came to ({2}).").format(
-			fmt_money(amount), si.name, fmt_money(total)), title=_("Refund"))
+	total = _check_refund(doc, invoices, amount)
 	ret = make_sales_return(si.name)
 	factor = amount / total if total else 0
 	for item in ret.items:
