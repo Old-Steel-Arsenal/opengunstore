@@ -991,7 +991,9 @@ app: `ffl_core` · module: FFL Core · child table
 | `price_list` | Link | Items Priced in Price List |  | Price List |
 | `benefit_type` | Select | Benefit | ✓ | Percent off, Amount off, Fixed price, Price-list price |
 | `value` | Float | Percent, Amount or Price |  |  |
-| `uses_per_day` | Int | Daily Limit per Member (0 = None) |  |  |
+| `uses_per_day` | Int | Uses per Member (0 = No Limit) |  |  |
+| `uses_period` | Select | Uses Counted per |  | Day, Week, Month, Membership period |
+| `for_guests` | Check | For the Member's Guests |  |  |
 | `days` | Data | Only on Days |  |  |
 | `label` | Data | Reason Shown on the Sale |  |  |
 
