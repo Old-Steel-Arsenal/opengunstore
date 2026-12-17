@@ -1,11 +1,11 @@
 // Member prices on the Item and Item Group forms (server: ffl_core/item_member_prices.py).
 //
-// A section on a saved record's dashboard lists the plans' benefit rows that reach it: the plan,
+// A section on a saved Item (under its price fields) or Item Group (on its dashboard) lists the plans' benefit rows that reach it: the plan,
 // the deal, the daily limit and days, where the row comes from (this record, a parent item group, a
 // price list) and, on an Item, the member price of one unit today. Rows naming this record can be
 // changed or removed here (Sales Manager / System Manager: write on Membership Plan); Add member
 // price appends one to a plan. Each write saves the plan, so its own checks run. A row that reaches
-// the record another way links to its plan.
+// the record another way links to where it is set: its item group, else its plan.
 //
 // The pure half (deal, source, rowsHtml, args) is Node-tested.
 (function (root, factory) {
@@ -127,8 +127,7 @@
 		var $body = $parent.find($after ? '.ffl-member-prices-section .form-column' : '.ffl-member-prices-section .section-body');
 		if (!$body.length && $after) {
 			$body = $('<div class="form-column col-sm-12"></div>');
-			$('<div class="row form-section card-section visible-section ffl-member-prices-section">'
-				+ '<div class="section-head">' + frappe.utils.escape_html(__('Member prices')) + '</div></div>')
+			$('<div class="row form-section card-section visible-section ffl-member-prices-section">').attr('data-doc', frm.doc.name).append('<div class="section-head">' + frappe.utils.escape_html(__('Member prices')) + '</div>')
 				.append($('<div class="section-body"></div>').append($body)).insertAfter($after);
 		}
 		// "custom": the dashboard's reset on each refresh takes the section away with the others.
@@ -142,12 +141,17 @@
 		});
 	}
 
+	// The section under an Item's price fields outlives the refresh (only the dashboard is reset), so
+	// another record's section is taken away before this one loads.
 	function load(frm) {
+		$(frm.wrapper).find('.ffl-member-prices-section').filter(function () {
+			return $(this).attr('data-doc') !== frm.doc.name;
+		}).remove();
 		if (frm.is_new() || !frappe.user.has_role(READ_ROLES)) return;
 		var name = frm.doc.name;
 		frappe.call({ method: M + 'get_member_prices', args: { doctype: frm.doctype, name: name } }).then(function (r) {
 			if (frm.doc.name === name) show(frm, r && r.message);
-		}, function () { /* nothing to show */ });
+		}, function () { $(frm.wrapper).find('.ffl-member-prices-section').remove(); });
 	}
 
 	function write(method, a, frm) {
@@ -158,7 +162,12 @@
 
 	var DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 	var VALUE_LABELS = { 'Percent off': __('Percent off'), 'Amount off': __('Amount off'), 'Fixed price': __('Member price') };
-	function dayList(row) { return String((row && row.days) || '').split(/[\s,]+/).filter(Boolean); }
+	// As parse_days reads them: any separator, case or spelling that starts with the day's three letters.
+	function dayList(row) {
+		return String((row && row.days) || '').split(/[\s,;]+/).filter(Boolean).map(function (w) {
+			return w.slice(0, 3).charAt(0).toUpperCase() + w.slice(1, 3).toLowerCase();
+		});
+	}
 	function valueLabel(d) {
 		d.set_df_property('value', 'label', VALUE_LABELS[d.get_value('benefit_type')] || __('Value'));
 	}
