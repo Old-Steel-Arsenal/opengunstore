@@ -314,3 +314,26 @@ class TestNoQuotes(FrappeTestCase):
 			self.assertEqual(_hooks_py()["override_whitelisted_methods"][base + method],
 				"ffl_core.api.crm.deals_use_no_quotes")
 		self.assertIs(deals_use_no_quotes(), False)
+
+
+class TestGatewayClient(CRMTestCase):
+	"""CRM 16.9's OAuth Client for Frappe Cloud's AI gateway: every scope, no consent screen."""
+
+	def test_the_gateway_client_crm_writes_on_migrate_is_removed(self):
+		from crm.api.connector import ensure_gateway_client
+
+		ensure_gateway_client()
+		self.assertTrue(frappe.db.exists("OAuth Client", setup.GATEWAY_CLIENT))
+		self.assertTrue(setup.remove_gateway_client())
+		self.assertFalse(frappe.db.exists("OAuth Client", setup.GATEWAY_CLIENT))
+		self.assertFalse(setup.remove_gateway_client())
+
+	def test_a_client_of_that_name_pointing_elsewhere_stays(self):
+		frappe.delete_doc("OAuth Client", setup.GATEWAY_CLIENT, ignore_permissions=True, force=True, ignore_missing=True)
+		doc = frappe.get_doc({"doctype": "OAuth Client", "app_name": "Ours", "redirect_uris": "https://example.test/cb",
+			"default_redirect_uri": "https://example.test/cb"})
+		doc.name = setup.GATEWAY_CLIENT
+		doc.flags.name_set = True
+		doc.insert(ignore_permissions=True, set_name=setup.GATEWAY_CLIENT)
+		self.assertFalse(setup.remove_gateway_client())
+		self.assertTrue(frappe.db.exists("OAuth Client", setup.GATEWAY_CLIENT))
