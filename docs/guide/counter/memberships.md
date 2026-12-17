@@ -33,15 +33,15 @@ Saving a plan makes its product, and a fee product when there is a sign-up fee. 
 
 ### Plan fees
 
-Other fees go in the **Fees** table on the plan record (click the plan's card, then **Fees and member prices: set them on the plan form**). Each row has a **Label**, an **Amount**, an **Item** (left empty, saving makes one) and when it is **Charged**:
+Other fees go in the **Fees** table on the plan record. Each row has a **Label**, an **Amount**, an **Item** (made when empty) and when it is **Charged**:
 
 | Charged | On which invoice |
 |---|---|
 | **Sign-up only** | The customer's first invoice for this plan |
-| **Every billing period** | Every invoice: the first one and every renewal |
-| **Every term** | The first invoice, then one invoice a year from the start date |
+| **Every billing period** | Every invoice |
+| **Every term** | The first invoice, then once a year from the start date |
 
-A fee is on the same invoice as the price and covers the same dates. Its tax follows its item's tax template.
+A fee covers the same dates as the price on its invoice. Its tax follows its item.
 
 ### Change or stop a plan
 
