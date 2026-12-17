@@ -162,6 +162,19 @@ class Renewal(_VBase):
 		self.assertTrue(frappe.db.exists("Comment", {"reference_doctype": ms.DOCTYPE, "reference_name": m,
 			"content": ("like", f"%{self.regular.name}%")}))
 
+	def test_no_fallback_to_a_plan_with_fewer_places_than_members(self):
+		from ffl_core.tests.test_customer_profile import _customer
+
+		family = _plan(price=90, fee=0, max_members=3, eligibility=[{"category": self.category}],
+			fallback_plan=self.regular.name)                 # regular: 1 person
+		self._verify("2025-12-14")
+		m = self._active(family.name)
+		with _on("2026-11-20"):
+			ms.add_member(m, _customer().name)
+		with _on("2026-12-15"), self.assertRaises(frappe.ValidationError):
+			ms.invoice_renewal(m)
+		self.assertEqual(frappe.db.get_value(ms.DOCTYPE, m, "plan"), family.name)
+
 	def test_valid_on_the_renewal_day_renews_as_is(self):
 		self._verify("2025-12-15")                           # valid until 2026-12-15, the renewal day
 		m = self._active(self.military_fb.name)

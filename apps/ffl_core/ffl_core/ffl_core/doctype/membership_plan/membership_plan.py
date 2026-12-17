@@ -41,6 +41,10 @@ class MembershipPlan(Document):
 				"period off."))
 		if not cint(self.grace_enabled):
 			self.grace_days = 0
+		self.max_members = cint(self.max_members) or 1
+		if self.max_members < 1:
+			frappe.throw(_("People per Membership is at least 1 (the holder)."))
+		self._check_members_fit()
 		if self.terms_template:
 			tpl = frappe.db.get_value("Agreement Template", self.terms_template, ["scope", "active"], as_dict=True)
 			if not tpl or tpl.scope != "Per document":
@@ -71,6 +75,23 @@ class MembershipPlan(Document):
 		if plan_categories(self.fallback_plan):
 			frappe.throw(_("{0} asks for a verification too: renewals without one fall back to a plan that "
 				"does not.").format(escape_html(self.fallback_plan)))
+
+	def _check_members_fit(self) -> None:
+		"""Fewer people per membership than a live membership already shares is refused: remove members
+		first (a company holder takes no place)."""
+		before = self.get_doc_before_save()
+		if not before or cint(self.max_members) >= cint(before.max_members or 1):
+			return
+		from ffl_core.membership import LIVE, member_places, people_on
+
+		for m in frappe.db.sql("""select m.name, m.customer, m.plan, count(r.name) as n from `tabMembership` m
+				join `tabMembership Member` r on r.parent = m.name and r.parenttype = 'Membership'
+				where m.plan = %s and m.status in %s group by m.name, m.customer, m.plan""",
+				(self.name, LIVE), as_dict=True):
+			if m.n > member_places(m, self.max_members):
+				people = people_on(m, m.n)
+				frappe.throw(_("Membership {0} has {1} people. Remove members before setting fewer than {1}.").format(
+					m.name, people), title=_("People per Membership"))
 
 	def _check_item(self, code: str) -> None:
 		row = frappe.db.get_value("Item", code, ["is_stock_item", "has_serial_no", "is_firearm", "disabled"],
