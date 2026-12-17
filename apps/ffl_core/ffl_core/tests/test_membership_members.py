@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
-from frappe.utils import add_days, flt, getdate, nowdate
+from frappe.utils import add_days, flt, formatdate, getdate, nowdate
 
 from ffl_core import membership as ms
 from ffl_core import membership_benefits as mb
@@ -75,7 +75,7 @@ class MemberBenefits(_Base):
 		ms.add_member(self.membership, kid)
 		holder_name = frappe.db.get_value("Customer", self.holder, "customer_name")
 		badge = mb.membership_badge(kid)
-		until = str(add_days(getdate(nowdate()), 334))[:7]
+		until = formatdate(add_days(getdate(nowdate()), 334))
 		self.assertEqual(badge["text"], f"{self.plan.plan_name} · via {holder_name} · to {until} · Range 0/1 today")
 		self.assertEqual(badge["memberships"][0]["holder"], self.holder)
 		self.assertNotIn("via", mb.membership_badge(self.holder)["text"])
