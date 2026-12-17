@@ -319,11 +319,19 @@ class TestNoQuotes(FrappeTestCase):
 class TestGatewayClient(CRMTestCase):
 	"""CRM 16.9's OAuth Client for Frappe Cloud's AI gateway: every scope, no consent screen."""
 
-	def test_the_gateway_client_crm_writes_on_migrate_is_removed(self):
+	def test_the_gateway_client_crm_writes_on_migrate_is_gone_at_once(self):
+		# CRM's after_migrate may run after ours (install order), so the client goes when it is written.
 		from crm.api.connector import ensure_gateway_client
 
 		ensure_gateway_client()
-		self.assertTrue(frappe.db.exists("OAuth Client", setup.GATEWAY_CLIENT))
+		self.assertFalse(frappe.db.exists("OAuth Client", setup.GATEWAY_CLIENT))
+
+	def test_a_gateway_client_left_from_before_goes_on_migrate(self):
+		from crm.api.connector import gateway_url
+
+		uri = f"{gateway_url()}/site/callback"
+		frappe.get_doc({"doctype": "OAuth Client", "name": setup.GATEWAY_CLIENT, "app_name": "Gateway",
+			"redirect_uris": uri, "default_redirect_uri": uri}).db_insert()
 		self.assertTrue(setup.remove_gateway_client())
 		self.assertFalse(frappe.db.exists("OAuth Client", setup.GATEWAY_CLIENT))
 		self.assertFalse(setup.remove_gateway_client())

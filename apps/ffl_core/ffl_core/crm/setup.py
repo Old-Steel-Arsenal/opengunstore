@@ -83,7 +83,8 @@ MORNING_DIGEST = "enable_morning_digest"
 MORNING_DIGEST_FLAG = "ffl_crm_morning_digest_off"
 # CRM 16.9 writes, on every migrate, a public OAuth Client for Frappe Cloud's AI gateway with every scope
 # and no consent screen (crm.api.connector.ensure_gateway_client). The store's AI clients sign in through
-# its own MCP server; this one goes again on every migrate.
+# its own MCP server; this one goes as soon as it is saved (hooks: OAuth Client on_update), whichever
+# app's after_migrate runs first, and on every migrate.
 GATEWAY_CLIENT = "mcp-gateway"
 # A deal is titled, listed first and searched by the person's name (lead_name, which crm.deals fills),
 # as a lead is; CRM's own Deal title is the organization, empty for a person. Kept on every migrate.
@@ -1647,6 +1648,12 @@ def remove_gateway_client() -> bool:
 	frappe.db.delete("OAuth Client", {"name": GATEWAY_CLIENT})
 	frappe.clear_document_cache("OAuth Client", GATEWAY_CLIENT)
 	return True
+
+
+def drop_gateway_client(doc, method=None) -> None:
+	"""OAuth Client on_update: CRM's gateway client goes the moment CRM writes it."""
+	if doc.name == GATEWAY_CLIENT:
+		remove_gateway_client()
 
 
 def ensure_follow_up_status() -> list[str]:
