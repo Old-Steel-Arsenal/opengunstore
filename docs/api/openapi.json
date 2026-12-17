@@ -4067,6 +4067,10 @@
             "type": "integer",
             "description": "Attempt"
           },
+          "origin_invoice": {
+            "type": "string",
+            "description": "Charged On"
+          },
           "processor": {
             "type": "string",
             "description": "Processor"
@@ -8927,6 +8931,96 @@
             }
           }
         }
+      }
+    },
+    "/api/method/ffl_core.api.connector_skills.get_skill": {
+      "get": {
+        "tags": [
+          "ffl_core"
+        ],
+        "summary": "One skill's frontmatter and file manifest.",
+        "description": "**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/api/connector_skills.py:72`",
+        "operationId": "ffl_core.api.connector_skills.get_skill",
+        "responses": {
+          "200": {
+            "description": "dict: ``{\"skill\": {\"uri\", \"frontmatter\", \"resources\"}, \"ttlMs\", \"cacheScope\"}``."
+          },
+          "default": {
+            "$ref": "#/components/responses/FrappeError"
+          }
+        },
+        "parameters": [
+          {
+            "name": "uri",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The skill's ``skill://<app>/<name>/SKILL.md``."
+          }
+        ]
+      }
+    },
+    "/api/method/ffl_core.api.connector_skills.list_skills": {
+      "get": {
+        "tags": [
+          "ffl_core"
+        ],
+        "summary": "One page of the connector skills this store serves, each with its file manifest.",
+        "description": "**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/api/connector_skills.py:57`",
+        "operationId": "ffl_core.api.connector_skills.list_skills",
+        "responses": {
+          "200": {
+            "description": "dict: ``{\"skills\": [{\"uri\", \"frontmatter\", \"resources\": [{\"uri\", \"digest\", \"size\"}]}], \"ttlMs\", \"cacheScope\"}``, plus ``nextCursor`` when more remain."
+          },
+          "default": {
+            "$ref": "#/components/responses/FrappeError"
+          }
+        },
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "description": "The ``nextCursor`` of the previous page; omit for the first."
+          }
+        ]
+      }
+    },
+    "/api/method/ffl_core.api.connector_skills.read_skill_file": {
+      "get": {
+        "tags": [
+          "ffl_core"
+        ],
+        "summary": "One file of a skill.",
+        "description": "**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/api/connector_skills.py:86`",
+        "operationId": "ffl_core.api.connector_skills.read_skill_file",
+        "responses": {
+          "200": {
+            "description": "dict: ``{\"contents\": [{\"uri\", \"mimeType\", \"text\" | \"blob\"}], \"ttlMs\", \"cacheScope\"}``."
+          },
+          "default": {
+            "$ref": "#/components/responses/FrappeError"
+          }
+        },
+        "parameters": [
+          {
+            "name": "uri",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "A ``skill://<app>/<path>`` from a skill's manifest."
+          }
+        ]
       }
     },
     "/api/method/ffl_core.api.cost_correction.correct_serial_cost": {
@@ -16562,6 +16656,94 @@
         }
       }
     },
+    "/api/method/ffl_core.api.merge_tickets.merge_tickets": {
+      "post": {
+        "tags": [
+          "ffl_core"
+        ],
+        "summary": "Merge parked register tickets of one customer into one.",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Counter roles; write on the kept ticket and delete on each other one.\n\nSource: `apps/ffl_core/ffl_core/api/merge_tickets.py:294`",
+        "operationId": "ffl_core.api.merge_tickets.merge_tickets",
+        "responses": {
+          "200": {
+            "description": "``{name, merged}``: the ticket kept, and the tickets merged into it (now deleted).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/FrappeError"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "invoices": {
+                    "description": "Draft POS Invoice names (a list or a JSON list), 2 to 10 of them."
+                  }
+                },
+                "required": [
+                  "invoices"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/method/ffl_core.api.merge_tickets.mergeable_tickets": {
+      "get": {
+        "tags": [
+          "ffl_core"
+        ],
+        "summary": "The customer's other parked tickets, for the Merge dialog: each with its total and why it",
+        "description": "cannot merge (``reason``, None when it can). Whether a set merges as a whole (same tax, one\nticket with non-card money) is :func:`merge_tickets`' answer.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Counter roles.\n\nSource: `apps/ffl_core/ffl_core/api/merge_tickets.py:353`",
+        "operationId": "ffl_core.api.merge_tickets.mergeable_tickets",
+        "responses": {
+          "200": {
+            "description": "``[{name, posting_date, grand_total, currency, reason}]``, oldest first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "array"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/FrappeError"
+          }
+        },
+        "parameters": [
+          {
+            "name": "invoice",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The draft POS Invoice open on the register."
+          }
+        ]
+      }
+    },
     "/api/method/ffl_core.api.oauth_dcr.register_client": {
       "post": {
         "tags": [
@@ -17162,7 +17344,7 @@
           "ffl_core"
         ],
         "summary": "Deleted POS Invoice drafts that can still be restored, newest first.",
-        "description": "Backs the \"Deleted\" filter of the POS Recent Orders list. Reads the\nDeleted Document log directly (that doctype is System Manager only — the\ngate here is the caller's POS Invoice permission instead).\n\n**Auth (derived from code):** Requires delete permission on POS Invoice (Frappe DocType permission check).\n\nSource: `apps/ffl_core/ffl_core/api/pos_recycle_bin.py:111`",
+        "description": "Backs the \"Deleted\" filter of the POS Recent Orders list. Reads the\nDeleted Document log directly (that doctype is System Manager only — the\ngate here is the caller's POS Invoice permission instead).\n\n**Auth (derived from code):** Requires delete permission on POS Invoice (Frappe DocType permission check).\n\nSource: `apps/ffl_core/ffl_core/api/pos_recycle_bin.py:114`",
         "operationId": "ffl_core.api.pos_recycle_bin.list_deleted_invoices",
         "responses": {
           "200": {
@@ -17205,7 +17387,7 @@
           "ffl_core"
         ],
         "summary": "Put a deleted POS Invoice draft back, keeping its original number when free.",
-        "description": "Re-inserts the logged JSON with `flags.from_restore` (so the card charge\nprotector keeps the invoice's own card rows — see\nffl_integrations.payments.api.restore_charge_rows), retains the original\nowner / timestamps like frappe's own restore, and marks the log row\nrestored. Validation runs as on any insert: a serial sold in the meantime\nmakes the restore fail loudly instead of creating a double sale.\n\n**Auth (derived from code):** Requires delete permission on POS Invoice (Frappe DocType permission check).\n\nSource: `apps/ffl_core/ffl_core/api/pos_recycle_bin.py:161`",
+        "description": "Re-inserts the logged JSON with `flags.from_restore` (so the card charge\nprotector keeps the invoice's own card rows — see\nffl_integrations.payments.api.restore_charge_rows), retains the original\nowner / timestamps like frappe's own restore, and marks the log row\nrestored. Validation runs as on any insert: a serial sold in the meantime\nmakes the restore fail loudly instead of creating a double sale.\n\n**Auth (derived from code):** Requires delete permission on POS Invoice (Frappe DocType permission check).\n\nSource: `apps/ffl_core/ffl_core/api/pos_recycle_bin.py:164`",
         "operationId": "ffl_core.api.pos_recycle_bin.restore_deleted_invoice",
         "responses": {
           "200": {
@@ -29141,7 +29323,7 @@
           "ffl_integrations"
         ],
         "summary": "Cancel an in-flight keyed card charge on a GunBroker order (race-safe).",
-        "description": "A cancel that races an approval records the approval instead.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\n**Permissions:** POS charge roles (_check_perm).\n\nSource: `apps/ffl_integrations/ffl_integrations/payments/api.py:1511`",
+        "description": "A cancel that races an approval records the approval instead.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\n**Permissions:** POS charge roles (_check_perm).\n\nSource: `apps/ffl_integrations/ffl_integrations/payments/api.py:1537`",
         "operationId": "ffl_integrations.payments.api.cancel_gb_order_charge",
         "responses": {
           "200": {
@@ -29194,7 +29376,7 @@
           "ffl_integrations"
         ],
         "summary": "Cancel an in-flight card charge (race-safe).",
-        "description": "If the cancel RACES an approval (card just captured), the capture is\nreconciled instead of stranding it / letting a retry double-charge.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\n**Permissions:** POS charge roles (_check_perm).\n\nSource: `apps/ffl_integrations/ffl_integrations/payments/api.py:908`",
+        "description": "If the cancel RACES an approval (card just captured), the capture is\nreconciled instead of stranding it / letting a retry double-charge.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\n**Permissions:** POS charge roles (_check_perm).\n\nSource: `apps/ffl_integrations/ffl_integrations/payments/api.py:934`",
         "operationId": "ffl_integrations.payments.api.cancel_pos_charge",
         "responses": {
           "200": {
@@ -29247,7 +29429,7 @@
           "ffl_integrations"
         ],
         "summary": "Cancel an in-flight terminal charge on a Sales Invoice (race-safe).",
-        "description": "A cancel that races an approval settles the approval instead — the card\nwas charged, so it is recorded and booked, never stranded.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\n**Permissions:** POS charge roles (_check_perm).\n\nSource: `apps/ffl_integrations/ffl_integrations/payments/api.py:1310`",
+        "description": "A cancel that races an approval settles the approval instead — the card\nwas charged, so it is recorded and booked, never stranded.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\n**Permissions:** POS charge roles (_check_perm).\n\nSource: `apps/ffl_integrations/ffl_integrations/payments/api.py:1336`",
         "operationId": "ffl_integrations.payments.api.cancel_sales_invoice_charge",
         "responses": {
           "200": {
@@ -29300,7 +29482,7 @@
           "ffl_integrations"
         ],
         "summary": "Whether a Credit Card tender must go through the counter terminal.",
-        "description": "Read-only. With a card processor switched on, configured and holding a\ndevice, a card is charged on the terminal (charge_pos_invoice); otherwise a\nCredit Card row is a plain tender typed from a standalone terminal.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_integrations/ffl_integrations/payments/api.py:650`",
+        "description": "Read-only. With a card processor switched on, configured and holding a\ndevice, a card is charged on the terminal (charge_pos_invoice); otherwise a\nCredit Card row is a plain tender typed from a standalone terminal.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_integrations/ffl_integrations/payments/api.py:676`",
         "operationId": "ffl_integrations.payments.api.card_tender_mode",
         "responses": {
           "200": {
@@ -29330,7 +29512,7 @@
           "ffl_integrations"
         ],
         "summary": "Start a keyed card charge (the processor's payment page) for a GunBroker order.",
-        "description": "Pending Order → Record Payment on a GunBroker order that has not been paid. The\nfrontend polls it with poll_gb_order_charge(); the approval is recorded as the\norder's payment, which opens Dispose. Reuses an in-flight charge rather than\ncharging twice.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\n**Permissions:** POS charge roles (_check_perm); keying a card in needs a manager.\n\nSource: `apps/ffl_integrations/ffl_integrations/payments/api.py:1395`",
+        "description": "Pending Order → Record Payment on a GunBroker order that has not been paid. The\nfrontend polls it with poll_gb_order_charge(); the approval is recorded as the\norder's payment, which opens Dispose. Reuses an in-flight charge rather than\ncharging twice.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\n**Permissions:** POS charge roles (_check_perm); keying a card in needs a manager.\n\nSource: `apps/ffl_integrations/ffl_integrations/payments/api.py:1421`",
         "operationId": "ffl_integrations.payments.api.charge_gb_order",
         "responses": {
           "200": {
@@ -29381,7 +29563,7 @@
           "ffl_integrations"
         ],
         "summary": "Start a card charge on the card processor's terminal for a POS invoice.",
-        "description": "Starts the charge on the active processor's card device; the frontend then\npolls poll_pos_charge() until the terminal returns. Reuses an in-flight\ncharge rather than double-charging.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\n**Permissions:** POS charge roles (_check_perm).\n\nSource: `apps/ffl_integrations/ffl_integrations/payments/api.py:671`",
+        "description": "Starts the charge on the active processor's card device; the frontend then\npolls poll_pos_charge() until the terminal returns. Reuses an in-flight\ncharge rather than double-charging.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\n**Permissions:** POS charge roles (_check_perm).\n\nSource: `apps/ffl_integrations/ffl_integrations/payments/api.py:697`",
         "operationId": "ffl_integrations.payments.api.charge_pos_invoice",
         "responses": {
           "200": {
@@ -29461,7 +29643,7 @@
           "ffl_integrations"
         ],
         "summary": "Start a card charge on the card processor's terminal against a counter Sales Invoice.",
-        "description": "The counter's card tender for an on-account order (Create Order right\nafter the order books; Pending Order → Record Payment for a balance).\nStarts a charge on the active processor's card device; the frontend polls it with\npoll_sales_invoice_charge(); the approval books a Payment Entry. Reuses\nan in-flight instruction rather than double-charging, and never starts\none while an earlier approval on this invoice is unrecorded.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\n**Permissions:** POS charge roles (_check_perm).\n\nSource: `apps/ffl_integrations/ffl_integrations/payments/api.py:1118`",
+        "description": "The counter's card tender for an on-account order (Create Order right\nafter the order books; Pending Order → Record Payment for a balance).\nStarts a charge on the active processor's card device; the frontend polls it with\npoll_sales_invoice_charge(); the approval books a Payment Entry. Reuses\nan in-flight instruction rather than double-charging, and never starts\none while an earlier approval on this invoice is unrecorded.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\n**Permissions:** POS charge roles (_check_perm).\n\nSource: `apps/ffl_integrations/ffl_integrations/payments/api.py:1144`",
         "operationId": "ffl_integrations.payments.api.charge_sales_invoice",
         "responses": {
           "200": {
@@ -29534,7 +29716,7 @@
           "ffl_integrations"
         ],
         "summary": "Record that a gateway-charged sale's refund was issued in the card processor's portal.",
-        "description": "The manager-level exit for the switched-off refund guard. Deliberately its\nown field plus a timeline entry — never the tender row's ``reference_no``,\nwhich the standalone-terminal flow collects for a different purpose and\nwhich therefore cannot double as this guard's evidence (a guard whose\nevidence another rule force-collects clears itself).\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\n**Permissions:** Manager role (_check_manager).\n\nSource: `apps/ffl_integrations/ffl_integrations/payments/api.py:2637`",
+        "description": "The manager-level exit for the switched-off refund guard. Deliberately its\nown field plus a timeline entry — never the tender row's ``reference_no``,\nwhich the standalone-terminal flow collects for a different purpose and\nwhich therefore cannot double as this guard's evidence (a guard whose\nevidence another rule force-collects clears itself).\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\n**Permissions:** Manager role (_check_manager).\n\nSource: `apps/ffl_integrations/ffl_integrations/payments/api.py:2663`",
         "operationId": "ffl_integrations.payments.api.confirm_out_of_band_refund",
         "responses": {
           "200": {
@@ -29592,7 +29774,7 @@
           "ffl_integrations"
         ],
         "summary": "List the terminals the active card processor's credentials may use (connectivity smoke test).",
-        "description": "A zero-risk connectivity + pairing check (Payroc: the authenticate\nresponse's allowedTerminals).\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\n**Permissions:** Manager role.\n\nSource: `apps/ffl_integrations/ffl_integrations/payments/api.py:1555`",
+        "description": "A zero-risk connectivity + pairing check (Payroc: the authenticate\nresponse's allowedTerminals).\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\n**Permissions:** Manager role.\n\nSource: `apps/ffl_integrations/ffl_integrations/payments/api.py:1581`",
         "operationId": "ffl_integrations.payments.api.list_terminals",
         "responses": {
           "200": {
@@ -29622,7 +29804,7 @@
           "ffl_integrations"
         ],
         "summary": "Poll a keyed card charge started by charge_gb_order once.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\n**Permissions:** POS charge roles (_check_perm).\n\nSource: `apps/ffl_integrations/ffl_integrations/payments/api.py:1486`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\n**Permissions:** POS charge roles (_check_perm).\n\nSource: `apps/ffl_integrations/ffl_integrations/payments/api.py:1512`",
         "operationId": "ffl_integrations.payments.api.poll_gb_order_charge",
         "responses": {
           "200": {
@@ -29675,7 +29857,7 @@
           "ffl_integrations"
         ],
         "summary": "Poll a card charge once, on the processor that started it.",
-        "description": "In progress → {ok: False} (frontend loops). Finished → verify full\napproval, stamp the reference on the invoice.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\n**Permissions:** POS charge roles (_check_perm).\n\nSource: `apps/ffl_integrations/ffl_integrations/payments/api.py:858`",
+        "description": "In progress → {ok: False} (frontend loops). Finished → verify full\napproval, stamp the reference on the invoice.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\n**Permissions:** POS charge roles (_check_perm).\n\nSource: `apps/ffl_integrations/ffl_integrations/payments/api.py:884`",
         "operationId": "ffl_integrations.payments.api.poll_pos_charge",
         "responses": {
           "200": {
@@ -29731,7 +29913,7 @@
           "ffl_integrations"
         ],
         "summary": "Poll a terminal charge started by charge_sales_invoice once.",
-        "description": "IN_PROGRESS → {ok: False} (frontend loops). On approval the record goes\nCHARGED and a Payment Entry books against the invoice; the answer carries\nthe new balance.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\n**Permissions:** POS charge roles (_check_perm).\n\nSource: `apps/ffl_integrations/ffl_integrations/payments/api.py:1279`",
+        "description": "IN_PROGRESS → {ok: False} (frontend loops). On approval the record goes\nCHARGED and a Payment Entry books against the invoice; the answer carries\nthe new balance.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\n**Permissions:** POS charge roles (_check_perm).\n\nSource: `apps/ffl_integrations/ffl_integrations/payments/api.py:1305`",
         "operationId": "ffl_integrations.payments.api.poll_sales_invoice_charge",
         "responses": {
           "200": {
@@ -29784,7 +29966,7 @@
           "ffl_integrations"
         ],
         "summary": "Refund a POS return's card portion to the original card(s).",
-        "description": "Referenced refund of the Credit Card portion of a POS RETURN invoice,\nsent to the processor that took each original charge. Firearm returns\nare blocked (bound-book reversal is a separate project). Multi-card\noriginals refund across rows within per-original-card caps.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\n**Permissions:** Manager-gated refund roles (gate at entry).\n\nSource: `apps/ffl_integrations/ffl_integrations/payments/api.py:1892`",
+        "description": "Referenced refund of the Credit Card portion of a POS RETURN invoice,\nsent to the processor that took each original charge. Firearm returns\nare blocked (bound-book reversal is a separate project). Multi-card\noriginals refund across rows within per-original-card caps.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\n**Permissions:** Manager-gated refund roles (gate at entry).\n\nSource: `apps/ffl_integrations/ffl_integrations/payments/api.py:1918`",
         "operationId": "ffl_integrations.payments.api.refund_pos_invoice",
         "responses": {
           "200": {
@@ -29839,7 +30021,7 @@
           "ffl_integrations"
         ],
         "summary": "Manager unlock for a return whose automatic card refund armed the",
-        "description": "UNKNOWN-OUTCOME re-refund lock (the amplifier: the\nlock had no product-side unlock, so a locked return died in bench\nconsole).\n\nONLY ``UNKNOWN-OUTCOME`` unlocks — zero slices booked, so a full-amount\nretry is exactly the original entitlement. A ``PARTIAL:*`` sentinel is\nthe ONE record of how much this return already pushed back; clearing it\nre-arms a full-amount retry that the per-ORIGINAL-card caps cannot bound\n(an original with headroom would refund the booked slices again).\nIts residue goes to back-office manual processing.\nA real refund reference means the refund COMPLETED and never unlocks.\n\nThe unlock is an attestation, not a reconciliation: the gateway may\nactually have refunded (rows still show headroom), so the manager must\nverify in the processor's portal FIRST — the reason is required and the whole\naction lands in the document timeline (who/when/why/previous lock),\nmirroring manager_override_4473's audit posture.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\n**Permissions:** Manager gate (roles per the derived Auth line) + required reason — the reason must record what was verified in the processor's portal.\n\nSource: `apps/ffl_integrations/ffl_integrations/payments/api.py:2275`",
+        "description": "UNKNOWN-OUTCOME re-refund lock (the amplifier: the\nlock had no product-side unlock, so a locked return died in bench\nconsole).\n\nONLY ``UNKNOWN-OUTCOME`` unlocks — zero slices booked, so a full-amount\nretry is exactly the original entitlement. A ``PARTIAL:*`` sentinel is\nthe ONE record of how much this return already pushed back; clearing it\nre-arms a full-amount retry that the per-ORIGINAL-card caps cannot bound\n(an original with headroom would refund the booked slices again).\nIts residue goes to back-office manual processing.\nA real refund reference means the refund COMPLETED and never unlocks.\n\nThe unlock is an attestation, not a reconciliation: the gateway may\nactually have refunded (rows still show headroom), so the manager must\nverify in the processor's portal FIRST — the reason is required and the whole\naction lands in the document timeline (who/when/why/previous lock),\nmirroring manager_override_4473's audit posture.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\n**Permissions:** Manager gate (roles per the derived Auth line) + required reason — the reason must record what was verified in the processor's portal.\n\nSource: `apps/ffl_integrations/ffl_integrations/payments/api.py:2301`",
         "operationId": "ffl_integrations.payments.api.unlock_refund_lock",
         "responses": {
           "200": {
@@ -29892,7 +30074,7 @@
           "ffl_integrations"
         ],
         "summary": "Reverse an unsettled card charge (back-office; per-card on multi-card).",
-        "description": "Books the gateway reversal on the processor that took the charge (Payroc\nhas no /void: it reverses). Multi-card invoices void PER CARD: pass the\ncharge row's unique_reference when more than one live capture exists.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\n**Permissions:** Refund/void roles (_check_refund_perm).\n\nSource: `apps/ffl_integrations/ffl_integrations/payments/api.py:1579`",
+        "description": "Books the gateway reversal on the processor that took the charge (Payroc\nhas no /void: it reverses). Multi-card invoices void PER CARD: pass the\ncharge row's unique_reference when more than one live capture exists.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\n**Permissions:** Refund/void roles (_check_refund_perm).\n\nSource: `apps/ffl_integrations/ffl_integrations/payments/api.py:1605`",
         "operationId": "ffl_integrations.payments.api.void_pos_invoice",
         "responses": {
           "200": {

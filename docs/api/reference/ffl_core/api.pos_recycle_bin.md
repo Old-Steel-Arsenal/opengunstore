@@ -23,7 +23,7 @@ gate here is the caller's POS Invoice permission instead).
 
 **Returns:** List of dicts: deleted_document (log row id to pass to restore_deleted_invoice), name (original invoice number), customer_name, grand_total, currency, posting_date, posting_time, is_return, deleted_by, deleted_at.
 
-<sub>`apps/ffl_core/ffl_core/api/pos_recycle_bin.py:111`</sub>
+<sub>`apps/ffl_core/ffl_core/api/pos_recycle_bin.py:114`</sub>
 
 ## `restore_deleted_invoice`
 
@@ -46,4 +46,4 @@ makes the restore fail loudly instead of creating a double sale.
 
 **Returns:** Dict with name (the restored invoice's number), original_name, and renamed (True when the original number was already taken and the naming series assigned a new one).
 
-<sub>`apps/ffl_core/ffl_core/api/pos_recycle_bin.py:161`</sub>
+<sub>`apps/ffl_core/ffl_core/api/pos_recycle_bin.py:164`</sub>
