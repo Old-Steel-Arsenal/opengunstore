@@ -7,27 +7,30 @@ where each charge came from, and deletes the others. One transaction, every tick
 
 What moves and what does not:
 
-* **Lines** — copied with their prices, discounts and serials (a line whose serial sits in a Serial
-  and Batch Bundle is copied with the serial written out, the bundle stays with the deleted ticket).
-  The kept ticket is saved as our own pricing (``price_approval``: a builder's save is not asked);
-  the deleted tickets' approval comments stay in their Deleted Document.
+* **Lines** — copied with their prices, discounts, serials and batch (a line kept in a Serial and
+  Batch Bundle is copied with its serials / its one batch written out; the bundle goes with the
+  deleted ticket). The kept ticket is saved as our own pricing (``price_approval``: a builder's save
+  is not asked). Frappe deletes a ticket's comments with it, so the kept ticket's comment is the
+  merge's record; the deleted ticket's fields stay in its Deleted Document.
 * **Card money** — a ticket's terminal captures (Card Charge rows) move with it, each stamped with
   the ticket it was taken on (``origin_invoice``): the gateway's orderId still names that ticket,
-  and the Payroc ledger reads the stamp to find the money's new home. The card tender amount moves
-  with them.
-* **Any other money** (cash, Zelle, check, a card tender typed without a terminal capture, a legacy
-  single-stamp charge) does not move: the cash drawer dates a draft's cash by its own Take Payment
+  and the Payroc ledger reads the stamp to find the money's new home. The kept ticket's card tender
+  grows by what was captured.
+* **Money taken any other way** (cash, Zelle, check, a card tender without a terminal capture —
+  on a ticket Take Payment stamped, or held paid in full — a legacy single-stamp charge, a card
+  settled by hand) does not move: the cash drawer dates a draft's cash by its own Take Payment
   stamp, and a Zelle or check number is one per tender row. Such a ticket is the one kept, so its
-  money never changes documents. Two such tickets cannot be merged.
+  money never changes documents. Two such tickets cannot be merged. A tender only typed on an
+  unstamped ticket (the payment screen's pre-fill) is not money and is left behind.
 * **4473** — a ticket whose 4473 is Completed (FastBound, a manager override or a paper
-  attestation), or whose NICS answer is in, is refused: its 4473 cannot take another gun. A Pending
-  one merges; the clerk adds the other guns to the same 4473 in FastBound, and the webhook matches
-  them by serial.
+  attestation), or whose NICS answer is in, is refused: its 4473 cannot take another gun. One
+  Pending ticket merges; the clerk adds the other guns to that 4473 in FastBound, and the webhook
+  matches them by serial. Two Pending tickets are refused: two 4473s were started.
 
 Refused as well: a return, another customer or company, a different tax template or price list, an
 invoice-level discount (owner decision: move it onto the lines first), a pickup ticket for a
-counter / web order, a pre-order or gunsmith deposit, a trade-in credit, a transfer-in, and a card
-charge still on the terminal. The deleted tickets are marked ``ffl_merged_into`` so the POS
+counter / web order, a pre-order or gunsmith deposit, a trade-in credit, a transfer-in, a line of
+several batches, and a card charge still on the terminal. The deleted tickets are marked ``ffl_merged_into`` so the POS
 recycle bin never brings one back — its lines and money already live on the kept ticket.
 """
 from __future__ import annotations
@@ -69,11 +72,15 @@ _LINE_IDENTITY = {"name", "parent", "parenttype", "parentfield", "idx", "owner",
 	"modified", "modified_by", "docstatus", "serial_and_batch_bundle", "pos_invoice_item"}
 
 
-def _check_perm() -> None:
-	frappe.only_for(COUNTER_ROLES)
-	if not frappe.has_permission(DOCTYPE, "delete"):
-		frappe.throw(_("Merging deletes the other tickets: you need delete permission on POS Invoice."),
-			frappe.PermissionError)
+def _check_perm(kept, others) -> None:
+	"""Per ticket, after the lock: write on the kept one, delete on each other (an if-owner rule
+	lets a clerk delete only their own drafts)."""
+	if not frappe.has_permission(DOCTYPE, "write", doc=kept):
+		frappe.throw(_("You cannot edit {0}.").format(kept.name), frappe.PermissionError)
+	for doc in others:
+		if not frappe.has_permission(DOCTYPE, "delete", doc=doc):
+			frappe.throw(_("Merging deletes {0}, and you cannot delete it.").format(doc.name),
+				frappe.PermissionError)
 
 
 def _names(invoices) -> list[str]:
@@ -91,20 +98,32 @@ def _names(invoices) -> list[str]:
 def _lock(names: list[str]) -> list:
 	"""Every ticket, row-locked in name order (two merges over the same tickets queue, never
 	deadlock), oldest first."""
+	# A locking read sees rows committed while it waited; the card checks below read locking too
+	# (_charges), since this request's plain reads keep the snapshot of its first query.
+	heads = {r.name: r for r in frappe.db.sql(f"SELECT * FROM `tab{DOCTYPE}` WHERE name IN %(names)s "
+		"ORDER BY name FOR UPDATE", {"names": tuple(names)}, as_dict=True)}
+	missing = [n for n in names if n not in heads]
+	if missing:
+		frappe.throw(_("Ticket {0} was not found.").format(missing[0]))
 	docs = []
-	for name in sorted(names):
-		if not frappe.db.exists(DOCTYPE, name):
-			frappe.throw(_("Ticket {0} was not found.").format(name))
-		frappe.db.get_value(DOCTYPE, name, "name", for_update=True)
-		docs.append(frappe.get_doc(DOCTYPE, name))
+	for n in names:
+		doc = frappe.get_doc(DOCTYPE, n)
+		if str(doc.modified) != str(heads[n].modified):
+			frappe.throw(_("{0} was just changed. Try the merge again.").format(n))
+		# The header as the lock read it (a 4473 stamp or a payment committed while we waited).
+		doc.update({k: v for k, v in heads[n].items() if k not in ("name", "modified")})
+		docs.append(doc)
 	return sorted(docs, key=lambda d: (d.creation, d.name))
 
 
 def _charges(name: str) -> list:
 	if not frappe.db.has_column("Card Charge", "parent"):
 		return []
-	return frappe.get_all("Card Charge", filters={"parenttype": DOCTYPE, "parent": name},
-		fields=["name", "status", "amount"])
+	# Locking read while a merge holds the tickets (frappe.flags.ffl_merging): a request's plain
+	# reads see the snapshot its first query took, before a charge committed while we waited.
+	lock = " FOR UPDATE" if frappe.flags.ffl_merging else ""
+	return frappe.db.sql("SELECT name, status, amount FROM `tabCard Charge` "
+		"WHERE parenttype = %s AND parent = %s" + lock, (DOCTYPE, name), as_dict=True)
 
 
 def _tender(doc) -> dict[str, float]:
@@ -115,16 +134,30 @@ def _tender(doc) -> dict[str, float]:
 	return out
 
 
+def captured(name: str) -> float:
+	"""The terminal card money on a ticket: its CHARGED rows."""
+	return flt(sum(flt(c.amount) for c in _charges(name) if c.status == "CHARGED"), 2)
+
+
+def _taken(doc) -> bool:
+	"""Take Payment stamped it, or it was parked paid in full: its tender is money, not a pre-fill."""
+	return bool(doc.get("ffl_cash_taken_at") or cint(doc.get("ffl_payment_held")))
+
+
 def pinned_money(doc) -> list[str]:
 	"""What on *doc* cannot move to another ticket — one phrase each; empty when its only money is
 	terminal card captures, which move with their charge rows."""
 	charges = _charges(doc.name)
-	captured = sum(flt(c.amount) for c in charges if c.status == "CHARGED")
+	card = captured(doc.name)
 	out = []
-	for mode, amount in _tender(doc).items():
-		if mode == CARD_MODE and abs(amount - captured) <= TOL:
-			continue
-		out.append(_("{0} {1}").format(mode, frappe.format_value(amount, {"fieldtype": "Currency"})))
+	if _taken(doc):
+		tender = _tender(doc)
+		for mode, amount in tender.items():
+			if mode == CARD_MODE and abs(amount - card) <= TOL:
+				continue
+			out.append(_("{0} {1}").format(mode, frappe.format_value(amount, {"fieldtype": "Currency"})))
+		if card > TOL and CARD_MODE not in tender:
+			out.append(_("{0} {1}").format(CARD_MODE, frappe.format_value(card, {"fieldtype": "Currency"})))
 	if not charges and (doc.get("card_status") or "") in ("CHARGED", "PARTIAL"):
 		out.append(_("a card charge recorded before charge rows"))
 	if cint(doc.get("card_manual_settlement")):
@@ -185,8 +218,19 @@ def plan(docs: list) -> tuple:
 		frappe.throw(_("{0} and {1} both hold payments other than terminal card charges ({2}; {3}). "
 			"Only one ticket in a merge may.").format(pinned[0][0].name, pinned[1][0].name,
 			", ".join(pinned[0][1]), ", ".join(pinned[1][1])), title=_("Cannot merge"))
+	pending = [d.name for d in docs if (d.get("form_4473_status") or "N/A") == "Pending"]
+	if len(pending) > 1:
+		frappe.throw(_("{0} and {1} each have a 4473 started. Void one in FastBound and Redo it, or "
+			"merge before starting the 4473.").format(pending[0], pending[1]), title=_("Cannot merge"))
 	kept = pinned[0][0] if pinned else first
 	return kept, [d for d in docs if d.name != kept.name]
+
+
+def _bundle_batches(bundle: str | None) -> list[str]:
+	if not bundle:
+		return []
+	return sorted(set(frappe.get_all("Serial and Batch Entry", filters={"parent": bundle,
+		"batch_no": ("is", "set")}, pluck="batch_no")))
 
 
 def _copy_lines(kept, other) -> None:
@@ -194,8 +238,17 @@ def _copy_lines(kept, other) -> None:
 
 	for row, serials in zip(other.items, serials_for_lines(other.items)):
 		values = {k: v for k, v in row.as_dict().items() if k not in _LINE_IDENTITY}
-		if serials and not row.get("serial_no"):
-			values.update(serial_no="\n".join(serials), use_serial_batch_fields=1)
+		bundle = row.get("serial_and_batch_bundle")
+		if bundle and not row.get("serial_no"):
+			batches = _bundle_batches(bundle)
+			if len(batches) > 1:
+				frappe.throw(_("{0} line {1} draws on several batches; split it before merging.")
+					.format(other.name, row.idx), title=_("Cannot merge"))
+			values["use_serial_batch_fields"] = 1
+			if serials:
+				values["serial_no"] = "\n".join(serials)
+			if batches:
+				values["batch_no"] = batches[0]
 		kept.append("items", values)
 
 
@@ -227,25 +280,33 @@ def merge_tickets(invoices) -> dict:
 	    ``{name, merged}``: the ticket kept, and the tickets merged into it (now deleted).
 
 	Permissions:
-	    Counter roles, with delete permission on POS Invoice.
+	    Counter roles; write on the kept ticket and delete on each other one.
 	"""
-	_check_perm()
-	docs = _lock(_names(invoices))
+	frappe.only_for(COUNTER_ROLES)
+	frappe.flags.ffl_merging = True
+	try:
+		return _merge(_names(invoices))
+	finally:
+		frappe.flags.ffl_merging = False
+
+
+def _merge(names: list[str]) -> dict:
+	docs = _lock(names)
 	kept, others = plan(docs)
+	_check_perm(kept, others)
 	held = all(cint(d.get("ffl_payment_held")) for d in docs)
 	pending = next((d for d in docs if (d.get("form_4473_status") or "N/A") == "Pending"), None)
 
 	for other in others:
 		_copy_lines(kept, other)
-		_add_card_tender(kept, _tender(other).get(CARD_MODE, 0.0))
+		# Only what the terminal captured: anything else on an unpinned ticket is a typed pre-fill.
+		_add_card_tender(kept, captured(other.name))
 	merged = [o.name for o in others]
 	for name in merged:
 		_move_charges(name, kept.name)
 		# Read by the recycle bin: this ticket's lines and money are on the kept one now.
 		frappe.db.set_value(DOCTYPE, name, MERGED_INTO_FIELD, kept.name, update_modified=False)
-		frappe.get_doc(DOCTYPE, name).add_comment("Info",
-			_("Merged into {0} by {1}.").format(kept.name, frappe.session.user))
-		_close_alerts(name)
+		# ignore_permissions: _check_perm asked for each ticket above.
 		frappe.delete_doc(DOCTYPE, name, ignore_permissions=True)
 
 	kept.flags.ignore_permissions = True
@@ -262,16 +323,6 @@ def merge_tickets(invoices) -> dict:
 	commit()
 	frappe.publish_realtime("doc_update", {"doctype": DOCTYPE, "name": kept.name}, after_commit=True)
 	return {"name": kept.name, "merged": merged}
-
-
-def _close_alerts(name: str) -> None:
-	"""Open ToDos on a ticket about to be deleted (an Abandoned 4473 alert): closed with a save, as
-	api.pending_4473.close_abandoned_alerts does, so the assignment leaves the ticket too."""
-	for todo in frappe.get_all("ToDo", filters={"reference_type": DOCTYPE, "reference_name": name,
-			"status": "Open"}, pluck="name"):
-		doc = frappe.get_doc("ToDo", todo)
-		doc.status = "Closed"
-		doc.save(ignore_permissions=True)
 
 
 @frappe.whitelist(methods=["GET"])

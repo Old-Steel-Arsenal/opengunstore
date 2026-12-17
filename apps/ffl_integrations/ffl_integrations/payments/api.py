@@ -242,12 +242,16 @@ def move_charge_rows(source: str, target: str) -> None:
     orderId names that ticket for good (``payroc.ledger._pos_by_order`` reads the stamp). Row
     level, like every other writer here. Source's stamps are cleared (it is about to be deleted);
     target's are recomputed by :func:`refresh_after_merge` once its tender is saved."""
-    rows = _charge_rows(source)
-    start = frappe.db.count("Card Charge", {"parenttype": "POS Invoice", "parent": target}) or 0
+    # Locking reads: the merge holds both tickets' locks, and a row committed after its snapshot
+    # must still move (a plain read would miss it, and the ticket's delete would take it).
+    rows = frappe.db.sql("""SELECT name, origin_invoice FROM `tabCard Charge`
+        WHERE parenttype = 'POS Invoice' AND parent = %s ORDER BY idx, creation FOR UPDATE""",
+        (source,), as_dict=True)
+    start = len(frappe.db.sql("""SELECT name FROM `tabCard Charge`
+        WHERE parenttype = 'POS Invoice' AND parent = %s FOR UPDATE""", (target,)))
     for i, row in enumerate(rows, 1):
-        origin = frappe.db.get_value("Card Charge", row.name, "origin_invoice") or source
         frappe.db.set_value("Card Charge", row.name, {"parent": target, "idx": start + i,
-            "origin_invoice": origin}, update_modified=False)
+            "origin_invoice": row.origin_invoice or source}, update_modified=False)
     frappe.db.set_value("POS Invoice", source, {"card_charged_amount": 0, "card_status": None,
         "card_unique_reference": None, "card_instruction_id": None}, update_modified=False)
 

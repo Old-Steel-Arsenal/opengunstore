@@ -18,9 +18,9 @@ Merge parked register tickets of one customer into one.
 
 **Returns:** ``{name, merged}``: the ticket kept, and the tickets merged into it (now deleted).
 
-**Permissions:** Counter roles, with delete permission on POS Invoice.
+**Permissions:** Counter roles; write on the kept ticket and delete on each other one.
 
-<sub>`apps/ffl_core/ffl_core/api/merge_tickets.py:220`</sub>
+<sub>`apps/ffl_core/ffl_core/api/merge_tickets.py:273`</sub>
 
 ## `mergeable_tickets`
 
@@ -41,4 +41,4 @@ ticket with non-card money) is :func:`merge_tickets`' answer.
 
 **Permissions:** Counter roles.
 
-<sub>`apps/ffl_core/ffl_core/api/merge_tickets.py:278`</sub>
+<sub>`apps/ffl_core/ffl_core/api/merge_tickets.py:329`</sub>

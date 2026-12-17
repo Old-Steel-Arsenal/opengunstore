@@ -127,6 +127,7 @@ class MergeTickets(Pending4473Fixtures, FrappeTestCase):
 		a, b = self._gun("MRG-P1"), self._gun("MRG-P2")
 		self._clear_tender(a, b)
 		self._tender(b, "Cash", 50)
+		self._stamp(b, ffl_cash_taken_at=frappe.utils.now_datetime())
 		out = merge_tickets([a, b])
 		self.assertEqual(out["name"], b)
 		self.assertFalse(frappe.db.exists("POS Invoice", a))
@@ -136,6 +137,8 @@ class MergeTickets(Pending4473Fixtures, FrappeTestCase):
 		self._clear_tender(a, b)
 		self._tender(a, "Cash", 50)
 		self._tender(b, "Zelle", 20)
+		self._stamp(a, ffl_cash_taken_at=frappe.utils.now_datetime())
+		self._stamp(b, ffl_cash_taken_at=frappe.utils.now_datetime())
 		with self.assertRaisesRegex(frappe.ValidationError, "Only one ticket"):
 			merge_tickets([a, b])
 		self.assertTrue(frappe.db.exists("POS Invoice", b))
@@ -143,10 +146,34 @@ class MergeTickets(Pending4473Fixtures, FrappeTestCase):
 	def test_a_card_tender_without_its_capture_pins_the_ticket(self):
 		a, b = self._gun("MRG-P5"), self._gun("MRG-P6")
 		self._clear_tender(a, b)
-		self._tender(a, "Credit Card", 300)   # typed, nothing captured
+		self._tender(a, "Credit Card", 300)   # run on a standalone terminal, nothing captured here
 		self._tender(b, "Cash", 10)
+		self._stamp(a, ffl_cash_taken_at=frappe.utils.now_datetime())
+		self._stamp(b, ffl_payment_held=1)
 		with self.assertRaisesRegex(frappe.ValidationError, "Only one ticket"):
 			merge_tickets([a, b])
+
+	def test_a_typed_prefill_is_not_money_and_stays_behind(self):
+		a, b = self._gun("MRG-P7"), self._gun("MRG-P8")
+		self._clear_tender(a, b)
+		self._tender(a, "Cash", 600)   # the payment screen's pre-fill, never taken
+		self._tender(b, "Cash", 600)
+		out = merge_tickets([a, b])
+		self.assertEqual(out["name"], a)
+		kept = frappe.get_doc("POS Invoice", a)
+		self.assertEqual(sum(flt(p.amount) for p in kept.payments if p.mode_of_payment == "Cash"), 600)
+
+	def test_a_capture_without_a_card_tender_row_still_reaches_the_tender(self):
+		a, b = self._gun("MRG-C3"), self._gun("MRG-C4")
+		self._clear_tender(a, b)
+		self._tender(a, "Credit Card", 100)
+		self._charge(a, 100, "REF-MRG-C3")
+		frappe.db.delete("Sales Invoice Payment", {"parent": b, "mode_of_payment": "Credit Card"})
+		self._charge(b, 200, "REF-MRG-C4")
+		merge_tickets([a, b])
+		kept = frappe.get_doc("POS Invoice", a)
+		self.assertEqual(sum(flt(p.amount) for p in kept.payments if p.mode_of_payment == "Credit Card"), 300)
+		self.assertEqual(flt(kept.card_charged_amount), 300)
 
 	# ------------------------------------------------------------------ 4473
 
@@ -158,6 +185,14 @@ class MergeTickets(Pending4473Fixtures, FrappeTestCase):
 		merge_tickets([a, b])
 		self.assertEqual(frappe.db.get_value("POS Invoice", a, ["form_4473_status", "fastbound_url"]),
 			("Pending", "https://example.test/Form4473s"))
+
+	def test_two_started_4473s_refuse(self):
+		a, b = self._gun("MRG-F3"), self._gun("MRG-F4")
+		self._clear_tender(a, b)
+		self._stamp(a, form_4473_status="Pending")
+		self._stamp(b, form_4473_status="Pending")
+		with self.assertRaisesRegex(frappe.ValidationError, "each have a 4473 started"):
+			merge_tickets([a, b])
 
 	def test_a_completed_4473_or_a_nics_answer_refuses(self):
 		for i, stamps in enumerate(({"form_4473_status": "Completed"},

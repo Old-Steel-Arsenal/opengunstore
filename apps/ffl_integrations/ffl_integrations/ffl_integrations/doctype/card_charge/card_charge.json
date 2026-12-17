@@ -73,7 +73,8 @@
    "fieldname": "origin_invoice",
    "fieldtype": "Data",
    "label": "Charged On",
-   "read_only": 1
+   "read_only": 1,
+   "search_index": 1
   },
   {
    "fieldname": "processor",
