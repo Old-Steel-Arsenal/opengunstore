@@ -3318,7 +3318,25 @@
           },
           "uses_per_day": {
             "type": "integer",
-            "description": "Daily Limit per Member (0 = None)"
+            "description": "Uses per Member (0 = No Limit)"
+          },
+          "uses_period": {
+            "type": "string",
+            "enum": [
+              "Day",
+              "Week",
+              "Month",
+              "Membership period"
+            ],
+            "description": "Uses Counted per"
+          },
+          "for_guests": {
+            "type": "integer",
+            "enum": [
+              0,
+              1
+            ],
+            "description": "For the Member's Guests"
           },
           "days": {
             "type": "string",
@@ -17080,7 +17098,7 @@
           "ffl_core"
         ],
         "summary": "Open a draft register ticket (POS Invoice) on the open POS shift.",
-        "description": "A rate under the line's list price needs a manager's approval while the store requires one,\nas at the register: a manager signed in approves their own; anyone else sends the token a\nmanager's approval gave for this ticket. A rate past the item's Max Discount is refused. The\ncustomer's member price, worked out here, is the system's and asks nothing; a typed rate under\nit asks like any other.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/pos_ticket.py:123`",
+        "description": "A rate under the line's list price needs a manager's approval while the store requires one,\nas at the register: a manager signed in approves their own; anyone else sends the token a\nmanager's approval gave for this ticket. A rate past the item's Max Discount is refused. The\ncustomer's member price, worked out here, is the system's and asks nothing; a typed rate under\nit asks like any other.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/pos_ticket.py:133`",
         "operationId": "ffl_core.api.pos_ticket.open_ticket",
         "responses": {
           "200": {
@@ -22159,11 +22177,11 @@
           "ffl_core"
         ],
         "summary": "The member prices a save would give a register sale, for the screen to show at once.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership_benefits.py:989`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership_benefits.py:1101`",
         "operationId": "ffl_core.membership_benefits.preview",
         "responses": {
           "200": {
-            "description": "{\"rows\": {line name: {\"rate\", \"price_list_rate\", \"discount_percentage\", \"discount_amount\", \"ffl_member_benefit\", \"ffl_membership\", \"ffl_benefit_customer\", \"ffl_member_rate\", \"ffl_discount_reason\"}}, \"notices\": [str]}. The save works it out again; nothing is stored.",
+            "description": "{\"rows\": {line name: {\"rate\", \"price_list_rate\", \"discount_percentage\", \"discount_amount\", \"ffl_member_benefit\", \"ffl_membership\", \"ffl_benefit_customer\", \"ffl_member_rate\", \"ffl_discount_reason\", \"ffl_benefit_guest\"}}, \"notices\": [str]}. The save works it out again; nothing is stored.",
             "content": {
               "application/json": {
                 "schema": {
