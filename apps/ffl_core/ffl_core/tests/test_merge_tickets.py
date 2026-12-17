@@ -85,6 +85,16 @@ class MergeTickets(Pending4473Fixtures, FrappeTestCase):
 			self.assertFalse(frappe.db.exists("POS Invoice", gone))
 			self.assertEqual(self._deleted(gone).payload.get(MERGED_INTO_FIELD), a)
 
+	def test_a_serial_kept_in_a_bundle_moves_as_its_serial(self):
+		a = self._gun("MRG-B1")
+		b, _bundle = self._bundle_draft("MRG-B2")
+		self._clear_tender(a, b)
+		frappe.db.set_value("POS Invoice", b, "form_4473_status", "N/A", update_modified=False)
+		merge_tickets([a, b])
+		kept = frappe.get_doc("POS Invoice", a)
+		self.assertEqual(sorted(r.serial_no for r in kept.items), ["MRG-B1", "MRG-B2"])
+		self.assertFalse(frappe.db.exists("POS Invoice", b))
+
 	def test_a_merged_away_ticket_is_never_restored(self):
 		from ffl_core.api.pos_recycle_bin import list_deleted_invoices, restore_deleted_invoice
 
