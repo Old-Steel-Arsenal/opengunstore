@@ -63,18 +63,22 @@
 		var rows = ((out && out.rows) || []).slice().sort(function (a, b) {
 			var pa = String(a.plan_name || a.plan), pb = String(b.plan_name || b.plan);
 			if (pa !== pb) return pa < pb ? -1 : 1;
-			return (a.member_price == null ? Infinity : num(a.member_price)) - (b.member_price == null ? Infinity : num(b.member_price));
+			var d = (a.member_price == null ? Infinity : num(a.member_price)) - (b.member_price == null ? Infinity : num(b.member_price));
+			return d || (String(a.name) < String(b.name) ? -1 : String(a.name) > String(b.name) ? 1 : 0);   // the engine's tie-break
 		});
 		var hasLimit = rows.some(function (r) { return limit(r); });
 		var hasFrom = rows.some(function (r) { return source(r); });
 		var head = '<tr><th>Plan</th><th>Member price</th>' + (hasLimit ? '<th>Limit</th>' : '') + (hasFrom ? '<th>From</th>' : '')
 			+ (opts.item ? '<th class="text-right">Today</th>' : '') + '<th></th></tr>';
-		// Within a plan the lowest price is used first: a row after a limited one takes over when its
-		// uses run out ("then"); a row after an unlimited one is never reached ("not used").
+		// On an Item (where today's member price is known) the lowest price of a plan is used first; a
+		// row after a cheaper one of the same plan and pool (member or guest) that is limited to some
+		// uses or days takes over when that one does not apply ("then").
 		var body = rows.map(function (r, i) {
-			var prev = rows.slice(0, i).filter(function (o) { return o.plan === r.plan; });
-			var order = !prev.length ? '' : prev.every(function (o) { return num(o.uses_per_day); }) ? 'then' : 'not used';
-			var plan = order ? '<span class="text-muted">' + order + '</span>'
+			var then = opts.item && r.member_price != null && rows.slice(0, i).some(function (o) {
+				return o.plan === r.plan && !num(o.for_guests) === !num(r.for_guests) && o.member_price != null
+					&& (num(o.uses_per_day) || o.days);
+			});
+			var plan = then ? '<span class="text-muted">then</span>'
 				: esc(r.plan_name || r.plan) + (num(r.active) ? '' : ' <span class="text-muted">(inactive)</span>');
 			var actions = num(r.editable)
 				? '<button class="btn btn-xs btn-default" data-act="edit" data-name="' + esc(r.name) + '">Edit</button> '

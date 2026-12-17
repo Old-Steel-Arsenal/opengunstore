@@ -58,16 +58,22 @@ test('rowsHtml: rows by plan, then the lowest member price; columns no row fills
 	assert.doesNotMatch(html, /<th>Limit<\/th>|<th>From<\/th>/);
 });
 
-test('rowsHtml: a second row of the same plan says when it applies', () => {
+test('rowsHtml: a row after a limited one of the same plan and pool reads "then"', () => {
 	const limited = { ...direct, name: 'a1', uses_per_day: 2, member_price: 5 };
 	const after = { ...direct, name: 'a2', member_price: 15 };
 	const then = imp.rowsHtml({ rows: [after, limited] }, { money, item: true });
 	assert.match(then, /<td><span class="text-muted">then<\/span><\/td>/);
 	assert.ok(then.indexOf('data-name="a1"') < then.indexOf('data-name="a2"'));
-	const never = imp.rowsHtml({ rows: [{ ...limited, uses_per_day: 0 }, after] }, { money, item: true });
-	assert.match(never, /<td><span class="text-muted">not used<\/span><\/td>/);
-	const other = imp.rowsHtml({ rows: [direct, viaGroup] }, { money, item: true });
-	assert.doesNotMatch(other, /then|not used/);
+	const byDay = imp.rowsHtml({ rows: [{ ...limited, uses_per_day: 0, days: 'Sat' }, after] }, { money, item: true });
+	assert.match(byDay, />then</);
+	// Never claimed: after an unlimited row, across the guest pool, or without today's prices (Item Group).
+	assert.doesNotMatch(imp.rowsHtml({ rows: [{ ...limited, uses_per_day: 0 }, after] }, { money, item: true }), />then</);
+	assert.doesNotMatch(imp.rowsHtml({ rows: [limited, { ...after, for_guests: 1 }] }, { money, item: true }), />then</);
+	assert.doesNotMatch(imp.rowsHtml({ rows: [{ ...limited, member_price: undefined }, { ...after, member_price: undefined }] },
+		{ money, item: false }), />then</);
+	// Equal prices: the engine's order, by row name.
+	const tie = imp.rowsHtml({ rows: [{ ...after, name: 'b2', member_price: 5 }, { ...limited, name: 'b1' }] }, { money, item: true });
+	assert.ok(tie.indexOf('data-name="b1"') < tie.indexOf('data-name="b2"'));
 });
 
 test('rowsHtml: names are escaped; an inactive plan says so', () => {
