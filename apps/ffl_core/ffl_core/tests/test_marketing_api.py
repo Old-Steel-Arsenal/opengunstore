@@ -6,6 +6,8 @@ import os
 
 import frappe
 
+from ffl_core.tests.http_methods import allowed_methods
+
 from ffl_core.api import marketing as api
 from ffl_core.marketing import CONTACT, contacts, tags
 from ffl_core.marketing.contacts import BOUNCED, COMPLAINED, NOT_SUBSCRIBED, SUBSCRIBED, UNSUBSCRIBED, set_status
@@ -186,7 +188,7 @@ class TestEndpoints(MarketingTestCase):
 	def test_the_two_buttons_are_post_only_whitelisted_endpoints(self):
 		for fn in (api.unsubscribe, api.resubscribe):
 			self.assertIn(fn, frappe.whitelisted)
-			self.assertEqual(frappe.allowed_http_methods_for_whitelisted_func[fn], ["POST"])
+			self.assertEqual(allowed_methods(fn), ["POST"])
 		self.assertIn(api.customer_card, frappe.whitelisted)
 
 	def test_the_status_field_is_read_only_so_only_the_buttons_change_it(self):
@@ -411,6 +413,6 @@ class TestBulkUnsubscribe(MarketingTestCase):
 
 	def test_the_bulk_actions_are_post_only_and_the_reads_get_only(self):
 		for fn in (api.tag_contacts, api.unsubscribe_contacts):
-			self.assertEqual(frappe.allowed_http_methods_for_whitelisted_func[fn], ["POST"])
+			self.assertEqual(allowed_methods(fn), ["POST"])
 		for fn in (api.tag_counts, api.tagged):
-			self.assertEqual(frappe.allowed_http_methods_for_whitelisted_func[fn], ["GET"])
+			self.assertEqual(allowed_methods(fn), ["GET"])

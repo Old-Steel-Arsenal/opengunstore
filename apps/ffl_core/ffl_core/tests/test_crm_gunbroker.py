@@ -115,7 +115,7 @@ class TestGunBrokerConversation(TeamMailCase):
 
 	def test_a_converted_conversation_goes_to_its_deal(self):
 		_, lead = _file(_raw(msgid="D11converted", body=_listed("_T-CRM-GB-6", "1300000006")))
-		deal = frappe.get_doc("CRM Lead", lead).convert_to_deal()
+		deal = _deal_of(lead)
 		self.assertEqual(_file(_raw(msgid="D11converted")), ("CRM Deal", deal))
 
 	def test_a_mail_without_a_msgid_is_other_mail_as_before(self):
@@ -486,7 +486,7 @@ class TestGunBrokerMemberAsksAgain(TeamMailCase):
 
 	def test_a_converted_conversation_takes_the_question_on_its_deal(self):
 		_, lead = _file(_raw(msgid="T1deal", name="dealmember", body=_listed("_T-CRM-GBR-5", "1400000005")))
-		deal = frappe.get_doc("CRM Lead", lead).convert_to_deal()
+		deal = _deal_of(lead)
 		self.assertEqual(_file(_raw(msgid="T2deal", name="dealmember", body=_listed("_T-CRM-GBR-6", "1400000006"))),
 			("CRM Deal", deal))
 
@@ -544,3 +544,11 @@ class TestRepairGunBrokerMail(TeamMailCase):
 		mine = set(made.values())
 		self.assertFalse([p for p in again["pinned"] if p["lead"] in mine], "run twice: nothing left")
 		self.assertFalse([d for d in again["duplicates"] if d["keep"] in mine])
+
+
+def _deal_of(lead: str) -> str:
+	"""The lead's deal: routing already converted an open lead (``mail.to_deal``), and CRM 16.9's
+	convert_to_deal refuses a converted lead unless asked to return its deal."""
+	from crm.fcrm.doctype.crm_lead.crm_lead import convert_to_deal
+
+	return convert_to_deal(lead=lead, if_converted="Return Existing")

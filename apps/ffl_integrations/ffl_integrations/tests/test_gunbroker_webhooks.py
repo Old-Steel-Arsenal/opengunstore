@@ -18,6 +18,8 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import frappe
+
+from ffl_core.tests.http_methods import allowed_methods
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils.password import set_encrypted_password
 
@@ -143,7 +145,7 @@ class TestAuthentication(_Case):
 		for slug in webhooks.EVENTS:
 			fn = getattr(webhooks, slug)
 			self.assertIn(fn, frappe.guest_methods, slug)
-			self.assertEqual(frappe.allowed_http_methods_for_whitelisted_func[fn], ["POST"], slug)
+			self.assertEqual(allowed_methods(fn), ["POST"], slug)
 			status, result = self._post(fn)  # no header
 			self.assertEqual((status, result["error"]), (401, "Unauthorized"), slug)
 

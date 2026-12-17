@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import frappe
 
+from ffl_core.tests.http_methods import allowed_methods
+
 from ffl_core.api import marketing_arrivals as api
 from ffl_core.api import marketing_campaigns as campaign_api
 from ffl_core.marketing import SETTINGS, automations, campaigns, requests
@@ -34,7 +36,7 @@ class TestRolesAndMethods(ApiCase):
 		for fns, method in (((api.overview, api.recipients), "GET"), ((api.create_campaign,), "POST")):
 			for fn in fns:
 				self.assertIn(fn, frappe.whitelisted)
-				self.assertEqual(frappe.allowed_http_methods_for_whitelisted_func[fn], [method], fn.__name__)
+				self.assertEqual(allowed_methods(fn), [method], fn.__name__)
 
 	def test_a_counter_clerk_gets_nothing(self):
 		pid = self.list_product()
