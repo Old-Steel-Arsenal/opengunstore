@@ -28,6 +28,9 @@ OPEN_BY_DESIGN = {
 	# ERPNext's own check_opening_entry override keeps upstream's gateless
 	# semantics — the shared-register fix must stay callable by any clerk.
 	"ffl_core.api.pos_session.check_opening_entry",
+	# ERPNext's get_items override: upstream checks POS Profile access
+	# first thing, and the wrapper only drops membership plan items.
+	"ffl_core.api.quick_access.get_items",
 	# Reviewed 2026-09-11: release notes are static files shipped
 	# with the code, meant for every desk user; Guest is stopped by the
 	# whitelist itself (no allow_guest). Nothing store-specific to gate.

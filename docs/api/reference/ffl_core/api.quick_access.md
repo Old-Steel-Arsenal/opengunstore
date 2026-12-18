@@ -8,7 +8,7 @@ Source: `apps/ffl_core/ffl_core/api/quick_access.py` · 7 endpoint(s)
 
 `POST /api/method/ffl_core.api.quick_access.get`
 
-**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).
+**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager
 
 The register's quick access tabs, each tile priced and stocked for this profile.
 
@@ -42,13 +42,13 @@ and fee items, which the register refuses at checkout.
 
 **Returns:** ERPNext's answer: {"items": [...]} (a search may answer with more keys).
 
-<sub>`apps/ffl_core/ffl_core/api/quick_access.py:288`</sub>
+<sub>`apps/ffl_core/ffl_core/api/quick_access.py:294`</sub>
 
 ## `get_tiles`
 
 `POST /api/method/ffl_core.api.quick_access.get_tiles`
 
-**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).
+**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager
 
 Items as tiles for this profile (what a tab shows); one that cannot be sold is left out.
 
@@ -59,13 +59,13 @@ Items as tiles for this profile (what a tab shows); one that cannot be sold is l
 
 **Returns:** Tiles as :func:`get` gives them, in the order asked.
 
-<sub>`apps/ffl_core/ffl_core/api/quick_access.py:247`</sub>
+<sub>`apps/ffl_core/ffl_core/api/quick_access.py:251`</sub>
 
 ## `save`
 
 `POST /api/method/ffl_core.api.quick_access.save`
 
-**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).
+**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager
 
 Store this profile's quick access tabs (every register of the store shows them).
 
@@ -77,13 +77,13 @@ Store this profile's quick access tabs (every register of the store shows them).
 
 **Returns:** The tabs as :func:`get` gives them.
 
-<sub>`apps/ffl_core/ffl_core/api/quick_access.py:203`</sub>
+<sub>`apps/ffl_core/ffl_core/api/quick_access.py:205`</sub>
 
 ## `search`
 
 `POST /api/method/ffl_core.api.quick_access.search`
 
-**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).
+**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager
 
 Items to add to a tab: sales items by code or name (20 at most), membership plan and fee items
 
@@ -96,13 +96,13 @@ marked ``blocked``.
 
 **Returns:** [{"item_code", "item_name", "rate", "is_firearm", "color", "blocked"}].
 
-<sub>`apps/ffl_core/ffl_core/api/quick_access.py:222`</sub>
+<sub>`apps/ffl_core/ffl_core/api/quick_access.py:225`</sub>
 
 ## `top_sellers`
 
 `POST /api/method/ffl_core.api.quick_access.top_sellers`
 
-**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).
+**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager
 
 The items this profile's register sold most in the last 30 days (by quantity), as tiles.
 
@@ -113,13 +113,13 @@ The items this profile's register sold most in the last 30 days (by quantity), a
 
 **Returns:** Tiles as :func:`get` gives them, best seller first.
 
-<sub>`apps/ffl_core/ffl_core/api/quick_access.py:265`</sub>
+<sub>`apps/ffl_core/ffl_core/api/quick_access.py:270`</sub>
 
 ## `unlock`
 
 `POST /api/method/ffl_core.api.quick_access.unlock`
 
-**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).
+**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager
 
 A manager lets the signed-in person change this profile's quick access, with their counter PIN
 
@@ -134,4 +134,4 @@ A manager lets the signed-in person change this profile's quick access, with the
 
 **Returns:** {"token", "expires_in": seconds}.
 
-<sub>`apps/ffl_core/ffl_core/api/quick_access.py:152`</sub>
+<sub>`apps/ffl_core/ffl_core/api/quick_access.py:153`</sub>

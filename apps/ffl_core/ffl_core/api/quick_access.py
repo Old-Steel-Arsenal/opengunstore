@@ -139,6 +139,7 @@ def get(pos_profile: str, token: str | None = None) -> dict:
 	"""
 	from ffl_core.price_approval import approvers
 
+	frappe.only_for(COUNTER_ROLES)
 	profile = _profile(pos_profile)
 	tabs = stored_tabs(profile)
 	every = [c for t in tabs for c in t["items"]]
@@ -164,6 +165,7 @@ def unlock(pos_profile: str, approver: str, pin: str | None = None, password: st
 	"""
 	from ffl_core.price_approval import _check_approver
 
+	frappe.only_for(COUNTER_ROLES)
 	profile = _profile(pos_profile)
 	_check_approver(approver, pin, password)
 	token = frappe.generate_hash(length=32)
@@ -211,6 +213,7 @@ def save(pos_profile: str, tabs, token: str | None = None) -> dict:
 	Returns:
 	    The tabs as :func:`get` gives them.
 	"""
+	frappe.only_for(COUNTER_ROLES)
 	profile = _profile(pos_profile)
 	if not can_edit(profile.name, token):
 		frappe.throw(_("A manager unlocks quick access with their PIN."), frappe.PermissionError)
@@ -230,6 +233,7 @@ def search(pos_profile: str, txt: str = "") -> list[dict]:
 	Returns:
 	    [{"item_code", "item_name", "rate", "is_firearm", "color", "blocked"}].
 	"""
+	frappe.only_for(COUNTER_ROLES)
 	profile = _profile(pos_profile)
 	txt = (txt or "").strip()
 	like = f"%{txt}%"
@@ -254,6 +258,7 @@ def get_tiles(pos_profile: str, item_codes) -> list[dict]:
 	Returns:
 	    Tiles as :func:`get` gives them, in the order asked.
 	"""
+	frappe.only_for(COUNTER_ROLES)
 	profile = _profile(pos_profile)
 	codes = frappe.parse_json(item_codes) if isinstance(item_codes, str) else item_codes
 	if not isinstance(codes, list) or len(codes) > MAX_TILES:
@@ -272,6 +277,7 @@ def top_sellers(pos_profile: str, limit: int = 24) -> list[dict]:
 	Returns:
 	    Tiles as :func:`get` gives them, best seller first.
 	"""
+	frappe.only_for(COUNTER_ROLES)
 	profile = _profile(pos_profile)
 	limit = max(1, min(cint(limit) or 24, MAX_TILES))
 	codes = frappe.db.sql("""
