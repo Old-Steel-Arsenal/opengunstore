@@ -205,6 +205,9 @@ app_include_js = [
 	_hashed("js/pos_order_status.js"),
 	# Recent Orders › draft summary › Merge Orders (api.merge_tickets); needs pos_tender_guard.js above.
 	_hashed("js/pos_merge_tickets.js"),
+	# Register quick access: the store's tabs of tiles over the item grid (api/quick_access.py);
+	# needs installClassHook from pos_tender_guard.js and staff_switch.js's post (loaded later, used on click).
+	_hashed("js/pos_quick_access.js"),
 	# Desk password fields: autocomplete="new-password", so the browser never fills
 	# the store's saved login into a key/secret pair on some form.
 	_hashed("js/password_no_autofill.js"),
@@ -1042,6 +1045,8 @@ after_install = [
 	# Item "Agreement Required to Buy" + the Customer form's Agreements and Verifications sections.
 	"ffl_core.setup.agreements.ensure",
 	"ffl_core.setup.buyer_type.ensure",
+	# Register quick access tabs on the POS Profile (api/quick_access.py).
+	"ffl_core.setup.quick_access.ensure",
 	"ffl_core.setup.selling.ensure",
 	# Custom fields only (no Item, no Warehouse, no master) — safe at
 	# after_install time, unlike the ensures deliberately excluded above.
@@ -1141,6 +1146,8 @@ after_migrate = [
 	# Pre-orders: item / order fields, invoice links, Pre-order Deposits, the PREORDER-DEPOSIT item (after gunsmith).
 	"ffl_core.setup.preorder.ensure",
 	"ffl_core.setup.buyer_type.ensure",
+	# Register quick access tabs on the POS Profile (api/quick_access.py).
+	"ffl_core.setup.quick_access.ensure",
 	"ffl_core.setup.shipping_charge.ensure",
 	# Pin "Allow Negative rates for Items" on so trade-in credit
 	# negative lines can consolidate into a Sales Invoice (see setup/selling).
@@ -1385,6 +1392,10 @@ extend_doctype_class = {
 override_whitelisted_methods = {
 	"erpnext.selling.page.point_of_sale.point_of_sale.check_opening_entry":
 		"ffl_core.api.pos_session.check_opening_entry",
+	# The register's item list and search leave out membership plan and fee items, which the
+	# register refuses at checkout (api/quick_access.py).
+	"erpnext.selling.page.point_of_sale.point_of_sale.get_items":
+		"ffl_core.api.quick_access.get_items",
 	# Upstream counts consolidated POS tickets as still reserving their serials, so a
 	# gun sold at the register and later bought back can never be rung up again.
 	"erpnext.stock.doctype.serial_no.serial_no.get_pos_reserved_serial_nos":
