@@ -41,4 +41,4 @@ ticket with non-card money) is :func:`merge_tickets`' answer.
 
 **Permissions:** Counter roles.
 
-<sub>`apps/ffl_core/ffl_core/api/merge_tickets.py:353`</sub>
+<sub>`apps/ffl_core/ffl_core/api/merge_tickets.py:356`</sub>
