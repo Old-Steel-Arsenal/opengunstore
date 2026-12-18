@@ -19,7 +19,7 @@ The register's quick access tabs, each tile priced and stocked for this profile.
 
 **Returns:** {"tabs": [{"name", "items": [{"item_code", "item_name", "uom", "rate", "is_firearm", "actual_qty" (None: not a stock item), "color"}]}], "can_edit": bool, "approvers": [{"user", "full_name", "has_pin", "pin_off"}] when the caller cannot edit}.
 
-<sub>`apps/ffl_core/ffl_core/api/quick_access.py:128`</sub>
+<sub>`apps/ffl_core/ffl_core/api/quick_access.py:160`</sub>
 
 ## `get_items`
 
@@ -42,7 +42,7 @@ and fee items, which the register refuses at checkout.
 
 **Returns:** ERPNext's answer: {"items": [...]} (a search may answer with more keys).
 
-<sub>`apps/ffl_core/ffl_core/api/quick_access.py:294`</sub>
+<sub>`apps/ffl_core/ffl_core/api/quick_access.py:328`</sub>
 
 ## `get_tiles`
 
@@ -59,7 +59,7 @@ Items as tiles for this profile (what a tab shows); one that cannot be sold is l
 
 **Returns:** Tiles as :func:`get` gives them, in the order asked.
 
-<sub>`apps/ffl_core/ffl_core/api/quick_access.py:251`</sub>
+<sub>`apps/ffl_core/ffl_core/api/quick_access.py:283`</sub>
 
 ## `save`
 
@@ -77,7 +77,7 @@ Store this profile's quick access tabs (every register of the store shows them).
 
 **Returns:** The tabs as :func:`get` gives them.
 
-<sub>`apps/ffl_core/ffl_core/api/quick_access.py:205`</sub>
+<sub>`apps/ffl_core/ffl_core/api/quick_access.py:237`</sub>
 
 ## `search`
 
@@ -96,7 +96,7 @@ marked ``blocked``.
 
 **Returns:** [{"item_code", "item_name", "rate", "is_firearm", "color", "blocked"}].
 
-<sub>`apps/ffl_core/ffl_core/api/quick_access.py:225`</sub>
+<sub>`apps/ffl_core/ffl_core/api/quick_access.py:257`</sub>
 
 ## `top_sellers`
 
@@ -113,7 +113,7 @@ The items this profile's register sold most in the last 30 days (by quantity), a
 
 **Returns:** Tiles as :func:`get` gives them, best seller first.
 
-<sub>`apps/ffl_core/ffl_core/api/quick_access.py:270`</sub>
+<sub>`apps/ffl_core/ffl_core/api/quick_access.py:302`</sub>
 
 ## `unlock`
 
@@ -134,4 +134,4 @@ A manager lets the signed-in person change this profile's quick access, with the
 
 **Returns:** {"token", "expires_in": seconds}.
 
-<sub>`apps/ffl_core/ffl_core/api/quick_access.py:153`</sub>
+<sub>`apps/ffl_core/ffl_core/api/quick_access.py:185`</sub>

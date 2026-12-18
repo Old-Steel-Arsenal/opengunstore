@@ -17559,7 +17559,7 @@
           "ffl_core"
         ],
         "summary": "The register's quick access tabs, each tile priced and stocked for this profile.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/quick_access.py:128`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/quick_access.py:160`",
         "operationId": "ffl_core.api.quick_access.get",
         "responses": {
           "200": {
@@ -17614,7 +17614,7 @@
           "ffl_core"
         ],
         "summary": "ERPNext's register item list and search (``point_of_sale.get_items``), less the membership plan",
-        "description": "and fee items, which the register refuses at checkout.\n\n**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/api/quick_access.py:294`",
+        "description": "and fee items, which the register refuses at checkout.\n\n**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/api/quick_access.py:328`",
         "operationId": "ffl_core.api.quick_access.get_items",
         "responses": {
           "200": {
@@ -17669,7 +17669,7 @@
           "ffl_core"
         ],
         "summary": "Items as tiles for this profile (what a tab shows); one that cannot be sold is left out.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/quick_access.py:251`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/quick_access.py:283`",
         "operationId": "ffl_core.api.quick_access.get_tiles",
         "responses": {
           "200": {
@@ -17721,7 +17721,7 @@
           "ffl_core"
         ],
         "summary": "Store this profile's quick access tabs (every register of the store shows them).",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/quick_access.py:205`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/quick_access.py:237`",
         "operationId": "ffl_core.api.quick_access.save",
         "responses": {
           "200": {
@@ -17780,7 +17780,7 @@
           "ffl_core"
         ],
         "summary": "Items to add to a tab: sales items by code or name (20 at most), membership plan and fee items",
-        "description": "marked ``blocked``.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/quick_access.py:225`",
+        "description": "marked ``blocked``.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/quick_access.py:257`",
         "operationId": "ffl_core.api.quick_access.search",
         "responses": {
           "200": {
@@ -17833,7 +17833,7 @@
           "ffl_core"
         ],
         "summary": "The items this profile's register sold most in the last 30 days (by quantity), as tiles.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/quick_access.py:270`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/quick_access.py:302`",
         "operationId": "ffl_core.api.quick_access.top_sellers",
         "responses": {
           "200": {
@@ -17886,7 +17886,7 @@
           "ffl_core"
         ],
         "summary": "A manager lets the signed-in person change this profile's quick access, with their counter PIN",
-        "description": "(or password) — staff_switch's checks and lockouts, as a price approval.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/quick_access.py:153`",
+        "description": "(or password) — staff_switch's checks and lockouts, as a price approval.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/quick_access.py:185`",
         "operationId": "ffl_core.api.quick_access.unlock",
         "responses": {
           "200": {

@@ -2,10 +2,11 @@
 
 A store keeps its tabs on its POS Profile (``ffl_quick_access``, JSON ``[{"name", "items": [item_code]}]``),
 so every register of the store shows the same tiles. The counter reads them (:func:`get`); a manager
-changes them (:func:`save`): a Sales Manager or System Manager signed in, or anyone a manager unlocks
+changes them (:func:`save`): a price approver signed in, or anyone a price approver unlocks
 with their counter PIN (:func:`unlock`, a token good for 15 minutes on that profile).
 
-A tile is an item the register can sell: enabled, a sales item, no variants template, and not a
+A tile is an item the register can sell, by the rules of ERPNext's own grid (enabled, a sales item,
+not a variants template or fixed asset, in the profile's item groups when it names some), and not a
 membership plan or fee (those are sold from the customer's Memberships panel,
 ``membership.POS_REFUSAL``). The register's own item search and All items list leave the plan and fee
 items out too (:func:`get_items`, over ERPNext's).
@@ -25,6 +26,9 @@ MAX_TABS = 8
 MAX_TILES = 48
 NAME_LEN = 24
 TOP_SELLER_DAYS = 30
+# lazy: top sellers rank this many sold codes, then drop the unsellable; raise it if a store's
+# 30-day list is mostly plan fees or disabled SKUs.
+TOP_SELLER_SCAN = 500
 TOKEN_TTL = 15 * 60
 _TOKEN_KEY = "ffl-quick-access:"
 # Tile tints: a firearm is always purple; every other item takes one by its Item Group.
@@ -68,47 +72,75 @@ def color_of(item_group: str | None, is_firearm) -> str:
 	return GROUP_COLORS[zlib.crc32((item_group or "").encode()) % len(GROUP_COLORS)]
 
 
-def _sellable(codes) -> dict:
+def _item_filters(pos_profile: str | None) -> dict:
+	"""Item filters of ERPNext's register grid for this profile (``point_of_sale.get_items``)."""
+	from erpnext.accounts.doctype.pos_profile.pos_profile import get_item_groups
+
+	filters = {"disabled": 0, "is_sales_item": 1, "has_variants": 0, "is_fixed_asset": 0}
+	groups = get_item_groups(pos_profile) if pos_profile else []
+	if groups:
+		filters["item_group"] = ("in", groups)
+	return filters
+
+
+def _sellable(codes, pos_profile: str | None = None) -> dict:
 	"""{item_code: Item row} of *codes* the register may sell (see the module docstring)."""
 	codes = [c for c in dict.fromkeys(codes) if c]
 	if not codes:
 		return {}
 	blocked = blocked_items()
-	rows = frappe.get_all("Item", filters={"name": ("in", codes), "disabled": 0, "is_sales_item": 1,
-		"has_variants": 0}, fields=["name", "item_name", "item_group", "stock_uom", "is_stock_item", "is_firearm"])
+	rows = frappe.get_all("Item", filters={"name": ("in", codes), **_item_filters(pos_profile)},
+		fields=["name", "item_name", "item_group", "stock_uom", "sales_uom", "is_stock_item", "is_firearm"])
 	return {r.name: r for r in rows if r.name not in blocked}
 
 
+def _price(item, prices: list) -> tuple[str, float]:
+	"""(uom, rate) the way ERPNext's grid prices a card: the stock UOM's price, else the sales UOM's,
+	else the first price there is, in that price's UOM."""
+	chosen = None
+	if item.sales_uom and item.sales_uom != item.stock_uom:
+		chosen = next((p for p in prices if p.uom == item.sales_uom), None)
+	chosen = chosen or next((p for p in prices if p.uom in (None, "", item.stock_uom)), None)
+	chosen = chosen or (prices[0] if prices else None)
+	if not chosen:
+		return item.stock_uom, 0.0
+	return chosen.uom or item.stock_uom, flt(chosen.price_list_rate)
+
+
 def tiles(profile, codes) -> list[dict]:
-	"""Each sellable code as a tile, in order: name, price on the profile's price list (stock UOM),
-	stock in the profile's warehouse (None for a non-stock item), tint."""
-	items = _sellable(codes)
+	"""Each sellable code as a tile, in order: name, UOM and price on the profile's price list (as
+	ERPNext's grid picks them), stock in the profile's warehouse less open tickets (None for a non-stock
+	item), tint."""
+	from erpnext.accounts.doctype.pos_invoice.pos_invoice import get_stock_availability
+	from erpnext.stock.get_item_details import get_conversion_factor
+
+	items = _sellable(codes, profile.name)
 	if not items:
 		return []
-	names = list(items)
 	prices = {}
 	if profile.selling_price_list:
-		for p in frappe.get_all("Item Price", filters={"item_code": ("in", names), "price_list":
+		today = nowdate()
+		for p in frappe.get_all("Item Price", filters={"item_code": ("in", list(items)), "price_list":
 				profile.selling_price_list, "selling": 1}, fields=["item_code", "uom", "price_list_rate", "valid_from",
 				"valid_upto"], order_by="valid_from desc"):
-			today = nowdate()
 			if (p.valid_from and str(p.valid_from) > today) or (p.valid_upto and str(p.valid_upto) < today):
 				continue
-			if p.uom in (None, "", items[p.item_code].stock_uom):
-				prices.setdefault(p.item_code, flt(p.price_list_rate))
-	stock = {}
-	if profile.warehouse:
-		stock = dict(frappe.get_all("Bin", filters={"item_code": ("in", names), "warehouse": profile.warehouse},
-			fields=["item_code", "actual_qty"], as_list=True))
+			prices.setdefault(p.item_code, []).append(p)
 	out = []
 	for code in dict.fromkeys(codes):
 		it = items.get(code)
 		if not it:
 			continue
-		out.append({"item_code": code, "item_name": it.item_name or code, "uom": it.stock_uom,
-			"rate": prices.get(code, 0.0), "is_firearm": cint(it.is_firearm),
-			"actual_qty": flt(stock.get(code)) if cint(it.is_stock_item) else None,
-			"color": color_of(it.item_group, it.is_firearm)})
+		uom, rate = _price(it, prices.get(code, []))
+		qty = None
+		if cint(it.is_stock_item) and profile.warehouse:
+			qty = flt(get_stock_availability(code, profile.warehouse)[0])
+			if uom != it.stock_uom:
+				qty = qty // (flt(get_conversion_factor(code, uom).get("conversion_factor")) or 1)
+		elif cint(it.is_stock_item):
+			qty = 0.0
+		out.append({"item_code": code, "item_name": it.item_name or code, "uom": uom, "rate": rate,
+			"is_firearm": cint(it.is_firearm), "actual_qty": qty, "color": color_of(it.item_group, it.is_firearm)})
 	return out
 
 
@@ -174,7 +206,7 @@ def unlock(pos_profile: str, approver: str, pin: str | None = None, password: st
 	return {"token": token, "expires_in": TOKEN_TTL}
 
 
-def clean_tabs(tabs) -> list[dict]:
+def clean_tabs(tabs, pos_profile: str | None = None) -> list[dict]:
 	"""*tabs* as they may be stored: named (trimmed, ≤ NAME_LEN, unique), at most MAX_TABS, each
 	with at most MAX_TILES distinct sellable items. Refuses what a person must fix; drops an item
 	that cannot be sold (the screen offers none)."""
@@ -196,7 +228,7 @@ def clean_tabs(tabs) -> list[dict]:
 		codes = [str(c) for c in dict.fromkeys(t.get("items") or []) if c]
 		if len(codes) > MAX_TILES:
 			frappe.throw(_("At most {0} items on a tab.").format(MAX_TILES))
-		ok = _sellable(codes)
+		ok = _sellable(codes, pos_profile)
 		out.append({"name": name, "items": [c for c in codes if c in ok]})
 	return out
 
@@ -217,7 +249,7 @@ def save(pos_profile: str, tabs, token: str | None = None) -> dict:
 	profile = _profile(pos_profile)
 	if not can_edit(profile.name, token):
 		frappe.throw(_("A manager unlocks quick access with their PIN."), frappe.PermissionError)
-	frappe.db.set_value("POS Profile", profile.name, FIELD, frappe.as_json(clean_tabs(tabs), indent=None))
+	frappe.db.set_value("POS Profile", profile.name, FIELD, frappe.as_json(clean_tabs(tabs, profile.name), indent=None))
 	return get(profile.name, token)
 
 
@@ -237,7 +269,7 @@ def search(pos_profile: str, txt: str = "") -> list[dict]:
 	profile = _profile(pos_profile)
 	txt = (txt or "").strip()
 	like = f"%{txt}%"
-	rows = frappe.get_all("Item", filters={"disabled": 0, "is_sales_item": 1, "has_variants": 0},
+	rows = frappe.get_all("Item", filters=_item_filters(profile.name),
 		or_filters=[["name", "like", like], ["item_name", "like", like]] if txt else None,
 		fields=["name", "item_name", "item_group", "is_firearm"], order_by="item_name asc", limit=20)
 	blocked = blocked_items()
@@ -286,8 +318,10 @@ def top_sellers(pos_profile: str, limit: int = 24) -> list[dict]:
 		where p.docstatus = 1 and p.is_return = 0 and p.pos_profile = %(profile)s
 			and p.posting_date >= %(since)s and i.qty > 0 and i.rate >= 0
 		group by i.item_code order by sum(i.qty) desc, i.item_code limit %(n)s
-	""", {"profile": profile.name, "since": add_days(nowdate(), -TOP_SELLER_DAYS), "n": limit * 2}, pluck=True)
-	return tiles(profile, codes)[:limit]
+	""", {"profile": profile.name, "since": add_days(nowdate(), -TOP_SELLER_DAYS), "n": TOP_SELLER_SCAN}, pluck=True)
+	ok = _sellable(codes, profile.name)
+	codes = [c for c in codes if c in ok][:limit]
+	return tiles(profile, codes)
 
 
 @frappe.whitelist()

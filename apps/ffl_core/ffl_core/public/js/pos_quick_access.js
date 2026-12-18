@@ -186,10 +186,11 @@
 		var me = this;
 		return frappe.call({ method: M + 'get', args: { pos_profile: this.sel.pos_profile, token: this.token || undefined } })
 			.then(function (r) {
-				if (me.editing) return;
 				var m = r.message || {};
-				me.tabs = m.tabs || [];
 				me.canEdit = !!m.can_edit;
+				if (!me.canEdit) me.token = null;
+				if (me.editing) return;
+				me.tabs = m.tabs || [];
 				me.approvers = m.approvers || [];
 				if (first || me.active >= me.tabs.length) me.active = me.tabs.length ? 0 : -1;
 				me.render();
@@ -253,12 +254,20 @@
 			if (me.active < 0) me.active = 0;
 			me.render();
 		};
-		if (this.canEdit) return go();
-		this.askPin().then(function (token) {
-			if (!token) return;
+		// The unlock lasts 15 minutes and belongs to whoever took it: ask the server, not memory.
+		this.load(false).then(function () {
+			if (me.canEdit) return go();
+			me.unlock().then(function (ok) { if (ok) go(); });
+		});
+	};
+
+	QuickAccess.prototype.unlock = function () {
+		var me = this;
+		return this.askPin().then(function (token) {
+			if (!token) return false;
 			me.token = token;
 			me.canEdit = true;
-			go();
+			return true;
 		});
 	};
 
@@ -272,8 +281,17 @@
 	QuickAccess.prototype.saveEdit = function () {
 		var me = this;
 		return frappe.call({ method: M + 'save', freeze: true,
-			args: { pos_profile: this.sel.pos_profile, tabs: api.payload(this.tabs), token: this.token || undefined } })
+			args: { pos_profile: this.sel.pos_profile, tabs: api.payload(this.tabs), token: this.token || undefined },
+			error: function (r) {
+				// The unlock ran out mid-edit: keep the edits, ask for the PIN again, save.
+				if (r && r.exc_type === 'PermissionError') {
+					me.token = null;
+					me.canEdit = false;
+					me.unlock().then(function (ok) { if (ok) me.saveEdit(); });
+				}
+			} })
 			.then(function (r) {
+				if (!r || !r.message) return;
 				var m = r.message || {};
 				me.editing = false;
 				me.tabs = m.tabs || [];
@@ -319,7 +337,7 @@
 		var d = new frappe.ui.Dialog({
 			title: __('Add to {0}', [esc(tab.name)]),
 			fields: [
-				{ fieldtype: 'Data', fieldname: 'txt', label: __('Item'), placeholder: __('Item name, SKU or model') },
+				{ fieldtype: 'Data', fieldname: 'txt', label: __('Item') },
 				{ fieldtype: 'HTML', fieldname: 'list' },
 			],
 		});

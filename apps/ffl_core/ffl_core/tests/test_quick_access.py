@@ -126,3 +126,38 @@ class QuickAccess(FrappeTestCase):
 	def test_tints_follow_the_group_and_a_firearm_is_purple(self):
 		self.assertEqual(qa.color_of("Ammunition", 0), qa.color_of("Ammunition", 0))
 		self.assertEqual(qa.color_of("Ammunition", 1), qa.FIREARM_COLOR)
+
+	def test_a_tile_keeps_to_the_profiles_item_groups(self):
+		for group, item in (("_Test QA Allowed Group", AMMO), ("_Test QA Other Group", LANE)):
+			if not frappe.db.exists("Item Group", group):
+				frappe.get_doc({"doctype": "Item Group", "item_group_name": group,
+					"parent_item_group": "All Item Groups"}).insert()
+			frappe.db.set_value("Item", item, "item_group", group)
+		groups = [g.item_group for g in frappe.get_doc("POS Profile", self.profile).item_groups]
+		self.addCleanup(lambda: self._set_groups(groups))
+		self._set_groups(["_Test QA Allowed Group"])
+		frappe.set_user(MANAGER)
+		saved = qa.save(self.profile, self._tabs(LANE, AMMO))
+		self.assertEqual([t["item_code"] for t in saved["tabs"][0]["items"]], [AMMO])
+		self.assertNotIn(LANE, [r["item_code"] for r in qa.search(self.profile, "_Test QA")])
+
+	def _set_groups(self, groups):
+		frappe.set_user("Administrator")
+		doc = frappe.get_doc("POS Profile", self.profile)
+		doc.set("item_groups", [{"item_group": g} for g in groups])
+		doc.save()
+
+	def test_a_tile_priced_only_in_another_uom_sells_in_that_uom(self):
+		box = "_Test QA Box"
+		if not frappe.db.exists("UOM", box):
+			frappe.get_doc({"doctype": "UOM", "uom_name": box}).insert()
+		item = frappe.get_doc("Item", AMMO)
+		if not any(u.uom == box for u in item.uoms):
+			item.append("uoms", {"uom": box, "conversion_factor": 20})
+			item.save()
+		price_list = frappe.db.get_value("POS Profile", self.profile, "selling_price_list")
+		frappe.db.delete("Item Price", {"item_code": AMMO, "price_list": price_list})
+		frappe.get_doc({"doctype": "Item Price", "item_code": AMMO, "price_list": price_list,
+			"uom": box, "price_list_rate": 350}).insert()
+		tile = qa.get_tiles(self.profile, [AMMO])[0]
+		self.assertEqual((tile["uom"], tile["rate"]), (box, 350))
