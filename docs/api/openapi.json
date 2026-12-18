@@ -17553,6 +17553,400 @@
         }
       }
     },
+    "/api/method/ffl_core.api.quick_access.get": {
+      "post": {
+        "tags": [
+          "ffl_core"
+        ],
+        "summary": "The register's quick access tabs, each tile priced and stocked for this profile.",
+        "description": "**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/api/quick_access.py:128`",
+        "operationId": "ffl_core.api.quick_access.get",
+        "responses": {
+          "200": {
+            "description": "{\"tabs\": [{\"name\", \"items\": [{\"item_code\", \"item_name\", \"uom\", \"rate\", \"is_firearm\", \"actual_qty\" (None: not a stock item), \"color\"}]}], \"can_edit\": bool, \"approvers\": [{\"user\", \"full_name\", \"has_pin\", \"pin_off\"}] when the caller cannot edit}.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/FrappeError"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "pos_profile": {
+                    "type": "string",
+                    "description": "The register's POS Profile."
+                  },
+                  "token": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "An unlock token from :func:`unlock`, when the caller holds one."
+                  }
+                },
+                "required": [
+                  "pos_profile"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/method/ffl_core.api.quick_access.get_items": {
+      "post": {
+        "tags": [
+          "ffl_core"
+        ],
+        "summary": "ERPNext's register item list and search (``point_of_sale.get_items``), less the membership plan",
+        "description": "and fee items, which the register refuses at checkout.\n\n**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/api/quick_access.py:288`",
+        "operationId": "ffl_core.api.quick_access.get_items",
+        "responses": {
+          "200": {
+            "description": "ERPNext's answer: {\"items\": [...]} (a search may answer with more keys)."
+          },
+          "default": {
+            "$ref": "#/components/responses/FrappeError"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "start": {
+                    "description": "Offset."
+                  },
+                  "page_length": {
+                    "description": "Page size."
+                  },
+                  "price_list": {
+                    "description": "The price list to price from."
+                  },
+                  "item_group": {
+                    "description": "The Item Group to list."
+                  },
+                  "pos_profile": {
+                    "description": "The register's POS Profile."
+                  },
+                  "search_term": {
+                    "description": "Code, name, serial or barcode.",
+                    "default": ""
+                  }
+                },
+                "required": [
+                  "start",
+                  "page_length",
+                  "price_list",
+                  "item_group",
+                  "pos_profile"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/method/ffl_core.api.quick_access.get_tiles": {
+      "post": {
+        "tags": [
+          "ffl_core"
+        ],
+        "summary": "Items as tiles for this profile (what a tab shows); one that cannot be sold is left out.",
+        "description": "**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/api/quick_access.py:247`",
+        "operationId": "ffl_core.api.quick_access.get_tiles",
+        "responses": {
+          "200": {
+            "description": "Tiles as :func:`get` gives them, in the order asked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "array"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/FrappeError"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "pos_profile": {
+                    "type": "string",
+                    "description": "The register's POS Profile."
+                  },
+                  "item_codes": {
+                    "description": "Item codes, a list or JSON."
+                  }
+                },
+                "required": [
+                  "pos_profile",
+                  "item_codes"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/method/ffl_core.api.quick_access.save": {
+      "post": {
+        "tags": [
+          "ffl_core"
+        ],
+        "summary": "Store this profile's quick access tabs (every register of the store shows them).",
+        "description": "**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/api/quick_access.py:203`",
+        "operationId": "ffl_core.api.quick_access.save",
+        "responses": {
+          "200": {
+            "description": "The tabs as :func:`get` gives them.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/FrappeError"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "pos_profile": {
+                    "type": "string",
+                    "description": "The register's POS Profile."
+                  },
+                  "tabs": {
+                    "description": "[{\"name\", \"items\": [item_code]}], in order."
+                  },
+                  "token": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "An unlock token from :func:`unlock`; a signed-in manager needs none."
+                  }
+                },
+                "required": [
+                  "pos_profile",
+                  "tabs"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/method/ffl_core.api.quick_access.search": {
+      "post": {
+        "tags": [
+          "ffl_core"
+        ],
+        "summary": "Items to add to a tab: sales items by code or name (20 at most), membership plan and fee items",
+        "description": "marked ``blocked``.\n\n**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/api/quick_access.py:222`",
+        "operationId": "ffl_core.api.quick_access.search",
+        "responses": {
+          "200": {
+            "description": "[{\"item_code\", \"item_name\", \"rate\", \"is_firearm\", \"color\", \"blocked\"}].",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "array"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/FrappeError"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "pos_profile": {
+                    "type": "string",
+                    "description": "The register's POS Profile."
+                  },
+                  "txt": {
+                    "type": "string",
+                    "description": "Part of the item code or name.",
+                    "default": ""
+                  }
+                },
+                "required": [
+                  "pos_profile"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/method/ffl_core.api.quick_access.top_sellers": {
+      "post": {
+        "tags": [
+          "ffl_core"
+        ],
+        "summary": "The items this profile's register sold most in the last 30 days (by quantity), as tiles.",
+        "description": "**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/api/quick_access.py:265`",
+        "operationId": "ffl_core.api.quick_access.top_sellers",
+        "responses": {
+          "200": {
+            "description": "Tiles as :func:`get` gives them, best seller first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "array"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/FrappeError"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "pos_profile": {
+                    "type": "string",
+                    "description": "The register's POS Profile."
+                  },
+                  "limit": {
+                    "type": "integer",
+                    "description": "How many (at most MAX_TILES).",
+                    "default": 24
+                  }
+                },
+                "required": [
+                  "pos_profile"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/method/ffl_core.api.quick_access.unlock": {
+      "post": {
+        "tags": [
+          "ffl_core"
+        ],
+        "summary": "A manager lets the signed-in person change this profile's quick access, with their counter PIN",
+        "description": "(or password) — staff_switch's checks and lockouts, as a price approval.\n\n**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\nSource: `apps/ffl_core/ffl_core/api/quick_access.py:152`",
+        "operationId": "ffl_core.api.quick_access.unlock",
+        "responses": {
+          "200": {
+            "description": "{\"token\", \"expires_in\": seconds}.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/FrappeError"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "pos_profile": {
+                    "type": "string",
+                    "description": "The register's POS Profile."
+                  },
+                  "approver": {
+                    "type": "string",
+                    "description": "The manager's user id (from :func:`get`'s approvers)."
+                  },
+                  "pin": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "The manager's counter PIN."
+                  },
+                  "password": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "Or their password."
+                  }
+                },
+                "required": [
+                  "pos_profile",
+                  "approver"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/method/ffl_core.api.receive_goods.create_item": {
       "post": {
         "tags": [
