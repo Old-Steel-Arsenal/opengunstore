@@ -16709,7 +16709,7 @@
           "ffl_core"
         ],
         "summary": "The customer's other parked tickets, for the Merge dialog: each with its total and why it",
-        "description": "cannot merge (``reason``, None when it can). Whether a set merges as a whole (same tax, one\nticket with non-card money) is :func:`merge_tickets`' answer.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Counter roles.\n\nSource: `apps/ffl_core/ffl_core/api/merge_tickets.py:353`",
+        "description": "cannot merge (``reason``, None when it can). Whether a set merges as a whole (same tax, one\nticket with non-card money) is :func:`merge_tickets`' answer.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Counter roles.\n\nSource: `apps/ffl_core/ffl_core/api/merge_tickets.py:356`",
         "operationId": "ffl_core.api.merge_tickets.mergeable_tickets",
         "responses": {
           "200": {
