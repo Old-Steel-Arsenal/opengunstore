@@ -17,6 +17,7 @@ from frappe.utils import add_days, flt, getdate, nowdate
 from ffl_core import membership as ms
 from ffl_core.api import manual_order
 from ffl_core.setup import membership as setup
+from ffl_core.setup.customer_profile import RELATIONSHIPS
 from ffl_core.tests.settings_sandbox import SettingsSandbox
 from ffl_core.tests.test_customer_profile import _customer, _uniq, _user
 
@@ -32,13 +33,20 @@ def _item(prefix: str, group: str = "Service") -> str:
 	return code
 
 
-def _plan(period=ms.MONTHLY, price=30, fee=100, registration_item=None, **kw) -> frappe._dict:
+def _plan(period=ms.MONTHLY, price=30, fee=100, registration_item=None, fees=None, **kw) -> frappe._dict:
+	"""A plan; *fee* > 0 gives it a Sign-up only fee (the old registration fee), *fees* any rows."""
+	if fees is None:
+		fees = [{"label": "Registration fee", "charge": ms.SIGN_UP, "amount": fee,
+			"item": registration_item or _item("REG")}] if fee else []
 	doc = frappe.get_doc({"doctype": ms.PLAN, "plan_name": _uniq("Plan"), "active": 1, "billing_period": period,
-		"price": price, "item": _item("DUES"), "registration_fee": fee,
-		"registration_item": (registration_item or _item("REG")) if fee else None,
-		"auto_renew_default": 0, **kw})
+		"price": price, "item": _item("DUES"), "fees": fees, "auto_renew_default": 0, **kw})
 	doc.insert(ignore_permissions=True)
 	return doc
+
+
+def _reg(plan) -> str | None:
+	"""The item of *plan*'s Sign-up only fee."""
+	return next((f.item for f in plan.get("fees") or [] if f.charge == ms.SIGN_UP), None)
 
 
 def _sell(customer, plan, start="2026-11-15", auto_renew=0) -> tuple[str, str]:
@@ -149,7 +157,7 @@ class PlanRules(_Base):
 		self.assertEqual((row.income_account, row.deferred_revenue_account), (self.income, self.deferred))
 		self.assertEqual(flt(frappe.db.get_value("Item Price", {"item_code": p.item, "selling": 1},
 			"price_list_rate")), 30)
-		self.assertEqual(flt(frappe.db.get_value("Item Price", {"item_code": p.registration_item, "selling": 1},
+		self.assertEqual(flt(frappe.db.get_value("Item Price", {"item_code": _reg(p), "selling": 1},
 			"price_list_rate")), 100)
 
 	def test_plan_validation(self):
@@ -159,12 +167,21 @@ class PlanRules(_Base):
 		with self.assertRaises(frappe.ValidationError):        # grace on needs days
 			_plan(grace_enabled=1, grace_days=0)
 		fee = frappe.get_doc({"doctype": ms.PLAN, "plan_name": _uniq("NoReg"), "billing_period": ms.MONTHLY,
-			"price": 5, "item": _item("X"), "registration_fee": 10}).insert(ignore_permissions=True)
-		self.assertTrue(fee.registration_item)                  # a fee with no item gets one made
+			"price": 5, "item": _item("X"), "fees": [{"charge": ms.EVERY_TERM, "amount": 10}]}).insert(
+			ignore_permissions=True)
+		self.assertTrue(fee.fees[0].item)                       # a fee with no item gets one made
+		self.assertEqual(fee.fees[0].label, "Term fee")         # ... and a label from when it is charged
 		with self.assertRaises(frappe.ValidationError):        # a fee item must not be the billed item
+			_plan(fees=[{"charge": ms.SIGN_UP, "amount": 10, "item": self.plan.item}])
+		with self.assertRaises(frappe.ValidationError):        # ... nor the plan's own billed item
 			frappe.get_doc({"doctype": ms.PLAN, "plan_name": _uniq("Same"), "billing_period": ms.MONTHLY,
-				"price": 5, "item": (x := _item("Y")), "registration_fee": 10,
-				"registration_item": x}).insert(ignore_permissions=True)
+				"price": 5, "item": (x := _item("Y")), "fees": [{"charge": ms.SIGN_UP, "amount": 10, "item": x}]}
+				).insert(ignore_permissions=True)
+		with self.assertRaises(frappe.ValidationError):        # one item, one fee row
+			_plan(fees=[{"charge": ms.SIGN_UP, "amount": 10, "item": (y := _item("Z"))},
+				{"charge": ms.EVERY_PERIOD, "amount": 5, "item": y}])
+		with self.assertRaises(frappe.ValidationError):        # a fee has an amount
+			_plan(fees=[{"charge": ms.SIGN_UP, "amount": 0}])
 		stock = frappe.get_doc({"doctype": "Item", "item_code": _uniq("STK"), "item_group": "Products",
 			"stock_uom": "Nos", "is_stock_item": 1}).insert(ignore_permissions=True)
 		with self.assertRaises(frappe.ValidationError):        # a stock item is not a service
@@ -175,7 +192,7 @@ class PlanRules(_Base):
 
 class RegisterGuard(_Base):
 	def test_pos_invoice_with_a_membership_item_is_refused(self):
-		for code in (self.plan.item, self.plan.registration_item):
+		for code in (self.plan.item, _reg(self.plan)):
 			doc = frappe._dict(items=[frappe._dict(item_code=code)])
 			with self.assertRaises(frappe.ValidationError) as ctx:
 				ms.refuse_on_pos_invoice(doc)
@@ -198,8 +215,9 @@ class RegisterGuard(_Base):
 		try:
 			frappe.db.sql("delete from `tabMembership Plan`")
 			ms.refuse_on_pos_invoice(frappe._dict(items=[frappe._dict(item_code=self.plan.item)]))   # no raise
-			self.assertEqual(ms.get_memberships(self.customer), {"plans": [], "memberships": [],
-				"cards": ms.get_memberships(self.customer)["cards"], "can_cancel": True})
+			self.assertEqual(ms.get_memberships(self.customer), {"plans": [], "memberships": [], "shared": [],
+				"cards": ms.get_memberships(self.customer)["cards"], "family": [], "relationships": list(RELATIONSHIPS),
+				"can_cancel": True})
 		finally:
 			frappe.db.rollback(save_point="noplan")
 
@@ -210,7 +228,7 @@ class SignUp(_Base):
 		si = frappe.get_doc("Sales Invoice", si_name)
 		self.assertEqual((si.docstatus, si.is_pos, getdate(si.posting_date)), (1, 0, date(2026, 11, 15)))
 		self.assertEqual([(r.item_code, flt(r.rate)) for r in si.items],
-			[(self.plan.item, 30), (self.plan.registration_item, 100)])
+			[(self.plan.item, 30), (_reg(self.plan), 100)])
 		for r in si.items:
 			self.assertEqual((r.enable_deferred_revenue, getdate(r.service_start_date), getdate(r.service_end_date)),
 				(1, date(2026, 11, 15), date(2026, 12, 14)))
@@ -263,7 +281,7 @@ class SignUp(_Base):
 		self.assertEqual(len(frappe.get_doc("Sales Invoice", si1).items), 2)
 		_pay(si1)
 		with patch("ffl_core.membership.nowdate", return_value="2026-11-20"):
-			ms.cancel_membership(m1, "moving away", end_now=1)
+			ms.cancel_membership(m1, "moving away", end_now=1, refund_amount=0)
 		m2, si2 = _sell(self.customer, self.plan.name, start="2026-12-01")
 		self.assertEqual([r.item_code for r in frappe.get_doc("Sales Invoice", si2).items], [self.plan.item])
 
@@ -341,7 +359,7 @@ class DeferredRevenue(_Base):
 		m, si = _sell(self.customer, self.plan.name)
 		_pay(si)
 		with patch("ffl_core.membership.nowdate", return_value="2026-11-20"):
-			row = ms.cancel_membership(m, "moved away", end_now=1)
+			row = ms.cancel_membership(m, "moved away", end_now=1, refund_amount=0)
 		self.assertEqual(row["status"], ms.CANCELLED)
 		doc = frappe.get_doc("Sales Invoice", si)
 		self.assertEqual(doc.docstatus, 1)
@@ -471,15 +489,15 @@ class PlanItems(_Base):
 	def test_a_plan_without_items_makes_them(self):
 		name = _uniq("Range")
 		plan = frappe.get_doc({"doctype": ms.PLAN, "plan_name": name, "active": 1, "billing_period": ms.MONTHLY,
-			"price": 30, "registration_fee": 25}).insert(ignore_permissions=True)
+			"price": 30, "fees": [{"charge": ms.SIGN_UP, "amount": 25}]}).insert(ignore_permissions=True)
 		self.assertEqual(plan.item, name)
-		self.assertEqual(plan.registration_item, f"{name} registration fee")
+		self.assertEqual(_reg(plan), f"{name} Registration fee")
 		item = frappe.get_doc("Item", plan.item)
 		self.assertEqual((item.is_stock_item, item.has_serial_no, item.item_group, item.enable_deferred_revenue),
 			(0, 0, "Service", 1))
 		self.assertEqual(flt(frappe.db.get_value("Item Price", {"item_code": plan.item, "selling": 1},
 			"price_list_rate")), 30)
-		self.assertEqual(flt(frappe.db.get_value("Item Price", {"item_code": plan.registration_item, "selling": 1},
+		self.assertEqual(flt(frappe.db.get_value("Item Price", {"item_code": _reg(plan), "selling": 1},
 			"price_list_rate")), 25)
 
 	def test_a_taken_code_gets_a_number_and_a_fee_added_later_gets_its_item(self):
@@ -489,10 +507,10 @@ class PlanItems(_Base):
 		plan = frappe.get_doc({"doctype": ms.PLAN, "plan_name": name, "active": 1, "billing_period": ms.YEARLY,
 			"price": 300}).insert(ignore_permissions=True)
 		self.assertEqual(plan.item, f"{name} 2")
-		self.assertFalse(plan.registration_item)
-		plan.registration_fee = 50
+		self.assertFalse(_reg(plan))
+		plan.append("fees", {"charge": ms.SIGN_UP, "amount": 50})
 		plan.save(ignore_permissions=True)
-		self.assertEqual(plan.registration_item, f"{name} registration fee")
+		self.assertEqual(_reg(plan), f"{name} Registration fee")
 
 	def test_a_store_naming_items_by_series_links_the_real_item(self):
 		old = frappe.db.get_default("item_naming_by")
@@ -560,3 +578,69 @@ class Page(_Base):
 		frappe.db.set_value(ms.DOCTYPE, m, "cancel_at_period_end", 1)
 		row = ms.page_members(plan=plan.name)["rows"][0]
 		self.assertEqual((row["next_charge_date"], getdate(row["ends_on"])), (None, getdate(end)))
+
+
+class PlanFees(_Base):
+	"""The Fees table (fee_lines): which invoice carries which fee."""
+
+	def _member(self, plan, start_date, status=ms.ACTIVE):
+		return frappe._dict(name="MEM-X", customer=self.customer, plan=plan.name, start_date=start_date,
+			status=status)
+
+	def test_the_three_charges_on_the_first_invoice_and_on_renewals(self):
+		plan = _plan(period=ms.MONTHLY, fees=[
+			{"label": "Join", "charge": ms.SIGN_UP, "amount": 100, "item": (join := _item("JOIN"))},
+			{"label": "Upkeep", "charge": ms.EVERY_PERIOD, "amount": 5, "item": (upkeep := _item("UPK"))},
+			{"label": "Insurance", "charge": ms.EVERY_TERM, "amount": 25, "item": (ins := _item("INS"))}])
+		_m, si = _sell(self.customer, plan.name, start="2026-01-31")
+		self.assertEqual([(r.item_code, flt(r.rate)) for r in frappe.get_doc("Sales Invoice", si).items],
+			[(plan.item, 30), (join, 100), (upkeep, 5), (ins, 25)])
+		# Renewals of a member who started on Jan 31: every period the upkeep, the insurance once a year.
+		doc = self._member(plan, date(2026, 1, 31))
+		cases = [(date(2026, 2, 28), [upkeep]), (date(2026, 3, 31), [upkeep]), (date(2026, 12, 31), [upkeep]),
+			(date(2027, 1, 31), [upkeep, ins]), (date(2027, 2, 28), [upkeep]), (date(2028, 1, 31), [upkeep, ins])]
+		for start, want in cases:
+			self.assertEqual([i for i, _a in ms.fee_lines(doc, plan, start, renewal=True)], want, start)
+		# A rejoin after a suspension starts a term over.
+		self.assertEqual([i for i, _a in ms.fee_lines(self._member(plan, date(2026, 1, 31), ms.SUSPENDED), plan,
+			date(2026, 6, 10), renewal=True)], [upkeep, ins])
+
+	def test_every_term_on_a_yearly_plan_is_on_every_invoice(self):
+		plan = _plan(period=ms.YEARLY, price=650, fees=[{"charge": ms.EVERY_TERM, "amount": 40, "item": _item("INS")}])
+		doc = self._member(plan, date(2028, 2, 29))
+		for start in (date(2029, 2, 28), date(2030, 2, 28), date(2032, 2, 29)):
+			self.assertEqual(len(ms.fee_lines(doc, plan, start, renewal=True)), 1, start)
+
+	def test_sign_up_only_keeps_the_registration_rule(self):
+		_m, si = _sell(self.customer, self.plan.name)
+		self.assertEqual(flt(frappe.db.get_value("Sales Invoice", si, "net_total")), 130)
+		doc = self._member(self.plan, date(2026, 11, 15))
+		self.assertEqual(ms.fee_lines(doc, self.plan, date(2026, 12, 15), renewal=True), [])
+
+	def test_fee_items_are_membership_items(self):
+		plan = _plan(fees=[{"charge": ms.EVERY_PERIOD, "amount": 5, "item": (upkeep := _item("UPK"))}])
+		self.assertIn(upkeep, ms.plan_items())
+		item = frappe.get_doc("Item", upkeep)
+		self.assertEqual(item.enable_deferred_revenue, 1)
+		self.assertEqual(flt(frappe.db.get_value("Item Price", {"item_code": upkeep, "selling": 1}, "price_list_rate")), 5)
+		with self.assertRaises(frappe.ValidationError):        # another plan's billed item is not a fee
+			_plan(fees=[{"charge": ms.SIGN_UP, "amount": 10, "item": plan.item}])
+		out = ms.page_overview()
+		row = next(p for p in out["plans"] if p.name == plan.name)
+		self.assertEqual(row.fees, [{"label": "Period fee", "amount": 5, "charge": ms.EVERY_PERIOD}])
+
+	def test_the_registration_fee_moves_to_a_sign_up_row_and_bills_the_same(self):
+		from ffl_core.patches.membership_registration_fee_to_fees import move
+
+		reg = _item("REG")
+		plan = _plan(fee=0)
+		old = frappe._dict(name=plan.name, registration_item=reg, registration_fee=100)
+		self.assertEqual(move([old, frappe._dict(name=plan.name, registration_item=None, registration_fee=50)]), 1)
+		self.assertEqual(move([old]), 0)                         # run twice: one row
+		plan.reload()
+		self.assertEqual([(f.label, f.charge, f.item, flt(f.amount)) for f in plan.fees],
+			[("Registration fee", ms.SIGN_UP, reg, 100)])
+		ms.sync_plan_item(plan)                                  # as the item was when it was the registration item
+		_m, si = _sell(self.customer, plan.name)
+		self.assertEqual([(r.item_code, flt(r.rate)) for r in frappe.get_doc("Sales Invoice", si).items],
+			[(plan.item, 30), (reg, 100)])

@@ -292,7 +292,7 @@ class SalesInvoiceCardReversal(_CardOnFileBase):
 			with self.assertRaisesRegex(frappe.ValidationError, "membership"):
 				call()
 		client.refund.assert_not_called()
-		ms.cancel_membership(m, "test", end_now=1)
+		ms.cancel_membership(m, "test", end_now=1, refund_amount=0)
 		client.refund.return_value = {"refundReference": "RF-M"}
 		out = rv.refund_sales_invoice_charge(row, amt, rv.RETURN, "membership refunded")
 		cn = frappe.get_doc("Sales Invoice", out["credit_note"])

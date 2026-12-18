@@ -236,6 +236,32 @@ def _refresh_charge_stamps(invoice_name: str) -> None:
     }, update_modified=False)
 
 
+def move_charge_rows(source: str, target: str) -> None:
+    """Ticket merge (``pos_ticket_merge_charges`` hook): re-parent *source*'s Card Charge rows onto
+    *target*, after target's own, each stamped with the ticket it was taken on — the gateway's
+    orderId names that ticket for good (``payroc.ledger._pos_by_order`` reads the stamp). Row
+    level, like every other writer here. Source's stamps are cleared (it is about to be deleted);
+    target's are recomputed by :func:`refresh_after_merge` once its tender is saved."""
+    # Locking reads: the merge holds both tickets' locks, and a row committed after its snapshot
+    # must still move (a plain read would miss it, and the ticket's delete would take it).
+    rows = frappe.db.sql("""SELECT name, origin_invoice FROM `tabCard Charge`
+        WHERE parenttype = 'POS Invoice' AND parent = %s ORDER BY idx, creation FOR UPDATE""",
+        (source,), as_dict=True)
+    start = len(frappe.db.sql("""SELECT name FROM `tabCard Charge`
+        WHERE parenttype = 'POS Invoice' AND parent = %s FOR UPDATE""", (target,)))
+    for i, row in enumerate(rows, 1):
+        frappe.db.set_value("Card Charge", row.name, {"parent": target, "idx": start + i,
+            "origin_invoice": row.origin_invoice or source}, update_modified=False)
+    frappe.db.set_value("POS Invoice", source, {"card_charged_amount": 0, "card_status": None,
+        "card_unique_reference": None, "card_instruction_id": None}, update_modified=False)
+
+
+def refresh_after_merge(target: str) -> None:
+    """Ticket merge (``pos_ticket_merged`` hook): the kept ticket's card stamps from its rows,
+    against its card tender as saved (CHARGED / PARTIAL)."""
+    _refresh_charge_stamps(target)
+
+
 def _canceled_status(res) -> str:
     """The poll answer's status for a charge that ended without an approval —
     the processor's own word when it has one (Payroc: CANCELED / FAILURE)."""

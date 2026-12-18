@@ -23,13 +23,23 @@ A **Sales Manager** or **System Manager** does this.
 
 | Field | What it does |
 |---|---|
-| **Registration fee** | Charged once, on the customer's first invoice for this plan |
+| **Sign-up fee** | Charged once, on the customer's first invoice for this plan |
 | **Auto-renew by default** | Pre-ticks **Auto-renew** when the plan is sold |
 | **Grace period when a renewal is declined** and **Grace days** | Off: the first declined renewal suspends the membership. On: the card is retried every morning for the grace days first |
 | **Membership terms** | An agreement the customer signs on the tablet for each new membership |
 | **Description** | Your own note |
 
-Saving a plan makes its product, and a fee product when there is a registration fee. For a tax-exempt plan, open its **Billed Item** on the plan record afterwards and set an exempt tax template.
+Saving a plan makes its product, and a fee product when there is a sign-up fee. For a tax-exempt plan, open its **Billed Item** on the plan record afterwards and set an exempt tax template.
+
+### Plan fees
+
+Add other fees in the plan record's **Fees** table:
+
+| Charged | Billed on |
+|---|---|
+| **Sign-up only** | The first invoice |
+| **Every billing period** | Every invoice |
+| **Every term** | The first invoice, then yearly |
 
 ### Change or stop a plan
 
@@ -47,7 +57,9 @@ A plan can give its members lower prices at the register and on invoices. A mana
 | **Applies To** | **Item**, **Item Group** (sub-groups too) or **Price List** (the items priced in it) |
 | **Benefit** | **Percent off**, **Amount off**, **Fixed price**, or **Price-list price** (that list's own price) |
 | **Percent, Amount or Price** | The number for the benefit. Not used for Price-list price |
-| **Daily Limit per Member (0 = None)** | How many units a member gets at this price each day |
+| **Uses per Member (0 = No Limit)** | Units a member gets at this price per period |
+| **Uses Counted per** | **Day**, **Week** (Mon–Sun), **Month** or **Membership period** (the paid period) |
+| **For the Member's Guests** | A guest pass: prices the member's guests at range checkout, and their uses count for the member |
 | **Only on Days** | For example `Sat, Sun`. Blank means every day |
 | **Reason Shown on the Sale** | What the sale line says. Blank shows, for example, `Member 10% (Gold)` |
 
@@ -58,11 +70,13 @@ The plan card on the Memberships page lists its benefits under the price.
 Pick the customer first. Each line a benefit covers is repriced by itself, and **Discount Reason** on the line says why. A member who holds an Active membership, or a Past Due one still in its grace, gets the price.
 
 - When more than one price applies, the lowest wins. A sale price lower than the member price is kept instead.
-- When the daily limit is used up, the line stays at its regular price and a message says which sales used it.
+- When the period's uses are spent, the line keeps its regular price and a message names the sales that used them.
 - A gun priced one by one only gets a member price from a benefit that names its item. Trade-in credit, deposits and membership fees never do.
 - If the total changes as you click **Complete Order**, the register says so and stops. Collect the new total and click **Complete Order** again.
 
 Orders from Create Order, web orders and GunBroker orders keep their own prices.
+
+Free range time is a **Fixed price** 0 row, for example the lane item, Uses 2, Month.
 
 
 1. Open the customer, find **Memberships** under **Agreements**, and click **Sell membership**. From the Memberships page, click **Sell membership** at the top and pick the customer.

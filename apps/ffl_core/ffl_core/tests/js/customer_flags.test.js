@@ -41,9 +41,12 @@ test('summarize: the member badge, after the status', () => {
 	const s = cf.summarize({ ...base, status: 'Banned', banned: true, membership: { text: 'Premium · to 2027-04 · Range 1/2 today' } });
 	assert.deepStrictEqual(s.chips, [
 		{ label: 'Banned', tone: 'red' },
-		{ label: 'Premium · to 2027-04 · Range 1/2 today', tone: 'green' },
+		{ label: 'Premium · to 2027-04 · Range 1/2 today', tone: 'green', wrap: true },
 	]);
 	assert.deepStrictEqual(cf.summarize({ ...base, membership: null }).chips, []);
+	const two = cf.summarize({ ...base, membership: { text: 'Basic · to 01-16-2027; Range · to 02-01-2027',
+		memberships: [{ text: 'Basic · to 01-16-2027' }, { text: 'Range · to 02-01-2027' }] } });
+	assert.deepStrictEqual(two.chips.map((c) => c.label), ['Basic · to 01-16-2027', 'Range · to 02-01-2027']);
 });
 
 test('stripHtml escapes what customers and clerks typed', () => {

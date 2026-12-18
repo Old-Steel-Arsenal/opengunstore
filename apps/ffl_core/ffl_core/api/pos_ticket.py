@@ -22,7 +22,7 @@ from ffl_core import price_approval
 from ffl_core.membership_benefits import TRUSTED_MEMBERS
 from ffl_core.pos_draft import open_shift, profile_defaults
 from ffl_core.roles import COUNTER_ROLES
-from ffl_core.setup.member_benefits import BENEFICIARY_FIELD, BENEFIT_FIELD
+from ffl_core.setup.member_benefits import BENEFICIARY_FIELD, BENEFIT_FIELD, GUEST_FIELD
 
 # What a caller may put on a ticket line; anything else (accounts, locked rates,
 # work-order links) is the builders' to set, never the caller's.
@@ -30,6 +30,8 @@ _LINE_KEYS = frozenset({"item_code", "qty", "rate", "serial_no", "storage_locati
 # The member whose benefits price a line: only code in this process may name one (build_ticket); a
 # request's is dropped (membership_benefits: another person's membership is not the caller's to use).
 _MEMBER_KEY = "benefit_customer"
+# The guest a line is for when the member's guest benefits price it (same trust rule as the member).
+_GUEST_KEY = "benefit_guest"
 
 
 def _company(company: str | None) -> str:
@@ -40,9 +42,10 @@ def _company(company: str | None) -> str:
 	return company
 
 
-def _lines(items, *, trusted: bool = False) -> list[dict]:
+def _lines(items, *, trusted: bool = False, customer: str | None = None) -> list[dict]:
 	"""The caller's lines as POS Invoice Item rows, checked at the trust boundary. *trusted* (code in
-	this process): a line may name its member (``benefit_customer``); otherwise the key is ignored."""
+	this process): a line may name its member (``benefit_customer``) and the guest it is for
+	(``benefit_guest``); otherwise those keys are ignored."""
 	items = frappe.parse_json(items) if isinstance(items, str) else items
 	if not isinstance(items, list) or not items:
 		frappe.throw(_("A ticket needs at least one line."))
@@ -50,7 +53,7 @@ def _lines(items, *, trusted: bool = False) -> list[dict]:
 	for i, raw in enumerate(items, 1):
 		if not isinstance(raw, dict):
 			frappe.throw(_("Line {0} is not an item.").format(i))
-		stray = set(raw) - _LINE_KEYS - {_MEMBER_KEY}
+		stray = set(raw) - _LINE_KEYS - {_MEMBER_KEY, _GUEST_KEY}
 		if stray:
 			frappe.throw(_("Line {0}: unknown field(s) {1}.").format(i, ", ".join(sorted(stray))))
 		item_code = str(raw.get("item_code") or "").strip()
@@ -81,6 +84,13 @@ def _lines(items, *, trusted: bool = False) -> list[dict]:
 			if not frappe.db.exists("Customer", member):
 				frappe.throw(_("Line {0}: customer {1} was not found.").format(i, member))
 			row[BENEFICIARY_FIELD] = member
+		guest = str(raw.get(_GUEST_KEY) or "").strip() if trusted else ""
+		if guest:
+			if not frappe.db.exists("Customer", guest):
+				frappe.throw(_("Line {0}: customer {1} was not found.").format(i, guest))
+			if guest == (member or customer):
+				frappe.throw(_("Line {0}: a member is not their own guest.").format(i))
+			row[GUEST_FIELD] = guest
 		rows.append(row)
 	return rows
 
@@ -152,8 +162,9 @@ def build_ticket(customer: str, items, company: str | None = None) -> dict:
 	""":func:`open_ticket` for code in this process (an extension's own endpoint) whose rates are its
 	own pricing: not asked for a manager's approval (an item's Max Discount still holds). A line may
 	also carry ``benefit_customer``, the member whose benefits price it when that is not the ticket's
-	customer (a guest checked in at the range, on a ticket someone else pays). Never whitelisted: a
-	request cannot reach it. Same answer."""
+	customer (a guest checked in at the range, on a ticket someone else pays), and ``benefit_guest``,
+	the guest it is for when the member's guest benefits price it (a guest pass: the use counts for
+	the member). Never whitelisted: a request cannot reach it. Same answer."""
 	return _open(customer, items, company, trusted=True)
 
 
@@ -164,7 +175,7 @@ def _open(customer: str, items, company: str | None, *, trusted: bool = False,
 	customer = (customer or "").strip()
 	if not customer or not frappe.db.exists("Customer", customer):
 		frappe.throw(_("Customer {0} was not found.").format(customer or "?"))
-	lines = _lines(items, trusted=trusted)
+	lines = _lines(items, trusted=trusted, customer=customer)
 	shift = open_shift(company)
 	inv = frappe.get_doc({
 		"doctype": "POS Invoice", "company": company, "pos_profile": shift.pos_profile,

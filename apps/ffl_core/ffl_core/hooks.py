@@ -203,6 +203,11 @@ app_include_js = [
 	_hashed("js/pos_charge_exactly.js"),
 	# Recent Orders draft chips (paid / entered / 4473); needs pos_tender_guard.js above.
 	_hashed("js/pos_order_status.js"),
+	# Recent Orders › draft summary › Merge Orders (api.merge_tickets); needs pos_tender_guard.js above.
+	_hashed("js/pos_merge_tickets.js"),
+	# Register quick access: the store's tabs of tiles over the item grid (api/quick_access.py);
+	# needs installClassHook from pos_tender_guard.js and staff_switch.js's post (loaded later, used on click).
+	_hashed("js/pos_quick_access.js"),
 	# Desk password fields: autocomplete="new-password", so the browser never fills
 	# the store's saved login into a key/secret pair on some form.
 	_hashed("js/password_no_autofill.js"),
@@ -243,8 +248,12 @@ doc_events = {
 		"before_validate": "ffl_core.assignment_notice.stamp",
 		"on_update": "ffl_core.assignment_notice.announce",
 	},
-	# A connector client (dynamic registration) also lets the website connector roles sign in (api/oauth_dcr.py).
-	"OAuth Client": {"before_insert": "ffl_core.api.oauth_dcr.allow_website_roles"},
+	# A connector client (dynamic registration) also lets the website connector roles sign in (api/oauth_dcr.py);
+	# CRM's AI-gateway client goes as soon as it is written (crm/setup.py).
+	"OAuth Client": {
+		"before_insert": "ffl_core.api.oauth_dcr.allow_website_roles",
+		"on_update": "ffl_core.crm.setup.drop_gateway_client",
+	},
 	# A copy requested for a gunsmith work order is its intake authorization (gunsmith.py).
 	"Customer Agreement": {"on_update": "ffl_core.gunsmith.link_intake_agreement"},
 	# A store flipping an integration's switch re-shapes the Gun Shop sidebar and home page
@@ -935,7 +944,10 @@ doctype_js = {
     "Customer": ["public/js/ffl_dealer_atf_form.js", "public/js/customer_form.js"],
     # item_options.js: "Comes in options" — the options editor, the combinations grid and the
     # saved item's panel (item_options.py); its pure kernel is Node-tested.
-    "Item": ["public/js/item_options.js", "public/js/item_form.js"],
+    # item_member_prices.js: the Member prices section, a window onto the plans' benefit rows
+    # (item_member_prices.py); also on Item Group.
+    "Item": ["public/js/item_options.js", "public/js/item_form.js", "public/js/item_member_prices.js"],
+    "Item Group": "public/js/item_member_prices.js",
     "Serial No": "public/js/serial_no.js",
     "Purchase Receipt": "public/js/purchase_receipt.js",
     "POS Invoice": "public/js/pos_invoice.js",
@@ -1030,9 +1042,11 @@ after_install = [
 	"ffl_core.setup.customer_identity.ensure",
 	# Customer Profile tab (status, alerts, IDs, family) + existing customers → Active.
 	"ffl_core.setup.customer_profile.ensure",
-	# Item "Agreement Required to Buy" + the Customer form's Agreements section.
+	# Item "Agreement Required to Buy" + the Customer form's Agreements and Verifications sections.
 	"ffl_core.setup.agreements.ensure",
 	"ffl_core.setup.buyer_type.ensure",
+	# Register quick access tabs on the POS Profile (api/quick_access.py).
+	"ffl_core.setup.quick_access.ensure",
 	"ffl_core.setup.selling.ensure",
 	# Custom fields only (no Item, no Warehouse, no master) — safe at
 	# after_install time, unlike the ensures deliberately excluded above.
@@ -1124,7 +1138,7 @@ after_migrate = [
 	"ffl_core.setup.customer_identity.ensure",
 	# Customer Profile tab (status, alerts, IDs, family) + existing customers → Active.
 	"ffl_core.setup.customer_profile.ensure",
-	# Item "Agreement Required to Buy" + the Customer form's Agreements section.
+	# Item "Agreement Required to Buy" + the Customer form's Agreements and Verifications sections.
 	"ffl_core.setup.agreements.ensure",
 	# Gunsmith work orders: labor + deposit items, invoice links, the intake agreement (after
 	# tax / customer_deposits / agreements, which it builds on).
@@ -1132,6 +1146,8 @@ after_migrate = [
 	# Pre-orders: item / order fields, invoice links, Pre-order Deposits, the PREORDER-DEPOSIT item (after gunsmith).
 	"ffl_core.setup.preorder.ensure",
 	"ffl_core.setup.buyer_type.ensure",
+	# Register quick access tabs on the POS Profile (api/quick_access.py).
+	"ffl_core.setup.quick_access.ensure",
 	"ffl_core.setup.shipping_charge.ensure",
 	# Pin "Allow Negative rates for Items" on so trade-in credit
 	# negative lines can consolidate into a Sales Invoice (see setup/selling).
@@ -1376,6 +1392,10 @@ extend_doctype_class = {
 override_whitelisted_methods = {
 	"erpnext.selling.page.point_of_sale.point_of_sale.check_opening_entry":
 		"ffl_core.api.pos_session.check_opening_entry",
+	# The register's item list and search leave out membership plan and fee items, which the
+	# register refuses at checkout (api/quick_access.py).
+	"erpnext.selling.page.point_of_sale.point_of_sale.get_items":
+		"ffl_core.api.quick_access.get_items",
 	# Upstream counts consolidated POS tickets as still reserving their serials, so a
 	# gun sold at the register and later bought back can never be rung up again.
 	"erpnext.stock.doctype.serial_no.serial_no.get_pos_reserved_serial_nos":

@@ -14,12 +14,12 @@ from unittest.mock import patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
-from frappe.utils import add_days, flt, getdate, nowdate
+from frappe.utils import add_days, flt, formatdate, getdate, nowdate
 
 from ffl_core import membership_benefits as mb
 from ffl_core import price_approval
 from ffl_core.api import pos_ticket
-from ffl_core.setup.member_benefits import (BENEFICIARY_FIELD, BENEFIT_FIELD, MEMBER_RATE_FIELD,
+from ffl_core.setup.member_benefits import (BENEFICIARY_FIELD, BENEFIT_FIELD, GUEST_FIELD, MEMBER_RATE_FIELD,
 	MEMBERSHIP_FIELD, REASON_FIELD)
 from ffl_core.tests import test_gunsmith_work_order as gw
 from ffl_core.tests import test_price_approval as tpa
@@ -78,16 +78,17 @@ def _plan(*benefits, name: str | None = None) -> frappe._dict:
 	from ffl_core.tests.test_membership import _item as dues_item
 
 	doc = frappe.get_doc({"doctype": "Membership Plan", "plan_name": name or _uniq("Plan"), "active": 1,
-		"billing_period": "Yearly", "price": 650, "item": dues_item("DUES"), "registration_fee": 0,
+		"billing_period": "Yearly", "price": 650, "item": dues_item("DUES"),
 		"auto_renew_default": 0, "benefits": [dict(b) for b in benefits]})
 	doc.insert(ignore_permissions=True)
 	return doc
 
 
-def _benefit(on, target, kind=mb.PERCENT, value=0, uses=0, days=None, label=None) -> dict:
+def _benefit(on, target, kind=mb.PERCENT, value=0, uses=0, days=None, label=None, period=None,
+		guests=0) -> dict:
 	field = {mb.ON_ITEM: "item", mb.ON_GROUP: "item_group", mb.ON_PRICE_LIST: "price_list"}[on]
 	return {"applies_to": on, field: target, "benefit_type": kind, "value": value, "uses_per_day": uses,
-		"days": days, "label": label}
+		"days": days, "label": label, "uses_period": period or mb.DAY, "for_guests": guests}
 
 
 def _member(customer: str, plan, status: str = "Active", grace_until=None) -> str:
@@ -239,6 +240,11 @@ class PlanConfig(_Base):
 			_benefit(mb.ON_PRICE_LIST, MEMBER_LIST, mb.LIST_PRICE))
 		self.assertEqual(mb.summarize_benefits(plan.name),
 			[f"{item}: 50% off · 1 a day · Mon, Tue", f"{MEMBER_LIST}: member prices"])
+
+	def test_lines_name_the_item(self):
+		item = _item("NAMED", 30, item_name="Range lane hour")
+		plan = _plan(_benefit(mb.ON_ITEM, item, mb.PERCENT, 50, uses=2))
+		self.assertEqual(mb.summarize_benefits(plan.name), ["Range lane hour: 50% off · 2 a day"])
 
 
 class LinePrices(_Base):
@@ -406,7 +412,8 @@ class DailyUses(_Base):
 		self.assertEqual(_line(second.items[0]), (30, 30, 0, 0, None))
 		self.assertTrue(any("no uses left today" in str(m) for m in frappe.message_log), frappe.message_log)
 		self.assertTrue(any(f"Used on: {first.name}." in str(m) for m in frappe.message_log), frappe.message_log)
-		self.assertEqual(mb.benefit_usage(self.cust, self.benefit), {"limit": 1, "used": 1, "left": 0})
+		self.assertEqual(mb.benefit_usage(self.cust, self.benefit), {"limit": 1, "period": mb.DAY, "from": nowdate(),
+			"to": nowdate(), "used": 1, "left": 0})
 
 	def test_two_lines_in_one_ticket(self):
 		inv = _ticket(self.cust, (self.item, 1), (self.item, 1))
@@ -647,10 +654,11 @@ class ExtensionSurface(_Base):
 
 	def test_usage_and_badge(self):
 		inv = _ticket(self.cust, (self.lane, 1))
-		self.assertEqual(mb.benefit_usage(self.cust, self.benefit), {"limit": 2, "used": 1, "left": 1})
+		self.assertEqual({k: v for k, v in mb.benefit_usage(self.cust, self.benefit).items() if k in ("limit", "used",
+			"left")}, {"limit": 2, "used": 1, "left": 1})
 		self.assertEqual(mb.member_price(self.cust, self.lane, exclude_invoice=inv.name)["uses_left"], 2)
 		badge = mb.membership_badge(self.cust)
-		until = str(add_days(getdate(nowdate()), 334))[:7]
+		until = formatdate(add_days(getdate(nowdate()), 334))
 		self.assertEqual(badge["text"], f"{self.plan.plan_name} · to {until} · Range 1/2 today")
 		self.assertEqual(badge["memberships"][0]["uses"][0]["used"], 1)
 		self.assertIsNone(mb.membership_badge(gw._customer().name))
@@ -813,7 +821,8 @@ class UnitsOfMeasure(_Base):
 		benefit = plan.benefits[0].name
 		inv = self._box(2, 1)
 		self.assertEqual([flt(r.rate) for r in inv.items], [15, 20], "40 of 50 rounds, then 10 left for a box of 20")
-		self.assertEqual(mb.benefit_usage(self.cust, benefit), {"limit": 50, "used": 40, "left": 10})
+		usage = mb.benefit_usage(self.cust, benefit)
+		self.assertEqual((usage["limit"], usage["used"], usage["left"]), (50, 40, 10))
 		self.assertEqual(mb.member_price(self.cust, self.ammo, qty=10)["rate"], 0.75, "10 loose rounds still fit")
 		self.assertIn("10 left today, this line has 20", mb.member_price(self.cust, self.ammo, qty=20)["notice"])
 

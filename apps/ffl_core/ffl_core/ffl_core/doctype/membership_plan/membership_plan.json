@@ -1,7 +1,7 @@
 {
  "actions": [],
  "creation": "2026-10-27 12:00:00.000000",
- "modified": "2026-11-12 12:00:00.000000",
+ "modified": "2026-12-17 15:30:00.000000",
  "modified_by": "Administrator",
  "doctype": "DocType",
  "engine": "InnoDB",
@@ -14,20 +14,24 @@
   "plan_name",
   "active",
   "billing_period",
+  "term_months",
   "price",
+  "max_members",
   "column_break_a",
   "item",
   "description",
-  "section_registration",
-  "registration_item",
-  "column_break_b",
-  "registration_fee",
+  "section_fees",
+  "fees",
   "section_renewal",
   "auto_renew_default",
   "terms_template",
   "column_break_c",
   "grace_enabled",
   "grace_days",
+  "section_eligibility",
+  "eligibility",
+  "column_break_d",
+  "fallback_plan",
   "section_benefits",
   "benefits"
  ],
@@ -52,10 +56,17 @@
    "fieldname": "billing_period",
    "fieldtype": "Select",
    "label": "Billing Period",
-   "options": "Monthly\nYearly",
+   "options": "Monthly\nYearly\nWhole term",
    "default": "Monthly",
    "reqd": 1,
    "in_list_view": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "term_months",
+   "fieldtype": "Int",
+   "label": "Term (Months)",
+   "non_negative": 1
   },
   {
    "fieldname": "price",
@@ -63,6 +74,14 @@
    "label": "Price per Period",
    "reqd": 1,
    "in_list_view": 1
+  },
+  {
+   "fieldname": "max_members",
+   "fieldtype": "Int",
+   "label": "People per Membership",
+   "default": "1",
+   "non_negative": 1,
+   "description": "Including the holder."
   },
   {
    "fieldname": "column_break_a",
@@ -81,25 +100,14 @@
    "label": "Description"
   },
   {
-   "fieldname": "section_registration",
-   "fieldtype": "Section Break",
-   "label": "Registration Fee"
+   "fieldname": "section_fees",
+   "fieldtype": "Section Break"
   },
   {
-   "fieldname": "registration_item",
-   "fieldtype": "Link",
-   "label": "Registration Item",
-   "options": "Item",
-   "description": "Charged on a customer's first invoice of this plan only; left empty with a fee set, saving the plan creates one."
-  },
-  {
-   "fieldname": "column_break_b",
-   "fieldtype": "Column Break"
-  },
-  {
-   "fieldname": "registration_fee",
-   "fieldtype": "Currency",
-   "label": "Registration Fee"
+   "fieldname": "fees",
+   "fieldtype": "Table",
+   "label": "Fees",
+   "options": "Membership Plan Fee"
   },
   {
    "fieldname": "section_renewal",
@@ -139,6 +147,28 @@
    "mandatory_depends_on": "grace_enabled"
   },
   {
+   "fieldname": "section_eligibility",
+   "fieldtype": "Section Break",
+   "label": "Eligibility"
+  },
+  {
+   "fieldname": "eligibility",
+   "fieldtype": "Table MultiSelect",
+   "label": "Verified Categories",
+   "options": "Membership Plan Eligibility"
+  },
+  {
+   "fieldname": "column_break_d",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "fallback_plan",
+   "fieldtype": "Link",
+   "label": "Renew Without Verification As",
+   "options": "Membership Plan",
+   "depends_on": "eval:(doc.eligibility || []).length"
+  },
+  {
    "fieldname": "section_benefits",
    "fieldtype": "Section Break",
    "label": "Member Benefits"
@@ -156,7 +186,7 @@
  "autoname": "field:plan_name",
  "naming_rule": "By fieldname",
  "title_field": "plan_name",
- "description": "A membership a customer can buy: what it costs, how often it bills, and its registration fee.",
+ "description": "A membership a customer can buy: what it costs, how often it bills, and its fees.",
  "permissions": [
   {
    "role": "System Manager",

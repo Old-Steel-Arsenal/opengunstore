@@ -1,0 +1,64 @@
+{
+ "actions": [],
+ "creation": "2026-12-17 12:00:00.000000",
+ "modified": "2026-12-17 15:30:00.000000",
+ "modified_by": "Administrator",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "module": "FFL Core",
+ "name": "Membership Plan Fee",
+ "owner": "Administrator",
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "field_order": [
+  "label",
+  "charge",
+  "column_break_a",
+  "amount",
+  "item"
+ ],
+ "fields": [
+  {
+   "fieldname": "label",
+   "fieldtype": "Data",
+   "label": "Label",
+   "in_list_view": 1,
+   "columns": 3
+  },
+  {
+   "fieldname": "charge",
+   "fieldtype": "Select",
+   "label": "Charged",
+   "options": "Sign-up only\nEvery billing period\nEvery term",
+   "default": "Sign-up only",
+   "reqd": 1,
+   "in_list_view": 1,
+   "columns": 2,
+   "description": "Sign-up only: the first invoice of the plan. Every term: the first invoice of each term (the membership's term; a year when it has none)."
+  },
+  {
+   "fieldname": "column_break_a",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "amount",
+   "fieldtype": "Currency",
+   "label": "Amount",
+   "reqd": 1,
+   "in_list_view": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "item",
+   "fieldtype": "Link",
+   "label": "Item",
+   "options": "Item",
+   "in_list_view": 1,
+   "columns": 3,
+   "description": "Left empty, created on save. Tax follows its Item Tax Template."
+  }
+ ],
+ "states": [],
+ "istable": 1,
+ "editable_grid": 1
+}

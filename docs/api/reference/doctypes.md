@@ -406,6 +406,27 @@ app: `ffl_core` · module: FFL Core · child table
 | `expiry_date` | Date | Expiry Date |  |  |
 | `attachment` | Attach | Copy of ID |  |  |
 
+## Customer Verification
+
+app: `ffl_core` · module: FFL Core · roles: Sales Manager, System Manager
+
+Proof a customer belongs to a category, checked at the counter. Kept as made; a manager can revoke it.
+
+| field | type | label | reqd | options |
+|---|---|---|---|---|
+| `customer` | Link | Customer | ✓ | Customer |
+| `customer_name` | Data | Customer Name |  |  |
+| `category` | Link | Category | ✓ | Verification Category |
+| `method` | Select | Method | ✓ | In person, Document, Other |
+| `attachment` | Attach | Attachment |  |  |
+| `verified_by` | Link | Verified By |  | User |
+| `verified_on` | Date | Verified On |  |  |
+| `valid_until` | Date | Valid Until |  |  |
+| `revoked` | Check | Revoked |  |  |
+| `revoked_by` | Link | Revoked By |  | User |
+| `revoked_on` | Date | Revoked On |  |  |
+| `revoke_reason` | Small Text | Reason |  |  |
+
 ## FFL Acquisition
 
 app: `ffl_core` · module: FFL Core · submittable · roles: Sales Manager, Sales User, Stock Manager, Stock User, System Manager
@@ -933,6 +954,9 @@ One customer's membership of a plan: its status, current period, renewal card an
 | `start_date` | Date | Member Since |  |  |
 | `current_period_start` | Date | Current Period Start |  |  |
 | `current_period_end` | Date | Current Period End |  |  |
+| `term_months` | Int | Term (Months) |  |  |
+| `term_start` | Date | Term Start |  |  |
+| `term_end` | Date | Term End |  |  |
 | `company` | Link | Company |  | Company |
 | `auto_renew` | Check | Auto-renew |  |  |
 | `saved_card` | Link | Saved Card |  | Saved Card |
@@ -941,9 +965,11 @@ One customer's membership of a plan: its status, current period, renewal card an
 | `last_charge_attempt` | Date | Last Renewal Attempt |  |  |
 | `renewal_reminder_for` | Date | Renewal Reminder Sent For |  |  |
 | `cancel_at_period_end` | Check | Ends at Period End |  |  |
+| `cancel_at_term_end` | Check | Ends at Term End |  |  |
 | `cancelled_on` | Date | Cancelled On |  |  |
 | `cancelled_by` | Link | Cancelled By |  | User |
 | `cancel_reason` | Small Text | Cancellation Reason |  |  |
+| `members` | Table | Members |  | Membership Member |
 | `invoices` | Table | Invoices |  | Membership Invoice |
 
 ## Membership Invoice
@@ -958,26 +984,41 @@ app: `ffl_core` · module: FFL Core · child table
 | `status` | Select | Status |  | Unpaid, Paid, Cancelled |
 | `credit_note` | Link | Credit Note |  | Sales Invoice |
 
+## Membership Member
+
+app: `ffl_core` · module: FFL Core · child table
+
+| field | type | label | reqd | options |
+|---|---|---|---|---|
+| `customer` | Link | Customer | ✓ | Customer |
+| `customer_name` | Data | Customer Name |  |  |
+| `relationship` | Select | Relationship |  | , Spouse, Child, Parent, Sibling, Guest, Other |
+| `added_on` | Date | Added On |  |  |
+| `added_by` | Link | Added By |  | User |
+
 ## Membership Plan
 
 app: `ffl_core` · module: FFL Core · roles: Accounts Manager, Accounts User, Sales Manager, Sales User, System Manager
 
-A membership a customer can buy: what it costs, how often it bills, and its registration fee.
+A membership a customer can buy: what it costs, how often it bills, and its fees.
 
 | field | type | label | reqd | options |
 |---|---|---|---|---|
 | `plan_name` | Data | Plan Name | ✓ |  |
 | `active` | Check | Active |  |  |
-| `billing_period` | Select | Billing Period | ✓ | Monthly, Yearly |
+| `billing_period` | Select | Billing Period | ✓ | Monthly, Yearly, Whole term |
+| `term_months` | Int | Term (Months) |  |  |
 | `price` | Currency | Price per Period | ✓ |  |
+| `max_members` | Int | People per Membership |  |  |
 | `item` | Link | Billed Item |  | Item |
 | `description` | Small Text | Description |  |  |
-| `registration_item` | Link | Registration Item |  | Item |
-| `registration_fee` | Currency | Registration Fee |  |  |
+| `fees` | Table | Fees |  | Membership Plan Fee |
 | `auto_renew_default` | Check | Auto-renew by Default |  |  |
 | `terms_template` | Link | Membership Terms |  | Agreement Template |
 | `grace_enabled` | Check | Grace Period on Failed Renewal |  |  |
 | `grace_days` | Int | Grace Days |  |  |
+| `eligibility` | Table MultiSelect | Verified Categories |  | Membership Plan Eligibility |
+| `fallback_plan` | Link | Renew Without Verification As |  | Membership Plan |
 | `benefits` | Table | Benefits |  | Membership Plan Benefit |
 
 ## Membership Plan Benefit
@@ -992,9 +1033,30 @@ app: `ffl_core` · module: FFL Core · child table
 | `price_list` | Link | Items Priced in Price List |  | Price List |
 | `benefit_type` | Select | Benefit | ✓ | Percent off, Amount off, Fixed price, Price-list price |
 | `value` | Float | Percent, Amount or Price |  |  |
-| `uses_per_day` | Int | Daily Limit per Member (0 = None) |  |  |
+| `uses_per_day` | Int | Uses per member |  |  |
+| `uses_period` | Select | Uses counted per |  | Day, Week, Month, Membership period |
+| `for_guests` | Check | For the member's guests |  |  |
 | `days` | Data | Only on Days |  |  |
 | `label` | Data | Reason Shown on the Sale |  |  |
+
+## Membership Plan Eligibility
+
+app: `ffl_core` · module: FFL Core · child table
+
+| field | type | label | reqd | options |
+|---|---|---|---|---|
+| `category` | Link | Category | ✓ | Verification Category |
+
+## Membership Plan Fee
+
+app: `ffl_core` · module: FFL Core · child table
+
+| field | type | label | reqd | options |
+|---|---|---|---|---|
+| `label` | Data | Label |  |  |
+| `charge` | Select | Charged | ✓ | Sign-up only, Every billing period, Every term |
+| `amount` | Currency | Amount | ✓ |  |
+| `item` | Link | Item |  | Item |
 
 ## Membership Settings
 
@@ -1151,6 +1213,17 @@ app: `ffl_core` · module: FFL Core · child table
 | `collector` | Link | Collected by |  | Email Account |
 | `assignment` | Select | New leads |  | Pool, Round robin |
 
+## Verification Category
+
+app: `ffl_core` · module: FFL Core · roles: Sales Manager, Sales User, Stock Manager, System Manager
+
+A kind of proof a store checks before selling a plan at its price: Military, Law Enforcement, Medical.
+
+| field | type | label | reqd | options |
+|---|---|---|---|---|
+| `category_name` | Data | Category | ✓ |  |
+| `valid_days` | Int | Valid for (days) | ✓ |  |
+
 ## Card Charge
 
 app: `ffl_integrations` · module: FFL Integrations · child table
@@ -1163,6 +1236,7 @@ app: `ffl_integrations` · module: FFL Integrations · child table
 | `unique_reference` | Data | Gateway Reference |  |  |
 | `refunded_amount` | Currency | Refunded Amount |  |  |
 | `attempt` | Int | Attempt |  |  |
+| `origin_invoice` | Data | Charged On |  |  |
 | `processor` | Data | Processor |  |  |
 | `card_reader` | Data | Card Reader |  |  |
 | `device_serial_number` | Data | Device Serial Number |  |  |

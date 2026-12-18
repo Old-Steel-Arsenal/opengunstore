@@ -44,6 +44,15 @@ gunshop_card_processors = [
 	"ffl_integrations.payroc.adapter.processor",
 ]
 
+# Merging register tickets (ffl_core.api.merge_tickets): the card charge rows and their stamps are
+# this module's to move.
+pos_ticket_merge_charges = [
+	"ffl_integrations.payments.api.move_charge_rows",
+]
+pos_ticket_merged = [
+	"ffl_integrations.payments.api.refresh_after_merge",
+]
+
 # An extension switched on or off can change what the site can do (the ``ai``
 # capability answers through an extension's gunshop_ai_connected hook).
 gunshop_extension_toggled = [

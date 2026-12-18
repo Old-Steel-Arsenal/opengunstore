@@ -1,7 +1,7 @@
 {
  "actions": [],
  "creation": "2026-10-27 12:00:00.000000",
- "modified": "2026-10-30 18:00:00.000000",
+ "modified": "2026-12-17 15:30:00.000000",
  "modified_by": "Administrator",
  "doctype": "DocType",
  "engine": "InnoDB",
@@ -19,6 +19,9 @@
   "start_date",
   "current_period_start",
   "current_period_end",
+  "term_months",
+  "term_start",
+  "term_end",
   "company",
   "section_renewal",
   "auto_renew",
@@ -30,10 +33,13 @@
   "renewal_reminder_for",
   "section_cancel",
   "cancel_at_period_end",
+  "cancel_at_term_end",
   "cancelled_on",
   "column_break_c",
   "cancelled_by",
   "cancel_reason",
+  "section_members",
+  "members",
   "section_invoices",
   "invoices"
  ],
@@ -100,6 +106,25 @@
    "in_list_view": 1
   },
   {
+   "default": "0",
+   "fieldname": "term_months",
+   "fieldtype": "Int",
+   "label": "Term (Months)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "term_start",
+   "fieldtype": "Date",
+   "label": "Term Start",
+   "read_only": 1
+  },
+  {
+   "fieldname": "term_end",
+   "fieldtype": "Date",
+   "label": "Term End",
+   "read_only": 1
+  },
+  {
    "fieldname": "company",
    "fieldtype": "Link",
    "label": "Company",
@@ -161,12 +186,19 @@
    "fieldtype": "Section Break",
    "label": "Cancellation",
    "collapsible": 1,
-   "depends_on": "eval:doc.cancelled_on || doc.cancel_at_period_end"
+   "depends_on": "eval:doc.cancelled_on || doc.cancel_at_period_end || doc.cancel_at_term_end"
   },
   {
    "fieldname": "cancel_at_period_end",
    "fieldtype": "Check",
    "label": "Ends at Period End",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "cancel_at_term_end",
+   "fieldtype": "Check",
+   "label": "Ends at Term End",
    "read_only": 1
   },
   {
@@ -190,6 +222,19 @@
    "fieldname": "cancel_reason",
    "fieldtype": "Small Text",
    "label": "Cancellation Reason",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_members",
+   "fieldtype": "Section Break",
+   "label": "Members",
+   "depends_on": "eval:(doc.members || []).length"
+  },
+  {
+   "fieldname": "members",
+   "fieldtype": "Table",
+   "label": "Members",
+   "options": "Membership Member",
    "read_only": 1
   },
   {
