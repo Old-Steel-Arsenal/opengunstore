@@ -123,6 +123,21 @@ class MergeTickets(Pending4473Fixtures, FrappeTestCase):
 		self.assertEqual((flt(kept.card_charged_amount), kept.card_status, kept.card_unique_reference),
 			(250, "CHARGED", "MULTI"))
 
+	def test_the_balance_due_is_the_merged_total_less_the_merged_tender(self):
+		a, b = self._gun("MRG-O1"), self._gun("MRG-O2")
+		self._clear_tender(a, b)
+		self._tender(a, "Credit Card", 100)
+		self._charge(a, 100, "REF-MRG-O1")
+		self._tender(b, "Credit Card", 150)
+		self._charge(b, 150, "REF-MRG-O2")
+		# The register's figure from before the merge, as a draft keeps it.
+		self._stamp(a, outstanding_amount=12345)
+		merge_tickets([a, b])
+		kept = frappe.get_doc("POS Invoice", a)
+		total = flt(kept.rounded_total) or flt(kept.grand_total)
+		self.assertEqual(flt(kept.paid_amount), 250)
+		self.assertAlmostEqual(flt(kept.outstanding_amount), flt(total - 250, 2), places=2)
+
 	def test_the_ticket_holding_other_money_is_the_one_kept(self):
 		a, b = self._gun("MRG-P1"), self._gun("MRG-P2")
 		self._clear_tender(a, b)
