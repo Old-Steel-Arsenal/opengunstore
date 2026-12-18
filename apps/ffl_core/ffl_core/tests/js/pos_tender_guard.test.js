@@ -719,3 +719,33 @@ test('cartWouldBeLost: only an open, unsaved order with an item', () => {
 	assert.strictEqual(g.cartWouldBeLost({ __unsaved: 1, docstatus: 1, items: [item] }), false);
 	assert.strictEqual(g.cartWouldBeLost(null), false);
 });
+
+// A tender reference covers the payment it was typed for. A second Zelle transfer
+// only raises the row's amount, so the register must ask for its number too — and
+// ask for exactly the rows the server gate (payment_mode.unreferenced_amount) refuses.
+test('referenceShortfalls: a later payment on a referenced row is asked for, by its amount', () => {
+	const { referenceShortfalls, referenceFix } = require('../../public/js/pos_tender_guard.js');
+	const row = { mode_of_payment: 'Zelle', amount: 1250.75, reference_no: 'A', ffl_reference_amount: 800.25 };
+	const due = referenceShortfalls({ payments: [row] }, 'Zelle');
+	assert.strictEqual(due.length, 1);
+	assert.strictEqual(due[0].missing, 450.5);
+	assert.strictEqual(due[0].topUp, true);
+	assert.deepStrictEqual(referenceFix(due[0], ' B '), { reference_no: 'A, B', ffl_reference_amount: 1250.75 });
+	Object.assign(row, referenceFix(due[0], 'B'));
+	assert.deepStrictEqual(referenceShortfalls({ payments: [row] }, 'Zelle'), []);
+});
+
+test('referenceShortfalls: same rows as the server gate', () => {
+	const { referenceShortfalls } = require('../../public/js/pos_tender_guard.js');
+	const doc = { payments: [
+		{ mode_of_payment: 'Zelle', amount: 50 },                                                    // no reference
+		{ mode_of_payment: 'Zelle', amount: 100, reference_no: 'X', ffl_reference_amount: 100 },     // covered
+		{ mode_of_payment: 'Zelle', amount: 100, reference_no: 'X' },                                // before tracking
+		{ mode_of_payment: 'Zelle', amount: 0 },                                                     // empty tile
+		{ mode_of_payment: 'Zelle', amount: -20 },                                                   // refund
+		{ mode_of_payment: 'Cash', amount: 30 },                                                     // other mode
+	] };
+	const due = referenceShortfalls(doc, 'Zelle');
+	assert.deepStrictEqual(due.map((d) => [d.missing, d.topUp]), [[50, false]]);
+	assert.deepStrictEqual(referenceShortfalls(doc, 'Zelle', true).map((d) => d.missing), [50, 20]);
+});
