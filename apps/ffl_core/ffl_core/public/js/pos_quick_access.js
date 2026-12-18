@@ -86,7 +86,10 @@
 	var PENCIL = '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>';
 
 	var CSS = ''
-		+ '.items-selector.ffl-qa-on > .filter-section > .label{display:none}'
+		+ '.point-of-sale-app > .items-selector.ffl-qa-on > .filter-section > .label{display:none}'
+		+ '.point-of-sale-app > .items-selector.ffl-qa-on > .filter-section{display:flex;gap:var(--margin-sm)}'
+		+ '.point-of-sale-app > .items-selector.ffl-qa-on > .filter-section > .search-field{flex:1;min-width:0;margin:0}'
+		+ '.point-of-sale-app > .items-selector.ffl-qa-on > .filter-section > .item-group-field{flex:0 0 25%}'
 		+ '.ffl-qa-bar{display:flex;align-items:center;gap:4px;flex-wrap:wrap;padding:0 var(--padding-lg) var(--padding-sm)}'
 		+ '.ffl-qa-tab{position:relative;border:0;background:transparent;color:var(--text-muted);height:30px;padding:0 12px;border-radius:var(--border-radius-md);font-size:var(--text-md);font-weight:500;cursor:pointer}'
 		+ '.ffl-qa-tab:hover{background:var(--control-bg)}'
