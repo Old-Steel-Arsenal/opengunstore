@@ -4138,41 +4138,32 @@ frappe.provide('frappe.ui.form');
 	// Backend gates enforce both at submit (ffl_core.compliance.payment_mode and
 	// ffl_integrations.payments.api respectively), so these prompts are the friendly
 	// POS path, never the only line of defence.
-	// Mirrors ffl_core.compliance.payment_mode.require_tender_reference, INCLUDING
-	// its includeRefunds parameter. The two implementations must agree row-for-row:
-	// the server decides whether the sale may submit, this decides whether anyone
-	// was ever asked — and a row the server demands but the client never prompts
-	// for is a counter with no way forward.
-	function unreferencedRows(doc, mode, includeRefunds) {
-		return (doc.payments || []).filter((p) => {
-			if (p.mode_of_payment !== mode) return false;
-			const amt = parseFloat(p.amount) || 0;
-			if (amt === 0) return false;
-			if (amt < 0 && !includeRefunds) return false;
-			return !(p.reference_no || '').trim();
-		});
-	}
-
+	// Which rows still owe a reference — and how much of each — is ffl.referenceShortfalls
+	// (pos_tender_guard.js), the Node-tested mirror of the server gate, including its
+	// includeRefunds parameter and the rule that a reference covers only the amount the
+	// row held when it was typed: a second Zelle transfer raises the same row, and must
+	// be asked for again.
 	async function ensureTenderReference(frm, opts) {
-		const rows = unreferencedRows(frm.doc, opts.mode, opts.includeRefunds);
-		if (!rows.length) return { ok: true };
+		const due = ffl.referenceShortfalls(frm.doc, opts.mode, opts.includeRefunds);
+		if (!due.length) return { ok: true };
 		// ONE PROMPT PER ROW, not one value written across all of them. A sale split
 		// across two cards has two approval codes, and copying the first onto both
 		// would make the reconciliation key a lie in the one case it matters most.
 		// Single-row is still a single dialog, which is the overwhelming majority.
-		for (const row of rows) {
-			const ok = await promptTenderReference(frm, row, opts, rows.length > 1);
+		for (const shortfall of due) {
+			const ok = await promptTenderReference(frm, shortfall, opts, due.length > 1);
 			if (!ok) return { ok: false };   // dismissing aborts checkout
 		}
 		return { ok: true };
 	}
 
-	function promptTenderReference(frm, row, { title, label, description }, many) {
+	function promptTenderReference(frm, shortfall, { title, label, description }, many) {
 		return new Promise((resolve) => {
 			let saved = false;
-			const amount = format_currency(Math.abs(parseFloat(row.amount) || 0));
+			const amount = format_currency(shortfall.missing);
 			const dlg = new frappe.ui.Dialog({
-				title: many ? `${title} — ${amount}` : title,
+				// A later payment on a row that already has a reference: name its amount.
+				title: (many || shortfall.topUp) ? `${title} — ${amount}` : title,
 				fields: [{
 					fieldtype: 'Data', fieldname: 'txn', reqd: 1,
 					label: label,
@@ -4186,7 +4177,7 @@ frappe.provide('frappe.ui.form');
 					if (!txn) return;   // reqd guards this; double-check anyway
 					// Set by object reference (POS payment rows may be unsaved/local,
 					// so don't rely on row names) and mark dirty so savesubmit keeps it.
-					row.reference_no = txn;
+					Object.assign(shortfall.row, ffl.referenceFix(shortfall, txn));
 					frm.dirty();
 					saved = true;
 					dlg.hide();

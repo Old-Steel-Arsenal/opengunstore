@@ -55,6 +55,50 @@ def looks_like_pan(value: str) -> bool:
 	return total % 10 == 0
 
 
+def track_reference_coverage(doc, method: str | None = None) -> None:
+	"""Remember, on every payment row, how much money its reference covers.
+
+	ERPNext keeps one payment row per mode, so a second Zelle transfer (or a second
+	check) only raises that row's amount. The reference typed for the first transfer
+	is still there, so "has a reference" alone would wave the new money through.
+	``ffl_reference_amount`` records the amount the row held when its reference was
+	last typed or changed; :func:`require_tender_reference` asks for another
+	reference for anything above it.
+
+	Runs on every validate (drafts too): coverage is fixed at the save where the
+	reference changes, which is usually a draft save long before the submit.
+	Set here, never trusted from the client — an unchanged reference keeps the
+	stored figure.
+	"""
+	before = None if doc.is_new() else doc.get_doc_before_save()
+	previous = {r.name: r for r in ((before.get("payments") if before else None) or [])}
+	for row in (doc.get("payments") or []):
+		reference = (getattr(row, "reference_no", "") or "").strip()
+		if not reference:
+			row.ffl_reference_amount = 0
+			continue
+		old = previous.get(row.name)
+		if old is None or (getattr(old, "reference_no", "") or "").strip() != reference:
+			row.ffl_reference_amount = abs(flt(row.amount))
+		else:
+			row.ffl_reference_amount = flt(getattr(old, "ffl_reference_amount", 0))
+
+
+def unreferenced_amount(row) -> float:
+	"""The part of a payment row no reference covers (always >= 0, unsigned).
+
+	A row whose reference predates coverage tracking (``ffl_reference_amount`` 0)
+	counts as fully covered: nothing records what it was typed for.
+	"""
+	amount = abs(flt(getattr(row, "amount", 0)))
+	if not (getattr(row, "reference_no", "") or "").strip():
+		return amount
+	covered = flt(getattr(row, "ffl_reference_amount", 0))
+	if not covered:
+		return 0.0
+	return max(0.0, flt(amount - covered, 2))
+
+
 def require_tender_reference(doc, *, mode_of_payment: str,
 		message: Callable[[float], str], include_refunds: bool = False) -> None:
 	"""Reject a submit whose `mode_of_payment` rows carry no ``reference_no``.
@@ -71,6 +115,8 @@ def require_tender_reference(doc, *, mode_of_payment: str,
 	* **Zero rows skipped**, so an empty tender line never blocks anything.
 	* **Refund rows skipped unless ``include_refunds``** — the two callers differ
 	  here, deliberately; see each one's docstring.
+	* **A row's reference covers only what it held when typed** — a later payment
+	  added to the same row needs its own (:func:`track_reference_coverage`).
 
 	Args:
 		doc: The invoice being validated.
@@ -95,6 +141,10 @@ def require_tender_reference(doc, *, mode_of_payment: str,
 		reference = (getattr(row, "reference_no", "") or "").strip()
 		if not reference:
 			frappe.throw(message(amount))
+		missing = unreferenced_amount(row)
+		if missing:
+			# A later payment on the same row: ask for ITS reference, for its amount.
+			frappe.throw(message(missing if amount > 0 else -missing))
 		if looks_like_pan(reference):
 			frappe.throw(_(
 				"The reference on the {0} row of {1} looks like a full card "
