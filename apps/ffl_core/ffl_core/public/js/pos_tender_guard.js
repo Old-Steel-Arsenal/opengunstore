@@ -37,6 +37,8 @@
 		window.ffl.payoutProblem = api.payoutProblem;
 		window.ffl.pickupTicketState = api.pickupTicketState;
 		window.ffl.isPaidOnlineTicket = api.isPaidOnlineTicket;
+		window.ffl.referenceShortfalls = api.referenceShortfalls;
+		window.ffl.referenceFix = api.referenceFix;
 		// Reloading or leaving with a cart the server has never seen (or unsaved edits to
 		// a draft) drops it: the browser asks first. Clerks reload to see a fresh status.
 		window.addEventListener('beforeunload', function (e) {
@@ -503,6 +505,40 @@
 		return { order: order, carriesMoney: money };
 	}
 
+	// Tender rows of `mode` still owed a reference, with the amount no reference covers.
+	// Mirrors ffl_core.compliance.payment_mode (require_tender_reference +
+	// unreferenced_amount) row for row: a row the server refuses but this never asks
+	// about leaves the counter with nowhere to type it. A reference covers what the row
+	// held when it was typed (ffl_reference_amount); a second transfer only raises the
+	// amount, so the rest is asked for again. 0 = recorded before coverage was tracked.
+	function referenceShortfalls(doc, mode, includeRefunds) {
+		var out = [];
+		((doc || {}).payments || []).forEach(function (row) {
+			if (!row || row.mode_of_payment !== mode) return;
+			var amount = flt(row.amount);
+			if (!amount || (amount < 0 && !includeRefunds)) return;
+			var magnitude = Math.abs(amount);
+			var missing;
+			if (!trim(row.reference_no)) missing = magnitude;
+			else {
+				var covered = flt(row.ffl_reference_amount);
+				missing = covered ? Math.round((magnitude - covered) * 100) / 100 : 0;
+			}
+			if (missing > 0) out.push({ row: row, missing: missing, topUp: !!trim(row.reference_no) });
+		});
+		return out;
+	}
+
+	// What a reference typed for `shortfall` writes back: appended to the earlier one
+	// (each transfer keeps its own number) and covering the whole row from now on.
+	function referenceFix(shortfall, typed) {
+		var row = shortfall.row, earlier = trim(row.reference_no), txn = trim(typed);
+		return {
+			reference_no: earlier ? earlier + ', ' + txn : txn,
+			ffl_reference_amount: Math.abs(flt(row.amount)),
+		};
+	}
+
 	// The register's cart is lost on reload: an open, unsaved order holding an item.
 	function cartWouldBeLost(doc) {
 		doc = doc || {};
@@ -512,6 +548,8 @@
 	}
 
 	return {
+		referenceShortfalls: referenceShortfalls,
+		referenceFix: referenceFix,
 		cartWouldBeLost: cartWouldBeLost,
 		PAYOUT_METHODS: PAYOUT_METHODS,
 		pickupTicketState: pickupTicketState,

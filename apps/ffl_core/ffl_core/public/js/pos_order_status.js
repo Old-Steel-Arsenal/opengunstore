@@ -25,6 +25,23 @@
 	var STATUS_METHOD = 'ffl_core.api.pos_order_status.draft_order_status';
 	var DRAFT = 'Draft';
 	var CHIPS_CLASS = 'ffl-order-status';          // never ffl-4473-*: the bundle's observer selects those
+	var REF_CLASS = 'ffl-payment-ref';
+
+	// ERPNext centres a fixed 31rem card in the summary column (a wide gap beside the
+	// list on a wide screen) and lets only the item name refuse to wrap, so a long name
+	// folds the quantity and price onto two lines.
+	var SUMMARY_CSS = [
+		// Beside the list only; the summary shown after a sale completes stays centred.
+		'.point-of-sale-app:has(> .past-order-list[style*="flex"]) > .past-order-summary { align-items: flex-start; }',
+		'.point-of-sale-app > .past-order-summary > .invoice-summary-wrapper { width: 100%; max-width: 48rem; }',
+		'.past-order-summary .upper-section > .left-section { flex: 1 1 auto; min-width: 0; }',
+		'.past-order-summary .upper-section > .right-section { flex: none; }',
+		'.past-order-summary .upper-section .paid-amount { white-space: nowrap; }',
+		'.past-order-summary .item-row-data > .item-name { flex: 1 1 auto; min-width: 0; }',
+		'.past-order-summary .item-row-data > .item-qty,',
+		'.past-order-summary .item-row-data > .item-rate-disc { flex: none; white-space: nowrap; }',
+		'.past-order-summary .' + REF_CLASS + ' { font-size: var(--text-xs); font-weight: 400; color: var(--text-muted); }',
+	].join('\n');
 
 	function __(s, args) {
 		var t = (typeof window !== 'undefined' && window.__) ? window.__(s, args) : s;
@@ -207,8 +224,42 @@
 			} catch (e) { /* never break the summary */ }
 			return html;
 		};
+		// Each payment shows the reference it was recorded with (Zelle transaction,
+		// check number, approval code): the summary is where a clerk checks one was taken.
+		var stockPayment = S.prototype.get_payment_html;
+		if (typeof stockPayment === 'function') {
+			S.prototype.get_payment_html = function fflPaymentWithReference(doc, payment) {
+				var html = stockPayment.apply(this, arguments);
+				try { return withReference(html, payment, env); } catch (e) { return html; }
+			};
+		}
+		// ERPNext shows "(N% off)" whenever the rate differs from the price list rate,
+		// so a per-gun price set ABOVE the list reads "(0% off)".
+		var stockItem = S.prototype.get_item_html;
+		if (typeof stockItem === 'function') {
+			S.prototype.get_item_html = function fflItemWithoutZeroDiscount(doc, item) {
+				return Promise.resolve(stockItem.apply(this, arguments)).then(function (html) {
+					return withoutZeroDiscount(html, item);
+				});
+			};
+		}
 		S.prototype.__fflOrderStatusPatched = true;
 		return true;
+	}
+
+	var PAYMENT_LABEL = /(<div class="summary-row-wrapper payments">\s*<div>)([\s\S]*?)(<\/div>)/;
+
+	function withReference(html, payment, env) {
+		var ref = String((payment && payment.reference_no) || '').trim();
+		if (!ref || typeof html !== 'string' || !PAYMENT_LABEL.test(html)) return html;
+		return html.replace(PAYMENT_LABEL, function (_, open, label, close) {
+			return open + label + '<div class="' + REF_CLASS + '">' + env.esc(ref) + '</div>' + close;
+		});
+	}
+
+	function withoutZeroDiscount(html, item) {
+		if (typeof html !== 'string' || parseFloat((item || {}).discount_percentage)) return html;
+		return html.replace(/<span class="item-disc">[\s\S]*?<\/span>/, '');
 	}
 
 	function refreshSummary(summary, name, env) {
@@ -257,6 +308,9 @@
 		applyPastOrderListPatch: applyPastOrderListPatch,
 		applyPastOrderSummaryPatch: applyPastOrderSummaryPatch,
 		decorateSummary: decorateSummary,
+		withReference: withReference,
+		withoutZeroDiscount: withoutZeroDiscount,
+		SUMMARY_CSS: SUMMARY_CSS,
 	};
 });
 
@@ -296,6 +350,12 @@
 	function wire() {
 		if (!window.frappe || typeof frappe.provide !== 'function') return;
 		if (!window.ffl || typeof ffl.form4473State !== 'function') return;   // pos_tender_guard.js not loaded
+		if (!document.getElementById('ffl-order-summary-css')) {
+			var style = document.createElement('style');
+			style.id = 'ffl-order-summary-css';
+			style.textContent = ffl.posOrderStatus.SUMMARY_CSS;
+			document.head.appendChild(style);
+		}
 		frappe.provide('erpnext.PointOfSale');
 		Object.keys(patches).forEach(function (key) {
 			var hook = window.ffl && ffl.installClassHook;

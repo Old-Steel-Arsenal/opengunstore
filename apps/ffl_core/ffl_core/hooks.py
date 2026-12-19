@@ -507,7 +507,10 @@ doc_events = {
 			# only has a row to preserve if apply_shipping_charge already ran.
 			"ffl_core.compliance.customer_tax_exempt.enforce_customer_tax_exemption",
 			# Zelle tenders must carry their bank/app Transaction Number (reference_no),
-			# Check/Money Order tenders their check or money order number.
+			# Check/Money Order tenders their check or money order number — one for
+			# each payment: coverage is tracked first, so a second transfer on the
+			# same row asks again.
+			"ffl_core.compliance.payment_mode.track_reference_coverage",
 			"ffl_core.compliance.payment_mode.require_zelle_transaction_no",
 			"ffl_core.compliance.payment_mode.require_check_money_order_number",
 			# A merged negative trade-in ticket gives no change: ERPNext's paid - total
@@ -723,7 +726,10 @@ doc_events = {
 			"ffl_core.compliance.negative_trade_in.guard_negative_ticket",
 			"ffl_core.compliance.interstate_tax.guard_pos_exemption",
 			# Zelle tenders must carry their bank/app Transaction Number (reference_no),
-			# Check/Money Order tenders their check or money order number.
+			# Check/Money Order tenders their check or money order number — one for
+			# each payment: coverage is tracked first, so a second transfer on the
+			# same row asks again.
+			"ffl_core.compliance.payment_mode.track_reference_coverage",
 			"ffl_core.compliance.payment_mode.require_zelle_transaction_no",
 			"ffl_core.compliance.payment_mode.require_check_money_order_number",
 			# Alert (never block) when the register's open shift belongs to another

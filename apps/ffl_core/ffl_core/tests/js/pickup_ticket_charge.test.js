@@ -88,6 +88,9 @@ function harness(doc, opts = {}) {
 			cardCharges,
 			negativeTicketState: kernel.negativeTicketState,
 			installClassHook: kernel.installClassHook,
+			// Loaded with the kernel's other window.ffl exports (pos_tender_guard.js precedes the bundle).
+			referenceShortfalls: kernel.referenceShortfalls,
+			referenceFix: kernel.referenceFix,
 			// ffl.switches (fflIntegrationSwitches, earlier in the bundle) with every key absent from boot.
 			switches: {
 				cardMop: () => 'Credit Card', cardProcessorLabel: () => 'card processor', cardProcessorEnabled: () => true,

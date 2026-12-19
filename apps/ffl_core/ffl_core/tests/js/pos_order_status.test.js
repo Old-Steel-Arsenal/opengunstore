@@ -303,3 +303,32 @@ test('summary: an answer for an order no longer open, a submitted sale or a retu
 		assert.strictEqual(e.deferred.length, 0);
 	}
 });
+
+test('summary: a payment shows its reference, escaped', () => {
+	const html = '<div class="summary-row-wrapper payments">\n\t<div>Zelle</div>\n\t<div>$ 10.00</div>\n</div>';
+	const esc = (s) => String(s).replace(/</g, '&lt;');
+	assert.match(status.withReference(html, { reference_no: '317<89' }, { esc }),
+		/<div>Zelle<div class="ffl-payment-ref">317&lt;89<\/div><\/div>/);
+	assert.strictEqual(status.withReference(html, { reference_no: ' ' }, { esc }), html);
+	assert.strictEqual(status.withReference('<div>other</div>', { reference_no: 'X' }, { esc }), '<div>other</div>');
+});
+
+test('summary: "(0% off)" is dropped, a real discount stays', () => {
+	const html = '<div class="item-rate-disc"><span class="item-disc">(0% off)</span><div class="item-rate">$ 1,450.00</div></div>';
+	assert.strictEqual(status.withoutZeroDiscount(html, { discount_percentage: 0 }),
+		'<div class="item-rate-disc"><div class="item-rate">$ 1,450.00</div></div>');
+	assert.strictEqual(status.withoutZeroDiscount(html, { discount_percentage: 10 }), html);
+});
+
+test('summary patch wraps payment and item rows, keeping the stock async contract', async () => {
+	const env = fakeEnv([], {});
+	const S = class {
+		get_upper_section_html() { return ''; }
+		get_payment_html() { return '<div class="summary-row-wrapper payments"><div>Zelle</div><div>$1</div></div>'; }
+		async get_item_html() { return '<span class="item-disc">(0% off)</span>'; }
+	};
+	status.applyPastOrderSummaryPatch(S, env);
+	const s = new S();
+	assert.match(s.get_payment_html({}, { reference_no: 'R1' }), /ffl-payment-ref">R1</);
+	assert.strictEqual(await s.get_item_html({}, { discount_percentage: 0 }), '');
+});

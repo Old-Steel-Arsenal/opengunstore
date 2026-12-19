@@ -337,7 +337,10 @@ def _merge(names: list[str]) -> dict:
 	kept.save()
 	for path in frappe.get_hooks("pos_ticket_merged"):
 		frappe.get_attr(path)(kept.name)
-	stamps = {"ffl_payment_held": 1 if held else 0}
+	# ERPNext sets a POS Invoice's outstanding only at submit; a draft's is the register's figure
+	# from its last edit. The merged total and tender are new, so the balance is too.
+	kept.set_outstanding_amount()
+	stamps = {"ffl_payment_held": 1 if held else 0, "outstanding_amount": kept.outstanding_amount}
 	if pending:
 		stamps.update({f: pending.get(f) or "" for f in _4473_FIELDS})
 	# Straight to the row: protect_webhook_4473_fields and the money guards own these on a save.
