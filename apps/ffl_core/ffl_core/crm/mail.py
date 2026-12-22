@@ -1565,7 +1565,9 @@ def send_crm_mail_now(doc, method=None):
 		comm = frappe.db.get_value("Communication", doc.communication, ["sent_or_received", "reference_doctype"], as_dict=True)
 		if not comm or comm.sent_or_received != "Sent" or comm.reference_doctype not in OWNER_FIELD:
 			return
-		enqueue(send_queued_crm_mail, "short", enqueue_after_commit=True, job_id=f"send_crm_mail|{doc.name}",
+		# By name: a function is pickled as its module, which the worker would import before it has a site, and Frappe's
+		# connected_app (imported here) reads the site's config as it loads. The job then fails before it starts.
+		enqueue("ffl_core.crm.mail.send_queued_crm_mail", "short", enqueue_after_commit=True, job_id=f"send_crm_mail|{doc.name}",
 			deduplicate=True, name=doc.name)
 	except Exception:
 		frappe.log_error(title=f"[{TITLE}] CRM mail not queued for sending: {doc.get('name')}", message=frappe.get_traceback())

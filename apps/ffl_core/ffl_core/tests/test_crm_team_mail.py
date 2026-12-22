@@ -8,6 +8,8 @@ are mapped onto a savepoint inside the test transaction (docs/testing.md: no rea
 """
 from __future__ import annotations
 
+import subprocess
+import sys
 from email.message import EmailMessage
 from email.utils import format_datetime
 from unittest.mock import PropertyMock, patch
@@ -653,9 +655,24 @@ class TestSendCrmMailNow(TeamMailCase):
 	def test_crm_mail_is_queued_for_sending_after_commit(self):
 		queue = self._queue_of(self._send())
 		self.assertTrue(queue)
-		self.enqueue.assert_called_once_with(mail.send_queued_crm_mail, "short", enqueue_after_commit=True,
+		self.enqueue.assert_called_once_with("ffl_core.crm.mail.send_queued_crm_mail", "short", enqueue_after_commit=True,
 			job_id=f"send_crm_mail|{queue}", deduplicate=True, name=queue)
 		self.assertEqual(frappe.db.get_value("Email Queue", queue, "status"), "Not Sent", "sent by the job, not here")
+
+	def test_a_worker_can_load_the_job_before_it_has_a_site(self):
+		"""The job as it lands in Redis, read back in a new process with no site, which is how a worker takes it."""
+		from frappe.utils import background_jobs
+
+		self._send()
+		call = self.enqueue.call_args
+		job = background_jobs.enqueue(*call.args, **{**call.kwargs, "enqueue_after_commit": False, "deduplicate": False})
+		self.addCleanup(job.delete)
+		read = ("import sys; from redis import Redis; from rq.job import Job; "
+			"print(Job.fetch(sys.argv[2], connection=Redis.from_url(sys.argv[1])).kwargs['method'])")
+		out = subprocess.run([sys.executable, "-c", read, frappe.conf.redis_queue, job.id], capture_output=True, text=True,
+			timeout=60)
+		self.assertEqual(out.returncode, 0, out.stderr[-1500:])
+		self.assertIs(frappe.get_attr(out.stdout.strip()), mail.send_queued_crm_mail)
 
 	def test_other_mail_keeps_the_flush(self):
 		# Not on a CRM record, a scheduled mail, a received mail, and a row with no Communication.
