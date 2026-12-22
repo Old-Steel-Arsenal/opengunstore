@@ -54,6 +54,10 @@ credentials/
 # Docker volumes
 volumes/
 
+# The new CRM pages, built from apps/ffl_core/crm_ui (make crm-ui)
+apps/ffl_core/ffl_core/public/crm_ui/
+apps/ffl_core/crm_ui/*.d.ts
+
 # Frappe build artifacts
 **/__pycache__/
 **/*.pyc

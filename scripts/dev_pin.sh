@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Move this bench to the framework deploy/prod/frappe-refs.env pins: frappe, erpnext, hrms and crm
-# checked out at their pinned tags, reinstalled, the dev site migrated, CRM's front end built.
+# checked out at their pinned tags, reinstalled, the dev site migrated, CRM's front end and ours
+# (apps/ffl_core/crm_ui) built.
 # Runs inside the frappe container (make dev-pin); make test refuses a bench off the pins
 # (scripts/ci/run_guard.py). Usage: dev_pin.sh <site>
 set -euo pipefail
@@ -26,4 +27,5 @@ done
 ./env/bin/pip install -q -e apps/frappe -e apps/erpnext -e apps/hrms -e apps/crm
 bench --site "$site" migrate
 bench build --app crm
+(cd /workspace/apps/ffl_core/crm_ui && yarn install --frozen-lockfile && yarn build)
 bench version | grep -E '^(frappe|erpnext|hrms|crm) '

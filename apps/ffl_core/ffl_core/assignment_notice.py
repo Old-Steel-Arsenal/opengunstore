@@ -139,13 +139,16 @@ def _reference(doctype: str | None, name: str | None) -> str | None:
 def _crm_url(doctype: str | None, name: str | None) -> str | None:
 	"""Where a CRM record's conversation opens in CRM (its Emails tab, scrolled to the newest mail), not
 	its desk form; None for anything else. A converted lead opens as its deal, where the customer's replies
-	now land; a CRM task or note as the lead or deal it is on (a task on none: CRM's Tasks page)."""
+	now land; a CRM task or note as the lead or deal it is on (a task on none: CRM's Tasks page). The address
+	opens it in the CRM its reader uses (``crm.version.link``)."""
+	from ffl_core.crm.interface import crm_link
+
 	if doctype in ("CRM Task", "FCRM Note"):
 		ref = frappe.db.get_value(doctype, name, ["reference_doctype", "reference_docname"], as_dict=True)
 		if ref and ref.reference_doctype in ("CRM Lead", "CRM Deal") and ref.reference_docname:
 			doctype, name = ref.reference_doctype, ref.reference_docname
 		elif doctype == "CRM Task" and ref:
-			return "/crm/tasks"
+			return crm_link("/crm/tasks")
 		else:
 			return None
 	if doctype == "CRM Lead":
@@ -153,7 +156,7 @@ def _crm_url(doctype: str | None, name: str | None) -> str | None:
 		if deal:
 			doctype, name = "CRM Deal", deal
 	page = {"CRM Lead": "/crm/leads/", "CRM Deal": "/crm/deals/"}.get(doctype)
-	return f"{page}{quote(name, safe='')}#emails" if page else None
+	return crm_link(f"{page}{quote(name, safe='')}#emails") if page else None
 
 
 @frappe.whitelist()
@@ -167,7 +170,7 @@ def crm_url(doctype: str, name: str) -> str | None:
 	    name: the record.
 
 	Returns:
-	    The CRM page path, such as "/crm/deals/<name>#emails", or None.
+	    The page to open, such as "/open-crm/deals/<name>#emails", or None.
 	"""
 	from ffl_core.roles import CRM_ROLES
 

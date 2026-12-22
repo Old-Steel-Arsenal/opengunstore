@@ -182,7 +182,7 @@ class Pending(AssignmentNoticeCase):
 		rows = an._rows([frappe._dict(name="t", assigned_by=BOSS, reference_type=dt, reference_name=dn)
 			for dt, dn in (("CRM Lead", lead.name), ("CRM Deal", deal), ("CRM Lead", other.name))])
 		self.assertEqual([r["url"] for r in rows],
-			[f"/crm/leads/{lead.name}#emails", f"/crm/deals/{deal}#emails", f"/crm/deals/{deal}#emails"],
+			[f"/open-crm/leads/{lead.name}#emails", f"/open-crm/deals/{deal}#emails", f"/open-crm/deals/{deal}#emails"],
 			"a converted lead opens as its deal")
 
 	def test_a_crm_task_opens_its_conversation_and_desk_forms_go_to_crm(self):
@@ -191,9 +191,9 @@ class Pending(AssignmentNoticeCase):
 		on_deal = frappe.get_doc({"doctype": "CRM Task", "title": "Call back", "reference_doctype": "CRM Deal",
 			"reference_docname": deal}).insert(ignore_permissions=True).name
 		alone = frappe.get_doc({"doctype": "CRM Task", "title": "Order sleeves"}).insert(ignore_permissions=True).name
-		self.assertEqual(an.crm_url("CRM Task", on_deal), f"/crm/deals/{deal}#emails")
-		self.assertEqual(an.crm_url("CRM Task", alone), "/crm/tasks")
-		self.assertEqual(an.crm_url("CRM Lead", other.name), f"/crm/deals/{deal}#emails")
+		self.assertEqual(an.crm_url("CRM Task", on_deal), f"/open-crm/deals/{deal}#emails")
+		self.assertEqual(an.crm_url("CRM Task", alone), "/open-crm/tasks")
+		self.assertEqual(an.crm_url("CRM Lead", other.name), f"/open-crm/deals/{deal}#emails")
 		self.assertIsNone(an.crm_url("Note", _note()))
 		self.assertIsNone(_as(OTHER, lambda: an.crm_url("CRM Deal", deal)), "only what you can read")
 		from ffl_core import hooks as h

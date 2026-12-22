@@ -343,6 +343,21 @@ def _ffl_status(customer: str) -> dict:
 		"expired": not expiry or getdate(expiry) < getdate(nowdate())}
 
 
+def about(customer: str) -> dict:
+	"""What the store knows of *customer*, on any page: :func:`customer_summary` without a deal's own holds."""
+	return {
+		"customer": customer,
+		"customer_name": frappe.db.get_value("Customer", customer, "customer_name"),
+		"flags": _safe_flags(customer),
+		"ffl": _ffl_status(customer),
+		"orders": _recent_orders(customer),
+		"open_orders": _open_orders(customer),
+		"web_orders": _web_orders(customer),
+		"lifetime_spend": _lifetime_spend(customer),
+		"marketing": marketing_customers.card(customer),
+	}
+
+
 def customer_summary(deal) -> dict:
 	"""The Deal page's customer card.
 
@@ -359,18 +374,7 @@ def customer_summary(deal) -> dict:
 
 		matches = find_matches(deal)
 		return {"customer": None, "matches": matches, "html": _no_customer_html(matches, is_sell_request(deal))}
-	summary = {
-		"customer": customer,
-		"customer_name": frappe.db.get_value("Customer", customer, "customer_name"),
-		"flags": _safe_flags(customer),
-		"ffl": _ffl_status(customer),
-		"orders": _recent_orders(customer),
-		"open_orders": _open_orders(customer),
-		"web_orders": _web_orders(customer),
-		"lifetime_spend": _lifetime_spend(customer),
-		"holds": card_lines(deal.name),
-		"marketing": marketing_customers.card(customer),
-	}
+	summary = {**about(customer), "holds": card_lines(deal.name)}
 	summary["html"] = _card_html(summary)
 	return summary
 

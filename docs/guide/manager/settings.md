@@ -99,9 +99,9 @@ Staff sign in with their own account, and the assistant can do only what their r
 
 ## Lead Mail Settings
 
-These settings decide which mail from the store's mailboxes goes into CRM. Each mail goes in once, on the customer's deal or lead.
+These settings decide which store mail goes into CRM. Each goes in once, on the deal or lead.
 
-**Team addresses** lists the shared addresses customers write to, such as sales@ or info@. Mail to one of them from someone new becomes a lead. Mail to a staff member's own address goes in only from a customer or a known lead. System Manager only.
+**Team addresses** lists the shared addresses customers write to, such as sales@. Mail to one of them from someone new becomes a lead. Mail to a staff member's own address goes in only from a customer or a known lead. System Manager only.
 
 The AI extension, when on, checks mail from someone new first: only a customer inquiry becomes an ordinary lead. The rest goes to [other mail](other-mail.md).
 
@@ -117,6 +117,8 @@ If a team address is a Google Group, set its **Post replies to** to **Sender cho
 **Reply-To for staff mail** is one of the team addresses. Mail staff send from their own mailbox asks the customer to reply there, so the conversation stays with the team. Mail answered from a **Mailbox** address goes out from that address.
 
 **Blocked sender domains** and **Our own domains** take one domain per line. Team mail from them goes to [other mail](other-mail.md). A staff member's own mailbox leaves it out.
+
+**New CRM**: see [The new CRM](../orders/new-crm.md).
 
 **Link deals to POS orders** puts the **Open order** and **Add want** buttons and the **Customer** section on a CRM deal, and writes each deal's invoices back to it. **Hold guns for deals** adds **Hold gun**. Both start off. See [Open an order from a CRM deal](../orders/open-an-order-from-a-deal.md) and [Hold a gun for a deal](../orders/hold-a-gun-for-a-deal.md).
 

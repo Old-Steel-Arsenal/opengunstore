@@ -159,6 +159,7 @@ nav:
       - Orders and shipping:
           - guide/orders/index.md
           - Build an order and its splits: guide/orders/build-an-order.md
+          - The new CRM: guide/orders/new-crm.md
           - Open an order from a CRM deal: guide/orders/open-an-order-from-a-deal.md
           - Hold a gun for a deal: guide/orders/hold-a-gun-for-a-deal.md
           - Answer a customer with a drafted reply: guide/orders/draft-a-reply.md

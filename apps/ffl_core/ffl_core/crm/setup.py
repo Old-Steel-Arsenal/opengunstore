@@ -27,7 +27,7 @@ import json
 import frappe
 from frappe.utils import cint
 
-from ffl_core.crm import TITLE, installed, pos_link_on, team
+from ffl_core.crm import TITLE, installed, pos_link_on, team, version
 from ffl_core.crm.customer import CARD_FIELD
 from ffl_core.crm.deal import SERIAL_FIELD
 from ffl_core.crm.deals import DEAL, DONE, DONE_TYPE, STATUS
@@ -1220,6 +1220,7 @@ def ensure(backfill: bool = True) -> dict:
 		_as_administrator(notes.place)
 		_as_administrator(my_note.place)
 		_as_administrator(team.apply)
+		_as_administrator(version.ensure_menu_item)
 		if backfill:
 			enqueue_backfill()
 	except Exception:

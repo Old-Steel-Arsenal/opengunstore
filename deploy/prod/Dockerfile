@@ -72,12 +72,15 @@ RUN cd /home/frappe/frappe-bench && \
   printf 'ffl_core\nffl_integrations\nffl_woo_sync\n' >> sites/apps.txt && \
   bench build && \
   test -f apps/crm/crm/www/crm.html && \
+  (cd apps/ffl_core/crm_ui && yarn install --frozen-lockfile && yarn build) && \
+  test -f apps/ffl_core/ffl_core/public/crm_ui/.vite/manifest.json && \
   echo "{}" > sites/common_site_config.json && \
   find apps -mindepth 1 -path "*/.git" -prune -exec rm -rf {} + && \
-  rm -rf apps/crm/node_modules apps/crm/frontend/node_modules
+  rm -rf apps/crm/node_modules apps/crm/frontend/node_modules apps/ffl_core/crm_ui/node_modules
 # ^ The CRM front end is built (www/crm.html: the /crm page, written by that build); its ~550 MB of node modules are
 #   only needed to rebuild it, which a running container never does (ext-replay builds extensions
-#   only, `bench build --app <id>`).
+#   only, `bench build --app <id>`). Same for the store's own CRM pages (/conversations): bench build does not know
+#   apps/ffl_core/crm_ui, so Vite writes them into ffl_core's public folder here.
 
 # ---- backend: lean runtime (also serves frontend/websocket/workers) ----
 FROM frappe/base:${FRAPPE_BRANCH} AS backend

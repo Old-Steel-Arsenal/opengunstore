@@ -46,7 +46,7 @@ import frappe
 from frappe import _
 from frappe.utils import add_to_date, date_diff, escape_html, formatdate, get_datetime, get_fullname, get_url, getdate, now_datetime, nowdate, parse_addr, validate_email_address
 
-from ffl_core.crm import TITLE, installed, memory, sensitive, team
+from ffl_core.crm import TITLE, installed, memory, sensitive, team, version
 from ffl_core.crm.deals import DEAL, STATUS as DEAL_STATUS, person_name
 from ffl_core.crm.mail import LEAD, OTHER_MAIL, OWNER_FIELD, _store_address, is_automated
 from ffl_core.utils import single_flag, single_raw
@@ -294,7 +294,7 @@ def table(rows: list[dict]) -> str:
 	body = []
 	for r in rows:
 		body.append("<tr>" + "".join((
-			_cell(f'<a href="{escape_html(get_url(r["link"]))}">{escape_html(r["customer"])}</a><br>{escape_html(r["name"])}'),
+			_cell(f'<a href="{escape_html(get_url(version.link(r["link"])))}">{escape_html(r["customer"])}</a><br>{escape_html(r["name"])}'),
 			_cell(escape_html(get_fullname(r["owner"]) if r["owner"] else "")),
 			_cell(escape_html(r["subject"])),
 			_cell(escape_html(formatdate(r["received"]) if r["received"] else "")),
@@ -314,7 +314,7 @@ def _list(title: str, head: tuple, lines: list[tuple]) -> str:
 
 
 def _link(path: str, text: str) -> str:
-	return f'<a href="{escape_html(get_url(path))}">{escape_html(text)}</a>'
+	return f'<a href="{escape_html(get_url(version.link(path)))}">{escape_html(text)}</a>'
 
 
 def message(rows: list[dict], assigned: list[dict], due: list[dict]) -> str:
