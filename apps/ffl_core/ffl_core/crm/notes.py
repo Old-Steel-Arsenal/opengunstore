@@ -101,7 +101,8 @@ def card(doc) -> dict:
 
 
 def add(doc, text: str) -> dict:
-	"""A new note on *doc* from the card's box; the card as it is now."""
+	"""A new note on *doc* from the card's box; the card as it is now. The caller has checked that the user may
+	change *doc* (``api.crm.notes_add``)."""
 	text = (text or "").strip()
 	if not text:
 		frappe.throw(_("Write a note first."), title=_("Not added"))
@@ -112,7 +113,9 @@ def add(doc, text: str) -> dict:
 	title = first if len(first) <= TITLE_LIMIT else first[:TITLE_LIMIT - 1].rstrip() + "…"
 	content = "".join(f"<p>{escape_html(line)}</p>" for line in text.splitlines()) or "<p></p>"
 	frappe.get_doc({"doctype": NOTE, "title": title, "content": content,
-		"reference_doctype": doc.doctype, "reference_docname": doc.name}).insert()
+		# Not under the user's own rights: from CRM 16.10 a note goes only under a record the user owns or is assigned,
+		# and an employee a conversation was taken over from still has it open (shared with them, to change too).
+		"reference_doctype": doc.doctype, "reference_docname": doc.name}).insert(ignore_permissions=True)
 	return card(doc)
 
 

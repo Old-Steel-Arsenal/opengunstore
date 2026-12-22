@@ -60,6 +60,21 @@ class TestNotesCard(CRMTestCase):
 		self.assertIn("second line", note.content)
 		self.assertIn("second line", card["html"])
 
+	def test_whoever_may_change_the_record_may_add_a_note(self):
+		"""The conversation went to someone else and stayed shared with its last owner: CRM 16.10 files a note only
+		under a record its writer owns or is assigned, and would refuse theirs."""
+		deal = M._deal()
+		user(CLERK, "Sales User")
+		frappe.db.set_value("CRM Deal", deal.name, "deal_owner", "Administrator")
+		frappe.db.delete("ToDo", {"reference_type": "CRM Deal", "reference_name": deal.name})
+		frappe.share.add_docshare("CRM Deal", deal.name, CLERK, read=1, write=1, flags={"ignore_share_permission": 1})
+		frappe.set_user(CLERK)
+		try:
+			self.assertIn("he will call back", api.notes_add("CRM Deal", deal.name, "he will call back")["html"])
+		finally:
+			frappe.set_user("Administrator")
+		self.assertEqual(frappe.db.get_value(notes.NOTE, {"reference_docname": deal.name}, "owner"), CLERK)
+
 	def test_an_empty_or_too_long_note_is_refused(self):
 		with self.assertRaises(frappe.ValidationError):
 			notes.add(M._deal(), "   ")
