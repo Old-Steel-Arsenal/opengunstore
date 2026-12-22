@@ -82,5 +82,13 @@ def record_unshared(doc, method=None) -> None:
 
 
 def _unshare(doctype: str, names: list, **users) -> None:
-	if names:
-		frappe.db.delete("DocShare", {"share_doctype": doctype, "share_name": ("in", [str(n) for n in names]), **users})
+	"""Drop the shares on these rows. An assignee keeps theirs: Frappe gave it with the assignment, and it may be all they have."""
+	if not names:
+		return
+	names = [str(n) for n in names]
+	assigned = set(frappe.get_all("ToDo", filters={"reference_type": doctype, "reference_name": ("in", names),
+		"status": "Open"}, fields=["reference_name", "allocated_to"], as_list=True))
+	for share in frappe.get_all("DocShare", filters={"share_doctype": doctype, "share_name": ("in", names), **users},
+			fields=["name", "share_name", "user"]):
+		if (share.share_name, share.user) not in assigned:
+			frappe.db.delete("DocShare", {"name": share.name})

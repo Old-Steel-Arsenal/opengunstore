@@ -129,6 +129,19 @@ class TestFiledOnASharedRecord(CRMTestCase):
 		frappe.delete_doc("DocShare", frappe.db.get_value("DocShare", {"share_doctype": DEAL, "share_name": deal, "everyone": 1}))
 		self.assertFalse(frappe.has_permission(NOTE, "read", doc=note.name, user=CLERK))
 
+	def test_an_assignee_keeps_a_task_that_is_moved(self):
+		from frappe.desk.form.assign_to import add
+
+		frappe.set_user("Administrator")
+		user(OTHER, "Stock User")   # no CRM role: the share Frappe gives with the assignment is all they have
+		task = self._new(TASK, M._deal().name).insert()
+		add({"assign_to": [OTHER], "doctype": TASK, "name": task.name})
+		self.assertTrue(frappe.has_permission(TASK, "read", doc=task.name, user=OTHER))
+		task = frappe.get_doc(TASK, task.name)
+		task.reference_docname = M._deal().name
+		task.save()
+		self.assertTrue(frappe.has_permission(TASK, "read", doc=task.name, user=OTHER))
+
 	def test_a_failed_save_does_not_leave_the_way_open(self):
 		closed, shared = self._deal(), self._deal("write")
 		note = self._new(NOTE, shared, title="")
