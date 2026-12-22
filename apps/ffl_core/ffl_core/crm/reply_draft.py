@@ -546,7 +546,9 @@ def draft(doctype: str, name: str, quote_text: str = "", points: str = "") -> di
 	doc = record(doctype, name, "write")
 	if not ready():
 		frappe.throw(_(FAILED), title=_("No draft"))
-	points = str(points or "").strip()[:POINTS_LIMIT]
+	points = str(points or "").strip()
+	if len(points) > POINTS_LIMIT:   # never cut: the draft takes the place of what they were typed as
+		frappe.throw(_("Keep it under {0} characters.").format(f"{POINTS_LIMIT:,}"), title=_("No draft"))
 	prepared = prepare(doc, str(quote_text or "")[:QUOTE_LIMIT])
 	written = None
 	if points:
@@ -564,16 +566,16 @@ def draft(doctype: str, name: str, quote_text: str = "", points: str = "") -> di
 
 
 def buttons(doctype: str, name: str) -> dict:
-	"""{"ready", "insert_price", "draft_ready", "polish"}: which of Draft reply, Insert price and Fix grammar
-	(``crm.reply_polish``) the page shows, and whether Draft reply has a draft waiting
-	(``crm.arrival_draft.ready_for``)."""
+	"""{"ready", "insert_price", "draft_ready", "asked", "polish"}: which of Draft reply, Insert price and Fix
+	grammar (``crm.reply_polish``) the page shows, whether Draft reply has a draft waiting and what the customer
+	asked (``crm.arrival_draft.waiting``)."""
 	from ffl_core.crm import arrival_draft, pos_link_on, reply_polish
 
 	doc = record(doctype, name, "read")
 	polish = reply_polish.ready() and bool(frappe.has_permission(doctype, "write", doc=doc))
 	if doctype == DEAL and cint(doc.get(sell_requests.SELL)):
 		# a gun offered to the store: nothing to sell, but a reply to fix all the same
-		return {"ready": False, "insert_price": False, "draft_ready": False, "polish": polish}
+		return {"ready": False, "insert_price": False, "draft_ready": False, "asked": [], "polish": polish}
 	shown = ready()
-	return {"ready": shown, "insert_price": pos_link_on(), "draft_ready": shown and arrival_draft.ready_for(doc),
-		"polish": polish}
+	waiting = arrival_draft.waiting(doc) if shown else {"draft_ready": False, "asked": []}
+	return {"ready": shown, "insert_price": pos_link_on(), **waiting, "polish": polish}

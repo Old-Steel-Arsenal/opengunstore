@@ -23,6 +23,7 @@ Quotation "to" option, CRM's Create Quotation script) are called directly.
 from __future__ import annotations
 
 import json
+import os
 
 import frappe
 from frappe.utils import cint
@@ -375,7 +376,11 @@ DEAL_SCRIPT_JS = deal_script_js(False)
 # composer calls. docs/versions.md lists what a CRM upgrade must check.
 LEAD_SCRIPT = "OpenGunstore: Lead"
 DEAL_REPLY_SCRIPT = "OpenGunstore: Deal reply"
-_REPLY_SCRIPT_TEMPLATE = """class %(cls)s {
+# The draft takes the place of what is typed above the quote (draft_text.js, shared with the store's own CRM pages).
+with open(os.path.join(os.path.dirname(__file__), "draft_text.js"), encoding="utf-8") as _f:
+	_DRAFT_TEXT_JS = _f.read().replace("\nexport ", "\n")
+_REPLY_SCRIPT_TEMPLATE = """%(draft_text)s
+class %(cls)s {
 	onLoad() {
 		if (this.doc.__newDocument) return
 		// This page at once: until its answer comes, the composer shows none of the buttons.
@@ -603,6 +608,7 @@ _REPLY_SCRIPT_TEMPLATE = """class %(cls)s {
 		this.fflDraftOn = !!shown.ready
 		this.fflPriceOn = !!shown.insert_price
 		this.fflDraftReady = !!shown.draft_ready   // one written when the mail arrived: Write with the box empty takes it
+		this.fflAsked = shown.asked || []
 		this.fflPolishOn = !!shown.polish
 		// Insert price stays at the top of the page; Draft reply sits in the composer.
 		const at = this.actions.findIndex((a) => a.fflPrice)
@@ -661,29 +667,67 @@ _REPLY_SCRIPT_TEMPLATE = """class %(cls)s {
 		return !!(editor && "class" in (editor.schema.nodes.paragraph?.spec?.attrs || {}))
 	}
 	async fflAskPoints() {
-		try {
-			await this.fflRefreshShown()   // a draft that arrived, or one that no longer holds, since the page opened
-		} catch (e) {
-			// asked with what the page has
-		}
+		// A draft that arrived, or one that no longer holds, since the page opened; else asked with what the page has.
+		const [signature] = await Promise.all([this.fflSignature(), this.fflRefreshShown().catch(() => {})])
+		const editor = this.fflComposer()
+		const seen = editor ? draftTyped(this.fflAbove(editor, signature)) : ""
+		const fields = [{ fieldname: "points", fieldtype: "Small Text", label: "" }]
+		if (this.fflAsked?.length) fields.unshift({ fieldname: "ffl_asked", fieldtype: "HTML",
+			options: "<div class='text-sm text-ink-gray-5'>" + this.fflEsc(__("Customer asked")) + "</div>"
+				+ "<ul class='text-base text-ink-gray-7' style='list-style:disc;padding-left:20px;margin-top:4px'>"
+				+ this.fflAsked.map((q) => "<li>" + this.fflEsc(q) + "</li>").join("") + "</ul>" })
+		this.fflAskNo = (this.fflAskNo || 0) + 1
 		formDialog({
 			title: __("Draft reply"),
-			fields: [{ fieldname: "points", fieldtype: "Small Text", label: "" }],
+			fields,
+			defaults: { points: draftPoints(seen, this.fflLastDraft(seen)) },
 			submitLabel: __("Write"),
+			onCancel: () => { this.fflAskNo++ },   // a draft still being written is dropped
 			onSubmit: async (data) => {
 				const points = (data.points || "").trim()
 				if (!points && !this.fflDraftReady) throw new Error(__("Write what you want to say."))
 				try {
-					await this.fflDraftReply(points)
+					await this.fflDraftReply(points, seen, signature)
 				} catch (e) {
 					throw new Error(this.fflMessage(e))
 				}
 			},
 		})
 	}
-	async fflDraftReply(points) {
+	fflAbove(editor, signature) {
+		return draftBlocks(editor.state.doc, this.fflQuoteAt(editor)?.pos ?? editor.state.doc.content.size, signature)
+	}
+	async fflSignature() {
+		// The text of what CRM's composer signs with.
+		try {
+			const html = (await call("crm.api.get_user_signature")) || ""
+			return new DOMParser().parseFromString(html, "text/html").body.textContent
+		} catch (e) {
+			return ""
+		}
+	}
+	fflLastDraft(seen) {
+		// The last draft put in this record's composer, whose text CRM keeps in this browser too. Gone once the
+		// composer is empty.
+		const key = "ffl-last-draft:%(dt)s:" + this.doc.name
+		try {
+			if (!seen) window.localStorage.removeItem(key)
+			return JSON.parse(window.localStorage.getItem(key))
+		} catch (e) {
+			return null
+		}
+	}
+	fflKeepLastDraft(draft) {
+		try {
+			window.localStorage.setItem("ffl-last-draft:%(dt)s:" + this.doc.name, JSON.stringify(draft))
+		} catch (e) {
+			// no room or not allowed: the next Draft reply starts from what is typed
+		}
+	}
+	async fflDraftReply(points, seen, signature) {
 		if (this.fflDrafting) throw new Error(__("Already drafting."))
 		this.fflDrafting = true
+		const asked = this.fflAskNo
 		try {
 			const open = this.fflComposer()
 			const quote = open && this.fflQuoteAt(open)
@@ -691,13 +735,16 @@ _REPLY_SCRIPT_TEMPLATE = """class %(cls)s {
 				doctype: "%(dt)s", name: this.doc.name, composer: open ? 1 : 0, points,
 				quote_text: quote ? quote.text.replace(/\\s+/g, " ").trim().slice(0, 1000) : "",
 			})
+			if (asked !== this.fflAskNo) return
 			// A mail needs its own To, subject and thread: CRM's Reply on it sets them in the composer.
 			const placed = draft.native_ok || (draft.in_reply_to && await this.fflOpenReply(draft.in_reply_to))
 			const editor = placed && await this.fflWaitComposer()
 			if (editor) {
 				const at = this.fflQuoteAt(editor)
-				const pos = at ? at.pos : editor.state.doc.content.size
-				editor.chain().insertContentAt(pos, draft.content_html).setTextSelection(pos + 1).focus().scrollIntoView().run()
+				const end = at ? at.pos : editor.state.doc.content.size
+				draftPlace(editor, end, this.fflAbove(editor, signature), draft.content_html, seen)
+					.setTextSelection(1).focus().scrollIntoView().run()
+				this.fflKeepLastDraft({ text: draftTyped(this.fflAbove(editor, signature)), points })
 				if (draft.handoff) toast.error(__("Needs a person: {0}", [draft.handoff]), { duration: Infinity })
 				else toast.success(__("Draft added."))
 			} else {
@@ -885,7 +932,7 @@ _REPLY_SCRIPT_TEMPLATE = """class %(cls)s {
 def reply_script_js(doctype: str) -> str:
 	"""The Draft reply / Insert price script of the Lead or Deal page, with its Memory card and the card's
 	Edit memory / Update memory / Clear memory in the "..." menu (crm/memory.py)."""
-	return _REPLY_SCRIPT_TEMPLATE % {"cls": doctype.replace(" ", ""), "dt": doctype, "card": memory.CARD_FIELD,
+	return _REPLY_SCRIPT_TEMPLATE % {"draft_text": _DRAFT_TEXT_JS, "cls": doctype.replace(" ", ""), "dt": doctype, "card": memory.CARD_FIELD,
 		"matches": matches.CARD_FIELD, "notes": notes.CARD_FIELD, "my_note": my_note.CARD_FIELD}
 
 
@@ -1072,6 +1119,10 @@ DRAFT_FIELDS = [{"read_only": 1, "hidden": 1, "no_copy": 1, "permlevel": 1, **fi
 	"fieldname": arrival_draft.PRINT,
 	"fieldtype": "Long Text",
 	"label": "Draft fingerprint",
+}, {
+	"fieldname": arrival_draft.POINTS,
+	"fieldtype": "Long Text",
+	"label": "Customer asked",
 })]
 
 # The side panel's Matches card: hidden until the page script has something to show (crm.matches.card).

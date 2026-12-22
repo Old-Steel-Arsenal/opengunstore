@@ -11,6 +11,7 @@ import ScheduleSend from './ScheduleSend.vue'
 import { attempt, boot, call, crm, fail, me, upload } from '../api.js'
 import { addresses, reSubject, storeTime, textToHtml, timeLabel } from '../format.js'
 import { clean, quoteOf, quotedText } from '../mail.js'
+import { draftBlocks, draftPlace, draftPoints, draftTyped, isMedia } from '../../../ffl_core/crm/draft_text.js'
 
 // Mounted once per record (the page is keyed by its address). What is being written is kept in this browser until sent or discarded.
 const props = defineProps({ conversation: Object })
@@ -50,7 +51,6 @@ function quote() {
   return found
 }
 const quoteAt = () => quote()?.pos ?? editor().state.doc.content.size
-const isMedia = (node) => /image|video|table|iframe/i.test(node.type.name)
 // Whether there is anything of the writer's own from *start* to *end*
 function holds(start, end) {
   const { doc } = editor().state
@@ -105,7 +105,7 @@ async function ensureOpen() {
   await show()
   editor().commands.focus('start')
 }
-const snapshot = () => ({ from: from.value, to: to.value, cc: cc.value, bcc: bcc.value, subject: subject.value, html: html.value, attachments: attachments.value, inReplyTo: inReplyTo.value, answeredText: answeredText.value })
+const snapshot = () => ({ from: from.value, to: to.value, cc: cc.value, bcc: bcc.value, subject: subject.value, html: html.value, attachments: attachments.value, inReplyTo: inReplyTo.value, answeredText: answeredText.value, lastDraft: lastDraft.value })
 async function restore(d) {
   from.value = boot.mailboxes.some((b) => b.value === d.from) ? d.from : boot.mailboxes[0]?.value || ''
   to.value = d.to; cc.value = d.cc; bcc.value = d.bcc; subject.value = d.subject; attachments.value = d.attachments; inReplyTo.value = d.inReplyTo || ''
@@ -114,6 +114,7 @@ async function restore(d) {
   await show()
   editor().commands.setContent(clean(d.html), { emitUpdate: true })
   answeredText.value = d.answeredText ?? quote()?.text ?? null
+  lastDraft.value = d.lastDraft ?? null
   editor().commands.focus('start')
 }
 function reset() {
@@ -121,6 +122,7 @@ function reset() {
   editor().commands.clearContent(true)
   attachments.value = []; to.value = []; cc.value = []; bcc.value = []; subject.value = ''; inReplyTo.value = ''; answeredText.value = null
   showCc.value = false; showBcc.value = false
+  lastDraft.value = null; points.value = ''; offered = ''
   forget()
 }
 function discard() {
@@ -233,25 +235,43 @@ watch(() => props.conversation.mails.at(-1)?.name, askTools, { immediate: true }
 const draftOpen = ref(false)
 const points = ref('')
 const drafting = ref(false)
-function openDraft() { askTools(); draftOpen.value = true }
+const lastDraft = ref(null) // { text, points, signature } of the draft put in last
+let offered = ''            // what the box was last filled with from the text above the quote
+let seen = ''               // that text
+let asked = 0               // closing the box drops the draft it is waiting for
+watch(draftOpen, (shown) => { if (!shown) { asked += 1; drafting.value = false } })
+const above = (signature) => draftBlocks(editor().state.doc, quoteAt(), signature)
+function openDraft() {
+  askTools()
+  seen = open.value ? draftTyped(above(lastDraft.value?.signature)) : ''
+  const said = draftPoints(seen, lastDraft.value)
+  if (said !== offered || !points.value) points.value = offered = said
+  draftOpen.value = true
+}
 async function makeDraft() {
+  const mine = ++asked
   drafting.value = true
   await attempt(async () => {
     await ensureOpen()
     const answered = props.conversation.mails.find((m) => m.name === inReplyTo.value)
     const draft = await crm('draft_reply', record({ composer: 1, points: points.value.trim(), quote_text: answered ? quotedText(answered) : '' }))
+    if (mine !== asked) return
     if (!draft.native_ok) {   // it answers another message than the one quoted
       const other = props.conversation.mails.find((m) => m.name === draft.in_reply_to)
       if (other) await reply(other)
       else { to.value = addresses(draft.to); subject.value ||= draft.subject || '' }
     }
-    place(clean(draft.content_html))
+    const signature = new DOMParser().parseFromString(draft.signature_html || '', 'text/html').body.textContent
+    const blocks = above(signature)
+    const signed = blocks.some((b) => b.signed) ? '' : draft.signature_html || ''
+    draftPlace(editor(), quoteAt(), blocks, clean(draft.content_html + signed), seen).focus('start').run()
+    offered = points.value
+    lastDraft.value = { text: draftTyped(above(signature)), points: points.value.trim(), signature }
     draftOpen.value = false
-    points.value = ''
     if (draft.handoff) toast.error('Needs a person: ' + draft.handoff, { duration: 15000 })
     askTools()
   })
-  drafting.value = false
+  if (mine === asked || !draftOpen.value) drafting.value = false
 }
 
 // ---- Fix grammar: paragraphs of plain text only; lists, links and bold stay as they are
@@ -405,6 +425,10 @@ const isMac = /Mac|iP/.test(navigator.platform)
     </Dialog>
 
     <Dialog v-model:open="draftOpen" title="Draft reply">
+      <div v-if="tools.asked?.length" class="mb-3 text-base text-ink-gray-7">
+        <div class="mb-1 text-sm text-ink-gray-5">Customer asked</div>
+        <ul class="list-disc space-y-1 pl-5"><li v-for="(q, i) in tools.asked" :key="i">{{ q }}</li></ul>
+      </div>
       <Textarea v-model="points" :rows="4" aria-label="What you want to say" />
       <template #actions>
         <div class="flex justify-end gap-2">

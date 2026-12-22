@@ -3,12 +3,16 @@ plan, every shape checked on save, and a save refused when someone else saved fi
 from __future__ import annotations
 
 import json
+from itertools import count as counter
 
 import frappe
 
 from ffl_core import storage
 from ffl_core.api import storage as api
 from ffl_core.tests.test_storage import StorageFixtures
+
+
+_ZONE_NO = counter(1)   # no two zones of a run share a name
 
 
 class StorageFloorPlans(StorageFixtures):
@@ -22,7 +26,7 @@ class StorageFloorPlans(StorageFixtures):
 			["name", "plan_name", "width", "height", "layout", "modified"], as_dict=True)
 
 	def zone(self, kind="Slots", count=3, name=None) -> str:
-		name = name or f"Q{self.tag}{frappe.generate_hash(length=3).upper()}"
+		name = name or f"Q{self.tag}Z{next(_ZONE_NO)}"
 		return storage.create_zone(self.company, name, kind, count)["zone"]
 
 	def save(self, p, shapes, **kw) -> dict:
