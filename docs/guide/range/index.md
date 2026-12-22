@@ -2,7 +2,7 @@
 
 For anyone who books lanes, checks shooters in or runs the range. Start here to find the page for your task.
 
-Range is a paid extension for stores that Old Steel Arsenal hosts. If you do not see **Range board** in the sidebar, ask your administrator whether your store has it.
+Range is a paid extension for hosted stores. If you do not see **Range board** in the sidebar, ask your administrator whether your store has it.
 
 ## The range board
 

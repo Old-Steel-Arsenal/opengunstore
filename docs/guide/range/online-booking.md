@@ -4,7 +4,7 @@ For managers, when customers should be able to book a lane on your website.
 
 ## Before you start
 
-Contact Old Steel Arsenal first. They connect the booking page to your store. Until they do, the settings below have no effect for customers.
+Contact the company that hosts your store first. They connect the booking page to it. Until they do, the settings below have no effect for customers.
 
 ## Turn it on
 
