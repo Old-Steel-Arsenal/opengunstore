@@ -20,6 +20,7 @@ import frappe
 from frappe import _
 from frappe.utils import cint, flt
 
+from ffl_core.open_price import hold_open_prices
 from ffl_core.setup import gunsmith as gunsmith_setup
 from ffl_core.setup import preorder as preorder_setup
 from ffl_core.setup.customer_deposits import DEPOSIT_ACCOUNT_TITLE, deposit_account
@@ -118,6 +119,7 @@ def new_invoice(kind: Kind, doc, items: list[dict]):
 		**profile_defaults(shift.pos_profile),
 	})
 	inv.flags.ignore_permissions = True
+	hold_open_prices(inv)
 	inv.set_missing_values()
 	return inv
 

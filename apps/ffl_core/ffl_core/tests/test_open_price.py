@@ -85,6 +85,30 @@ class OpenPrice(FrappeTestCase):
 		open_price.release(trade_in_credit.TRADE_IN_CREDIT_ITEM)
 		self.assertEqual(len(_prices(trade_in_credit.TRADE_IN_CREDIT_ITEM)), before)
 
+	def test_a_customers_own_price_does_not_count_as_a_hold(self):
+		self._service("OPR-CUST")
+		customer = frappe.get_all("Customer", pluck="name", limit=1)[0]
+		frappe.get_doc({"doctype": "Item Price", "item_code": "OPR-CUST", "price_list": self.price_list,
+			"price_list_rate": 30, "customer": customer}).insert(ignore_permissions=True)
+		self.assertTrue(open_price.asks_price("OPR-CUST", self.price_list))
+		self._sell("OPR-CUST", 80)
+		self.assertEqual(sorted(p.price_list_rate for p in _prices("OPR-CUST")), [0, 30])
+
+	def test_default_list_held_too(self):
+		if not frappe.db.exists("Price List", "OPR Counter"):
+			frappe.get_doc({"doctype": "Price List", "price_list_name": "OPR Counter", "selling": 1, "enabled": 1,
+				"currency": frappe.db.get_value("Price List", self.price_list, "currency")}).insert(ignore_permissions=True)
+		self._service("OPR-LISTS")
+		self.assertTrue(open_price.asks_price("OPR-LISTS", "OPR Counter"))
+		self.assertEqual({p.price_list for p in frappe.get_all("Item Price", filters={"item_code": "OPR-LISTS"},
+			fields=["price_list"])}, {"OPR Counter", self.price_list})
+
+	def test_template_price_counts(self):
+		self._service("OPR-VARIANT")
+		_ensure_item("OPR-TEMPLATE", standard_rate=100)
+		frappe.db.set_value("Item", "OPR-VARIANT", "variant_of", "OPR-TEMPLATE")
+		self.assertFalse(open_price.asks_price("OPR-VARIANT", self.price_list))
+
 	def test_live_price_untouched(self):
 		_ensure_item("OPR-PRICED", standard_rate=40)
 		self.assertFalse(open_price.asks_price("OPR-PRICED", self.price_list))

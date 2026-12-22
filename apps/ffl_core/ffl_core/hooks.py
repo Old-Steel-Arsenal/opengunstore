@@ -391,7 +391,8 @@ doc_events = {
 	# A new staff account lands on the POS, not on the /apps picker CRM's own app brings (ffl_core.crm).
 	"User": {"validate": "ffl_core.crm.staff_default_app"},
 	"Quotation": {
-		"before_validate": "ffl_core.crm.quotation.default_sales_taxes",
+		"before_validate": ["ffl_core.crm.quotation.default_sales_taxes",
+			"ffl_core.open_price.hold_open_prices"],
 		"before_submit": "ffl_core.crm.quotation.refuse_submit",
 	},
 	# CRM's lead switch becomes ours; a staff mailbox answers with the team's Reply-To (ffl_core.crm.team).
@@ -673,12 +674,12 @@ doc_events = {
 		"on_update": "ffl_core.price_approval.post_approval_comment",
 		# Same ordering reason as the Sales Invoice entry above.
 		"before_validate": [
-			# A service with no price keeps none after a sale (open_price.py).
-			"ffl_core.open_price.hold_open_prices",
 			# Counter pickup ticket: $0 on every save, refusing items the order did
 			# not sell — first, so the hooks below and ERPNext's validate (pricing,
 			# totals, change amount) all see $0. Closed by assert_ticket_free.
 			"ffl_core.api.counter_pickup.keep_ticket_free",
+			# A service with no price keeps none after a sale (open_price.py).
+			"ffl_core.open_price.hold_open_prices",
 			# The register puts every line on its own warehouse at each save: a customer's
 			# gun in custody goes back to custody (custody.py).
 			"ffl_core.custody.keep_custody_lines_on_custody",

@@ -30,22 +30,42 @@ def _is_service(item_code: str) -> bool:
 		and item_code not in locked_items() and not is_firearm_item(item_code))
 
 
-def _hold(item_code: str, price_list: str) -> None:
-	"""Any Item Price, expired or not, already stops ERPNext's insert: such an Item is left alone."""
-	if not frappe.db.exists("Item Price", {"item_code": item_code, "price_list": price_list}) \
-			and _is_service(item_code):
-		insert_tombstone(item_code, price_list, NOTE)
+def _hold(item_code: str, price_list: str | None) -> None:
+	"""On the document's list and the default one, which ERPNext can fall back to (and store on). A
+	general Item Price in the stock UOM, expired or not, already stops the insert
+	(get_item_details.get_item_prices_to_auto_update): that Item is left alone."""
+	from ffl_core.item_hooks import _default_selling_price_list
+
+	if not _is_service(item_code):
+		return
+	uom = frappe.db.get_value("Item", item_code, "stock_uom")
+	for name in {price_list, _default_selling_price_list()} - {None, ""}:
+		if not frappe.db.exists("Item Price", {"item_code": item_code, "price_list": name, "uom": uom,
+				"customer": ("is", "not set"), "supplier": ("is", "not set"), "batch_no": ("is", "not set")}):
+			insert_tombstone(item_code, name, NOTE)
 
 
 def hold_open_prices(doc, method: str | None = None) -> None:
-	"""POS Invoice / Sales Invoice / Sales Order before_validate: a price typed on Create Order or a
-	desk form is not stored either."""
+	"""before_validate of the selling documents: a price typed on Create Order or a desk form is not
+	stored either. A builder that calls set_missing_values before its insert calls this first."""
+	for item_code in {r.item_code for r in doc.get("items") or [] if r.get("item_code")}:
+		_hold(item_code, doc.get("selling_price_list"))
+
+
+def _has_price(item_code: str, price_list: str) -> bool:
+	"""Whether ERPNext prices the Item today, looked up as get_item_details does: its own price, then
+	its template's; then the default list's when Selling Settings fall back to it. A price of 0 counts:
+	ERPNext puts the line back to 0 at every re-price."""
+	from erpnext.stock.get_item_details import get_price_list_rate_for
 	from ffl_core.item_hooks import _default_selling_price_list
 
-	price_list = doc.get("selling_price_list") or _default_selling_price_list()
-	if price_list:
-		for item_code in {r.item_code for r in doc.get("items") or [] if r.get("item_code")}:
-			_hold(item_code, price_list)
+	uom, variant_of = frappe.db.get_value("Item", item_code, ["stock_uom", "variant_of"])
+	lists = [price_list]
+	if frappe.db.get_single_value("Selling Settings", "fallback_to_default_price_list"):
+		lists.append(_default_selling_price_list())
+	return any(get_price_list_rate_for(frappe._dict(price_list=name, uom=uom, stock_uom=uom, qty=1,
+			conversion_factor=1, transaction_date=nowdate()), code) is not None
+		for name in lists if name for code in (item_code, variant_of) if code)
 
 
 def release(item_code: str) -> None:
@@ -66,14 +86,10 @@ def asks_price(item_code: str, price_list: str) -> bool:
 	Returns:
 	    True for a non-stock, non-firearm sales Item with no price on the list today.
 	"""
-	from erpnext.stock.get_item_details import get_price_list_rate_for
-
 	frappe.only_for(COUNTER_ROLES)
 	if not _is_service(item_code) or not frappe.db.exists("Price List", {"name": price_list, "selling": 1}):
 		return False
-	uom = frappe.db.get_value("Item", item_code, "stock_uom")
-	if get_price_list_rate_for(frappe._dict(price_list=price_list, uom=uom, stock_uom=uom, qty=1,
-			conversion_factor=1, transaction_date=nowdate()), item_code) is not None:
-		return False   # a live price of 0 too: ERPNext puts the line back to 0 at every re-price
+	if _has_price(item_code, price_list):
+		return False
 	_hold(item_code, price_list)
 	return True
