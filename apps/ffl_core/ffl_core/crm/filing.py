@@ -4,7 +4,8 @@ From CRM 16.10 a note or task goes only under a record its writer owns, is assig
 (``crm.permissions.reference_records``). A share does not count there, though Frappe lets the user open and
 change the record itself: an employee a conversation was taken over from keeps such a share. For them alone
 these hooks let the row be filed, by any door (the Notes card, CRM's Notes and Tasks tabs, the REST API the
-store's AI clients use), and share it with them, so they read and correct what they wrote.
+store's AI clients use), and share it with them, so they read and correct what they wrote. That share goes when
+the record's own does, or when someone moves the row to another record.
 
 Frappe's own permission check on the note or task has passed before the first hook runs. CRM's check reads
 ``flags.ignore_permissions``, so the flag is on from ``before_validate`` to ``before_save`` and no longer.
@@ -53,6 +54,8 @@ def before_save(doc, method=None) -> None:
 
 def on_update(doc, method=None) -> None:
 	if not doc.flags.pop(_FLAG, None):
+		if doc.has_value_changed("reference_doctype") or doc.has_value_changed("reference_docname"):
+			_unshare(doc.doctype, [doc.name], doc.owner)
 		return
 	frappe.share.add_docshare(doc.doctype, doc.name, frappe.session.user, read=1, write=1,
 		flags={"ignore_share_permission": 1})
@@ -60,3 +63,17 @@ def on_update(doc, method=None) -> None:
 	if assignee:
 		doc.db_set("assigned_to", assignee, update_modified=False)
 		doc.assign_to()
+
+
+def record_unshared(doc, method=None) -> None:
+	"""DocShare on_trash: a lead or deal is no longer shared with someone, nor are the rows they filed on it."""
+	if doc.share_doctype not in (LEAD, DEAL) or not doc.user:
+		return
+	for doctype in ("FCRM Note", "CRM Task"):
+		_unshare(doctype, frappe.get_all(doctype, filters={"reference_doctype": doc.share_doctype,
+			"reference_docname": doc.share_name, "owner": doc.user}, pluck="name"), doc.user)
+
+
+def _unshare(doctype: str, names: list, user: str) -> None:
+	if names:
+		frappe.db.delete("DocShare", {"share_doctype": doctype, "share_name": ("in", [str(n) for n in names]), "user": user})

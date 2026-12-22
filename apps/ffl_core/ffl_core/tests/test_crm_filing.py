@@ -90,6 +90,21 @@ class TestFiledOnASharedRecord(CRMTestCase):
 		note.save()
 		self.assertEqual(frappe.db.get_value(NOTE, note.name, "reference_docname"), shared)
 
+	def test_the_row_closes_with_the_record_or_when_moved_away(self):
+		deal = self._deal("write")
+		note, task = (self._new(dt, deal).insert() for dt in (NOTE, TASK))
+		moved = self._new(NOTE, deal).insert()
+		closed = self._deal()
+		frappe.set_user("Administrator")
+		moved = frappe.get_doc(NOTE, moved.name)
+		moved.reference_docname = closed
+		moved.save()
+		self.assertFalse(frappe.has_permission(NOTE, "read", doc=moved.name, user=CLERK))
+		self.assertTrue(frappe.has_permission(NOTE, "read", doc=note.name, user=CLERK))
+		frappe.share.remove(DEAL, deal, CLERK)
+		for doc in (note, task):
+			self.assertFalse(frappe.has_permission(doc.doctype, "read", doc=doc.name, user=CLERK), doc.doctype)
+
 	def test_a_failed_save_does_not_leave_the_way_open(self):
 		closed, shared = self._deal(), self._deal("write")
 		note = self._new(NOTE, shared, title="")

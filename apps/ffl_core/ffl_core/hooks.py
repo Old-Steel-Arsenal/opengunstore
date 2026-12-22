@@ -344,6 +344,7 @@ doc_events = {
 		"on_update": "ffl_core.crm.filing.on_update"},
 	"CRM Task": {"before_validate": "ffl_core.crm.filing.before_validate", "before_save": "ffl_core.crm.filing.before_save",
 		"on_update": "ffl_core.crm.filing.on_update"},
+	"DocShare": {"on_trash": "ffl_core.crm.filing.record_unshared"},
 	"CRM Lead": {"validate": "ffl_core.crm.mail.other_mail_on_validate",
 		"on_change": "ffl_core.crm.assignments.lead_changed",
 		# Its customer memory loses the key (ffl_core.crm.memory).
