@@ -33,14 +33,16 @@ def counts() -> dict:
 
 
 @frappe.whitelist()
-def conversation_list(view: str = "inbox", status: str = "open", assigned: str = "", start: int = 0) -> dict:
-	"""A page of conversations (CRM Deals), 50 at a time.
+def conversation_list(view: str = "inbox", status: str = "open", assigned: str = "", start: int = 0,
+		count: int = 50) -> dict:
+	"""A page of conversations (CRM Deals).
 
 	Args:
 	    view: "inbox" (a customer waits and nobody has it), "mine", "sell" (sell requests) or "all".
 	    status: For "all": "open", "closed" or "any".
 	    assigned: For "all": a user, or "nobody".
 	    start: How many to skip.
+	    count: How many to return.
 
 	Returns:
 	    dict: {"rows": [{"name", "title", "subject", "text": the summary or the start of the newest mail, "status",
@@ -48,7 +50,7 @@ def conversation_list(view: str = "inbox", status: str = "open", assigned: str =
 	    The longest waiting first; "all" the last changed first.
 	"""
 	frappe.only_for(CRM_ROLES)
-	return conversations.listed(view, status, assigned, cint(start))
+	return conversations.listed(view, status, assigned, cint(start), cint(count))
 
 
 @frappe.whitelist()
@@ -247,7 +249,7 @@ def settings() -> dict:
 	"""The store's CRM settings (Lead Mail Settings), as the Settings page edits them.
 
 	Returns:
-	    dict: {"values": the fields and tables, "collectors": the Email Accounts that receive mail}. Sales Manager
+	    dict: {"values": the fields and tables, "locked": the ones only a System Manager may change, "collectors": the Email Accounts that receive mail}. Sales Manager
 	    or System Manager.
 	"""
 	frappe.only_for(CRM_ROLES)

@@ -36,4 +36,4 @@ Reports and the task list are in the CRM only.
 | **On request** | The CRM, with a button to switch |
 | **On by default** | The new CRM, with a button to switch back |
 
-Sales Managers can change it under **Settings** in the new CRM too, with the other mail settings and the email templates.
+Sales Managers can change it under **Settings** in the new CRM too, with the other mail settings. The team addresses and the email templates are for a System Manager.

@@ -13,17 +13,18 @@ const tabs = [
     { id: 'store', label: 'Store', icon: 'lucide-store' },
     { id: 'assign', label: 'Who handles what', icon: 'lucide-users-round' },
     { id: 'mail', label: 'Mail', icon: 'lucide-mail' },
-    { id: 'templates', label: 'Email templates', icon: 'lucide-layout-template' },
   ] : []),
+  ...(boot.can_write_templates ? [{ id: 'templates', label: 'Email templates', icon: 'lucide-layout-template' }] : []),
 ]
 const current = computed(() => tabs.find((t) => t.id === props.tab) || tabs[0])
 
 // ---- the store's settings: changed here, saved together
 const values = ref(null)
 const collectors = ref([])
+const locked = ref([]) // what only a System Manager may change
 const saved = ref('')
 const problem = ref('')
-function take(s) { values.value = s.values; collectors.value = s.collectors; saved.value = JSON.stringify(s.values) }
+function take(s) { values.value = s.values; collectors.value = s.collectors; locked.value = s.locked; saved.value = JSON.stringify(s.values) }
 if (boot.can_manage) app('settings').then(take).catch((e) => (problem.value = e.message))
 const changed = computed(() => values.value && JSON.stringify(values.value) !== saved.value)
 const saving = ref(false)
@@ -36,6 +37,7 @@ async function save() {
   }, 'Saved')
   saving.value = false
 }
+const fixed = computed(() => locked.value.includes('team_addresses'))
 const check = (field) => ({ modelValue: !!values.value[field], 'onUpdate:modelValue': (on) => (values.value[field] = on ? 1 : 0) })
 
 const staffOptions = boot.staff.map((s) => ({ label: s.name, value: s.user }))
@@ -68,21 +70,22 @@ async function tryMail() {
 // ---- templates
 const templates = ref(null)
 const loadTemplates = () => call('frappe.client.get_list', { doctype: 'Email Template', filters: { reference_doctype: 'CRM Deal' }, fields: ['name', 'subject', 'response', 'response_html', 'use_html'], order_by: 'name asc', limit_page_length: 0 }).then((t) => (templates.value = t))
-if (boot.can_manage) loadTemplates().catch(() => (templates.value = []))
+if (boot.can_write_templates) loadTemplates().catch(() => (templates.value = []))
 const templateOpen = ref(false)
 const editing = ref(null) // the template being changed, null for a new one
 const form = ref({ name: '', subject: '', html: '' })
 const extensions = [RichTextKit.configure({ heading: { levels: [2, 3, 4] } })]
 function openTemplate(t) {
   editing.value = t
-  form.value = t ? { name: t.name, subject: t.subject, html: clean((t.use_html && t.response_html) || t.response || '') } : { name: '', subject: '', html: '<p>Hi {{ first_name }},</p><p></p>' }
+  // A template kept as HTML is edited as HTML: the text editor would drop its layout.
+  form.value = t ? { name: t.name, subject: t.subject, raw: !!t.use_html, html: t.use_html ? t.response_html || '' : clean(t.response || '') } : { name: '', subject: '', html: '<p>Hi {{ first_name }},</p><p></p>' }
   templateOpen.value = true
 }
 const savingTemplate = ref(false)
 async function saveTemplate() {
   savingTemplate.value = true
-  const { subject, html } = form.value
-  const fields = { subject, response: html, use_html: 0 }
+  const { subject, html, raw } = form.value
+  const fields = raw ? { subject, response_html: html } : { subject, response: html }
   const ok = await attempt(async () => {
     if (editing.value) await call('frappe.client.set_value', { doctype: 'Email Template', name: editing.value.name, fieldname: fields })
     else await call('frappe.client.insert', { doc: { doctype: 'Email Template', name: form.value.name.trim(), reference_doctype: 'CRM Deal', enabled: 1, ...fields } })
@@ -155,13 +158,13 @@ const recipients = computed(() => new Set((values.value?.crm_digest_recipients |
           <section>
             <h3 class="mb-2 text-base-medium">Team addresses</h3>
             <div v-for="(a, i) in values.team_addresses" :key="i" class="mb-2 flex flex-wrap gap-2">
-              <TextInput v-model="a.address" type="email" aria-label="Address" class="min-w-52 flex-1" />
-              <Select v-model="a.address_type" aria-label="Type" class="w-28" :options="['Mailbox', 'Group']" />
-              <Select v-model="a.collector" aria-label="Collected by" class="w-48" :options="collectors" />
-              <Button variant="ghost" icon="lucide-x" :aria-label="`Remove ${a.address}`" @click="values.team_addresses.splice(i, 1)" />
+              <TextInput v-model="a.address" type="email" aria-label="Address" class="min-w-52 flex-1" :disabled="fixed" />
+              <Select v-model="a.address_type" aria-label="Type" class="w-28" :disabled="fixed" :options="['Mailbox', 'Group']" />
+              <Select v-model="a.collector" aria-label="Collected by" class="w-48" :disabled="fixed" :options="collectors" />
+              <Button v-if="!fixed" variant="ghost" icon="lucide-x" :aria-label="`Remove ${a.address}`" @click="values.team_addresses.splice(i, 1)" />
             </div>
-            <Button label="Add address" icon-left="lucide-plus" @click="values.team_addresses.push({ address: '', address_type: 'Group', collector: collectors[0] || '', assignment: 'Pool' })" />
-            <FormControl v-model="values.primary_team_address" class="mt-4" type="email" label="Reply-To for staff mail" />
+            <Button v-if="!fixed" label="Add address" icon-left="lucide-plus" @click="values.team_addresses.push({ address: '', address_type: 'Group', collector: collectors[0] || '', assignment: 'Pool' })" />
+            <FormControl v-model="values.primary_team_address" class="mt-4" type="email" label="Reply-To for staff mail" :disabled="locked.includes('primary_team_address')" />
           </section>
           <section>
             <h3 class="mb-2 text-base-medium">Category rules</h3>
@@ -194,7 +197,8 @@ const recipients = computed(() => new Set((values.value?.crm_digest_recipients |
       <div class="flex flex-col gap-3">
         <FormControl v-if="!editing" v-model="form.name" label="Name" />
         <FormControl v-model="form.subject" label="Subject" />
-        <Editor v-model="form.html" :extensions="extensions">
+        <FormControl v-if="form.raw" v-model="form.html" type="textarea" :rows="14" label="HTML" />
+        <Editor v-else v-model="form.html" :extensions="extensions">
           <div class="rounded-5 border border-outline-gray-2">
             <EditorFixedMenu :items="commentToolbar" class="overflow-x-auto border-b border-outline-gray-1 p-1" />
             <EditorContent class="email-html min-h-40 p-3" />

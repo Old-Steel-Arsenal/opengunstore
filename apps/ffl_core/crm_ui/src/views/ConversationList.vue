@@ -19,17 +19,15 @@ const problem = ref('')
 const selected = ref(new Set())
 let asked = 0
 
-const ask = (start = 0) => app('conversation_list', { view: props.view, status: status.value, assigned: who.value, start })
+const PAGE = 50
+const ask = (start, count) => app('conversation_list', { view: props.view, status: status.value, assigned: who.value, start, count })
 async function load() {
   const mine = ++asked
   try {
-    const page = await ask()
+    const page = await ask(0, Math.max(PAGE, rows.value?.length || 0))   // as many as are open now
     if (mine !== asked) return
-    // A longer list already open keeps its later pages; the first one is what changes.
-    const names = new Set(page.rows.map((r) => r.name))
-    const later = page.more && rows.value ? rows.value.slice(page.rows.length).filter((r) => !names.has(r.name)) : []
-    rows.value = [...page.rows, ...later]
-    if (!later.length) more.value = page.more
+    rows.value = page.rows
+    more.value = page.more
     selected.value = new Set([...selected.value].filter((n) => rows.value.some((r) => r.name === n)))
     problem.value = ''
   } catch (e) {
@@ -39,7 +37,7 @@ async function load() {
 async function loadMore() {
   const mine = ++asked
   await attempt(async () => {
-    const page = await ask(rows.value.length)
+    const page = await ask(rows.value.length, PAGE)
     if (mine !== asked) return
     const have = new Set(rows.value.map((r) => r.name))
     rows.value = [...rows.value, ...page.rows.filter((r) => !have.has(r.name))]

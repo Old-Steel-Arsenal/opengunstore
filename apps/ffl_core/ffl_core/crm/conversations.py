@@ -71,7 +71,8 @@ def boot() -> dict:
 	return {"own_addresses": sorted(a.lower() for a in own if a), "user": {"user": user, "name": get_fullname(user)}, "staff": _people(team.staff_users()),
 		"store": store_name(), "timezone": get_system_timezone(), "prefs": version.prefs(),
 		"mailboxes": [{"label": f"{b.email_account} <{b.email_id}>", "value": b.email_id} for b in boxes if b.email_id],
-		"currency": frappe.db.get_default("currency"), "can_manage": bool(frappe.has_permission(SETTINGS, "write")), "pos_link": pos_link_on(),
+		"currency": frappe.db.get_default("currency"), "can_manage": bool(frappe.has_permission(SETTINGS, "write")),
+		"can_write_templates": bool(frappe.has_permission("Email Template", "write")), "pos_link": pos_link_on(),
 		"categories": frappe.get_all(CATEGORY, pluck="name", order_by="name asc")}
 
 
@@ -126,20 +127,27 @@ def _snippet(m) -> str:
 	return " ".join(reply_draft._body(frappe._dict(kind=kind, sender=m.sender, html=m.content)).split())[:SNIPPET]
 
 
+def _latest_with_lead(rows: list) -> None:
+	"""Each deal's ``mail``: its newest, or its lead's: CRM leaves on the lead what came before the deal."""
+	latest, by_lead = _latest_mail(DEAL, [r.name for r in rows]), _latest_mail(LEAD, [r.lead for r in rows if r.lead])
+	for r in rows:
+		both = [m for m in (latest.get(r.name), by_lead.get(r.lead)) if m]
+		r.mail = max(both, key=lambda m: m.communication_date) if both else None
+
+
 def _with_mail(doctype: str, rows: list) -> list:
 	"""Each row's ``subject`` and ``text``: the record's AI summary, else the start of its newest mail."""
-	latest = _latest_mail(doctype, [r.name for r in rows])
-	if doctype == DEAL:   # a deal that came from a lead: CRM leaves the lead's mail on the lead
-		by_lead = _latest_mail(LEAD, [r.lead for r in rows if r.lead])
+	if doctype == DEAL:
+		_latest_with_lead(rows)
+	else:
+		latest = _latest_mail(doctype, [r.name for r in rows])
 		for r in rows:
-			own, first = latest.get(r.name), by_lead.get(r.lead)
-			if first and (not own or first.communication_date > own.communication_date):
-				latest[r.name] = first
-	bare = {latest[r.name].name for r in rows if r.name in latest and not r.get(memory.SUMMARY)}
+			r.mail = latest.get(r.name)
+	bare = {r.mail.name for r in rows if r.mail and not r.get(memory.SUMMARY)}
 	bodies = {m.name: _snippet(m) for m in frappe.get_all("Communication", filters={"name": ["in", list(bare)]},
 		fields=["name", "content", "sender", "sent_or_received"])} if bare else {}
 	for r in rows:
-		m = latest.get(r.name)
+		m = r.mail
 		r.subject = (m and m.subject) or ""
 		r.text = r.pop(memory.SUMMARY, None) or (m and bodies.get(m.name)) or ""
 	return rows
@@ -150,13 +158,14 @@ def _waiting(row) -> str | None:
 	return _at(row.get(WAITING)) if row.get("communication_status") == "Open" and row.status not in _finished() else None
 
 
-def listed(view: str, status: str = "open", assigned: str = "", start: int = 0) -> dict:
-	"""A page of conversations: the longest waiting first; the whole list newest first."""
+def listed(view: str, status: str = "open", assigned: str = "", start: int = 0, count: int = PAGE) -> dict:
+	"""*count* conversations: the longest waiting first; the whole list newest first."""
+	count = max(cint(count), 1)
 	order = "modified desc" if view == "all" else f"communication_status asc, {WAITING} asc, modified desc"
 	rows = frappe.get_list(DEAL, filters=_view_filters(view, status, assigned), order_by=order, limit_start=cint(start),
-		limit_page_length=PAGE + 1, fields=["name", "lead_name", "email", "status", "lead", "deal_owner", "_assign",
+		limit_page_length=count + 1, fields=["name", "lead_name", "email", "status", "lead", "deal_owner", "_assign",
 			"communication_status", WAITING, "modified", memory.SUMMARY, sell_requests.SELL])
-	more, rows = len(rows) > PAGE, _with_mail(DEAL, rows[:PAGE])
+	more, rows = len(rows) > count, _with_mail(DEAL, rows[:count])
 	return {"more": more, "rows": [{"name": r.name, "title": r.lead_name or r.email or r.name, "subject": r.subject, "text": r.text,
 		"status": r.status, "finished": r.status in _finished(), "sell": bool(r.get(sell_requests.SELL)),
 		"waiting_since": _waiting(r), "modified": _at(r.modified), "assignees": _people(_assignees(r._assign))} for r in rows]}
@@ -221,9 +230,12 @@ def _file(f) -> dict:
 
 
 def _notes(doc) -> list[dict]:
-	"""Staff notes, then the comments staff left in the old CRM, pinned first, then newest first."""
+	"""Staff notes, website inquiries that came with no mail, and the comments staff left in the old CRM: pinned
+	first, then newest first."""
 	out = [{"name": n.name, "text": notes._text(n), "by": get_fullname(n.owner), "at": _at(n.creation), "pinned": bool(n.pinned)}
-		for n in notes.notes(doc)[0]]
+		for n in notes.notes(doc, 0)[0]]
+	out += [{"name": m.name, "text": html_to_plain_text(m.html).strip() or m.subject, "by": m.subject or _("Website"), "at": _at(m.creation),
+		"pinned": False} for m in reply_draft._messages(doc) if m.kind == "note"]
 	for doctype, name in reply_draft._timeline(doc):
 		out += [{"name": c.name, "text": html_to_plain_text(c.content or "").strip(), "by": get_fullname(c.owner), "at": _at(c.creation),
 			"pinned": False} for c in frappe.get_all("Comment", filters={"reference_doctype": doctype, "reference_name": name,
@@ -299,20 +311,19 @@ def assign(names: list[str], user: str) -> dict:
 
 
 def unassign(name: str, user: str | None = None) -> list[dict]:
-	"""Take *user* (nobody named: everyone) off a conversation. The person assigned last of those left owns it;
-	nobody left, nobody does, and a waiting customer is back in the Inbox. Returns who is on it now."""
+	"""Take *user* (nobody named: everyone) off a conversation. Its owner stays while they are on it, else
+	the person assigned last of those left owns it; nobody left, nobody does, and a waiting customer is back in the Inbox. Returns who is on it now."""
 	from frappe.desk.form.assign_to import _remove
 
 	doc = reply_draft.record(DEAL, name, "write")
-	on = _assignees(doc.get("_assign"))
+	on, owner = _assignees(doc.get("_assign")), doc.get("deal_owner")
 	for person in [user] if user else on:
-		if person in on:
-			_remove(DEAL, name, person)
+		if person in on:   # checked above: a caller who takes themselves off may lose the record on the way
+			_remove(DEAL, name, person, ignore_permissions=True)
 	left = frappe.get_all("ToDo", filters={"reference_type": DEAL, "reference_name": name, "status": "Open"},
 		pluck="allocated_to", order_by="creation desc")
-	owner = frappe.db.get_value(DEAL, name, "deal_owner")
-	if owner not in left:
-		frappe.db.set_value(DEAL, name, "deal_owner", left[0] if left else None, update_modified=False)
+	# CRM's ToDo hook empties the owner whoever was taken off.
+	frappe.db.set_value(DEAL, name, "deal_owner", owner if owner in left else left[0] if left else None, update_modified=False)
 	return _people(_assignees(frappe.db.get_value(DEAL, name, "_assign")))
 
 
@@ -396,6 +407,9 @@ def person(contact: str) -> dict:
 	rows = frappe.get_list(DEAL, filters={"name": ["in", on or [""]]}, order_by="modified desc", limit_page_length=PAGE,
 		fields=["name", "lead_name", "status", "lead", "_assign", "modified", memory.SUMMARY])
 	customer = deals.customer_of(contact) if pos_link_on() else None
+	# The card is a deal's (deal_customer_summary): for someone who may read one of theirs, or the store's own records.
+	if customer and not rows and not (frappe.has_permission("Customer", "read", doc=customer) and frappe.has_permission("Sales Invoice", "read")):
+		customer = None
 	return {"name": contact, "title": c.full_name or c.email_id or contact, "email": c.email_id or "", "phone": c.mobile_no or c.phone or "",
 		"customer": deal_customer.about(customer) if customer else None,
 		"conversations": [{"name": r.name, "subject": r.subject or r.lead_name, "text": r.text, "status": r.status,
@@ -409,18 +423,21 @@ def search(q: str) -> dict:
 	if len(q) < 2:
 		return {"people": [], "conversations": []}
 	like = f"%{q}%"
-	fields = ["name", "lead_name", "email", "status"]
+	fields = ["name", "lead_name", "email", "status", "lead"]
 	found = {r.name: r for r in frappe.get_list(DEAL, or_filters=[[f, "like", like] for f in ("lead_name", "email", "mobile_no", "name")],
 		fields=fields, order_by="modified desc", limit_page_length=SEARCH_LIMIT)}
 	if len(found) < SEARCH_LIMIT:
-		by_mail = frappe.get_all("Communication", filters={"reference_doctype": DEAL, "communication_medium": "Email",
-			"subject": ["like", like]}, pluck="reference_name", order_by="creation desc", limit=100)
-		for r in frappe.get_list(DEAL, filters={"name": ["in", [n for n in by_mail if n not in found] or [""]]}, fields=fields,
-				order_by="modified desc", limit_page_length=SEARCH_LIMIT - len(found)):
-			found[r.name] = r
-	latest = _latest_mail(DEAL, list(found))
+		on = {}   # a deal's own mail, and what its customer wrote before it was one (it stays on the lead)
+		for doctype in (DEAL, LEAD):
+			on[doctype] = frappe.get_all("Communication", filters={"reference_doctype": doctype, "communication_medium": "Email",
+				"subject": ["like", like]}, pluck="reference_name", order_by="creation desc", limit=100) or [""]
+		for r in frappe.get_list(DEAL, or_filters=[["name", "in", on[DEAL]], ["lead", "in", on[LEAD]]], fields=fields,
+				order_by="modified desc", limit_page_length=2 * SEARCH_LIMIT):
+			if len(found) < SEARCH_LIMIT:
+				found.setdefault(r.name, r)
+	_latest_with_lead(list(found.values()))
 	return {"people": people(q)["rows"][:SEARCH_LIMIT], "conversations": [{"name": r.name, "title": r.lead_name or r.email or r.name,
-		"subject": latest[r.name].subject if r.name in latest else "", "status": r.status} for r in found.values()]}
+		"subject": r.mail.subject if r.mail else "", "status": r.status} for r in found.values()]}
 
 
 # ── the store's settings ──
@@ -434,7 +451,12 @@ def settings() -> dict:
 	values["crm_version"] = version.mode()
 	for table, fields in SETTING_TABLES.items():
 		values[table] = [{f: row.get(f) or "" for f in fields} for row in doc.get(table)]
-	return {"values": values, "collectors": frappe.get_all("Email Account", filters={"enable_incoming": 1}, pluck="name", order_by="name asc")}
+	return {"values": values, "locked": _locked(doc), "collectors": frappe.get_all("Email Account", filters={"enable_incoming": 1}, pluck="name", order_by="name asc")}
+
+
+def _locked(doc) -> list[str]:
+	"""The settings of the page the caller may not change, which a save would leave as they were without a word."""
+	return [f for f in (*SETTING_FIELDS, *SETTING_TABLES) if not doc.has_permlevel_access_to(f, permission_type="write")]
 
 
 def save_settings(values: dict) -> dict:
@@ -444,6 +466,10 @@ def save_settings(values: dict) -> dict:
 	unknown = set(values) - set(SETTING_FIELDS) - set(SETTING_TABLES)
 	if unknown:
 		frappe.throw(_("{0} is not a setting of this page.").format(", ".join(sorted(unknown))))
+	locked = set(values) & set(_locked(doc))
+	if locked:
+		frappe.throw(_("Only a System Manager can change {0}.").format(", ".join(_(doc.meta.get_label(f)) for f in sorted(locked))),
+			frappe.PermissionError)
 	for field, value in values.items():
 		if field not in SETTING_TABLES:
 			doc.set(field, value)

@@ -9,9 +9,13 @@ const error = ref('')
 const focused = ref(false)
 const active = ref(0)
 const input = ref(null)
-defineExpose({ focus: () => input.value?.focus() })
+const chosen = ref(false) // with the arrow keys
+// An address left in the box that could not be added
+const pending = () => !!text.value.trim()
+defineExpose({ focus: () => input.value?.focus(), pending })
 
 const hits = ref([])
+let hitsFor = ''
 let timer
 watch(text, (value) => {
   clearTimeout(timer)
@@ -21,14 +25,17 @@ watch(text, (value) => {
     const found = await call('crm.api.contact.search_emails', { txt: q }).catch(() => [])   // only a suggestion
     if (q !== text.value.trim()) return
     const known = new Set()
+    hitsFor = q
+    chosen.value = false
     hits.value = found.map(([name, email]) => ({ name, email })).filter((c) => !emails.value.includes(c.email) && !known.has(c.email) && known.add(c.email)).slice(0, 6)
   }, 200)
 })
 
+const ADDRESS = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 function add(value) {
   const email = value.trim().replace(/[,;]$/, '').replace(/^.*<([^>]+)>$/, '$1')
   if (!email) return true
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+  if (!ADDRESS.test(email)) {
     error.value = `${email} is an invalid email address`
     return false
   }
@@ -36,13 +43,19 @@ function add(value) {
   text.value = ''
   error.value = ''
   active.value = 0
+  chosen.value = false
   return true
 }
 function onKey(e) {
   if (e.metaKey || e.ctrlKey) return
-  if (e.key === 'ArrowDown' && hits.value.length) { e.preventDefault(); active.value = (active.value + 1) % hits.value.length }
-  else if (e.key === 'ArrowUp' && hits.value.length) { e.preventDefault(); active.value = (active.value + hits.value.length - 1) % hits.value.length }
-  else if (e.key === 'Enter') { e.preventDefault(); add(hits.value[active.value]?.email || text.value) }
+  if (e.key === 'ArrowDown' && hits.value.length) { e.preventDefault(); chosen.value = true; active.value = (active.value + 1) % hits.value.length }
+  else if (e.key === 'ArrowUp' && hits.value.length) { e.preventDefault(); chosen.value = true; active.value = (active.value + hits.value.length - 1) % hits.value.length }
+  else if (e.key === 'Enter') { 
+    e.preventDefault()
+    // What was typed in full wins over what it looks like; a suggestion is for these letters, or picked by hand.
+    const hit = hitsFor === text.value.trim() || chosen.value ? hits.value[active.value]?.email : ''
+    add((!chosen.value && ADDRESS.test(text.value.trim())) || !hit ? text.value : hit)
+  }
   else if ([',', ';'].includes(e.key)) { e.preventDefault(); add(text.value) }
   else if (e.key === 'Backspace' && !text.value) emails.value = emails.value.slice(0, -1)
 }
@@ -58,7 +71,7 @@ function onBlur() { focused.value = false; add(text.value) }
       </span>
       <input ref="input" v-model="text" :aria-label="label" autocomplete="off"
         class="h-6 min-w-8 flex-1 border-none bg-transparent p-0 text-base text-ink-gray-9 focus:outline-none focus:ring-0"
-        @keydown="onKey" @focus="focused = true" @blur="onBlur" @input="error = ''; active = 0" />
+        @keydown="onKey" @focus="focused = true" @blur="onBlur" @input="error = ''; active = 0; chosen = false" />
     </div>
     <div v-if="error" role="alert" class="mt-1 text-sm text-ink-red-6">{{ error }}</div>
     <ul v-if="focused && hits.length" class="absolute left-0 top-full z-10 mt-1 w-80 max-w-full rounded-6 border border-outline-gray-1 bg-surface-base p-1 shadow-xl">

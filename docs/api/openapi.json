@@ -11418,7 +11418,7 @@
           "ffl_core"
         ],
         "summary": "Give conversations to someone: they become the owner, and are told as on any assignment. People already on",
-        "description": "a conversation stay on it.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:92`",
+        "description": "a conversation stay on it.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:94`",
         "operationId": "ffl_core.api.crm_app.assign",
         "responses": {
           "200": {
@@ -11470,7 +11470,7 @@
           "ffl_core"
         ],
         "summary": "One conversation, or one piece of other mail: its emails, notes, open tasks and files.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:71`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:73`",
         "operationId": "ffl_core.api.crm_app.conversation",
         "responses": {
           "200": {
@@ -11522,7 +11522,7 @@
         "tags": [
           "ffl_core"
         ],
-        "summary": "A page of conversations (CRM Deals), 50 at a time.",
+        "summary": "A page of conversations (CRM Deals).",
         "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:36`",
         "operationId": "ffl_core.api.crm_app.conversation_list",
         "responses": {
@@ -11570,6 +11570,11 @@
                     "type": "integer",
                     "description": "How many to skip.",
                     "default": 0
+                  },
+                  "count": {
+                    "type": "integer",
+                    "description": "How many to return.",
+                    "default": 50
                   }
                 }
               }
@@ -11614,7 +11619,7 @@
           "ffl_core"
         ],
         "summary": "File a piece of mail as other mail.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:157`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:159`",
         "operationId": "ffl_core.api.crm_app.file_mail",
         "responses": {
           "200": {
@@ -11667,7 +11672,7 @@
           "ffl_core"
         ],
         "summary": "Mark a CRM Task done.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:172`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:174`",
         "operationId": "ffl_core.api.crm_app.finish_task",
         "responses": {
           "200": {
@@ -11715,7 +11720,7 @@
           "ffl_core"
         ],
         "summary": "Make a conversation of a piece of other mail, by CRM's own conversion.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:142`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:144`",
         "operationId": "ffl_core.api.crm_app.make_conversation",
         "responses": {
           "200": {
@@ -11770,7 +11775,7 @@
           "ffl_core"
         ],
         "summary": "A page of mail that is no conversation (CRM Leads not converted), newest first, 50 at a time.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:55`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:57`",
         "operationId": "ffl_core.api.crm_app.other_mail",
         "responses": {
           "200": {
@@ -11821,7 +11826,7 @@
           "ffl_core"
         ],
         "summary": "The people who have a conversation, or every contact a search finds, 50 at a time.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:186`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:188`",
         "operationId": "ffl_core.api.crm_app.people",
         "responses": {
           "200": {
@@ -11872,7 +11877,7 @@
           "ffl_core"
         ],
         "summary": "One contact: their conversations, and what the store knows of them as a customer.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:201`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:203`",
         "operationId": "ffl_core.api.crm_app.person",
         "responses": {
           "200": {
@@ -11920,7 +11925,7 @@
           "ffl_core"
         ],
         "summary": "Open a conversation again that was closed by hand.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:128`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:130`",
         "operationId": "ffl_core.api.crm_app.reopen",
         "responses": {
           "200": {
@@ -11968,7 +11973,7 @@
           "ffl_core"
         ],
         "summary": "Change your own choices on the CRM pages.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:231`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:233`",
         "operationId": "ffl_core.api.crm_app.save_prefs",
         "responses": {
           "200": {
@@ -12015,7 +12020,7 @@
           "ffl_core"
         ],
         "summary": "Change the store's CRM settings; the ones not named stay.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:258`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:260`",
         "operationId": "ffl_core.api.crm_app.save_settings",
         "responses": {
           "200": {
@@ -12062,7 +12067,7 @@
           "ffl_core"
         ],
         "summary": "People and conversations a text finds: names, email addresses, phone numbers and mail subjects.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:217`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:219`",
         "operationId": "ffl_core.api.crm_app.search",
         "responses": {
           "200": {
@@ -12110,11 +12115,11 @@
           "ffl_core"
         ],
         "summary": "The store's CRM settings (Lead Mail Settings), as the Settings page edits them.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:246`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:248`",
         "operationId": "ffl_core.api.crm_app.settings",
         "responses": {
           "200": {
-            "description": "dict: {\"values\": the fields and tables, \"collectors\": the Email Accounts that receive mail}. Sales Manager or System Manager.",
+            "description": "dict: {\"values\": the fields and tables, \"locked\": the ones only a System Manager may change, \"collectors\": the Email Accounts that receive mail}. Sales Manager or System Manager.",
             "content": {
               "application/json": {
                 "schema": {
@@ -12140,7 +12145,7 @@
           "ffl_core"
         ],
         "summary": "Take someone off a conversation. With nobody left on it a waiting customer is back in the Inbox.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:113`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm_app.py:115`",
         "operationId": "ffl_core.api.crm_app.unassign",
         "responses": {
           "200": {

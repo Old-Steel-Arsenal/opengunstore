@@ -21,7 +21,7 @@ a conversation stay on it.
 
 **Returns:** dict: {"assigned": how many}. Refused, with nothing changed, when you may not change one of them.
 
-<sub>`apps/ffl_core/ffl_core/api/crm_app.py:92`</sub>
+<sub>`apps/ffl_core/ffl_core/api/crm_app.py:94`</sub>
 
 ## `conversation`
 
@@ -38,7 +38,7 @@ One conversation, or one piece of other mail: its emails, notes, open tasks and 
 
 **Returns:** dict: {"moved_to": the CRM Deal} for a lead that became one, else {"doctype", "name", "title", "first_name", "email", "phone", "contact", "status", "finished", "done": closed by hand, "waiting_since", "subject", "category", "assignees", "can_write", "sell": a sell request's {"gun", "stage", "offer", "currency", "details", "photos"} or None, "mails": oldest first [{"name", "ours", "sender", "sender_name", "to", "cc", "bcc", "subject", "html": as stored, not cleaned, "at", "status", "scheduled", "can_change", "attachments"}], "notes": [{"name", "text", "by", "at", "pinned"}], "tasks": [{"name", "title", "due", "assigned_to"}], "my_note", "files"}.
 
-<sub>`apps/ffl_core/ffl_core/api/crm_app.py:71`</sub>
+<sub>`apps/ffl_core/ffl_core/api/crm_app.py:73`</sub>
 
 ## `conversation_list`
 
@@ -46,7 +46,7 @@ One conversation, or one piece of other mail: its emails, notes, open tasks and 
 
 **Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager
 
-A page of conversations (CRM Deals), 50 at a time.
+A page of conversations (CRM Deals).
 
 | arg | type | required | default | description |
 |---|---|---|---|---|
@@ -54,6 +54,7 @@ A page of conversations (CRM Deals), 50 at a time.
 | `status` | string | no | `'open'` | For "all": "open", "closed" or "any". |
 | `assigned` | string | no | `''` | For "all": a user, or "nobody". |
 | `start` | integer | no | `0` | How many to skip. |
+| `count` | integer | no | `50` | How many to return. |
 
 **Returns:** dict: {"rows": [{"name", "title", "subject", "text": the summary or the start of the newest mail, "status", "finished", "sell", "waiting_since", "modified", "assignees": [{"user", "name"}]}], "more": there are more}. The longest waiting first; "all" the last changed first.
 
@@ -86,7 +87,7 @@ File a piece of mail as other mail.
 
 **Returns:** None. Refused for mail that is a conversation already.
 
-<sub>`apps/ffl_core/ffl_core/api/crm_app.py:157`</sub>
+<sub>`apps/ffl_core/ffl_core/api/crm_app.py:159`</sub>
 
 ## `finish_task`
 
@@ -102,7 +103,7 @@ Mark a CRM Task done.
 
 **Returns:** None. Refused for a task you may not change.
 
-<sub>`apps/ffl_core/ffl_core/api/crm_app.py:172`</sub>
+<sub>`apps/ffl_core/ffl_core/api/crm_app.py:174`</sub>
 
 ## `make_conversation`
 
@@ -119,7 +120,7 @@ Make a conversation of a piece of other mail, by CRM's own conversion.
 
 **Returns:** str: The CRM Deal's name.
 
-<sub>`apps/ffl_core/ffl_core/api/crm_app.py:142`</sub>
+<sub>`apps/ffl_core/ffl_core/api/crm_app.py:144`</sub>
 
 ## `other_mail`
 
@@ -136,7 +137,7 @@ A page of mail that is no conversation (CRM Leads not converted), newest first, 
 
 **Returns:** dict: {"rows": [{"name", "title", "email", "subject", "text", "category": None when not filed, "modified"}], "more"}.
 
-<sub>`apps/ffl_core/ffl_core/api/crm_app.py:55`</sub>
+<sub>`apps/ffl_core/ffl_core/api/crm_app.py:57`</sub>
 
 ## `people`
 
@@ -153,7 +154,7 @@ The people who have a conversation, or every contact a search finds, 50 at a tim
 
 **Returns:** dict: {"rows": [{"name": the Contact, "title", "email", "phone", "open": open conversations}], "more"}.
 
-<sub>`apps/ffl_core/ffl_core/api/crm_app.py:186`</sub>
+<sub>`apps/ffl_core/ffl_core/api/crm_app.py:188`</sub>
 
 ## `person`
 
@@ -169,7 +170,7 @@ One contact: their conversations, and what the store knows of them as a customer
 
 **Returns:** dict: {"name", "title", "email", "phone", "customer": as deal_customer_summary's customer, without "holds" and "html", or None, "conversations": [{"name", "subject", "text", "status", "finished", "modified", "assignees"}]}. Never an ID number, date of birth, 4473 or NICS.
 
-<sub>`apps/ffl_core/ffl_core/api/crm_app.py:201`</sub>
+<sub>`apps/ffl_core/ffl_core/api/crm_app.py:203`</sub>
 
 ## `reopen`
 
@@ -185,7 +186,7 @@ Open a conversation again that was closed by hand.
 
 **Returns:** str: Its stage now. A deal Won or Lost stays as it is.
 
-<sub>`apps/ffl_core/ffl_core/api/crm_app.py:128`</sub>
+<sub>`apps/ffl_core/ffl_core/api/crm_app.py:130`</sub>
 
 ## `save_prefs`
 
@@ -201,7 +202,7 @@ Change your own choices on the CRM pages.
 
 **Returns:** dict: All your choices.
 
-<sub>`apps/ffl_core/ffl_core/api/crm_app.py:231`</sub>
+<sub>`apps/ffl_core/ffl_core/api/crm_app.py:233`</sub>
 
 ## `save_settings`
 
@@ -217,7 +218,7 @@ Change the store's CRM settings; the ones not named stay.
 
 **Returns:** dict: As settings. Refused without write on Lead Mail Settings, or by its own checks.
 
-<sub>`apps/ffl_core/ffl_core/api/crm_app.py:258`</sub>
+<sub>`apps/ffl_core/ffl_core/api/crm_app.py:260`</sub>
 
 ## `search`
 
@@ -233,7 +234,7 @@ People and conversations a text finds: names, email addresses, phone numbers and
 
 **Returns:** dict: {"people": as people's rows, "conversations": [{"name", "title", "subject", "status"}]}, 8 of each at most.
 
-<sub>`apps/ffl_core/ffl_core/api/crm_app.py:217`</sub>
+<sub>`apps/ffl_core/ffl_core/api/crm_app.py:219`</sub>
 
 ## `settings`
 
@@ -243,9 +244,9 @@ People and conversations a text finds: names, email addresses, phone numbers and
 
 The store's CRM settings (Lead Mail Settings), as the Settings page edits them.
 
-**Returns:** dict: {"values": the fields and tables, "collectors": the Email Accounts that receive mail}. Sales Manager or System Manager.
+**Returns:** dict: {"values": the fields and tables, "locked": the ones only a System Manager may change, "collectors": the Email Accounts that receive mail}. Sales Manager or System Manager.
 
-<sub>`apps/ffl_core/ffl_core/api/crm_app.py:246`</sub>
+<sub>`apps/ffl_core/ffl_core/api/crm_app.py:248`</sub>
 
 ## `unassign`
 
@@ -262,4 +263,4 @@ Take someone off a conversation. With nobody left on it a waiting customer is ba
 
 **Returns:** list: Who is on it now: [{"user", "name"}].
 
-<sub>`apps/ffl_core/ffl_core/api/crm_app.py:113`</sub>
+<sub>`apps/ffl_core/ffl_core/api/crm_app.py:115`</sub>

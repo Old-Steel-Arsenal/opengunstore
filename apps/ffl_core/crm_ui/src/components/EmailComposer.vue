@@ -37,26 +37,39 @@ const attachments = ref([])
 const inReplyTo = ref('')
 const box = ref(null) // the Editor component
 const editor = () => box.value.editor
+const toBox = ref(null)
 const ccBox = ref(null)
 const bccBox = ref(null)
 
 // ---- the text above the quoted mail
-function quoteAt() {
-  const doc = editor().state.doc
-  let at = doc.content.size
-  let found = false
-  doc.forEach((node, pos) => { if (!found && node.type.name === 'blockquote') { found = true; at = pos } })
-  return at
+const answeredText = ref(null) // the quoted mail's text as it was put in: a reply may be typed inside it
+// The quoted mail (quoteOf), not a quote made with the toolbar
+function quote() {
+  let found = null
+  editor().state.doc.forEach((node, pos) => { if (!found && node.type.name === 'blockquote' && /^On .+? wrote:/.test(node.textContent)) found = { pos, end: pos + node.nodeSize, text: node.textContent } })
+  return found
 }
-const written = () => editor().state.doc.textBetween(0, quoteAt(), '\n', '\n').trim()
-const hasMedia = () => /<(img|video|table)/.test(html.value.split('<blockquote')[0])
-const empty = computed(() => { void html.value; return !box.value?.editor || (!written() && !hasMedia()) })
+const quoteAt = () => quote()?.pos ?? editor().state.doc.content.size
+const isMedia = (node) => /image|video|table|iframe/i.test(node.type.name)
+// Whether there is anything of the writer's own from *start* to *end*
+function holds(start, end) {
+  const { doc } = editor().state
+  let media = false
+  if (end > start) doc.nodesBetween(start, end, (node) => { media ||= isMedia(node) })
+  return media || !!doc.textBetween(start, end, '\n', '\n').trim()
+}
+const wroteAbove = () => holds(0, quoteAt())
+function wroteAnything() {
+  const q = quote()
+  return wroteAbove() || (!!q && (q.text !== answeredText.value || holds(q.end, editor().state.doc.content.size)))
+}
+const empty = computed(() => { void html.value; void answeredText.value; return !box.value?.editor || !wroteAnything() })
 const dirty = () => open.value && (!empty.value || attachments.value.length > 0)
 
 // Puts html in place of what is written, or after it, and never touches the quote
 function place(content, { replace = false } = {}) {
   const at = quoteAt()
-  const start = replace || (!written() && !hasMedia()) ? 0 : at
+  const start = replace || !wroteAbove() ? 0 : at
   editor().chain().insertContentAt({ from: start, to: at }, content).focus().run()
 }
 
@@ -74,8 +87,10 @@ async function reply(mail, all = false) {
   const seen = addresses([mail.sender, mail.to, mail.cc].join(',')).map((e) => e.toLowerCase())
   from.value = (boot.mailboxes.find((b) => seen.includes(b.value.toLowerCase())) || boot.mailboxes[0])?.value || ''
   await show()
+  const old = quote()
   const end = editor().state.doc.content.size
-  editor().chain().insertContentAt({ from: quoteAt(), to: end }, quoteOf(mail)).run()
+  editor().chain().insertContentAt(old && old.text === answeredText.value ? { from: old.pos, to: old.end } : end, quoteOf(mail)).run()
+  answeredText.value = quote()?.text ?? null
   if (editor().state.doc.firstChild?.type.name === 'blockquote') editor().commands.insertContentAt(0, { type: 'paragraph' })
   editor().commands.focus('start')
 }
@@ -90,7 +105,7 @@ async function ensureOpen() {
   await show()
   editor().commands.focus('start')
 }
-const snapshot = () => ({ from: from.value, to: to.value, cc: cc.value, bcc: bcc.value, subject: subject.value, html: html.value, attachments: attachments.value, inReplyTo: inReplyTo.value })
+const snapshot = () => ({ from: from.value, to: to.value, cc: cc.value, bcc: bcc.value, subject: subject.value, html: html.value, attachments: attachments.value, inReplyTo: inReplyTo.value, answeredText: answeredText.value })
 async function restore(d) {
   from.value = boot.mailboxes.some((b) => b.value === d.from) ? d.from : boot.mailboxes[0]?.value || ''
   to.value = d.to; cc.value = d.cc; bcc.value = d.bcc; subject.value = d.subject; attachments.value = d.attachments; inReplyTo.value = d.inReplyTo || ''
@@ -98,12 +113,13 @@ async function restore(d) {
   showBcc.value = d.bcc.length > 0
   await show()
   editor().commands.setContent(clean(d.html), { emitUpdate: true })
+  answeredText.value = d.answeredText ?? quote()?.text ?? null
   editor().commands.focus('start')
 }
 function reset() {
   open.value = false
   editor().commands.clearContent(true)
-  attachments.value = []; to.value = []; cc.value = []; bcc.value = []; subject.value = ''; inReplyTo.value = ''
+  attachments.value = []; to.value = []; cc.value = []; bcc.value = []; subject.value = ''; inReplyTo.value = ''; answeredText.value = null
   showCc.value = false; showBcc.value = false
   forget()
 }
@@ -153,6 +169,8 @@ const blocked = computed(() => empty.value || !to.value.length || unsubscribed.v
 async function send(sendAfter) {
   document.activeElement?.blur()   // an address still being typed goes in
   await nextTick()
+  const wrong = [toBox, ccBox, bccBox].find((b) => b.value?.pending())
+  if (wrong) return wrong.value.focus()   // the box says what is wrong with it
   if (blocked.value) return
   sending.value = true
   const ok = await attempt(() => call('frappe.core.doctype.communication.email.make', record({
@@ -317,7 +335,7 @@ const isMac = /Mac|iP/.test(navigator.platform)
           </div>
           <div class="flex min-h-9 items-center gap-2 py-1">
             <span class="w-14 shrink-0 text-sm text-ink-gray-5">To</span>
-            <EmailRecipients v-model="to" label="To" />
+            <EmailRecipients ref="toBox" v-model="to" label="To" />
             <Button size="sm" :variant="showCc ? 'subtle' : 'ghost'" label="CC" :aria-pressed="showCc" @click="toggle('cc')" />
             <Button size="sm" :variant="showBcc ? 'subtle' : 'ghost'" label="BCC" :aria-pressed="showBcc" @click="toggle('bcc')" />
           </div>

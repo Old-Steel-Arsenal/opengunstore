@@ -28,7 +28,7 @@ const router = createRouter({
     { path: '/mail/:name', name: 'mail', component: Conversation, props: (r) => ({ doctype: 'CRM Lead', name: r.params.name }) },
     { path: '/other', component: OtherMail },
     { path: '/customers', component: Customers },
-    { path: '/customers/:contact', component: Customer, props: true },
+    { path: '/customers/:contact', name: 'customer', component: Customer, props: true },
     { path: '/settings/:tab?', component: Settings, props: true },
     { path: '/:rest(.*)', redirect: '/' },
   ],

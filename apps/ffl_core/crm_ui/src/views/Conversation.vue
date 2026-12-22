@@ -31,7 +31,8 @@ async function load() {
     const first = !conv.value
     conv.value = next
     problem.value = ''
-    if (first) { note.value = next.my_note; if (!next.mails.length && next.notes.length) tab.value = 'notes' }
+    if (first || note.value === noteWas) note.value = noteWas = next.my_note   // not while it is being written
+    if (first) { if (!next.mails.length && next.notes.length) tab.value = 'notes' }
   } catch (e) {
     if (mine !== asked) return
     if (!conv.value) problem.value = e.message
@@ -128,7 +129,8 @@ async function addNote() {
   adding.value = false
 }
 const note = ref('')
-const saveMyNote = () => { if (note.value.trim() !== conv.value.my_note) attempt(async () => { conv.value.my_note = (await crm('my_note_save', { ...record, text: note.value })).text }, 'Saved') }
+let noteWas = '' // as the server last had it
+const saveMyNote = () => { if (note.value.trim() !== noteWas.trim()) attempt(async () => { note.value = noteWas = (await crm('my_note_save', { ...record, text: note.value })).text }, 'Saved') }
 const finish = (t) => attempt(async () => { await app('finish_task', { task: t.name }); await load() })
 
 const panelOpen = ref(false) // customer panel on narrow screens
