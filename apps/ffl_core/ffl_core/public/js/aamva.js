@@ -128,10 +128,15 @@
 		return 'United States';
 	}
 
+	// A line several elements were run together on (their line breaks were lost): a
+	// state is followed by its ZIP, or a ZIP by the next tag. No real value reads so.
+	var RUN_TOGETHER = /DAJ[A-Z]{2}DAK\d{5}|^DAK\d{5}(?:[- ]?\d{4})?\s*[DZ][A-Z]{2}/;
+
 	// Split the payload into tag/value pairs. The first element of a subfile is
 	// glued to its designator ("DLDAQ…", "IDDCS…", "ZTZTB…"), so a leading
 	// DL/ID/ZT is dropped when what follows is itself a known tag.
-	function elements(raw) {
+	// Run-together lines are left out of the result and handed back in `runs`.
+	function elements(raw, runs) {
 		var out = {};
 		String(raw || '').split(/[\r\n\x1e]+/).forEach(function (line) {
 			line = line.replace(/^[\x00-\x20@]+/, '');
@@ -140,6 +145,7 @@
 			var header = /^ANSI\s*\d+.*?(DL|ID)([A-Z]{3}.*)$/.exec(line);
 			if (header) line = header[1] + header[2];
 			if (/^(DL|ID|ZT)[A-Z]{3}/.test(line) && keyOf(line.slice(2, 5))) line = line.slice(2);
+			if (RUN_TOGETHER.test(line)) { runs.push(line); return; }
 			var key = keyOf(line.slice(0, 3));
 			if (key && !(key in out)) out[key] = clean(line.slice(3));
 		});
@@ -159,8 +165,10 @@
 	function gluedElements(raw) {
 		var body = String(raw || '').replace(/[\x00-\x1f\x7f@]/g, '');
 		var start = body.search(/(DL|ID)(?=[A-Z]{3})/);
-		if (start < 0) return {};
-		body = body.slice(start + 2);
+		return start < 0 ? {} : cutAtTags(body.slice(start + 2));
+	}
+
+	function cutAtTags(body) {
 		var out = {}, pos = 0;
 		// Sequential: each anchor is searched after the previous one, so tag-
 		// shaped letters inside an earlier value ("MCDADE" holds DAD) cannot
@@ -183,6 +191,8 @@
 		if (addr) {
 			out.address1 = clean(addr[1]); out.address2 = clean(addr[2]); out.city = clean(addr[3]);
 			out.state = addr[4]; out.zip = addr[5];
+		} else if ((addr = new RegExp('^DAI(' + CITY_CHARS + ')DAJ[A-Z]{2}DAK\\d{5}').exec(body))) {
+			out.city = clean(addr[1]);   // a run that starts at the city: DALLAS is still not cut
 		}
 		body.split(NEXT_TAG).forEach(function (chunk) {
 			var key = keyOf(chunk.slice(0, 3));
@@ -211,8 +221,13 @@
 		// The spec's shape has one element per line. A scanner that glues the elements
 		// can still type a few line breaks around the run ("@", before the ZT subfile,
 		// a trailing CR): judge by lines that hold an element, not by line breaks.
-		var lined = elements(raw);
-		var e = Object.keys(lined).length >= 3 ? lined : gluedElements(raw);
+		var runs = [], e = elements(raw, runs);
+		if (Object.keys(e).length < 3) e = gluedElements(raw);
+		else runs.forEach(function (run) {
+			// Line breaks lost part-way through the card: the lines first, the run fills the rest.
+			var cut = cutAtTags(run);
+			Object.keys(cut).forEach(function (k) { if (!(k in e)) e[k] = cut[k]; });
+		});
 		var first = e.first, middle = e.middle, last = e.last, suffix = e.suffix;
 		if (!first && !last && e.legacyName) {
 			var parts = e.legacyName.indexOf(',') >= 0 ? e.legacyName.split(',') : e.legacyName.split(/\s+/);

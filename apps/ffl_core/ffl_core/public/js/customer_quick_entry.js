@@ -302,7 +302,11 @@
 				if (me.doc.customer_type === 'Individual') setTimeout(function () { scan.$input.focus(); }, 150);
 				me.$wrapper.on('keydown', function (e) {
 					if (e.key === 'Enter' && me.__fflScanQuietUntil && Date.now() < me.__fflScanQuietUntil) {
-						e.preventDefault(); e.stopImmediatePropagation();   // trailing terminator, not a save
+						// Never a save. In the scan box it is the line break between two elements of
+						// a card still being typed (or a harmless trailing one): let it in, or the
+						// rest of the card runs together and the address is lost.
+						if (e.target !== scan.$input[0]) e.preventDefault();
+						e.stopImmediatePropagation();
 						return;
 					}
 					if (e.key !== '@' || me.doc.customer_type !== 'Individual') return;
@@ -403,8 +407,8 @@
 
 			// The scanner's terminator (CR / CR+LF) can trail the payload; an
 			// Enter landing in a text input is "save" for a Frappe dialog (real
-			// scan 2026-09-09 auto-saved before phone/email were typed). Swallow
-			// Enter and hold the box until SCAN_QUIET_MS pass with no keystroke.
+			// scan 2026-09-09 auto-saved before phone/email were typed). Keep
+			// Enter from saving and hold the box until SCAN_QUIET_MS pass with no keystroke.
 			__fflArmScanFinish() {
 				var me = this;
 				me.__fflScanQuietUntil = Date.now() + SCAN_QUIET_MS;
