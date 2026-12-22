@@ -346,6 +346,12 @@ doc_events = {
 	# A lead off the Other mail status is an ordinary lead again (ffl_core.crm.mail). Converted or
 	# moved to Other mail, its assignments come off My tasks (ffl_core.crm.assignments; on_change also
 	# follows CRM's db_set conversion).
+	# Filed on a record the writer has only through a share (ffl_core.crm.filing).
+	"FCRM Note": {"before_validate": "ffl_core.crm.filing.before_validate", "before_save": "ffl_core.crm.filing.before_save",
+		"on_update": "ffl_core.crm.filing.on_update"},
+	"CRM Task": {"before_validate": "ffl_core.crm.filing.before_validate", "before_save": "ffl_core.crm.filing.before_save",
+		"on_update": "ffl_core.crm.filing.on_update"},
+	"DocShare": {"on_trash": "ffl_core.crm.filing.record_unshared"},
 	"CRM Lead": {"validate": "ffl_core.crm.mail.other_mail_on_validate",
 		"on_change": "ffl_core.crm.assignments.lead_changed",
 		# Its customer memory loses the key (ffl_core.crm.memory).

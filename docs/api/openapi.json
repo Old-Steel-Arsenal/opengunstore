@@ -17453,7 +17453,7 @@
           "ffl_core"
         ],
         "summary": "Merge parked register tickets of one customer into one.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Counter roles; write on the kept ticket and delete on each other one.\n\nSource: `apps/ffl_core/ffl_core/api/merge_tickets.py:294`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Counter roles; write on the kept ticket and delete on each other one.\n\nSource: `apps/ffl_core/ffl_core/api/merge_tickets.py:295`",
         "operationId": "ffl_core.api.merge_tickets.merge_tickets",
         "responses": {
           "200": {
@@ -17500,7 +17500,7 @@
           "ffl_core"
         ],
         "summary": "The customer's other parked tickets, for the Merge dialog: each with its total and why it",
-        "description": "cannot merge (``reason``, None when it can). Whether a set merges as a whole (same tax, one\nticket with non-card money) is :func:`merge_tickets`' answer.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Counter roles.\n\nSource: `apps/ffl_core/ffl_core/api/merge_tickets.py:356`",
+        "description": "cannot merge (``reason``, None when it can). Whether a set merges as a whole (same tax, one\nticket with non-card money) is :func:`merge_tickets`' answer.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Counter roles.\n\nSource: `apps/ffl_core/ffl_core/api/merge_tickets.py:359`",
         "operationId": "ffl_core.api.merge_tickets.mergeable_tickets",
         "responses": {
           "200": {
@@ -18135,7 +18135,7 @@
           "ffl_core"
         ],
         "summary": "Deleted POS Invoice drafts that can still be restored, newest first.",
-        "description": "Backs the \"Deleted\" filter of the POS Recent Orders list. Reads the\nDeleted Document log directly (that doctype is System Manager only — the\ngate here is the caller's POS Invoice permission instead).\n\n**Auth (derived from code):** Requires delete permission on POS Invoice (Frappe DocType permission check).\n\nSource: `apps/ffl_core/ffl_core/api/pos_recycle_bin.py:114`",
+        "description": "Backs the \"Deleted\" filter of the POS Recent Orders list. Reads the\nDeleted Document log directly (that doctype is System Manager only — the\ngate here is the caller's POS Invoice permission instead).\n\n**Auth (derived from code):** Requires delete permission on POS Invoice (Frappe DocType permission check).\n\nSource: `apps/ffl_core/ffl_core/api/pos_recycle_bin.py:116`",
         "operationId": "ffl_core.api.pos_recycle_bin.list_deleted_invoices",
         "responses": {
           "200": {
@@ -18178,7 +18178,7 @@
           "ffl_core"
         ],
         "summary": "Put a deleted POS Invoice draft back, keeping its original number when free.",
-        "description": "Re-inserts the logged JSON with `flags.from_restore` (so the card charge\nprotector keeps the invoice's own card rows — see\nffl_integrations.payments.api.restore_charge_rows), retains the original\nowner / timestamps like frappe's own restore, and marks the log row\nrestored. Validation runs as on any insert: a serial sold in the meantime\nmakes the restore fail loudly instead of creating a double sale.\n\n**Auth (derived from code):** Requires delete permission on POS Invoice (Frappe DocType permission check).\n\nSource: `apps/ffl_core/ffl_core/api/pos_recycle_bin.py:164`",
+        "description": "Re-inserts the logged JSON with `flags.from_restore` (so the card charge\nprotector keeps the invoice's own card rows — see\nffl_integrations.payments.api.restore_charge_rows), retains the original\nowner / timestamps like frappe's own restore, and marks the log row\nrestored. Validation runs as on any insert: a serial sold in the meantime\nmakes the restore fail loudly instead of creating a double sale.\n\n**Auth (derived from code):** Requires delete permission on POS Invoice (Frappe DocType permission check).\n\nSource: `apps/ffl_core/ffl_core/api/pos_recycle_bin.py:166`",
         "operationId": "ffl_core.api.pos_recycle_bin.restore_deleted_invoice",
         "responses": {
           "200": {
