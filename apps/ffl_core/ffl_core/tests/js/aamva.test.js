@@ -212,3 +212,16 @@ test('a scan typed with Caps Lock on (all lower case) reads the same', () => {
 	assert.strictEqual(parse('alex sample'), null);
 	assert.strictEqual(parse('dacjohn\ndcssmith'), null);   // lower-case typing, no header
 });
+
+test('line breaks lost part-way through the card: name and address still read, nothing spills into them', () => {
+	const lines = ['@', 'ANSI 636000090002DL00410278ZV03190008DLDCACDCBNONE', 'DBA08012030', 'DCSSAMPLE', 'DDEN',
+		'DACJANE', 'DDFN', 'DADQUINN', 'DDGN', 'DBB01151980', 'DAG100 MAIN ST', 'DAIDALLAS', 'DAJTX', 'DAK75201',
+		'DAQ12345678', 'DCF123', 'DCGUSA', 'ZVZVA01'];
+	const whole = parse(lines.join('\n'));
+	assert.strictEqual(whole.address1, '100 Main St');
+	assert.strictEqual(whole.zip, '75201');
+	for (let kept = 1; kept <= lines.indexOf('DAK75201'); kept++) {
+		const raw = lines.slice(0, kept).join('\n') + '\n' + lines.slice(kept).join('');
+		assert.deepStrictEqual(parse(raw), whole, 'line breaks lost after ' + lines[kept - 1]);
+	}
+});
