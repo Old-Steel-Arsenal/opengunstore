@@ -145,6 +145,10 @@ dev-install-our-apps: ## Install ffl_core / ffl_integrations / ffl_woo_sync into
 		done \
 	'
 
+.PHONY: crm-ui
+crm-ui: ## Build the new CRM pages (/conversations) from apps/ffl_core/crm_ui into the app's public folder
+	$(COMPOSE) exec -T frappe bash -lc 'cd /workspace/apps/ffl_core/crm_ui && yarn install --frozen-lockfile && yarn build'
+
 dev-reset: dev-down-volumes ## Full reset: drop containers + volumes + frappe-bench dir
 	rm -rf frappe-bench
 

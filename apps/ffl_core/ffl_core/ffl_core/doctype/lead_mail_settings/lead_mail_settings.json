@@ -19,6 +19,7 @@
   "crm_mail_handlers",
   "crm_default_assignee",
   "pos_section",
+  "crm_version",
   "crm_pos_link",
   "crm_deal_holds",
   "crm_daily_digest",
@@ -103,6 +104,13 @@
    "label": "POS"
   },
   {
+   "default": "On request",
+   "fieldname": "crm_version",
+   "fieldtype": "Select",
+   "label": "New CRM",
+   "options": "Off\nOn request\nOn by default"
+  },
+  {
    "default": "0",
    "fieldname": "crm_pos_link",
    "fieldtype": "Check",
@@ -148,7 +156,7 @@
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-12-05 12:00:00.000000",
+ "modified": "2026-12-22 06:00:00.000000",
  "modified_by": "Administrator",
  "module": "FFL Core",
  "name": "Lead Mail Settings",

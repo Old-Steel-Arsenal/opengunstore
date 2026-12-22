@@ -22,6 +22,7 @@
 | Anthropic Python SDK (anthropic) | `2.4.0`, pinned in `apps/ffl_integrations/pyproject.toml` | https://pypi.org/project/anthropic/ | Baked into the image for extensions that call Claude with the store's own key (an extension may only ship pure-Python wheels; the SDK needs the compiled `jiter`). Bump deliberately, with the extensions that import it |
 | ~~POS Awesome~~ | **Removed** | Upstream stopped updating in 2024-02; no longer used | - |
 | **POS UI** | ERPNext built-in `/app/point-of-sale` | Moves with ERPNext | No extra upgrade risk |
+| New CRM pages (`/conversations`) | frappe-ui `1.3.0`, Vue 3, Vite 6, pinned by `apps/ffl_core/crm_ui/yarn.lock` | https://github.com/frappe/frappe-ui | Our own front end over the same CRM records (`ffl_core/crm/conversations.py`), built into the image (`deploy/prod/Dockerfile`) and on a dev bench by `make crm-ui`; without a build `/conversations` opens the old CRM. **On a CRM upgrade:** `test_crm_conversations`, then in a browser open a conversation, reply, and switch to the old CRM and back |
 | frappe_docker | main (upgrade by re-cloning) | https://github.com/frappe/frappe_docker | Follows main |
 | MariaDB | 10.6 | docker image | Follows the ERPNext recommendation |
 | Redis | 6 | docker image | Follows the ERPNext recommendation |

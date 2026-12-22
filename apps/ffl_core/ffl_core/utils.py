@@ -251,6 +251,23 @@ def set_file_privacy(
 
 
 @contextmanager
+def acting_as(user: str):
+	"""Run the block as *user*, then as before. ``frappe.set_user`` alone empties the session's data, and at the
+	end of a signed-in request Frappe saves that as the person's session: their CSRF token and POS lock are gone."""
+	session = frappe.local.session
+	was, sid, data = session.user, session.sid, session.data
+	if user == was:
+		yield
+		return
+	frappe.set_user(user)
+	try:
+		yield
+	finally:
+		frappe.set_user(was)
+		session.sid, session.data = sid, data
+
+
+@contextmanager
 def guest_job_elevated():
 	"""Run the block as Administrator when the session is ``Guest`` — i.e. a
 	background job enqueued from an ``allow_guest`` webhook.

@@ -229,18 +229,14 @@ def _convert(lead: str) -> str:
 	from crm.fcrm.doctype.crm_lead.crm_lead import convert_to_deal
 
 	from ffl_core.assignment_notice import SYSTEM_ALERT, marked
+	from ffl_core.utils import acting_as
 
 	doc = frappe.get_doc(LEAD, lead)
 	doc.flags.ignore_permissions = True   # the system acts on a paid order, for nobody's session
 	owner = doc.get("lead_owner")
 	actor = owner if owner and frappe.db.get_value("User", owner, "enabled") else frappe.session.user
-	prev = frappe.session.user
-	frappe.set_user(actor)
-	try:
-		with marked(SYSTEM_ALERT):
-			return convert_to_deal(lead=lead, doc=doc, if_converted="Return Existing")
-	finally:
-		frappe.set_user(prev)
+	with acting_as(actor), marked(SYSTEM_ALERT):
+		return convert_to_deal(lead=lead, doc=doc, if_converted="Return Existing")
 
 
 def _win(deal, row) -> str | None:

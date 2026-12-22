@@ -39,6 +39,9 @@ INTERFACE = f"{PACKAGE}.interface"
 CRM_SIDE = [
 	"apps/ffl_core/ffl_core/crm/*",
 	"apps/ffl_core/ffl_core/api/crm.py",
+	"apps/ffl_core/ffl_core/api/crm_app.py",
+	"apps/ffl_core/ffl_core/www/conversations.py",
+	"apps/ffl_core/ffl_core/www/open_crm.py",
 	"apps/ffl_core/ffl_core/ffl_core/doctype/crm_*/*",
 	"apps/ffl_core/ffl_core/ffl_core/doctype/lead_mail_settings/*",
 	"apps/ffl_core/ffl_core/ffl_core/doctype/team_mail_address/*",

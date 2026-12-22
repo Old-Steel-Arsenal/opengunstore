@@ -51,9 +51,11 @@ class LeadMailSettings(Document):
 		check_settings(self)
 
 	def on_update(self):
+		from ffl_core.crm import version
 		from ffl_core.crm.setup import apply_pos_link
 		from ffl_core.crm.team import apply
 
 		frappe.clear_document_cache(self.doctype, self.name)   # apply() reads the cached settings
 		apply()
 		apply_pos_link()
+		version.ensure_menu_item()

@@ -92,18 +92,21 @@ def card_html(found: list[dict]) -> str:
 
 
 def card(doc) -> dict:
-	"""What the page shows: ``{"shown", "html", "guns"}``. *guns* (a deal only): the matched guns not on
+	"""What the page shows: ``{"shown", "html", "rows", "guns"}``. *rows*: what the html says,
+	``[{"item", "name", "price": text or "", "available"}]``. *guns* (a deal only): the matched guns not on
 	the deal yet that can be held now, ``[{"serial", "label"}]``."""
 	if not pos_link_on() or (doc.doctype == LEAD and doc.status == OTHER_MAIL) or (doc.doctype == DEAL
 			and (is_closed(doc.status) or doc.get(SELL))):   # nothing to sell: not a customer, closed, the store buying
-		return {"shown": False, "html": "", "guns": []}
+		return {"shown": False, "html": "", "rows": [], "guns": []}
 	found = rows(doc)
 	guns = []
 	if doc.doctype == DEAL:
 		on_deal = {serial for _item, serial in reply_draft.record_lines(doc) if serial}
 		guns = [{"serial": g["serial"], "label": f'{row["name"]} · {g["serial"]} · {_money(g["price"])}'}
 			for row in found for g in row["guns"] if g["serial"] not in on_deal][:GUN_LIMIT]
-	return {"shown": bool(found), "html": card_html(found) if found else "", "guns": guns}
+	shown = [{"item": row["item"], "name": row["name"], "available": row["available"],
+		"price": _money(row["price"]) if row["price"] else ""} for row in found]
+	return {"shown": bool(found), "html": card_html(found) if found else "", "rows": shown, "guns": guns}
 
 
 def place(on: bool) -> bool:

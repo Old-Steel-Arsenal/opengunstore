@@ -12,7 +12,7 @@ frappe.ui.form.on("Communication", {
 				freeze: true,
 				callback: (r) => {
 					if (!r.message) return;
-					window.open(`/crm/${r.message.doctype === "CRM Deal" ? "deals" : "leads"}/${encodeURIComponent(r.message.name)}`, "_self");
+					window.open(`/open-crm/${r.message.doctype === "CRM Deal" ? "deals" : "leads"}/${encodeURIComponent(r.message.name)}`, "_self");
 				},
 			});
 		});

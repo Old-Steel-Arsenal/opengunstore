@@ -134,7 +134,7 @@ class TestMatches(M.MemoryCase):
 
 	def test_nothing_to_show_hides_the_card(self):
 		_item(f"{WORD} rifle", 700)
-		self.assertEqual(self._card(M._deal()), {"shown": False, "html": "", "guns": []})
+		self.assertEqual(self._card(M._deal()), {"shown": False, "html": "", "rows": [], "guns": []})
 
 	def test_not_shown_with_the_pos_link_off_or_on_other_mail(self):
 		code, _guns = _item(f"{WORD} rifle", 700)

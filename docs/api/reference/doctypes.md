@@ -704,6 +704,7 @@ Which incoming staff mail goes into CRM: the store's team addresses, and the dom
 | `category_rules` | Table | Category rules |  | CRM Mail Category Rule |
 | `spam_folder` | Data | Spam folder |  |  |
 | `crm_mail_handlers` | Table | Employees |  | CRM Mail Handler |
+| `crm_version` | Select | New CRM |  | Off, On request, On by default |
 | `crm_pos_link` | Check | Link deals to POS orders |  |  |
 | `crm_deal_holds` | Check | Hold guns for deals |  |  |
 | `crm_daily_digest` | Check | Daily reply list |  |  |

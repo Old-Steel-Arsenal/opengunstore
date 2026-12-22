@@ -1,0 +1,17 @@
+@import 'frappe-ui/style.css';
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Toasts sit above the Send row */
+:root { --toast-offset-bottom: 56px; }
+
+/* The body of an email, read or written */
+.email-html { @apply text-p-base text-ink-gray-8; }
+.email-html :where(p, ul, ol, table, h2, h3, h4) { margin: 0 0 0.75em; }
+.email-html :where(li p) { margin: 0; }
+.email-html :where(p:last-child) { margin-bottom: 0; }
+.email-html :where(ul) { list-style: disc; padding-left: 1.4em; }
+.email-html :where(ol) { list-style: decimal; padding-left: 1.4em; }
+.email-html :where(a) { text-decoration: underline; }
+.email-html blockquote { @apply border-l-2 border-outline-gray-2 text-ink-gray-6; margin: 0.75em 0 0; padding-left: 0.9em; font-style: normal; font-weight: 400; }

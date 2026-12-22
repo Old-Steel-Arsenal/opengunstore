@@ -98,6 +98,13 @@ website_redirects = [
 	{"source": "/kiosk", "target": "/agreement/terminal", "redirect_http_status": 302},
 ]
 
+# /conversations/<page>: the store's CRM pages route in the browser (www/conversations.py); /open-crm/<page>
+# opens a CRM record in the CRM the reader uses (crm/version.py).
+website_route_rules = [
+	{"from_route": "/conversations/<path:app_path>", "to_route": "conversations"},
+	{"from_route": "/open-crm/<path:app_path>", "to_route": "open_crm"},
+]
+
 fixtures = [
 	{
 		"dt": "Custom Field",
