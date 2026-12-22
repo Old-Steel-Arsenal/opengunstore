@@ -22,7 +22,7 @@ Make a new accessory / ammo / parts Item from the Trade-in dialog, for something
 
 **Permissions:** roles.TRADE_IN_ROLES, like the trade-in itself: the counter takes in what the seller brings. Only a non-serialized, non-firearm stock Item can be made here; any other Item stays a stock job (receive_goods.create_item).
 
-<sub>`apps/ffl_core/ffl_core/api/trade_in.py:397`</sub>
+<sub>`apps/ffl_core/ffl_core/api/trade_in.py:398`</sub>
 
 ## `create_trade_in_intake`
 
@@ -58,7 +58,8 @@ A gun made without a serial number: payload.no_serial 1 with serial_no blank and
 (made that way before 1968: not removed, altered or homemade). The POS names the gun and the bound book records
 NSN. Such a gun has no number to find its earlier uncompleted run by, so the seller's pending trade-in of the
 same make, model and caliber is taken for it, unless payload.cart_trade_ins (the acquisitions / receipts whose
-credit lines the cart already holds) names it: that one is another gun. A serial_no that is a "no serial" word
+credit lines the cart already holds) names it: that one is another gun. payload.cart_invoice is the cart's saved
+ticket, if any. A serial_no that is a "no serial" word
 plus a short number (NSN0) is refused until payload.confirmed_serials lists it as stamped on the gun.
 
 | arg | type | required | default | description |
@@ -94,4 +95,4 @@ saves retyping.
 
 **Returns:** {source_first_name, source_middle_name, source_last_name, source_suffix, source_address_line1, ...} or {} when unknown.
 
-<sub>`apps/ffl_core/ffl_core/api/trade_in.py:672`</sub>
+<sub>`apps/ffl_core/ffl_core/api/trade_in.py:675`</sub>

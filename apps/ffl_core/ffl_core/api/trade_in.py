@@ -144,7 +144,8 @@ def create_trade_in_intake(payload) -> dict:
 	(made that way before 1968: not removed, altered or homemade). The POS names the gun and the bound book records
 	NSN. Such a gun has no number to find its earlier uncompleted run by, so the seller's pending trade-in of the
 	same make, model and caliber is taken for it, unless payload.cart_trade_ins (the acquisitions / receipts whose
-	credit lines the cart already holds) names it: that one is another gun. A serial_no that is a "no serial" word
+	credit lines the cart already holds) names it: that one is another gun. payload.cart_invoice is the cart's saved
+	ticket, if any. A serial_no that is a "no serial" word
 	plus a short number (NSN0) is refused until payload.confirmed_serials lists it as stamped on the gun.
 
 	Args:
@@ -252,7 +253,7 @@ def create_trade_in_intake(payload) -> dict:
 	if no_serial:
 		minted = serials.mint_no_serial_keys(1, confirmed=payload.get("no_serial_confirmed"),
 			year_made=payload.get("year_made"))
-		intake_payload["serial"] = _pending_no_serial_key(intake_payload, payload.get("cart_trade_ins")) or minted[0]
+		intake_payload["serial"] = _pending_no_serial_key(intake_payload, payload.get("cart_trade_ins"), payload.get("cart_invoice")) or minted[0]
 	if has_gun:
 		# A gun the store sold and takes back is filed under its own Item: decide that before the Item check.
 		_check_serial_free(intake_payload)
@@ -602,10 +603,11 @@ def _take_over_pending(serial: str, antique: bool, kinds=("FFL Acquisition", "St
 	return reuse
 
 
-def _pending_no_serial_key(p: dict, cart) -> str | None:
+def _pending_no_serial_key(p: dict, cart, cart_invoice: str | None = None) -> str | None:
 	"""The key an earlier, never checked out run of the dialog gave this no-serial gun, else None: the same seller's
 	pending trade-in (a gun's draft acquisition or an antique's draft receipt) of the same make, model, caliber and
-	type, not in this cart and not on a held sale. Newest first."""
+	type, not in this cart and not on another held sale (``cart_invoice`` is this cart's own saved ticket: a line
+	taken off it stays there until the next save). Newest first."""
 	from ffl_core.setup.trade_in_credit import TRADE_IN_SELLER_FIELD, TRADE_IN_STAMP_FIELD, TRADE_IN_STOCK_ENTRY_FIELD
 
 	in_cart = set(frappe.parse_json(cart or "[]"))
@@ -626,7 +628,8 @@ def _pending_no_serial_key(p: dict, cart) -> str | None:
 	for name, serial, stamp, field in pending:
 		parked = frappe.parse_json(stamp or "{}")
 		if (parked.get("no_serial") and name not in in_cart and facts(parked) == facts(p)
-				and not frappe.db.exists("POS Invoice Item", {field: name, "docstatus": 0})):
+				and not frappe.db.exists("POS Invoice Item", {field: name, "docstatus": 0,
+					"parent": ("!=", cart_invoice or "")})):
 			return serial
 	return None
 

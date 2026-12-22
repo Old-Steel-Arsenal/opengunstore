@@ -400,8 +400,11 @@ class FastBoundClient:
 		if key and _serials.is_placeholder(serial):
 			# "NSN" names no gun: the item with this serial is most likely ANOTHER gun. Only one carrying our own
 			# externalId is this gun (an earlier push that landed without an answer).
+			# A receive FastBound accepted and the POS then rolled back can leave our key on another gun: compare them.
 			item = self.find_item_by_external_id(key)
-			if not item:
+			ours = self._firearm_item_fields(acq.item, key)
+			if not item or any(str(item.get(f) or "").strip().casefold() != str(ours[f] or "").strip().casefold()
+					for f in ("manufacturer", "model", "caliber")):
 				raise FastBoundError(
 					f"Acquisition {acq.name}: FastBound already has a firearm with serial {serial!r} and refuses "
 					f"another. FastBound's Settings > Items > Duplicate Item Check decides this (Serial Only, the "
@@ -412,7 +415,7 @@ class FastBoundClient:
 			raise FastBoundError(
 				f"Acquisition {acq.name}: FastBound reports serial {serial!r} already "
 				f"acquired, but no matching item was found to adopt.", terminal=True)
-		if item.get("disposed") or item.get("deleted"):
+		if self._item_is_disposed(item) or item.get("deleted"):
 			raise FastBoundError(
 				f"Acquisition {acq.name}: serial {serial!r} is in FastBound but "
 				f"DISPOSED/deleted — refusing to auto-adopt; resolve manually.", terminal=True)

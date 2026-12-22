@@ -297,7 +297,8 @@ def known_by_serial(name: str | None) -> bool:
 	False for a gun with no serial ("NSN" may be any of them) and for one sharing its serial: those are
 	found only by their FastBound item id or by their key."""
 	ledger = ledger_serial(name)
-	return not is_placeholder(ledger) and same_serial(name, ledger)
+	return not is_placeholder(ledger) and same_serial(name, ledger) and not (_fields_ready() and frappe.db.exists(
+		"Serial No", {"ledger_serial": ledger, "name": ("!=", str(name or "").strip())}))
 
 
 def match_typed_serial(text: str | None, item_code: str | None) -> tuple[str, list[str]]:

@@ -100,6 +100,19 @@ class NoSerialChannels(FrappeTestCase):
 		frappe.db.set_value("Serial No", self.b, {"status": "Delivered"})
 		self.assertEqual(self._type(self._web_order(), "NSN"), (self.a, ""), "the only one left")
 
+	def test_a_pick_on_the_pos_is_exact_and_the_listings_own_serial_means_its_gun(self):
+		from ffl_woo_sync.woocommerce import webhook as woo
+
+		for key in ("NSC-W", "NSC-W (POS 9002)"):
+			frappe.get_doc({"doctype": "Serial No", "serial_no": key, "item_code": ITEM, "ledger_serial": "NSC-W"}).insert(
+				ignore_permissions=True)
+			frappe.db.set_value("Serial No", key, "status", "Active")
+		order = self._web_order()
+		self.assertIn("2 in-stock guns", self._type(order, "NSC-W")[1])
+		with patch(f"{WOO}._enqueue_serial_or_item_push"):
+			woo._apply_dealer_serial(order, order.serials[0], "NSC-W", exact=True)
+		self.assertEqual(order.serials[0].confirmed_serial, "NSC-W")
+
 	def test_the_shipping_label(self):
 		item = shipstation.parcel_item(ITEM, "Remington 514", [self.a, self.b], 2, 200, 16)
 		self.assertEqual(item["name"], "Remington 514 (SN: NSN, NSN)")
@@ -138,11 +151,40 @@ class NoSerialChannels(FrappeTestCase):
 		self.assertTrue(cm.exception.terminal)
 		self.assertFalse(frappe.db.get_value("Serial No", self.b, "fastbound_item_id"))
 
-	def test_our_own_lost_push_is_adopted(self):
-		with patch.object(FastBoundClient, "find_item_by_external_id",
-				side_effect=lambda key: {"id": "mine", "serial": "NSN"} if key == self.a else None):
-			client, _calls = self._client({})
-			self.assertEqual(client._adopt_existing_item(self._acq(self.a))["items"][0]["fbItemId"], "mine")
+	def test_only_our_own_lost_push_is_adopted(self):
+		client, _calls = self._client({})
+		acq = self._acq(self.a)
+		ours = {**client._firearm_item_fields(ITEM, self.a), "id": "mine"}
+		with patch.object(client, "find_item_by_external_id", return_value=ours):
+			self.assertEqual(client._adopt_existing_item(acq)["items"][0]["fbItemId"], "mine")
+		for other, message in (({"model": "15"}, "Duplicate Item Check"),  # a rolled-back receive left our key on it
+				({"status": {"name": "Disposed"}}, "DISPOSED")):
+			with self.subTest(other), patch.object(client, "find_item_by_external_id", return_value={**ours, **other}), \
+					self.assertRaisesRegex(FastBoundError, message):
+				client._adopt_existing_item(acq)
+
+	def test_a_twin_is_looked_up_by_its_item(self):
+		for key, item in (("NSC-TWIN", "t1"), ("NSC-TWIN (POS 9001)", "t2")):
+			frappe.get_doc({"doctype": "Serial No", "serial_no": key, "item_code": ITEM, "ledger_serial": "NSC-TWIN",
+				"fastbound_item_id": item}).insert(ignore_permissions=True)
+		self.assertFalse(serials.known_by_serial("NSC-TWIN"))
+		client, calls = self._client({"Items/t1": {"id": "t1", "disposed": True}, "Items/t2": {"id": "t2", "dispositionId": "D"}})
+		self.assertEqual(pos_4473_recovery._own_item(client, "NSC-TWIN")["id"], "t1")
+		self.assertNotIn(("GET", "Items"), calls)
+
+	def test_the_import_links_a_lost_push_and_stocks_nothing_twice(self):
+		from ffl_integrations.fastbound import importer
+
+		item = {"id": "fb-lost", "itemNumber": "77", "serial": "NSN", "externalId": self.a, "manufacturer": "Remington",
+			"model": "514", "caliber": "22 LR", "type": "Rifle", "cost": 90}
+		self.assertEqual(importer._upsert_one(item, aggregate_by="model", force_tag=True), "updated")
+		self.assertEqual(frappe.db.get_value("Serial No", self.a, "fastbound_item_id"), "fb-lost")
+		# Entered in FastBound by hand, so no externalId: the POS's unlinked gun may be the same one.
+		if not frappe.db.exists("Brand", "Remington"):
+			frappe.get_doc({"doctype": "Brand", "brand": "Remington"}).insert(ignore_permissions=True)
+		frappe.db.set_value("Serial No", self.b, {"manufacturer": "Remington", "model_name": "514"})
+		with self.assertRaisesRegex(FastBoundError, "not linked to FastBound"):
+			importer._upsert_one({**item, "id": "fb-hand", "externalId": None}, aggregate_by="model", force_tag=True)
 
 	def test_a_gun_is_looked_up_by_its_item_never_by_nsn(self):
 		frappe.db.set_value("Serial No", self.a, "fastbound_item_id", "fb-a")
@@ -166,6 +208,8 @@ class NoSerialChannels(FrappeTestCase):
 		frappe.db.set_value("Serial No", self.b, {"ledger_serial": "NSC-B"})
 		frappe.db.sql("update `tabSerial No` set ledger_serial = concat('X', name) where ledger_serial = 'NSN' and name != %s", self.a)
 		self.assertEqual(resolve([{"id": "fb-z", "serial": "NSN"}]), [], "our one NSN gun is another bound-book item")
+		frappe.db.set_value("Serial No", self.a, "fastbound_item_id", "")
+		self.assertEqual(resolve([{"id": "fb-z", "serial": "NSN"}]), [], "nor is one whose push failed a match")
 
 	def test_reconcile_refuses_another_guns_item(self):
 		frappe.db.set_value("Serial No", self.a, "fastbound_item_id", "fb-a")

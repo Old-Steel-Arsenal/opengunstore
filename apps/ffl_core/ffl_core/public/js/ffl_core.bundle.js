@@ -1367,6 +1367,7 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 						// Without a number, a re-run finds the gun by its facts: what this cart already holds is another gun.
 						cart_trade_ins: noSerial ? ((window.cur_pos && window.cur_pos.frm && window.cur_pos.frm.doc.items) || [])
 							.map((i) => i.ffl_trade_in_acquisition || i.ffl_trade_in_stock_entry).filter(Boolean) : [],
+						cart_invoice: (window.cur_pos && window.cur_pos.frm && window.cur_pos.frm.doc.name) || '',
 						item_code: values.has_firearm ? selectedItemCode : '',
 					}) },
 					freeze: true,

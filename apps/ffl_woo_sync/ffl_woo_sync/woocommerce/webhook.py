@@ -1567,7 +1567,10 @@ def _process_lines(order_doc, line_items: list) -> list[str]:
 
 			if field_serial:
 				several = []
-				# The SKU names the gun itself; any other text is a serial somebody typed.
+				# The SKU names the gun itself, and so does that gun's bound-book serial; any other text is a
+				# serial somebody typed.
+				if serial_from_sku and same_serial(field_serial, ledger_serials([serial_from_sku])[serial_from_sku]):
+					field_serial = serial_from_sku
 				if field_serial != serial_from_sku:
 					match, several = match_typed_serial(field_serial, item_code)
 					field_serial = match or field_serial
@@ -2116,7 +2119,7 @@ def _held_elsewhere_reason(serial_no: str, held: dict) -> str:
 	)
 
 
-def _apply_dealer_serial(order_doc, serial_row, dealer_serial: str) -> bool:
+def _apply_dealer_serial(order_doc, serial_row, dealer_serial: str, *, exact: bool = False) -> bool:
 	"""Pin a dealer-entered serial onto a Woo Online Order Serial row, overriding
 	any placeholder held for stock or any prior confirmed serial. Validates the
 	serial is a real, in-stock ``Serial No`` for the row's item; on failure it
@@ -2147,7 +2150,10 @@ def _apply_dealer_serial(order_doc, serial_row, dealer_serial: str) -> bool:
 	_lock_item_reservations(item_code)
 
 	# The bound-book serial of the gun already on the unit means that gun; any other typed serial must name one gun.
-	if current and same_serial(dealer_serial, ledger_serials([current])[current]):
+	# ``exact``: the POS picker's own Serial No name, not typed text.
+	if exact:
+		pass
+	elif current and same_serial(dealer_serial, ledger_serials([current])[current]):
 		dealer_serial = current
 	elif dealer_serial.casefold() != current.casefold():
 		match, several = match_typed_serial(dealer_serial, item_code)

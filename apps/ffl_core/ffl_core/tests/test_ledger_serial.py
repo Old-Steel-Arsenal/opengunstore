@@ -290,6 +290,23 @@ class Channels(_Guns):
 		self.assertTrue(serials.known_by_serial(plain))
 		self.assertFalse(serials.known_by_serial(first))
 
+	def test_a_scanned_serial(self):
+		from ffl_core.api import crm, inventory_count, manual_order, storage
+
+		first, second = self._gun("TS-SCAN", "TS-SCAN"), self._gun("TS-SCAN (POS 9003)", "TS-SCAN")
+		with self.assertRaisesRegex(frappe.ValidationError, "Several guns carry this serial"):
+			manual_order.find_serial_for_order("ts-scan")
+		self.assertEqual(manual_order.find_serial_for_order(second)["serial"], second)
+		with self.assertRaisesRegex(frappe.ValidationError, "Several guns"):
+			storage._resolve("TS-SCAN")
+		self.assertEqual(inventory_count._find_serial(first).name, first, "a name picked on screen is exact")
+		frappe.db.set_value("Serial No", first, "status", "Delivered")
+		self.assertEqual(manual_order.find_serial_for_order("TS-SCAN")["serial"], second)
+		self.assertEqual(storage._resolve("TS-SCAN")["serial"], second)
+		with patch("ffl_core.crm.holds.serial_entry", return_value=None) as entry:
+			crm.serial_hold("TS-SCAN")
+		self.assertEqual(entry.call_args.args, (second,))
+
 	def test_printed_documents_show_the_ledger_serial(self):
 		a, b = (self._gun(f"NSN (POS {n}{self._testMethodName[-6:]})", "NSN") for n in "AB")
 		doc = frappe._dict(items=[frappe._dict(serial_no=f"{a}\n{b}"), frappe._dict(serial_no="PRINT-1")])

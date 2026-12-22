@@ -156,6 +156,13 @@ class TradeInNoSerial(TradeInFixtures):
 		second = self._as_counter(self._gun("nsd", apply_credit=1, model_name="514-D"))
 		self.assertNotEqual(first["acquisition"], second["acquisition"])
 
+	def test_redoing_the_amount_on_a_saved_ticket_keeps_the_gun(self):
+		first = self._as_counter(self._gun("nsi", apply_credit=1, model_name="514-I"))
+		ticket = self._credit_invoice(first["credits"])
+		second = self._as_counter(self._gun("nsi", apply_credit=1, model_name="514-I", acquisition_cost=120,
+			cart_trade_ins=[], cart_invoice=ticket.name))
+		self.assertEqual(first["acquisition"], second["acquisition"])
+
 	def test_pay_now(self):
 		draft = self._as_counter(self._gun("nse", apply_credit=1, model_name="514-E"))
 		key = self._draft(draft)[0]

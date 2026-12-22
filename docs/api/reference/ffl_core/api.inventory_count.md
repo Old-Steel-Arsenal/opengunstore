@@ -70,7 +70,7 @@ entries at all (firearms only) finishes without a reconciliation.
 
 **Returns:** {ok, stock_reconciliation, adjusted: [{item_code, warehouse, expected, adjust_to}], skipped: [{item_code, item_name, warehouse, counted, reason}], serial: {missing, unexpected, unknown}}.
 
-<sub>`apps/ffl_core/ffl_core/api/inventory_count.py:1025`</sub>
+<sub>`apps/ffl_core/ffl_core/api/inventory_count.py:1030`</sub>
 
 ## `get_counts`
 
@@ -102,7 +102,7 @@ added that this page has no row for yet — cheaper than reloading the whole sta
 
 **Returns:** {item_code, item_name, item_group, warehouse, expected, upc, counted, last_entry, last_delta}.
 
-<sub>`apps/ffl_core/ffl_core/api/inventory_count.py:956`</sub>
+<sub>`apps/ffl_core/ffl_core/api/inventory_count.py:961`</sub>
 
 ## `get_scope_options`
 
@@ -135,7 +135,7 @@ Everything the page shows for one count.
 
 **Returns:** {status, server_time, found: {serial: {entry, by, at, method, item_code}}, counted: [{item_code, warehouse, counted, last_entry, last_delta}], unknown: [{entry, code, by, at}]} and, unless counts_only, also {company, warehouses, default_warehouse, stock_reconciliation, serials: [expected guns with label], items: [{item_code, item_name, warehouse, upc, expected, counted, last_entry, last_delta}]}.
 
-<sub>`apps/ffl_core/ffl_core/api/inventory_count.py:916`</sub>
+<sub>`apps/ffl_core/ffl_core/api/inventory_count.py:921`</sub>
 
 ## `scan`
 
@@ -158,7 +158,7 @@ barcode so it shows in the report.
 
 **Returns:** {result: serial|already|item|unknown|error, message, serial, item_code, item_name, warehouse, expected, counted, entry (the row to undo), warning}. ``result`` error means nothing was saved (the message says why).
 
-<sub>`apps/ffl_core/ffl_core/api/inventory_count.py:392`</sub>
+<sub>`apps/ffl_core/ffl_core/api/inventory_count.py:393`</sub>
 
 ## `set_qty`
 
@@ -180,7 +180,7 @@ devices at the same moment are not overwritten.
 
 **Returns:** {ok, counted, entry, last_entry, last_delta}; entry is null (and nothing changes) when the item was already counted at this quantity.
 
-<sub>`apps/ffl_core/ffl_core/api/inventory_count.py:430`</sub>
+<sub>`apps/ffl_core/ffl_core/api/inventory_count.py:435`</sub>
 
 ## `toggle_serial`
 
@@ -198,7 +198,7 @@ Tick or untick a gun by hand, for a gun whose label will not scan.
 
 **Returns:** {ok, found, entry}.
 
-<sub>`apps/ffl_core/ffl_core/api/inventory_count.py:482`</sub>
+<sub>`apps/ffl_core/ffl_core/api/inventory_count.py:487`</sub>
 
 ## `undo`
 
@@ -214,7 +214,7 @@ Remove one scan or typed entry from an open count.
 
 **Returns:** {ok, kind, serial_no, code, item_code, warehouse, counted, last_entry, last_delta}: what the removal leaves behind (for a quantity entry, the item's new counted total and its newest remaining entry). Only the person who made the entry, or a Stock Manager, may remove it.
 
-<sub>`apps/ffl_core/ffl_core/api/inventory_count.py:515`</sub>
+<sub>`apps/ffl_core/ffl_core/api/inventory_count.py:520`</sub>
 
 ## `variance`
 
@@ -233,4 +233,4 @@ listed. A finalized count returns the report saved when it was finalized.
 
 **Returns:** {status, stock_reconciliation, serial: {missing, unexpected, unknown}, items: [{item_code, item_name, warehouse, expected, counted, moved, adjust_to, difference, never_scanned, open_register_sales: [{invoice, posted}]}], skipped: [{item_code, item_name, warehouse, counted, reason}], quantity_counted, entries}. ``moved`` is what sold or arrived since the item was counted. ``skipped`` items cannot be reconciled (adjust them by hand). ``open_register_sales`` lists POS sales not yet closed: a row with any cannot be adjusted (finalize refuses) until the register closes. ``quantity_counted`` is false for a firearms-only count, which finishes with the firearm report alone.
 
-<sub>`apps/ffl_core/ffl_core/api/inventory_count.py:983`</sub>
+<sub>`apps/ffl_core/ffl_core/api/inventory_count.py:988`</sub>

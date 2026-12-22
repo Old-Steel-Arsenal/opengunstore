@@ -3772,11 +3772,10 @@ def find_serial_for_order(serial: str, ignore_invoice: str | None = None,
 	    Sales User / Sales Manager / Stock Manager / System Manager.
 	"""
 	frappe.only_for(_ROLES)
-	if not frappe.db.exists("Serial No", (serial or "").strip()):
-		serial, several = match_typed_serial(serial, None)
-		if several:
-			frappe.throw(_("Several guns carry this serial: {0}. Add the item and pick the gun.").format(
-				"; ".join(serial_label(s) + f" [{s}]" for s in several)))
+	serial, several = match_typed_serial(serial, None)
+	if several:
+		frappe.throw(_("Several guns carry this serial: {0}. Add the item and pick the gun.").format(
+			"; ".join(serial_label(s) + f" [{s}]" for s in several)))
 	data, reason = _serial_status(serial, ignore_invoice=(ignore_invoice or None),
 		customer=(customer or None))
 	if reason:
