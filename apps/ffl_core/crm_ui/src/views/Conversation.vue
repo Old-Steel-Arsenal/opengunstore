@@ -15,6 +15,8 @@ import MemoryCard from '../components/MemoryCard.vue'
 // Mounted once per record: the router keys the page by its address.
 const props = defineProps({ doctype: String, name: String })
 const router = useRouter()
+// To the page before; opened from a link there is none, so to the list this person starts on
+const back = () => (window.history.state?.back ? router.back() : router.push(prefs.start))
 const isDeal = props.doctype === 'CRM Deal'
 const record = { doctype: props.doctype, name: props.name }
 
@@ -146,7 +148,7 @@ const heading = 'mb-2 text-sm-medium uppercase tracking-wide text-ink-gray-5'
 
   <div v-else class="flex h-full flex-col">
     <header class="flex flex-wrap items-center gap-2 border-b border-outline-gray-1 px-4 py-3 sm:px-6">
-      <Button variant="ghost" icon="lucide-arrow-left" aria-label="Back" class="lg:hidden" @click="router.back()" />
+      <Button variant="ghost" icon="lucide-arrow-left" aria-label="Back" @click="back" />
       <div class="min-w-0 flex-1 basis-[calc(100%-3rem)] sm:basis-0">
         <div class="truncate text-sm text-ink-gray-5">{{ conv.subject }}</div>
         <div class="flex flex-wrap items-center gap-2">
