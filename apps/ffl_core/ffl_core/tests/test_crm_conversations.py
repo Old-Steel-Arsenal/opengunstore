@@ -73,6 +73,17 @@ class TestLists(CRMAppCase):
 		self.assertNotIn(deal.name, self.names("all", status="open"))
 		self.assertNotEqual(api.reopen(deal.name), "Done")
 
+	def test_a_row_carries_the_readers_own_note(self):
+		from ffl_core.api.crm import my_note_save
+
+		deal = self.deal(_assign=json.dumps([MANAGER]))
+		note = lambda: next(r["my_note"] for r in api.conversation_list("all")["rows"] if r["name"] == deal.name)  # noqa: E731
+		frappe.set_user(MANAGER)
+		my_note_save(DEAL, deal.name, "Call after five")
+		self.assertEqual(note(), "Call after five")
+		frappe.set_user("Administrator")
+		self.assertEqual(note(), "", "nobody else is shown it")
+
 	def test_a_clerk_is_shown_only_what_they_may_read(self):
 		deal = self.deal()
 		frappe.set_user(CLERK)
