@@ -6,7 +6,7 @@ import json
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
-from frappe.utils import flt
+from frappe.utils import add_days, flt, getdate, nowdate
 
 from ffl_core.api.merge_tickets import MERGED_INTO_FIELD, merge_tickets, mergeable_tickets
 from ffl_core.tests.test_pending_4473_orders import Pending4473Fixtures
@@ -84,6 +84,23 @@ class MergeTickets(Pending4473Fixtures, FrappeTestCase):
 		for gone in (b, c):
 			self.assertFalse(frappe.db.exists("POS Invoice", gone))
 			self.assertEqual(self._deleted(gone).payload.get(MERGED_INTO_FIELD), a)
+
+	def test_a_ticket_dated_before_the_shift_merges_as_todays(self):
+		a, b = self._gun("MRG-D1"), self._gun("MRG-D2")
+		self._clear_tender(a, b)
+		self._tender(a, "Credit Card", 100)
+		self._charge(a, 100, "REF-MRG-D1")
+		tax_before = flt(frappe.db.get_value("POS Invoice", a, "total_taxes_and_charges"))
+		# Edit Posting Date and Time ticked, two days ago: ERPNext keeps such a date on a save.
+		self._stamp(a, posting_date=add_days(nowdate(), -2), posting_time="10:00:00", set_posting_time=1)
+		self.assertEqual(merge_tickets([a, b])["name"], a)
+		kept = frappe.get_doc("POS Invoice", a)
+		self.assertEqual((getdate(kept.posting_date), kept.set_posting_time), (getdate(nowdate()), 0))
+		self.assertEqual(sorted((r.serial_no, flt(r.rate)) for r in kept.items), [("MRG-D1", 600), ("MRG-D2", 600)])
+		self.assertEqual(flt(kept.net_total), 1200)
+		self.assertAlmostEqual(flt(kept.total_taxes_and_charges), 2 * tax_before, places=2)
+		total = flt(kept.rounded_total) or flt(kept.grand_total)
+		self.assertAlmostEqual(flt(kept.outstanding_amount), flt(total - 100, 2), places=2)
 
 	def test_a_serial_kept_in_a_bundle_moves_as_its_serial(self):
 		a = self._gun("MRG-B1")

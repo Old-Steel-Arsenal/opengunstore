@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
+from frappe.utils import add_days, getdate, nowdate
 
 from ffl_core.api import pos_recycle_bin
 
@@ -73,6 +74,14 @@ class PosRecycleBin(FrappeTestCase):
 		# Deleting the last doc of a series rewinds its counter; the restore
 		# must move it back up or the next new draft collides with this one.
 		self.assertNotEqual(_draft(), name)
+
+	def test_a_ticket_of_an_earlier_day_comes_back_dated_today(self):
+		name = _draft()
+		frappe.db.set_value("POS Invoice", name, {"posting_date": add_days(nowdate(), -2), "posting_time": "10:00:00"},
+			update_modified=False)
+		out = pos_recycle_bin.restore_deleted_invoice(_delete(name))
+		doc = frappe.get_doc("POS Invoice", out["name"])
+		self.assertEqual((getdate(doc.posting_date), doc.set_posting_time), (getdate(nowdate()), 0))
 
 	def test_taken_number_falls_back_to_a_new_one(self):
 		name = _draft()

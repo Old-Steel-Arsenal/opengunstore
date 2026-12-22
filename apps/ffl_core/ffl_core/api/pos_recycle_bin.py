@@ -213,12 +213,15 @@ def restore_deleted_invoice(name: str):
 	if not frappe.has_permission(DOCTYPE, "read", doc=doc):
 		frappe.throw(_("You do not have permission to restore this document."), frappe.PermissionError)
 	doc.flags.from_restore = True
+	# Dated now, as a draft is on every save: ERPNext refuses one from before today's shift.
+	doc.posting_date, doc.posting_time = frappe.utils.nowdate(), frappe.utils.nowtime()
 	keep_number = not frappe.db.exists(DOCTYPE, original)
 	doc.insert(set_name=original if keep_number else None)
 	if keep_number:
 		_ensure_series_counter(doc)
 
 	frappe.db.set_value(DOCTYPE, doc.name, {
+		"set_posting_time": 0,   # ERPNext pins a restored document to its date; tomorrow's save dates it again
 		"owner": data.get("owner") or doc.owner,
 		"creation": data.get("creation") or doc.creation,
 		"modified": data.get("modified") or doc.modified,

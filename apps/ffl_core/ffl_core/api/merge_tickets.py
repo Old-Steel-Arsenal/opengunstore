@@ -334,6 +334,9 @@ def _merge(names: list[str]) -> dict:
 		frappe.delete_doc(DOCTYPE, name, ignore_permissions=True)
 
 	kept.flags.ignore_permissions = True
+	# A ticket that keeps a date of its own (Edit Posting Date) is dated by the merge, as ERPNext dates every other
+	# draft on a save: ERPNext refuses one from before today's shift.
+	kept.set_posting_time = 0
 	kept.save()
 	for path in frappe.get_hooks("pos_ticket_merged"):
 		frappe.get_attr(path)(kept.name)
