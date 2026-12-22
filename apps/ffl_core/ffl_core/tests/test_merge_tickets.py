@@ -102,6 +102,21 @@ class MergeTickets(Pending4473Fixtures, FrappeTestCase):
 		total = flt(kept.rounded_total) or flt(kept.grand_total)
 		self.assertAlmostEqual(flt(kept.outstanding_amount), flt(total - 100, 2), places=2)
 
+	def test_a_dated_ticket_of_a_shift_left_open_past_midnight_keeps_its_date(self):
+		a, b, yesterday = self._gun("MRG-D3"), self._gun("MRG-D4"), add_days(nowdate(), -1)
+		self._clear_tender(a, b)
+		self._stamp(a, posting_date=yesterday, posting_time="10:00:00", set_posting_time=1)
+		opening = frappe.db.get_value("POS Opening Entry", {"pos_profile": "FFL Test", "status": "Open", "docstatus": 1},
+			["name", "period_start_date"], as_dict=True)
+		frappe.db.set_value("POS Opening Entry", opening.name, "period_start_date", f"{yesterday} 09:00:00")
+		try:
+			merge_tickets([a, b])
+		finally:
+			frappe.db.set_value("POS Opening Entry", opening.name, "period_start_date", opening.period_start_date)
+		self.assertEqual(getdate(frappe.db.get_value("POS Invoice", a, "posting_date")), getdate(yesterday))
+		# The picker lists the buyer's oldest 30 tickets, and this class's tests share one buyer.
+		frappe.delete_doc("POS Invoice", a, ignore_permissions=True)
+
 	def test_a_serial_kept_in_a_bundle_moves_as_its_serial(self):
 		a = self._gun("MRG-B1")
 		b, _bundle = self._bundle_draft("MRG-B2")

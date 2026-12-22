@@ -39,6 +39,7 @@ import frappe
 from frappe import _
 from frappe.utils import cint, flt
 
+from ffl_core.api.pos_session import date_for_open_shift
 from ffl_core.roles import COUNTER_ROLES
 from ffl_core.utils import commit
 
@@ -334,9 +335,8 @@ def _merge(names: list[str]) -> dict:
 		frappe.delete_doc(DOCTYPE, name, ignore_permissions=True)
 
 	kept.flags.ignore_permissions = True
-	# A ticket that keeps a date of its own (Edit Posting Date) is dated by the merge, as ERPNext dates every other
-	# draft on a save: ERPNext refuses one from before today's shift.
-	kept.set_posting_time = 0
+	if cint(kept.set_posting_time):   # any other draft is dated by the save
+		date_for_open_shift(kept)
 	kept.save()
 	for path in frappe.get_hooks("pos_ticket_merged"):
 		frappe.get_attr(path)(kept.name)
