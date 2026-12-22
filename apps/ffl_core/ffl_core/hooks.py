@@ -241,6 +241,8 @@ app_include_js = [
 	# A lowered price asks a manager (PIN + reason) before the save: POS, the three forms, Create
 	# Order (price_approval.py). Needs staff_switch.js above (authMode / serverMessage / post).
 	_hashed("js/price_approval.js"),
+	# The register asks for the price of a service that has none (open_price.py).
+	_hashed("js/pos_open_price.js"),
 	# "Gun held for a deal" at the register and on Create Order (crm/holds.py); posts through staff_switch.js.
 	_hashed("js/deal_hold.js"),
 	# Member prices shown on the cart as lines are added or the customer changes; the server's save
@@ -389,7 +391,8 @@ doc_events = {
 	# A new staff account lands on the POS, not on the /apps picker CRM's own app brings (ffl_core.crm).
 	"User": {"validate": "ffl_core.crm.staff_default_app"},
 	"Quotation": {
-		"before_validate": "ffl_core.crm.quotation.default_sales_taxes",
+		"before_validate": ["ffl_core.crm.quotation.default_sales_taxes",
+			"ffl_core.open_price.hold_open_prices"],
 		"before_submit": "ffl_core.crm.quotation.refuse_submit",
 	},
 	# CRM's lead switch becomes ours; a staff mailbox answers with the team's Reply-To (ffl_core.crm.team).
@@ -465,6 +468,8 @@ doc_events = {
 		# the Item doc_events above for the same "before core mangles the
 		# field" pattern (sync_upc_barcode / before_validate).
 		"before_validate": [
+			# A service with no price keeps none after a sale (open_price.py).
+			"ffl_core.open_price.hold_open_prices",
 			# No Desk credit note against a merged invoice holding a negative trade-in
 			# ticket (compliance/trade_in_settlement): first, before core totals it.
 			"ffl_core.compliance.trade_in_settlement.refuse_desk_return_of_negative_ticket",
@@ -600,6 +605,8 @@ doc_events = {
 	"Sales Order": {
 		# The timeline comment of a price approval the save recorded (price_approval.py).
 		"on_update": "ffl_core.price_approval.post_approval_comment",
+		# A service with no price keeps none after a sale (open_price.py).
+		"before_validate": "ffl_core.open_price.hold_open_prices",
 		# A new order's freight tax basis from FFL Settings.
 		"before_insert": "ffl_core.compliance.shipping_charge.stamp_shipping_tax_basis",
 		"validate": [
@@ -671,6 +678,8 @@ doc_events = {
 			# not sell — first, so the hooks below and ERPNext's validate (pricing,
 			# totals, change amount) all see $0. Closed by assert_ticket_free.
 			"ffl_core.api.counter_pickup.keep_ticket_free",
+			# A service with no price keeps none after a sale (open_price.py).
+			"ffl_core.open_price.hold_open_prices",
 			# The register puts every line on its own warehouse at each save: a customer's
 			# gun in custody goes back to custody (custody.py).
 			"ffl_core.custody.keep_custody_lines_on_custody",

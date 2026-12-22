@@ -74,6 +74,20 @@ def is_tombstone(price) -> bool:
 	return bool(vf and vu and getdate(vf) == getdate(TOMBSTONE_DATE) == getdate(vu))
 
 
+def insert_tombstone(item_code: str, price_list: str, note: str) -> None:
+	"""The expired Item Price itself (module docstring, 2). Also used by ffl_core.open_price."""
+	frappe.get_doc({
+		"doctype": "Item Price",
+		"item_code": item_code,
+		"price_list": price_list,
+		"uom": frappe.db.get_value("Item", item_code, "stock_uom"),
+		"price_list_rate": 0,
+		"valid_from": TOMBSTONE_DATE,
+		"valid_upto": TOMBSTONE_DATE,
+		"note": note,
+	}).insert(ignore_permissions=True)
+
+
 def ensure_price_tombstones() -> dict:
 	"""Delete live Item Prices for the locked items; make sure each enabled
 	selling price list has a tombstone for each of them. Idempotent."""
@@ -91,23 +105,13 @@ def ensure_price_tombstones() -> dict:
 			out["deleted"] += 1
 	price_lists = frappe.get_all("Price List", filters={"enabled": 1, "selling": 1}, pluck="name")
 	for item_code in items:
-		stock_uom = frappe.db.get_value("Item", item_code, "stock_uom")
 		for price_list in price_lists:
 			if frappe.db.exists("Item Price", {
 				"item_code": item_code, "price_list": price_list,
 				"valid_from": TOMBSTONE_DATE, "valid_upto": TOMBSTONE_DATE,
 			}):
 				continue
-			frappe.get_doc({
-				"doctype": "Item Price",
-				"item_code": item_code,
-				"price_list": price_list,
-				"uom": stock_uom,
-				"price_list_rate": 0,
-				"valid_from": TOMBSTONE_DATE,
-				"valid_upto": TOMBSTONE_DATE,
-				"note": TOMBSTONE_NOTE,
-			}).insert(ignore_permissions=True)
+			insert_tombstone(item_code, price_list, TOMBSTONE_NOTE)
 			out["created"] += 1
 	return out
 

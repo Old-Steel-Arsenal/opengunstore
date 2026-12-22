@@ -5773,6 +5773,7 @@ frappe.provide('frappe.ui.form');
 		const orig = C.prototype.on_cart_update;
 		C.prototype.on_cart_update = async function (args) {
 			let perGunNewItem = false;
+			let typedPrice = 0;
 			try {
 				const it = args && args.item;
 				if (it && it.item_code && $.isEmptyObject(this.get_item_from_frm(it))) {
@@ -5782,11 +5783,21 @@ frappe.provide('frappe.ui.form');
 						if (it.rate == undefined || flt(it.rate) == 0) {
 							it.rate = s.min > 0 ? s.min : 0.01;
 						}
+					} else if (ffl.posOpenPrice.mayAsk(it, this.frm.doc, this.settings)) {
+						// A service with no price: the clerk types it (pos_open_price.js).
+						const answer = await ffl.posOpenPrice.ask(it, this.frm.doc);
+						if (answer === null) return {};
+						if (answer) typedPrice = it.rate = answer;
 					}
 				}
 			} catch (e) { /* fall through — the native alert is the worst case */ }
 			const row = await orig.call(this, args);
 			try {
+				if (typedPrice && row && row.name) {
+					// ERPNext prices the new line from the item, which has no price: back to 0.
+					await frappe.model.set_value(row.doctype, row.name, 'rate', typedPrice);
+					this.update_cart_html(row);
+				}
 				if (perGunNewItem && row && row.name) {
 					if (row.serial_no) {
 						await frappe.model.set_value(row.doctype, row.name, 'serial_no', '');

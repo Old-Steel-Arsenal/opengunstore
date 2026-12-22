@@ -301,6 +301,9 @@ def _item_price(item_code: str, rate) -> None:
 	price_list = _default_selling_price_list()
 	if not price_list:
 		return
+	from ffl_core.open_price import release
+
+	release(item_code)
 	existing = frappe.db.get_value("Item Price", {"item_code": item_code, "price_list": price_list,
 		"selling": 1}, ["name", "price_list_rate"], as_dict=True)
 	if existing:
