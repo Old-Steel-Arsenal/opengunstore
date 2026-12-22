@@ -334,7 +334,7 @@ class TestTheMail(DigestCase):
 			"subject": "<script>x</script> & more", "tasks": ["<b>call</b>"], "summary": "\"quoted\" <u>"}
 		html = digest.table([row])
 		self.assertEqual(html.count("<table"), 1)
-		self.assertIn(f'href="{frappe.utils.get_url(f"/crm/leads/{lead}#emails")}"', html)
+		self.assertIn(f'href="{frappe.utils.get_url(f"/open-crm/leads/{lead}#emails")}"', html)
 		for raw in ("<script>", "<i>", "<b>call", "<u>"):
 			self.assertNotIn(raw, html)
 		self.assertIn("&lt;script&gt;x&lt;/script&gt; &amp; more", html)

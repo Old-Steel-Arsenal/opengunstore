@@ -89,7 +89,7 @@ class TestPlacing(DealHoldCase):
 		self.assertTrue(47.99 < hours <= 48.01, hours)
 		entry = counter_holds(GUN)[serial]
 		self.assertEqual((entry["kind"], entry["ref"], entry["customer"]), ("crm_deal", deal, self._customer_of(deal)))
-		self.assertEqual(entry["url"], f"/crm/deals/{deal}")
+		self.assertEqual(entry["url"], f"/open-crm/deals/{deal}")
 		self.assertTrue(any(f"Held {serial} until" in c for c in _comments(deal)), _comments(deal))
 
 	def test_one_gun_one_deal_and_holding_again_is_the_same_hold(self):

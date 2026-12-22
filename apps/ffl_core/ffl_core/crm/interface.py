@@ -25,6 +25,9 @@ from ffl_core.crm.assignments import refresh_lists
 # The Closed ToDos that share team mail, which the To Do list leaves out (assignment_notice.todo_query).
 from ffl_core.crm.mail import SHARED_NOTE
 
+# A link to a CRM record opens in the CRM its reader uses (assignment_notice).
+from ffl_core.crm.version import link as crm_link
+
 # Web orders on the customer's deal, and website inquiries filed as leads.
 from ffl_core.crm.inquiries import file_inquiry
 from ffl_core.crm.web_orders import (
@@ -39,7 +42,7 @@ from ffl_core.crm.web_orders import after_commit as web_order_after_commit
 
 __all__ = [
 	"CANCELLED", "DEAL_HOLD_KIND", "PLACED", "REFUNDED", "SHARED_NOTE", "TRANSFERRED", "HeldText", "after_intake",
-	"auto_link_after_commit", "counter_hold_rows", "customers_by_contact_email", "deal_for_order",
+	"auto_link_after_commit", "counter_hold_rows", "crm_link", "customers_by_contact_email", "deal_for_order",
 	"file_inquiry", "fire_changed", "held_message", "note_web_order",
 	"payment_recovered", "refresh_lists", "throw_reason", "web_order_after_commit",
 ]

@@ -31,7 +31,7 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import cint, escape_html, get_datetime, get_fullname, now_datetime
 
-from ffl_core.crm import TITLE, installed, pos_link_on
+from ffl_core.crm import TITLE, installed, pos_link_on, version
 from ffl_core.utils import commit, single_flag
 
 HOLD = "CRM Deal Hold"
@@ -138,7 +138,7 @@ def _entry(row, customer: str | None) -> dict:
 	label = expires_label(row.expires_at)
 	return {"source": KIND, "ref": row.deal, "kind": KIND,
 		"tooltip": _("Held for deal {0} until {1}").format(row.deal, label),
-		"url": f"/crm/deals/{row.deal}", "hold": row.name, "deal": row.deal, "customer": customer,
+		"url": version.link(f"/crm/deals/{row.deal}"), "hold": row.name, "deal": row.deal, "customer": customer,
 		"expires_at": str(row.expires_at), "expires_label": label, "held_by": row.held_by}
 
 

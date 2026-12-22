@@ -1,0 +1,335 @@
+"""The store's CRM pages (``crm.conversations``, ``api.crm_app``) and which CRM a person's links open
+(``crm.version``). Real documents on the test site, each test inside the savepoint CRMTestCase rolls back."""
+from __future__ import annotations
+
+import json
+from unittest.mock import patch
+
+import frappe
+from frappe.utils import add_to_date, now_datetime
+
+from ffl_core.api import crm_app as api
+from ffl_core.crm import conversations, version
+from ffl_core.crm.mail import CATEGORY_FIELD, LEAD, OTHER_MAIL, _new_lead
+from ffl_core.tests import test_crm_memory as M
+from ffl_core.tests.crm_support import CLERK, MANAGER, CRMTestCase, user
+
+DEAL = "CRM Deal"
+OTHER = "crm-clerk-two@example.com"
+STOCK = "crm-app-stock@example.com"   # no CRM role
+BUYER = "crm-app-buyer@example.com"
+
+
+def _mail(doctype: str, name: str, received: bool = True, **fields):
+	return frappe.get_doc({"doctype": "Communication", "communication_type": "Communication", "communication_medium": "Email",
+		"sent_or_received": "Received" if received else "Sent", "sender": BUYER if received else CLERK, "recipients": "store@example.com",
+		"subject": "Is the CZ here?", "content": "<p>Is it <b>still</b> here?</p>", "reference_doctype": doctype,
+		"reference_name": name, **fields}).insert(ignore_permissions=True)
+
+
+def _mode(value: str) -> None:
+	frappe.db.set_single_value(version.SETTINGS, version.MODE, value)
+
+
+class CRMAppCase(CRMTestCase):
+	def setUp(self):
+		super().setUp()
+		user(CLERK, "Sales User")
+		user(OTHER, "Sales User")
+		user(MANAGER, "Sales Manager")
+		user(STOCK, "Stock User")
+		self.addCleanup(frappe.set_user, "Administrator")
+
+	def deal(self, **values):
+		doc = M._deal()
+		frappe.db.set_value(DEAL, doc.name, {"deal_owner": None, "_assign": None, "communication_status": "Open",
+			"awaiting_reply_since": add_to_date(now_datetime(), hours=-2), "lead_name": "Pat Buyer", **values}, update_modified=False)
+		frappe.db.delete("ToDo", {"reference_type": DEAL, "reference_name": doc.name})
+		return frappe.get_doc(DEAL, doc.name)
+
+	def names(self, *args, **kwargs):
+		return [r["name"] for r in api.conversation_list(*args, **kwargs)["rows"]]
+
+
+class TestLists(CRMAppCase):
+	def test_a_waiting_deal_moves_from_inbox_to_its_person_and_out_when_closed(self):
+		deal = self.deal()
+		frappe.set_user(MANAGER)
+		self.assertIn(deal.name, self.names("inbox"))
+		before = api.counts()
+		api.assign([deal.name], CLERK)
+		self.assertNotIn(deal.name, self.names("inbox"))
+		self.assertEqual(api.counts()["inbox"], before["inbox"] - 1)
+		self.assertEqual(frappe.db.get_value(DEAL, deal.name, "deal_owner"), CLERK)
+		frappe.set_user(CLERK)
+		row = next(r for r in api.conversation_list("mine")["rows"] if r["name"] == deal.name)
+		self.assertEqual([a["user"] for a in row["assignees"]], [CLERK])
+		self.assertTrue(row["waiting_since"])
+		from ffl_core.api.crm import close_deal
+
+		close_deal(deal.name)
+		self.assertNotIn(deal.name, self.names("mine"))
+		self.assertIn(deal.name, self.names("all", status="closed"))
+		self.assertNotIn(deal.name, self.names("all", status="open"))
+		self.assertNotEqual(api.reopen(deal.name), "Done")
+
+	def test_a_clerk_is_shown_only_what_they_may_read(self):
+		deal = self.deal()
+		frappe.set_user(CLERK)
+		self.assertNotIn(deal.name, self.names("inbox"))
+		self.assertNotIn(deal.name, [c["name"] for c in api.search("Pat Buyer")["conversations"]])
+		with self.assertRaises(frappe.PermissionError):
+			api.conversation(DEAL, deal.name)
+		with self.assertRaises(frappe.PermissionError):
+			api.assign([deal.name], CLERK)
+		frappe.set_user(STOCK)
+		with self.assertRaises(frappe.PermissionError):
+			api.counts()
+
+	def test_a_row_says_the_summary_or_the_newest_mail(self):
+		deal = self.deal()
+		_mail(DEAL, deal.name, content="<p>Is it <b>still</b> here?</p><blockquote><p>Our old mail</p></blockquote>")
+		frappe.set_user(MANAGER)
+		row = lambda: next(r for r in api.conversation_list("all", status="any")["rows"] if r["name"] == deal.name)  # noqa: E731
+		self.assertEqual((row()["subject"], row()["text"]), ("Is the CZ here?", "Is it still here?"))
+		frappe.db.set_value(DEAL, deal.name, "ffl_summary", "Wants the CZ.")
+		self.assertEqual(row()["text"], "Wants the CZ.")
+
+	def test_an_unknown_list_is_refused(self):
+		with self.assertRaises(frappe.ValidationError):
+			api.conversation_list("everything")
+
+
+class TestConversation(CRMAppCase):
+	def test_mails_oldest_first_with_who_sent_them_and_their_files(self):
+		deal = self.deal()
+		first = _mail(DEAL, deal.name, communication_date=add_to_date(now_datetime(), hours=-3))
+		reply = _mail(DEAL, deal.name, received=False, communication_date=add_to_date(now_datetime(), hours=-1))
+		frappe.get_doc({"doctype": "File", "file_name": "gun.txt", "content": "x", "is_private": 1,
+			"attached_to_doctype": "Communication", "attached_to_name": first.name}).insert(ignore_permissions=True)
+		frappe.set_user(MANAGER)
+		got = api.conversation(DEAL, deal.name)
+		self.assertEqual([(m["name"], m["ours"]) for m in got["mails"]], [(first.name, False), (reply.name, True)])
+		self.assertEqual([len(m["attachments"]) for m in got["mails"]], [1, 0])
+		self.assertRegex(got["mails"][0]["at"], r"[+-]\d\d:\d\d$")   # says its time zone
+		self.assertTrue(got["can_write"])
+
+	def test_only_who_scheduled_a_mail_may_change_it(self):
+		deal = self.deal()
+		mail = _mail(DEAL, deal.name, received=False)
+		later = add_to_date(now_datetime(), days=1)
+		frappe.db.set_value("Communication", mail.name, {"delivery_status": "Scheduled", "send_after": later, "owner": OTHER})
+		frappe.set_user(MANAGER)
+		got = api.conversation(DEAL, deal.name)["mails"][0]
+		self.assertEqual((got["scheduled"], got["can_change"], got["at"]), (True, False, conversations._at(later)))
+
+	def test_taking_people_off_hands_it_to_who_is_left_then_to_the_inbox(self):
+		deal = self.deal()
+		frappe.set_user(MANAGER)
+		api.assign([deal.name], CLERK)
+		api.assign(json.dumps([deal.name]), OTHER)
+		self.assertEqual(frappe.db.get_value(DEAL, deal.name, "deal_owner"), OTHER)
+		self.assertEqual([p["user"] for p in api.unassign(deal.name, OTHER)], [CLERK])
+		self.assertEqual(frappe.db.get_value(DEAL, deal.name, "deal_owner"), CLERK)
+		self.assertEqual(api.unassign(deal.name), [])
+		self.assertFalse(frappe.db.get_value(DEAL, deal.name, "deal_owner"))
+		self.assertIn(deal.name, self.names("inbox"))
+
+	def test_the_owner_stays_while_they_are_on_it(self):
+		deal = self.deal()
+		frappe.set_user(MANAGER)
+		for person in (CLERK, OTHER, MANAGER, CLERK):   # the last: Take, by someone on it already
+			api.assign([deal.name], person)
+		api.unassign(deal.name, OTHER)
+		self.assertEqual(frappe.db.get_value(DEAL, deal.name, "deal_owner"), CLERK)
+
+	def test_a_clerk_takes_everyone_off_what_only_their_assignment_showed_them(self):
+		deal = self.deal()
+		api.assign([deal.name], CLERK)
+		api.assign([deal.name], OTHER)
+		frappe.set_user(CLERK)
+		self.assertEqual(api.unassign(deal.name), [])
+
+	def test_only_staff_who_answer_customers_can_be_assigned(self):
+		deal = self.deal()
+		with self.assertRaises(frappe.ValidationError):
+			api.assign([deal.name], STOCK)
+
+	def test_comments_of_the_old_crm_show_with_the_notes(self):
+		deal = self.deal()
+		deal.add_comment("Comment", "Called, no answer")
+		from ffl_core.api.crm import notes_add
+
+		notes_add(DEAL, deal.name, "GP100 trade")
+		self.assertEqual({n["text"] for n in api.conversation(DEAL, deal.name)["notes"]}, {"Called, no answer", "GP100 trade"})
+
+	def test_every_note_shows_and_so_does_an_inquiry_that_is_no_mail(self):
+		from ffl_core.api.crm import notes_add
+		from ffl_core.crm import notes
+
+		deal = self.deal()
+		for i in range(notes.SHOWN + 2):
+			notes_add(DEAL, deal.name, f"Note {i}")
+		frappe.get_doc({"doctype": "FCRM Note", "title": "Website question", "content": "<p>Do you ship to Ohio?</p>",
+			"reference_doctype": DEAL, "reference_docname": deal.name, notes.EVENT_FIELD: "evt-app-1"}).insert(ignore_permissions=True)
+		got = [n["text"] for n in api.conversation(DEAL, deal.name)["notes"]]
+		self.assertEqual(len(got), notes.SHOWN + 3)
+		self.assertIn("Do you ship to Ohio?", got)
+
+
+class TestOtherMail(CRMAppCase):
+	def lead(self, category="Vendor"):
+		name = _new_lead("crm-app-vendor@example.com", "Val Vendor", category=category)
+		_mail(LEAD, name)
+		return name
+
+	def test_filed_and_unsorted_mail(self):
+		filed, unsorted = self.lead(), self.lead(None)
+		frappe.set_user(MANAGER)
+		names = lambda category: [r["name"] for r in api.other_mail(category)["rows"]]  # noqa: E731
+		self.assertIn(filed, names(""))
+		self.assertIn(filed, names("Vendor"))
+		self.assertNotIn(filed, names("unsorted"))
+		self.assertIn(unsorted, names("unsorted"))
+		self.assertNotIn(unsorted, names(""))
+		api.file_mail(unsorted, "Dealer")
+		self.assertIn(unsorted, names("Dealer"))
+		with self.assertRaises(frappe.ValidationError):
+			api.file_mail(unsorted, "No such category")
+
+	def test_made_a_conversation(self):
+		lead = self.lead()
+		frappe.set_user(MANAGER)
+		deal = api.make_conversation(lead, CLERK)
+		self.assertEqual(frappe.db.get_value(DEAL, deal, ["lead", "deal_owner"]), (lead, CLERK))
+		self.assertFalse(frappe.db.get_value(LEAD, lead, CATEGORY_FIELD))
+		self.assertNotEqual(frappe.db.get_value(LEAD, lead, "status"), OTHER_MAIL)
+		self.assertEqual(api.conversation(LEAD, lead), {"moved_to": deal})
+		self.assertEqual(len(api.conversation(DEAL, deal)["mails"]), 1)   # the lead's mail shows on it
+		self.assertEqual(api.make_conversation(lead), deal)   # a second click
+		self.assertIn(deal, [c["name"] for c in api.search("Is the CZ here")["conversations"]])   # by that mail's subject
+
+	def test_making_one_keeps_the_persons_session(self):
+		lead = self.lead()
+		frappe.db.set_value(LEAD, lead, "lead_owner", OTHER)
+		frappe.set_user(MANAGER)
+		frappe.session.data = frappe._dict(csrf_token="kept")
+		frappe.session.sid = "a-sid"
+		api.make_conversation(lead)
+		self.assertEqual((frappe.session.user, frappe.session.sid, frappe.session.data), (MANAGER, "a-sid", {"csrf_token": "kept"}))
+
+
+class TestPeople(CRMAppCase):
+	def test_a_contact_with_their_conversations(self):
+		deal = self.deal()
+		contact = next(r.contact for r in deal.contacts)
+		frappe.set_user(MANAGER)
+		email = frappe.db.get_value("Contact", contact, "email_id")
+		self.assertIn(contact, [p["name"] for p in api.people(email)["rows"]])
+		self.assertIn(deal.name, [c["name"] for c in api.person(contact)["conversations"]])
+
+	def test_the_store_card_is_for_who_may_read_a_deal_of_theirs(self):
+		deal = self.deal()
+		contact = next(r.contact for r in deal.contacts)
+		_mode("On request")
+		frappe.db.set_single_value(version.SETTINGS, "crm_pos_link", 1)
+		card = {"flags": {}}
+		with patch.object(conversations.deals, "customer_of", return_value="A Customer"), \
+				patch.object(conversations.deal_customer, "about", return_value=card):
+			frappe.set_user(MANAGER)
+			self.assertEqual(api.person(contact)["customer"], card)
+			frappe.set_user(CLERK)
+			real = frappe.has_permission
+			with patch.object(frappe, "has_permission",
+					side_effect=lambda dt=None, *a, **k: dt not in ("Customer", "Sales Invoice") and real(dt, *a, **k)):
+				self.assertIsNone(api.person(contact)["customer"])
+
+
+class TestVersion(CRMAppCase):
+	def test_a_link_opens_in_the_crm_its_reader_uses(self):
+		_mode("On request")
+		frappe.set_user(CLERK)
+		self.assertEqual(version.link("/crm/deals/D 1#emails"), "/open-crm/deals/D 1#emails")
+		self.assertEqual(version.destination("deals/D 1"), "/crm/deals/D%201")
+		api.save_prefs({"version": "new"})
+		self.assertEqual(version.destination("deals/D 1"), "/conversations/c/D%201")
+		self.assertEqual(version.destination("leads/L1"), "/conversations/mail/L1")
+		self.assertEqual(version.destination("tasks"), "/crm/tasks")   # no page of its own there
+		self.assertEqual(version.destination("/evil.example"), "/crm/evil.example")
+		api.save_prefs(json.dumps({"version": "old"}))
+		self.assertEqual(version.destination("deals/D 1"), "/crm/deals/D%201")
+
+	def test_off_sends_everyone_back_at_once(self):
+		_mode("On by default")
+		frappe.set_user(CLERK)
+		self.assertTrue(version.uses_new())
+		api.save_prefs({"version": "new"})
+		_mode("Off")
+		self.assertFalse(version.uses_new())
+		self.assertEqual(version.link("/crm/deals/D1"), "/crm/deals/D1")
+		self.assertEqual(version.destination("deals/D1"), "/crm/deals/D1")
+		from ffl_core.www import conversations as page
+
+		with self.assertRaises(frappe.Redirect):
+			page.get_context(frappe._dict())
+		self.assertEqual(frappe.local.flags.redirect_location, "/crm")
+
+	def test_a_choice_that_is_none_is_refused_and_one_change_keeps_the_others(self):
+		frappe.set_user(CLERK)
+		api.save_prefs({"theme": "dark"})
+		self.assertEqual(api.save_prefs({"order": "oldest"})["theme"], "dark")
+		for bad in ({"theme": "pink"}, {"start": "https://example.com"}, {"other": "x"}):
+			with self.assertRaises(frappe.ValidationError):
+				api.save_prefs(bad)
+
+	def test_the_page_needs_a_crm_role_and_its_build(self):
+		from ffl_core.www import conversations as page
+
+		_mode("On request")
+		frappe.set_user("Guest")
+		with self.assertRaises(frappe.Redirect):
+			page.get_context(frappe._dict())
+		self.assertTrue(frappe.local.flags.redirect_location.startswith("/login?redirect-to="))
+		frappe.set_user(STOCK)
+		with self.assertRaises(frappe.PermissionError):
+			page.get_context(frappe._dict())
+		frappe.set_user(CLERK)
+		with patch.object(page, "_build", return_value=("/a.js", ["/a.css"])), patch.object(frappe.db, "commit"), \
+				patch.object(frappe.db, "rollback"):
+			context = page.get_context(frappe._dict())
+		self.assertNotIn("<", context.boot)
+		self.assertEqual(json.loads(context.boot)["user"]["user"], CLERK)
+
+	def test_the_old_crm_menu_follows_the_switch(self):
+		row = lambda: next(r for r in frappe.get_doc("FCRM Settings").dropdown_items if r.name1 == version.MENU_ITEM)  # noqa: E731
+		_mode("Off")
+		version.ensure_menu_item()
+		self.assertTrue(row().hidden)
+		_mode("On request")
+		self.assertTrue(version.ensure_menu_item())
+		self.assertFalse(row().hidden)
+		self.assertFalse(version.ensure_menu_item())
+
+
+class TestSettings(CRMAppCase):
+	def test_a_manager_changes_them_and_a_clerk_does_not(self):
+		frappe.set_user(MANAGER)
+		got = api.save_settings({"own_domains": "Example.com\nexample.com", "crm_version": "On by default",
+			"crm_mail_handlers": [{"user": CLERK, "handles": "Shipping"}, {"user": "", "handles": "nobody"}]})["values"]
+		self.assertEqual((got["own_domains"], got["crm_version"]), ("example.com", "On by default"))
+		self.assertEqual(got["crm_mail_handlers"], [{"user": CLERK, "handles": "Shipping"}])
+		with self.assertRaises(frappe.ValidationError):
+			api.save_settings({"name": "x"})
+		frappe.set_user(CLERK)
+		with self.assertRaises(frappe.PermissionError):
+			api.save_settings({"own_domains": "x.com"})
+		with self.assertRaises(frappe.PermissionError):
+			api.settings()
+
+	def test_the_team_addresses_are_a_system_managers(self):
+		frappe.set_user(MANAGER)
+		self.assertEqual(set(api.settings()["locked"]), {"team_addresses", "primary_team_address"})
+		with self.assertRaises(frappe.PermissionError):
+			api.save_settings({"primary_team_address": "sales@example.com"})
+		frappe.set_user("Administrator")
+		self.assertEqual(api.settings()["locked"], [])

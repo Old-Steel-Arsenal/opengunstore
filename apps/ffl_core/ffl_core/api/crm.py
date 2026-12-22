@@ -840,7 +840,8 @@ def memory_card(doctype: str, name: str) -> dict:
 	    name: The record's name.
 
 	Returns:
-	    dict: {"html", "shown": the page shows the card (memory is on, or something is kept), "ready":
+	    dict: {"html", "summary", "rows": the card's lines ([{"kind", "label", "text", "said", "source": the row
+	    memory_source takes, or None}]), "shown": the page shows the card (memory is on, or something is kept), "ready":
 	    an extension updates memory (Update memory shows), "can_edit": you may change this record,
 	    "has_content", "values": {"want", "trade_in", "preference", "question" (one row a line),
 	    "budget", "state", "auto_update"} for Edit memory}.
@@ -861,7 +862,8 @@ def matches_card(doctype: str, name: str) -> dict:
 	    name: The record's name.
 
 	Returns:
-	    dict: {"shown": there is something to show, "html", "guns": on a deal, the matched guns not on it
+	    dict: {"shown": there is something to show, "html", "rows": what the html says ([{"item", "name", "price",
+	    "available"}]), "guns": on a deal, the matched guns not on it
 	    yet that can be held now ([{"serial", "label"}])}.
 	"""
 	frappe.only_for(CRM_ROLES)

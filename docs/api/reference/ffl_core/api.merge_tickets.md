@@ -20,7 +20,7 @@ Merge parked register tickets of one customer into one.
 
 **Permissions:** Counter roles; write on the kept ticket and delete on each other one.
 
-<sub>`apps/ffl_core/ffl_core/api/merge_tickets.py:294`</sub>
+<sub>`apps/ffl_core/ffl_core/api/merge_tickets.py:295`</sub>
 
 ## `mergeable_tickets`
 
@@ -41,4 +41,4 @@ ticket with non-card money) is :func:`merge_tickets`' answer.
 
 **Permissions:** Counter roles.
 
-<sub>`apps/ffl_core/ffl_core/api/merge_tickets.py:356`</sub>
+<sub>`apps/ffl_core/ffl_core/api/merge_tickets.py:359`</sub>

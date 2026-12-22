@@ -950,6 +950,23 @@ def _said_html(doc, row) -> str:
 	return f' · <a href="#" {data} style="color:inherit;text-decoration:underline;white-space:nowrap">{label}</a>'
 
 
+def _shown_text(row) -> str:
+	return fmt_money(row.amount, currency=frappe.db.get_default("currency")) if row.kind == "budget" else row.text or ""
+
+
+def card_rows(rows: list) -> list[dict]:
+	"""The card's rows for a page that draws them itself, by kind: ``said`` and ``source`` (the row
+	:func:`source` takes) as :func:`_said_html` shows them."""
+	out = []
+	for kind, label in LABELS.items():
+		for row in (r for r in rows if r.kind == kind):
+			said = row.said == "Customer" and row.noted_on
+			out.append({"kind": kind, "label": _(label), "text": _shown_text(row),
+				"said": _("said {0}").format(_said_on(row.noted_on)) if said else "",
+				"source": row.name if said and _readable(row) else None})
+	return out
+
+
 def card_html(doc, summary: str, rows: list) -> str:
 	"""The Memory card: the record's summary, then one line per row under its kind's label. Every value
 	escaped (CRM renders it as HTML)."""
@@ -959,9 +976,8 @@ def card_html(doc, summary: str, rows: list) -> str:
 	lines = []
 	for kind, label in LABELS.items():
 		for i, row in enumerate(r for r in rows if r.kind == kind):
-			text = fmt_money(row.amount, currency=frappe.db.get_default("currency")) if kind == "budget" else row.text
 			head = escape_html(_(label)) if i == 0 else ""
-			lines.append(f'<div style="{_MUTED}">{head}</div><div>{escape_html(text or "")}{_said_html(doc, row)}</div>')
+			lines.append(f'<div style="{_MUTED}">{head}</div><div>{escape_html(_shown_text(row))}{_said_html(doc, row)}</div>')
 	if lines:
 		parts.append('<div style="display:grid;grid-template-columns:auto 1fr;column-gap:12px;row-gap:4px">'
 			+ "".join(lines) + "</div>")
@@ -971,7 +987,8 @@ def card_html(doc, summary: str, rows: list) -> str:
 
 
 def card(doc) -> dict:
-	"""What the Lead or Deal page shows: ``{"html", "shown", "ready", "can_edit", "has_content", "values"}``.
+	"""What the Lead or Deal page shows: ``{"html", "summary", "rows", "shown", "ready", "can_edit",
+	"has_content", "values"}`` (*summary* and *rows*, :func:`card_rows`: what the html says).
 	*shown*: memory is on, or this record already has a memory or a summary (switched off, what is kept can
 	still be read, edited and cleared). *values*: what Edit memory starts from."""
 	ready = table_ready() and memory_wanted()
@@ -984,7 +1001,7 @@ def card(doc) -> dict:
 	values = {kind: "\n".join(r.text or "" for r in rows if r.kind == kind) for kind in LINES}
 	values.update(budget=(flt(budget.amount) or None) if budget else None, state=state.text if state else "",
 		auto_update=cint(found.auto_update) if found else 1)
-	return {"html": card_html(doc, summary, rows), "shown": bool(ready or content), "ready": bool(ready),
+	return {"html": card_html(doc, summary, rows), "summary": summary, "rows": card_rows(rows), "shown": bool(ready or content), "ready": bool(ready),
 		"can_edit": bool(frappe.has_permission(doc.doctype, "write", doc=doc.name)), "has_content": content,
 		"values": values}
 

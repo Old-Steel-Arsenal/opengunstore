@@ -16,7 +16,7 @@ ANY open entry — one register, one shift, many clerks.
 from __future__ import annotations
 
 import frappe
-from frappe.utils import add_to_date
+from frappe.utils import add_to_date, get_datetime, getdate, nowdate, nowtime
 
 _FIELDS = ["name", "company", "pos_profile", "period_start_date"]
 
@@ -93,3 +93,18 @@ def open_shift_for_profile(pos_profile: str, *, at=None, dead_after_days: int | 
 		if shift.period_start_date < add_to_date(at, days=-dead_after_days):
 			return None
 	return shift
+
+
+def date_for_open_shift(doc) -> bool:
+	"""Date a parked ticket that keeps a date of its own (``set_posting_time``, a restored one) so ERPNext takes it:
+	its date stays while the register's open shift covers it, on the shift's day and after it started, and is
+	now otherwise. Returns whether it was dated now. Saves nothing.
+
+	The rule is ``SalesInvoice.validate_pos_opening_entry``'s: a shift left open past midnight still takes its own
+	day's tickets and refuses today's."""
+	at = doc.posting_date and get_datetime(f"{doc.posting_date} {doc.posting_time or '00:00:00'}")
+	shift = at and open_shift_for_profile(doc.pos_profile, at=at)
+	if shift and getdate(shift.period_start_date) == getdate(at):
+		return False
+	doc.posting_date, doc.posting_time, doc.set_posting_time = nowdate(), nowtime(), 0
+	return True

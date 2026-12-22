@@ -54,17 +54,17 @@ def _filters(doctype: str, name: str) -> list:
 	return filters
 
 
-def notes(doc) -> tuple[list[frappe._dict], int]:
-	"""The record's staff notes the card shows (pinned first, then newest first, :data:`SHOWN` at most), and
-	how many there are in all."""
+def notes(doc, limit: int = SHOWN) -> tuple[list[frappe._dict], int]:
+	"""The record's staff notes the card shows (pinned first, then newest first, *limit* at most, 0 for
+	every one), and how many there are in all."""
 	out, total = [], 0
 	for doctype, name in _records(doc):
 		filters = _filters(doctype, name)
 		total += frappe.db.count(NOTE, filters)
 		out += frappe.get_all(NOTE, filters=filters, fields=["name", "title", "content", "owner", "creation", "pinned"],
-			order_by="pinned desc, creation desc", limit=SHOWN)
+			order_by="pinned desc, creation desc", limit_page_length=limit)
 	out.sort(key=lambda n: (bool(n.pinned), n.creation), reverse=True)
-	return out[:SHOWN], total
+	return out[:limit or None], total
 
 
 def _text(note) -> str:

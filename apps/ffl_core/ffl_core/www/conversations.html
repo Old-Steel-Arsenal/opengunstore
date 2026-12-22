@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en" data-theme="{{ theme }}">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+	<title>{{ title | e }}</title>
+	<link rel="icon" href="/assets/ffl_core/images/gunstore_logo.svg">
+	{% for href in css %}<link rel="stylesheet" href="{{ href }}">{% endfor %}
+</head>
+<body>
+	<div id="app"></div>
+	<script>window.crmBoot = {{ boot }}</script>
+	<script type="module" src="{{ js }}"></script>
+</body>
+</html>

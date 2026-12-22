@@ -140,7 +140,7 @@ from frappe.utils.synchronization import filelock
 from ffl_core.crm import TITLE, gunbroker, installed, team
 from ffl_core.crm.deal import add_product_row
 from ffl_core.crm.deals import DEAL, _split_name, is_closed, open_deal_for, previous_owner, reopen
-from ffl_core.utils import commit, html_to_plain_text
+from ffl_core.utils import acting_as, commit, html_to_plain_text
 
 SETTINGS = team.SETTINGS
 LEAD = "CRM Lead"
@@ -1454,16 +1454,8 @@ def _assign_quietly(doctype: str, name: str, user: str) -> None:
 	both skip a self-assignment, so nobody is notified or emailed."""
 	from frappe.desk.form.assign_to import _add as assign
 
-	args = {"assign_to": [user], "doctype": doctype, "name": name, "assigned_by": user}
-	prev = frappe.session.user
-	if prev == user:   # the sender's own request: switching would reset its session
-		assign(args, ignore_permissions=True)
-		return
-	frappe.set_user(user)
-	try:
-		assign(args, ignore_permissions=True)
-	finally:
-		frappe.set_user(prev)
+	with acting_as(user):
+		assign({"assign_to": [user], "doctype": doctype, "name": name, "assigned_by": user}, ignore_permissions=True)
 
 
 def share_with_team(doctype: str, name: str) -> list[str]:

@@ -209,3 +209,49 @@ test('arrangeFields: the Relationship select exists only in the family flow, rig
 	assert.deepStrictEqual(names.filter((n) => n !== 'relationship'),
 		qe.arrangeFields(META, null, { ids: true }).map((f) => f.fieldname));
 });
+
+// The dialog wiring only runs in a browser: load the file with just enough of one.
+function scanDialog() {
+	const fs = require('node:fs'), vm = require('node:vm');
+	const element = () => ({
+		0: {}, handlers: {}, on(ev, fn) { this.handlers[ev] = fn; return this; }, one() { return this; },
+		attr() { return this; }, css() { return this; }, focus() {},
+	});
+	class Base {
+		constructor() {
+			this.doc = { customer_type: 'Individual' };
+			this.docfields = [];
+			this.$wrapper = element();
+			this.fields_dict = { ffl_scan_id: { df: {}, $input: element(), get_value: () => '' } };
+		}
+		render_dialog() {}
+		set_value(f, v) { this.doc[f] = v; }
+		set_df_property() {}
+	}
+	const window = {
+		ffl: { aamva: require('../../public/js/aamva.js') },
+		frappe: { provide() {}, boot: {}, ui: { form: { CustomerQuickEntryForm: Base } } },
+	};
+	const context = vm.createContext({ window, self: window, ffl: window.ffl, frappe: window.frappe, __: (s) => s,
+		document: { readyState: 'complete' }, setTimeout: () => 0, clearTimeout() {} });
+	vm.runInContext(fs.readFileSync(require.resolve('../../public/js/customer_quick_entry.js'), 'utf8'), context);
+	const dialog = new window.frappe.ui.form.CustomerQuickEntryForm();
+	dialog.render_dialog();
+	return dialog;
+}
+
+test('Enter during a scan: a line break in the scan box, swallowed elsewhere, never a save', () => {
+	const dialog = scanDialog();
+	const press = (target) => {
+		const seen = { prevented: false, stopped: false };
+		dialog.$wrapper.handlers.keydown({ key: 'Enter', target,
+			preventDefault() { seen.prevented = true; }, stopImmediatePropagation() { seen.stopped = true; } });
+		return seen;
+	};
+	const box = dialog.fields_dict.ffl_scan_id.$input[0];
+	assert.deepStrictEqual(press({}), { prevented: false, stopped: false });   // no scan yet
+	dialog.__fflApplyScan('@\nANSI 636000090002DL00410278DLDCSSAMPLE\nDACJANE\nDADQUINN\n');
+	assert.strictEqual(dialog.doc.customer_name, 'Jane Quinn Sample');
+	assert.deepStrictEqual(press(box), { prevented: false, stopped: true });
+	assert.deepStrictEqual(press({}), { prevented: true, stopped: true });
+});

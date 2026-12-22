@@ -80,7 +80,7 @@ function _showDealHold(frm) {
 		const h = r && r.hold;
 		if (!h || frm.doc.name !== h.serial) return;
 		const esc = frappe.utils.escape_html;
-		const deal = `<a href="/crm/deals/${encodeURIComponent(h.deal)}">${esc(h.deal)}</a>`;
+		const deal = `<a href="/open-crm/deals/${encodeURIComponent(h.deal)}">${esc(h.deal)}</a>`;
 		frm.set_intro(__('Held for deal {0} ({1}) until {2}.', [deal, esc(h.customer_name || ''), esc(h.expires_label)]), 'orange');
 	}).catch(() => { /* no counter role: nothing to show */ });
 }
