@@ -285,6 +285,7 @@ gunstore.extensions.register('acme_layaway', {
   serialActions:   [{ id, label, onClick({ frm }) }],
   customerActions: [{ id, label, onClick({ frm }) }],
   pendingOrderActions: [{ id, label, stages: ['to_place'], condition: ({ row }) => row.source === 'woo', onClick({ row, reload }) }],
+  incomingShipments: { label: __('Consignment'), load: async () => [{ ref, sender, supplier, status, tracking_numbers, shipped_on, expected, outstanding, onReceive() {} }] },
   settingsLinks:   [{ label: __('Layaway'), doctype: 'Acme Layaway Settings' }],
   onDeskReady() { /* once per page load */ },
 });
@@ -296,6 +297,7 @@ gunstore.extensions.register('acme_layaway', {
 | `serialActions` | Serial No form, **Extensions** group | `onClick({ frm })` |
 | `customerActions` | Customer form, **Extensions** group | `onClick({ frm })` |
 | `pendingOrderActions` | Pending Order cards, first among the card's buttons | `row` is the queue row as the server sent it (`source` is `sales_invoice`, `woo` or `gunbroker`; `stage` is the card's section). `condition({ row })` synchronous and O(1). `stages` lists the sections where the button is the card's primary one. Call `reload()` after changing the order. |
+| `incomingShipments` | Receive Goods › **Incoming shipments**, as a group titled `label`, and in the button's count | For parcels your extension receives itself. `load()` returns (or resolves to) the parcels with units still on the way, as the signed-in user may see them; it runs on every open and refresh of the page. `onReceive()` opens your own receive screen: the core never stages these units. A parcel's `supplier` (a Supplier name) also warns a clerk who picks that supplier for a plain receive. If `load()` throws, the panel says the list could not be loaded and keeps your last rows. A core older than this ignores the entry. |
 | `settingsLinks` | **Settings** on the extension's card | One per Settings Single. |
 | `onDeskReady()` | — | Once after the desk is ready, per effective extension. A throw is logged to the console and does not stop the others. |
 

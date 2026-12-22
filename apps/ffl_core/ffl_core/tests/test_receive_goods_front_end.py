@@ -323,6 +323,18 @@ class ScanFirstReceiving(FrappeTestCase):
 		self.assertIn("this._warnOpenOrdersFor(", src)
 		warn = block(src, "_warnOpenOrdersFor(supplier) {", "\t")
 		self.assertIn("list_incoming", warn)
+		self.assertIn("this.shipmentGroups", warn)
+
+	def test_an_extensions_parcel_is_listed_counted_and_never_staged_here(self):
+		src = code_only(_js())
+		self.assertIn("this.shipmentGroups", block(src, "_incomingCount() {", "\t"))
+		render = block(src, "_renderIncoming(groups) {", "\t")
+		self.assertIn("this._renderShipments(g, $list)", render)
+		shipments = block(src, "_renderShipments(group, $list) {", "\t")
+		self.assertIn("s.onReceive()", shipments)
+		self.assertNotIn("_loadOrderLines", shipments)
+		for field in ("group.label", "s.sender", "s.ref", "s.status", "tracking"):
+			self.assertIn(f"esc({field})", shipments, field)
 
 
 class ResetForNextReceive(FrappeTestCase):

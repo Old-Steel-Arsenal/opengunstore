@@ -87,6 +87,23 @@ function rgLineCostGap(line, ctx) {
 	return '';
 }
 
+// Parcels an extension receives itself (gunstore.extensions `incomingShipments`), listed in
+// the Incoming panel beside the distributor ones. One group per switched-on extension; one that
+// cannot answer keeps its last known rows and says so (`failed`).
+async function rgLoadShipments(reg, boot, last) {
+	const sources = !reg || !reg.enabledIds ? [] : reg.enabledIds(boot)
+		.map((id) => ({ id, spec: (reg.get(id) || {}).incomingShipments }))
+		.filter(({ spec }) => spec && typeof spec.load === 'function');
+	return Promise.all(sources.map(async ({ id, spec }) => {
+		try {
+			return { id, label: spec.label || id, shipments: (await spec.load()) || [], failed: false };
+		} catch (e) {
+			const known = (last || []).find((g) => g.id === id);
+			return { id, label: spec.label || id, shipments: known ? known.shipments : [], failed: true };
+		}
+	}));
+}
+
 // Scan-first receiving: every line belongs to a bucket —
 // an open Distributor Order ({kind: 'do', name}: the goods are held for that order),
 // an outside-POS Distributor Invoice ({kind: 'invoice', name}) or plain 'stock'.
@@ -247,6 +264,8 @@ if (typeof frappe !== 'undefined') {
 	// the hand-over is read on every show, not only on load.
 	frappe.pages['receive-goods'].on_page_show = function (wrapper) {
 		wrapper.receive_goods_app?._stageFromRoute();
+		// Back from an extension's own receive page: what was received there is off the list.
+		if (wrapper.receive_goods_app?.shipmentGroups) wrapper.receive_goods_app._loadShipments();
 	};
 }
 
@@ -1039,7 +1058,7 @@ class ReceiveGoodsApp {
 			callback: (r) => {
 				this.incoming = (r.message || {}).groups || [];
 				this.incomingError = false;
-				this._incomingButton(this.incoming.reduce((n, g) => n + (g.orders || []).length, 0));
+				this._incomingButton(this._incomingCount());
 				this._renderIncoming(this.incoming);
 				if (this._stageOrderName) this._stageOrder(this._stageOrderName);
 			},
@@ -1047,6 +1066,19 @@ class ReceiveGoodsApp {
 			// answer that strands a customer's parcel as plain restock.
 			error: () => { this.incomingError = true; this._renderIncoming(this.incoming); },
 		});
+		this._loadShipments();
+	}
+
+	async _loadShipments() {
+		const reg = window.gunstore && window.gunstore.extensions;
+		this.shipmentGroups = await rgLoadShipments(reg, frappe.boot, this.shipmentGroups);
+		this._incomingButton(this._incomingCount());
+		this._renderIncoming(this.incoming);
+	}
+
+	_incomingCount() {
+		return (this.incoming || []).reduce((n, g) => n + (g.orders || []).length, 0)
+			+ (this.shipmentGroups || []).reduce((n, g) => n + g.shipments.length, 0);
 	}
 
 	// Renders into the open dialog; nothing to draw while it is closed.
@@ -1059,17 +1091,22 @@ class ReceiveGoodsApp {
 		// strands a customer's parcel as plain restock — and a cached stale
 		// list would read as current. The cached rows, if any, stay visible
 		// under the notice so a clerk can still act on what was known.
-		if (this.incomingError) {
+		const failed = this.incomingError || (this.shipmentGroups || []).some((g) => g.failed);
+		if (failed) {
 			$(`<div class="meta" style="color:var(--red-600)">${__('Could not load incoming orders. Showing the last known list — Refresh to retry.')}</div>`)
 				.appendTo($list);
-			if (!groups || !groups.length) return;
 		} else if (!groups) {
 			$list.text(__('Loading…'));
 			return;
 		}
-		if (!groups.length) { $list.text(__('Nothing on the way.')); return; }
+		const shipmentGroups = (this.shipmentGroups || []).filter((g) => g.shipments.length);
+		if (!(groups || []).length && !shipmentGroups.length) {
+			if (!failed) $list.text(this.shipmentGroups ? __('Nothing on the way.') : __('Loading…'));
+			return;
+		}
 		const esc = frappe.utils.escape_html;
-		groups.forEach((g) => {
+		shipmentGroups.forEach((g) => this._renderShipments(g, $list));
+		(groups || []).forEach((g) => {
 			const $g = $(`<div class="incoming-group">
 				<div class="head">
 					<strong>${g.customer_name ? esc(g.customer_name) + ' · ' : ''}${esc(g.label)}</strong>
@@ -1103,6 +1140,28 @@ class ReceiveGoodsApp {
 				}));
 			});
 			$g.find('.btn-load-order').on('click', () => g.orders.forEach((o) => this._loadOrderLines(o, o.lines)));
+		});
+	}
+
+	// An extension's parcels: received by the extension's own flow, never staged here (its
+	// records and its report to the sender hang on that flow).
+	_renderShipments(group, $list) {
+		const esc = frappe.utils.escape_html;
+		const $g = $(`<div class="incoming-group"><div class="head"><strong>${esc(group.label)}</strong></div></div>`)
+			.appendTo($list);
+		group.shipments.forEach((s) => {
+			const tracking = (s.tracking_numbers || []).join(', ');
+			const sent = tracking ? __('tracking {0}', [esc(tracking)])
+				: s.shipped_on ? __('shipped {0}', [frappe.datetime.str_to_user(String(s.shipped_on).slice(0, 10))])
+				: __('not shipped yet');
+			$(`<div class="incoming-order">
+				<div class="grow">${[esc(s.sender), esc(s.ref), esc(s.status), sent,
+					__('{0} of {1} outstanding', [cint(s.outstanding), cint(s.expected)])].join(' · ')}</div>
+				<button class="btn btn-xs btn-primary btn-receive-shipment">${__('Receive this parcel')}</button>
+			</div>`).appendTo($g).find('.btn-receive-shipment').on('click', () => {
+				if (this.incomingDialog) this.incomingDialog.hide();
+				s.onReceive();
+			});
 		});
 	}
 
@@ -1199,21 +1258,25 @@ class ReceiveGoodsApp {
 	}
 
 	// A distributor's parcel booked as a plain supplier receive silently strands
-	// its order (DO never received, customer never held). If the supplier picked
-	// is a distributor's and that house has open store-bound orders, say so.
+	// its order (DO never received, customer never held), and an extension's parcel
+	// strands its shipment. If the supplier picked has one on the way, say so.
 	_warnOpenOrdersFor(supplier) {
 		if (!supplier) return;
 		frappe.call({
 			method: 'ffl_integrations.distributor.receive_bridge.list_incoming',
-			callback: (r) => {
-				const orders = ((r.message || {}).groups || []).flatMap((g) => g.orders)
-					.filter((o) => o.supplier === supplier);
+			callback: async (r) => {
+				await this._loadShipments();
+				const orders = [
+					...((r.message || {}).groups || []).flatMap((g) => g.orders),
+					...this.shipmentGroups.flatMap((g) => g.shipments.map((s) => ({
+						supplier: s.supplier, do_name: s.ref, customer_name: g.label }))),
+				].filter((o) => o.supplier === supplier);
 				if (!orders.length) return;
 				const esc = frappe.utils.escape_html;
 				frappe.msgprint({
 					title: __('{0} has {1} order(s) still on the way', [esc(supplier), orders.length]),
 					indicator: 'orange',
-					message: `<p>${__('Is this parcel one of them? Open Incoming shipments (top right) so the goods are held for their orders.')}</p>`
+					message: `<p>${__('Is this parcel one of them? Receive it from Incoming shipments (top right).')}</p>`
 						+ `<ul>${orders.map((o) => `<li>${esc(o.do_name || o.invoice_number)} · ${esc(o.customer_name || __('Restock'))}</li>`).join('')}</ul>`,
 				});
 			},
@@ -2449,5 +2512,6 @@ if (typeof module !== 'undefined' && module.exports) {
 		rgApplyLineEdit,
 		rgNeedsSerials,
 		rgSerialGap,
+		rgLoadShipments,
 	};
 }
