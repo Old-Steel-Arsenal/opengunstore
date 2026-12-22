@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
+from frappe.utils import add_days, getdate, nowdate
 
 from ffl_core.api import pos_recycle_bin
 
@@ -73,6 +74,27 @@ class PosRecycleBin(FrappeTestCase):
 		# Deleting the last doc of a series rewinds its counter; the restore
 		# must move it back up or the next new draft collides with this one.
 		self.assertNotEqual(_draft(), name)
+
+	def test_a_ticket_of_an_earlier_day_comes_back_dated_today(self):
+		name = _draft()
+		frappe.db.set_value("POS Invoice", name, {"posting_date": add_days(nowdate(), -2), "posting_time": "10:00:00"},
+			update_modified=False)
+		out = pos_recycle_bin.restore_deleted_invoice(_delete(name))
+		doc = frappe.get_doc("POS Invoice", out["name"])
+		self.assertEqual((getdate(doc.posting_date), doc.set_posting_time), (getdate(nowdate()), 0))
+
+	def test_a_ticket_of_a_shift_left_open_past_midnight_keeps_its_date(self):
+		name, yesterday = _draft(), add_days(nowdate(), -1)
+		frappe.db.set_value("POS Invoice", name, {"posting_date": yesterday, "posting_time": "10:00:00"}, update_modified=False)
+		log = _delete(name)
+		opening = {"pos_profile": "FFL Test", "status": "Open", "docstatus": 1}
+		opening = frappe.db.get_value("POS Opening Entry", opening, ["name", "period_start_date"], as_dict=True)
+		frappe.db.set_value("POS Opening Entry", opening.name, "period_start_date", f"{yesterday} 09:00:00")
+		try:
+			doc = frappe.get_doc("POS Invoice", pos_recycle_bin.restore_deleted_invoice(log)["name"])
+		finally:
+			frappe.db.set_value("POS Opening Entry", opening.name, "period_start_date", opening.period_start_date)
+		self.assertEqual((getdate(doc.posting_date), doc.set_posting_time), (getdate(yesterday), 0))
 
 	def test_taken_number_falls_back_to_a_new_one(self):
 		name = _draft()

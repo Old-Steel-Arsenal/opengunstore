@@ -22,6 +22,8 @@ from frappe import _
 from frappe.model.naming import parse_naming_series
 from frappe.utils import add_days, cint, flt, now_datetime
 
+from ffl_core.api.pos_session import date_for_open_shift
+
 DOCTYPE = "POS Invoice"
 RETENTION_DAYS = 30
 LIST_LIMIT = 100        # lazy: 100 cards max, upgrade path = push search into SQL + paging
@@ -213,12 +215,15 @@ def restore_deleted_invoice(name: str):
 	if not frappe.has_permission(DOCTYPE, "read", doc=doc):
 		frappe.throw(_("You do not have permission to restore this document."), frappe.PermissionError)
 	doc.flags.from_restore = True
+	redated = date_for_open_shift(doc)
 	keep_number = not frappe.db.exists(DOCTYPE, original)
 	doc.insert(set_name=original if keep_number else None)
 	if keep_number:
 		_ensure_series_counter(doc)
 
 	frappe.db.set_value(DOCTYPE, doc.name, {
+		# ERPNext pins a restored document to its date; as before the delete, the next save dates it.
+		"set_posting_time": 0 if redated else cint(data.get("set_posting_time")),
 		"owner": data.get("owner") or doc.owner,
 		"creation": data.get("creation") or doc.creation,
 		"modified": data.get("modified") or doc.modified,

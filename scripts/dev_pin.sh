@@ -20,6 +20,9 @@ for app in frappe erpnext hrms crm; do
 	remote="$(git -C "apps/$app" remote | head -n 1)"
 	git -C "apps/$app" fetch -q --depth 1 "$remote" tag "$ref" || git -C "apps/$app" fetch -q --tags "$remote"
 	git -C "apps/$app" checkout -q "$ref"
+	# A tag that only changes the case of a file name (CRM 16.10: WhatsappTemplate… → WhatsAppTemplate…) loses the file
+	# on a Mac's case-insensitive disk: git deletes the old name after writing the new one, and exits 0. Put it back.
+	git -C "apps/$app" ls-files -dz | xargs -0 -r git -C "apps/$app" checkout -q --
 	echo "$app: $(git -C "apps/$app" describe --tags --always)"
 done
 
