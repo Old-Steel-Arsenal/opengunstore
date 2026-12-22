@@ -927,6 +927,24 @@ def fill_recipients(doc, method=None):
 		doc.recipients = address
 
 
+def drop_own_copies(doc, method=None):
+	"""Communication before_insert: a mail sent from CRM is not copied to the mailbox it leaves from, nor to
+	a team address: CRM has the mail, and Frappe sends one mail per recipient, so each such copy shows the
+	mail once more in the store's mailbox. CRM's Reply All copies the store address the customer wrote to.
+	A colleague's own address stays, and so does a mail with no other recipient."""
+	if doc.get("sent_or_received") != "Sent" or doc.get("communication_medium") != "Email" \
+			or doc.get("reference_doctype") not in OWNER_FIELD or not (doc.get("cc") or doc.get("bcc")) \
+			or doc.flags.get("in_receive") or doc.flags.get(SENT_BY_FLAG) is not None:
+		return
+	own = {(r.address or "").strip().lower() for r in team.rows()} | {_address(doc.get("sender"))}
+	kept = {field: [part for part in split_emails(doc.get(field) or "") if _address(part) not in own]
+		for field in ("cc", "bcc")}
+	if not (doc.get("recipients") or "").strip() and not (kept["cc"] or kept["bcc"]):
+		return
+	for field, parts in kept.items():
+		doc.set(field, ", ".join(parts) or None)
+
+
 def _remember_skipped_uid(doc) -> None:
 	"""IMAP "ALL" sync: after the pull's rollback, raise the account's marker to this mail's uid, and put
 	back the folder place the rollback took with it (:func:`_write_marker`)."""

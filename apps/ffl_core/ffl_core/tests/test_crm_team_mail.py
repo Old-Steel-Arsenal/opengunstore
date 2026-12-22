@@ -659,6 +659,22 @@ class TestSendCrmMailNow(TeamMailCase):
 			job_id=f"send_crm_mail|{queue}", deduplicate=True, name=queue)
 		self.assertEqual(frappe.db.get_value("Email Queue", queue, "status"), "Not Sent", "sent by the job, not here")
 
+	def test_a_reply_all_is_not_copied_to_the_stores_own_mailboxes(self):
+		from frappe.core.doctype.communication.email import make
+
+		def sent(**to) -> tuple:
+			name = make(doctype="CRM Lead", name=self.lead, content="Yes.", subject="Re: stock", sender=ADDRESS[STAFF_A],
+				send_email=True, **to)["name"]
+			going = frappe.get_all("Email Queue Recipient", filters={"parent": self._queue_of(name)}, pluck="recipient")
+			return frappe.db.get_value("Communication", name, "cc"), sorted(going)
+
+		own = f"Staff A <{ADDRESS[STAFF_A]}>, Team Info <{ADDRESS[INFO].upper()}>, {SALES}"
+		self.assertEqual(sent(recipients="jane@example.org", cc=own), (None, ["jane@example.org"]))
+		cc, going = sent(recipients="jane@example.org", cc=f"{own}, {ADDRESS[STAFF_B]}, joe@example.org", bcc=SALES)
+		self.assertEqual(cc, f"{ADDRESS[STAFF_B]}, joe@example.org", "a colleague and another person stay")
+		self.assertEqual(going, sorted([ADDRESS[STAFF_B], "jane@example.org", "joe@example.org"]))
+		self.assertEqual(sent(recipients="", cc=SALES)[0], SALES, "the only recipient stays")
+
 	def test_a_worker_can_load_the_job_before_it_has_a_site(self):
 		"""The job as it lands in Redis, read back in a new process with no site, which is how a worker takes it."""
 		from frappe.utils import background_jobs
