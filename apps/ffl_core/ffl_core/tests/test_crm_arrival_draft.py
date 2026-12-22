@@ -420,6 +420,86 @@ class TestButtonLabel(ArrivalCase):
 			self.assertEqual(api.reply_draft_ready("CRM Deal", deal.name)["draft_ready"], False)
 		self.assertFalse(CALLS, "the label asks no provider")
 
+	def test_a_greeting_alone_is_not_a_draft_ready(self):
+		deal, _comm = _glock_deal()
+		for body, ready_ in {"Hi Sam,": False, "Hi,": False, "Good morning Mr. Doe,": False, "Hi Sam,\n\n1. price:\n2. shipping:": True,
+				"Hi Sam, it is in stock.": True, BODY: True}.items():
+			with self.subTest(body):
+				self.assertEqual(_ahead(deal, {"body": body, "points": ["the price"]}), "stored")
+				with drafting():
+					shown = api.reply_draft_ready("CRM Deal", deal.name)
+				self.assertEqual((shown["draft_ready"], shown["asked"]), (ready_, ["the price"]))
+
 	def test_the_page_script_reads_draft_ready(self):
 		for doctype in ("CRM Lead", "CRM Deal"):
 			self.assertIn('page.fflDraftReady ? __("Draft ready") : __("Draft reply")', setup.reply_script_js(doctype))
+
+
+class TestWhatTheCustomerAsked(ArrivalCase):
+	POINTS = ["still in stock", "price with two magazines"]
+
+	def _asked(self, doc) -> list:
+		with drafting():
+			asked = api.reply_draft_ready(doc.doctype, doc.name)["asked"]
+		self.assertFalse(CALLS, "opening the box asks no provider")
+		return asked
+
+	def _ahead_with_points(self, doc, points=None):
+		return _ahead(doc, {"body": "Hi Sam,", "handoff": None, "points": self.POINTS if points is None else points})
+
+	def test_listed_whatever_the_price_does_until_a_newer_message_or_a_reply(self):
+		deal, _comm = _glock_deal()
+		self.assertEqual(self._asked(deal), [])
+		self.assertEqual(self._ahead_with_points(deal), "stored")
+		self.assertEqual(self._asked(deal), self.POINTS)
+		frappe.db.set_value("Serial No", "_T-AD-SN-1", "sell_price", 479)
+		self.assertEqual(self._asked(deal), self.POINTS)
+		newer = rd._mail(deal, "<p>Also a Mosin?</p>", at=rd._ago(1))   # not marked yet: the list is of the older mail
+		self.assertEqual(self._asked(deal), [])
+		frappe.delete_doc("Communication", newer, force=True)
+		self.assertEqual(self._asked(deal), self.POINTS)
+		with drafting():
+			ad.mark_due("CRM Deal", deal.name)
+		self.assertFalse(frappe.db.get_value("CRM Deal", deal.name, ad.POINTS))
+		self.assertEqual(self._ahead_with_points(deal), "stored")
+		rd._mail(deal, "<p>Yes, it is here.</p>", received=False)
+		self.assertFalse(frappe.db.get_value("CRM Deal", deal.name, ad.POINTS))
+
+	def test_a_provider_without_points_or_with_odd_ones(self):
+		deal, _comm = _glock_deal()
+		for points, want in ((None, []), ("price", []), ([], []), ([" the\n price ", "", 5, "x" * 300], ["the price", "x" * 200]),
+				(["a"] * 20, ["a"] * ad.POINT_COUNT)):
+			self.assertEqual(_ahead(deal, {"body": BODY, "points": points}), "stored")
+			self.assertEqual(self._asked(deal), want)
+		self.assertEqual(_ahead(deal), "stored")
+		self.assertEqual(self._asked(deal), [])
+
+	def test_an_id_number_in_a_point_stores_nothing(self):
+		deal, _comm = _glock_deal()
+		self.assertEqual(self._ahead_with_points(deal, ["is SSN 123-45-6789 enough"]), "sensitive")
+		self.assertEqual(self._asked(deal), [])
+
+	def test_only_who_may_write_and_read_what_it_came_from(self):
+		lead = rd._lead(lead_owner=OWNER)   # not the clerk's
+		deal = rd._deal(lead=lead.name)     # the clerk's
+		rd._mail(lead, "<p>First, on the lead: the Garand?</p>", at=rd._ago(30))
+		rd._mail(deal, "<p>Any news on that?</p>", at=rd._ago(5))   # the newest is on the deal, for the clerk too
+		self.assertEqual(self._ahead_with_points(deal, ["news on the Garand"]), "stored")
+		self.assertEqual(self._asked(deal), ["news on the Garand"])
+		frappe.set_user(CLERK)
+		self.assertEqual(self._asked(deal), [], "the earlier question is on a lead they may not read")
+		frappe.set_user("Administrator")
+		shared, _comm = _glock_deal(owner=OWNER)
+		self.assertEqual(self._ahead_with_points(shared), "stored")
+		frappe.share.add_docshare("CRM Deal", shared.name, CLERK, read=1, write=0, flags={"ignore_share_permission": 1})
+		frappe.set_user(CLERK)
+		self.assertEqual(self._asked(shared), [])
+		self.assertIsNone(frappe.client.get("CRM Deal", shared.name).get(ad.POINTS))
+
+	def test_the_lead_s_list_is_not_the_deal_s(self):
+		lead = rd._lead()
+		rd._mail(lead, "<p>Glock?</p>", at=rd._ago(10))
+		self.assertEqual(self._ahead_with_points(lead), "stored")
+		with drafting():
+			deal = frappe.get_doc("CRM Deal", frappe.get_doc("CRM Lead", lead.name).convert_to_deal())
+		self.assertFalse(frappe.db.get_value("CRM Deal", deal.name, ad.POINTS))

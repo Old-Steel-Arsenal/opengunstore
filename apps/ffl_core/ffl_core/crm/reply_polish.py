@@ -33,14 +33,21 @@ _NUMBER_WORDS = ("zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|t
 _FACT = re.compile(r"https?://\S+|\S+@\S+\.\S+|\S*\d\S*"
 	r"|\b[\w-]+(?:\.[\w-]+)*\.(?:com|net|org|us|gov|edu|io|co|info|biz|shop|store)\b(?:/\S*)?"
 	rf"|\b(?:{_NUMBER_WORDS})\b", re.I)
+# "20$" and "120-150$", as some write them, are "$20" and "$120-$150".
+_DOLLARS = re.compile(r"\$?([\d,.]*\d)(?:\$?([-–])\$?([\d,.]*\d))?\$?")
 _EDGES = ".,;:!?()[]{}\"'“”‘’…"
 
 
 def facts(text: str) -> Counter:
 	"""The numbers, amounts, email addresses and links in *text*, as written, without the punctuation around
-	them."""
-	found = (t.strip(_EDGES) for t in _FACT.findall(text or ""))
+	them and with the dollar sign in front."""
+	found = (_dollar_first(t.strip(_EDGES)) for t in _FACT.findall(text or ""))
 	return Counter(t.lower() if t.isalpha() else t for t in found if t)
+
+
+def _dollar_first(word: str) -> str:
+	amount = _DOLLARS.fullmatch(word) if "$" in word else None
+	return "$" + amount[1] + (f"-${amount[3]}" if amount[3] else "") if amount else word
 
 
 def fact_problems(before: str, after: str) -> list[str]:

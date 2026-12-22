@@ -20,6 +20,11 @@ records they may not read, so it differs and that user gets a live draft. Envelo
 are always the user's, worked out when they click. A newer customer message or a mail the store
 sends drops the stored draft (:func:`mark_due`, :func:`mail_sent`).
 
+What the customer asked, when the provider lists it (:data:`POINTS`), is stored with the draft and shown above
+the box the employee writes in (:func:`waiting`). It names no price or stock, so it outlives a change of those,
+but not a newer message; and only a user whose own messages and memory are the ones the provider was given
+sees it (:func:`sources`), since it may come from a lead they may not read.
+
 The fields are on permission level 1, which no role has: the stored text is read only here, never
 through the record's own reads.
 """
@@ -27,6 +32,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 
 import frappe
 from frappe.utils import cint, get_datetime, now_datetime
@@ -34,7 +40,7 @@ from frappe.utils import cint, get_datetime, now_datetime
 from ffl_core.crm import TITLE, installed
 from ffl_core.crm.deals import DEAL
 from ffl_core.crm.mail import LEAD, OTHER_MAIL, is_automated
-from ffl_core.utils import commit, single_flag
+from ffl_core.utils import commit, html_to_plain_text, single_flag
 
 SETTINGS = "Lead Mail Settings"
 SWITCH = "crm_draft_on_arrival"
@@ -46,8 +52,13 @@ HTML = "ffl_draft_html"          # the stored draft, as the composer takes it
 HANDOFF = "ffl_draft_handoff"    # what the provider said needs a person
 FOR = "ffl_draft_for"            # the message it answers: "in:<Communication>" or "note:<FCRM Note>"
 AT = "ffl_draft_at"              # when it was written
-PRINT = "ffl_draft_fingerprint"  # {"key": fingerprint, "items": the Items its facts were looked up for}
-STORED = (HTML, HANDOFF, FOR, AT, PRINT)
+PRINT = "ffl_draft_fingerprint"  # {"key": fingerprint, "items": the Items its facts were looked up for, "sources"}
+POINTS = "ffl_draft_points"      # what the customer asked: a JSON list of short phrases
+STORED = (HTML, HANDOFF, FOR, AT, PRINT, POINTS)
+POINT_COUNT, POINT_LIMIT = 10, 200
+# "Hi Sam," alone: nothing drafted.
+_GREETING = re.compile(r"(?:hi|hello|hey|dear|greetings|good (?:morning|afternoon|evening))"
+	r"(?:\s+(?:mr|mrs|ms|dr)\.)?(?:\s+[^\s,.?!:]+){0,3}\s*[,.!]?", re.I)
 _SAVEPOINT = "ffl_crm_arrival_draft"
 
 
@@ -239,6 +250,7 @@ def run(doctype: str, name: str) -> dict:
 			_log().info(f"no draft ahead: {doctype} {name}, {why}")
 			return {"outcome": "skipped"}
 		base = _canonical(prepared.context)   # before the provider sees it: it may change what it was given
+		given = sources(prepared.context)
 		commit()   # only reads so far; the provider may take a while
 		answer = reply_draft._ask(prepared.context)
 	except frappe.ValidationError:
@@ -252,25 +264,37 @@ def run(doctype: str, name: str) -> dict:
 		_clear(doctype, name, due0)
 		commit()
 		return {"outcome": "failed"}
-	return _store(doc, due0, prepared, base, answer)
+	return _store(doc, due0, prepared, base, given, answer)
 
 
-def _store(doc, due0, prepared, base: str, answer: dict) -> dict:
+def asked(answer: dict) -> list[str]:
+	"""The provider's ``points``: what the customer asked, one line each."""
+	points = answer.get("points")
+	if not isinstance(points, list):
+		return []
+	lines = (" ".join(p.split())[:POINT_LIMIT] for p in points if isinstance(p, str))
+	return [line for line in lines if line][:POINT_COUNT]
+
+
+def _store(doc, due0, prepared, base: str, sources: str, answer: dict) -> dict:
 	from ffl_core.crm import reply_draft, sensitive
 
 	handoff = str(answer["handoff"]) if answer.get("handoff") else None
-	if sensitive.has_sensitive(answer["body"]) or sensitive.has_sensitive(handoff):
+	points = asked(answer)
+	if any(sensitive.has_sensitive(t) for t in (answer["body"], handoff, " ".join(points), *points)):
 		_clear(doc.doctype, doc.name, due0)
 		_log().info(f"draft ahead not stored: {doc.doctype} {doc.name}, sensitive text")
 		commit()
 		return {"outcome": "sensitive"}
 	at = now_datetime()
-	print_ = json.dumps({"key": fingerprint(doc, base, prepared.facts), "items": prepared.facts.items})
+	print_ = json.dumps({"key": fingerprint(doc, base, prepared.facts), "items": prepared.facts.items,
+		"sources": sources})
 	# Only if the mark is still the one this run read: a newer customer message or a mail the store sent
 	# meanwhile moved or cleared it, and this draft answers what is no longer the newest.
 	frappe.db.sql(f"""UPDATE `tab{doc.doctype}` SET `{HTML}` = %s, `{HANDOFF}` = %s, `{FOR}` = %s, `{AT}` = %s,
-		`{PRINT}` = %s, `{DUE}` = NULL WHERE name = %s AND `{DUE}` = %s""",
-		(reply_draft.to_html(answer["body"]), handoff, message_key(prepared.latest), at, print_, doc.name, due0))
+		`{PRINT}` = %s, `{POINTS}` = %s, `{DUE}` = NULL WHERE name = %s AND `{DUE}` = %s""",
+		(reply_draft.to_html(answer["body"]), handoff, message_key(prepared.latest), at, print_,
+		json.dumps(points) if points else None, doc.name, due0))
 	stored = get_datetime(frappe.db.get_value(doc.doctype, doc.name, AT) or "1900-01-01") == at
 	commit()
 	return {"outcome": "stored" if stored else "superseded"}
@@ -286,6 +310,12 @@ def _canonical(ctx: dict) -> str:
 	"""The context as text, without the facts (fingerprinted with the ones the provider found too) and the
 	``find_stock`` callable."""
 	return json.dumps({k: v for k, v in ctx.items() if k not in ("facts", "find_stock")}, sort_keys=True, default=str)
+
+
+def sources(ctx: dict) -> str:
+	"""What the customer's questions are read from, hashed: the messages and the memory in the context."""
+	raw = json.dumps([ctx.get("latest"), ctx.get("thread"), ctx.get("memory")], sort_keys=True, default=str)
+	return hashlib.sha256(raw.encode()).hexdigest()
 
 
 def fingerprint(doc, base: str, facts) -> str:
@@ -323,21 +353,32 @@ def stored(doc, prepared) -> dict | None:
 	return {"content_html": row[HTML], "handoff": row.get(HANDOFF) or None}
 
 
-def ready_for(doc) -> bool:
-	"""Whether the Draft reply button reads Draft ready for the current user: a stored draft that
-	:func:`stored` would give them for the record's newest customer message.
+def waiting(doc) -> dict:
+	"""``{"draft_ready", "asked"}`` for the current user and the record's newest customer message. ``draft_ready``
+	(the button reads Draft ready): a stored draft that :func:`stored` would give them, with more in it than a
+	greeting. ``asked``: what the customer asked in that message, as the provider listed it.
 
 	lazy: the check builds the same context as a live draft (the stock is read when the record has wants)
 	on each page load of a record with a stored draft; upgrade path: cache it per record until a price or
 	stock change, if a page load is ever slow."""
-	if not table_ready() or not switch_on() or not frappe.db.get_value(doc.doctype, doc.name, HTML):
-		return False
-	if not frappe.has_permission(doc.doctype, "write", doc=doc.name):
-		return False
+	none = {"draft_ready": False, "asked": []}
+	if not table_ready() or not switch_on():
+		return none
+	row = frappe.db.get_value(doc.doctype, doc.name, [HTML, FOR, PRINT, POINTS], as_dict=True)
+	if not row or not row[HTML] or not frappe.has_permission(doc.doctype, "write", doc=doc.name):
+		return none
 	from ffl_core.crm import reply_draft
 
+	greeting = bool(_GREETING.fullmatch(html_to_plain_text(row[HTML]).strip()))
+	if greeting and not row[POINTS]:
+		return none
 	try:
-		return bool(stored(doc, reply_draft.prepare(doc)))
+		prepared = reply_draft.prepare(doc)
 	except frappe.ValidationError:
 		frappe.clear_messages()
-		return False
+		return none
+	points = []
+	if row[POINTS] and row[FOR] == message_key(prepared.latest) \
+			and json.loads(row[PRINT] or "{}").get("sources") == sources(prepared.context):
+		points = json.loads(row[POINTS])
+	return {"draft_ready": not greeting and bool(stored(doc, prepared)), "asked": points}

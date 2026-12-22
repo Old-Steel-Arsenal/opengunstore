@@ -732,8 +732,9 @@ def reply_draft_ready(doctype: str, name: str) -> dict:
 
 	Returns:
 	    dict: {"ready": an extension drafts replies, "insert_price": linking deals to POS orders is on,
-	    "draft_ready": a reply drafted when the mail arrived is waiting for the caller, "polish": an
-	    extension fixes grammar and the caller may write to the record}. All but "polish" false on a sell request.
+	    "draft_ready": a reply drafted when the mail arrived is waiting for the caller, "asked": what the
+	    customer asked in their newest message (a list of short phrases), when that is known, "polish": an
+	    extension fixes grammar and the caller may write to the record}. All but "polish" false or empty on a sell request.
 	"""
 	from ffl_core.crm import reply_draft
 
