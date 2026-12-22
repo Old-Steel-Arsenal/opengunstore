@@ -94,10 +94,36 @@ class OpenPrice(FrappeTestCase):
 		self._sell("OPR-CUST", 80)
 		self.assertEqual(sorted(p.price_list_rate for p in _prices("OPR-CUST")), [0, 30])
 
-	def test_default_list_held_too(self):
+	def _counter_list(self):
 		if not frappe.db.exists("Price List", "OPR Counter"):
 			frappe.get_doc({"doctype": "Price List", "price_list_name": "OPR Counter", "selling": 1, "enabled": 1,
 				"currency": frappe.db.get_value("Price List", self.price_list, "currency")}).insert(ignore_permissions=True)
+
+	def test_disabled_default_list_skipped(self):
+		self._counter_list()
+		self._service("OPR-DISABLED")
+		self.addCleanup(frappe.clear_document_cache, "Price List", self.price_list)
+		self.addCleanup(frappe.db.set_value, "Price List", self.price_list, "enabled", 1)
+		frappe.db.set_value("Price List", self.price_list, "enabled", 0)
+		self.assertTrue(open_price.asks_price("OPR-DISABLED", "OPR Counter"))
+		self.assertEqual(frappe.get_all("Item Price", filters={"item_code": "OPR-DISABLED"}, pluck="price_list"),
+			["OPR Counter"])
+
+	def test_customers_own_list_held(self):
+		self._counter_list()
+		self._service("OPR-CLIST")
+		customer = frappe.get_all("Customer", pluck="name", limit=1)[0]
+		self.addCleanup(frappe.clear_document_cache, "Customer", customer)
+		self.addCleanup(frappe.db.set_value, "Customer", customer, "default_price_list",
+			frappe.db.get_value("Customer", customer, "default_price_list"))
+		frappe.db.set_value("Customer", customer, "default_price_list", "OPR Counter")
+		open_price.hold_open_prices(frappe._dict(customer=customer, selling_price_list=self.price_list,
+			items=[frappe._dict(item_code="OPR-CLIST")]))
+		self.assertEqual(set(frappe.get_all("Item Price", filters={"item_code": "OPR-CLIST"}, pluck="price_list")),
+			{"OPR Counter", self.price_list})
+
+	def test_default_list_held_too(self):
+		self._counter_list()
 		self._service("OPR-LISTS")
 		self.assertTrue(open_price.asks_price("OPR-LISTS", "OPR Counter"))
 		self.assertEqual({p.price_list for p in frappe.get_all("Item Price", filters={"item_code": "OPR-LISTS"},

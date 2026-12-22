@@ -30,16 +30,18 @@ def _is_service(item_code: str) -> bool:
 		and item_code not in locked_items() and not is_firearm_item(item_code))
 
 
-def _hold(item_code: str, price_list: str | None) -> None:
-	"""On the document's list and the default one, which ERPNext can fall back to (and store on). A
-	general Item Price in the stock UOM, expired or not, already stops the insert
+def _hold(item_code: str, price_lists: set) -> None:
+	"""On *price_lists* and the default one, which ERPNext can fall back to (and store on). A general
+	Item Price in the stock UOM, expired or not, already stops the insert
 	(get_item_details.get_item_prices_to_auto_update): that Item is left alone."""
 	from ffl_core.item_hooks import _default_selling_price_list
 
 	if not _is_service(item_code):
 		return
 	uom = frappe.db.get_value("Item", item_code, "stock_uom")
-	for name in {price_list, _default_selling_price_list()} - {None, ""}:
+	names = [n for n in price_lists | {_default_selling_price_list()} if n]
+	# Only an enabled selling list takes an Item Price (Item Price.update_price_list_details).
+	for name in frappe.get_all("Price List", filters={"name": ("in", names), "enabled": 1, "selling": 1}, pluck="name"):
 		if not frappe.db.exists("Item Price", {"item_code": item_code, "price_list": name, "uom": uom,
 				"customer": ("is", "not set"), "supplier": ("is", "not set"), "batch_no": ("is", "not set")}):
 			insert_tombstone(item_code, name, NOTE)
@@ -47,9 +49,15 @@ def _hold(item_code: str, price_list: str | None) -> None:
 
 def hold_open_prices(doc, method: str | None = None) -> None:
 	"""before_validate of the selling documents: a price typed on Create Order or a desk form is not
-	stored either. A builder that calls set_missing_values before its insert calls this first."""
+	stored either. A builder that calls set_missing_values before its insert calls this first: that puts
+	the document on its customer's own price list, so that one is held too."""
+	from erpnext.accounts.party import get_default_price_list
+
+	price_lists = {doc.get("selling_price_list")}
+	if doc.get("customer") and frappe.db.exists("Customer", doc.customer):
+		price_lists.add(get_default_price_list(frappe.get_cached_doc("Customer", doc.customer)))
 	for item_code in {r.item_code for r in doc.get("items") or [] if r.get("item_code")}:
-		_hold(item_code, doc.get("selling_price_list"))
+		_hold(item_code, price_lists)
 
 
 def _has_price(item_code: str, price_list: str) -> bool:
@@ -91,5 +99,5 @@ def asks_price(item_code: str, price_list: str) -> bool:
 		return False
 	if _has_price(item_code, price_list):
 		return False
-	_hold(item_code, price_list)
+	_hold(item_code, {price_list})
 	return True

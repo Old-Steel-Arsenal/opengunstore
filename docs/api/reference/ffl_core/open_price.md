@@ -19,4 +19,4 @@ Whether the register asks for this Item's price when it is added to the cart.
 
 **Returns:** True for a non-stock, non-firearm sales Item with no price on the list today.
 
-<sub>`apps/ffl_core/ffl_core/open_price.py:79`</sub>
+<sub>`apps/ffl_core/ffl_core/open_price.py:87`</sub>
