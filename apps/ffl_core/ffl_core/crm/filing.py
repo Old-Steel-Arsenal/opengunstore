@@ -55,8 +55,9 @@ def before_save(doc, method=None) -> None:
 def on_update(doc, method=None) -> None:
 	if not doc.flags.pop(_FLAG, None):
 		if doc.has_value_changed("reference_doctype") or doc.has_value_changed("reference_docname"):
-			_unshare(doc.doctype, [doc.name], doc.owner)
+			_unshare(doc.doctype, [doc.name])
 		return
+	_unshare(doc.doctype, [doc.name])   # whoever filed it where it was before
 	frappe.share.add_docshare(doc.doctype, doc.name, frappe.session.user, read=1, write=1,
 		flags={"ignore_share_permission": 1})
 	assignee = doc.flags.pop(_ASSIGNEE, None)
@@ -66,14 +67,20 @@ def on_update(doc, method=None) -> None:
 
 
 def record_unshared(doc, method=None) -> None:
-	"""DocShare on_trash: a lead or deal is no longer shared with someone, nor are the rows they filed on it."""
-	if doc.share_doctype not in (LEAD, DEAL) or not doc.user:
+	"""DocShare on_trash: a lead or deal is no longer shared with someone (or with everyone), nor are the notes
+	and tasks on it. Whoever CRM's own rule lets read one (owner of the record, assignee, manager) needs no share."""
+	if doc.share_doctype not in (LEAD, DEAL):
 		return
+	users = {"user": doc.user}
+	if doc.everyone:
+		still = frappe.get_all("DocShare", filters={"share_doctype": doc.share_doctype, "share_name": doc.share_name,
+			"everyone": 0, "write": 1}, pluck="user")
+		users = {"user": ("not in", still or [""])}
 	for doctype in ("FCRM Note", "CRM Task"):
 		_unshare(doctype, frappe.get_all(doctype, filters={"reference_doctype": doc.share_doctype,
-			"reference_docname": doc.share_name, "owner": doc.user}, pluck="name"), doc.user)
+			"reference_docname": doc.share_name}, pluck="name"), **users)
 
 
-def _unshare(doctype: str, names: list, user: str) -> None:
+def _unshare(doctype: str, names: list, **users) -> None:
 	if names:
-		frappe.db.delete("DocShare", {"share_doctype": doctype, "share_name": ("in", [str(n) for n in names]), "user": user})
+		frappe.db.delete("DocShare", {"share_doctype": doctype, "share_name": ("in", [str(n) for n in names]), **users})

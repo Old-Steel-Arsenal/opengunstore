@@ -105,6 +105,30 @@ class TestFiledOnASharedRecord(CRMTestCase):
 		for doc in (note, task):
 			self.assertFalse(frappe.has_permission(doc.doctype, "read", doc=doc.name, user=CLERK), doc.doctype)
 
+	def test_a_colleagues_note_moved_here_closes_with_the_record_too(self):
+		deal = self._deal("write")
+		frappe.set_user("Administrator")
+		note = self._new(NOTE, M._deal().name).insert()
+		frappe.share.add_docshare(NOTE, note.name, CLERK, read=1, write=1, flags={"ignore_share_permission": 1})
+		frappe.set_user(CLERK)
+		note = frappe.get_doc(NOTE, note.name)
+		note.reference_docname = deal
+		note.save()
+		self.assertTrue(frappe.has_permission(NOTE, "write", doc=note.name))
+		frappe.set_user("Administrator")
+		frappe.share.remove(DEAL, deal, CLERK)
+		self.assertFalse(frappe.has_permission(NOTE, "read", doc=note.name, user=CLERK))
+
+	def test_a_record_shared_with_everyone_closes_its_rows_too(self):
+		deal = self._deal()
+		frappe.set_user("Administrator")
+		frappe.share.add_docshare(DEAL, deal, None, read=1, write=1, everyone=1, flags={"ignore_share_permission": 1})
+		frappe.set_user(CLERK)
+		note = self._new(NOTE, deal).insert()
+		frappe.set_user("Administrator")
+		frappe.delete_doc("DocShare", frappe.db.get_value("DocShare", {"share_doctype": DEAL, "share_name": deal, "everyone": 1}))
+		self.assertFalse(frappe.has_permission(NOTE, "read", doc=note.name, user=CLERK))
+
 	def test_a_failed_save_does_not_leave_the_way_open(self):
 		closed, shared = self._deal(), self._deal("write")
 		note = self._new(NOTE, shared, title="")
