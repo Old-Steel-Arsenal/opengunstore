@@ -101,8 +101,7 @@ def card(doc) -> dict:
 
 
 def add(doc, text: str) -> dict:
-	"""A new note on *doc* from the card's box; the card as it is now. The caller has checked that the user may
-	change *doc* (``api.crm.notes_add``)."""
+	"""A new note on *doc* from the card's box; the card as it is now."""
 	text = (text or "").strip()
 	if not text:
 		frappe.throw(_("Write a note first."), title=_("Not added"))
@@ -112,12 +111,8 @@ def add(doc, text: str) -> dict:
 	first = text.splitlines()[0].replace("<", "").replace(">", "").strip() or _("Note")
 	title = first if len(first) <= TITLE_LIMIT else first[:TITLE_LIMIT - 1].rstrip() + "…"
 	content = "".join(f"<p>{escape_html(line)}</p>" for line in text.splitlines()) or "<p></p>"
-	note = frappe.get_doc({"doctype": NOTE, "title": title, "content": content,
-		# Not under the user's own rights: from CRM 16.10 a note goes only under a record the user owns or is assigned,
-		# and an employee a conversation was taken over from still has it open (shared with them, to change too).
-		"reference_doctype": doc.doctype, "reference_docname": doc.name}).insert(ignore_permissions=True)
-	if not frappe.has_permission(NOTE, "write", doc=note):   # theirs to read and correct on the Notes tab all the same
-		frappe.share.add_docshare(NOTE, note.name, frappe.session.user, read=1, write=1, flags={"ignore_share_permission": 1})
+	frappe.get_doc({"doctype": NOTE, "title": title, "content": content,
+		"reference_doctype": doc.doctype, "reference_docname": doc.name}).insert()
 	return card(doc)
 
 
