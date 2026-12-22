@@ -212,6 +212,8 @@ app_include_js = [
 	_hashed("js/pos_order_status.js"),
 	# Recent Orders › draft summary › Merge Orders (api.merge_tickets); needs pos_tender_guard.js above.
 	_hashed("js/pos_merge_tickets.js"),
+	# Item search: Enter adds the one match, never the whole list; needs pos_tender_guard.js above.
+	_hashed("js/pos_search_guard.js"),
 	# Register quick access: the store's tabs of tiles over the item grid (api/quick_access.py);
 	# needs installClassHook from pos_tender_guard.js and staff_switch.js's post (loaded later, used on click).
 	_hashed("js/pos_quick_access.js"),
