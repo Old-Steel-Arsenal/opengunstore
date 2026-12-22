@@ -1260,26 +1260,30 @@ class ReceiveGoodsApp {
 	// A distributor's parcel booked as a plain supplier receive silently strands
 	// its order (DO never received, customer never held), and an extension's parcel
 	// strands its shipment. If the supplier picked has one on the way, say so.
+	// The two sources answer on their own: neither a slow nor a failed one holds back
+	// the other's warning.
 	_warnOpenOrdersFor(supplier) {
 		if (!supplier) return;
 		frappe.call({
 			method: 'ffl_integrations.distributor.receive_bridge.list_incoming',
-			callback: async (r) => {
-				await this._loadShipments();
-				const orders = [
-					...((r.message || {}).groups || []).flatMap((g) => g.orders),
-					...this.shipmentGroups.flatMap((g) => g.shipments.map((s) => ({
-						supplier: s.supplier, do_name: s.ref, customer_name: g.label }))),
-				].filter((o) => o.supplier === supplier);
-				if (!orders.length) return;
-				const esc = frappe.utils.escape_html;
-				frappe.msgprint({
-					title: __('{0} has {1} order(s) still on the way', [esc(supplier), orders.length]),
-					indicator: 'orange',
-					message: `<p>${__('Is this parcel one of them? Receive it from Incoming shipments (top right).')}</p>`
-						+ `<ul>${orders.map((o) => `<li>${esc(o.do_name || o.invoice_number)} · ${esc(o.customer_name || __('Restock'))}</li>`).join('')}</ul>`,
-				});
-			},
+			callback: (r) => this._warnOnTheWay(supplier,
+				((r.message || {}).groups || []).flatMap((g) => g.orders)),
+		});
+		this._loadShipments().then(() => this._warnOnTheWay(supplier,
+			this.shipmentGroups.flatMap((g) => g.shipments.map((s) => ({
+				supplier: s.supplier, do_name: s.ref, customer_name: g.label })))));
+	}
+
+	_warnOnTheWay(supplier, onTheWay) {
+		const orders = onTheWay.filter((o) => o.supplier === supplier);
+		// The clerk may have picked another supplier while the list loaded.
+		if (!orders.length || this.fields.supplier.get_value() !== supplier) return;
+		const esc = frappe.utils.escape_html;
+		frappe.msgprint({
+			title: __('{0} has {1} order(s) still on the way', [esc(supplier), orders.length]),
+			indicator: 'orange',
+			message: `<p>${__('Is this parcel one of them? Receive it from Incoming shipments (top right).')}</p>`
+				+ `<ul>${orders.map((o) => `<li>${esc(o.do_name || o.invoice_number)} · ${esc(o.customer_name || __('Restock'))}</li>`).join('')}</ul>`,
 		});
 	}
 
