@@ -71,6 +71,11 @@ class TestNotesCard(CRMTestCase):
 		frappe.set_user(CLERK)
 		try:
 			self.assertIn("he will call back", api.notes_add("CRM Deal", deal.name, "he will call back")["html"])
+			mine = frappe.get_list(notes.NOTE, filters={"reference_docname": deal.name}, pluck="name")
+			self.assertEqual(len(mine), 1, "their own note is on CRM's Notes tab")
+			note = frappe.get_doc(notes.NOTE, mine[0])
+			note.content = "<p>he will not call back</p>"
+			note.save()
 		finally:
 			frappe.set_user("Administrator")
 		self.assertEqual(frappe.db.get_value(notes.NOTE, {"reference_docname": deal.name}, "owner"), CLERK)
