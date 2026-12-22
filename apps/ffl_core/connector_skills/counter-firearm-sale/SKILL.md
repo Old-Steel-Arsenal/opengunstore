@@ -21,6 +21,9 @@ never create a duplicate.
   without an open register shift.
 - Tickets already parked: `pos_draft_orders` shows what each still needs (due, card,
   4473 and NICS status).
+- A gun with no serial number, or sharing one, has a longer name in the POS, such as
+  `NSN (POS 0001)`. Send that whole name as the serial. If several fit, ask which gun's tag
+  the user is holding.
 - Before opening, `preview_order(customer, items=[{item_code, rate, serial}])` shows whether
   each serial is free, its tag price, tax, and whether that rate needs a manager.
 
