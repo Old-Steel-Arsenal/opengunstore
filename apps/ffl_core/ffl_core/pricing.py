@@ -191,6 +191,9 @@ def _sync_selling_item_price(item_code: str, price: float) -> None:
 		from ffl_core.firearm import apply_sale
 
 		charge = float(apply_sale(price, meta.sale_price, meta.sale_from, meta.sale_to) or price)
+	from ffl_core.open_price import release
+
+	release(item_code)
 	existing = frappe.db.get_value(
 		"Item Price", {"item_code": item_code, "price_list": price_list, "selling": 1}, "name")
 	if existing:

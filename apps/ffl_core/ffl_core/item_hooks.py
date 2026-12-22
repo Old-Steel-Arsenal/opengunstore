@@ -71,7 +71,9 @@ def sync_standard_selling_price(doc, method: str | None = None) -> None:
 	# applies, so card, picker and charge never disagree). Date rollovers
 	# can't run this hook, so refresh_sale_item_prices re-syncs daily.
 	from ffl_core.firearm import item_current_price
+	from ffl_core.open_price import release
 	target = flt(item_current_price(doc.name, row=doc)) or rate
+	release(doc.name)
 	existing = frappe.db.get_value(
 		"Item Price",
 		{"item_code": doc.name, "price_list": price_list, "selling": 1},
