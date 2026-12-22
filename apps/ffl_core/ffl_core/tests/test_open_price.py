@@ -36,6 +36,12 @@ class OpenPrice(FrappeTestCase):
 		_wipe_prices(code)
 		return item
 
+	def _customer(self) -> str:
+		if not frappe.db.exists("Customer", "OPR Customer"):
+			frappe.get_doc({"doctype": "Customer", "customer_name": "OPR Customer",
+				"customer_type": "Individual"}).insert(ignore_permissions=True)
+		return "OPR Customer"
+
 	def _sell(self, code: str, rate: float) -> dict:
 		"""What ERPNext answers when a line of *code* at *rate* is priced by someone who may write Item Price."""
 		from erpnext.stock.get_item_details import get_item_details
@@ -87,7 +93,7 @@ class OpenPrice(FrappeTestCase):
 
 	def test_a_customers_own_price_does_not_count_as_a_hold(self):
 		self._service("OPR-CUST")
-		customer = frappe.get_all("Customer", pluck="name", limit=1)[0]
+		customer = self._customer()
 		frappe.get_doc({"doctype": "Item Price", "item_code": "OPR-CUST", "price_list": self.price_list,
 			"price_list_rate": 30, "customer": customer}).insert(ignore_permissions=True)
 		self.assertTrue(open_price.asks_price("OPR-CUST", self.price_list))
@@ -112,7 +118,7 @@ class OpenPrice(FrappeTestCase):
 	def test_customers_own_list_held(self):
 		self._counter_list()
 		self._service("OPR-CLIST")
-		customer = frappe.get_all("Customer", pluck="name", limit=1)[0]
+		customer = self._customer()
 		self.addCleanup(frappe.clear_document_cache, "Customer", customer)
 		self.addCleanup(frappe.db.set_value, "Customer", customer, "default_price_list",
 			frappe.db.get_value("Customer", customer, "default_price_list"))
