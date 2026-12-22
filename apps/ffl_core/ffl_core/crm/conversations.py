@@ -166,9 +166,11 @@ def listed(view: str, status: str = "open", assigned: str = "", start: int = 0, 
 		limit_page_length=count + 1, fields=["name", "lead_name", "email", "status", "lead", "deal_owner", "_assign",
 			"communication_status", WAITING, "modified", memory.SUMMARY, sell_requests.SELL])
 	more, rows = len(rows) > count, _with_mail(DEAL, rows[:count])
+	mine = my_note.texts(DEAL, [r.name for r in rows])
 	return {"more": more, "rows": [{"name": r.name, "title": r.lead_name or r.email or r.name, "subject": r.subject, "text": r.text,
 		"status": r.status, "finished": r.status in _finished(), "sell": bool(r.get(sell_requests.SELL)),
-		"waiting_since": _waiting(r), "modified": _at(r.modified), "assignees": _people(_assignees(r._assign))} for r in rows]}
+		"waiting_since": _waiting(r), "modified": _at(r.modified), "assignees": _people(_assignees(r._assign)),
+		"my_note": mine.get(r.name) or ""} for r in rows]}
 
 
 def _mail_filters(category: str = "") -> list:

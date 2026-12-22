@@ -46,8 +46,8 @@ def conversation_list(view: str = "inbox", status: str = "open", assigned: str =
 
 	Returns:
 	    dict: {"rows": [{"name", "title", "subject", "text": the summary or the start of the newest mail, "status",
-	    "finished", "sell", "waiting_since", "modified", "assignees": [{"user", "name"}]}], "more": there are more}.
-	    The longest waiting first; "all" the last changed first.
+	    "finished", "sell", "waiting_since", "modified", "assignees": [{"user", "name"}], "my_note": your own note on it}], "more": there
+	    are more}. The longest waiting first; "all" the last changed first.
 	"""
 	frappe.only_for(CRM_ROLES)
 	return conversations.listed(view, status, assigned, cint(start), cint(count))

@@ -11527,7 +11527,7 @@
         "operationId": "ffl_core.api.crm_app.conversation_list",
         "responses": {
           "200": {
-            "description": "dict: {\"rows\": [{\"name\", \"title\", \"subject\", \"text\": the summary or the start of the newest mail, \"status\", \"finished\", \"sell\", \"waiting_since\", \"modified\", \"assignees\": [{\"user\", \"name\"}]}], \"more\": there are more}. The longest waiting first; \"all\" the last changed first.",
+            "description": "dict: {\"rows\": [{\"name\", \"title\", \"subject\", \"text\": the summary or the start of the newest mail, \"status\", \"finished\", \"sell\", \"waiting_since\", \"modified\", \"assignees\": [{\"user\", \"name\"}], \"my_note\": your own note on it}], \"more\": there are more}. The longest waiting first; \"all\" the last changed first.",
             "content": {
               "application/json": {
                 "schema": {

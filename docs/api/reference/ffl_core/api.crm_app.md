@@ -56,7 +56,7 @@ A page of conversations (CRM Deals).
 | `start` | integer | no | `0` | How many to skip. |
 | `count` | integer | no | `50` | How many to return. |
 
-**Returns:** dict: {"rows": [{"name", "title", "subject", "text": the summary or the start of the newest mail, "status", "finished", "sell", "waiting_since", "modified", "assignees": [{"user", "name"}]}], "more": there are more}. The longest waiting first; "all" the last changed first.
+**Returns:** dict: {"rows": [{"name", "title", "subject", "text": the summary or the start of the newest mail, "status", "finished", "sell", "waiting_since", "modified", "assignees": [{"user", "name"}], "my_note": your own note on it}], "more": there are more}. The longest waiting first; "all" the last changed first.
 
 <sub>`apps/ffl_core/ffl_core/api/crm_app.py:36`</sub>
 

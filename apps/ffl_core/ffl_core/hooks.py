@@ -400,7 +400,9 @@ doc_events = {
 	# Pulled mail: the copy CRM keeps and where it goes; the first reply owns the lead (ffl_core.crm.mail).
 	"Communication": {
 		# Then a received mail without a To gets its mailbox's address, so CRM's Reply works on it.
-		"before_insert": ["ffl_core.crm.mail.skip_unwanted", "ffl_core.crm.mail.fill_recipients"],
+		# A mail sent from CRM is not copied to the store's own mailboxes.
+		"before_insert": ["ffl_core.crm.mail.skip_unwanted", "ffl_core.crm.mail.fill_recipients",
+			"ffl_core.crm.mail.drop_own_copies"],
 		# A received mail's body as CRM can show it: plain text keeps its lines, links open in a new tab.
 		"validate": "ffl_core.crm.mail.tidy_received_mail",
 		# A mail the store sends on a lead or deal drops the reply drafted ahead (ffl_core.crm.arrival_draft).
