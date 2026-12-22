@@ -17,7 +17,8 @@ For counter staff, whenever a customer is in front of you. Find the row that mat
 | Charge a transfer fee and nothing else | [Customer transfers](transfers.md) |
 | Add a customer, scan their ID, or look one up | [Customers](customers.md) |
 | Merge two records of the same customer | [Customers](customers.md) |
-| Sell a membership, or follow up a failed renewal | [Memberships](memberships.md) |
+| Sell a membership, or follow up a failed renewal | [Memberships](../memberships/index.md) |
+| Book a lane, check shooters in or charge for lane time | [The range](../range/index.md) |
 | Take a gun in part-exchange | [Trade-ins](trade-ins.md) |
 | Pay the customer when their trade-ins are worth more than the sale | [Trade-ins](trade-ins.md) |
 | Take a card, cash, Zelle, a check or a split payment | [Take payment](payments.md) |

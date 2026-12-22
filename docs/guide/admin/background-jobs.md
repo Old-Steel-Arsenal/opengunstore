@@ -49,9 +49,9 @@ The job only alerts. It never deletes the draft, releases the gun or touches Fas
 
 ## Memberships
 
-**Renewals, 07:00 daily.** Each auto-renewing membership whose period has ended is charged to its saved card. Declined ones are retried each morning until their grace days run out, then suspended. Yearly members are emailed their reminder.
+**Renewals, 07:00 daily.** Each auto-renewing membership whose period has ended is charged to its saved card. Declined ones are retried each morning until their grace days run out, then suspended. Members who pay yearly or for a whole term are emailed their reminder.
 
-Nothing runs while **Charge renewals automatically** is off. See [Memberships](../counter/memberships.md).
+Nothing runs while **Charge renewals automatically** is off. See [Memberships](../memberships/renewals.md).
 
 Close-out, daily. A membership that does not renew turns Cancelled or Expired after its last day.
 

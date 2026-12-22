@@ -11,6 +11,8 @@ Most manager work happens on the same screens the counter uses. A manager sees e
 | Void a card charge or give card money back | [Card voids and refunds](card-refunds.md) |
 | Take back part of a sale and keep a restocking fee | [Return with a restocking fee](return-with-restocking-fee.md) |
 | Lay out zones, racks and safes on the store map | [Set up the store map](store-map.md) |
+| Set up membership plans and member prices | [Memberships](../memberships/index.md#for-managers) |
+| Set up lanes, range prices and opening hours | [Set up the range](../range/setup.md) |
 | Change a store setting or connect an outside system | [Settings](settings.md) |
 | Sort mail that is not a customer inquiry | [Other mail](other-mail.md) |
 | See which customers are waiting for an answer | [Daily reply list](daily-reply-list.md) |

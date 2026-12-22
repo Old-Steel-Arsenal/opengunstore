@@ -38,7 +38,7 @@ If your store keeps ID numbers (see [Storing ID numbers](#storing-id-numbers)), 
 When you pick a customer at the top of the cart, a line of colored labels shows under the name. It lists what you need to know before you ring the sale:
 
 - The status, when it is not Active. A **Banned** customer is stopped with a red box until a manager types an **Override reason** and clicks **Override ban (30 min)**.
-- A green member badge with the plan, the month the membership runs to, and any benefit with a limit and how much of it is used in its period, for example `Gold · to 2027-04 · Range 1/2 this month`. See [Memberships](memberships.md#member-prices).
+- A green member badge with the plan, the month the membership runs to, and any benefit with a limit and how much of it is used in its period, for example `Gold · to 2027-04 · Range 1/2 this month`. See [Memberships](../memberships/at-the-register.md).
 - An ID about to expire or expired, the customer's agreements, and the family the customer belongs to.
 
 An agreement still to sign is a label you can click. It opens the agreement so you can send it to the tablet, show a QR code or email a link. **Agreements** under the name lists them all.
@@ -92,7 +92,7 @@ A member's own record shows **Family of** with a link to the head. A member cann
 
 ## Memberships and saved cards
 
-Under **Agreements** on a customer, **Memberships** sells and manages the customer's memberships, and **Saved cards** lists the cards kept on file. See [Memberships](memberships.md) and [Take payment](payments.md#save-a-card-to-charge-later).
+Under **Agreements** on a customer, **Memberships** sells and manages the customer's memberships, and **Saved cards** lists the cards kept on file. See [Memberships](../memberships/index.md) and [Take payment](payments.md#save-a-card-to-charge-later).
 
 ## Storing ID numbers
 
