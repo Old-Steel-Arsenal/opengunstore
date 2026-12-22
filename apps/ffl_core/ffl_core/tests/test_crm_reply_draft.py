@@ -323,11 +323,14 @@ class TestContext(ReplyCase):
 		deal = _deal()
 		_mail(deal, "<p>Is the Glock in?</p>", at=_ago(1))
 		with drafting():
-			api.draft_reply("CRM Deal", deal.name, points="  yes, $549, can hold till Friday  " + "x" * 3000)
+			api.draft_reply("CRM Deal", deal.name, points="  yes, $549, can hold till Friday  ")
 			api.draft_reply("CRM Deal", deal.name)
-		self.assertTrue(ASKED[0]["staff_points"].startswith("yes, $549, can hold till Friday"))
-		self.assertEqual(len(ASKED[0]["staff_points"]), reply_draft.POINTS_LIMIT)
+			# Too long is refused, not cut: the draft would take the place of the whole text it was typed as.
+			with self.assertRaisesRegex(frappe.ValidationError, "under 2,000 characters"):
+				api.draft_reply("CRM Deal", deal.name, points="x" * (reply_draft.POINTS_LIMIT + 1))
+		self.assertEqual(ASKED[0]["staff_points"], "yes, $549, can hold till Friday")
 		self.assertNotIn("staff_points", ASKED[1])
+		self.assertEqual(len(ASKED), 2)
 
 	def test_what_the_employee_wrote_is_blanked_like_the_memory(self):
 		deal = _deal()
@@ -438,7 +441,8 @@ class TestButtons(ReplyCase):
 		for name, doctype in ((setup.LEAD_SCRIPT, "CRM Lead"), (setup.DEAL_REPLY_SCRIPT, "CRM Deal")):
 			row = frappe.db.get_value("CRM Form Script", name, ["dt", "enabled", "script"], as_dict=True)
 			self.assertEqual((row.dt, row.enabled), (doctype, 1))
-			for needle in ("Draft reply", "Insert price", "fflComposer", f"class {doctype.replace(' ', '')} "):
+			self.assertNotIn("export ", row.script)
+			for needle in ("Draft reply", "Insert price", "fflComposer", "function draftPlace(", "Customer asked", f"class {doctype.replace(' ', '')} "):
 				self.assertIn(needle, row.script)
 		frappe.db.set_value("CRM Form Script", setup.LEAD_SCRIPT, {"script": "old", "enabled": 0})
 		setup.ensure_reply_scripts()
@@ -450,13 +454,13 @@ class TestButtons(ReplyCase):
 		with drafting(), hooks(reply_polish.READY_HOOK, []):
 			_switch(0)
 			self.assertEqual(api.reply_draft_ready("CRM Deal", deal.name),
-				{"ready": True, "insert_price": False, "draft_ready": False, "polish": False})
+				{"ready": True, "insert_price": False, "draft_ready": False, "asked": [], "polish": False})
 			_switch(1)
 			self.assertEqual(api.reply_draft_ready("CRM Deal", deal.name),
-				{"ready": True, "insert_price": True, "draft_ready": False, "polish": False})
+				{"ready": True, "insert_price": True, "draft_ready": False, "asked": [], "polish": False})
 			sell = _deal(**{SELL: 1})
 			self.assertEqual(api.reply_draft_ready("CRM Deal", sell.name),
-				{"ready": False, "insert_price": False, "draft_ready": False, "polish": False})
+				{"ready": False, "insert_price": False, "draft_ready": False, "asked": [], "polish": False})
 
 
 class TestQuoteMatch(ReplyCase):

@@ -68,6 +68,12 @@ class TestFacts(CRMTestCase):
 		self.assertTrue(reply_polish.fact_problems(before, before.replace("sam@", "sam1@")))
 		self.assertTrue(reply_polish.fact_problems("It ships today.", "It ships in 2 days."))
 
+	def test_the_dollar_sign_may_move_to_the_front(self):
+		for before, after in {"It is 20$.": "It is $20.", "Value 120-150$": "Value $120-$150", "1,250.50$ shipped": "$1,250.50 shipped"}.items():
+			self.assertEqual(reply_polish.fact_problems(before, after), [], before)
+		for before, after in {"It is 20$.": "It is $25.", "It is 20.": "It is $20.", "Value 120-150$": "Value $120-$160"}.items():
+			self.assertTrue(reply_polish.fact_problems(before, after), before)
+
 	def test_a_repeated_number_counts(self):
 		self.assertTrue(reply_polish.fact_problems("2 boxes and 2 mags", "2 boxes and mags"))
 

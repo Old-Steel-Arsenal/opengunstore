@@ -1,7 +1,7 @@
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { Avatar, Badge, Button, Checkbox, Dropdown, TabButtons, toast } from 'frappe-ui'
+import { Avatar, Badge, Button, Checkbox, Dropdown, TabButtons, Textarea, toast } from 'frappe-ui'
 import { app, attempt, boot, crm, me, refreshCounts } from '../api.js'
 import { waitingLabel, waitingLong } from '../format.js'
 import { usePolling } from '../poll.js'
@@ -79,6 +79,27 @@ const whoOptions = [{ label: 'Anyone', onClick: () => pickWho('') }, { label: 'N
   ...boot.staff.map((s) => ({ label: s.name, onClick: () => pickWho(s.user) }))]
 const whoLabel = computed(() => (!who.value ? 'Anyone' : who.value === 'nobody' ? 'Nobody' : boot.staff.find((s) => s.user === who.value).name))
 const to = (r) => '/c/' + encodeURIComponent(r.name)
+// My note, written in its cell: a click opens it, leaving it saves, Esc drops the change
+const noteOn = ref('')
+const noteText = ref('')
+const noteWas = ref('')
+async function editNote(r, event) {
+  const cell = event.currentTarget
+  noteOn.value = r.name
+  noteText.value = noteWas.value = r.my_note
+  await nextTick()
+  cell.querySelector('textarea')?.focus()
+}
+function saveNote(r) {
+  if (noteOn.value !== r.name) return   // Esc closed it
+  const text = noteText.value.trim()
+  noteOn.value = ''
+  if (text === noteWas.value) return
+  attempt(async () => {
+    const saved = (await crm('my_note_save', { doctype: 'CRM Deal', name: r.name, text })).text
+    for (const row of rows.value || []) if (row.name === r.name) row.my_note = saved
+  }, 'Saved')
+}
 const names = (r) => r.assignees.map((a) => a.name).join(', ')
 </script>
 
@@ -117,6 +138,7 @@ const names = (r) => r.assignees.map((a) => a.name).join(', ')
             <th class="py-2 font-normal">Latest</th>
             <th class="w-24 py-2 font-normal">Waiting</th>
             <th class="w-44 py-2 pr-3 font-normal">Assigned</th>
+            <th class="w-56 py-2 pr-3 font-normal">My note</th>
           </tr>
         </thead>
         <tbody>
@@ -133,6 +155,7 @@ const names = (r) => r.assignees.map((a) => a.name).join(', ')
               <div class="md:hidden">
                 <div class="mt-1 text-ink-gray-8">{{ c.subject }}</div>
                 <div class="line-clamp-2 text-ink-gray-6">{{ c.text }}</div>
+                <div v-if="c.my_note" class="mt-1 line-clamp-2 whitespace-pre-line text-ink-gray-7"><span class="lucide-sticky-note mr-1 inline-block size-3.5 align-text-bottom" aria-label="My note"></span>{{ c.my_note }}</div>
                 <div class="mt-1 flex gap-3 text-sm">
                   <span v-if="c.waiting_since" class="text-ink-red-7">Waiting {{ waitingLabel(c.waiting_since) }}</span>
                   <span class="text-ink-gray-5">{{ names(c) }}</span>
@@ -148,6 +171,14 @@ const names = (r) => r.assignees.map((a) => a.name).join(', ')
             </td>
             <td class="hidden border-t border-outline-gray-1 py-3 pr-3 align-top group-hover:bg-surface-gray-1 md:table-cell">
               <div v-for="a in c.assignees" :key="a.user" class="flex items-center gap-2"><Avatar :label="a.name" size="xs" /><span class="truncate">{{ a.name }}</span></div>
+            </td>
+            <td class="hidden border-t border-outline-gray-1 py-3 pr-3 align-top group-hover:bg-surface-gray-1 md:table-cell" @click.stop="noteOn !== c.name && editNote(c, $event)">
+              <Textarea v-if="noteOn === c.name" v-model="noteText" :rows="3" maxlength="1000" aria-label="My note, only you see it"
+                @blur="saveNote(c)" @keydown.esc.stop="noteOn = ''" />
+              <button v-else type="button" class="block w-full text-left" :aria-label="c.my_note ? 'Change my note' : 'Add my note'">
+                <span v-if="c.my_note" class="line-clamp-2 whitespace-pre-line text-ink-gray-7">{{ c.my_note }}</span>
+                <span v-else class="text-ink-gray-4 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100">Add note</span>
+              </button>
             </td>
           </tr>
         </tbody>

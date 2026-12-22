@@ -49,7 +49,7 @@ export function frameDocument({ html, paper }, dark) {
   return `<!doctype html><html><head><meta charset="utf-8"><base target="_blank">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src * data:; style-src 'unsafe-inline'; font-src *">
 <style>html{color-scheme:${plain ? 'dark' : 'light'};background:${plain ? 'transparent' : dark ? '#fff' : 'transparent'}}
-body{margin:0;padding:${dark && paper ? '12px' : '0'};font:15px/1.55 Inter,system-ui,-apple-system,"Segoe UI",sans-serif;color:${plain ? '#d4d4d4' : '#383838'};overflow-wrap:anywhere}
+body{display:flow-root;margin:0;padding:${dark && paper ? '12px' : '0'};font:15px/1.55 Inter,system-ui,-apple-system,"Segoe UI",sans-serif;color:${plain ? '#d4d4d4' : '#383838'};overflow-wrap:anywhere}
 img,video{max-width:100%;height:auto}table{max-width:100%}p{margin:0 0 .75em}pre{white-space:pre-wrap}
 blockquote{margin:.75em 0 0;padding-left:.9em;border-left:2px solid #c7c7c7}a{color:${plain ? '#8ab4f8' : '#0b57d0'}}
 html:not(.open) [data-quoted]{display:none!important}</style></head><body>${html}</body></html>`

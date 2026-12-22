@@ -117,13 +117,14 @@ stays, so anyone can take over later by changing the owner in CRM.
 
 Pulling: Frappe pulls every Email Account every 10 minutes, which staff mailboxes keep; a team mailbox
 is also queued for a pull every minute (:func:`pull_team_mailboxes`), so customer mail arrives within about a minute.
-Mail sent on a CRM Lead or Deal leaves within seconds, not at Frappe's next flush (:func:`send_crm_mail_now`).
+Mail sent on a CRM Lead or Deal leaves after Desk's 10 seconds for Undo, not at Frappe's next flush (:func:`send_crm_mail_now`).
 A new lead's display name also goes to the sender's Contact when Frappe made that Contact from the mail (:func:`_name_auto_contact`), so converting the lead to a deal keeps the name.
 """
 from __future__ import annotations
 
 import hashlib
 import re
+import time
 from functools import partial
 from html import escape
 
@@ -132,7 +133,7 @@ from frappe import _
 from frappe.email.doctype.email_account.email_account import pull_from_email_account
 from frappe.email.receive import InboundMail, SentEmailInInboxError
 from frappe.integrations.doctype.connected_app.connected_app import has_token
-from frappe.utils import add_days, cint, get_datetime, getdate, now, now_datetime, nowdate, parse_addr, split_emails
+from frappe.utils import add_days, cint, get_datetime, getdate, now, now_datetime, nowdate, parse_addr, split_emails, time_diff_in_seconds
 from frappe.utils.background_jobs import enqueue, get_jobs
 from frappe.utils.html_utils import sanitize_html
 from frappe.utils.synchronization import filelock
@@ -926,6 +927,24 @@ def fill_recipients(doc, method=None):
 		doc.recipients = address
 
 
+def drop_own_copies(doc, method=None):
+	"""Communication before_insert: a mail sent from CRM is not copied to the mailbox it leaves from, nor to
+	a team address: CRM has the mail, and Frappe sends one mail per recipient, so each such copy shows the
+	mail once more in the store's mailbox. CRM's Reply All copies the store address the customer wrote to.
+	A colleague's own address stays, and so does a mail with no other recipient."""
+	if doc.get("sent_or_received") != "Sent" or doc.get("communication_medium") != "Email" \
+			or doc.get("reference_doctype") not in OWNER_FIELD or not (doc.get("cc") or doc.get("bcc")) \
+			or doc.flags.get("in_receive") or doc.flags.get(SENT_BY_FLAG) is not None:
+		return
+	own = {(r.address or "").strip().lower() for r in team.rows()} | {_address(doc.get("sender"))}
+	kept = {field: [part for part in split_emails(doc.get(field) or "") if _address(part) not in own]
+		for field in ("cc", "bcc")}
+	if not (doc.get("recipients") or "").strip() and not (kept["cc"] or kept["bcc"]):
+		return
+	for field, parts in kept.items():
+		doc.set(field, ", ".join(parts) or None)
+
+
 def _remember_skipped_uid(doc) -> None:
 	"""IMAP "ALL" sync: after the pull's rollback, raise the account's marker to this mail's uid, and put
 	back the folder place the rollback took with it (:func:`_write_marker`)."""
@@ -1555,8 +1574,8 @@ def pull_team_mailboxes():
 
 
 def send_crm_mail_now(doc, method=None):
-	"""Email Queue after_insert: mail sent on a CRM Lead or Deal is sent by a short job right after the
-	request commits, not at Frappe's next flush (every few minutes). Scheduled mail (``send_after``)
+	"""Email Queue after_insert: mail sent on a CRM Lead or Deal is sent by a short job queued when the
+	request commits, once Desk's Undo has passed (:data:`UNDO_SECONDS`), not at Frappe's next flush (every few minutes). Scheduled mail (``send_after``)
 	and every other mail keep Frappe's batching. Never fails the send: if the job cannot be queued,
 	the row stays Not Sent and the flush sends it."""
 	try:
@@ -1565,17 +1584,32 @@ def send_crm_mail_now(doc, method=None):
 		comm = frappe.db.get_value("Communication", doc.communication, ["sent_or_received", "reference_doctype"], as_dict=True)
 		if not comm or comm.sent_or_received != "Sent" or comm.reference_doctype not in OWNER_FIELD:
 			return
-		enqueue(send_queued_crm_mail, "short", enqueue_after_commit=True, job_id=f"send_crm_mail|{doc.name}",
+		# By name: a function is pickled as its module, which the worker would import before it has a site, and Frappe's
+		# connected_app (imported here) reads the site's config as it loads. The job then fails before it starts.
+		enqueue("ffl_core.crm.mail.send_queued_crm_mail", "short", enqueue_after_commit=True, job_id=f"send_crm_mail|{doc.name}",
 			deduplicate=True, name=doc.name)
 	except Exception:
 		frappe.log_error(title=f"[{TITLE}] CRM mail not queued for sending: {doc.get('name')}", message=frappe.get_traceback())
 
 
+UNDO_SECONDS = 10   # frappe.core.doctype.communication.email.undo_email_send; Frappe's flush leaves a mail as long
+
+
 def send_queued_crm_mail(name: str) -> None:
 	"""The job of :func:`send_crm_mail_now`: sends the Email Queue row as Frappe's flush does (the row
 	locked, then ``send()``, which keeps the status and the retries). A row that is gone, already sent,
-	being sent by the flush, or scheduled for later is left alone."""
-	if not frappe.db.exists("Email Queue", name):
+	being sent by the flush, or scheduled for later is left alone.
+
+	lazy: holds its worker for the undo window, fine for a store's few replies an hour; upgrade path: a delayed
+	job, once the stores run an RQ scheduler."""
+	created = frappe.db.get_value("Email Queue", name, "creation")
+	if not created:
+		return
+	wait = UNDO_SECONDS - time_diff_in_seconds(now_datetime(), created)
+	if wait > 0:
+		time.sleep(min(wait, UNDO_SECONDS))
+	# A locking read: the job's snapshot is older than an undo made while it waited.
+	if not frappe.db.get_value("Email Queue", name, "name", for_update=True):
 		return
 	queue = frappe.get_doc("Email Queue", name, for_update=True)   # a flush racing this waits, then sees "Sending"
 	if queue.send_after and get_datetime(queue.send_after) > now_datetime():
