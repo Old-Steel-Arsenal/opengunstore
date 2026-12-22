@@ -699,14 +699,27 @@ class TestSendCrmMailNow(TeamMailCase):
 		frappe.flags.testing_email = True   # Frappe skips the SMTP send in tests unless this is set
 		self.addCleanup(frappe.flags.pop, "testing_email", None)
 		# send() commits when it takes the row ("Sending"); not in the test transaction.
-		with patch.object(frappe.db, "commit"), patch("frappe.email.smtp.SMTPServer.session", new_callable=PropertyMock) as session:
+		with patch.object(frappe.db, "commit"), patch("frappe.email.smtp.SMTPServer.session", new_callable=PropertyMock) as session, \
+				patch.object(mail.time, "sleep") as sleep:
 			session.return_value.has_extn.return_value = False
 			mail.send_queued_crm_mail(queue)
+			self.assertTrue(0 < sleep.call_args.args[0] <= mail.UNDO_SECONDS, "Desk's Undo has its seconds")
 			self.assertEqual(frappe.db.get_value("Email Queue", queue, "status"), "Sent")
 			self.assertEqual(session.return_value.sendmail.call_count, 1)
 			mail.send_queued_crm_mail(queue)   # the flush got there first, or the job runs twice
 			mail.send_queued_crm_mail("no such row")
 			self.assertEqual(session.return_value.sendmail.call_count, 1, "a Sent row is not sent again")
+
+	def test_a_mail_undone_while_the_job_waits_is_not_sent(self):
+		from frappe.core.doctype.communication.email import undo_email_send
+
+		communication = self._send()
+		queue = self._queue_of(communication)
+		with patch.object(mail.time, "sleep", side_effect=lambda seconds: undo_email_send(communication)), \
+				patch("frappe.email.doctype.email_queue.email_queue.EmailQueue.send") as send:
+			mail.send_queued_crm_mail(queue)
+		send.assert_not_called()
+		self.assertFalse(frappe.db.exists("Email Queue", queue))
 
 
 class TestContactNamedFromMail(TeamMailCase):
