@@ -548,7 +548,7 @@ def _book_batch(do, payload: dict, batch: list) -> dict:
 
 _LINE_ITEM_PASSTHROUGH = ("manufacturer", "model_name", "firearm_type", "caliber", "importer",
 	"service_need", "zero_cost_confirmed", "zero_cost_reason", "zero_cost_note", "sell_price",
-	"is_antique", "year_made", "storage_location")
+	"is_antique", "year_made", "storage_location", "confirmed_serials")
 
 
 def _payload_item(it: dict, item_code: str, meta: dict, qty: int, serials: list,

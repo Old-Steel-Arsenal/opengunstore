@@ -70,6 +70,7 @@ from frappe.utils.html_utils import sanitize_html
 
 from ffl_core.compliance.channel_invoice import CHANNEL_INVOICE_FIELDS, is_channel_mirrored_invoice
 from ffl_core.roles import COUNTER_ROLES, CUSTOMER_MANAGER_ROLES
+from ffl_core.serials import ledger_serial
 from ffl_core.store_identity import company_brand
 from ffl_core.utils import atomic, commit, guest_job_elevated, set_file_privacy, single_flag
 
@@ -173,7 +174,7 @@ def firearm_context(serial_no: str, price=None) -> dict:
 	item = frappe.db.get_value("Item", sn.item_code, ["item_name", "manufacturer", "model_name", "caliber"],
 		as_dict=True) if sn.get("item_code") else None
 	item = item or frappe._dict()
-	return {"serial_no": serial_no, "item_name": item.item_name or sn.item_code or "",
+	return {"serial_no": ledger_serial(serial_no), "item_name": item.item_name or sn.item_code or "",
 		"manufacturer": sn.manufacturer or item.manufacturer or "", "model": sn.model_name or item.model_name or "",
 		"caliber": sn.caliber or item.caliber or "",
 		"price": fmt_money(flt(price), currency=frappe.defaults.get_global_default("currency")) if price else ""}

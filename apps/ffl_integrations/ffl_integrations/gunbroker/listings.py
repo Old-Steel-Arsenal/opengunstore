@@ -274,7 +274,7 @@ def check_push_guards(serial_no: str, *, relist: bool = False,
 
 	from ffl_integrations.integration_gate import gunbroker_enabled
 
-	# 0. A gun named by a tagged key: GunBroker would publish the key as its serial.
+	# 0. A tagged key too long for the SKU that links the listing to the gun.
 	#    Answered before anything else — no setting or button changes it.
 	tagged = listing_block_reason(serial_no)
 	if tagged:

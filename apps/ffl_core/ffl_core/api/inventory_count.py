@@ -26,6 +26,7 @@ from frappe.utils import cint, flt, formatdate, now_datetime
 
 from ffl_core.ffl_core.doctype.inventory_count_entry.inventory_count_entry import serial_key
 from ffl_core.roles import COUNT_ROLES, STOCK_ROLES
+from ffl_core.serials import match_typed_serial
 from ffl_core.utils import commit
 from ffl_core.warehouses import (
 	consignment_warehouse_names,
@@ -240,7 +241,12 @@ def _find_serial(code: str) -> frappe._dict | None:
 	rows = frappe.db.sql(
 		"SELECT name, item_code, status, warehouse FROM `tabSerial No` WHERE name = %s LIMIT 1",
 		(code,), as_dict=True)
-	return rows[0] if rows else None
+	if rows:
+		return rows[0]
+	# A label may carry the bound-book serial of a gun named otherwise (serials.match_typed_serial): one such
+	# gun is it, several are not guessed.
+	name, _several = match_typed_serial(code, None)
+	return _find_serial(name) if name and name != code else None
 
 
 def _find_item_by_upc(code: str) -> str | None:

@@ -22,7 +22,7 @@ import frappe
 from frappe import _
 from frappe.utils import cint, flt
 
-from ffl_core.serials import serials_for_line
+from ffl_core.serials import ledger_serial_text, serials_for_line
 from ffl_core.roles import COUNTER_ROLES
 
 from ffl_integrations.shipstation.client import (
@@ -99,7 +99,7 @@ def parcel_item(item_code: str, item_name: str | None, serials: list[str],
 	name = item_name or item_code
 	if serials:
 		# Surface the serial(s) on the ShipStation packing slip.
-		name = f"{name} (SN: {', '.join(serials)})"[:100]
+		name = f"{name} (SN: {ledger_serial_text(chr(10).join(serials))})"[:100]
 	return {
 		"sku": item_code,
 		"name": name,

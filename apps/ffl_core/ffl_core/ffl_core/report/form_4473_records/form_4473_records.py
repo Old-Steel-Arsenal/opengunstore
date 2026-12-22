@@ -19,6 +19,8 @@ import frappe
 from frappe import _
 from frappe.utils import getdate
 
+from ffl_core.serials import ledger_serial_text
+
 _ORDER_STATUS = {0: "Draft", 1: "Submitted", 2: "Cancelled"}
 RECORD_CHECKS_HOOK = "gunshop_4473_record_checks"
 _INDICATORS = ("green", "orange", "red", "gray")
@@ -83,7 +85,7 @@ def _rows(filters):
 			"log": log.name,
 			"pos_invoice": log.pos_invoice,
 			"customer": log.customer,
-			"serials": log.serials,
+			"serials": ledger_serial_text((log.serials or "").replace(", ", "\n")),
 			"nics_status": log.nics_status,
 			"source": log.source,
 			"order_status": _order_status(log, orders),

@@ -21,7 +21,7 @@ from typing import Any
 import frappe
 from frappe import _
 from frappe.utils import now_datetime
-from ffl_core import storage
+from ffl_core import serials, storage
 from ffl_core.api._helpers import coerce_payload
 from ffl_core.roles import COUNTER_ROLES
 from ffl_core.firearm import (
@@ -200,6 +200,7 @@ def create_intake(payload, defer_booking: bool = False) -> dict:
 			)
 		else:
 			acq_name = _create_acquisition(item_code, payload)
+			_register_no_serial(payload, item_code, _company())
 			_create_stock_receipt(item_code, payload)
 			_stamp_serial(payload)
 			storage.apply_placements(_placements(payload))
@@ -221,7 +222,7 @@ def create_intake(payload, defer_booking: bool = False) -> dict:
 _PARKED_STAMP_KEYS = (
 	"condition_grade", "retail_price", "manufacturer", "importer",
 	"model_name", "caliber", "firearm_type", "barrel_length", "finish",
-	"year_made", "storage_location",
+	"year_made", "storage_location", "no_serial", "no_serial_by",
 )
 
 
@@ -270,10 +271,17 @@ def complete_intake(acquisition: str) -> dict:
 	# that outlive that clock).
 	doc.pending_intake_payload = None
 	doc.flags.ignore_permissions = True
+	_register_no_serial(p, doc.item, doc.company)
 	doc.submit()
 	_create_stock_receipt(doc.item, p, company=doc.company)
 	settle_received_serial(p)
 	return {"ok": True, "booked": True}
+
+
+def _register_no_serial(p: dict, item_code: str, company: str | None) -> None:
+	"""A gun taken in with No serial number ticked gets its Serial No (and its bound-book serial) before its receipt."""
+	if p.get("no_serial"):
+		serials.register_no_serial_gun(p["serial"], item_code, company, p.get("no_serial_by"))
 
 
 def settle_received_serial(p: dict) -> None:
@@ -430,7 +438,7 @@ def _create_item(p: dict) -> str:
 	_ensure_masters(manufacturer, caliber_name)
 
 	# Item code: short, predictable, useful in lists.
-	item_code = _next_item_code(serial)
+	item_code = _next_item_code(serials.NO_SERIAL_LEDGER if p.get("no_serial") else serial)
 	display = " ".join(part for part in (manufacturer, model) if part) or item_code
 
 	# Serial is NOT passed to used_firearm_item_doc — the canonical serial
@@ -497,6 +505,7 @@ def _create_acquisition(item_code: str, p: dict, *, submit_now: bool = True,
 	return record_firearm_acquisition(
 		item_code=item_code,
 		serial=(p.get("serial") or "").strip(),
+		ledger_serial=serials.NO_SERIAL_LEDGER if p.get("no_serial") else None,
 		source_type=src,
 		source_name=(p.get("source_name") or "").strip(),
 		source_address=(p.get("source_address") or "").strip(),

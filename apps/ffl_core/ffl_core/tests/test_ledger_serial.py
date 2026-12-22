@@ -3,9 +3,8 @@
 ERPNext names a Serial No uniquely, so such a gun gets a TAGGED key
 ("NONE MARKED (FB 0901)") and its bound-book serial lives in Serial No.ledger_serial.
 These tests pin the helpers in ffl_core.serials, the two acquisition guards that keep
-two guns from collapsing into one record, the backfill patch, and the two temporary
-gates (no online listing, no sale) that hold a tagged gun back until receipts and
-4473 records print its ledger serial.
+two guns from collapsing into one record, the backfill patch, and
+what printed documents and the sales channels read.
 
 All serials here are made up. Stock setup runs under a patched commit so the class
 rollback removes it (docs/testing.md).
@@ -80,6 +79,21 @@ class Placeholders(_Guns):
 		self.set_single("FFL Settings", "serial_placeholders", "not legible\nSCRATCHED")
 		self.assertTrue(serials.is_placeholder("Not Legible"))
 		self.assertTrue(serials.is_placeholder("scratched"))
+
+
+class MadeUp(_Guns):
+	def test_a_no_serial_word_with_a_short_number(self):
+		for text in ("NSN0", "nsn-1", "NONE2", "None Marked 3", "NO SERIAL #12", "N/A-1", "NSN 0001", "NSN_"):
+			self.assertTrue(serials.looks_made_up(text), text)
+		for text in ("NSN", "NONE", "", None, "N12345", "NS1234", "NONE5A", "NSNX1", "ANSN1", "NSN12345", "1NSN", "NA1234567",
+				"NO1234", "SERIAL1", "12345", "N1", "NSN (POS 0001)"):
+			self.assertFalse(serials.looks_made_up(text), text)
+
+	def test_confirmed_or_on_file_passes(self):
+		with self.assertRaisesRegex(frappe.ValidationError, "tick No serial number.*confirmed_serials"):
+			serials.refuse_made_up_serials(["AB1", "NSN0"])
+		serials.refuse_made_up_serials(["AB1", "NSN0"], ["nsn0"])
+		serials.refuse_made_up_serials([self._gun("NONE77")])
 
 
 class AllocateKey(_Guns):
@@ -158,10 +172,9 @@ class AcquisitionGuards(_Guns):
 	in an open cycle. It must never be the place two different guns become one."""
 
 	def test_a_bare_placeholder_is_refused(self):
-		"""No receiving screen can mint a tagged key yet: the refusal says so and names
-		no example key a person could copy into the serial field."""
+		"""The refusal points at the box and names no example key a person could copy."""
 		for text in ("NONE MARKED", "nsn"):
-			with self.assertRaisesRegex(frappe.ValidationError, "can't be received in the POS yet") as cm:
+			with self.assertRaisesRegex(frappe.ValidationError, "tick No serial number") as cm:
 				self._acquire(text)
 			self.assertNotIn("(POS", str(cm.exception))
 			self.assertNotIn("(FB", str(cm.exception))
@@ -257,60 +270,37 @@ class Backfill(_Guns):
 		self.assertEqual(after["items"][0]["externalId"], plain)
 
 
-class Gates(_Guns):
-	"""Temporary: a tagged gun is neither listed online nor sold until R2/R4."""
+class Channels(_Guns):
+	def test_a_tagged_gun_is_listable_unless_its_key_is_too_long(self):
+		self.assertIsNone(serials.listing_block_reason(self._gun(f"NSN (FB W{self._testMethodName[-6:]})", "NSN")))
+		self.assertIsNone(serials.listing_block_reason(self._gun("P" * 60)))
+		long = self._gun("L" * 45 + " (FB 1)", "L" * 45)
+		self.assertIn("48 characters", serials.listing_block_reason(long))
 
-	def test_listing_gate(self):
-		tagged = self._gun(f"NONE MARKED (FB W{self._testMethodName[-6:]})", "NONE MARKED")
-		plain = self._gun(f"GW-{self._testMethodName[-8:]}", None)
-		self.assertTrue(serials.listing_block_reason(tagged))
-		self.assertIsNone(serials.listing_block_reason(plain))
+	def test_typed_serial(self):
+		item = self.ITEM
+		self.assertEqual(serials.match_typed_serial("TS-UNKNOWN", item), ("TS-UNKNOWN", []))
+		first = self._gun("TS-TWIN (POS 9001)", "TS-TWIN")
+		self.assertEqual(serials.match_typed_serial("ts-twin", item), (first, []))
+		self.assertEqual(serials.match_typed_serial(first, item), (first, []))
+		second = self._gun("TS-TWIN (POS 9002)", "TS-TWIN")
+		self.assertEqual(serials.match_typed_serial("TS-TWIN", item), ("", [first, second]))
+		plain = self._gun("TS-Plain-1")
+		self.assertEqual(serials.match_typed_serial("ts-plain-1", item), ("ts-plain-1", []))
+		self.assertTrue(serials.known_by_serial(plain))
+		self.assertFalse(serials.known_by_serial(first))
 
-	def test_woo_and_gunbroker_refuse_a_tagged_gun(self):
-		from ffl_integrations.gunbroker import listings as gb
-		from ffl_woo_sync.woocommerce import sync as woo
-
-		tagged = self._gun(f"NSN (FB X{self._testMethodName[-6:]})", "NSN")
-		res = woo.push_serial(tagged)
-		self.assertEqual(res.get("skipped"), woo.TAGGED_SERIAL)
-		refusal = gb.check_push_guards(tagged)
-		self.assertEqual((refusal or {}).get("skipped"), gb.TAGGED_SERIAL)
-
-	def test_sale_gate(self):
-		tagged = self._gun(f"NONE MARKED (FB S{self._testMethodName[-6:]})", "NONE MARKED")
-		plain = self._gun(f"GS-{self._testMethodName[-8:]}", None)
-
-		def doc(serial_no, is_return=0):
-			return frappe._dict(is_return=is_return, items=[frappe._dict(
-				item_code=self.ITEM, serial_no=serial_no, serial_and_batch_bundle=None)])
-
-		with self.assertRaisesRegex(frappe.ValidationError, "can't be sold yet"):
-			serials.refuse_tagged_serial_sale(doc(tagged))
-		serials.refuse_tagged_serial_sale(doc(plain))
-		serials.refuse_tagged_serial_sale(doc(tagged, is_return=1))
-
-	def test_delivery_note_gate(self):
-		"""A shipment's paperwork goes to the receiving dealer: a tagged gun's key must
-		not leave on it. A return DN and a DN of ordinary guns pass."""
-		tagged = self._gun(f"NSN (FB D{self._testMethodName[-6:]})", "NSN")
-		plain = self._gun(f"GD-{self._testMethodName[-8:]}", None)
-
-		def dn(*serial_nos, is_return=0):
-			return frappe._dict(doctype="Delivery Note", is_return=is_return, items=[
-				frappe._dict(item_code=self.ITEM, serial_no=s, serial_and_batch_bundle=None)
-				for s in serial_nos])
-
-		with self.assertRaisesRegex(frappe.ValidationError, "can't be sold yet"):
-			serials.refuse_tagged_serial_sale(dn(plain, tagged))
-		serials.refuse_tagged_serial_sale(dn(plain))
-		serials.refuse_tagged_serial_sale(dn(tagged, is_return=1))
-
-	def test_sale_gate_is_wired_on_both_sales_doctypes(self):
-		hooks = Path(frappe.get_app_path("ffl_core", "hooks.py")).read_text(encoding="utf-8")
-		for doctype in ("Sales Invoice", "POS Invoice", "Delivery Note"):
-			block = re.search(rf'\n\t"{doctype}": \{{(.*?)\n\t\}},', hooks, re.S)
-			self.assertIsNotNone(block, doctype)
-			self.assertIn("ffl_core.serials.refuse_tagged_serial_sale", block.group(1), doctype)
+	def test_printed_documents_show_the_ledger_serial(self):
+		a, b = (self._gun(f"NSN (POS {n}{self._testMethodName[-6:]})", "NSN") for n in "AB")
+		doc = frappe._dict(items=[frappe._dict(serial_no=f"{a}\n{b}"), frappe._dict(serial_no="PRINT-1")])
+		serials.print_ledger_serials(doc)
+		self.assertEqual([r.serial_no for r in doc["items"]], ["NSN\nNSN", "PRINT-1"])
+		log = frappe._dict(serials=f"{a}, PRINT-1")
+		serials.print_ledger_serials(log)
+		self.assertEqual(log.serials, "NSN, PRINT-1")
+		for doctype in ("Sales Invoice", "POS Invoice", "Delivery Note", "FFL Acquisition", "FFL Disposition", "Form 4473 Log"):
+			self.assertIn("ffl_core.serials.print_ledger_serials",
+				frappe.get_doc_hooks().get(doctype, {}).get("before_print", []), doctype)
 
 
 class LegacyPlaceholderNamedGun(_Guns):
@@ -354,8 +344,6 @@ class LegacyPlaceholderNamedGun(_Guns):
 		from ffl_integrations.gunbroker import listings as gb
 
 		gun, _acq = self._legacy_gun("NONE")
-		serials.refuse_tagged_serial_sale(frappe._dict(is_return=0, items=[frappe._dict(
-			item_code=self.ITEM, serial_no=gun, serial_and_batch_bundle=None)]))
 		self.assertIsNone(serials.listing_block_reason(gun))
 		self.assertNotEqual((gb.check_push_guards(gun) or {}).get("skipped"), gb.TAGGED_SERIAL)
 
@@ -390,5 +378,5 @@ class LegacyPlaceholderNamedGun(_Guns):
 
 	def test_receiving_another_one_is_refused(self):
 		gun, _acq = self._legacy_gun("NONE MARKED")
-		with self.assertRaisesRegex(frappe.ValidationError, "can't be received in the POS yet"):
+		with self.assertRaisesRegex(frappe.ValidationError, "tick No serial number"):
 			self._acquire(gun, fastbound_id=f"fb-other-{self._testMethodName}")

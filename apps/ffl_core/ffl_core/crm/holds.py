@@ -369,13 +369,8 @@ def _shelf_refusal(serial: str, row, item_code: str) -> str | None:
 	from ffl_core.api.inventory_count import _shelf_label
 	from ffl_core.reservations import channel_hold_reason, counter_holds, serial_shelf_state
 
-	from ffl_core.serials import ledger_serials, same_serial
-
 	if not row:
 		return _("{0} is no longer on file.").format(serial)
-	if not same_serial(serial, ledger_serials([serial]).get(serial)):
-		# The same rule as serials.refuse_tagged_serial_sale: not for sale yet, so not to hold either.
-		return _("{0} can't be sold yet: it shares its serial with another gun or has no serial number.").format(serial)
 	state = serial_shelf_state(serial, row=row, holds={})
 	if not state["sellable"]:
 		if state["reason"] == "channel_reserved":

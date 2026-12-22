@@ -69,9 +69,15 @@ The result lists what needs you:
 
 Each gun's opening stock debits the stock account and credits Temporary Opening, at the gun's cost in FastBound. See [Move your inventory in](migrate-inventory.md#for-the-bookkeeper).
 
+### Same serial or no serial
+
 A gun recorded with no serial number, or with the same serial as another gun, comes in as its own gun with a label on its record name. **No-Serial Spellings** on [FFL Settings](ffl-settings.md#serial-numbers) lists how your book writes "no serial".
 
-These guns cannot be sold or listed online yet, and a gun with no serial number cannot be received at the counter yet: record it in the bound book directly. See [Models, serials and prices](../stock/items-and-serials.md#the-serial-no-form).
+These guns are sold and listed like any other. Receipts, labels, listings and the bound book show the bound book's serial, never the label. A gun received in the POS with **No serial number** ticked goes to FastBound as `NSN`.
+
+FastBound may refuse a second gun with the same serial, and then the receive is not booked (a trade-in credit shows as a [failed push](#failed-pushes)). **Duplicate Item Check**, in FastBound under **Settings**, then **Items**, decides that. Its default, **Serial Only**, allows one open gun per serial.
+
+The POS never links the new gun to the one already there. See [Models, serials and prices](../stock/items-and-serials.md#the-serial-no-form).
 
 ## The webhook
 

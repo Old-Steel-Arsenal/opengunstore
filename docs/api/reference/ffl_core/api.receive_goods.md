@@ -23,7 +23,7 @@ into the pending card.
 
 **Permissions:** Stock Manager / System Manager.
 
-<sub>`apps/ffl_core/ffl_core/api/receive_goods.py:900`</sub>
+<sub>`apps/ffl_core/ffl_core/api/receive_goods.py:926`</sub>
 
 ## `create_receive`
 
@@ -55,6 +55,14 @@ Schema:
                          "zero_cost_note": "", "manufacturer": "...", "model_name": "..."}
                 ]
         }
+
+A firearm made without a serial number: ``no_serial_qty`` is how many of the line's guns
+have none (``serials`` lists the others; together they equal ``qty``), and
+``no_serial_confirmed`` must be 1, the receiver's statement that they were made that way
+before 1968: not removed, not altered, not homemade. The POS names each gun itself and the
+bound book records NSN. Never put NSN, NONE or a made-up label in ``serials``. A serial
+that is a "no serial" word plus a short number (NSN0, NONE-2) is refused until the line's
+``confirmed_serials`` lists it: the receiver read exactly that off the gun.
 
 Any line may carry ``storage_location`` (a Storage Location name): where the
 units are put in the store. A firearm line with several serials fills that slot and
@@ -99,7 +107,7 @@ purchase pay nobody here, and a method sent for one is ignored.
 | `payload` | — | yes | — | See Schema above — dict or JSON string. |
 | `before_push` | — | no | `None` | Internal callers only: a callable run in the receive's transaction just before the bound-book push (a whitelisted call's arguments are never callable). |
 
-**Returns:** {ok: True, name: <Purchase Receipt>, total: <grand total>, seller_payment: {entry, journal_entry, amount, method, reference, excluded} or None when nobody was paid here}.
+**Returns:** {ok: True, name: <Purchase Receipt>, total: <grand total>, no_serial: [the POS's own names for the guns received without a serial number], seller_payment: {entry, journal_entry, amount, method, reference, excluded} or None when nobody was paid here}.
 
 **Raises:** ValidationError: Payload errors or PR submit failures.
 
@@ -121,7 +129,7 @@ Admin-edited in FFL Settings → Receive Sources (one per line).
 
 **Returns:** List of source strings, in configured order.
 
-<sub>`apps/ffl_core/ffl_core/api/receive_goods.py:1092`</sub>
+<sub>`apps/ffl_core/ffl_core/api/receive_goods.py:1118`</sub>
 
 ## `lookup_item`
 
@@ -159,7 +167,7 @@ ranked by item_name. Disabled items excluded.
 
 **Returns:** Up to `limit` rows with the same shape as `lookup_item`'s successful response (minus the `found` flag), so the JS can hand a picked row directly to the pending-card builder.
 
-<sub>`apps/ffl_core/ffl_core/api/receive_goods.py:810`</sub>
+<sub>`apps/ffl_core/ffl_core/api/receive_goods.py:836`</sub>
 
 ## `seller_payment_preview`
 
@@ -177,4 +185,4 @@ what the receipt will book (the same rule and amount as create_receive).
 
 **Returns:** {pays, amount, methods}; pays is false when nobody is paid at receipt (a dealer, Consignment, Gunsmithing or transfer receipt, or nothing costs anything); methods are the ways a seller can be paid.
 
-<sub>`apps/ffl_core/ffl_core/api/receive_goods.py:744`</sub>
+<sub>`apps/ffl_core/ffl_core/api/receive_goods.py:770`</sub>

@@ -153,11 +153,7 @@ CHANNEL_RESERVED = "channel_reserved"
 # re-checked against the built payload, not assumed.
 CONSIGNED_OUT = "consigned_out"
 
-# A gun with no serial number, or sharing its serial with another gun: its Serial No
-# name is a tagged key, and the storefront would show that key where the serial
-# goes. Not listable until the channel shows the ledger serial
-# (ffl_core.serials.listing_block_reason, the one place that decides it). Refused
-# outright, like TRANSFER_CUSTODY: `_relist` cannot lift it.
+# A tagged gun whose key is too long for the channel to keep (ffl_core.serials.listing_block_reason).
 TAGGED_SERIAL = "tagged_serial"
 
 # WHY THIS APP ASKS `other_channel_reservation(own=CHANNEL_WOO)` and not

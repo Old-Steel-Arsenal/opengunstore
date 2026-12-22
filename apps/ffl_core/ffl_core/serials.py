@@ -35,6 +35,10 @@ from frappe import _
 
 DEFAULT_PLACEHOLDERS = ("NONE", "NONE MARKED", "NSN", "NO SERIAL", "N/A", "UNKNOWN")
 NO_SERIAL_TEXT = "NO SERIAL"
+# What the POS itself writes in the bound book for a gun received with no serial number.
+NO_SERIAL_LEDGER = "NSN"
+# The Gun Control Act has required a serial number on every new firearm since Dec 16, 1968.
+_SERIALS_REQUIRED_AFTER = 1968
 # Characters a KEY may not carry: ERPNext splits serial text on commas and line
 # breaks, "::" separates the Woo/GB SKU, "|" the price-approval key, and the rest
 # break desk URLs or Frappe's name validation. An untagged gun keeps its serial as
@@ -110,6 +114,67 @@ def allocate_serial_key(ledger: str | None, *, fb_item_number: str | None = None
 		n += 1
 		key = f"{base} ({tag}-{n})"
 	return key
+
+
+# A "no serial" word with a few digits or punctuation after it: "NSN0", "NSN-1", "NONE2".
+_MADE_UP_TAIL = re.compile(r"^(.*?)[\W_]*\d{0,4}[\W_]*$")
+
+
+def looks_made_up(text: str | None) -> bool:
+	"""`text` is a "no serial" word with a short number after it, as people type to get an unmarked gun past
+	is_placeholder. It could still be a real marking, so callers ask; they never refuse for good."""
+	text = str(text or "").strip()
+	word = _MADE_UP_TAIL.match(text)
+	return bool(word and word.group(1)) and not is_placeholder(text) and is_placeholder(word.group(1))
+
+
+def refuse_made_up_serials(typed: Iterable[str], confirmed: Iterable[str] = ()) -> None:
+	"""Refuse serials that look made up for a gun without one, unless confirmed as stamped on the gun
+	(or already on file: a gun coming back)."""
+	stamped = {str(s or "").strip().casefold() for s in confirmed or ()}
+	odd = [s for s in typed if looks_made_up(s) and s.strip().casefold() not in stamped
+		and not frappe.db.exists("Serial No", s.strip())]
+	if odd:
+		frappe.throw(_("{0} looks typed in for a gun without a serial number. If the gun has none, leave the serial "
+			"blank and tick No serial number (no_serial). If it is stamped on the gun, confirm it "
+			"(confirmed_serials).").format(", ".join(odd)), title=_("Check the Serial Number"))
+
+
+def extend_bootinfo(bootinfo) -> None:
+	"""``frappe.boot.ffl_no_serial_words``: what the receiving screens ask about before they submit."""
+	bootinfo.ffl_no_serial_words = sorted(placeholder_serials())
+
+
+def mint_no_serial_keys(count: int, *, confirmed, year_made=None) -> list[str]:
+	"""Keys for `count` guns received with no serial number: the one door every receiving
+	screen uses. `confirmed` is the person's explicit yes that the gun was made without one.
+	A removed or altered serial is contraband (27 CFR 478.34) and a homemade gun must be
+	marked by the licensee before it is booked, so neither may come through here."""
+	if not frappe.utils.cint(confirmed):
+		frappe.throw(_("Confirm the gun was made without a serial number before 1968. A gun whose serial was "
+			"removed or altered, or a homemade gun, can't be received this way."),
+			title=_("No Serial Number"))
+	if frappe.utils.cint(year_made) > _SERIALS_REQUIRED_AFTER:
+		frappe.throw(_("A gun made in {0} must have a serial number.").format(frappe.utils.cint(year_made)),
+			title=_("No Serial Number"))
+	return [allocate_serial_key(NO_SERIAL_LEDGER) for _i in range(count)]
+
+
+def register_no_serial_gun(key: str, item_code: str, company: str | None, confirmed_by: str | None = None) -> None:
+	"""Create the Serial No of a gun mint_no_serial_keys named, BEFORE its stock receipt: ERPNext
+	reuses the row, and every hook of the receipt already reads its bound-book serial. No doc
+	events, as in ERPNext's own bulk insert. Rolls back with the receipt."""
+	from ffl_core.firearm import audit_trace
+
+	if frappe.db.exists("Serial No", key):
+		return
+	item = frappe.db.get_value("Item", item_code, ["item_name", "description"], as_dict=True) or frappe._dict()
+	frappe.get_doc({"doctype": "Serial No", "name": key, "serial_no": key, "item_code": item_code,
+		"item_name": item.item_name, "description": item.description, "company": company, "status": "Inactive",
+		"ledger_serial": NO_SERIAL_LEDGER, "no_serial": 1}).db_insert()
+	audit_trace("Serial No", key, "Firearm received with no serial number",
+		f"Confirmed by {confirmed_by or frappe.session.user}: made without a serial number before 1968; "
+		"not removed, altered or homemade.")
 
 
 def _fields_ready() -> bool:
@@ -227,35 +292,53 @@ def resolve_serial(text: str | None, *, item_code: str | None = None,
 	return out
 
 
-# ------------------------------------------------------------ temporary gates
-# Until the receipts, agreements, 4473 records and the sales channels learn to
-# print the ledger serial (instead of a tagged key), a tagged gun may not be
-# listed online or sold. Each gate is ONE function so lifting it is one change.
+def known_by_serial(name: str | None) -> bool:
+	"""The gun's bound-book serial is its own number, so another system may be asked for the gun by it.
+	False for a gun with no serial ("NSN" may be any of them) and for one sharing its serial: those are
+	found only by their FastBound item id or by their key."""
+	ledger = ledger_serial(name)
+	return not is_placeholder(ledger) and same_serial(name, ledger)
+
+
+def match_typed_serial(text: str | None, item_code: str | None) -> tuple[str, list[str]]:
+	"""The in-stock gun of `item_code` a person or a sales channel names by its serial:
+	(its Serial No name, []), or ("", [names]) when several carry that serial. Text that matches
+	none comes back as it is, for the caller's own "not on file" answer."""
+	text = str(text or "").strip()
+	if not text or not _fields_ready():
+		return text, []
+	rows = frappe.get_all("Serial No", fields=["name", "ledger_serial"], order_by="creation asc, name asc",
+		filters={"status": "Active", **({"item_code": item_code} if item_code else {})},
+		or_filters={"name": text, "ledger_serial": ("in", list({text, " ".join(text.split())}))})
+	names = [r.name for r in rows]
+	if len(names) > 1:
+		return "", names
+	return (names[0] if names and names[0].casefold() != text.casefold() else text), []
+
+
+def print_ledger_serials(doc, method: str | None = None, settings=None) -> None:
+	"""before_print hook: a printed, PDF'd or emailed document shows bound-book serials. Only the
+	copy being rendered changes; the keys stay on the saved document."""
+	for row in doc.get("items") or []:
+		if row.get("serial_no"):
+			row.serial_no = ledger_serial_text(row.serial_no, "\n")
+	if doc.get("serial"):
+		doc.serial = ledger_serial(doc.serial)
+	if doc.get("serials"):
+		doc.serials = ledger_serial_text(doc.serials.replace(", ", "\n"))
+
+
+# GunBroker takes a SKU of 50 characters and the WooCommerce plugin a serial of 50; "::" is two of them.
+LISTING_KEY_MAX = 48
+
 
 def listing_block_reason(serial_no: str | None) -> str | None:
-	"""Why a gun cannot be listed on a sales channel yet, or None. Tagged guns only."""
-	if not is_tagged(serial_no):
+	"""Why a gun cannot be listed on a sales channel, or None. Tagged guns only: the key links the
+	listing back to the gun, so a longer one than the channels keep would lose it."""
+	if len(serial_no or "") <= LISTING_KEY_MAX or not is_tagged(serial_no):
 		return None
-	return _("{0} shares its serial with another gun or has no serial number, so it "
-		"can't be listed online yet. Sell it at the counter once that is supported."
-	).format(serial_no)
-
-
-def refuse_tagged_serial_sale(doc, method: str | None = None) -> None:
-	"""validate hook (POS Invoice / Sales Invoice / Delivery Note): refuse selling or
-	shipping out a tagged gun. Returns pass, and so do stock moves that are not a sale
-	or shipment (Stock Entry). Sales Order lines carry no serial, so it is not hooked there."""
-	if doc.get("is_return"):
-		return
-	keys = [k for line in serials_for_lines(doc.get("items") or []) for k in line]
-	if not keys:
-		return
-	tagged = [k for k, ledger in ledger_serials(keys).items() if not same_serial(k, ledger)]
-	if tagged:
-		frappe.throw(_("{0} can't be sold yet: it shares its serial with another gun or "
-			"has no serial number, and receipts and 4473 records can't show it correctly "
-			"yet. Take it off this sale; it stays in stock.").format(", ".join(tagged)),
-			title=_("Gun not sellable yet"))
+	return _("{0} is over {1} characters, longer than the sales channels keep. Sell it at the counter.").format(
+		serial_no, LISTING_KEY_MAX)
 
 
 def only_active_serial(item_code: str | None) -> str | None:

@@ -160,11 +160,28 @@ function rgNeedsSerials(x) {
 // What is wrong with these serials for this Item / line at this qty, as a code the page
 // turns into words: 'need_count' (serial-tracked: one per unit), 'used_qty' / 'used_serial'
 // (a firearm that is not serial-tracked is one unit, one serial); '' when fine.
-function rgSerialGap(x, qty, serials) {
+function rgSerialGap(x, qty, serials, noSerialQty) {
 	if (!rgNeedsSerials(x)) return '';
+	if (noSerialQty) return serials.length + noSerialQty !== Math.round(qty) ? 'need_count' : '';
 	if (x.has_serial_no) return serials.length !== Math.round(qty) ? 'need_count' : '';
 	if (qty !== 1) return 'used_qty';
 	return serials.length !== 1 ? 'used_serial' : '';
+}
+
+// "No serial number": offered on a firearm going to store stock (a distributor's gun always has one).
+function rgCanLackSerial(x) {
+	return !!(x && x.is_firearm && x.has_serial_no && !x.do_line);
+}
+
+// How many of the line's guns have no serial: ticked, every gun no serial was typed for.
+function rgNoSerialQty(ticked, qty, serials) {
+	return ticked ? Math.max(Math.round(qty) - (serials || []).length, 0) : 0;
+}
+
+// The line's guns as the receipt list shows them.
+function rgSerialsText(l) {
+	const n = l.no_serial_qty || 0;
+	return [...(l.serials || []), ...(n ? [n > 1 ? `NSN × ${n}` : 'NSN'] : [])].join(', ');
 }
 
 // Apply a saved line-editor form to a session line. Saving IS an answer: the row is
@@ -183,7 +200,11 @@ function rgApplyLineEdit(line, edit) {
 	if (edit.consignment_commission_pct !== undefined) {
 		line.consignment_commission_pct = edit.consignment_commission_pct;
 	}
-	if (edit.serials !== undefined) line.serials = edit.serials;
+	if (edit.serials !== undefined) {
+		line.serials = edit.serials;
+		line.confirmed_serials = edit.confirmed_serials || [];
+		line.no_serial_qty = edit.no_serial_qty || 0;
+	}
 	if (edit.service_need !== undefined) line.service_need = edit.service_need;
 	if (edit.fa) Object.assign(line, edit.fa);
 	line.edited = true;
@@ -198,6 +219,7 @@ function rgApplyLineEdit(line, edit) {
 function rgBucketItem(l) {
 	return {
 		line_name: l.do_line, qty: l.qty, serials: l.serials, rate: l.rate,
+		confirmed_serials: l.confirmed_serials || [],
 		manufacturer: l.manufacturer || '', model_name: l.model_name || '',
 		firearm_type: l.firearm_type || '', caliber: l.caliber || '', importer: l.importer || '',
 		service_need: l.service_need ? 1 : 0,
@@ -215,7 +237,7 @@ function rgSlotRows(lines) {
 	const rows = [];
 	(lines || []).forEach((l, i) => {
 		if (!l.storage_location) return;
-		const guns = (l.serials || []).length || 0;
+		const guns = ((l.serials || []).length || 0) + (l.no_serial_qty || 0);
 		if (guns) rows.push({ key: `line${i}`, start: l.storage_location, count: guns });
 	});
 	return rows;
@@ -1446,6 +1468,7 @@ class ReceiveGoodsApp {
 				<div id="p-serials-wrapper" style="display:${rgNeedsSerials(item) ? 'block' : 'none'}; margin-top: 8px">
 					<div id="p-serials"></div>
 					<div class="helper">${__(item.has_serial_no ? 'One serial per line — count must match Qty.' : 'Single serial (used firearm — qty fixed at 1).')}</div>
+					<div id="p-no_serial"></div>
 				</div>
 				<div id="p-storage-wrapper" style="margin-top: 8px; display:${this._isTransfer() ? 'none' : 'block'}">
 					<div id="p-storage"></div>
@@ -1567,6 +1590,7 @@ class ReceiveGoodsApp {
 			// Default Small Text renders 4-6 rows; for Qty=1 (the common case)
 			// that's a huge empty box. Size it to fit the current Qty.
 			this._sizeSerialsTextarea(this.pending.serialsCtrl, this.pending.qty);
+			if (rgCanLackSerial(this.pending)) this.pending.noSerialCtrl = this._noSerialCheck($area.find('#p-no_serial'), 0);
 		}
 
 		if (item.is_firearm) {
@@ -1687,13 +1711,28 @@ class ReceiveGoodsApp {
 		return ((plan || {}).next || [])[0] || '';
 	}
 
+	// The "No serial number" box under a gun's serials: every gun no serial is typed for has none.
+	_noSerialCheck($parent, ticked) {
+		const ctrl = frappe.ui.form.make_control({
+			parent: $parent[0], render_input: true,
+			df: { label: __('No serial number'), fieldtype: 'Check', fieldname: 'no_serial' },
+		});
+		ctrl.refresh();
+		ctrl.set_value(ticked ? 1 : 0);
+		ctrl.$input.on('change', () => {
+			if (!ctrl.$input.prop('checked')) return;
+			ffl.confirmNoSerial().then((yes) => { if (!yes) ctrl.set_value(0); });
+		});
+		return ctrl;
+	}
+
 	_cancelPending() {
 		this.pending = null;
 		this.$body.find('#pending-area').empty();
 		this.fields.scan.set_focus?.();
 	}
 
-	_addPending() {
+	async _addPending() {
 		const p = this.pending;
 		if (!p) return;
 		if (!(p.qty > 0)) { frappe.msgprint(__('Qty must be > 0.')); return; }
@@ -1709,7 +1748,8 @@ class ReceiveGoodsApp {
 		// Sell Price intentionally NOT required for firearms — staff may not
 		// know the tag price until later; managers set it per-serial on the
 		// Item form's Serial Numbers tab.
-		const gap = rgSerialGap(p, p.qty, p.serials);
+		const noSerialQty = rgNoSerialQty(rgCanLackSerial(p) && p.noSerialCtrl && p.noSerialCtrl.get_value(), p.qty, p.serials);
+		const gap = rgSerialGap(p, p.qty, p.serials, noSerialQty);
 		if (gap === 'need_count') {
 			frappe.msgprint(__('Need {0} serial(s), got {1}.', [Math.round(p.qty), p.serials.length]));
 			return;
@@ -1729,12 +1769,14 @@ class ReceiveGoodsApp {
 				return;
 			}
 		}
+		const confirmed = await ffl.confirmTypedSerials(p.serials);
+		if (!confirmed || this.pending !== p) return;
 		// A row staged from the Incoming panel for this order line is what the
 		// scan confirms — tick it with what the receiver saw, don't add a twin.
 		const staged = this.lines.find((l) => l.staged && !l.ticked && l.do_line === p.do_line);
 		if (staged) {
 			Object.assign(staged, {
-				qty: p.qty, rate: p.rate, serials: p.serials.slice(), ticked: true,
+				qty: p.qty, rate: p.rate, serials: p.serials.slice(), confirmed_serials: confirmed, ticked: true,
 				sell_price: p.sell_price || 0, service_need: p.service_need ? 1 : 0,
 				manufacturer: p.manufacturer || '', model_name: p.model_name || '',
 				firearm_type: p.firearm_type || '', caliber: p.caliber || '', importer: p.importer || '',
@@ -1776,6 +1818,8 @@ class ReceiveGoodsApp {
 			zero_cost_note: zc.zero_cost_note || '',
 			consignment_commission_pct: p.consignment_commission_pct || 0,
 			serials: p.serials.slice(),
+			no_serial_qty: noSerialQty,
+			confirmed_serials: confirmed,
 			service_need: p.service_need ? 1 : 0,
 			manufacturer: p.manufacturer || '',
 			model_name: p.model_name || '',
@@ -1809,8 +1853,8 @@ class ReceiveGoodsApp {
 		this.lines.forEach((l, i) => {
 			const subtotal = (l.qty * l.rate).toFixed(2);
 			const showEditConsignment = l.is_firearm && this._isConsignmentIntake();
-			const serialsHtml = l.serials.length
-				? `<div class="serials">${__('Serials')}: ${l.serials.map(s => frappe.utils.escape_html(s)).join(', ')}</div>`
+			const serialsHtml = rgSerialsText(l)
+				? `<div class="serials">${__('Serials')}: ${frappe.utils.escape_html(rgSerialsText(l))}</div>`
 				: '';
 			const placeHtml = l.storage_location
 				? `<div class="serials">${__('Location')}: ${frappe.utils.escape_html(l.storage_location)}</div>` : '';
@@ -1865,6 +1909,7 @@ class ReceiveGoodsApp {
 						<div data-edit-serials-wrapper style="margin-top:10px; display:${rgNeedsSerials(l) ? 'block' : 'none'}">
 							<div data-edit-serials></div>
 							<div class="helper">${__(l.has_serial_no ? 'One serial per line — count must match Qty.' : 'Single serial (used firearm — qty fixed at 1).')}</div>
+							<div data-edit-no_serial></div>
 						</div>
 						<div data-edit-service-wrapper style="margin-top:10px">
 							<div data-edit-service></div>
@@ -2028,6 +2073,9 @@ class ReceiveGoodsApp {
 		}
 		if (rgNeedsSerials(line)) {
 			this._editing[idx].serials.set_value(line.serials.join('\n'));
+			if (rgCanLackSerial(line)) {
+				this._editing[idx].noSerial = this._noSerialCheck($editRow.find('[data-edit-no_serial]').empty(), line.no_serial_qty);
+			}
 			// Size the serials textarea to match the current Qty (and re-size
 			// when the user edits Qty mid-edit).
 			this._sizeSerialsTextarea(this._editing[idx].serials, line.qty);
@@ -2059,7 +2107,7 @@ class ReceiveGoodsApp {
 		}
 	}
 
-	_saveLineEdit(idx) {
+	async _saveLineEdit(idx) {
 		const line = this.lines[idx];
 		const ctrls = this._editing && this._editing[idx];
 		if (!line || !ctrls) return;
@@ -2081,7 +2129,8 @@ class ReceiveGoodsApp {
 			? (ctrls.serials.get_value() || '').split('\n').map(s => s.trim()).filter(Boolean)
 			: undefined;
 
-		const gap = serials === undefined ? '' : rgSerialGap(line, qty, serials);
+		const no_serial_qty = rgNoSerialQty(ctrls.noSerial && ctrls.noSerial.get_value(), qty, serials);
+		const gap = serials === undefined ? '' : rgSerialGap(line, qty, serials, no_serial_qty);
 		if (gap === 'need_count') {
 			frappe.msgprint(__('Need {0} serial(s), got {1}.', [Math.round(qty), serials.length]));
 			return;
@@ -2116,11 +2165,14 @@ class ReceiveGoodsApp {
 			}
 		}
 
+		const confirmed_serials = await ffl.confirmTypedSerials(serials);
+		if (!confirmed_serials || !this._editing || this._editing[idx] !== ctrls) return;
+
 		// A line that now carries a real cost — or a confirmed $0 — is no longer
 		// the un-ticked-transfer leftover the re-prompt was about.
 		if (line.needs_cost && (rate > 0 || zc.zero_cost_confirmed)) line.needs_cost = 0;
 		rgApplyLineEdit(line, {
-			qty, rate, zero: zc, sell_price, consignment_commission_pct, serials, fa,
+			qty, rate, zero: zc, sell_price, consignment_commission_pct, serials, no_serial_qty, confirmed_serials, fa,
 			service_need: ctrls.service.get_value() ? 1 : 0,
 		});
 		delete this._editing[idx];
@@ -2183,7 +2235,8 @@ class ReceiveGoodsApp {
 		}
 		// A staged gun (Incoming panel) whose echoed serial was blank needs the
 		// serial read off the gun before it can book.
-		const noSerial = this.lines.filter((l) => rgNeedsSerials(l) && l.serials.length !== Math.round(l.qty));
+		const noSerial = this.lines.filter((l) => rgNeedsSerials(l)
+			&& l.serials.length + (l.no_serial_qty || 0) !== Math.round(l.qty));
 		if (noSerial.length) {
 			missing.push(__('Serial for {0}', [noSerial.map((l) => l.item_code).join(', ')]));
 		}
@@ -2329,6 +2382,7 @@ class ReceiveGoodsApp {
 			if (name) {
 				results.push({ bucket: 'stock', name, paid: (message || {}).seller_payment });
 				this.lines = this.lines.filter((l) => rgBucketOf(l) !== 'stock');
+				ffl.showNoSerialNames((message || {}).no_serial);
 			} else {
 				failed.push('stock');
 			}
@@ -2379,6 +2433,10 @@ class ReceiveGoodsApp {
 				sell_price: l.sell_price || 0,
 				consignment_commission_pct: l.consignment_commission_pct || 0,
 				serials: l.serials,
+				// Asked when the box was ticked (_noSerialCheck).
+				no_serial_qty: l.no_serial_qty || 0,
+				no_serial_confirmed: l.no_serial_qty ? 1 : 0,
+				confirmed_serials: l.confirmed_serials || [],
 				service_need: l.service_need ? 1 : 0,
 				manufacturer: l.manufacturer || '',
 				model_name: l.model_name || '',
@@ -2430,6 +2488,9 @@ class ReceiveGoodsApp {
 // browser, where `module` is undefined.
 if (typeof module !== 'undefined' && module.exports) {
 	module.exports = {
+		rgCanLackSerial,
+		rgNoSerialQty,
+		rgSerialsText,
 		RG_ZERO_COST_REASONS,
 		RG_ZERO_COST_OTHER,
 		RG_CONSIGNMENT_ACQUISITION_TYPES,

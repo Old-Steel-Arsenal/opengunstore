@@ -141,9 +141,6 @@ class TestPlacing(DealHoldCase):
 		with hooks("gunshop_counter_holds", [f"{HERE}.fake_parked"]):
 			PARKED.add(parked)
 			self.assertIn("In a parked POS sale", refused(parked))
-		tagged = self._gun()
-		frappe.db.set_value("Serial No", tagged, "ledger_serial", "NSN", update_modified=False)
-		self.assertIn("can't be sold yet", refused(tagged))
 		sold = self._gun()
 		self._invoice(sold, _customer(), submit=True)
 		self.assertIn("On Sales Invoice", refused(sold))
