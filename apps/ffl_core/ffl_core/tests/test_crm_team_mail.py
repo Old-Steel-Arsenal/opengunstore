@@ -8,6 +8,8 @@ are mapped onto a savepoint inside the test transaction (docs/testing.md: no rea
 """
 from __future__ import annotations
 
+import subprocess
+import sys
 from email.message import EmailMessage
 from email.utils import format_datetime
 from unittest.mock import PropertyMock, patch
@@ -653,9 +655,24 @@ class TestSendCrmMailNow(TeamMailCase):
 	def test_crm_mail_is_queued_for_sending_after_commit(self):
 		queue = self._queue_of(self._send())
 		self.assertTrue(queue)
-		self.enqueue.assert_called_once_with(mail.send_queued_crm_mail, "short", enqueue_after_commit=True,
+		self.enqueue.assert_called_once_with("ffl_core.crm.mail.send_queued_crm_mail", "short", enqueue_after_commit=True,
 			job_id=f"send_crm_mail|{queue}", deduplicate=True, name=queue)
 		self.assertEqual(frappe.db.get_value("Email Queue", queue, "status"), "Not Sent", "sent by the job, not here")
+
+	def test_a_worker_can_load_the_job_before_it_has_a_site(self):
+		"""The job as it lands in Redis, read back in a new process with no site, which is how a worker takes it."""
+		from frappe.utils import background_jobs
+
+		self._send()
+		call = self.enqueue.call_args
+		job = background_jobs.enqueue(*call.args, **{**call.kwargs, "enqueue_after_commit": False, "deduplicate": False})
+		self.addCleanup(job.delete)
+		read = ("import sys; from redis import Redis; from rq.job import Job; "
+			"print(Job.fetch(sys.argv[2], connection=Redis.from_url(sys.argv[1])).kwargs['method'])")
+		out = subprocess.run([sys.executable, "-c", read, frappe.conf.redis_queue, job.id], capture_output=True, text=True,
+			timeout=60)
+		self.assertEqual(out.returncode, 0, out.stderr[-1500:])
+		self.assertIs(frappe.get_attr(out.stdout.strip()), mail.send_queued_crm_mail)
 
 	def test_other_mail_keeps_the_flush(self):
 		# Not on a CRM record, a scheduled mail, a received mail, and a row with no Communication.
@@ -682,14 +699,27 @@ class TestSendCrmMailNow(TeamMailCase):
 		frappe.flags.testing_email = True   # Frappe skips the SMTP send in tests unless this is set
 		self.addCleanup(frappe.flags.pop, "testing_email", None)
 		# send() commits when it takes the row ("Sending"); not in the test transaction.
-		with patch.object(frappe.db, "commit"), patch("frappe.email.smtp.SMTPServer.session", new_callable=PropertyMock) as session:
+		with patch.object(frappe.db, "commit"), patch("frappe.email.smtp.SMTPServer.session", new_callable=PropertyMock) as session, \
+				patch.object(mail.time, "sleep") as sleep:
 			session.return_value.has_extn.return_value = False
 			mail.send_queued_crm_mail(queue)
+			self.assertTrue(0 < sleep.call_args.args[0] <= mail.UNDO_SECONDS, "Desk's Undo has its seconds")
 			self.assertEqual(frappe.db.get_value("Email Queue", queue, "status"), "Sent")
 			self.assertEqual(session.return_value.sendmail.call_count, 1)
 			mail.send_queued_crm_mail(queue)   # the flush got there first, or the job runs twice
 			mail.send_queued_crm_mail("no such row")
 			self.assertEqual(session.return_value.sendmail.call_count, 1, "a Sent row is not sent again")
+
+	def test_a_mail_undone_while_the_job_waits_is_not_sent(self):
+		from frappe.core.doctype.communication.email import undo_email_send
+
+		communication = self._send()
+		queue = self._queue_of(communication)
+		with patch.object(mail.time, "sleep", side_effect=lambda seconds: undo_email_send(communication)), \
+				patch("frappe.email.doctype.email_queue.email_queue.EmailQueue.send") as send:
+			mail.send_queued_crm_mail(queue)
+		send.assert_not_called()
+		self.assertFalse(frappe.db.exists("Email Queue", queue))
 
 
 class TestContactNamedFromMail(TeamMailCase):
