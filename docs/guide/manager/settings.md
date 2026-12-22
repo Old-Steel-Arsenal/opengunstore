@@ -60,7 +60,7 @@ Below them, the **Card on file** card turns on [saving a card to charge later](.
 | ATF FFL Record | **FFL & Compliance** card | The ATF license records other dealers are checked against |
 | ShipStation Settings | **POS & Sales** card | Shipping labels, ship-from address, parcel defaults |
 | Cash Drawer Settings | **POS & Sales** card | The drawer's limits (below) |
-| Membership Settings | **POS & Sales** card | Automatic renewal charges and the yearly reminder. See [Memberships](../counter/memberships.md) |
+| Membership Settings | **POS & Sales** card | Automatic renewal charges and the yearly reminder. See [Memberships](../memberships/renewals.md#renewal-settings) |
 | Lead Mail Settings | **POS & Sales** card | Which customer mail goes into CRM: the store's team addresses, how other mail is sorted, and the spam folder. The switch that links deals to POS orders. See [Lead Mail Settings](#lead-mail-settings) below |
 | POS Profile | **POS & Sales** card | Each register's warehouse, price list and payment methods |
 | Mode of Payment | **POS & Sales** card | The tender types and the account each posts to |

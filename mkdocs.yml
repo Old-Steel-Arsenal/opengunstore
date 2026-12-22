@@ -87,7 +87,8 @@ plugins:
         guide/selling/firearm-sale.md: guide/counter/sell-a-gun.md
         guide/selling/transfers.md: guide/counter/transfers.md
         guide/selling/customers.md: guide/counter/customers.md
-        guide/selling/memberships.md: guide/counter/memberships.md
+        guide/selling/memberships.md: guide/memberships/index.md
+        guide/counter/memberships.md: guide/memberships/index.md
         guide/selling/create-order.md: guide/orders/build-an-order.md
         guide/selling/pending-orders.md: guide/orders/pending-orders.md
         guide/selling/payments.md: guide/counter/payments.md
@@ -152,10 +153,29 @@ nav:
           - Sell accessories: guide/counter/sell-accessories.md
           - Take payment: guide/counter/payments.md
           - Customers: guide/counter/customers.md
-          - Memberships: guide/counter/memberships.md
           - Customer transfers: guide/counter/transfers.md
           - Trade-ins: guide/counter/trade-ins.md
           - Cash drawer: guide/counter/cash-drawer.md
+      - Memberships:
+          - guide/memberships/index.md
+          - Sell a membership: guide/memberships/sell.md
+          - Family and group memberships: guide/memberships/people.md
+          - Plans that need proof: guide/memberships/verification.md
+          - Member prices at the register: guide/memberships/at-the-register.md
+          - Renewals and declined cards: guide/memberships/renewals.md
+          - Change or cancel a membership: guide/memberships/change-or-cancel.md
+          - Set up a plan: guide/memberships/plans.md
+          - Set up member benefits: guide/memberships/benefits.md
+      - Range:
+          - guide/range/index.md
+          - Book a lane: guide/range/book.md
+          - Check in: guide/range/check-in.md
+          - Check out: guide/range/check-out.md
+          - Change or cancel a booking: guide/range/change-or-cancel.md
+          - Close lanes for a while: guide/range/block.md
+          - Set up the range: guide/range/setup.md
+          - Range discounts: guide/range/discounts.md
+          - Online booking: guide/range/online-booking.md
       - Orders and shipping:
           - guide/orders/index.md
           - Build an order and its splits: guide/orders/build-an-order.md
