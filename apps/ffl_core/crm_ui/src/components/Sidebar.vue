@@ -23,6 +23,7 @@ const isMac = /Mac|iP/.test(navigator.platform)
 
 <template>
   <nav aria-label="CRM" class="flex w-full flex-col gap-0.5 overflow-y-auto p-2">
+    <a href="/desk/gun-shop/store-overview" :class="[row, 'text-ink-gray-7 hover:bg-surface-gray-2']"><span class="lucide-arrow-left size-4"></span>OpenGunstore</a>
     <div class="truncate px-2.5 pb-3 pt-2 text-lg-medium">{{ boot.store }}</div>
     <button class="mb-2 flex h-9 shrink-0 items-center gap-2 rounded-5 border border-outline-gray-2 bg-surface-base px-2.5 text-left text-base text-ink-gray-5 hover:border-outline-gray-3" @click="$emit('search')">
       <span class="lucide-search size-4"></span><span class="flex-1">Search</span><kbd class="text-xs">{{ isMac ? '⌘K' : 'Ctrl K' }}</kbd>
