@@ -54,6 +54,7 @@ class PriceHubApp {
 					.price-hub .img img { width: 100%; height: 100%; object-fit: contain; display: block; }
 					.price-hub .thumb { width: 40px; height: 40px; }
 					.price-hub .photo { width: 140px; height: 140px; }
+					.price-hub .btn-photo { width: 100%; height: 100%; }
 					.price-hub .muted { color: var(--text-muted); font-size: 12px; }
 					.price-hub .head { display: flex; gap: 16px; margin-bottom: 16px; }
 					.price-hub .head h3 { margin: 0 0 2px; font-size: 17px; font-weight: 600; }
@@ -310,10 +311,7 @@ class PriceHubApp {
 				<td class="num">${money(o.cost)}${byCase}</td>
 				<td class="num">${atMap(row.map, o.cost)}</td>
 				<td class="num">${o.qty}</td>
-				<td class="num">${mine ? `<span class="muted">${__('{0} in cart', [line.qty])}</span>
-					<button class="btn btn-xs btn-default btn-undo">${__('Undo')}</button> ` : ''}
-					<input type="number" min="1" value="${this.qty[o.distributor] || 1}" class="form-control qty">
-					<button class="btn btn-xs btn-default btn-add">${__('Add')}</button></td>
+				<td class="num">${orderCell(o, mine ? line.qty : 0, this.qty[o.distributor])}</td>
 			</tr>`;
 		}).join('');
 		const periods = PERIODS.map(([days, label]) => `<button class="btn btn-xs ${days === this.days
@@ -323,7 +321,7 @@ class PriceHubApp {
 		const plot = this.detail ? chart(series, color, width) : null;
 		this.$body.find('.product').html(`
 			<div class="head">
-				${image(row.image_url, 'photo')}
+				<div class="img photo">${ffl_integrations.photo.html(row.image_url, row.item_name)}</div>
 				<div style="flex:1; min-width:0;">
 					<h3>${esc(row.item_name || '')}</h3>
 					<div class="muted" style="margin-bottom:12px;">${esc(row.upc || row.offers[0].sku || '')}</div>
@@ -339,6 +337,7 @@ class PriceHubApp {
 			<div class="readout muted"></div>
 			${store(d.store)}`);
 		const $p = this.$body.find('.product');
+		ffl_integrations.photo.bind($p);
 		if (plot && plot.bind) plot.bind($p.find('.chart svg'), $p.find('.readout'));
 		$p.find('input.qty').on('change', (e) => {
 			this.qty[$(e.currentTarget).closest('tr').data('house')] = Math.max(1, parseInt($(e.currentTarget).val(), 10) || 1);
@@ -356,6 +355,16 @@ class PriceHubApp {
 			this.loadDetail();
 		});
 	}
+}
+
+// What the buyer can do with an offer: take back what is in the cart, and add more
+// while the distributor has any.
+function orderCell(o, inCart, qty) {
+	const undo = inCart ? `<span class="muted">${__('{0} in cart', [inCart])}</span>
+		<button class="btn btn-xs btn-default btn-undo">${__('Undo')}</button> ` : '';
+	const add = o.qty > 0 ? `<input type="number" min="1" value="${qty || 1}" class="form-control qty">
+		<button class="btn btn-xs btn-default btn-add">${__('Add')}</button>` : '';
+	return undo + add;
 }
 
 // The cost now is the lowest the window saw — and the window saw it move.
@@ -485,4 +494,4 @@ function money(v) {
 }
 
 // The pure parts, for the Node tests (tests/js/price_hub.test.js).
-if (typeof module !== 'undefined') module.exports = { ticks, costAt, atLow };
+if (typeof module !== 'undefined') module.exports = { ticks, costAt, atLow, orderCell };

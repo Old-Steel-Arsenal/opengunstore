@@ -84,6 +84,19 @@ test('the cart is kept per user and a live check does not outlive the visit', ()
 	assert.strictEqual(load('two@example.com', store).load().length, 0);
 });
 
+test('a photo opens from a button, escaped, and is nothing without a file', () => {
+	const ctx = { __: (s) => s, frappe: { provide: (n) => { ctx[n] = ctx[n] || {}; },
+		utils: { escape_html: (s) => s.replace(/"/g, '&quot;') } } };
+	vm.runInNewContext(read('public/js/distributor_cart.js'), ctx);
+	const { photo } = ctx.ffl_integrations;
+	assert.strictEqual(photo.html('', 'Widget'), '');
+	assert.match(photo.html('https://img/a.jpg', '4" Widget', 'thumb'),
+		/<button[^]*data-url="https:\/\/img\/a\.jpg" data-title="4&quot; Widget"[^]*<img class="thumb"/);
+	for (const page of ['distributor_restock', 'price_hub']) {
+		assert.match(read(`ffl_integrations/page/${page}/${page}.js`), /ffl_integrations\.photo\.bind\(/);
+	}
+});
+
 test('unreadable storage reads as an empty cart', () => {
 	assert.strictEqual(load('y', { 'ffl_distributor_cart:y': '[{"key":"k"}]' }).load().length, 0);
 	assert.strictEqual(load('x', { 'ffl_distributor_cart:x': '{not json' }).load().length, 0);

@@ -9,9 +9,10 @@ const vm = require('node:vm');
 
 const src = fs.readFileSync(path.join(__dirname,
 	'../../../../ffl_integrations/ffl_integrations/ffl_integrations/page/price_hub/price_hub.js'), 'utf8');
-const ctx = { module: { exports: {} }, frappe: { pages: { 'price-hub': {} } } };
+const ctx = { module: { exports: {} }, frappe: { pages: { 'price-hub': {} } },
+	__: (s, args = []) => s.replace(/\{(\d+)\}/g, (m, i) => args[i]) };
 vm.runInNewContext(src, ctx);
-const { ticks, costAt, atLow } = ctx.module.exports;
+const { ticks, costAt, atLow, orderCell } = ctx.module.exports;
 
 test('gridlines are round and cover the range', () => {
 	assert.deepStrictEqual(Array.from(ticks(246.1, 258.5)), [245, 250, 255, 260]);
@@ -36,6 +37,14 @@ test('at its low only when the window saw the cost move', () => {
 	assert.strictEqual(atLow({ last_cost: 10, low_cost: 9, high_cost: 10 }), false);
 	assert.strictEqual(atLow({ last_cost: 9, low_cost: 9, high_cost: 9 }), false);
 	assert.strictEqual(atLow({ last_cost: null, low_cost: null, high_cost: null }), false);
+});
+
+test('an offer with no stock cannot be added, only taken back', () => {
+	assert.match(orderCell({ qty: 3 }, 0, 2), /value="2"[^]*btn-add/);
+	assert.strictEqual(orderCell({ qty: 0 }, 0), '');
+	const inCart = orderCell({ qty: 0 }, 4);   // it ran out after it was added
+	assert.match(inCart, /4 in cart[^]*btn-undo/);
+	assert.doesNotMatch(inCart, /btn-add|<input/);
 });
 
 // Read as text (the page needs a desk to run): the two races the page guards against.

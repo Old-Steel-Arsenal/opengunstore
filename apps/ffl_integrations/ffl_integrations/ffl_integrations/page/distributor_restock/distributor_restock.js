@@ -215,8 +215,8 @@ class DistributorOrdersApp {
 		const $r = this.$body.find('.results');
 		if (!rows.length) { $r.html(`<div class="muted">${__('No matches.')}</div>`); return; }
 		const body = rows.map((row, i) => {
-			const img = row.image_url
-				? `<img class="thumb" src="${frappe.utils.escape_html(row.image_url)}">` : '';
+			const img = ffl_integrations.photo.html(row.image_url, row.item_name, 'thumb');
+			const inStock = row.offers.some((o) => o.qty > 0);
 			const ffl = row.ffl_required ? `<span class="ffl">FFL</span>` : '';
 			const best = pickBest(row.offers, 1);
 			const offers = row.offers.map((o) => `<div class="offer ${o === best ? 'best' : ''}">
@@ -229,8 +229,8 @@ class DistributorOrdersApp {
 				<td>${offers}</td>
 				<td class="num map">${fmt_money(row.map)}</td>
 				<td class="num muted">${fmt_money(row.msrp)}</td>
-				<td><input type="number" min="1" value="1" class="form-control qty"></td>
-				<td><button class="btn btn-xs btn-default btn-add">${__('Add')}</button></td>
+				<td>${inStock ? '<input type="number" min="1" value="1" class="form-control qty">' : ''}</td>
+				<td>${inStock ? `<button class="btn btn-xs btn-default btn-add">${__('Add')}</button>` : ''}</td>
 			</tr>`;
 		}).join('');
 		$r.html(`<table><thead><tr>
@@ -238,6 +238,7 @@ class DistributorOrdersApp {
 			<th class="num">${__('MAP')}</th><th class="num">${__('MSRP')}</th>
 			<th>${__('Order Qty')}</th><th></th>
 			</tr></thead><tbody>${body}</tbody></table>`);
+		ffl_integrations.photo.bind($r);
 		$r.find('.btn-add').on('click', (e) => {
 			const $tr = $(e.currentTarget).closest('tr');
 			const qty = parseInt($tr.find('.qty').val(), 10) || 1;

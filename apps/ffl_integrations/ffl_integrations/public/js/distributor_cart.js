@@ -1,5 +1,6 @@
 // The distributor order cart, shared by the Distributor Orders and Price Hub pages
-// (hooks.page_js). It lives in this browser, one per signed-in user.
+// (hooks.page_js), and the product photo both show. The cart lives in this browser, one
+// per signed-in user.
 // lazy: one browser only; store it on the server to follow the user across devices.
 //
 // A line: {key, upc, item_name, item_code, map, msrp, ffl_required, is_firearm, qty,
@@ -67,5 +68,29 @@ ffl_integrations.cart = {
 		}
 		if (pick) { line.pick = pick; line.manual = true; }
 		if (!line.manual) line.pick = this.pickBest(line.offers, line.qty).distributor;
+	},
+};
+
+// A product photo that opens large when clicked; nothing when there is none, and it
+// leaves when its file does not load.
+ffl_integrations.photo = {
+	html(url, title, cls = '') {
+		if (!url) return '';
+		const esc = frappe.utils.escape_html;
+		return `<button type="button" class="btn-photo" data-url="${esc(url)}" data-title="${esc(title || '')}"
+			aria-label="${__('Enlarge photo')}" style="border:0; padding:0; background:none; cursor:zoom-in;">
+			<img class="${cls}" src="${esc(url)}" alt="" loading="lazy" onerror="this.parentNode.remove()"></button>`;
+	},
+
+	bind($in) {
+		$in.find('.btn-photo').on('click', (e) => {
+			const { url, title } = e.currentTarget.dataset;
+			const esc = frappe.utils.escape_html;
+			const d = new frappe.ui.Dialog({ title: esc(title), size: 'large' });
+			d.$body.html(`<img src="${esc(url)}" alt="${esc(title)}"
+				style="display:block; width:100%; height:70vh; object-fit:contain;">`);
+			d.onhide = () => d.$wrapper.remove();
+			d.show();
+		});
 	},
 };
