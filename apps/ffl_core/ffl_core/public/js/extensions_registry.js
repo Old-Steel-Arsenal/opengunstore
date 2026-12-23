@@ -7,6 +7,7 @@
 //     serialActions:   [{ id, label, onClick({ frm }) }],   // Serial No form
 //     customerActions: [{ id, label, onClick({ frm }) }],   // Customer form
 //     pendingOrderActions: [{ id, label, stages, condition({ row }), onClick({ row, reload }) }],
+//     incomingShipments: { label, load() },                  // Receive Goods, Incoming shipments
 //     settingsLinks:   [{ label, doctype }],
 //     onDeskReady()    {},                                   // once, re-entrant
 //   });
