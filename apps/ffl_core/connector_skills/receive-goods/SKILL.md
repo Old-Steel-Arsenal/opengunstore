@@ -33,6 +33,22 @@ gets its gun. `distributor_receive` is slow and not idempotent: after a timeout,
 - Cost and who owns the gun come from the paperwork or from the user. Never guess a cost,
   and never fill in a placeholder; ask, naming the serial.
 
+### A gun with no serial number
+
+Never invent a serial, and never type `NSN`, `NSN0`, `NONE` or the like as one. Ask the user:
+was the gun made before 1968 without a serial number, and is it certain the serial was not
+removed or altered and the gun is not homemade? If they cannot say, or the answer is no, do
+not receive it.
+
+- `receive_goods`: on the line, `no_serial_qty` (how many of its guns have none; `serials`
+  lists the others) and `no_serial_confirmed`.
+- `trade_in_intake`: in `firearm`, leave out `serial_no` and send `no_serial` and
+  `no_serial_confirmed`.
+- The A&D book gets `NSN`. The answer's `no_serial` lists the POS's name for each gun, such
+  as `NSN (POS 0001)`: tell the user to write it on the gun's tag.
+- If the POS refuses a serial such as `NSN0` as made up, ask the user to read the gun. Only
+  if exactly that is stamped on it, send it again with `confirmed_serials`.
+
 ## 3. Paying a private seller
 
 A paid purchase from a person (`acquisition_source="Individual"`, a blank, `Purchase` or
