@@ -300,12 +300,12 @@ class ScanFirstReceiving(FrappeTestCase):
 		self.assertIn('id="p-serials-wrapper" style="display:${rgNeedsSerials(item)', pending)
 		self.assertIn("if (rgNeedsSerials(item)) {\n\t\t\tthis.pending.serialsCtrl", pending)
 		add = block(src, "_addPending() {", "\t")
-		self.assertIn("rgSerialGap(p, p.qty, p.serials)", add)
+		self.assertIn("rgSerialGap(p, p.qty, p.serials, noSerialQty)", add)
 		self.assertIn("serials: rgNeedsSerials(line) ? fp('[data-edit-serials]'", src)
 		self.assertIn("data-edit-serials-wrapper style=\"margin-top:10px; display:${rgNeedsSerials(l)", src)
-		self.assertIn("rgNeedsSerials(l) && l.serials.length !== Math.round(l.qty)",
+		self.assertIn("&& l.serials.length + (l.no_serial_qty || 0) !== Math.round(l.qty)",
 			block(src, "_reflectReadiness() {", "\t"))
-		self.assertIn("rgSerialGap(line, qty, serials)", block(src, "_saveLineEdit(idx) {", "\t"))
+		self.assertIn("rgSerialGap(line, qty, serials, no_serial_qty)", block(src, "_saveLineEdit(idx) {", "\t"))
 
 	def test_the_order_and_invoice_call_sends_what_the_stock_call_sends(self):
 		# Sell price, antique flag and year made were dropped on the order path.

@@ -8,7 +8,7 @@ const assert = require('node:assert');
 const {
 	rgBucketOf, rgGroupByBucket, rgCandKind, rgCandBucket, rgCandLabel,
 	rgSessionQtyFor, rgInvoiceCandidate, rgHasRoom, rgBucketItem, rgSlotRows,
-	rgApplyLineEdit, rgNeedsSerials, rgSerialGap,
+	rgApplyLineEdit, rgNeedsSerials, rgSerialGap, rgCanLackSerial, rgNoSerialQty, rgSerialsText,
 } = require('../../ffl_core/page/receive_goods/receive_goods.js');
 
 const DO = (name) => ({ kind: 'do', name });
@@ -189,4 +189,25 @@ test('every gun line with a start location becomes one slot-planning row, in rec
 		{ key: 'line3', start: 'TSA-A9', count: 1 },
 	]);
 	assert.deepStrictEqual(rgSlotRows(undefined), []);
+});
+
+test('No serial number: ticked, every gun no serial was typed for has none', () => {
+	const gun = { is_firearm: 1, has_serial_no: 1 };
+	assert.strictEqual(rgNoSerialQty(0, 2, []), 0);
+	assert.strictEqual(rgNoSerialQty(1, 3, ['A1']), 2);
+	assert.strictEqual(rgNoSerialQty(1, 1, ['A1', 'A2']), 0);
+	assert.strictEqual(rgSerialGap(gun, 3, ['A1'], 2), '');
+	assert.strictEqual(rgSerialGap(gun, 3, ['A1'], 0), 'need_count');
+	assert.strictEqual(rgSerialsText({ serials: ['A1'], no_serial_qty: 2 }), 'A1, NSN × 2');
+	assert.strictEqual(rgSerialsText({ serials: [], no_serial_qty: 1 }), 'NSN');
+	assert.deepStrictEqual(rgSlotRows([{ storage_location: 'S1', serials: ['A1'], no_serial_qty: 2 }]),
+		[{ key: 'line0', start: 'S1', count: 3 }]);
+	const line = rgApplyLineEdit({ serials: ['A1'], no_serial_qty: 2 }, { qty: 1, rate: 5, serials: ['A1'] });
+	assert.strictEqual(line.no_serial_qty, 0);
+});
+
+test('No serial number is offered on a firearm for store stock only', () => {
+	assert.ok(rgCanLackSerial({ is_firearm: 1, has_serial_no: 1 }));
+	assert.ok(!rgCanLackSerial({ is_firearm: 1, has_serial_no: 1, do_line: 'x' }));
+	assert.ok(!rgCanLackSerial({ is_firearm: 0, has_serial_no: 1 }));
 });

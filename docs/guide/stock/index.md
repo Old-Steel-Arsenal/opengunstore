@@ -31,6 +31,6 @@ In the sidebar, the **Inventory** group holds **Items**, **Serial numbers**, **S
 
 ## Guns and everything else
 
-Every firearm is tracked by its serial number, without exception. The bound book records physical guns, so a gun cannot be received without a serial, and the bulk stock tools never touch one.
+Every firearm is tracked by its serial number. The bound book records physical guns, so the bulk stock tools never touch one. An older gun made without a serial gets [a name of its own](receive-goods.md#guns-without-a-serial-number) when you receive it.
 
 Ammunition, holsters, cleaning kits and gun parts are counted by quantity, with no serial numbers. [Models, serials and prices](items-and-serials.md) explains how the two are kept.

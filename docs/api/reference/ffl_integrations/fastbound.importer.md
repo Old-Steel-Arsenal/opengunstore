@@ -61,7 +61,7 @@ pick (`ffl_woo_sync.woocommerce.tasks.rebucket_and_apply_serial_task`).
 
 **Returns:** {ok, serial, from, to, fastbound_item_id}.
 
-<sub>`apps/ffl_integrations/ffl_integrations/fastbound/importer.py:534`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/fastbound/importer.py:556`</sub>
 
 ## `start_import`
 

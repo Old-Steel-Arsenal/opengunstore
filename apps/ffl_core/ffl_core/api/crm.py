@@ -664,9 +664,12 @@ def serial_hold(serial: str) -> dict:
 	"""
 	from ffl_core.price_approval import is_approver
 	from ffl_core.roles import COUNTER_ROLES
+	from ffl_core.serials import match_typed_serial
 
 	frappe.only_for(COUNTER_ROLES)
-	entry = holds.serial_entry(str(serial or "").strip()) if serial else None
+	# The counter may have scanned the bound-book serial: the same gun Create Order resolved it to.
+	name = match_typed_serial(serial, None)[0]
+	entry = holds.serial_entry(name) if name else None
 	manager = is_approver()
 	return {"hold": entry, "self_approves": manager, "approvers": [] if manager or not entry else holds.approvers()}
 

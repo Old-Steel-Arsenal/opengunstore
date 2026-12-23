@@ -162,6 +162,16 @@ def _probe_client() -> FastBoundClient:
 	return FastBoundClient.from_settings_fast(timeout=PROBE_TIMEOUT_SECONDS)
 
 
+def _own_item(client, key: str) -> dict | None:
+	"""The FastBound item of OUR gun `key`: by its serial when that names one gun, else (a no-serial or
+	same-serial gun) by the item id we hold, else by the externalId we gave it. Never a guess: Clear
+	Abandoned deletes the disposition found here."""
+	if _serials.known_by_serial(key):
+		return client.find_item_by_serial(key)
+	item_id = frappe.db.get_value("Serial No", key, "fastbound_item_id")
+	return client.get_item(item_id) if item_id else client.find_item_by_external_id(key)
+
+
 def _probe_fastbound(serials: list[str]) -> tuple[list[dict], str | None]:
 	"""What FastBound knows about these serials — READ ONLY.
 
@@ -184,8 +194,7 @@ def _probe_fastbound(serials: list[str]) -> tuple[list[dict], str | None]:
 	rows: list[dict] = []
 	for serial in serials:
 		try:
-			# FastBound knows the gun by its ledger serial, not our key.
-			item = client.find_item_by_serial(_serials.ledger_serial(serial)) or {}
+			item = _own_item(client, serial) or {}
 		except (FastBoundError, FastBoundConfigError) as exc:
 			return rows, str(exc)
 		except Exception as exc:  # noqa: BLE001 — network / library surprises

@@ -53,6 +53,7 @@ from ffl_core.reservations import (
 	serial_shelf_state,
 	uniform_free_serials,
 )
+from ffl_core.serials import is_placeholder, match_typed_serial
 from ffl_core.utils import commit as safe_commit  # no-op inside the test transaction
 from ffl_core.utils import single_flag, single_raw
 from ffl_integrations.gunbroker.client import (
@@ -1277,7 +1278,12 @@ def _match_serial(line, claimed: dict[str, str]) -> tuple[str | None, str]:
 			return None, _("Serial {0} is already claimed by another line on this "
 				"order (item {1}).").format(serial, claimed[serial])
 		return serial, ""
-	reported = (line.serial_number or "").strip()
+	typed = (line.serial_number or "").strip()
+	# The listing publishes the bound-book serial. One our SKU does not link is matched by it only when it is one
+	# gun's own number: "NSN" on a listing somebody typed on the website may be any no-serial gun.
+	reported, several = match_typed_serial(typed, _item_code or None)
+	if several or (reported != typed and is_placeholder(typed)):
+		reported = ""
 	if reported and _serial_exists(reported):
 		if reported in claimed:
 			return None, _("Serial {0} is already claimed by another line on this "
@@ -1286,7 +1292,7 @@ def _match_serial(line, claimed: dict[str, str]) -> tuple[str | None, str]:
 	return None, _(
 		"Unmatched GunBroker item {0}: neither the SKU ({1}) nor the reported "
 		"serial ({2}) names a Serial No in POS. Match it by hand before disposing."
-	).format(line.gb_item_id or "?", line.sku or "—", reported or "—")
+	).format(line.gb_item_id or "?", line.sku or "—", typed or "—")
 
 
 def _serial_item(serial: str) -> str:

@@ -189,7 +189,7 @@ def assign_web_unit_serial(woo_online_order: str, row_name: str, serial_no: str 
 				frappe.throw(_("{0} is filed under {1}, not {2}. File it under {2} first.")
 					.format(serial, filed_under, unit.item_code), title=_("Wrong Model"))
 			unit.reservation_error = ""
-			webhook._apply_dealer_serial(order, unit, serial)
+			webhook._apply_dealer_serial(order, unit, serial, exact=True)
 			error = (unit.reservation_error or "").strip()
 			if error and (unit.confirmed_serial or "").strip() != serial:
 				# A refusal recorded on the row (and a note queued for WooCommerce):

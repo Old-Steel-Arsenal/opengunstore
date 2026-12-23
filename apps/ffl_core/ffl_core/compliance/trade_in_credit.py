@@ -206,18 +206,18 @@ def _book_accessories(stock_entry: str) -> None:
 	if se.docstatus == 2:
 		frappe.throw(_("Trade-in receipt {0} is cancelled — remove the credit line or re-run the Trade-in "
 			"dialog.").format(stock_entry))
+	from ffl_core.api.firearm_intake import _register_no_serial, settle_received_serial
+	# An antique gun parked by the Trade-in dialog (trade_in._park_antique): the receipt makes its Serial No, then
+	# the gun's own facts are stamped on it, as a gun's acquisition does (firearm_intake.complete_intake).
+	parked = frappe.parse_json(se.get(TRADE_IN_STAMP_FIELD) or "{}")
+	row = se.items[0]
+	gun = {**parked, "item_code": row.item_code, "serial": row.serial_no, "acquisition_cost": flt(row.basic_rate)}
+	if parked:
+		_register_no_serial(gun, row.item_code, se.company)
 	se.flags.ignore_permissions = True
 	se.submit()
-	# An antique gun parked by the Trade-in dialog (trade_in._park_antique): the receipt made its Serial No, now
-	# stamp the gun's own facts on it, as a gun's acquisition does (firearm_intake.complete_intake).
-	parked = se.get(TRADE_IN_STAMP_FIELD)
 	if parked:
-		import json
-
-		from ffl_core.api.firearm_intake import settle_received_serial
-		row = se.items[0]
-		settle_received_serial({**json.loads(parked), "item_code": row.item_code, "serial": row.serial_no,
-			"acquisition_cost": flt(row.basic_rate)})
+		settle_received_serial(gun)
 
 
 def _require_unspent(acq_name: str, doc, field: str = "ffl_trade_in_acquisition") -> None:

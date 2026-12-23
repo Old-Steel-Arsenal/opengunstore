@@ -294,10 +294,11 @@ def match_serial_to_fastbound(serial: str) -> dict:
 		client = FastBoundClient.from_settings()
 	except FastBoundConfigError:
 		return {"ok": False, "reason": "not_configured"}
-	# FastBound knows the gun by its ledger serial; an item another gun already
-	# holds is never this gun's.
-	item = client.find_item_by_serial(_serials.ledger_serial(serial),
-		skip=_held_by_another_serial(serial))
+	# An item another gun already holds is never this gun's; a no-serial gun is found
+	# by our own externalId only ("NSN" may be any of them).
+	ledger = _serials.ledger_serial(serial)
+	item = client.find_item_by_external_id(serial) if _serials.is_placeholder(ledger) \
+		else client.find_item_by_serial(ledger, skip=_held_by_another_serial(serial))
 	if not item:
 		return {"ok": False, "reason": "not_found"}
 	item_id = item.get("id") or item.get("itemId")
@@ -509,6 +510,10 @@ def reconcile_record_to_fastbound(doctype: str, name: str, fastbound_ref: str) -
 			item.get("itemNumber"), fb_serial, doctype, name, doc_serial))
 
 	item_id = item.get("id") or item.get("itemId")
+	# Two guns can share a serial ("NSN"): the item another of our guns carries is that gun's.
+	if _held_by_another_serial(doc.serial)(item_id):
+		frappe.throw(_("FastBound item #{0} belongs to another gun in the POS. Nothing was changed.").format(
+			item.get("itemNumber")))
 	if doctype == "FFL Disposition":
 		if not (item.get("disposed") or FastBoundClient._item_is_disposed(item)) \
 				or not item.get("dispositionId"):

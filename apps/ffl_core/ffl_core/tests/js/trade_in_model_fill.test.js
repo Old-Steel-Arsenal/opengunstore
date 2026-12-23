@@ -31,3 +31,14 @@ test('blank facts leave the typed values alone, and no pick fills nothing', () =
 test('the dialog applies the fill on pick', () => {
 	assert.match(BUNDLE, /ffl\.tradeInModelFill\(item\)\.forEach\(\(\[f, v\]\) => dialog\.set_value\(f, v\)\)/);
 });
+
+test('a "no serial" word plus a short number is asked about, a real serial is not', () => {
+	const [code] = BUNDLE.match(/ffl\.madeUpSerials = [\s\S]*?\n};\n/);
+	vm.runInNewContext(code, ctx);
+	const words = ['none', 'none marked', 'nsn', 'no serial', 'n/a', 'unknown'];
+	const odd = (list) => [...ctx.ffl.madeUpSerials(list, words)];
+	const made = ['NSN0', 'nsn-1', 'NONE2', 'None Marked 3', 'NO SERIAL #12', 'N/A-1', 'NSN 0001'];
+	assert.deepStrictEqual(odd(made), made);
+	assert.deepStrictEqual(odd(['NSN', 'N12345', 'NS1234', 'NONE5A', 'ANSN1', 'NSN12345', 'NO1234', '12345', '', 'NSN (POS 0001)']), []);
+	assert.deepStrictEqual(odd(undefined), []);
+});

@@ -7226,7 +7226,7 @@
           "ffl_core"
         ],
         "summary": "Every active agreement and where this customer stands, for the register's Agreements button.",
-        "description": "**Auth (derived from code):** Requires read permission on Customer (Frappe DocType permission check).\n\nSource: `apps/ffl_core/ffl_core/agreements.py:466`",
+        "description": "**Auth (derived from code):** Requires read permission on Customer (Frappe DocType permission check).\n\nSource: `apps/ffl_core/ffl_core/agreements.py:467`",
         "operationId": "ffl_core.agreements.agreements_for_sale",
         "responses": {
           "200": {
@@ -7284,7 +7284,7 @@
           "ffl_core"
         ],
         "summary": "The Agreements section of the Customer form.",
-        "description": "**Auth (derived from code):** Requires read permission on Customer (Frappe DocType permission check).\n\nSource: `apps/ffl_core/ffl_core/agreements.py:1015`",
+        "description": "**Auth (derived from code):** Requires read permission on Customer (Frappe DocType permission check).\n\nSource: `apps/ffl_core/ffl_core/agreements.py:1016`",
         "operationId": "ffl_core.agreements.get_customer_agreements",
         "responses": {
           "200": {
@@ -7332,7 +7332,7 @@
           "webhooks"
         ],
         "summary": "What the signing page shows for a one-time link (Guest).",
-        "description": "Only the customer's name, the agreement's title and text, and the store's\nname — nothing else about the customer. Every invalid, used, void or\nexpired link gets the same error. 30 calls an hour per link and 600 per IP\naddress. A copy sent before its template's text changed is shown (and from\nthen on carries) the current text.\n\n**Auth (derived from code):** Guest — no session; the endpoint verifies the caller itself (HMAC signature, HTTP Basic credentials or a one-time token).\n\nSource: `apps/ffl_core/ffl_core/agreements.py:1110`",
+        "description": "Only the customer's name, the agreement's title and text, and the store's\nname — nothing else about the customer. Every invalid, used, void or\nexpired link gets the same error. 30 calls an hour per link and 600 per IP\naddress. A copy sent before its template's text changed is shown (and from\nthen on carries) the current text.\n\n**Auth (derived from code):** Guest — no session; the endpoint verifies the caller itself (HMAC signature, HTTP Basic credentials or a one-time token).\n\nSource: `apps/ffl_core/ffl_core/agreements.py:1111`",
         "operationId": "ffl_core.agreements.load_for_signing",
         "responses": {
           "200": {
@@ -7381,7 +7381,7 @@
           "ffl_core"
         ],
         "summary": "Manager records a copy the customer signed on paper.",
-        "description": "The scan must already be attached to this Customer Agreement; it is made\nprivate and becomes the signed copy. The copy turns Signed via Paper, its\nexpiry counts from the date on the paper, and who recorded it, when, and the\nfile go on the timeline. A missing signature can never be waived: without a\nsigned scan there is nothing to record.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/agreements.py:952`",
+        "description": "The scan must already be attached to this Customer Agreement; it is made\nprivate and becomes the signed copy. The copy turns Signed via Paper, its\nexpiry counts from the date on the paper, and who recorded it, when, and the\nfile go on the timeline. A missing signature can never be waived: without a\nsigned scan there is nothing to record.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/agreements.py:953`",
         "operationId": "ffl_core.agreements.record_paper_agreement",
         "responses": {
           "200": {
@@ -7454,7 +7454,7 @@
           "ffl_core"
         ],
         "summary": "Build a signed copy's PDF again (when the background job failed).",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/agreements.py:1040`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/agreements.py:1041`",
         "operationId": "ffl_core.agreements.regenerate_signed_pdf",
         "responses": {
           "200": {
@@ -7502,7 +7502,7 @@
           "ffl_core"
         ],
         "summary": "Send a customer an agreement to sign.",
-        "description": "Creates the customer's Pending copy of the template, or re-issues the one\nalready pending (its old link stops working and its text is rendered again).\nWhile that copy still has a working link — the customer may be signing on the\ntablet right now — nothing changes unless ``replace`` is 1: the answer is\n``{\"name\", \"link_open\": True, \"token_expires\"}`` so the counter can ask first.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/agreements.py:762`",
+        "description": "Creates the customer's Pending copy of the template, or re-issues the one\nalready pending (its old link stops working and its text is rendered again).\nWhile that copy still has a working link — the customer may be signing on the\ntablet right now — nothing changes unless ``replace`` is 1: the answer is\n``{\"name\", \"link_open\": True, \"token_expires\"}`` so the counter can ask first.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/agreements.py:763`",
         "operationId": "ffl_core.agreements.request_agreement",
         "responses": {
           "200": {
@@ -7603,7 +7603,7 @@
           "ffl_core"
         ],
         "summary": "Who can approve :func:`skip_for_sale` for this user.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/agreements.py:628`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/agreements.py:629`",
         "operationId": "ffl_core.agreements.skip_approvers",
         "responses": {
           "200": {
@@ -7633,7 +7633,7 @@
           "ffl_core"
         ],
         "summary": "A manager lets the next sale to *customer* from this screen go without the agreements its cart needs.",
-        "description": "Only what the cart's Items ask for (a Required by item template, the used-gun one say) can be\nskipped — never one every sale needs or one an extension asks for. The approval covers the\nagreements unsigned for this cart now: a sale that turns out to need anything else is refused\nas usual and does not use it up. A Sales / System Manager signed in approves their own; anyone\nelse names a manager, who types their counter PIN (or password) — the price approval's list\nand checks, lockouts included. Good for :data:`SKIP_MINUTES` minutes, once, for the user who\nasked and this customer: the sale gate (:func:`refuse_missing_required`) takes it, and on\nsubmit what was unsigned, who approved and why go on the sale's timeline.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/agreements.py:579`",
+        "description": "Only what the cart's Items ask for (a Required by item template, the used-gun one say) can be\nskipped — never one every sale needs or one an extension asks for. The approval covers the\nagreements unsigned for this cart now: a sale that turns out to need anything else is refused\nas usual and does not use it up. A Sales / System Manager signed in approves their own; anyone\nelse names a manager, who types their counter PIN (or password) — the price approval's list\nand checks, lockouts included. Good for :data:`SKIP_MINUTES` minutes, once, for the user who\nasked and this customer: the sale gate (:func:`refuse_missing_required`) takes it, and on\nsubmit what was unsigned, who approved and why go on the sale's timeline.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/agreements.py:580`",
         "operationId": "ffl_core.agreements.skip_for_sale",
         "responses": {
           "200": {
@@ -7719,7 +7719,7 @@
           "webhooks"
         ],
         "summary": "Sign an agreement through a one-time link (Guest).",
-        "description": "Checked before anything is written: the \"I agree\" tick, the typed name, the\ntoken (same error for every invalid one), the signature (a PNG of at most\n500 KB and 2000 px with ink on it) and the age rule. A link opened as a QR\ncode at the counter, or on a paired signing tablet (its device key sent as\n``terminal_secret``; the copy records which tablet), is recorded as signed on\na Tablet, an emailed one as Remote. The link is used up; the signed PDF is built and emailed afterwards.\nWhen the template's text changed after the page was opened, nothing is signed\nand the signer is asked to reload and read the new text. 10 calls an hour per\nlink and 300 per IP address.\n\n**Auth (derived from code):** Guest — no session; the endpoint verifies the caller itself (HMAC signature, HTTP Basic credentials or a one-time token).\n\nSource: `apps/ffl_core/ffl_core/agreements.py:1193`",
+        "description": "Checked before anything is written: the \"I agree\" tick, the typed name, the\ntoken (same error for every invalid one), the signature (a PNG of at most\n500 KB and 2000 px with ink on it) and the age rule. A link opened as a QR\ncode at the counter, or on a paired signing tablet (its device key sent as\n``terminal_secret``; the copy records which tablet), is recorded as signed on\na Tablet, an emailed one as Remote. The link is used up; the signed PDF is built and emailed afterwards.\nWhen the template's text changed after the page was opened, nothing is signed\nand the signer is asked to reload and read the new text. 10 calls an hour per\nlink and 300 per IP address.\n\n**Auth (derived from code):** Guest — no session; the endpoint verifies the caller itself (HMAC signature, HTTP Basic credentials or a one-time token).\n\nSource: `apps/ffl_core/ffl_core/agreements.py:1194`",
         "operationId": "ffl_core.agreements.submit_signature",
         "responses": {
           "200": {
@@ -7800,7 +7800,7 @@
           "ffl_core"
         ],
         "summary": "Manager voids a copy (sent by mistake, signed by the wrong person).",
-        "description": "A Pending copy's link stops working. The copy is kept, marked Void, and the\nreason goes on its timeline.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/agreements.py:924`",
+        "description": "A Pending copy's link stops working. The copy is kept, marked Void, and the\nreason goes on its timeline.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/agreements.py:925`",
         "operationId": "ffl_core.agreements.void_agreement",
         "responses": {
           "200": {
@@ -9271,7 +9271,7 @@
           "ffl_core"
         ],
         "summary": "Before a POS / Sales Invoice is saved: the guns on it held for a deal whose customer is not this",
-        "description": "sale's.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager / Accounts User / Accounts Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:675`",
+        "description": "sale's.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager / Accounts User / Accounts Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:678`",
         "operationId": "ffl_core.api.crm.check_sale",
         "responses": {
           "200": {
@@ -9690,7 +9690,7 @@
           "ffl_core"
         ],
         "summary": "A draft reply to the customer's message, written by an extension, or the one it wrote when the mail",
-        "description": "arrived while that still holds. Nothing is sent or saved.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:746`",
+        "description": "arrived while that still holds. Nothing is sent or saved.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:749`",
         "operationId": "ffl_core.api.crm.draft_reply",
         "responses": {
           "200": {
@@ -10068,7 +10068,7 @@
           "ffl_core"
         ],
         "summary": "The Matches card of a Lead or Deal page: what the store has for this customer, priced as the",
-        "description": "register prices it now.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:857`",
+        "description": "register prices it now.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:860`",
         "operationId": "ffl_core.api.crm.matches_card",
         "responses": {
           "200": {
@@ -10121,7 +10121,7 @@
           "ffl_core"
         ],
         "summary": "The Memory card of a Lead or Deal page: what the customer told the store, and the record's summary.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:836`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:839`",
         "operationId": "ffl_core.api.crm.memory_card",
         "responses": {
           "200": {
@@ -10174,7 +10174,7 @@
           "ffl_core"
         ],
         "summary": "Clear memory: every row of the customer's memory you can see goes, and the summary of each of their",
-        "description": "leads and deals you may change. On a lead that became a deal, the deal's rights apply.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:1014`",
+        "description": "leads and deals you may change. On a lead that became a deal, the deal's rights apply.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:1017`",
         "operationId": "ffl_core.api.crm.memory_clear",
         "responses": {
           "200": {
@@ -10227,7 +10227,7 @@
           "ffl_core"
         ],
         "summary": "Edit memory: save what the customer's memory says. A new or changed row is yours and the AI leaves",
-        "description": "it alone.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:993`",
+        "description": "it alone.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:996`",
         "operationId": "ffl_core.api.crm.memory_save",
         "responses": {
           "200": {
@@ -10284,7 +10284,7 @@
           "ffl_core"
         ],
         "summary": "The customer message a row of the Memory card came from (its \"said\" link).",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:974`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:977`",
         "operationId": "ffl_core.api.crm.memory_source",
         "responses": {
           "200": {
@@ -10342,7 +10342,7 @@
           "ffl_core"
         ],
         "summary": "Update memory: have the extension read the record's latest customer messages now.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:1033`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:1036`",
         "operationId": "ffl_core.api.crm.memory_update_now",
         "responses": {
           "200": {
@@ -10395,7 +10395,7 @@
           "ffl_core"
         ],
         "summary": "Your own note on a Lead or Deal, which no one else sees.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:915`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:918`",
         "operationId": "ffl_core.api.crm.my_note",
         "responses": {
           "200": {
@@ -10448,7 +10448,7 @@
           "ffl_core"
         ],
         "summary": "The My note card of a Lead or Deal page: your own note, a box to change it, and its earlier texts.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:934`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:937`",
         "operationId": "ffl_core.api.crm.my_note_card",
         "responses": {
           "200": {
@@ -10501,7 +10501,7 @@
           "ffl_core"
         ],
         "summary": "Set your own note on a Lead or Deal; the text it had is kept in its history. Anyone who may open the",
-        "description": "record may keep a note on it.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:952`",
+        "description": "record may keep a note on it.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:955`",
         "operationId": "ffl_core.api.crm.my_note_save",
         "responses": {
           "200": {
@@ -10559,7 +10559,7 @@
           "ffl_core"
         ],
         "summary": "Add a note for other staff to a Lead or Deal, from its Notes card. It is a CRM note: it is on the",
-        "description": "Notes tab too.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:895`",
+        "description": "Notes tab too.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:898`",
         "operationId": "ffl_core.api.crm.notes_add",
         "responses": {
           "200": {
@@ -10617,7 +10617,7 @@
           "ffl_core"
         ],
         "summary": "The Notes card of a Lead or Deal page: the notes staff left on it, pinned first, then newest first.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:877`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:880`",
         "operationId": "ffl_core.api.crm.notes_card",
         "responses": {
           "200": {
@@ -10766,7 +10766,7 @@
           "ffl_core"
         ],
         "summary": "A manager ends a deal's hold at the counter so the gun can be sold to someone else; the deal's",
-        "description": "owner gets a task. A manager signed in approves their own; anyone else names one, who types their\ncounter PIN (or password).\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:701`",
+        "description": "owner gets a task. A manager signed in approves their own; anyone else names one, who types their\ncounter PIN (or password).\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:704`",
         "operationId": "ffl_core.api.crm.override_hold",
         "responses": {
           "200": {
@@ -10840,7 +10840,7 @@
           "ffl_core"
         ],
         "summary": "The grammar of what you wrote in the mail composer, corrected by an extension. Nothing is sent or",
-        "description": "saved; numbers, amounts, email addresses and links are never changed.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:772`",
+        "description": "saved; numbers, amounts, email addresses and links are never changed.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:775`",
         "operationId": "ffl_core.api.crm.polish_reply",
         "responses": {
           "200": {
@@ -10898,7 +10898,7 @@
           "ffl_core"
         ],
         "summary": "The products Insert price offers on a Lead or Deal, most relevant first, at the register's price.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:794`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:797`",
         "operationId": "ffl_core.api.crm.price_options",
         "responses": {
           "200": {
@@ -10951,7 +10951,7 @@
           "ffl_core"
         ],
         "summary": "The line Insert price puts in the reply, priced now.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:811`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:814`",
         "operationId": "ffl_core.api.crm.price_text",
         "responses": {
           "200": {
@@ -11092,7 +11092,7 @@
           "ffl_core"
         ],
         "summary": "Which of a Lead or Deal page's Draft reply and Insert price buttons show. No network call.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:726`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:729`",
         "operationId": "ffl_core.api.crm.reply_draft_ready",
         "responses": {
           "200": {
@@ -11145,7 +11145,7 @@
           "ffl_core"
         ],
         "summary": "Your own reply queue: the customers on your CRM leads and deals who wait for an answer, longest first.",
-        "description": "The same rows as the daily reply list, for the records you own.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:1051`",
+        "description": "The same rows as the daily reply list, for the records you own.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/crm.py:1054`",
         "operationId": "ffl_core.api.crm.reply_queue",
         "responses": {
           "200": {
@@ -12732,7 +12732,7 @@
           "ffl_core"
         ],
         "summary": "Cancel an open count without adjusting anything.",
-        "description": "For a wrong start or an abandoned walk-through. The scans are kept for the record.\n\n**Auth (derived from code):** Roles: Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/inventory_count.py:216`",
+        "description": "For a wrong start or an abandoned walk-through. The scans are kept for the record.\n\n**Auth (derived from code):** Roles: Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/inventory_count.py:217`",
         "operationId": "ffl_core.api.inventory_count.cancel_count",
         "responses": {
           "200": {
@@ -12780,7 +12780,7 @@
           "ffl_core"
         ],
         "summary": "Start a stocktake.",
-        "description": "With no warehouses and no item groups it covers the whole store: every\nwarehouse that holds the store's own stock, every item group. Anything outside\nthe scope never shows up as a difference.\n\n**Auth (derived from code):** Roles: Stock User / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/inventory_count.py:137`",
+        "description": "With no warehouses and no item groups it covers the whole store: every\nwarehouse that holds the store's own stock, every item group. Anything outside\nthe scope never shows up as a difference.\n\n**Auth (derived from code):** Roles: Stock User / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/inventory_count.py:138`",
         "operationId": "ffl_core.api.inventory_count.create_count",
         "responses": {
           "200": {
@@ -12845,7 +12845,7 @@
           "ffl_core"
         ],
         "summary": "Finalize a count: adjust the non-serialized differences and save the firearm report.",
-        "description": "Posts one Stock Reconciliation for the non-serialized differences, dated the moment\nthe figures were worked out, so anything sold afterwards stacks on top of it.\nRefused, with nothing posted, while a register sale (POS Invoice not yet closed) is\nopen on any row being adjusted: ERPNext takes that stock out only when the register\ncloses, so a quantity set now would be wrong by exactly that much.\nFirearms are never adjusted here, no disposition is created and FastBound is not\ncalled: a missing gun needs a person to look into it. A count with no quantity\nentries at all (firearms only) finishes without a reconciliation.\n\n**Auth (derived from code):** Roles: Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/inventory_count.py:1019`",
+        "description": "Posts one Stock Reconciliation for the non-serialized differences, dated the moment\nthe figures were worked out, so anything sold afterwards stacks on top of it.\nRefused, with nothing posted, while a register sale (POS Invoice not yet closed) is\nopen on any row being adjusted: ERPNext takes that stock out only when the register\ncloses, so a quantity set now would be wrong by exactly that much.\nFirearms are never adjusted here, no disposition is created and FastBound is not\ncalled: a missing gun needs a person to look into it. A count with no quantity\nentries at all (firearms only) finishes without a reconciliation.\n\n**Auth (derived from code):** Roles: Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/inventory_count.py:1030`",
         "operationId": "ffl_core.api.inventory_count.finalize",
         "responses": {
           "200": {
@@ -12896,7 +12896,7 @@
           "ffl_core"
         ],
         "summary": "The most recent counts, newest first, with how many entries each holds.",
-        "description": "**Auth (derived from code):** Roles: Stock User / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/inventory_count.py:184`",
+        "description": "**Auth (derived from code):** Roles: Stock User / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/inventory_count.py:185`",
         "operationId": "ffl_core.api.inventory_count.get_counts",
         "responses": {
           "200": {
@@ -12926,7 +12926,7 @@
           "ffl_core"
         ],
         "summary": "One row of the Items list, for an item another device (or a typed entry) just",
-        "description": "added that this page has no row for yet — cheaper than reloading the whole state.\n\n**Auth (derived from code):** Roles: Stock User / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/inventory_count.py:950`",
+        "description": "added that this page has no row for yet — cheaper than reloading the whole state.\n\n**Auth (derived from code):** Roles: Stock User / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/inventory_count.py:961`",
         "operationId": "ffl_core.api.inventory_count.get_item_row",
         "responses": {
           "200": {
@@ -12984,7 +12984,7 @@
           "ffl_core"
         ],
         "summary": "What the New Count dialog can offer: the company and its countable warehouses.",
-        "description": "**Auth (derived from code):** Roles: Stock User / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/inventory_count.py:115`",
+        "description": "**Auth (derived from code):** Roles: Stock User / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/inventory_count.py:116`",
         "operationId": "ffl_core.api.inventory_count.get_scope_options",
         "responses": {
           "200": {
@@ -13032,7 +13032,7 @@
           "ffl_core"
         ],
         "summary": "Everything the page shows for one count.",
-        "description": "**Auth (derived from code):** Roles: Stock User / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/inventory_count.py:910`",
+        "description": "**Auth (derived from code):** Roles: Stock User / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/inventory_count.py:921`",
         "operationId": "ffl_core.api.inventory_count.get_state",
         "responses": {
           "200": {
@@ -13084,7 +13084,7 @@
           "ffl_core"
         ],
         "summary": "Record one scan: a firearm's serial number or an item's barcode.",
-        "description": "The code is tried as a serial number first (case and surrounding spaces ignored),\nthen as an item barcode (UPC). A serial adds the gun once; scanning it again changes nothing. A UPC adds 1 to\nthat item in ``warehouse``. A code that matches neither is saved as an unknown\nbarcode so it shows in the report.\n\n**Auth (derived from code):** Roles: Stock User / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/inventory_count.py:386`",
+        "description": "The code is tried as a serial number first (case and surrounding spaces ignored),\nthen as an item barcode (UPC). A serial adds the gun once; scanning it again changes nothing. A UPC adds 1 to\nthat item in ``warehouse``. A code that matches neither is saved as an unknown\nbarcode so it shows in the report.\n\n**Auth (derived from code):** Roles: Stock User / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/inventory_count.py:393`",
         "operationId": "ffl_core.api.inventory_count.scan",
         "responses": {
           "200": {
@@ -13144,7 +13144,7 @@
           "ffl_core"
         ],
         "summary": "Type in the counted quantity for an item, for something with no barcode.",
-        "description": "Saved as the difference from what is already counted, so scans from other\ndevices at the same moment are not overwritten.\n\n**Auth (derived from code):** Roles: Stock User / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/inventory_count.py:424`",
+        "description": "Saved as the difference from what is already counted, so scans from other\ndevices at the same moment are not overwritten.\n\n**Auth (derived from code):** Roles: Stock User / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/inventory_count.py:435`",
         "operationId": "ffl_core.api.inventory_count.set_qty",
         "responses": {
           "200": {
@@ -13206,7 +13206,7 @@
           "ffl_core"
         ],
         "summary": "Tick or untick a gun by hand, for a gun whose label will not scan.",
-        "description": "**Auth (derived from code):** Roles: Stock User / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/inventory_count.py:476`",
+        "description": "**Auth (derived from code):** Roles: Stock User / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/inventory_count.py:487`",
         "operationId": "ffl_core.api.inventory_count.toggle_serial",
         "responses": {
           "200": {
@@ -13263,7 +13263,7 @@
           "ffl_core"
         ],
         "summary": "Remove one scan or typed entry from an open count.",
-        "description": "**Auth (derived from code):** Roles: Stock User / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/inventory_count.py:509`",
+        "description": "**Auth (derived from code):** Roles: Stock User / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/inventory_count.py:520`",
         "operationId": "ffl_core.api.inventory_count.undo",
         "responses": {
           "200": {
@@ -13311,7 +13311,7 @@
           "ffl_core"
         ],
         "summary": "The difference between what was counted and what the system says.",
-        "description": "Non-serialized rows are what ``finalize`` would adjust. Firearms are only ever\nlisted. A finalized count returns the report saved when it was finalized.\n\n**Auth (derived from code):** Roles: Stock User / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/inventory_count.py:977`",
+        "description": "Non-serialized rows are what ``finalize`` would adjust. Firearms are only ever\nlisted. A finalized count returns the report saved when it was finalized.\n\n**Auth (derived from code):** Roles: Stock User / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/inventory_count.py:988`",
         "operationId": "ffl_core.api.inventory_count.variance",
         "responses": {
           "200": {
@@ -13669,7 +13669,7 @@
           "ffl_core"
         ],
         "summary": "In-stock serials (+ sell/cost price) for the Create Order serial picker.",
-        "description": "Thin pass-through to the canonical firearm helper.\n\nexclude_unavailable=False: this Create Order picker keeps its existing\nbehaviour (the held/consigned exclusion applies to the THREE POS\nfirearm.py pickers, not this alias). The counter's real gate is\n_serial_status at scan-to-add / submit, which already rejects a held gun and\nhonours ignore_invoice for the order being edited.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/manual_order.py:3919`",
+        "description": "Thin pass-through to the canonical firearm helper.\n\nexclude_unavailable=False: this Create Order picker keeps its existing\nbehaviour (the held/consigned exclusion applies to the THREE POS\nfirearm.py pickers, not this alias). The counter's real gate is\n_serial_status at scan-to-add / submit, which already rejects a held gun and\nhonours ignore_invoice for the order being edited.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/manual_order.py:3924`",
         "operationId": "ffl_core.api.manual_order.available_serials",
         "responses": {
           "200": {
@@ -13716,7 +13716,7 @@
           "ffl_core"
         ],
         "summary": "Cancel a counter order: cascade documents, refund what was paid.",
-        "description": "The Pending Order page's Cancel Order action. The POS document work\ncommits first — cancel the invoice (its own on_cancel hook cascades the\nFFL/Dealer Transfer dispositions → Material Issue reversal → queued\nFastBound delete), cancel the linked Sales Order(s), and book a refund\nPayment Entry for whatever was actually paid (an at-counter inline payment\nis first restored to its own accounts, since the invoice cancel reversed\nit) — then a best-effort\nShipStation void runs after that commit. Never deletes documents —\ncancelled records stay as the audit trail. Orders carrying a 4473\ndisposition are refused.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/manual_order.py:3138`",
+        "description": "The Pending Order page's Cancel Order action. The POS document work\ncommits first — cancel the invoice (its own on_cancel hook cascades the\nFFL/Dealer Transfer dispositions → Material Issue reversal → queued\nFastBound delete), cancel the linked Sales Order(s), and book a refund\nPayment Entry for whatever was actually paid (an at-counter inline payment\nis first restored to its own accounts, since the invoice cancel reversed\nit) — then a best-effort\nShipStation void runs after that commit. Never deletes documents —\ncancelled records stay as the audit trail. Orders carrying a 4473\ndisposition are refused.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/manual_order.py:3139`",
         "operationId": "ffl_core.api.manual_order.cancel_order",
         "responses": {
           "200": {
@@ -13783,7 +13783,7 @@
           "ffl_core"
         ],
         "summary": "Bulk, non-throwing serial validation for draft resume / edit prefill.",
-        "description": "Resuming a draft re-checks every parked firearm (drafts don't reserve\nstock, so a gun may have sold in the meantime).\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/manual_order.py:3782`",
+        "description": "Resuming a draft re-checks every parked firearm (drafts don't reserve\nstock, so a gun may have sold in the meantime).\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/manual_order.py:3787`",
         "operationId": "ffl_core.api.manual_order.check_serials_available",
         "responses": {
           "200": {
@@ -13844,7 +13844,7 @@
           "ffl_core"
         ],
         "summary": "Build a counter order: submitted Sales Order → Sales Invoice.",
-        "description": "The Create Order page's single entry point. Handles firearm orders\n(destination FFL required, optional immediate Dispose & Ship),\naccessory/direct orders, distributor drop-ship legs, tax exemption,\nand full or partial payment. Everything runs in one transaction — a\nfailure anywhere rolls the whole order back.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/manual_order.py:252`",
+        "description": "The Create Order page's single entry point. Handles firearm orders\n(destination FFL required, optional immediate Dispose & Ship),\naccessory/direct orders, distributor drop-ship legs, tax exemption,\nand full or partial payment. Everything runs in one transaction — a\nfailure anywhere rolls the whole order back.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/manual_order.py:253`",
         "operationId": "ffl_core.api.manual_order.create_order",
         "responses": {
           "200": {
@@ -13891,7 +13891,7 @@
           "ffl_core"
         ],
         "summary": "Delete a Create Order Draft (missing names are ignored).",
-        "description": "Also the consumed-draft cleanup create_order calls after success.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/manual_order.py:3898`",
+        "description": "Also the consumed-draft cleanup create_order calls after success.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/manual_order.py:3903`",
         "operationId": "ffl_core.api.manual_order.delete_order_draft",
         "responses": {
           "200": {
@@ -13939,7 +13939,7 @@
           "ffl_core"
         ],
         "summary": "Dispose (ship) the firearms on a submitted order — the queue action.",
-        "description": "Books one transfer disposition per not-yet-disposed serial; the\ndisposition's own on_submit issues the stock-out Material Issue and\nenqueues the FastBound push. Idempotent. Gated on the pre-ship payment\nrule (ship_payment_block), a valid destination FFL and the agreements the\nsale needs: an unsigned one refuses (``AgreementRequired``) unless\n``override_agreement`` is 1, which disposes anyway and records who, what\nwas unsigned and why as a comment on the invoice. The signed Each firearm\nsold copies then belong to this invoice.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/manual_order.py:1645`",
+        "description": "Books one transfer disposition per not-yet-disposed serial; the\ndisposition's own on_submit issues the stock-out Material Issue and\nenqueues the FastBound push. Idempotent. Gated on the pre-ship payment\nrule (ship_payment_block), a valid destination FFL and the agreements the\nsale needs: an unsigned one refuses (``AgreementRequired``) unless\n``override_agreement`` is 1, which disposes anyway and records who, what\nwas unsigned and why as a comment on the invoice. The signed Each firearm\nsold copies then belong to this invoice.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/manual_order.py:1646`",
         "operationId": "ffl_core.api.manual_order.dispose_order",
         "responses": {
           "200": {
@@ -13999,7 +13999,7 @@
           "ffl_core"
         ],
         "summary": "Scan-to-add for the Create Order page: resolve a firearm serial number",
-        "description": "straight to an order line (canonical serial + item + tag price). Throws\nwith the specific reason when the gun can't be sold — unknown serial, not\nin stock, held by a web order, or already on an open counter order. The\nprice comes from the same available_serials_with_prices pass the serial\ndropdown uses, so both entry paths always quote identically.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/manual_order.py:3750`",
+        "description": "straight to an order line (canonical serial + item + tag price). Throws\nwith the specific reason when the gun can't be sold — unknown serial, not\nin stock, held by a web order, or already on an open counter order. The\nprice comes from the same available_serials_with_prices pass the serial\ndropdown uses, so both entry paths always quote identically.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/manual_order.py:3751`",
         "operationId": "ffl_core.api.manual_order.find_serial_for_order",
         "responses": {
           "200": {
@@ -14061,7 +14061,7 @@
           "ffl_core"
         ],
         "summary": "Serve a ship-to-store line from shelf stock instead of waiting for the",
-        "description": "distributor's parcel.\n\nThe line becomes an ordinary local leg: its ship-to-store pin is cleared, a\ngun gets the chosen in-stock serial written on (the counter hold), an\naccessory keeps its quantity for the Delivery Note leg. The Distributor Order\nis NOT cancelled (no cancel API at either house): its line's\n``substituted_qty`` goes up, so the queue stops waiting for it and, when the\nparcel lands, the Receive Goods scan books it as plain restock instead of\nholding it for this order. Refused once the goods have arrived (the line\nalready carries its serial), for a serial that is not an unheld, in-stock\nunit of the item, or for an accessory the shelf cannot cover.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/manual_order.py:2444`",
+        "description": "distributor's parcel.\n\nThe line becomes an ordinary local leg: its ship-to-store pin is cleared, a\ngun gets the chosen in-stock serial written on (the counter hold), an\naccessory keeps its quantity for the Delivery Note leg. The Distributor Order\nis NOT cancelled (no cancel API at either house): its line's\n``substituted_qty`` goes up, so the queue stops waiting for it and, when the\nparcel lands, the Receive Goods scan books it as plain restock instead of\nholding it for this order. Refused once the goods have arrived (the line\nalready carries its serial), for a serial that is not an unheld, in-stock\nunit of the item, or for an accessory the shelf cannot cover.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/manual_order.py:2445`",
         "operationId": "ffl_core.api.manual_order.fulfill_from_stock",
         "responses": {
           "200": {
@@ -14121,7 +14121,7 @@
           "ffl_core"
         ],
         "summary": "Tax-exempt flag + certificate URL for a customer.",
-        "description": "Lets the Create Order page pre-fill a Business buyer's existing\nexemption.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/manual_order.py:5121`",
+        "description": "Lets the Create Order page pre-fill a Business buyer's existing\nexemption.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/manual_order.py:5126`",
         "operationId": "ffl_core.api.manual_order.get_customer_tax_status",
         "responses": {
           "200": {
@@ -14169,7 +14169,7 @@
           "ffl_core"
         ],
         "summary": "Load one Create Order Draft for resume.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/manual_order.py:3879`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/manual_order.py:3884`",
         "operationId": "ffl_core.api.manual_order.get_order_draft",
         "responses": {
           "200": {
@@ -14217,7 +14217,7 @@
           "ffl_core"
         ],
         "summary": "Reconstruct the create_order payload from an editable pending order.",
-        "description": "The Edit flow's prefill. Same shape _collectPayload/save_order_draft use,\nso the page hydrates it through the existing draft path. tax_exempt is\ndeliberately OMITTED: create_order then falls back to the customer's\nstanding flag, so an edit can never silently re-toggle the exemption.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/manual_order.py:2671`",
+        "description": "The Edit flow's prefill. Same shape _collectPayload/save_order_draft use,\nso the page hydrates it through the existing draft path. tax_exempt is\ndeliberately OMITTED: create_order then falls back to the customer's\nstanding flag, so an edit can never silently re-toggle the exemption.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/manual_order.py:2672`",
         "operationId": "ffl_core.api.manual_order.get_order_for_edit",
         "responses": {
           "200": {
@@ -14265,7 +14265,7 @@
           "ffl_core"
         ],
         "summary": "Per-item sales-tax rate for the Create Order preview.",
-        "description": "The summed \"On Net Total\" rate of the company's default sales-tax template\nas it applies to each item once ERPNext's Item Tax Template resolution\n(the item's own templates, then its item groups') has overridden the\ntemplate rows — the same rate compliance.shipping_charge._effective_rate\nreads off the saved line. A 0% (or Not Applicable) template gives 0, so\nthe preview shows no goods tax on a service-only order and, like the\nserver, no tax on or inside its shipping.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/manual_order.py:5070`",
+        "description": "The summed \"On Net Total\" rate of the company's default sales-tax template\nas it applies to each item once ERPNext's Item Tax Template resolution\n(the item's own templates, then its item groups') has overridden the\ntemplate rows — the same rate compliance.shipping_charge._effective_rate\nreads off the saved line. A 0% (or Not Applicable) template gives 0, so\nthe preview shows no goods tax on a service-only order and, like the\nserver, no tax on or inside its shipping.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/manual_order.py:5075`",
         "operationId": "ffl_core.api.manual_order.item_tax_rates",
         "responses": {
           "200": {
@@ -14324,7 +14324,7 @@
           "ffl_core"
         ],
         "summary": "Shared draft list, newest first — shown in the page's Drafts dialog.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/manual_order.py:3862`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/manual_order.py:3867`",
         "operationId": "ffl_core.api.manual_order.list_order_drafts",
         "responses": {
           "200": {
@@ -14354,7 +14354,7 @@
           "ffl_core"
         ],
         "summary": "The Pending Order queue — every submitted counter order that still needs",
-        "description": "work: undisposed firearm serials (needs disposing), an outstanding balance\n(needs payment), or deferred physical stock that hasn't shipped (needs its\nShipStation push / Delivery Note leg). FFL shipments and direct orders (no\ndestination FFL — accessories shipping to the buyer, or a counter pickup)\nboth live here; a fully-handled order leaves the queue. A business order\nshipped on account therefore stays until paid, and a dispose-now order\nappears (already disposed) until its shipment is pushed.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/manual_order.py:962`",
+        "description": "work: undisposed firearm serials (needs disposing), an outstanding balance\n(needs payment), or deferred physical stock that hasn't shipped (needs its\nShipStation push / Delivery Note leg). FFL shipments and direct orders (no\ndestination FFL — accessories shipping to the buyer, or a counter pickup)\nboth live here; a fully-handled order leaves the queue. A business order\nshipped on account therefore stays until paid, and a dispose-now order\nappears (already disposed) until its shipment is pushed.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/manual_order.py:963`",
         "operationId": "ffl_core.api.manual_order.list_pending_dispositions",
         "responses": {
           "200": {
@@ -14402,7 +14402,7 @@
           "ffl_core"
         ],
         "summary": "Clear an order from the Pending Order queue without a ShipStation push",
-        "description": "— the escape hatch for a destination FFL that expired AFTER dispose, a\nmisconfigured integration, a label bought outside ShipStation, or a\ndirect order handed over at the counter. Books the Delivery Note leg for\ndeferred non-firearm stock lines (stock + COGS), then stamps\nshipstation_status='Shipped' with no order id (the same convention as the\nlegacy migration stamp), which satisfies the queue's retention rule.\n\nUndisposed firearms no longer refuse — the same as the ShipStation push,\nwhich has always been independent of Dispose. This clears the SHIPPING\nhalf only: no disposition, no FastBound push, and the gun's stock still\nleaves through its disposition's Material Issue, so the row stays on the\nqueue with its Dispose button and the caller is warned\n(warn_undisposed_firearms). The pre-ship payment rule (ship_payment_block\n— the same gate dispose_order and push_shipment share) still applies:\nthis path really moves the non-firearm goods.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/manual_order.py:1978`",
+        "description": "— the escape hatch for a destination FFL that expired AFTER dispose, a\nmisconfigured integration, a label bought outside ShipStation, or a\ndirect order handed over at the counter. Books the Delivery Note leg for\ndeferred non-firearm stock lines (stock + COGS), then stamps\nshipstation_status='Shipped' with no order id (the same convention as the\nlegacy migration stamp), which satisfies the queue's retention rule.\n\nUndisposed firearms no longer refuse — the same as the ShipStation push,\nwhich has always been independent of Dispose. This clears the SHIPPING\nhalf only: no disposition, no FastBound push, and the gun's stock still\nleaves through its disposition's Material Issue, so the row stays on the\nqueue with its Dispose button and the caller is warned\n(warn_undisposed_firearms). The pre-ship payment rule (ship_payment_block\n— the same gate dispose_order and push_shipment share) still applies:\nthis path really moves the non-firearm goods.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/manual_order.py:1979`",
         "operationId": "ffl_core.api.manual_order.mark_shipped_manually",
         "responses": {
           "200": {
@@ -14450,7 +14450,7 @@
           "ffl_core"
         ],
         "summary": "The agreements a counter order's sale needs and whether the buyer signed —",
-        "description": "the Pending Order card's Agreements strip.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/manual_order.py:1732`",
+        "description": "the Pending Order card's Agreements strip.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/manual_order.py:1733`",
         "operationId": "ffl_core.api.manual_order.order_agreements",
         "responses": {
           "200": {
@@ -14498,7 +14498,7 @@
           "ffl_core"
         ],
         "summary": "Unit cost of each Create Order line, for the page's read-only Cost column.",
-        "description": "Display only — nothing here feeds create_order or its checks. Each line is\ncosted through the figure the store already keeps for it: a serial →\nSerial No.purchase_rate (the Sales Report's gun cost); a drop-ship / ship\nto store line → the Distributor Order line's unit_cost on the order being\nedited, else that house's catalog quote (the Fulfillment plan's cost); any\nother store line → its stock valuation, else last purchase rate (the\nfulfilment-options local cost). A line with no house chosen yet, or a gun\nwithout a serial, has no cost to show.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/manual_order.py:3945`",
+        "description": "Display only — nothing here feeds create_order or its checks. Each line is\ncosted through the figure the store already keeps for it: a serial →\nSerial No.purchase_rate (the Sales Report's gun cost); a drop-ship / ship\nto store line → the Distributor Order line's unit_cost on the order being\nedited, else that house's catalog quote (the Fulfillment plan's cost); any\nother store line → its stock valuation, else last purchase rate (the\nfulfilment-options local cost). A line with no house chosen yet, or a gun\nwithout a serial, has no cost to show.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/manual_order.py:3950`",
         "operationId": "ffl_core.api.manual_order.order_line_costs",
         "responses": {
           "200": {
@@ -14552,7 +14552,7 @@
           "ffl_core"
         ],
         "summary": "Morning summary of stuck counter orders for the managers — every blocked",
-        "description": "row and every row older than FFL Settings → pending_order_age_alert_days.\n\nScheduled daily; sent once per day (a manual re-run the same day is a no-op\nbefore the queue is even read); sends nothing when nothing is stuck. Counter\nrows only (web and GunBroker rows are listed on the page but paid / handled\nelsewhere).\n\n**Auth (derived from code):** Roles: Stock Manager / System Manager\n\n**Permissions:** Inventory roles (the scheduler runs as Administrator, whom the gate exempts).\n\nSource: `apps/ffl_core/ffl_core/api/manual_order.py:907`",
+        "description": "row and every row older than FFL Settings → pending_order_age_alert_days.\n\nScheduled daily; sent once per day (a manual re-run the same day is a no-op\nbefore the queue is even read); sends nothing when nothing is stuck. Counter\nrows only (web and GunBroker rows are listed on the page but paid / handled\nelsewhere).\n\n**Auth (derived from code):** Roles: Stock Manager / System Manager\n\n**Permissions:** Inventory roles (the scheduler runs as Administrator, whom the gate exempts).\n\nSource: `apps/ffl_core/ffl_core/api/manual_order.py:908`",
         "operationId": "ffl_core.api.manual_order.pending_orders_digest",
         "responses": {
           "200": {
@@ -14582,7 +14582,7 @@
           "ffl_core"
         ],
         "summary": "Create an individual (non-dealer) Customer with a primary Contact.",
-        "description": "The Contact carries the receipt email.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/manual_order.py:4071`",
+        "description": "The Contact carries the receipt email.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/manual_order.py:4076`",
         "operationId": "ffl_core.api.manual_order.quick_create_individual",
         "responses": {
           "200": {
@@ -14629,7 +14629,7 @@
           "ffl_core"
         ],
         "summary": "Tax preview config for the Create Order page.",
-        "description": "The home state and the default On-Net-Total sales-tax rate, so the page\ncan show the running tax without a round-trip per keystroke. The\nauthoritative tax is still computed server-side at create time from the\nshipping address.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/manual_order.py:5029`",
+        "description": "The home state and the default On-Net-Total sales-tax rate, so the page\ncan show the running tax without a round-trip per keystroke. The\nauthoritative tax is still computed server-side at create time from the\nshipping address.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/manual_order.py:5034`",
         "operationId": "ffl_core.api.manual_order.quote_config",
         "responses": {
           "200": {
@@ -14677,7 +14677,7 @@
           "ffl_core"
         ],
         "summary": "Record a later payment against a submitted, not-fully-paid Sales Invoice —",
-        "description": "the Pending Order \"Record Payment\" action for when a customer pays after the\norder was created on account. Builds and submits a Payment Entry for the full\noutstanding (or a smaller partial `amount`), booked to the Mode of Payment's\naccount, and returns the updated balance.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/manual_order.py:1454`",
+        "description": "the Pending Order \"Record Payment\" action for when a customer pays after the\norder was created on account. Builds and submits a Payment Entry for the full\noutstanding (or a smaller partial `amount`), booked to the Mode of Payment's\naccount, and returns the updated balance.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/manual_order.py:1455`",
         "operationId": "ffl_core.api.manual_order.record_payment",
         "responses": {
           "200": {
@@ -14739,7 +14739,7 @@
           "ffl_core"
         ],
         "summary": "Release the Draft distributor legs of a counter or web order.",
-        "description": "P1 — one-click release: confirms every Draft\nDistributor Order sourced from the order. The payment rule is the\nleg's (ffl_integrations.distributor.api.placement_payment_block, applied\nby confirm_order): a counter drop-ship leg needs the invoice settled, a\nship-to-store leg may go out on a deposit or unpaid, and a web order's\nlegs need the Woo order still paid — a leg the rule refuses lands in\n``failed`` with its reason and stays Draft. Each leg is\nsavepoint-isolated (a failing leg rolls back only its own half-writes,\nnever the siblings or the caller's transaction); confirm/place are\nidempotent, so a failed leg can be retried. Local/firearm legs keep\ntheir own queue buttons.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/manual_order.py:1542`",
+        "description": "P1 — one-click release: confirms every Draft\nDistributor Order sourced from the order. The payment rule is the\nleg's (ffl_integrations.distributor.api.placement_payment_block, applied\nby confirm_order): a counter drop-ship leg needs the invoice settled, a\nship-to-store leg may go out on a deposit or unpaid, and a web order's\nlegs need the Woo order still paid — a leg the rule refuses lands in\n``failed`` with its reason and stays Draft. Each leg is\nsavepoint-isolated (a failing leg rolls back only its own half-writes,\nnever the siblings or the caller's transaction); confirm/place are\nidempotent, so a failed leg can be retried. Local/firearm legs keep\ntheir own queue buttons.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/manual_order.py:1543`",
         "operationId": "ffl_core.api.manual_order.release_order_legs",
         "responses": {
           "200": {
@@ -14794,7 +14794,7 @@
           "ffl_core"
         ],
         "summary": "Fix a misspelled customer name SYSTEM-WIDE (the Edit form's pencil):",
-        "description": "update customer_name, rename the doc when its id mirrors the name\n(ERPNext's default customer naming — rename_doc migrates every link), and\nrefresh the display-name snapshot on the customer's open sales documents.\nCancelled documents keep their historical spelling on purpose. The\nprimary Contact is NOT renamed (out of scope).\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/manual_order.py:4124`",
+        "description": "update customer_name, rename the doc when its id mirrors the name\n(ERPNext's default customer naming — rename_doc migrates every link), and\nrefresh the display-name snapshot on the customer's open sales documents.\nCancelled documents keep their historical spelling on purpose. The\nprimary Contact is NOT renamed (out of scope).\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/manual_order.py:4129`",
         "operationId": "ffl_core.api.manual_order.rename_customer",
         "responses": {
           "200": {
@@ -14847,7 +14847,7 @@
           "ffl_core"
         ],
         "summary": "Email a counter order's buyer a fresh signing link (the old one stops working).",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/manual_order.py:1750`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/manual_order.py:1751`",
         "operationId": "ffl_core.api.manual_order.resend_order_agreement",
         "responses": {
           "200": {
@@ -14914,7 +14914,7 @@
           "ffl_core"
         ],
         "summary": "Order an unarrived ship-to-store line again from another house.",
-        "description": "A Draft Distributor Order is created for the line at the new house (placed\nfrom the queue's Place order as usual); the old order's line is retired with\n``substituted_qty`` so the queue stops waiting on it and its parcel, if it\nstill comes, is restock. The old order is NOT cancelled at the distributor —\nneither house has a cancel API; the page tells the operator to phone them\nand quotes the web reference.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/manual_order.py:2299`",
+        "description": "A Draft Distributor Order is created for the line at the new house (placed\nfrom the queue's Place order as usual); the old order's line is retired with\n``substituted_qty`` so the queue stops waiting on it and its parcel, if it\nstill comes, is restock. The old order is NOT cancelled at the distributor —\nneither house has a cancel API; the page tells the operator to phone them\nand quotes the web reference.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/manual_order.py:2300`",
         "operationId": "ffl_core.api.manual_order.resource_line",
         "responses": {
           "200": {
@@ -14972,7 +14972,7 @@
           "ffl_core"
         ],
         "summary": "Record a C&R (Type 03) collector's license and return its ATF FFL Record.",
-        "description": "verify_ffl cannot serve a collector: the ATF's public FFL list contains no\nType 03 licensees at all (that is the whole reason this path exists), so\nthe destination's name, premises and expiry come from a human reading the\nlicense copy at the counter. This is that capture for the Create Order\npage — the same validation the web-order dispose runs\n(compliance.cr_transfer), so the counter cannot accept what the queue\nwould reject.\n\nThe record it upserts is an ordinary destination FFL from here on: the\nship-to, the destination-based sales tax and the FFL Transfer disposition\nall read it the way they read any other.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/manual_order.py:4020`",
+        "description": "verify_ffl cannot serve a collector: the ATF's public FFL list contains no\nType 03 licensees at all (that is the whole reason this path exists), so\nthe destination's name, premises and expiry come from a human reading the\nlicense copy at the counter. This is that capture for the Create Order\npage — the same validation the web-order dispose runs\n(compliance.cr_transfer), so the counter cannot accept what the queue\nwould reject.\n\nThe record it upserts is an ordinary destination FFL from here on: the\nship-to, the destination-based sales tax and the FFL Transfer disposition\nall read it the way they read any other.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/manual_order.py:4025`",
         "operationId": "ffl_core.api.manual_order.save_cr_ffl",
         "responses": {
           "200": {
@@ -15019,7 +15019,7 @@
           "ffl_core"
         ],
         "summary": "Park the Create Order page's form state as a shared draft (upsert).",
-        "description": "The create_order payload shape plus display extras, stored as a Create\nOrder Draft; upserts when `name` is passed. The list columns\n(customer/total/title) are derived here from the same items shape\ncreate_order itself consumes. Drafts reserve NOTHING; serials are\nre-validated on resume.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/manual_order.py:3819`",
+        "description": "The create_order payload shape plus display extras, stored as a Create\nOrder Draft; upserts when `name` is passed. The list columns\n(customer/total/title) are derived here from the same items shape\ncreate_order itself consumes. Drafts reserve NOTHING; serials are\nre-validated on resume.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/manual_order.py:3824`",
         "operationId": "ffl_core.api.manual_order.save_order_draft",
         "responses": {
           "200": {
@@ -15080,7 +15080,7 @@
           "ffl_core"
         ],
         "summary": "Persist a customer's sales-tax-exempt status (+ optional certificate).",
-        "description": "Checking the exemption is enough to exempt; the certificate is optional\nand, once on file, is attached to the Customer (retrievable any time)\nand reused.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/manual_order.py:5145`",
+        "description": "Checking the exemption is enough to exempt; the certificate is optional\nand, once on file, is attached to the Customer (retrievable any time)\nand reused.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/manual_order.py:5150`",
         "operationId": "ffl_core.api.manual_order.set_customer_tax_exempt",
         "responses": {
           "200": {
@@ -15139,7 +15139,7 @@
           "ffl_core"
         ],
         "summary": "Edit a pending counter order — the Pending Order page's Edit action.",
-        "description": "Cancels the submitted invoice (+ its Sales Orders) and rebuilds it through\ncreate_order with the edited payload, in ONE transaction: editing is gated\nto undisposed, never-pushed orders, so there are no FastBound/ShipStation/\nstock side effects, and any failure rolls the whole edit back — the\noriginal order survives untouched. Deliberately NO frappe.db.commit()\nanywhere in this flow.\n\nMoney follows the order (_allocate_advances / _rebook_inline_tender);\noverpay refunds the difference (refund_mode required, Zelle also needs\nrefund_reference — same rules as cancel_order). A changed buyer refunds\nthe FULL paid amount to the ORIGINAL customer and the new invoice starts\nunpaid — unless carry_payment: then each receipt moves to the new buyer on\nits own day (the Receive PE is cancelled and amended, the card charge row\nfollows it; inline counter tender re-books dated the sale) and settles the\nrebuilt invoice; any excess refunds the way it was paid. A carry is all or\nnothing and refused before any change when a receipt cannot move\n(_carry_block).\n\nGoods a house is already sending follow the order too: those lines must come\nback unchanged (same house, lane and quantity — the price may change) and\ntheir Distributor Orders are re-pointed at the rebuilt invoice instead of\nbeing ordered again. New lines are planned and ordered as usual, so adding an\nitem to an order already placed buys just that item.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/manual_order.py:3307`",
+        "description": "Cancels the submitted invoice (+ its Sales Orders) and rebuilds it through\ncreate_order with the edited payload, in ONE transaction: editing is gated\nto undisposed, never-pushed orders, so there are no FastBound/ShipStation/\nstock side effects, and any failure rolls the whole edit back — the\noriginal order survives untouched. Deliberately NO frappe.db.commit()\nanywhere in this flow.\n\nMoney follows the order (_allocate_advances / _rebook_inline_tender);\noverpay refunds the difference (refund_mode required, Zelle also needs\nrefund_reference — same rules as cancel_order). A changed buyer refunds\nthe FULL paid amount to the ORIGINAL customer and the new invoice starts\nunpaid — unless carry_payment: then each receipt moves to the new buyer on\nits own day (the Receive PE is cancelled and amended, the card charge row\nfollows it; inline counter tender re-books dated the sale) and settles the\nrebuilt invoice; any excess refunds the way it was paid. A carry is all or\nnothing and refused before any change when a receipt cannot move\n(_carry_block).\n\nGoods a house is already sending follow the order too: those lines must come\nback unchanged (same house, lane and quantity — the price may change) and\ntheir Distributor Orders are re-pointed at the rebuilt invoice instead of\nbeing ordered again. New lines are planned and ordered as usual, so adding an\nitem to an order already placed buys just that item.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/manual_order.py:3308`",
         "operationId": "ffl_core.api.manual_order.update_order",
         "responses": {
           "200": {
@@ -15209,7 +15209,7 @@
           "ffl_core"
         ],
         "summary": "Live-verify an FFL number and upsert the ATF FFL Record.",
-        "description": "Delegates to the eZ Check integration (online verify + address).\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/manual_order.py:3999`",
+        "description": "Delegates to the eZ Check integration (online verify + address).\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/manual_order.py:4004`",
         "operationId": "ffl_core.api.manual_order.verify_ffl",
         "responses": {
           "200": {
@@ -18744,7 +18744,7 @@
           "ffl_core"
         ],
         "summary": "Quick-create an Item from the Receive Goods page, then return the",
-        "description": "same shape as `lookup_item` so the caller can drop the result straight\ninto the pending card.\n\n**Auth (derived from code):** Roles: Stock Manager / System Manager\n\n**Permissions:** Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/receive_goods.py:900`",
+        "description": "same shape as `lookup_item` so the caller can drop the result straight\ninto the pending card.\n\n**Auth (derived from code):** Roles: Stock Manager / System Manager\n\n**Permissions:** Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/receive_goods.py:926`",
         "operationId": "ffl_core.api.receive_goods.create_item",
         "responses": {
           "200": {
@@ -18791,11 +18791,11 @@
           "ffl_core"
         ],
         "summary": "Build + insert + submit a Purchase Receipt from the page's payload.",
-        "description": "`payload` arrives as a JSON string when called via frappe.call from the\nbrowser; accept dicts too for internal Python callers.\n\nSchema:\n        {\n                \"supplier\": \"ACME-FFL\",\n                \"source\": \"RSR\",                       # required — internal procurement channel\n                \"acquisition_type\": \"Purchase\",        # optional — FastBound bound-book acquisition type\n                \"posting_date\": \"2026-05-05\",          # optional, defaults to today\n                \"posting_time\": \"14:30:00\",            # optional, defaults to now\n                \"warehouse\": \"Main - GS\",              # optional, defaults to company default\n                \"notes\": \"...\",                        # optional\n                \"items\": [\n                        {\"item_code\": \"X\", \"qty\": 100, \"rate\": 0.50, \"serials\": [], \"service_need\": 0},\n                        {\"item_code\": \"FIREARM-A\", \"qty\": 1, \"rate\": 500, \"serials\": [\"A001\"],\n                         \"service_need\": 1, \"manufacturer\": \"Glock\", \"model_name\": \"19\",\n                         \"firearm_type\": \"Pistol\", \"caliber\": \"9mm\", \"importer\": \"\"},\n                        {\"item_code\": \"FIREARM-B\", \"qty\": 1, \"rate\": 0, \"serials\": [\"B001\"],\n                         \"zero_cost_confirmed\": 1, \"zero_cost_reason\": \"Supplier gift\",\n                         \"zero_cost_note\": \"\", \"manufacturer\": \"...\", \"model_name\": \"...\"}\n                ]\n        }\n\nAny line may carry ``storage_location`` (a Storage Location name): where the\nunits are put in the store. A firearm line with several serials fills that slot and\nthe next free ones in the same zone; ``serial_locations`` ({serial: location})\noverrides it per gun. A line with no location lands in \"unassigned\" on the\nStorage Locations page. Ignored for a customer-custody receive.\n\n`rate` is REQUIRED on every line except a customer-custody receipt\n(is_ffl_transfer, forced to 0 here) and a consignor's stock\n(acquisition_type=\"Consignment\", legitimately $0). A missing rate and a\nrate of 0 are NOT the same thing and neither is accepted silently: an\nacquisition that really was free must say so with `zero_cost_confirmed: 1`\nplus a `zero_cost_reason` from ffl_core.setup.zero_cost.ZERO_COST_REASONS\n(\"Supplier gift\" / \"Promotional item\" / \"Warranty replacement\" / \"Sample\" /\n\"Other\"), and \"Other\" additionally requires a free-text `zero_cost_note`.\nThe trio lands on the Purchase Receipt Item (ffl_-prefixed) and, for\nfirearms, on each Serial No.\n\nValidation here is minimal — server-side hooks (validate, on_submit)\nenforce the FFL gate + Used Firearm qty=1 + Acquisition creation.\n\nA purchase from a private seller (``acquisition_source`` \"Individual\")\nthat costs anything says how the seller was paid: ``seller_payment_method``\n(Cash / Zelle / Check / ACH) and, unless Cash, ``seller_payment_reference``\n(check number, Zelle confirmation, ACH reference). Whether and how much is\npaid is one decision (``cash_drawer.seller_payment_at_receipt``), the same\none ``seller_payment_preview`` gives the page before Submit. The payment is\nbooked in the receive's transaction BEFORE the bound-book push, and the\ndrawer lock is taken first, before any stock is written, with a bounded\nwait (the same lock order as a count, so the two never deadlock): nothing\nthat can fail runs after FastBound has the acquisition, and a push that\nfails rolls the payment back with the receipt. The amount booked must be\nthe amount the dialog showed, or the receive is refused before the push. Dr Stock Received But Not Billed / Cr Cash, or the bank account,\ndated today (``cash_drawer.record_goods_payout``). It covers every line, the guns\nincluded. Which receipts pay: ``cash_drawer.receipt_pays_seller`` (the\nacquisition type blank, \"Purchase\" or \"Individual\"); a Consignment,\nGunsmithing or transfer receipt, a customer-custody one and a dealer\npurchase pay nobody here, and a method sent for one is ignored.\n\n**Auth (derived from code):** Roles: Stock Manager / System Manager\n\n**Permissions:** Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/receive_goods.py:133`",
+        "description": "`payload` arrives as a JSON string when called via frappe.call from the\nbrowser; accept dicts too for internal Python callers.\n\nSchema:\n        {\n                \"supplier\": \"ACME-FFL\",\n                \"source\": \"RSR\",                       # required — internal procurement channel\n                \"acquisition_type\": \"Purchase\",        # optional — FastBound bound-book acquisition type\n                \"posting_date\": \"2026-05-05\",          # optional, defaults to today\n                \"posting_time\": \"14:30:00\",            # optional, defaults to now\n                \"warehouse\": \"Main - GS\",              # optional, defaults to company default\n                \"notes\": \"...\",                        # optional\n                \"items\": [\n                        {\"item_code\": \"X\", \"qty\": 100, \"rate\": 0.50, \"serials\": [], \"service_need\": 0},\n                        {\"item_code\": \"FIREARM-A\", \"qty\": 1, \"rate\": 500, \"serials\": [\"A001\"],\n                         \"service_need\": 1, \"manufacturer\": \"Glock\", \"model_name\": \"19\",\n                         \"firearm_type\": \"Pistol\", \"caliber\": \"9mm\", \"importer\": \"\"},\n                        {\"item_code\": \"FIREARM-B\", \"qty\": 1, \"rate\": 0, \"serials\": [\"B001\"],\n                         \"zero_cost_confirmed\": 1, \"zero_cost_reason\": \"Supplier gift\",\n                         \"zero_cost_note\": \"\", \"manufacturer\": \"...\", \"model_name\": \"...\"}\n                ]\n        }\n\nA firearm made without a serial number: ``no_serial_qty`` is how many of the line's guns\nhave none (``serials`` lists the others; together they equal ``qty``), and\n``no_serial_confirmed`` must be 1, the receiver's statement that they were made that way\nbefore 1968: not removed, not altered, not homemade. The POS names each gun itself and the\nbound book records NSN. Never put NSN, NONE or a made-up label in ``serials``. A serial\nthat is a \"no serial\" word plus a short number (NSN0, NONE-2) is refused until the line's\n``confirmed_serials`` lists it: the receiver read exactly that off the gun.\n\nAny line may carry ``storage_location`` (a Storage Location name): where the\nunits are put in the store. A firearm line with several serials fills that slot and\nthe next free ones in the same zone; ``serial_locations`` ({serial: location})\noverrides it per gun. A line with no location lands in \"unassigned\" on the\nStorage Locations page. Ignored for a customer-custody receive.\n\n`rate` is REQUIRED on every line except a customer-custody receipt\n(is_ffl_transfer, forced to 0 here) and a consignor's stock\n(acquisition_type=\"Consignment\", legitimately $0). A missing rate and a\nrate of 0 are NOT the same thing and neither is accepted silently: an\nacquisition that really was free must say so with `zero_cost_confirmed: 1`\nplus a `zero_cost_reason` from ffl_core.setup.zero_cost.ZERO_COST_REASONS\n(\"Supplier gift\" / \"Promotional item\" / \"Warranty replacement\" / \"Sample\" /\n\"Other\"), and \"Other\" additionally requires a free-text `zero_cost_note`.\nThe trio lands on the Purchase Receipt Item (ffl_-prefixed) and, for\nfirearms, on each Serial No.\n\nValidation here is minimal — server-side hooks (validate, on_submit)\nenforce the FFL gate + Used Firearm qty=1 + Acquisition creation.\n\nA purchase from a private seller (``acquisition_source`` \"Individual\")\nthat costs anything says how the seller was paid: ``seller_payment_method``\n(Cash / Zelle / Check / ACH) and, unless Cash, ``seller_payment_reference``\n(check number, Zelle confirmation, ACH reference). Whether and how much is\npaid is one decision (``cash_drawer.seller_payment_at_receipt``), the same\none ``seller_payment_preview`` gives the page before Submit. The payment is\nbooked in the receive's transaction BEFORE the bound-book push, and the\ndrawer lock is taken first, before any stock is written, with a bounded\nwait (the same lock order as a count, so the two never deadlock): nothing\nthat can fail runs after FastBound has the acquisition, and a push that\nfails rolls the payment back with the receipt. The amount booked must be\nthe amount the dialog showed, or the receive is refused before the push. Dr Stock Received But Not Billed / Cr Cash, or the bank account,\ndated today (``cash_drawer.record_goods_payout``). It covers every line, the guns\nincluded. Which receipts pay: ``cash_drawer.receipt_pays_seller`` (the\nacquisition type blank, \"Purchase\" or \"Individual\"); a Consignment,\nGunsmithing or transfer receipt, a customer-custody one and a dealer\npurchase pay nobody here, and a method sent for one is ignored.\n\n**Auth (derived from code):** Roles: Stock Manager / System Manager\n\n**Permissions:** Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/receive_goods.py:133`",
         "operationId": "ffl_core.api.receive_goods.create_receive",
         "responses": {
           "200": {
-            "description": "{ok: True, name: <Purchase Receipt>, total: <grand total>, seller_payment: {entry, journal_entry, amount, method, reference, excluded} or None when nobody was paid here}.",
+            "description": "{ok: True, name: <Purchase Receipt>, total: <grand total>, no_serial: [the POS's own names for the guns received without a serial number], seller_payment: {entry, journal_entry, amount, method, reference, excluded} or None when nobody was paid here}.",
             "content": {
               "application/json": {
                 "schema": {
@@ -18841,7 +18841,7 @@
           "ffl_core"
         ],
         "summary": "Source dropdown values for Receive Goods + FFL Acquisition + Purchase",
-        "description": "Receipt.\n\nAdmin-edited in FFL Settings → Receive Sources (one per line).\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/receive_goods.py:1092`",
+        "description": "Receipt.\n\nAdmin-edited in FFL Settings → Receive Sources (one per line).\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/receive_goods.py:1118`",
         "operationId": "ffl_core.api.receive_goods.get_receive_sources",
         "responses": {
           "200": {
@@ -18919,7 +18919,7 @@
           "ffl_core"
         ],
         "summary": "Typeahead search across Item.barcode, Item.item_code (SKU), Item.item_name.",
-        "description": "Ordering: exact barcode / item_code matches first, then LIKE matches\nranked by item_name. Disabled items excluded.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/receive_goods.py:810`",
+        "description": "Ordering: exact barcode / item_code matches first, then LIKE matches\nranked by item_name. Disabled items excluded.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/receive_goods.py:836`",
         "operationId": "ffl_core.api.receive_goods.search_items",
         "responses": {
           "200": {
@@ -18972,7 +18972,7 @@
           "ffl_core"
         ],
         "summary": "What Submit will pay the private seller, before anything is written: the Pay the seller dialog shows exactly",
-        "description": "what the receipt will book (the same rule and amount as create_receive).\n\n**Auth (derived from code):** Roles: Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/receive_goods.py:744`",
+        "description": "what the receipt will book (the same rule and amount as create_receive).\n\n**Auth (derived from code):** Roles: Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/receive_goods.py:770`",
         "operationId": "ffl_core.api.receive_goods.seller_payment_preview",
         "responses": {
           "200": {
@@ -19380,7 +19380,7 @@
           "ffl_core"
         ],
         "summary": "Add slots to the end of a Slots zone (existing ones are never renumbered). An Open zone",
-        "description": "is one location, so this is refused for it.\n\n**Auth (derived from code):** Roles: Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:492`",
+        "description": "is one location, so this is refused for it.\n\n**Auth (derived from code):** Roles: Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:496`",
         "operationId": "ffl_core.api.storage.add_positions",
         "responses": {
           "200": {
@@ -19433,7 +19433,7 @@
           "ffl_core"
         ],
         "summary": "Resolve a \"to confirm\" item: say which location sold or shipped units really",
-        "description": "came from. They leave that location; stock and the books are untouched.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock User / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:415`",
+        "description": "came from. They leave that location; stock and the books are untouched.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock User / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:419`",
         "operationId": "ffl_core.api.storage.confirm_taken",
         "responses": {
           "200": {
@@ -19498,7 +19498,7 @@
           "ffl_core"
         ],
         "summary": "Start an empty floor plan for one room or floor of the store.",
-        "description": "**Auth (derived from code):** Roles: Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:561`",
+        "description": "**Auth (derived from code):** Roles: Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:565`",
         "operationId": "ffl_core.api.storage.create_floor_plan",
         "responses": {
           "200": {
@@ -19563,7 +19563,7 @@
           "ffl_core"
         ],
         "summary": "Create a zone and its positions. A Slots zone names them A1, A2, ... (one firearm",
-        "description": "each). An Open zone is ONE location named like the zone (Rack 1: no limit, holds\nfirearms and everything else); create one zone per rack, case or safe.\n\n**Auth (derived from code):** Roles: Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:448`",
+        "description": "each). An Open zone is ONE location named like the zone (Rack 1: no limit, holds\nfirearms and everything else); create one zone per rack, case or safe.\n\n**Auth (derived from code):** Roles: Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:452`",
         "operationId": "ffl_core.api.storage.create_zone",
         "responses": {
           "200": {
@@ -19640,7 +19640,7 @@
           "ffl_core"
         ],
         "summary": "Delete a floor plan. Its zones stay as they are, just on no plan.",
-        "description": "**Auth (derived from code):** Roles: Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:607`",
+        "description": "**Auth (derived from code):** Roles: Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:611`",
         "operationId": "ffl_core.api.storage.delete_floor_plan",
         "responses": {
           "200": {
@@ -19695,7 +19695,7 @@
           "ffl_core"
         ],
         "summary": "Delete a zone and all its positions, and take it off its floor plan. Everything in",
-        "description": "it must be moved out first.\n\n**Auth (derived from code):** Roles: Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:524`",
+        "description": "it must be moved out first.\n\n**Auth (derived from code):** Roles: Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:528`",
         "operationId": "ffl_core.api.storage.delete_zone",
         "responses": {
           "200": {
@@ -20097,7 +20097,7 @@
           "ffl_core"
         ],
         "summary": "Delete the last slots of a Slots zone (A30, A29, ...). They must be empty, and the",
-        "description": "zone keeps at least one -- delete the zone to remove them all.\n\n**Auth (derived from code):** Roles: Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:508`",
+        "description": "zone keeps at least one -- delete the zone to remove them all.\n\n**Auth (derived from code):** Roles: Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:512`",
         "operationId": "ffl_core.api.storage.remove_positions",
         "responses": {
           "200": {
@@ -20150,7 +20150,7 @@
           "ffl_core"
         ],
         "summary": "Save a floor plan drawn on the Storage Locations page: its name, size and every",
-        "description": "shape on it. Refused if someone else saved the plan after ``modified``.\n\n**Auth (derived from code):** Roles: Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:579`",
+        "description": "shape on it. Refused if someone else saved the plan after ``modified``.\n\n**Auth (derived from code):** Roles: Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:583`",
         "operationId": "ffl_core.api.storage.save_floor_plan",
         "responses": {
           "200": {
@@ -20294,7 +20294,7 @@
           "ffl_core"
         ],
         "summary": "Disable (or re-enable) a zone with all its positions, or one position. A",
-        "description": "disabled place takes nothing new. Disabling needs it to be empty.\n\n**Auth (derived from code):** Roles: Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:540`",
+        "description": "disabled place takes nothing new. Disabling needs it to be empty.\n\n**Auth (derived from code):** Roles: Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:544`",
         "operationId": "ffl_core.api.storage.set_disabled",
         "responses": {
           "200": {
@@ -20356,7 +20356,7 @@
           "ffl_core"
         ],
         "summary": "Change how a Slots zone is drawn on the floor plan. Nothing moves: every slot keeps",
-        "description": "its name and what is in it.\n\n**Auth (derived from code):** Roles: Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:473`",
+        "description": "its name and what is in it.\n\n**Auth (derived from code):** Roles: Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:477`",
         "operationId": "ffl_core.api.storage.set_zone_layout",
         "responses": {
           "200": {
@@ -20470,7 +20470,7 @@
           "ffl_core"
         ],
         "summary": "Take back a move made on the page: the firearm or units go back where they were.",
-        "description": "Only a hand move can be undone, only once, and only while the things are still\nwhere that move left them.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock User / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:371`",
+        "description": "Only a hand move can be undone, only once, and only while the things are still\nwhere that move left them.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock User / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:375`",
         "operationId": "ffl_core.api.storage.undo_move",
         "responses": {
           "200": {
@@ -20567,7 +20567,7 @@
           "ffl_core"
         ],
         "summary": "Make a new accessory / ammo / parts Item from the Trade-in dialog, for something the store has never stocked.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Stock Manager / System Manager\n\n**Permissions:** roles.TRADE_IN_ROLES, like the trade-in itself: the counter takes in what the seller brings. Only a non-serialized, non-firearm stock Item can be made here; any other Item stays a stock job (receive_goods.create_item).\n\nSource: `apps/ffl_core/ffl_core/api/trade_in.py:375`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Stock Manager / System Manager\n\n**Permissions:** roles.TRADE_IN_ROLES, like the trade-in itself: the counter takes in what the seller brings. Only a non-serialized, non-firearm stock Item can be made here; any other Item stays a stock job (receive_goods.create_item).\n\nSource: `apps/ffl_core/ffl_core/api/trade_in.py:398`",
         "operationId": "ffl_core.api.trade_in.create_accessory_item",
         "responses": {
           "200": {
@@ -20627,11 +20627,11 @@
           "ffl_core"
         ],
         "summary": "Create a Used Firearm Item + FFL Acquisition for an individual trade-in.",
-        "description": "With payload.apply_credit truthy, the acquisition is parked as a DRAFT\n(booked at checkout submit) and the result carries `credit` — a locked\nnegative TRADE-IN-CREDIT line payload for the POS cart. Re-running the\ndialog for a serial that already has a pending draft refreshes that\ndraft (new cost honoured) instead of duplicating it.\n\nWithout apply_credit the store buys the gun and pays the seller now:\npayload.payout_method (Cash / Zelle / Check / ACH, and payout_reference\nunless Cash) is required. The gun is received on a Purchase Receipt from\nthe seller, dated today, and the payment booked with it (Dr Stock Received\nBut Not Billed / Cr Cash or the bank) so the cash drawer count includes it\n(_buy_now).\n\nAn antique (payload.is_antique, a pre-1899 receiver) never enters the bound book: it is filed under an antique\nItem (a new one for this gun, or a chosen antique Item), with credit parked as a draft Material Receipt its credit\nline locks to (_park_antique), paid now as an antique line on the seller's receipt.\n\nAccessories / ammo (payload.accessories, [{item_code, qty, rate}] with\nrate the per-unit value) come in alone (has_firearm 0) or with the gun:\nwith apply_credit a draft Material Receipt and a credit line of their own\n(_park_accessories), without it lines on the same paid receipt.\n\n**Auth (derived from code):** Roles: Sales User / Stock Manager / System Manager\n\n**Permissions:** roles.TRADE_IN_ROLES: the counter's sales role plus the stock roles; holding only the sales manager role is refused. Gated at entry, covering BOTH branches — the refresh branch (_refresh_pending_draft) rewrites A&D draft seller identity/cost and historically ran ungated (endpoint-gates hardening, 2026-08-07). A caller without a stock role files the gun under no Item (one is made for this gun) or an existing per-gun priced firearm Item (_check_counter_item); making or choosing any other Item stays a stock job. Everything behind the gate runs gate-free (firearm_intake.create_intake, receive_goods._create_receive), each of our writes with ignore_permissions; the ERPNext-internal checks against the session user (the gun's stock bundle) rest on the DocPerm setup/pos_compat.ROLE_GRANTS gives the counter.\n\nSource: `apps/ffl_core/ffl_core/api/trade_in.py:117`",
+        "description": "With payload.apply_credit truthy, the acquisition is parked as a DRAFT\n(booked at checkout submit) and the result carries `credit` — a locked\nnegative TRADE-IN-CREDIT line payload for the POS cart. Re-running the\ndialog for a serial that already has a pending draft refreshes that\ndraft (new cost honoured) instead of duplicating it.\n\nWithout apply_credit the store buys the gun and pays the seller now:\npayload.payout_method (Cash / Zelle / Check / ACH, and payout_reference\nunless Cash) is required. The gun is received on a Purchase Receipt from\nthe seller, dated today, and the payment booked with it (Dr Stock Received\nBut Not Billed / Cr Cash or the bank) so the cash drawer count includes it\n(_buy_now).\n\nAn antique (payload.is_antique, a pre-1899 receiver) never enters the bound book: it is filed under an antique\nItem (a new one for this gun, or a chosen antique Item), with credit parked as a draft Material Receipt its credit\nline locks to (_park_antique), paid now as an antique line on the seller's receipt.\n\nAccessories / ammo (payload.accessories, [{item_code, qty, rate}] with\nrate the per-unit value) come in alone (has_firearm 0) or with the gun:\nwith apply_credit a draft Material Receipt and a credit line of their own\n(_park_accessories), without it lines on the same paid receipt.\n\nA gun made without a serial number: payload.no_serial 1 with serial_no blank and payload.no_serial_confirmed 1\n(made that way before 1968: not removed, altered or homemade). The POS names the gun and the bound book records\nNSN. Such a gun has no number to find its earlier uncompleted run by, so the seller's pending trade-in of the\nsame make, model and caliber is taken for it, unless payload.cart_trade_ins (the acquisitions / receipts whose\ncredit lines the cart already holds) names it: that one is another gun. payload.cart_invoice is the cart's saved\nticket, if any. A serial_no that is a \"no serial\" word\nplus a short number (NSN0) is refused until payload.confirmed_serials lists it as stamped on the gun.\n\n**Auth (derived from code):** Roles: Sales User / Stock Manager / System Manager\n\n**Permissions:** roles.TRADE_IN_ROLES: the counter's sales role plus the stock roles; holding only the sales manager role is refused. Gated at entry, covering BOTH branches — the refresh branch (_refresh_pending_draft) rewrites A&D draft seller identity/cost and historically ran ungated (endpoint-gates hardening, 2026-08-07). A caller without a stock role files the gun under no Item (one is made for this gun) or an existing per-gun priced firearm Item (_check_counter_item); making or choosing any other Item stays a stock job. Everything behind the gate runs gate-free (firearm_intake.create_intake, receive_goods._create_receive), each of our writes with ignore_permissions; the ERPNext-internal checks against the session user (the gun's stock bundle) rest on the DocPerm setup/pos_compat.ROLE_GRANTS gives the counter.\n\nSource: `apps/ffl_core/ffl_core/api/trade_in.py:118`",
         "operationId": "ffl_core.api.trade_in.create_trade_in_intake",
         "responses": {
           "200": {
-            "description": "{ok, item_code, acquisition} (None without a gun): with apply_credit from firearm_intake.create_intake (or _refresh_pending_draft), plus `credits` (one locked line per trade-in record: the gun's carries `acquisition`, the accessories' `stock_entry`), `credit` (the gun's) and `accessory_receipt`; without it from _buy_now (receive_goods._create_receive), plus `purchase_receipt` and `payout` ({entry, journal_entry}).",
+            "description": "{ok, item_code, acquisition} (None without a gun): with apply_credit from firearm_intake.create_intake (or _refresh_pending_draft), plus `credits` (one locked line per trade-in record: the gun's carries `acquisition`, the accessories' `stock_entry`), `credit` (the gun's) and `accessory_receipt`; without it from _buy_now (receive_goods._create_receive), plus `purchase_receipt` and `payout` ({entry, journal_entry}). A gun without a serial number adds `no_serial`: [the POS's own name for it].",
             "content": {
               "application/json": {
                 "schema": {
@@ -20674,7 +20674,7 @@
           "ffl_core"
         ],
         "summary": "Prefill for the POS Trade-in dialog's seller section.",
-        "description": "A best-effort structured-name split of the Customer (generational\nsuffix pulled out even mid-name — 'pat lee IV Sampleton' →\nfirst pat, middle lee, last Sampleton, suffix IV) plus their\nprimary address as a single line ('addr1, City ST zip' — the shape the\nFastBound push parses). Everything is editable in the dialog; this only\nsaves retyping.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/trade_in.py:619`",
+        "description": "A best-effort structured-name split of the Customer (generational\nsuffix pulled out even mid-name — 'pat lee IV Sampleton' →\nfirst pat, middle lee, last Sampleton, suffix IV) plus their\nprimary address as a single line ('addr1, City ST zip' — the shape the\nFastBound push parses). Everything is editable in the dialog; this only\nsaves retyping.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/trade_in.py:675`",
         "operationId": "ffl_core.api.trade_in.seller_defaults",
         "responses": {
           "200": {
@@ -27750,7 +27750,7 @@
           "ffl_integrations"
         ],
         "summary": "Move one in-stock firearm serial from its current Item to `target_item`,",
-        "description": "keeping the SAME Serial No and FFL Acquisition records — so the gun's price,\nphotos, condition, maker/importer/model/caliber, A&D history and FastBound\nlinkage all survive (nothing is deleted, so nothing can be dropped).\n\nERPNext ties a serial to one Item, so the stock moves with two ledger legs:\nissue the serial out of the old Item, flip the serial's item_code, then receive\nit into the target. The A&D record's `item` is re-pointed in place. FastBound is\nNOT touched — reassign is a POS-internal re-bucketing; the bound book only changes\non an explicit serial edit. A per-gun WooCommerce listing, where the gun has one,\nIS delisted: it belonged to the old Item, and leaving it live sells the same rifle\ntwice. Whitelisted for the Serial No form's \"Reassign Item\" action, for resolving\nthe sync's `regroup_needed` list, and for the Woo webhook's declared cross-Item\npick (`ffl_woo_sync.woocommerce.tasks.rebucket_and_apply_serial_task`).\n\n**Auth (derived from code):** Requires write permission on Serial No (Frappe DocType permission check).\n\nSource: `apps/ffl_integrations/ffl_integrations/fastbound/importer.py:534`",
+        "description": "keeping the SAME Serial No and FFL Acquisition records — so the gun's price,\nphotos, condition, maker/importer/model/caliber, A&D history and FastBound\nlinkage all survive (nothing is deleted, so nothing can be dropped).\n\nERPNext ties a serial to one Item, so the stock moves with two ledger legs:\nissue the serial out of the old Item, flip the serial's item_code, then receive\nit into the target. The A&D record's `item` is re-pointed in place. FastBound is\nNOT touched — reassign is a POS-internal re-bucketing; the bound book only changes\non an explicit serial edit. A per-gun WooCommerce listing, where the gun has one,\nIS delisted: it belonged to the old Item, and leaving it live sells the same rifle\ntwice. Whitelisted for the Serial No form's \"Reassign Item\" action, for resolving\nthe sync's `regroup_needed` list, and for the Woo webhook's declared cross-Item\npick (`ffl_woo_sync.woocommerce.tasks.rebucket_and_apply_serial_task`).\n\n**Auth (derived from code):** Requires write permission on Serial No (Frappe DocType permission check).\n\nSource: `apps/ffl_integrations/ffl_integrations/fastbound/importer.py:556`",
         "operationId": "ffl_integrations.fastbound.importer.reassign_serial_to_item",
         "responses": {
           "200": {
@@ -28213,7 +28213,7 @@
           "ffl_integrations"
         ],
         "summary": "Clear an abandoned counter order: drop FastBound's pending disposition",
-        "description": "for every gun on it, then delete the draft that has been holding them.\n\nThe counter half of the DISP-2026-02000 fix, and deliberately a BUTTON. The\ndaily watch (``ffl_core.api.pending_4473.alert_overdue_pending_4473``) only\never raises a ToDo: deleting a bound-book record is an ATF-visible act and\nan unattended job may not decide to perform one.\n\nSame shape as :func:`manager_redo_4473` — manager gate, reason required,\naudit trail — with one difference that matters: the invoice does not\nsurvive, so the trail is an Error Log entry rather than a comment on a\ndocument that is about to disappear. The draft itself is *deleted*, not\ncancelled (a draft cannot be cancelled), which is how the POS closes an\nabandoned order anyway — ``ffl_core.api.pos_recycle_bin`` keeps it\nrestorable for as long as its Deleted Document row lives.\n\nFastBound goes FIRST, and is then RE-READ. A failure leaves everything as it\nwas; doing it the other way round would release the gun while the bound book\nstill held it, which is the state this whole change exists to end. The\nre-read is there because DELETE is not always the end of the hold — it can\nleave the item carrying a dangling ``dispositionId`` (observed 2026-07-07;\nsee :meth:`FastBoundClient.undispose_item`). The draft is the only POS trace\nof the order, so it is given up only once FastBound itself confirms every gun\nis free.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\n**Permissions:** Sales Manager / System Manager (manager gate) + required reason.\n\nSource: `apps/ffl_integrations/ffl_integrations/fastbound/pos_4473_recovery.py:541`",
+        "description": "for every gun on it, then delete the draft that has been holding them.\n\nThe counter half of the DISP-2026-02000 fix, and deliberately a BUTTON. The\ndaily watch (``ffl_core.api.pending_4473.alert_overdue_pending_4473``) only\never raises a ToDo: deleting a bound-book record is an ATF-visible act and\nan unattended job may not decide to perform one.\n\nSame shape as :func:`manager_redo_4473` — manager gate, reason required,\naudit trail — with one difference that matters: the invoice does not\nsurvive, so the trail is an Error Log entry rather than a comment on a\ndocument that is about to disappear. The draft itself is *deleted*, not\ncancelled (a draft cannot be cancelled), which is how the POS closes an\nabandoned order anyway — ``ffl_core.api.pos_recycle_bin`` keeps it\nrestorable for as long as its Deleted Document row lives.\n\nFastBound goes FIRST, and is then RE-READ. A failure leaves everything as it\nwas; doing it the other way round would release the gun while the bound book\nstill held it, which is the state this whole change exists to end. The\nre-read is there because DELETE is not always the end of the hold — it can\nleave the item carrying a dangling ``dispositionId`` (observed 2026-07-07;\nsee :meth:`FastBoundClient.undispose_item`). The draft is the only POS trace\nof the order, so it is given up only once FastBound itself confirms every gun\nis free.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\n**Permissions:** Sales Manager / System Manager (manager gate) + required reason.\n\nSource: `apps/ffl_integrations/ffl_integrations/fastbound/pos_4473_recovery.py:550`",
         "operationId": "ffl_integrations.fastbound.pos_4473_recovery.manager_abandon_4473",
         "responses": {
           "200": {
@@ -28266,7 +28266,7 @@
           "ffl_integrations"
         ],
         "summary": "Re-open a COMPLETED 4473 — the only sanctioned way past the reset guard.",
-        "description": "The counter path (``pos_4473.start_4473_for_pos_invoice``) refuses to reset a\ncompleted order, because a stale page clicking that button is exactly what\nbroke a past invoice. A genuine redo — wrong serial on the 4473, buyer\ndenied after the fact, the disposition voided in FastBound — comes through\nhere instead:\n\n* manager-gated (Sales Manager / System Manager) and reason-required;\n* cancels this order's committed Retail Sale dispositions — the bound-book\n  mirror of the 4473 being voided — so coverage drops to zero and\n  ``refresh_4473_status`` has nothing left to restore Completed from;\n* clears the webhook-owned field group as a WHOLE, keeping \"Pending while\n  still carrying a fastbound_disposition_id\" an impossible state. That shape\n  is the fingerprint of the bug this change closes, so it must not be\n  reachable through a legitimate path either. ``fastbound_url`` goes too: it\n  is the \"electronic 4473 in flight\" marker that makes ``attest_paper_4473``\n  refuse, and whose error message sends the cashier here;\n* marks this order's Paper / override Form 4473 Log rows Cancelled (the\n  status the webhook gives a voided electronic 4473), so the row the redone\n  form left behind can be told apart from the corrected one logged next.\n\nDoes NOT touch FastBound — void the disposition there first.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\n**Permissions:** Sales Manager / System Manager (manager gate) + required reason.\n\nSource: `apps/ffl_integrations/ffl_integrations/fastbound/pos_4473_recovery.py:369`",
+        "description": "The counter path (``pos_4473.start_4473_for_pos_invoice``) refuses to reset a\ncompleted order, because a stale page clicking that button is exactly what\nbroke a past invoice. A genuine redo — wrong serial on the 4473, buyer\ndenied after the fact, the disposition voided in FastBound — comes through\nhere instead:\n\n* manager-gated (Sales Manager / System Manager) and reason-required;\n* cancels this order's committed Retail Sale dispositions — the bound-book\n  mirror of the 4473 being voided — so coverage drops to zero and\n  ``refresh_4473_status`` has nothing left to restore Completed from;\n* clears the webhook-owned field group as a WHOLE, keeping \"Pending while\n  still carrying a fastbound_disposition_id\" an impossible state. That shape\n  is the fingerprint of the bug this change closes, so it must not be\n  reachable through a legitimate path either. ``fastbound_url`` goes too: it\n  is the \"electronic 4473 in flight\" marker that makes ``attest_paper_4473``\n  refuse, and whose error message sends the cashier here;\n* marks this order's Paper / override Form 4473 Log rows Cancelled (the\n  status the webhook gives a voided electronic 4473), so the row the redone\n  form left behind can be told apart from the corrected one logged next.\n\nDoes NOT touch FastBound — void the disposition there first.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\n**Permissions:** Sales Manager / System Manager (manager gate) + required reason.\n\nSource: `apps/ffl_integrations/ffl_integrations/fastbound/pos_4473_recovery.py:378`",
         "operationId": "ffl_integrations.fastbound.pos_4473_recovery.manager_redo_4473",
         "responses": {
           "200": {
@@ -28319,7 +28319,7 @@
           "ffl_integrations"
         ],
         "summary": "Re-read the authoritative 4473 state for a POS Invoice.",
-        "description": "Layer 1 — the DB already says Completed/Proceed: the caller's page was just\nstale. Report and stop.\nLayer 2 — every firearm on the order has a committed Retail Sale disposition\nbut the doc-level flags say otherwise: the flags are stale, restore them from\nthe ledger. This is the past invoice shape.\nLayer 3 — coverage is incomplete: ask FastBound what it knows and REPORT it.\n\nBefore any of that, a gun with no disposition is backfilled from this\norder's own FastBound Form 4473 Log (see _backfill_from_4473_log): a gun\nadded to the cart after the form4473.completed webhook ran is on the 4473\nbut got no Retail Sale record. Doc-level flags alone never count as\n\"completed\" — the submit gate reads per-gun coverage, so this does too.\n\nNever writes NICS from a FastBound probe: the API does not carry the outcome,\nso inferring Proceed from \"the gun left the bound book\" would fabricate a\ncompliance fact.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\n**Permissions:** POS 4473 roles (_check_perm).\n\nSource: `apps/ffl_integrations/ffl_integrations/fastbound/pos_4473_recovery.py:269`",
+        "description": "Layer 1 — the DB already says Completed/Proceed: the caller's page was just\nstale. Report and stop.\nLayer 2 — every firearm on the order has a committed Retail Sale disposition\nbut the doc-level flags say otherwise: the flags are stale, restore them from\nthe ledger. This is the past invoice shape.\nLayer 3 — coverage is incomplete: ask FastBound what it knows and REPORT it.\n\nBefore any of that, a gun with no disposition is backfilled from this\norder's own FastBound Form 4473 Log (see _backfill_from_4473_log): a gun\nadded to the cart after the form4473.completed webhook ran is on the 4473\nbut got no Retail Sale record. Doc-level flags alone never count as\n\"completed\" — the submit gate reads per-gun coverage, so this does too.\n\nNever writes NICS from a FastBound probe: the API does not carry the outcome,\nso inferring Proceed from \"the gun left the bound book\" would fabricate a\ncompliance fact.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\n**Permissions:** POS 4473 roles (_check_perm).\n\nSource: `apps/ffl_integrations/ffl_integrations/fastbound/pos_4473_recovery.py:278`",
         "operationId": "ffl_integrations.fastbound.pos_4473_recovery.refresh_4473_status",
         "responses": {
           "200": {
@@ -28419,7 +28419,7 @@
           "ffl_integrations"
         ],
         "summary": "Undo :func:`mark_not_in_bound_book` — the record turned out to belong in the",
-        "description": "bound book after all. Its sync error is emptied, so the daily retry pushes it again\nand the Dashboard lists it until it lands; a comment records who cleared it.\n\n**Auth (derived from code):** Roles: Stock Manager / System Manager\n\nSource: `apps/ffl_integrations/ffl_integrations/fastbound/reconcile.py:414`",
+        "description": "bound book after all. Its sync error is emptied, so the daily retry pushes it again\nand the Dashboard lists it until it lands; a comment records who cleared it.\n\n**Auth (derived from code):** Roles: Stock Manager / System Manager\n\nSource: `apps/ffl_integrations/ffl_integrations/fastbound/reconcile.py:415`",
         "operationId": "ffl_integrations.fastbound.reconcile.clear_not_in_bound_book",
         "responses": {
           "200": {
@@ -28520,7 +28520,7 @@
           "ffl_integrations"
         ],
         "summary": "Record that a person checked this submitted record and it does not belong in the",
-        "description": "bound book — e.g. an antique (pre-1899 receiver) booked by mistake, which FastBound\nrefuses because it never acquired the gun. The daily retry, the stuck digest and the\nDashboard's \"Not in the bound book yet\" list leave it alone from then on. The record\nitself is not cancelled (its stock leg is right); the reason, who marked it and the\nprevious sync error are kept as a comment.\n\n**Auth (derived from code):** Roles: Stock Manager / System Manager\n\nSource: `apps/ffl_integrations/ffl_integrations/fastbound/reconcile.py:355`",
+        "description": "bound book — e.g. an antique (pre-1899 receiver) booked by mistake, which FastBound\nrefuses because it never acquired the gun. The daily retry, the stuck digest and the\nDashboard's \"Not in the bound book yet\" list leave it alone from then on. The record\nitself is not cancelled (its stock leg is right); the reason, who marked it and the\nprevious sync error are kept as a comment.\n\n**Auth (derived from code):** Roles: Stock Manager / System Manager\n\nSource: `apps/ffl_integrations/ffl_integrations/fastbound/reconcile.py:356`",
         "operationId": "ffl_integrations.fastbound.reconcile.mark_not_in_bound_book",
         "responses": {
           "200": {
@@ -28626,7 +28626,7 @@
           "ffl_integrations"
         ],
         "summary": "Link an already-booked POS record to an EXISTING FastBound record.",
-        "description": "For the divergence class where the bound book already carries the event\n(entered directly in FastBound, or a push that landed but lost its id) and\nthe POS record is stuck with a sync error: re-pushing would double-book, so\nthe fix is to adopt the FastBound record's id. fastbound_id is locked after\nsubmit on both doctypes — this endpoint is the sanctioned entrance (the\n2026-08-21 JV-return incident had to do all of this through a bench\nconsole).\n\nEverything is verified against FastBound LIVE before anything is written\n(fail-closed): the ref must resolve to a real item whose serial matches the\nrecord's, and a Disposition additionally requires the item to actually be\ndisposed. An acquisition reconcile also repoints Serial No.fastbound_item_id\nthe way a successful push would.\n\n**Auth (derived from code):** Roles: Stock Manager / System Manager\n\nSource: `apps/ffl_integrations/ffl_integrations/fastbound/reconcile.py:443`",
+        "description": "For the divergence class where the bound book already carries the event\n(entered directly in FastBound, or a push that landed but lost its id) and\nthe POS record is stuck with a sync error: re-pushing would double-book, so\nthe fix is to adopt the FastBound record's id. fastbound_id is locked after\nsubmit on both doctypes — this endpoint is the sanctioned entrance (the\n2026-08-21 JV-return incident had to do all of this through a bench\nconsole).\n\nEverything is verified against FastBound LIVE before anything is written\n(fail-closed): the ref must resolve to a real item whose serial matches the\nrecord's, and a Disposition additionally requires the item to actually be\ndisposed. An acquisition reconcile also repoints Serial No.fastbound_item_id\nthe way a successful push would.\n\n**Auth (derived from code):** Roles: Stock Manager / System Manager\n\nSource: `apps/ffl_integrations/ffl_integrations/fastbound/reconcile.py:444`",
         "operationId": "ffl_integrations.fastbound.reconcile.reconcile_record_to_fastbound",
         "responses": {
           "200": {
@@ -28684,7 +28684,7 @@
           "ffl_integrations"
         ],
         "summary": "Re-run the FastBound push for a submitted FFL Disposition that failed.",
-        "description": "``push_disposition_to_fastbound`` is a ``@frappe.task`` and nothing else —\nthere was no way to re-run one. A push that failed sat in\n``fastbound_sync_error`` until the next daily ``reconcile_failed_pushes``,\nwhich is up to 24 hours with a firearm out of the building and no bound-book\nentry for it. DISP-2026-02000 spent a day in exactly that state while the\nobstacle that caused the 400 had already been cleared by hand.\n\nA thin wrapper on purpose: it re-checks who may press it and what may be\npressed, then calls the task unchanged. Run INLINE rather than enqueued so\nthe operator sees the outcome — the task is already idempotent (it no-ops on\nan already-linked record) and carries its own retry/back-off.\n\nThe ``PUSHABLE_DISPOSITION_TYPES`` check is not decoration. A Retail Sale is\na 4473 disposition that FastBound's own wizard owns; pushing one from here\nwould book a to-individual transfer as a plain bound-book entry — a\ncompliance defect, not a sync error. The task would refuse it silently, so\nthis refuses it loudly instead of pretending to have done something. So does\nFastBound being switched off, for the same reason: the task returns silently\non a disabled integration, which behind a button reads as \"it failed again,\nreason unknown\".\n\nThe task's retry ladder is turned OFF here (``_retries=0``): an operator is\nwaiting, and the default four attempts with back-off can hold the desk for\n~80 seconds before showing anything.\n\n**Auth (derived from code):** Roles: Stock Manager / System Manager\n\n**Permissions:** Inventory roles (same gate as :func:`reconcile_record_to_fastbound`).\n\nSource: `apps/ffl_integrations/ffl_integrations/fastbound/reconcile.py:543`",
+        "description": "``push_disposition_to_fastbound`` is a ``@frappe.task`` and nothing else —\nthere was no way to re-run one. A push that failed sat in\n``fastbound_sync_error`` until the next daily ``reconcile_failed_pushes``,\nwhich is up to 24 hours with a firearm out of the building and no bound-book\nentry for it. DISP-2026-02000 spent a day in exactly that state while the\nobstacle that caused the 400 had already been cleared by hand.\n\nA thin wrapper on purpose: it re-checks who may press it and what may be\npressed, then calls the task unchanged. Run INLINE rather than enqueued so\nthe operator sees the outcome — the task is already idempotent (it no-ops on\nan already-linked record) and carries its own retry/back-off.\n\nThe ``PUSHABLE_DISPOSITION_TYPES`` check is not decoration. A Retail Sale is\na 4473 disposition that FastBound's own wizard owns; pushing one from here\nwould book a to-individual transfer as a plain bound-book entry — a\ncompliance defect, not a sync error. The task would refuse it silently, so\nthis refuses it loudly instead of pretending to have done something. So does\nFastBound being switched off, for the same reason: the task returns silently\non a disabled integration, which behind a button reads as \"it failed again,\nreason unknown\".\n\nThe task's retry ladder is turned OFF here (``_retries=0``): an operator is\nwaiting, and the default four attempts with back-off can hold the desk for\n~80 seconds before showing anything.\n\n**Auth (derived from code):** Roles: Stock Manager / System Manager\n\n**Permissions:** Inventory roles (same gate as :func:`reconcile_record_to_fastbound`).\n\nSource: `apps/ffl_integrations/ffl_integrations/fastbound/reconcile.py:548`",
         "operationId": "ffl_integrations.fastbound.reconcile.retry_disposition_push",
         "responses": {
           "200": {
@@ -28732,7 +28732,7 @@
           "ffl_integrations"
         ],
         "summary": "Kick off a background POS-vs-FastBound diff scan of in-stock firearms.",
-        "description": "Scans every in-stock firearm with a fastbound_item_id. The result\n(which guns differ) is pushed via realtime (event 'fb_diff_scan_done')\n+ a Notification Log when the job finishes.\n\n**Auth (derived from code):** Requires read permission on Serial No (Frappe DocType permission check).\n\nSource: `apps/ffl_integrations/ffl_integrations/fastbound/reconcile.py:309`",
+        "description": "Scans every in-stock firearm with a fastbound_item_id. The result\n(which guns differ) is pushed via realtime (event 'fb_diff_scan_done')\n+ a Notification Log when the job finishes.\n\n**Auth (derived from code):** Requires read permission on Serial No (Frappe DocType permission check).\n\nSource: `apps/ffl_integrations/ffl_integrations/fastbound/reconcile.py:310`",
         "operationId": "ffl_integrations.fastbound.reconcile.scan_in_stock_fb_diffs",
         "responses": {
           "200": {
@@ -28810,7 +28810,7 @@
           "webhooks"
         ],
         "summary": "Single FastBound webhook entry point (guest, HMAC-verified).",
-        "description": "**Auth (derived from code):** Guest — no session; the endpoint verifies the caller itself (HMAC signature, HTTP Basic credentials or a one-time token).\n\n**Payload:** FastBound's webhook JSON body; the event name selects the handler. The X-FastBound-Signature header must carry a valid HMAC over the raw body (secret configured in FastBound Settings).\n\nSource: `apps/ffl_integrations/ffl_integrations/fastbound/webhook.py:1131`",
+        "description": "**Auth (derived from code):** Guest — no session; the endpoint verifies the caller itself (HMAC signature, HTTP Basic credentials or a one-time token).\n\n**Payload:** FastBound's webhook JSON body; the event name selects the handler. The X-FastBound-Signature header must carry a valid HMAC over the raw body (secret configured in FastBound Settings).\n\nSource: `apps/ffl_integrations/ffl_integrations/fastbound/webhook.py:1136`",
         "operationId": "ffl_integrations.fastbound.webhook.fastbound_event",
         "responses": {
           "200": {
@@ -34433,7 +34433,7 @@
           "ffl_woo_sync"
         ],
         "summary": "Reconcile a web order's Sales Invoice to its Woo refunds.",
-        "description": "Manual/enqueued entry point.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Counter roles (same as the other web-order accounting actions).\n\nSource: `apps/ffl_woo_sync/ffl_woo_sync/woocommerce/refunds.py:669`",
+        "description": "Manual/enqueued entry point.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Counter roles (same as the other web-order accounting actions).\n\nSource: `apps/ffl_woo_sync/ffl_woo_sync/woocommerce/refunds.py:670`",
         "operationId": "ffl_woo_sync.woocommerce.refunds.reconcile_web_order_refund",
         "responses": {
           "200": {
@@ -34764,7 +34764,7 @@
           "webhooks"
         ],
         "summary": "Single WooCommerce webhook entry point (guest, HMAC-verified).",
-        "description": "**Auth (derived from code):** Guest — no session; the endpoint verifies the caller itself (HMAC signature, HTTP Basic credentials or a one-time token).\n\n**Payload:** WooCommerce's webhook JSON body; the X-WC-Webhook-Topic header selects the handler (order.created/updated, product.*, ...). The X-WC-Webhook-Signature header must carry a valid HMAC over the raw body (secret configured in Woo Sync Settings).\n\nSource: `apps/ffl_woo_sync/ffl_woo_sync/woocommerce/webhook.py:3123`",
+        "description": "**Auth (derived from code):** Guest — no session; the endpoint verifies the caller itself (HMAC signature, HTTP Basic credentials or a one-time token).\n\n**Payload:** WooCommerce's webhook JSON body; the X-WC-Webhook-Topic header selects the handler (order.created/updated, product.*, ...). The X-WC-Webhook-Signature header must carry a valid HMAC over the raw body (secret configured in Woo Sync Settings).\n\nSource: `apps/ffl_woo_sync/ffl_woo_sync/woocommerce/webhook.py:3151`",
         "operationId": "ffl_woo_sync.woocommerce.webhook.woo_event",
         "responses": {
           "200": {

@@ -195,6 +195,15 @@ class FirearmsInStockReport(FrappeTestCase):
 		self.assertIn("firearm_type", fieldnames)
 		self.assertIn("location", fieldnames)
 
+	def test_a_gun_whose_serial_is_not_its_name_adds_the_bound_book_column(self):
+		serial = execute({"status": "Active"})[1][0]["serial_no"]
+		before = frappe.db.get_value("Serial No", serial, "ledger_serial")
+		self.addCleanup(frappe.db.set_value, "Serial No", serial, "ledger_serial", before, update_modified=False)
+		frappe.db.set_value("Serial No", serial, "ledger_serial", "NSN", update_modified=False)
+		columns, data = execute({"status": "Active"})
+		self.assertEqual(columns[1]["fieldname"], "ledger_serial")
+		self.assertEqual(next(r for r in data if r["serial_no"] == serial)["ledger_serial"], "NSN")
+
 	def test_per_serial_manufacturer_overrides_item(self):
 		_, data = execute({"status": "Active"})
 		by_serial = {r["serial_no"]: r for r in data}

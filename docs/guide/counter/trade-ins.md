@@ -21,10 +21,11 @@ For counter staff, when a customer at the register trades a gun in against a sal
 6. Under **Firearm**, search **Item** for the model this gun files under, or create one such as `Glock19 USED`. The search covers your own models and the distributor catalog.
 7. Fill in **Serial Number**, **Manufacturer**, **Model**, **Caliber**, **Firearm Type** and **Condition Grade**. **Importer** is optional, for imported guns.
    For an antique, tick **Antique (receiver made before 1899)** and type the **Year Made**. Leave **Item** blank or pick an antique item.
-8. Pick a **Storage location** if you know where the gun goes. Only free slots are offered. Leave it blank to place it later from [Find and move stock](../stock/find-and-move.md).
-9. Under **Pricing**, enter the **Acquisition Cost ($)**: the credit or payment the seller gets. **Retail Price ($)** can be set later.
-10. Leave **Apply as credit to this sale** ticked to take it off this sale. Untick it to pay the seller now (see below).
-11. Click **Submit Trade-in**.
+8. For a gun made without a serial, tick **No serial number**. See [Guns without a serial number](../stock/receive-goods.md#guns-without-a-serial-number).
+9. Pick a **Storage location** if you know where the gun goes. Only free slots are offered. Leave it blank to place it later from [Find and move stock](../stock/find-and-move.md).
+10. Under **Pricing**, enter the **Acquisition Cost ($)**: the credit or payment the seller gets. **Retail Price ($)** can be set later.
+11. Leave **Apply as credit to this sale** ticked to take it off this sale. Untick it to pay the seller now (see below).
+12. Click **Submit Trade-in**.
 
 <figure markdown>
 ![The Trade-in dialog](../screenshots/dialog-trade-in.webp){ .screenshot }
@@ -40,7 +41,7 @@ With **Apply as credit to this sale** ticked, the allowance comes off this ticke
 - The credit line cannot be tapped or edited. To change the amount, remove the line and click **Trade-in** again.
 - A sale with a trade-in credit cannot take an invoice discount, typed or from a coupon or pricing rule. Put the discount on the item line instead.
 
-Running the dialog again for the same serial refreshes the pending trade-in. It never makes a second one.
+Running the dialog again for the same serial refreshes the pending trade-in. It never makes a second one. For a gun without a serial number, the same seller, manufacturer, model, caliber and type do the same, unless that gun's credit is already in the cart.
 
 !!! warning "Federal recordkeeping"
     If the dialog reports **Credit Line Not Added**, do not complete the checkout. The buyer would pay full price and the gun would never book. Reopen the cart and click **Trade-in** again for the same serial. It reuses the pending record.

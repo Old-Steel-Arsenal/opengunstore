@@ -59,6 +59,7 @@ from ffl_core.reservations import (
 )
 from ffl_core.setup.preorder import AVAILABLE_FIELD as PREORDER_AVAILABLE_FIELD
 from ffl_core.setup.preorder import ETA_FIELD as PREORDER_ETA_FIELD
+from ffl_core.serials import ledger_serial
 from ffl_core.utils import set_file_privacy
 
 # All item_group values that classify an item as ammunition.
@@ -1068,6 +1069,7 @@ def build_serial_product_payload(
     item_code: str,
     serial_no: str,
     item_name: str,
+    ledger_serial: str = "",
     description: str = "",
     sell_price: float | None = None,
     sale_price: float | None = None,
@@ -1194,7 +1196,7 @@ def build_serial_product_payload(
     meta: dict[str, str] = {
         "_firearm_product": "no" if is_antique else "yes",
         "_ammunition_product": "no",
-        "_osa_serial": serial_no,
+        "_osa_serial": ledger_serial or serial_no,
     }
     if clear_sold:
         meta["_osa_sold_at"] = ""
@@ -2316,6 +2318,7 @@ def serial_to_product_payload(
     payload = build_serial_product_payload(
         item_code=serial.item_code,
         serial_no=serial_no,
+        ledger_serial=ledger_serial(serial_no),
         item_name=product_name,
         description=description,
         sell_price=float(sell_price or 0),

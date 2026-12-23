@@ -210,7 +210,15 @@ class SerialCorrection(SettingsSandbox, FrappeTestCase):
 		self.assertEqual((args[0], args[1]), (fb, other))
 		self.assertEqual((kwargs.get("new_key"), kwargs.get("old_key")), (key, serial))
 
-	def test_a_tagged_gun_with_a_listing_is_delisted_not_repushed(self):
+	def test_a_tagged_gun_with_a_listing_is_repushed(self):
+		serial, _acq, _fb = self._make_gun("TGA", woo_product_id="5556")
+		other, _a2, _f2 = self._make_gun("TGB")
+		with patch(_FB_FROM_SETTINGS, return_value=MagicMock()), patch("frappe.enqueue") as enq:
+			res = correct_serial(serial, other, "two guns, one serial")
+		push = [c for c in enq.call_args_list if c.args and "push_serial_task" in str(c.args[0])]
+		self.assertEqual(push[0].kwargs.get("serial_no"), res["new_serial"])
+
+	def test_a_tagged_gun_whose_key_is_too_long_is_delisted(self):
 		tag = self._testMethodName
 		serial, _acq, _fb = self._make_gun(tag, woo_product_id="5555")
 		other, _a2, _f2 = self._make_gun(tag + "B")
