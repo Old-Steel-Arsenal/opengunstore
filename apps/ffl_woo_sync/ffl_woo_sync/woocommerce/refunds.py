@@ -45,6 +45,7 @@ from frappe.utils import flt, now_datetime
 
 # _TOTAL_TOLERANCE: the amended SI must also mirror the Woo net to the cent.
 from ffl_woo_sync.woocommerce.revenue import _TOTAL_TOLERANCE, _ensure_paid
+from ffl_core.serials import ledger_serial_text
 from ffl_core.utils import guest_job_elevated, split_serials
 
 
@@ -490,7 +491,7 @@ def apply_refund_discount(si, order_doc) -> None:
 	for row in remove:
 		si.remarks = (si.remarks or "") + _(
 			" Refunded on WooCommerce, taken off this invoice: {0}{1}.").format(
-			row.item_code, f" ({', '.join(split_serials(row.serial_no))})" if row.serial_no else "")
+			row.item_code, f" ({ledger_serial_text(row.serial_no)})" if row.serial_no else "")
 		si.remove(row)
 	if remove:
 		for idx, row in enumerate(si.items, start=1):

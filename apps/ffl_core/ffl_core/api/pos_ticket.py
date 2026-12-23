@@ -20,6 +20,7 @@ from frappe.utils import flt
 
 from ffl_core import price_approval
 from ffl_core.membership_benefits import TRUSTED_MEMBERS
+from ffl_core.open_price import hold_open_prices
 from ffl_core.pos_draft import open_shift, profile_defaults
 from ffl_core.roles import COUNTER_ROLES
 from ffl_core.setup.member_benefits import BENEFICIARY_FIELD, BENEFIT_FIELD, GUEST_FIELD
@@ -188,6 +189,7 @@ def _open(customer: str, items, company: str | None, *, trusted: bool = False,
 		# The caller's typed rates: judged like a register save, under the token when one came.
 		price_approval.attach(inv)
 		inv.set(price_approval.TOKEN_FIELD, (approval_token or "").strip() or None)
+	hold_open_prices(inv)
 	inv.set_missing_values()
 	# A rate under the list price goes in as its discount off it (ERPNext keeps a bare typed rate
 	# but shows it as 0% off, and prices a bare $0 at the list price); others go in as sent.

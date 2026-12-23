@@ -75,6 +75,36 @@ ffl.tradeInModelFill = function (item) {
 	return ffl.TRADE_IN_MODEL_FIELDS.filter((f) => item && item[f]).map((f) => [f, item[f]]);
 };
 
+// Ticking "No serial number" asks once (serials.mint_no_serial_keys refuses without it): resolves true on Yes.
+ffl.confirmNoSerial = () => new Promise((resolve) => frappe.confirm(
+	`${__('Made without a serial number, before 1968?')}<br>${__('Not removed, altered or homemade.')}`,
+	() => resolve(true), () => resolve(false)));
+
+// The typed serials that are a "no serial" word plus a short number, "NSN0" (serials.looks_made_up).
+ffl.madeUpSerials = (serials, words) => {
+	const norm = (t) => String(t || '').replace(/\./g, '').toLowerCase().split(/\s+/).filter(Boolean).join(' ');
+	const known = new Set(words || []);
+	return (serials || []).filter((s) => {
+		const word = String(s).trim().replace(/[\W_]*\d{0,4}[\W_]*$/, '');
+		return word && !known.has(norm(s)) && known.has(norm(word));
+	});
+};
+
+// Asks once about such serials: resolves to the ones to confirm (none to ask: []), or null on No.
+ffl.confirmTypedSerials = (serials) => new Promise((resolve) => {
+	const odd = ffl.madeUpSerials(serials, frappe.boot.ffl_no_serial_words);
+	if (!odd.length) { resolve([]); return; }
+	frappe.confirm(`${__('Is {0} stamped on the gun?', [odd.map((s) => `<b>${frappe.utils.escape_html(s)}</b>`).join(', ')])}<br>${
+		__('If the gun has no serial, tick No serial number.')}`, () => resolve(odd), () => resolve(null));
+});
+
+// The names the POS gave guns received without a serial number, to write on their tags.
+ffl.showNoSerialNames = (names) => {
+	if (!(names || []).length) return;
+	frappe.msgprint({ title: __('Tag the gun'), indicator: 'blue',
+		message: names.map((n) => `<b>${frappe.utils.escape_html(n)}</b>`).join('<br>') });
+};
+
 ffl.FirearmItemPicker = class FirearmItemPicker {
 	constructor(opts) {
 		this.$input = opts.$input;
@@ -1195,7 +1225,15 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 						</div>`,
 				},
 				{
-					label: __('Serial Number'), fieldname: 'serial_no', fieldtype: 'Data', depends_on: GUN, mandatory_depends_on: GUN,
+					label: __('Serial Number'), fieldname: 'serial_no', fieldtype: 'Data',
+					depends_on: 'eval:doc.has_firearm && !doc.no_serial', mandatory_depends_on: 'eval:doc.has_firearm && !doc.no_serial',
+				},
+				{
+					label: __('No serial number'), fieldname: 'no_serial', fieldtype: 'Check', depends_on: GUN,
+					change: () => {
+						if (!dialog.get_value('no_serial')) return;
+						ffl.confirmNoSerial().then((yes) => dialog.set_value(yes ? 'serial_no' : 'no_serial', yes ? '' : 0));
+					},
 				},
 				{
 					label: __('Manufacturer'), fieldname: 'manufacturer', fieldtype: 'Data', depends_on: GUN, mandatory_depends_on: GUN,
@@ -1301,7 +1339,7 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 				},
 			],
 			primary_action_label: __('Submit Trade-in'),
-			primary_action(values) {
+			async primary_action(values) {
 				// The credit line lands in the live cart, and the cart refuses
 				// items without a customer — fail BEFORE the intake so we never
 				// strand a recorded gun with an unapplied credit.
@@ -1315,12 +1353,21 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 				}
 				const accessories = (values.accessories || []).filter((r) => r.item_code)
 					.map((r) => ({ item_code: r.item_code, qty: r.qty, rate: r.rate }));
+				const noSerial = values.has_firearm && values.no_serial ? 1 : 0;
+				const confirmed = await ffl.confirmTypedSerials(values.has_firearm && !noSerial ? [values.serial_no] : []);
+				if (!confirmed) return;
 				frappe.call({
 					method: 'ffl_core.api.trade_in.create_trade_in_intake',
 					args: { payload: JSON.stringify({
 						...values, accessories, has_firearm: values.has_firearm ? 1 : 0,
 						crm_deal: (prefill && prefill.deal) || '',
 						is_antique: values.has_firearm && values.is_antique ? 1 : 0,
+						serial_no: noSerial ? '' : values.serial_no,
+						no_serial: noSerial, no_serial_confirmed: noSerial, confirmed_serials: confirmed,
+						// Without a number, a re-run finds the gun by its facts: what this cart already holds is another gun.
+						cart_trade_ins: noSerial ? ((window.cur_pos && window.cur_pos.frm && window.cur_pos.frm.doc.items) || [])
+							.map((i) => i.ffl_trade_in_acquisition || i.ffl_trade_in_stock_entry).filter(Boolean) : [],
+						cart_invoice: (window.cur_pos && window.cur_pos.frm && window.cur_pos.frm.doc.name) || '',
 						item_code: values.has_firearm ? selectedItemCode : '',
 					}) },
 					freeze: true,
@@ -1328,6 +1375,7 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 					async callback(r) {
 						if (!(r.message && r.message.ok)) return;
 						dialog.hide();
+						ffl.showNoSerialNames(r.message.no_serial);
 						const credits = r.message.credits || [];
 						if (!credits.length) {
 							frappe.show_alert({
@@ -5773,6 +5821,7 @@ frappe.provide('frappe.ui.form');
 		const orig = C.prototype.on_cart_update;
 		C.prototype.on_cart_update = async function (args) {
 			let perGunNewItem = false;
+			let typedPrice = 0;
 			try {
 				const it = args && args.item;
 				if (it && it.item_code && $.isEmptyObject(this.get_item_from_frm(it))) {
@@ -5782,11 +5831,21 @@ frappe.provide('frappe.ui.form');
 						if (it.rate == undefined || flt(it.rate) == 0) {
 							it.rate = s.min > 0 ? s.min : 0.01;
 						}
+					} else if (ffl.posOpenPrice.mayAsk(it, this.frm.doc, this.settings)) {
+						// A service with no price: the clerk types it (pos_open_price.js).
+						const answer = await ffl.posOpenPrice.ask(it, this.frm.doc);
+						if (answer === null) return {};
+						if (answer) typedPrice = it.rate = answer;
 					}
 				}
 			} catch (e) { /* fall through — the native alert is the worst case */ }
 			const row = await orig.call(this, args);
 			try {
+				if (typedPrice && row && row.name) {
+					// ERPNext prices the new line from the item, which has no price: back to 0.
+					await frappe.model.set_value(row.doctype, row.name, 'rate', typedPrice);
+					this.update_cart_html(row);
+				}
 				if (perGunNewItem && row && row.name) {
 					if (row.serial_no) {
 						await frappe.model.set_value(row.doctype, row.name, 'serial_no', '');

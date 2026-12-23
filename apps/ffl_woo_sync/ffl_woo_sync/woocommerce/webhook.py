@@ -55,6 +55,7 @@ from ffl_core.reservations import (
 	lock_item_reservations,
 	notify_channel_commitments_changed,
 )
+from ffl_core.serials import ledger_serials, match_typed_serial, same_serial
 from ffl_core.warehouses import custody_warehouse_names
 
 from ffl_woo_sync.woocommerce import preorder
@@ -1179,6 +1180,11 @@ def _serial_identity_problem(serial_no: str, sn: dict | None, item_code: str, *,
 	return "", ""
 
 
+def _several_guns_reason(typed: str, names: list[str]) -> str:
+	return (f"{len(names)} in-stock guns carry serial {typed!r} ({', '.join(names)}). "
+		"Pick the gun on the order in the POS.")
+
+
 def _serial_unavailable_reason(serial_no: str, item_code: str) -> str:
 	"""Return '' when ``serial_no`` is an Active, item-matching Serial No that is
 	free to reserve, else a human-readable reason. Thin wrapper over
@@ -1560,7 +1566,16 @@ def _process_lines(order_doc, line_items: list) -> list[str]:
 				continue
 
 			if field_serial:
-				reason, blocked_by = _serial_availability(field_serial, item_code)
+				several = []
+				# The SKU names the gun itself, and so does that gun's bound-book serial; any other text is a
+				# serial somebody typed.
+				if serial_from_sku and same_serial(field_serial, ledger_serials([serial_from_sku])[serial_from_sku]):
+					field_serial = serial_from_sku
+				if field_serial != serial_from_sku:
+					match, several = match_typed_serial(field_serial, item_code)
+					field_serial = match or field_serial
+				reason, blocked_by = (_several_guns_reason(field_serial, several), "") if several \
+					else _serial_availability(field_serial, item_code)
 				# Staff typed this serial before the webhook landed, so it is the
 				# same physical fact the order.updated path honours: if the ONLY
 				# thing in the way is another order's PLACEHOLDER, move it —
@@ -2104,7 +2119,7 @@ def _held_elsewhere_reason(serial_no: str, held: dict) -> str:
 	)
 
 
-def _apply_dealer_serial(order_doc, serial_row, dealer_serial: str) -> bool:
+def _apply_dealer_serial(order_doc, serial_row, dealer_serial: str, *, exact: bool = False) -> bool:
 	"""Pin a dealer-entered serial onto a Woo Online Order Serial row, overriding
 	any placeholder held for stock or any prior confirmed serial. Validates the
 	serial is a real, in-stock ``Serial No`` for the row's item; on failure it
@@ -2133,6 +2148,19 @@ def _apply_dealer_serial(order_doc, serial_row, dealer_serial: str) -> bool:
 	# 2/2). One mutex per Item, always first, gives every such transaction the
 	# same lock order.
 	_lock_item_reservations(item_code)
+
+	# The bound-book serial of the gun already on the unit means that gun; any other typed serial must name one gun.
+	# ``exact``: the POS picker's own Serial No name, not typed text.
+	if exact:
+		pass
+	elif current and same_serial(dealer_serial, ledger_serials([current])[current]):
+		dealer_serial = current
+	elif dealer_serial.casefold() != current.casefold():
+		match, several = match_typed_serial(dealer_serial, item_code)
+		if several:
+			return _reject_serial_row(order_doc, serial_row, _several_guns_reason(dealer_serial, several),
+				title=f"Woo webhook: dealer serial {dealer_serial!r} names several guns")
+		dealer_serial = match
 
 	# Row-locked, mirroring _pick_oldest_unreserved_serial and
 	# _serial_unavailable_reason: read-then-reserve without the lock lets a

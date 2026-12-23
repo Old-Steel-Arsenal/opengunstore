@@ -25,19 +25,24 @@ from __future__ import annotations
 import frappe
 from frappe import _
 
+from ffl_core.serials import same_serial
+
 
 def execute(filters=None):
 	filters = frappe._dict(filters or {})
-	return _columns(), _rows(filters)
+	rows = _rows(filters)
+	return _columns(tagged=any(not same_serial(r.serial, r.ledger_serial or r.serial) for r in rows)), rows
 
 
-def _columns():
+def _columns(tagged: bool = False):
 	return [
 		{"fieldname": "creation", "label": _("Asserted On"), "fieldtype": "Datetime", "width": 165},
 		{"fieldname": "name", "label": _("Disposition"), "fieldtype": "Link",
 			"options": "FFL Disposition", "width": 160},
 		{"fieldname": "serial", "label": _("Serial"), "fieldtype": "Link",
 			"options": "Serial No", "width": 130},
+		*([{"fieldname": "ledger_serial", "label": _("Bound Book Serial"), "fieldtype": "Data", "width": 130}]
+			if tagged else []),
 		{"fieldname": "disposition_type", "label": _("Type"), "fieldtype": "Data", "width": 110},
 		{"fieldname": "invoice", "label": _("Invoice"), "fieldtype": "Data", "width": 170},
 		{"fieldname": "override_by", "label": _("Asserted By"), "fieldtype": "Link",
@@ -54,7 +59,7 @@ def _rows(filters):
 	rows = frappe.get_all(
 		"FFL Disposition",
 		filters=conditions,
-		fields=["creation", "name", "serial", "disposition_type",
+		fields=["creation", "name", "serial", "ledger_serial", "disposition_type",
 			"linked_pos_invoice", "sales_invoice",
 			"override_by", "override_reason", "fastbound_id"],
 		order_by="creation desc",

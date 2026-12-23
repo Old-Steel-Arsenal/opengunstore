@@ -21,7 +21,7 @@ is one location, so this is refused for it.
 
 **Returns:** {zone, positions, added}.
 
-<sub>`apps/ffl_core/ffl_core/api/storage.py:492`</sub>
+<sub>`apps/ffl_core/ffl_core/api/storage.py:496`</sub>
 
 ## `confirm_taken`
 
@@ -42,7 +42,7 @@ came from. They leave that location; stock and the books are untouched.
 
 **Returns:** {ok: True, move, over}, where ``over`` is how many are still to confirm.
 
-<sub>`apps/ffl_core/ffl_core/api/storage.py:415`</sub>
+<sub>`apps/ffl_core/ffl_core/api/storage.py:419`</sub>
 
 ## `create_floor_plan`
 
@@ -61,7 +61,7 @@ Start an empty floor plan for one room or floor of the store.
 
 **Returns:** {plan, modified}.
 
-<sub>`apps/ffl_core/ffl_core/api/storage.py:561`</sub>
+<sub>`apps/ffl_core/ffl_core/api/storage.py:565`</sub>
 
 ## `create_zone`
 
@@ -85,7 +85,7 @@ firearms and everything else); create one zone per rack, case or safe.
 
 **Returns:** {zone, positions}.
 
-<sub>`apps/ffl_core/ffl_core/api/storage.py:448`</sub>
+<sub>`apps/ffl_core/ffl_core/api/storage.py:452`</sub>
 
 ## `delete_floor_plan`
 
@@ -102,7 +102,7 @@ Delete a floor plan. Its zones stay as they are, just on no plan.
 
 **Returns:** {plan}.
 
-<sub>`apps/ffl_core/ffl_core/api/storage.py:607`</sub>
+<sub>`apps/ffl_core/ffl_core/api/storage.py:611`</sub>
 
 ## `delete_zone`
 
@@ -121,7 +121,7 @@ it must be moved out first.
 
 **Returns:** {zone, removed}.
 
-<sub>`apps/ffl_core/ffl_core/api/storage.py:524`</sub>
+<sub>`apps/ffl_core/ffl_core/api/storage.py:528`</sub>
 
 ## `get_location`
 
@@ -264,7 +264,7 @@ zone keeps at least one -- delete the zone to remove them all.
 
 **Returns:** {zone, positions, removed}.
 
-<sub>`apps/ffl_core/ffl_core/api/storage.py:508`</sub>
+<sub>`apps/ffl_core/ffl_core/api/storage.py:512`</sub>
 
 ## `save_floor_plan`
 
@@ -288,7 +288,7 @@ shape on it. Refused if someone else saved the plan after ``modified``.
 
 **Returns:** {plan, modified, shapes, dropped}. ``dropped`` lists zones left out because they were deleted meanwhile.
 
-<sub>`apps/ffl_core/ffl_core/api/storage.py:579`</sub>
+<sub>`apps/ffl_core/ffl_core/api/storage.py:583`</sub>
 
 ## `scan_move`
 
@@ -333,7 +333,7 @@ disabled place takes nothing new. Disabling needs it to be empty.
 
 **Returns:** {disabled, locations}.
 
-<sub>`apps/ffl_core/ffl_core/api/storage.py:540`</sub>
+<sub>`apps/ffl_core/ffl_core/api/storage.py:544`</sub>
 
 ## `set_zone_layout`
 
@@ -353,7 +353,7 @@ its name and what is in it.
 
 **Returns:** {zone, sides, numbering}.
 
-<sub>`apps/ffl_core/ffl_core/api/storage.py:473`</sub>
+<sub>`apps/ffl_core/ffl_core/api/storage.py:477`</sub>
 
 ## `stock_locations`
 
@@ -391,4 +391,4 @@ where that move left them.
 
 **Returns:** {ok: True, message} or {ok: False, message} when it can no longer be undone.
 
-<sub>`apps/ffl_core/ffl_core/api/storage.py:371`</sub>
+<sub>`apps/ffl_core/ffl_core/api/storage.py:375`</sub>

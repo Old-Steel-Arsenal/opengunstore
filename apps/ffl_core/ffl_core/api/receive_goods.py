@@ -30,7 +30,7 @@ import frappe
 from frappe import _
 from frappe.utils import cint, flt, now_datetime
 
-from ffl_core import cash_drawer, storage
+from ffl_core import cash_drawer, serials as gun_serials, storage
 from ffl_core.api._helpers import coerce_payload
 from ffl_core.roles import COUNTER_ROLES, STOCK_ROLES
 from ffl_core.firearm import (
@@ -156,6 +156,14 @@ def create_receive(payload, before_push=None) -> dict:
 			]
 		}
 
+	A firearm made without a serial number: ``no_serial_qty`` is how many of the line's guns
+	have none (``serials`` lists the others; together they equal ``qty``), and
+	``no_serial_confirmed`` must be 1, the receiver's statement that they were made that way
+	before 1968: not removed, not altered, not homemade. The POS names each gun itself and the
+	bound book records NSN. Never put NSN, NONE or a made-up label in ``serials``. A serial
+	that is a "no serial" word plus a short number (NSN0, NONE-2) is refused until the line's
+	``confirmed_serials`` lists it: the receiver read exactly that off the gun.
+
 	Any line may carry ``storage_location`` (a Storage Location name): where the
 	units are put in the store. A firearm line with several serials fills that slot and
 	the next free ones in the same zone; ``serial_locations`` ({serial: location})
@@ -201,6 +209,7 @@ def create_receive(payload, before_push=None) -> dict:
 
 	Returns:
 	    {ok: True, name: <Purchase Receipt>, total: <grand total>,
+	    no_serial: [the POS's own names for the guns received without a serial number],
 	    seller_payment: {entry, journal_entry, amount, method, reference,
 	    excluded} or None when nobody was paid here}.
 
@@ -211,13 +220,17 @@ def create_receive(payload, before_push=None) -> dict:
 	    Stock Manager / System Manager.
 	"""
 	frappe.only_for(STOCK_ROLES)
+	payload = coerce_payload(payload)
+	for line in payload.get("items") or []:
+		gun_serials.refuse_made_up_serials(line.get("serials") or [], line.get("confirmed_serials"))
 	return _create_receive(payload, before_push)
 
 
-def _create_receive(payload, before_push=None) -> dict:
+def _create_receive(payload, before_push=None, no_serial_guns=()) -> dict:
 	"""Gate-free body of create_receive, for the one internal caller that has its own gate: the POS Trade-in's
 	pay-now buy (api/trade_in._buy_now, a counter job). The receipt, its payout and the bound-book push all run
-	with ignore_permissions; nothing below reads the caller's role."""
+	with ignore_permissions; nothing below reads the caller's role. ``no_serial_guns``: (key, item) pairs that
+	caller already minted for guns made without a serial number and lists in ``serials`` itself."""
 	payload = coerce_payload(payload)
 
 	# Acquisition source: "FFL Dealer" (purchase from a licensed dealer — FFL
@@ -341,6 +354,7 @@ def _create_receive(payload, before_push=None) -> dict:
 	posting_time = payload.get("posting_time")
 
 	pr_items = []
+	no_serial_guns = list(no_serial_guns)  # (key, item) of the guns the POS names itself
 	placements: list[dict] = []  # where each received unit goes (ffl_core.storage)
 	firearm_writes: list[tuple[str, dict, list[str], int]] = []
 	# Per-SKU retail prices to stamp onto Item.standard_rate (non-firearm + uniform
@@ -382,6 +396,15 @@ def _create_receive(payload, before_push=None) -> dict:
 				line, idx, item_code, serials_hint=line.get("serials"),
 				is_consignment_receipt=is_consignment_receipt)
 		serials = [s.strip() for s in (line.get("serials") or []) if s and s.strip()]
+		no_serial_qty = cint(line.get("no_serial_qty"))
+		if no_serial_qty:
+			if not (is_fa and meta.has_serial_no) or no_serial_qty < 0 or len(serials) + no_serial_qty != qty:
+				frappe.throw(_("Row #{0}: {1} serial number(s) and {2} gun(s) without one do not make {3} firearm(s) of {4}.")
+					.format(idx, len(serials), no_serial_qty, frappe.format(qty, "Float"), item_code))
+			minted = gun_serials.mint_no_serial_keys(no_serial_qty,
+				confirmed=line.get("no_serial_confirmed"), year_made=line.get("year_made"))
+			no_serial_guns.extend((key, item_code) for key in minted)
+			serials += minted
 		if not is_custody:
 			placements.extend(storage.plan_placements(
 				item_code=item_code, qty=qty, serials=serials,
@@ -620,6 +643,8 @@ def _create_receive(payload, before_push=None) -> dict:
 			# rows its register shifts touch, so taking them in the same order here means the two can never deadlock.
 			# A drawer kept busy refuses within _DRAWER_LOCK_WAIT seconds, before anything is written.
 			cash_drawer.lock_drawer(frappe.db.get_value("Warehouse", warehouse, "company"), wait=_DRAWER_LOCK_WAIT)
+		for key, gun_item in no_serial_guns:
+			gun_serials.register_no_serial_gun(key, gun_item, frappe.db.get_value("Warehouse", warehouse, "company"))
 		pr.insert()
 		notices = len(frappe.local.message_log or [])
 		pr.submit()
@@ -732,6 +757,7 @@ def _create_receive(payload, before_push=None) -> dict:
 		"name": pr.name,
 		"total": float(pr.grand_total or pr.total or 0),
 		"seller_payment": seller_payment,
+		"no_serial": [key for key, _item in no_serial_guns],
 	}
 
 

@@ -15,6 +15,7 @@ from frappe.utils import flt, fmt_money
 
 from ffl_core import pricing
 from ffl_core.crm import reply_draft
+from ffl_core.serials import is_tagged
 
 OPTION_LIMIT = 15
 OTHER_UNITS = 3
@@ -54,7 +55,7 @@ def options(doctype: str, name: str) -> dict:
 		seen.add(key)
 		money = _money(price)
 		if serial:
-			label = f"{item.item_name or item.name} · {serial[-4:]} — {money}"
+			label = f"{item.item_name or item.name} · {serial if is_tagged(serial) else serial[-4:]} — {money}"
 		elif _per_gun(item):
 			label = f"{item.item_name or item.name} — " + _("from {0}").format(money)
 		else:

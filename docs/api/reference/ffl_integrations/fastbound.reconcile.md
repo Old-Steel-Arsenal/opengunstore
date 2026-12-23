@@ -45,7 +45,7 @@ and the Dashboard lists it until it lands; a comment records who cleared it.
 
 **Returns:** {ok: True, doctype, name}.
 
-<sub>`apps/ffl_integrations/ffl_integrations/fastbound/reconcile.py:414`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/fastbound/reconcile.py:415`</sub>
 
 ## `compute_serial_fb_diff`
 
@@ -85,7 +85,7 @@ previous sync error are kept as a comment.
 
 **Returns:** {ok: True, doctype, name}.
 
-<sub>`apps/ffl_integrations/ffl_integrations/fastbound/reconcile.py:355`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/fastbound/reconcile.py:356`</sub>
 
 ## `match_serial_to_fastbound`
 
@@ -138,7 +138,7 @@ the way a successful push would.
 
 **Returns:** {ok: True, fastbound_id, fb_item_id, fb_item_number, serial_repointed}.
 
-<sub>`apps/ffl_integrations/ffl_integrations/fastbound/reconcile.py:443`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/fastbound/reconcile.py:444`</sub>
 
 ## `retry_disposition_push`
 
@@ -181,7 +181,7 @@ waiting, and the default four attempts with back-off can hold the desk for
 
 **Permissions:** Inventory roles (same gate as :func:`reconcile_record_to_fastbound`).
 
-<sub>`apps/ffl_integrations/ffl_integrations/fastbound/reconcile.py:543`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/fastbound/reconcile.py:548`</sub>
 
 ## `scan_in_stock_fb_diffs`
 
@@ -197,4 +197,4 @@ Scans every in-stock firearm with a fastbound_item_id. The result
 
 **Returns:** {"ok": True, "started": True} — the scan itself is asynchronous.
 
-<sub>`apps/ffl_integrations/ffl_integrations/fastbound/reconcile.py:309`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/fastbound/reconcile.py:310`</sub>

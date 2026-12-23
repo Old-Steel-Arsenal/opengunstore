@@ -26,6 +26,7 @@ from frappe.utils import cint, flt, formatdate, now_datetime
 
 from ffl_core.ffl_core.doctype.inventory_count_entry.inventory_count_entry import serial_key
 from ffl_core.roles import COUNT_ROLES, STOCK_ROLES
+from ffl_core.serials import match_typed_serial
 from ffl_core.utils import commit
 from ffl_core.warehouses import (
 	consignment_warehouse_names,
@@ -234,7 +235,13 @@ def cancel_count(count: str) -> dict:
 # Endpoints: scanning
 # --------------------------------------------------------------------------- #
 
-def _find_serial(code: str) -> frappe._dict | None:
+def _find_serial(code: str, *, typed: bool = False) -> frappe._dict | None:
+	"""The Serial No of that name. ``typed``: a scan or typed text, which may be a bound-book serial (a gun with no
+	serial, or sharing one, has another name): one gun in stock carrying it is it, several raise."""
+	if typed:
+		code, several = match_typed_serial(code, None)
+		if several:
+			frappe.throw(_("Several guns carry this serial: {0}. Use the name on the gun's tag.").format(", ".join(several)))
 	# Serial No names compare case-insensitively (the column collation), so a label
 	# scanned in lower case still lands on the real record; the real name comes back.
 	rows = frappe.db.sql(
@@ -408,7 +415,11 @@ def scan(count: str, code: str, warehouse: str | None = None) -> dict:
 	if not code:
 		return {"result": "error", "message": _("Nothing was scanned.")}
 	scope = _scope(row)
-	serial = _find_serial(code)
+	try:
+		serial = _find_serial(code, typed=True)
+	except frappe.ValidationError as exc:
+		frappe.clear_messages()
+		return {"result": "error", "message": str(exc)}
 	if serial:
 		return _scan_serial(row, scope, serial)
 	item_code = _find_item_by_upc(code)

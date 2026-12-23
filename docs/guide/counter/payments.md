@@ -132,7 +132,7 @@ Before you start, the customer must be a named customer, not the walk-in custome
 
 A green **Card saved for later charges** confirms it. **Card charged but not saved** says why the card could not be kept. The money still counts on the sale.
 
-The customer's cards are listed under **Saved cards** below **Agreements** on the customer. A card saved here is not used for membership renewals. See [Memberships](memberships.md).
+The customer's cards are listed under **Saved cards** below **Agreements** on the customer. A card saved here is not used for membership renewals. See [Memberships](../memberships/index.md).
 
 Charging a saved card later, and removing one, are manager jobs. See [Card voids and refunds](../manager/card-refunds.md#charge-a-saved-card).
 

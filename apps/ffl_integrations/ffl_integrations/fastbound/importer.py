@@ -362,6 +362,7 @@ def _upsert_one(fb_item: dict[str, Any], *, aggregate_by: str = AGGREGATE_AUTO,
 	if not fb_id:
 		raise ValueError("FastBound item is missing 'id'")
 
+	_link_our_no_serial_gun(fb_item, fb_id)
 	# Already imported? Re-sync it instead of skipping — FastBound is authoritative,
 	# so a later correction (maker/importer, serial typo, model/caliber) must reach POS.
 	# A gun pushed FROM the POS carries the item id on its Serial No only (its
@@ -373,6 +374,18 @@ def _upsert_one(fb_item: dict[str, Any], *, aggregate_by: str = AGGREGATE_AUTO,
 	_create_from_scratch(fb_item, aggregate_by=aggregate_by, warehouse=warehouse, force_tag=force_tag,
 		opening=opening, stats=stats)
 	return "created"
+
+
+def _link_our_no_serial_gun(fb_item: dict[str, Any], fb_id: str) -> None:
+	"""A no-serial gun the POS pushed whose answer was lost has no FastBound id yet: the externalId names it.
+	Link it, so the import re-syncs the gun instead of stocking it a second time."""
+	key = str(fb_item.get("externalId") or "").strip()
+	if not key or not _serials.is_placeholder(_ledger_text(fb_item)) or _already_imported(fb_id):
+		return
+	sn = frappe.db.get_value("Serial No", key, ["name", "no_serial", "fastbound_item_id"], as_dict=True)
+	if sn and sn.no_serial and not sn.fastbound_item_id:
+		frappe.db.set_value("Serial No", sn.name, {"fastbound_item_id": fb_id,
+			"fastbound_item_number": fb_item.get("itemNumber")}, update_modified=False)
 
 
 def _create_from_scratch(fb_item: dict[str, Any], *, aggregate_by: str,
@@ -399,6 +412,15 @@ def _key_for_new_gun(fb_item: dict[str, Any], *, force_tag: bool) -> str:
 	sold gun of that name coming back is a reacquisition of the same Serial No, as
 	before."""
 	ledger = _ledger_text(fb_item)
+	if _serials.is_placeholder(ledger):
+		unlinked = frappe.db.get_value("Serial No", {"no_serial": 1, "status": "Active",
+			"fastbound_item_id": ("is", "not set"), "manufacturer": fb_item.get("manufacturer") or "",
+			"model_name": fb_item.get("model") or ""}, "name")
+		if unlinked:
+			raise FastBoundError(
+				f"FastBound item #{fb_item.get('itemNumber')} has no serial number, and the POS holds {unlinked} of the "
+				f"same make and model that is not linked to FastBound. If they are the same gun, link them with "
+				f"Reconcile to FastBound, then import again.")
 	if not force_tag and ledger and not _serials.is_placeholder(ledger):
 		status = frappe.db.get_value("Serial No", ledger, "status")
 		if status == "Active":

@@ -29,6 +29,7 @@ import frappe
 
 from ffl_core.firearm import PISTOL, REVOLVER, current_price, effective_serial_price
 from ffl_core.images import ordered_gallery_paths
+from ffl_core.serials import ledger_serial
 from ffl_core.utils import single_flags
 
 SETTINGS_DOCTYPE = "GunBroker Settings"
@@ -788,7 +789,7 @@ def build_listing_payload(serial_no: str, *, settings=None, context: dict | None
 		# recommends it as the key for inventory sync — so everything that has to
 		# find "the listing for this gun" later matches on this string.
 		"SKU": listing_sku(serial.get("item_code"), serial_no),
-		"SerialNumber": serial_no,
+		"SerialNumber": ledger_serial(serial_no),
 	}
 	if not payload["UseDefaultExcludeStates"] and settings.get("exclude_states"):
 		payload["ExcludeStates"] = settings.get("exclude_states")

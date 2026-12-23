@@ -177,6 +177,8 @@ extend_bootinfo = [
 	"ffl_core.price_approval.extend_bootinfo",
 	# The US state codes for the address forms' State dropdowns (interstate_tax.US_STATES).
 	"ffl_core.compliance.interstate_tax.extend_bootinfo",
+	# The "no serial number" spellings the receiving screens ask about (serials.looks_made_up).
+	"ffl_core.serials.extend_bootinfo",
 	# Whether any plan has a member benefit: the cart's live preview stays quiet without one
 	# (membership_benefits.py).
 	"ffl_core.membership_benefits.extend_bootinfo",
@@ -241,6 +243,8 @@ app_include_js = [
 	# A lowered price asks a manager (PIN + reason) before the save: POS, the three forms, Create
 	# Order (price_approval.py). Needs staff_switch.js above (authMode / serverMessage / post).
 	_hashed("js/price_approval.js"),
+	# The register asks for the price of a service that has none (open_price.py).
+	_hashed("js/pos_open_price.js"),
 	# "Gun held for a deal" at the register and on Create Order (crm/holds.py); posts through staff_switch.js.
 	_hashed("js/deal_hold.js"),
 	# Member prices shown on the cart as lines are added or the customer changes; the server's save
@@ -385,11 +389,14 @@ doc_events = {
 	},
 	# A trade-in taken as credit for a CRM sell request is booked at checkout: the deal is won then
 	# (ffl_core.crm.sell_requests).
-	"FFL Acquisition": {"on_submit": ["ffl_core.crm.sell_requests.acquisition_submitted"]},
+	"FFL Acquisition": {"on_submit": ["ffl_core.crm.sell_requests.acquisition_submitted"],
+		"before_print": "ffl_core.serials.print_ledger_serials"},
+	"Form 4473 Log": {"before_print": "ffl_core.serials.print_ledger_serials"},
 	# A new staff account lands on the POS, not on the /apps picker CRM's own app brings (ffl_core.crm).
 	"User": {"validate": "ffl_core.crm.staff_default_app"},
 	"Quotation": {
-		"before_validate": "ffl_core.crm.quotation.default_sales_taxes",
+		"before_validate": ["ffl_core.crm.quotation.default_sales_taxes",
+			"ffl_core.open_price.hold_open_prices"],
 		"before_submit": "ffl_core.crm.quotation.refuse_submit",
 	},
 	# CRM's lead switch becomes ours; a staff mailbox answers with the team's Reply-To (ffl_core.crm.team).
@@ -438,6 +445,7 @@ doc_events = {
 		],
 	},
 	"Sales Invoice": {
+		"before_print": "ffl_core.serials.print_ledger_serials",
 		# The timeline comment of a price approval the save recorded (price_approval.py).
 		"on_update": "ffl_core.price_approval.post_approval_comment",
 		# Units a web order is waiting on are not the counter's to sell (a counter
@@ -465,6 +473,8 @@ doc_events = {
 		# the Item doc_events above for the same "before core mangles the
 		# field" pattern (sync_upc_barcode / before_validate).
 		"before_validate": [
+			# A service with no price keeps none after a sale (open_price.py).
+			"ffl_core.open_price.hold_open_prices",
 			# No Desk credit note against a merged invoice holding a negative trade-in
 			# ticket (compliance/trade_in_settlement): first, before core totals it.
 			"ffl_core.compliance.trade_in_settlement.refuse_desk_return_of_negative_ticket",
@@ -490,9 +500,6 @@ doc_events = {
 			"ffl_core.compliance.consignment.block_consignment_returns",
 			"ffl_core.compliance.zero_cost_sale_alert.warn_on_unpriced_firearm_sale",
 			"ffl_core.compliance.firearm.canonicalize_row_serials",
-			# A same-serial / no-serial gun is not sellable until receipts and 4473 records
-			# print its bound-book serial (serials.refuse_tagged_serial_sale; returns pass).
-			"ffl_core.serials.refuse_tagged_serial_sale",
 			# A gun held for a CRM deal goes to that deal's customer only (crm/holds.py; returns,
 			# merges and web / GunBroker mirrors pass). A manager's override ends the hold first.
 			"ffl_core.crm.holds.refuse_deal_held_serials",
@@ -600,6 +607,8 @@ doc_events = {
 	"Sales Order": {
 		# The timeline comment of a price approval the save recorded (price_approval.py).
 		"on_update": "ffl_core.price_approval.post_approval_comment",
+		# A service with no price keeps none after a sale (open_price.py).
+		"before_validate": "ffl_core.open_price.hold_open_prices",
 		# A new order's freight tax basis from FFL Settings.
 		"before_insert": "ffl_core.compliance.shipping_charge.stamp_shipping_tax_basis",
 		"validate": [
@@ -627,11 +636,9 @@ doc_events = {
 		],
 	},
 	"Delivery Note": {
+		"before_print": "ffl_core.serials.print_ledger_serials",
 		"validate": [
 			"ffl_core.compliance.firearm.canonicalize_row_serials",
-			# Same temporary gate as the invoices: a shipment's paperwork would print a
-			# same-serial / no-serial gun's internal key (serials.refuse_tagged_serial_sale).
-			"ffl_core.serials.refuse_tagged_serial_sale",
 			# Same as the invoices: a pre-order's gun and the pre-order itself go out on its pickup ticket (preorder.py).
 			"ffl_core.preorder.refuse_held_serials",
 			"ffl_core.preorder.refuse_billing_outside_handover",
@@ -663,6 +670,7 @@ doc_events = {
 		"on_update": "ffl_core.setup.locked_lines.on_price_list_update",
 	},
 	"POS Invoice": {
+		"before_print": "ffl_core.serials.print_ledger_serials",
 		# The timeline comment of a price approval the save recorded (price_approval.py).
 		"on_update": "ffl_core.price_approval.post_approval_comment",
 		# Same ordering reason as the Sales Invoice entry above.
@@ -671,6 +679,8 @@ doc_events = {
 			# not sell — first, so the hooks below and ERPNext's validate (pricing,
 			# totals, change amount) all see $0. Closed by assert_ticket_free.
 			"ffl_core.api.counter_pickup.keep_ticket_free",
+			# A service with no price keeps none after a sale (open_price.py).
+			"ffl_core.open_price.hold_open_prices",
 			# The register puts every line on its own warehouse at each save: a customer's
 			# gun in custody goes back to custody (custody.py).
 			"ffl_core.custody.keep_custody_lines_on_custody",
@@ -716,9 +726,6 @@ doc_events = {
 			"ffl_core.compliance.consignment.block_consignment_returns",
 			"ffl_core.compliance.zero_cost_sale_alert.warn_on_unpriced_firearm_sale",
 			"ffl_core.compliance.firearm.canonicalize_row_serials",
-			# A same-serial / no-serial gun is not sellable until receipts and 4473 records
-			# print its bound-book serial (serials.refuse_tagged_serial_sale; returns pass).
-			"ffl_core.serials.refuse_tagged_serial_sale",
 			# A gun held for a CRM deal goes to that deal's customer only (crm/holds.py; returns,
 			# merges and web / GunBroker mirrors pass). A manager's override ends the hold first.
 			"ffl_core.crm.holds.refuse_deal_held_serials",
@@ -889,6 +896,7 @@ doc_events = {
 	# apps in installation order; ffl_core runs first, so a stock failure
 	# here aborts the submit BEFORE any FastBound push is enqueued.
 	"FFL Disposition": {
+		"before_print": "ffl_core.serials.print_ledger_serials",
 		"on_submit": "ffl_core.compliance.disposition_stock.issue_stock_on_submit",
 		"on_cancel": "ffl_core.compliance.disposition_stock.restore_stock_on_cancel",
 	},
@@ -1033,6 +1041,8 @@ jinja = {
 		"ffl_core.store_identity.company_brand",
 		# Tax-inclusive shipping lines on the Sales Receipt.
 		"ffl_core.compliance.shipping_charge.inclusive_shipping_lines",
+		# The signed agreement PDF names the gun by its bound-book serial.
+		"ffl_core.serials.ledger_serial",
 	],
 }
 

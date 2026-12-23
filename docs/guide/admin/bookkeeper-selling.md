@@ -75,10 +75,9 @@ The payout is Cash, Zelle, Check or ACH with a reference, and a cash payout leav
 
 ## Membership refunds and invoices
 
-| Paid by | How it is refunded |
-|---|---|
-| Card | End it with **End it today**, then **Card refund** → **Refund**, type Return, on its Sales Invoice |
-| Anything else | A credit note made by hand |
+A manager who ends a paid membership today types a **Refund** amount, tax included. The system makes a credit note for that amount, dated today, and 0 makes none. The credit stays on the customer's account until the refund is paid out and recorded.
+
+The system does not work out the amount or charge a fee for leaving early. See [Change or cancel a membership](../memberships/change-or-cancel.md).
 
 A membership invoice cannot be cancelled from the invoice ("… is the invoice of membership …"). Cancel it from the Memberships panel.
 

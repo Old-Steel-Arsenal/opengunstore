@@ -32,7 +32,7 @@ class _ShipCase(_FulfillmentCase):
 			side_effect=lambda *a, **kw: self.writes.append(a))
 		real_get_value = frappe.db.get_value
 
-		def _get_value(doctype, name=None, fields=None, *a, **kw):  # noqa: ARG001
+		def _get_value(doctype, filters=None, fieldname="name", *a, **kw):
 			if doctype == fulfillment.ORDER_DOCTYPE:
 				return self.locked
 			if doctype == "ATF FFL Record":
@@ -40,8 +40,8 @@ class _ShipCase(_FulfillmentCase):
 					street="900 Dealer Row", street2=None, city="Austin", state="TX",
 					zip="78701", phone="512-555-0100")
 			if doctype == "Item":
-				return None if isinstance(fields, list) else "Colt Python"
-			return real_get_value(doctype, name, fields, *a, **kw)
+				return None if isinstance(fieldname, list) else "Colt Python"
+			return real_get_value(doctype, filters, fieldname, *a, **kw)
 
 		self._patch("frappe.db.get_value", side_effect=_get_value)
 		self.client = MagicMock()

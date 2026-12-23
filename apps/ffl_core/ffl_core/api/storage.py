@@ -279,7 +279,7 @@ def get_unassigned(company: str | None = None) -> dict:
 def _resolve(code: str) -> dict:
 	"""A scanned code: a serial number, or an item (barcode / UPC / item code)."""
 	from ffl_core.api.inventory_count import _find_item_by_upc, _find_serial
-	serial = _find_serial(code)
+	serial = _find_serial(code, typed=True)
 	if serial:
 		return {"kind": "serial", "serial": serial.name, "item_code": serial.item_code}
 	item_code = _find_item_by_upc(code) or (code if frappe.db.exists("Item", code) else None)
@@ -316,7 +316,11 @@ def scan_move(to_location: str, code: str, qty: float = 1, from_location: str | 
 	if frappe.db.exists("Storage Location", code):
 		return {"result": "error", "message": _(
 			"{0} is a location. Scan the location first, then the things that go in it.").format(code)}
-	found = _resolve(code)
+	try:
+		found = _resolve(code)
+	except frappe.ValidationError as exc:
+		frappe.clear_messages()
+		return {"result": "error", "message": str(exc)}
 	if not found:
 		return {"result": "error", "message": _(
 			"{0} is not a serial number or barcode the system knows. If it is a product, add its "

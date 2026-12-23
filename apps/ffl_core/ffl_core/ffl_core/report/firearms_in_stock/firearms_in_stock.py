@@ -15,17 +15,23 @@ import frappe
 from frappe import _
 from frappe.utils import getdate
 
+from ffl_core.serials import same_serial
+
 _FB_BASE = "https://cloud.fastbound.com"
 
 
 def execute(filters=None):
 	filters = frappe._dict(filters or {})
-	return _columns(), _rows(filters)
+	rows = _rows(filters)
+	return _columns(tagged=any(not same_serial(r["serial_no"], r["ledger_serial"]) for r in rows)), rows
 
 
-def _columns():
+def _columns(tagged: bool = False):
 	return [
 		{"label": _("Serial No"), "fieldname": "serial_no", "fieldtype": "Link", "options": "Serial No", "width": 180},
+		# Shown only when a gun's bound-book serial is not its Serial No (no serial, or a shared one).
+		*([{"label": _("Bound Book Serial"), "fieldname": "ledger_serial", "fieldtype": "Data", "width": 130}]
+			if tagged else []),
 		{"label": _("Item"), "fieldname": "item_code", "fieldtype": "Link", "options": "Item", "width": 200},
 		{"label": _("Manufacturer"), "fieldname": "manufacturer", "fieldtype": "Data", "width": 130},
 		{"label": _("Model"), "fieldname": "model_name", "fieldtype": "Data", "width": 130},
@@ -65,7 +71,7 @@ def _rows(filters):
 
 	guns = frappe.db.sql(
 		f"""
-		SELECT sn.name AS serial_no, sn.item_code, sn.warehouse, loc.label AS location,
+		SELECT sn.name AS serial_no, COALESCE(NULLIF(sn.ledger_serial, ''), sn.name) AS ledger_serial, sn.item_code, sn.warehouse, loc.label AS location,
 		       sn.fastbound_item_id, {mfg} AS manufacturer, {model} AS model_name,
 		       {cal} AS caliber, {ftype} AS firearm_type, {imp} AS importer, sn.condition_grade
 		FROM `tabSerial No` sn
@@ -88,6 +94,7 @@ def _rows(filters):
 		acq = acquired_by_serial.get(g.serial_no)
 		rows.append({
 			"serial_no": g.serial_no,
+			"ledger_serial": g.ledger_serial,
 			"item_code": g.item_code,
 			"manufacturer": g.manufacturer,
 			"model_name": g.model_name,

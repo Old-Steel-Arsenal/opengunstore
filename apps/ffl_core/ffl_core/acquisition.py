@@ -87,19 +87,17 @@ def record_firearm_acquisition(
 
 	_validate_source_matrix(source_type, source_ffl, source_id_type, source_id_number)
 	key = (serial or "").strip()
-	not_yet = _("A gun with no serial number, or with the same serial as another gun, can't "
-		"be received in the POS yet. Record it in the bound book directly and keep it out "
-		"of POS stock until the POS supports it.")
+	use_box = _("If the gun was made without one, leave the serial blank and tick No serial number.")
 	if key and _serials.is_placeholder(key):
 		frappe.throw(_("{0} means the gun has no serial number. Typing a made-up serial or a "
 			"label instead would put that text in the bound book as the gun's serial.").format(key)
-			+ " " + not_yet, title=_("Gun Without a Serial Number"))
+			+ " " + use_box, title=_("Gun Without a Serial Number"))
 	ledger = (ledger_serial or "").strip() or (_serials.ledger_serial(key) if key else "")
 	if key and _serials.looks_like_tagged_key(key) and _serials.same_serial(key, ledger):
 		frappe.throw(_("{0} looks like a label the POS gives a gun, not the serial marked on "
 			"the gun. Typed in by hand, it would go into the bound book as the gun's serial. "
 			"Enter the serial exactly as the gun is marked.").format(key)
-			+ " " + not_yet, title=_("Not a Serial Number"))
+			+ " " + use_box, title=_("Not a Serial Number"))
 
 	existing = _existing(item_code, serial)
 	if existing:

@@ -397,12 +397,25 @@ class FastBoundClient:
 		# FastBound knows the gun by its bound-book serial, never by our key; and an item
 		# another gun of ours already holds is that gun's, not this one's.
 		serial = (getattr(acq, "ledger_serial", None) or "").strip() or _serials.ledger_serial(key)
-		item = self.find_item_by_serial(serial, skip=_held_by_another_serial(key))
+		if key and _serials.is_placeholder(serial):
+			# "NSN" names no gun: the item with this serial is most likely ANOTHER gun. Only one carrying our own
+			# externalId is this gun (an earlier push that landed without an answer).
+			# A receive FastBound accepted and the POS then rolled back can leave our key on another gun: compare them.
+			item = self.find_item_by_external_id(key)
+			ours = self._firearm_item_fields(acq.item, key)
+			if not item or any(str(item.get(f) or "").strip().casefold() != str(ours[f] or "").strip().casefold()
+					for f in ("manufacturer", "model", "caliber")):
+				raise FastBoundError(
+					f"Acquisition {acq.name}: FastBound already has a firearm with serial {serial!r} and refuses "
+					f"another. FastBound's Settings > Items > Duplicate Item Check decides this (Serial Only, the "
+					f"default, allows one). Change it there, then try again. Nothing was linked.", terminal=True)
+		else:
+			item = self.find_item_by_serial(serial, skip=_held_by_another_serial(key))
 		if not item:
 			raise FastBoundError(
 				f"Acquisition {acq.name}: FastBound reports serial {serial!r} already "
 				f"acquired, but no matching item was found to adopt.", terminal=True)
-		if item.get("disposed") or item.get("deleted"):
+		if self._item_is_disposed(item) or item.get("deleted"):
 			raise FastBoundError(
 				f"Acquisition {acq.name}: serial {serial!r} is in FastBound but "
 				f"DISPOSED/deleted — refusing to auto-adopt; resolve manually.", terminal=True)
@@ -863,7 +876,7 @@ class FastBoundClient:
 		)
 		return f"FastBound item #{num}, disposed {ddate} as {dtype!r} to {recipient!r}"
 
-	def _reacquired_item_id(self, serial: str, disposed_id: str) -> str | None:
+	def _reacquired_item_id(self, serial: str, disposed_id: str, key: str = "") -> str | None:
 		"""For the 'already disposed' 400: the in-stock item that re-acquired this
 		gun after ``disposed_id`` left the book, or None.
 
@@ -871,13 +884,16 @@ class FastBoundClient:
 		item really is disposed, exactly one in-stock item carries the serial
 		(``find_item_by_serial`` raises on more), it has the old item's
 		manufacturer, and it was acquired on or after the old disposition date.
+		A "no serial" spelling names no gun, so such a gun is never looked for this way.
 		Best-effort like the summaries: any lookup failure returns None, so the
 		caller keeps the original 400."""
+		if _serials.is_placeholder(serial):
+			return None
 		try:
 			old = self.get_item(disposed_id) or {}
 			if not self._item_is_disposed(old):
 				return None
-			new = self.find_item_by_serial(serial) or {}
+			new = self.find_item_by_serial(serial, skip=_held_by_another_serial(key or serial)) or {}
 		except Exception:  # noqa: BLE001 — see _existing_disposition_summary
 			return None
 		new_id = new.get("id") or new.get("itemId")
@@ -1090,11 +1106,9 @@ class FastBoundClient:
 			# points at the old, disposed one. Dispose the re-acquired item and
 			# repoint the Serial No so every later lookup finds the right one.
 			# FastBound knows the gun by its ledger serial (stamped on the disposition at
-			# validate); `serial` is our key. lazy: a same-serial twin's item is not
-			# excluded here — two in-stock items with the serial make find_item_by_serial
-			# refuse, which covers the twin-plus-returned case; R4 can add the exclusion.
+			# validate); `serial` is our key.
 			ledger = (getattr(disp, "ledger_serial", None) or "").strip() or serial
-			newer = self._reacquired_item_id(ledger, fb_item_id) if exc.status_code == 400 else None
+			newer = self._reacquired_item_id(ledger, fb_item_id, serial) if exc.status_code == 400 else None
 			if newer:
 				frappe.db.set_value("Serial No", serial, "fastbound_item_id", newer,
 					update_modified=False)

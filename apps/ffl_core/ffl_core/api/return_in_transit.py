@@ -42,7 +42,7 @@ from frappe.utils import cint, flt
 from ffl_core.firearm import NOT_IN_BOOK_PREFIX, serialized_receipt_row
 from ffl_core.reservations import channel_reservations, lock_item_reservations
 from ffl_core.roles import RETURN_IN_TRANSIT_ROLES
-from ffl_core.serials import serials_for_line
+from ffl_core.serials import ledger_serial, serials_for_line
 
 # What a carrier can bring back: a gun shipped to another licensee. Destruction and
 # 4473 sales never travel.
@@ -634,7 +634,7 @@ def _build_credit(original, doc, plan):
 	credit.taxes_and_charges = None
 	credit.posting_date = plan["posting_date"]
 	credit.set_posting_time = 1
-	credit.remarks = _("Refund for serial {0}, returned in transit on {1}.").format(doc.serial, doc.name)
+	credit.remarks = _("Refund for serial {0}, returned in transit on {1}.").format(ledger_serial(doc.serial), doc.name)
 	credit.flags.ignore_permissions = True
 	credit.run_method("calculate_taxes_and_totals")
 	return credit

@@ -21,6 +21,8 @@ For counter staff, for every walk-in sale of ammunition, optics, holsters, cases
 4. Pick the customer at the top of the cart. A walk-in can stay on the default customer unless you need the sale on their record. To add one, see [Customers](customers.md).
 5. Click **Checkout**.
 
+A service with no price of its own, such as consulting, opens a **Price** box when you click its card. Type the price and click **Add**. The price is for that sale only, and the box asks again next time. Closing the box adds nothing. The box needs **Allow Rate Change** on the register's POS Profile.
+
 **Taken from** never blocks a sale. Leave it on **— pick where it came from —** and the units show up on the **Not placed** list for someone to confirm later. **Not in a location** is for stock that was never put away. See [Find and move stock](../stock/find-and-move.md).
 
 ## Take cash
@@ -138,4 +140,5 @@ To undo it, click **LE Exempt ✓**, then **Remove exemption**. The ticket canno
 | **Manager approval needed** | A manager approves in the dialog, or put the price back |
 | **This price approval has expired or was used. Ask a manager again.** | Save again; approvals last 15 minutes and cover one save |
 | **Landed on …, not …** | Adjust one line's price by hand |
+| **Price is not set for the item.** | The item has no price. Ask a manager to set one |
 | **POS not ready.** | Wait for the page to finish loading and click again |

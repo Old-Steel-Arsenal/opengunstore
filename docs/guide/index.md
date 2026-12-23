@@ -14,7 +14,9 @@ New here? Read [Your first day](start/first-day.md), then [A day at the counter]
 | Section | What it covers |
 |---|---|
 | [Start here](start/first-day.md) | Signing in, the Dashboard, the sidebar, roles, and a whole day from open to close |
-| [At the counter](counter/index.md) | Selling a gun or accessories, payment, customers, memberships, transfers, trade-ins, the cash drawer |
+| [At the counter](counter/index.md) | Selling a gun or accessories, payment, customers, transfers, trade-ins, the cash drawer |
+| [Memberships](memberships/index.md) | Selling, renewing and canceling memberships, family plans, plans, member prices |
+| [The range](range/index.md) | Booking lanes, waivers, check-in, check-out, setting up the range |
 | [Orders and shipping](orders/index.md) | Orders built away from the register, shipping to a dealer or a customer, deposits, web and GunBroker orders |
 | [Stock](stock/index.md) | Receiving, buying from private sellers, distributor orders, the store map, counts, photos, online listings, fixes |
 | [Compliance](compliance/index.md) | Form 4473 and NICS, the bound book, verifying an FFL, the daily checks |

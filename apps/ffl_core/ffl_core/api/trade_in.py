@@ -34,6 +34,7 @@ from frappe import _
 from frappe.utils import flt
 
 from ffl_core.acquisition import TRADE_IN_SOURCE
+from ffl_core import serials
 from ffl_core.api._helpers import coerce_payload
 from ffl_core.cash_drawer import PAYOUT_METHODS
 from ffl_core.crm.interface import after_intake
@@ -139,6 +140,14 @@ def create_trade_in_intake(payload) -> dict:
 	with apply_credit a draft Material Receipt and a credit line of their own
 	(_park_accessories), without it lines on the same paid receipt.
 
+	A gun made without a serial number: payload.no_serial 1 with serial_no blank and payload.no_serial_confirmed 1
+	(made that way before 1968: not removed, altered or homemade). The POS names the gun and the bound book records
+	NSN. Such a gun has no number to find its earlier uncompleted run by, so the seller's pending trade-in of the
+	same make, model and caliber is taken for it, unless payload.cart_trade_ins (the acquisitions / receipts whose
+	credit lines the cart already holds) names it: that one is another gun. payload.cart_invoice is the cart's saved
+	ticket, if any. A serial_no that is a "no serial" word
+	plus a short number (NSN0) is refused until payload.confirmed_serials lists it as stamped on the gun.
+
 	Args:
 	    payload: Trade-in intake fields (same shape as
 	        firearm_intake.create_intake plus seller identity, apply_credit,
@@ -154,7 +163,8 @@ def create_trade_in_intake(payload) -> dict:
 	    `acquisition`, the accessories' `stock_entry`), `credit` (the gun's)
 	    and `accessory_receipt`; without it from _buy_now
 	    (receive_goods._create_receive), plus `purchase_receipt` and `payout`
-	    ({entry, journal_entry}).
+	    ({entry, journal_entry}). A gun without a serial number adds `no_serial`:
+	    [the POS's own name for it].
 
 	Raises:
 	    ValidationError: Missing fields / duplicate serial.
@@ -185,7 +195,13 @@ def create_trade_in_intake(payload) -> dict:
 	antique = has_gun and bool(frappe.utils.cint(payload.get("is_antique")))
 	if not has_gun and not accessories:
 		frappe.throw(_("Nothing to trade in: add the firearm or at least one accessory / ammo line."))
-	required = _REQUIRED if has_gun else _SELLER_REQUIRED
+	no_serial = has_gun and bool(frappe.utils.cint(payload.get("no_serial")))
+	if no_serial and str(payload.get("serial_no") or "").strip():
+		frappe.throw(_("Enter the serial number or tick No serial number, not both."))
+	if has_gun:
+		serials.refuse_made_up_serials([str(payload.get("serial_no") or "")],
+			frappe.parse_json(payload.get("confirmed_serials") or "[]"))
+	required = [f for f in _REQUIRED if not (no_serial and f == "serial_no")] if has_gun else _SELLER_REQUIRED
 	missing = [f for f in required if not str(payload.get(f) or "").strip()]
 	if missing:
 		frappe.throw(_("Missing required fields: {0}").format(", ".join(missing)))
@@ -218,6 +234,7 @@ def create_trade_in_intake(payload) -> dict:
 		"source_id_type": payload["id_type"],
 		"source_id_number": payload["id_number"],
 		"serial": payload.get("serial_no") or "",
+		**({"no_serial": 1, "no_serial_by": frappe.session.user} if no_serial else {}),
 		"manufacturer": payload.get("manufacturer") or "",
 		"model_name": payload.get("model_name") or "",
 		"caliber": payload.get("caliber") or "",
@@ -233,6 +250,10 @@ def create_trade_in_intake(payload) -> dict:
 		# deferred to checkout.
 		"storage_location": (str(payload.get("storage_location") or "").strip()) or None,
 	}
+	if no_serial:
+		minted = serials.mint_no_serial_keys(1, confirmed=payload.get("no_serial_confirmed"),
+			year_made=payload.get("year_made"))
+		intake_payload["serial"] = _pending_no_serial_key(intake_payload, payload.get("cart_trade_ins"), payload.get("cart_invoice")) or minted[0]
 	if has_gun:
 		# A gun the store sold and takes back is filed under its own Item: decide that before the Item check.
 		_check_serial_free(intake_payload)
@@ -284,6 +305,8 @@ def create_trade_in_intake(payload) -> dict:
 				"rate": flt(-sum(flt(a["qty"]) * flt(a["rate"]) for a in accessories), precision),
 				"stock_entry": result["accessory_receipt"],
 			})
+		if no_serial:
+			result["no_serial"] = [intake_payload["serial"]]
 		return after_intake(payload.get("crm_deal"), customer, result)
 
 	# A reference typed for a bank payment and left behind when the method went back to Cash is not this payment's.
@@ -475,12 +498,14 @@ def _buy_now(intake: dict, has_gun: bool, accessories: list[dict], method: str, 
 		"warehouse": _default_warehouse(_company()),
 		"items": items,
 	# The gun's own facts are stamped before the bound-book push: nothing runs after it (_create_receive).
-	}, before_push=(lambda: _stamp_serial({**intake, "item_code": item_code})) if has_gun else None)
+	}, before_push=(lambda: _stamp_serial({**intake, "item_code": item_code})) if has_gun else None,
+		no_serial_guns=[(intake["serial"], item_code)] if intake.get("no_serial") else [])
 	paid = received["seller_payment"]
 	return {
 		"ok": True, "item_code": item_code, "purchase_receipt": received["name"],
 		"acquisition": frappe.db.get_value("FFL Acquisition", {"purchase_receipt": received["name"], "docstatus": 1}, "name"),
 		"payout": {"entry": paid["entry"], "journal_entry": paid["journal_entry"]},
+		**({"no_serial": received["no_serial"]} if received["no_serial"] else {}),
 	}
 
 
@@ -576,6 +601,37 @@ def _take_over_pending(serial: str, antique: bool, kinds=("FFL Acquisition", "St
 		if item and bool(frappe.utils.cint(frappe.db.get_value("Item", item, "is_antique"))) == antique:
 			reuse = item
 	return reuse
+
+
+def _pending_no_serial_key(p: dict, cart, cart_invoice: str | None = None) -> str | None:
+	"""The key an earlier, never checked out run of the dialog gave this no-serial gun, else None: the same seller's
+	pending trade-in (a gun's draft acquisition or an antique's draft receipt) of the same make, model, caliber and
+	type, not in this cart and not on another held sale (``cart_invoice`` is this cart's own saved ticket: a line
+	taken off it stays there until the next save). Newest first."""
+	from ffl_core.setup.trade_in_credit import TRADE_IN_SELLER_FIELD, TRADE_IN_STAMP_FIELD, TRADE_IN_STOCK_ENTRY_FIELD
+
+	in_cart = set(frappe.parse_json(cart or "[]"))
+	seller = {"source_customer": p["source_customer"]} if p["source_customer"] else {"source_name": p["source_name"]}
+	pending = [(a.name, a.serial, a.pending_intake_payload, "ffl_trade_in_acquisition") for a in frappe.get_all(
+		"FFL Acquisition", {"docstatus": 0, "source_type": TRADE_IN_SOURCE, **seller},
+		["name", "serial", "pending_intake_payload"], order_by="creation desc")]
+	if p["source_customer"]:
+		pending += [(name, serial, stamp, TRADE_IN_STOCK_ENTRY_FIELD) for name, serial, stamp in frappe.db.sql(f"""
+			SELECT se.name, sed.serial_no, se.`{TRADE_IN_STAMP_FIELD}` FROM `tabStock Entry` se
+			JOIN `tabStock Entry Detail` sed ON sed.parent = se.name
+			WHERE se.docstatus = 0 AND se.`{TRADE_IN_SELLER_FIELD}` = %s AND IFNULL(se.`{TRADE_IN_STAMP_FIELD}`, '') != ''
+			ORDER BY se.creation DESC""", p["source_customer"])]
+
+	def facts(src):
+		return [str(src.get(f) or "").strip().casefold() for f in ("manufacturer", "model_name", "caliber", "firearm_type")]
+
+	for name, serial, stamp, field in pending:
+		parked = frappe.parse_json(stamp or "{}")
+		if (parked.get("no_serial") and name not in in_cart and facts(parked) == facts(p)
+				and not frappe.db.exists("POS Invoice Item", {field: name, "docstatus": 0,
+					"parent": ("!=", cart_invoice or "")})):
+			return serial
+	return None
 
 
 def _refresh_pending_draft(intake_payload: dict) -> dict | None:

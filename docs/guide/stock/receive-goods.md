@@ -60,6 +60,7 @@ A firearm line asks for more:
 | Field | Notes |
 |---|---|
 | **Serial Number(s)** | One serial per line of the box. The count must match Qty. |
+| **No serial number** | For a gun made without one. See [Guns without a serial number](#guns-without-a-serial-number). |
 | **Manufacturer**, **Model**, **Type**, **Caliber** | Required. What the bound book records. |
 | **Importer** | Only for imported guns. Always starts blank. |
 | **Antique (pre-1899 / GCA-exempt)** | See [Antique firearms](#antique-firearms). |
@@ -99,6 +100,22 @@ Tick **Antique (pre-1899 / GCA-exempt)** for a gun that is not a regulated firea
 
 **Year Made** is optional and never blocks the receive. A whole item is antique or not, so two lines of one item with different answers are refused. An item with guns already in the bound book cannot be marked antique: "Already in the bound book — cannot be marked Antique (a booked gun leaves only via a disposition)."
 
+## Guns without a serial number
+
+Some guns made before December 16, 1968 left the factory without a serial number. Never type `NSN`, `NONE` or a made-up number for one.
+
+1. Enter the **Qty** and type the serials of the guns that have one.
+2. Tick **No serial number**. Every other gun on the line has none.
+3. Answer **Yes** only if the gun was made that way before 1968.
+4. After the receive, **Tag the gun** shows the name the POS gave it, such as `NSN (POS 0001)`. Write it on the gun's tag.
+
+The bound book, receipts and listings show `NSN`.
+
+!!! danger "Removed or altered serials"
+    A gun whose serial was removed, ground off or altered is contraband. Do not take it in. A homemade gun must be marked first.
+
+A serial such as `NSN0` or `NONE-2` brings up "Is NSN0 stamped on the gun?". Answer **Yes** only if you read exactly that off the gun.
+
 ## The FFL gate
 
 A firearm cannot be received from a supplier who is not a verified FFL dealer. The check runs on every receipt, however it was built.
@@ -127,6 +144,7 @@ A gun received against a customer's order is held for that order. When a manager
 |---|---|
 | `Cannot receive firearm from supplier '<name>' — not registered as FFL Dealer.` | Follow [The FFL gate](#the-ffl-gate). |
 | `Need N serial(s), got M.` | One serial per line in the box, no blank lines, matching Qty. |
+| FastBound already has a firearm with that serial | See [FastBound](../admin/fastbound.md#same-serial-or-no-serial). |
 | `Firearm details required: ...` | Fill in the named fields on the card. |
 | `Row #N: cost of $0 for <serial> needs confirming.` | Enter the real cost, or tick **Cost really was $0** and pick a reason. |
 | FastBound rejected the receive and nothing was booked | Fix what the message names and receive again. Guns it lists as already accepted are linked automatically. |

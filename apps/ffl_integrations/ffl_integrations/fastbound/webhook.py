@@ -25,7 +25,7 @@ from frappe.utils import now_datetime
 
 from ffl_core.alerts import safe_log_error
 from ffl_core.compliance.disposition_lock import book_disposition_once
-from ffl_core.serials import resolve_serial
+from ffl_core.serials import is_placeholder, resolve_serial, same_serial
 from ffl_core.utils import split_serials
 from ffl_integrations.fastbound.client import (
 	FastBoundClient,
@@ -246,6 +246,11 @@ def _our_serials_from_fb_items(items: Any) -> list[str]:
 				frappe.log_error(title="FastBound 4473: serial matches several guns",
 					message=f"FastBound item {fb_id or '?'} serial {bare!r} matches "
 						f"{', '.join(r['name'] for r in found)}; not matched to any.")
+				continue
+			# "NSN" may be any no-serial gun, one the POS never had included: ours are matched above, by item id or
+			# externalId. Only a gun whose Serial No itself is that word still matches by it.
+			if found and is_placeholder(bare) and (not same_serial(found[0]["name"], bare)
+					or (found[0].get("fastbound_item_id") or fb_id) != fb_id):
 				continue
 			our = found[0]["name"] if found else (bare or None)
 		if our:

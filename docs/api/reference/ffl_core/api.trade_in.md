@@ -22,7 +22,7 @@ Make a new accessory / ammo / parts Item from the Trade-in dialog, for something
 
 **Permissions:** roles.TRADE_IN_ROLES, like the trade-in itself: the counter takes in what the seller brings. Only a non-serialized, non-firearm stock Item can be made here; any other Item stays a stock job (receive_goods.create_item).
 
-<sub>`apps/ffl_core/ffl_core/api/trade_in.py:375`</sub>
+<sub>`apps/ffl_core/ffl_core/api/trade_in.py:398`</sub>
 
 ## `create_trade_in_intake`
 
@@ -54,17 +54,25 @@ rate the per-unit value) come in alone (has_firearm 0) or with the gun:
 with apply_credit a draft Material Receipt and a credit line of their own
 (_park_accessories), without it lines on the same paid receipt.
 
+A gun made without a serial number: payload.no_serial 1 with serial_no blank and payload.no_serial_confirmed 1
+(made that way before 1968: not removed, altered or homemade). The POS names the gun and the bound book records
+NSN. Such a gun has no number to find its earlier uncompleted run by, so the seller's pending trade-in of the
+same make, model and caliber is taken for it, unless payload.cart_trade_ins (the acquisitions / receipts whose
+credit lines the cart already holds) names it: that one is another gun. payload.cart_invoice is the cart's saved
+ticket, if any. A serial_no that is a "no serial" word
+plus a short number (NSN0) is refused until payload.confirmed_serials lists it as stamped on the gun.
+
 | arg | type | required | default | description |
 |---|---|---|---|---|
 | `payload` | — | yes | — | Trade-in intake fields (same shape as firearm_intake.create_intake plus seller identity, apply_credit, has_firearm and accessories) — dict or JSON string. ``crm_deal`` (a sell-request CRM Deal the dialog was opened from) links the trade-in to that deal once it commits and wins the deal when the gun is booked (crm.sell_requests.after_intake); it changes nothing here. |
 
-**Returns:** {ok, item_code, acquisition} (None without a gun): with apply_credit from firearm_intake.create_intake (or _refresh_pending_draft), plus `credits` (one locked line per trade-in record: the gun's carries `acquisition`, the accessories' `stock_entry`), `credit` (the gun's) and `accessory_receipt`; without it from _buy_now (receive_goods._create_receive), plus `purchase_receipt` and `payout` ({entry, journal_entry}).
+**Returns:** {ok, item_code, acquisition} (None without a gun): with apply_credit from firearm_intake.create_intake (or _refresh_pending_draft), plus `credits` (one locked line per trade-in record: the gun's carries `acquisition`, the accessories' `stock_entry`), `credit` (the gun's) and `accessory_receipt`; without it from _buy_now (receive_goods._create_receive), plus `purchase_receipt` and `payout` ({entry, journal_entry}). A gun without a serial number adds `no_serial`: [the POS's own name for it].
 
 **Raises:** ValidationError: Missing fields / duplicate serial.
 
 **Permissions:** roles.TRADE_IN_ROLES: the counter's sales role plus the stock roles; holding only the sales manager role is refused. Gated at entry, covering BOTH branches — the refresh branch (_refresh_pending_draft) rewrites A&D draft seller identity/cost and historically ran ungated (endpoint-gates hardening, 2026-08-07). A caller without a stock role files the gun under no Item (one is made for this gun) or an existing per-gun priced firearm Item (_check_counter_item); making or choosing any other Item stays a stock job. Everything behind the gate runs gate-free (firearm_intake.create_intake, receive_goods._create_receive), each of our writes with ignore_permissions; the ERPNext-internal checks against the session user (the gun's stock bundle) rest on the DocPerm setup/pos_compat.ROLE_GRANTS gives the counter.
 
-<sub>`apps/ffl_core/ffl_core/api/trade_in.py:117`</sub>
+<sub>`apps/ffl_core/ffl_core/api/trade_in.py:118`</sub>
 
 ## `seller_defaults`
 
@@ -87,4 +95,4 @@ saves retyping.
 
 **Returns:** {source_first_name, source_middle_name, source_last_name, source_suffix, source_address_line1, ...} or {} when unknown.
 
-<sub>`apps/ffl_core/ffl_core/api/trade_in.py:619`</sub>
+<sub>`apps/ffl_core/ffl_core/api/trade_in.py:675`</sub>
