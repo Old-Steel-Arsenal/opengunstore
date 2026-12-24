@@ -16,7 +16,7 @@
 2. Build + test locally on `dev.localhost:8000` (`make test` — this is where
    the full suite runs for a develop PR).
 3. PR your branch → **`develop`**; merge when CI is green. The develop gate is
-   light (api-docs + image build, ~3 min): add the **`ci:full`** label to run
+   light (api-docs + image build; a PR that only prepares a release skips the build): add the **`ci:full`** label to run
    the full test suite on a PR, **`ci:upgrade`** to also run the upgrade
    regression (a PR that adds a patch), and keep a PR a **draft** to run nothing.
    A new push cancels the PR's in-flight run.
