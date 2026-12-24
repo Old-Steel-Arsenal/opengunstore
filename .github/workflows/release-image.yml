@@ -26,6 +26,8 @@ name: Build & push production image
 #                        Dockerfile) runs tests + upgrade as if labelled ci:full + ci:upgrade
 #                        (framework-change), so what a new Frappe / ERPNext / CRM changes shows
 #                        on that PR, not first on the next release PR.
+#                        A PR that only prepares a release (scripts/ci/version_only.py) skips
+#                        the build: the release PR builds the same tree next.
 #   - PR to main      -> full gate: api-docs + build + tests + upgrade smoke (the release PR).
 #                        From this repository (never a fork), the build also pushes its image
 #                        as candidate-<tree> after the smoke, and once EVERY gate of the run has
@@ -96,6 +98,7 @@ env:
 jobs:
   # Whether this PR moves the framework pins: then it runs the full suite and the upgrade
   # regression (tests / upgrade below) and all-checks-pass requires them, as on a release PR.
+  # Also whether a PR to develop only prepares a release: then build skips it.
   # Fails closed: if the file list cannot be read, the job fails and so does all-checks-pass.
   framework-change:
     if: github.event_name == 'pull_request' && !github.event.pull_request.draft
@@ -106,18 +109,26 @@ jobs:
       pull-requests: read
     outputs:
       pins: ${{ steps.files.outputs.pins }}
+      version_only: ${{ steps.files.outputs.version_only }}
     steps:
-      - name: Does the PR change deploy/prod/frappe-refs.env or deploy/prod/Dockerfile?
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: scripts/ci
+      - name: Does the PR move the framework pins, or only prepare a release?
         id: files
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
+          BASE: ${{ github.event.pull_request.base.ref }}
         run: |
           set -euo pipefail
-          files="$(gh api "repos/$REPO/pulls/$PR/files" --paginate --jq '.[].filename')"
+          pages="$(gh api "repos/$REPO/pulls/$PR/files" --paginate --slurp)"
+          files="$(jq -r '.[][].filename' <<<"$pages")"
           if grep -qxE 'deploy/prod/(frappe-refs\.env|Dockerfile)' <<<"$files"; then pins=true; else pins=false; fi
-          echo "pins=$pins" | tee -a "$GITHUB_OUTPUT"
+          version_only=false
+          if [ "$BASE" = develop ]; then version_only="$(python3 scripts/ci/version_only.py <<<"$pages")"; fi
+          printf 'pins=%s\nversion_only=%s\n' "$pins" "$version_only" | tee -a "$GITHUB_OUTPUT"
 
   # App tests run in PARALLEL with the build — the image build doesn't need the
   # test result. `release` gates on both (needs: [tests, build]), so untested code
@@ -292,9 +303,10 @@ jobs:
         run: python3 scripts/ci/release_plan.py --check
 
   build:
-    needs: [reuse-image]
+    needs: [reuse-image, framework-change]
     if: >-
       !cancelled() && needs.reuse-image.outputs.hit != 'true'
+      && needs.framework-change.outputs.version_only != 'true'
       && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     # CI_RUNS_ON_BUILD unset (public repo, fork) = GitHub-hosted ubuntu-latest.
     runs-on: ${{ fromJSON(((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNS_ON_BUILD) || '"ubuntu-latest"') }}
@@ -665,6 +677,8 @@ jobs:
           TESTS_REQUIRED: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' }}
           # A PR that moves the framework pins must run tests and upgrade (framework-change).
           PINS: ${{ needs.framework-change.outputs.pins == 'true' }}
+          # A PR to develop that only prepares a release skips build (framework-change).
+          VERSION_ONLY: ${{ needs.framework-change.outputs.version_only == 'true' }}
           DRAFT: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
           # A push to main that reused the release PR's tested image skips build and tests.
           REUSED: ${{ github.event_name == 'push' && needs.reuse-image.outputs.hit == 'true' }}
