@@ -27,8 +27,11 @@ class TestVersionOnly(unittest.TestCase):
 		for other in (
 			changed("apps/ffl_core/ffl_core/hooks.py", '@@ -1 +1 @@\n-__version__ = "1"\n+__version__ = "2"'),
 			changed(INIT, '@@ -1 +1,2 @@\n-__version__ = "2.4.4"\n+__version__ = "2.4.5"\n+import os'),
-			changed(INIT, '@@ -1 +1 @@\n+__version__ = "2.4.5"; import os'),
-			changed("deploy/prod/mcp/version.env", "@@ -4 +4,2 @@\n+MCP_TAG=sha-d29eb3a\n+OTHER=1"),
+			changed(INIT, '@@ -1 +1 @@\n-__version__ = "2.4.4"\n+__version__ = "2.4.5"; import os'),
+			changed(INIT, '@@ -1 +1 @@\n-__version__ = "2.4.4"\n+__version__ = "2.4.5"\rimport os'),
+			changed(INIT, '@@ -1 +1 @@\n-__version__ = "2.4.4"\n+__version__ = "oops"'),
+			changed(INIT, '@@ -1 +0,0 @@\n-__version__ = "2.4.4"'),
+			changed("deploy/prod/mcp/version.env", "@@ -4 +4,2 @@\n-MCP_TAG=sha-9676877\n+MCP_TAG=sha-d29eb3a\n+OTHER=1"),
 			changed(NOTE["filename"], "@@ -1 +0,0 @@\n-x", "removed"),
 			{"filename": INIT, "status": "modified"},
 		):

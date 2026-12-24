@@ -10,11 +10,12 @@ import re
 import sys
 
 ANY = re.compile(r"")
+SEMVER = r"\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?"  # bump_version.py
 RULES = (
-	(re.compile(r"apps/(ffl_core|ffl_integrations|ffl_woo_sync)/\1/__init__\.py"), re.compile(r'__version__ = "[0-9A-Za-z.-]+"')),
+	(re.compile(r"apps/(ffl_core|ffl_integrations|ffl_woo_sync)/\1/__init__\.py"), re.compile(rf'__version__ = "{SEMVER}"')),
 	(re.compile(r"apps/ffl_core/ffl_core/change_log/v\d+/v[0-9A-Za-z_-]+\.md"), ANY),
 	(re.compile(r"deploy/prod/mcp/version\.env"), re.compile(r"MCP_TAG=sha-[0-9a-f]{7}")),
-	(re.compile(r"docs/api/openapi\.json"), re.compile(r'\s*"version": "[0-9A-Za-z.-]+",?')),
+	(re.compile(r"docs/api/openapi\.json"), re.compile(rf' *"version": "{SEMVER}",')),
 )
 
 
@@ -24,7 +25,9 @@ def _allowed(file):
 		return False
 	if line_rule is ANY:
 		return True
-	return all(line_rule.fullmatch(line[1:]) for line in file["patch"].splitlines() if line[:1] in ("+", "-"))
+	# split("\n"), not splitlines(): a bare \r would hide what follows it. One line out, one line in.
+	changed = [line for line in file["patch"].split("\n") if line[:1] in ("+", "-")]
+	return [line[0] for line in changed] == ["-", "+"] and all(line_rule.fullmatch(line[1:]) for line in changed)
 
 
 def version_only(files):
