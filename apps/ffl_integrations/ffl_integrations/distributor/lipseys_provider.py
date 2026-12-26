@@ -168,8 +168,8 @@ class LipseysProvider(RemoteCatalogMixin, DistributorProvider):
 			raise LipseysConfigError("Lipseys Settings: Allow live orders is off.")
 		if (do.web_ref or "").strip():
 			# Placed before: Lipsey's has no lookup by PO, so never send it twice.
-			raise LipseysError(f"{do.name} already carries Lipsey's order {do.web_ref} — "
-				f"it was placed before and is not sent again.", terminal=True)
+			raise LipseysError(f"{do.name} already has Lipsey's order {do.web_ref}, so it is not sent "
+				"again.", terminal=True)
 		lines = [_line(ln) for ln in (do.lines or [])]
 		if not lines:
 			raise LipseysError(f"{do.name}: no lines to place.", terminal=True)
@@ -346,9 +346,8 @@ def _mask(value) -> str:
 
 def _unknown_outcome(po: str, exc: Exception) -> LipseysPlacementUnknown:
 	return LipseysPlacementUnknown(
-		f"{po}: no usable answer from Lipsey's ({exc}) — the order may or may not have been "
-		f"placed. Check Lipsey's for PO {po} (the order confirmation email, or your Lipsey's "
-		f"account) before placing it again; it is never re-sent automatically.",
+		f"{po}: no usable answer from Lipsey's ({exc}), so the order may or may not have been placed. Look "
+		f"for PO {po} in the confirmation email or your Lipsey's account before you place it again.",
 		terminal=True, maybe_sent=True)
 
 
@@ -428,8 +427,8 @@ def order_request(do, mode: str, lines: list, settings) -> tuple:
 			"AddressState": state, "AddressZip": zip5}
 		if not (address["Name"] and address["AddressLine1"] and address["AddressCity"]
 				and len(state) == 2 and len(zip5) == 5):
-			_refuse(do, "the buyer's name and address (street, city, two-letter state, "
-				"5-digit ZIP) are incomplete — Lipsey's needs all of them for a drop-ship.")
+			_refuse(do, "the buyer's name and address (street, city, two-letter state, 5-digit ZIP) are "
+				"incomplete. Lipsey's needs all of them for a drop-ship.")
 		# The packing slip prints the billing address; the order holds only the
 		# buyer's ship-to, which is what a buyer expects to see there.
 		body = {"PoNumber": do.name}
@@ -441,8 +440,8 @@ def order_request(do, mode: str, lines: list, settings) -> tuple:
 	if mode == lanes.FDS:
 		ffl = ffl_number(get("transfer_ffl_license"))
 		if len(ffl) != 15:
-			_refuse(do, f"the transfer FFL {get('transfer_ffl_license')!r} is not a 15-character "
-				f"licence number.")
+			_refuse(do, f"the transfer FFL {get('transfer_ffl_license')!r} is not a 15-character license "
+				"number.")
 		state = _state_code(get("transfer_ffl_premise_state"))
 		if state in FIREARM_DROPSHIP_BLOCKED_STATES:
 			_refuse(do, f"Lipsey's firearm drop-ship to {state} needs the dealer's DOJ number "
@@ -505,8 +504,8 @@ def normalize_placement(env: dict, lines: list, *, consumer_order: bool) -> dict
 			ack.append({"sku": ln["sku"], "ack_qty": ln["wish_qty"], "unit_cost": ln["unit_cost"],
 				"item_status": STATUS_UNCONFIRMED, "fully_filled": "Y"})
 			subtotal += ln["wish_qty"] * ln["unit_cost"]
-			notes.append(f"{ln['sku']}: not named in Lipsey's answer — counted as ordered; "
-				f"check Lipsey's order {', '.join(order_numbers)}")
+			notes.append(f"{ln['sku']}: not named in Lipsey's answer, so it counts as ordered: check "
+				f"Lipsey's order {', '.join(order_numbers)}")
 			continue
 		if r is None:
 			ack.append({"sku": ln["sku"], "ack_qty": 0, "unit_cost": ln["unit_cost"],

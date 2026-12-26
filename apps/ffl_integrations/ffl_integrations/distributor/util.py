@@ -209,14 +209,14 @@ def case_pricing(qty, unit_cost, case_cost, units_per_case) -> dict | None:
 
 def case_note(priced: dict | None) -> str:
 	"""The operator's one-line hint for a ``case_pricing`` answer ("" for None):
-	"Case of 50 at $7.83 each — 20 more fill a case", "2 cases at $7.83 each", or
-	"2 cases at $7.83 each — 30 more fill another" (the price is per unit, as the
+	"Case of 50 at $7.83 each, 20 more fill a case", "2 cases at $7.83 each", or
+	"2 cases at $7.83 each, 30 more fill another" (the price is per unit, as the
 	house quotes it)."""
 	if not priced:
 		return ""
 	cases, more = priced["cases"], priced["to_fill"]
 	price = f"${priced['case_cost']:,.2f} each"
 	if not cases:
-		return f"Case of {priced['units_per_case']} at {price} — {more} more fill a case"
+		return f"Case of {priced['units_per_case']} at {price}, {more} more fill a case"
 	head = f"{cases} case{'s' if cases > 1 else ''} at {price}"
-	return f"{head} — {more} more fill another" if more else head
+	return f"{head}, {more} more fill another" if more else head

@@ -141,8 +141,7 @@ def default_provider_code() -> str:
 		if r.provider in codes:
 			return r.provider
 	frappe.throw(frappe._(
-		"No distributor is enabled and several providers are registered — enable a "
-		"Distributor in the hub or name one explicitly."))
+		"No distributor is enabled. Enable one, or name one for this order."))
 
 
 def _resolve(distributor: str | None):
@@ -392,7 +391,7 @@ def quote(item_code=None, sku=None, distributor=None) -> dict:
 		dist_name = _default_distributor_name()
 	if not dist_name:
 		frappe.throw(frappe._(
-			"No distributor is configured — enable one, or set Item.dropship_distributor."))
+			"No distributor is set up. Enable one, or set Item.dropship_distributor."))
 	# Cached: the metabox quotes once per order line, and Distributor is master data
 	# that cannot change mid-request.
 	dist = frappe.get_cached_doc("Distributor", dist_name)
@@ -477,8 +476,8 @@ def _resolve_fulfillment(row: dict, listing_mode, dist_name: str, *,
 	return mode, (
 		_policy.brand_policy_reason(row.get("manufacturer"), dist_name,
 			distributor_name=distributor_name)
-		or ("distributor block — ship to store only" if row.get("dropship_blocked")
-		else "vendor approval required — ship to store only"))
+		or ("distributor block: ship to store only" if row.get("dropship_blocked")
+		else "vendor approval required: ship to store only"))
 
 
 @frappe.whitelist()
@@ -524,7 +523,7 @@ def ensure_dropship_item(sku: str, distributor: str | None = None, claim=1) -> d
 	dist_name = _distributor_name(distributor)
 	if not dist_name:
 		frappe.throw(frappe._(
-			"No distributor is configured — enable one, or set Item.dropship_distributor."))
+			"No distributor is set up. Enable one, or set Item.dropship_distributor."))
 	provider = get_provider(frappe.get_cached_doc("Distributor", dist_name).provider)
 	row = provider.catalog_row(sku)
 	if not row:
@@ -671,12 +670,12 @@ def _matrix_cell(provider, dist_name: str, line: dict, qty: int, *,
 	offers_dropship = ("fds" if firearm_line else "dropship") in caps
 	offers_to_store = "to_store" in caps
 	if not dropship_enabled:
-		direct_block = "drop-ship is switched off for this distributor — ship to store only"
+		direct_block = "drop-ship is switched off for this distributor: ship to store only"
 	elif dealer_only_part(row, provider.code):
 		# The counter has no refused-order fallback (only the web router re-orders a
 		# refused part to the store): never plan a buyer's-door order the
 		# house may refuse.
-		direct_block = "this distributor ships it only to a dealer — ship to store"
+		direct_block = "this distributor ships it only to a dealer: ship to store"
 	else:
 		direct_block = policy_reason
 	cell = {
@@ -1078,8 +1077,8 @@ def placement_payment_block(do) -> str | None:
 		if _router.is_paid_woo_status(woo_status):
 			return None
 		return frappe._(
-			"Web order {0} is not paid on WooCommerce ({1}) — it cannot be placed "
-			"with the distributor.").format(do.get("source_name"), woo_status or frappe._("not found"))
+			"Web order {0} is not paid on WooCommerce ({1}), so it cannot be placed with the distributor.").format(
+			do.get("source_name"), woo_status or frappe._("not found"))
 	if source != "Sales Invoice" or not do.get("source_name"):
 		return None
 	if not leg_needs_full_payment(do.get("order_type")):
@@ -1089,8 +1088,8 @@ def placement_payment_block(do) -> str | None:
 	if flt(outstanding) <= 0.01:
 		return None
 	return frappe._(
-		"Counter order {0} is not paid in full — record the balance from Pending "
-		"Order before placing it with the distributor.").format(do.get("source_name"))
+		"Counter order {0} is not paid in full. Record the balance from Pending Order, then place it with "
+		"the distributor.").format(do.get("source_name"))
 
 
 @frappe.whitelist()
@@ -1208,10 +1207,9 @@ def cancel_order(do_name: str, reason: str | None = None, confirmed=False) -> di
 	if do.status in order_state.LIVE_AT_DISTRIBUTOR and not confirmed:
 		from ffl_integrations.notifications import notify_admins
 		notify_admins(
-			f"Distributor Order cancelled after placement: {do.name}",
-			f"{do.name} was Cancelled while live at {do.distributor} ({do.status}). "
-			f"Cancelling here does not reach the house — arrange the cancellation/return "
-			f"with them directly.",
+			f"Distributor order cancelled after it was placed: {do.name}",
+			f"{do.name} was cancelled here, but {do.distributor} still has the order ({do.status}). Arrange "
+			"the cancellation or return with them directly.",
 			dedup_key=f"dist_cancel_{do.name}")
 	do.status = order_state.CANCELLED
 	if reason:

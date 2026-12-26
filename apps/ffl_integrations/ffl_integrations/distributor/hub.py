@@ -213,8 +213,8 @@ def reorder(names) -> dict:
 	existing = {r.name for r in frappe.get_all("Distributor")}
 	if set(names) != existing or len(names) != len(existing):
 		frappe.throw(frappe._(
-			"Reorder must list every distributor exactly once (got {0}, have {1})."
-		).format(len(names), len(existing)))
+			"Reorder must list every distributor exactly once (got {0}, have {1}).").format(
+			len(names), len(existing)))
 	for idx, name in enumerate(names, start=1):
 		frappe.db.set_value(
 			"Distributor", name, "priority", idx, update_modified=False)

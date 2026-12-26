@@ -134,8 +134,7 @@ class RSRProvider(RemoteCatalogMixin, DistributorProvider):
 		email = (client.config.order_email or "").strip()
 		if not email:
 			raise RSRConfigError(
-				"RSR Settings: order_email is not configured — place-order "
-				"requires the shop's email (manual: StatusCode 88).")
+				"RSR Settings: Order email is not set. RSR needs it to place an order.")
 		# An error on file = it was sent before, and may have landed all the same.
 		existing = client.find_existing_order(do.name, do.account) \
 			if getattr(do, "error", None) else None
@@ -246,8 +245,7 @@ class RSRProvider(RemoteCatalogMixin, DistributorProvider):
 		# not our PONum — an order that never placed has nothing to update.
 		if not (do.web_ref or "").strip():
 			frappe.throw(frappe._(
-				"Distributor Order {0} has no WebRef — the order was never "
-				"placed at RSR, so there is no FDS hold to release.").format(do_name))
+				"Distributor order {0} was never placed at RSR, so there is no hold to release.").format(do_name))
 		return self._get_client().update_order_ffl(
 			do.web_ref, ffl, account="fulfillment")
 
@@ -283,7 +281,7 @@ class RSRProvider(RemoteCatalogMixin, DistributorProvider):
 		if not s.api_enabled:
 			checks.append({
 				"label": "Direct Connect API", "ok": None,
-				"detail": "Direct Connect disabled in RSR Settings."})
+				"detail": "Direct Connect is disabled in RSR Settings."})
 			return {"checks": checks}
 
 		accounts = [a for a, acct in (
@@ -291,15 +289,14 @@ class RSRProvider(RemoteCatalogMixin, DistributorProvider):
 		if not accounts:
 			checks.append({
 				"label": "Direct Connect API", "ok": False,
-				"detail": "Enabled but no account number configured."})
+				"detail": "Direct Connect is on, but the account number is not set."})
 		if not (getattr(s, "order_email", "") or "").strip():
 			# Surface the place-order prerequisite at CONFIGURATION time —
 			# without this, the first missed field is discovered by a queued
 			# order landing in Error (placement fails closed on empty email).
 			checks.append({
 				"label": "Order email", "ok": False,
-				"detail": "order_email is not set — place-order requires the "
-					"shop's email and placement fails closed without it."})
+				"detail": "Order email is not set, so no order can be placed."})
 		for account in accounts:
 			label = f"Direct Connect ({account} account)"
 			try:

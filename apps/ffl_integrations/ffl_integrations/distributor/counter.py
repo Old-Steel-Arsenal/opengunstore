@@ -110,8 +110,8 @@ def _planned_sku(item_code, distributor):
 
 	q = api.quote(item_code, distributor=distributor)
 	if not q.get("found") or not q.get("sku"):
-		frappe.throw(frappe._("{0} is not in {1}'s catalog — reopen the fulfillment plan.")
-			.format(item_code, distributor))
+		frappe.throw(frappe._("{0} is not in {1}'s catalog. Reopen the fulfillment plan.").format(
+			item_code, distributor))
 	return q["sku"]
 
 
@@ -162,9 +162,8 @@ def ffl_counter_order_distributor(sales_invoice_name: str, context: dict) -> Non
 		# in-transaction, so this is rare — but a sale we cannot fulfil must roll back,
 		# not book. (Individual buyers only; Business is filtered out upstream.)
 		frappe.throw(frappe._(
-			"This counter order can't be drop-shipped ({0}) — remove the distributor "
-			"line or fix the destination.").format(
-				router.REASON_TEXT.get(plan["reason"], plan["reason"])))
+			"This counter order can't be drop-shipped ({0}). Remove the distributor line or fix the "
+			"destination.").format(router.REASON_TEXT.get(plan["reason"], plan["reason"])))
 
 	# Idempotency: re-firing for a source that already has a live order must
 	# create nothing. Reuses the router's own `groups_to_create`, which dedups on
@@ -278,10 +277,9 @@ def _recover_counter_context(doc, lines, to_store_rows=()) -> dict:
 		# instead of the buyer's door. Refuse and let Create Order rebuild it properly,
 		# where the original ship-to is still in hand.
 		frappe.throw(frappe._(
-			"{0} mixes a drop-ship firearm with a drop-ship accessory, so the "
-			"distributor order can't be rebuilt from the invoice alone (the accessory's "
-			"delivery address can't be recovered). Cancel it and re-create the sale "
-			"from Create Order.").format(doc.name))
+			"{0} has a drop-ship firearm and a drop-ship accessory, so the distributor order can't be "
+			"rebuilt: the accessory's delivery address is not on the invoice. Cancel it and re-create the "
+			"sale from Create Order.").format(doc.name))
 
 	destination_ffl = (getattr(doc, "ffl_destination_ffl", None) or "").strip() or None
 	if needs_ffl and not destination_ffl:
@@ -454,10 +452,8 @@ def guard_sales_invoice_submit(doc, method=None) -> None:
 	ffl_counter_order_distributor(doc.name, context)
 	notify_admins(
 		f"Rebuilt the distributor order for invoice {doc.name}",
-		f"{doc.name} was submitted outside Create Order (an amend, or a hand-built "
-		f"invoice) with distributor lines and no distributor order. A DRAFT order was "
-		f"rebuilt from the invoice and is waiting in the queue — confirm it there. "
-		f"Nothing was placed automatically.",
+		f"{doc.name} was submitted outside Create Order with distributor lines but no distributor order, so "
+		"the POS built a draft order from it. Nothing was placed. Confirm the draft in the queue.",
 		dedup_key=f"counter_rebuild_{doc.name}")
 
 
@@ -495,9 +491,8 @@ def guard_sales_invoice_cancel(doc, method=None) -> None:
 		cancellation.alert_live(
 			plan["live"], source_label="Counter invoice", source_name=doc.name)
 		frappe.throw(frappe._(
-			"Can't cancel {0}: distributor order(s) {1} are already live at the "
-			"distributor and can't be recalled through the API. Coordinate the return "
-			"first, then reconcile.").format(doc.name, ", ".join(plan["live"])))
+			"Can't cancel {0}. The distributor already has these orders: {1}. Arrange the return with the "
+			"distributor first.").format(doc.name, ", ".join(plan["live"])))
 
 	cancellation.withdraw_orders(
 		plan["withdraw"], f"Counter invoice {doc.name} was cancelled.")

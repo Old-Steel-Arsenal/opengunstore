@@ -242,12 +242,11 @@ class SSProvider(RemoteCatalogMixin, DistributorProvider):
 			# address; incomplete, SS would be handed an order with nowhere (or
 			# somewhere unverified) to go.
 			if store_ship_override(settings):
-				raise SSConfigError("Sports South Settings: the ship-to address override "
-					"(Ordering tab) is incomplete — complete it, or clear it to ship to the "
-					"company address.")
-			raise SSConfigError(f"The company address of {ship_to.get('name') or 'the company'} "
-				"is incomplete — add its street, city, state and ZIP (Company → Address), or "
-				"fill the ship-to address override in Sports South Settings.")
+				raise SSConfigError("Sports South Settings: the ship-to address override (Ordering tab) is "
+					"incomplete. Complete it, or clear it to ship to the company address.")
+			raise SSConfigError(f"The company address of {ship_to.get('name') or 'the company'} is "
+				"incomplete. Add its street, city, state and ZIP (Company → Address), or fill the ship-to "
+				"address override in Sports South Settings.")
 		flags = order_flags(do, settings, firearm_order)
 		service = chosen_service(do, lines, settings, firearm_order, has_ammo=_has_ammo(do))
 		header = client.add_header(
@@ -270,14 +269,13 @@ class SSProvider(RemoteCatalogMixin, DistributorProvider):
 			client.delete_open_order(header)
 			_set_web_ref(do, "")
 			raise SSError(
-				f"Sports South refused line(s) {', '.join(refused)} (AddDetail=false, no "
-				f"reason given) — order withdrawn, nothing placed. Check item number / "
-				f"stock / fulfilment eligibility.", terminal=True)
+				f"Sports South refused {', '.join(refused)} and gave no reason. The order was withdrawn and "
+				"nothing was placed. Check the item number and the stock.", terminal=True)
 		if not client.submit(header):
 			client.delete_open_order(header)
 			_set_web_ref(do, "")
-			raise SSError(f"Sports South Submit=false for web order {header} — order "
-				f"withdrawn, nothing placed.", terminal=True)
+			raise SSError(f"Sports South did not accept web order {header}. The order was withdrawn and "
+				"nothing was placed.", terminal=True)
 		return self._placed_result(client, do, header, lines, settings, firearm_order)
 
 	def _placed_result(self, client, do, header: int, lines: list, settings,
@@ -295,16 +293,14 @@ class SSProvider(RemoteCatalogMixin, DistributorProvider):
 		if all(a["ack_qty"] == 0 for a in result["ack_lines"]):
 			notify_admins(
 				f"Sports South filled nothing on {do.name} (web order {header})",
-				"Every line reads ORQTYF=0 right after Submit. Either SS has no stock "
-				"(the invoice poll will settle it) or the fill is computed later than we "
-				"assumed — check the order on SS's site.",
+				"Every line shows 0 filled. Either Sports South has no stock, or it fills the order later. "
+				"Check the order on the Sports South website.",
 				dedup_key=f"ss_zero_fill_{do.name}")
 		drift = price_drift(detail, lines, float(settings.price_drift_alert_pct or 0))
 		if drift:
 			notify_admins(
 				f"Sports South price drift on {do.name}",
-				"OrderPrice is not a price lock at SS; these lines will invoice above "
-				"the quoted cost:\n\n" + "\n".join(
+				"Sports South does not lock prices. These lines will be invoiced above the quoted cost:\n\n" + "\n".join(
 					f"  {d['sku']}: quoted {d['quoted']:.2f} → filled {d['filled']:.2f} "
 					f"(+{d['pct']:.1f}%)" for d in drift),
 				dedup_key=f"ss_drift_{do.name}")
@@ -450,14 +446,14 @@ class SSProvider(RemoteCatalogMixin, DistributorProvider):
 		for key, label in (("ship_via_ground", "Ground ship code"), ("ship_via_2day", "2-Day ship code")):
 			if not (getattr(s, key, "") or "").strip():
 				checks.append({"label": label, "ok": False,
-					"detail": f"{key} is empty — AddHeader needs a ShipVIA code (SS Fulfillment Shipping Guidelines)."})
+					"detail": f"{key} is empty. Sports South needs a ship via code."})
 		try:
 			checks.extend(probe_connection(SSOrdersClient.from_settings()))
 		except Exception as exc:  # noqa: BLE001
 			checks.append({"label": "Ordering API", "ok": False, "detail": str(exc)})
 		if s.sandbox_mode:
 			checks.append({"label": "Sandbox", "ok": None,
-				"detail": "Source=99994 — orders route to SS's test environment."})
+				"detail": "Test mode: orders go to the Sports South test environment, not to the warehouse."})
 		return {"checks": checks}
 
 	@staticmethod
@@ -625,9 +621,8 @@ def chosen_service(do, lines: list, settings, firearm_order: bool, *, has_ammo: 
 	if any(o["code"] == chosen for o in options):
 		return chosen
 	from ffl_integrations.sports_south.api_client import SSError
-	raise SSError(f"{do.name}: shipping service {chosen!r} is not allowed for this order "
-		f"(allowed: {', '.join(repr(o['code']) for o in options)}) — re-select it on the "
-		f"Draft order.", terminal=True)
+	raise SSError(f"{do.name}: shipping service {chosen!r} is not allowed for this order (allowed: "
+		f"{', '.join(repr(o['code']) for o in options)}). Select it again on the draft order.", terminal=True)
 
 
 def ship_via_for(lines: list, settings, firearm_order: bool = True, *, strict: bool = True) -> str:
@@ -643,8 +638,8 @@ def ship_via_for(lines: list, settings, firearm_order: bool = True, *, strict: b
 		code = (getattr(settings, "ship_via_ground", "") or "").strip()
 	if not code and strict:
 		from ffl_integrations.sports_south.api_client import SSConfigError
-		raise SSConfigError("Sports South Settings: ship via code is empty — Ground Premium "
-			"is G, 2-Day Air is 2 (Sports South ship codes).")
+		raise SSConfigError("Sports South Settings: the ship via code is empty. Ground Premium is G, 2-Day "
+			"Air is 2.")
 	return code
 
 

@@ -115,8 +115,8 @@ def build_pi_payload(do, *, supplier, company, abbr, bill_no=None,
 		# charged". Say which, so whoever reconciles against RSR's invoice knows the
 		# freight line's absence is a captured fact, not a data gap. Add the charge
 		# by hand if the invoice shows one.
-		remark += (" — note: distributor freight not captured on the order response; "
-			"add a freight line manually if the invoice shows one.")
+		remark += (". Distributor freight not captured. Add a freight line by hand if the invoice shows "
+			"one.")
 
 	payload = {
 		"doctype": "Purchase Invoice",

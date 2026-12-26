@@ -361,7 +361,7 @@ def check_push_guards(serial_no: str, *, relist: bool = False,
 	if listing_type == mapping.LISTING_FIXED and mapping.fixed_listing_price(
 			serial, effective_serial_price(serial_no)) <= 0:
 		return skip(UNPRICED, _(
-			"Serial {0} has no sell price. Price it first, then send it again.").format(serial_no))
+			"Serial {0} has no sell price, so it would be listed at $0. Price it first, then send it again.").format(serial_no))
 
 	# 8a. Auction terms GunBroker would refuse, or that were never set. The
 	#     dialog checks these as they are typed; this is the copy the push

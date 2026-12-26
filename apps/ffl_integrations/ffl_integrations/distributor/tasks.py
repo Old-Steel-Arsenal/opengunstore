@@ -528,9 +528,10 @@ def place_order_job(do_name: str) -> None:
 		safe_commit()
 	except Exception:  # noqa: BLE001
 		notify_admins(
-			f"{do.distributor} order placed but write-back failed: {do_name}",
-			f"The order is LIVE at {do.distributor} (web_ref {result.get('web_ref')!r}) but recording it "
-			f"failed — reconcile by PONum, do NOT re-place.\n\n{frappe.get_traceback()}",
+			f"{do.distributor} order placed, but not recorded: {do_name}",
+			f"{do.distributor} has the order ({result.get('web_ref')!r}), but the POS could not record it. "
+			f"Do not place it again. Look it up at {do.distributor} by its PO number.\n\n"
+			f"{frappe.get_traceback()}",
 			dedup_key=f"dist_placeback_{do_name}")
 
 
@@ -595,9 +596,9 @@ def _alert_stale(row) -> None:
 	hint = (" If nothing more is coming, open it and press Actions, Nothing more coming."
 		if row.status == order_state.PARTIALLY_SHIPPED else "")
 	notify_admins(
-		f"Distributor Order stale >14d: {row.name}",
-		f"{row.name} ({row.distributor}) has been in status {row.status} since "
-		f"{row.placed_at} with no completion. Polling paused — please investigate.{hint}",
+		f"Distributor order open for more than 14 days: {row.name}",
+		f"{row.name} ({row.distributor}) has been {row.status} since {row.placed_at}, and the POS no longer "
+		f"checks it. Ask {row.distributor} about it.{hint}",
 		dedup_key=f"dist_stale_{row.name}", window_minutes=_ORDER_ALERT_MINUTES)
 
 
@@ -611,13 +612,11 @@ def _maybe_alert_short_ship(do) -> None:
 		return
 	rows = "\n".join(
 		f"  {s['sku']}: ordered {s['wish_qty']}, shipped {s['shipped_qty']} "
-		f"(acked {s['ack_qty']}, short {s['short_by']}, {s['line_status']})" for s in short)
+		f"(confirmed {s['ack_qty']}, short {s['short_by']}, {s['line_status']})" for s in short)
 	notify_admins(
 		f"Distributor order short-shipped: {do.name}",
-		f"{do.name} ({do.distributor}) settled below the ordered quantity:\n\n{rows}\n\n"
-		f"Arrange a partial refund for the un-shipped units — this is a manual step "
-		f"(docs/rsr-fds-after-sale-sop.md). The cost invoice already books only the "
-		f"acknowledged quantity.",
+		f"{do.name} ({do.distributor}) shipped less than ordered:\n\n{rows}\n\nRefund the customer for the "
+		"missing units by hand. The cost invoice already covers only what the distributor confirmed.",
 		dedup_key="dist_short_{0}_{1}".format(do.name,
 			",".join(f"{s['sku']}:{s['short_by']}" for s in short)),
 		window_minutes=_ORDER_ALERT_MINUTES)
@@ -646,9 +645,9 @@ def _maybe_alert_freight(do) -> None:
 		return
 	notify_admins(
 		f"Freight differs from the order: {do.name}",
-		f"{do.name} ({do.distributor}) was booked with freight {float(do.freight_cost or 0):.2f} "
-		f"but the invoice says {float(do.invoiced_freight or 0):.2f} (gap {gap:+.2f}). Check the "
-		f"house's freight rules in its Settings → Freight tab.",
+		f"{do.name} ({do.distributor}) was booked with freight {float(do.freight_cost or 0):.2f}, but the "
+		f"invoice says {float(do.invoiced_freight or 0):.2f} (difference {gap:+.2f}). Check the "
+		"distributor's freight rules in its Settings → Freight tab.",
 		dedup_key=f"dist_freight_{do.name}_{gap}", window_minutes=_ORDER_ALERT_MINUTES)
 
 
@@ -659,9 +658,9 @@ def _maybe_alert_hold(do, now) -> None:
 	if not level:
 		return
 	notify_admins(
-		f"FDS Hold escalation ({level}): {do.name}",
-		f"{do.name} ({do.distributor}) has been on hold '{do.hold_status}' since "
-		f"{do.placed_at}. Attach/replace the ShipFFL to release it.",
+		f"Distributor order on hold ({level}): {do.name}",
+		f"{do.name} ({do.distributor}) has been on hold '{do.hold_status}' since {do.placed_at}. Attach or "
+		"replace the receiving FFL to release it.",
 		dedup_key=f"dist_hold_{do.name}_{level}_{do.hold_status}", window_minutes=_ORDER_ALERT_MINUTES)
 
 
@@ -768,7 +767,7 @@ def check_feed_staleness() -> dict:
 		if verdict["stale"]:
 			stale.append(name)
 			if probe_error is not None:
-				age_txt = f"unknown — heartbeat probe failed ({probe_error})"
+				age_txt = f"unknown (probe failed: {probe_error})"
 			else:
 				age_txt = ("never synced" if verdict["age_seconds"] is None
 					else f"{int(verdict['age_seconds'] // 60)} min old")
@@ -782,10 +781,8 @@ def check_feed_staleness() -> dict:
 				name, aged=verdict["reason"] == STALE_REASON_AGED)
 			notify_admins(
 				f"Distributor feed stale: {name}",
-				f"{name}'s catalog/quantity feed heartbeat is {age_txt} (threshold "
-				f"{FEED_STALE_SECONDS // 60} min). Published drop-ship quantities are no "
-				f"longer trustworthy.\n\nZero-stock interlock: "
-				f"{'ON — listings are being pushed to 0' if zero_stock else 'OFF'}.",
+				f"The {name} stock feed heartbeat is {age_txt} (threshold {FEED_STALE_SECONDS // 60} min), "
+				f"so the drop-ship quantities on the website may be wrong. {_stale_effect(zero_stock)}",
 				dedup_key=f"dist_feed_stale_{name}")
 
 		# Catalog CONTENT age check — independent of the quantity verdict above, so
@@ -813,16 +810,19 @@ def check_feed_staleness() -> dict:
 				if content_verdict["reason"] == STALE_REASON_AGED:
 					notify_admins(
 						f"Distributor catalog content stale: {name}",
-						f"{name}'s catalog content ingest is "
-						f"{int(content_verdict['age_seconds'] // 60)} min old "
-						f"(threshold {threshold // 60} min). "
-						f"Quantity heartbeat is fine — prices/content may be drifting. "
-						f"Alert only; no interlock.",
+						f"The {name} catalog is {int(content_verdict['age_seconds'] // 60)} min old (limit "
+						f"{threshold // 60} min), so prices and descriptions may be out of date. Quantities "
+						"are current.",
 						dedup_key=f"dist_catalog_stale_{name}")
 	out = {"stale": stale, "skipped": skipped, "checked": len(distributors)}
 	if len(off) == len(distributors) and (off or _catalog_off_for(None)):
 		out["off"] = True
 	return out
+
+
+def _stale_effect(zero_stock) -> str:
+	return ("Its listings are being set to 0 until the feed is back." if zero_stock
+		else "Its listings keep the last known quantities.")
 
 
 def _no_catalog_alarm(name, code) -> bool:
@@ -840,10 +840,9 @@ def _no_catalog_alarm(name, code) -> bool:
 	zero_stock = dropship_hooks.feed_stale(name, aged=True)
 	notify_admins(
 		f"Distributor feed stale: {name}",
-		f"{name} is set to drop-ship, but this site has no distributor catalog for it "
-		f"(Data Service Settings: connect the Data Service, or set Catalog source to "
-		f"Local), so its published quantities cannot be verified.\n\nZero-stock "
-		f"interlock: {'ON — listings are being pushed to 0' if zero_stock else 'OFF'}.",
+		f"{name} is set to drop-ship, but this site has no distributor catalog for it, so its quantities on "
+		f"the website cannot be checked. {_stale_effect(zero_stock)}\n\nIn Data Service Settings, connect "
+		"the Data Service or set Catalog source to Local.",
 		dedup_key=f"dist_feed_stale_{name}")
 	return True
 
@@ -882,10 +881,9 @@ def is_feed_stale(distributor_name) -> bool:
 		# watchdog (which alerts) be the authority on staleness.
 		verdict_stale = False
 		notify_admins(
-			f"Feed staleness check failed: {distributor_name}",
-			f"Could not determine feed freshness for {distributor_name}; continuing to "
-			f"publish the last known quantities. The zero-stock interlock is NOT "
-			f"engaged for this pass.\n\n{frappe.get_traceback()}",
+			f"Distributor feed check failed: {distributor_name}",
+			f"The POS could not tell how old the {distributor_name} feed is. The website keeps the last "
+			f"known quantities.\n\n{frappe.get_traceback()}",
 			dedup_key=f"dist_feed_check_fail_{distributor_name}", window_minutes=1440)
 	cache[distributor_name] = verdict_stale
 	return verdict_stale
@@ -1066,7 +1064,7 @@ def counter_tracking_lines(docs) -> list:
 		serials = [s.strip() for l in (do.lines or [])
 			for s in str(l.get("serials") or "").split(",") if s.strip()]
 		if serials and parcels:
-			out.append(f"{do.name} serial(s): {', '.join(serials)}")
+			out.append(f"{do.name}, serial numbers: {', '.join(serials)}")
 	return out
 
 
@@ -1124,7 +1122,7 @@ def _mark_parcels_reported(do) -> None:
 
 def _post_counter_comment(sales_invoice: str, lines: list) -> None:
 	frappe.get_doc("Sales Invoice", sales_invoice).add_comment(
-		"Comment", "Drop-ship shipped:\n" + "\n".join(lines))
+		"Comment", "Drop-ship shipped:<br>" + "<br>".join(lines))
 
 
 def _email_counter_customer(sales_invoice: str, lines: list) -> None:
@@ -1134,9 +1132,8 @@ def _email_counter_customer(sales_invoice: str, lines: list) -> None:
 	frappe.sendmail(
 		recipients=[email],
 		subject="Your order has shipped",
-		message=("Good news — your order has shipped from our distributor.\n\n"
-			+ "\n".join(lines)
-			+ "\n\nThank you for your business."))
+		message="<br>".join(["Your order has shipped from our distributor.", "", *lines, "",
+			"Thank you for your business."]))
 
 
 def line_to_record(line) -> dict:
