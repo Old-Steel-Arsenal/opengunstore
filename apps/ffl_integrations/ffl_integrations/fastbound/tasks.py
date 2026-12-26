@@ -80,6 +80,12 @@ def _fb_error_is_terminal(err: str | None) -> bool:
 	return bool(err) and err.startswith(_TERMINAL_PREFIX)
 
 
+def _worth_another_try(exc: FastBoundError) -> bool:
+	"""Whether trying again within seconds can help. Not after a terminal refusal, and not without an
+	answer: the session has retried that already, and the daily reconcile goes on with the record."""
+	return not exc.terminal and exc.status_code is not None
+
+
 @frappe.task(queue="long", timeout=120)
 def push_acquisition_to_fastbound(
 	acquisition_name: str,
@@ -88,7 +94,7 @@ def push_acquisition_to_fastbound(
 	_commit: bool = True,
 ) -> None:
 	"""Push one FFL Acquisition to FastBound. Idempotent (no-op when already synced).
-	Retries `_retries` times with exponential backoff on FastBoundError."""
+	Retries `_retries` times with exponential backoff on an error FastBound answered with."""
 	if not fastbound_enabled():
 		return  # switched off — the record stays local (see module header)
 	doc = frappe.get_doc("FFL Acquisition", acquisition_name)
@@ -130,9 +136,7 @@ def push_acquisition_to_fastbound(
 		except FastBoundError as exc:
 			last_error = str(exc)
 			last_terminal = bool(getattr(exc, "terminal", False))
-			# Terminal failures (already disposed / can't auto-adopt) won't change
-			# on retry — fail fast; everything else backs off and retries.
-			if last_terminal or attempt >= _retries:
+			if attempt >= _retries or not _worth_another_try(exc):
 				break
 			time.sleep(2 ** attempt)
 
@@ -556,7 +560,7 @@ def delete_acquisition_from_fastbound(
 		except FastBoundError as exc:
 			last_error = str(exc)
 			terminal = bool(getattr(exc, "terminal", False))
-			if not terminal and attempt < _retries:
+			if attempt < _retries and _worth_another_try(exc):
 				time.sleep(2 ** attempt)
 				continue
 			break
@@ -663,9 +667,7 @@ def push_disposition_to_fastbound(
 		except FastBoundError as exc:
 			last_error = str(exc)
 			last_terminal = bool(getattr(exc, "terminal", False))
-			# Terminal failures (already disposed / can't auto-adopt) won't change
-			# on retry — fail fast; everything else backs off and retries.
-			if last_terminal or attempt >= _retries:
+			if attempt >= _retries or not _worth_another_try(exc):
 				break
 			time.sleep(2 ** attempt)
 
@@ -753,7 +755,7 @@ def delete_disposition_from_fastbound(
 			return
 		except FastBoundError as exc:
 			last_error = str(exc)
-			if attempt < _retries:
+			if attempt < _retries and _worth_another_try(exc):
 				time.sleep(2 ** attempt)
 				continue
 			break

@@ -280,6 +280,28 @@ class DeleteDuringAnOutage(FrappeTestCase):
 			self.assertTrue(self._error(name).startswith("DELETE failed:"), self._error(name))
 			self.assertIn(name, retried)
 
+	def test_each_job_goes_through_the_sessions_retries_once(self):
+		"""FastBound accepts the connection and never answers. The session makes 6 tries (one for a POST), and
+		the job must not multiply them: it holds the long queue, where web stock updates wait."""
+		from ffl_integrations.tests.test_fastbound_acquisition_push import _shared_sku_acquisition
+
+		with FastBoundStub() as fb, patch("frappe.enqueue"):
+			bought = _shared_sku_acquisition(self.company, TRANSFER_ITEM, "FB-OUT-9")
+			item = fb.add_item(serial="FB-OUT-10")
+			shipped = _submitted_transfer(self.company, "FB-OUT-10", item["id"]).name
+			cancelled = self._cancelled_transfer("FB-OUT-11")
+			for doctype, name, job, args, verb, tries in (
+				("FFL Acquisition", bought, tasks.push_acquisition_to_fastbound, (), "POST", 1),
+				("FFL Disposition", shipped, tasks.push_disposition_to_fastbound, (), "POST", 1),
+				("FFL Acquisition", bought, tasks.delete_acquisition_from_fastbound, ("fb-acq",), "DELETE", 6),
+				("FFL Disposition", cancelled, tasks.delete_disposition_from_fastbound, ("fb-disp",), "DELETE", 6),
+			):
+				fb.calls.clear()
+				fb.fail = {verb: 0}
+				job(name, *args, _commit=False)
+				self.assertEqual(len(fb.sent(verb)), tries, job.__name__)
+				self.assertIn("did not answer", frappe.db.get_value(doctype, name, "fastbound_sync_error"))
+
 	def test_a_delete_whose_job_died_without_a_word_is_picked_up(self):
 		"""Rows an outage already lost: cancelled, still linked, no error stored."""
 		two_hours_ago = frappe.utils.add_to_date(frappe.utils.now_datetime(), hours=-2)
