@@ -1,9 +1,9 @@
 // FFL-dealer helpers shared by the Supplier and Customer forms (hooks.py doctype_js
 // loads this file first, in the same form-script scope as supplier_form.js /
 // customer_form.js).
-// - "Search ATF" opens a dialog that searches the local ATF FFL Record cache
-//   (populated by the monthly CSV loader) and fills the dealer fields from the
-//   selected row.
+// - "Search ATF" opens a dialog that searches the national listing (Data Service)
+//   and the dealers this store has on file (ATF FFL Record), and fills the dealer
+//   fields from the selected row.
 // - "Verify FFL" hits the live ATF eZ Check; for a customer, the dealer-shipment
 //   gate (ffl_core.compliance.dealer_transfer) requires Verified + unexpired
 //   before firearms may ship to them.
