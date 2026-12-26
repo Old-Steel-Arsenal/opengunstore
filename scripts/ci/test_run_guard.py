@@ -195,10 +195,10 @@ class WholeGuard(unittest.TestCase):
 		self.good_probe = f"cat {self.repo}/{rg.NONCE_FILE}"
 		(self.repo / "apps" / "demo" / "demo" / "tests" / "test_beta.py").write_text("def test_b(): pass\n")  # untracked = changed
 
-	def run_guard(self, command, probe=None):
+	def run_guard(self, command, probe=None, modules=""):
 		out, err = io.StringIO(), io.StringIO()
 		argv = ["--project", "dev-demo", "--container", "no-such-container", "--probe", probe or self.good_probe,
-			"--apps", "demo", "--base", "base", "--repo", str(self.repo), "--", *command]
+			"--apps", "demo", "--base", "base", "--modules", modules, "--repo", str(self.repo), "--", *command]
 		with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
 			code = rg.main(argv)
 		return code, out.getvalue(), err.getvalue()
@@ -218,6 +218,24 @@ class WholeGuard(unittest.TestCase):
 		self.assertEqual(out.splitlines()[-1], re.sub(r"head=\w+", f"head={git(self.repo, 'rev-parse', 'HEAD')[:9]}",
 			"run-guard: PASS head=X project=dev-demo ran=2 changed-test-files=1 (demo.tests.test_beta=1)"))
 		self.assertFalse((self.repo / rg.NONCE_FILE).exists())
+
+	def test_a_narrowed_run_is_partial_and_names_the_changed_file_it_left_out(self):
+		code, out, err = self.run_guard(self.fake_run(beta=False), modules="demo.tests.test_alpha")
+		self.assertEqual((code, err), (0, ""))
+		last = out.splitlines()[-1]
+		self.assertRegex(last, r"^run-guard: PARTIAL .* ran=1 changed-test-files=0 modules=1/2 not-run-but-changed=demo\.tests\.test_beta$")
+		self.assertNotIn("PASS", last)
+
+	def test_a_narrowed_run_still_fails_when_a_changed_module_it_asked_for_never_ran(self):
+		code, _, err = self.run_guard(self.fake_run(beta=False), modules="demo.tests.test_alpha demo.tests.test_beta")
+		self.assertEqual(code, 1)
+		self.assertIn("changed test file(s) not executed: demo.tests.test_beta", err)
+
+	def test_a_narrowed_run_naming_no_real_module_stops_before_any_test(self):
+		marker = self.repo / "ran-anyway"
+		with self.assertRaisesRegex(SystemExit, "demo.tests.test_gone"):
+			self.run_guard(["touch", str(marker)], modules="demo.tests.test_gone")
+		self.assertFalse(marker.exists())
 
 	def test_a_new_test_file_that_never_ran_fails_the_run(self):
 		code, _, err = self.run_guard(self.fake_run(beta=False))
@@ -315,6 +333,13 @@ class MakefileWiring(unittest.TestCase):
 			recipe = re.search(rf"^{target}:.*\n((?:\t.*\n)+)", text, re.M).group(1)
 			self.assertTrue(recipe.lstrip().startswith("$(RUN_GUARD) $(COMPOSE) exec"), target)
 		self.assertIn("scripts/ci/run_guard.py", text)
+
+	def test_the_guard_and_the_runner_get_the_same_modules(self):
+		"""Else a narrowed run could end in PASS."""
+		text = (Path(__file__).resolve().parents[2] / "Makefile").read_text()
+		self.assertRegex(text, r'(?m)^RUN_GUARD = (.*\\\n)*.*--modules "\$\(MODULES\)"')
+		recipe = re.search(r"^test:.*\n((?:\t.*\n)+)", text, re.M).group(1)
+		self.assertIn('--modules "$(MODULES)"', recipe)
 
 	def test_the_upgrade_test_may_run_off_the_pins_and_dev_pin_exists(self):
 		text = (Path(__file__).resolve().parents[2] / "Makefile").read_text()

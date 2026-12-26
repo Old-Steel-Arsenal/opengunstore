@@ -22,7 +22,9 @@ After the run, the run fails (exit 1, whatever the tests said) when:
   * a test file added or modified against the merge-base with the base ref has no executed test.
 
 The last line is a one-line summary (HEAD, compose project, tests run, executed count per changed
-test file): the evidence a reviewer reads. Tests are counted from the runner's own output (the
+test file): the evidence a reviewer reads. A run narrowed with --modules (make test MODULES=...,
+make test-changed) ends in PARTIAL instead of PASS, with the modules it covered and the changed test
+files it left out: it is for iterating, never the evidence for a pull request. Tests are counted from the runner's own output (the
 `pkg.module.Class` header and one result line per test, the same in both targets); the rerun of a
 failed module in `make test` is not counted twice.
 
@@ -192,12 +194,16 @@ def judge(scan, expected, base_ref, code):
 	return problems
 
 
-def summary(verdict, head, project, scan, expected):
+def summary(verdict, head, project, scan, expected, selected=None, total=0, left_out=()):
+	"""selected: how many modules a narrowed run asked for (None = every module, of `total`)."""
 	ran = scan.total[0] if scan.total else "?"
 	listed = [f"{m}={scan.executed[m]}" + (f" (skipped {scan.skipped[m]})" if scan.skipped[m] else "") for m in sorted(expected)]
 	more = f", +{len(listed) - MAX_NAMED} more" if len(listed) > MAX_NAMED else ""
 	changed = f"{len(listed)} ({', '.join(listed[:MAX_NAMED])}{more})" if listed else "0"
-	return f"run-guard: {verdict} head={head[:9]} project={project} ran={ran} changed-test-files={changed}"
+	line = f"run-guard: {verdict} head={head[:9]} project={project} ran={ran} changed-test-files={changed}"
+	if selected is not None:
+		line += f" modules={selected}/{total}" + (f" not-run-but-changed={_named(left_out)}" if left_out else "")
+	return line
 
 
 # --- the framework the bench runs ---------------------------------------------------
@@ -297,6 +303,7 @@ def main(argv=None):
 	parser.add_argument("--probe", required=True, help="shell command printing NONCE_IN_CONTAINER as the container sees it")
 	parser.add_argument("--apps", required=True)
 	parser.add_argument("--base", default="origin/develop")
+	parser.add_argument("--modules", default="", help="the only test modules this run covers (default: all)")
 	parser.add_argument("--repo", default=None, help="the checkout (default: the one this script is in)")
 	parser.add_argument("command", nargs=argparse.REMAINDER)
 	args = parser.parse_args(argv)
@@ -307,7 +314,9 @@ def main(argv=None):
 
 	try:
 		discovered = parallel_tests.discover(repo / "apps", args.apps.split())
-		expected = changed_test_modules(changed_files(repo, args.base), discovered)
+		changed = changed_test_modules(changed_files(repo, args.base), discovered)
+		selected = set(parallel_tests.select(discovered, args.modules))
+		expected = {m: n for m, n in changed.items() if m in selected}
 		check_mount(repo, args)
 		check_framework(repo)
 		begin = snapshot(repo)
@@ -330,8 +339,10 @@ def main(argv=None):
 		print(f"run-guard: ERROR: {problem}", file=sys.stderr)
 	if code:
 		print(f"run-guard: the test command itself exited {code}", file=sys.stderr)
-	verdict = "FAIL" if problems or code else "PASS"
-	print(summary(verdict, begin["head"], args.project, scan, expected), file=sys.stderr if verdict == "FAIL" else sys.stdout)
+	narrowed = bool(args.modules.split())
+	verdict = "FAIL" if problems or code else "PARTIAL" if narrowed else "PASS"
+	print(summary(verdict, begin["head"], args.project, scan, expected, len(selected) if narrowed else None,
+		len(discovered), set(changed) - selected), file=sys.stderr if verdict == "FAIL" else sys.stdout)
 	return code or (1 if problems else 0)
 
 

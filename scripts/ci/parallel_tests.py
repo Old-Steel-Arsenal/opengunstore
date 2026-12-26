@@ -40,6 +40,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SKIP_DIRS = {"node_modules", "locals", "public", "__pycache__"}
+MIN_LOAD = 20  # seconds
 RERUN_LIMIT = 5  # more failed modules than this is a real break, not flakiness
 CLONE_PREFIX = "ci-w"
 KNOWN_FLAKY = HERE / "known_flaky.txt"
@@ -89,6 +90,11 @@ def partition(module_weights, workers):
 		groups[i].append(module)
 		loads[i] += weight
 	return [sorted(g) for g in groups if g], loads
+
+
+def workers_worth(module_weights, workers):
+	"""As many workers as have MIN_LOAD seconds of tests each: for less, cloning a site costs more than it saves."""
+	return max(1, min(workers, int(sum(module_weights.values()) // MIN_LOAD)))
 
 
 def shard_legs(legs, groups):
@@ -299,7 +305,8 @@ def main():
 	for module in sorted(set(known) - set(discovered)):
 		print(f"::warning::known_flaky.txt lists {module}, which is not a test module of {args.apps}; remove the line if it is gone")
 	timings = read_json(args.timings, {})
-	groups, loads = partition(weights(modules, timings), max(1, args.workers))
+	load = weights(modules, timings)
+	groups, loads = partition(load, workers_worth(load, args.workers))
 	print(f"{len(modules)} test modules, {sum(modules.values())} test methods, {len(groups)} workers; "
 		f"planned seconds per worker: {', '.join(f'{x:.0f}' for x in loads if x)}")
 

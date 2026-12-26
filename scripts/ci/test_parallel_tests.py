@@ -65,6 +65,12 @@ class Planning(unittest.TestCase):
 		self.assertEqual(sorted(m for g in groups for m in g), ["m1", "m2", "m3", "m4", "m5"])
 		self.assertTrue(all(g == sorted(g) for g in groups))
 
+	def test_a_short_run_does_not_clone_sites_it_cannot_fill(self):
+		self.assertEqual(pt.workers_worth({"a": 5, "b": 3}, 6), 1)
+		self.assertEqual(pt.workers_worth({"a": 30, "b": 35}, 6), 3)
+		self.assertEqual(pt.workers_worth({"a": 3000}, 6), 6)
+		self.assertEqual(pt.workers_worth({}, 6), 1)
+
 	def test_more_workers_than_modules_drops_empty_groups(self):
 		groups, _ = pt.partition({"only": 5}, 4)
 		self.assertEqual(groups, [["only"]])
