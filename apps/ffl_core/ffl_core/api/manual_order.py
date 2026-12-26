@@ -4765,8 +4765,8 @@ def _validate_serial(serial: str, item_code: str, serials_seen: set[str],
 
 
 def _require_valid_ffl(ffl: str) -> None:
-	"""Destination FFL must exist, be unexpired, AND carry a complete shippable
-	address (a street + a normalizable US state) before we ship. The address
+	"""Destination FFL must be somebody else's, exist, be unexpired, AND carry a complete
+	shippable address (a street + a normalizable US state) before we ship. The address
 	drives the destination-based sales-tax decision, so a blank/garbled state
 	would otherwise silently tax an out-of-state shipment at the in-state rate.
 
@@ -4777,6 +4777,7 @@ def _require_valid_ffl(ffl: str) -> None:
 	a hand-copied third statement of the same condition set, free to drift
 	away from the badge (_dealer_shippable) and the submit hook
 	(require_shippable_ffl_dealer) that are supposed to agree with it."""
+	dealer_transfer.refuse_own_license(ffl)
 	block = dealer_transfer.atf_record_block(ffl, require_address=True)
 	if not block:
 		return

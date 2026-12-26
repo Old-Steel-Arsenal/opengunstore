@@ -32,7 +32,7 @@ import frappe
 from frappe import _
 from frappe.utils import getdate, now_datetime, nowdate
 
-from ffl_core.firearm import is_firearm_item, is_regulated_firearm_item
+from ffl_core.firearm import is_firearm_item, is_own_license, is_regulated_firearm_item
 from ffl_core.serials import serials_for_line
 
 
@@ -158,6 +158,16 @@ def atf_record_shippable(atf_ffl_record: str | None, *, posting_date=None,
 	return (False, block[1]) if block else (True, None)
 
 
+def refuse_own_license(ffl: str | None) -> None:
+	"""Where WE ship the gun, our own license is no destination. Not part of atf_record_block:
+	that also answers for a distributor, which may well ship to this store."""
+	if is_own_license(ffl):
+		frappe.throw(
+			_("{0} is our own license, so there is nothing to ship. Ring the gun on the register with "
+				"its 4473, or order it to the store for pickup.").format(ffl),
+			title=_("Our own license"))
+
+
 def require_shippable_ffl_dealer(doc, method: str | None = None) -> None:
 	if int(getattr(doc, "docstatus", 0) or 0) != 1:
 		return
@@ -177,6 +187,7 @@ def require_shippable_ffl_dealer(doc, method: str | None = None) -> None:
 	# gate before this document ever existed.
 	dest = (getattr(doc, "ffl_destination_ffl", None) or "").strip()
 	if dest:
+		refuse_own_license(dest)
 		shippable, reason = atf_record_shippable(
 			dest, posting_date=posting, require_address=False)
 		if not shippable:

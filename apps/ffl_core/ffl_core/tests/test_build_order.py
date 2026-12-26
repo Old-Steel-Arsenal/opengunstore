@@ -24,6 +24,8 @@ from types import SimpleNamespace
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
+from ffl_core.tests.settings_sandbox import SettingsSandbox
+
 INDIV = "_Test BO Individual"
 DEALER = "_Test BO Dealer"
 DEST_FFL = "1-99-888-01-2D-09999"
@@ -415,6 +417,49 @@ class DeferAndDispose(BuildOrderMixin, FrappeTestCase):
 		# Nothing booked; gun still on the shelf.
 		self.assertFalse(self._disp(si.name))
 		self.assertEqual(frappe.db.get_value("Serial No", serial, "status"), "Active")
+
+
+# --------------------------------------------------------------- our own license
+
+
+class OurOwnLicenseIsNoDestination(SettingsSandbox, BuildOrderMixin, FrappeTestCase):
+	"""An order shipped to the store itself would skip the 4473 and put a transfer to
+	ourselves in the bound book while the gun goes over the counter."""
+
+	def setUp(self):
+		super().setUp()
+		self.set_single("FFL Settings", "own_ffl_license", "1-99-888-01-2D-09997")
+		self.own = "1-99-888-01-2D-09997"
+		if not frappe.db.exists("ATF FFL Record", self.own):
+			frappe.get_doc({"doctype": "ATF FFL Record", "ffl_number": self.own, "licensee_name": "This Store",
+				"street": "1 Main St", "city": "Springfield", "state": "TX", "zip": "75024",
+				"expiry_date": frappe.utils.add_days(frappe.utils.nowdate(), 365)}).insert(ignore_permissions=True)
+
+	def _refused(self, call, serial):
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			call()
+		self.assertIn("our own license", str(ctx.exception))
+		self.assertEqual(frappe.db.get_value("Serial No", serial, "status"), "Active")
+		self.assertFalse(frappe.db.exists("FFL Disposition", {"serial": serial, "docstatus": 1}))
+
+	def test_create_order_refuses_it(self):
+		from ffl_core.api.manual_order import create_order
+		serial = self._stocked_serial("BO-OWN-1")
+		self._refused(lambda: create_order({
+			"buyer_type": "individual", "customer": self._indiv("BO Own Buyer"),
+			"destination_ffl": self.own, "dispose_now": 0, "payment_received": 0,
+			"items": [{"item_code": "BO-GUN", "qty": 1, "rate": 700, "serials": [serial]}],
+		}), serial)
+
+	def test_dispose_refuses_an_order_that_already_names_it(self):
+		from ffl_core.api.manual_order import dispose_order
+		serial = self._stocked_serial("BO-OWN-2")
+		si = self._ship(serial, destination_ffl=self.own, update_stock=0, buyer_type="Business")
+		self._refused(lambda: dispose_order(si.name), serial)
+
+	def test_a_desk_invoice_that_ships_now_refuses_it(self):
+		serial = self._stocked_serial("BO-OWN-3")
+		self._refused(lambda: self._ship(serial, destination_ffl=self.own), serial)
 
 
 # --------------------------------------------------------------- payment setup
