@@ -65,6 +65,11 @@
 		return out;
 	}
 
+	// Why it is held, stopped or was not sent.
+	function errorLine(doc) {
+		return doc.last_error ? '<div class="text-danger mkt-error">' + esc(doc.last_error) + '</div>' : '';
+	}
+
 	function skipLine(doc, skipped) {
 		var parts = [];
 		var total = 0;
@@ -346,7 +351,7 @@
 		$w.html('<fieldset class="mkt-box mkt-when"><legend>' + esc(__('When')) + '</legend>'
 			+ '<label class="mkt-radio"><input type="radio" name="' + name + '" value="now"' + (at ? '' : ' checked') + '> ' + esc(__('Now')) + '</label>'
 			+ '<label class="mkt-radio"><input type="radio" name="' + name + '" value="at"' + (at ? ' checked' : '') + '> ' + esc(__('At')) + '</label>'
-			+ (at ? '<span class="text-muted mkt-zone">' + esc(zone()) + '</span>' : '') + '</fieldset>');
+			+ (at ? '<span class="text-muted mkt-zone">' + esc(zone()) + '</span>' : '') + errorLine(frm.doc) + '</fieldset>');
 		$w.find('input[type=radio]').on('change', function () {
 			var later = $w.find('input[type=radio]:checked').val() === 'at';
 			clearBar(frm);
@@ -441,7 +446,7 @@
 		var right = doc.status === 'Sending'
 			? __('Started {0}', [doc.started_at ? moment(doc.started_at).format('h:mm A') : ''])
 			: doc.status === 'Paused' ? __('{0} not sent', [num(left)]) : __('{0} cancelled', [num(left)]);
-		var error = doc.status === 'Paused' && doc.last_error ? '<div class="text-danger mkt-error">' + esc(doc.last_error) + '</div>' : '';
+		var error = doc.status === 'Cancelled' ? '' : errorLine(doc);
 		frm.get_field('results_html').$wrapper.html('<div class="mkt-run">'
 			+ '<div class="mkt-run-head"><div><span class="mkt-big">' + esc(num(s.sent)) + '</span> ' + esc(__('of {0} sent', [num(total)]))
 			+ '</div><div class="text-muted">' + esc(right) + '</div></div>'
@@ -489,7 +494,11 @@
 			frappe.call({ method: API + 'campaign_get', type: 'GET', args: { campaign: frm.doc.name } }).then(function (r) {
 				var got = r.message || {};
 				if (got.status !== frm.doc.status) frm.reload_doc();
-				else { drawProgress(frm, got.stats); poll(frm); }
+				else {
+					frm.doc.last_error = got.last_error;
+					drawProgress(frm, got.stats);
+					poll(frm);
+				}
 			});
 		}, POLL);
 	}
@@ -500,7 +509,7 @@
 		if (doc.status === 'Draft' || frm.is_new()) return;
 		if (doc.status === 'Scheduled') {
 			$r.html('<div class="mkt-run"><div class="mkt-big-line">' + esc(__('Sends {0}', [sendTime(doc.scheduled_at) + ' ' + zone()]))
-				+ '</div>' + footer(frm) + '</div>');
+				+ '</div>' + errorLine(doc) + footer(frm) + '</div>');
 			return;
 		}
 		frappe.call({ method: API + 'campaign_get', type: 'GET', args: { campaign: doc.name } }).then(function (r) {
@@ -600,7 +609,7 @@
 			+ '.mkt-big{font-size:var(--text-3xl);font-weight:600}.mkt-big-line{font-size:var(--text-lg);font-weight:600;margin-bottom:8px}'
 			+ '.mkt-progress{height:8px;border-radius:4px;background:var(--control-bg);overflow:hidden;margin:6px 0 16px}'
 			+ '.mkt-progress span{display:block;height:100%;background:var(--text-color)}.mkt-progress.mkt-held span{background:var(--text-muted)}'
-			+ '.mkt-error{margin:-8px 0 12px}'
+			+ '.mkt-error{margin:-8px 0 12px}.mkt-box .mkt-error{margin:0}'
 			+ '.mkt-tiles{display:grid;gap:12px;margin-bottom:16px}.mkt-tiles-4{grid-template-columns:repeat(4,minmax(0,1fr))}'
 			+ '@container (max-width:560px){.mkt-tiles-4{grid-template-columns:repeat(2,minmax(0,1fr))}}'
 			+ '.mkt-tile{border:1px solid var(--border-color);border-radius:var(--border-radius-md);padding:12px 14px}'
