@@ -394,5 +394,5 @@ def _resolve_destination_ffl(ffl_number: str) -> str:
 			message=frappe.get_traceback())
 	frappe.throw(_(
 		"Could not resolve FFL {0} to an ATF record — run Verify FFL on the "
-		"Customer (or check the eZ Check connection) before shipping."
+		"Customer or Supplier (or check the eZ Check connection) before shipping."
 	).format(ffl_number), title=_("Destination FFL Unresolved"))

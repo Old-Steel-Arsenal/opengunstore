@@ -2,7 +2,8 @@
 
 Server-side guards on top of ERPNext's standard PR machinery:
   - validate: firearm lines require an FFL-verified supplier.
-  - on_submit (Cut 4): create FFL Acquisition records for each firearm Serial No.
+  - on_submit (Cut 4): create FFL Acquisition records for each firearm Serial No;
+    a purchase return books a Return disposition for each instead.
   - on_cancel (Cut 8): cancel the Acquisitions and tell FastBound to delete them,
     and put back the ownership stamps of each gun's stay before.
 """
@@ -24,6 +25,7 @@ from ffl_core.firearm import (
 	is_antique_item,
 	is_consignment_acquisition_type,
 	is_firearm_item,
+	is_regulated_firearm_item,
 	is_transfer_intake,
 	log_zero_cost_confirmation,
 )
@@ -113,7 +115,11 @@ def refuse_receipt_before_the_gun_left(doc, method: str | None = None) -> None:
 
 def create_acquisitions_for_firearm_lines(doc, method: str | None = None) -> None:
 	"""For each firearm line on the submitted PR, create one FFL Acquisition
-	per physical unit — keyed by the per-line Serial No(s), dated when the goods came in."""
+	per physical unit — keyed by the per-line Serial No(s), dated when the goods came in.
+	A purchase return is the other side of the book (_book_guns_sent_back)."""
+	if cint(doc.get("is_return")):
+		_book_guns_sent_back(doc)
+		return
 	received = _received_at(doc)
 	# Receipt-level, so it is resolved once rather than per row: a transfer is a
 	# property of the shipment, not of a line.
@@ -130,16 +136,11 @@ def create_acquisitions_for_firearm_lines(doc, method: str | None = None) -> Non
 		doc.get("is_ffl_transfer"),
 	)
 	is_custody = bool(doc.get("is_ffl_transfer"))
-	# A purchase return sends guns back: a disposition, not an acquisition. It
-	# rewrites nothing about the gun's stay below —
-	# not its owner, and not its cost either (a PS-7 corrected purchase_rate
-	# would otherwise fall back to the receipt's).
-	acquiring = not cint(doc.get("is_return"))
 	# The amendment of a cancelled receipt replaces what its predecessor replaced
 	# — traced then — or, for a receipt cancelled before a cancel put the stamps
 	# back, the predecessor's own stamp: no new trace either way.
 	predecessor = {s.upper() for s in receipt_serials(doc.amended_from)} \
-		if acquiring and doc.get("amended_from") else set()
+		if doc.get("amended_from") else set()
 	# Source kwargs differ by acquisition source: an FFL purchase records the
 	# dealer's FFL; an individual purchase records the seller (Customer) + their
 	# ID + a scan of the ID document. Computed once, applied to every unit.
@@ -237,8 +238,6 @@ def create_acquisitions_for_firearm_lines(doc, method: str | None = None) -> Non
 					**source_kwargs,
 				)
 
-		if not acquiring:
-			continue
 		# Stamp per-serial bookkeeping ONCE per row (outside the per-serial
 		# acquisition loop above — otherwise this block ran N times per
 		# firearm row, re-writing every Serial No N×N times). Drives the
@@ -326,6 +325,30 @@ def create_acquisitions_for_firearm_lines(doc, method: str | None = None) -> Non
 						_ensure_service_todo(sn)
 					else:
 						_close_service_todos(sn)
+
+
+def _book_guns_sent_back(doc) -> None:
+	"""A submitted purchase return: one Return disposition per regulated gun, to the supplier's
+	license. The return moved the stock itself, and it rewrites nothing about the gun's stay —
+	not its owner, and not its cost (a PS-7 corrected purchase_rate would fall back to the receipt's)."""
+	from ffl_core.compliance.dealer_transfer import _resolve_destination_ffl, book_disposition
+
+	# A rejected gun was never acquired, so it is not on the book to leave it.
+	guns = [(row, serial) for row in doc.items or []
+		if is_regulated_firearm_item(row.item_code) and not cint(row.get("return_qty_from_rejected_warehouse"))
+		for serial in serials_for_line(row)]
+	if not guns:
+		return
+	if (doc.get("ffl_acquisition_source") or "") == "Individual":
+		frappe.throw(_("{0} was received from a private person, so it cannot leave on a purchase return. "
+			"Ring it on the register with its 4473.").format(", ".join(serial for _row, serial in guns)),
+			title=_("Firearm needs a 4473"))
+	supplier = frappe.db.get_value("Supplier", doc.supplier, ["ffl_number", "atf_ffl_record"], as_dict=True) or {}
+	destination = supplier.get("atf_ffl_record") or _resolve_destination_ffl(supplier.get("ffl_number"))
+	for row, serial in guns:
+		book_disposition(serial=serial, item=row.item_code, link_field="purchase_receipt", link_name=doc.name,
+			destination=destination, disposition_type="Return", company=doc.company,
+			disposition_date=_received_at(doc), notes=_("Auto-booked from {0} {1}.").format(doc.doctype, doc.name))
 
 
 def _acquired_stamps(doc, row) -> dict:
@@ -559,7 +582,13 @@ def _note_stamps_put_back(serial: str, doc, source: str | None, stamps: dict) ->
 
 def cancel_acquisitions_for_firearm_lines(doc, method: str | None = None) -> None:
 	"""Cancel every submitted FFL Acquisition linked to this PR; enqueue a
-	FastBound DELETE for each that had been pushed."""
+	FastBound DELETE for each that had been pushed. A purchase return's own
+	dispositions are cancelled too (FastBound hears of it from their on_cancel)."""
+	for name in frappe.get_all("FFL Disposition", filters={"purchase_receipt": doc.name, "docstatus": 1},
+			pluck="name") if cint(doc.get("is_return")) else ():
+		disp = frappe.get_doc("FFL Disposition", name)
+		disp.flags.ignore_permissions = True
+		disp.cancel()
 	rows = frappe.get_all(
 		"FFL Acquisition",
 		filters={"purchase_receipt": doc.name, "docstatus": 1},
