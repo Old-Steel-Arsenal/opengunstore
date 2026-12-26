@@ -39,7 +39,8 @@
    "in_standard_filter": 1,
    "label": "Sales Invoice",
    "options": "Sales Invoice",
-   "read_only": 1
+   "read_only": 1,
+   "search_index": 1
   },
   {
    "fieldname": "gunbroker_order",
@@ -96,7 +97,8 @@
    "fieldtype": "Data",
    "in_list_view": 1,
    "label": "Gateway Reference",
-   "read_only": 1
+   "read_only": 1,
+   "search_index": 1
   },
   {
    "fieldname": "payment_entry",
@@ -205,7 +207,7 @@
  "index_web_pages_for_search": 0,
  "istable": 0,
  "links": [],
- "modified": "2026-12-05 12:00:00.000000",
+ "modified": "2026-12-26 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "FFL Integrations",
  "name": "Card Terminal Payment",
