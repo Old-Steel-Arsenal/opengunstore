@@ -136,7 +136,7 @@ def send(doc, universe: list[dict], base: dict) -> int:
 	content, utm, now = campaigns.content_of(doc), campaigns.utm_of(doc), now_datetime()
 	queued = 0
 	for email, values, answered in versions(doc, universe, base):
-		if mailer.send(email, doc.template, None, content, values, category=mailer.MARKETING, campaign=doc.name, utm=utm,
+		if mailer.send(email, doc.template, content, values, category=mailer.MARKETING, campaign=doc.name, utm=utm,
 				direct_links=campaigns.direct_links(doc)):
 			queued += 1
 			frappe.db.set_value(REQUEST, {"name": ("in", answered)}, "notified_at", now)

@@ -11,6 +11,7 @@ from urllib.parse import parse_qs, urlsplit
 import frappe
 from frappe.website.serve import get_response, get_response_content
 
+from ffl_core.api.marketing_mail import TEST
 from ffl_core.marketing import SETTINGS, contacts, track
 from ffl_core.marketing import unsubscribe as unsubscribe_page
 from ffl_core.marketing.contacts import (BOUNCED, CLICKED, NOT_SUBSCRIBED, OPENED, SUBSCRIBED, UNSUBSCRIBED,
@@ -291,7 +292,7 @@ class TestOpen(MailTestCase):
 		super().setUp()
 		self.set_single(SETTINGS, "track_opens", 1)
 		self.email = contact(SUBSCRIBED)
-		send(self.email, "test", "Hi", "test", {"sent_by": "x", "link": "https://shop.example.com/"},
+		send(self.email, "test", TEST, {"sent_by": "x", "link": "https://shop.example.com/"},
 			category=MARKETING, campaign="c1")
 
 	def test_the_first_open_is_recorded_once(self):
@@ -323,7 +324,7 @@ class TestClick(MailTestCase):
 		super().setUp()
 		self.set_single(SETTINGS, "track_clicks", 1)
 		self.email = contact(SUBSCRIBED)
-		send(self.email, "test", "Hi", "test", {"sent_by": "x", "link": self.URL}, category=MARKETING, campaign="c1")
+		send(self.email, "test", TEST, {"sent_by": "x", "link": self.URL}, category=MARKETING, campaign="c1")
 
 	def _link(self) -> dict:
 		link = track.click_url(self.URL, self.email, "c1")
@@ -378,7 +379,7 @@ class TestCampaignOnTheLink(MailTestCase):
 
 	def _sent(self, campaign: str = "spring-sale") -> str:
 		email = contact(SUBSCRIBED)
-		self.assertTrue(send(email, "news", "Hello", "test", {"sent_by": "t", "link": "https://e.example/"},
+		self.assertTrue(send(email, "news", TEST, {"sent_by": "t", "link": "https://e.example/"},
 			category=MARKETING, campaign=campaign))
 		frappe.db.set_value("Email Queue", {"reference_name": email}, "status", "Sent")   # it went out
 		return email
@@ -433,7 +434,7 @@ class TestAgainstAMailBeingQueued(MailTestCase):
 
 	def _queued(self) -> str:
 		email = contact(SUBSCRIBED)
-		self.assertTrue(send(email, "news", "Hello", "test", {"sent_by": "t", "link": "https://e.example/"},
+		self.assertTrue(send(email, "news", TEST, {"sent_by": "t", "link": "https://e.example/"},
 			category=MARKETING, campaign="spring-sale"))
 		return email
 

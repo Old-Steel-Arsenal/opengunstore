@@ -6,12 +6,14 @@ from __future__ import annotations
 
 import ast
 import os
+from dataclasses import replace
 from pathlib import Path
 from urllib.parse import urlsplit
 from unittest.mock import patch
 
 import frappe
 
+from ffl_core.api.marketing_mail import TEST
 from ffl_core.marketing import CONTACT, SETTINGS, mailer, site_url, track
 from ffl_core.marketing.track import click_url, open_url
 from ffl_core.marketing.unsubscribe import url as unsubscribe_url
@@ -30,7 +32,7 @@ CLERK = "mkt-mail-clerk@example.com"
 
 
 def _send(email: str, category: str = MARKETING, campaign: str = "c1", context: dict | None = None) -> bool:
-	return send(email, "test", "Hello", "test", CTX if context is None else context, category=category, campaign=campaign)
+	return send(email, "test", TEST, CTX if context is None else context, category=category, campaign=campaign)
 
 
 class TestWhoIsReached(MailTestCase):
@@ -287,7 +289,8 @@ class TestHeaders(MailTestCase):
 
 class TestShell(MailTestCase):
 	def _html(self, email: str, context: dict | None = None) -> str:
-		return mailer.render("test", CTX if context is None else context, email=email, campaign="c1", subject="S&W <sale>")
+		content = replace(TEST, subject="S&W <sale>")
+		return mailer.render_stored(content, CTX if context is None else context, email=email, campaign="c1")[1]
 
 	def test_the_shell_carries_the_store_and_the_unsubscribe_link(self):
 		from ffl_core.store_identity import company_brand
@@ -391,10 +394,7 @@ class TestRefusals(MailTestCase):
 		email = contact(SUBSCRIBED)
 		for kwargs in ({"category": "bulk"}, {"campaign": ""}, {"campaign": "two\nlines"}, {"campaign": "x" * 81}):
 			with self.subTest(**kwargs), self.assertRaises(frappe.ValidationError):
-				send(email, "test", "Hi", "test", CTX, **{"category": MARKETING, "campaign": "c1", **kwargs})
-		for template in ("../base", "nope", "base.html"):
-			with self.subTest(template=template), self.assertRaises(frappe.ValidationError):
-				send(email, "test", "Hi", template, CTX, category=MARKETING, campaign="c1")
+				send(email, "test", TEST, CTX, **{"category": MARKETING, "campaign": "c1", **kwargs})
 		self.assertEqual(queue_rows(email), [])
 
 
@@ -509,7 +509,7 @@ class TestStoredTemplate(MailTestCase):
 
 	def test_a_stored_template_goes_out_like_a_file_template(self):
 		email = contact(SUBSCRIBED, first_name="Pat")
-		self.assertTrue(send(email, "promo", None, self._stored(), {"code": "SPRING10", "link": "https://shop.example.com/x"},
+		self.assertTrue(send(email, "promo", self._stored(), {"code": "SPRING10", "link": "https://shop.example.com/x"},
 			category=MARKETING, campaign="spring-sale"))
 		(row,) = queue_rows(email)
 		head, _body = head_and_body(row.message)
@@ -520,7 +520,7 @@ class TestStoredTemplate(MailTestCase):
 			self.assertIn(part, html)
 		self.assertIn("Hello Pat, SPRING10", text_of(row.message))
 		self.assertEqual([(e.kind, e.campaign) for e in events_of(email, SENT)], [(SENT, "spring-sale")])
-		self.assertFalse(send(email, "promo", None, self._stored(), {"code": "X", "link": "https://shop.example.com/x"},
+		self.assertFalse(send(email, "promo", self._stored(), {"code": "X", "link": "https://shop.example.com/x"},
 			category=MARKETING, campaign="spring-sale"), "once per campaign, as ever")
 
 	def test_a_stored_template_that_does_not_render_leaves_no_claim(self):
@@ -528,7 +528,7 @@ class TestStoredTemplate(MailTestCase):
 		for body, values in (("<p>{{ frappe.db }}</p>", {"code": "x"}), ("<p>{{ missing }}</p>", {"code": "x"}),
 				("<p>{{ contact.__class__ }}</p>", {"code": "x"})):
 			with self.subTest(body=body), self.assertRaises(frappe.ValidationError):
-				send(email, "promo", None, self._stored(body), values, category=MARKETING, campaign="c9")
+				send(email, "promo", self._stored(body), values, category=MARKETING, campaign="c9")
 		self.assertEqual((events_of(email, SENT), queue_rows(email)), ([], []))
 
 	def test_a_stored_template_cannot_reach_the_shells_values_or_another_contact(self):

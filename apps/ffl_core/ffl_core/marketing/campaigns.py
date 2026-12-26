@@ -483,7 +483,7 @@ def send_test(content: templating.Stored, values: dict, *, mail: str, utm: dict 
 	contact = contacts.get_or_create(email, first_name=user.first_name, last_name=user.last_name, source="staff-test")
 	templating.check(content, values, contact=contact.as_dict())
 	campaign = f"test:{now_datetime():%Y%m%d%H%M%S}:{frappe.generate_hash(length=8)}"
-	queued = mailer.send(contact, mail, None, content, values, category=mailer.SERVICE, campaign=campaign, utm=utm,
+	queued = mailer.send(contact, mail, content, values, category=mailer.SERVICE, campaign=campaign, utm=utm,
 		direct_links=direct_links)
 	return {"queued": queued, "email": email, "status": frappe.db.get_value(CONTACT, email, "status")}
 
@@ -750,7 +750,7 @@ def _push_chunk(name: str, size: int, report: dict, failed: list[str], queued: l
 	for email in emails:
 		frappe.db.savepoint(_CONTACT_SAVEPOINT)
 		try:
-			queued_one = mailer.send(email, doc.template, None, content, values, category=mailer.MARKETING,
+			queued_one = mailer.send(email, doc.template, content, values, category=mailer.MARKETING,
 				campaign=doc.name, utm=utm, direct_links=direct_links(doc))
 		except frappe.QueryDeadlockError:
 			raise   # the transaction is rolled back, this chunk's earlier mails with it: push starts the chunk again

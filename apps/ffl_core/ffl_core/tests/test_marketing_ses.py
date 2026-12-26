@@ -14,6 +14,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from cryptography.x509.oid import NameOID
 
+from ffl_core.api.marketing_mail import TEST
 from ffl_core.marketing import SETTINGS, mailer
 from ffl_core.marketing.contacts import BOUNCED, COMPLAINED, SUBSCRIBED, UNSUBSCRIBED
 from ffl_core.marketing.providers import ses
@@ -227,7 +228,7 @@ class TestCampaignOfAFeedback(SESCase):
 	"""The mailer tags every mail ``campaign=<key>``; SES event publishing hands the tag back."""
 
 	def _send(self, email: str, campaign: str) -> None:
-		self.assertTrue(mailer.send(email, "news", "Hello", "test", {"sent_by": "t", "link": "https://e.example/"},
+		self.assertTrue(mailer.send(email, "news", TEST, {"sent_by": "t", "link": "https://e.example/"},
 			category=mailer.MARKETING, campaign=campaign))
 
 	def test_a_bounce_and_a_complaint_are_filed_under_the_campaign_they_answer(self):
