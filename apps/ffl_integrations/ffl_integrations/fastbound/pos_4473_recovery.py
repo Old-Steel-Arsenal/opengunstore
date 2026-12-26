@@ -30,7 +30,7 @@ from ffl_core.compliance.firearm import (
 )
 from ffl_core import serials as _serials
 from ffl_core.firearm import is_regulated_firearm_item
-from ffl_core.utils import commit
+from ffl_core.utils import commit, count
 
 from ffl_integrations.fastbound.client import (
 	FastBoundClient,
@@ -283,11 +283,9 @@ def _backfill_from_4473_log(doc, missing: list[str]) -> list[str]:
 			wanted.pop(s.casefold(), None)
 	if used:
 		_add_comment(doc.name, _(
-			"<b>Missing 4473 dispositions booked from the FastBound 4473</b><br>"
-			"Firearm(s) added to this order after the 4473 synced had no Retail Sale "
-			"record. The completed FastBound 4473 on file lists them with NICS Proceed.<br>"
-			"Evidence: {0}"
-		).format(frappe.utils.escape_html(", ".join(used))))
+			"<b>Missing dispositions booked from the FastBound 4473</b><br>Guns added to this order after "
+			"its 4473 had no Retail Sale record. The completed 4473 lists them with NICS "
+			"Proceed.<br>Evidence: {0}").format(frappe.utils.escape_html(", ".join(used))))
 	return used
 
 
@@ -330,7 +328,7 @@ def refresh_4473_status(invoice_name: str) -> dict:
 
 	invoice_name = (invoice_name or "").strip()
 	if not invoice_name or not frappe.db.exists("POS Invoice", invoice_name):
-		frappe.throw(_("POS Invoice {0} not found.").format(invoice_name or "?"))
+		frappe.throw(_("Order {0} not found.").format(invoice_name or "?"))
 
 	doc = frappe.get_doc("POS Invoice", invoice_name)
 	if not any(is_regulated_firearm_item(row.item_code) for row in (doc.items or [])):
@@ -376,11 +374,9 @@ def refresh_4473_status(invoice_name: str) -> dict:
 				updates["fastbound_disposition_id"] = fb_id
 		frappe.db.set_value("POS Invoice", invoice_name, updates, update_modified=False)
 		_add_comment(invoice_name, _(
-			"<b>4473 status refreshed from the disposition ledger</b><br>"
-			"Every firearm on this order has a committed Retail Sale disposition "
-			"(4473 Completed / NICS Proceed), but the order still read {0} / {1} — "
-			"restored to Completed / Proceed.<br>Evidence: {2}"
-		).format(
+			"<b>4473 status refreshed</b><br>Every firearm on this order has a committed Retail Sale "
+			"disposition (4473 Completed, NICS Proceed), but the order still said {0} / {1}. It now says "
+			"Completed / Proceed.<br>Evidence: {2}").format(
 			frappe.utils.escape_html(flags.get("form_4473_status") or "(empty)"),
 			frappe.utils.escape_html(flags.get("nics_status") or "(empty)"),
 			frappe.utils.escape_html(", ".join(sorted(r.name for r in rows))),
@@ -442,11 +438,11 @@ def manager_redo_4473(invoice_name: str, reason: str) -> dict:
 
 	reason = (reason or "").strip()
 	if not reason:
-		frappe.throw(_("A reason is required to redo a completed 4473."))
+		frappe.throw(_("Enter a reason to redo a completed 4473."))
 
 	invoice_name = (invoice_name or "").strip()
 	if not invoice_name or not frappe.db.exists("POS Invoice", invoice_name):
-		frappe.throw(_("POS Invoice {0} not found.").format(invoice_name or "?"))
+		frappe.throw(_("Order {0} not found.").format(invoice_name or "?"))
 	if int(frappe.db.get_value("POS Invoice", invoice_name, "docstatus") or 0) != 0:
 		frappe.throw(_("Cannot redo the 4473 on a submitted invoice."))
 
@@ -484,11 +480,8 @@ def manager_redo_4473(invoice_name: str, reason: str) -> dict:
 			"nics_status": ("in", (NICS_PROCEED, "Delayed"))}, "nics_status", "Cancelled")
 
 	_add_comment(invoice_name, _(
-		"<b>4473 redo by {0}</b><br>Reason: {1}<br>"
-		"Cancelled Retail Sale disposition(s): {2}<br>"
-		"Cleared FastBound disposition id {3} and the 4473 PDF link; the order is "
-		"back to Pending and needs a fresh 4473."
-	).format(
+		"<b>4473 redo by {0}</b><br>Reason: {1}<br>Retail Sale dispositions cancelled: {2}<br>FastBound "
+		"disposition {3} and the 4473 PDF link were cleared. The order needs a new 4473.").format(
 		frappe.utils.escape_html(frappe.session.user),
 		frappe.utils.escape_html(reason),
 		frappe.utils.escape_html(", ".join(cancelled) or "(none)"),
@@ -626,14 +619,14 @@ def manager_abandon_4473(invoice_name: str, reason: str) -> dict:
 
 	reason = (reason or "").strip()
 	if not reason:
-		frappe.throw(_("A reason is required to clear an abandoned 4473 order."))
+		frappe.throw(_("Enter a reason to clear an abandoned 4473 order."))
 
 	invoice_name = (invoice_name or "").strip()
 	if not invoice_name or not frappe.db.exists("POS Invoice", invoice_name):
-		frappe.throw(_("POS Invoice {0} not found.").format(invoice_name or "?"))
+		frappe.throw(_("Order {0} not found.").format(invoice_name or "?"))
 	if int(frappe.db.get_value("POS Invoice", invoice_name, "docstatus") or 0) != 0:
-		frappe.throw(_("Only a DRAFT order can be cleared — {0} is submitted or "
-			"cancelled. Nothing was changed.").format(invoice_name))
+		frappe.throw(_("Only a draft order can be cleared, and {0} is submitted or cancelled. Nothing was "
+			"changed.").format(invoice_name))
 
 	doc = frappe.get_doc("POS Invoice", invoice_name)
 	# Before FastBound is touched: the delete at the end refuses an order that holds a card charge.
@@ -660,11 +653,9 @@ def manager_abandon_4473(invoice_name: str, reason: str) -> dict:
 			except (FastBoundError, FastBoundConfigError) as exc:
 				_log_abandon_progress(invoice_name, reason, deleted, skipped,
 					f"FastBound refused to delete {disp_id} for serial {serial}: {exc}")
-				frappe.throw(_("FastBound refused to delete pending disposition {0} "
-					"for serial {1}: {2}. {3} disposition(s) were already removed "
-					"(listed in the Error Log, or the site log if that write "
-					"failed); the order was NOT deleted.").format(
-					disp_id, serial, exc, len(deleted)))
+				frappe.throw(_("FastBound refused to delete pending disposition {0} for serial {1}: {2}. "
+					"The order was not deleted. Already deleted: {3}.").format(
+					disp_id, serial, exc, count(len(deleted), "disposition", "dispositions")))
 			deleted.append(disp_id)
 
 		# Verify rather than assume: a DELETE that returned 200 can still
@@ -678,15 +669,9 @@ def manager_abandon_4473(invoice_name: str, reason: str) -> dict:
 			if error:
 				_log_abandon_progress(invoice_name, reason, deleted, skipped,
 					f"FastBound unreachable on the verify re-probe: {error}")
-				frappe.throw(_("{0} pending disposition(s) were deleted, but FastBound "
-					"then became unreachable ({1}) so the guns could not be confirmed "
-					"free. The order was NOT deleted — try again. A gun whose hold is "
-					"really gone is skipped on the next run; one still carrying a dangling "
-					"disposition id is NOT — it is deleted again (harmless: FastBound "
-					"answers 404 and the client treats that as done) and then reported as "
-					"still held. The ids deleted so far are in the Error Log, or the "
-					"site log if that write failed.").format(
-					len(deleted), error))
+				frappe.throw(_("FastBound stopped answering ({1}), so the guns could not be confirmed free. "
+					"The order was not deleted. Try again. Already deleted: {0}.").format(
+					count(len(deleted), "disposition", "dispositions"), error))
 			still_held = [
 				f"{r['serial']} (disposition {r.get('disposition_id')})"
 				for r in rows
@@ -695,12 +680,9 @@ def manager_abandon_4473(invoice_name: str, reason: str) -> dict:
 			if still_held:
 				_log_abandon_progress(invoice_name, reason, deleted, skipped,
 					"FastBound still reports these guns held: " + "; ".join(still_held))
-				frappe.throw(_("FastBound deleted {0} pending disposition(s) but still "
-					"reports these guns held: {1}. A disposition id can survive its "
-					"disposition (a dangling hold), and the next disposition for such a "
-					"gun is still refused — so the order was NOT deleted. Clear the hold "
-					"in FastBound (Undispose / delete the disposition there), then run "
-					"this again.").format(len(deleted), "; ".join(still_held)))
+				frappe.throw(_("FastBound still holds these guns: {1}. The order was not deleted. Undispose "
+					"the guns or delete the disposition in FastBound, then try again. Already deleted: {0}.").format(
+					count(len(deleted), "disposition", "dispositions"), "; ".join(still_held)))
 
 	trail = (
 		f"Abandoned 4473 cleared by {frappe.session.user}\n"

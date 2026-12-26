@@ -646,7 +646,7 @@ def reassign_serial_to_item(serial: str, target_item: str) -> dict:
 		frappe.throw(_("Cannot reassign {0} to antique Item {1}: the serial is in the bound book. "
 			"Antique items must have no bound-book entries.").format(serial, target_item))
 	if not _safe_to_rekey(serial, status=sn.status):
-		frappe.throw(_("Cannot reassign {0} — it isn't a clean in-stock unit (sold or transferred).").format(serial))
+		frappe.throw(_("Cannot reassign {0}: it is not in stock (sold or transferred).").format(serial))
 	on_gunbroker = gunbroker_enabled()
 	if on_gunbroker:
 		_refuse_while_gunbroker_holds(serial, sn)

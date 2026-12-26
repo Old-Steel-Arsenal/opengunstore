@@ -39,7 +39,7 @@ def notify_admins(subject: str, message: str, *, dedup_key: str,
 		frappe.sendmail(
 			recipients=recipients,
 			subject=f"[POS Alert] {subject}",
-			message=message,
+			message=message.replace("\n", "<br>"),
 			now=False,
 		)
 		cache.set_value(ckey, "1", expires_in_sec=window_minutes * 60)

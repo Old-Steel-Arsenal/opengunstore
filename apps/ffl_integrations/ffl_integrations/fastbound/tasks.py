@@ -9,7 +9,7 @@ from frappe.utils import add_to_date, now_datetime
 
 from ffl_core import serials as _serials
 from ffl_core.firearm import NOT_IN_BOOK_PREFIX  # reconcile imports it from here
-from ffl_core.utils import commit
+from ffl_core.utils import commit, count
 
 from ffl_integrations.fastbound.client import (
 	FastBoundClient,
@@ -223,7 +223,7 @@ def _notify_terminal(doctype: str, name: str, error: str) -> None:
 	from ffl_core.alerts import ALERT_ROLES, notify_staff
 
 	reason = error if len(error) <= 120 else error[:117] + "..."
-	notify_staff(doctype, name, f"A&D book: FastBound refused {doctype} {name} — {reason}", ALERT_ROLES)
+	notify_staff(doctype, name, f"A&D book: FastBound refused {doctype} {name}: {reason}", ALERT_ROLES)
 
 
 def _delete_amended_predecessor(doc, *, _commit: bool) -> None:
@@ -298,12 +298,12 @@ def push_receipt_acquisitions_sync(purchase_receipt: str) -> None:
 			result = _post_acquisition_with_retry(client, doc)
 			_settle_adopted_entry(client, doc, result)
 		except FastBoundError as exc:
-			msg = _("FastBound rejected this firearm, so nothing was received — fix "
-				"the issue and receive again.\n\n{0}").format(exc)
+			msg = _("FastBound rejected this firearm, so nothing was received. Fix the problem and receive "
+				"it again.\n\n{0}").format(exc)
 			if pushed:
-				msg += "\n\n" + _("Already entered in FastBound from this receipt: {0}. "
-					"Leave them there — receiving again links them.").format(", ".join(pushed))
-			frappe.throw(msg, title=_("FastBound Acquisition Failed"))
+				msg += "\n\n" + _("Already entered in FastBound from this receipt: {0}. Leave them there. "
+					"Receiving again links them.").format(", ".join(pushed))
+			frappe.throw(msg, title=_("Not received"))
 		_record_acquisition_push(name, result)
 		if not result.get("adopted"):
 			pushed.append(doc.serial or name)
@@ -437,10 +437,8 @@ def enqueue_delete_on_cancel(doc, method: str | None = None) -> None:
 	if doc.serial and frappe.db.get_value("Serial No", doc.serial, "status") == "Active":
 		frappe.msgprint(
 			frappe._(
-				"Serial {0} is still in stock. If this gun is leaving the books "
-				"entirely, cancel its Material Receipt too; if you are amending "
-				"the record, submit the amendment now."
-			).format(doc.serial),
+				"Serial {0} is still in stock. If the gun is gone, cancel its Material Receipt too. If you "
+				"are correcting this record, submit the amendment now.").format(doc.serial),
 			indicator="orange", alert=True,
 		)
 
@@ -470,17 +468,15 @@ def alert_stale_trade_in_drafts() -> None:
 	if not stale:
 		return
 	lines = [
-		f"{r.name}: serial {r.serial or '?'} from {r.source_name or '?'} — "
-		f"possession {frappe.utils.getdate(r.acquisition_date)}, still unbooked"
+		f"{r.name}: serial {r.serial or '?'} from {r.source_name or '?'}, "
+		f"taken in {frappe.utils.getdate(r.acquisition_date)}"
 		for r in stale
 	]
 	notify_admins(
-		f"{len(stale)} trade-in draft(s) not yet in the bound book",
-		"Bound-book entries are due by the close of the NEXT business day "
-		"after taking possession (27 CFR 478.125(e)). For each draft below: "
-		"complete the checkout, or submit the acquisition directly if the "
-		"store keeps the gun, or delete the draft if the customer took it "
-		"back.\n\n" + "\n".join(lines),
+		f"{count(len(stale), 'trade-in draft', 'trade-in drafts')} not yet in the bound book",
+		"A gun must be in the bound book by the close of the next business day after the store takes it in "
+		"(27 CFR 478.125(e)). For each draft below, complete the checkout, submit the acquisition if the "
+		"store keeps the gun, or delete the draft if the customer took it back.\n\n" + "\n".join(lines),
 		dedup_key="trade_in_drafts_stale",
 		window_minutes=720,  # at most twice a day
 	)
@@ -508,12 +504,12 @@ def alert_stuck_fastbound() -> None:
 				continue  # checked by a person: not a bound-book record
 			# Distinguish "won't auto-retry, fix me" from "transient, retrying" so
 			# a genuinely-actionable divergence stands out in the digest.
-			tag = "[needs human] " if _fb_error_is_terminal(r.fastbound_sync_error) else ""
+			tag = "Needs a person: " if _fb_error_is_terminal(r.fastbound_sync_error) else ""
 			stuck.append(f"{tag}{dt} {r.name}: {(r.fastbound_sync_error or '')[:200]}")
 	if not stuck:
 		return
 	notify_admins(
-		f"{len(stuck)} FastBound record(s) stuck unsynced",
+		f"{count(len(stuck), 'record', 'records')} not synced with FastBound",
 		"\n".join(stuck),
 		dedup_key="fastbound_stuck",
 		window_minutes=1440,  # at most one digest per day
@@ -570,8 +566,8 @@ def delete_acquisition_from_fastbound(
 		from ffl_core.alerts import ALERT_ROLES, notify_staff
 		# Once per record: notify_staff dedupes on (document, subject).
 		notify_staff("FFL Acquisition", acquisition_name,
-			f"A&D book: {acquisition_name} is cancelled but its gun is still in FastBound "
-			"— delete the item there (Duplicate / Error)", ALERT_ROLES)
+			f"A&D book: {acquisition_name} is cancelled but its gun is still in FastBound: delete the item "
+			"there (Duplicate or Error)", ALERT_ROLES)
 	if _commit:
 		frappe.db.commit()
 
@@ -601,10 +597,8 @@ def _ensure_out_of_book(client, acquisition_name: str) -> None:
 	item = client.get_item(item_id) if item_id else None
 	if item and not item.get("deleted"):
 		raise FastBoundError(
-			f"serial {serial} is still in FastBound's book (item "
-			f"{item.get('itemNumber') or item_id}). Delete the item in FastBound "
-			f"(reason Duplicate or Error) — unless it is being amended or received "
-			f"again, which links it.",
+			f"serial {serial} is still in FastBound (item {item.get('itemNumber') or item_id}). Delete the "
+			"item there (reason Duplicate or Error), unless this record is being amended or received again.",
 			terminal=True)
 
 
@@ -787,9 +781,8 @@ def _ensure_undisposed(client, disposition_name: str, fastbound_id: str) -> str 
 		if linked and linked != fastbound_id:
 			# Disposed again under another record (entered in FastBound directly):
 			# undisposing would erase that entry. Returned for review instead.
-			return _("FastBound item {0} is disposed under another disposition ({1}); "
-				"check the bound book before re-shipping or releasing this serial.").format(
-				item_id, linked)
+			return _("FastBound item {0} is disposed under another disposition ({1}). Check the bound book "
+				"before you ship or release this serial.").format(item_id, linked)
 		client.undispose_item(item_id, note=(
 			f"POS disposition {disposition_name} cancelled — "
 			"returning item to inventory."))

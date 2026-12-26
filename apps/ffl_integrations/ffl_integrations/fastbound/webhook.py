@@ -880,7 +880,7 @@ def _notify_staff_of_nics(pos_invoice_name: str, prev_nics: str, new_nics: str) 
 	cleared = prev_nics == "Delayed" and new_nics == "Proceed"
 	verdict = "Delayed NICS cleared: Proceed" if cleared else \
 		"4473 voided after its Proceed" if voided else f"NICS {new_nics}"
-	notify_staff("POS Invoice", pos_invoice_name, f"{verdict} — {buyer} ({pos_invoice_name})",
+	notify_staff("POS Invoice", pos_invoice_name, f"{verdict}, {buyer} ({pos_invoice_name})",
 		COUNTER_4473_ROLES)
 
 
@@ -1038,12 +1038,9 @@ def _raise_serial_mismatch_alarm(invoice_name: str, disposition_id: str,
 	and a realtime nudge to the POS. Each channel is best-effort — one failing must
 	not suppress the others or break the webhook ack."""
 	message = (
-		f"Disposition {disposition_id} committed, but firearm serial(s) "
-		f"{uncovered_serials} on POS Invoice {invoice_name} have NO matching completed "
-		f"4473 (Retail Sale) disposition. The serial on the invoice line likely does "
-		f"not match the serial the 4473 was run on (a mistyped or swapped serial). "
-		f"Verify against FastBound before completing this sale — the submit gate will "
-		f"block it otherwise."
+		f"The 4473 in FastBound (disposition {disposition_id}) does not list serial "
+		f"{', '.join(uncovered_serials)} of order {invoice_name}. The serial on the order is "
+		"probably mistyped or swapped. Compare it with FastBound before you finish the sale."
 	)
 	_log_error(
 		title=f"⚠️ 4473 SERIAL MISMATCH — POS Invoice {invoice_name}",

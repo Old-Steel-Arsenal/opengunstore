@@ -2958,7 +2958,7 @@ def confirm_out_of_band_refund(return_invoice_name: str, portal_reference: str,
     reference = _original_gateway_charged(return_invoice_name)
     if not reference:
         frappe.throw(_(
-            "The sale behind {0} was not charged from the POS, so there is no portal refund to confirm. "
+            "The sale behind {0} was never charged from the POS, so there is no portal refund to confirm. "
             "Enter the terminal's approval code on the card line instead.").format(return_invoice_name))
     # Timeline FIRST, same transaction as the field write: either both land or
     # neither does (the unlock_refund_lock precedent).

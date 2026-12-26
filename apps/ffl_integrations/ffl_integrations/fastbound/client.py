@@ -159,9 +159,8 @@ class FastBoundConfig(RedactedRepr):
 		from ffl_integrations.integration_gate import fastbound_enabled
 		if not fastbound_enabled():
 			raise FastBoundConfigError(
-				"FastBound integration is switched off (FastBound Settings → Enable "
-				"FastBound). A&D records are being kept locally only; "
-				"re-enable it to sync with the bound book.")
+				"FastBound is switched off (FastBound Settings → Enable FastBound). A&D records are kept in "
+				"the POS only.")
 		s = frappe.get_single(SETTINGS_DOCTYPE)
 		if not s.account_num:
 			raise FastBoundConfigError("FastBound Settings: Account Number is empty.")
@@ -180,11 +179,8 @@ class FastBoundConfig(RedactedRepr):
 			# in; clearing it (a mis-click, a re-install, a restored backup, a
 			# fixture reload) must stop the integration, not redirect it.
 			raise FastBoundConfigError(
-				"FastBound Settings: Base URL is empty. Set it in FastBound Settings "
-				"→ Base URL: the production ledger URL on the production site, and "
-				"the FastBound test account's URL on every dev/test site. It is "
-				"deliberately not defaulted — a default would silently point a new "
-				"site at the live bound book.")
+				"FastBound Settings: Base URL is empty. Enter the live account's URL on the store's own "
+				"site, and the test account's URL on a test site.")
 		return cls(
 			account_num=s.account_num,
 			api_key=api_key,
@@ -422,19 +418,19 @@ class FastBoundClient:
 			if not item or any(str(item.get(f) or "").strip().casefold() != str(ours[f] or "").strip().casefold()
 					for f in ("manufacturer", "model", "caliber")):
 				raise FastBoundError(
-					f"Acquisition {acq.name}: FastBound already has a firearm with serial {serial!r} and refuses "
-					f"another. FastBound's Settings > Items > Duplicate Item Check decides this (Serial Only, the "
-					f"default, allows one). Change it there, then try again. Nothing was linked.", terminal=True)
+					f"Acquisition {acq.name}: FastBound already has a firearm with serial {serial!r} and "
+					"refuses another. If this is a second gun, change Settings > Items > Duplicate Item "
+					"Check in FastBound, then try again.", terminal=True)
 		else:
 			item = self.find_item_by_serial(serial, skip=_held_by_another_serial(key))
 		if not item:
 			raise FastBoundError(
-				f"Acquisition {acq.name}: FastBound reports serial {serial!r} already "
-				f"acquired, but no matching item was found to adopt.", terminal=True)
+				f"Acquisition {acq.name}: FastBound says serial {serial!r} is already acquired, but no "
+				"matching item was found. Look for the gun in FastBound.", terminal=True)
 		if self._item_is_disposed(item) or item.get("deleted"):
 			raise FastBoundError(
-				f"Acquisition {acq.name}: serial {serial!r} is in FastBound but "
-				f"DISPOSED/deleted — refusing to auto-adopt; resolve manually.", terminal=True)
+				f"Acquisition {acq.name}: serial {serial!r} is in FastBound, but disposed or deleted. "
+				"Correct it in FastBound by hand.", terminal=True)
 		item_id = item.get("id") or item.get("itemId")
 		acq_id = self.find_acquisition_id_by_item(item_id) or item_id
 		# adopted=True: acq_id is a PRE-EXISTING acquisition (it can hold other
@@ -480,11 +476,9 @@ class FastBoundClient:
 				or self._item_is_disposed(holder)
 			if not closed:
 				raise FastBoundError(
-					f"External ID {ext!r} is held by ACTIVE FastBound item "
-					f"#{holder.get('itemNumber')} — a duplicate acquisition, not a "
-					f"returned gun. Resolve which record is real, then link with "
-					f"ffl_integrations.fastbound.reconcile.reconcile_record_to_fastbound "
-					f"or delete the duplicate; nothing was changed.", terminal=True)
+					f"FastBound item #{holder.get('itemNumber')} is still in stock with the same ID "
+					f"({ext!r}), so this looks like a second entry for one gun. Link the right one with "
+					"Reconcile to FastBound, or delete the duplicate in FastBound. Nothing was changed.", terminal=True)
 			holder_id = holder.get("id") or holder.get("itemId")
 			if not holder_id:
 				continue  # can't address the holder — not self-healable here
@@ -556,8 +550,7 @@ class FastBoundClient:
 				# orphan bound-book acquisition.
 				try:
 					acq.add_comment("Comment",
-						"Reacquisition of a returned gun: freed the previous cycle's "
-						"FastBound externalId — " + "; ".join(
+						"The returned gun was received again. Its old FastBound entry got a new ID: " + "; ".join(
 							f"item #{r['item_number']}: {r['from']} → {r['to']}"
 							for r in renames))
 				except Exception:
@@ -699,8 +692,7 @@ class FastBoundClient:
 			current = self.get_item(item_id)
 		if current is None:
 			raise FastBoundError(
-				f"update_item: FastBound item {item_id!r} not found (404) — cannot "
-				f"edit a bound-book item that is absent.",
+				f"FastBound item {item_id!r} was not found (404), so it cannot be edited.",
 				status_code=404, terminal=True,
 			)
 		# Read-merge-write: preserve the current writable fields, then overlay the
@@ -749,8 +741,7 @@ class FastBoundClient:
 		current = self.get_item(item_id)
 		if current is None:
 			raise FastBoundError(
-				f"update_item_serial: FastBound item {item_id!r} not found (404) — "
-				f"cannot correct the serial of an absent bound-book item.",
+				f"FastBound item {item_id!r} was not found (404), so its serial cannot be corrected.",
 				status_code=404, terminal=True,
 			)
 		fields: dict[str, Any] = {"serial": new_serial}
@@ -840,16 +831,15 @@ class FastBoundClient:
 			seen += take
 		else:
 			raise FastBoundError(
-				f"Item search for serial {serial!r} scanned {seen} items without "
-				f"exhausting the list — aborting to avoid a wrong match.")
+				f"The search for serial {serial!r} read {seen} FastBound items without reaching the end, so "
+				"nothing was matched.")
 		in_stock = {k: v for k, v in matches.items() if not v.get("disposed")}
 		pool = in_stock or matches
 		if len(pool) > 1:
 			numbers = ", ".join(sorted(f"#{v.get('itemNumber') or k}" for k, v in pool.items()))
 			raise FastBoundError(
-				f"{len(pool)} in-stock FastBound items match serial {serial!r} ({numbers}) — "
-				f"refusing to guess which to adopt. Link the right one by its item number "
-				f"with Reconcile to FastBound.")
+				f"{len(pool)} in-stock FastBound items match serial {serial!r} ({numbers}). Link the right "
+				"one by its item number with Reconcile to FastBound.")
 		return next(iter(pool.values())) if pool else None
 
 	def find_acquisition_id_by_item(self, item_id: str) -> str | None:
@@ -1037,8 +1027,7 @@ class FastBoundClient:
 			str(disp.get("date") or "")[:10]) if b]
 		if bits:
 			detail = " — " + ", ".join(bits)
-		return (f"disposition {disp_id}{detail}, holding FastBound item #{num} "
-			f"(the item is NOT disposed)")
+		return (f"disposition {disp_id}{detail}, holding FastBound item #{num} (the gun is not disposed)")
 
 	def _cr_contact_payload(self, ffl: str, disp) -> dict:
 		"""Inline FastBound contact for a Type 03 (Curio & Relic) recipient.
@@ -1117,8 +1106,8 @@ class FastBoundClient:
 				or getattr(disp, "gunbroker_order", "")
 				or disp.name)
 			raise FastBoundError(
-				f"C&R contact for {ffl} is incomplete (missing: {', '.join(missing)}) — "
-				f"re-run the C&R verification on {where}, then retry the push.")
+				f"The C&R contact for {ffl} is incomplete (missing: {', '.join(missing)}). Run the C&R "
+				f"check on {where} again, then retry the push.")
 		return contact
 
 	def post_disposition(self, disp) -> str:
@@ -1137,8 +1126,8 @@ class FastBoundClient:
 		fb_item_id = fb_item_id or self.get_item_id_by_serial(serial)
 		if not fb_item_id:
 			raise FastBoundError(
-				f"Disposition {disp.name}: firearm serial {serial!r} not found in "
-				f"FastBound — was its acquisition pushed?")
+				f"Disposition {disp.name}: serial {serial!r} was not found in FastBound. Check that its "
+				"acquisition was sent.")
 
 		date_iso = (disp.disposition_date.isoformat()
 			if hasattr(disp.disposition_date, "isoformat") else disp.disposition_date)
@@ -1214,12 +1203,10 @@ class FastBoundClient:
 				existing = self._existing_disposition_summary(fb_item_id)
 				if existing:
 					raise FastBoundError(
-						f"Disposition {disp.name}: firearm serial {serial!r} is already "
-						f"disposed in FastBound ({existing}) and cannot be disposed again. "
-						f"If that is this same transfer, link this record to it with "
-						f"ffl_integrations.fastbound.reconcile.reconcile_record_to_fastbound "
-						f"(pass the FastBound item number); if it is wrong, void it in "
-						f"FastBound (or cancel this sale if it is a duplicate). Then retry.",
+						f"Disposition {disp.name}: serial {serial!r} is already disposed in FastBound "
+						f"({existing}). If that is this same transfer, link this record to it with "
+						"Reconcile to FastBound and its item number. If it is wrong, void it in FastBound "
+						"(or cancel this sale if it is a duplicate), then retry.",
 						status_code=exc.status_code,
 						terminal=True,
 					) from exc
@@ -1245,14 +1232,10 @@ class FastBoundClient:
 					if _said_item_is_held(exc) else None)
 				if holder:
 					raise FastBoundError(
-						f"Disposition {disp.name}: firearm serial {serial!r} is already "
-						f"attached to another, uncommitted disposition in FastBound "
-						f"({holder}) — usually a 4473 that was started in FastBound and "
-						f"abandoned. Open that disposition in FastBound and either "
-						f"finish it or delete it (from POS: Pending 4473 Orders → "
-						f"\"Clear Abandoned Order\"), then retry this push — the daily "
-						f"reconcile will also pick it up on its own once the item is "
-						f"free. FastBound said: {exc}",
+						f"Disposition {disp.name}: serial {serial!r} is on another, uncommitted disposition "
+						f"in FastBound ({holder}), usually an abandoned 4473. Finish or delete it in "
+						"FastBound (in the POS: Pending 4473 Orders → \"Clear Abandoned Order\"), then "
+						f"retry. FastBound said: {exc}",
 						status_code=exc.status_code,
 					) from exc
 			if not newer:
@@ -1269,8 +1252,8 @@ class FastBoundClient:
 			fb_id = item.get("dispositionId")
 		if not fb_id:
 			raise FastBoundError(
-				f"Disposition {disp.name}: CreateAndCommit succeeded but no disposition "
-				f"id was found on item {fb_item_id}.")
+				f"Disposition {disp.name}: FastBound accepted it, but item {fb_item_id} shows no "
+				"disposition. Check it in FastBound.")
 		return fb_id
 
 	def delete_disposition(self, fastbound_id: str) -> None:
@@ -1323,8 +1306,8 @@ class FastBoundClient:
 			if len(contacts) < _CONTACT_PAGE_SIZE:
 				return
 		raise FastBoundError(
-			f"Contact search read {_CONTACT_MAX_PAGES * _CONTACT_PAGE_SIZE} contacts without "
-			f"reaching the end of the list — aborting to avoid a duplicate.")
+			f"The contact search read {_CONTACT_MAX_PAGES * _CONTACT_PAGE_SIZE} contacts without reaching "
+			"the end, so nothing was matched.")
 
 	def find_contact_by_ffl_number(self, ffl_number: str) -> dict | None:
 		"""The contact holding this licence, compared once dashes/spaces are stripped
@@ -1375,8 +1358,8 @@ class FastBoundClient:
 					matches[cid] = ct
 		if len(matches) > 1:
 			raise FastBoundError(
-				f"{len(matches)} FastBound contacts match {first_name!r} {last_name!r} — "
-				f"refusing to guess which seller; resolve the duplicate in FastBound."
+				f"{len(matches)} FastBound contacts match {first_name!r} {last_name!r}. Merge the "
+				"duplicates in FastBound, then try again."
 			)
 		return next(iter(matches.values())) if matches else None
 
