@@ -74,6 +74,12 @@ function coDraftLine(i) {
 	};
 }
 
+// Every regulated gun from stock on these lines is one the edited pickup order already holds
+// (get_order_for_edit marks it), so Pickup in store may stay on.
+function coOwnPickupGuns(lines) {
+	return lines.every((l) => !(l.is_firearm && !l.is_antique && l.serial) || !!l.pickup_gun);
+}
+
 if (typeof frappe !== 'undefined') {
 frappe.pages['create-order'].on_page_load = function (wrapper) {
 	const page = frappe.ui.make_app_page({
@@ -1552,7 +1558,7 @@ class CreateOrderApp {
 				if (!c.ok) { dropped.push(`${serial} — ${c.reason}`); return; }
 				this._addLine({ item_code: c.item_code, item_name: c.item_name,
 					is_firearm: true, is_antique: !!c.is_antique,
-					qty: 1, rate: flt(i.rate) || 0, serial: c.serial });
+					qty: 1, rate: flt(i.rate) || 0, serial: c.serial, pickup_gun: !!i.pickup_gun });
 			} else {
 				this._addLine(coDraftLine(i));
 			}
@@ -1712,7 +1718,7 @@ class CreateOrderApp {
 		// 4473 and no destination FFL, and a regulated gun ordered to the store is
 		// handed over on its pickup ticket — the server's own pickup rule
 		// (manual_order._assert_pickup_order) reads the same.
-		if (this._isPickup() && this._hasStockRegulated()) {
+		if (this._isPickup() && this._hasStockRegulated() && !coOwnPickupGuns(this.lines)) {
 			this.fields.pickup.set_value(0);
 			frappe.msgprint({
 				title: __('Not for a firearm from stock'), indicator: 'orange',
@@ -1751,7 +1757,7 @@ class CreateOrderApp {
 		// A pickup is handed over at the counter, so there is nothing to charge
 		// shipping for — and the totals line reads the field.
 		if (pickup && flt(this.fields.shipping.get_value())) this.fields.shipping.set_value(0);
-		this.fields.pickup.$input?.prop('disabled', this._hasStockRegulated());
+		this.fields.pickup.$input?.prop('disabled', this._hasStockRegulated() && !coOwnPickupGuns(this.lines));
 		this._syncDestSection();
 		this._reflectReadiness();
 		this._updateTotals();
@@ -1764,7 +1770,7 @@ class CreateOrderApp {
 		// with at least one firearm line — business buyers ship to their own FFL,
 		// and a pickup's gun is handed over here (no destination at all).
 		const show = this.buyerType === 'individual' && this._hasFirearm() && !this._isPickup();
-		if (this._hasStockRegulated() && this._isPickup()) {
+		if (this._hasStockRegulated() && !coOwnPickupGuns(this.lines) && this._isPickup()) {
 			// A gun from stock arrived after the toggle went on (scan, draft
 			// resume): that is a register sale or an FFL shipment, so pickup
 			// cannot stand.
@@ -1774,7 +1780,7 @@ class CreateOrderApp {
 			frappe.show_alert({ indicator: 'orange', message: __(
 				'Pickup in store turned off — a firearm from stock ships to a destination FFL.') }, 6);
 		}
-		this.fields.pickup?.$input?.prop('disabled', this._hasStockRegulated());
+		this.fields.pickup?.$input?.prop('disabled', this._hasStockRegulated() && !coOwnPickupGuns(this.lines));
 		this.$body.find('#sec-dest').toggle(show);
 		// The last firearm line was removed: drop the now-hidden destination FFL so
 		// the remaining goods do not ship to that dealer and the ship-to unlocks.
@@ -3213,5 +3219,5 @@ class CreateOrderApp {
 // Node unit tests import the pure kernel (no DOM / Frappe). Harmless in the
 // browser, where `module` is undefined.
 if (typeof module !== 'undefined' && module.exports) {
-	module.exports = { coPayloadItem, coDraftLine };
+	module.exports = { coPayloadItem, coDraftLine, coOwnPickupGuns };
 }

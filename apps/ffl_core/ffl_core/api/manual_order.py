@@ -315,14 +315,17 @@ def create_order(payload) -> dict:
 
 
 def _create_order(payload, *, shipping_tax_inclusive: int | None = None,
-		prior_rates: dict | None = None, keep_deal: bool = False) -> dict:
+		prior_rates: dict | None = None, keep_deal: bool = False,
+		pickup_guns: frozenset[str] = frozenset(), pickup_ticket: str | None = None) -> dict:
 	"""create_order's body. ``shipping_tax_inclusive`` pins the freight tax
 	basis instead of reading FFL Settings — update_order passes the edited
 	order's own. Never a payload key, so a
 	client cannot re-price the tax. ``prior_rates`` (update_order): the edited
 	order's line prices, which the rebuild keeps without a manager's approval.
 	``keep_deal`` (update_order): the invoice stays on the payload's CRM deal even when its
-	customer is not the buyer; otherwise the deal stays only for its own customer."""
+	customer is not the buyer; otherwise the deal stays only for its own customer.
+	``pickup_guns`` / ``pickup_ticket`` (update_order): the guns the edited pickup order holds, and
+	its open pickup ticket, which carries them."""
 	payload = _coerce_payload(payload)
 
 	customer = (str(payload.get("customer") or "")).strip()
@@ -341,14 +344,15 @@ def _create_order(payload, *, shipping_tax_inclusive: int | None = None,
 		tax_exempt = bool(frappe.db.get_value("Customer", customer, "is_tax_exempt"))
 	le_exemption = _le_exemption(payload)
 
-	rows, _serials, has_regulated = _validate_items(payload.get("items") or [], customer=customer)
+	rows, _serials, has_regulated = _validate_items(payload.get("items") or [], customer=customer,
+		own_ticket=pickup_ticket)
 	# Counter pickup: the customer collects here, so the order HAS no destination —
 	# no address is asked for and none is stored (which is what makes the invoice a
 	# pickup downstream). Anything that needs a destination is refused here rather
 	# than booked against a blank one.
 	pickup = bool(int(payload.get("pickup_in_store") or 0))
 	if pickup:
-		_assert_pickup_order(rows, payload, has_regulated)
+		_assert_pickup_order(rows, payload, has_regulated, own_guns=pickup_guns)
 		payload["ship_to"] = {}
 		# Nothing is shipped, so nothing is charged for shipping. The page clears the
 		# box when Pickup goes on, but a figure typed AFTER that would otherwise ride
@@ -2755,7 +2759,8 @@ def get_order_for_edit(sales_invoice: str) -> dict:
 	    customer, customer_name, contact_email, grand_total, paid_total,
 	    last_payment_mode, carry_block, shipping_tax_inclusive}}. A payload item whose goods are already on order
 	    carries ``ordered_do`` (that order's name): the page locks the row, and
-	    update_order enforces the lock against the orders themselves.
+	    update_order enforces the lock against the orders themselves. A pickup's gun
+	    served from local stock carries ``pickup_gun``.
 
 	Permissions:
 	    Sales User / Sales Manager / Stock Manager / System Manager.
@@ -2806,6 +2811,10 @@ def get_order_for_edit(sales_invoice: str) -> dict:
 				"sku": (ordered.get((row.ffl_to_store_distributor, row.item_code)) or {}).get("sku"),
 				"is_firearm": bool(is_firearm_item(row.item_code)),
 			})
+		elif serials and is_pickup_order(si) and is_regulated_firearm_item(row.item_code):
+			# Served from local stock: the page keeps Pickup on for it. A label only:
+			# update_order reads the order's guns off the invoice.
+			item["pickup_gun"] = 1
 		# Already bought from the house: the page locks the row (quantity, house and
 		# removal), and update_order re-checks it against the orders themselves —
 		# this flag is the page's label, never the server's proof.
@@ -3458,6 +3467,9 @@ def update_order(sales_invoice: str, payload, refund_mode: str | None = None,
 
 	locks = _ordered_line_locks(si)
 	_assert_ordered_lines_intact(si, payload, locks, customer_changed)
+	# The guns this pickup holds stay a pickup's, one served from local stock too.
+	pickup_guns = frozenset(p["serial"] for p in si_pending_firearm_serials(si)) \
+		if is_pickup_order(si) else frozenset()
 
 	# 1) Cancel the old order. Payments auto-unlink into customer advances
 	# (Accounts Settings unlink_payment_on_cancellation_of_invoice); the
@@ -3524,7 +3536,7 @@ def update_order(sales_invoice: str, payload, refund_mode: str | None = None,
 			# The order's own prices carry over; only a price lowered in this edit asks.
 			prior_rates=price_approval.prior_rates(si),
 			# The rebuilt invoice stays on the old one's deal, even if this edit changed the buyer.
-			keep_deal=True)
+			keep_deal=True, pickup_guns=pickup_guns, pickup_ticket=draft_ticket)
 	finally:
 		frappe.flags.ffl_suppress_sale_receipt = _prev_suppress
 		frappe.flags.ffl_carried_distributor_lines = _prev_carried
@@ -4239,11 +4251,13 @@ def rename_customer(customer: str, new_name: str) -> dict:
 # ------------------------------------------------------------------ internals
 
 
-def _validate_items(items: list, customer: str | None = None) -> tuple[list[dict], set[str], bool]:
+def _validate_items(items: list, customer: str | None = None,
+		own_ticket: str | None = None) -> tuple[list[dict], set[str], bool]:
 	"""Normalise + validate order lines. Firearms are one-per-row with exactly
 	one in-stock serial, each serial used only once across the order. Returns
 	(rows, serials_seen, has_regulated_firearm). ``customer``: the buyer, whom a
-	gun held for their CRM deal is sold to."""
+	gun held for their CRM deal is sold to. ``own_ticket``: the edited order's open
+	pickup ticket, whose hold is this order's own."""
 	rows: list[dict] = []
 	serials_seen: set[str] = set()
 	serial_ctx: dict = {}  # shared per-item cache for _serial_status
@@ -4336,7 +4350,8 @@ def _validate_items(items: list, customer: str | None = None) -> tuple[list[dict
 			# customer only when there is one: the four-argument call stays as it was for anyone
 			# standing in for _validate_serial.
 			serial_wh = _validate_serial(serial, item_code, serials_seen, serial_ctx,
-				**({"customer": customer} if customer else {}))
+				**({"customer": customer} if customer else {}),
+				**({"own_ticket": own_ticket} if own_ticket else {}))
 			serials_seen.add(serial)
 			rows.append({"item_code": item_code, "qty": 1, "rate": rate,
 				"serials": [serial], "warehouse": serial_wh})
@@ -4573,14 +4588,16 @@ def _order_has_dropship(rows: list) -> bool:
 	return any(r.get("source") == _SOURCE_DROPSHIP for r in rows)
 
 
-def _assert_pickup_order(rows: list, payload: dict, has_regulated: bool) -> None:
+def _assert_pickup_order(rows: list, payload: dict, has_regulated: bool,
+		own_guns: frozenset[str] = frozenset()) -> None:
 	"""What a counter pickup may not be (the page mirrors all three, but the
 	server is the gate):
 
 	* a FIREARM from stock — a gun the customer takes home today is a retail
 	  sale with a 4473, which the POS register books. A gun ordered to the
 	  store is the exception: it is handed over on its own POS Invoice, with
-	  the 4473, when it arrives (api/counter_pickup);
+	  the 4473, when it arrives (api/counter_pickup). So is a gun the edited
+	  pickup order already holds (``own_guns``): served from local stock instead;
 	* a DROP-SHIP order — the distributor ships to the buyer's door, and a pickup
 	  has no door on file. Ship it to the store instead (the same goods, the same
 	  order, collected here);
@@ -4593,7 +4610,8 @@ def _assert_pickup_order(rows: list, payload: dict, has_regulated: bool) -> None
 		# Invoice with its 4473 once it arrives (api/counter_pickup). A gun that
 		# is on the shelf right now is a retail sale today — the register.
 		stock_guns = [r["item_code"] for r in rows
-			if r.get("source") != _SOURCE_TO_STORE and is_regulated_firearm_item(r["item_code"])]
+			if r.get("source") != _SOURCE_TO_STORE and is_regulated_firearm_item(r["item_code"])
+			and not (r.get("serials") and own_guns.issuperset(r["serials"]))]
 		if stock_guns:
 			frappe.throw(_(
 				"A firearm collected in the shop is a retail sale (4473 + background "
@@ -4807,13 +4825,14 @@ def _fire_counter_distributor_hook(sales_invoice_name: str, context: dict) -> No
 
 
 def _validate_serial(serial: str, item_code: str, serials_seen: set[str],
-		ctx: dict | None = None, customer: str | None = None) -> str:
+		ctx: dict | None = None, customer: str | None = None, own_ticket: str | None = None) -> str:
 	"""Validate the serial is sellable for item_code; return its warehouse so the
 	order ships each firearm from where it actually is (not the POS default).
 
 	The sellable verdict is _serial_status — the same rulebook scan-to-add uses —
 	because the serial dropdown and an API/MCP caller reach here without a scan.
-	update_order needs no own-hold exemption: it cancels the old invoice first."""
+	update_order cancels the old invoice first, so only its open pickup ticket
+	(``own_ticket``) can still hold the order's own gun."""
 	if serial in serials_seen:
 		frappe.throw(_("Serial {0} was selected on more than one line.").format(serial))
 	sn = frappe.db.get_value(
@@ -4823,7 +4842,7 @@ def _validate_serial(serial: str, item_code: str, serials_seen: set[str],
 	if sn.item_code != item_code:
 		frappe.throw(_("Serial {0} belongs to {1}, not {2}.").format(
 			serial, sn.item_code, item_code))
-	_data, reason = _serial_status(serial, ctx, probe=False, customer=customer)
+	_data, reason = _serial_status(serial, ctx, own_ticket, probe=False, customer=customer)
 	if reason:
 		crm.throw_reason(reason)
 	return sn.warehouse

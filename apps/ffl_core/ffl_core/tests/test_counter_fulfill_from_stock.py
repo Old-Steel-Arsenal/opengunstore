@@ -8,6 +8,7 @@ from __future__ import annotations
 import frappe
 
 from ffl_core.api import manual_order
+from ffl_core.tests import test_counter_to_store as to_store
 from ffl_core.tests.test_counter_to_store import (ACC, DEST_FFL, DISTRIBUTOR, GUN, SUPPLIER,
 	CounterToStoreFixtures)
 
@@ -345,3 +346,50 @@ class TroubleAndResource(CounterToStoreFixtures):
 		frappe.db.set_value("Distributor Order Line", old.lines[0].name, "line_status", "Killed",
 			update_modified=False)
 		self.assertEqual(manual_order._committed_distributor_orders(si.name), [])
+
+
+class EditAPickupServedFromTheShelf(CounterToStoreFixtures):
+	"""A pickup gun served from local stock is still the order's gun: the order can be edited, with
+	its pickup ticket open or not. A gun the order did not already hold is refused as before."""
+
+	_shelf_gun = FulfillFromStock._shelf_gun
+	_pickup = to_store.CounterToStoreIntegration._pickup
+	_ticket_for = to_store.CounterToStoreIntegration._ticket_for
+	_open_register = to_store.CounterToStoreIntegration._open_register
+
+	def _served(self, serial, buyer):
+		out = self._pickup([self._line(GUN)], paid=False, buyer=buyer)
+		si = frappe.get_doc("Sales Invoice", out["sales_invoice"])
+		manual_order.fulfill_from_stock(si.name, si.items[0].name, serial_no=self._shelf_gun(serial))
+		payload = manual_order.get_order_for_edit(si.name)["payload"]
+		self.assertEqual((payload["pickup_in_store"], payload["items"][0]["serials"]), (1, [serial]))
+		self.assertTrue(payload["items"][0]["pickup_gun"], "the page keeps Pickup on for it")
+		return si.name, payload
+
+	def test_the_price_and_note_change(self):
+		si_name, payload = self._served("TS-EDIT-SHELF1", "Edie Shelf")
+		payload["notes"] = "calls on Friday"
+		payload["items"][0]["rate"] = 550
+		new = frappe.get_doc("Sales Invoice", manual_order.update_order(si_name, payload)["sales_invoice"])
+		self.assertEqual((new.ffl_pickup_in_store, new.ffl_staff_note, new.items[0].serial_no, new.items[0].rate),
+			(1, "calls on Friday", "TS-EDIT-SHELF1", 550))
+
+	def test_with_its_ticket_open_the_ticket_follows(self):
+		from ffl_core.api import counter_pickup
+
+		self._open_register()
+		si_name, payload = self._served("TS-EDIT-SHELF2", "Edie Ticket")
+		ticket = counter_pickup.open_pickup_invoice(si_name)["pos_invoice"]
+		new = manual_order.update_order(si_name, payload)["sales_invoice"]
+		self.assertEqual(self._ticket_for(new), ticket)
+
+	def test_another_shelf_gun_on_the_edit_is_refused(self):
+		si_name, payload = self._served("TS-EDIT-SHELF3", "Edie Swap")
+		payload["items"][0]["serials"] = [self._shelf_gun("TS-EDIT-SHELF4")]
+		with self.assertRaisesRegex(frappe.ValidationError, "ordered to the store"):
+			manual_order.update_order(si_name, payload)
+
+	def test_the_callers_mark_is_not_the_servers_proof(self):
+		serial = self._shelf_gun("TS-EDIT-SHELF5")
+		with self.assertRaisesRegex(frappe.ValidationError, "ordered to the store"):
+			self._pickup([{"item_code": GUN, "qty": 1, "rate": 600, "serials": [serial], "pickup_gun": 1}])
