@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { Button, Checkbox, Dialog, Dropdown, FormControl, toast } from 'frappe-ui'
 import { attempt, crm } from '../api.js'
+import { count } from '../format.js'
 
 // The summary is the conversation's; the rows are the customer's, on whichever of their records it is read.
 const props = defineProps({ doctype: String, name: String, summary: { type: Boolean, default: true } })
@@ -44,7 +45,7 @@ async function clear() {
   await attempt(async () => {
     const next = await crm('memory_clear', record())
     show(next)
-    if (next.summaries_kept) toast.info(`${next.summaries_kept} summaries on records you can't change were kept`)
+    if (next.summaries_kept) toast.info(`${count(next.summaries_kept, 'summary', 'summaries')} kept: you cannot change those conversations`)
   }, 'Memory cleared')
 }
 
@@ -58,14 +59,14 @@ const actions = computed(() => (!card.value?.can_edit ? [] : [
 <template>
   <section v-if="card?.shown">
     <div class="mb-1 flex items-center justify-between">
-      <h2 class="text-sm-medium uppercase tracking-wide text-ink-gray-5">Memory</h2>
-      <Dropdown v-if="actions.length" :options="actions" align="end"><Button variant="ghost" size="sm" icon="lucide-ellipsis" aria-label="Memory actions" :loading="updating" /></Dropdown>
+      <h2 class="text-base-medium">Memory</h2>
+      <Dropdown v-if="actions.length" :options="actions" align="end"><Button variant="ghost" size="sm" icon="lucide-ellipsis" tooltip="Memory actions" :loading="updating" /></Dropdown>
     </div>
     <p v-if="text" class="mb-3 text-p-base text-ink-gray-8">{{ text }}</p>
     <div v-if="lines.length" class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-p-base">
       <template v-for="(l, i) in lines" :key="i">
         <div class="text-ink-gray-5">{{ l.label }}</div>
-        <div class="text-ink-gray-8">{{ l.text }}<template v-if="l.said"> · <button type="button" :disabled="!l.source" :class="['whitespace-nowrap', l.source && 'underline']" @click="showSource(l)">{{ l.said }}</button></template></div>
+        <div class="text-ink-gray-8">{{ l.text }} <button v-if="l.said" type="button" :disabled="!l.source" :class="['whitespace-nowrap text-sm text-ink-gray-5', l.source && 'underline']" @click="showSource(l)">{{ l.said }}</button></div>
       </template>
     </div>
     <p v-if="!text && !lines.length" class="text-base text-ink-gray-5">Nothing yet.</p>
@@ -92,7 +93,7 @@ const actions = computed(() => (!card.value?.can_edit ? [] : [
       </template>
     </Dialog>
 
-    <Dialog v-model:open="clearOpen" title="Clear memory?">
+    <Dialog v-model:open="clearOpen" title="Clear memory?" message="This removes what is kept about this customer and the summary of each of their conversations. It cannot be undone.">
       <template #actions>
         <div class="flex justify-end gap-2"><Button label="Cancel" @click="clearOpen = false" /><Button variant="solid" theme="red" label="Clear" @click="clear" /></div>
       </template>

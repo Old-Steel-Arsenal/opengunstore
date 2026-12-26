@@ -79,7 +79,7 @@ async function loadHolds() {
 async function hold(serial = '') {
   await withCustomer(async () => {
     await loadHolds()
-    if (!info.value.enabled && !info.value.guns.some((g) => g.hold)) throw new Error('Holding guns for deals is off.')
+    if (!info.value.enabled && !info.value.guns.some((g) => g.hold)) throw new Error('Holding guns is off. A manager turns it on in Settings, Store.')
     extra.value = []
     gunQuery.value = ''
     hours.value = '48'
@@ -189,7 +189,7 @@ defineExpose({ withCustomer, hold, addWant, makeOffer })
             <li v-for="h in gunHits" :key="h.value"><button type="button" class="w-full rounded-4 px-2 py-1.5 text-left hover:bg-surface-gray-2" @click="addGun(h)">{{ h.value }}<span class="block truncate text-sm text-ink-gray-5">{{ h.description }}</span></button></li>
           </ul>
         </div>
-        <Select v-model="hours" aria-label="For" :options="hoursOptions" />
+        <Select v-model="hours" label="For" :options="hoursOptions" />
       </template>
     </div>
     <template #actions>
