@@ -804,6 +804,25 @@ class PickupOfSeveralGunsOnOneLine(_PickupOrder):
 				self.assertEqual(self._money(ticket), (1403, [("WooCommerce", 1403)], 0, 0))
 
 
+class AccessoriesOnAPickupTicket(_PickupOrder):
+	def test_they_come_off_the_website_s_count_once(self):
+		"""Held for the order until its ticket merges, then out of the Bin: the merged invoice carries the order's
+		link, which ends the hold (mapping.pending_web_line_qty)."""
+		from ffl_woo_sync.woocommerce import mapping
+
+		def counts():
+			return mapping.pending_web_line_qty(self.acc), mapping.stock_for_item(self.acc)
+
+		free = counts()[1]
+		ticket = self._pickup(self._send(self._paid((self.acc, 2, 40, 0))))
+		self.assertEqual(counts(), (2, free - 2))
+		self._complete(ticket)
+		self.assertEqual(counts(), (2, free - 2))
+		with patch("frappe.enqueue"):
+			_merge(ticket.name)
+		self.assertEqual(counts(), (0, free - 2))
+
+
 class PickupOfARefundedOrder(_PickupOrder):
 	"""A refund on WooCommerce does not keep the buyer from the rest of the order: the ticket comes to
 	what they still paid for. A gun that was refunded stays in the store."""
