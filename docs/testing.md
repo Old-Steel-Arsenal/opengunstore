@@ -1,41 +1,50 @@
 # Testing the core
 
-## Targets
+## Which command
 
-- `make test`: the JS unit tests (`make test-js`), then the three apps in parallel with `scripts/ci/parallel_tests.py`, the splitter CI uses. The dev site is cloned `WORKERS` times (default 6; a 7.7 GB Docker VM holds 6), modules are balanced by their last measured time (`frappe-bench/logs/test-timings.json`), and a failed module is re-run once alone. Failing again fails the run; passing then is `FLAKY`, and that fails the run too unless `scripts/ci/known_flaky.txt` lists the module with the issue tracking it (then it is a warning). Fix the cause, or open the issue and add the line. Clone sites are dropped afterwards.
-- `make test-serial`: one app after another on the dev site, no JS. Use it to follow one failure in order.
-- Both first check `allow_tests` and run `ffl_core.setup.test_bootstrap.run` on the dev site, and both end with one `TOTAL ran=… failures=… errors=…` line (the whole run is in `frappe-bench/logs/make-test.log`). Trust that line: each app prints two `Ran N` blocks and the real count is their sum.
+| While you work | |
+|---|---|
+| `make test-changed` | the tests your branch's changes can touch, plus the guards that read the whole tree |
+| `make test MODULES="ffl_core.tests.test_x ..."` | only these modules |
+| `make test-serial` | one app after another on the dev site itself, no JS: to follow one failure in order |
+| **Before the pull request** | |
+| `make test` | everything, once: the JS tests, then the three apps |
 
-## The repeatability rule
+`make test-changed` (`scripts/ci/changed_tests.py`) finds the test modules that name a changed file: its dotted path in an import or a patch target, its DocType or its file name, directly or through a test helper. A change deep in a shared helper can break a test that never names it, so a green `test-changed` is a hint and the full `make test` is the evidence.
 
-The suite must pass **twice back-to-back on the same site**. `make test` cannot show this (its clone sites are rebuilt every run), so run `make test-serial` twice before a pull request that adds or reworks tests, and compare the TOTALs. A second pass with fewer tests has a `setUpClass` dying.
+`make test` clones the dev site `WORKERS` times (default 6, which needs a 7.7 GB Docker VM to itself: use `WORKERS=2` when other stacks are running) and balances the modules by their last measured time (`frappe-bench/logs/test-timings.json`, then `scripts/ci/test_timings.json`). A failed module is run once more, alone. Failing again fails the run; passing then is `FLAKY` and fails it too, unless `scripts/ci/known_flaky.txt` lists the module with the issue tracking it. Fix the cause, or open the issue and add the line.
 
-Why: `IntegrationTestCase` (what `FrappeTestCase` resolves to in Frappe 16) rolls a class back once, at `tearDownClass`, and `frappe.db.rollback()` only rewinds to the last commit. Any commit during a test class persists every row before it, and the next run collides (`SerialNoDuplicate`, "already on file", `NegativeStockError`).
+Every target checks `allow_tests`, runs `ffl_core.setup.test_bootstrap.run` on the dev site first, and ends with one `TOTAL ran=… failures=… errors=…` line; the whole output is in `frappe-bench/logs/make-test.log`.
 
 ## The run guard
 
-Both targets run their test command through `scripts/ci/run_guard.py` (host side, around the `docker compose exec`), so a run that cannot be trusted exits non-zero by itself:
+`scripts/ci/run_guard.py` wraps every target. It refuses to start when the containers mount another checkout or the bench is off the pinned framework, and it fails the run when HEAD or a file changed meanwhile, when no test ran, or when a test file changed against `BASE_REF` (default `origin/develop`) was not executed. So do not edit or commit in a checkout while its tests run.
 
-- **Before the first test:** the guard writes a marker under `frappe-bench/logs/` and reads it back from `/workspace` inside the container. If it is not there, the stack mounts another tree (a worktree whose containers were built from somewhere else), and the run is refused.
-- **After the run:** it fails if HEAD or any file that differs from HEAD (edits, staged changes, new untracked files) is not what it was at the start, if no test ran, or if a test file added or modified against the merge-base with `BASE_REF` (default `origin/develop`; `make test BASE_REF=<ref>`) has no executed test (all its tests skipped is shown in the line, not failed).
-- **The last line is the evidence** to paste into a pull request: `run-guard: PASS head=<sha> project=<compose project> ran=<n> changed-test-files=<k> (<module>=<tests executed>, ...)`. Each failure says what to do about it; there is nothing to switch off.
+Its last line is what a pull request quotes: `run-guard: PASS head=<sha> project=<compose project> ran=<n> changed-test-files=<k> (<module>=<tests executed>, ...)`. A narrowed run (`MODULES`, `test-changed`) ends in `PARTIAL` instead, with the modules it covered and the changed test files it left out: never quote that one.
 
-It counts tests from the runner's own output, so it does not cover JS tests, a new test method in a file that is already collected, or test files outside `apps/<app>/<app>/`. Do not edit or commit in a checkout while its tests run.
+It cannot see JS tests, a new method in a file that was already collected, or test files outside `apps/<app>/<app>/`.
+
+## The repeatability rule
+
+The suite must pass **twice back-to-back on the same site**. `make test` cannot show this (its clones are rebuilt every run), so run `make test-serial` twice before a pull request that adds or reworks tests, and compare the TOTALs. A second pass with fewer tests has a `setUpClass` dying.
+
+Why: `IntegrationTestCase` (what `FrappeTestCase` resolves to in Frappe 16) rolls a class back once, at `tearDownClass`, and only to the last commit. Any commit during a class persists every row before it, and the next run collides (`SerialNoDuplicate`, "already on file", `NegativeStockError`).
 
 ## A green run that means nothing
 
-- No `allow_tests` on the site: Frappe runs zero tests and exits 0. `make test` refuses such a site; `make dev-site-create` sets the key.
-- A bench worker alive in the stack (`bench start` or `make dev-serve` left on): tests that commit enqueue real jobs into the bench's queue, the worker runs them against the test sites while the tests still change the same rows, and modules the change never touched fail with lock errors (1020 / 1205), differently on every run. `make test` and `make test-serial` refuse such a stack; `make dev-down && make dev-up` stops it. CI has no worker.
+- No `allow_tests` on the site: Frappe runs zero tests and exits 0. `make dev-site-create` sets the key.
+- A bench worker alive in the stack (`bench start`, `make dev-serve`): it runs the jobs the tests enqueue against the test sites, and unrelated modules fail with lock errors (1020 / 1205), differently every time. `make dev-down && make dev-up` stops it.
 - A site you thought was fresh: `dev-site-create` never recreates one. Fresh means `make dev-site-drop CONFIRM=yes` first.
-- Counting the last block on screen instead of the `TOTAL` line.
-- A worktree whose test run executed another tree's code, or a changed test file that was never collected: the run guard above refuses both.
-- Running it once.
+- A `PARTIAL` run, or `bench run-tests --module`, read as the full suite.
+
+The targets refuse the first two themselves.
 
 ## Rules
 
 1. **No real commit inside a test.** Our code commits through `ffl_core.utils.commit()`, a no-op under `frappe.flags.in_test`. Patch `frappe.db.commit` for third-party code the test reaches. Bulk APIs take a `commit_each` flag; tests pass `0`.
-2. **Test files do not commit either**, including in `setUp` / `setUpClass`. Use unique names and let the class rollback clean up. The few intentional commits carry a comment saying why; read it before removing one.
+2. **Test files do not commit either**, including in `setUp` / `setUpClass`. Use unique names and let the class rollback clean up. The few intentional commits carry a comment saying why; read it before removing one. A full run lists the modules that commit writes.
 3. **Shared masters come from `test_bootstrap`**, seeded idempotently and out of band (Company, chart of accounts, warehouses, POS Profile, custom fields, FastBound test settings, the reconcile masters). `setUpClass` assumes them. `make test` and `make dev-bench-clone` run it; on any other new site run it before the first narrow `bench run-tests`, which otherwise leaves a half-created Company behind. `Serial No.manufacturer` is a Link to **Brand** although its label says Manufacturer.
+   Slow fixtures (a user, a settings save, a Company) belong in `setUpClass`, with a savepoint around each test (`crm_support.CRMTestCase`). Redis does not roll back: `tearDown` clears what a test cached.
 4. **Never stub a Frappe primitive with a bare `return_value`.** `get_hooks`, `get_value`, `get_all` and friends are called by Frappe itself under your code; answer only the doctype / field / hook under test and pass everything else through (`ffl_core/tests/narrow_stubs.py::answer_only`). Avoid positional `side_effect` lists, blanket truthy strings and last-call-wins captures. The usual victim is the clock: `now_datetime()` loads System Settings through `get_doc` / `db.sql` whenever an earlier test cleared the caches, so a blanket stub passes or fails depending on which module ran before it on the same worker. CI enforces it: `scripts/ci/blanket_stubs.py` (run by `scripts/ci/test_blanket_stubs.py`) fails a test file that patches one of these primitives any other way, beyond the count `scripts/ci/blanket_stubs_allowlist.txt` keeps for it; that list only shrinks.
 5. **If a test passes because something fails, say so** in the test. A stub that crashes the code under test can hide a real write.
 6. **One `addCleanup(p.stop)` per patcher**, never one cleanup stopping a group: cleanups unwind LIFO, which is the only safe order when patches overlap (two modules that `import frappe` share one object).

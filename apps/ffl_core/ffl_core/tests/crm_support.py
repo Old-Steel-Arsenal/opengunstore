@@ -4,6 +4,7 @@ rolled back after it, so a price or a lead one test makes is never the next one'
 from __future__ import annotations
 
 import frappe
+from frappe.cache_manager import clear_defaults_cache
 from frappe.tests.utils import FrappeTestCase
 
 from ffl_core.item_hooks import _default_selling_price_list
@@ -14,6 +15,7 @@ PER_GUN = "_T-CRM-PER-GUN"
 MANAGER = "crm-manager@example.com"
 CLERK = "crm-clerk@example.com"
 SAVEPOINT = "ffl_crm_test"
+_users: set[str] = set()   # the users of the class at hand
 
 
 def item_price(code: str):
@@ -39,13 +41,26 @@ def make_item(code: str, **fields):
 
 
 def user(email: str, *roles) -> str:
+	"""The user, made when missing, holding exactly these roles. Make it in ``setUpClass``: saving a User is slow."""
+	_users.add(email)
+	held = {"parent": email, "parenttype": "User"}
 	if not frappe.db.exists("User", email):
-		frappe.get_doc({"doctype": "User", "email": email, "first_name": email.split("@")[0],
-			"send_welcome_email": 0}).insert(ignore_permissions=True)
-	frappe.db.delete("Has Role", {"parent": email, "parenttype": "User"})
-	frappe.get_doc("User", email).add_roles(*roles)
+		frappe.get_doc({"doctype": "User", "email": email, "first_name": email.split("@")[0], "send_welcome_email": 0,
+			"roles": [{"role": role} for role in roles]}).insert(ignore_permissions=True)
+	elif set(frappe.get_all("Has Role", filters=held, pluck="role")) != set(roles):
+		frappe.db.delete("Has Role", held)
+		frappe.get_doc("User", email).add_roles(*roles)
 	frappe.clear_cache(user=email)
 	return email
+
+
+def forget_cached() -> None:
+	"""After a rollback: what a test left cached of its class's users (roles, preferences) and of the site's globals."""
+	for email in _users:
+		frappe.clear_cache(user=email)
+		frappe.clear_document_cache("User", email)
+	for parent in ("__global", "__default"):
+		clear_defaults_cache(parent)
 
 
 def product_of(item_code: str) -> str | None:
@@ -56,6 +71,7 @@ class CRMTestCase(FrappeTestCase):
 	@classmethod
 	def setUpClass(cls):
 		super().setUpClass()
+		cls.addClassCleanup(_users.clear)
 		frappe.set_user("Administrator")
 		from ffl_core.crm import setup
 
@@ -80,4 +96,5 @@ class CRMTestCase(FrappeTestCase):
 	def tearDown(self):
 		frappe.db.rollback(save_point=SAVEPOINT)
 		frappe.set_user("Administrator")
+		forget_cached()
 		super().tearDown()

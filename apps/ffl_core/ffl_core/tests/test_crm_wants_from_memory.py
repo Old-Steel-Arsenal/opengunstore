@@ -43,9 +43,13 @@ def _wants_of(deal) -> list:
 
 
 class FromMemoryCase(M.MemoryCase):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		user(OWNER, "Sales User")
+
 	def setUp(self):
 		super().setUp()
-		user(OWNER, "Sales User")
 		_switch()
 		self.clock = 60   # minutes ago of the next message
 

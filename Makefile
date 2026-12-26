@@ -1,4 +1,4 @@
-.PHONY: help dev-up dev-down dev-logs dev-shell dev-names dev-bench-init dev-bench-clone dev-site-create dev-site-drop dev-install-our-apps dev-reset dev-upgrade test test-js test-serial ci-upgrade-test
+.PHONY: help dev-up dev-down dev-logs dev-shell dev-names dev-bench-init dev-bench-clone dev-site-create dev-site-drop dev-install-our-apps dev-reset dev-upgrade test test-changed test-js test-serial ci-upgrade-test
 
 DEV_COMPOSE := deploy/dev/docker-compose.yml
 DEV_NOPORTS_COMPOSE := deploy/dev/docker-compose.noports.yml
@@ -182,13 +182,13 @@ TEST_PREFLIGHT = \
 
 WORKERS ?= 6
 BASE_REF ?= origin/develop
+MODULES ?=
 
-# Wraps a test run (scripts/ci/run_guard.py): fails it when HEAD or the tree moved mid-run, the stack does not mount this
-# checkout, no test ran, or a test file changed against BASE_REF was not executed; ends with one evidence line.
+# Every test run goes through scripts/ci/run_guard.py: it fails a run that cannot be trusted and ends with one evidence line.
 RUN_GUARD = python3 scripts/ci/run_guard.py --project $(PROJECT) --container $(CONTAINER_PREFIX)-frappe --base $(BASE_REF) \
-	--apps "ffl_core ffl_integrations ffl_woo_sync" --probe '$(COMPOSE) exec -T frappe cat /workspace/frappe-bench/logs/.run-guard' --
+	--apps "ffl_core ffl_integrations ffl_woo_sync" --modules "$(MODULES)" --probe '$(COMPOSE) exec -T frappe cat /workspace/frappe-bench/logs/.run-guard' --
 
-test: test-js ## All tests: JS unit tests, then the three apps split across WORKERS sites at once (default 6; make test WORKERS=n)
+test: test-js ## All tests: JS, then the three apps split across WORKERS sites (default 6); MODULES="ffl_core.tests.test_x ..." runs only those
 	$(RUN_GUARD) $(COMPOSE) exec -T frappe bash -lc '\
 		set -o pipefail; \
 		cd /workspace/frappe-bench && \
@@ -197,8 +197,11 @@ test: test-js ## All tests: JS unit tests, then the three apps split across WORK
 		{ pkill -f "^[^ ]*python[0-9.]* [^ ]*/scripts/ci/parallel_(tests|worker)\.py" && echo "stopped a parallel run left over from an interrupted make test (Ctrl-C does not reach it)" && sleep 2 || true; } && \
 		python3 /workspace/scripts/ci/parallel_tests.py --bench . --apps "ffl_core ffl_integrations ffl_woo_sync" \
 			--workers $(WORKERS) --base-site $(SITE_NAME) --db-root-password $(DB_ROOT_PASSWORD) \
-			--timings logs/test-timings.json 2>&1 | tee logs/make-test.log \
+			--timings logs/test-timings.json --modules "$(MODULES)" 2>&1 | tee logs/make-test.log \
 	'
+
+test-changed: ## Only the tests this branch's changes can touch, plus the tree-wide guards (a quick look: the evidence is make test)
+	@modules="$$(python3 scripts/ci/changed_tests.py --base $(BASE_REF))" && $(MAKE) --no-print-directory test MODULES="$$modules"
 
 test-js: ## JS unit tests (no site needed; the same command CI runs)
 	$(COMPOSE) exec -T frappe bash -lc 'cd /workspace && node --test "apps/ffl_core/ffl_core/tests/js/*.test.js"'

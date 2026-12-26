@@ -78,8 +78,9 @@ def _check(imap: FakeIMAP) -> None:
 
 
 class TestOtherMail(TeamMailCase):
-	def setUp(self):
-		super().setUp()
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
 		_settings(category_rules=[{"domain": "gunbroker.com", "category": "GunBroker"}])
 
 	def test_mail_that_is_not_an_inquiry_is_kept_under_its_sender(self):
@@ -349,9 +350,13 @@ class TestLists(TeamMailCase):
 
 
 class TestSpamFolder(TeamMailCase):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		_settings(spam_folder="[Gmail]/Spam")
+
 	def setUp(self):
 		super().setUp()
-		_settings(spam_folder="[Gmail]/Spam")
 		frappe.db.set_global(mail.SPAM_PLACE + INFO, "")
 		self.addCleanup(frappe.db.set_global, mail.SPAM_PLACE + INFO, "")
 

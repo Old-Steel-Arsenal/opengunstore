@@ -154,30 +154,31 @@ def sync_user_emails() -> list[tuple[str, str]]:
 	lazy: runs on a settings save and at migrate only, so a user hired later gets the mailbox at the
 	next of either, and someone who leaves keeps the row until removed by hand; upgrade path: a User
 	on_update hook that inserts / deletes the one row."""
-	accounts = [r.collector for r in rows() if r.address_type == MAILBOX and r.collector
-		and frappe.db.exists("Email Account", r.collector)]
-	if not accounts:
-		return []
-	added = []
-	users = staff_users()
-	for account in dict.fromkeys(accounts):
+	accounts = {r.collector: None for r in rows() if r.address_type == MAILBOX and r.collector
+		and frappe.db.exists("Email Account", r.collector)}
+	missing: dict[str, list[dict]] = {}
+	users = staff_users() if accounts else []
+	for account in accounts:
 		info = frappe.db.get_value("Email Account", account,
 			["email_id", "awaiting_password", "enable_outgoing", "auth_method"], as_dict=True)
 		have = set(frappe.get_all("User Email", filters={"parenttype": "User", "email_account": account}, pluck="parent"))
 		for user in users:
-			if user in have:
-				continue
-			frappe.db.savepoint("ffl_crm_user_email")
-			try:
-				doc = frappe.get_doc("User", user)
-				doc.append("user_emails", {"email_account": account, "email_id": info.email_id,
+			if user not in have:
+				missing.setdefault(user, []).append({"email_account": account, "email_id": info.email_id,
 					"awaiting_password": info.awaiting_password or 0, "enable_outgoing": info.enable_outgoing or 0,
 					"used_oauth": 1 if info.auth_method == "OAuth" else 0})
-				doc.save(ignore_permissions=True)   # as Frappe's own setup_user_email_inbox saves it
-				added.append((user, account))
-			except Exception:
-				frappe.db.rollback(save_point="ffl_crm_user_email")
-				frappe.log_error(title=f"[{TITLE}] Team mailbox not added to {user}", message=frappe.get_traceback())
+	added = []
+	for user, inboxes in missing.items():
+		frappe.db.savepoint("ffl_crm_user_email")
+		try:
+			doc = frappe.get_doc("User", user)
+			doc.extend("user_emails", inboxes)
+			# As Frappe's own setup_user_email_inbox saves it, but once per user: the manager waits for this.
+			doc.save(ignore_permissions=True)
+			added += [(user, row["email_account"]) for row in inboxes]
+		except Exception:
+			frappe.db.rollback(save_point="ffl_crm_user_email")
+			frappe.log_error(title=f"[{TITLE}] Team mailbox not added to {user}", message=frappe.get_traceback())
 	return added
 
 

@@ -108,9 +108,13 @@ def _sends() -> tuple:
 
 
 class SentMailCase(TeamMailCase):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		user(STAFF_USER, "Sales User")
+
 	def setUp(self):
 		super().setUp()
-		user(STAFF_USER, "Sales User")
 		for account in (STAFF_A, STAFF_B, INFO):
 			frappe.db.set_global(mail.SENT_PLACE + account, "")
 			self.addCleanup(frappe.db.set_global, mail.SENT_PLACE + account, "")
