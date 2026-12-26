@@ -44,11 +44,11 @@ def _columns(tagged: bool = False):
 		*([{"fieldname": "ledger_serial", "label": _("Bound Book Serial"), "fieldtype": "Data", "width": 130}]
 			if tagged else []),
 		{"fieldname": "disposition_type", "label": _("Type"), "fieldtype": "Data", "width": 110},
-		{"fieldname": "invoice", "label": _("Invoice"), "fieldtype": "Data", "width": 170},
+		{"fieldname": "invoice", "label": _("Invoice"), "fieldtype": "Data", "align": "left", "width": 215},
 		{"fieldname": "override_by", "label": _("Asserted By"), "fieldtype": "Link",
 			"options": "User", "width": 160},
-		{"fieldname": "override_reason", "label": _("Reason"), "fieldtype": "Data", "width": 320},
-		{"fieldname": "fastbound_id", "label": _("FastBound ID"), "fieldtype": "Data", "width": 130},
+		{"fieldname": "override_reason", "label": _("Reason"), "fieldtype": "Data", "align": "left", "width": 760},
+		{"fieldname": "fastbound_id", "label": _("FastBound ID"), "fieldtype": "Data", "align": "left", "width": 310},
 	]
 
 
