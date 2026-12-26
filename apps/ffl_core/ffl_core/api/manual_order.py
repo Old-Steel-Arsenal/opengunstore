@@ -4754,9 +4754,8 @@ def _assert_pickup_order(rows: list, payload: dict, has_regulated: bool,
 			and not (r.get("serials") and own_guns.issuperset(r["serials"]))]
 		if stock_guns:
 			frappe.throw(_(
-				"A firearm the customer takes home today needs a 4473 and a background check, so ring it "
-				"on the register. Or give this order a destination FFL. Only a gun ordered to the store "
-				"can be a pickup: {0}"
+				"Ring {0} on the register with its 4473, or give this order a destination FFL. Only a "
+				"gun ordered to the store can be a pickup."
 			).format(", ".join(stock_guns)), title=_("Not a Counter Pickup"))
 	if (str(payload.get("destination_ffl") or "")).strip():
 		frappe.throw(_(
