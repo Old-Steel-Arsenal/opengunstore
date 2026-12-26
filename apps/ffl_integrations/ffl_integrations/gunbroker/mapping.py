@@ -804,21 +804,23 @@ def build_listing_payload(serial_no: str, *, settings=None, context: dict | None
 
 
 def _apply_exclude_states(payload: dict, item: dict, settings) -> bool:
-	"""The states a listing is not offered in: the Item's own list, else the store's.
-	Returns whether the Item's was used.
+	"""The states a listing is not offered in: the Item's own and the list typed in
+	Settings. Returns whether the Item's list replaced the account default.
 
-	The Item's list REPLACES the account default rather than adding to it, because
-	that is the only shape GunBroker accepts: ExcludeStates is read solely when
-	UseDefaultExcludeStates is false.
+	GunBroker reads ExcludeStates solely when UseDefaultExcludeStates is false, and POS
+	cannot read the account's own list, so an Item's states can only replace that one.
 	"""
-	states = ",".join(dict.fromkeys(
-		re.findall(r"[A-Z]+", str(item.get("restricted_states") or "").upper())))
+	def codes(typed) -> list[str]:
+		return re.findall(r"[A-Z]+", str(typed or "").upper())
+
+	states = codes(item.get("restricted_states"))
+	replaced = bool(states) and payload["UseDefaultExcludeStates"]
+	if not payload["UseDefaultExcludeStates"]:
+		states += codes(settings.get("exclude_states"))
 	if states:
 		payload["UseDefaultExcludeStates"] = False
-		payload["ExcludeStates"] = states
-	elif not payload["UseDefaultExcludeStates"] and settings.get("exclude_states"):
-		payload["ExcludeStates"] = settings.get("exclude_states")
-	return bool(states)
+		payload["ExcludeStates"] = ",".join(dict.fromkeys(states))
+	return replaced
 
 
 def _add_product_codes(payload: dict, item: dict) -> bool:

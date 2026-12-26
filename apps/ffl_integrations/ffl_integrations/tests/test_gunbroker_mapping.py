@@ -929,6 +929,21 @@ class ARealGunsPayload(ModelUnitCase):
 		self.assertNotIn("ExcludeStates", built["payload"])
 		self.assertNotIn("states_from_item", built["warnings"])
 
+	def test_an_items_states_add_to_the_list_typed_in_settings(self):
+		"""With the account default off POS holds both lists, so neither is given up."""
+		self._start(patch.object(mapping, "listing_flags",
+			return_value=fx.flags_stub(use_default_exclude_states=0)))
+		self.settings = fx.settings_stub(exclude_states="CA, NY,NJ,MA",
+			category_map=self.settings.get("category_map"))
+		self.item(SINGLE, restricted_states="CT, NY")
+		self.item(MODEL, restricted_states="CT, NY")
+		gun = self.build(self.stock("BOTH", item=SINGLE, sell_price=900))
+		model = mapping.build_model_listing_payload(MODEL, quantity=1, settings=self.settings)
+		for built in (gun, model):
+			self.assertIs(built["payload"]["UseDefaultExcludeStates"], False)
+			self.assertEqual(built["payload"]["ExcludeStates"], "CT,NY,CA,NJ,MA")
+		self.assertNotIn("states_from_item", gun["warnings"])
+
 	def test_a_model_and_a_gun_send_the_same_list(self):
 		for item in (SINGLE, MODEL):
 			self.item(item, restricted_states="CA, NY")
