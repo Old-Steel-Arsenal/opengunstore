@@ -53,7 +53,7 @@
  },
  {
   "allow_on_submit": 0,
-  "description": "Set when a distributor filled this line; the Sales Report costs it from the distributor's acknowledged cost.",
+  "description": "The Sales Report takes the cost from this distributor.",
   "doctype": "Custom Field",
   "dt": "Sales Invoice Item",
   "fieldname": "dropship_distributor",
@@ -88,7 +88,7 @@
  },
  {
   "allow_on_submit": 0,
-  "description": "One row per card the customer paid with; a split sale has several.",
+  "description": "One row for each card the customer paid with.",
   "doctype": "Custom Field",
   "dt": "POS Invoice",
   "fieldname": "card_charges",
@@ -120,7 +120,7 @@
  },
  {
   "allow_on_submit": 0,
-  "description": "Buyer-paid; empty uses the default rate in GunBroker Settings.",
+  "description": "Paid by the buyer. Blank uses the default rate in GunBroker Settings.",
   "doctype": "Custom Field",
   "dt": "Serial No",
   "fieldname": "gb_ship_cost",
@@ -141,7 +141,7 @@
  {
   "allow_on_submit": 0,
   "default": "0",
-  "description": "Seller pays shipping; set by Free shipping in Send to GunBroker.",
+  "description": "The store pays shipping. Set in Send to GunBroker.",
   "doctype": "Custom Field",
   "dt": "Serial No",
   "fieldname": "gb_free_shipping",
@@ -160,7 +160,7 @@
  },
  {
   "allow_on_submit": 0,
-  "description": "Empty uses the item name.",
+  "description": "Blank uses the item name.",
   "doctype": "Custom Field",
   "dt": "Serial No",
   "fieldname": "gb_listing_title",
@@ -179,7 +179,7 @@
  },
  {
   "allow_on_submit": 0,
-  "description": "Empty uses the POS sell price, including later changes to it.",
+  "description": "Blank follows the Sell Price.",
   "doctype": "Custom Field",
   "dt": "Serial No",
   "fieldname": "gb_list_price",
@@ -322,7 +322,7 @@
  },
  {
   "allow_on_submit": 0,
-  "description": "GunBroker charges extra.",
+  "description": null,
   "doctype": "Custom Field",
   "dt": "Serial No",
   "fieldname": "gb_featured",
@@ -341,7 +341,7 @@
  },
  {
   "allow_on_submit": 0,
-  "description": "GunBroker charges extra.",
+  "description": null,
   "doctype": "Custom Field",
   "dt": "Serial No",
   "fieldname": "gb_showcase",
@@ -360,7 +360,7 @@
  },
  {
   "allow_on_submit": 0,
-  "description": "GunBroker charges extra.",
+  "description": null,
   "doctype": "Custom Field",
   "dt": "Serial No",
   "fieldname": "gb_sponsored_onsite",
@@ -379,7 +379,7 @@
  },
  {
   "allow_on_submit": 0,
-  "description": "GunBroker charges extra.",
+  "description": null,
   "doctype": "Custom Field",
   "dt": "Serial No",
   "fieldname": "gb_view_counter",
@@ -603,7 +603,7 @@
  {
   "allow_on_submit": 0,
   "default": "0",
-  "description": "Listing ended; only Send to GunBroker re-lists it.",
+  "description": "Only Send to GunBroker lists it again.",
   "doctype": "Custom Field",
   "dt": "Serial No",
   "fieldname": "gb_delisted",
@@ -622,7 +622,7 @@
  {
   "allow_on_submit": 0,
   "default": "0",
-  "description": "Not yet confirmed ended, so the gun may still be bought on GunBroker.",
+  "description": "The gun may still be bought on GunBroker.",
   "doctype": "Custom Field",
   "dt": "Serial No",
   "fieldname": "gb_end_pending",
@@ -677,7 +677,7 @@
  {
   "allow_on_submit": 0,
   "default": "0",
-  "description": "A listing attempt's outcome is unknown; blocks another attempt so the gun is not listed twice.",
+  "description": "GunBroker has not confirmed the listing. Sending again is blocked so the gun is not listed twice.",
   "doctype": "Custom Field",
   "dt": "Serial No",
   "fieldname": "gb_push_pending",
@@ -713,7 +713,7 @@
  {
   "allow_on_submit": 0,
   "default": "0",
-  "description": "Sell price changed and GunBroker has not been told yet.",
+  "description": null,
   "doctype": "Custom Field",
   "dt": "Serial No",
   "fieldname": "gb_price_dirty",
@@ -721,7 +721,7 @@
   "hidden": 0,
   "in_list_view": 0,
   "insert_after": "gb_push_attempted_at",
-  "label": "GunBroker Price Dirty",
+  "label": "GunBroker Price Not Sent",
   "module": "FFL Integrations",
   "name": "Serial No-gb_price_dirty",
   "no_copy": 1,
@@ -732,7 +732,7 @@
  {
   "allow_on_submit": 0,
   "default": "0",
-  "description": "GunBroker shows this SKU sold but no order has arrived; the gun is locked until cleared.",
+  "description": "Sold on GunBroker, but no order has arrived. The gun stays locked until this is cleared.",
   "doctype": "Custom Field",
   "dt": "Serial No",
   "fieldname": "gb_sold_unknown",
@@ -786,7 +786,7 @@
  {
   "allow_on_submit": 0,
   "default": "0",
-  "description": "Overrides the GunBroker category from the firearm-type map in GunBroker Settings.",
+  "description": "Overrides the category map in GunBroker Settings.",
   "doctype": "Custom Field",
   "dt": "Item",
   "fieldname": "gb_category_id",
@@ -823,7 +823,7 @@
  },
  {
   "allow_on_submit": 0,
-  "description": "Set on invoices auto-booked from a GunBroker order, which are accounting only: no sales tax rules or receipt email apply, and the bound-book exit is on the GunBroker Order.",
+  "description": "Booked from this order. The bound-book exit is recorded there.",
   "doctype": "Custom Field",
   "dt": "Sales Invoice",
   "fieldname": "gunbroker_order",
@@ -844,7 +844,7 @@
  },
  {
   "allow_on_submit": 0,
-  "description": "Sum of the per-line fees, each tiered on the gun's own price as GunBroker bills it.",
+  "description": null,
   "doctype": "Custom Field",
   "dt": "Sales Invoice",
   "fieldname": "gb_final_value_fee",
@@ -882,7 +882,7 @@
  },
  {
   "allow_on_submit": 0,
-  "description": "The receiving FFL's state, used for the Texas marketplace-sales worksheet.",
+  "description": "The receiving FFL's state.",
   "doctype": "Custom Field",
   "dt": "Sales Invoice",
   "fieldname": "gb_ship_to_state",
@@ -901,7 +901,7 @@
  },
  {
   "allow_on_submit": 0,
-  "description": "Set when this bound-book exit was auto-booked from a GunBroker order; cancelling the Sales Invoice does not undo this A&D entry.",
+  "description": "Cancelling the Sales Invoice does not undo this A&D entry.",
   "doctype": "Custom Field",
   "dt": "FFL Disposition",
   "fieldname": "gunbroker_order",
@@ -1174,7 +1174,7 @@
   "hidden": 0,
   "in_list_view": 0,
   "insert_after": "gb_push_attempted_at",
-  "label": "GunBroker Price Dirty",
+  "label": "GunBroker Price Not Sent",
   "module": "FFL Integrations",
   "name": "Item-gb_price_dirty",
   "no_copy": 1,
@@ -1239,7 +1239,7 @@
  {
   "allow_on_submit": 0,
   "default": "0",
-  "description": "GunBroker charges extra.",
+  "description": null,
   "doctype": "Custom Field",
   "dt": "Item",
   "fieldname": "gb_featured",
@@ -1259,7 +1259,7 @@
  {
   "allow_on_submit": 0,
   "default": "0",
-  "description": "GunBroker charges extra.",
+  "description": null,
   "doctype": "Custom Field",
   "dt": "Item",
   "fieldname": "gb_showcase",
@@ -1279,7 +1279,7 @@
  {
   "allow_on_submit": 0,
   "default": "0",
-  "description": "GunBroker charges extra.",
+  "description": null,
   "doctype": "Custom Field",
   "dt": "Item",
   "fieldname": "gb_sponsored_onsite",
@@ -1299,7 +1299,7 @@
  {
   "allow_on_submit": 0,
   "default": "0",
-  "description": "GunBroker charges extra.",
+  "description": null,
   "doctype": "Custom Field",
   "dt": "Item",
   "fieldname": "gb_view_counter",

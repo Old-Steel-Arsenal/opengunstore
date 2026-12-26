@@ -329,7 +329,7 @@
   "unique": 0
  },
  {
-  "description": "Set when this bound-book exit was auto-booked from a web order.",
+  "description": null,
   "docstatus": 0,
   "doctype": "Custom Field",
   "dt": "FFL Disposition",
@@ -348,7 +348,7 @@
   "unique": 0
  },
  {
-  "description": "Set on invoices auto-booked from a web order, which are accounting only; it also decides how interstate sales tax is applied.",
+  "description": "Booked from this web order, which decides how interstate sales tax is applied.",
   "docstatus": 0,
   "doctype": "Custom Field",
   "dt": "Sales Invoice",
@@ -369,7 +369,7 @@
   "unique": 0
  },
  {
-  "description": "The web order this counter sale is the in-store pickup on a retail 4473; submitting closes the web order and cancelling puts it back in the pickup queue.",
+  "description": "This sale is the in-store pickup of a web order. Submitting it closes the web order.",
   "docstatus": 0,
   "doctype": "Custom Field",
   "dt": "POS Invoice",
@@ -390,7 +390,7 @@
   "unique": 0
  },
  {
-  "description": "A web pre-order's money held in Pre-order Deposits: taken in, paid back, or applied to its invoice.",
+  "description": "The web pre-order whose deposit this entry moves.",
   "docstatus": 0,
   "doctype": "Custom Field",
   "dt": "Journal Entry",
