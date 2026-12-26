@@ -110,8 +110,6 @@ def on_stock_receipt(doc, method=None):
 		if not installed() or not frappe.db.exists(WANT, {"status": ["in", ACTIVE]}):
 			return
 		frappe.enqueue(JOB, queue="short", enqueue_after_commit=True, doctype=doc.doctype, name=doc.name)
-	except frappe.QueryDeadlockError:
-		raise   # the database dropped the save too
 	except Exception:
 		frappe.log_error(title=f"[{TITLE}] Want match not queued: {doc.doctype} {doc.name}", message=frappe.get_traceback())
 

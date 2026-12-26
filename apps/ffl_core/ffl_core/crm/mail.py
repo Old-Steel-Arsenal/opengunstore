@@ -946,8 +946,6 @@ def skip_unwanted(doc, method=None):
 		return
 	try:
 		decision = decide(doc)
-	except frappe.QueryDeadlockError:
-		raise   # the database dropped the save too
 	except Exception:
 		frappe.log_error(title=f"[{TITLE}] Incoming mail rules failed", message=frappe.get_traceback())
 		return

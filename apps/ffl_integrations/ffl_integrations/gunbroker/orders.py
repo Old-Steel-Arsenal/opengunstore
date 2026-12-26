@@ -1507,6 +1507,9 @@ def _detect_unwound(order) -> None:
 	shipment = _open_shipment(order)
 	still_open = " " + _("Shipment {0} is still open in ShipStation. Void it there if the "
 		"parcel has not left.").format(shipment) if shipment else ""
+	# An invoiced order is pending again only when its pickup ticket was cancelled: the gun is here, so
+	# besides the money it is closed like any order that never shipped.
+	still_here = (order.order_status or "") == "Pending Fulfillment"
 	if order.sales_invoice:
 		notify_admins(
 			_("GunBroker order {0} was {1} after invoicing").format(
@@ -1515,11 +1518,10 @@ def _detect_unwound(order) -> None:
 				"been reversed, because it depends on whether the gun came back. Book the refund following "
 				"your GunBroker refund procedure. {4}").format(
 				order.name, order.gb_order_id, order.gb_status_label or status,
-				order.sales_invoice, refund_remarks_rule(order.gb_order_id)) + still_open,
+				order.sales_invoice, refund_remarks_rule(order.gb_order_id)) + ("" if still_here else still_open),
 			dedup_key=f"gb_refund_{order.gb_order_id}", window_minutes=1440)
-		if (order.order_status or "") == "Pending Fulfillment":   # its pickup ticket was cancelled: the gun is here
-			release_order_serials(order, order_status="Cancelled")
-		return
+		if not still_here:
+			return
 	if (order.order_status or "") == "Transferred":
 		# Shipped but not yet invoiced. The A&D exit stands; only the money is
 		# unresolved, so this is the same conversation as above.

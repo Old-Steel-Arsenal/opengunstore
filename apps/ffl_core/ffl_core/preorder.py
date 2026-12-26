@@ -474,8 +474,6 @@ def on_stock_receipt(doc, method=None) -> None:
 		if not codes or not any(source.waiting(codes) for source in _sources()):
 			return
 		frappe.enqueue(ALLOCATE_JOB, queue="short", enqueue_after_commit=True, doctype=doc.doctype, name=doc.name)
-	except frappe.QueryDeadlockError:
-		raise   # the database dropped the save too
 	except Exception:
 		frappe.log_error(title=f"Pre-order arrival not queued: {doc.doctype} {doc.name}", message=frappe.get_traceback())
 

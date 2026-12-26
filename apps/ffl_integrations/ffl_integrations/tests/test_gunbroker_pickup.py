@@ -204,11 +204,27 @@ class ThePickup(_PickupCase):
 
 
 	def test_a_lost_transaction_is_not_a_finished_sale(self):
-		"""MariaDB dropped the whole request (a deadlock, a row changed since the snapshot): the register must be told."""
+		"""The database drops the request while the buyer's invoice is made: the register must be told, whether the
+		error arrives as a deadlock, as the missing savepoint it left, or not at all."""
 		ticket = self.booked(self.open())
-		with patch.object(revenue, "create_sales_invoice_for_gb_order", side_effect=frappe.QueryDeadlockError), \
-				self.assertRaises(frappe.QueryDeadlockError):
-			ticket.submit()
+		frappe.db.savepoint("request")
+
+		def lost(error):
+			def lose(*args, **kwargs):
+				frappe.db.rollback(save_point="request")   # every savepoint set since is gone, as after a deadlock
+				if error:
+					raise error
+			return lose
+
+		for error in (frappe.QueryDeadlockError(1213, "Deadlock found"), RuntimeError("SAVEPOINT x does not exist"), None):
+			with self.subTest(error=error), patch.object(revenue, "_build_invoice", side_effect=lost(error)), \
+					self.assertRaises(frappe.QueryDeadlockError):
+				frappe.get_doc("POS Invoice", ticket.name).submit()
+			frappe.db.savepoint("request")
+		order = self.pickup_order(f"{SINGLE}::{self.stock('GBP-LOST', item=SINGLE)}", ffl_number=FFL)
+		frappe.db.savepoint("request")
+		with patch.object(revenue, "_build_invoice", side_effect=lost(None)), self.assertRaises(frappe.QueryDeadlockError):
+			fulfillment.dispose_gb_order(order.name)
 
 	def test_an_invoice_that_fails_half_way_is_a_draft_again(self):
 		with patch("ffl_integrations.gunbroker.doc_events.on_invoice_change",
@@ -228,15 +244,29 @@ class ThePickup(_PickupCase):
 		self.addCleanup(frappe.set_user, "Administrator")
 		frappe.set_user(clerk)
 		self.assertFalse(frappe.has_permission("Payment Entry", "create"))
+		frappe.db.set_value("GunBroker Order", self.order.name, "payment_amount", 679)   # $50 more than the total
 		self.booked(self.open()).submit()
 		self.assertEqual(frappe.session.user, clerk)
 		frappe.set_user("Administrator")
 		self.order.reload()
-		self.assertTrue(self.order.payment_entry)
 		self.assertEqual(flt(self.invoice(self.order).outstanding_amount), 0.0)
+		self.assertEqual([flt(frappe.db.get_value("Payment Entry", name, "paid_amount"))
+			for name in (self.order.payment_entry, self.order.gb_overpayment_pe)], [629.0, 50.0])
 
 
 class ADealerCollects(_PickupCase):
+	def test_a_dealers_ticket_does_not_let_an_invoice_move_the_gun(self):
+		"""The invoice books the money. One that takes the gun out again needs its own 4473."""
+		from ffl_core.compliance.firearm import require_4473_and_nics_for_firearm_sale
+
+		frappe.db.set_value("Customer", revenue.resolve_customer(self.order), self.dealer())
+		self.open().submit()
+		values = dict(doctype="Sales Invoice", docstatus=1, customer=None, gunbroker_order=self.order.name,
+			items=[frappe._dict(item_code=SINGLE, serial_no=self.gun)])
+		require_4473_and_nics_for_firearm_sale(SimpleNamespace(update_stock=0, **values))
+		with self.assertRaisesRegex(frappe.ValidationError, "4473"):
+			require_4473_and_nics_for_firearm_sale(SimpleNamespace(update_stock=1, **values))
+
 	def test_a_buyer_who_is_a_dealer_is_booked_once_too(self):
 		"""No 4473 for a dealer: the merged invoice books the transfer, the GunBroker invoice only the money."""
 		buyer = revenue.resolve_customer(self.order)
@@ -303,6 +333,12 @@ class AfterThePickup(_PickupCase):
 		self.assertEqual(self.card()["sales_invoice_posted"], False)   # cancelled by mistake: Create Invoice is the way back
 		self.gunbroker_says(orders.REFUND_STATUS)
 		self.assertIsNone(self.card())
+		from ffl_integrations.gunbroker import audit
+		frappe.db.set_value("FFL Disposition", {"gunbroker_order": self.order.name}, "creation", add_days(nowdate(), -30))
+		mine = lambda: [line for line in audit.disposed_no_si() if self.order.name in line]
+		self.assertIn("Refund Handled At", mine()[0])   # and not: make the invoice again
+		frappe.db.set_value("GunBroker Order", self.order.name, "refund_handled_at", nowdate())
+		self.assertEqual(mine(), [])
 
 
 class WhatATicketMayCarry(_PickupCase):
@@ -366,7 +402,11 @@ class WhatATicketMayCarry(_PickupCase):
 		frappe.delete_doc("POS Invoice", ticket.name)
 		self.assertTrue(serial_shelf_state(self.gun)["sellable"])
 		self.assertEqual(frappe.db.get_value("FFL Disposition", entry, ["docstatus", "serial"]), (2, self.gun))
-		self.assertTrue(frappe.db.exists("Comment", {"reference_name": entry, "content": ("like", f"%{ticket.name}%")}))
+		# The ticket's number and the manager's reason stay with the entry, and no other sale gets the number.
+		self.assertTrue(frappe.db.exists("Comment", {"reference_name": entry,
+			"content": ("like", f"%{ticket.name}%the buyer backed out%")}))
+		self.gun = self.stock("GBP-NEXT", item=SINGLE)
+		self.assertNotEqual(self.open(self.pickup_order(f"{SINGLE}::{self.gun}")).name, ticket.name)
 
 	def test_the_gun_is_settled_once_its_4473_is_done(self):
 		one, two = self.stock("GBP-ONE", item=MODEL), self.stock("GBP-TWO", item=MODEL)
@@ -460,6 +500,39 @@ class ACancelledTicket(_PickupCase):
 		self.gunbroker_says(orders.REFUND_STATUS)
 		self.finished_and_free()
 
+	def test_the_books_are_asked_for_the_refund_once(self):
+		from ffl_integrations.gunbroker import audit
+
+		ticket = self.hand_over(self.open())
+		self.gunbroker_says(orders.REFUND_STATUS)
+		self.undo(ticket)
+		frappe.db.set_value("GunBroker Order", self.order.name, "payment_received_on", add_days(nowdate(), -30))
+		mine = lambda lines: [line for line in lines if self.order.name in line]
+		self.assertEqual((len(mine(audit.status_conflict())), mine(audit.paid_not_disposed())), (1, []))
+
+	def test_a_shipment_made_since_is_voided_when_gunbroker_cancels(self):
+		self.undo(self.hand_over(self.open()))
+		frappe.db.set_value("GunBroker Order", self.order.name, {"ffl_number": FFL, "shipstation_order_id": "SE-9",
+			"shipstation_status": "Pending"})
+		with patch("frappe.enqueue") as enqueue:
+			self.gunbroker_says(orders.CANCELLED_STATUS)
+		self.assertIn("ffl_integrations.gunbroker.orders.void_cancelled_shipment", [c.args[0] for c in enqueue.call_args_list if c.args])
+		self.assertEqual((self.order.order_status, self.held_by(self.gun)), ("Cancelled", (False, "")))
+
+	def test_loose_stock_leaves_once_however_the_order_goes_out(self):
+		receipt = frappe.get_doc({"doctype": "Stock Entry", "company": self.company, "stock_entry_type": "Material Receipt",
+			"items": [{"item_code": AMMO, "qty": 9, "t_warehouse": self.warehouse, "basic_rate": 1}]})
+		receipt.insert(ignore_permissions=True)
+		receipt.submit()
+		on_hand = lambda: flt(frappe.db.get_value("Bin", {"item_code": AMMO, "warehouse": self.warehouse}, "actual_qty"))
+		self.order.append("lines", {"gb_item_id": "77", "sku": AMMO, "item_code": AMMO, "qty": 3, "unit_price": 0})
+		self.order.save(ignore_permissions=True)
+		before = on_hand()
+		self.undo(self.hand_over(self.open()))
+		frappe.db.set_value("GunBroker Order", self.order.name, {"ffl_number": FFL, "ffl_received": 1})
+		fulfillment.dispose_gb_order(self.order.name)
+		self.assertEqual(on_hand(), before - 3)
+
 	def finished_and_free(self):
 		self.assertEqual((self.order.order_status, self.held_by(self.gun), self.card()), ("Cancelled", (False, ""), None))
 		with self.assertRaisesRegex(frappe.ValidationError, "not pending fulfillment"):
@@ -486,3 +559,4 @@ class ACancelledTicket(_PickupCase):
 		fulfillment.dispose_gb_order(self.order.name)
 		si = self.invoice(self.order)
 		self.assertEqual((si.name, si.ffl_destination_ffl, si.shipstation_order_id), (self.order.sales_invoice, FFL, "SE-7"))
+		self.assertIn("Ships to FFL", si.remarks)

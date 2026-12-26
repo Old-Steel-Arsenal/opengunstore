@@ -9192,7 +9192,7 @@
           "ffl_core"
         ],
         "summary": "Open (or return) the DRAFT POS Invoice that hands over a counter pickup's",
-        "description": "firearm(s) — the Pending Order page's Pickup button on a counter row.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/counter_pickup.py:150`",
+        "description": "firearm(s) — the Pending Order page's Pickup button on a counter row.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.\n\nSource: `apps/ffl_core/ffl_core/api/counter_pickup.py:151`",
         "operationId": "ffl_core.api.counter_pickup.open_pickup_invoice",
         "responses": {
           "200": {
@@ -24257,7 +24257,7 @@
           "ffl_core"
         ],
         "summary": "Put another gun of the same item by for one line of an open pre-order (the one it had goes",
-        "description": "back on the shelf), or a first one when none has arrived for it.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/preorder.py:677`",
+        "description": "back on the shelf), or a first one when none has arrived for it.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/preorder.py:675`",
         "operationId": "ffl_core.preorder.assign_serial",
         "responses": {
           "200": {
@@ -24315,7 +24315,7 @@
           "ffl_core"
         ],
         "summary": "Cancel a pre-order and pay back everything held for it: the order is cancelled, its",
-        "description": "quantities go back on the items, and each payment gets a draft return for its full amount, the\nway it was paid. The register checks the returns out.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/preorder.py:842`",
+        "description": "quantities go back on the items, and each payment gets a draft return for its full amount, the\nway it was paid. The register checks the returns out.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/preorder.py:840`",
         "operationId": "ffl_core.preorder.cancel_preorder",
         "responses": {
           "200": {
@@ -24415,7 +24415,7 @@
           "ffl_core"
         ],
         "summary": "Pre-orders for the Pending Order page: open ones waiting for their goods (stage ``waiting``) or",
-        "description": "with everything here (``ready_pickup``), and cancelled or handed-over ones still holding money to\npay back (``blocked``).\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/preorder.py:915`",
+        "description": "with everything here (``ready_pickup``), and cancelled or handed-over ones still holding money to\npay back (``blocked``).\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/preorder.py:913`",
         "operationId": "ffl_core.preorder.list_preorders",
         "responses": {
           "200": {
@@ -24516,7 +24516,7 @@
           "ffl_core"
         ],
         "summary": "Hand an arrived pre-order over: the draft register ticket with its goods at the order's",
-        "description": "prices, taxed as any sale today unless it was sold tax-exempt, and what is held coming off them (:func:`fit_release`). The\nregister takes the rest and the gun's 4473; the ticket's submit hands the order over.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/preorder.py:723`",
+        "description": "prices, taxed as any sale today unless it was sold tax-exempt, and what is held coming off them (:func:`fit_release`). The\nregister takes the rest and the gun's 4473; the ticket's submit hands the order over.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/preorder.py:721`",
         "operationId": "ffl_core.preorder.open_pickup",
         "responses": {
           "200": {
@@ -24619,7 +24619,7 @@
           "ffl_core"
         ],
         "summary": "The draft returns paying back what a pre-order still holds once it is cancelled, or handed over",
-        "description": "for less than was paid — the open ones, or new ones for every payment not returned yet.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/preorder.py:874`",
+        "description": "for less than was paid — the open ones, or new ones for every payment not returned yet.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/preorder.py:872`",
         "operationId": "ffl_core.preorder.refund_preorder",
         "responses": {
           "200": {
@@ -24667,7 +24667,7 @@
           "ffl_core"
         ],
         "summary": "The guns a pre-order's lines could have: for each serial-numbered line, the one put by for it",
-        "description": "and every other of the same item on our shelf that nothing holds.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/preorder.py:647`",
+        "description": "and every other of the same item on our shelf that nothing holds.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/preorder.py:645`",
         "operationId": "ffl_core.preorder.serial_choices",
         "responses": {
           "200": {
@@ -30126,7 +30126,7 @@
           "ffl_integrations"
         ],
         "summary": "Send GunBroker the tracking number of a label bought outside the POS shipment.",
-        "description": "For a label bought on an order staff built in ShipStation by hand: the\nPOS's own shipment has no label, so the poll has nothing to find. The\nnumber must belong to a live (not voided) ShipStation label — that is\nstill the \"a label was bought\" fact the write-back waits for — and it is\nthen sent the same way the poll sends one. A number GunBroker already has is\nreplaced only once its own label is voided.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Counter roles.\n\nSource: `apps/ffl_integrations/ffl_integrations/gunbroker/fulfillment.py:1708`",
+        "description": "For a label bought on an order staff built in ShipStation by hand: the\nPOS's own shipment has no label, so the poll has nothing to find. The\nnumber must belong to a live (not voided) ShipStation label — that is\nstill the \"a label was bought\" fact the write-back waits for — and it is\nthen sent the same way the poll sends one. A number GunBroker already has is\nreplaced only once its own label is voided.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Counter roles.\n\nSource: `apps/ffl_integrations/ffl_integrations/gunbroker/fulfillment.py:1709`",
         "operationId": "ffl_integrations.gunbroker.fulfillment.enter_gb_tracking",
         "responses": {
           "200": {
@@ -30392,7 +30392,7 @@
           "ffl_integrations"
         ],
         "summary": "Push a paid GunBroker order to ShipStation (the Pending Order Ship action).",
-        "description": "Same as a counter or web order: Ship does not wait for Dispose. Before\nDispose there is no invoice, so the shipment is built off the order itself\nand its id is kept on the order; revenue copies it onto the invoice when\nDispose raises one, which is where the tracking write-back reads it. After\nDispose this is the invoice's own push_shipment.\n\nThe gates are Dispose's (paid, FFL received, every unit named, no\nunresolved line) plus a valid destination, so nothing reaches ShipStation\nthat Dispose would then refuse. A C&R licence is only verified in the\nDispose dialog, so a C&R order not yet verified must Dispose first.\nTracking still goes back to GunBroker only after Dispose.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Counter roles.\n\nSource: `apps/ffl_integrations/ffl_integrations/gunbroker/fulfillment.py:1767`",
+        "description": "Same as a counter or web order: Ship does not wait for Dispose. Before\nDispose there is no invoice, so the shipment is built off the order itself\nand its id is kept on the order; revenue copies it onto the invoice when\nDispose raises one, which is where the tracking write-back reads it. After\nDispose this is the invoice's own push_shipment.\n\nThe gates are Dispose's (paid, FFL received, every unit named, no\nunresolved line) plus a valid destination, so nothing reaches ShipStation\nthat Dispose would then refuse. A C&R licence is only verified in the\nDispose dialog, so a C&R order not yet verified must Dispose first.\nTracking still goes back to GunBroker only after Dispose.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Counter roles.\n\nSource: `apps/ffl_integrations/ffl_integrations/gunbroker/fulfillment.py:1768`",
         "operationId": "ffl_integrations.gunbroker.fulfillment.push_gb_shipment",
         "responses": {
           "200": {
@@ -30440,7 +30440,7 @@
           "ffl_integrations"
         ],
         "summary": "Write this order's tracking number back to GunBroker now.",
-        "description": "The scheduled poll does this on its own every ten minutes; this is for the\noperator who has just bought the label and wants the buyer to see it.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Counter roles.\n\nSource: `apps/ffl_integrations/ffl_integrations/gunbroker/fulfillment.py:1684`",
+        "description": "The scheduled poll does this on its own every ten minutes; this is for the\noperator who has just bought the label and wants the buyer to see it.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Counter roles.\n\nSource: `apps/ffl_integrations/ffl_integrations/gunbroker/fulfillment.py:1685`",
         "operationId": "ffl_integrations.gunbroker.fulfillment.push_tracking_now",
         "responses": {
           "200": {
@@ -34467,7 +34467,7 @@
           "ffl_woo_sync"
         ],
         "summary": "Web-order hold registry for one Item's in-stock serials.",
-        "description": "Serials held by a Woo Online Order still in 'Pending Fulfillment':\nconfirmed_serial (kind=\"woo_assigned\") and stock_hold_serial\n(kind=\"woo_held\"). Drives the 'Pending' pill on the Item form Serial\nNumbers tab.\n\n**Auth (derived from code):** Role-filtered: callers without Roles Sales User / Sales Manager / Stock Manager / System Manager receive an EMPTY result instead of an error.\n\n**Permissions:** Canonical shipping roles (passive read, same gate as reserved_counter_serials). A caller WITHOUT the role gets an empty {} back silently — no error is raised — so an empty result is not proof of \"no holds\".\n\nSource: `apps/ffl_woo_sync/ffl_woo_sync/woocommerce/fulfillment.py:1154`",
+        "description": "Serials held by a Woo Online Order still in 'Pending Fulfillment':\nconfirmed_serial (kind=\"woo_assigned\") and stock_hold_serial\n(kind=\"woo_held\"). Drives the 'Pending' pill on the Item form Serial\nNumbers tab.\n\n**Auth (derived from code):** Role-filtered: callers without Roles Sales User / Sales Manager / Stock Manager / System Manager receive an EMPTY result instead of an error.\n\n**Permissions:** Canonical shipping roles (passive read, same gate as reserved_counter_serials). A caller WITHOUT the role gets an empty {} back silently — no error is raised — so an empty result is not proof of \"no holds\".\n\nSource: `apps/ffl_woo_sync/ffl_woo_sync/woocommerce/fulfillment.py:1156`",
         "operationId": "ffl_woo_sync.woocommerce.fulfillment.reserved_web_serials",
         "responses": {
           "200": {
@@ -34718,7 +34718,7 @@
           "ffl_woo_sync"
         ],
         "summary": "Manually retry the revenue Sales Invoice for a Transferred web order.",
-        "description": "For a web order whose revenue booking failed (error log / draft\nmismatch).\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Counter roles (same as the fulfillment actions).\n\nSource: `apps/ffl_woo_sync/ffl_woo_sync/woocommerce/revenue.py:1029`",
+        "description": "For a web order whose revenue booking failed (error log / draft\nmismatch).\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Counter roles (same as the fulfillment actions).\n\nSource: `apps/ffl_woo_sync/ffl_woo_sync/woocommerce/revenue.py:1031`",
         "operationId": "ffl_woo_sync.woocommerce.revenue.create_web_invoice_now",
         "responses": {
           "200": {

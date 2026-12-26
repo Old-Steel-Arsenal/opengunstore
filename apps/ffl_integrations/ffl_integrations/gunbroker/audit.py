@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import frappe
 from frappe import _
-from frappe.utils import add_to_date, flt, now_datetime, nowdate
+from frappe.utils import add_to_date, cint, flt, now_datetime, nowdate
 
 from ffl_core.marketplace_accounts import refund_remarks_rule
 from ffl_core.utils import count
@@ -35,6 +35,7 @@ from ffl_integrations.gunbroker.orders import (
 	MAX_CONSECUTIVE_FAILURES,
 	REFUND_STATUS,
 	RETURNED_STATUS,
+	UNWOUND_STATUSES,
 )
 from ffl_integrations.integration_gate import gunbroker_enabled
 from ffl_integrations.notifications import notify_admins, safe_log_error
@@ -108,7 +109,7 @@ def disposed_no_si() -> list[str]:
 	"""
 	rows = frappe.db.sql(
 		"""
-		SELECT o.name, o.sales_invoice
+		SELECT o.name, o.sales_invoice, o.gb_status, o.refund_handled_at
 		FROM `tabGunBroker Order` o
 		WHERE o.order_status = 'Transferred'
 		  AND COALESCE(
@@ -126,6 +127,11 @@ def disposed_no_si() -> list[str]:
 			["docstatus", "name"], as_dict=True)
 		if not invoice:
 			out.append(f"{row.name} (invoice {row.sales_invoice} no longer exists)")
+		elif invoice.docstatus == 2 and cint(row.get("gb_status")) in UNWOUND_STATUSES:
+			# Taken off the books because the sale was undone: an invoice again would book it twice.
+			if not row.get("refund_handled_at"):
+				out.append(f"{row.name}: invoice {row.sales_invoice} was cancelled after a refund. When the refund "
+					"is booked, fill in Refund Handled At on the GunBroker Order.")
 		elif invoice.docstatus == 2:
 			# Not a Draft, and the difference matters: telling somebody to run
 			# Create Invoice on a cancelled one walks them into re-deriving the
@@ -254,6 +260,9 @@ def paid_not_disposed() -> list[str]:
 	this row came back every morning for ever — the same illness the chargeback
 	stamp was added to cure, and an alert that never stops is one people stop
 	reading, including on the day a real one joins the list.
+
+	Nor is a cancelled order whose invoice stands here (a pickup undone, then refunded): its
+	receipt is on that invoice, and `status_conflict` asks for the refund.
 	"""
 	days = int(frappe.db.get_single_value(SETTINGS_DOCTYPE, "stale_paid_days") or 7)
 	rows = frappe.db.sql(
@@ -263,6 +272,8 @@ def paid_not_disposed() -> list[str]:
 		FROM `tabGunBroker Order`
 		WHERE (COALESCE(payment_mode_used, '') != '' OR payment_received = 1)
 		  AND order_status != 'Transferred'
+		  AND NOT (order_status = 'Cancelled' AND EXISTS (SELECT 1 FROM `tabSales Invoice` si
+		        WHERE si.name = `tabGunBroker Order`.sales_invoice AND si.docstatus = 1))
 		  AND COALESCE(payment_received_on, DATE(payment_received_at), DATE(creation))
 		      < %(cutoff)s
 		ORDER BY COALESCE(payment_received_on, DATE(payment_received_at),

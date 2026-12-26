@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import frappe
 from frappe import _
-from frappe.utils import flt
+from frappe.utils import escape_html, flt, format_datetime
 
 from ffl_core.acquisition import _existing as open_acquisition
 from ffl_core.firearm import (
@@ -469,13 +469,31 @@ def covered_serials_for_invoice(invoice_name: str, serials, customer: str | None
 
 def let_go_of_voided_dispositions(doc, method: str | None = None) -> None:
 	"""POS Invoice on_trash: the voided bound-book entries of a draft (Redo 4473) do not keep it alive, or the
-	sale that fell through would hold its gun for good. The entry stays, with the ticket's number on its
-	timeline. One that still stands refuses the delete, as a linked record does."""
+	sale that fell through would hold its gun for good. The entry stays, and takes over what the ticket's
+	timeline says (the manager's reason is there), since that goes with the ticket. An entry that still
+	stands refuses the delete, as any linked record does."""
 	if doc.docstatus:
 		return
-	for name in frappe.get_all("FFL Disposition", filters={"linked_pos_invoice": doc.name, "docstatus": 2}, pluck="name"):
-		frappe.get_doc("FFL Disposition", name).add_comment("Comment", _("Its ticket {0} was deleted.").format(doc.name))
+	voided = frappe.get_all("FFL Disposition", filters={"linked_pos_invoice": doc.name, "docstatus": 2}, pluck="name")
+	if not voided:
+		return
+	kept = (doc.get("ffl_merged_into") or "").strip()
+	story = [_("Its ticket {0} was merged into {1}.").format(doc.name, kept) if kept
+		else _("Its ticket {0} was deleted.").format(doc.name)]
+	for note in frappe.get_all("Comment", filters={"reference_doctype": doc.doctype, "reference_name": doc.name,
+			"comment_type": "Comment"}, fields=["creation", "comment_email", "content"], order_by="creation"):
+		story.append(f"{format_datetime(note.creation)} {escape_html(note.comment_email or '')}: {note.content}")
+	for name in voided:
+		frappe.get_doc("FFL Disposition", name).add_comment("Comment", "<br>".join(story))
 		frappe.db.set_value("FFL Disposition", name, "linked_pos_invoice", None, update_modified=False)
+
+
+def keep_4473_number(doc, method: str | None = None) -> None:
+	"""POS Invoice after_delete: a ticket a 4473 was run on keeps its number out of use. Frappe hands the last
+	deleted number out again, and the 4473 records name the ticket: the next sale would take over this one's."""
+	if frappe.db.exists("Form 4473 Log", {"pos_invoice": ("like", f"%{doc.name}%")}):
+		from ffl_core.api.pos_recycle_bin import _ensure_series_counter
+		_ensure_series_counter(doc)
 
 
 def refuse_another_buyers_4473(doc, serials) -> None:
@@ -536,15 +554,19 @@ def _web_retail_4473_covers(doc) -> bool:
 
 
 def _gunbroker_pickup_covers(doc) -> bool:
-	"""A GunBroker order picked up here: every gun left on the order's $0 ticket, which passed this same
-	gate, by its 4473 or as a dealer's (ffl_integrations.gunbroker.pickup)."""
+	"""A GunBroker order picked up here: its gun left on the order's $0 ticket, by a 4473 whose bound-book
+	entry names the order, or as a dealer's. The invoice books the money only
+	(ffl_integrations.gunbroker.pickup)."""
 	order = (getattr(doc, "gunbroker_order", None) or "").strip()
-	needed = set(regulated_firearm_serials(getattr(doc, "items", None))) if order else set()
-	if not needed:
+	if not order or int(getattr(doc, "update_stock", 0) or 0):
 		return False
-	tickets = frappe.get_all("POS Invoice", filters={"gunbroker_order": order, "docstatus": 1, "is_return": 0}, pluck="name")
-	return not needed - {serial for ticket in tickets
-		for serial in regulated_firearm_serials(frappe.get_doc("POS Invoice", ticket).items)}
+	needed = set(regulated_firearm_serials(getattr(doc, "items", None)))
+	left = _covered_serials({"gunbroker_order": order}, needed)
+	for ticket in frappe.get_all("POS Invoice", filters={"gunbroker_order": order, "docstatus": 1, "is_return": 0},
+			fields=["name", "customer"]):
+		if frappe.db.get_value("Customer", ticket.customer, "is_ffl_dealer"):
+			left |= set(regulated_firearm_serials(frappe.get_doc("POS Invoice", ticket.name).items))
+	return bool(needed) and not needed - left
 
 
 def _is_gunbroker_credit_note(doc) -> bool:

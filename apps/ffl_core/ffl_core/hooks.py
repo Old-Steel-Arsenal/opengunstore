@@ -256,6 +256,13 @@ app_include_js = [
 ]
 
 doc_events = {
+	# A submit or cancel whose work the database dropped fails, whatever a hook made of the error (lost_transaction.py).
+	"*": {
+		"before_submit": "ffl_core.lost_transaction.watch_document",
+		"on_submit": "ffl_core.lost_transaction.document_was_kept",
+		"before_cancel": "ffl_core.lost_transaction.watch_document",
+		"on_cancel": "ffl_core.lost_transaction.document_was_kept",
+	},
 	# A new assignment asks its person to say they saw it (assignment_notice.py).
 	"ToDo": {
 		"before_validate": "ffl_core.assignment_notice.stamp",
@@ -742,6 +749,7 @@ doc_events = {
 		"before_save": "ffl_core.compliance.webhook_fields.protect_webhook_4473_fields",
 		"on_trash": ["ffl_core.setup.pos_compat.guard_cancelled_delete",
 			"ffl_core.compliance.firearm.let_go_of_voided_dispositions"],
+		"after_delete": "ffl_core.compliance.firearm.keep_4473_number",
 		"validate": [
 			# Memberships are sold as Sales Invoices only: the merge drops their service dates (membership.py).
 			"ffl_core.membership.refuse_on_pos_invoice",

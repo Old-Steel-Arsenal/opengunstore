@@ -157,6 +157,6 @@ Cancelling an acquisition whose gun is still in stock warns you to cancel its Ma
 
 | Action | What it does to the records |
 |---|---|
-| **Redo 4473** | Cancels the order's Retail Sale FFL Dispositions, sets the POS Invoice back to 4473 Pending with NICS blank, clears the FastBound and signed-PDF links, writes the reason on the order. Deleting the draft afterwards keeps the cancelled dispositions, each with a comment naming the draft |
+| **Redo 4473** | Cancels the order's Retail Sale FFL Dispositions, sets the POS Invoice back to 4473 Pending with NICS blank, clears the FastBound and signed-PDF links, writes the reason on the order. Deleting the draft afterwards keeps the cancelled dispositions, and copies the draft's comments, the reason among them, onto each |
 | **Manager Override 4473** | On the draft POS Invoice, books one Retail Sale FFL Disposition per gun with the override flag, reason and user (once per gun), and writes an F4473 record with Source `Paper / override`. FastBound is not updated |
 | Clear Abandoned Order | Deletes FastBound's pending disposition, then deletes (not cancels) the draft POS Invoice. The reason goes to the Error Log and the draft can be restored from the recycle bin |

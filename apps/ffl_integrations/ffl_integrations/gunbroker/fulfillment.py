@@ -1212,12 +1212,13 @@ def dispose_gb_order(gunbroker_order: str, cr_details=None, locations=None) -> d
 		# would be meaningless, so they are refused rather than silently
 		# dropped — the same rule the dealer path applies.
 		reject_cr_details_on_non_cr_order(cr_details, order, license_field="ffl_number")
+	gone_already = stock_already_issued(order)   # by a pickup that was undone since: only the gun came back
 	retired = _retire_antique_units(order, antiques)
 	# Item-level lines: a quantity leaves stock with no serial, no disposition
 	# and nothing pushed to FastBound. Deliberately after the antiques and
 	# before the status flip, so a shortfall raises while the order is still
 	# Pending Fulfillment and the whole step can be retried.
-	issued = _issue_stock_units(order, _stock_lines(order), picks)
+	issued = [] if gone_already else _issue_stock_units(order, _stock_lines(order), picks)
 	clear_sold_serials(order, disposed + retired)
 	# ships_direct is the decision just taken, written down for everything
 	# after this point (the invoice's ship-to, its remarks, the card) to read

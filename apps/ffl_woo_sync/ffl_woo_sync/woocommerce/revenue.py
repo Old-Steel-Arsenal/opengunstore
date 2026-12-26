@@ -46,6 +46,7 @@ from ffl_core.customer_profile import (
 	find_customer_by_email,
 	new_retail_customer,
 )
+from ffl_core.lost_transaction import fail_if_lost
 from ffl_core.utils import atomic, default_company as _default_company, guest_job_elevated
 
 WEB_CUSTOMER = WEB_STORE_CUSTOMER   # one name, shared with the merge refusal
@@ -524,6 +525,7 @@ def _ensure_paid(si, order, posting_date=None) -> None:
 # ------------------------------------------------------------------ entry API
 
 
+@fail_if_lost()
 @guest_job_elevated()
 def create_sales_invoice_for_web_order(order) -> dict:
 	"""Idempotent + resumable: submitted SI → top up the payment if missing;

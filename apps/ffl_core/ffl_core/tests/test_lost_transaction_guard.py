@@ -1,8 +1,7 @@
-"""A hook that carries on after an error must not carry on after a lost transaction.
+"""A save the database has dropped must fail (ffl_core.lost_transaction).
 
-MariaDB answers a deadlock, or a row changed since the request's snapshot, by dropping everything the
-request has done so far. A document hook that logs that error and returns lets the save end normally: the
-register says the sale went through and nothing of it is in the database.
+The loss is played with an outer savepoint: rolling back to it takes every savepoint set since along, which
+is what a deadlock does to a request.
 """
 from __future__ import annotations
 
@@ -13,20 +12,66 @@ import textwrap
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
+from ffl_core.lost_transaction import document_was_kept, fail_if_lost, watch_document
+
 APPS = ("ffl_core.", "ffl_integrations.", "ffl_woo_sync.")
-# Called from inside a document's submit, and carrying on after an error like a hook does.
-INSIDE_A_SUBMIT = (
-	"ffl_integrations.gunbroker.fulfillment.raise_invoice",
-	"ffl_integrations.gunbroker.revenue._accrue_fees",
-	"ffl_integrations.gunbroker.revenue._book_overpayment",
-	"ffl_integrations.gunbroker.revenue._ensure_modes",
-)
+WATCHED = ("before_submit", "on_submit", "before_cancel", "on_cancel")
+# Nothing of the mail is written yet, and a mail is never lost over its rules.
+CARRIES_ON = ("ffl_core.crm.mail.skip_unwanted",)
+
+
+class TheWatch(FrappeTestCase):
+	def setUp(self):
+		frappe.db.savepoint("request")
+
+	def lose(self):
+		frappe.db.rollback(save_point="request")
+
+	def test_work_that_was_kept_passes_with_or_without_an_error(self):
+		with fail_if_lost():
+			frappe.db.savepoint("inside")
+			frappe.db.rollback(save_point="inside")
+		with self.assertRaises(ZeroDivisionError), fail_if_lost():
+			1 / 0
+
+	def test_lost_work_fails_even_when_the_error_was_swallowed(self):
+		with self.assertRaises(frappe.QueryDeadlockError), fail_if_lost():
+			self.lose()
+
+	def test_and_when_the_error_became_another_one(self):
+		with self.assertRaises(frappe.QueryDeadlockError), fail_if_lost():
+			self.lose()
+			raise ValueError("SAVEPOINT x does not exist")
+
+	def test_a_commit_or_a_deliberate_rollback_is_no_loss(self):
+		for settle in (frappe.db.after_commit, frappe.db.after_rollback):
+			frappe.db.savepoint("request")
+			with fail_if_lost():
+				self.lose()        # the savepoint goes the same way
+				settle.run()
+
+	def test_a_document_is_watched_from_before_its_submit_to_the_end_of_it(self):
+		doc = frappe._dict(doctype="POS Invoice", name="T-1")
+		watch_document(doc)
+		document_was_kept(doc)
+		watch_document(doc)
+		self.lose()
+		with self.assertRaises(frappe.QueryDeadlockError):
+			document_was_kept(doc)
+		document_was_kept(doc)   # a submit that was never watched
+
+	def test_every_submit_and_cancel_is_watched_last(self):
+		hooks = frappe.get_doc_hooks()["*"]
+		for event in WATCHED:
+			self.assertIn("ffl_core.lost_transaction.watch_document" if event.startswith("before")
+				else "ffl_core.lost_transaction.document_was_kept", hooks[event])
 
 
 def _hooks() -> list[str]:
-	paths = {path for events in frappe.get_hooks("doc_events").values() for handlers in events.values()
-		for path in ([handlers] if isinstance(handlers, str) else handlers)}
-	return sorted(p for p in paths if p.startswith(APPS))
+	"""Our handlers of the events that are not watched."""
+	paths = {path for events in frappe.get_hooks("doc_events").values() for event, handlers in events.items()
+		if event not in WATCHED for path in ([handlers] if isinstance(handlers, str) else handlers)}
+	return sorted(p for p in paths if p.startswith(APPS) and p not in CARRIES_ON)
 
 
 def carries_on(source: str) -> list[int]:
@@ -36,8 +81,7 @@ def carries_on(source: str) -> list[int]:
 		if not isinstance(block, ast.Try):
 			continue
 		for handler in block.handlers:
-			if isinstance(handler.type, ast.Name) and handler.type.id == "QueryDeadlockError" \
-					or isinstance(handler.type, ast.Attribute) and handler.type.attr == "QueryDeadlockError":
+			if "QueryDeadlockError" in (getattr(handler.type, "id", ""), getattr(handler.type, "attr", "")):
 				break   # caught first, by name
 			if handler.type is not None and getattr(handler.type, "id", "") not in ("Exception", "BaseException"):
 				continue
@@ -49,19 +93,16 @@ def carries_on(source: str) -> list[int]:
 	return found
 
 
-class TestLostTransactionGuard(FrappeTestCase):
-	def test_no_hook_swallows_a_lost_transaction(self):
+class TheOtherHooks(FrappeTestCase):
+	def test_no_hook_of_a_plain_save_swallows_a_lost_transaction(self):
 		hooks = _hooks()
 		self.assertGreater(len(hooks), 100)
-		installed = frappe.get_installed_apps()
-		paths = [p for p in (*hooks, *INSIDE_A_SUBMIT) if p.split(".")[0] in installed]
-		bad = [p for p in paths if carries_on(inspect.getsource(frappe.get_attr(p)))]
+		bad = [p for p in hooks if carries_on(inspect.getsource(frappe.get_attr(p)))]
 		self.assertEqual(bad, [], "Put `except frappe.QueryDeadlockError: raise` before the `except Exception` of these: "
 			"the database has already dropped the caller's work, so the save must fail.")
 
-	def test_the_guard_tells_them_apart(self):
-		swallows = "try:\n\tx()\nexcept Exception:\n\tlog()\n"
-		self.assertEqual(carries_on(swallows), [1])
+	def test_the_check_tells_them_apart(self):
+		self.assertEqual(carries_on("try:\n\tx()\nexcept Exception:\n\tlog()\n"), [1])
 		for fine in ("try:\n\tx()\nexcept frappe.QueryDeadlockError:\n\traise\nexcept Exception:\n\tlog()\n",
 				"try:\n\tx()\nexcept Exception:\n\tfrappe.db.rollback(save_point='a')\n",
 				"try:\n\tx()\nexcept ValueError:\n\tlog()\n", "try:\n\tx()\nexcept Exception:\n\tlog()\n\traise\n"):

@@ -56,6 +56,7 @@ from ffl_core.customer_profile import (
 	find_customer_by_gb_id,
 	new_retail_customer,
 )
+from ffl_core.lost_transaction import fail_if_lost
 from ffl_core.utils import acting_as
 from ffl_core.utils import default_company as _default_company
 from ffl_integrations.gunbroker import setup as gb_setup
@@ -84,6 +85,7 @@ UNHANDLED_AMOUNT_FIELDS = (
 # Entry points
 # ---------------------------------------------------------------------------
 
+@fail_if_lost()
 def create_sales_invoice_for_gb_order(order) -> dict:
 	"""Idempotent and resumable: submitted invoice → top up the receipt if it is
 	missing; a stranded draft → re-check and submit; nothing yet → build it."""
@@ -142,8 +144,6 @@ def create_sales_invoice_for_gb_order(order) -> dict:
 	frappe.db.savepoint("gb_invoice")
 	try:
 		si.submit()
-	except frappe.QueryDeadlockError:
-		raise   # the savepoint is gone with the rest
 	except Exception:
 		# The caller may carry on (raise_invoice): leave a Draft, never an invoice half on the ledger.
 		frappe.db.rollback(save_point="gb_invoice")
@@ -160,7 +160,7 @@ def _send_to_the_dealer(order, si) -> None:
 	dealer = (order.atf_ffl_record or "").strip()
 	if order.get("picked_up_at") or not dealer or (si.ffl_destination_ffl or "").strip():
 		return
-	values = {"ffl_destination_ffl": dealer}
+	values = {"ffl_destination_ffl": dealer, "remarks": _remarks(order)}
 	if (order.get("shipstation_order_id") or "").strip():
 		values.update(shipstation_order_id=order.shipstation_order_id,
 			shipstation_status=order.shipstation_status or "Pending")
@@ -477,23 +477,7 @@ def _apply_derived(si, order, company: str) -> None:
 		# so the Draft recovery gets it too — the helper is best-effort, and
 		# one failure at build time must not leave an invoice nothing can ship.
 		si.shipping_address_name = _buyer_ship_address(si.customer, order)
-	# The item numbers are the reconciliation key, not decoration: the freight
-	# income row's description is a fixed constant ffl_core's hook owns, so the
-	# GunBroker order and item are matched from here, from po_no and from the
-	# disposition notes. GL Entry takes its remarks from this field, so this is
-	# what a month-end reconciliation actually reads.
-	items = ", ".join(f"Item #{line.gb_item_id}" for line in (order.lines or [])
-		if (line.gb_item_id or "").strip())
-	if picked_up:
-		ships_to = _("Picked up at the store.")
-	elif cint(order.ships_direct):
-		ships_to = _("Ships direct to the buyer (antique, no FFL).")
-	else:
-		ships_to = _("Ships to FFL: {0} {1}.").format(
-			order.ffl_number or "?", _licensee_name(order) or "")
-	si.remarks = _("GunBroker Order #{0}{1}. Buyer: {2}. {3}").format(
-		order.gb_order_id, f" ({items})" if items else "",
-		order.customer_name or order.buyer_username or "?", ships_to)
+	si.remarks = _remarks(order)
 
 	si.set("items", [])
 	for row in _invoice_items(order):
@@ -530,6 +514,26 @@ def _apply_derived(si, order, company: str) -> None:
 	if (order.get("shipstation_order_id") or "").strip() and not (si.get("shipstation_order_id") or "").strip():
 		si.shipstation_order_id = order.shipstation_order_id
 		si.shipstation_status = order.shipstation_status or "Pending"
+
+
+def _remarks(order) -> str:
+	"""The item numbers are the reconciliation key, not decoration: the freight
+	income row's description is a fixed constant ffl_core's hook owns, so the
+	GunBroker order and item are matched from here, from po_no and from the
+	disposition notes. GL Entry takes its remarks from this field, so this is
+	what a month-end reconciliation actually reads."""
+	items = ", ".join(f"Item #{line.gb_item_id}" for line in (order.lines or [])
+		if (line.gb_item_id or "").strip())
+	if order.get("picked_up_at"):
+		ships_to = _("Picked up at the store.")
+	elif cint(order.ships_direct):
+		ships_to = _("Ships direct to the buyer (antique, no FFL).")
+	else:
+		ships_to = _("Ships to FFL: {0} {1}.").format(
+			order.ffl_number or "?", _licensee_name(order) or "")
+	return _("GunBroker Order #{0}{1}. Buyer: {2}. {3}").format(
+		order.gb_order_id, f" ({items})" if items else "",
+		order.customer_name or order.buyer_username or "?", ships_to)
 
 
 def _buyer_ship_address(customer: str, order) -> str | None:
@@ -818,8 +822,6 @@ def _accrue_fees(order, si) -> None:
 		je.flags.ignore_permissions = True
 		je.insert()
 		je.submit()
-	except frappe.QueryDeadlockError:
-		raise   # the database dropped the sale too
 	except Exception:  # noqa: BLE001 — the sale is booked; the accrual can be retried
 		safe_log_error(f"GunBroker fee accrual failed for {order.name}",
 			frappe.get_traceback())
@@ -941,8 +943,6 @@ def reverse_fee_accrual_on_cancel(doc, method=None) -> None:
 		return
 	try:
 		_reverse_journal(je)
-	except frappe.QueryDeadlockError:
-		raise   # the database dropped the cancel too
 	except Exception:  # noqa: BLE001 — never block a cancel
 		safe_log_error(
 			f"GunBroker fee accrual not reversed for {order_name}",
@@ -1035,6 +1035,13 @@ def _reverse_journal(je: str) -> None:
 # ---------------------------------------------------------------------------
 
 def _ensure_paid(si, order) -> None:
+	"""The receipt and any overpayment. ERPNext asks for the right to make a Payment Entry, which a counter
+	clerk completing a pickup does not have; the money was recorded behind Record Payment's own check."""
+	with acting_as("Administrator"):
+		_book_receipts(si, order)
+
+
+def _book_receipts(si, order) -> None:
 	"""Replay what was banked onto a Payment Entry against this invoice.
 
 	Never invents one. An order with no recorded payment gets no entry at all —
@@ -1076,12 +1083,9 @@ def _ensure_paid(si, order) -> None:
 		"GunBroker Order #{0}, received on {1} via {2} ref {3}").format(
 		order.gb_order_id, order.payment_received_on or "?", mode,
 		order.payment_reference_no or "—")
-	# ERPNext asks for the right to make a Payment Entry, which a counter clerk does not have; the money was
-	# recorded behind Record Payment's own check.
-	with acting_as("Administrator"):
-		name = _book_payment_entry(si, mode, allocated,
-			transaction_number=order.payment_reference_no or None,
-			posting_date=posting_date, remarks=remarks)
+	name = _book_payment_entry(si, mode, allocated,
+		transaction_number=order.payment_reference_no or None,
+		posting_date=posting_date, remarks=remarks)
 	frappe.db.set_value(ORDER_DOCTYPE, order.name, "payment_entry", name,
 		update_modified=False)
 	order.payment_entry = name
@@ -1148,8 +1152,6 @@ def _live_entry(name: str | None) -> bool:
 def _ensure_modes(company: str) -> None:
 	try:
 		gb_setup.ensure_modes_of_payment(company)
-	except frappe.QueryDeadlockError:
-		raise   # the database dropped the booking too
 	except Exception:  # noqa: BLE001 — a repair attempt must not break the booking
 		safe_log_error("GunBroker modes of payment could not be refreshed",
 			frappe.get_traceback())
@@ -1263,8 +1265,6 @@ def _book_overpayment(si, order, amount: float, posting_date: str) -> None:
 		pe.flags.ignore_permissions = True
 		pe.insert()
 		pe.submit()
-	except frappe.QueryDeadlockError:
-		raise   # the database dropped the receipt too
 	except Exception:  # noqa: BLE001 — the allocated receipt already posted
 		safe_log_error(f"GunBroker overpayment entry failed for {order.name}",
 			frappe.get_traceback())

@@ -926,6 +926,8 @@ def dispose_web_order(woo_online_order: str, cr_details=None, locations=None, re
 	order.atf_ffl_record = destination  # ditto (_resolve_and_validate_ffl wrote db only)
 	try:
 		invoice_result = create_sales_invoice_for_web_order(order)
+	except frappe.QueryDeadlockError:
+		raise   # the database dropped the dispositions too: there is no exit left to protect
 	except Exception:
 		frappe.log_error(
 			title=f"Web order {order.name}: revenue Sales Invoice failed",
