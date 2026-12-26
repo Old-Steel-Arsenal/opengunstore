@@ -90,6 +90,7 @@ These buttons check for **Sales Manager** or **System Manager** when you click t
 - **Card refund** (**Void**, **Refund**, **Resolve card reversal**), **Charge saved card** and **Remove** on a saved card. See [Card voids and refunds](../manager/card-refunds.md).
 - **Void Card Charge**, **Unlock Card Refund** and **Confirm Portal Refund** on a card payment. See [Card voids and refunds](../manager/card-refunds.md).
 - Memberships: creating and changing plans, **Needs attention**, member prices, **Retry card**, **Look up card charge**, **Revoke** and **Cancel**. Selling a membership, **Verify**, **Add member** and **Take payment** are for counter staff. See [Memberships](../memberships/index.md).
+- Taking a firearm out of stock by hand, which records no 4473 and no bound book entry. A **Stock Manager** may too.
 - **Manager Override 4473** on a parked firearm order, and **Redo 4473** on an order whose 4473 is complete. See [Form 4473 and NICS](../compliance/4473.md).
 - On the [Cash drawer](../counter/cash-drawer.md) page: **Undo** on a cash entry, **Undo the last count**, **Change method** on a seller payment, and **Record payment** or **Paid outside the system** for a private seller nobody has paid yet. Changing the payment on a gun bought the old way is **System Manager** only.
 - **Merge into…** on a customer. See [Customers](../counter/customers.md).

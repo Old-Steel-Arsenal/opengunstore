@@ -950,6 +950,7 @@ doc_events = {
 	# posts its outgoing leg first): guns really off our shelves lose their storage location.
 	# Cancelling one also replays the location moves it made (a GunBroker stock issue, say).
 	"Stock Entry": {
+		"before_submit": "ffl_core.compliance.disposition_stock.refuse_a_firearm_taken_out_by_hand",
 		# A Material Receipt that fits a customer's want gives its owner a task (crm/wants.py).
 		# Goods a pre-order waits for are put by for it, likewise after the commit (preorder.py).
 		"on_submit": ["ffl_core.storage.stock_entry_posted", "ffl_core.crm.wants.on_stock_receipt",
