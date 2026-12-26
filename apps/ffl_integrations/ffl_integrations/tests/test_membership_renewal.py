@@ -38,7 +38,7 @@ def _on(day):
 		yield
 
 
-def _plan(grace_days=0, period=ms.MONTHLY, price=30) -> str:
+def _plan(grace_days=0, period=ms.MONTHLY, price=30, **kw) -> str:
 	codes = []
 	for prefix in ("RNW", "RNWREG"):
 		code = f"{prefix}-{frappe.generate_hash(length=8)}".upper()
@@ -47,7 +47,7 @@ def _plan(grace_days=0, period=ms.MONTHLY, price=30) -> str:
 		codes.append(code)
 	return frappe.get_doc({"doctype": ms.PLAN, "plan_name": _uniq("Renewal plan"), "active": 1,
 		"billing_period": period, "price": price, "item": codes[0],
-		"fees": [{"charge": ms.SIGN_UP, "amount": 100, "item": codes[1]}], "grace_enabled": 1 if grace_days else 0, "grace_days": grace_days or None,
+		"fees": [{"charge": ms.SIGN_UP, "amount": 100, "item": codes[1]}], "grace_enabled": 1 if grace_days else 0, "grace_days": grace_days or None, **kw,
 	}).insert(ignore_permissions=True).name
 
 
@@ -172,6 +172,21 @@ class MembershipRenewal(_CardOnFileBase):
 		self.assertEqual([(getdate(r.period_start), getdate(r.period_end)) for r in self._renewals(m)],
 			[(date(2027, 2, 28), date(2027, 3, 30)), (date(2027, 3, 31), date(2027, 4, 29)),
 				(date(2027, 4, 30), date(2027, 5, 30))])
+
+	def test_a_whole_term_renewal_charges_the_price_once_for_the_whole_term(self, cc):
+		client = cc.from_settings.return_value
+		self._approve_all(client)
+		m, _card = self._member(plan=_plan(period=ms.WHOLE_TERM, price=1000, term_months=36))
+		with _on("2029-11-15"):
+			self.assertEqual(ms.renew_memberships().get(ms.RENEWED), 1)
+		for day in ("2029-12-15", "2030-11-15"):
+			with _on(day):
+				ms.renew_memberships()
+		(row,) = self._renewals(m)
+		self.assertEqual((getdate(row.period_start), getdate(row.period_end)), (date(2029, 11, 15), date(2032, 11, 14)))
+		self.assertEqual({(getdate(r.service_start_date), getdate(r.service_end_date))
+			for r in frappe.get_doc("Sales Invoice", row.sales_invoice).items}, {(date(2029, 11, 15), date(2032, 11, 14))})
+		self.assertEqual([flt(c.kwargs["amount"]) for c in client.charge_stored_credential.call_args_list], [1000])
 
 	# ---------------------------------------------------------------- declined
 

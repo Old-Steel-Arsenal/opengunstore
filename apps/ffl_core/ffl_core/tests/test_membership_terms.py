@@ -33,6 +33,8 @@ class Arithmetic(FrappeTestCase):
 	def test_period_months_and_commitment(self):
 		self.assertEqual([ms.period_months(_p(*c)) for c in COMBOS], [1, 1, 1, 1, 1, 12, 12, 12, 12, 24, 36])
 		self.assertEqual(ms.period_months(ms.YEARLY), 12)           # a bare billing period still works
+		with self.assertRaises(ValueError):                          # its length is on the plan, not in the name
+			ms.period_months(ms.WHOLE_TERM)
 		self.assertEqual([c for c in COMBOS if ms.is_committed(_p(*c))],
 			[(ms.MONTHLY, 6), (ms.MONTHLY, 12), (ms.MONTHLY, 24), (ms.YEARLY, 36)])
 
@@ -102,6 +104,33 @@ class PlanTerms(_Base):
 		doc = frappe.get_doc(ms.DOCTYPE, m)
 		self.assertEqual((getdate(doc.term_start), getdate(doc.term_end), getdate(doc.current_period_end)),
 			(date(2026, 11, 15), date(2029, 11, 14), date(2029, 11, 14)))
+
+	def test_whole_term_renews_for_another_whole_term(self):
+		plan = _plan(period=ms.WHOLE_TERM, price=1000, fee=0, term_months=36)
+		m, si = _sell(self.customer, plan.name)
+		_pay(si)
+		with _on("2029-11-15"):
+			inv = ms.invoice_renewal(m)
+		(line,) = frappe.get_doc("Sales Invoice", inv["sales_invoice"]).items
+		self.assertEqual((getdate(line.service_start_date), getdate(line.service_end_date), flt(line.rate)),
+			(date(2029, 11, 15), date(2032, 11, 14), 1000))
+		_pay(inv["sales_invoice"])
+		doc = frappe.get_doc(ms.DOCTYPE, m)
+		self.assertEqual((getdate(doc.current_period_end), getdate(doc.term_start), getdate(doc.term_end)),
+			(date(2032, 11, 14), date(2029, 11, 15), date(2032, 11, 14)))
+		with _on("2029-12-15"), self.assertRaises(frappe.ValidationError):
+			ms.invoice_renewal(m)                                       # nothing is due next month
+
+	def test_whole_term_rejoin_after_a_suspension_is_a_whole_term(self):
+		plan = _plan(period=ms.WHOLE_TERM, price=1000, fee=0, term_months=36)
+		m, si = _sell(self.customer, plan.name)
+		_pay(si)
+		frappe.db.set_value(ms.DOCTYPE, m, "status", ms.SUSPENDED)
+		with _on("2030-02-10"):
+			inv = ms.invoice_renewal(m)
+		(line,) = frappe.get_doc("Sales Invoice", inv["sales_invoice"]).items
+		self.assertEqual((getdate(line.service_start_date), getdate(line.service_end_date)),
+			(date(2030, 2, 10), date(2033, 2, 9)))
 
 	def test_whole_term_deferred_balance_is_the_days_left(self):
 		"""Deferred balance after November = paid x days left / days in the term (day by day)."""

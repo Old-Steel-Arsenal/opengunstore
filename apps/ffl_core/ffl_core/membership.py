@@ -122,6 +122,8 @@ def period_months(plan) -> int:
 	plan's ``term_months``. *plan* is a plan (anything with ``billing_period`` and ``term_months``)
 	or a bare billing period (Monthly / Yearly)."""
 	if isinstance(plan, str):
+		if plan == WHOLE_TERM:
+			raise ValueError("Whole term has no length of its own: pass the plan, which has the term.")
 		billing_period, term = plan, 0
 	else:
 		billing_period, term = plan.get("billing_period"), cint(plan.get("term_months"))
@@ -1581,7 +1583,7 @@ def _attempt(doc, plan, today, *, manual: bool = False) -> str:
 			_fail(doc, plan, today, why)
 			_save(doc)
 			return NOT_VERIFIED
-		start, end = next_period(doc, plan.billing_period, today)
+		start, end = next_period(doc, plan, today)
 	waiting = bool(row) and _charge_waiting(row.sales_invoice)
 	if waiting and not manual:
 		return UNKNOWN
@@ -1782,7 +1784,7 @@ def invoice_renewal(membership: str) -> dict:
 		plan, why = _renewal_plan(doc, plan, today)
 		if why:
 			frappe.throw(why, title=_(NOT_VERIFIED_TITLE))
-		start, end = next_period(doc, plan.billing_period, today)
+		start, end = next_period(doc, plan, today)
 	if row and _charge_waiting(row.sales_invoice):
 		frappe.throw(_("A card charge on {0} is waiting for the gateway's answer. A manager looks it up first "
 			"(Look up card charge); taking another payment now could charge the customer twice.").format(row.sales_invoice),
