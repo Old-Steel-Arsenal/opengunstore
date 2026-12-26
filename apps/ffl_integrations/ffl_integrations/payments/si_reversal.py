@@ -14,8 +14,7 @@ processor that took it and books what happened (cpa ruling, 2026-10-29):
   scaled pro rata so revenue and tax come back in proportion, and a Pay Payment Entry out of the
   clearing account settling it. Only for invoices that never touched stock or the bound book —
   those go through Cancel Order / a return. Membership (deferred) lines only once the membership has
-  been ended (every deferred line carries a service stop date); the credit note its ending made is
-  paid out before another is written (:func:`_open_credit_note`).
+  been ended (every deferred line carries a service stop date).
   ``Collect again`` (the sale stands, the money comes another way): a Journal Entry today puts the
   amount back on the invoice; revenue and tax are untouched.
 
@@ -203,20 +202,10 @@ def _book_void(row, si, reference: str, reason: str) -> dict:
 	return {"entry_type": entry_type, "entry": entry}
 
 
-def _open_credit_note(si):
-	"""The credit note against membership invoice *si* that still owes the customer the most ({name,
-	owes}), or None. None for any other invoice: its open credit note may be store credit they keep."""
-	if not _deferred(si):
-		return None
-	rows = frappe.get_all("Sales Invoice", filters={"return_against": si.name, "is_return": 1, "docstatus": 1,
-		"outstanding_amount": ("<", -_EPS)}, fields=["name", "outstanding_amount"], order_by="outstanding_amount asc", limit=1)
-	return frappe._dict(name=rows[0].name, owes=-flt(rows[0].outstanding_amount)) if rows else None
-
-
 def _refund_payment(si, cn_name: str, amount: float, account: str, reference: str, reason: str) -> str:
 	"""Pay Payment Entry out of the clearing account, settling the credit note (a return's outstanding
 	is negative: ERPNext allocates a refund to it as a negative amount)."""
-	cn_total, cn_owes = map(flt, frappe.db.get_value("Sales Invoice", cn_name, ["grand_total", "outstanding_amount"]))
+	cn_total = flt(frappe.db.get_value("Sales Invoice", cn_name, "grand_total"))
 	pe = frappe.get_doc({
 		"doctype": "Payment Entry", "payment_type": "Pay", "company": si.company, "posting_date": nowdate(),
 		"mode_of_payment": MODE_OF_PAYMENT_NAME, "party_type": "Customer", "party": si.customer,
@@ -225,7 +214,7 @@ def _refund_payment(si, cn_name: str, amount: float, account: str, reference: st
 		"reference_date": nowdate(), "custom_remarks": 1,
 		"remarks": _("Card refund {0} on {1}: {2}").format(reference, si.name, reason)[:1000],
 		"references": [{"reference_doctype": "Sales Invoice", "reference_name": cn_name,
-			"total_amount": cn_total, "outstanding_amount": cn_owes, "allocated_amount": -amount}],
+			"total_amount": cn_total, "outstanding_amount": cn_total, "allocated_amount": -amount}],
 	})
 	pe.flags.ignore_permissions = True
 	pe.insert()
@@ -237,15 +226,11 @@ def _book_refund(row, si, amount: float, refund_type: str, reference: str, reaso
 	account = _clearing_account(row, si)
 	cn_name = None
 	if refund_type == RETURN:
-		# The refund already left: a credit note for exactly what went back, the open one if it covers it.
-		note = _open_credit_note(si)
-		if note and note.owes + _EPS >= amount:
-			cn_name = note.name
-		else:
-			cn = _credit_note(si, amount, reason)
-			_quietly(lambda: _muted(cn.submit))
-			cn_name = cn.name
-		entry_type, entry = "Payment Entry", _refund_payment(si, cn_name, amount, account, reference, reason)
+		cn = _credit_note(si, amount, reason)
+		_quietly(lambda: _muted(cn.submit))
+		cn_name = cn.name
+		# The refund already left: book the credit note for exactly what went back.
+		entry_type, entry = "Payment Entry", _refund_payment(si, cn.name, amount, account, reference, reason)
 	else:
 		entry_type, entry = "Journal Entry", _back_on_invoice(row, si, amount, reference,
 			_("Card refund {0} on {1} (collect again): {2}").format(reference, si.name, reason))
@@ -390,8 +375,8 @@ def refund_sales_invoice_charge(terminal_payment: str, amount, refund_type: str,
 
 	Return: a credit note takes the amount back from the sale, pro rata over its lines and tax, and
 	a Pay Payment Entry settles it (only for invoices that never touched stock or the bound book;
-	membership lines once the membership has ended, paying out the credit note its ending made).
-	Collect again: a Journal Entry puts the amount back on the invoice to be collected another way.
+	membership lines once the membership has ended). Collect again: a Journal Entry puts the amount
+	back on the invoice to be collected another way.
 
 	Args:
 	    terminal_payment: The Card Terminal Payment row of the charge.
@@ -425,19 +410,12 @@ def refund_sales_invoice_charge(terminal_payment: str, amount, refund_type: str,
 		if any(not i.service_stop_date for i in _deferred(si)):
 			frappe.throw(_("{0} is a membership invoice: end the membership first (Cancel → End it today), then "
 				"refund.").format(si.name))
-		note = _open_credit_note(si)
-		if not note:
-			cn_amt = _credit_note_total(si, amt, reason)
-			# Never refund a different amount than the credit note takes back.
-			if cn_amt <= 0 or abs(cn_amt - amt) > 0.01 or cn_amt > left + _EPS:
-				frappe.throw(_("A credit note for {0} on {1} comes to {2}. Enter a different amount, or use Collect "
-					"again.").format(_money(amt), si.name, _money(cn_amt)))
-			amt = cn_amt
-		elif abs(flt(note.owes - amt, 2)) <= 0.01 and note.owes <= left + _EPS:
-			amt = note.owes                          # a cent of tax rounding on the credit note
-		elif amt > note.owes + _EPS:
-			frappe.throw(_("Credit note {0} already gives this customer {1}. Refund {1} or less first, then any "
-				"more on its own.").format(note.name, _money(note.owes)))
+		cn_amt = _credit_note_total(si, amt, reason)
+		# Never refund a different amount than the credit note takes back.
+		if cn_amt <= 0 or abs(cn_amt - amt) > 0.01 or cn_amt > left + _EPS:
+			frappe.throw(_("A credit note for {0} on {1} comes to {2}. Enter a different amount, or use Collect "
+				"again.").format(_money(amt), si.name, _money(cn_amt)))
+		amt = cn_amt
 	elif _deferred(si) and amt > _overpaid(row) + _EPS:
 		frappe.throw(_("{0} is a membership invoice: refund it as a Return.").format(si.name))
 	p = _ready_processor(row)
