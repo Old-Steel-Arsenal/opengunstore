@@ -1014,7 +1014,9 @@ def _reread(client, prefetched: dict, woo_id, wc):
     or a drift push), when it came from the pass's batch read: that snapshot can be
     minutes old, and a product a human drafted — or republished — since must be
     read as it is now. Once per row (the id leaves ``prefetched``); a row read one
-    by one is already fresh."""
+    by one is already fresh. Commits first: the push that follows must build its
+    payload from what the database holds now."""
+    safe_commit()
     return client.get_product(woo_id) if prefetched.pop(str(woo_id).strip(), None) is not None else wc
 
 
@@ -1062,6 +1064,10 @@ def _run_reconcile(site: str = "retail") -> None:
     not answer is read on its own), and Pass 1 runs inside every
     :data:`STOCK_BATCH_HOOK` provider's context so the drop-ship stock source
     reads the catalog once per pass instead of once per Item.
+
+    The sweep takes minutes and the database is REPEATABLE READ, so it commits
+    before every row: a gun sold since the sweep started is decided as sold, and
+    the row it just wrote is not left locked.
 
     **Pass 1 — item-level products** (non-firearm + uniform-price firearm):
     Fetches each listed product from WooCommerce, compares ``stock_quantity``,
@@ -1191,6 +1197,7 @@ def _run_reconcile(site: str = "retail") -> None:
     try:
         for item in items:
             try:
+                safe_commit()
                 pid = item[_f(site, "product_id")]
                 wc = _product(client, products, pid)
                 if wc is None:
@@ -1221,6 +1228,7 @@ def _run_reconcile(site: str = "retail") -> None:
     # Read under their parent — one page per variable product — after Pass 1, so a
     # parent Pass 1 just found hidden (its template now delisted) is skipped whole.
     if variant_rows:
+        safe_commit()
         by_template: dict = {}
         for row in variant_rows:
             by_template.setdefault(row.variant_of, []).append(row)
@@ -1243,10 +1251,15 @@ def _run_reconcile(site: str = "retail") -> None:
                     continue
                 for item in rows:
                     try:
+                        safe_commit()
                         vid = str(item[_f(site, "product_id")]).strip()
                         wc = variations.pop(vid, None) or client.get_variation(parent, vid)
-                        pushed += heal(item, wc,
-                            lambda wc, vid=vid, parent=parent: client.get_variation(parent, vid))
+
+                        def reread(wc, vid=vid, parent=parent):
+                            safe_commit()
+                            return client.get_variation(parent, vid)
+
+                        pushed += heal(item, wc, reread)
                     except JobTimeoutException:
                         raise
                     except Exception as exc:
@@ -1255,6 +1268,7 @@ def _run_reconcile(site: str = "retail") -> None:
             _close_stock_batches(batches)
 
     # ── Pass 2: per-serial products ──────────────────────────────────────────
+    safe_commit()
     serial_fields = ["name", _f(site, "product_id"), "woo_reserved", "item_code",
                      "sale_sell_price", "sale_from", "sale_to"]
     # Every OTHER channel's reservation columns, so Pass 2's "POS ground truth"
@@ -1305,6 +1319,7 @@ def _run_reconcile(site: str = "retail") -> None:
 
     for sn in serials:
         try:
+            safe_commit()
             wc = _product(client, serial_products, sn[_f(site, "product_id")])
             if wc is None:
                 continue
@@ -1371,7 +1386,8 @@ def _run_reconcile(site: str = "retail") -> None:
                 if sync.is_hidden_on_woo(wc):
                     sync.mark_woo_delisted("Serial No", sn.name, site=site)
                     continue
-                if _drift_repair(sn) == REPAIR_DELIST:
+                # By name alone: the hold is read now, not off the pass's own row list.
+                if _drift_repair(frappe._dict(name=sn.name)) == REPAIR_DELIST:
                     sync.delist_serial(sn.name, client=client, site=site)
                 else:
                     # pos_fields_only — same rule as Pass 1: heal the drift,
@@ -1415,6 +1431,7 @@ def _run_reconcile(site: str = "retail") -> None:
     # backfill exists to provide.  Those surface only through that confirmed
     # backfill.  Nothing NEW lands in this state — call site 3 archives counter
     # sales directly — so the population is finite and historical.
+    safe_commit()
     sold_listed = frappe.get_all(
         "Serial No",
         filters={
@@ -1427,6 +1444,7 @@ def _run_reconcile(site: str = "retail") -> None:
     )
     for sn in sold_listed:
         try:
+            safe_commit()
             # A custody gun must never become a SOLD page: its handback runs
             # through the POS transfer invoice, so it ends up wearing a
             # sold-shaped status and would otherwise be published as "SOLD for
@@ -1467,6 +1485,7 @@ def _run_reconcile(site: str = "retail") -> None:
         _f(site, "sold_archived"): 0,
         "status": ["not in", list(SOLD_STATUS)],
     }
+    safe_commit()
     inactive_listed = frappe.get_all(
         "Serial No",
         filters=delist_filters,
@@ -1475,6 +1494,7 @@ def _run_reconcile(site: str = "retail") -> None:
     )
     for sn in inactive_listed:
         try:
+            safe_commit()
             sync.delist_serial(sn.name, client=client, site=site)
             pushed += 1
         except JobTimeoutException:

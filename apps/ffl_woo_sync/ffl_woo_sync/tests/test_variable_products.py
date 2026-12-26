@@ -250,6 +250,29 @@ class Reconcile(_Variable):
 		self.assertEqual((parent, vid, payload["stock_quantity"]), (str(self.P), self._pid(code), 0))
 		self.assertNotIn("attributes", payload)
 
+	def test_a_slot_sold_while_the_sweep_ran_is_not_sold_again(self):
+		"""The store already shows the slot gone; the sweep's snapshot does not until it commits."""
+		code = self.v[("PTR", "SEF")]
+		frappe.db.set_value("Item", code, {AVAILABLE_FIELD: 1})
+		self.variations[self._pid(code)].update(stock_quantity=0,
+			meta_data=mapping.variant_to_variation_payload(code)["meta_data"])
+		read = self.client.list_variations.side_effect
+		sold = []
+
+		def list_variations(parent):
+			sold.append("committed")
+			return read(parent)
+
+		def commit():
+			if sold == ["committed"]:
+				sold.append("visible")
+				frappe.db.set_value("Item", code, AVAILABLE_FIELD, 0)
+
+		self.client.list_variations.side_effect = list_variations
+		with patch.object(tasks, "safe_commit", side_effect=commit), patch.object(sync, "safe_commit", side_effect=commit):
+			self._run()
+		self.assertNotIn(1, [c.args[2].get("stock_quantity") for c in self.client.update_variation.call_args_list])
+
 	def test_a_variation_disabled_in_wp_admin_is_marked_delisted(self):
 		code = self.v[("SP5", "SEF")]
 		self.variations[self._pid(code)]["status"] = "private"
