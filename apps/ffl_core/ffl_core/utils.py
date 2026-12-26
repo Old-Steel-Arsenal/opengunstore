@@ -251,6 +251,15 @@ def set_file_privacy(
 	return file_doc.file_url
 
 
+def is_another_records_file(file_url: str) -> bool:
+	"""Whether the private file at *file_url* was uploaded to a record that is not an Item or a gun (a customer's ID
+	scan, a mail attachment): it is never made public as a product photo. The first File row decides, because
+	attaching a file to a second record adds a row for the same URL."""
+	first = frappe.get_all("File", filters={"file_url": file_url, "is_private": 1}, pluck="attached_to_doctype",
+		order_by="creation asc", limit=1)
+	return bool(first and first[0] and first[0] not in ("Item", "Serial No"))
+
+
 @contextmanager
 def acting_as(user: str):
 	"""Run the block as *user*, then as before. ``frappe.set_user`` alone empties the session's data, and at the

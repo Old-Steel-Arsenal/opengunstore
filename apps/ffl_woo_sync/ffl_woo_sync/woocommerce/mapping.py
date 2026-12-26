@@ -60,7 +60,7 @@ from ffl_core.reservations import (
 from ffl_core.setup.preorder import AVAILABLE_FIELD as PREORDER_AVAILABLE_FIELD
 from ffl_core.setup.preorder import ETA_FIELD as PREORDER_ETA_FIELD
 from ffl_core.serials import ledger_serial
-from ffl_core.utils import serial_description_html, set_file_privacy
+from ffl_core.utils import is_another_records_file, serial_description_html, set_file_privacy
 
 # All item_group values that classify an item as ammunition.
 _AMMO_GROUPS: frozenset[str] = frozenset({AMMUNITION, *AMMO_LEAVES})
@@ -662,6 +662,8 @@ def _publicize_file(path: str, *, where: str, owner: tuple[str, str]) -> str:
     src = (path or "").strip()
     if not src.startswith(_PRIVATE_FILES_PREFIX):
         return src
+    if is_another_records_file(src):
+        frappe.throw(f"{where}: {src} belongs to another record and stays private. Upload the photo here instead.")
     try:
         new_url = set_file_privacy(src, private=False, verify_attached_field=True)
     except (FileNotFoundError, FileExistsError, frappe.ValidationError,

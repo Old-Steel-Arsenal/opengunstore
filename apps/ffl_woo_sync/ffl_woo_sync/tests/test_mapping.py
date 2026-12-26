@@ -2014,3 +2014,21 @@ class TestPublicizeFileOnDisk(FrappeTestCase):
         fresh = frappe.get_doc("Item", item.name)
         self.assertEqual(fresh.image, pub_cover, "gallery-only file must not become the cover")
         self.assertEqual([r.image for r in fresh.image_gallery], [pub_cover, pub_extra])
+
+    def test_a_customers_private_file_is_not_published(self):
+        """A scan of a customer's ID picked as an item's cover and gallery photo: the push refuses it.
+        Saving the Item gave the scan a second File row, attached to the Item."""
+        token = frappe.generate_hash(length=8)
+        customer = frappe.get_doc({"doctype": "Customer", "customer_name": f"Woo guard {token}",
+                                   "customer_type": "Individual"}).insert(ignore_permissions=True).name
+        scan = self._private_file(f"license-{token}.txt", attached_to=("Customer", customer, None))
+        item = frappe.get_doc({
+            "doctype": "Item", "item_code": f"WOO-ID-{token}", "item_name": f"Woo guard {token}",
+            "item_group": "Products", "stock_uom": "Nos", "is_stock_item": 1,
+            "image_gallery": [{"image": scan.file_url, "is_primary": 1}],
+        }).insert(ignore_permissions=True)
+        self.assertTrue(frappe.db.exists("File", {"file_url": scan.file_url, "attached_to_name": item.name}))
+        with self.assertRaises(frappe.ValidationError) as cm:
+            _publicize_listing_images(item, doctype="Item")
+        self.assertIn(item.name, str(cm.exception))
+        self.assertEqual(frappe.db.get_value("File", scan.name, ["is_private", "file_url"]), (1, scan.file_url))
