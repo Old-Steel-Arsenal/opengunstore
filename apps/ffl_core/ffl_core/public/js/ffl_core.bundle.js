@@ -606,6 +606,17 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 	}
 };
 
+// Frappe opens a /desk/ link inside the page on screen and reloads everything for an /app/ one, whoever built it (us, an
+// extension, a server message). The register starts over once it is left, so a link there opens a new tab.
+(function keepDeskLinksInside() {
+	document.addEventListener('click', (e) => {
+		const a = e.target.closest && e.target.closest('a[href]');
+		if (!a || a.host !== location.host || !a.pathname.startsWith('/app/')) return;
+		if (frappe.get_route()[0] === 'point-of-sale') a.target = '_blank';
+		a.pathname = a.pathname.replace('/app/', '/desk/');
+	}, true);
+})();
+
 (function () {
 	'use strict';
 

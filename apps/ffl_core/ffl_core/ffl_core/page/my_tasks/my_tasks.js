@@ -35,7 +35,7 @@ class MyTasksPage {
 		// The whole task opens its document, not only its link.
 		this.$list.on('click', '.mytk-main', (e) => {
 			const a = $(e.currentTarget).find('a.mytk-doc')[0];
-			if (a && !$(e.target).closest('a').length && !window.getSelection().toString()) window.location.href = a.href;
+			if (a && !$(e.target).closest('a').length && !window.getSelection().toString()) a.click();
 		});
 	}
 
