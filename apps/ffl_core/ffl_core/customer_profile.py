@@ -34,6 +34,7 @@ from frappe.model import no_value_fields
 from frappe.utils import escape_html, get_datetime, now_datetime
 
 from ffl_core.compliance.ffl_number import normalize as normalize_ffl
+from ffl_core.customer_contact import fill_from
 from ffl_core.customer_name import refresh_customer_name_snapshots
 from ffl_core.feature_gate import customer_id_numbers_enabled
 from ffl_core.roles import CUSTOMER_MANAGER_ROLES
@@ -344,9 +345,11 @@ def merge_customer(source: str, target: str) -> dict:
 	"""Merge a duplicate customer into the one to keep; the duplicate is deleted.
 
 	The source's alerts and ID documents are copied onto the target (identical
-	rows skipped), a date of birth the target lacks is filled, a Banned source
-	makes the target Banned, and the source's own family link is carried when
-	the target has none. The source's email, the emails on its Contacts, its
+	rows skipped), a date of birth, gender, email, phone, primary contact and
+	primary address the target lacks are filled, a Banned source makes the target
+	Banned, and the source's own family link is carried when the target has none.
+	A tax exemption is only noted on the timeline: a manager decides it from the
+	certificate. The source's email, the emails on its Contacts, its
 	GunBroker user id and its own aliases are recorded on the target as aliases
 	(values the target already has are skipped), so a later Woo / GunBroker order
 	carrying one of them lands on the target instead of starting a duplicate.
@@ -402,6 +405,7 @@ def merge_customer(source: str, target: str) -> dict:
 	if frappe.db.get_value("Customer", target, "customer_name") != kept_name:
 		frappe.db.set_value("Customer", target, "customer_name", kept_name)
 	refresh_customer_name_snapshots(target, kept_name)
+	fill_from(src, target)
 
 	summary = _("Merged customer {0} into this record by {1}: {2} alert(s) and {3} ID "
 		"document(s) copied, {4} email / GunBroker id alias(es) recorded; invoices, orders, "
@@ -561,4 +565,7 @@ def _carry_profile(src, tgt) -> list[str]:
 		else:
 			tgt.primary_customer = head
 			tgt.relationship = src.get("relationship")
+	if src.get("is_tax_exempt") and not tgt.get("is_tax_exempt"):
+		notes.append(_("{0} was tax exempt and this customer is not. Check the certificate, then turn on Tax "
+			"Exempt here if it still applies.").format(escape_html(src.name)))
 	return notes
