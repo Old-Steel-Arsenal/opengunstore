@@ -22,12 +22,36 @@ from ffl_integrations.fastbound.client import (
 	FastBoundError,
 )
 from ffl_integrations.tests.fastbound_stub import FastBoundStub
+from ffl_integrations.tests.site_fixtures import another_session
 
 
 def _client() -> FastBoundClient:
 	cfg = FastBoundConfig(account_num="TEST", api_key="k", base_url="https://example.invalid",
 		api_version="1.0", audit_user="u", timeout=5)
 	return FastBoundClient(cfg, session=MagicMock())
+
+
+TRANSFER_ITEM = "FB-OUTAGE-ITEM"
+
+
+def _submitted_transfer(company: str, serial: str, item_id: str = ""):
+	"""A submitted dealer transfer of a new gun."""
+	if not frappe.db.exists("Item", TRANSFER_ITEM):
+		frappe.get_doc({"doctype": "Item", "item_code": TRANSFER_ITEM, "item_name": TRANSFER_ITEM, "item_group": "Rifle",
+			"stock_uom": "Nos", "is_stock_item": 1, "has_serial_no": 1, "is_firearm": 1}).insert(
+			ignore_permissions=True)
+	if not frappe.db.exists("Serial No", serial):
+		frappe.get_doc({"doctype": "Serial No", "serial_no": serial, "item_code": TRANSFER_ITEM,
+			"fastbound_item_id": item_id}).insert(ignore_permissions=True)
+	dest = "1-12-345-67-8K-99999"
+	if not frappe.db.exists("ATF FFL Record", dest):
+		frappe.get_doc({"doctype": "ATF FFL Record", "ffl_number": dest, "loaded_from": "test"}).insert(
+			ignore_permissions=True)
+	disp = frappe.get_doc({"doctype": "FFL Disposition", "disposition_date": frappe.utils.now_datetime(),
+		"disposition_type": "Dealer Transfer", "destination_ffl": dest, "company": company,
+		"item": TRANSFER_ITEM, "serial": serial}).insert(ignore_permissions=True)
+	disp.submit()
+	return disp
 
 
 DISPOSED_ITEM = {"id": "fbitem-1", "status": {"name": "Disposed"}, "dispositionId": "fb-gone"}
@@ -160,6 +184,59 @@ class PushRacesCancel(FrappeTestCase):
 		self._push(1).assert_not_called()
 
 
+class PushRacesACancelInAnotherSession(FrappeTestCase):
+	"""The cancel is somebody else's, so it commits after the push took its snapshot, and MariaDB refuses
+	to read the row again in it (1020). Commits on purpose (another session sees only committed rows) and
+	deletes what it made."""
+
+	def _push_cancelled_meanwhile(self, doctype: str, make, push, post: str, answer):
+		"""Submit a record, cancel it from the other session inside the POST, and return the row and the
+		jobs the push queued."""
+		from ffl_core.setup import test_bootstrap
+		test_bootstrap.run()
+		company = frappe.db.get_value("Company", {"company_name": "FFL Test"}, "name")
+		serial = f"FB-RACE-{frappe.generate_hash(length=8)}"
+
+		def clean_up():
+			frappe.db.rollback()
+			frappe.db.delete("Comment", {"reference_doctype": doctype, "reference_name": name})
+			frappe.db.delete(doctype, {"name": name})
+			frappe.db.delete("Serial No", {"name": serial})
+			frappe.db.commit()
+
+		def cancelled_meanwhile(_doc):
+			with another_session():
+				frappe.db.set_value(doctype, name, "docstatus", 2)
+			return answer
+
+		client = MagicMock(**{f"{post}.side_effect": cancelled_meanwhile})
+		with patch("frappe.enqueue") as enqueue, patch.object(tasks, "commit", side_effect=lambda: frappe.db.commit()):
+			name = make(company, serial)
+			frappe.db.commit()
+			self.addCleanup(clean_up)
+			enqueue.reset_mock()
+			with patch.object(FastBoundClient, "from_settings", return_value=client):
+				push(name)
+		return (frappe.db.get_value(doctype, name, ["docstatus", "fastbound_id"]),
+			[(c.args[0].rsplit(".", 1)[-1], c.kwargs["fastbound_id"]) for c in enqueue.call_args_list])
+
+	def test_an_acquisition_is_taken_back_out(self):
+		from ffl_integrations.tests.test_fastbound_acquisition_push import _shared_sku_acquisition
+
+		row, jobs = self._push_cancelled_meanwhile("FFL Acquisition",
+			lambda company, serial: _shared_sku_acquisition(company, TRANSFER_ITEM, serial),
+			tasks.push_acquisition_to_fastbound, "post_acquisition", {"acquisitionId": "fb-late", "items": []})
+		self.assertEqual(row, (2, "fb-late"))
+		self.assertEqual(jobs, [("delete_acquisition_from_fastbound", "fb-late")])
+
+	def test_a_disposition_is_reversed(self):
+		row, jobs = self._push_cancelled_meanwhile("FFL Disposition",
+			lambda company, serial: _submitted_transfer(company, serial).name,
+			tasks.push_disposition_to_fastbound, "post_disposition", "fb-late")
+		self.assertEqual(row, (2, "fb-late"))
+		self.assertEqual(jobs, [("delete_disposition_from_fastbound", "fb-late")])
+
+
 class DeleteDuringAnOutage(FrappeTestCase):
 	"""FastBound down, timing out or rate limiting while a transfer is cancelled: the
 	DELETE must leave its marker, or the daily retry and the stuck digest never see it.
@@ -174,21 +251,7 @@ class DeleteDuringAnOutage(FrappeTestCase):
 
 	def _cancelled_transfer(self, serial: str, fb_id: str = "fb-disp", item_id: str = "", **values) -> str:
 		"""A dealer transfer FastBound has, cancelled in the POS."""
-		code = "FB-OUTAGE-ITEM"
-		if not frappe.db.exists("Item", code):
-			frappe.get_doc({"doctype": "Item", "item_code": code, "item_name": code, "item_group": "Rifle",
-				"stock_uom": "Nos", "is_stock_item": 1, "has_serial_no": 1, "is_firearm": 1}).insert(
-				ignore_permissions=True)
-		frappe.get_doc({"doctype": "Serial No", "serial_no": serial, "item_code": code,
-			"fastbound_item_id": item_id}).insert(ignore_permissions=True)
-		dest = "1-12-345-67-8K-99999"
-		if not frappe.db.exists("ATF FFL Record", dest):
-			frappe.get_doc({"doctype": "ATF FFL Record", "ffl_number": dest, "loaded_from": "test"}).insert(
-				ignore_permissions=True)
-		disp = frappe.get_doc({"doctype": "FFL Disposition", "disposition_date": frappe.utils.now_datetime(),
-			"disposition_type": "Dealer Transfer", "destination_ffl": dest, "company": self.company,
-			"item": code, "serial": serial}).insert(ignore_permissions=True)
-		disp.submit()
+		disp = _submitted_transfer(self.company, serial, item_id)
 		frappe.db.set_value("FFL Disposition", disp.name, "fastbound_id", fb_id, update_modified=False)
 		disp.reload()
 		disp.cancel()

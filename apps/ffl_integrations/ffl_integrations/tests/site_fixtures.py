@@ -11,11 +11,27 @@ under any module ordering.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
+
 import frappe
 
 # Mirrors ffl_core.tests.test_build_order.DEST_FFL — the licence this suite's
 # dealer-transfer / dropship paths point documents at.
 DEST_FFL = "1-99-888-01-2D-09999"
+
+
+@contextmanager
+def another_session():
+	"""What is written inside the block comes from another database session and is committed: the caller's
+	transaction keeps the snapshot it had, as when somebody else saves the row meanwhile."""
+	ours = frappe.local.db
+	frappe.connect(set_admin_as_user=False)
+	try:
+		yield
+		frappe.db.commit()
+	finally:
+		frappe.db.close()
+		frappe.local.db = ours
 
 
 def snapshot_single_values(doctype: str, fields, passwords=()):

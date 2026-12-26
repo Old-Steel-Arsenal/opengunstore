@@ -9,6 +9,7 @@ from frappe.utils import add_to_date, now_datetime
 
 from ffl_core import serials as _serials
 from ffl_core.firearm import NOT_IN_BOOK_PREFIX  # reconcile imports it from here
+from ffl_core.utils import commit
 
 from ffl_integrations.fastbound.client import (
 	FastBoundClient,
@@ -112,6 +113,8 @@ def push_acquisition_to_fastbound(
 			_settle_adopted_entry(client, doc, result)
 			# As in push_disposition_to_fastbound: a cancel that landed while the push was
 			# in flight saw no id and queued no delete, so queue it here.
+			if _commit:
+				commit()
 			docstatus = frappe.db.get_value("FFL Acquisition", acquisition_name,
 				"docstatus", for_update=True)
 			_record_acquisition_push(acquisition_name, result)
@@ -637,7 +640,10 @@ def push_disposition_to_fastbound(
 			fb_id = client.post_disposition(doc)
 			# No row lock across the HTTP call (a slow FastBound would hold it past the
 			# lock timeout). Instead re-read under lock: a cancel that landed while the
-			# push was in flight saw no id and enqueued no delete, so reverse it here.
+			# push was in flight saw no id and enqueued no delete, so reverse it here. Commit
+			# first: MariaDB refuses a locking read of a row changed since our snapshot (1020).
+			if _commit:
+				commit()
 			docstatus = frappe.db.get_value("FFL Disposition", disposition_name,
 				"docstatus", for_update=True)
 			frappe.db.set_value("FFL Disposition", disposition_name, {
