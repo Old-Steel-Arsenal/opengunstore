@@ -565,6 +565,7 @@ class TestOnSleHandlers(FrappeTestCase):
 				queue="long",
 				site="retail",
 				item_codes=["ITEM-001"],
+				retry=["ITEM-001"],
 			)
 
 	def test_a_receipt_of_many_items_queues_one_job(self):

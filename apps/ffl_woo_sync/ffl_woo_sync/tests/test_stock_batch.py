@@ -288,7 +288,7 @@ class TestSoldOutItemsWhenTheStoreDoesNotAnswer(StoreCase):
 
         self.store.on_request = request
         with patch("frappe.log_error"):
-            tasks.push_stock_batch_task(self.codes)
+            tasks.push_stock_batch_task(self.codes, retry=self.codes)
             self.assertEqual(self._stock(), [1, 1, 1])
             self.run_jobs()
         self.assertEqual(self._stock(), [0, 0, 0])
@@ -301,7 +301,7 @@ class TestSoldOutItemsWhenTheStoreDoesNotAnswer(StoreCase):
 
         self.store.on_request = request
         with patch("frappe.log_error"):
-            tasks.push_stock_batch_task(self.codes)
+            tasks.push_stock_batch_task(self.codes, retry=self.codes)
             with contextlib.suppress(Exception):
                 self.run_jobs()
         self.assertEqual(self._stock(), [0, 1, 0])
@@ -309,12 +309,23 @@ class TestSoldOutItemsWhenTheStoreDoesNotAnswer(StoreCase):
     def test_a_refusal_is_not_repeated(self):
         self.store.on_request = lambda *_a: (403, {"message": "blocked"})
         with patch("frappe.log_error"):
-            tasks.push_stock_batch_task(self.codes)
+            tasks.push_stock_batch_task(self.codes, retry=self.codes)
         self.enqueue.assert_not_called()
 
     def test_a_drop_ship_listing_waits_for_its_own_sync(self):
         self.store.on_request = lambda *_a: (500, {"message": "down"})
-        with patch("frappe.log_error"), patch.object(sync, "_dropship_distributor", return_value="RSR"):
-            tasks.push_stock_batch_task(self.codes)
-        self.enqueue.assert_not_called()
+        with patch("frappe.log_error"):
+            tasks.push_stock_batch_task(self.codes, retry=self.codes[:1])
+        self.assertEqual([c.kwargs["item_code"] for c in self.enqueue.call_args_list], self.codes[:1])
 
+    def test_a_movement_of_our_own_stock_asks_for_the_retry(self):
+        from ffl_woo_sync.woocommerce import distributor, doc_events
+
+        with patch.dict(frappe.flags, {distributor._STOCK_STATE: None}):
+            distributor.queue_stock_refresh(self.codes[0])
+            doc_events._maybe_push_stock_from_sle(frappe._dict(item_code=self.codes[1]))
+            doc_events._maybe_push_stock_from_sle(frappe._dict(item_code=self.codes[0]))
+            distributor.queue_stock_refresh(self.codes[0])
+            distributor._stock_committed()
+        sent = self.enqueue.call_args.kwargs
+        self.assertEqual((sent["item_codes"], sent["retry"]), (self.codes[:2], self.codes[:2]))

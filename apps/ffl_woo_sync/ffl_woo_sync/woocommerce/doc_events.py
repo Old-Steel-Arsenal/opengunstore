@@ -658,4 +658,4 @@ def _maybe_push_stock_from_sle(sle) -> None:
 	if item_row.get("woo_product_id"):
 		# Collected until the commit: a receipt or a count of 1,000 lines is one job of ten
 		# requests, not 1,000 jobs on the one long worker.
-		queue_stock_refresh(item_code)
+		queue_stock_refresh(item_code, retry=True)

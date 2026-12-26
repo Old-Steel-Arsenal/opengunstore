@@ -326,7 +326,7 @@ def push_stock_task(item_code: str, site: str = "retail") -> None:
 
 
 @_for_a_running_store
-def push_stock_batch_task(item_codes: list[str], site: str = "retail") -> None:
+def push_stock_batch_task(item_codes: list[str], site: str = "retail", retry: list[str] | None = None) -> None:
     """Update ``stock_quantity`` for many item-level products with ``products/batch``.
 
     Enqueued once per request / job by the ``distributor_listing_push`` hook
@@ -338,10 +338,11 @@ def push_stock_batch_task(item_codes: list[str], site: str = "retail") -> None:
 
     A failure is logged and reported for EVERY item it touched through the path
     :func:`push_stock_task` uses (Error Log + ``distributor_listing_push_failed``).
-    A drop-ship listing records it and its own sync retries. The store's own item has
-    no such second chance, so when the store never answered it gets a
-    :func:`push_stock_task` of its own: that one re-sends a 0, and one product that
-    crashes the store no longer holds back the rest. The task does not raise.
+    A drop-ship listing records it and its own sync retries. An item in ``retry`` (a
+    movement of our own stock) has no such second chance, so when the store never
+    answered it gets a :func:`push_stock_task` of its own: that one re-sends a 0, and
+    one product that crashes the store no longer holds back the rest. The task does
+    not raise.
     """
     from ffl_woo_sync.woocommerce import sync
 
@@ -360,7 +361,7 @@ def push_stock_batch_task(item_codes: list[str], site: str = "retail") -> None:
                 report_stock_push_failure(
                     code, site, outcome,
                     message or "".join(traceback.format_exception(outcome)))
-                if _never_answered(outcome) and not sync._dropship_distributor(code):
+                if _never_answered(outcome) and code in (retry or ()):
                     frappe.enqueue("ffl_woo_sync.woocommerce.tasks.push_stock_task", queue="long",
                         enqueue_after_commit=True, item_code=code, site=site)
         safe_commit()  # the failure records written above

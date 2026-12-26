@@ -151,8 +151,11 @@ def _stock_state() -> dict:
     return state
 
 
-def queue_stock_refresh(item_code: str, site: str = "retail") -> None:
+def queue_stock_refresh(item_code: str, site: str = "retail", *, retry: bool = False) -> None:
     """Note that ``item_code``'s WooCommerce quantity needs a push.
+
+    ``retry``: nobody comes back for this one (a movement of our own stock), so the job pushes it
+    again by itself when the store does not answer. A drop-ship listing's own sync does come back.
 
     Nothing is queued now: the item is enqueued (with every other item of this
     request / job, deduplicated) once the caller's transaction commits — see the
@@ -164,7 +167,13 @@ def queue_stock_refresh(item_code: str, site: str = "retail") -> None:
         state["armed"] = True
         frappe.db.after_commit.add(_stock_committed)
         frappe.db.after_rollback.add(_stock_rolled_back)
-    state["pending"].setdefault(site, {})[item_code] = None  # dict = ordered set
+    _note(state["pending"].setdefault(site, {}), {item_code: retry})
+
+
+def _note(codes: dict[str, bool], more: dict[str, bool]) -> None:
+    """Add ``{item: retry}`` to an ordered set of them; one that asked for a retry keeps it."""
+    for code, retry in more.items():
+        codes[code] = codes.get(code, False) or retry
 
 
 def _stock_committed() -> None:
@@ -180,7 +189,7 @@ def _stock_committed() -> None:
         # persisted pending table drained by the batch job.
         holding = bool(state["ready"])
         for site, codes in pending.items():
-            state["ready"].setdefault(site, {}).update(codes)
+            _note(state["ready"].setdefault(site, {}), codes)
         if not holding:
             frappe.job.after_job.add(_stock_flush)
         return
@@ -211,8 +220,10 @@ def _stock_enqueue(by_site: dict[str, dict]) -> None:
 
     for site, codes in by_site.items():
         item_codes = list(codes)
+        retry = [code for code, wanted in codes.items() if wanted]
         try:
-            frappe.enqueue(_STOCK_BATCH_TASK, queue="long", site=site, item_codes=item_codes)
+            frappe.enqueue(_STOCK_BATCH_TASK, queue="long", site=site, item_codes=item_codes,
+                **({"retry": retry} if retry else {}))
         except Exception as exc:
             message = frappe.get_traceback()
             for code in item_codes:
