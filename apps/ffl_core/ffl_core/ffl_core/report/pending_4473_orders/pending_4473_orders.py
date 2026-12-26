@@ -1,4 +1,4 @@
-"""Pending 4473 Orders — the parked-firearm-order queue.
+"""Pending 4473 Orders: the parked-firearm-order queue.
 
 Every Draft POS Invoice with a firearm line, with its 4473/NICS state, how
 long it has been parked, and the Brady date (3rd business day after the NICS
@@ -11,7 +11,7 @@ Parked On is the day the draft was first saved. Brady counts from the first NICS
 answer on file for the order's 4473 (Form 4473 Log); with none on file, from the
 draft's last save (its posting date), never from the day it was opened.
 
-The "FB Pending Disp." column is the other half of DISP-2026-02000: an
+The "Pending in FastBound" column is the other half of DISP-2026-02000: an
 abandoned 4473 leaves an UNCOMMITTED disposition holding the item inside
 FastBound, invisible from here, and the next real disposition for that gun 400s
 against it. It is behind a filter because filling it costs one FastBound round
@@ -51,26 +51,28 @@ def add_business_days(start: date, days: int) -> date:
 
 def execute(filters=None):
 	filters = frappe._dict(filters or {})
-	return _columns(), _rows(filters)
+	return _columns(filters), _rows(filters)
 
 
-def _columns():
-	return [
+def _columns(filters):
+	columns = [
 		{"label": _("Invoice"), "fieldname": "pos_invoice", "fieldtype": "Link",
-			"options": "POS Invoice", "width": 170},
-		{"label": _("Parked On"), "fieldname": "parked_on", "fieldtype": "Date", "width": 100},
-		{"label": _("Days Pending"), "fieldname": "days_pending", "fieldtype": "Int", "width": 100},
+			"options": "POS Invoice", "width": 200},
+		{"label": _("Parked On"), "fieldname": "parked_on", "fieldtype": "Date", "width": 110},
+		{"label": _("Days Pending"), "fieldname": "days_pending", "fieldtype": "Int", "width": 120},
 		{"label": _("Customer"), "fieldname": "customer", "fieldtype": "Link",
-			"options": "Customer", "width": 170},
-		{"label": _("Firearms"), "fieldname": "serials", "fieldtype": "Data", "width": 200},
-		{"label": _("4473"), "fieldname": "form_4473_status", "fieldtype": "Data", "width": 90},
-		{"label": _("NICS"), "fieldname": "nics_status", "fieldtype": "Data", "width": 90},
-		{"label": _("Brady Day 3"), "fieldname": "brady_date", "fieldtype": "Date", "width": 100},
+			"options": "Customer", "width": 160},
+		{"label": _("Firearms"), "fieldname": "serials", "fieldtype": "Data", "width": 170, "align": "left"},
+		{"label": _("4473"), "fieldname": "form_4473_status", "fieldtype": "Data", "width": 100},
+		{"label": _("NICS"), "fieldname": "nics_status", "fieldtype": "Data", "width": 95},
+		{"label": _("Brady Day 3"), "fieldname": "brady_date", "fieldtype": "Date", "width": 115},
 		{"label": _("Total"), "fieldname": "grand_total", "fieldtype": "Currency", "width": 110},
-		{"label": _("Transfer?"), "fieldname": "is_ffl_transfer", "fieldtype": "Check", "width": 80},
-		{"label": _("FB Pending Disp."), "fieldname": "fb_pending_disposition",
-			"fieldtype": "Data", "width": 220},
+		{"label": _("Transfer?"), "fieldname": "is_ffl_transfer", "fieldtype": "Check", "width": 95},
 	]
+	if filters.get("check_fastbound"):
+		columns.append({"label": _("Pending in FastBound"), "fieldname": "fb_pending_disposition",
+			"fieldtype": "Data", "width": 260})
+	return columns
 
 
 def fb_pending_dispositions(serials: list[str]) -> dict[str, str]:
