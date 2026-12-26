@@ -66,7 +66,7 @@ When the store is connected to the Data Service, the search also asks the nation
 
 ### Verify FFL
 
-This is the step that turns `Pending` into `Verified`. It needs Stock Manager or System Manager.
+This is the step that turns `Pending` into `Verified`. Only a Stock Manager or System Manager sees the button.
 
 1. Open the saved customer or supplier.
 2. Click **Verify FFL**.

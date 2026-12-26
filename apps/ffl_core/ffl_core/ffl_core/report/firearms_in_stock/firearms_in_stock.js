@@ -54,7 +54,8 @@ frappe.query_reports["Firearms In Stock"] = {
 			});
 		});
 
-		report.page.add_inner_button(__("Sync Bound Book"), () => {
+		// The roles inventory_sync._gate lets through; the check below only reads.
+		if (frappe.user.has_role(["Sales Manager", "Stock Manager", "System Manager"])) report.page.add_inner_button(__("Sync Bound Book"), () => {
 			const method = "ffl_integrations.fastbound.inventory_sync.sync_in_stock_from_boundbook";
 			frappe.call({
 				method,

@@ -14,9 +14,22 @@ global.frappe = {
 };
 global.ffl = { count: (n, one, many) => `${n} ${n === 1 ? one : many}` };
 require('../../ffl_core/report/firearms_in_stock/firearms_in_stock.js');
-const button = { on: () => {} };
 global.$ = () => ({ on: () => ({}), off: () => ({ on: () => ({}) }) });
-global.frappe.query_reports['Firearms In Stock'].onload({ page: { add_inner_button: () => button, main: global.$() } });
+// Opens the report as someone with these roles: the buttons on its toolbar.
+function toolbar(...roles) {
+	const labels = [];
+	global.frappe.user = { has_role: (any) => [].concat(any).some((r) => roles.includes(r)) };
+	global.frappe.query_reports['Firearms In Stock'].onload({ page: { add_inner_button: (label) => { labels.push(label); }, main: global.$() } });
+	return labels;
+}
+toolbar('Stock Manager');
+
+test('Sync Bound Book is offered to the roles the server lets run it, the check to everyone on the report', () => {
+	for (const role of ['Sales Manager', 'Stock Manager', 'System Manager']) {
+		assert.deepStrictEqual(toolbar(role), ['Sync Bound Book', 'Check FastBound differences'], role);
+	}
+	assert.deepStrictEqual(toolbar('Stock User'), ['Check FastBound differences']);
+});
 
 test('every gun answered and none stands out: a match', () => {
 	onDone({ divergent: [], issues: [], checked: 3, total: 3, error: '' });

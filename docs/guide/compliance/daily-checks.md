@@ -116,7 +116,7 @@ It lists every serialized firearm, filtered by **Stock Status** (default `Active
 Two buttons compare the books. Both are described on [FastBound](../admin/fastbound.md#checking-the-two-books-agree).
 
 - **Check FastBound differences** lists the linked guns FastBound no longer has, shows as disposed, or holds under another serial or with other details.
-- **Sync Bound Book** finds guns in stock here but disposed in FastBound, and offers to take them out of stock after a preview.
+- **Sync Bound Book**, for a Stock Manager, Sales Manager or System Manager, finds guns in stock here but disposed in FastBound, and offers to take them out of stock after a preview.
 
 While you are there, look for two mismatches by eye. A gun on the rack but not on the report was never received properly. A gun on the report but not on the rack was sold or transferred without being booked out.
 

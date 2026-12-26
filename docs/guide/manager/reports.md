@@ -54,7 +54,7 @@ Card attempts on the terminal are a list, not a report: **Card payments** in the
 
 **Firearms In Stock** lists every firearm in stock: maker, model, caliber, condition, warehouse, its shelf **Location** (blank when not placed), when and where it came from, and a link to its FastBound record. Filter by Stock Status, Warehouse or Manufacturer.
 
-It has three more controls. Everyone who can open the report can use **Check FastBound differences**. The other two need a Stock Manager or System Manager.
+It has three more controls. Everyone who can open the report can use **Check FastBound differences**. **Sync Bound Book** shows for a Stock Manager, Sales Manager or System Manager. Correcting a cost needs a Stock Manager or System Manager.
 
 - **Sync Bound Book** compares the in-stock list with FastBound and offers to remove guns FastBound shows as gone.
 - **Check FastBound differences** starts a field-by-field comparison in the background.

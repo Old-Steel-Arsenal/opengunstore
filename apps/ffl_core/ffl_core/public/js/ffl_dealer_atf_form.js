@@ -9,6 +9,9 @@
 //   before firearms may ship to them.
 // - Picking the formal directory link (atf_ffl_record) fills the license fields.
 
+// The roles ez_check_api lets verify a customer or supplier.
+const fflCanVerify = () => frappe.user.has_role(['Stock Manager', 'System Manager']);
+
 // Wire the FFL buttons and the directory-link fill on one doctype. `verifyMethod`
 // and `verifyArg` are that doctype's eZ Check endpoint and its party argument.
 function fflWireAtfDealerForm(doctype, verifyMethod, verifyArg) {
@@ -16,7 +19,7 @@ function fflWireAtfDealerForm(doctype, verifyMethod, verifyArg) {
 		refresh(frm) {
 			if (!frm.doc.is_ffl_dealer) return;
 			frm.add_custom_button(__('Search ATF'), () => openSearchDialog(frm), __('FFL'));
-			if (!frm.is_new()) {
+			if (!frm.is_new() && fflCanVerify()) {
 				frm.add_custom_button(__('Verify FFL'), () => verifyLive(frm, verifyMethod, verifyArg), __('FFL'));
 			}
 		},
@@ -105,7 +108,8 @@ function applyRow(frm, r) {
 	frm.set_value('ez_check_status', 'Pending');
 	// Don't update ez_check_last_run — that field tracks live ATF calls, not local cache fills.
 	frappe.show_alert({
-		message: __('Filled in. Press Verify FFL to check the license with the ATF.'),
+		message: fflCanVerify() ? __('Filled in. Press Verify FFL to check the license with the ATF.')
+			: __('Filled in. A Stock Manager still has to verify the license.'),
 		indicator: 'orange',
 	});
 }
