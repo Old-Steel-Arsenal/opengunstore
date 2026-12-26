@@ -240,6 +240,8 @@ def _sync_pass() -> dict:
 		_record_batch_failure(exc)
 		summary["unreadable"] = True
 		return summary
+	if settings.get("last_sync_error"):  # the outage it describes is over
+		frappe.db.set_single_value(SETTINGS_DOCTYPE, "last_sync_error", "")
 
 	summary["seen"] = len(rows)
 	advance_to = None

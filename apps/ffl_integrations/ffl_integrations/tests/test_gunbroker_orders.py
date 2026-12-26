@@ -31,7 +31,7 @@ from ffl_integrations.gunbroker.client import (
 	utc_stamp,
 )
 from ffl_integrations.tests import gunbroker_fixtures as fx
-from ffl_integrations.tests.gb_model_fixtures import SINGLE
+from ffl_integrations.tests.gb_model_fixtures import SINGLE, ModelUnitCase
 from ffl_integrations.tests.test_gunbroker_model_accounting import _BookedCase
 from ffl_core.tests.narrow_stubs import answer_only, doctype_is
 
@@ -1063,3 +1063,17 @@ class TestABlockedLineIsTriedAgain(_BookedCase):
 					return_value=client):
 			fulfillment.push_gb_shipment(self.order.name)
 		self.assertEqual(self.held_by(self.gun), (True, self.order.name))
+
+
+class TestTheLastErrorIsClearedByAGoodPoll(ModelUnitCase):
+	def test_an_outage_that_is_over_no_longer_shows(self):
+		self._start(patch.object(orders, "gunbroker_enabled", return_value=True))
+		client = self._start(patch.object(orders.GunBrokerClient, "from_settings"))
+		self._start(patch.object(orders, "safe_log_error"))
+		client.side_effect = GunBrokerError("down")
+		orders.run_order_sync()
+		self.assertIn("down", orders.single_raw(orders.SETTINGS_DOCTYPE, "last_sync_error"))
+		client.side_effect = None
+		client.return_value.iter_orders_sold.return_value = []
+		orders.run_order_sync()
+		self.assertFalse(orders.single_raw(orders.SETTINGS_DOCTYPE, "last_sync_error"))
