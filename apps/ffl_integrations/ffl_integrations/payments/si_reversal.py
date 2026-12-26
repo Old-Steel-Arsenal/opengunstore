@@ -99,6 +99,24 @@ def left_on_cards(sales_invoice: str) -> dict | None:
 	return {"left": flt(total, 2), "credit": flt(credit, 2), "live": live} if total else None
 
 
+def card_returns(sales_invoices: list) -> dict:
+	"""The credit notes Card refund made when it gave part of a sale back (type Return) and that still stand,
+	per invoice: {invoice: {credit_notes, entries, amount}}. amount: what their refund entries paid out."""
+	made = {}
+	for row in frappe.get_all(api.TERMINAL_PAYMENT, filters={"sales_invoice": ["in", [*sales_invoices, ""]],
+			"credit_notes": ["is", "set"]}, fields=["sales_invoice", "credit_notes"], order_by="creation asc"):
+		made.setdefault(row.sales_invoice, {}).update(dict.fromkeys(row.credit_notes.split("\n")))
+	out = {}
+	for invoice, names in made.items():
+		notes = [n for n in names if frappe.db.get_value("Sales Invoice", n, "docstatus") == 1]
+		paid = frappe.get_all("Payment Entry Reference", filters={"reference_doctype": "Sales Invoice",
+			"reference_name": ["in", notes], "docstatus": 1}, fields=["parent", "allocated_amount"]) if notes else []
+		if notes:
+			out[invoice] = frappe._dict(credit_notes=notes, entries=[p.parent for p in paid],
+				amount=flt(-sum(flt(p.allocated_amount) for p in paid), 2))
+	return out
+
+
 def take_refund_from_cards(receipts: list, si, refund_entry: str) -> None:
 	"""A refund booked by Cancel Order or an edit (cash, a check, the portal) comes out of the credit on the
 	card receipts among *receipts*, so Card refund cannot give the same money back again."""
@@ -280,6 +298,7 @@ def _refund_payment(si, cn_name: str, amount: float, account: str, reference: st
 def _book_refund(row, si, amount: float, refund_type: str, reference: str, reason: str) -> dict:
 	account = _clearing_account(row, si)
 	cn_name = None
+	credit_notes = row.credit_notes
 	if refund_type == RETURN:
 		# The refund already left: a credit note for exactly what went back, the open one if it covers it.
 		note = _open_credit_note(si)
@@ -289,12 +308,13 @@ def _book_refund(row, si, amount: float, refund_type: str, reference: str, reaso
 			cn = _credit_note(si, amount, reason)
 			_quietly(lambda: _muted(cn.submit))
 			cn_name = cn.name
+			credit_notes = "\n".join(filter(None, [credit_notes, cn_name]))
 		entry_type, entry = "Payment Entry", _refund_payment(si, cn_name, amount, account, reference, reason)
 	else:
 		entry_type, entry = "Journal Entry", _back_on_invoice(row, si, amount, reference,
 			_("Card refund {0} on {1} (collect again): {2}").format(reference, si.name, reason))
 	refunded = flt(flt(row.refunded_amount) + amount, 2)
-	frappe.db.set_value(api.TERMINAL_PAYMENT, row.name, {"refunded_amount": refunded,
+	frappe.db.set_value(api.TERMINAL_PAYMENT, row.name, {"refunded_amount": refunded, "credit_notes": credit_notes,
 		"status": REFUNDED if refunded + _EPS >= flt(row.amount) else CHARGED, "reversal_lock": None},
 		update_modified=False)
 	_note(si, _("{0} Refunded {1} of card charge {2} ({3}) — {4}: {5}. Gateway reference {6}. Booked: {7}{8}.").format(
@@ -500,8 +520,8 @@ def _finish(action: str, row, si, p, reference: str, reason: str, *, amount=None
 
 	def write():
 		fresh = frappe.db.get_value(api.TERMINAL_PAYMENT, row.name,
-			["name", "amount", "unique_reference", "card_summary", "payment_entry", "refunded_amount", "status"],
-			as_dict=True)
+			["name", "amount", "unique_reference", "card_summary", "payment_entry", "refunded_amount", "status",
+				"credit_notes"], as_dict=True)
 		out.update(_book_void(fresh, si, reference, reason) if action == VOID
 			else _book_refund(fresh, si, amount, refund_type, reference, reason))
 

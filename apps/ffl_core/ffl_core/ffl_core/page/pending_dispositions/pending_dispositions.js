@@ -2084,14 +2084,14 @@ class PendingDispositionsApp {
 	// the node once, after show(), and drive both through that handle.
 	_confirmCancel(row) {
 		const esc = frappe.utils.escape_html;
-		const paid = (row.paid_total || 0) > 0.005;
+		const paid = (row.refund_due || 0) > 0.005;
 		const will = [];
 		if (row.disposed)
 			will.push(__('Return the firearm(s) to stock and the FastBound book (undo any disposition).'));
 		if (row.shipstation_order_id)
 			will.push(__('Void ShipStation shipment {0}.', [esc(row.shipstation_order_id)]));
 		if (paid)
-			will.push(__('Record a {0} refund to the customer.', [format_currency(row.paid_total)]));
+			will.push(__('Record a {0} refund to the customer.', [format_currency(row.refund_due)]));
 		(row.sales_orders || []).forEach((so) => will.push(__('Cancel Sales Order {0}.', [esc(so)])));
 		will.push(__('Cancel invoice {0} — cancelled documents are kept as the audit trail.', [esc(row.sales_invoice)]));
 		const serials = (row.pending_serials || []).map((s) =>
@@ -2132,7 +2132,7 @@ class PendingDispositionsApp {
 		fields.push({
 			fieldtype: 'Check', fieldname: 'confirm',
 			label: paid
-				? __('I understand this cancels the order and records a {0} refund', [format_currency(row.paid_total)])
+				? __('I understand this cancels the order and records a {0} refund', [format_currency(row.refund_due)])
 				: __('I understand this cancels the order'),
 			change: () => $primary.prop('disabled', !d.get_value('confirm')),
 		});

@@ -103,7 +103,8 @@ def _captured_charges(since, until=None) -> list[frappe._dict]:
 	for c in out.values():
 		if c.doctype == "Sales Invoice" and frappe.db.count("Card Terminal Payment",
 				{"sales_invoice": c.name, "status": ("in", CAPTURED_ROW_STATUSES)}) <= 1:
-			c.refunded_amount = max(flt(c.refunded_amount), _cancel_order_refund(c.name))
+			# Card refund records on the row, Cancel Order books only what that left.
+			c.refunded_amount = flt(c.refunded_amount) + _cancel_order_refund(c.name)
 	# Invoice-level refunds (return invoices) only attribute unambiguously to a
 	# sale with ONE card capture; a multi-card sale keeps each row's own
 	# refunded_amount — an unattributable portal refund may then over-alert,

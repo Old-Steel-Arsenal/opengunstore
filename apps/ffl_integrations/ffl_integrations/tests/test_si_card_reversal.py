@@ -592,6 +592,78 @@ class SalesInvoiceCardReversal(_CardOnFileBase):
 		self.assertEqual(at(row), (old, None))
 		self.assertEqual((at(stays)[0], at(live_row)[0]), (cancelled, live))
 
+	def _part_returned(self, client):
+		"""A $200 service order (+ tax) paid by card, then $100 of it given back as a Return."""
+		client.refund.return_value = {"refundReference": f"RF-{frappe.generate_hash(length=6)}"}
+		si, row, amt = self._charged(client, rate=200)
+		note = rv.refund_sales_invoice_charge(row, 100, rv.RETURN, "price lowered")["credit_note"]
+		self.assertEqual(frappe.db.get_value(api.TERMINAL_PAYMENT, row, "credit_notes"), note)
+		return si, row, amt, note
+
+	def _assert_undone(self, si, notes):
+		"""Nothing of the sale is left in the books: no revenue, no tax, no balance, no credit note."""
+		self.assertEqual([_gl(d) for d in (si, *notes)], [{}] * (1 + len(notes)))
+		self.assertEqual({frappe.db.get_value("Sales Invoice", d, "docstatus") for d in (si, *notes)}, {2})
+		self.assertAlmostEqual(self._on_account(si), 0, 2)
+		self.assertEqual(rv.card_charges(si)["charges"], [])
+
+	def test_cancel_after_a_card_return_refunds_only_the_rest(self, cc):
+		client = cc.from_settings.return_value
+		si, row, amt, note = self._part_returned(client)
+		out = manual_order.cancel_order(si, "changed their mind", refund_mode="Cash")
+		self.assertAlmostEqual(out["refunded_amount"], amt - 100, 2)
+		self._assert_undone(si, [note])
+		# A deposit: the queue says what a cancel still refunds.
+		cust = self._customer()
+		si, _owed = self._unpaid_order(cust, rate=200)
+		client.charge_stored_credential.return_value = _payment("REF-DEP", 150)
+		saved_cards.charge_saved_card(si, self._card(cust), amount=150)
+		row = frappe.db.get_value(api.TERMINAL_PAYMENT, {"sales_invoice": si}, "name")
+		note = rv.refund_sales_invoice_charge(row, 100, rv.RETURN, "price lowered")["credit_note"]
+		queued = next(r for r in manual_order.list_pending_dispositions() if r["sales_invoice"] == si)
+		self.assertEqual((queued["paid_total"], queued["refund_due"]), (150, 50))
+		self.assertAlmostEqual(manual_order.cancel_order(si, "x", refund_mode="Cash")["refunded_amount"], 50, 2)
+		self._assert_undone(si, [note])
+
+	def test_cancel_after_everything_went_back_to_the_card_refunds_nothing(self, cc):
+		client = cc.from_settings.return_value
+		si, row, amt, note = self._part_returned(client)
+		with self.assertRaisesRegex(frappe.ValidationError, f"{amt - 100:.2f}"):
+			manual_order.cancel_order(si, "x", refund_mode=api.MODE_OF_PAYMENT_NAME)
+		rest = rv.refund_sales_invoice_charge(row, 50, rv.RETURN, "more")["credit_note"]
+		rv.refund_sales_invoice_charge(row, amt - 150, rv.COLLECT_AGAIN, "order cancelled")
+		out = manual_order.cancel_order(si, "x")
+		self.assertEqual((out["refund_entry"], out["refunded_amount"]), (None, 0))
+		self._assert_undone(si, [note, rest])
+		# A sale returned whole is a return against the invoice; it does not hold the cancel either.
+		si, row, amt = self._charged(client)
+		whole = rv.refund_sales_invoice_charge(row, amt, rv.RETURN, "all of it")["credit_note"]
+		self.assertIsNone(manual_order.cancel_order(si, "x")["refund_entry"])
+		self._assert_undone(si, [whole])
+
+	def test_a_part_returned_order_refunded_in_the_portal_reads_as_refunded_in_full(self, cc):
+		from ffl_integrations.payroc import ledger, reconcile
+
+		client = cc.from_settings.return_value
+		si, row, amt, _note = self._part_returned(client)
+		with patch("ffl_integrations.payments.api._integration_ready", return_value=False):
+			manual_order.cancel_order(si, "x", refund_mode=api.MODE_OF_PAYMENT_NAME, refund_reference="PORTAL-1")
+		ref = frappe.db.get_value(api.TERMINAL_PAYMENT, row, "unique_reference")
+		since = frappe.utils.get_datetime(add_days(nowdate(), -1))
+		charge = next(c for c in reconcile._captured_charges(since) if c.ref == ref)
+		self.assertAlmostEqual(charge.refunded_amount, amt, 2)
+		self.assertAlmostEqual(ledger._pos_refunded("Sales Invoice", si), amt, 2)
+
+	def test_an_order_with_a_card_return_is_not_edited(self, cc):
+		from ffl_integrations.patches import record_credit_notes_of_card_refunds as patch_module
+
+		si, row, _amt, note = self._part_returned(cc.from_settings.return_value)
+		# A refund from before the field existed is filled in by the patch.
+		frappe.db.set_value(api.TERMINAL_PAYMENT, row, "credit_notes", None)
+		patch_module.execute()
+		with self.assertRaisesRegex(frappe.ValidationError, note):
+			manual_order.get_order_for_edit(si)
+
 	def test_a_lower_total_on_a_card_order_goes_through_card_refund(self, cc):
 		client = cc.from_settings.return_value
 		client.refund.return_value = {"refundReference": "RF-LOWER"}

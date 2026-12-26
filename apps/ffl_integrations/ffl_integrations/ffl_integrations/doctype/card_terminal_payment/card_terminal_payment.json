@@ -19,6 +19,7 @@
   "refunded_amount",
   "reversal_entry_type",
   "reversal_entry",
+  "credit_notes",
   "reversal_lock",
   "section_gateway",
   "processor",
@@ -138,6 +139,12 @@
    "read_only": 1
   },
   {
+   "fieldname": "credit_notes",
+   "fieldtype": "Small Text",
+   "label": "Credit Notes",
+   "read_only": 1
+  },
+  {
    "description": "A manager must check the processor's portal and resolve it; no other card action is allowed on this charge until then.",
    "fieldname": "reversal_lock",
    "fieldtype": "Small Text",
@@ -215,7 +222,7 @@
  "index_web_pages_for_search": 0,
  "istable": 0,
  "links": [],
- "modified": "2026-12-26 14:00:00.000000",
+ "modified": "2026-12-26 15:00:00.000000",
  "modified_by": "Administrator",
  "module": "FFL Integrations",
  "name": "Card Terminal Payment",

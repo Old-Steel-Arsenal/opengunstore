@@ -1101,6 +1101,7 @@ def list_pending_dispositions(customer: str | None = None) -> list[dict]:
 	invoices.sort(key=lambda r: (r.posting_date, r.creation))
 	# Counter pickups' open 4473 tickets (api/counter_pickup), one query.
 	pickup_map = open_pickup_drafts_for_invoices([inv.name for inv in invoices])
+	returned = _card_returns([inv.name for inv in invoices])
 	out = []
 	for inv in invoices:
 		si = frappe.get_doc("Sales Invoice", inv.name)
@@ -1222,6 +1223,9 @@ def list_pending_dispositions(customer: str | None = None) -> list[dict]:
 			"shipstation_order_id": inv.shipstation_order_id or "",
 			# Cancel-dialog payload.
 			"paid_total": flt(inv.grand_total) - outstanding,
+			# What Cancel Order still has to refund.
+			"refund_due": flt(inv.grand_total) - outstanding
+				- (returned[inv.name].amount if inv.name in returned else 0),
 			"last_payment_mode": _last_payment_mode(inv.name),
 			"sales_orders": _linked_sales_orders(si),
 			# P1: per-leg status for the queue card.
@@ -1483,6 +1487,15 @@ def _card_left(sales_invoice: str) -> dict | None:
 		return None
 	from ffl_integrations.payments.si_reversal import left_on_cards
 	return left_on_cards(sales_invoice)
+
+
+def _card_returns(sales_invoices: list) -> dict:
+	"""What Card refund already gave back on these invoices with a credit note of
+	its own (si_reversal.card_returns), which paid_total does not show."""
+	if not frappe.db.exists("DocType", "Card Terminal Payment"):
+		return {}
+	from ffl_integrations.payments.si_reversal import card_returns
+	return card_returns(sales_invoices)
 
 
 def _settle_card_charges(sales_invoice: str) -> None:
@@ -2774,6 +2787,10 @@ def _editable_or_throw(si) -> None:
 		frappe.throw(_(
 			"{0} has booked disposition(s) — editing would touch the bound "
 			"book. Use Cancel Order, then re-create the order.").format(si.name))
+	returned = _card_returns([si.name]).get(si.name)
+	if returned:
+		frappe.throw(_("Part of {0} was given back to the card (credit note {1}), so it cannot be edited. "
+			"Use Cancel Order, then create the order again.").format(si.name, ", ".join(returned.credit_notes)))
 	_refuse_with_pickup_ticket(si, drafts=False)
 	if shipstation_pushed(getattr(si, "shipstation_order_id", None),
 			getattr(si, "shipstation_status", None)):
@@ -3305,7 +3322,8 @@ def cancel_order(sales_invoice: str, reason: str, refund_mode: str | None = None
 	FastBound delete), cancel the linked Sales Order(s), and book a refund
 	Payment Entry for whatever was actually paid (an at-counter inline payment
 	is first restored to its own accounts, since the invoice cancel reversed
-	it) — then a best-effort
+	it), less what Card refund already gave back as a Return, whose credit notes
+	are cancelled with the sale — then a best-effort
 	ShipStation void runs after that commit. Never deletes documents —
 	cancelled records stay as the audit trail. Orders carrying a 4473
 	disposition are refused.
@@ -3356,8 +3374,10 @@ def cancel_order(sales_invoice: str, reason: str, refund_mode: str | None = None
 	# Snapshots BEFORE cancel mutates them.
 	paid_total = flt(si.grand_total) - flt(si.outstanding_amount)
 	receipts = [p.name for p in _receive_payment_entries(si.name)]
-	if paid_total > _PAID_TOLERANCE:
-		refund_mode, refund_reference = _validated_refund(si, paid_total, _card_left(si.name),
+	returned = _card_returns([si.name]).get(si.name)
+	refund_due = flt(paid_total - (returned.amount if returned else 0), 2)
+	if refund_due > _PAID_TOLERANCE:
+		refund_mode, refund_reference = _validated_refund(si, refund_due, _card_left(si.name),
 			refund_mode, refund_reference)
 		refunded_on = _refund_day(refunded_on, si)
 	# The is_pos inline tender (payment rows + change) is reversed by
@@ -3390,6 +3410,14 @@ def cancel_order(sales_invoice: str, reason: str, refund_mode: str | None = None
 			frappe.throw(_(
 				"Delivery Note {0} also carries lines from another order — "
 				"cancel it manually first.").format(dn_name))
+
+	# 0) The credit notes a card Return made: with the sale undone they would leave
+	# negative revenue and tax. Their refund entries stay, the money did go back.
+	for name in returned.credit_notes if returned else []:
+		note = frappe.get_doc("Sales Invoice", name)
+		note.flags.ignore_permissions = True
+		note.cancel()
+		si.reload()
 
 	# 1) The invoice. Payments auto-unlink (Accounts Settings), and the
 	# on_cancel hook cancels the transfer dispositions, each of which cancels
@@ -3434,10 +3462,12 @@ def cancel_order(sales_invoice: str, reason: str, refund_mode: str | None = None
 			_refund_payment_entry(si, -g.net, g.mode_of_payment, None,
 				_("change given at the counter"), account=g.account)
 	refund_entry = None
-	if paid_total > _PAID_TOLERANCE:
+	if refund_due > _PAID_TOLERANCE:
 		refund_entry = _refund_payment_entry(
-			si, paid_total, refund_mode, refund_reference, reason, posting_date=refunded_on)
-		_take_refund_from_cards(receipts, si, refund_entry)
+			si, refund_due, refund_mode, refund_reference, reason, posting_date=refunded_on)
+	for entry in [*(returned.entries if returned else []), refund_entry]:
+		if entry:
+			_take_refund_from_cards(receipts, si, entry)
 
 	si.add_comment("Comment", _(
 		"Order cancelled by {0}. Reason: {1}").format(frappe.session.user, reason))
@@ -3465,7 +3495,7 @@ def cancel_order(sales_invoice: str, reason: str, refund_mode: str | None = None
 		"delivery_notes_cancelled": cancelled_dns,
 		"sales_orders_cancelled": cancelled_sos,
 		"refund_entry": refund_entry,
-		"refunded_amount": paid_total if paid_total > _PAID_TOLERANCE else 0,
+		"refunded_amount": refund_due if refund_entry else 0,
 		"shipstation_voided": shipstation_voided,
 		"warning": warning,
 	}
