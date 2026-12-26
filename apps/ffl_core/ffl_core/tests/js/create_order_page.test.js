@@ -389,3 +389,63 @@ test('a quote that answers after another item was opened does not take its card'
 		p.app._closeCard();
 	}
 });
+
+const PREORDER = /create_preorder$/;
+const pre = (code) => ({ ...line(code), channel: 'preorder', channel_confirmed: true });
+const sentPayload = (call) => JSON.parse(call.args.payload);
+
+test('a dealer\'s pre-order carries the exemption and certificate on the page, and the draft it came from', async () => {
+	const p = await open();
+	p.app.buyerType = 'business';
+	await p.set('biz_ffl', 'FFL-A');
+	await p.desk.take(DEALER).reply({ name: 'Dealer A' });
+	await p.desk.take(TAX).reply({});
+	p.app._addLine(pre('GUN'));
+	await p.set('note', 'call first');
+	await p.set('tax_exempt', 1);
+	p.app._taxCert = '/private/files/a.pdf';
+	p.app._draftName = 'DRAFT-1';
+	globalThis.frappe.get_route = () => ['create-order', 'draft', 'DRAFT-1'];
+	const routes = [];
+	globalThis.frappe.set_route = (...r) => routes.push(r.join('/'));
+	p.desk.calls.length = 0;
+	p.submit();
+	await tick();
+	const call = p.desk.take(PREORDER);
+	assert.deepStrictEqual(sentPayload(call), { customer: 'Dealer A', items: [{ item_code: 'GUN', qty: 1, rate: 20 }],
+		notes: 'call first', tax_exempt: 1, tax_certificate: '/private/files/a.pdf', draft: 'DRAFT-1' });
+	await call.reply({ sales_order: 'SO-1', grand_total: 20 });
+	assert.strictEqual(p.app._draftName, null);
+	assert.ok(p.desk.calls.some((c) => /list_order_drafts$/.test(c.method)), 'the draft count is read again');
+	assert.deepStrictEqual(routes, ['create-order']);
+});
+
+test('a private buyer\'s pre-order says nothing about tax: their record decides', async () => {
+	const p = await open();
+	p.app._addLine(pre('GUN'));
+	await p.set('customer', 'ALICE');
+	p.submit();
+	await tick();
+	assert.deepStrictEqual(Object.keys(sentPayload(p.desk.take(PREORDER))).sort(), ['customer', 'items', 'notes']);
+});
+
+test('the peace officer box is not on a pre-order: it is ticked at the register', async () => {
+	const p = await open({ auto: { 'ffl_core.api.manual_order.quote_config': () => ({ rate: 19.75, home_state: 'CA',
+		us_states: {}, le_exempt_offered: true, le_excise_rate: 11 }) } });
+	let shown;
+	p.app.$body.find('#le-exempt').toggle = (on) => { shown = on; };
+	p.app._reflectReadiness();
+	assert.strictEqual(shown, true);
+	await p.set('customer', 'ALICE');
+	await p.set('le_excise_exempt', 1);
+	assert.match(p.readiness(), /certificate/);
+	p.app._addLine(pre('GUN'));
+	await tick();
+	assert.strictEqual(shown, false);
+	assert.strictEqual(p.app._leExempt, false);
+	assert.strictEqual(p.ready(), true, 'a box nobody can see holds nothing up');
+	assert.match(p.said(), /LE Exempt at the register/);
+	p.app.lines = [];
+	p.app._addLine(line('ACC'));
+	assert.strictEqual(shown, true);
+});

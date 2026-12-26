@@ -2493,7 +2493,8 @@ class CreateOrderApp {
 				this._freightTaxable = m.freight_taxable !== false;
 				this._shipInclusive = !!m.shipping_tax_inclusive;
 				this._leExciseRate = flt(m.le_excise_rate) || 0;
-				this.$body.find('#le-exempt').toggle(!!m.le_exempt_offered);
+				this._leOffered = !!m.le_exempt_offered;
+				this._syncLeExempt();
 				this._usStates = m.us_states || {};
 				this._stateCodes = new Set(Object.values(this._usStates));
 				this.fields.shipping.set_description(this._freightTaxable ? '' : __(
@@ -2506,6 +2507,7 @@ class CreateOrderApp {
 	// ------------------------------------------------------------- readiness
 
 	_reflectReadiness() {
+		this._syncLeExempt();
 		const missing = [];
 		const buyerOk = this.buyerType === 'business'
 			? !!this._businessCustomer
@@ -2985,11 +2987,9 @@ class CreateOrderApp {
 
 	// A pre-order: the Sales Order now, the money at the register (Take payment).
 	async _submitPreorder() {
-		const payload = {
-			customer: this.buyerType === 'business' ? this._businessCustomer : this.fields.customer.get_value(),
-			items: this.lines.map((l) => ({ item_code: l.item_code, qty: l.qty, rate: l.rate })),
-			notes: this.fields.note.get_value() || '',
-		};
+		const { customer, notes, tax_exempt, tax_certificate } = this._collectPayload();
+		const payload = { customer, notes, tax_exempt, tax_certificate, draft: this._draftName || undefined,
+			items: this.lines.map((l) => ({ item_code: l.item_code, qty: l.qty, rate: l.rate })) };
 		const $btn = this.$body.find('#btn-submit');
 		this._submitting = true;
 		$btn.prop('disabled', true);
@@ -3001,8 +3001,10 @@ class CreateOrderApp {
 			callback: (r) => {
 				const m = r.message;
 				if (!m) return;
+				this._refreshDraftCount();   // the draft it came from was deleted
 				this._submitting = false;
 				this._resetForNext();
+				if (frappe.get_route()[1] === 'draft') frappe.set_route('create-order');
 				const open = (amount) => frappe.call({
 					method: 'ffl_core.preorder.open_payment',
 					args: { sales_order: m.sales_order, amount }, freeze: true,
@@ -3131,6 +3133,15 @@ class CreateOrderApp {
 		// write comes back here: only a real flip goes on.
 		if (on === !!this._leExempt) return;
 		this._setLeExempt(on, this.fields.le_exempt_buyer.get_value(), this._leCert);
+	}
+
+	// A pre-order has no box for it: the register takes the excise off when the buyer collects.
+	_syncLeExempt() {
+		const preorder = this._isPreorder();
+		this.$body.find('#le-exempt').toggle(!!this._leOffered && !preorder);
+		if (!preorder || !this._leExempt) return;
+		this._setLeExempt(false);
+		frappe.show_alert({ message: __('The peace officer exemption is off this pre-order. Click LE Exempt at the register when it is picked up.'), indicator: 'orange' }, 10);
 	}
 
 	// The buyer the order is for — the record the certificate has to be on.

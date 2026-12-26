@@ -440,6 +440,29 @@ class Money(_Base):
 		self.assertEqual((doc.taxes_and_charges, flt(doc.grand_total)), (self.template, 1082.5))
 		self.assertFalse(doc.shipping_address_name)
 
+	def test_the_exemption_ticked_on_create_order_and_the_draft_it_came_from(self):
+		"""Create Order's own box decides for this order and is kept on the buyer, as for any other
+		order; a payload without it leaves the buyer's standing exemption alone. The draft is used up."""
+		from ffl_core.api.manual_order import save_order_draft
+
+		def order(**extra) -> float:
+			frappe.db.set_value("Item", GUN, AVAILABLE_FIELD, 1)
+			return flt(preorder.create_preorder({"customer": self.cust,
+				"items": [{"item_code": GUN, "qty": 1, "rate": 1000}], **extra})["grand_total"])
+
+		def on_file():
+			return frappe.db.get_value("Customer", self.cust, ["is_tax_exempt", "tax_exemption_certificate"])
+
+		draft, other = (save_order_draft({"customer": self.cust, "items": []})["name"] for _i in range(2))
+		self.assertEqual(order(tax_exempt=1, tax_certificate="/private/files/resale.pdf", draft=draft), 1000)
+		self.assertEqual(on_file(), (1, "/private/files/resale.pdf"))
+		self.assertFalse(frappe.db.exists("Create Order Draft", draft))
+		self.assertTrue(frappe.db.exists("Create Order Draft", other))
+		self.assertEqual(order(), 1000, "the standing exemption")
+		self.assertEqual(on_file()[0], 1)
+		self.assertEqual(order(tax_exempt=0), 1082.5)
+		self.assertEqual(on_file(), (0, "/private/files/resale.pdf"))
+
 	def test_the_queue(self):
 		so = self._preorder()
 		_checkout(self._payment(so, 300))
