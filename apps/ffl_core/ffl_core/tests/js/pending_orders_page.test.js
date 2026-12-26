@@ -110,3 +110,13 @@ test('Dispose on a GunBroker order with a line that matched no gun stays: it loo
 	assert.doesNotMatch(dispose(p), /disabled/);
 	assert.strictEqual(why(p), 'No gun here matches SKU X. Clear the serial problem, then dispose.');
 });
+
+test('an FFL nobody has checked is not called valid', async () => {
+	const p = await open({ [WEB]: [{ ...webOrder, stage: 'ready_ship', ffl_checked: false }] });
+	assert.match(p.page(), /to 1-23, FFL not checked/);
+	assert.doesNotMatch(dispose(p), /disabled/);
+	await p.reload({ [WEB]: [{ ...webOrder, stage: 'ready_ship', ffl_checked: true }] });
+	assert.match(p.page(), /to 1-23, FFL valid/);
+	await p.reload({ [COUNTER]: [{ ...counterOrder, destination_ffl: '1-23' }] });   // a counter order's FFL always has its record
+	assert.match(p.page(), /to 1-23, FFL valid/);
+});

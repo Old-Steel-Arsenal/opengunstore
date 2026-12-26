@@ -735,6 +735,17 @@ class WhatDisposeWaitsFor(_ShelfOrder):
 		self._set_ffl(order)
 		self.assertFalse(self._card(order)["ffl_missing"])
 
+	def test_a_license_with_no_atf_record_is_not_checked_yet(self):
+		(gun,) = self._guns(1)
+		order = self._send(self._typed(self._body([(self.web_gun, 1, 500, 0)]), [gun]))
+		for expiration in ("9C", add_days(nowdate(), 365)):      # what WooCommerce says is not a check of ours
+			frappe.db.set_value("Woo Online Order", order, "ffl_expiration", expiration)
+			self._set_ffl(order, number=_DEALER)
+			card = self._card(order)
+			self.assertEqual((card["ffl_checked"], card["ffl_expired"], card["stage"]), (False, False, "ready_ship"))
+			self._set_ffl(order, number=_DEALER, record=_DEALER)
+			self.assertTrue(self._card(order)["ffl_checked"])
+
 	def test_the_gun_on_the_unit_waits_while_woocommerce_names_one_that_was_refused(self):
 		from ffl_woo_sync.woocommerce.unit_assign import assign_web_unit_serial
 

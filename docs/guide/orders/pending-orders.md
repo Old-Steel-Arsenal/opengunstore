@@ -74,6 +74,8 @@ The customer name comes first, with a badge only when something needs action:
 
 Under the name, one line says why the order waits. The facts follow: a link to the order, where the goods go, the date and the days waited, what is owed, and **Disposed** or **ShipStation #…** once that step is done.
 
+**FFL not checked** beside the dealer of a web or GunBroker order means the POS has not looked up that license yet. **Dispose** checks it.
+
 **Serial** lists the guns still to book out. When all are out, it lists the guns the order held. **Note** is the staff note typed on Create Order.
 
 An order with distributor orders lists each one with its status and the reference to quote on the phone. An order to the store reads **arrived** or **partly arrived** once it is received. "From our stock" says what is still owed from your own shelf.

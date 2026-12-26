@@ -818,7 +818,7 @@ class TestPendingRow(_FulfillmentCase):
 		"needs_disposition", "has_disposition", "disposed", "disposed_serials",
 		"awaiting_serial", "serial_errors", "pending_serials", "store_pickup",
 		"pickup_invoice", "destination_ffl", "destination_ffl_name",
-		"ffl_expiry_date", "ffl_expired", "is_cr", "cr_prefill", "sales_invoice",
+		"ffl_expiry_date", "ffl_expired", "ffl_checked", "is_cr", "cr_prefill", "sales_invoice",
 		"sales_invoice_posted",
 		"sales_orders", "legs", "note", "last_payment_mode", "ship_pushed",
 		"can_mark_shipped", "shipstation_enabled", "shipstation_order_id",
@@ -859,6 +859,14 @@ class TestPendingRow(_FulfillmentCase):
 		row = self._row(self._dealer_order("9-99-123-01-8E-54321"))
 		self.assertEqual(row["destination_ffl"], "9-99-123-01-8E-54321")
 		self.assertEqual(row["destination_ffl_name"], "RIVERBEND ARMS")
+
+	def test_a_licence_is_checked_once_its_atf_record_has_an_expiry(self):
+		order = self._dealer_order("9-99-123-01-8E-54321")
+		later = frappe.utils.add_days(frappe.utils.nowdate(), 30)
+		for record, checked in (({}, False), ({"expiry_date": None}, False), ({"expiry_date": later}, True)):
+			with patch.object(fulfillment, "ffl_premise", return_value=frappe._dict(record)):
+				row = self._row(order)
+			self.assertEqual((row["ffl_checked"], row["ffl_expired"]), (checked, False), record)
 
 	def test_a_corrected_licence_does_not_borrow_the_old_dealers_name(self):
 		row = self._row(self._dealer_order("8-88-222-01-8E-11111"))

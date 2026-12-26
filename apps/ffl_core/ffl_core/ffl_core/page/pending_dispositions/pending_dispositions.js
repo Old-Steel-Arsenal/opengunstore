@@ -567,7 +567,8 @@ class PendingDispositionsApp {
 					: isGb ? `<a href="/app/gunbroker-order/${encodeURIComponent(row.gunbroker_order)}">${__('GunBroker #{0}', [esc(row.gb_order_id)])}</a>`
 					: `<a href="/app/sales-invoice/${row.sales_invoice}">${row.sales_invoice}</a>`,
 				isPickup ? __('In-store pickup')
-					: dest ? __('to {0}', [esc(dest)]) + (needsFfl && !noFfl && !row.ffl_expired ? `, ${__('FFL valid')}` : '')
+					: dest ? __('to {0}', [esc(dest)]) + (needsFfl && !noFfl && !row.ffl_expired
+						? `, ${row.ffl_checked === false ? __('FFL not checked') : __('FFL valid')}` : '')
 					: !noFfl && __('Counter pickup'),
 				isCounter && row.is_business && __('Business (FFL)'),
 				`${this._day(row)}, <span class="${row.overdue ? 'overdue' : ''}">${row.age_days ? ffl.count(row.age_days, 'day', 'days') : __('today')}</span>`,

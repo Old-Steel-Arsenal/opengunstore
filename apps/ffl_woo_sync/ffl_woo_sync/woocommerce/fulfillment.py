@@ -581,6 +581,8 @@ def list_pending_web_orders() -> list[dict]:
 			"destination_ffl_name": o.ffl_business_name or o.atf_ffl_record or o.ffl_license,
 			"ffl_expiry_date": expiry,
 			"ffl_expired": expired,
+			# Dispose looks the license up. Until then only WooCommerce vouches for it.
+			"ffl_checked": bool(o.atf_ffl_record),
 			# A gun to transfer and nobody to transfer it to: Dispose refuses.
 			"ffl_missing": bool(actionable_rows) and not (o.atf_ffl_record or o.ffl_license),
 			# An order with no gun to transfer goes to the buyer: the card names the
