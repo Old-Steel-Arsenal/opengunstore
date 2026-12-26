@@ -209,15 +209,6 @@ class CreateOrderApp {
 				<div class="section">
 					<h3>${__('Buyer')}</h3>
 					<div id="seg-buyer"></div>
-					<div class="row cols-buyer" id="buyer-individual">
-						<div class="ffl-row">
-							<div class="grow" id="f-customer"></div>
-							<button class="btn btn-default btn-icon" id="btn-rename-cust" title="${__('Fix customer name spelling')}"
-								aria-label="${__('Fix customer name spelling')}">${frappe.utils.icon('edit', 'sm')}</button>
-						</div>
-						<div id="f-phone"></div>
-						<div id="f-email"></div>
-					</div>
 					<div id="buyer-business" style="display:none; margin-top:12px">
 						<div class="ffl-row">
 							<div class="grow" id="f-biz_ffl"></div>
@@ -230,6 +221,15 @@ class CreateOrderApp {
 							<div id="f-tax_exempt"></div>
 							<div id="tax-cert-area"></div>
 						</div>
+					</div>
+					<div class="row cols-buyer">
+						<div class="ffl-row buyer-individual">
+							<div class="grow" id="f-customer"></div>
+							<button class="btn btn-default btn-icon" id="btn-rename-cust" title="${__('Fix customer name spelling')}"
+								aria-label="${__('Fix customer name spelling')}">${frappe.utils.icon('edit', 'sm')}</button>
+						</div>
+						<div class="buyer-individual" id="f-phone"></div>
+						<div id="f-email"></div>
 					</div>
 					<div id="le-exempt" style="display:none; margin-top:12px">
 						<div id="f-le_excise_exempt"></div>
@@ -609,7 +609,7 @@ class CreateOrderApp {
 			return t;
 		};
 		this.buyerTabs = tabs('#seg-buyer', __('Buyer type'),
-			{ individual: __('Individual'), business: __('Business (FFL)') }, (v) => this._setBuyerType(v));
+			{ individual: __('Individual'), business: __('Business (FFL)') }, (v) => this._switchBuyer(v));
 		this.disposeTabs = tabs('#seg-dispose', __('Fulfillment'),
 			{ later: __('Dispose later'), now: __('Dispose & ship now') }, (v) => this._setDispose(v));
 		this.disposeNow = false;
@@ -621,10 +621,18 @@ class CreateOrderApp {
 		this.$body.find('#btn-apply-cr').on('click', () => this._applyCrLicense());
 	}
 
+	// The clerk picked the other tab: the contact fields follow the buyer that is on it.
+	async _switchBuyer(v) {
+		this._setBuyerType(v);
+		const cust = this._currentCustomer() || '';
+		await this._buyerIs(cust);
+		if (cust) await this._fillContact(cust);
+	}
+
 	_setBuyerType(v) {
 		this.buyerType = v;
 		this.buyerTabs.set_value(v, { silent: true });
-		this.$body.find('#buyer-individual').toggle(v === 'individual');
+		this.$body.find('.buyer-individual').toggle(v === 'individual');
 		this.$body.find('#buyer-business').toggle(v === 'business');
 		if (v === 'individual') {
 			this._clearTaxExempt();
@@ -1553,12 +1561,18 @@ class CreateOrderApp {
 		// and nothing of theirs is filled in.
 		const cf = window.ffl && ffl.customerFlags;
 		if (cf && cf.guardControl && !(await cf.guardControl(this.fields.customer))) return;
+		await this._fillContact(cust);
+	}
+
+	// What the buyer's record knows, where the form has nothing. A dealer's parcel is addressed from the FFL.
+	async _fillContact(cust) {
 		const r = await frappe.db.get_value('Customer', cust, ['email_id', 'mobile_no', 'customer_name']);
-		if (this.fields.customer.get_value() !== cust) return;
+		if (this._currentCustomer() !== cust) return;
 		const m = r.message || {};
+		if (m.email_id && !this.fields.email.get_value()) this.fields.email.set_value(m.email_id);
+		if (this.buyerType === 'business') return;
 		const name = m.customer_name || cust;
 		Object.assign(this._buyer, { phone: m.mobile_no, name });
-		if (m.email_id && !this.fields.email.get_value()) this.fields.email.set_value(m.email_id);
 		if (m.mobile_no && !this.fields.phone.get_value()) this.fields.phone.set_value(m.mobile_no);
 		if (!this.fields.recipient_name.get_value()) this.fields.recipient_name.set_value(name);
 	}
@@ -1597,7 +1611,7 @@ class CreateOrderApp {
 				if (r.message?.name && this.fields.biz_ffl.get_value() === ffl) {
 					this._businessCustomer = r.message.name;
 					this.destinationFfl = ffl;
-					this._buyerIs(r.message.name);
+					this._buyerIs(r.message.name).then(() => this._fillContact(r.message.name));
 					this._renderFflCard('#biz-ffl-card', ffl);
 					this._applyFflToShipTo(ffl);
 					this._loadBizTaxStatus();
@@ -2955,7 +2969,7 @@ class CreateOrderApp {
 		this._lockShipTo(false);
 		this.buyerTabs.set_value('individual', { silent: true });
 		this.disposeTabs.set_value('later', { silent: true });
-		this.$body.find('#buyer-individual').show();
+		this.$body.find('.buyer-individual').show();
 		this.$body.find('#buyer-business').hide();
 		this.$body.find('#dispose-note, #pending-area, #biz-ffl-card, #dest-ffl-card, #shipto-note').empty();
 		this._renderLines();

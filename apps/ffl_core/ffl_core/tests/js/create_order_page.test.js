@@ -1,5 +1,6 @@
 'use strict';
 // The Create Order page as the clerk drives it: its real class, with the server answering when the test says so.
+const fs = require('node:fs');
 const test = require('node:test');
 const assert = require('node:assert');
 const { openPage, tick } = require('./desk_page_harness.js');
@@ -299,6 +300,57 @@ test('a dealer picked after a private buyer does not keep the private buyer\'s e
 	await p.set('biz_ffl', 'FFL-A');
 	await p.desk.take(DEALER).reply({ name: 'Dealer A' });
 	assert.strictEqual(p.app._collectPayload().contact_email, '');
+});
+
+// The opening tags of the <div>s a node of the page sits in, its own included.
+function around(id) {
+	const html = fs.readFileSync(require.resolve('../../ffl_core/page/create_order/create_order.js'), 'utf8')
+		.split('<div class="ffl-build">')[1];
+	const open = [];
+	for (const [tag] of html.matchAll(/<div[^>]*>|<\/div>/g)) {
+		if (tag === '</div>') open.pop(); else open.push(tag);
+		if (tag.includes(`id="${id}"`)) return open.join('');
+	}
+	return null;
+}
+
+test('a dealer\'s receipt email is on the page and comes from the dealer\'s record', async () => {
+	assert.match(around('f-customer'), /buyer-individual/);
+	assert.doesNotMatch(around('f-email'), /buyer-individual|buyer-business/, 'shown for either kind of buyer');
+
+	const p = await dealerOrder();
+	globalThis.frappe.boot = { ffl_card_processor: { enabled: 1 } };
+	globalThis.ffl.payLink = { available: () => true };
+	await p.set('mode', 'Credit Card');
+	await p.set('send_link', 1);
+	await p.dealer('FFL-A', 'Dealer A');
+	assert.strictEqual(p.readiness(), 'Required: Receipt Email');
+	await p.desk.take(CUSTOMER).reply({ email_id: 'a@dealer.test', mobile_no: '1', customer_name: 'Dealer A' });
+	assert.strictEqual(p.app.fields.email.get_value(), 'a@dealer.test');
+	assert.strictEqual(p.ready(), true);
+
+	await p.dealer('FFL-B', 'Dealer B');
+	assert.strictEqual(p.app.fields.email.get_value(), '', 'never the dealer picked before');
+	await p.set('email', 'typed@dealer.test');
+	await p.desk.take(CUSTOMER).reply({ email_id: 'b@dealer.test' });
+	assert.strictEqual(p.app.fields.email.get_value(), 'typed@dealer.test');
+});
+
+test('switching between Individual and Business leaves nobody else\'s email on the order', async () => {
+	const p = await open();
+	const as = async (type) => { p.app.buyerTabs.on_change(type); await tick(); };
+	await p.set('customer', 'ALICE');
+	await p.buyer(ALICE);
+	await as('business');
+	assert.deepStrictEqual(contact(p), ['', '', '']);
+	await p.set('biz_ffl', 'FFL-A');
+	await p.desk.take(DEALER).reply({ name: 'Dealer A' });
+	await p.desk.take(CUSTOMER).reply({ email_id: 'a@dealer.test' });
+	assert.strictEqual(contact(p)[0], 'a@dealer.test');
+	await as('individual');
+	assert.strictEqual(contact(p)[0], '');
+	await p.buyer(ALICE);
+	assert.deepStrictEqual(contact(p), ['alice@x.test', '111', 'Alice A']);
 });
 
 test('a resumed draft and an edited order keep their own contact, and lose it with the buyer', async () => {

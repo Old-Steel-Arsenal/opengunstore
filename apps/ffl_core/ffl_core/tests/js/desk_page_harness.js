@@ -110,7 +110,7 @@ function openDesk({ auto = {}, ffl = {} } = {}) {
 	const frappe = {
 		pages: new Proxy({}, { get: (t, k) => (t[k] = t[k] || {}) }),
 		boot: {}, route_options: null, get_route: () => [], set_route() {},
-		ui: { form: { make_control: makeControl }, Dialog, TabButtons: class { constructor() { this.$el = node(); } set_value() {} } },
+		ui: { form: { make_control: makeControl }, Dialog, TabButtons: class { constructor(opts) { Object.assign(this, opts); this.$el = node(); } set_value() {} } },
 		utils: { escape_html: (v) => String(v == null ? '' : v), icon: () => '' },
 		datetime: { now_date: () => '2026-01-02', get_today: () => '2026-01-02', str_to_user: (d) => d, prettyDate: (d) => d },
 		format: (v) => String(v),
