@@ -41,7 +41,7 @@ import json
 
 import frappe
 from frappe import _
-from frappe.utils import cint, flt, now_datetime
+from frappe.utils import cint, flt, get_datetime, now_datetime
 
 # _TOTAL_TOLERANCE: the amended SI must also mirror the Woo net to the cent.
 from ffl_woo_sync.woocommerce.revenue import _TOTAL_TOLERANCE, _ensure_paid
@@ -396,27 +396,39 @@ def _returned_lines(order_doc) -> dict[str, dict]:
 	return out
 
 
+def _refunds_since_completed(order) -> set[str]:
+	"""The refunds that came once WooCommerce had completed the order (its label was used), by the times
+	this POS saw both. All of them on an order first seen completed, which does not say when."""
+	completed = order.get("completed_at")
+	if not completed and (order.woo_status or "").strip().lower() != "completed":
+		return set()
+	return {str(r.woo_refund_id) for r in order.refunds
+		if not (completed and r.recorded_on and get_datetime(r.recorded_on) < get_datetime(completed))}
+
+
 def _refunded_gun_rows(order) -> dict[str, tuple[list, int, bool]]:
 	"""{woo_line_id: (its serial rows, the units refunded, whether they may ship all the same)} for each gun
 	line with a quantity refunded. They may when less than their price went back: a fee kept on a gun that
-	stays and an allowance on one that ships look the same on WooCommerce."""
+	stays and an allowance on one that ships look the same on WooCommerce. They may have shipped already
+	when the refund came after the order completed."""
 	from ffl_woo_sync.woocommerce.fulfillment import _locally_disposed_rows
 
 	out = {}
 	if not getattr(order, "refunds", None):
 		return out
+	late = _refunds_since_completed(order)
 	prices = {str(ln.woo_line_id): flt(ln.line_total) / (flt(ln.qty) or 1) for ln in (order.lines or [])}
 	for line_id, back in _returned_lines(order).items():
 		rows = [sr for sr in _locally_disposed_rows(order.serials) if str(sr.woo_line_id) == line_id]
 		if rows and cint(back["qty"]) > 0:
 			short = round(prices.get(line_id, 0.0) * back["qty"] - back["total"], 2) > _CENT
-			out[line_id] = (rows, cint(back["qty"]), short)
+			out[line_id] = (rows, cint(back["qty"]), short or not late.isdisjoint(back["refunds"]))
 	return out
 
 
 def guns_to_check(order) -> list[str]:
-	"""The refunded guns that may ship all the same, until a manager ticks ``stays_in_store`` on as many as
-	were refunded. They stay on the order meanwhile."""
+	"""The refunded guns that may ship, or have shipped, all the same, until a manager ticks ``stays_in_store``
+	on as many as were refunded. They stay on the order meanwhile."""
 	out = []
 	for rows, qty, may_ship in _refunded_gun_rows(order).values():
 		if may_ship and sum(cint(sr.get("stays_in_store")) for sr in rows) < min(qty, len(rows)):

@@ -689,11 +689,14 @@ class RefundedGunsStay(_ShelfOrder):
 		body.setdefault("refunds", []).append({"id": refund_id, "total": f"-{total}"})
 		order = self._send(body)
 		if read:
-			from ffl_woo_sync.woocommerce import refunds
-
-			with patch("frappe.enqueue"):
-				refunds._reconcile(order)
+			self._read(order)
 		return order
+
+	def _read(self, order: str) -> None:
+		from ffl_woo_sync.woocommerce import refunds
+
+		with patch("frappe.enqueue"):
+			refunds._reconcile(order)
 
 	def _two_guns(self):
 		one, two = self._guns(2)
@@ -823,21 +826,64 @@ class RefundedGunsStay(_ShelfOrder):
 		self._send({**body, "status": "completed"})
 		self._closed_with_the_goods_only(order, gun)
 
-	def test_a_gun_refunded_after_the_order_completed_lets_it_close(self):
-		"""No further webhook comes: the 2-hourly sweep closes it."""
+	def test_a_gun_refunded_before_the_order_completed_lets_it_close(self):
+		"""The refund is read after the last webhook: the 2-hourly sweep closes the order."""
+		gun, body, order = self._gun_and_box()
+		self._refund(body, 78, 500, line=0, read=False)
+		self._send({**body, "status": "completed"})
+		self.assertEqual(self._row(order).order_status, "Pending Fulfillment")
+		self._read(order)
+		self._swept(order)
+		self._closed_with_the_goods_only(order, gun)
+
+	def test_a_gun_refunded_once_the_order_completed_may_have_shipped(self):
+		"""Completed means the label was used. Refunded a week later or in the same message, the gun is still
+		owed its bound book entry and never goes back on sale by itself."""
 		from ffl_woo_sync.woocommerce import order_audit
 
+		for later in (True, False):
+			with self.subTest(later=later):
+				gun, body, order = self._gun_and_box()
+				body["status"] = "completed"
+				if later:
+					self._send(body)
+				self._refund(body, 84 + later, 500, line=0)
+				with patch("frappe.enqueue"):
+					self.assertNotIn(order, order_audit._close_completed_orders())
+				self.assertEqual(frappe.db.get_value("Serial No", gun, "woo_order"), order)
+				frappe.db.set_value("Woo Online Order", order, "modified", add_days(nowdate(), -7),
+					update_modified=False)
+				self.assertIn(order, [r["name"] for r in order_audit.shipped_undisposed_orders()])
+				self.assertEqual([s["serial"] for s in self._card(order)["pending_serials"]], [gun])
+				self._dispose(order, refund_checked=1)
+				self.assertEqual(self._dispositions(order), [gun])
+
+	def test_an_order_first_seen_completed_does_not_say_when_its_gun_was_refunded(self):
+		(gun,) = self._guns(1)
+		body = self._typed(self._body([(self.web_gun, 1, 500, 0)], shipping=20, status="completed"), [gun])
+		order = self._refund(body, 86, 500, line=0)
+		self.assertEqual([s["serial"] for s in self._card(order)["pending_serials"]], [gun])
+
+	def test_a_manager_says_that_a_gun_never_left_a_completed_order(self):
+		gun, body, order = self._gun_and_box()
+		self._refund({**body, "status": "completed"}, 87, 500, line=0)
+		self._stays(order, gun)
+		self._swept(order)
+		self._closed_with_the_goods_only(order, gun)
+
+	def _gun_and_box(self) -> tuple[str, dict, str]:
 		(gun,) = self._guns(1)
 		with patch("frappe.enqueue"):
 			_units_in(self.acc, 5)
-		body = self._body([(self.web_gun, 1, 500, 0), (self.acc, 1, 60, 0)])
-		self._send(self._typed(body, [gun]))
-		order = self._refund({**body, "status": "completed"}, 78, 500, line=0)
-		self.assertEqual(self._row(order).order_status, "Pending Fulfillment")
+		body = self._typed(self._body([(self.web_gun, 1, 500, 0), (self.acc, 1, 60, 0)]), [gun])
+		return gun, body, self._send(body)
+
+	def _swept(self, order: str) -> None:
+		from ffl_woo_sync.woocommerce import order_audit
+
 		with patch("frappe.enqueue") as queued:
 			self.assertIn(order, order_audit._close_completed_orders())
 		self.assertIn(revenue.REVENUE_COMPLETION_JOB, [c.args[0] for c in queued.call_args_list if c.args])
-		self._closed_with_the_goods_only(order, gun)
 
 	def _stays(self, order: str, gun: str) -> None:
 		"""A manager ticks the gun's row on the order."""

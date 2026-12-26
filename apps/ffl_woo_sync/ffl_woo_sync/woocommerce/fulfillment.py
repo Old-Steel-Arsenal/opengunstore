@@ -259,8 +259,8 @@ def _refund_note(doc, refunded, undecided) -> str:
 		note.append(_("Unassign the gun that stays in the store: {0}.").format(", ".join(undecided)))
 	to_check = guns_to_check(doc)
 	if to_check:
-		note.append(_("Check whether {0} ships. If it stays, ask a manager to tick Stays in Store on the order."
-			).format(", ".join(to_check)))
+		note.append(_("Check whether {0} ships or has shipped. If it never left, ask a manager to tick Stays in Store "
+			"on the order.").format(", ".join(to_check)))
 	return " ".join(note)
 
 
@@ -964,8 +964,8 @@ def _leave_out_refunded_units(order, checked: int) -> list:
 	to_check = [] if checked else refunds.guns_to_check(order)
 	if to_check:
 		frappe.throw(_(
-			"WooCommerce refunded {0}, but it may still ship. Reload the page and check the refund, then dispose. "
-			"If the gun stays, ask a manager to tick Stays in Store on {1}."
+			"WooCommerce refunded {0}, but it may still ship or have shipped. Reload the page and check the refund, "
+			"then dispose. If the gun never left, ask a manager to tick Stays in Store on {1}."
 		).format(", ".join(to_check), order.name), title=_("Check the Refund"))
 	if not checked and refunds.refund_needs_a_person(order):
 		frappe.throw(_(

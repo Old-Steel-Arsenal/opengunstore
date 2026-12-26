@@ -32,7 +32,7 @@ from contextlib import contextmanager
 from typing import Any
 
 import frappe
-from frappe.utils import flt
+from frappe.utils import flt, now_datetime
 
 from ffl_core.alerts import safe_log_error
 from ffl_core.compliance.ffl_number import FFL_NUMBER_RE, is_cr_license
@@ -2978,7 +2978,11 @@ def _handle_order_updated(body: dict) -> None:
 
 	# Always mirror the live WC status + amounts onto the order (status changes,
 	# edits), regardless of fulfillment state — order-level and per-line.
+	status_before = order.woo_status
 	changed = _sync_woo_status_and_pricing(order, body) or revived
+	# Before the refunds below are recorded: one that comes with the completion did not come before it.
+	if order.woo_status != status_before and _order_status(body) == "completed" and not order.completed_at:
+		order.completed_at = now_datetime()
 	if _apply_attribution(order, body):
 		changed = True
 	if _sync_lines(order, body.get("line_items") or []):
