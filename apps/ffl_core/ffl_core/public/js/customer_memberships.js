@@ -419,27 +419,29 @@
 	function cancel(ctx, m) {
 		// A commitment mid-term: ends at the term end by default; ending sooner is the manager's call.
 		const committed = midTerm(m) && m.status !== 'Suspended';
+		// The paid period is over (a renewal not paid): there is none left to run to.
+		const over = m.current_period_end < frappe.datetime.get_today();
 		const whenOptions = [
 			{ value: 'term_end', label: __('At the term end ({0})', [date(m.term_end)]) },
-			{ value: 'period_end', label: __('At the end of the paid period ({0})', [date(m.current_period_end)]) },
+			...(over ? [] : [{ value: 'period_end', label: __('At the end of the paid period ({0})', [date(m.current_period_end)]) }]),
 			{ value: 'now', label: __('Today') },
 		];
+		const endsToday = committed ? "eval:doc.when=='now'" : 'eval:doc.end_now';
 		const d = new frappe.ui.Dialog({
 			title: __('Cancel {0} membership: {1}', [esc(m.plan), esc(ctx.customer_name || ctx.customer)]),
 			fields: [
 				{ fieldtype: 'Small Text', fieldname: 'reason', label: __('Reason'), reqd: 1 },
-				committed ? { fieldtype: 'Select', fieldname: 'when', label: __('Ends'), reqd: 1, options: whenOptions, default: 'term_end' }
-					: { fieldtype: 'Check', fieldname: 'end_now', label: __('End it today'),
-						description: __('Unticked: it runs to {0} and is not renewed.', [date(m.current_period_end)]) },
+				...(committed ? [{ fieldtype: 'Select', fieldname: 'when', label: __('Ends'), reqd: 1, options: whenOptions, default: 'term_end' }]
+					: over ? [] : [{ fieldtype: 'Check', fieldname: 'end_now', label: __('End it today'),
+						description: __('Unticked: it runs to {0} and is not renewed.', [date(m.current_period_end)]) }]),
 				// Ending today: the refund is decided now (0 = none); a credit note dated today holds it.
-				{ fieldtype: 'Currency', fieldname: 'refund_amount', label: __('Refund'),
-					depends_on: committed ? "eval:doc.when=='now'" : 'eval:doc.end_now',
-					mandatory_depends_on: committed ? "eval:doc.when=='now'" : 'eval:doc.end_now' },
+				...(m.can_refund ? [{ fieldtype: 'Currency', fieldname: 'refund_amount', label: __('Refund'),
+					...(over && !committed ? { reqd: 1 } : { depends_on: endsToday, mandatory_depends_on: endsToday }) }] : []),
 			],
 			primary_action_label: __('Cancel membership'),
 			primary_action: async (v) => {
 				d.hide();
-				const args = committed ? { when: v.when } : { end_now: v.end_now ? 1 : 0 };
+				const args = committed ? { when: v.when } : { end_now: over || v.end_now ? 1 : 0 };
 				if (args.when === 'now' || args.end_now) args.refund_amount = v.refund_amount || 0;
 				try { await call('cancel_membership', Object.assign({ membership: m.name, reason: v.reason }, args)); } catch (e) { /* shown */ }
 				ctx.refresh();

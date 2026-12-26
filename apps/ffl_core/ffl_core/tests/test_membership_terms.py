@@ -393,6 +393,25 @@ class CpaRulings(_Base):
 		self.assertEqual(getdate(frappe.get_doc("Sales Invoice", si).items[0].service_stop_date), date(2027, 3, 10))
 		self.assertIn(note[0].name, frappe.db.get_value(ms.DOCTYPE, m, "cancel_reason"))
 
+	def test_after_the_paid_month_only_a_fee_still_running_can_be_refunded(self):
+		"""Suspended in January, the month paid in November long over: a sign-up fee earned over the term
+		is still running, dues alone are not. Both lists the Cancel dialog opens from say which."""
+		for fee in (100, 0):
+			m, si = _sell(self.customer, _plan(period=ms.MONTHLY, price=55, fee=fee, term_months=12).name, auto_renew=1)
+			_pay(si)
+			frappe.db.set_value(ms.DOCTYPE, m, "status", ms.SUSPENDED)
+			with _on("2027-01-10"):
+				row = next(r for r in ms.get_memberships(self.customer)["memberships"] if r["name"] == m)
+				listed = next(r for r in ms.needs_attention()["rows"] if r["membership"] == m)
+				self.assertEqual((row["can_refund"], listed["can_refund"]), (bool(fee), bool(fee)))
+				if not fee:
+					with self.assertRaisesRegex(frappe.ValidationError, "no paid invoice running"):
+						ms.cancel_membership(m, "moving", end_now=1, refund_amount=20)
+				ended = ms.cancel_membership(m, "moving", end_now=1, refund_amount=20 if fee else 0)
+			self.assertEqual((ended["status"], ended["can_refund"]), (ms.CANCELLED, False))
+			self.assertEqual(bool(frappe.db.exists("Sales Invoice", {"return_against": si, "docstatus": 1})), bool(fee))
+			self.customer = _customer_name()
+
 	def test_ending_today_with_nothing_refunded(self):
 		m, si = _sell(self.customer, self.plan.name)
 		_pay(si)

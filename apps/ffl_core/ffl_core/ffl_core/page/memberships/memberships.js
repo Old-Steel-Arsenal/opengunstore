@@ -203,7 +203,7 @@ class MembershipsPage {
 		if (!row) return;
 		const ctx = { customer: row.customer, customer_name: row.customer_name, refresh: () => this.load() };
 		window.ffl.memberships.act(what, ctx, { name: row.membership, plan: row.plan, status: row.status, current_period_end: row.current_period_end,
-			term_end: row.term_end, committed: row.committed });
+			term_end: row.term_end, committed: row.committed, can_refund: row.can_refund });
 	}
 
 	// New plan: name, period and price; the rest folded under More options. Saving makes the

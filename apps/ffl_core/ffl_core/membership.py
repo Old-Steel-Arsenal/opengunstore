@@ -796,6 +796,7 @@ def _row(doc) -> dict:
 		"grace_until": doc.grace_until, "overdue": overdue, "can_retry": overdue
 		and not cint(doc.cancel_at_period_end) and _chargeable(doc),
 		"charge_waiting": bool(unpaid) and _charge_waiting(unpaid.sales_invoice),
+		"can_refund": bool(_running_invoices(doc, getdate(nowdate()))),
 		"name": doc.name, "plan": doc.plan, "status": doc.status, "price": flt(plan.price),
 		"billing_period": plan.billing_period, "term_months": cint(doc.get("term_months")),
 		"plan_term_months": cint(plan.term_months), "needs_card": _needs_card(doc, plan),
@@ -850,7 +851,7 @@ def get_memberships(customer: str) -> dict:
 	Returns:
 	    {plans: [{name, price, billing_period, term_months, committed, fees: [{label, amount, charge}],
 	    auto_renew_default, terms_template, eligibility: the verification categories it asks for (any one)}], memberships: [panel rows, live first; a row says whether its renewal is
-	    overdue, can be retried on the card, or has a card charge waiting], cards: the customer's active
+	    overdue, can be retried on the card, or has a card charge waiting, and ``can_refund``: ending it today can give money back], cards: the customer's active
 	    recurring-use saved cards [{name, card_summary}], can_cancel: whether the caller may
 	    cancel}. A row also lists its ``members`` [{customer, customer_name, relationship,
 	    added_on}], ``max_members``, ``people`` (who shares it now, the holder included unless a
@@ -2001,7 +2002,8 @@ def needs_attention() -> dict:
 	Returns:
 	    {renewals_on: whether the daily renewal job runs, rows: [{membership, customer,
 	    customer_name, plan, status, reason, detail, current_period_end, term_end, committed, sales_invoice, outstanding,
-	    can_retry, can_cancel, can_drop}]}.
+	    can_retry, can_cancel, can_refund, can_drop}]}. ``can_refund``: ending it today can give money
+	    back, because something paid for still runs.
 	"""
 	frappe.only_for(CUSTOMER_MANAGER_ROLES)
 	today = getdate(nowdate())
@@ -2046,6 +2048,7 @@ def needs_attention() -> dict:
 			"can_retry": doc.status != PENDING and not cint(doc.cancel_at_period_end) and not ends_with_term(doc)
 				and (waiting or _chargeable(doc)),
 			"can_cancel": doc.status in (ACTIVE, PAST_DUE, SUSPENDED) and not waiting,
+			"can_refund": bool(_running_invoices(doc, today)),
 			"can_drop": doc.status == PENDING and not waiting})
 	listed = {r["membership"] for r in rows}
 	rows += [r for r in _verification_rows(today) if r["membership"] not in listed]
