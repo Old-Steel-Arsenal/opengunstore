@@ -69,10 +69,10 @@ function live(items, answers) {
 	const frm = { doctype: 'POS Invoice', doc: { doctype: 'POS Invoice', name: 'POS-1', docstatus: 0, customer: 'A', items }, refresh_field() {} };
 	sandbox.frappe.ui.form = { on: (dt, map) => { handlers[dt] = map; } };
 	sandbox.frappe.model = { set_value: async (_dt, name, field, value) => { items.find((r) => r.name === name)[field] = value; } };
-	sandbox.frappe.xcall = async (_method, { doc }) => {
-		const asked = JSON.parse(JSON.stringify(doc));
+	sandbox.frappe.call = async ({ args }) => {
+		const asked = JSON.parse(JSON.stringify(args.doc));
 		sent.push(asked.items.map((r) => r.rate));
-		return answers[Math.min(sent.length, answers.length) - 1](asked);
+		return { message: await answers[Math.min(sent.length, answers.length) - 1](asked) };
 	};
 	vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../public/js/member_prices.js'), 'utf8'), sandbox);
 	return { frm, sent, seen, sync: () => sandbox.ffl.memberPrices.sync(frm), changed: () => handlers['POS Invoice Item'].qty(frm) };
@@ -115,4 +115,9 @@ test('a clerk still typing is not chased with requests, nor told that nothing ch
 	assert.deepStrictEqual([said.changed, said.failed, r.sent.length], [false, true, 2]);
 	await tick(40);
 	assert.deepStrictEqual([rows[0].rate, r.sent.length], [98, 3], 'looked at once more when the typing stopped');
+});
+
+test('a look the server does not answer says so', async () => {
+	const said = await live([line()], [async () => { throw new Error('offline'); }]).sync();
+	assert.deepStrictEqual([said.changed, said.failed], [false, true]);
 });

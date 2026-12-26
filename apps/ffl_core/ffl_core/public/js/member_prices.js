@@ -118,7 +118,8 @@
 		var ticket = (asked[dt] = (asked[dt] || 0) + 1);
 		var out;
 		try {
-			out = await frappe.xcall(METHOD, { doc: frm.doc });
+			// frappe.call, not xcall: Complete Order waits for this, and xcall never answers a refused or timed out call.
+			out = (await frappe.call({ method: METHOD, args: { doc: frm.doc } })).message;
 		} catch (e) {
 			return { changed: false, failed: true };   // the save prices it anyway
 		}

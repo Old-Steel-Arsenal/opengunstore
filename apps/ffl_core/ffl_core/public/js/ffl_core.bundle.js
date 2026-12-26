@@ -4329,7 +4329,7 @@ frappe.provide('frappe.ui.form');
 		}
 		const events = controller.payment.events;
 		const originalSubmit = events.submit_invoice;
-		events.submit_invoice = async () => {
+		const completeOrder = async () => {
 			// RETURNS: refund the card against the original sale. Returns do NOT go
 			// through the forward-sale 4473/NICS gate (it would wrongly block a
 			// firearm-containing return; firearm returns are refused server-side).
@@ -4489,6 +4489,12 @@ frappe.provide('frappe.ui.form');
 				return;
 			}
 			return originalSubmit();
+		};
+		// Nothing shows until the server has answered a few questions: a second press joins the run under way.
+		let running = null;
+		events.submit_invoice = () => {
+			if (!running) running = completeOrder().finally(() => { running = null; });
+			return running;
 		};
 		controller.payment.__cardWrapped = true;
 	}
