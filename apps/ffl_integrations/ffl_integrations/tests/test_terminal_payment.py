@@ -495,6 +495,20 @@ class TerminalPaymentTest(BuildOrderMixin, FrappeTestCase):
 		out = manual_order.cancel_order(si, "changed their mind", refund_mode="Cash")
 		self.assertAlmostEqual(out["refunded_amount"], 40, places=2)
 
+	def test_a_refused_cancel_leaves_the_orders_distributor_orders_alone(self, cc, _p, _r):
+		"""Recording the approval commits: what the cancel wrote before that would stay although it is refused."""
+		client = cc.from_settings.return_value
+		si, outstanding = self._unpaid_order()
+		self._start(client, si)
+		_approved(client, amount=outstanding, ref="REF-LATE-DO")
+		leg = frappe.get_doc({"doctype": "Distributor Order", "distributor": "RSR", "status": "Draft",
+			"source_doctype": "Sales Invoice", "source_name": si})
+		leg.flags.ignore_mandatory = leg.flags.ignore_links = True
+		leg.insert(ignore_permissions=True)
+		with self.assertRaisesRegex(frappe.ValidationError, "just recorded"):
+			self._change("desk", si)
+		self.assertEqual(frappe.db.get_value("Distributor Order", leg.name, "status"), "Draft")
+
 	def test_a_declined_charge_does_not_hold_the_order(self, cc, _p, _r):
 		client = cc.from_settings.return_value
 		si, _ = self._unpaid_order()

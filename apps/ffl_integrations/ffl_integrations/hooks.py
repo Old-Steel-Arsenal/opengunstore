@@ -540,9 +540,10 @@ doc_events = {
 			# is booked by whatever raised it.
 			"ffl_integrations.gunbroker.revenue.rebook_on_amended_submit",
 		],
-		"before_cancel": ["ffl_integrations.distributor.counter.guard_sales_invoice_cancel",
-			# A card charge still running would be approved on a cancelled invoice.
-			"ffl_integrations.payments.api.settle_before_cancel",
+		# First: a card charge still running would be approved on a cancelled invoice. Recording what it finds
+		# commits, so nothing of the cancel may be written yet (the guard withdraws draft distributor orders).
+		"before_cancel": ["ffl_integrations.payments.api.settle_before_cancel",
+			"ffl_integrations.distributor.counter.guard_sales_invoice_cancel",
 			# Its payment links go with it (they would block the cancel as linked documents).
 			"ffl_integrations.payments.pay_link.cancel_with_invoice"],
 		"on_cancel": [
