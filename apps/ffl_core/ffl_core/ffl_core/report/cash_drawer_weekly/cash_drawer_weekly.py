@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import frappe
 from frappe import _
-from frappe.utils import add_days, date_diff, flt, getdate
+from frappe.utils import add_days, date_diff, flt, formatdate, getdate
 
 from ffl_core import cash_drawer as cd
 
@@ -186,7 +186,7 @@ def execute(filters=None):
 		"note": _("Must be 0.00.")})
 	end_balance = cd.ledger_sum(company, account, to_date=to_date)
 	last = closes.get(str(to_date))
-	rows_out.append({"day": _("Books at the end of {0}").format(to_date), "row_kind": "check", "closing_gl": end_balance})
+	rows_out.append({"day": _("Books at the end of {0}").format(formatdate(to_date)), "row_kind": "check", "closing_gl": end_balance})
 	# A correction to the days before the first count that the next count has not booked yet: in every balance after
 	# the day it is dated, never in the drawer.
 	history = cd.history_change(company, account)
