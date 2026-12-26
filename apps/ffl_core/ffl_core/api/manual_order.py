@@ -381,6 +381,13 @@ def _create_order(payload, *, shipping_tax_inclusive: int | None = None,
 				title=_("Shipping Tax Setting Changed"))
 
 	destination_ffl = (str(payload.get("destination_ffl") or "")).strip() or None
+	# A dealer's order ships to the dealer's own license (biz_ffl, the one the page shows as the buyer).
+	biz_ffl = (str(payload.get("biz_ffl") or "")).strip()
+	if (_normalize_buyer_type(payload) == _BUYER_BUSINESS and biz_ffl and destination_ffl
+			and biz_ffl != destination_ffl):
+		frappe.throw(_(
+			"The order would ship to FFL {0}, but the buyer is FFL {1}. Pick the dealer's FFL again."
+		).format(destination_ffl, biz_ffl), title=_("Two Different FFLs"))
 	# A pickup's gun is ordered to the store and handed over here with a 4473
 	# (api/counter_pickup) — the one firearm order with no destination FFL.
 	if has_regulated and not pickup:
@@ -4325,7 +4332,7 @@ def quick_create_individual(payload) -> dict:
 	contact.first_name = name
 	contact.append("email_ids", {"email_id": email, "is_primary": 1})
 	if phone:
-		contact.append("phone_nos", {"phone": phone, "is_primary_phone": 1})
+		contact.append("phone_nos", {"phone": phone, "is_primary_mobile_no": 1})   # the one a Customer copies
 	contact.append("links", {"link_doctype": "Customer", "link_name": cust.name})
 	contact.flags.ignore_permissions = True
 	contact.insert()

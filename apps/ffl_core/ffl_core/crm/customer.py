@@ -180,13 +180,19 @@ def _create(values: dict, contact: str | None) -> str:
 
 def _keep_phone(contact: str, phone: str) -> None:
 	"""The deal's Contact takes the phone the new Customer was made with, so a lookup by phone through
-	the Contact still finds the customer. A phone it holds is left as it is, primary mobile too."""
+	the Contact still finds the customer. A primary mobile it has is left as it is; with none, this phone
+	becomes it (the Customer's phone is a copy of it)."""
 	if not phone:
 		return
 	doc = frappe.get_doc("Contact", contact)
-	if any(row.phone == phone for row in doc.phone_nos):
+	mobile = any(row.is_primary_mobile_no for row in doc.phone_nos)
+	held = next((row for row in doc.phone_nos if row.phone == phone), None)
+	if held and mobile:
 		return
-	doc.add_phone(phone, is_primary_mobile_no=0 if any(row.is_primary_mobile_no for row in doc.phone_nos) else 1)
+	if held:
+		held.is_primary_mobile_no = 1
+	else:
+		doc.add_phone(phone, is_primary_mobile_no=0 if mobile else 1)
 	doc.flags.ignore_permissions = True   # the caller holds the deal; ERPNext's Contact rights are not CRM's
 	doc.save()
 

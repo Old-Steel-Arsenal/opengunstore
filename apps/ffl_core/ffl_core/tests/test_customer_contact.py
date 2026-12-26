@@ -93,6 +93,16 @@ class CustomerEmailPhone(FrappeTestCase):
 		self.assertEqual(frappe.db.get_value("Contact", linked, "email_id"), email)
 		self.assertEqual(frappe.db.count("Dynamic Link", {"parenttype": "Contact", "link_name": doc.name}), 1)
 
+	def test_a_quickly_made_customer_keeps_the_phone(self):
+		from ffl_core.api.manual_order import quick_create_individual
+
+		name = quick_create_individual({"customer_name": f"_Test Quick {frappe.generate_hash(length=6)}",
+			"email_id": _email(), "phone": "5125550105"})["name"]
+		self.assertEqual(frappe.db.get_value("Customer", name, ["mobile_no", "ffl_phone"]), ("5125550105", "5125550105"))
+		frappe.get_doc("Contact", frappe.db.get_value("Customer", name, "customer_primary_contact")).save(ignore_permissions=True)
+		_save(name, customer_details="note")
+		self.assertEqual(frappe.db.get_value("Customer", name, ["mobile_no", "ffl_phone"]), ("5125550105", "5125550105"))
+
 	def test_a_legacy_phone_does_not_block_a_save(self):
 		doc = _customer(ffl_phone="5125550104")
 		legacy = "937-626-0217 ext 2 (work, after 5pm only)"   # older data the Phone check would refuse
