@@ -79,7 +79,8 @@ class TestTags(MarketingTestCase):
 		self.assertEqual(tags.of(email), many)
 
 	def test_tagging_1500_contacts(self):
-		emails = [_contact() for _ in range(BULK)]
+		emails = [address("tag") for _ in range(BULK)]   # rows only: tagging is what is timed
+		frappe.db.bulk_insert(CONTACT, ["name", "email", "status"], [(e, e, contacts.NOT_SUBSCRIBED) for e in emails])
 		slug = "bulk-" + frappe.generate_hash(length=6)
 		started = time.monotonic()
 		for email in emails:

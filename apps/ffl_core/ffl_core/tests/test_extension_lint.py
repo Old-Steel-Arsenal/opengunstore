@@ -15,6 +15,7 @@ import importlib.metadata
 import io
 import json
 import os
+import re
 import runpy
 import shutil
 import sys
@@ -43,6 +44,7 @@ class Fixture(unittest.TestCase):
 		self.root = self.tmp / "ext_hello"
 		shutil.copytree(EXT_HELLO, self.root, ignore=shutil.ignore_patterns("__pycache__"))
 		self.pkg = self.root / "ext_hello"
+		self.original = self.hooks()
 
 	def hooks(self) -> str:
 		return (self.pkg / "hooks.py").read_text()
@@ -164,8 +166,57 @@ class Hooks(Fixture):
 		self.assertTrue(any("/ext/ext_hello/" in m for m in msgs), msgs)
 		self.assertTrue(any("Sales Invoice" in m for m in msgs), msgs)
 
+	def test_hooks_py_holds_only_name_and_literal_value(self):
+		"""What Frappe reads from hooks.py is what the rules read: any other statement or value is an error."""
+		for text, message in (
+			('if True:\n\tauth_hooks = ["x"]\n', "may only hold"),
+			('try:\n\tauth_hooks = ["x"]\nexcept Exception:\n\tpass\n', "may only hold"),
+			('from ext_hello.more import auth_hooks\n', "may only hold"),
+			('auth_hooks, other = ["x"], 1\n', "may only hold"),
+			('globals()["auth_hooks"] = ["x"]\n', "may only hold"),
+			('def scheduler_events():\n\treturn 1\n', "may only hold"),
+			('doc_events |= {"Sales Invoice": {"on_submit": "x"}}\n', "may only hold"),
+			('doc_events = dict() | {"Sales Invoice": {"on_submit": "x"}}\n', "'doc_events' must be a literal value"),
+			('scheduler_events = dict(daily=["x"])\n', "'scheduler_events' must be a literal value"),
+		):
+			with self.subTest(text):
+				self.write_hooks(self.original + "\n" + text)
+				msgs = [f.message for f in self.lint().errors if f.rule == "hooks"]
+				self.assertTrue(any(message in m for m in msgs), msgs)
+
+	def test_plain_hooks_py_forms_are_fine(self):
+		self.write_hooks('"""Docstring."""\nfrom __future__ import annotations\n' + self.original
+			+ '\n_note = "a" + "b"\nafter_install: str = "ext_hello.hooks_impl.customer.after_insert"\nunused: str\nbefore_uninstall = None\n')
+		self.assertEqual([f.message for f in self.lint().errors], [])
+
+	def test_a_hooks_folder_beside_hooks_py_is_an_error(self):
+		(self.pkg / "hooks").mkdir()
+		(self.pkg / "hooks" / "__init__.py").write_text('auth_hooks = ["x"]\n')
+		self.assertTrue(any("hooks/ next to hooks.py" in f.message for f in self.lint().errors))
+
 
 class Permissions(Fixture):
+	def test_what_a_hook_is_handed_is_a_permission_without_being_declared(self):
+		self.assertEqual(self.lint().permissions, ["doc_events:Customer", "pos_ui"])
+		self.write_hooks(self.original + '\ngunshop_crm_mail_screen = ["ext_hello.api.greet.ping"]\ngunshop_card_processors = ["ext_hello.api.greet.ping"]\n')
+		r = self.lint()
+		self.assertEqual((r.ok, r.permissions), (True, ["doc_events:Customer", "pos_ui", "customer_mail", "card_payments"]))
+		self.assertFalse([h for names in L.HOOK_ACCESS.values() for h in names if h not in L.GUNSHOP_HOOKS])
+
+	def test_every_permission_has_words_on_the_extensions_page(self):
+		page = (REPO / "apps/ffl_core/ffl_core/ffl_core/page/extensions/extensions.js").read_text()
+		kinds = re.findall(r"[a-z_]{4,}", re.sub(r"\[[^]]*\]", "", L.PERMISSION_RE.pattern))
+		self.assertIn("woo_product_meta", kinds)
+		self.assertEqual([k for k in (*kinds, *L.HOOK_ACCESS) if f"\t\t\t{k}: __(" not in page], [])
+
+	def test_every_way_to_allow_a_guest_needs_public_endpoint(self):
+		for deco, guest in (("frappe.whitelist(allow_guest=True)", True), ("frappe.whitelist(allow_guest=1)", True), ("frappe.whitelist(True)", True),
+				("frappe.whitelist(**OPTIONS)", True), ("whitelist(allow_guest=True)", True), ("frappe.whitelist(allow_guest=False)", False), ("frappe.whitelist()", False)):
+			with self.subTest(deco):
+				(self.pkg / "api" / "ping.py").write_text(
+					f'import frappe\nfrom frappe import whitelist\nOPTIONS = {{"allow_guest": True}}\n\n@{deco}\ndef ping():\n\t"""Ping."""\n\tfrappe.only_for("System Manager")\n')
+				self.assertEqual(any("public_endpoint" in f.message for f in self.lint().errors), guest)
+
 	def test_undeclared_doc_event_scheduler_network_guest(self):
 		self.write_hooks(self.hooks().replace('"Customer": {', '"Sales Invoice": {"on_submit": "ext_hello.hooks_impl.customer.after_insert"}, "Customer": {')
 			+ '\nscheduler_events = {"daily": ["ext_hello.hooks_impl.customer.after_insert"]}\n')
@@ -193,8 +244,100 @@ class Security(Fixture):
 		for needle in ("import subprocess", "os.system", "eval()", "verify=False", "site_config.json"):
 			self.assertTrue(any(needle in m for m in msgs), (needle, msgs))
 
+	def security(self, source: str, level: str = "error") -> list[str]:
+		(self.pkg / "api" / "shell.py").write_text(source)
+		return [f.message for f in self.lint().findings if f.rule == "security" and f.level == level]
+
+	def test_a_forbidden_call_is_found_by_what_the_name_stands_for(self):
+		for source, call in (
+			('from os import system\nsystem("ls")\n', "os.system()"),
+			('from os import popen as p\np("ls")\n', "os.popen()"),
+			('import os as o\no.system("ls")\n', "os.system()"),
+			('import os\no = os\no.system("ls")\n', "os.system()"),
+			('import os\nrun = os.system\n', "os.system()"),
+			('from os import *\nsystem("ls")\n', "os.system()"),
+			('import os\ngetattr(os, "system")("ls")\n', "os.system()"),
+			('import os\nos.execvp("ls", ["ls"])\n', "os.execvp()"),
+			('import importlib\nimportlib.import_module("os").system("ls")\n', "os.system()"),
+			('import builtins\nbuiltins.exec("1")\n', "exec()"),
+			('from builtins import eval as e\ne("1")\n', "eval()"),
+			('from frappe.utils import execute_in_shell\nexecute_in_shell("ls")\n', "frappe.utils.execute_in_shell()"),
+			('import frappe\nfrappe.get_attr("os.system")("ls")\n', "os.system()"),
+			('import frappe\nfrappe.enqueue("subprocess.run", args=["ls"])\n', "subprocess.run()"),
+			('__import__("subprocess")\n', "import subprocess"),
+			('from importlib import import_module\nimport_module("subprocess")\n', "import subprocess"),
+		):
+			with self.subTest(source):
+				msgs = self.security(source)
+				self.assertTrue(any(m == f"{call} is not allowed" for m in msgs), msgs)
+
+	def test_names_that_only_look_forbidden_are_fine(self):
+		self.assertEqual(self.security(
+			'import os\nimport re\nimport frappe\n\n"""Never call os.system here."""\nPATH = os.path.join("a", "b")\nRX = re.compile("x")\n'
+			'def f(df, model):\n\tmodel.eval()\n\tdf.system("x")\n\treturn getattr(df, "system"), os.environ.get("X"), "no eval"\n'), [])
+
+	def test_an_import_by_a_computed_name_is_a_warning(self):
+		source = 'import importlib\ndef f(name):\n\treturn importlib.import_module(name)\n'
+		self.assertEqual(self.security(source), [])
+		self.assertTrue(any("computed name" in m for m in self.security(source, "warn")))
+
 
 class Gates(Fixture):
+	def gates(self, source: str) -> list[str]:
+		(self.pkg / "api" / "door.py").write_text("import frappe\nfrom frappe import _\n" + source)
+		return [f.message for f in self.lint().errors if f.rule == "gates"]
+
+	def endpoint(self, first: str, helper: str = "") -> list[str]:
+		return self.gates(f'{helper}\n@frappe.whitelist()\ndef door(name=None):\n\t"""Open."""\n\t{first}\n\treturn 1\n')
+
+	def test_first_statements_that_are_gates(self):
+		(self.pkg / "api" / "guard.py").write_text('import frappe\n\ndef check():\n\tfrappe.only_for("System Manager")\n')
+		(self.pkg / "api" / "relay.py").write_text('from ext_hello.api.guard import check\n')
+		own = 'def _mine():\n\tif frappe.session.user == "Guest":\n\t\tfrappe.throw(_("No"), frappe.PermissionError)\n\treturn "me"\n'
+		for first, helper in (
+			('frappe.only_for("System Manager")', ""),
+			('only_for("System Manager")', "from frappe import only_for\n"),
+			('require_enabled("ext_hello", roles=("Sales User",))', "from ffl_core.extensions import require_enabled\n"),
+			('frappe.has_permission("Customer", "write", throw=True)', ""),
+			('if not frappe.has_permission("Customer"):\n\t\tfrappe.throw(_("No"))', ""),
+			('if "Sales User" not in frappe.get_roles():\n\t\traise frappe.PermissionError', ""),
+			("user = _mine()", own),
+			("_mine()", own),
+			("check()", "from ext_hello.api.guard import check\n"),
+			("guard.check()", "from ext_hello.api import guard\n"),
+			("check()", "from .guard import check\n"),
+			("check()", "from ext_hello.api.relay import check\n"),
+		):
+			with self.subTest(first, helper=helper):
+				self.assertEqual(self.endpoint(first, helper), [])
+
+	def test_first_statements_that_only_look_like_gates(self):
+		for first, helper in (
+			('frappe.has_permission("Customer")', ""),
+			('frappe.has_permission("Customer", throw=False)', ""),
+			('frappe.get_roles()', ""),
+			('if not frappe.has_permission("Customer"):\n\t\tpass', ""),
+			('_gate()', "def _gate():\n\tpass\n"),
+			('note = "frappe.only_for("', ""),
+			('require_enabled("ext_hello")', "from ffl_core.extensions import require_enabled\n"),
+		):
+			with self.subTest(first):
+				self.assertTrue(any("endpoint is not gated: ext_hello.api.door.door" in m for m in self.endpoint(first, helper)))
+
+	def test_an_endpoint_is_a_decorated_function_at_module_level(self):
+		body = '():\n\t"""Open."""\n\tfrappe.only_for("System Manager")\n'
+		for source, message in (
+			("@frappe.whitelist()\nasync def door" + body, "endpoint door must be a plain function at module level"),
+			("if True:\n\t@frappe.whitelist()\n\tdef door():\n\t\treturn 1\n", "endpoint door must be a plain function at module level"),
+			("def door" + body + "door = frappe.whitelist()(door)\n", "frappe.whitelist may only be used as the decorator @frappe.whitelist()"),
+			("wl = frappe.whitelist\n@wl()\ndef door" + body, "frappe.whitelist may only be used as the decorator @frappe.whitelist()"),
+			("def door" + body + "frappe.whitelisted.add(door)\n", "frappe.whitelisted may only be used as the decorator @frappe.whitelist()"),
+		):
+			with self.subTest(source):
+				self.assertIn(message, self.gates(source))
+		self.assertTrue(any("not gated" in m for m in self.gates("from frappe import whitelist\n@whitelist()\ndef door():\n\treturn 1\n")))
+		self.assertEqual(self.gates("class Door:\n\t@frappe.whitelist()\n\tdef open(self):\n\t\treturn 1\n"), [])        # a DocType method: frappe checks the document
+
 	def test_ungated_endpoint_is_an_error_and_missing_docstring_a_warning(self):
 		(self.pkg / "api" / "open.py").write_text('import frappe\n\n@frappe.whitelist()\ndef open_door():\n\treturn 1\n')
 		r = self.lint()

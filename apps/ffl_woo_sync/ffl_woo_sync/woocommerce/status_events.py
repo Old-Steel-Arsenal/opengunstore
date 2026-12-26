@@ -29,7 +29,8 @@ Contract (storefront plugin ``DropshipStatusWebhook``):
 ``event_id`` is the DO name, status and ``modified`` stamp, so a retried job
 carries the same id and the shop can dedupe; a resend after a poll bumped
 ``modified`` gets a new id, and the shop then records it without a second note
-(it notes only a changed status or a new tracking number). The secret lives on the store's
+(it notes only a changed status or a new tracking number). ``hold_reason`` is
+always empty: what staff write there stays in the POS. The secret lives on the store's
 WooCommerce Settings (``outbound_webhook_secret``); blank means the feature is
 off, which is the state every existing site is in until an operator sets it.
 
@@ -124,7 +125,7 @@ def build_event(do, order) -> dict:
 		"site": str(order.get("site") or "retail"),
 		"distributor": str(do.get("distributor") or ""),
 		"status": status,
-		"hold_reason": str(do.get("hold_reason") or ""),
+		"hold_reason": "",  # part of the contract, always empty: Hold / Cancel Reason is a staff note and stays in the POS
 		"web_ref": str(do.get("web_ref") or ""),
 		# The DO's own clock, so the shop can refuse an older event that lands
 		# after a newer one (a retried Placed after Complete), plus when the

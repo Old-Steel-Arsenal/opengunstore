@@ -39,8 +39,9 @@ def _deal_of(contact: str, owner: str | None = None, status: str = "New") -> str
 
 
 class TestOnePlace(TeamMailCase):
-	def setUp(self):
-		super().setUp()
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
 		user(OWNER, "Sales User")
 		setup.ensure_done_status()
 
@@ -142,10 +143,14 @@ class TestProspectWritesAgain(TeamMailCase):
 
 
 class TestClose(TeamMailCase):
-	def setUp(self):
-		super().setUp()
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
 		user(OWNER, "Sales User")
 		setup.ensure_done_status()
+
+	def setUp(self):
+		super().setUp()
 		self.deal = _deal_of(_customer_contact("close-me@example.org"), owner=OWNER, status="Talking")
 
 	def test_close_makes_it_done_and_takes_it_off_my_tasks(self):
@@ -232,9 +237,13 @@ class TestClose(TeamMailCase):
 
 
 class TestUnclaimed(TeamMailCase):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		user(JACK, "Sales User")
+
 	def setUp(self):
 		super().setUp()
-		user(JACK, "Sales User")
 		self.old = _deal_of(_customer_contact("waited-long@example.org"))
 		self.new = _deal_of(_customer_contact("just-wrote@example.org"))
 		frappe.db.set_value("CRM Deal", self.old, {"communication_status": "Open",

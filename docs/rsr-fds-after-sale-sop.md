@@ -37,7 +37,8 @@ Three facts force a human into the loop:
 The gun is at the receiving FFL and cannot be released to the buyer.
 
 1. **Record it** on the Distributor Order: set **Hold / Cancel Reason** to
-   `4473 denied at <dealer>`, and note the date and who you spoke to.
+   `4473 denied at <dealer>`, and note the date and who you spoke to. The web
+   store gets the order's status, never this text.
 2. **Refund the customer** — the revenue side is safe to reverse because there
    is no disposition behind it. **Never** add a −1 firearm line; that corrupts
    Sales Report quantities.

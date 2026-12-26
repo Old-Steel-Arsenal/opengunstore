@@ -80,11 +80,11 @@ class DigestCase(CRMTestCase):
 		super().setUpClass()
 		for u in (OWNER_A, OWNER_B):
 			user(u, "Sales User")
+		_settings(crm_daily_digest=1, crm_digest_recipients="")
 
 	def setUp(self):
 		super().setUp()
 		_outgoing()
-		_settings(crm_daily_digest=1, crm_digest_recipients="")
 
 	def tearDown(self):
 		frappe.local.outgoing_email_account = {}

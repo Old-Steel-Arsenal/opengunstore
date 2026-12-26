@@ -54,8 +54,9 @@ def _leads(email: str) -> list[str]:
 
 
 class TestIncomingMail(CRMTestCase):
-	def setUp(self):
-		super().setUp()
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
 		_inbox()
 		_settings(blocked_sender_domains="spam.test\n@Bulk.Test", own_domains="store.test",
 			team_addresses=[{"address": TEAM, "address_type": "Group"}], primary_team_address="")

@@ -23,8 +23,9 @@ from ffl_core.tests.test_receive_goods import ReceiveGoodsFixtures, _ensure_item
 
 
 class WantCase(CRMTestCase):
-	def setUp(self):
-		super().setUp()
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
 		user(OWNER, "Sales User")
 
 	def _want(self, **fields):

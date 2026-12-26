@@ -12,6 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import parallel_tests as pt  # noqa: E402
 import parallel_worker as pw  # noqa: E402
+import upgrade_seed as seed  # noqa: E402
 
 
 class Discover(unittest.TestCase):
@@ -65,9 +66,58 @@ class Planning(unittest.TestCase):
 		self.assertEqual(sorted(m for g in groups for m in g), ["m1", "m2", "m3", "m4", "m5"])
 		self.assertTrue(all(g == sorted(g) for g in groups))
 
+	def test_a_short_run_does_not_clone_sites_it_cannot_fill(self):
+		self.assertEqual(pt.workers_worth({"a": 5, "b": 3}, 6), 1)
+		self.assertEqual(pt.workers_worth({"a": 30, "b": 35}, 6), 3)
+		self.assertEqual(pt.workers_worth({"a": 3000}, 6), 6)
+		self.assertEqual(pt.workers_worth({}, 6), 1)
+
 	def test_more_workers_than_modules_drops_empty_groups(self):
 		groups, _ = pt.partition({"only": 5}, 4)
 		self.assertEqual(groups, [["only"]])
+
+
+class History(unittest.TestCase):
+	def test_own_measurements_win_and_the_committed_ones_fill_the_gaps(self):
+		"""A CI cache can be evicted, or hold one shard's modules only: the split must not fall back to test counts."""
+		from unittest import mock
+		with tempfile.TemporaryDirectory() as tmp:
+			base, own = Path(tmp, "base.json"), Path(tmp, "own.json")
+			base.write_text('{"a": 100, "b": 5}')
+			own.write_text('{"a": 40}')
+			with mock.patch.object(pt, "BASE_TIMINGS", base):
+				self.assertEqual(pt.history(str(own)), {"a": 40, "b": 5})
+				self.assertEqual(pt.history(str(Path(tmp, "evicted.json"))), {"a": 100, "b": 5})
+				self.assertEqual(pt.history(""), {"a": 100, "b": 5})
+
+	def test_the_committed_history_covers_nearly_every_module(self):
+		"""Refresh scripts/ci/test_timings.json from the "module seconds" of a full run when this fails."""
+		apps = Path(__file__).resolve().parents[2] / "apps"
+		modules = pt.discover(apps, ["ffl_core", "ffl_integrations", "ffl_woo_sync"])
+		known = pt.read_json(pt.BASE_TIMINGS, {})
+		self.assertGreater(len([m for m in modules if m in known]) / len(modules), 0.8)
+
+
+class UpgradeSeed(unittest.TestCase):
+	"""upgrade_seed.py: which modules fill the old site, and when that counts as nothing."""
+
+	def test_comments_and_modules_the_old_release_lacks_are_left_out(self):
+		listed = seed.listed("# why\na.tests.test_x   # returns\n\na.tests.test_new\n")
+		self.assertEqual(listed, ["a.tests.test_x", "a.tests.test_new"])
+		with tempfile.TemporaryDirectory() as apps:
+			old = Path(apps, "a", "a", "tests", "test_x.py")
+			old.parent.mkdir(parents=True)
+			old.write_text("")
+			self.assertEqual(seed.in_release(listed, apps), ["a.tests.test_x"])
+
+	def test_a_document_type_that_got_no_row_is_named(self):
+		before, after = {"tabSale": 0, "tabGun": 4}, {"tabSale": 2, "tabGun": 4}
+		self.assertEqual(seed.missing(before, after, ("Sale", "Gun", "Return")), ["Gun", "Return"])
+
+	def test_the_list_names_modules_of_this_tree(self):
+		apps = Path(__file__).resolve().parents[2] / "apps"
+		listed = seed.listed(seed.LIST.read_text())
+		self.assertEqual([m for m in listed if m not in pt.discover(apps, ["ffl_core", "ffl_integrations", "ffl_woo_sync"])], [])
 
 
 class Shards(unittest.TestCase):
