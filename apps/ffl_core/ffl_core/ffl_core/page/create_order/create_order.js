@@ -1670,24 +1670,22 @@ class CreateOrderApp {
 	_onBizFflChange() {
 		const ffl = this.fields.biz_ffl.get_value();
 		this.$body.find('#biz-ffl-card').empty();
-		if (!ffl) {
-			// FFL cleared — no business customer / destination, and the ship-to is
-			// no longer governed by an FFL, so reset that state and unlock it.
-			this.destinationFfl = null;
-			this._businessCustomer = null;
-			this._clearTaxExempt();
-			this._syncDestSection();
-			this._updateTotals();
-			this._reflectReadiness();
-			return;
-		}
+		// Nothing of the FFL picked before stays on the order: no buyer, destination or
+		// exemption until this one is looked up, and none if the lookup fails.
+		this.destinationFfl = null;
+		this._businessCustomer = null;
+		this._clearTaxExempt();
+		this._syncDestSection();
+		this._updateTotals();
+		this._reflectReadiness();
+		if (!ffl) return;
 		// Business buyer IS the FFL — resolve/create the dealer Customer and set
 		// the destination to their own license.
 		frappe.call({
 			method: 'ffl_core.api.atf_link.create_party_from_atf',
 			args: { record: ffl, party_type: 'Customer' },
 			callback: (r) => {
-				if (r.message?.name) {
+				if (r.message?.name && this.fields.biz_ffl.get_value() === ffl) {
 					this._businessCustomer = r.message.name;
 					this.destinationFfl = ffl;
 					this._renderFflCard('#biz-ffl-card', ffl);
@@ -1905,6 +1903,7 @@ class CreateOrderApp {
 	_renderFflCard(sel, ffl) {
 		frappe.db.get_value('ATF FFL Record', ffl,
 			['licensee_name', 'street', 'street2', 'city', 'state', 'zip', 'phone', 'expiry_date']).then((r) => {
+			if (this.destinationFfl !== ffl) return;
 			const m = r.message || {};
 			const expired = !m.expiry_date || frappe.datetime.get_diff(m.expiry_date, frappe.datetime.now_date()) < 0;
 			const badge = expired
@@ -1923,6 +1922,7 @@ class CreateOrderApp {
 	_applyFflToShipTo(ffl) {
 		frappe.db.get_value('ATF FFL Record', ffl,
 			['licensee_name', 'street', 'street2', 'city', 'state', 'zip', 'phone']).then((r) => {
+			if (this.destinationFfl !== ffl) return;
 			const m = r.message || {};
 			this.fields.recipient_name.set_value(m.licensee_name || ffl);
 			if (m.phone) this.fields.recipient_phone.set_value(m.phone);
@@ -2478,6 +2478,7 @@ class CreateOrderApp {
 			? !!this._businessCustomer
 			: !!this.fields.customer.get_value();
 		if (!buyerOk) missing.push(__('Buyer'));
+		if (this.buyerType === 'business' && this._taxAsked) missing.push(__('The buyer\'s tax status'));
 		// Recommended, not required: no email just means no receipt is sent.
 		this.fields.email.set_description(this.fields.email.get_value() ? '' : __(
 			'Without an email no receipt is sent.'));
@@ -3157,10 +3158,14 @@ class CreateOrderApp {
 		const cust = this._businessCustomer;
 		this.$body.find('#biz-tax').toggle(!!cust);
 		if (!cust) { this._clearTaxExempt(); return; }
+		// create_order saves the exemption on the buyer's record, so the order waits for the answer.
+		const asked = this._taxAsked = {};
 		frappe.call({
 			method: 'ffl_core.api.manual_order.get_customer_tax_status',
 			args: { customer: cust },
 			callback: (r) => {
+				if (this._taxAsked !== asked) return;
+				this._taxAsked = null;
 				const m = r.message || {};
 				this._taxExempt = !!m.is_tax_exempt;
 				this._taxCert = m.certificate || null;
@@ -3217,6 +3222,7 @@ class CreateOrderApp {
 
 	// Reset the tax-exempt preview state + UI (no DB write — that's create_order).
 	_clearTaxExempt() {
+		this._taxAsked = null;
 		this._taxCert = null;
 		this._revertExemptCheckbox();
 		this.$body.find('#biz-tax').hide();

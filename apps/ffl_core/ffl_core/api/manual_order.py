@@ -311,6 +311,13 @@ def create_order(payload) -> dict:
 	    Sales User / Sales Manager / Stock Manager / System Manager.
 	"""
 	frappe.only_for(_ROLES)
+	payload = _coerce_payload(payload)
+	# A dealer's order ships to the dealer's own license (biz_ffl, the one the page shows as the buyer).
+	biz_ffl, destination = ((str(payload.get(k) or "")).strip() for k in ("biz_ffl", "destination_ffl"))
+	if _normalize_buyer_type(payload) == _BUYER_BUSINESS and biz_ffl and destination and biz_ffl != destination:
+		frappe.throw(_(
+			"The order would ship to FFL {0}, but the buyer is FFL {1}. Pick the dealer's FFL again."
+		).format(destination, biz_ffl), title=_("Two Different FFLs"))
 	return _create_order(payload)
 
 
@@ -381,13 +388,6 @@ def _create_order(payload, *, shipping_tax_inclusive: int | None = None,
 				title=_("Shipping Tax Setting Changed"))
 
 	destination_ffl = (str(payload.get("destination_ffl") or "")).strip() or None
-	# A dealer's order ships to the dealer's own license (biz_ffl, the one the page shows as the buyer).
-	biz_ffl = (str(payload.get("biz_ffl") or "")).strip()
-	if (_normalize_buyer_type(payload) == _BUYER_BUSINESS and biz_ffl and destination_ffl
-			and biz_ffl != destination_ffl):
-		frappe.throw(_(
-			"The order would ship to FFL {0}, but the buyer is FFL {1}. Pick the dealer's FFL again."
-		).format(destination_ffl, biz_ffl), title=_("Two Different FFLs"))
 	# A pickup's gun is ordered to the store and handed over here with a 4473
 	# (api/counter_pickup) — the one firearm order with no destination FFL.
 	if has_regulated and not pickup:

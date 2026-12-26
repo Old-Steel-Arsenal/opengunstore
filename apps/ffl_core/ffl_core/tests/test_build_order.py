@@ -268,6 +268,23 @@ class BuildOrderFixtures(BuildOrderMixin, FrappeTestCase):
 		self.assertNotEqual(
 			frappe.db.get_value("Serial No", serial, "status"), "Active")
 
+	def test_a_dealers_order_names_the_same_ffl_as_buyer_and_destination(self):
+		"""A business buyer ships to its own license: a page that shows one dealer and sends another's
+		destination is refused before anything is booked."""
+		from ffl_core.api.manual_order import create_order
+		serial = self._stocked_serial("BO-BIZFFL-1")
+		payload = {
+			"buyer_type": "business", "customer": DEALER, "biz_ffl": DEALER_FFL,
+			"destination_ffl": DEST_FFL, "dispose_now": 0, "payment_received": 0,
+			"pos_profile": frappe.db.get_value("POS Profile", {"company": self.company, "disabled": 0}, "name"),
+			"items": [{"item_code": "BO-GUN", "qty": 1, "rate": 700, "serials": [serial]}],
+		}
+		with self.assertRaises(frappe.ValidationError) as cm:
+			create_order(payload)
+		self.assertIn("Pick the dealer's FFL again", str(cm.exception))
+		self.assertFalse(frappe.db.exists("Sales Invoice Item", {"serial_no": serial}))
+		self.assertTrue(create_order({**payload, "destination_ffl": DEALER_FFL})["ok"])
+
 	def test_create_order_cross_company_profile_clear_error(self):
 		"""A POS Profile whose company differs from where the gun is stocked fails
 		with an actionable message, not a raw ERPNext warehouse-company crash."""

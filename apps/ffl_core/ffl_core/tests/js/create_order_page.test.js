@@ -128,3 +128,87 @@ test('an item scanned while the order is being booked is refused out loud, not l
 	assert.strictEqual(p.desk.count(/find_serial_for_order|quote$/), 0);
 	assert.strictEqual(p.desk.messages.filter((m) => /being booked/.test(m)).length, 3);
 });
+
+const DEALER = /create_party_from_atf$/;
+const TAX = /get_customer_tax_status$/;
+const gun = { ...line('GUN'), is_firearm: true, serial: 'SN1' };
+
+async function dealerOrder() {
+	const p = await open();
+	p.app.buyerType = 'business';
+	p.app._addLine({ ...gun });
+	return Object.assign(p, {
+		// The dealer's Customer and tax status, answered.
+		async dealer(ffl, name, tax = {}) {
+			await p.set('biz_ffl', ffl);
+			await p.desk.take(DEALER).reply({ name });
+			await p.desk.take(TAX).reply(tax);
+		},
+		order: () => { const o = p.app._collectPayload(); return [o.biz_ffl, o.customer || null, o.destination_ffl]; },
+	});
+}
+
+test('another dealer picked: the order waits for that dealer, and a failed lookup leaves no buyer', async () => {
+	const p = await dealerOrder();
+	await p.dealer('FFL-A', 'Dealer A');
+	assert.strictEqual(p.ready(), true);
+	assert.deepStrictEqual(p.order(), ['FFL-A', 'Dealer A', 'FFL-A']);
+
+	await p.set('biz_ffl', 'FFL-B');
+	assert.strictEqual(p.ready(), false);
+	assert.match(p.readiness(), /Buyer/);
+	assert.deepStrictEqual(p.order(), ['FFL-B', null, null]);
+	await p.desk.take(DEALER).fail();
+	assert.strictEqual(p.ready(), false);
+	assert.deepStrictEqual(p.order(), ['FFL-B', null, null]);
+});
+
+test('the slower answer for the dealer picked first is ignored', async () => {
+	const p = await dealerOrder();
+	await p.set('biz_ffl', 'FFL-A');
+	const slow = p.desk.take(DEALER);
+	await p.dealer('FFL-B', 'Dealer B');
+	await slow.reply({ name: 'Dealer A' });
+	assert.deepStrictEqual(p.order(), ['FFL-B', 'Dealer B', 'FFL-B']);
+	assert.strictEqual(p.ready(), true);
+});
+
+test('one dealer\'s tax exemption never goes on the next one\'s order', async () => {
+	const p = await dealerOrder();
+	await p.dealer('FFL-A', 'Dealer A', { is_tax_exempt: 1, certificate: '/private/files/a.pdf' });
+	assert.strictEqual(p.app._collectPayload().tax_exempt, 1);
+
+	await p.set('biz_ffl', 'FFL-B');
+	await p.desk.take(DEALER).reply({ name: 'Dealer B' });
+	const payload = p.app._collectPayload();
+	assert.deepStrictEqual([payload.customer, payload.tax_exempt, payload.tax_certificate], ['Dealer B', 0, undefined]);
+	assert.strictEqual(p.ready(), false, 'sent now, the order would take the exemption off Dealer B\'s record');
+	assert.match(p.readiness(), /tax status/);
+	await p.desk.take(TAX).reply({ is_tax_exempt: 1, certificate: '/private/files/b.pdf' });
+	assert.strictEqual(p.ready(), true);
+	assert.strictEqual(p.app._collectPayload().tax_certificate, '/private/files/b.pdf');
+});
+
+test('a tax status asked for a dealer who is no longer the buyer is ignored', async () => {
+	const p = await dealerOrder();
+	await p.set('biz_ffl', 'FFL-A');
+	await p.desk.take(DEALER).reply({ name: 'Dealer A' });
+	const slow = p.desk.take(TAX);
+	await p.dealer('FFL-B', 'Dealer B');
+	await slow.reply({ is_tax_exempt: 1, certificate: '/private/files/a.pdf' });
+	assert.strictEqual(p.app._collectPayload().tax_exempt, 0);
+	assert.strictEqual(p.ready(), true);
+});
+
+test('the ship-to and the card on screen are those of the FFL chosen last', async () => {
+	const p = await dealerOrder();
+	await p.dealer('FFL-A', 'Dealer A');
+	const addresses = p.desk.pending.splice(0).filter((c) => c.args.name === 'FFL-A');
+	assert.strictEqual(addresses.length, 2);
+	await p.dealer('FFL-B', 'Dealer B');
+	for (const c of p.desk.pending.splice(0)) await c.reply({ licensee_name: 'B Guns', state: 'NV' });
+	for (const c of addresses) await c.reply({ licensee_name: 'A Guns', state: 'TX' });
+	assert.strictEqual(p.app.fields.ship_state.get_value(), 'NV');
+	assert.strictEqual(p.app.fields.recipient_name.get_value(), 'B Guns');
+	assert.match(p.app.$body.find('#biz-ffl-card').html(), /B Guns/);
+});
