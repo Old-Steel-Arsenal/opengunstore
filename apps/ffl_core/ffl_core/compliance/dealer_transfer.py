@@ -230,6 +230,8 @@ def create_dealer_dispositions(doc, method: str | None = None) -> None:
 	while it's still on the shelf."""
 	from ffl_core.compliance.channel_invoice import is_fulfilled_elsewhere
 
+	if int(getattr(doc, "is_return", 0) or 0):
+		return  # the gun comes back; cancelling the sale's own disposition undoes the book entry
 	if is_fulfilled_elsewhere(doc):
 		# The gun's bound-book exit was booked on the record that fulfilled
 		# it — a channel order, or an extension's own document (an outbound

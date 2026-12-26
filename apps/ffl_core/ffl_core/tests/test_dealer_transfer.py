@@ -308,6 +308,46 @@ class DealerShipmentBooks(DealerTransferFixtures):
 		self.assertEqual(
 			frappe.db.get_value("FFL Disposition", disp.name, "docstatus"), 2)
 
+	def _back_on_the_shelf(self, serial: str, sale_disposition: str) -> None:
+		"""The gun is in stock and only the sale's own disposition is on the book; cancelling
+		that one (what Return in Transit tells the manager to do next) leaves it in stock."""
+		self.assertEqual(frappe.get_all("FFL Disposition",
+			filters={"serial": serial, "docstatus": 1}, pluck="name"), [sale_disposition])
+		self.assertEqual(frappe.db.get_value("Serial No", serial, "status"), "Active")
+		disp = frappe.get_doc("FFL Disposition", sale_disposition)
+		disp.flags.ignore_permissions = True
+		disp.cancel()
+		self.assertEqual(frappe.db.get_value("Serial No", serial, "status"), "Active")
+
+	def test_a_credit_note_does_not_ship_the_gun_again(self):
+		from erpnext.accounts.doctype.sales_invoice.sales_invoice import make_sales_return
+		serial = self._stocked_serial("DLT-S6")
+		si = self._ship(serial)
+		back = make_sales_return(si.name)
+		back.flags.ignore_permissions = True
+		back.insert()
+		self.assertEqual(back.update_stock, 1)
+		back.submit()
+		self._back_on_the_shelf(serial, self._disposition(si.name).name)
+
+	def test_a_delivery_note_return_does_not_ship_the_gun_again(self):
+		from erpnext.stock.doctype.delivery_note.delivery_note import make_sales_return
+		serial = self._stocked_serial("DLT-S7")
+		dn = frappe.get_doc({"doctype": "Delivery Note", "company": self.company, "customer": DEALER,
+			"items": [{"item_code": "DLT-GUN", "qty": 1, "rate": 900, "serial_no": serial,
+				"use_serial_batch_fields": 1, "warehouse": frappe.db.get_value("Serial No", serial, "warehouse")}]})
+		dn.set_missing_values()
+		dn.flags.ignore_permissions = True
+		dn.insert()
+		dn.submit()
+		disp = frappe.db.get_value("FFL Disposition", {"delivery_note": dn.name, "docstatus": 1}, "name")
+		self.assertTrue(disp)
+		back = make_sales_return(dn.name)
+		back.flags.ignore_permissions = True
+		back.insert()
+		back.submit()
+		self._back_on_the_shelf(serial, disp)
+
 
 from ffl_core.tests.test_gunsmith_work_order import COMPANY, PROFILE, _customer, _pay  # noqa: E402
 from ffl_core.tests.test_gunsmith_work_order import _Base as _CounterBase  # noqa: E402
@@ -371,6 +411,18 @@ class DealerAtTheRegister(DealerTransferFixtures, _CounterBase):
 		back.flags.ignore_permissions = True
 		back.insert()
 		self.assertEqual(_pay(back.name).docstatus, 1)
+
+	def test_a_merged_return_does_not_ship_the_gun_again(self):
+		from erpnext.accounts.doctype.pos_invoice.pos_invoice import make_sales_return
+		from ffl_core.api.pos_consolidate import _consolidate_once
+		sale = _pay(self._ticket("DLT-POS-6"))
+		self.assertTrue(_consolidate_once(sale.name)["consolidated"])
+		back = make_sales_return(sale.name)
+		back.flags.ignore_permissions = True
+		back.insert()
+		self.assertTrue(_consolidate_once(_pay(back.name).name)["consolidated"])
+		self.assertEqual(frappe.db.count("FFL Disposition", {"serial": "DLT-POS-6", "docstatus": 1}), 1)
+		self.assertEqual(frappe.db.get_value("Serial No", "DLT-POS-6", "status"), "Active")
 
 
 if __name__ == "__main__":
