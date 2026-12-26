@@ -350,6 +350,33 @@ class TerminalPaymentTest(BuildOrderMixin, FrappeTestCase):
 		# Settled: the balance can be charged now.
 		self.assertEqual(self._start(client, si, iid="PI-TP-2")["instruction_id"], "PI-TP-2")
 
+	def test_a_charge_recorded_by_hand_under_its_approval_code_is_not_booked_twice(self, cc, _p, _r):
+		"""Record Payment asks for the approval code, so that is what the back office types."""
+		client = cc.from_settings.return_value
+		si, outstanding, _ref = self._unbooked_charge(client, amount=40)
+		by_hand = manual_order.record_payment(si, api.MODE_OF_PAYMENT_NAME, amount=40,
+			transaction_number="OK1")["payment_entry"]
+		res = api.charge_sales_invoice(si)
+		client.create_payment_instruction.assert_not_called()
+		self.assertEqual((res["already"], res["payment_entry"]), (True, by_hand))
+		self.assertAlmostEqual(flt(frappe.db.get_value(
+			"Sales Invoice", si, "outstanding_amount")), outstanding - 40, places=2)
+
+	def test_another_payment_with_the_same_approval_code_is_not_taken_for_the_charge(self, cc, _p, _r):
+		"""Approval codes are short and repeat: another order's, another card charge's or a check's is not it."""
+		client = cc.from_settings.return_value
+		si, outstanding, ref = self._unbooked_charge(client, amount=40)
+		self._start(client, si, amount=None)          # books the charge
+		first = self._records(si)[0].payment_entry
+		self.assertEqual(frappe.db.get_value("Payment Entry", first, "reference_no"), ref)
+		frappe.db.set_value("Payment Entry", first, "reference_no", "OK1")    # a charge with no gateway reference
+		other, _owed = self._unpaid_order()
+		manual_order.record_payment(other, api.MODE_OF_PAYMENT_NAME, amount=20, transaction_number="OK1")
+		manual_order.record_payment(si, manual_order.CHECK_MONEY_ORDER, amount=10, transaction_number="OK1")
+		row = frappe._dict(name="new", sales_invoice=si, unique_reference="REF-NONE", approval_code="OK1")
+		self.assertFalse(api.entry_by_hand(row, frappe.db.get_value("Sales Invoice", si, "customer")))
+		self.assertFalse(api.entry_by_hand(frappe._dict(row, approval_code=None), None))
+
 	def test_an_unbooked_charge_on_a_paid_invoice_is_named_not_booked(self, cc, _p, _r):
 		client = cc.from_settings.return_value
 		si, _outstanding, ref = self._unbooked_charge(client)

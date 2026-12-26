@@ -1286,10 +1286,19 @@ def _record_unbooked_charge(sales_invoice: str) -> dict | None:
 
 def entry_by_hand(row, customer: str) -> str | None:
     """The entry the back office recorded for a capture whose booking failed (the failure alert asks for it):
-    that entry is this money."""
-    return row.unique_reference and frappe.db.get_value("Payment Entry", {"docstatus": 1,
+    that entry is this money. Record Payment asks for the approval code. Those repeat, so under one it has to
+    be a card payment on this very invoice that no other charge booked."""
+    found = row.unique_reference and frappe.db.get_value("Payment Entry", {"docstatus": 1,
         "payment_type": "Receive", "party_type": "Customer", "party": customer,
         "reference_no": row.unique_reference}, "name")
+    if found or not row.approval_code:
+        return found
+    return next(iter(frappe.db.sql("""select pe.name from `tabPayment Entry` pe
+        join `tabPayment Entry Reference` ref on ref.parent = pe.name and ref.reference_doctype = 'Sales Invoice'
+            and ref.reference_name = %s
+        where pe.docstatus = 1 and pe.payment_type = 'Receive' and pe.mode_of_payment = %s and pe.reference_no = %s
+            and not exists (select 1 from `tabCard Terminal Payment` t where t.payment_entry = pe.name)""",
+        (row.sales_invoice, MODE_OF_PAYMENT_NAME, row.approval_code), pluck=True)), None)
 
 
 def _book_or_adopt(row) -> None:
