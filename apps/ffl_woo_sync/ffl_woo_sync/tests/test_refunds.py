@@ -1257,13 +1257,6 @@ class RefundOfAGunTheDistributorShipped(_RefundFlow):
 	"""The distributor's serial is recorded on the order (ffl_integrations.distributor.tasks) but not on the
 	invoice: the gun was never in our book. A refund of its line still lands on its row."""
 
-	def setUp(self):
-		super().setUp()
-		# The counter's drop-ship guard would quote the gun from a distributor's catalog on submit.
-		guard = patch("ffl_integrations.distributor.counter.guard_sales_invoice_submit")
-		guard.start()
-		self.addCleanup(guard.stop)
-
 	def _order(self) -> tuple[dict, str]:
 		from ffl_woo_sync.woocommerce import mapping
 
@@ -1304,6 +1297,16 @@ class RefundOfAGunTheDistributorShipped(_RefundFlow):
 		self.assertEqual(result["status"], "adjusted", result)
 		self.assertEqual(self._sold(frappe.get_doc("Sales Invoice", result["sales_invoice"])),
 			([(self.acc, 1, "")], 0, 60))
+
+	def test_the_invoice_orders_nothing_from_the_distributor(self):
+		from ffl_woo_sync.woocommerce import mapping
+
+		body = self._body([(self.acc, 1, 60, 0)])
+		with patch.object(mapping, "dropship_source", return_value={"distributor": "RSR", "fulfillment_mode": "Direct"}):
+			self._send(body)
+		out, si = self._complete(body)
+		self.assertEqual((out["status"], si.docstatus, si.items[0].delivered_by_supplier), ("created", 1, 1))
+		self.assertFalse(frappe.db.exists("Distributor Order", {"source_name": si.name}))
 
 
 def _tax_lines(sales, excise, **shipping) -> list[dict]:

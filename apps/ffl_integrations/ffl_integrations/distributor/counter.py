@@ -427,6 +427,9 @@ def guard_sales_invoice_submit(doc, method=None) -> None:
 	# side. The order belongs to the live invoice FAMILY, whatever lines survive.
 	# On an ordinary (non-amended) invoice this is a no-op.
 	carry_forward_amended_orders(doc)
+	# A web order's distributor order hangs on the order itself, and its own routing places it.
+	if getattr(doc, "woo_online_order", None):
+		return
 
 	from ffl_integrations.distributor import lanes
 
