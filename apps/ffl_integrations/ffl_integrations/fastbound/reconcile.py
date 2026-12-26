@@ -310,9 +310,10 @@ def match_serial_to_fastbound(serial: str) -> dict:
 def scan_in_stock_fb_diffs() -> dict:
 	"""Kick off a background POS-vs-FastBound diff scan of in-stock firearms.
 
-	Scans every in-stock firearm with a fastbound_item_id. The result
-	(which guns differ) is pushed via realtime (event 'fb_diff_scan_done')
-	+ a Notification Log when the job finishes.
+	Scans every in-stock firearm with a fastbound_item_id. The result (which
+	guns differ, are gone or disposed in FastBound, and how many got an answer)
+	is pushed via realtime (event 'fb_diff_scan_done') + a Notification Log
+	when the job finishes.
 
 	Returns:
 	    {"ok": True, "started": True} — the scan itself is asynchronous.
@@ -325,30 +326,68 @@ def scan_in_stock_fb_diffs() -> dict:
 	return {"ok": True, "started": True}
 
 
+# This many guns in a row without an answer end the scan. Each has used up the
+# client's own retries, so FastBound is down or throttling and the rest would fail too.
+_SCAN_GIVE_UP_AFTER = 5
+
+
 def _run_scan_in_stock_fb_diffs(user: str) -> None:
-	serials = frappe.get_all(
+	"""Compare every in-stock gun linked to FastBound with its item there and tell
+	`user`. `issues` names each gun a person should look at and why; `checked` counts
+	the guns FastBound answered for, so an unfinished scan is never read as a match."""
+	from ffl_core.warehouses import consignment_warehouse_names, is_consigned_out
+
+	guns = frappe.get_all(
 		"Serial No",
 		filters={"status": "Active", "fastbound_item_id": ["is", "set"]},
-		pluck="name",
+		fields=["name", "warehouse", "consigned_out"],
 	)
-	divergent = []
-	for s in serials:
+	at_dealers = consignment_warehouse_names()
+	divergent, issues, errors = [], [], []
+	checked = unanswered = 0
+	for gun in guns:
 		try:
-			res = compute_serial_fb_diff(s)
-		except Exception:
-			frappe.log_error(title=f"FB diff scan failed for {s}", message=frappe.get_traceback())
+			res = compute_serial_fb_diff(gun.name)
+		except Exception as exc:
+			errors.append(f"{gun.name}: {exc}")
+			unanswered += 1
+			if unanswered >= _SCAN_GIVE_UP_AFTER or getattr(exc, "status_code", None) in (401, 403):
+				break
 			continue
-		if res.get("status") == "ok" and not res.get("in_sync"):
-			divergent.append({"serial": s, "fields": [d["field"] for d in res["diffs"]]})
-	frappe.publish_realtime(
-		"fb_diff_scan_done", {"divergent": divergent}, user=user,
-	)
-	if divergent:
+		if res["status"] == "not_configured":
+			errors.append(_("FastBound is switched off or not set up."))
+			break
+		checked += 1
+		unanswered = 0
+		notes = []
+		if res["status"] == "fb_missing":
+			notes.append(_("no longer in FastBound"))
+		elif res["status"] == "fb_disposed":
+			# Disposed there and in stock here is right for a gun out on consignment.
+			if not is_consigned_out(consigned_out=gun.consigned_out, warehouse=gun.warehouse, names=at_dealers):
+				notes.append(_("disposed in FastBound"))
+		elif res["status"] == "ok":
+			if not res["in_sync"]:
+				divergent.append({"serial": gun.name, "fields": [d["field"] for d in res["diffs"]]})
+				notes += divergent[-1]["fields"]
+			if res["serial_diff"]:
+				notes.append(_("serial {0} in FastBound").format(res["serial_diff"]["fb_value"] or "?"))
+		if notes:
+			issues.append({"serial": gun.name, "note": ", ".join(notes)})
+	if errors:
+		frappe.log_error(title="FastBound check: guns without an answer", message="\n".join(errors))
+	frappe.publish_realtime("fb_diff_scan_done", {
+		"divergent": divergent, "issues": issues, "checked": checked, "total": len(guns),
+		"error": errors[-1] if errors else "",
+	}, user=user)
+	if issues or checked < len(guns):
+		unfinished = [] if checked == len(guns) else [
+			_("Checked {0} of {1} guns. Run the scan again for the rest.").format(checked, len(guns)), errors[-1]]
 		frappe.get_doc({
 			"doctype": "Notification Log", "for_user": user, "type": "Alert",
-			"subject": _("FastBound scan: {0} in-stock gun(s) differ").format(len(divergent)),
-			"email_content": "<br>".join(
-				f"{d['serial']}: {', '.join(d['fields'])}" for d in divergent),
+			"subject": _("FastBound scan: {0} to check").format(len(issues)) if issues else unfinished[0],
+			"email_content": "<br>".join(frappe.utils.escape_html(line) for line in
+				[*unfinished, *(f"{i['serial']}: {i['note']}" for i in issues)]),
 		}).insert(ignore_permissions=True)
 
 
