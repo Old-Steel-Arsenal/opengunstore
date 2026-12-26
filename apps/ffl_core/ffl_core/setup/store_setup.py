@@ -15,7 +15,8 @@ What it converges (all from ``config``; nothing about any store is hard-coded):
                by what they are, so both of ERPNext's standard charts work ("Standard"
                and "Standard with Numbers"); a site that already had the account is untouched.
   stock        Stock Settings -> "Activate Serial / Batch No for Item" (a fresh ERPNext
-               site has it off, and a serialized firearm cannot be stocked without it)
+               site has it off, and a serialized firearm cannot be stocked without it), and
+               "Auto insert Item Price if missing" off, so a sale never sets an item's price
   compliance   optional FORM_4473_MODE: "paper" (FFL Settings Paper 4473 Mode on, FastBound
                off) or "fastbound" (the reverse). Blank leaves both switches as they are,
                which on a new site means FastBound is required until it is configured.
@@ -41,7 +42,7 @@ Idempotency — read this before re-running on a live store:
   template / letter head / print format / company address.
   created ONCE, then left alone: company Address (unless every one is disabled),
   Email Account (credential rotation happens in Desk), walk-in Customer, POS
-  Profile tenders and users, accounts.
+  Profile tenders and users, accounts, the auto Item Price switch.
   a blank optional value means "omit" (no CFD line, no logo, no footer) — it never
   falls back to another store's value. Required keys missing, a wrong abbreviation or an
   unknown mode -> throw before anything is written. A later failure may leave part of the
@@ -229,13 +230,21 @@ def _cash_drawer_accounts(c: dict) -> None:
 	ensure_accounts(c["COMPANY_NAME"], create_bank=False)
 
 
-def _stock_settings() -> None:
+def _stock_settings(c: dict) -> None:
 	"""A fresh ERPNext site has serial numbers off for items, so a firearm Item (has_serial_no) cannot be
-	created or stocked. Switch it on (see ``serial_tracking``); on a site that has it, nothing is written."""
+	created or stocked. Switch it on (see ``serial_tracking``); on a site that has it, nothing is written.
+
+	It also stores the first sale's rate of an unpriced item as the item's price, so one gun would price its
+	whole model. Off at the first setup only (no POS Profile yet): a store that turns it on keeps it."""
 	from ffl_core.setup import serial_tracking
 
 	if serial_tracking.ensure():
 		log("stock settings enable_serial_and_batch_no_for_item -> 1")
+	auto_price = "auto_insert_price_list_rate_if_missing"
+	if not frappe.db.exists("POS Profile", c["COMPANY_ABBR"]) \
+			and cint(frappe.db.get_single_value("Stock Settings", auto_price)):
+		frappe.db.set_single_value("Stock Settings", auto_price, 0)
+		log("stock settings", auto_price, "-> 0")
 
 
 def _form_4473_mode(c: dict) -> None:
@@ -641,7 +650,7 @@ def run(config: dict | None = None) -> dict:
 	_preflight(c)
 	a = _accounts(c)
 	_cash_drawer_accounts(c)
-	_stock_settings()
+	_stock_settings(c)
 	stc = _sales_tax_template(c, a)
 	_item_tax_templates(c, a)
 	_drop_generic_us_seed(c)
