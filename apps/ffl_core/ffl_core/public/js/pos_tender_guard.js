@@ -177,10 +177,8 @@
 		return (doc.payments || []).some(function (r) { return r && flt(r.amount) !== 0 && !parseInt(r.default, 10); });
 	}
 
-	// Entering the payment screen runs ERPNext set_default_payment (taxes_and_totals.js), which puts the whole total on
-	// the profile's default row and zeroes the others when set_grand_total_to_default_mop is on. An entered tender, or
-	// part of the total typed on the default row, must survive that, so frm.set_default_payment goes off. ERPNext's own
-	// pre-fill must keep following the total, so it stays on. Returns whether it acted.
+	// Checkout runs ERPNext set_default_payment: the whole total on the default row, the others zeroed. Switched off for
+	// an entered tender or a part typed on the default row, never for its own pre-fill, which must follow the total.
 	function applyHeldTenderCheckoutGuard(frm) {
 		if (!frm || !hasLiveTender(frm.doc)) return false;
 		var doc = frm.doc;

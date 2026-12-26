@@ -5373,12 +5373,8 @@ frappe.provide('frappe.ui.form');
 				const feeItem = cfg.fee_item || 'TRANSFER-FEE';
 				dialog.disable_primary_action();
 				frappe.dom.freeze(__('Building transfer order…'));
-				// The transfer lines are built server-side: an empty cart can't be
-				// saved client-side and a bare add_child row lacks
-				// item_name/uom/income_account. The backend adds N $0 gun lines +
-				// one Transfer Fee line to a new order, or to the one the cart was
-				// saved as (cartReadyForTransfer), sets is_ffl_transfer, and kicks
-				// off the 4473 — then we open FastBound and park.
+				// Built server-side, because a bare add_child row lacks item_name / uom / income_account: a $0 line
+				// per gun and one fee line, on a new order or the one the cart was saved as (cartReadyForTransfer).
 				frappe.call({
 					method: 'ffl_integrations.fastbound.pos_4473.start_transfer_for_pos_invoice',
 					args: {
@@ -6694,10 +6690,8 @@ frappe.provide('frappe.ui.form');
 		}
 		P.prototype.__fflPaymentTenderPatched = true;
 	}
-	// ERPNext's set_default_payment runs on every cart recompute, before checkout too, and onload re-arms it on a
-	// reopened draft. Money entered or recorded on a POS Invoice (pos_tender_guard.hasEnteredTender) is never
-	// re-defaulted: a web pickup ticket's WooCommerce row, a part payment, a typed split. Every other sale keeps the
-	// default-MOP pre-fill. Patched on the base class: the POS Invoice controller does not override the method.
+	// ERPNext's default-MOP pre-fill runs on every cart recompute: never over money entered or recorded on a POS Invoice
+	// (pos_tender_guard.hasEnteredTender). Patched on the base class: the POS Invoice controller inherits the method.
 	function applyDefaultPaymentPatch(T) {
 		const proto = T && T.prototype;
 		if (!proto || proto.__fflWebTenderPatched || typeof proto.set_default_payment !== 'function') return;
