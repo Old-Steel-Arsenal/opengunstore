@@ -165,18 +165,12 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 			.ffl-picker-dd .typeahead-row .name { font-weight:500; }
 			.ffl-picker-dd .typeahead-row .meta { font-size:11px; color:var(--text-muted); }
 			.ffl-picker-dd .typeahead-row .right { text-align:right; }
-			.ffl-picker-dd .typeahead-row .firearm-pill { background:var(--blue-100); color:var(--blue-700);
-				padding:1px 6px; border-radius:4px; font-size:10px; margin-right:6px; }
-			.ffl-picker-dd .typeahead-empty { padding:14px; color:var(--text-muted); font-size:12px; text-align:center; }
-			.ffl-picker-dd .typeahead-create { background:var(--bg-green); }
-			.ffl-picker-dd .typeahead-create:hover { background:var(--bg-green); }
+			.ffl-picker-dd .typeahead-empty { padding:10px 12px; color:var(--text-muted); }
+			.ffl-picker-dd .typeahead-create { width:100%; border:0; background:transparent; text-align:left; font-weight:500; }
 			.ffl-picker-dd .typeahead-row .thumb { width:36px; height:36px; object-fit:cover; border-radius:4px;
-				border:1px solid var(--border-color); margin-right:10px; background:var(--bg-light-gray); }
+				border:1px solid var(--border-color); margin-right:10px; }
 			.ffl-picker-dd .typeahead-row .thumb-wrap { display:flex; align-items:center; }
-			.ffl-picker-dd .typeahead-row .rsr-pill { background:var(--orange-100,#fde68a); color:var(--orange-700,#92400e);
-				padding:1px 6px; border-radius:4px; font-size:10px; margin-right:6px; }
-			.ffl-picker-dd .typeahead-section-divider { padding:6px 12px; font-size:10px; font-weight:600;
-				color:var(--text-muted); background:var(--bg-light-gray); }
+			.ffl-picker-dd .typeahead-section-divider { padding:8px 12px 4px; color:var(--text-muted); }
 		`;
 		const style = document.createElement('style');
 		style.id = 'ffl-picker-css';
@@ -348,8 +342,8 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 				html += `
 					<div class="typeahead-row ${a}" data-idx="${i}">
 						<div>
-							<span class="firearm-pill">${__('FIREARM')}</span><span class="firearm-pill" style="background:var(--green-100);color:var(--green-700)">${__('SN MATCH')}</span><span class="name">${frappe.utils.escape_html(r.item_name || r.item_code)}</span>
-							<div class="meta">${__('Serial')} ${frappe.utils.escape_html(r.serial)} · ${__('adds this exact gun')}</div>
+							<span class="name">${frappe.utils.escape_html(r.item_name || r.item_code)}</span>
+							<div class="meta">${__('Serial')} ${frappe.utils.escape_html(r.serial)}</div>
 						</div>
 						<div class="right meta">${price}</div>
 					</div>
@@ -357,30 +351,19 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 				return;
 			}
 			if (r._source === 'remote' && !inRsrSection) {
-				// Provenance-tagged rows (distributor.api.search) name their house;
-				// the legacy shim keeps the historical receive-flow wording.
-				html += `<div class="typeahead-section-divider">${r.distributor
-					? __('{0} — drop-ship catalog', [frappe.utils.escape_html(r.distributor)])
-					: __('Catalog API — not in local stock')}</div>`;
+				html += `<div class="typeahead-section-divider">${
+					r.distributor ? __('Drop-ship catalog') : __('Distributor catalog')}</div>`;
 				inRsrSection = true;
 			}
 			const active = i === this.active ? 'active' : '';
 			const isRsr = r._source === 'remote';
-			const pillFirearm = (r.is_firearm ?? r.ffl_required) ? `<span class="firearm-pill">${__('FIREARM')}</span>` : '';
-			const pillRsr = isRsr
-				? `<span class="rsr-pill">${frappe.utils.escape_html(r.distributor || __('API'))}</span>` : '';
 			const nameText = isRsr
 				? (r.item_name || (r.manufacturer + ' ' + (r.model || '')).trim() || r.sku)
 				: r.item_name;
 			// Unnamed (API) rows lead with the UPC already in the meta line; no code prefix.
-			const codeText = isRsr ? (r.distributor ? r.sku : '') : r.item_code;
-			const metaSuffix = isRsr
-				? [(r.upc ? `${__('UPC')}: ${frappe.utils.escape_html(r.upc)}` : ''),
-					(r.manufacturer ? frappe.utils.escape_html(r.manufacturer) : ''),
-					(!r.distributor && (r.sources || []).length
-						? __('{0} source(s): {1}', [r.sources.length, frappe.utils.escape_html(r.sources.join(', '))]) : ''),
-					`${__('qty')} ${cint(r.qty)}`].filter(Boolean).join(' · ')
-				: (r.item_group ? frappe.utils.escape_html(r.item_group) : '');
+			const codeText = isRsr ? (r.distributor ? `${r.distributor} ${r.sku}` : '') : r.item_code;
+			const meta = [codeText, ...(isRsr ? [r.is_firearm && __('Firearm'), r.upc && `${__('UPC')} ${r.upc}`, r.manufacturer,
+				!r.distributor && (r.sources || []).join(', '), `${__('qty')} ${cint(r.qty)}`] : [r.item_group])].filter(Boolean).join(', ');
 			const rate = isRsr
 				? (r.cost ? frappe.format(r.cost, { fieldtype: 'Currency' }) : '')
 				: (r.last_rate ? frappe.format(r.last_rate, { fieldtype: 'Currency' }) : '');
@@ -392,8 +375,8 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 					<div class="thumb-wrap">
 						${thumb}
 						<div>
-							${pillRsr}${pillFirearm}<span class="name">${frappe.utils.escape_html(nameText)}</span>
-							<div class="meta">${frappe.utils.escape_html(codeText)}${metaSuffix ? (codeText ? ' · ' : '') + metaSuffix : ''}</div>
+							<span class="name">${frappe.utils.escape_html(nameText)}</span>
+							<div class="meta">${frappe.utils.escape_html(meta)}</div>
 						</div>
 					</div>
 					<div class="right meta">${rate}</div>
@@ -454,10 +437,8 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 
 	_createRowHtml() {
 		const q = frappe.utils.escape_html(this.lastQuery || '');
-		return `<div class="typeahead-row typeahead-create" data-create="1">
-				<div><span class="firearm-pill" style="background:var(--green-100);color:var(--green-700)">${__('NEW')}</span><span class="name">${__('Create new item')}${q ? ': "' + q + '"' : ''}</span></div>
-				<div class="right meta">＋</div>
-			</div>`;
+		return `<button type="button" class="typeahead-row typeahead-create" data-create="1">${
+			__('Create new item')}${q ? ': "' + q + '"' : ''}</button>`;
 	}
 
 	_openPromote(row) {
@@ -484,14 +465,13 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 					description: __('Leave blank to use the catalog\'s category.') },
 				{ label: __('Has Serial No (track per unit)'), fieldname: 'has_serial_no', fieldtype: 'Check',
 					default: serialDefault,
-					description: __('Always on for firearms; only choose for non-firearm stock.') },
+					description: __('Always on for firearms.') },
 				{ label: __('Uniform Selling Price'), fieldname: 'uniform_sell_price', fieldtype: 'Check', default: 1,
-					description: __('All units share the Selling Price below; uncheck to price each gun at receive.') },
+					description: __('Untick to price each gun when it is received.') },
 				{ label: __('Selling Price (MAP / MSRP)'), fieldname: 'standard_rate', fieldtype: 'Currency',
 					default: row.map || row.msrp || 0,
 					depends_on: 'eval:doc.uniform_sell_price',
-					mandatory_depends_on: 'eval:doc.uniform_sell_price',
-					description: __('Defaults to MAP, else MSRP.') },
+					mandatory_depends_on: 'eval:doc.uniform_sell_price' },
 			],
 			primary_action_label: __('Create & Add'),
 			primary_action: (values) => {
@@ -522,15 +502,12 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 			? `<img src="${frappe.utils.escape_html(row.image_url)}" style="width:100px;height:100px;object-fit:cover;border-radius:6px;border:1px solid var(--border-color);">`
 			: '';
 		$preview.html(`
-			<div style="display:flex;gap:14px;align-items:flex-start;padding:8px 0 14px 0;border-bottom:1px solid var(--border-color);margin-bottom:14px">
+			<div style="display:flex;gap:14px;margin-bottom:14px">
 				${thumb}
 				<div style="flex:1">
 					<div style="font-weight:600">${frappe.utils.escape_html(itemName)}</div>
-					<div style="font-size:11px;color:var(--text-muted);margin-top:4px">
-						${frappe.utils.escape_html(row.sku)}
-						${row.upc ? ' · UPC ' + frappe.utils.escape_html(row.upc) : ''}
-						${row.manufacturer ? ' · ' + frappe.utils.escape_html(row.manufacturer) : ''}
-					</div>
+					<div class="text-muted">${frappe.utils.escape_html(
+						[row.sku, row.upc && `${__('UPC')} ${row.upc}`, row.manufacturer].filter(Boolean).join(', '))}</div>
 				</div>
 			</div>
 		`);
@@ -546,14 +523,13 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 				{ label: __('Item Name'), fieldname: 'item_name', fieldtype: 'Data', default: seed },
 				{ label: __('Item Group'), fieldname: 'item_group', fieldtype: 'Link', options: 'Item Group', reqd: 1 },
 				{ label: __('Has Serial No (track per unit)'), fieldname: 'has_serial_no', fieldtype: 'Check',
-					description: __('Always on for firearms; off only for non-serialized stock.') },
+					description: __('Always on for firearms.') },
 				{ label: __('Stock UoM'), fieldname: 'stock_uom', fieldtype: 'Link', options: 'UOM', default: 'Nos' },
 				{ label: __('Uniform Selling Price'), fieldname: 'uniform_sell_price', fieldtype: 'Check',
-					description: __('All units share the Default Selling Price below; leave unticked to price each gun at receive.') },
+					description: __('Leave unticked to price each gun when it is received.') },
 				{ label: __('Default Selling Price'), fieldname: 'standard_rate', fieldtype: 'Currency',
 					depends_on: 'eval:doc.uniform_sell_price',
-					mandatory_depends_on: 'eval:doc.uniform_sell_price',
-					description: __('Item.standard_rate — only used in Uniform mode. In per-gun mode the price lives on each Serial No, not the Item.') },
+					mandatory_depends_on: 'eval:doc.uniform_sell_price' },
 				{ label: __('Barcode (optional)'), fieldname: 'barcode', fieldtype: 'Data' },
 			],
 			primary_action_label: __('Create & Add'),
@@ -863,7 +839,7 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 			// from the observer.
 			const doc = window.cur_pos && window.cur_pos.frm && window.cur_pos.frm.doc;
 			const btn = ensureBtn(LE_EXEMPT_BTN_ID, '', openLeExemptDialog);
-			const label = doc && cint(doc[LE.flag]) ? __('LE Exempt ✓') : __('LE Exempt');
+			const label = doc && cint(doc[LE.flag]) ? __('LE Exempt: on') : __('LE Exempt');
 			if (btn.textContent !== label) btn.textContent = label;
 		}
 		if (frappe.user.has_role(WORK_ORDER_ROLES)) ensureBtn(WORK_ORDER_BTN_ID, __('Work Order'), openWorkOrderDialog);
@@ -1016,7 +992,7 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 		C.prototype.on_cart_update = function (args) {
 			const item = args && args.item;
 			if (!injectingLocked && window.ffl && ffl.isLockedLine && ffl.isLockedLine(item)) {
-				frappe.show_alert({ indicator: 'orange', message: __('Trade-in credits come from the Trade-in button and gunsmith deposits from their work order, and their amount is fixed. Remove the line to undo it.') });
+				frappe.show_alert({ indicator: 'orange', message: __('This amount is fixed. To change it, remove the line and enter the trade-in or the deposit again.') });
 				return Promise.resolve({});
 			}
 			return orig.apply(this, arguments);
@@ -1096,8 +1072,7 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 					label: __('Category'), fieldname: 'item_group', fieldtype: 'Link', options: 'Item Group', reqd: 1,
 					get_query: () => ({ filters: { is_group: 0, parent_item_group: ['in', TRADE_IN_ACCESSORY_PARENTS] } }),
 				},
-				{ label: __('Selling price ($)'), fieldname: 'sell_price', fieldtype: 'Currency',
-					description: __('Optional — set later when pricing it.') },
+				{ label: __('Selling price ($)'), fieldname: 'sell_price', fieldtype: 'Currency' },
 			],
 			primary_action_label: __('Create'),
 			primary_action(v) {
@@ -1174,8 +1149,16 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 			await dialog.set_value('id_type', 'Driver License');
 		};
 
+		const itemBox = {
+			fieldtype: 'HTML', fieldname: 'item_code_picker', depends_on: GUN,
+			options: `<label class="control-label" for="ffl-ti-sku-input">${__('Item')}</label>
+				<div class="ffl-ti-sku" style="position:relative;margin-bottom:var(--margin-md)">
+					<input type="text" id="ffl-ti-sku-input" class="form-control input-sm ffl-ti-sku-input" autocomplete="off">
+					<div class="ffl-ti-sku-dd"></div>
+				</div>`,
+		};
 		const dialog = new frappe.ui.Dialog({
-			title: __('Trade-in (Individual)'),
+			title: __('Trade-in'),
 			fields: [
 				{ fieldtype: 'Section Break', label: __('Seller (Customer)') },
 				{
@@ -1229,21 +1212,12 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 				{ fieldtype: 'Column Break' },
 				{
 					label: __('ID Number'), fieldname: 'id_number', fieldtype: 'Data', reqd: 1,
-					description: __('Number on the ID. ATF requires this for individual acquisitions.'),
 				},
 				{ fieldtype: 'Section Break', label: __('Firearm') },
 				{
 					label: __('Includes a firearm'), fieldname: 'has_firearm', fieldtype: 'Check', default: 1,
-					description: __('Untick for accessories / ammo only.'),
 				},
-				{
-					fieldtype: 'HTML', fieldname: 'item_code_picker', depends_on: GUN,
-					options: `<label class="control-label" style="padding-right:0">${__('Item')}</label>
-						<div class="ffl-ti-sku" style="position:relative">
-							<input type="text" class="form-control input-sm ffl-ti-sku-input" placeholder="${stockRole ? __('Search item / RSR, or create a new one (e.g. Glock19 USED)') : __('Search an existing item, or leave blank')}">
-							<div class="ffl-ti-sku-dd"></div>
-						</div>`,
-				},
+				itemBox,
 				{
 					label: __('Serial Number'), fieldname: 'serial_no', fieldtype: 'Data',
 					depends_on: 'eval:doc.has_firearm && !doc.no_serial', mandatory_depends_on: 'eval:doc.has_firearm && !doc.no_serial',
@@ -1263,7 +1237,7 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 				},
 				{
 					label: __('Importer'), fieldname: 'importer', fieldtype: 'Data', depends_on: GUN,
-					description: __('Imported guns: the importer marking on the firearm (bound-book field).'),
+					description: __('Imported guns only: the importer marked on the gun.'),
 				},
 				{ fieldtype: 'Column Break' },
 				{
@@ -1273,7 +1247,6 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 				{
 					label: __('Firearm Type'), fieldname: 'firearm_type', fieldtype: 'Select', depends_on: GUN, mandatory_depends_on: GUN,
 					options: ffl.FIREARM_TYPE_OPTIONS,
-					description: __('Bound-book firearm type (ATF wording).'),
 				},
 				{
 					label: __('Condition Grade'), fieldname: 'condition_grade', fieldtype: 'Select',
@@ -1284,8 +1257,7 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 				{
 					label: __('Antique (receiver made before 1899)'), fieldname: 'is_antique', fieldtype: 'Check',
 					depends_on: GUN,
-					description: __('Not a firearm under federal law: it is not entered in the bound book. '
-						+ 'Leave Item blank, or pick an antique item.'),
+					description: __('Not entered in the bound book. Leave Item blank, or pick an antique item.'),
 				},
 				{
 					label: __('Year Made'), fieldname: 'year_made', fieldtype: 'Int',
@@ -1294,7 +1266,6 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 				{
 					label: __('Storage location'), fieldname: 'storage_location', fieldtype: 'Link',
 					options: 'Storage Location', depends_on: GUN,
-					description: __('Leave blank to place it later.'),
 					get_query: () => ({
 						query: 'ffl_core.api.storage.location_query', filters: { only_free: 1 },
 					}),
@@ -1303,7 +1274,7 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 				{
 					label: __('Acquisition Cost ($)'), fieldname: 'acquisition_cost',
 					fieldtype: 'Currency', depends_on: GUN, mandatory_depends_on: GUN,
-					description: __('Trade-in credit, or what the store pays the seller, for the firearm.'),
+					description: __('What the seller gets for the gun.'),
 				},
 				{ fieldtype: 'Column Break' },
 				{
@@ -1312,9 +1283,7 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 				},
 				{ fieldtype: 'Section Break', label: __('Accessories & ammo') },
 				{
-					fieldname: 'accessories', fieldtype: 'Table', label: __('Accessories & ammo'),
-					in_place_edit: true, data: [],
-					description: __('Counted by quantity; no serial numbers.'),
+					fieldname: 'accessories', fieldtype: 'Table', in_place_edit: true, data: [],
 					fields: [
 						{
 							label: __('Item'), fieldname: 'item_code', fieldtype: 'Link', options: 'Item',
@@ -1341,21 +1310,18 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 				{
 					label: __('Apply as credit to this sale'), fieldname: 'apply_credit',
 					fieldtype: 'Check', default: 1,
-					description: __('Adds locked negative Trade-in Credit lines (the firearm\'s cost, and the '
-						+ 'accessories\' total) to the current cart, so the allowance reduces the total and '
-						+ 'the tax base. Uncheck when the store pays the seller now (no sale on this ticket).'),
+					description: __('Untick when the store pays the seller now.'),
 				},
 				{
 					label: __('Seller is paid by'), fieldname: 'payout_method', fieldtype: 'Select',
 					options: ['Cash', 'Zelle', 'Check', 'ACH'].join('\n'), default: 'Cash',
 					depends_on: 'eval:!doc.apply_credit', mandatory_depends_on: 'eval:!doc.apply_credit',
-					description: __('Cash comes out of the drawer; the others from the bank.'),
 				},
 				{
 					label: __('Payment reference'), fieldname: 'payout_reference', fieldtype: 'Data',
 					depends_on: "eval:!doc.apply_credit && doc.payout_method !== 'Cash'",
 					mandatory_depends_on: "eval:!doc.apply_credit && doc.payout_method !== 'Cash'",
-					description: __('Check number, Zelle confirmation or ACH reference.'),
+					description: __('Check or confirmation number.'),
 				},
 			],
 			primary_action_label: __('Submit Trade-in'),
@@ -1366,7 +1332,7 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 				if (values.apply_credit && !(window.cur_pos
 						&& window.cur_pos.frm && window.cur_pos.frm.doc.customer)) {
 					frappe.show_alert({
-						message: __('Select the POS customer (the buyer) before applying a trade-in credit.'),
+						message: __('Pick the customer of this sale in the cart first.'),
 						indicator: 'orange',
 					});
 					return;
@@ -1399,9 +1365,7 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 						const credits = r.message.credits || [];
 						if (!credits.length) {
 							frappe.show_alert({
-								message: __('Trade-in recorded · Receipt {0}. '
-									+ 'The payment to the seller is booked.',
-									[r.message.purchase_receipt || '']),
+								message: __('Trade-in recorded, with the payment to the seller. Receipt {0}.', [r.message.purchase_receipt || '']),
 								indicator: 'green',
 							}, 8);
 							return;
@@ -1415,7 +1379,7 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 						}
 						if (injected) {
 							frappe.show_alert({
-								message: __('Trade-in recorded · {0} credit added to this sale.',
+								message: __('Trade-in recorded. {0} credit is on this sale.',
 									[format_currency(credits.reduce((sum, c) => sum + c.rate, 0))]),
 								indicator: 'green',
 							}, 8);
@@ -1425,13 +1389,9 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 							// trade-in never books (a past invoice lost
 							// its credit exactly this way).
 							frappe.msgprint({
-								title: __('Credit Line Not Added'),
+								title: __('Trade-in credit not on this sale'),
 								indicator: 'red',
-								message: __('The trade-in was recorded, but the credit line could '
-									+ 'NOT be added to this cart. Do not complete checkout yet: '
-									+ 're-open the item cart and run Trade-in again (a gun\'s serial '
-									+ 'reuses its pending record), so the sale carries '
-									+ 'the credit and the trade-in books at checkout.'),
+								message: __('Do not check out yet: the customer would pay full price. Go back to the cart and submit the same trade-in again.'),
 							});
 						}
 					},
@@ -1449,6 +1409,7 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 		}
 		// Wire the Model SKU picker (shared with Receive Goods): local + RSR
 		// search + promote/create. onSelect stores the chosen/created item_code.
+		itemBox.options = '';   // drawn once: Frappe would redraw it on every refresh and drop the search bound below
 		const $skuWrap = dialog.fields_dict.item_code_picker.$wrapper;
 		const skuPicker = new ffl.FirearmItemPicker({
 			$input: $skuWrap.find('.ffl-ti-sku-input'),
@@ -1495,7 +1456,7 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 			return frappe.show_alert({ indicator: 'orange', message: __('A return keeps the tax of the sale it returns.') });
 		}
 		if (!frm.doc.customer) {
-			return frappe.show_alert({ indicator: 'orange', message: __('Pick the customer first — the certificate is kept on their record.') });
+			return frappe.show_alert({ indicator: 'orange', message: __('Pick the customer first. The certificate is kept on their record.') });
 		}
 		let cert = frm.doc[LE.cert] || '';
 		const dialog = new frappe.ui.Dialog({
@@ -1551,9 +1512,9 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 		frm.cscript.calculate_taxes_and_totals();
 		if (pos && pos.cart && typeof pos.cart.update_totals_section === 'function') pos.cart.update_totals_section(frm);
 		const btn = document.getElementById(LE_EXEMPT_BTN_ID);
-		if (btn) btn.textContent = on ? __('LE Exempt ✓') : __('LE Exempt');
+		if (btn) btn.textContent = on ? __('LE Exempt: on') : __('LE Exempt');
 		frappe.show_alert({ indicator: 'green', message: on
-			? __('Excise tax removed — sales tax stays.') : __('Exemption removed — excise tax charged.') });
+			? __('Excise tax removed. Sales tax is still charged.') : __('Exemption removed. Excise tax is charged.') });
 	}
 	// Who sees it: roles.COUNTER_ROLES, mirrored (the server gate on create_work_order;
 	// test_gunsmith_work_order pins the two lists together).
@@ -1634,7 +1595,7 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 	// Take payment: any amount towards an open job, as often as the customer likes.
 	function takePaymentAtRegister(row) {
 		frappe.prompt({ fieldtype: 'Currency', fieldname: 'amount', label: __('Amount'), reqd: 1,
-			description: __('Held for the customer and taken off the bill at pick-up.') }, async (v) => {
+			description: __('Comes off the bill at pick-up.') }, async (v) => {
 			const r = await frappe.call({ method: GW + 'deposit_line', args: { name: row.name, amount: v.amount }, freeze: true });
 			const m = (r && r.message) || {};
 			if (!m.deposit_line) return;
@@ -1670,16 +1631,16 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 		const api = workOrdersApi();
 		const cur = (v) => format_currency(v, frappe.defaults.get_default('currency'));
 		const esc = (v) => frappe.utils.escape_html(v == null ? '' : String(v));
-		const gun = [row.manufacturer, row.model, row.serial_number && __('SN {0}', [row.serial_number])].filter(Boolean).join(' · ');
-		const notes = [esc(row.customer_name || row.customer) + ' · ' + esc(gun)];
+		const gun = [row.manufacturer, row.model, row.serial_number && __('SN {0}', [row.serial_number])].filter(Boolean).join(', ');
+		const notes = [esc(row.customer_name || row.customer) + ', ' + esc(gun)];
 		if (flt(row.deposit_held) > 0) notes.push(esc(__('Deposit held {0} comes off the bill.', [cur(row.deposit_held)])));
-		if (row.logged) notes.push(esc(__('At checkout the gun is returned to its owner in the bound book.')));
+		if (row.logged) notes.push(esc(__('Checkout also logs the gun out of the bound book.')));
 		const dialog = new frappe.ui.Dialog({
 			title: __('Complete {0}', [row.name]),
 			size: 'large',
 			fields: [
 				{ fieldtype: 'HTML', fieldname: 'about', options: '<p>' + notes.join('<br>') + '</p>' },
-				{ fieldtype: 'Small Text', fieldname: 'work_performed', label: __('Work Performed'), reqd: 1,
+				{ fieldtype: 'Small Text', fieldname: 'work_performed', label: __('Work Performed'), reqd: 1, max_height: '72px',
 					default: row.work_performed || '' },
 				{ fieldtype: 'Table', fieldname: 'lines', label: __('Charges'), cannot_add_rows: false, in_place_edit: true,
 					data: api ? api.defaultCharges(row, laborItem) : [],
@@ -1703,7 +1664,7 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 					if (m.pos_invoice) return openInRegister(m.pos_invoice);
 					if (m.picked_up) {
 						frappe.show_alert({ indicator: 'green', message: flt(m.refund_due) > 0
-							? __('{0} picked up. {1} of deposit is still held: refund it from Recent Orders › Work Orders.', [row.name, cur(m.refund_due)])
+							? __('{0} picked up. {1} of the deposit is left: refund it from Recent Orders › Work Orders.', [row.name, cur(m.refund_due)])
 							: __('{0} picked up.', [row.name]) }, 10);
 						refreshWorkOrders();
 					}
@@ -1860,7 +1821,6 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 			title: __('Gunsmith Work Order'),
 			size: 'large',
 			fields: [
-				{ fieldtype: 'Section Break', label: __('Customer') },
 				{
 					label: __('Customer'), fieldname: 'customer', fieldtype: 'Link', options: 'Customer', reqd: 1,
 					default: posCustomer,
@@ -1880,19 +1840,19 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 				{ label: __('Firearm Type'), fieldname: 'firearm_type', fieldtype: 'Select', options: ffl.FIREARM_TYPE_OPTIONS,
 					mandatory_depends_on: 'eval:doc.log_in_bound_book' },
 				{ fieldtype: 'Section Break' },
-				{ label: __('Accessories left with it'), fieldname: 'accessories', fieldtype: 'Small Text' },
+				{ label: __('Accessories left with it'), fieldname: 'accessories', fieldtype: 'Small Text', max_height: '72px' },
 				{ fieldtype: 'Column Break' },
-				{ label: __('Condition at intake'), fieldname: 'condition', fieldtype: 'Small Text' },
+				{ label: __('Condition at intake'), fieldname: 'condition', fieldtype: 'Small Text', max_height: '72px' },
 				{ fieldtype: 'Section Break', label: __('Work') },
-				{ label: __('Work Requested'), fieldname: 'work_requested', fieldtype: 'Small Text', reqd: 1 },
+				{ label: __('Work Requested'), fieldname: 'work_requested', fieldtype: 'Small Text', reqd: 1, max_height: '72px' },
 				{ label: __('Estimated Cost'), fieldname: 'estimated_cost', fieldtype: 'Currency' },
 				{ label: __('Estimated Completion'), fieldname: 'estimated_completion', fieldtype: 'Date' },
 				{ fieldtype: 'Column Break' },
 				{ label: __('Pay now'), fieldname: 'pay_now', fieldtype: 'Currency',
-					description: __('Optional. Goes into this sale as a payment towards the job, taken at checkout, held for the customer and taken off the bill at pick-up.') },
+					description: __('Taken at checkout. Comes off the bill at pick-up.') },
 				{ fieldtype: 'Section Break', label: __('Bound book') },
 				{ label: __('Log in bound book'), fieldname: 'log_in_bound_book', fieldtype: 'Check',
-					description: __('Received from the customer as a Gunsmithing acquisition, held in customer custody at zero cost (never for sale); a Gunsmithing disposition returns it at pick-up.') },
+					description: __('Logs the gun in now and out at pick-up.') },
 				{ label: __('Customer ID Type'), fieldname: 'id_type', fieldtype: 'Select',
 					options: ['', 'Driver License', 'State ID', 'Passport', 'Military ID', 'Other'].join('\n'),
 					depends_on: 'eval:doc.log_in_bound_book', mandatory_depends_on: 'eval:doc.log_in_bound_book' },
@@ -2030,24 +1990,34 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 				font-size: 18px !important;
 				font-weight: 600;
 			}
-			/* Payment held for the 4473: the button has nothing left to do until
-			   the 4473 row above lands, so it goes quiet (label says why). Still
-			   clickable on purpose — the click re-checks the 4473 server-side. */
+			/* Waiting for a card or a signature: Cancel is the only button, and not the thing to press. */
+			.modal:has(.card-waiting) .btn-modal-primary { background: var(--control-bg); color: var(--text-color); }
+			.point-of-sale-app .ffl-4473-row { display: flex; gap: 8px; margin-bottom: 10px; }
+			.point-of-sale-app .ffl-4473-row > .btn { min-height: 56px; padding: 0 16px; font-size: 16px; }
+			.point-of-sale-app .ffl-4473-btn { flex: 1 1 auto; font-weight: 600; }
+			.point-of-sale-app .ffl-transfer-btn { width: 100%; min-height: 44px; margin: 4px 0 8px; font-size: var(--text-base); }
+			/* Payment held for the 4473: nothing left to do here, so the button goes quiet.
+			   Still clickable: the click asks the server about the 4473 again. */
 			.point-of-sale-app .submit-order-btn.ffl-submit-held,
 			.point-of-sale-app .submit-order-btn.ffl-submit-blocked {
 				opacity: .55;
 			}
+			/* On a phone our toolbar buttons push ERPNext's own off the screen: let the row wrap. */
+			@media (max-width: 767px) {
+				#page-point-of-sale .page-head, #page-point-of-sale .page-head-content { height: auto; }
+				#page-point-of-sale .page-actions { flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+				#page-point-of-sale .page-actions .btn { white-space: nowrap; margin: 0 !important; }
+			}
 			/* Negative ticket: the store pays the customer (negative-ticket screen). */
 			.point-of-sale-app .ffl-payout { padding: 8px 4px; }
 			.point-of-sale-app .ffl-payout-head { font-size: 22px; font-weight: 700; margin-bottom: 16px; }
-			.point-of-sale-app .ffl-payout-label { font-size: 12px; margin: 14px 0 6px; }
+			.point-of-sale-app .ffl-payout-label { display: block; margin: 14px 0 6px; }
 			.point-of-sale-app .ffl-payout-methods { display: flex; gap: 8px; flex-wrap: wrap; }
 			.point-of-sale-app .ffl-payout-btn {
-				flex: 1 1 72px; min-height: 56px; display: flex; align-items: center; justify-content: center;
-				border: 1px solid var(--border-color); border-radius: var(--border-radius-md);
-				font-weight: 600; cursor: pointer; user-select: none;
+				flex: 1 1 72px; min-height: 56px; border: 1px solid var(--border-color); border-radius: var(--border-radius-md);
+				background: var(--fg-color); color: var(--text-color); font-weight: 600;
 			}
-			.point-of-sale-app .ffl-payout-btn.ffl-payout-on { border: 2px solid var(--primary); background: var(--control-bg); }
+			.point-of-sale-app .ffl-payout-btn.ffl-payout-on { border-width: 2px; border-color: var(--primary) !important; }
 			.point-of-sale-app .ffl-payout-ref { min-height: 44px; font-size: 16px; }
 			.point-of-sale-app .ffl-payout-hint { margin-top: 10px; font-size: 13px; min-height: 18px; }
 		`;
@@ -2118,11 +2088,8 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 		const simple = preview.simple || [];
 		const missing = preview.missing || [];
 
-		const rowsHtml = (arr, label, color) => arr.length
-			? `<div style="margin-top:8px"><div style="font-weight:600;color:${color}">${label}</div><ul style="margin:4px 0 0 16px;padding:0;font-size:12px">${
-				arr.map((r) => `<li>${frappe.utils.escape_html(r.doctype)} <span style="color:var(--text-muted)">(${r.count})</span></li>`).join('')
-			}</ul></div>`
-			: '';
+		const listHtml = (arr) => arr.map((r) => `<li>${frappe.utils.escape_html(r.doctype)} (${r.count})</li>`).join('');
+		const rowsHtml = (label, rows) => (rows ? `<div>${label}</div><ul style="padding-left:20px">${rows}</ul>` : '');
 
 		const hasSubmitted = submitted.length > 0;
 		const totalLinks = submitted.reduce((s, x) => s + x.count, 0)
@@ -2131,14 +2098,14 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 
 		const itemsHtml = itemCodes.map((c) => `<li>${frappe.utils.escape_html(c)}</li>`).join('');
 		const missingHtml = missing.length
-			? `<div style="margin-top:8px;color:var(--red-600)"><b>${__('Not found')}:</b> ${missing.map(frappe.utils.escape_html).join(', ')}</div>`
+			? `<p class="text-danger">${__('Not found')}: ${missing.map(frappe.utils.escape_html).join(', ')}</p>`
 			: '';
 
-		const headlineColor = hasSubmitted ? 'var(--red-600)' : (totalLinks ? 'var(--orange-600)' : 'var(--green-600)');
+		const items = ffl.count(itemCodes.length, 'item', 'items');
 		const headline = hasSubmitted
-			? __('Will cancel {0} submitted document(s) and delete the item(s).', [submitted.reduce((s, x) => s + x.count, 0)])
+			? __('Cancels {0} and deletes {1}.', [ffl.count(submitted.reduce((s, x) => s + x.count, 0), 'submitted document', 'submitted documents'), items])
 			: totalLinks
-			? __('Will delete {0} linked record(s) and the item(s).', [totalLinks])
+			? __('Deletes {0} and {1}.', [ffl.count(totalLinks, 'linked record', 'linked records'), items])
 			: __('No linked records. Safe to delete.');
 
 		const d = new frappe.ui.Dialog({
@@ -2159,8 +2126,7 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 						const out = r.message || {};
 						d.hide();
 						frappe.show_alert({
-							message: __('Deleted {0} item(s); cancelled {1}; removed {2} draft(s).',
-								[(out.deleted || []).length, (out.cancelled || []).length, (out.deleted_drafts || []).length]),
+							message: __('Deleted {0}.', [ffl.count((out.deleted || []).length, 'item', 'items')]),
 							indicator: 'green',
 						});
 						if (window.cur_frm && window.cur_frm.doctype === 'Item' && (out.deleted || []).includes(window.cur_frm.doc.name)) {
@@ -2175,18 +2141,12 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 
 		const $body = d.fields_dict.body.$wrapper;
 		$body.html(`
-			<div style="font-size:13px">
-				<div style="color:${headlineColor};font-weight:600">${headline}</div>
-				<div style="margin-top:8px"><b>${__('Items to delete')}:</b></div>
-				<ul style="margin:4px 0 0 16px;padding:0;font-size:12px">${itemsHtml}</ul>
-				${rowsHtml(submitted, __('Submitted documents to CANCEL'), 'var(--red-600)')}
-				${rowsHtml(drafts, __('Draft documents to delete'), 'var(--orange-600)')}
-				${rowsHtml(simple, __('Linked records to remove'), 'var(--text-muted)')}
-				${missingHtml}
-				<div style="margin-top:12px;padding:8px;background:var(--subtle-fg);border-radius:4px;font-size:12px;color:var(--text-muted)">
-					${__('This action is irreversible. Cancelled documents retain their cancelled history; deleted ledger / serial / FFL records cannot be recovered.')}
-				</div>
-			</div>
+			<p><b>${headline}</b> ${totalLinks ? __('Deleted stock, serial number and bound book records cannot be brought back.') : ''}</p>
+			${rowsHtml(__('Items to delete'), itemsHtml)}
+			${rowsHtml(__('Submitted documents to cancel'), listHtml(submitted))}
+			${rowsHtml(__('Draft documents to delete'), listHtml(drafts))}
+			${rowsHtml(__('Linked records to remove'), listHtml(simple))}
+			${missingHtml}
 		`);
 		d.get_primary_btn().removeClass('btn-primary').addClass('btn-danger');
 		d.show();
@@ -2227,28 +2187,9 @@ frappe.provide('frappe.ui.form');
 
 	function injectRsrScanBanner(qe) {
 		const $banner = $(`
-			<div class="rsr-quick-add-banner" style="
-				background: var(--subtle-fg);
-				border: 1px solid var(--border-color);
-				border-radius: 6px;
-				padding: 10px 12px;
-				margin: 0 0 14px 0;
-			">
-				<div style="display:flex; align-items:center; gap:8px; margin-bottom:8px">
-					<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-						stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--text-muted)">
-						<rect x="3" y="3" width="6" height="18"></rect>
-						<rect x="11" y="3" width="2" height="18"></rect>
-						<rect x="15" y="3" width="6" height="18"></rect>
-					</svg>
-					<div style="font-weight:600; font-size:12px">${__('Quick Add — Scan UPC / RSR Stock # / MFG #')}</div>
-				</div>
-				<input type="text"
-					class="form-control rsr-qe-scan-input"
-					placeholder="${__('Scan barcode or type 3+ characters…')}"
-					style="font-size:13px; padding:6px 10px"
-					autocomplete="off"
-					spellcheck="false">
+			<div class="rsr-quick-add-banner">
+				<label class="control-label" for="rsr-qe-scan-input">${__('Scan UPC / RSR Stock # / MFG #')}</label>
+				<input type="text" id="rsr-qe-scan-input" class="form-control rsr-qe-scan-input" autocomplete="off" spellcheck="false">
 				<div class="rsr-qe-scan-results" style="margin-top:8px"></div>
 			</div>
 		`);
@@ -2260,17 +2201,13 @@ frappe.provide('frappe.ui.form');
 			// Compact card variant for the QuickEntry dialog (smaller thumb / fonts).
 			cardSize: {thumb: 56, name: 12, meta: 11},
 			decorate: ($card) => $card.addClass('rsr-qe-scan-row'),
-			noMatchHtml: (q) => `
-				<div style="color:var(--text-muted); font-size:11px; padding:8px; text-align:center; border:1px dashed var(--border-color); border-radius:4px">
-					${__('No RSR catalog match for {0}.', [frappe.utils.escape_html(q)])}
-				</div>
-			`,
+			noMatchHtml: (q) => `<p class="text-muted" style="margin:0">${__('Not in the RSR catalog: {0}.', [frappe.utils.escape_html(q)])}</p>`,
 			onApply: (m) => {
 				window.gunstore.applyRsrToDoc(qe, m.defaults, m.rsr);
 				$input.val('');
 				$results.empty();
 				frappe.show_alert({
-					message: __('Filled from RSR · {0}', [m.rsr.rsr_stock_number]),
+					message: __('Filled from RSR: {0}', [m.rsr.rsr_stock_number]),
 					indicator: 'green',
 				});
 			},
@@ -2313,32 +2250,22 @@ frappe.provide('frappe.ui.form');
 	window.gunstore.correctSerialDialog = function (serial, opts) {
 		const o = opts || {};
 		const d = new frappe.ui.Dialog({
-			title: __('Correct Serial Number'),
+			title: __('Correct serial number: {0}', [frappe.utils.escape_html(String(serial))]),
 			fields: [
 				{
-					fieldtype: 'HTML', fieldname: 'intro',
-					options: `<div class="alert alert-warning" style="margin-bottom:10px">${
-						__('Fix a mistyped serial on an <b>in-stock</b> firearm. This renames the Serial No (stock, price, photos, A&amp;D record and the FastBound link are all preserved) and updates the FastBound bound book in one atomic step. Sold / disposed guns are not supported.')}</div>`,
+					fieldtype: 'Data', fieldname: 'new_serial', reqd: 1, label: __('New serial number'),
+					description: __('Changes it here, in the bound book and in FastBound.'),
 				},
-				{
-					fieldtype: 'Data', fieldname: 'new_serial', reqd: 1,
-					label: __('Corrected (new) Serial Number'),
-					description: __('Current serial: {0}', [frappe.utils.escape_html(String(serial))]),
-				},
-				{
-					fieldtype: 'Small Text', fieldname: 'reason', reqd: 1,
-					label: __('Reason for correction'),
-					description: __('Written to the A&amp;D audit trail and pushed to FastBound.'),
-				},
+				{ fieldtype: 'Small Text', fieldname: 'reason', reqd: 1, label: __('Reason'), max_height: '72px' },
 			],
 			primary_action_label: __('Correct Serial'),
 			primary_action(values) {
 				const newSerial = (values.new_serial || '').trim();
 				const reason = (values.reason || '').trim();
-				if (!newSerial) { frappe.msgprint(__('Enter the corrected serial number.')); return; }
-				if (!reason) { frappe.msgprint(__('Enter a reason for the correction.')); return; }
+				if (!newSerial) { frappe.msgprint(__('Enter the new serial number.')); return; }
+				if (!reason) { frappe.msgprint(__('Enter a reason.')); return; }
 				if (newSerial === String(serial)) {
-					frappe.msgprint(__('The corrected serial is the same as the current one.'));
+					frappe.msgprint(__('That is the serial number it already has.'));
 					return;
 				}
 				frappe.call({
@@ -2353,7 +2280,7 @@ frappe.provide('frappe.ui.form');
 						if (!m.ok) return;
 						d.hide();
 						frappe.show_alert({
-							message: __('Serial corrected {0} → {1}. FastBound updated.',
+							message: __('Serial number {0} is now {1}, here and in FastBound.',
 								[m.old_serial, m.new_serial]),
 							indicator: 'green',
 						}, 7);
@@ -2395,10 +2322,10 @@ frappe.provide('frappe.ui.form');
 				if (o.serial) serials = serials.filter((s) => s.serial === o.serial);
 				if (!serials.length) {
 					frappe.msgprint({
-						title: __('No eligible serials'),
+						title: __('Correct Cost'),
 						message: o.serial
-							? __('{0} cannot be cost-corrected: only an in-stock gun the store owns qualifies (a sold gun\'s cost is already realised, and a gun consigned TO us was never ours).', [o.serial])
-							: __('This firearm has no in-stock, store-owned serials whose cost can be corrected.'),
+							? __('The cost of {0} cannot be corrected: it is not in stock, or the store does not own it.', [o.serial])
+							: __('No gun of this item is in stock and owned by the store.'),
 						indicator: 'orange',
 					});
 					return;
@@ -2409,8 +2336,7 @@ frappe.provide('frappe.ui.form');
 				const first = serials[0];
 
 				const d = new frappe.ui.Dialog({
-					title: o.serial ? __('Correct Cost — {0}', [o.serial])
-						: __('Correct Cost — {0}', [o.item_code]),
+					title: __('Correct Cost: {0}', [o.serial || o.item_code]),
 					size: 'small',
 					fields: [
 						{
@@ -2425,17 +2351,13 @@ frappe.provide('frappe.ui.form');
 						{
 							label: __('New Cost'), fieldname: 'new_cost', fieldtype: 'Currency',
 							reqd: 1, default: first.purchase_rate || null,
-							description: __('The corrected acquisition cost. Must be greater than 0. Records to Stock Adjustment (P&L) — no cash/AP entry.'),
 						},
-						{
-							label: __('Reason'), fieldname: 'reason', fieldtype: 'Small Text', reqd: 1,
-							description: __('For example "Found dealer invoice — true cost $900".'),
-						},
+						{ label: __('Reason'), fieldname: 'reason', fieldtype: 'Small Text', reqd: 1, max_height: '72px' },
 						{
 							label: __('The amount actually paid to the seller was different'),
 							fieldname: 'payout_was_different', fieldtype: 'Check', default: 0,
 							hidden: first.cash_payout ? 0 : 1,
-							description: __('Tick it to book the difference to the cash drawer or bank; leave it empty and only the cost changes.'),
+							description: __('Books the difference in the cash drawer or bank. Unticked, no money moves.'),
 						},
 					],
 					primary_action_label: __('Correct Cost'),
@@ -2455,7 +2377,7 @@ frappe.provide('frappe.ui.form');
 								if (!m.ok) return;
 								d.hide();
 								frappe.show_alert({
-									message: __('{0}: cost {1} → {2} · Stock Reconciliation {3}',
+									message: __('Cost of {0} changed from {1} to {2} ({3}).',
 										[m.serial, fmt(m.old_cost), fmt(m.new_cost), m.stock_reconciliation]),
 									indicator: 'green',
 								}, 7);
@@ -2465,7 +2387,7 @@ frappe.provide('frappe.ui.form');
 								if (m.source_of_cost_hint) {
 									frappe.msgprint({
 										title: __('Bookkeeping note'),
-										message: __('This gun had ~no recorded cost before. This correction records the value to <b>Stock Adjustment (P&amp;L)</b> only — it does <b>not</b> record any cash/AP outflow. If the purchase was paid but never booked, a bookkeeper should post a source-of-cost journal entry (Dr Stock Adjustment / Cr Cash or A/P).'),
+										message: __('This gun had no cost before. If it was paid for and never booked, ask the bookkeeper to enter that payment.'),
 										indicator: 'blue',
 									});
 								}
@@ -2481,12 +2403,9 @@ frappe.provide('frappe.ui.form');
 					if (!s) { $w.empty(); return; }
 					d.set_df_property('payout_was_different', 'hidden', s.cash_payout ? 0 : 1);
 					d.set_value('payout_was_different', 0);
-					$w.html(`<div style="padding:4px 0 2px; color:var(--text-muted); font-size:12px">
-						${__('Current recorded cost')}: <b>${fmt(s.purchase_rate)}</b>
-						&nbsp;·&nbsp; ${__('ledger valuation')}: <b>${fmt(s.valuation)}</b>
-						&nbsp;·&nbsp; ${__('warehouse')}: ${frappe.utils.escape_html(s.warehouse || '')}</div>${s.goods_payout
-						? `<div style="color:var(--text-muted); font-size:12px">${__('The seller was paid with its receipt ({0}): a different amount paid is booked with that payment.',
-							[frappe.utils.escape_html(s.goods_payout)])}</div>` : ''}`);
+					$w.html(`<p>${__('Current cost {0}', [fmt(s.purchase_rate)])}${flt(s.valuation, 2) === flt(s.purchase_rate, 2) ? ''
+						: `, ${__('stock value {0}', [fmt(s.valuation)])}`}</p>${s.goods_payout
+						? `<p>${__('The seller was paid on {0}.', [frappe.utils.escape_html(s.goods_payout)])}</p>` : ''}`);
 				};
 
 				d.fields_dict.serial.df.onchange = () => {
@@ -2542,21 +2461,19 @@ frappe.provide('frappe.ui.form');
 			.pm-grid { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-start; margin-bottom: 12px; }
 			.pm-card { position: relative; width: 120px; border: 1px solid var(--border-color); border-radius: 8px; background: var(--card-bg); overflow: hidden; outline: none; }
 			.pm-card:focus { box-shadow: 0 0 0 2px var(--primary); }
-			.pm-card.is-primary { width: 200px; border-color: var(--primary); }
+			.pm-card.is-primary { width: 200px; }
 			.pm-card.is-broken { opacity: .45; }
 			.pm-card .pm-img { display: block; }
 			.pm-card .pm-img img { display: block; width: 100%; height: 120px; object-fit: cover; }
 			.pm-card.is-primary .pm-img img { height: 200px; }
-			.pm-badge { position: absolute; top: 6px; left: 6px; font-size: 11px; padding: 2px 7px; border-radius: 10px; background: var(--primary); color: #fff; }
-			.pm-drag { position: absolute; top: 4px; left: 6px; font-size: 16px; line-height: 1; color: #fff; text-shadow: 0 0 3px rgba(0,0,0,.8); cursor: grab; user-select: none; }
+			.pm-badge, .pm-drag { margin-right: auto; font-size: var(--text-sm); }
+			.pm-drag { cursor: grab; }
 			.pm-card.sortable-ghost { opacity: .4; }
-			.pm-tools { display: flex; gap: 4px; justify-content: flex-end; padding: 4px 6px; }
-			.pm-tools .btn-xs { padding: 0 6px; line-height: 20px; font-size: 13px; }
-			.pm-cap { font-size: 11px; color: var(--text-muted); padding: 0 6px 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-			.pm-drop { border: 2px dashed var(--border-color); border-radius: 8px; padding: 16px; text-align: center; color: var(--text-muted); font-size: 13px; transition: border-color .15s, background .15s; }
-			.pm-drop.is-disabled { opacity: .6; }
-			.pm-drop .pm-drop-sub { font-size: 12px; margin-top: 4px; }
-			.pm-empty { color: var(--text-muted); font-size: 13px; margin-bottom: 10px; }
+			.pm-tools { display: flex; align-items: center; gap: 4px; padding: 4px 6px; }
+			.pm-tools .btn-xs { padding: 2px 5px; }
+			.pm-cap { color: var(--text-muted); padding: 0 6px 6px; overflow-wrap: anywhere; }
+			.pm-drop { width: 100%; background: none; border: 1px dashed var(--gray-400); border-radius: var(--border-radius-md); padding: 14px; text-align: center; color: var(--text-muted); }
+			.pm-drop:focus-visible { box-shadow: var(--focus-default); outline: 0; }
 		`).appendTo(document.head);
 	};
 
@@ -2577,7 +2494,7 @@ frappe.provide('frappe.ui.form');
 					allowed_file_types: ['image/jpeg', 'image/png', 'image/webp', 'image/gif'],
 					max_file_size: 10 * 1024 * 1024,
 				},
-				upload_notes: __('JPG / PNG / WEBP up to 10 MB each; photos are made public for the web store.'),
+				upload_notes: __('JPG, PNG or WEBP, up to 10 MB each. Photos are public on the web store.'),
 				on_success(file) { if (file && file.file_url) urls.push(file.file_url); },
 			});
 			const $w = up.dialog && up.dialog.$wrapper;
@@ -2603,8 +2520,8 @@ frappe.provide('frappe.ui.form');
 
 		const canAct = !isNew && !dirty;
 		const hintFor = () => frm.is_new() ? __('Save first, then add photos.')
-			: frm.is_dirty() ? __('Save the form first — photo actions write to the document directly.')
-			: __('Drop photos here, or click Add photos. Several at once is fine.');
+			: frm.is_dirty() ? __('Save the form first.')
+			: __('Drop photos here, or click to choose');
 		const hint = hintFor();
 		const rerender = () => { frm._photoKey = null; window.gunstore.renderPhotoManager(frm, o); };
 		// Guard at ACTION time, not render time: the user may have typed into a
@@ -2625,21 +2542,23 @@ frappe.provide('frappe.ui.form');
 			frm.$wrapper.on('dirty', () => rerender());
 		}
 
+		const tool = (cls, icon, label, r) => `<button type="button" class="btn btn-default btn-xs ${cls}" data-row="${
+			escape(r.name)}" title="${label}" aria-label="${label}"${dis}>${frappe.utils.icon(icon, 'sm')}</button>`;
 		const cards = rows.map((r) => `
 			<div class="pm-card${r.is_primary ? ' is-primary' : ''}" data-row="${escape(r.name)}" tabindex="0"
-				aria-label="${escape(r.caption || frm.doc.name)}${r.is_primary ? ' — ' + __('featured') : ''}">
+				aria-label="${escape(r.caption || frm.doc.name)}${r.is_primary ? ', ' + __('featured') : ''}">
 				<a class="pm-img" href="${escape(r.image)}" target="_blank" rel="noopener" title="${__('Open full size')}">
 					<img src="${escape(r.image)}" alt="${escape(r.caption || frm.doc.name)}" loading="lazy"
 						onerror="this.closest('.pm-card').classList.add('is-broken')">
 				</a>
-				${r.is_primary ? `<span class="pm-badge">★ ${__('Featured')}</span>`
-					: `<span class="pm-drag" title="${__('Drag to reorder')}" aria-hidden="true">⠿</span>`}
 				<div class="pm-tools">
-					${r.is_primary ? '' : `<button type="button" class="btn btn-default btn-xs pm-star" data-row="${escape(r.name)}" title="${__('Make featured')}" aria-label="${__('Make featured')}"${dis}>☆</button>`}
-					<button type="button" class="btn btn-default btn-xs pm-caption" data-row="${escape(r.name)}" title="${__('Caption')}" aria-label="${__('Caption')}"${dis}>✎</button>
-					<button type="button" class="btn btn-default btn-xs pm-remove" data-row="${escape(r.name)}" title="${__('Remove')}" aria-label="${__('Remove')}"${dis}>×</button>
+					${r.is_primary ? `<span class="pm-badge">${__('Featured')}</span>`
+						: `<span class="pm-drag" title="${__('Drag to reorder')}" aria-hidden="true">${frappe.utils.icon('grip-vertical', 'sm')}</span>
+						${tool('pm-star', 'star', __('Make featured'), r)}`}
+					${tool('pm-caption', 'pencil', __('Caption'), r)}
+					${tool('pm-remove', 'x', __('Remove'), r)}
 				</div>
-				${r.caption ? `<div class="pm-cap" title="${escape(r.caption)}">${escape(r.caption)}</div>` : ''}
+				${r.caption ? `<div class="pm-cap">${escape(r.caption)}</div>` : ''}
 			</div>`).join('');
 
 		const batchLink = o.batchRoute
@@ -2650,13 +2569,9 @@ frappe.provide('frappe.ui.form');
 					<span class="pm-title">${__('Photos')} (${rows.length})</span>
 					<span class="pm-spacer"></span>
 					${batchLink}
-					<button type="button" class="btn btn-primary btn-xs pm-add"${dis}>＋ ${__('Add photos')}</button>
 				</div>
-				${rows.length ? `<div class="pm-grid">${cards}</div>` : `<div class="pm-empty">${__('No photos yet.')}</div>`}
-				<div class="pm-drop${canAct ? '' : ' is-disabled'}" role="button" tabindex="0">
-					<div>${escape(hint)}</div>
-					<div class="pm-drop-sub">${__('JPG / PNG / WEBP · up to 10 MB each · made public for the web store')}</div>
-				</div>
+				${rows.length ? `<div class="pm-grid">${cards}</div>` : ''}
+				<button type="button" class="pm-drop"${dis}>${escape(hint)}</button>
 			</div>`);
 
 		const dt = frm.doctype, dn = frm.doc.name;
@@ -2666,8 +2581,7 @@ frappe.provide('frappe.ui.form');
 				if (urls.length) call('add_gallery_images', { doctype: dt, name: dn, file_urls: urls });
 			});
 		};
-		$root.on('click', '.pm-add, .pm-drop', () => add());
-		$root.on('keydown', '.pm-drop', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); add(); } });
+		$root.on('click', '.pm-drop', () => add());
 		$root.on('dragover dragenter', (e) => { e.preventDefault(); if (canAct) $root.addClass('is-dragover'); });
 		$root.on('dragleave dragend drop', () => $root.removeClass('is-dragover'));
 		$root.on('drop', (e) => {
@@ -2743,8 +2657,7 @@ frappe.provide('frappe.ui.form');
 					const m = r.message || {};
 					if (!m.found) {
 						$results.html(noMatchHtml(q));
-						if (autoApply) frappe.show_alert({ message: __('No RSR match for {0}', [q]), indicator: 'orange' });
-						return;
+												return;
 					}
 					const $card = $(window.gunstore.renderRsrCard(m.rsr || {}, m.defaults || {}, cardSize));
 					if (decorate) decorate($card);
@@ -2785,7 +2698,7 @@ frappe.provide('frappe.ui.form');
 			: `<div style="width:${o.thumb}px;height:${o.thumb}px;background:var(--bg-color);border-radius:4px"></div>`;
 		const fmt = (n) => n ? frappe.format(n, {fieldtype: 'Currency'}) : '—';
 		const name = (defaults && defaults.item_name) || rsr.rsr_stock_number || '';
-		const mfg = rsr.manufacturer ? ' · ' + frappe.utils.escape_html(rsr.manufacturer) : '';
+		const mfg = rsr.manufacturer ? ', ' + frappe.utils.escape_html(rsr.manufacturer) : '';
 		const model = rsr.model ? ' ' + frappe.utils.escape_html(rsr.model) : '';
 		return `
 			<div style="display:flex; gap:10px; align-items:flex-start;
@@ -2798,11 +2711,9 @@ frappe.provide('frappe.ui.form');
 						${frappe.utils.escape_html(rsr.rsr_stock_number || '')}${mfg}${model}
 					</div>
 					<div style="color:var(--text-muted); margin-top:2px">
-						${__('Dealer')} <b>${fmt(rsr.dealer_price)}</b>
-						${rsr.map_price ? ' · ' + __('MAP') + ' <b>' + fmt(rsr.map_price) + '</b>' : ''}
-						${rsr.msrp ? ' · ' + __('MSRP') + ' ' + fmt(rsr.msrp) : ''}
+						${[rsr.is_firearm && __('Firearm'), `${__('Dealer')} ${fmt(rsr.dealer_price)}`, rsr.map_price && `${__('MAP')} ${fmt(rsr.map_price)}`,
+							rsr.msrp && `${__('MSRP')} ${fmt(rsr.msrp)}`].filter(Boolean).join(', ')}
 					</div>
-					${rsr.is_firearm ? `<div style="margin-top:4px"><span style="background:var(--blue-100);color:var(--blue-700);padding:1px 6px;border-radius:4px;font-size:11px;font-weight:600">${__('FIREARM')}</span></div>` : ''}
 				</div>
 			</div>
 		`;
@@ -2913,32 +2824,14 @@ frappe.provide('frappe.ui.form');
 
 	function injectFflScanBanner(qe) {
 		const $banner = $(`
-			<div class="ffl-quick-add-banner" style="
-				background: var(--subtle-fg);
-				border: 1px solid var(--border-color);
-				border-radius: 6px;
-				padding: 10px 12px;
-				margin: 0 0 14px 0;
-			">
-				<div style="display:flex; align-items:center; gap:8px; margin-bottom:8px">
-					<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-						stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--text-muted)">
-						<path d="M12 2 4 6v6c0 5 3.5 9.5 8 10 4.5-.5 8-5 8-10V6l-8-4z"></path>
-					</svg>
-					<div style="font-weight:600; font-size:12px">${__('FFL Dealer? Lookup by FFL #')}</div>
-				</div>
+			<div class="ffl-quick-add-banner">
+				<label class="control-label" for="ffl-qe-scan-input">${__('FFL number')}</label>
 				<div style="display:flex; gap:8px">
-					<input type="text"
-						class="form-control ffl-qe-scan-input"
-						placeholder="${__('1-99-999-99-9X-99999')}"
-						style="font-size:13px; padding:6px 10px; flex:1"
-						autocomplete="off"
-						spellcheck="false">
-					<button class="btn btn-primary btn-sm ffl-qe-scan-btn" type="button">
-						${__('Lookup')}
-					</button>
+					<input type="text" id="ffl-qe-scan-input" class="form-control ffl-qe-scan-input"
+						placeholder="1-99-999-99-9X-99999" autocomplete="off" spellcheck="false">
+					<button class="btn btn-default btn-sm ffl-qe-scan-btn" type="button">${__('Lookup')}</button>
 				</div>
-				<div class="ffl-qe-scan-status" style="margin-top:6px; font-size:11px; color:var(--text-muted)"></div>
+				<div class="ffl-qe-scan-status" style="margin-top:6px"></div>
 			</div>
 		`);
 		qe.$body.prepend($banner);
@@ -2950,7 +2843,7 @@ frappe.provide('frappe.ui.form');
 		const doLookup = () => {
 			const num = ($input.val() || '').trim();
 			if (!num) {
-				$status.text(__('Enter an FFL number first.')).css('color', 'var(--orange-600)');
+				$status.text(__('Enter an FFL number first.')).css('color', 'var(--ink-orange-7)');
 				return;
 			}
 			$status.text(__('Verifying with ATF EZ Check…')).css('color', 'var(--text-muted)');
@@ -2964,12 +2857,13 @@ frappe.provide('frappe.ui.form');
 					if (!m.ok) return;
 					applyFflToSupplierQE(qe, m);
 					if (m.error) {
-						$status.text(__('No answer from the ATF, so the license was not checked. Try again later.')).css('color', 'var(--orange-600)');
+						$status.text(__('No answer from the ATF, so the license was not checked. Try again later.')).css('color', 'var(--ink-orange-7)');
 						return;
 					}
-					$status.html(`<b style="color:var(--green-700)">✓ ${frappe.utils.escape_html(m.licensee_name || m.name)}</b> · ${frappe.utils.escape_html(m.status)} · ${m.expiry_date || ''}`);
+					$status.text([m.licensee_name || m.name, m.status, m.expiry_date && __('expires {0}', [frappe.datetime.str_to_user(m.expiry_date)])]
+						.filter(Boolean).join(', ')).css('color', '');
 					frappe.show_alert({
-						message: __('Filled from ATF · {0}', [m.name]),
+						message: __('Filled from ATF: {0}', [m.name]),
 						indicator: 'green',
 					});
 				},
@@ -3144,7 +3038,7 @@ frappe.provide('frappe.ui.form');
 				fieldtype: 'Data', fieldname: 'transaction_number',
 				label: __('Transaction Number / Approval Code'),
 				depends_on: needs, mandatory_depends_on: needs,
-				description: __('The check, bank-confirmation or card approval number; never the card number.'),
+				description: __('Check, bank confirmation or card approval number. Never the card number.'),
 			};
 			if (!terminal) return [ref];
 			return [{
@@ -3152,7 +3046,6 @@ frappe.provide('frappe.ui.form');
 				label: __('Already charged on Virtual Terminal'),
 				// Hidden while "Key in card number" is ticked: the two are alternatives.
 				depends_on: sw.cardProcessorEnabled() ? 'eval:doc.mode==' + card + ' && !doc.keyed' : 'eval:false',
-				description: __('Records the card payment without running the terminal.'),
 			}, ref];
 		},
 		// Single-field form, kept for dialogs built before fields() existed.
@@ -3197,21 +3090,16 @@ frappe.provide('frappe.ui.form');
 	// test_connection) as one dialog: a dot per check, OK / problems in the title.
 	window.ffl.showConnectionChecks = function (name, checks) {
 		var esc = frappe.utils.escape_html;
-		var color = function (ok) {
-			return ok === true ? 'var(--green-500, #28a745)'
-				: ok === false ? 'var(--red-500, #dc3545)' : 'var(--gray-400, #adb5bd)';
-		};
 		var rows = (checks || []).map(function (c) {
-			return '<tr><td style="white-space:nowrap;padding:4px 12px 4px 0">'
-				+ '<span style="display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:7px;vertical-align:middle;background:'
-				+ color(c.ok) + '"></span>' + esc(c.label) + '</td>'
-				+ '<td style="padding:4px 0">' + esc(c.detail || '') + '</td></tr>';
+			var badge = c.ok === true ? { label: __('OK'), theme: 'green' }
+				: c.ok === false ? { label: __('Failed'), theme: 'red' } : { label: __('Not checked'), theme: 'gray' };
+			return '<tr><td>' + esc(c.label) + '</td><td>' + frappe.ui.badge.html(badge) + '</td><td>' + esc(c.detail || '') + '</td></tr>';
 		}).join('');
 		var allOk = (checks || []).every(function (c) { return c.ok !== false; });
 		frappe.msgprint({
-			title: allOk ? __('{0} — connection OK', [name]) : __('{0} — connection problems', [name]),
+			title: allOk ? __('{0} connection OK', [name]) : __('{0} connection problems', [name]),
 			indicator: allOk ? 'green' : 'red',
-			message: '<table style="width:100%">' + rows + '</table>',
+			message: '<table class="table table-sm">' + rows + '</table>',
 		});
 	};
 
@@ -3283,10 +3171,7 @@ frappe.provide('frappe.ui.form');
 		const dollars = amount.toFixed(2);
 		const readerLine = reader && window.ffl.cardReader ? window.ffl.cardReader.label(reader) : '';
 		const hint = keyedUrl
-			? `${__('Type the card on the {0} payment page.', [frappe.utils.escape_html(cardLabel())])}
-				<br><button type="button" class="btn btn-primary btn-sm ffl-keyed-open" style="margin-top:10px">${__('Open payment page')}</button>`
-			: __('Customer should dip / tap card on terminal.')
-				+ (readerLine ? `<br><span style="display:inline-block;margin-top:10px">${readerLine}</span>` : '');
+			? `<button type="button" class="btn btn-default btn-sm ffl-keyed-open">${__('Open payment page')}</button>` : readerLine;
 		const dlg = new frappe.ui.Dialog({
 			title: keyedUrl ? __('Waiting for the payment page') : __('Waiting for terminal'),
 			fields: [{
@@ -3294,10 +3179,10 @@ frappe.provide('frappe.ui.form');
 				options: `
 					<div class="card-waiting" style="text-align:center;padding:24px 8px;">
 						<div class="card-spinner" style="margin:0 auto 18px;width:48px;height:48px;
-							border:4px solid var(--gray-300);border-top-color:var(--green-600);border-radius:50%;
+							border:4px solid var(--border-color);border-top-color:var(--text-color);border-radius:50%;
 							animation: card-spin 0.9s linear infinite;"></div>
 						<p style="font-size:20px;font-weight:600;margin:0 0 6px;">$${dollars}</p>
-						<p style="margin:0;color:var(--text-muted);">${hint}</p>
+						<div>${hint}</div>
 					</div>
 					<style>@keyframes card-spin { to { transform: rotate(360deg); } }</style>
 				`,
@@ -3336,21 +3221,21 @@ frappe.provide('frappe.ui.form');
 	function gaveUpMessage(keyed, timedOut, stuck) {
 		if (keyed) {
 			return timedOut
-				? { title: __('Payment page not finished'), message: __('The payment page was closed. If the card was approved there, charging this order again records it instead of charging twice.') }
-				: { title: __('Lost contact'), message: __('Lost contact while waiting for the payment page. Charge this order again: an approval is recorded instead of charging twice.') };
+				? { title: __('Payment page not finished'), message: __('Charge the order again. A card already approved there is not charged twice.') }
+				: { title: __('Lost contact'), message: __('Contact with the payment page was lost. Charge the order again. A card already approved is not charged twice.') };
 		}
 		if (stuck) {
-			return { title: __('Charge not cancelled'), message: __('The charge may still be on the terminal. Charge again: a charge still there is picked up, and an approval is recorded instead of charging twice.') };
+			return { title: __('Charge not cancelled'), message: __('The charge may still be on the terminal. Charge again. A card already approved is not charged twice.') };
 		}
 		return timedOut
-			? { title: __('Terminal timed out'), message: __('No response from the terminal. The charge was cancelled — please retry.') }
-			: { title: __('Terminal error'), message: __('Lost contact while waiting for the terminal. The charge was cancelled — please retry.') };
+			? { title: __('Terminal timed out'), message: __('The terminal did not answer and the charge was cancelled. Try again.') }
+			: { title: __('Terminal error'), message: __('Contact with the terminal was lost and the charge was cancelled. Try again.') };
 	}
 
 	// Why a finished charge did not pay what was asked.
 	function notPaidMessage(m, amount) {
 		return m.partial
-			? __('Partial approval ${0} of ${1} — get a manager to reverse and re-tender.',
+			? __('Only ${0} of ${1} was approved. Ask a manager to void it, then take the payment again.',
 				[(m.authorized_amount || 0).toFixed(2), amount.toFixed(2)])
 			: (m.error || __('Card declined. Try another card or payment method.'));
 	}
@@ -3369,7 +3254,7 @@ frappe.provide('frappe.ui.form');
 	}
 
 	function sayApproved(m) {
-		frappe.show_alert({ indicator: 'green', message: __('Approved · auth {0}', [m.approval_code || m.unique_reference || 'OK']) });
+		frappe.show_alert({ indicator: 'green', message: __('Approved, auth {0}', [m.approval_code || m.unique_reference || 'OK']) });
 		window.ffl.cardOnFile.report(m);
 	}
 
@@ -3417,8 +3302,7 @@ frappe.provide('frappe.ui.form');
 						? `<div style="margin-bottom:8px;color:var(--text-muted);">${done}</div>` : '' },
 					{ fieldname: 'amount', fieldtype: 'Currency', label: __('Charge this card'),
 					  default: remaining, reqd: 1,
-					  description: __('Remaining card balance {0}. Enter less to split across more cards.',
-						[format_currency(remaining)]) },
+					  description: __('Enter less to split across cards.') },
 					// Card on file: only when the server offered it for this customer.
 					...(saveOffer ? [window.ffl.cardOnFile.field()] : []),
 					...(window.ffl.keyedCard.available() ? [window.ffl.keyedCard.field()] : []),
@@ -3428,8 +3312,7 @@ frappe.provide('frappe.ui.form');
 					const amt = flt(values.amount);
 					if (!pc || !pc.isValidSlice(amt, remaining)) {
 						frappe.msgprint({ title: __('Invalid amount'), indicator: 'red',
-							message: __('Amount must be between $0.01 and the remaining {0}.',
-								[format_currency(remaining)]) });
+							message: __('Enter an amount up to {0}.', [format_currency(remaining)]) });
 						return;
 					}
 					settled = true;
@@ -3482,7 +3365,7 @@ frappe.provide('frappe.ui.form');
 		showNow(now);
 		payment.$payment_modes.find(`.mode-of-payment[data-mode="${mode}"]`).append(
 			`<div class="text-muted small" style="pointer-events:none;margin-top:4px;">${
-				__('Already charged {0} — enter only the amount to charge now.', [format_currency(charged(), frm.doc.currency)])}</div>`);
+				__('{0} already charged. Enter only what to charge now.', [format_currency(charged(), frm.doc.currency)])}</div>`);
 		if (payment.__fflCardChargeNowClick) return;
 		payment.__fflCardChargeNowClick = true;
 		// Runs after ERPNext's own tile-click handler, which selected the facade:
@@ -3521,7 +3404,7 @@ frappe.provide('frappe.ui.form');
 	function ticketStillPriced(order) {
 		frappe.msgprint({
 			title: __('Pickup ticket still shows a price'), indicator: 'red',
-			message: __('This pickup ticket for {0} is still showing a price. Do not take any payment — the money is on that order. Reload the page and open the ticket again.', [order]),
+			message: __('This pickup ticket for {0} is still showing a price. Take no payment. Reload the page and open the ticket again.', [order]),
 		});
 	}
 
@@ -3541,8 +3424,7 @@ frappe.provide('frappe.ui.form');
 		if (!ticket || !ticket.carriesMoney) return;
 		pinningTickets.add(doc.name);
 		try {
-			frappe.show_alert({ message: __('Pickup ticket — the money is on order {0}. Take no payment.',
-				[ticket.order]), indicator: 'orange' }, 10);
+			frappe.show_alert({ message: __('Take no payment. This is a pickup ticket for {0}.', [ticket.order]), indicator: 'orange' }, 10);
 			frm.dirty();
 			await ffl.saveDraft(frm);   // refused: still priced, said below
 			try { cart.load_invoice(); } catch (e) { /* cosmetic */ }
@@ -3594,7 +3476,7 @@ frappe.provide('frappe.ui.form');
 			if (frm.doc.card_status === 'PARTIAL') {
 				frappe.msgprint({
 					title: __('Partial approval on file'), indicator: 'orange',
-					message: __('A prior attempt captured only part of the amount. Get a manager to void it (back office), then re-tender.'),
+					message: __('The card was charged for part of the amount only. Ask a manager to void it, then take the payment again.'),
 				});
 				return { skip: false, ok: false };
 			}
@@ -3606,7 +3488,7 @@ frappe.provide('frappe.ui.form');
 			if (charged > 0 && flt(target, 2) !== flt(charged, 2)) {
 				frappe.msgprint({
 					title: __('Charged amount mismatch'), indicator: 'red',
-					message: __('The card was charged {0} but the Credit Card tender now totals {1} — the order changed after payment. Get a manager to void the charge (back office), then re-tender.',
+					message: __('The card was charged {0}, and the card amount is now {1}. Ask a manager to void the charge, then take the payment again.',
 						[format_currency(charged), format_currency(target)]),
 				});
 				return { skip: false, ok: false };
@@ -3628,8 +3510,7 @@ frappe.provide('frappe.ui.form');
 		if (!pc) {
 			// Pure module missing (asset build problem) — fail safe: no charge
 			// is better than an unvalidated one.
-			frappe.msgprint({ title: __('POS asset error'), indicator: 'red',
-				message: __('card_charges.js is not loaded — reload the page; if it persists, rebuild assets.') });
+			frappe.msgprint({ title: __('Card payments did not load'), indicator: 'red', message: __('Reload the page and try again.') });
 			return { skip: false, ok: false };
 		}
 		while (true) {
@@ -3641,7 +3522,7 @@ frappe.provide('frappe.ui.form');
 				// the legacy mismatch guard: a manager voids, then re-tender.
 				frappe.msgprint({
 					title: __('Charged amount mismatch'), indicator: 'red',
-					message: __('Cards captured {0} but the Credit Card tender now totals {1} — the order changed after payment. Get a manager to void a charge (back office), then re-tender.',
+					message: __('The card was charged {0}, and the card amount is now {1}. Ask a manager to void the charge, then take the payment again.',
 						[format_currency(charged), format_currency(targetNow)]),
 				});
 				return { skip: false, ok: false };
@@ -3723,7 +3604,7 @@ frappe.provide('frappe.ui.form');
 				if (how !== 'cancel') { sayApproved(m); return { skip: false, ok: true }; }
 				// The clerk stopped this sale, so it is not completed for them.
 				frappe.msgprint({ title: __('Card already charged'), indicator: 'orange',
-					message: __('The card was approved for {0} before the cancel. Press Complete Order to finish, or have a manager void the charge.',
+					message: __('The card was approved for {0} before the cancel. Press Complete Order, or ask a manager to void the charge.',
 						[format_currency(m.amount)]) });
 				window.ffl.cardOnFile.report(m);
 				return { skip: false, ok: false };
@@ -3835,7 +3716,7 @@ frappe.provide('frappe.ui.form');
 		},
 		field() {
 			return { fieldtype: 'Check', fieldname: 'save_card', label: __('Save this card'),
-				description: __('Keep this card for later charges. The customer signs the card-on-file authorization first.') };
+				description: __('The customer signs the card-on-file authorization first.') };
 		},
 		async ensureSigned(customer, offer, customerName) {
 			if (['signed', 'expiring'].includes(offer.state)) return true;
@@ -3847,8 +3728,8 @@ frappe.provide('frappe.ui.form');
 				const finish = (ok) => { if (done) return; done = true; dlg.hide(); resolve(ok); };
 				const dlg = new frappe.ui.Dialog({
 					title: __('Waiting for the signature'),
-					fields: [{ fieldtype: 'HTML', fieldname: 'msg', options: `<p>${__('{0} is signing {1}. The card is charged once it is signed.',
-						[frappe.utils.escape_html(customerName || customer), `<b>${frappe.utils.escape_html(offer.template)}</b>`])}</p>` }],
+					fields: [{ fieldtype: 'HTML', fieldname: 'msg', options: `<p class="card-waiting">${__('The card is charged once {0} signs {1}.',
+						[frappe.utils.escape_html(customerName || customer), frappe.utils.escape_html(offer.template)])}</p>` }],
 					primary_action_label: __('Cancel'),
 					primary_action: () => finish(false),
 				});
@@ -3890,9 +3771,7 @@ frappe.provide('frappe.ui.form');
 				&& (frappe.user.has_role('Sales Manager') || frappe.user.has_role('System Manager'));
 		},
 		field() {
-			return { fieldtype: 'Check', fieldname: 'keyed', label: __('Key in card number (no terminal)'),
-				description: __('For a phone order, or a card the reader will not take. Opens a {0} page where you type the card number, expiry and CVV.',
-					[cardLabel()]) };
+			return { fieldtype: 'Check', fieldname: 'keyed', label: __('Key in card number (no terminal)') };
 		},
 	};
 
@@ -4049,20 +3928,18 @@ frappe.provide('frappe.ui.form');
 			const dlg = new frappe.ui.Dialog({
 				title: __('Balance due on {0}', [si]),
 				fields: [
-					{ fieldname: 'note', fieldtype: 'HTML', options:
-						`<p style="margin:0 0 8px">${__('This order still owes <b>{0}</b>. Collect it now — the gun is handed over against a settled order.', [format_currency(owed)])}</p>` },
 					{ fieldtype: 'Select', fieldname: 'mode', label: __('Payment Method'), reqd: 1,
 					  options: modes.join('\n'), default: cardProcessorLive() ? cardMop() : 'Cash' },
 					...refFields,
 					{ fieldtype: 'Currency', fieldname: 'amount', label: __('Amount'), default: owed, reqd: 1,
-					  description: __('Less than the balance leaves the rest to collect before hand-over.') },
+					  description: __('The gun is handed over once the whole balance is paid.') },
 				],
 				primary_action_label: __('Collect'),
 				primary_action(values) {
 					const amt = flt(values.amount);
 					if (amt <= 0 || amt > owed + 0.005) {
 						frappe.msgprint({ title: __('Invalid amount'), indicator: 'red',
-							message: __('Amount must be between $0.01 and the balance {0}.', [format_currency(owed)]) });
+							message: __('Enter an amount up to {0}.', [format_currency(owed)]) });
 						return;
 					}
 					settled = true;
@@ -4095,7 +3972,7 @@ frappe.provide('frappe.ui.form');
 				const res = await window.ffl.chargeSalesInvoice(si, choice.amount);
 				if (res && res.skip) {
 					frappe.msgprint({ title: __('Terminal not configured'), indicator: 'orange',
-						message: __('The {0} device is not set up on this store. Take the card on the Virtual Terminal or your standalone terminal first, then tick "Already charged on Virtual Terminal" and enter its approval code.', [cardLabel()]) });
+						message: __('The {0} terminal is not set up. Take the card on another terminal, then tick "Already charged on Virtual Terminal" and enter the approval code.', [cardLabel()]) });
 				}
 				continue;   // approved → the loop re-reads the balance; declined → ask again
 			}
@@ -4137,8 +4014,7 @@ frappe.provide('frappe.ui.form');
 				// refund — fail CLOSED with the canonical asset-error copy
 				// (same as the charge path above), never a sentinel-specific
 				// claim we can't back.
-				frappe.msgprint({ title: __('POS asset error'), indicator: 'red',
-					message: __('card_charges.js is not loaded — reload the page; if it persists, rebuild assets.') });
+				frappe.msgprint({ title: __('Card payments did not load'), indicator: 'red', message: __('Reload the page and try again.') });
 				return { skip: false, ok: false };
 			}
 			// A LOCK sentinel, not a completed refund — treating it as
@@ -4150,8 +4026,8 @@ frappe.provide('frappe.ui.form');
 				frappe.msgprint({
 					title: __('Card refund is locked'), indicator: 'red',
 					message: pc.isUnlockableLock(priorRef)
-						? __('This return\'s automatic refund is locked ({0}) after an attempt with an UNKNOWN outcome — it has NOT completed. A manager must verify in the {1} portal that no refund landed, then use Unlock Card Refund on the return and retry.', [priorRef, cardLabel()])
-						: __('This return\'s automatic refund is locked ({0}): some slices already refunded, the rest did not. The residue is settled manually at the back office ({1} portal); after it is reconciled and documented on the return, a manager completes the return from Desk.', [priorRef, cardLabel()]),
+						? __('The last refund may have reached the card. A manager looks in the {0} portal, then uses Unlock Card Refund on this return.', [cardLabel()])
+						: __('Part of this refund went back to the card. A manager refunds the rest in the {0} portal and completes the return from its form.', [cardLabel()]),
 				});
 				return { skip: false, ok: false };
 			}
@@ -4215,9 +4091,9 @@ frappe.provide('frappe.ui.form');
 	function showPickTheGun(bad) {
 		frappe.msgprint({
 			title: __('Pick the gun'), indicator: 'orange',
-			message: __('These per-gun priced firearms need a serial picked (the serial sets the price): {0}',
-				[bad.map((r) => '<b>' + frappe.utils.escape_html(r.item_code) + '</b>'
-					+ (r.serial_no ? '' : ' ' + __('(no serial)'))).join(', ')]),
+			message: `${bad.map((r) => `<b>${frappe.utils.escape_html(r.item_name || r.item_code)}</b>: ${
+				r.serial_no ? __('no price') : __('no serial number')}`).join('<br>')}<br>${
+				__('Open the line in the cart and pick the serial number. It sets the price.')}`,
 		});
 	}
 
@@ -4256,14 +4132,8 @@ frappe.provide('frappe.ui.form');
 			const amount = format_currency(shortfall.missing);
 			const dlg = new frappe.ui.Dialog({
 				// A later payment on a row that already has a reference: name its amount.
-				title: (many || shortfall.topUp) ? `${title} — ${amount}` : title,
-				fields: [{
-					fieldtype: 'Data', fieldname: 'txn', reqd: 1,
-					label: label,
-					description: many
-						? __('{0} (this line: {1})', [description, amount])
-						: description,
-				}],
+				title: (many || shortfall.topUp) ? `${title}: ${amount}` : title,
+				fields: [{ fieldtype: 'Data', fieldname: 'txn', reqd: 1, label, description }],
 				primary_action_label: __('Confirm'),
 				primary_action: (v) => {
 					const txn = ((v && v.txn) || '').trim();
@@ -4289,7 +4159,6 @@ frappe.provide('frappe.ui.form');
 			mode: 'Zelle',
 			title: __('Zelle Transaction Number'),
 			label: __('Transaction Number'),
-			description: __('Zelle confirmation number.'),
 		});
 	}
 
@@ -4298,7 +4167,6 @@ frappe.provide('frappe.ui.form');
 			mode: 'Check/Money Order',
 			title: __('Check or Money Order Number'),
 			label: __('Check / money order number'),
-			description: __('Number printed on the check or money order.'),
 		});
 	}
 
@@ -4380,8 +4248,7 @@ frappe.provide('frappe.ui.form');
 			// or reaches the terminal.
 			const ticket = pickupTicket(controller.frm.doc);
 			if (ticket && ticket.carriesMoney) {
-				frappe.show_alert({ message: __('This is a pickup ticket for {0} — the money is on that order.',
-					[ticket.order]), indicator: 'orange' }, 7);
+				frappe.show_alert({ message: __('Take no payment. This is a pickup ticket for {0}.', [ticket.order]), indicator: 'orange' }, 7);
 				controller.frm.dirty();
 				await ffl.saveDraft(controller.frm);   // refused: still priced, said below
 				try { controller.cart.load_invoice(); controller.payment.render_payment_section(); } catch (e) { /* cosmetic */ }
@@ -4476,9 +4343,9 @@ frappe.provide('frappe.ui.form');
 				if (neg.negative) {
 					// No money moved: the payout is booked when the order completes.
 					frappe.msgprint({
-						title: __('Order saved — waiting for the 4473'),
+						title: __('Order saved, waiting for the 4473'),
 						indicator: 'orange',
-						message: __('Nothing has been paid out yet. Once the 4473 clears, open this order from <b>Recent Orders → Draft</b> and click <b>Complete Order</b> — that takes the trade-ins and records the {0} paid to the customer.',
+						message: __('No payout is recorded yet. When the 4473 clears, open the order from <b>Recent Orders › Draft</b>, press <b>Complete Order</b> and pay the customer {0}.',
 							[format_currency(neg.due, controller.frm.doc.currency)]),
 					});
 					return;
@@ -4487,13 +4354,13 @@ frappe.provide('frappe.ui.form');
 				const paper = !!(s && s.paper4473Mode());
 				const fbLive = s ? s.fastboundEnabled() : true;
 				frappe.msgprint({
-					title: __('Payment taken — order held for 4473'),
+					title: __('Payment taken, waiting for the 4473'),
 					indicator: 'orange',
 					message: (!paper && !fbLive)
-						? __('Payment is recorded on this draft, but it contains a firearm and there is no way to record a 4473: FastBound is switched off and Paper 4473 Mode is not on. A manager needs to switch on <b>FFL Settings → Paper 4473 Mode</b>, or re-enable FastBound, before this order can be completed.')
+						? __('The payment is saved on the order. A manager turns on <b>FFL Settings › Paper 4473 Mode</b> or FastBound, then the 4473 can be recorded.')
 						: paper
-						? __('Payment is recorded on this draft, but it contains a firearm and no 4473 has been recorded. Complete the paper 4473 and the background check, then click <b>Record Paper 4473</b> and Complete Order to finish. If the buyer is denied, a manager refunds on the terminal / returns the cash, then deletes the draft.')
-						: __('Payment is recorded on this draft, but it contains a firearm and the 4473/NICS has not cleared. Click <b>FastBound 4473</b> to run it; once the dealer commits the disposition, open this order from <b>Recent Orders → Draft</b> and click Complete Order to finish. If the buyer is denied, a manager refunds: void the card charge (back office) / return the cash, then delete the draft.'),
+						? __('The payment is saved on the order. Press <b>Record Paper 4473</b> when the form and the background check are done, then <b>Complete Order</b>.<br>Buyer denied: a manager gives the money back first, then deletes the draft.')
+						: __('The payment is saved on the order. Press <b>FastBound 4473</b> to start the form. When it clears, open the order from <b>Recent Orders › Draft</b> and press <b>Complete Order</b>.<br>Buyer denied: a manager gives the money back first, then deletes the draft.'),
 				});
 				return;
 			}
@@ -4511,7 +4378,7 @@ frappe.provide('frappe.ui.form');
 				frappe.msgprint({
 					title: __('Part payment saved'),
 					indicator: 'orange',
-					message: __('{0} is recorded on this order and {1} is still owed. When the customer pays the rest, open the order from <b>Recent Orders → Draft</b>, take the payment and click Complete Order.',
+					message: __('{0} is recorded and {1} is still owed. For the rest, open the order from <b>Recent Orders › Draft</b>.',
 						[format_currency(doc.paid_amount, doc.currency), format_currency(due, doc.currency)]),
 				});
 				return;
@@ -4686,16 +4553,16 @@ frappe.provide('frappe.ui.form');
 	}
 
 	// The payment screen's 4473 button: the Recent Orders chips' decision
-	// (pos_order_status.js form4473Label), in hex. The dead end ('4473 Not
+	// (pos_order_status.js form4473Label), as the colour of its text. The dead end ('4473 Not
 	// Configured') has to be said here: the server's refusal names the setting to
 	// change, but the client's own 4473 check blocks before submit.
-	const BADGE_HEX = { green: '#388e3c', red: '#c0392b', orange: '#f57c00', gray: '#6c7680' };
+	const BADGE_INK = { green: 'var(--ink-green-7)', red: 'var(--ink-red-7)', orange: 'var(--ink-orange-7)', gray: '' };
 
 	function getStatusBadge(frm) {
 		const f = (frm && frm.doc && frm.doc.form_4473_status) || 'N/A';
 		const n = (frm && frm.doc && frm.doc.nics_status) || 'N/A';
 		const pos = window.ffl && window.ffl.posOrderStatus;
-		if (!pos) return { color: BADGE_HEX.gray, label: __('FastBound 4473') };   // asset failed to load
+		if (!pos) return { color: BADGE_INK.gray, label: __('FastBound 4473') };   // asset failed to load
 		const r = pos.form4473Label({ form_4473_status: f, nics_status: n }, {
 			// pos_tender_guard.js form4473State; kernel missing → the same reading here.
 			state: (a, b) => ((window.ffl && typeof window.ffl.form4473State === 'function')
@@ -4705,7 +4572,7 @@ frappe.provide('frappe.ui.form');
 			paperMode,
 			fastboundOn: fastboundLive,
 		}, { notStartedText: __('FastBound 4473') });
-		return { color: BADGE_HEX[r.color], label: r.text };
+		return { color: BADGE_INK[r.color], label: r.text };
 	}
 
 	// The Refresh 4473 button's server call: re-read the order, self-heal the
@@ -4736,31 +4603,25 @@ frappe.provide('frappe.ui.form');
 		}
 		if (silent) return m;
 		if (m.state === 'completed' || m.state === 'repaired_from_ledger') {
-			frappe.show_alert({
-				message: m.state === 'repaired_from_ledger'
-					? __('4473 is complete — this order was out of date and has been corrected. You can Complete Order.')
-					: __('4473 is complete. You can Complete Order.'),
-				indicator: 'green',
-			}, 7);
+			frappe.show_alert({ message: __('4473 is complete. You can Complete Order.'), indicator: 'green' }, 7);
 		} else if (m.state === 'fastbound_only') {
 			const rows = (m.fastbound || []).map((f) => `
 				<tr><td>${frappe.utils.escape_html(f.serial || '')}</td>
 				<td>${f.disposed ? __('Disposed') : __('In stock')}</td>
 				<td>${frappe.utils.escape_html(f.ttsn || '—')}</td>
-				<td style="font-family:monospace">${frappe.utils.escape_html(f.disposition_id || '—')}</td></tr>`).join('');
+				<td>${frappe.utils.escape_html(f.disposition_id || '—')}</td></tr>`).join('');
 			frappe.msgprint({
 				title: __('FastBound already shows this firearm as disposed'),
 				message: `
-					<p>${__('No completed 4473 has synced back for every firearm on this order, but FastBound reports:')}</p>
 					<table class="table table-bordered"><thead><tr>
 						<th>${__('Serial')}</th><th>${__('Status')}</th>
 						<th>${__('TTSN')}</th><th>${__('Disposition')}</th>
 					</tr></thead><tbody>${rows}</tbody></table>
-					<p>${__('FastBound\'s API does not expose the NICS outcome — a manager must confirm NICS Proceed and use the 4473 override.')}</p>`,
+					<p>${__('A manager checks in FastBound that NICS said Proceed, then uses <b>Manager Override 4473</b> on the order.')}</p>`,
 			});
 		} else if (m.state === 'fb_unreachable') {
 			frappe.show_alert({
-				message: __('Could not reach FastBound — checked the local records only. Still waiting on the 4473.'),
+				message: __('Could not reach FastBound. This order is still waiting for the 4473.'),
 				indicator: 'orange',
 			}, 7);
 		} else if (m.state === 'not_ready') {
@@ -4770,12 +4631,12 @@ frappe.provide('frappe.ui.form');
 			}, 7);
 		} else if (m.state === 'no_serials') {
 			frappe.show_alert({
-				message: __('No serial on this order yet — click FastBound 4473 to start.'),
+				message: __('No 4473 started yet. Press FastBound 4473.'),
 				indicator: 'orange',
 			}, 7);
 		} else if (m.state === 'no_firearm') {
 			frappe.show_alert({
-				message: __('No firearm on this order — no 4473 needed.'),
+				message: __('No firearm on this order, so no 4473 is needed.'),
 				indicator: 'blue',
 			}, 5);
 		}
@@ -4799,25 +4660,9 @@ frappe.provide('frappe.ui.form');
 		// beside it. Re-reading state is a companion to starting a 4473, not a
 		// second full-width action competing with Complete Order.
 		const $row = $(`
-			<div class="ffl-4473-row" style="
-				display:flex; gap:8px; margin:0 0 10px; align-items:stretch;
-			">
-				<div class="ffl-4473-btn" style="
-					flex:1 1 auto; padding:14px 16px; min-height:56px;
-					background:${badge.color}; color:white;
-					font-weight:600; font-size:16px;
-					cursor:pointer; border-radius:8px;
-					display:flex; align-items:center; justify-content:center;
-					user-select:none; box-shadow:0 1px 3px rgba(0,0,0,.12);
-				">${badge.label}</div>
-				<div class="ffl-4473-refresh-btn" title="${__('Refresh 4473 status')}" style="
-					flex:0 0 64px; min-height:56px;
-					background:#6c7680; color:white;
-					font-weight:600; font-size:22px; line-height:1;
-					cursor:pointer; border-radius:8px;
-					display:flex; align-items:center; justify-content:center;
-					user-select:none; box-shadow:0 1px 3px rgba(0,0,0,.12);
-				">⟳</div>
+			<div class="ffl-4473-row">
+				<button type="button" class="ffl-4473-btn btn btn-default" style="color:${badge.color}">${badge.label}</button>
+				<button type="button" class="ffl-4473-refresh-btn btn btn-default" title="${__('Refresh 4473 status')}">${__('Refresh')}</button>
 			</div>
 		`);
 		const $submit = host.find('.submit-order-btn').first();
@@ -4870,7 +4715,7 @@ frappe.provide('frappe.ui.form');
 		refreshSubmitButton();
 		if ($btn.data('badge-label') === badge.label) return;
 		$btn.data('badge-label', badge.label);
-		$btn.css('background', badge.color).text(badge.label);
+		$btn.css('color', badge.color).text(badge.label);
 	}
 
 	// The primary button says what its click does (pos_tender_guard.submitButtonState):
@@ -4883,8 +4728,8 @@ frappe.provide('frappe.ui.form');
 	// that missed the webhook nudge) and otherwise just re-shows the held notice.
 	// A generation counter drops the write of an overlapping older run (the
 	// observer fires per mutation batch); the write is idempotent so it never loops.
-	const SUBMIT_LABELS = { pay: () => __('Take Payment'), held: () => __('Paid — waiting for 4473'),
-		wait: () => __('Save — waiting for 4473') };
+	const SUBMIT_LABELS = { pay: () => __('Take Payment'), held: () => __('Paid, waiting for 4473'),
+		wait: () => __('Save, waiting for 4473') };
 	let _submitGen = 0;
 	async function refreshSubmitButton() {
 		const frm = curFrm();
@@ -4924,9 +4769,9 @@ frappe.provide('frappe.ui.form');
 	// exactly which setting a manager has to change instead of failing vaguely.
 	function showNo4473Route() {
 		frappe.msgprint({
-			title: __('No 4473 route configured'),
+			title: __('4473 Not Configured'),
 			indicator: 'red',
-			message: __('FastBound is switched off and Paper 4473 Mode is not on, so the counter has no way to record a 4473 for this sale.<br><br>A manager needs to switch on <b>FFL Settings → Paper 4473 Mode</b> (if this store keeps paper 4473s) or re-enable <b>FastBound Settings → Enable FastBound</b>.<br><br>For a one-off, a manager can still use <b>Manager Override 4473</b> on the order in the desk view — it works in this configuration and records who overrode it and why.'),
+			message: __('FastBound and Paper 4473 Mode are both off. A manager turns on <b>FFL Settings › Paper 4473 Mode</b> or <b>FastBound Settings › Enable FastBound</b>.<br>For this sale only, a manager can use <b>Manager Override 4473</b> on the order.'),
 		});
 	}
 
@@ -4963,7 +4808,7 @@ frappe.provide('frappe.ui.form');
 					<p style="margin:0">${__('This is recorded in the bound book under your name and cannot be undone from the counter.')}</p>
 				</div>`,
 			}],
-			primary_action_label: __('Yes — 4473 completed'),
+			primary_action_label: __('Yes, 4473 completed'),
 			primary_action: async () => {
 				dlg.hide();
 				frappe.dom.freeze(__('Recording the 4473…'));
@@ -4978,8 +4823,7 @@ frappe.provide('frappe.ui.form');
 					frm.doc.nics_status = 'Proceed';
 					refresh4473ButtonStyle();
 					frappe.show_alert({
-						message: __('4473 recorded for {0} firearm(s). You can Complete Order.',
-							[m.n_firearms || 0]),
+						message: __('4473 recorded for {0}. You can Complete Order.', [ffl.count(m.n_firearms || 0, 'firearm', 'firearms')]),
 						indicator: 'green',
 					}, 7);
 				} finally {
@@ -5032,7 +4876,7 @@ frappe.provide('frappe.ui.form');
 			const firearmRows = (frm.doc.items || [])
 				.filter((row) => firearmCodes.has(row.item_code));
 			if (!firearmRows.length) {
-				frappe.show_alert({ message: __('No firearms in this cart — 4473 is not needed.'), indicator: 'blue' });
+				frappe.show_alert({ message: __('No firearm on this order, so no 4473 is needed.'), indicator: 'blue' });
 				return;
 			}
 			if (!frm.doc.customer) {
@@ -5057,39 +4901,29 @@ frappe.provide('frappe.ui.form');
 	function renderDialog(frm, firearmRows, firearmCodes, serialsByItem) {
 		serialsByItem = serialsByItem || {};
 		let anyUnavailable = false;
-		const fields = [{
-			fieldtype: 'HTML',
-			options: `<div class="alert alert-info" style="margin-bottom:10px">
-				${__('Enter each firearm\'s serial below, then click <b>Open FastBound</b>.')}
-				<ol style="margin:8px 0 0 18px;padding:0">
-					<li>${__('Click <b>Start New 4473</b> in the FastBound tab that opens.')}</li>
-					<li>${__('Scan or type the serial, fill the buyer\'s details, customer signs in FastBound.')}</li>
-					<li>${__('Save & Commit in FastBound — this order will unlock automatically.')}</li>
-				</ol></div>`,
-		}, {
-			fieldtype: 'Section Break',
-			label: __('Firearm Serial Numbers'),
-		}];
+		const fields = [{ fieldtype: 'Section Break', label: __('Firearm Serial Numbers') }];
 		firearmRows.forEach((row) => {
 			const opts = serialsByItem[row.item_code] || [];
 			if (!opts.length) {
 				anyUnavailable = true;
 				fields.push({
 					fieldtype: 'HTML',
-					options: `<div class="alert alert-warning" style="margin:4px 0">${__('No in-stock serial for {0} (row {1}). Receive it before selling.', [frappe.utils.escape_html(row.item_name || row.item_code), row.idx])}</div>`,
+					options: `<p class="text-danger">${__('{0} is not in stock. Receive it first.', [frappe.utils.escape_html(row.item_name || row.item_code)])}</p>`,
 				});
 				return;
 			}
 			fields.push({
 				fieldtype: 'Select',
 				fieldname: `serial_${row.name}`,
-				label: `${row.item_name || row.item_code} (row ${row.idx})`,
+				label: row.item_name || row.item_code,
 				reqd: 1,
 				options: opts,
 				default: opts.indexOf(row.serial_no) >= 0 ? row.serial_no : opts[0],
 			});
 		});
 
+		if (!anyUnavailable && !paperMode()) fields.push({ fieldtype: 'HTML',
+			options: `<p>${__('In FastBound, press <b>Start New 4473</b> and use the same serial number.')}</p>` });
 		const dialog = new frappe.ui.Dialog({
 			title: __('Start FastBound 4473'),
 			size: 'large',
@@ -5124,10 +4958,7 @@ frappe.provide('frappe.ui.form');
 							serial_by_item_row: remapped,
 						},
 					});
-				}).then((r) => parkFor4473(frm, dialog, r,
-					__('Order parked for 4473. Serve other customers meanwhile — reopen it from Recent Orders → Draft; submit unlocks once the 4473 + NICS clear in FastBound.'),
-					__('Order parked for the paper 4473. Complete the form and the background check, then reopen it from Recent Orders → Draft and click <b>Record Paper 4473</b>.'),
-				)).catch(() => {
+				}).then((r) => parkFor4473(frm, dialog, r)).catch(() => {
 					frappe.dom.unfreeze();
 					dialog.enable_primary_action();
 				});
@@ -5140,7 +4971,7 @@ frappe.provide('frappe.ui.form');
 	// Start 4473 / Customer Transfer, once the server started the 4473: open the
 	// FastBound tab, say what happens next, and start a fresh cart. A refusal
 	// (!m.ok) leaves the dialog open.
-	function parkFor4473(frm, dialog, r, fastboundMsg, paperMsg) {
+	function parkFor4473(frm, dialog, r) {
 		frappe.dom.unfreeze();
 		const m = (r && r.message) || {};
 		if (!m.ok) {
@@ -5151,7 +4982,9 @@ frappe.provide('frappe.ui.form');
 		// Paper mode returns no URL — there is no wizard to send anyone to,
 		// and window.open('') would pop a blank tab in the cashier's face.
 		if (m.fastbound_url) window.open(m.fastbound_url, '_blank');
-		frappe.show_alert({ message: m.fastbound_url ? fastboundMsg : paperMsg, indicator: 'green' }, 8);
+		frappe.show_alert({ indicator: 'green', message: m.fastbound_url
+			? __('Order saved. When the 4473 clears, open it from Recent Orders › Draft.')
+			: __('Order saved. When the paper 4473 is done, open it from Recent Orders › Draft and press <b>Record Paper 4473</b>.') }, 8);
 		// Park this firearm order (already saved as Draft) and start a
 		// fresh cart, so the register isn't stuck waiting on NICS (which
 		// can take minutes to days). Resume later from Recent Orders →
@@ -5198,7 +5031,7 @@ frappe.provide('frappe.ui.form');
 					fastbound_4473_pdf_url: '', fastbound_url: '', ffl_4473_started_at: null });
 				refresh4473ButtonStyle();
 				frappe.show_alert({
-					message: __('4473 re-opened ({0} disposition(s) cancelled). Start a new 4473 when ready.', [m.n_cancelled]),
+					message: __('4473 reopened. Start a new one.'),
 					indicator: 'green',
 				}, 8);
 			}).catch(() => frappe.dom.unfreeze());
@@ -5221,13 +5054,7 @@ frappe.provide('frappe.ui.form');
 		if (!$checkout.length) return;
 		if ($checkout.parent().find('.ffl-transfer-btn').length) return;
 		const $btn = $(`
-			<div class="ffl-transfer-btn" style="
-				padding:12px 16px; margin:8px 0;
-				background:#5b3e9e; color:white;
-				font-weight:600; font-size:15px;
-				cursor:pointer; border-radius:8px;
-				text-align:center; user-select:none;
-			">${__('Transfer (4473)')}</div>
+			<button type="button" class="ffl-transfer-btn btn btn-default">${__('Transfer (4473)')}</button>
 		`);
 		$checkout.before($btn);
 		$btn.on('click', () => openTransferDialog());
@@ -5257,7 +5084,7 @@ frappe.provide('frappe.ui.form');
 		}
 		if (!frm.doc.customer) {
 			frappe.msgprint({ title: __('Customer required'), indicator: 'red',
-				message: __('Pick the customer receiving the transfer before starting the 4473.') });
+				message: __('Pick the customer who owns the gun.') });
 			return;
 		}
 		// A transfer is a counter 4473 disposition to an individual. The server
@@ -5266,7 +5093,7 @@ frappe.provide('frappe.ui.form');
 		frappe.db.get_value('Customer', frm.doc.customer, 'is_ffl_dealer').then(async (r) => {
 			if (r && r.message && r.message.is_ffl_dealer) {
 				frappe.msgprint({ title: __('Not for dealer transfers'), indicator: 'red',
-					message: __('{0} is an FFL dealer — a counter 4473 transfer is for individuals only. Handle a dealer-to-dealer shipment through the bound book disposition instead.', [frappe.utils.escape_html(frm.doc.customer_name || frm.doc.customer)]) });
+					message: __('Customer transfers are for individuals. {0} is an FFL dealer: use a bound book disposition.', [frappe.utils.escape_html(frm.doc.customer_name || frm.doc.customer)]) });
 				return;
 			}
 			if (!(await cartReadyForTransfer(frm))) return;
@@ -5278,7 +5105,7 @@ frappe.provide('frappe.ui.form');
 				const serials = (sr && sr.message) || [];
 				if (!serials.length) {
 					frappe.msgprint({ title: __('No firearms in stock'), indicator: 'orange',
-						message: __("No in-stock firearm serials to transfer. Receive the customer's firearm first (Receive Goods, cost $0).") });
+						message: __("Receive the customer's gun first, at cost $0, in Receive Goods.") });
 					return;
 				}
 				renderTransferDialog(frm, serials, (cr && cr.message) || {});
@@ -5293,12 +5120,11 @@ frappe.provide('frappe.ui.form');
 		// is added to the list below. Multiple guns per transfer are supported.
 		const bySerial = {};
 		const acOptions = serials.map((s) => {
-			const price = (s.sell_price != null) ? format_currency(s.sell_price) : __('un-priced');
-			bySerial[s.serial] = { item_name: s.item_name || s.item_code || s.serial, price };
-			return {
-				label: `${s.serial} — ${frappe.utils.escape_html(s.item_name || s.item_code || '')} — ${price}`,
-				value: s.serial,
-			};
+			// A price here means the store owns the gun: the clerk sees it before giving it away.
+			const gun = { name: s.item_name || s.item_code || s.serial, price: s.sell_price ? format_currency(s.sell_price) : '' };
+			bySerial[s.serial] = gun;
+			return { label: s.serial, value: s.serial,
+				description: frappe.utils.escape_html([gun.name, gun.price].filter(Boolean).join(', ')) };
 		});
 		// Guns already on THIS invoice (e.g. a parked transfer restored from
 		// Recent Orders) — exclude them from the picker so they can't be added a
@@ -5312,18 +5138,13 @@ frappe.provide('frappe.ui.form');
 
 		function refreshAdded() {
 			const $w = dialog.fields_dict.added.$wrapper;
-			if (!selected.length) {
-				$w.html(`<div class="text-muted" style="margin:6px 2px">${__('No firearms added yet — scan or type a serial above.')}</div>`);
-				return;
-			}
-			const rows = selected.map((serial, i) => {
-				const info = bySerial[serial] || {};
-				return `<div style="display:flex;align-items:center;justify-content:space-between;padding:6px 8px;border:1px solid var(--border-color);border-radius:6px;margin-bottom:4px">
-					<span>${frappe.utils.escape_html(serial)} — ${frappe.utils.escape_html(info.item_name || '')} — ${info.price || ''}</span>
-					<button class="btn btn-xs btn-default ffl-xfer-remove" data-idx="${i}" title="${__('Remove')}">✕</button>
-				</div>`;
-			}).join('');
-			$w.html(`<div style="margin:4px 0 2px"><b>${__('Added ({0})', [String(selected.length)])}</b></div>${rows}`);
+			$w.html(selected.map((serial, i) => `
+				<div style="display:flex;align-items:center;gap:12px;padding:6px 0;border-bottom:1px solid var(--border-color);font-variant-numeric:tabular-nums">
+					<span style="white-space:nowrap">${frappe.utils.escape_html(serial)}</span>
+					<span class="text-muted" style="flex:1">${frappe.utils.escape_html(bySerial[serial].name)}</span>
+					<span style="white-space:nowrap">${bySerial[serial].price}</span>
+					<button type="button" class="btn btn-xs btn-default ffl-xfer-remove" data-idx="${i}">${__('Remove')}</button>
+				</div>`).join(''));
 		}
 
 		function _syncSuggestions() {
@@ -5337,15 +5158,13 @@ frappe.provide('frappe.ui.form');
 		}
 
 		function addSerial(raw) {
-			// Accept either the bare serial (scan) or the "serial — name — price"
-			// label (dropdown pick), so it works whichever the control hands back.
-			const serial = (raw || '').split(' — ')[0].trim();
+			const serial = (raw || '').trim();
 			if (!serial) return;
 			const now = Date.now();
 			if (serial === lastSerial && (now - lastTs) < 600) return;  // ignore the paired select+Enter
 			lastSerial = serial; lastTs = now;
 			if (!bySerial[serial]) {
-				frappe.show_alert({ message: __('{0} is not an in-stock firearm serial.', [serial]), indicator: 'orange' });
+				frappe.show_alert({ message: __('No gun in stock with serial {0}.', [frappe.utils.escape_html(serial)]), indicator: 'orange' });
 				return;
 			}
 			if (selected.indexOf(serial) >= 0) {
@@ -5374,36 +5193,27 @@ frappe.provide('frappe.ui.form');
 			title: __('Customer Transfer (4473)'),
 			fields: [{
 				fieldtype: 'HTML',
-				options: `<div class="alert alert-info" style="margin-bottom:10px">
-					${(window.ffl && window.ffl.switches && window.ffl.switches.paper4473Mode())
-						? __("Each firearm is added at $0 (already the customer's) plus one Transfer Fee per gun. Then complete the PAPER 4473 and record it with <b>Record Paper 4473</b> on the payment screen.")
-						: __("Each firearm is added at $0 (already the customer's) plus one Transfer Fee per gun, then you finish the 4473 in FastBound.")}
-				</div>`,
+				options: `<p>${__('Only guns the customer already owns: each goes out at $0 plus the transfer fee.')}</p>`,
 			}, {
 				fieldtype: 'Autocomplete',
 				fieldname: 'serial_input',
 				label: __('Scan or type serial'),
 				options: acOptions,
-				description: __('Press Enter to add.'),
 			}, {
 				fieldtype: 'HTML',
 				fieldname: 'added',
-			}, {
-				fieldtype: 'Section Break',
 			}, {
 				fieldtype: 'Currency',
 				fieldname: 'fee',
 				label: __('Transfer Fee (per firearm)'),
 				default: cfg.fee_amount || 0,
-				description: __('Charged once per added firearm.'),
 			}],
 			// Paper mode never opens FastBound — this button parks the transfer so the
 			// counter can record the paper 4473 on it.
-			primary_action_label: (window.ffl && window.ffl.switches && window.ffl.switches.paper4473Mode())
-				? __('Start Transfer') : __('Open FastBound'),
+			primary_action_label: paperMode() ? __('Start Transfer') : __('Open FastBound'),
 			primary_action() {
 				if (!selected.length) {
-					frappe.show_alert({ message: __('Scan or enter at least one firearm serial to transfer.'), indicator: 'orange' });
+					frappe.show_alert({ message: __('Scan the gun first.'), indicator: 'orange' });
 					return;
 				}
 				const fee = flt(dialog.get_value('fee'));
@@ -5422,10 +5232,7 @@ frappe.provide('frappe.ui.form');
 						pos_profile: frm.doc.pos_profile || '',
 						invoice_name: frm.doc.__islocal ? '' : frm.doc.name,
 					},
-				}).then((r) => parkFor4473(frm, dialog, r,
-					__('Transfer parked for 4473. Serve other customers meanwhile — reopen from Recent Orders → Draft; submit unlocks once the 4473 + NICS clear in FastBound.'),
-					__('Transfer parked for the paper 4473. Complete the form and the background check, then reopen it from Recent Orders → Draft and click <b>Record Paper 4473</b>.'),
-				)).catch(() => {
+				}).then((r) => parkFor4473(frm, dialog, r)).catch(() => {
 					frappe.dom.unfreeze();
 					dialog.enable_primary_action();
 				});
@@ -5624,13 +5431,16 @@ frappe.provide('frappe.ui.form');
 				// hence "works in dev, not prod". Force this field's column to span
 				// the full row so the table owns its space and nothing overlays it.
 				$wrap.closest('.form-column').css({ flex: '1 0 100%', maxWidth: '100%' });
-				$wrap.html('<em>Loading serial numbers…</em>');
+				$wrap.html(`<div class="text-muted">${__('Loading…')}</div>`);
 				// `frm._ffl_show_all_serials` is a transient form-level flag set
 				// by the "Show disposed" link at the bottom of the rendered
 				// table. Default view shows only in-stock (Active) serials so
 				// a disposed firearm visually disappears from the Item form
 				// the moment FFL Disposition submit issues stock.
 				const showAll = !!frm._ffl_show_all_serials;
+				const toggleBtn = (all) => (all
+					? `<button type="button" class="btn btn-xs btn-default ffl-show-active-only">${__('Show in-stock only')}</button>`
+					: `<button type="button" class="btn btn-xs btn-default ffl-show-all-serials">${__('Show disposed / inactive')}</button>`);
 				const filters = { item_code: frm.doc.name };
 				if (!showAll) filters.status = 'Active';
 				Promise.all([
@@ -5660,10 +5470,8 @@ frappe.provide('frappe.ui.form');
 					// outranks a web hold when both are somehow set.
 					const reserved = Object.assign({}, web || {}, gb || {}, counter || {});
 					if (!rows || !rows.length) {
-						const msg = showAll
-							? __('No serial numbers registered yet. Receive one via the Receive Goods page or a Stock Entry with serial_no set.')
-							: __('No in-stock serials. <a href="#" class="ffl-show-all-serials">Show disposed / inactive</a>');
-						$wrap.html('<div class="text-muted">' + msg + '</div>');
+						$wrap.html(showAll ? `<div class="text-muted">${__('No serial numbers.')}</div>`
+							: `<div class="text-muted" style="margin-bottom:8px">${__('None in stock.')}</div>${toggleBtn(false)}`);
 						$wrap.off('click.ffl-show-all').on('click.ffl-show-all', '.ffl-show-all-serials', (e) => {
 							e.preventDefault();
 							frm._ffl_show_all_serials = true;
@@ -5672,6 +5480,7 @@ frappe.provide('frappe.ui.form');
 						return;
 					}
 					const esc = frappe.utils.escape_html;
+					const btn = (cls, r, attrs, label) => `<button type="button" class="btn btn-xs btn-default ${cls}" data-serial="${esc(r.name)}" ${attrs}>${label}</button>`;
 					const fbBase = 'https://cloud.fastbound.com';
 					// Uniform-pricing mode: read the Item-level flag + standard_rate
 					// once, drive the Sell Price column off Item.standard_rate, and
@@ -5684,27 +5493,25 @@ frappe.provide('frappe.ui.form');
 						&& window.gunstore.canCorrectSerial());
 					const lines = rows.map((r) => {
 						const link = `/app/serial-no/${encodeURIComponent(r.name)}`;
-						const fbShort = r.fastbound_item_id ? r.fastbound_item_id.slice(-12) : '';
 						const fb = r.fastbound_item_id
-							? `<a href="${fbBase}/Items/${encodeURIComponent(r.fastbound_item_id)}" target="_blank" rel="noopener" title="${esc(r.fastbound_item_id)}" style="font-family:var(--font-monospace,monospace);font-size:11px">…${esc(fbShort)}</a>`
+							? `<a href="${fbBase}/Items/${encodeURIComponent(r.fastbound_item_id)}" target="_blank" rel="noopener">${__('Open')}</a>`
 							: `<span class="text-muted">${__('Not synced')}</span>`;
 						const svc = r.needs_service
-							? `<span class="indicator-pill orange ffl-svc-toggle" data-serial="${esc(r.name)}" data-current="1" style="cursor:pointer" title="${__('Click to mark as serviced')}">${__('Service Needed')}</span>`
-							: `<span class="ffl-svc-toggle text-muted" data-serial="${esc(r.name)}" data-current="0" style="cursor:pointer;font-size:11px" title="${__('Click to flag for service')}">${__('— mark')}</span>`;
+							? `<span style="color:var(--ink-orange-7)">${__('Needed')}</span><div>${btn('ffl-svc-toggle', r, 'data-current="1"', __('Done'))}</div>`
+							: btn('ffl-svc-toggle', r, 'data-current="0"', __('Flag'));
 						// A delist keeps woo_product_id (the drafted product is how a relist finds
 						// it again); woo_delisted says it is off the shop — same gate as serial_no_woo.js.
-						const woo = r.woo_product_id && !cint(r.woo_delisted)
-							? `<span class="indicator-pill green ffl-woo-pill" data-serial="${esc(r.name)}" data-woo-listed="1" style="cursor:pointer" title="${__('Click to delist from WooCommerce')}">${__('Listed')}</span>`
-							: cint(r.woo_delisted)
-							? `<span class="indicator-pill orange ffl-woo-pill" data-serial="${esc(r.name)}" data-woo-listed="0" style="cursor:pointer" title="${__('Click to relist on WooCommerce')}">${__('Delisted')}</span>`
-							: `<span class="ffl-woo-pill text-muted" data-serial="${esc(r.name)}" data-woo-listed="0" style="cursor:pointer;font-size:11px" title="${__('Click to list on WooCommerce')}">${__('— list')}</span>`;
-						const costCell = `<span class="text-muted">${frappe.format(r.purchase_rate || 0, {fieldtype: 'Currency'})}</span>`;
+						const listed = r.woo_product_id && !cint(r.woo_delisted);
+						const woo = listed
+							? btn('ffl-woo-pill', r, 'data-woo-listed="1"', __('Delist'))
+							: btn('ffl-woo-pill', r, 'data-woo-listed="0"', cint(r.woo_delisted) ? __('Relist') : __('List'));
+						const costCell = frappe.format(r.purchase_rate || 0, {fieldtype: 'Currency'});
 						const sellCell = uniform
-							? `<span title="${__('Uniform pricing — change Item Standard Selling Rate to update all serials')}">${frappe.format(uniformPrice, {fieldtype: 'Currency'})} <span style="font-size:10px;opacity:0.6">· ${__('uniform')}</span></span>`
-							: `<span class="ffl-sell-edit" data-serial="${esc(r.name)}" data-current="${r.sell_price || 0}" style="cursor:pointer;border-bottom:1px dotted var(--text-muted)" title="${__('Click to edit')}">${frappe.format(r.sell_price || 0, {fieldtype: 'Currency'})}</span>`;
+							? `<span title="${__('One price for every gun of this item: its Standard Selling Rate.')}">${frappe.format(uniformPrice, {fieldtype: 'Currency'})}</span>`
+							: btn('ffl-sell-edit', r, `data-current="${r.sell_price || 0}" title="${__('Edit')}"`, format_currency(r.sell_price || 0));
 						const photo = r.image
-							? `<a href="${link}"><img src="${esc(r.image)}" alt="" style="width:36px;height:36px;object-fit:cover;border-radius:3px;border:1px solid var(--border-color)"></a>`
-							: `<a href="${link}" class="text-muted" title="${__('Add photo')}" style="text-decoration:none;font-size:15px">＋</a>`;
+							? `<a href="${link}"><img src="${esc(r.image)}" alt="${__('Photo')}" style="width:36px;height:36px;object-fit:cover;border-radius:3px;border:1px solid var(--border-color)"></a>`
+							: `<a href="${link}">${__('Add')}</a>`;
 						// A serial reserved on an open order (counter POS draft, Create
 						// Order SI, or Woo online) stays Active — flag it so staff don't
 						// double-sell. resv carries a link + tooltip to the holding doc.
@@ -5713,26 +5520,23 @@ frappe.provide('frappe.ui.form');
 							? ` <a href="${esc(resv.url)}" class="indicator-pill orange" title="${esc(resv.tooltip)}" style="text-decoration:none">${__('Pending')}</a>`
 							: '';
 						const correctAction = (canCorrect && r.status === 'Active')
-							? ` <a href="#" class="ffl-correct-serial" data-serial="${esc(r.name)}" title="${__('Correct a mistyped serial')}" style="font-size:11px;white-space:nowrap">${__('✎ fix')}</a>`
+							? `<div>${btn('ffl-correct-serial', r, '', __('Correct'))}</div>`
 							: '';
 						return `<tr>
-							<td style="text-align:center;width:48px">${photo}</td>
+							<td>${photo}</td>
 							<td style="white-space:nowrap"><a href="${link}">${esc(r.serial_no || r.name)}</a>${correctAction}</td>
-							<td style="white-space:nowrap">${esc(r.warehouse || '')}</td>
+							<td>${esc(r.warehouse || '')}</td>
 							<td>${esc(r.status || '')}${pendingPill}</td>
-							<td style="white-space:nowrap">${esc(r.condition_grade || '')}</td>
-							<td style="text-align:right;white-space:nowrap">${costCell}</td>
+							<td>${esc(r.condition_grade || '')}</td>
+							<td style="white-space:nowrap">${costCell}</td>
 							<td style="text-align:right;white-space:nowrap">${sellCell}</td>
-							<td style="white-space:nowrap">${fb}</td>
-							<td style="text-align:center;white-space:nowrap">${svc}</td>
-							<td style="text-align:center;white-space:nowrap">${woo}</td>
+							<td>${fb}</td>
+							<td>${svc}</td>
+							<td>${woo}</td>
 						</tr>`;
 					}).join('');
-					const toggleLink = showAll
-						? `<a href="#" class="ffl-show-active-only">${__('Show in-stock only')}</a>`
-						: `<a href="#" class="ffl-show-all-serials">${__('Show disposed / inactive')}</a>`;
-					$wrap.html(`
-						<table class="table table-bordered ffl-firearm-serials-table" style="margin-top:8px">
+					$wrap.html(`<div style="overflow-x:auto">
+						<table class="table table-sm ffl-firearm-serials-table">
 							<thead><tr>
 								<th>${__('Photo')}</th>
 								<th>${__('Serial No')}</th>
@@ -5741,16 +5545,13 @@ frappe.provide('frappe.ui.form');
 								<th>${__('Condition')}</th>
 								<th style="text-align:right">${__('Cost')}</th>
 								<th style="text-align:right">${__('Sell Price')}</th>
-								<th>${__('FastBound Item Id')}</th>
-								<th style="text-align:center">${__('Service Needed')}</th>
-								<th style="text-align:center">${__('WooCommerce')}</th>
+								<th>${__('FastBound')}</th>
+								<th>${__('Service')}</th>
+								<th>${__('Web store')}</th>
 							</tr></thead>
 							<tbody>${lines}</tbody>
-						</table>
-						<div class="text-muted" style="font-size:11px;margin-top:4px">
-							${showAll ? __('Showing all serials (including disposed / inactive).')
-								: __('Showing in-stock only.')} · ${toggleLink}
-						</div>
+						</table></div>
+						${toggleBtn(showAll)}
 					`);
 					$wrap.off('click.ffl-show-all click.ffl-show-active')
 						.on('click.ffl-show-all', '.ffl-show-all-serials', (e) => {
@@ -5789,25 +5590,25 @@ frappe.provide('frappe.ui.form');
 						const listed = parseInt($a.attr('data-woo-listed'), 10);
 						if (listed) {
 							frappe.confirm(
-								__('Delist {0} from WooCommerce (set to Draft + stock 0)?', [serial]),
+								__('Take {0} off the web store? Its product becomes a draft with stock 0.', [frappe.utils.escape_html(serial)]),
 								() => {
 									frappe.call({
 										method: 'ffl_woo_sync.woocommerce.client_api.delist_serial_now',
 										args: { serial_no: serial },
 										freeze: true,
-										freeze_message: __('Delisting {0}…', [serial]),
+										freeze_message: __('Delisting from WooCommerce…'),
 									}).then(() => frm.trigger('refresh'));
 								}
 							);
 						} else {
 							frappe.confirm(
-								__('List {0} on WooCommerce (publish product + set stock)?', [serial]),
+								__('Put {0} on the web store?', [frappe.utils.escape_html(serial)]),
 								() => {
 									frappe.call({
 										method: 'ffl_woo_sync.woocommerce.client_api.push_serial_now',
 										args: { serial_no: serial },
 										freeze: true,
-										freeze_message: __('Pushing {0} to WooCommerce…', [serial]),
+										freeze_message: __('Sending to WooCommerce…'),
 									}).then((resp) => {
 										// A guard refused (no price, transfer custody…): say so, not silence.
 										const m = (resp && resp.message) || {};
@@ -6002,7 +5803,7 @@ frappe.provide('frappe.ui.form');
 				if (!s || !s.is_firearm || s.uniform || !s.n) return;
 				if (s.min > 0) $c.attr('data-rate', s.min); // honest seed for the click
 				const label = s.min == null
-					? __('unpriced')
+					? __('No price')
 					: (s.min === s.max ? fmt(s.min) : fmt(s.min) + ' – ' + fmt(s.max));
 				$c.find('.item-rate, .item-price').first().text(label);
 			});
@@ -6050,17 +5851,18 @@ frappe.provide('frappe.ui.form');
     // sell_price ascending (cheapest first).
     const priceFor = {};
     serials.forEach(function (s) { priceFor[s.serial] = s.sell_price; });
-    const opts = ['<option value="">' + __('— pick in-stock serial —') + '</option>']
+    const opts = ['<option value="">' + __('Pick a serial number') + '</option>']
       .concat(serials.map(function (s) {
         const priceLabel = s.sell_price != null
-          ? ' — ' + frappe.format(s.sell_price, {fieldtype: 'Currency'})
+          ? ', ' + format_currency(s.sell_price)
           : '';
-        const heldLabel = s.held_for_customer ? ' — ' + __('held for this customer') : '';
+        const heldLabel = s.held_for_customer ? ', ' + __('held for this customer') : '';
         return '<option value="' + frappe.utils.escape_html(s.serial) + '"' +
           (s.serial === current ? ' selected' : '') + '>' +
           frappe.utils.escape_html(s.serial) + priceLabel + frappe.utils.escape_html(heldLabel) + '</option>';
       })).join('');
-    const $sel = $('<select class="ffl-serial-select form-control" style="margin-bottom:6px"></select>').html(opts);
+    const $sel = $('<select class="ffl-serial-select form-control" style="margin-bottom:6px"></select>').html(opts)
+      .attr('aria-label', __('Pick a serial number'));
     function applySerial(v) {
       try {
         idet.serial_no_control.set_value(v);
@@ -6091,10 +5893,8 @@ frappe.provide('frappe.ui.form');
       $sel.val(serials[0].serial);
       applySerial(serials[0].serial);
     } else if (!current && serials.length) {
-      $sel.css({ borderColor: 'var(--orange-500, #f57c00)', boxShadow: '0 0 0 1px #f57c00' });
-      $sel.before(
-        $('<div class="ffl-pick-hint" style="font-size:11px;color:var(--orange-500, #f57c00);margin-bottom:2px"></div>')
-          .text(__('Per-gun pricing — pick the serial to price this line')));
+      $sel.css({ borderColor: 'var(--ink-orange-7)', boxShadow: '0 0 0 1px var(--ink-orange-7)' });
+      $sel.before($('<div style="color:var(--ink-orange-7);margin-bottom:4px"></div>').text(__('The serial number sets the price.')));
     }
   }
 
@@ -6239,7 +6039,7 @@ frappe.provide('frappe.ui.form');
     if (!$form || !$form.length) return;
     $form.find('.ffl-loc-pick').remove();
     const current = row.ffl_storage_location || '';
-    const opts = ['<option value="">' + __('— pick where it came from —') + '</option>']
+    const opts = ['<option value="">' + __('Pick a location') + '</option>']
       .concat(info.locations.map((l) => '<option value="' + frappe.utils.escape_html(l.location) + '"'
         + (l.location === current ? ' selected' : '') + '>'
         + frappe.utils.escape_html(l.label) + ' (' + flt(l.qty) + ')</option>'));
@@ -6248,10 +6048,10 @@ frappe.provide('frappe.ui.form');
     }
     const $box = $('<div class="ffl-loc-pick" data-row="' + frappe.utils.escape_html(row.name)
       + '" style="grid-column:1 / -1; margin-bottom:8px"></div>');
-    $box.append($('<label class="control-label" style="font-size:11px"></label>').text(__('Taken from')));
-    const $sel = $('<select class="form-control"></select>').html(opts.join(''));
+    $box.append($('<label class="control-label" for="ffl-loc-pick"></label>').text(__('Taken from')));
+    const $sel = $('<select id="ffl-loc-pick" class="form-control"></select>').html(opts.join(''));
     if (!current && info.locations.length) {
-      $sel.css({ borderColor: 'var(--orange-500, #f57c00)' });
+      $sel.css({ borderColor: 'var(--ink-orange-7)' });
     }
     $sel.on('change', function () {
       const v = $sel.val() || '';
@@ -6413,7 +6213,7 @@ frappe.provide('frappe.ui.form');
 
 	window.fflOpenCustomerDisplay = function () {
 		if (!window.FFLCustomerDisplay) {
-			frappe.show_alert({ message: __('Customer display module not loaded — run bench build.'), indicator: 'red' });
+			frappe.show_alert({ message: __('The customer display did not load. Reload the page.'), indicator: 'red' });
 			return;
 		}
 		// Cache-bust: the display page + its css/js are static assets served with
@@ -6422,7 +6222,7 @@ frappe.provide('frappe.ui.form');
 		win = window.open(DISPLAY_URL + '?v=' + Date.now(), 'ffl-customer-display');
 		if (!win) {
 			frappe.show_alert({
-				message: __('Popup blocked. Allow popups for this site, then click Customer Display again.'),
+				message: __('The browser blocked the window. Allow pop-ups for this site, then press Customer Display again.'),
 				indicator: 'orange',
 			});
 			return;
@@ -6459,11 +6259,11 @@ frappe.provide('frappe.ui.form');
 	window.ffl.negativeTicketReason = function (ng) {
 		switch (ng && ng.problem) {
 		case 'card':
-			return __('A card was charged on this order. A manager has to void it before the store can pay the customer.');
+			return __('A card was charged on this order. A manager has to void it first.');
 		case 'method':
 			return __('Pick how the customer is paid.');
 		case 'reference':
-			return __('Enter the {0} reference (check number or confirmation number) to complete.', [ng.method]);
+			return __('Enter the {0} reference.', [ng.method]);
 		default:
 			return '';
 		}
@@ -6496,12 +6296,11 @@ frappe.provide('frappe.ui.form');
 	// on a valid negative ticket does what a click on Complete does (the submit wrapper still runs the checks).
 	function panel(ng, currency) {
 		const methods = kernel().PAYOUT_METHODS.map((m) =>
-			`<div class="ffl-payout-btn${ng.method === m ? ' ffl-payout-on border-primary' : ''}" data-method="${esc(m)}" role="button">${esc(__(m))}</div>`
+			`<button type="button" class="ffl-payout-btn${ng.method === m ? ' ffl-payout-on border-primary' : ''}" data-method="${esc(m)}" aria-pressed="${ng.method === m}">${esc(__(m))}</button>`
 		).join('');
 		const ref = ng.needsReference
-			? `<div class="ffl-payout-label text-muted">${esc(__('{0} reference (required)', [__(ng.method)]))}</div>
-			   <input type="text" class="form-control ffl-payout-ref" maxlength="140" autocomplete="off"
-				placeholder="${esc(ng.method === 'Check' ? __('Check number') : __('Confirmation / reference number'))}"
+			? `<label class="ffl-payout-label text-muted" for="ffl-payout-ref">${esc(__('{0} reference (required)', [__(ng.method)]))}</label>
+			   <input type="text" id="ffl-payout-ref" class="form-control ffl-payout-ref" maxlength="140" autocomplete="off"
 				value="${esc(ng.reference)}">`
 			: '';
 		return `<div class="ffl-payout">
@@ -6824,7 +6623,7 @@ frappe.provide('frappe.ui.form');
 	function reportFailure(action, e) {
 		console.error(`extension ${action.extension}: ${action.id} failed`, e);
 		frappe.show_alert({
-			message: __('{0} could not complete. See the browser console.',
+			message: __('{0} did not work. Reload the page and try again.',
 				[frappe.utils.escape_html(action.label || action.id)]),
 			indicator: 'red',
 		});
