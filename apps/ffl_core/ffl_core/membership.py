@@ -572,7 +572,9 @@ def settle(membership: str) -> bool:
 	Paid. A Pending membership turns Active on its first invoice; a renewal invoice moves the
 	period to the one it paid for (from the original due date — never shifted), turns the
 	membership Active again and clears its grace, and its receipt goes out (the renewal invoice
-	sent none on submit). Idempotent; True when this call changed anything."""
+	sent none on submit). An invoice a credit note cleared without any payment is not a paid one:
+	its row turns Cancelled, a renewal moves nothing and a sign-up ends there (cpa: the sale never
+	was). Idempotent; True when this call changed anything."""
 	if not frappe.db.get_value(DOCTYPE, membership, "name", for_update=True):
 		return False
 	doc = frappe.get_doc(DOCTYPE, membership)
@@ -584,8 +586,18 @@ def settle(membership: str) -> bool:
 		si = frappe.db.get_value("Sales Invoice", row.sales_invoice, ["docstatus", "outstanding_amount"], as_dict=True)
 		if not si or si.docstatus != 1 or flt(si.outstanding_amount) > 0.01:
 			continue
-		row.status = PAID
 		changed = True
+		note = _credit_notes(row.sales_invoice)
+		if note and _received(row.sales_invoice) <= 0.01:
+			today = getdate(nowdate())
+			_stop_service([row.sales_invoice], today)
+			row.status, row.credit_note = CANCELLED, note[0].name
+			if doc.status == PENDING:
+				doc.update({"status": CANCELLED, "auto_renew": 0, "cancelled_on": today, "cancelled_by": note[0].owner,
+					"cancel_reason": _("Invoice {0} was credited by {1} before it was paid.").format(
+						row.sales_invoice, note[0].name)})
+			continue
+		row.status = PAID
 		if doc.status == PENDING:
 			_activate(doc, row)
 		elif doc.status in (ACTIVE, PAST_DUE, SUSPENDED) and (not doc.current_period_end
@@ -608,6 +620,23 @@ def settle(membership: str) -> bool:
 		for name in receipts:
 			send_sale_receipt(frappe.get_doc("Sales Invoice", name))
 	return True
+
+
+def _credit_notes(sales_invoice: str) -> list:
+	"""The submitted credit notes against *sales_invoice* ({name, owner, total}), latest first."""
+	return [frappe._dict(name=r.name, owner=r.owner, total=-flt(r.rounded_total or r.grand_total)) for r in frappe.get_all(
+		"Sales Invoice", filters={"return_against": sales_invoice, "is_return": 1, "docstatus": 1},
+		fields=["name", "owner", "rounded_total", "grand_total"], order_by="creation desc")]
+
+
+def _received(sales_invoice: str) -> float:
+	"""The money received on *sales_invoice*: payments and journals less what was given back. A
+	credit note set against it, by itself or by reconciling, and a write-off are not money."""
+	return -flt(frappe.db.sql("""select sum(p.amount) from `tabPayment Ledger Entry` p
+		left join `tabJournal Entry` j on p.voucher_type = 'Journal Entry' and j.name = p.voucher_no
+		where p.against_voucher_type = 'Sales Invoice' and p.against_voucher_no = %s and p.delinked = 0
+			and p.voucher_type in ('Payment Entry', 'Journal Entry')
+			and ifnull(j.voucher_type, '') not in ('Credit Note', 'Write Off Entry')""", sales_invoice)[0][0])
 
 
 def _activate(doc, row) -> None:
@@ -1280,8 +1309,13 @@ def void_invoice(si, reason: str, remarks: str | None = None) -> str | None:
 	the books past its own posting: posted this month and no deferred revenue booked from it yet.
 	Otherwise a cancel would rewrite a booked month, so its service stops today and a full credit
 	note (not deferred, :func:`book_refunds_at_once`) takes it back. Returns the credit note's name,
-	or None when the invoice was cancelled. *remarks* replaces the credit note's default remarks."""
+	or None when the invoice was cancelled. *remarks* replaces the credit note's default remarks.
+	One already credited in full only stops its service: that credit note is returned."""
 	today = getdate(nowdate())
+	notes = _credit_notes(si.name)
+	if notes and sum(n.total for n in notes) >= flt(si.rounded_total or si.grand_total) - 0.005:
+		_stop_service([si.name], today)
+		return notes[0].name
 	if getdate(si.posting_date) >= today.replace(day=1) and not _deferred_booked(si):
 		si.flags.via_membership = True
 		si.flags.ignore_permissions = True
@@ -1582,6 +1616,13 @@ def _attempt(doc, plan, today, *, manual: bool = False) -> str:
 	twice."""
 	start, end = next_period(doc, plan, today)
 	row = _open_renewal(doc, start)
+	if row and not _charge_waiting(row.sales_invoice) and flt(frappe.db.get_value("Sales Invoice",
+			row.sales_invoice, "outstanding_amount")) <= 0.01:
+		settle(doc.name)
+		doc.reload()
+		if getdate(doc.current_period_end) >= start:
+			return RENEWED                           # paid some other way since
+		row = None                                   # credited, never paid: the period is billed again
 	if not row:
 		plan, why = _renewal_plan(doc, plan, today)
 		if why:
@@ -1593,9 +1634,6 @@ def _attempt(doc, plan, today, *, manual: bool = False) -> str:
 	waiting = bool(row) and _charge_waiting(row.sales_invoice)
 	if waiting and not manual:
 		return UNKNOWN
-	if row and not waiting and flt(frappe.db.get_value("Sales Invoice", row.sales_invoice, "outstanding_amount")) <= 0.01:
-		settle(doc.name)                             # paid some other way since
-		return RENEWED
 	charge = _hook(CHARGE_HOOK)
 	if not charge or (not waiting and not _chargeable(doc)):
 		doc.last_charge_attempt = today

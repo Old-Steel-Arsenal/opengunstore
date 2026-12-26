@@ -421,6 +421,87 @@ class DeferredRevenue(_Base):
 		self.assertEqual({r.income_account for r in ret.items}, {self.income})
 
 
+class CreditedUnpaid(_Base):
+	"""A credit note on an unpaid membership invoice takes the sale back; it is not a payment."""
+
+	def setUp(self):
+		super().setUp()
+		frappe.db.savepoint("credited_unpaid_test")
+		self.addCleanup(frappe.db.rollback, save_point="credited_unpaid_test")
+		self.simple = _plan(fee=0, grace_enabled=1, grace_days=3)
+
+	def _credit(self, si, day="2026-11-20", rate=None, for_self=0):
+		from erpnext.accounts.doctype.sales_invoice.sales_invoice import make_sales_return
+
+		ret = make_sales_return(si)
+		ret.update({"set_posting_time": 1, "posting_date": day, "update_outstanding_for_self": for_self})
+		if rate:
+			ret.items[0].update({"rate": rate, "price_list_rate": rate})
+		ret.flags.ignore_permissions = True
+		ret.insert()
+		ret.submit()
+		return ret.name
+
+	def _reconcile(self, si):
+		doc = frappe.get_doc("Payment Reconciliation")
+		doc.update({"company": COMPANY, "party_type": "Customer", "party": self.customer,
+			"receivable_payable_account": frappe.db.get_value("Sales Invoice", si, "debit_to")})
+		doc.get_unreconciled_entries()
+		doc.allocate_entries(frappe._dict(invoices=[x.as_dict() for x in doc.invoices if x.invoice_number == si],
+			payments=[x.as_dict() for x in doc.payments]))
+		doc.reconcile()
+		self.assertAlmostEqual(flt(frappe.db.get_value("Sales Invoice", si, "outstanding_amount")), 0, places=2)
+
+	def _panel(self, m, day="2026-11-20"):
+		with patch("ffl_core.membership.nowdate", return_value=day):
+			return next(r for r in ms.get_memberships(self.customer)["memberships"] if r["name"] == m)
+
+	def test_a_credited_sign_up_is_cancelled_not_activated(self):
+		m, si = _sell(self.customer, self.simple.name)
+		note = self._credit(si)
+		self.assertEqual(self._panel(m)["status"], ms.CANCELLED)
+		doc = frappe.get_doc(ms.DOCTYPE, m)
+		self.assertEqual((doc.start_date, doc.invoices[0].status, doc.invoices[0].credit_note), (None, ms.CANCELLED, note))
+		self.assertIn(note, doc.cancel_reason)
+		self.assertFalse(ms.is_member(self.customer))
+		self.assertEqual({getdate(r.service_stop_date) for r in frappe.get_doc("Sales Invoice", si).items},
+			{date(2026, 11, 20)})
+		self.assertTrue(ms.start_membership(self.customer, self.simple.name)["name"])   # may sign up again
+
+	def test_a_sign_up_with_an_open_credit_note_can_be_dropped(self):
+		m, si = _sell(self.customer, self.simple.name)
+		note = self._credit(si, for_self=1)
+		self.assertEqual(self._panel(m)["status"], ms.PENDING)
+		with patch("ffl_core.membership.nowdate", return_value="2026-11-20"):
+			self.assertEqual(ms.discard_membership(m, "walked out")["status"], ms.CANCELLED)
+		self.assertEqual(frappe.db.get_value("Sales Invoice", si, "docstatus"), 1)
+		self.assertEqual(frappe.get_doc(ms.DOCTYPE, m).invoices[0].credit_note, note)
+
+	def test_a_credited_renewal_moves_no_period(self):
+		m, si = _sell(self.customer, self.simple.name)
+		_pay(si)
+		frappe.db.set_value(ms.DOCTYPE, m, {"status": ms.PAST_DUE, "grace_until": "2026-12-17"})
+		with patch("ffl_core.membership.nowdate", return_value="2026-12-16"):
+			renewal = ms.invoice_renewal(m)["sales_invoice"]
+		note = self._credit(renewal, day="2026-12-16", for_self=1)
+		self._reconcile(renewal)
+		with patch("ffl_core.receipts.send_sale_receipt") as receipt:
+			self.assertEqual(self._panel(m, "2026-12-16")["status"], ms.PAST_DUE)
+		receipt.assert_not_called()
+		doc = frappe.get_doc(ms.DOCTYPE, m)
+		self.assertEqual((getdate(doc.current_period_end), doc.invoices[1].status, doc.invoices[1].credit_note),
+			(date(2026, 12, 14), ms.CANCELLED, note))
+		with patch("ffl_core.membership.nowdate", return_value="2026-12-17"):
+			self.assertNotEqual(ms.invoice_renewal(m)["sales_invoice"], renewal)       # billed again, to be paid
+
+	def test_a_price_cut_on_a_paid_invoice_still_activates(self):
+		m, si = _sell(self.customer, self.simple.name)
+		self._credit(si, rate=5)
+		self.assertAlmostEqual(flt(frappe.db.get_value("Sales Invoice", si, "outstanding_amount")), 25, places=2)
+		_pay(si)
+		self.assertEqual(frappe.db.get_value(ms.DOCTYPE, m, "status"), ms.ACTIVE)
+
+
 class Cancel(_Base):
 	def _active(self):
 		m, si = _sell(self.customer, self.plan.name)

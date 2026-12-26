@@ -496,6 +496,22 @@ class MembershipRenewal(_CardOnFileBase):
 		with _on("2026-12-16"):
 			self.assertEqual(ms.renew_memberships().get(ms.RENEWED), 1)
 
+	def test_a_credited_renewal_invoice_is_not_a_paid_one(self, cc):
+		"""The open renewal invoice was credited, never paid: the job bills the period again."""
+		client = cc.from_settings.return_value
+		self._approve_all(client)
+		m, _card = self._member(plan=self.grace_plan)
+		with _on("2026-12-15"):
+			si = frappe.get_doc("Sales Invoice", ms.invoice_renewal(m)["sales_invoice"])
+			frappe.db.set_value("Sales Invoice", si.name, "posting_date", "2026-11-30")   # credited, not cancelled
+			si.reload()
+			ms.void_invoice(si, "wrong price")
+		with _on("2026-12-16"):
+			self.assertEqual(ms.renew_memberships().get(ms.RENEWED), 1)
+		self.assertEqual([r.status for r in self._renewals(m)], [ms.CANCELLED, ms.PAID])
+		self.assertEqual(client.charge_stored_credential.call_count, 1)
+		self.assertEqual(getdate(self._doc(m).current_period_end), date(2027, 1, 14))
+
 	# ---------------------------------------------------------------- no card / not started
 
 	def test_no_chargeable_card_makes_no_invoice(self, cc):
