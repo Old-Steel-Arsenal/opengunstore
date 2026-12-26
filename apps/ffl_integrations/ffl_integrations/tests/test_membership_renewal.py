@@ -460,6 +460,42 @@ class MembershipRenewal(_CardOnFileBase):
 		return flt(frappe.db.sql("""select sum(credit) - sum(debit) from `tabGL Entry` where account = %s
 			and is_cancelled = 0 and posting_date between %s and %s and voucher_no = %s""", (account, start, end, si))[0][0])
 
+	# ---------------------------------------------------------------- the customer is not here
+
+	def test_an_unsigned_every_sale_agreement_does_not_hold_up_the_renewal(self, cc):
+		from ffl_core.agreements import AgreementRequired
+
+		client = cc.from_settings.return_value
+		self._approve_all(client)
+		m, _card = self._member()
+		frappe.get_doc({"doctype": "Agreement Template", "title": _uniq("Waiver"), "body": "<p>Range rules.</p>",
+			"scope": "Per customer", "requirement": "Required for every sale", "valid_days": 365}).insert(ignore_permissions=True)
+		with _on("2026-12-15"), patch("ffl_core.agreements.sale_agreements_enforced", return_value=True):
+			self.assertEqual(ms.renew_memberships().get(ms.RENEWED), 1)
+		self.assertEqual(getdate(self._doc(m).current_period_end), date(2027, 1, 14))
+		# At the counter the customer is there to sign: still asked for.
+		with _on("2027-01-15"), patch("ffl_core.agreements.sale_agreements_enforced", return_value=True), \
+				self.assertRaises(AgreementRequired):
+			ms.invoice_renewal(m)
+
+	def test_a_renewal_that_fails_says_why_and_is_not_tried_again_that_day(self, cc):
+		client = cc.from_settings.return_value
+		self._approve_all(client)
+		m, _card = self._member()
+		frappe.db.set_value("Customer", self._doc(m).customer, "customer_status", "Banned")
+		with _on("2026-12-15"):
+			self.assertEqual(ms.renew_memberships().get("error"), 1)
+			self.assertEqual(ms.renew_memberships().get(ms.SKIPPED), 1)
+			att = next(r for r in ms.needs_attention()["rows"] if r["membership"] == m)
+		doc = self._doc(m)
+		self.assertEqual((doc.status, self._renewals(m)), (ms.ACTIVE, []))
+		self.assertEqual(att["reason"], "Renewal not charged")
+		self.assertIn("is Banned", att["detail"])
+		client.charge_stored_credential.assert_not_called()
+		frappe.db.set_value("Customer", doc.customer, "customer_status", "Active")
+		with _on("2026-12-16"):
+			self.assertEqual(ms.renew_memberships().get(ms.RENEWED), 1)
+
 	# ---------------------------------------------------------------- no card / not started
 
 	def test_no_chargeable_card_makes_no_invoice(self, cc):

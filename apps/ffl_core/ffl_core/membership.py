@@ -473,7 +473,7 @@ def _unpaid_row(doc):
 	return None
 
 
-def _make_invoice(doc, plan, start, *, end=None, posting=None, renewal=False):
+def _make_invoice(doc, plan, start, *, end=None, posting=None, renewal=False, unattended=False):
 	"""The submitted Sales Invoice for one period from *start* (to *end*, default
 	:func:`period_end`), posted on *posting* (default *start*): the plan line, plus the plan's fees
 	due on it (:func:`fee_lines`). Every line carries service dates and the membership accounts, so
@@ -481,7 +481,8 @@ def _make_invoice(doc, plan, start, *, end=None, posting=None, renewal=False):
 	committed membership (a year billed monthly), which is earned over the whole term (cpa: ASC
 	606-10-55-51, a material right over the term, not the first month). A renewal
 	invoice sends no receipt on submit: the card may yet decline it (:func:`settle` sends it once
-	paid)."""
+	paid). *unattended*: the saved card is charged without the customer here, so an agreement they
+	have not signed does not refuse it."""
 	from ffl_core.api.manual_order import _apply_default_tax_template
 	from ffl_core.setup import membership as setup
 
@@ -509,6 +510,7 @@ def _make_invoice(doc, plan, start, *, end=None, posting=None, renewal=False):
 			"deferred_revenue_account": deferred, "income_account": income})
 	si.due_date = posting
 	si.flags.ignore_permissions = True
+	si.flags.ffl_defer_agreements = unattended
 	# The plan's own price: never a lowered one for the manager price approval to ask about.
 	mark_system_priced(si)
 	si.insert()
@@ -1539,12 +1541,16 @@ def _renew_safely(name: str, today) -> str:
 		out = _renew_one(name, today)
 		commit()
 		return out
-	except Exception:
-		try:
-			frappe.db.rollback(save_point="membership_renewal")
-		except Exception:   # noqa: BLE001 — the card service committed past the savepoint
+	except Exception as e:
+		trace = frappe.get_traceback()
+		if _rollback_to("membership_renewal"):
+			# Shown under Needs attention. Not written once the card service has committed a charge.
+			why = strip_html(str(e)) if isinstance(e, frappe.ValidationError) else _("Something went wrong.")
+			frappe.db.set_value(DOCTYPE, name, {"last_charge_attempt": today, "last_charge_status":
+				_("Not renewed: {0} It is tried again tomorrow.").format(why)[:1000]})
+		else:
 			frappe.db.rollback()
-		frappe.log_error(title=f"Membership {name}: renewal failed", message=frappe.get_traceback())
+		frappe.log_error(title=f"Membership {name}: renewal failed", message=trace)
 		commit()
 		return "error"
 
@@ -1598,7 +1604,7 @@ def _attempt(doc, plan, today, *, manual: bool = False) -> str:
 		return NO_CARD
 	frappe.db.savepoint("membership_renewal_charge")
 	if not row:
-		si = _make_invoice(doc, plan, start, end=end, posting=today, renewal=True)
+		si = _make_invoice(doc, plan, start, end=end, posting=today, renewal=True, unattended=True)
 		row = doc.append("invoices", {"sales_invoice": si.name, "period_start": start, "period_end": end,
 			"status": UNPAID})
 	invoice = row.sales_invoice
