@@ -210,8 +210,9 @@ this is the shape.
 
 Most things without their own tool can be reached on the full surface through the
 generic tools, which read any record and call a whitelisted method by name.
-`list_pos_actions` finds the method. Credential, signing, webhook and audit
-endpoints are refused. The rules an agent works under are in
+`list_pos_actions` finds the method. Refused are changes to users, roles,
+permissions and sign-in, which a person makes in Desk, and the credential, signing,
+webhook and audit endpoints. The rules an agent works under are in
 [Working as an AI agent](operating.md).
 
 ## The local server
