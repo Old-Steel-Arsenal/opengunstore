@@ -389,6 +389,7 @@ def create_preorder(payload: str | dict) -> dict:
 	so.company = company
 	so.customer = customer
 	so.set(FLAG_FIELD, 1)
+	so.flags.ffl_no_destination = True  # collected here, so taxed here (interstate_tax)
 	so.delivery_date = eta if eta and eta >= getdate(nowdate()) else add_days(nowdate(), 7)
 	so.set_warehouse = warehouse
 	for r in rows:
@@ -398,6 +399,7 @@ def create_preorder(payload: str | dict) -> dict:
 	so.flags.ignore_permissions = True
 	so.insert()
 	so.submit()
+	so.db_set("shipping_address_name", None, update_modified=False)  # ERPNext's auto-fill
 	notes = str(data.get("notes") or "").strip()
 	if notes:
 		so.add_comment("Comment", escape_html(notes))

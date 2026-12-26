@@ -426,6 +426,20 @@ class Money(_Base):
 		with self.assertRaisesRegex(frappe.ValidationError, "exactly one serial"):
 			_validate_items([{"item_code": GUN, "qty": 1, "rate": 1000}], customer=self.cust)
 
+	def test_the_total_is_taxed_here_whatever_address_the_customer_has(self):
+		"""The customer collects in the store: an out-of-state Shipping address on file does not
+		take the sales tax off what the pre-order says is owed."""
+		from ffl_core.setup import tax
+
+		tax.ensure()   # the 0% out-of-state template
+		frappe.get_doc({"doctype": "Address", "address_title": self.cust, "address_type": "Shipping",
+			"address_line1": "1 Strip Blvd", "city": "Las Vegas", "state": "NV", "pincode": "89101",
+			"country": "United States", "is_shipping_address": 1,
+			"links": [{"link_doctype": "Customer", "link_name": self.cust}]}).insert(ignore_permissions=True)
+		doc = frappe.get_doc("Sales Order", self._preorder())
+		self.assertEqual((doc.taxes_and_charges, flt(doc.grand_total)), (self.template, 1082.5))
+		self.assertFalse(doc.shipping_address_name)
+
 	def test_the_queue(self):
 		so = self._preorder()
 		_checkout(self._payment(so, 300))

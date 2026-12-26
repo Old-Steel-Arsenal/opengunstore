@@ -498,6 +498,7 @@ def _create_order(payload, *, shipping_tax_inclusive: int | None = None,
 		so.ffl_destination_ffl = destination_ffl
 	if ship_address:
 		so.shipping_address_name = ship_address
+	so.flags.ffl_no_destination = not ship_address  # taxed in the store (interstate_tax)
 	for r in rows:
 		line = {"item_code": r["item_code"], "qty": r["qty"], "rate": r["rate"]}
 		if r.get("warehouse"):
@@ -523,6 +524,8 @@ def _create_order(payload, *, shipping_tax_inclusive: int | None = None,
 	so.flags.ignore_permissions = True
 	so.insert()
 	so.submit()
+	if not ship_address:
+		so.db_set("shipping_address_name", None, update_modified=False)  # ERPNext's auto-fill
 	notes = (str(payload.get("notes") or "")).strip()
 
 	# --- Sales Invoice (derived from the SO) -------------------------------
@@ -559,6 +562,7 @@ def _create_order(payload, *, shipping_tax_inclusive: int | None = None,
 	si.flags.ffl_shipping_tax_basis_set = True
 	if ship_address:
 		si.shipping_address_name = ship_address
+	si.flags.ffl_no_destination = not ship_address
 	if not tax_exempt:
 		_apply_default_tax_template(si, company)
 	email = (str(payload.get("contact_email") or "")).strip()
@@ -712,8 +716,7 @@ def _create_order(payload, *, shipping_tax_inclusive: int | None = None,
 		# push_shipment's precheck and build_ship_to all read this field (via
 		# invoice_ship_address). Only an operator-chosen destination may
 		# ship, so drop the auto-fill AFTER the final write, where nothing
-		# can resurrect it. Taxes were computed at submit exactly as before
-		# this feature — the clear only affects shippability.
+		# can resurrect it. The tax never read it (flags.ffl_no_destination).
 		si.db_set("shipping_address_name", None, update_modified=False)
 
 	if partial_deposit:
@@ -1866,6 +1869,7 @@ def deliver_pending_stock_lines(si) -> list[str]:
 	try:
 		for so_name in sorted({row.sales_order for row in lines}):
 			dn = make_delivery_note(so_name)
+			dn.flags.ffl_no_destination = not (si.shipping_address_name or si.ffl_destination_ffl)
 			kept = []
 			for d in dn.items:
 				if d.so_detail not in si_qty:
