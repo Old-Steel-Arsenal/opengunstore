@@ -8,7 +8,7 @@ Every person gets their own login: an email address and a password that a manage
 
 The shared **Administrator** login never receives the bell's notices, which is one more reason to give everyone their own.
 
-On a shared counter screen, **Switch user** in the sidebar's foot lists everyone with a counter role. Pick your name and type your password, or your counter PIN once you have one (**Set my PIN** in the same dialog).
+On a shared counter screen, click the name at the foot of the sidebar, then **Switch user**. It lists everyone with a counter role. Pick your name and type your password, or your counter PIN once you have one (**Set my PIN** in the same dialog).
 
 After a few idle minutes the screen shows **Screen locked**. The person signed in picks their name to carry on, and anyone else signs in with theirs. The wait is **Lock Idle Screen After (minutes)** in [FFL Settings](../admin/ffl-settings.md): 5 by default, 0 for never.
 
@@ -17,10 +17,10 @@ After a few idle minutes the screen shows **Screen locked**. The person signed i
 | Role | Typical person | What they can open |
 |---|---|---|
 | **Sales User** | Counter clerk | Dashboard, Point of Sale, Create Order, Pending Order, Cash Drawer, Storage Locations, trade-ins, the 4473 flow, 4473 records, Pending 4473 Orders, Pending Transfer Pickups |
-| **Sales Manager** | Shift lead, owner | Everything Sales User opens, plus Sales Report, Cash Drawer Weekly, Hand-Asserted 4473 Dispositions, and the manager-only buttons below |
+| **Sales Manager** | Shift lead, owner | What Sales User opens except trade-ins, Pending 4473 Orders and Pending Transfer Pickups, plus Sales Report, Sales Summary, Cash Drawer Weekly, Hand-Asserted 4473 Dispositions, and the manager-only buttons below |
 | **Stock User** | Receiving helper | Dashboard, Receive Goods, Upload Photos by Serial, Inventory Count, Storage Locations, Firearms In Stock, the compliance queues |
-| **Stock Manager** | Inventory lead | Everything Stock User has, plus Create Order, Pending Order, Cash Drawer, trade-ins, Distributors, Distributor Orders, finishing a count |
-| **Purchase User / Purchase Manager** | Buyer | Receive Goods, Distributors, Distributor Orders |
+| **Stock Manager** | Inventory lead | Everything Stock User has, plus Create Order, Pending Order, Cash Drawer, trade-ins, Distributors, Distributor Orders, Price Hub, finishing a count |
+| **Purchase User / Purchase Manager** | Buyer | Receive Goods, Distributors, Distributor Orders, Price Hub |
 | **Item Manager** | Merchandiser | Upload Photos by Serial |
 | **Accounts User / Accounts Manager** | Bookkeeper, CPA | Inventory Receipts, Cash Drawer Weekly, Sales Report and the GunBroker reports (Accounts Manager), Dashboard and Pending 4473 Orders (Accounts User) |
 | **System Manager** | Owner, administrator | Everything, including FFL Settings, Cash Drawer Settings, MCP Settings, the Payments hub, Extensions and every integration's settings |

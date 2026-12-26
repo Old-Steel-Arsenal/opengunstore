@@ -63,7 +63,7 @@ While **Require Manager Approval for Price Reductions** is on in FFL Settings, a
 
 1. Change the price and click **Checkout**.
 2. The **Manager approval needed** dialog lists each lowered line, with list price and new price.
-3. The manager picks their name under **Manager** and types their counter PIN. A manager without a PIN, or whose PIN is off after five wrong tries, clicks **Use password instead** and types their password.
+3. The manager picks their name under **Manager** and types their counter PIN, or clicks **Use password instead**. A manager without a PIN, or whose PIN is off after five wrong tries, is asked for the password straight away.
 4. The manager picks a **Reason**. **Other** needs the **Details**.
 5. Click **Approve**. The sale saves and moves on to payment.
 

@@ -76,8 +76,8 @@ What the drawer should hold right now, from the books:
 |---|---|
 | **Open register shifts** | Shifts still open. Closing the day closes them |
 | **Opening** | What the last close carried forward |
-| **Cash in** | Cash sales, payments and cash from the bank since then |
-| **Paid out** | Refunds, seller payments, deposits and expenses since then |
+| **Cash in** | Today's cash sales, payments and cash from the bank since then |
+| **Paid out** | Today's refunds, seller payments, deposits and expenses since then |
 | **Expected in drawer** | What a count should find |
 
 The card reads **Counted** once someone has counted today's drawer, and **Not counted** until then. **Cash expense** and **Close the day** both open the [Cash drawer](../counter/cash-drawer.md) page, where you do the work.

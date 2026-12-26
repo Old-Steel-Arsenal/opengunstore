@@ -33,7 +33,7 @@ Closing the dialog cancels the checkout. A check goes to the bank, not the drawe
 
 ### References on a counter order
 
-On a counter order, Zelle, ACH and check numbers go in **Transaction Number / Approval Code**. That box appears on [Build an order](../orders/build-an-order.md), on **Record Payment** in [Pending Orders](../orders/pending-orders.md), and in the **Balance due** box on a pickup ticket.
+On **Record Payment** in [Pending Orders](../orders/pending-orders.md) and in the **Balance due** box on a pickup ticket, Zelle, ACH and check numbers go in **Transaction Number / Approval Code**. On [Create Order](../orders/build-an-order.md) the box is named for the payment, for example **Zelle Transaction Number** or **Check / money order number**.
 
 ### Approval codes on a standalone terminal
 

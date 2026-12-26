@@ -96,7 +96,7 @@ Under **Agreements** on the Profile tab, **Memberships** sells and manages the c
 
 ## Storing ID numbers
 
-Whether the system keeps ID numbers and dates of birth is a store decision. A manager sets **Store Customer ID Numbers** in [FFL Settings](../admin/ffl-settings.md), on the **Compliance** tab under **4473 and Customer IDs**.
+Whether the system keeps ID numbers and dates of birth is a store decision. A **System Manager** sets **Store Customer ID Numbers** in [FFL Settings](../admin/ffl-settings.md), on the **Compliance** tab under **4473 and Customer IDs**.
 
 - **On**: ID numbers and dates of birth are kept on the customer record.
 - **Off**: the fields are hidden and every save blanks them. Only the attached ID copy and the ID type, issuer and dates are kept.

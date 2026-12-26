@@ -15,7 +15,7 @@ For counter staff at the end of every day, and whenever cash goes to or from the
 
 ## The Today tab
 
-The big figure is **The drawer should hold**. Beside it are **Opening**, **Cash in** and **Paid out** since the last close, and today's count: **Not counted today**, or **Counted at** with the time, the amount and how far off it was.
+The big figure is **The drawer should hold**. Beside it are **Opening** from the last close, today's **Cash in** and **Paid out** since then, and today's count: **Not counted today**, or **Counted at** with the time, the amount and how far off it was.
 
 Below the buttons, the list shows today's cash since the last close: the time, what it was, the record behind it and the amount. Cash that moved on an earlier day is one line at the top, for example **3 lines before today**.
 
@@ -148,7 +148,6 @@ Open **Settings**, then **Cash Drawer Settings** under **POS & Sales**.
 | **Count difference that needs a reason** | A close this far off needs a written reason and shows red on the weekly report. $20 until changed |
 | **Biggest cash expense** | A single expense above this cannot be paid from the drawer. $200 until changed |
 | **Accounts a cash expense can go to** | The choices under **What it was for**. Empty means the standard list (see [For the bookkeeper](../admin/bookkeeper.md)) |
-| **Cash tracking started** | When the store began tracking cash here. Earlier purchases are left to the accountant |
 
 ## Troubleshooting
 
