@@ -183,6 +183,36 @@ class TestFiling(SentMailCase):
 		self.assertFalse(frappe.db.get_value("CRM Lead", lead, "lead_owner"))
 		self.assertTrue(_shared("CRM Lead", lead))
 
+	def test_an_answer_to_a_prospects_first_mail_answers_and_takes_the_deal_their_lead_became(self):
+		lead, question = self._team_lead()
+		deal = mail._lead_or_its_deal(lead)[1]
+		self.assertEqual(frappe.db.get_value("CRM Deal", deal, ["communication_status", "deal_owner"]), ("Open", None))
+		frappe.db.set_value("Communication", _stored(question)[0].name, "creation", add_days(now_datetime(), -1),
+			update_modified=False)
+		raw = _sent("jane@example.org", in_reply_to=_id(question))
+		_check(STAFF_A, SentIMAP({11: raw}))
+		self.assertTrue(_filed(raw))
+		self.assertEqual(frappe.db.get_value("CRM Deal", deal, ["communication_status", "deal_owner"]), ("Replied", STAFF_USER))
+		self.assertNothingSent()
+		# Her answer to that mail is on the lead's thread too: the deal waits again, its owner kept.
+		answer = _raw("Jane Buyer <jane@example.org>", SALES, in_reply_to=_id(raw))
+		with patch("frappe.core.doctype.communication.communication.Communication.send_email"):
+			_pull(INFO, (answer, 71))
+		self.assertTrue(_stored(answer))
+		self.assertEqual(frappe.db.get_value("CRM Deal", deal, ["communication_status", "deal_owner"]), ("Open", STAFF_USER))
+		self.assertNoPullErrors()
+
+	def test_a_mail_to_a_prospect_whose_deal_is_lost_is_a_new_deal(self):
+		lead, _question = self._team_lead()
+		lost = mail._lead_or_its_deal(lead)[1]
+		frappe.db.set_value("CRM Deal", lost, "status", "Lost")
+		raw = _sent("Jane Buyer <jane@example.org>")
+		_check(STAFF_A, SentIMAP({12: raw}))
+		[comm] = _filed(raw)
+		self.assertEqual(comm.reference_doctype, "CRM Deal")
+		self.assertNotEqual(comm.reference_name, lost)
+		self.assertEqual(frappe.db.get_value("CRM Deal", comm.reference_name, "deal_owner"), STAFF_USER)
+
 	def test_a_customer_recipient_goes_on_their_open_deal(self):
 		_customer_contact("known@example.org")
 		raw = _sent("colleague@example.com, Known <known@example.org>")

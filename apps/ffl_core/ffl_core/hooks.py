@@ -418,6 +418,8 @@ doc_events = {
 		# A mail the store sends on a lead or deal drops the reply drafted ahead (ffl_core.crm.arrival_draft).
 		"after_insert": ["ffl_core.crm.mail.on_incoming", "ffl_core.crm.mail.claim_on_reply",
 			"ffl_core.crm.arrival_draft.mail_sent"],
+		# Mail on a lead that became a deal marks the deal waiting or answered (ffl_core.crm.mail).
+		"on_update": "ffl_core.crm.mail.status_on_deal",
 		"onload": "ffl_core.crm.mail.mark_screened_out",   # Make lead button (public/js/communication_form.js)
 	},
 	"Serial No": {
