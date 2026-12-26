@@ -790,6 +790,7 @@ def sync_item_quantity(item_code: str, *, client: GunBrokerClient | None = None,
 		client = client or GunBrokerClient.from_settings()
 		client.update_listing(item_id, {"Quantity": quantity})
 	except Exception as exc:  # noqa: BLE001 — a stock hook must never fail a sale
+		commit()  # the call took seconds: see the one after the read-back below
 		log_sync_error(item_code, f"quantity update failed: {exc}")
 		return skip(listings.REPRICE_FAILED, _(
 			"Could not update the GunBroker quantity for item {0}: {1}"
@@ -803,6 +804,9 @@ def sync_item_quantity(item_code: str, *, client: GunBrokerClient | None = None,
 	# how long GunBroker takes to reflect one, and a comparison resting on an
 	# unmeasured delay would fail-close writes that did land.
 	moved_to = _listing_moved_on(client, item_id)
+	# A fresh snapshot: a sale made while the calls were out is invisible to the
+	# re-reads below without it, and writing its Item row fails (MariaDB 1020).
+	commit()
 	if moved_to is not None:
 		if moved_to:
 			# The replacement is named, so there is no reason to wait an hour for
@@ -940,6 +944,7 @@ def sync_model_quantity(item_code: str, *, client: GunBrokerClient | None = None
 		# the sweep adopted by SKU, say). Read the one we hold, with no baseline: an
 		# honest "cannot tell what was sold" is zero here, never a guess.
 		listing = read_model_listing(client, {**row, "gb_qty_basis_id": ""})
+	commit()  # a fresh snapshot, as in sync_item_quantity
 	if listing["state"] == "unreadable":
 		log_sync_error(item_code, "quantity not sent: GunBroker's listing could not be read")
 		return skip(QUANTITY_UNREADABLE, _(
@@ -983,6 +988,7 @@ def sync_model_quantity(item_code: str, *, client: GunBrokerClient | None = None
 	try:
 		client.update_listing(live_id, {"Quantity": push})
 	except Exception as exc:  # noqa: BLE001 — a stock hook must never fail a sale
+		commit()  # the call took seconds: see the one after the read-back below
 		log_sync_error(item_code, f"quantity update failed: {exc}")
 		return skip(listings.REPRICE_FAILED, _(
 			"Could not update the GunBroker quantity for item {0}: {1}"
@@ -992,6 +998,7 @@ def sync_model_quantity(item_code: str, *, client: GunBrokerClient | None = None
 	# have been discarded is addressed to a listing that sold in the meantime. See
 	# sync_item_quantity for why only `isActive` is read back, not the count.
 	moved_to = _listing_moved_on(client, live_id)
+	commit()  # a fresh snapshot, as in sync_item_quantity
 	if moved_to is not None:
 		if moved_to:
 			claim_item_listing(item_code, moved_to, previous=live_id)

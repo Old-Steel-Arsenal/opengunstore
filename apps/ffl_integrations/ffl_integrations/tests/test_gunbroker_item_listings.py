@@ -1520,6 +1520,40 @@ class AmmunitionOnARealShelf(ModelUnitCase):
 		row = next(r for r in self.tasks.item_sweep_candidates() if r["item_code"] == AMMO)
 		self.tasks._sweep_one_item(self.round(), row)
 
+	# ------------------------------------------------- a sale during the push
+
+	def _trace(self) -> list[str]:
+		"""Every GunBroker call, commit and local read from here on, in order. The
+		database answers all reads of one transaction as of its first, so a sale made
+		during a call is only seen after a commit. A test cannot commit; it can say when."""
+		events: list[str] = []
+
+		def spy(target, name, label):
+			real = getattr(target, name)
+			self._start(patch.object(target, name,
+				side_effect=lambda *a, **kw: events.append(label) or real(*a, **kw)))
+
+		spy(self.gb, "update_listing", "put")
+		spy(self.gb, "item_probe", "probe")
+		spy(item_listings, "commit", "commit")
+		spy(item_listings, "item_state", "read")
+		spy(item_listings, "sellable_qty", "count")
+		spy(item_listings, "log_sync_error", "error")
+		return events
+
+	def test_a_sale_during_the_push_is_looked_for_in_a_fresh_snapshot(self):
+		self.shelf(4)
+		events = self._trace()
+		item_listings.sync_item_quantity(AMMO, client=self.gb)
+		self.assertEqual(events, ["read", "count", "put", "probe", "commit", "read", "count"])
+
+	def test_a_failed_push_is_recorded_from_a_fresh_snapshot(self):
+		self.shelf(4)
+		self.gb.on_put = MagicMock(side_effect=GunBrokerError("slow", status_code=504))
+		events = self._trace()
+		item_listings.sync_item_quantity(AMMO, client=self.gb)
+		self.assertEqual(events, ["read", "count", "put", "commit", "error"])
+
 	# ------------------------------------------------- an end nobody confirmed
 
 	def test_stock_arriving_before_the_end_is_confirmed_keeps_the_listing(self):

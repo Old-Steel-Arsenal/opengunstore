@@ -321,6 +321,24 @@ class TheWriteIsACompareAndSet(ModelListingCase):
 		self.assertEqual((item.gb_qty_pushed, item.gb_qty_basis, item.gb_qty_basis_id),
 			(4, 4, LISTED))
 
+	def test_the_re_reads_come_from_a_fresh_snapshot(self):
+		"""The database answers all reads of one transaction as of its first, so a gun
+		sold during the calls is only seen after a commit."""
+		self.stock_n(4)
+		self.listed(basis=3)
+		self.gb = FakeGB(**{LISTED: {"quantity": 3}})
+		events: list[str] = []
+		for target, name in ((self.gb, "update_listing"), (self.gb, "item_probe"),
+				(item_listings, "commit"), (item_listings, "item_state"),
+				(item_listings, "uniform_sellable_units")):
+			real = getattr(target, name)
+			self._start(patch.object(target, name, side_effect=lambda *a, _n=name, _r=real, **kw:
+				events.append(_n) or _r(*a, **kw)))
+		self.sync()
+		self.assertEqual(events, ["item_state", "uniform_sellable_units",
+			"item_probe", "commit", "update_listing",
+			"item_probe", "commit", "item_state", "uniform_sellable_units"])
+
 	def test_a_count_that_moved_during_the_write_is_queued_again(self):
 		self.stock_n(3)
 		self.listed(basis=3)
