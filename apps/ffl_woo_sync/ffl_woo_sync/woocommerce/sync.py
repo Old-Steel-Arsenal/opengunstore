@@ -525,7 +525,9 @@ def _verify_shipping_class(result: dict, slug: str, item_code: str) -> None:
         )
 
 
-_DEAD_IMAGE = re.compile(r"Error getting remote image (\S+?)\.?\s+Error", re.I)
+# The second group is set when the reason given means the file is gone for good.
+_DEAD_IMAGE = re.compile(
+    r"Error getting remote image (\S+?)\.?\s+Error(?::\s*(Not Found|Gone|404|410)\b)?", re.I)
 # A sideload refusal that does NOT say which image — "Invalid image: File is
 # empty." (a CDN serving a 0-byte file), a disallowed file type, a failed move.
 # Same error code as the named case; only probing can tell which src is bad.
@@ -536,19 +538,27 @@ _DEAD_IMAGE_TRIES = 3
 _PROBE_MAX_IMAGES = 12
 
 
-def _without_dead_images(item_code: str, payload: dict, send) -> dict:
-    """``send()``, and when WooCommerce refuses the product over an image, drop
-    the bad image(s) from the payload and from the Item, then send again.
+def _without_dead_images(item_code: str, payload: dict, send, *, update: bool = False,
+        skipped: list | None = None) -> dict:
+    """``send()``, and when WooCommerce refuses the product over an image, take
+    the image(s) out of the payload and send again. Only an image known to be dead
+    is dropped from the Item as well.
 
-    - The error names the URL (``Error getting remote image <url>``: a CDN that
-      dropped a gallery variant after we recorded it) — drop that one; a few
-      times, since more than one image can be dead.
+    - The error names the URL (``Error getting remote image <url>``). ``Not Found``
+      / ``Gone`` (a CDN that dropped a gallery variant after we recorded it), or a
+      probe that finds it dead: drop that one; a few times, since more than one
+      image can be dead. Any other reason (a timeout, a 403, a 503) can be the
+      store's bad minute: the photo sits out this push only and goes on ``skipped``.
+      An *update* then sends no photos at all, because a shorter list would delete
+      the missing one from the live product; so does the last try.
     - The error names none (``Invalid image: File is empty``) — probe the
       payload's images once (``ffl_core.utils.probe_image_url``) and drop the
       ones known bad; retry once. Images the probe cannot judge are kept.
 
     Any other error, a named URL the payload does not carry, or an unnamed
     refusal no probe can pin on an image is raised as it was."""
+    from ffl_core.utils import probe_image_url
+
     probed = False
     for attempt in range(_DEAD_IMAGE_TRIES + 1):
         try:
@@ -561,18 +571,37 @@ def _without_dead_images(item_code: str, payload: dict, send) -> dict:
             srcs = [i.get("src") for i in [*(payload.get("images") or []), payload.get("image") or {}]
                     if i.get("src")]
             match = _DEAD_IMAGE.search(text)
+            named = {match.group(1).replace("\\/", "/")} & set(srcs) if match else set()
             if match:
-                bad = {match.group(1).replace("\\/", "/")} & set(srcs)
+                bad = named if match.group(2) else {u for u in named if probe_image_url(u) is False}
             elif not probed and _UNNAMED_BAD_IMAGE.search(text):
                 probed = True
-                from ffl_core.utils import probe_image_url
                 bad = {u for u in srcs[:_PROBE_MAX_IMAGES] if probe_image_url(u) is False}
             else:
                 bad = set()
-            if not bad:
+            if bad:
+                _drop_images(item_code, payload, bad)
+            elif named:
+                _leave_out_images(payload, set(srcs) if update or attempt == _DEAD_IMAGE_TRIES - 1
+                                  else named)
+                if skipped is not None:
+                    skipped.extend(named)
+            else:
                 raise
-            _drop_images(item_code, payload, bad)
     raise AssertionError("unreachable")
+
+
+def _leave_out_images(payload: dict, urls: set[str]) -> None:
+    """Take the images with these srcs out of the payload, in place."""
+    kept = [i for i in (payload.get("images") or []) if i.get("src") not in urls]
+    if kept:
+        payload["images"] = kept
+    else:
+        # An empty list on an UPDATE deletes every image the product already
+        # has on the store; no key leaves them alone (and a create gets none).
+        payload.pop("images", None)
+    if (payload.get("image") or {}).get("src") in urls:
+        payload.pop("image")  # a variation's one image: no key keeps the store's
 
 
 def _drop_images(item_code: str, payload: dict, bad: set[str]) -> None:
@@ -585,15 +614,7 @@ def _drop_images(item_code: str, payload: dict, bad: set[str]) -> None:
     not a bad gallery row: only the upgrade is withdrawn."""
     from ffl_core.images import ordered_gallery_paths
 
-    kept = [i for i in (payload.get("images") or []) if i.get("src") not in bad]
-    if kept:
-        payload["images"] = kept
-    else:
-        # An empty list on an UPDATE deletes every image the product already
-        # has on the store; no key leaves them alone (and a create gets none).
-        payload.pop("images", None)
-    if (payload.get("image") or {}).get("src") in bad:
-        payload.pop("image")  # a variation's one image: no key keeps the store's
+    _leave_out_images(payload, bad)
     for std, resolved in list(mapping._HIGHRES_CACHE.items()):
         if resolved in bad and resolved != std:
             mapping._HIGHRES_CACHE[std] = std
@@ -1171,19 +1192,24 @@ def push_item(
             payload = _pos_owned_payload(payload)
         elif kind != mapping.VARIANT:  # a variation has no categories of its own
             _apply_category(wc, payload, item_code, site)
+        skipped_photos: list[str] = []
         if woo_id:
             result = _without_dead_images(item_code, payload,
-                lambda: _update(wc, woo_id, payload, parent, retries=_retries))
+                lambda: _update(wc, woo_id, payload, parent, retries=_retries),
+                update=True, skipped=skipped_photos)
         else:
             result = _without_dead_images(item_code, payload, lambda: _create_or_adopt(
-                wc, "Item", item_code, payload, parent=parent, site=site, retries=_retries))
+                wc, "Item", item_code, payload, parent=parent, site=site, retries=_retries),
+                skipped=skipped_photos)
             woo_id = str(result["id"])
         _verify_shipping_class(result, shipping_class, item_code)
         writeback = {
             _f(site, "product_id"): woo_id,
             _f(site, "listed"): 1,
             _f(site, "synced_at"): _now(),
-            _f(site, "sync_error"): "",
+            _f(site, "sync_error"): (
+                f"WooCommerce could not download {', '.join(skipped_photos)}. Send this Item to "
+                "WooCommerce again to update its photos." if skipped_photos else ""),
         }
         if _relist:
             # ONLY here — the same rule the serial guard learned the hard way in
