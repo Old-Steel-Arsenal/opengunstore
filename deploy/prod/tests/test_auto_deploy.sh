@@ -40,7 +40,9 @@ case "$*" in
 			"bench --site pos.example.com list-apps") printf '%s\n' frappe erpnext crm ffl_core ffl_woo_sync ;;
 			"bench --site pos.example.com backup --backup-path-db "*)
 				f="${6/#\/home\/frappe\/frappe-bench/$F/bench}"; mkdir -p "$(dirname "$f")"; echo "schema $(cat "$F/schema")" > "$f" ;;
-			"bench --site pos.example.com migrate") echo "$tag" > "$F/schema" ;;
+			"bench --site pos.example.com migrate") echo "$tag" > "$F/schema"; "$F/bin/lock_state" ;;
+			*sideload.pipeline_busy)                                              # $T/busy: one answer per call, "-" or none = idle
+				a="$(head -n 1 "$F/busy")"; sed -i.bak 1d "$F/busy"; [ "${a:--}" = - ] || echo "\"$a\"" ;;
 			*assert_switches*) echo '{"restored": [], "missing": []}' ;;
 			bench*|/usr/local/bin/*) ;;
 			*) here "$@" ;;
@@ -63,7 +65,31 @@ case "$1 $2" in
 	rm*) for c; do :; done; sed "/^$c /d" "$F/backends" > "$F/backends.new"; mv "$F/backends.new" "$F/backends" ;;
 esac
 SH
-printf '#!/bin/sh\nexit 0\n' > "$T/bin/sleep"                         # the script's waits
+printf '#!/bin/sh\nexec "$(dirname "$0")/lock_state"\n' > "$T/bin/sleep"  # the script's waits: none, but who holds the lock is noted
+cat > "$T/bin/lock_state" <<'SH'
+#!/usr/bin/env bash
+F="$(cd "$(dirname "$0")/.." && pwd)"
+[ -e "$F/agent.lock" ] || exit 0
+exec 8<"$F/agent.lock"
+if PATH="$F/bin:$PATH" flock -n 8; then echo "(agent lock free)" >> "$F/log"; else echo "(agent lock held)" >> "$F/log"; fi
+SH
+if ! command -v flock >/dev/null 2>&1; then                           # a Mac has none: flock <-n|-u|-w s> <fd>
+	cat > "$T/bin/flock" <<'SH'
+#!/usr/bin/env python3
+import fcntl, sys, time
+how, fd = sys.argv[1], int(sys.argv[-1])
+if how == "-u":
+	sys.exit(fcntl.flock(fd, fcntl.LOCK_UN))
+end = time.time() + (float(sys.argv[2]) if how == "-w" else 0)
+while True:
+	try:
+		sys.exit(fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB))
+	except OSError:
+		if time.time() >= end:
+			sys.exit(1)
+		time.sleep(0.1)
+SH
+fi
 if ! sed --version >/dev/null 2>&1; then                              # BSD sed (a Mac): -i wants a suffix
 	printf '#!/bin/sh\n[ "$1" = -i ] && { shift; exec /usr/bin/sed -i "" "$@"; }\nexec /usr/bin/sed "$@"\n' > "$T/bin/sed"
 fi
@@ -77,12 +103,12 @@ store() {   # store: a host whose stack runs v1, with one extension
 	echo '{"schema": 1, "extensions": {"ext_hello": {"version": "0.1.0"}}}' > "$T/bench/sites/extensions.json"
 	echo "c0 reg/pos:v1" > "$T/backends"
 	printf '%s\n' 'reg/pos:v1 sha256:1' 'mariadb:11.8 sha256:m' > "$T/images"
-	echo v1 > "$T/schema"
+	echo v1 > "$T/schema"; : > "$T/busy"; : > "$T/agent.lock"
 }
 deploy() {   # deploy <tag>: the script's status in $rc, its output in $T/out, every call in $T/log
 	: > "$T/log"; rc=0
 	grep -q "^reg/pos:$1 " "$T/images" || echo "reg/pos:$1 sha256:${1#v}" >> "$T/images"
-	PATH="$T/bin:$PATH" bash "$T/prod/auto_deploy.sh" "$1" > "$T/out" 2>&1 </dev/null || rc=$?
+	LOCK="$T/agent.lock" PATH="$T/bin:$PATH" bash "$T/prod/auto_deploy.sh" "$1" > "$T/out" 2>&1 </dev/null || rc=$?
 }
 line_of() { { grep -n -m1 -- "$1" "$T/log" || true; } | cut -d: -f1; }
 dumps() { cat "$T"/bench/sites/.deploy-backups/pos.example.com/*-database.sql.gz 2>/dev/null | tr '\n' '|'; }
@@ -141,6 +167,30 @@ store; FAKE_FAILS='pull backend' deploy v2; deploy v3
 [ "$rc" = 0 ] && grep -qx 'reg/pos:v1 .*' "$T/images" && ok "v2 fails before the swap, then v3 is deployed: v1 stays" || bad "rc=$rc images: $(pos_images)"
 store; sed "s/^CUSTOM_TAG=.*/CUSTOM_TAG=v2/" "$T/prod/.env" > "$T/env" && mv "$T/env" "$T/prod/.env"; deploy v3
 [ "$rc" = 0 ] && grep -qx 'reg/pos:v1 .*' "$T/images" && ok "the first deploy with this record, .env already ahead of the containers: what runs stays" || bad "rc=$rc images: $(pos_images)"
+
+echo "== the extension agent and a deploy never work at the same time"
+store; deploy v2
+[ "$rc" = 0 ] && grep -qx '(agent lock held)' "$T/log" && ! grep -qx '(agent lock free)' "$T/log" && ok "the deploy holds the agent's lock while it migrates" || bad "rc=$rc $(grep '(agent' "$T/log")"
+store; rm "$T/agent.lock"; deploy v2
+[ "$rc" = 0 ] && [ ! -e "$T/agent.lock" ] && ok "a host without the agent: deployed, no lock file made" || bad "rc=$rc: $(cat "$T/out")"
+store
+(exec 8<"$T/agent.lock"; PATH="$T/bin:$PATH" flock -n 8; : > "$T/agent.up"; /bin/sleep 2; echo "(agent done)" >> "$T/log") &
+until [ -e "$T/agent.up" ]; do /bin/sleep 0.1; done
+deploy v2; wait
+[ "$rc" = 0 ] && [ -n "$(line_of '^(agent done)')" ] && [ "$(line_of '^(agent done)')" -lt "$(line_of '^pull backend')" ] && ok "an agent at work: the deploy starts when it is done" || bad "rc=$rc $(head -n 5 "$T/log")"
+
+echo "== an extension being installed or upgraded is finished first"
+store; printf '%s\n' "waiting to restart for ext_hello" "ext_hello is Upgrading" > "$T/busy"; deploy v2
+[ "$rc" = 0 ] && [ "$(grep -c 'waiting for an extension job: "' "$T/out")" = 2 ] && ok "deployed once the pipeline is free" || bad "rc=$rc: $(cat "$T/out")"
+[ "$(line_of '^(agent lock free)')" -lt "$(line_of '^pull backend')" ] && ok "waits before anything changes, with the lock free for the agent" || bad "$(cat "$T/log")"
+[ "$(line_of 'registry.reset_stale_jobs')" -lt "$(line_of '^pull backend')" ] && ok "a job that died is settled, as Refresh on the page does" || bad "no reset_stale_jobs"
+store; printf '%s\n' - "ext_hello is Staged" > "$T/busy"; deploy v2
+free="$(line_of '^(agent lock free)')"
+[ "$rc" = 0 ] && [ -n "$free" ] && [ "$(line_of '^run --rm')" -lt "$free" ] && [ "$free" -lt "$(line_of '^up -d --no-deps websocket')" ] && ok "a job that started meanwhile: waited for before its worker is replaced" || bad "rc=$rc free=$free $(cat "$T/log")"
+store; printf '%s\n' "ext_hello is Staged" "ext_hello is Staged" > "$T/busy"; EXT_WAIT=0 deploy v2
+[ "$rc" = 0 ] && grep -q '^!! deploying although an extension job has not finished: "ext_hello is Staged"' "$T/out" && ok "one that never ends: said loudly, then deployed" || bad "rc=$rc: $(cat "$T/out")"
+store; FAKE_FAILS='*sideload.pipeline_busy' deploy v2
+[ "$rc" = 0 ] && ok "a release without that function: deployed" || bad "rc=$rc: $(cat "$T/out")"
 
 echo; echo "auto-deploy: $pass passed, $fail failed"
 [ "$fail" = 0 ]

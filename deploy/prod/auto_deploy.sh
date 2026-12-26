@@ -16,7 +16,37 @@ UP="$HERE/up.sh"
 SITE="$(grep '^FRAPPE_SITE_NAME_HEADER=' "$ENV_FILE" | head -1 | cut -d= -f2-)"
 : "${SITE:?FRAPPE_SITE_NAME_HEADER not found in .env}"
 
+# The extension agent (ext-agent.sh) restarts the same containers and migrates as well: its lock is ours
+# until this script ends. No lock file: no agent has run on this host.
+#   LOCK      the agent's flock file, as in ext-agent.sh
+#   EXT_WAIT  seconds to wait for extension jobs in all (default 1800: an older job counts as dead)
+AGENT_LOCK="${LOCK:-/tmp/ext-agent.lock}"
+if command -v flock >/dev/null 2>&1 && [ -r "$AGENT_LOCK" ]; then exec 9<"$AGENT_LOCK"; else AGENT_LOCK=""; fi
+agent_lock() { [ -z "$AGENT_LOCK" ] || flock "$@" 9; }
+EXT_WAIT_UNTIL=$((SECONDS + ${EXT_WAIT:-1800}))
+# Replacing the containers kills an extension job half way. The agent needs the lock to finish one, so it
+# is given back while we wait.
+wait_for_extensions() {
+	local busy
+	while :; do
+		busy="the extension agent is at work"
+		if agent_lock -w 60; then
+			busy="$("$UP" exec -T backend bench --site "$SITE" execute ffl_core.extensions.sideload.pipeline_busy 2>/dev/null | tail -n 1)" || busy=""
+			[ -n "$busy" ] || return 0
+		fi
+		if [ "$SECONDS" -ge "$EXT_WAIT_UNTIL" ]; then
+			echo "!! deploying although an extension job has not finished: $busy"
+			return 0
+		fi
+		echo "==> waiting for an extension job: $busy"
+		agent_lock -u
+		"$UP" exec -T backend bench --site "$SITE" execute ffl_core.extensions.registry.reset_stale_jobs >/dev/null 2>&1 || true
+		sleep 10
+	done
+}
+
 echo "==> rolling out $TAG to $SITE"
+wait_for_extensions
 # The images of this host's stacks (the POS and its services, the MCP servers) as compose resolves
 # them from .env and mcp/.env right now.
 stack_images() {
@@ -129,6 +159,7 @@ prune_dumps() {
 echo "==> dumping the database"
 dump_database
 
+wait_for_extensions                     # one may have started since: its worker is replaced next
 # Workers first: they serve no page, so recreating them costs no downtime, and once they run the
 # new image no process of the old release is left to write the old assets map back (below).
 # queue-catalog (local catalog) is an opt-in compose profile: named only when it runs, since
