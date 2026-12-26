@@ -155,3 +155,75 @@ test('New Invoice keeps a sale in the cart that the server would not store', asy
 		}
 	}
 });
+
+// ---- Recent Orders: Edit and Return put another order in the cart ----
+
+// The register on Recent Orders with `doc` in the cart. open: what ERPNext's own Edit / Return then runs.
+function recentOrders(doc, { answer = 'stored', action = 'Save Changes and Load New Invoice', drop = false } = {}) {
+	const { sandbox, seen } = makeDesk();
+	const done = async () => {};
+	sandbox.frappe.run_serially = async (steps) => { for (const step of steps) await step(); };
+	if (drop) sandbox.frappe.confirm = (m, _yes, no) => { seen.confirms.push(m); no(); };
+	sandbox.erpnext.PointOfSale.Controller = class {
+		init_order_summary() {
+			this.order_summary = { events: { edit_order() {}, process_return: (_dt, name) => { seen.opened = name; } } };
+		}
+		toggle_recent_order() {}
+		toggle_recent_order_list(show) { seen.list = show; }
+		toggle_components() {}
+		async make_invoice_frm() {}
+		async sync_draft_invoice_to_frm(_dt, name) { seen.opened = name; }
+	};
+	runBlock('(function fflEditOrderTenderGuard() {', sandbox);
+	const pos = new sandbox.erpnext.PointOfSale.Controller();
+	pos.settings = { action_on_new_invoice: action };
+	pos.cart = { load_invoice() {} };
+	pos.frm = Object.assign(makeFrm(doc, answer), { refresh: done, call: done });
+	pos.init_order_summary();
+	const press = async (button, name) => { pos.order_summary.events[button]('POS Invoice', name); await tick(20); };
+	return { pos, seen, press };
+}
+const ringing = (extra) => ({ name: 'new-pos-invoice-1', __islocal: 1, __unsaved: 1, items: [{ item_code: 'AMMO', qty: 2 }], ...extra });
+
+for (const button of ['edit_order', 'process_return']) {
+	test(`${button}: the sale being rung up is stored before another order takes its place`, async () => {
+		for (const doc of [ringing(), ringing({ name: 'POS-1', __islocal: 0 })]) {
+			const { pos, seen, press } = recentOrders(doc);
+			await press(button, 'POS-2');
+			assert.deepStrictEqual([pos.frm.saves, seen.confirms.length, seen.opened], [1, 0, 'POS-2']);
+		}
+		for (const action of ['Always Ask', 'Discard Changes and Load New Invoice']) {
+			const { pos, seen, press } = recentOrders(ringing(), { action });
+			await press(button, 'POS-2');
+			assert.deepStrictEqual([pos.frm.saves, seen.confirms.length, seen.opened], [1, 1, 'POS-2'], action);
+			const no = recentOrders(ringing(), { action, drop: true });
+			await no.press(button, 'POS-2');
+			assert.deepStrictEqual([no.pos.frm.saves, no.seen.confirms.length, no.seen.opened], [0, 1, 'POS-2'], action);
+		}
+	});
+
+	test(`${button}: a sale the server would not store stays, and the clerk is back in front of it`, async () => {
+		for (const answer of NOT_STORED) {
+			for (const action of ['Save Changes and Load New Invoice', 'Always Ask']) {
+				const { seen, press } = recentOrders(ringing(), { answer, action });
+				await press(button, 'POS-2');
+				assert.deepStrictEqual([seen.opened, seen.list], [undefined, false], `${action}: ${answer}`);
+			}
+		}
+	});
+
+	test(`${button}: nothing to store, nothing asked`, async () => {
+		for (const doc of [{ name: 'new-pos-invoice-1', __islocal: 1, __unsaved: 1, items: [] }, ringing({ name: 'POS-1', __islocal: 0, __unsaved: 0 })]) {
+			const { pos, seen, press } = recentOrders(doc, { action: 'Always Ask' });
+			await press(button, 'POS-2');
+			assert.deepStrictEqual([pos.frm.saves, seen.confirms.length, seen.opened], [0, 0, 'POS-2']);
+		}
+	});
+}
+
+test('Edit on the order already in the cart reads it again without asking', async () => {
+	// What the register says to do when the order was changed on another screen: a save would be refused.
+	const { pos, seen, press } = recentOrders(ringing({ name: 'POS-1', __islocal: 0 }), { answer: 'refused' });
+	await press('edit_order', 'POS-1');
+	assert.deepStrictEqual([pos.frm.saves, seen.confirms.length, seen.opened], [0, 0, 'POS-1']);
+});

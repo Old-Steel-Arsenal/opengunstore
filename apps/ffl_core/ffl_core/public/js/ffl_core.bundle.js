@@ -6653,7 +6653,7 @@ frappe.provide('frappe.ui.form');
 			const os = this.order_summary;
 			if (!os || !os.events || os.events.__fflTenderGuard) return;
 			const stockEditOrder = os.events.edit_order;
-			os.events.edit_order = function fflEditOrder(doctype, name) {
+			const editOrder = function fflEditOrder(doctype, name) {
 				// Fall back to the stock handler if the controller API we mirror
 				// changed — never break resume just to save a tender.
 				if (!(window.ffl && typeof ffl.editOrderResumeSteps === 'function')
@@ -6668,10 +6668,25 @@ frappe.provide('frappe.ui.form');
 				// source of the step list + the "skip reset iff live tender" rule.
 				return frappe.run_serially(ffl.editOrderResumeSteps(controller, doctype, name));
 			};
+			const stockReturn = os.events.process_return;
+			const backToCart = () => controller.toggle_recent_order_list(false);
+			// The order already in the cart is read again as it is stored: what to do when another screen changed it.
+			os.events.edit_order = (doctype, name) => (name === controller.frm.doc.name ? editOrder(doctype, name)
+				: storeCart(controller, () => editOrder(doctype, name), backToCart));
+			os.events.process_return = (doctype, name) => storeCart(controller, () => stockReturn(doctype, name), backToCart);
 			os.events.__fflTenderGuard = true;
 		};
 		C.prototype.__fflEditOrderTenderPatched = true;
 		keepRefusedCart(C.prototype);
+	}
+	// Something else is about to take the cart's place: `next` runs once an unsaved sale in it is stored, or dropped by
+	// the clerk. Asked, unless the POS Profile saves without asking. A sale the server refuses stays, then `refused` runs.
+	function storeCart(controller, next, refused) {
+		const frm = controller.frm;
+		if (!(frm.doc.items || []).length || !(frm.is_new() || frm.is_dirty())) return next();
+		const save = () => ffl.saveDraft(frm).then((saved) => (saved ? next() : refused && refused()));
+		if (controller.settings.action_on_new_invoice === 'Save Changes and Load New Invoice') return save();
+		frappe.confirm(__('You have unsaved changes. Do you want to save the invoice?'), save, next);
 	}
 	// ERPNext's New Invoice empties the cart after frm.save() even when the server refused the draft. Same two
 	// choices of the POS Profile here, but the cart is emptied only once the draft is stored.
@@ -6681,13 +6696,9 @@ frappe.provide('frappe.ui.form');
 		proto.new_invoice_event = function fflNewInvoice() {
 			const frm = this.frm;
 			const action = this.settings.action_on_new_invoice;
-			const ask = action === 'Always Ask';
-			if (!(ask || action === 'Save Changes and Load New Invoice') || !(frm.doc.items || []).length
+			if (!['Always Ask', 'Save Changes and Load New Invoice'].includes(action) || !(frm.doc.items || []).length
 				|| !(frm.is_new() || frm.is_dirty()) || !this.$components_wrapper.is(':visible')) return stock.apply(this, arguments);
-			const empty = () => this.load_new_invoice_on_pos();
-			const save = () => ffl.saveDraft(frm).then((saved) => { if (saved) empty(); });
-			if (ask) frappe.confirm(__('You have unsaved changes. Do you want to save the invoice?'), save, empty);
-			else save();
+			storeCart(this, () => this.load_new_invoice_on_pos());
 		};
 	}
 	// Wrap the POS Payment component's checkout so a held/paid order's preserved split
