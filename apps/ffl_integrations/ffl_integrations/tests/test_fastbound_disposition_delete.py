@@ -303,6 +303,37 @@ class DeleteDuringAnOutage(FrappeTestCase):
 		self.assertEqual(self._error(name), "")
 
 
+	def _disposed(self, fb, serial: str, fb_id: str) -> dict:
+		fb.dispositions.add(fb_id)
+		return fb.add_item(serial=serial, status={"id": 3, "name": "Disposed"}, dispositionId=fb_id)
+
+	def test_the_retry_leaves_an_entry_that_a_replacement_took_over(self):
+		"""The gun shipped after all: its new transfer was linked to the entry of the cancelled one."""
+		with FastBoundStub() as fb:
+			item = self._disposed(fb, "FB-OUT-7", "fb-taken")
+			cancelled = self._cancelled_transfer("FB-OUT-7", "fb-taken", item["id"],
+				modified=frappe.utils.add_to_date(frappe.utils.now_datetime(), hours=-2))
+			shipped = _submitted_transfer(self.company, "FB-OUT-7").name
+			frappe.db.set_value("FFL Disposition", shipped, "fastbound_id", "fb-taken", update_modified=False)
+			self.assertIn(cancelled, self._retried())
+			tasks.delete_disposition_from_fastbound(cancelled, "fb-taken", _commit=False)
+			self.assertEqual((item["status"]["name"], fb.sent("DELETE"), fb.sent("PUT")), ("Disposed", [], []))
+		self.assertFalse(frappe.db.get_value("FFL Disposition", cancelled, "fastbound_id"))
+		self.assertEqual(frappe.db.get_value("FFL Disposition", shipped, "fastbound_id"), "fb-taken")
+		self.assertNotIn(cancelled, self._retried())
+
+	def test_only_the_cancelled_gun_leaves_an_entry_that_holds_several(self):
+		with FastBoundStub() as fb:
+			back, gone = (self._disposed(fb, f"FB-OUT-8{n}", "fb-two-guns") for n in "AB")
+			shipped = _submitted_transfer(self.company, "FB-OUT-8B", gone["id"]).name
+			frappe.db.set_value("FFL Disposition", shipped, "fastbound_id", "fb-two-guns", update_modified=False)
+			cancelled = self._cancelled_transfer("FB-OUT-8A", "fb-two-guns", back["id"])
+			tasks.delete_disposition_from_fastbound(cancelled, "fb-two-guns", _commit=False)
+			self.assertEqual((back["status"]["name"], gone["status"]["name"]), ("Available", "Disposed"))
+			self.assertEqual(fb.sent("DELETE"), [])
+		self.assertFalse(frappe.db.get_value("FFL Disposition", cancelled, "fastbound_id"))
+
+
 class UndisposeItemClient(FrappeTestCase):
 	def test_puts_undispose_with_note(self):
 		client = _client()

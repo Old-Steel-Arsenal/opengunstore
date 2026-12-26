@@ -714,11 +714,26 @@ def delete_disposition_from_fastbound(
 		{"name": disposition_name, "docstatus": 2}, "fastbound_id", for_update=True)
 	if not current_id or current_id != fastbound_id:
 		return
+	# Submitted dispositions on the same entry: the gun's own replacement owns it, and one of
+	# another gun (FastBound books several guns on one entry) means only this gun may leave it.
+	sharing = {d.serial: d.name for d in frappe.get_all("FFL Disposition",
+		filters={"fastbound_id": fastbound_id, "docstatus": 1}, fields=["name", "serial"])}
+	replacement = sharing and sharing.get(
+		frappe.db.get_value("FFL Disposition", disposition_name, "serial"))
+	if replacement:
+		frappe.db.set_value("FFL Disposition", disposition_name,
+			{"fastbound_id": "", "fastbound_sync_error": ""}, update_modified=False)
+		frappe.get_doc("FFL Disposition", disposition_name).add_comment("Comment", _(
+			"Its FastBound entry now belongs to {0}. Nothing was deleted there.").format(replacement))
+		if _commit:
+			commit()
+		return
 	last_error: str | None = None
 	for attempt in range(max(1, _retries) + 1):
 		try:
 			client = FastBoundClient.from_settings()
-			client.delete_disposition(fastbound_id)
+			if not sharing:
+				client.delete_disposition(fastbound_id)
 			review = _ensure_undisposed(client, disposition_name, fastbound_id)
 			# The DELETE landed, so the id goes either way. A mismatch is a person's
 			# call, not a retry, and not a sync error: nothing clears one on a
