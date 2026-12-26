@@ -2445,7 +2445,7 @@ class CardReturnSubmitGuard(FrappeTestCase):
         frappe.db.set_value("POS Invoice", name, {"card_refund_reference": "PARTIAL:RF-1",
             "card_refunded_amount": 40}, update_modified=False)
         with patch("ffl_integrations.payments.api.is_manager", return_value=False), \
-                self.assertRaisesRegex(frappe.ValidationError, r"60\.00 has not been refunded.*Confirm Portal Refund"):
+                self.assertRaisesRegex(frappe.ValidationError, r"did not see .*60\.00 go back.*Confirm Portal Refund"):
             self._submit(name)
         self.assertEqual(self._submit(name), 1)       # a manager, who refunded the rest in the portal
 
@@ -2480,13 +2480,51 @@ class CardReturnSubmitGuard(FrappeTestCase):
             confirm_out_of_band_refund(name, "PORTAL-1", "x")
 
     @patch("ffl_integrations.payroc.adapter.PayrocClient")
+    def test_a_return_refunded_before_the_amount_was_kept_owes_nothing(self, cc):
+        name = self._refunded(cc)
+        frappe.db.set_value("POS Invoice", name, "card_refunded_amount", 0, update_modified=False)
+        self.assertFalse(self._offers_portal_refund(name))
+        self.assertEqual(self._submit(self._amended(name).name), 1)
+
+    @patch("ffl_integrations.payroc.adapter.PayrocClient")
+    def test_a_part_refund_a_manager_submitted_owes_nothing(self, cc):
+        name = self._return(cc)
+        frappe.db.set_value("POS Invoice", name, {"card_refund_reference": "PARTIAL:RF-1",
+            "card_refunded_amount": 40}, update_modified=False)
+        self.assertTrue(self._offers_portal_refund(name))
+        self._submit(name)
+        self.assertFalse(self._offers_portal_refund(name))
+        with patch("ffl_integrations.payments.api.is_manager", return_value=False):
+            self.assertEqual(self._submit(self._amended(name).name), 1)
+
+    @patch("ffl_integrations.payroc.adapter.PayrocClient")
+    def test_a_refund_cut_off_between_two_cards_is_finished_in_the_portal(self, cc):
+        name = self._return(cc)
+        frappe.db.set_value("POS Invoice", name, "card_refunded_amount", 40, update_modified=False)
+        with self.assertRaisesRegex(frappe.ValidationError, "Confirm Portal Refund"):
+            self._submit(name)
+        self.assertTrue(self._offers_portal_refund(name))
+        confirm_out_of_band_refund(name, "PORTAL-60", "refunded in the portal")
+        self.assertEqual(self._submit(name), 1)
+
+    @patch("ffl_integrations.payroc.adapter.PayrocClient")
+    def test_a_refund_already_sent_counts_with_the_processor_off_too(self, cc):
+        name = self._refunded(cc)
+        amended = self._amended(name).name
+        with patch("ffl_integrations.payments.api._charging_processor_on", return_value=False):
+            self.assertEqual(self._submit(amended), 1)
+
+    def _amended(self, name):
+        doc = frappe.get_doc("POS Invoice", name)
+        doc.cancel()
+        amended = frappe.copy_doc(doc)
+        amended.update({"amended_from": doc.name, "docstatus": 0})
+        return amended.insert(ignore_permissions=True)
+
+    @patch("ffl_integrations.payroc.adapter.PayrocClient")
     def test_an_amended_return_submits_on_the_refund_its_predecessor_sent(self, cc):
         for amount, qty in ((-100, None), (-100, -1)):
-            doc = frappe.get_doc("POS Invoice", self._refunded(cc, amount, qty))
-            doc.cancel()
-            amended = frappe.copy_doc(doc)
-            amended.update({"amended_from": doc.name, "docstatus": 0})
-            amended.insert(ignore_permissions=True)
+            amended = self._amended(self._refunded(cc, amount, qty))
             self.assertEqual(amended.card_refund_reference, "RF-1")
             self.assertEqual(flt(amended.card_refunded_amount), 0)
             self.assertFalse(self._offers_portal_refund(amended.name))

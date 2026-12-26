@@ -2884,7 +2884,7 @@ def block_unconfirmed_gateway_refund(doc, method=None):
     if (getattr(doc, "card_oob_refund_reference", "") or "").strip():
         return
     reference = _gateway_reference(original)
-    if not reference:
+    if not reference or (_card_total(doc, absolute=True) and _refund_not_sent(doc) <= _MONEY_EPSILON):
         return
     if _charging_processor_on(original):
         _require_card_refund_sent(doc, original)
@@ -2894,14 +2894,23 @@ def block_unconfirmed_gateway_refund(doc, method=None):
 
 
 def _refund_not_sent(doc) -> float:
-    """How much of this return's card tender the POS has not sent back. An amended return counts what the
-    ones it replaces sent: its own amount starts at 0 (restore_charge_rows)."""
-    sent = flt(frappe.db.get_value("POS Invoice", doc.name, "card_refunded_amount"))
-    before = doc.get("amended_from")
-    while before:
-        amount, before = frappe.db.get_value("POS Invoice", before,
-            ["card_refunded_amount", "amended_from"]) or (0, None)
-        sent += flt(amount)
+    """What this return still owes the card: its card tender less what went back for it and for the
+    returns it replaces (an amended return's own amount starts at 0, restore_charge_rows). All of a
+    return's tender went back when
+      - a manager recorded its portal refund, or submitted it with a PARTIAL lock on it (the lock's
+        messages ask for the rest to be refunded in the portal first);
+      - it carries a refund's own reference and no amount: refunded before the amount was kept."""
+    sent, name, before = 0.0, doc.name, doc.get("amended_from")
+    while name:
+        row = frappe.db.get_value("POS Invoice", name, ["card_refunded_amount", "card_refund_reference",
+            "card_oob_refund_reference", "docstatus", "amended_from"], as_dict=True) or frappe._dict()
+        reference, amount = row.card_refund_reference or "", flt(row.card_refunded_amount)
+        done = (row.card_oob_refund_reference
+            or (reference.startswith(REFUND_LOCK_PARTIAL_PREFIX) and cint(row.docstatus) > 0)
+            or (reference and not _is_refund_lock(reference) and not amount and not before))
+        sent += max(amount, _cc_tender_total([name])) if done else amount
+        name = before
+        before = frappe.db.get_value("POS Invoice", name, "amended_from") if name else None
     return max(flt(_card_total(doc, absolute=True) - sent, 2), 0)
 
 
@@ -2909,7 +2918,9 @@ def _require_card_refund_sent(doc, original: str) -> None:
     """The processor is on: the return's card tender must have gone back to the card. With part of it back,
     a manager's submit says the rest was refunded in the portal, as the lock's messages ask."""
     owed = _refund_not_sent(doc)
-    lock = frappe.db.get_value("POS Invoice", doc.name, "card_refund_reference") or ""
+    lock, sent = frappe.db.get_value("POS Invoice", doc.name,
+        ["card_refund_reference", "card_refunded_amount"]) or ("", 0)
+    lock = lock or ""
     if owed <= _MONEY_EPSILON or (lock.startswith(REFUND_LOCK_PARTIAL_PREFIX) and is_manager()):
         return
     label = _original_label(doc)
@@ -2917,6 +2928,10 @@ def _require_card_refund_sent(doc, original: str) -> None:
         message = _("The last card refund for this return was never confirmed. Look it up in the {0} portal. If "
             "it is there, click Confirm Portal Refund. If not, click Unlock Card Refund and complete the return "
             "at the register.").format(label)
+    elif flt(sent):   # one card went back; the next was declined, or never answered
+        message = _("The POS did not see {0} go back to the card. Look it up in the {1} portal and refund it there "
+            "only if it is missing. Then have a manager click Confirm Portal Refund on this return.").format(
+            frappe.format_value(owed, {"fieldtype": "Currency"}), label)
     elif _refund_is_manual(doc.name, original):
         message = _("{0} has not been refunded to the card, and the POS cannot send this refund. Refund it in "
             "the {1} portal, then click Confirm Portal Refund on this return.").format(
@@ -2929,14 +2944,15 @@ def _require_card_refund_sent(doc, original: str) -> None:
 
 def _refund_is_manual(return_invoice_name: str, original: str) -> bool:
     """Whether this return still owes the card money that has to be sent in the processor's portal although
-    the processor is on: refund_pos_invoice refuses it (a firearm, a lock or an earlier refund on this
-    return, more than the cards still hold, an amended single-charge sale)."""
+    the processor is on: refund_pos_invoice refuses it (a firearm, a lock or an earlier or unfinished refund
+    on this return, more than the cards still hold, an amended single-charge sale)."""
     if not frappe.db.exists("POS Invoice", return_invoice_name):
         return False
     ret = frappe.get_doc("POS Invoice", return_invoice_name)
     if _refund_not_sent(ret) <= _MONEY_EPSILON:
         return False
-    if ret.get("card_refund_reference") or regulated_firearms_among([r.item_code for r in ret.items]):
+    if ret.get("card_refund_reference") or flt(ret.get("card_refunded_amount")) \
+            or regulated_firearms_among([r.item_code for r in ret.items]):
         return True
     rows = [r for r in _charge_rows(original) if r.status == "CHARGED"]
     if rows:
