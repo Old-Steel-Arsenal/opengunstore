@@ -46,6 +46,21 @@ function makeFrm(doc, save = 'stored') {
 	return frm;
 }
 
+// Enough of jQuery for the buttons the register injects: the selectors in `present` are on the page, and
+// clicks[class or selector] is the handler bound there.
+function fakeQuery(present) {
+	const clicks = {};
+	const node = (key) => {
+		const n = { length: present.includes(key) ? 1 : 0, find: node, parent: () => node(''), is: () => n.length > 0 };
+		['first', 'before', 'append', 'css', 'remove', 'html', 'text', 'data', 'toggleClass'].forEach((f) => { n[f] = () => n; });
+		n.on = (evt, fn) => { if (evt === 'click') clicks[key] = fn; return n; };
+		return n;
+	};
+	const $ = (what) => (typeof what !== 'string' ? what
+		: node(/^\s*</.test(what) ? `.${what.match(/class="([\w-]+)/)[1]}` : what));
+	return { $, clicks };
+}
+
 // opts.server(method, args): what an endpoint answers (method without its module path); a throw is a failed call.
 // opts.onDialog(dialog): a dialog was shown. opts.document 'loading' keeps a block from starting its page observers.
 function makeDesk(opts = {}) {
@@ -56,6 +71,11 @@ function makeDesk(opts = {}) {
 			this.handlers = {};
 			this.shown = false;
 			this.fields_dict = {};
+			(config.fields || []).filter((f) => f.fieldname).forEach((f) => {
+				const $input = { value: '', on: (evt, fn) => { $input[evt] = fn; }, val(v) { if (v !== undefined) $input.value = v; return $input.value; },
+					focus() {} };
+				this.fields_dict[f.fieldname] = { $input, $wrapper: { on() {}, html() {} }, set_data() {}, set_value() {}, value: f.default };
+			});
 			const w = { on: (evt, fn) => { if (typeof fn === 'function') this.handlers[evt] = fn; return w; },
 				is: () => this.shown, find: () => ({ hide() {}, on() {} }), attr() {}, off() {} };
 			this.$wrapper = w;
@@ -67,6 +87,7 @@ function makeDesk(opts = {}) {
 			const hidden = this.handlers['hidden.bs.modal'];
 			if (hidden) setTimeout(hidden, 0);
 		}
+		get_value(name) { return this.fields_dict[name].value; }
 		disable_primary_action() { this.primaryOff = true; }
 		enable_primary_action() { this.primaryOff = false; }
 	}
@@ -135,4 +156,4 @@ function paymentScreen(frm, opts = {}) {
 	return Object.assign(desk, { completeOrder: () => desk.sandbox.cur_pos.payment.events.submit_invoice() });
 }
 
-module.exports = { kernel, flt, tick, makeFrm, makeDesk, runBlock, paymentScreen };
+module.exports = { kernel, flt, tick, makeFrm, makeDesk, runBlock, paymentScreen, fakeQuery };

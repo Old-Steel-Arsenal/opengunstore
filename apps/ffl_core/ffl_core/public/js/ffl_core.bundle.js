@@ -5064,9 +5064,9 @@ frappe.provide('frappe.ui.form');
 				});
 				dialog.disable_primary_action();
 				frappe.dom.freeze(__('Holding order for 4473…'));
-				// POS Invoice may still be client-side (e.g. "new-pos-invoice-…").
-				// Save first so the backend can frappe.get_doc by real name.
-				const ensureSaved = frm.doc.__islocal ? ffl.saveDraft(frm) : Promise.resolve(true);
+				// The server works on the stored order, and the cart is emptied afterwards: an order
+				// never saved ("new-pos-invoice-…") or changed since goes to the server first.
+				const ensureSaved = frm.doc.__islocal || frm.is_dirty() ? ffl.saveDraft(frm) : Promise.resolve(true);
 				ensureSaved.then((saved) => {
 					if (!saved) throw new Error('draft not stored');   // the server said why; the dialog stays open
 					// After save, dialog's serial_by_item_row keys reference the old
@@ -5174,7 +5174,7 @@ frappe.provide('frappe.ui.form');
 	// Reuses start_4473_for_pos_invoice as-is; normal sales add no fee.
 
 	// The transfer button lives on the MAIN cart screen (above Checkout), not the
-	// payment screen where the 4473 button sits: a transfer starts from an EMPTY
+	// payment screen where the 4473 button sits: a transfer may start from an EMPTY
 	// cart, and ERPNext POS won't advance an empty cart to payment. Scoped to
 	// .cart-totals-section so it never lands on the payment numpad's checkout-btn.
 	function injectTransferButton() {
@@ -5194,6 +5194,22 @@ frappe.provide('frappe.ui.form');
 		$btn.on('click', () => openTransferDialog());
 	}
 
+	// What is in the cart already (ammo, a cleaning kit) goes on the transfer's own ticket, so it is saved first.
+	// A gun being sold cannot: the ticket's guns go home at $0 and skip the register's price checks.
+	async function cartReadyForTransfer(frm) {
+		if (!(frm.doc.items || []).some((r) => r.item_code)) return true;
+		if (!cint(frm.doc.is_ffl_transfer) && await window.__ffl4473.cartHasFirearm(frm)) {
+			frappe.msgprint({ title: __('Gun for sale in the cart'), indicator: 'orange',
+				message: __('A gun being sold cannot go on a transfer. Finish that sale first, then start the transfer.') });
+			return false;
+		}
+		// The ticket's total is about to grow: a tender nobody entered is only ERPNext's pre-fill of the old one.
+		if (!ffl.hasEnteredTender(frm.doc)) {
+			(frm.doc.payments || []).filter((p) => flt(p.amount)).forEach((p) => { p.amount = 0; frm.dirty(); });
+		}
+		return (!frm.doc.__islocal && !frm.is_dirty()) || ffl.saveDraft(frm);   // refused: the server said why
+	}
+
 	function openTransferDialog() {
 		const frm = curFrm();
 		if (!frm) {
@@ -5208,12 +5224,13 @@ frappe.provide('frappe.ui.form');
 		// A transfer is a counter 4473 disposition to an individual. The server
 		// 4473 gate is SKIPPED for FFL dealers (compliance/firearm.py), so block
 		// dealer transferees here — dealer-to-dealer is a separate B2B flow.
-		frappe.db.get_value('Customer', frm.doc.customer, 'is_ffl_dealer').then((r) => {
+		frappe.db.get_value('Customer', frm.doc.customer, 'is_ffl_dealer').then(async (r) => {
 			if (r && r.message && r.message.is_ffl_dealer) {
 				frappe.msgprint({ title: __('Not for dealer transfers'), indicator: 'red',
 					message: __('{0} is an FFL dealer — a counter 4473 transfer is for individuals only. Handle a dealer-to-dealer shipment through the bound book disposition instead.', [frappe.utils.escape_html(frm.doc.customer_name || frm.doc.customer)]) });
 				return;
 			}
+			if (!(await cartReadyForTransfer(frm))) return;
 			// Independent calls — fetch the stock list and the fee config together.
 			Promise.all([
 				frappe.call({ method: 'ffl_core.firearm.in_stock_firearm_serials', args: { customer: frm.doc.customer } }),
@@ -5354,10 +5371,11 @@ frappe.provide('frappe.ui.form');
 				const feeItem = cfg.fee_item || 'TRANSFER-FEE';
 				dialog.disable_primary_action();
 				frappe.dom.freeze(__('Building transfer order…'));
-				// The whole transfer invoice is built server-side: the cart is
-				// empty (can't save empty client-side) and a bare add_child row
-				// lacks item_name/uom/income_account. The backend builds N $0 gun
-				// lines + one Transfer Fee line, sets is_ffl_transfer, and kicks
+				// The transfer lines are built server-side: an empty cart can't be
+				// saved client-side and a bare add_child row lacks
+				// item_name/uom/income_account. The backend adds N $0 gun lines +
+				// one Transfer Fee line to a new order, or to the one the cart was
+				// saved as (cartReadyForTransfer), sets is_ffl_transfer, and kicks
 				// off the 4473 — then we open FastBound and park.
 				frappe.call({
 					method: 'ffl_integrations.fastbound.pos_4473.start_transfer_for_pos_invoice',
