@@ -124,7 +124,8 @@ class ContactSaveLocks(FrappeTestCase):
 			password=conf.db_password, cur_db_name=conf.db_name)
 		self.addCleanup(other.close)
 		self.addCleanup(other.rollback)
-		committed = other.sql("select name from `tabCustomer` limit 1", pluck=True)
-		self.assertTrue(committed)
-		self.assertEqual(other.sql("select name from `tabCustomer` where name = %s for update nowait", committed, pluck=True),
-			committed)
+		# Another register adds a customer: with the table locked it would wait, then raise QueryTimeoutError.
+		other.sql("set innodb_lock_wait_timeout = 1")
+		name = f"_Test Lock {frappe.generate_hash(length=6)}"
+		other.sql("insert into `tabCustomer` (name) values (%s)", name)
+		self.assertTrue(other.sql("select name from `tabCustomer` where name = %s", name))
