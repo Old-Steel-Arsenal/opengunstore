@@ -337,7 +337,7 @@ def _upsert_cache(result: EZCheckResult) -> None:
 class _ManualOnlyProvider:
 	name = "Manual Only"
 	def verify(self, ffl_number: str) -> EZCheckResult:
-		raise EZCheckUnavailable("Manual Only mode: live verification is off.")
+		raise EZCheckUnavailable("Provider in FFL Settings is Manual Only, so nothing is checked live.")
 
 
 # Common US street-type tokens — used as the boundary between street and city

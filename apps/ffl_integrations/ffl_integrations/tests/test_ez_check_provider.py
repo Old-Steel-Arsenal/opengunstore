@@ -326,6 +326,15 @@ class CacheLayer(FrappeTestCase):
 		self.assertEqual(r.licensee_name, "Cached")
 		self.assertEqual(r.status, "Verified")  # cache rows are treated as Verified
 
+	def test_with_live_checks_off_the_lookup_says_which_setting(self):
+		self.addCleanup(frappe.db.set_single_value, "FFL Settings", "live_check_provider", "ATF Form Scraper")
+		frappe.db.set_single_value("FFL Settings", "live_check_provider", "Manual Only")
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			ez_check.lookup_and_create("1-99-888-01-XX-12399")
+		said = str(ctx.exception)
+		self.assertIn("Provider in FFL Settings is Manual Only", said)
+		self.assertEqual(said.count(":"), 1)
+
 	def test_unit_address_split_into_street2_on_store(self):
 		"""End-to-end store path: a premise with a secondary unit caches street2
 		separately and a clean city — not 'UNIT 103' swept into City."""

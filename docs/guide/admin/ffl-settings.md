@@ -128,7 +128,7 @@ This tab sets how another dealer's license is checked against the ATF eZ Check s
 |---|---|
 | ATF Form Scraper | Queries the ATF eZ Check form directly |
 | Data Service | Uses the connection on [Data Service Settings](integrations.md#data-service-settings). The store and the web site share one cache and one request budget, and the answer includes a structured address. **Search ATF** then asks the service's national listing first and adds matching local records; a national row is saved only when picked |
-| Manual Only | No live verification. A lookup with no stored record answers `EZ Check provider unavailable: Manual Only mode: live verification is off.` |
+| Manual Only | No live verification. A lookup with no stored record answers `EZ Check provider unavailable: Provider in FFL Settings is Manual Only, so nothing is checked live.` |
 
 How stored results are used:
 
@@ -139,7 +139,7 @@ How stored results are used:
 | You see | Fix |
 |---|---|
 | `EZ Check provider unavailable: Local rate limit exceeded` | Too many live lookups this hour. Wait, or raise **Most Lookups per Hour** |
-| `EZ Check provider unavailable: Manual Only mode: live verification is off.` | Change **Provider** |
+| `EZ Check provider unavailable: Provider in FFL Settings is Manual Only, so nothing is checked live.` | Change **Provider** |
 | `Data Service: shared EZ Check budget exhausted` | Wait, or switch **Provider** to ATF Form Scraper |
 
 **Verify Our FFL** on the toolbar runs the provider against the store's own license. It is the form's connection test. Success shows a green message with the licensee name and expiry date. Failure shows an orange dialog, "FFL not verified", with the status or error. The button shows only when the integrations app is installed.
