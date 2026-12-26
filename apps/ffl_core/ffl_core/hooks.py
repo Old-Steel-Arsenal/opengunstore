@@ -580,6 +580,8 @@ doc_events = {
 			"ffl_core.crm.holds.release_sold",
 			# The invoice's CRM deal: its value, Won on the first sale (never blocks; crm/orders.py).
 			"ffl_core.crm.orders.on_submit",
+			# Accessories on an order that ships later are sold: the channels count again.
+			"ffl_core.compliance.web_hold.counter_order_changed",
 		],
 		"on_cancel": [
 			# First: a merged invoice whose ticket's payout a drawer count relied on stays
@@ -599,6 +601,7 @@ doc_events = {
 			"ffl_core.agreements.release_firearm_agreements",
 			# The invoice's CRM deal: its value, a task for the owner (never blocks; crm/orders.py).
 			"ffl_core.crm.orders.on_cancel",
+			"ffl_core.compliance.web_hold.counter_order_changed",
 		],
 		# A membership invoice is never cancelled from the invoice: refunds are credit notes (membership.py).
 		"before_cancel": "ffl_core.membership.refuse_invoice_cancel",
@@ -1240,7 +1243,11 @@ gunshop_extension_toggled = ["ffl_core.setup.gunshop_sidebar.on_extension_toggle
 
 # Units put by for pre-orders come off every channel's count like a channel's sold units
 # (reservations.committed_units; preorder.py).
-channel_committed_units = ["ffl_core.preorder.channel_committed_units"]
+# Accessories on counter orders that ship later, too (compliance/web_hold.py).
+channel_committed_units = [
+	"ffl_core.preorder.channel_committed_units",
+	"ffl_core.compliance.web_hold.counter_committed_units",
+]
 
 # Integration Cleanup
 # -------------------

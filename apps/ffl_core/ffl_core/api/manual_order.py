@@ -54,6 +54,7 @@ from ffl_core.reservations import (
 	channel_presale_probe,
 	channel_hold_reason,
 	counter_holds,
+	notify_channel_commitments_changed,
 	serial_shelf_state,
 	shelf_state_columns,
 	si_firearm_serial_state,
@@ -2513,6 +2514,7 @@ def fulfill_from_stock(sales_invoice: str, row_name: str, serial_no: str | None 
 				on_hand, row.item_code, qty))
 		frappe.db.set_value("Sales Invoice Item", row.name, "ffl_to_store_distributor", "",
 			update_modified=False)
+		notify_channel_commitments_changed(row.item_code, source="counter")  # sold off the shelf now
 	# The order line keeps its record; its units are simply no longer owed here.
 	do_line = frappe.get_doc("Distributor Order Line", target["do_line"])
 	do_line.db_set("substituted_qty", int(do_line.substituted_qty or 0) + qty)

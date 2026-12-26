@@ -8,20 +8,31 @@ for. The storefront already counts these units as spoken for
 (``store_stock_for_item`` — the Bin less custody and the web lines the store fills);
 this refuses a counter sale that would dip into them.
 
+The other way round, an accessory on a counter order that ships later stays in the Bin
+until its Delivery Note, so it comes off every channel's count, this gate's included,
+from the day of the order (:func:`counter_committed_units`).
+
 A manager (Sales Manager / System Manager) is allowed through — they are standing at
 the register and decide — and the invoice notes it.
 """
 from __future__ import annotations
 
 import frappe
-from frappe.utils import flt
+from frappe.utils import add_days, flt, nowdate
 
-from ffl_core.reservations import channel_claim_block_reason, is_uniform_firearm_item
+from ffl_core.compliance.channel_invoice import is_fulfilled_elsewhere, pending_queue_exclusions
+from ffl_core.firearm import _is_firearm_row, is_firearm_item
+from ffl_core.reservations import (channel_claim_block_reason, is_uniform_firearm_item,
+	notify_channel_commitments_changed)
 from ffl_core.serials import serials_for_line
 from ffl_core.setup.preorder import LINK_FIELD as PREORDER_LINK
 
 MANAGER_ROLES = ("Sales Manager", "System Manager")
 STORE_STOCK_HOOK = "store_stock_for_item"
+# The label counter orders carry among the channels' committed units (reservations.committed_units).
+COUNTER = "counter"
+# An order open longer than this is for staff to close: it no longer keeps a restocked item off sale.
+COUNTER_ORDER_DAYS = 90
 
 
 def _free_on_shelf(item_code) -> int | None:
@@ -55,6 +66,60 @@ def unmerged_register_qty(item_code) -> float:
 			  AND COALESCE(pi.consolidated_invoice, '') = ''
 			  AND COALESCE(pi.woo_online_order, '') = ''""", item_code)[0][0])
 	return unmerged
+
+
+def _owed_to_counter_orders(item_code) -> dict[str, float]:
+	"""``{Sales Invoice: units}`` of a non-firearm sold on counter orders that ship later and still in the
+	Bin: the lines ``manual_order.deliver_pending_stock_lines`` will deliver. A ship-to-store line owes only
+	what has arrived; what is on its way is in no Bin. A gun is held by its serial (``counter_holds``)."""
+	item = frappe.db.get_value("Item", item_code, ["is_stock_item", "is_firearm", "item_group"],
+		as_dict=True, cache=True)
+	if not item or not item.get("is_stock_item") or _is_firearm_row(item):
+		return {}
+	elsewhere = "".join(f" AND COALESCE(si.`{f}`, '') = ''" for f in pending_queue_exclusions())
+	rows = frappe.db.sql(f"""
+		SELECT r.parent AS sales_invoice, COALESCE(r.ffl_to_store_distributor, '') AS house,
+			SUM(LEAST(r.qty, s.qty - s.delivered_qty)) AS units
+		FROM `tabSales Invoice Item` r
+		INNER JOIN `tabSales Invoice` si ON si.name = r.parent
+		INNER JOIN `tabSales Order Item` s ON s.name = r.so_detail
+		WHERE r.item_code = %(item_code)s AND r.delivered_by_supplier = 0
+			AND si.docstatus = 1 AND si.update_stock = 0 AND si.is_return = 0
+			AND si.posting_date >= %(floor)s
+			AND (COALESCE(si.pos_profile, '') != '' OR COALESCE(si.ffl_destination_ffl, '') != '')
+			AND s.docstatus = 1 AND s.delivered_qty < s.qty{elsewhere}
+		GROUP BY r.parent, house""",
+		{"item_code": item_code, "floor": add_days(nowdate(), -COUNTER_ORDER_DAYS)}, as_dict=True)
+	owed: dict[str, float] = {}
+	for row in rows:
+		units = flt(row.units)
+		if row.house:
+			from ffl_core.api.manual_order import _to_store_line_rows
+
+			units -= sum(line["uncovered"] for line in _to_store_line_rows(row.sales_invoice).get(
+				(row.house, item_code), []))
+		if units > 0:
+			owed[row.sales_invoice] = owed.get(row.sales_invoice, 0) + units
+	return owed
+
+
+def counter_committed_units(item_code) -> int:
+	"""``channel_committed_units`` hook: units sold on counter orders that ship later, which no channel
+	may sell again (:func:`_owed_to_counter_orders`)."""
+	return int(sum(_owed_to_counter_orders(item_code).values()))
+
+
+counter_committed_units.channel = COUNTER
+
+
+def counter_order_changed(doc, method=None) -> None:
+	"""Sales Invoice ``on_submit`` / ``on_cancel``: a counter order that ships later took accessories off
+	the shelf, or gave them back. No stock ledger entry says so, so the channels are told here."""
+	if doc.get("update_stock") or doc.get("is_return") or is_fulfilled_elsewhere(doc):
+		return
+	for item_code in sorted({r.item_code for r in doc.get("items") or [] if r.get("so_detail")}):
+		if not is_firearm_item(item_code):
+			notify_channel_commitments_changed(item_code, source=COUNTER)
 
 
 def _held_by(item_code) -> list:
@@ -91,18 +156,21 @@ def refuse_held_units(doc, method=None) -> None:
 		free += preorder_units_on(doc, item_code)
 		if qty <= free:
 			continue
-		short.append((item_code, qty, free, _held_by(item_code)))
+		short.append((item_code, qty, free, _held_by(item_code), _owed_to_counter_orders(item_code)))
 	if not short:
 		return
-	lines = [frappe._("{0}: selling {1}, only {2} free — the rest is held for web order(s) {3}.")
-		.format(code, frappe.format(qty), max(free, 0), ", ".join(f"#{o}" for o in orders) or "—")
-		for code, qty, free, orders in short]
+	lines = []
+	for code, qty, free, web, counter in short:
+		holders = [f"#{o}" for o in web] + list(counter)
+		lines.append(frappe._("{0}: selling {1}, only {2} free. The rest is held for {3}.").format(
+			code, frappe.format(qty), max(free, 0), ", ".join(holders) or frappe._("other orders")))
 	if set(MANAGER_ROLES) & set(frappe.get_roles()):
-		doc.add_comment("Info", frappe._("Manager sold units held for web orders: ") + " ".join(lines))
+		doc.add_comment("Info", frappe._("Manager sold units held for other orders: ") + " ".join(lines))
 		return
 	frappe.throw("<br>".join(lines) + "<br>" + frappe._(
-		"Ship those units to the web customer instead, or ask a manager to ring this sale."),
-		title=frappe._("Held for a web order"))
+		"Ship those orders first, or ask a manager to ring this sale."),
+		title=frappe._("Held for a web order") if any(web for *_rest, web, _counter in short)
+			else frappe._("Held for another order"))
 
 
 def refuse_claimed_firearm_units(doc, method=None) -> None:
