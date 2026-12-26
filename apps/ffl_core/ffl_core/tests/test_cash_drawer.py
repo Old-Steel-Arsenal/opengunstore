@@ -1111,7 +1111,8 @@ def _store_tests(name: str, kind: str, base, cases):
 	Built here, not by subclassing ``cases``, so unittest collects each test once per store (see
 	scripts/ci/test_ci_scripts.py NoRerunTestClasses)."""
 	body = {k: v for k, v in vars(cases).items() if not k.startswith("__")}
-	return type(name, (base,), {**body, "KIND": kind})
+	# The module that asks for it: a run is counted by the module its header names (scripts/ci/run_guard.py).
+	return type(name, (base,), {**body, "KIND": kind, "__module__": cases.__module__})
 
 
 StoreACash = _store_tests("StoreACash", "store_a", CashFixtures, Cases)
