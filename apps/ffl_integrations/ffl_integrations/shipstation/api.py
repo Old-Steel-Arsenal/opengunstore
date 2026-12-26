@@ -405,22 +405,28 @@ def _create_or_adopt_and_stamp(doctype: str, name: str, build_body) -> dict:
 	return result
 
 
-def void_shipment(sales_invoice: str) -> dict:
+def void_shipment(name: str, doctype: str = "Sales Invoice") -> dict:
 	"""Void the ShipStation shipment behind a cancelled POS order so staff
 	can't buy a label for a dead sale. NOT whitelisted — called server-side
-	(ffl_core.api.manual_order.cancel_order) via frappe.get_attr. Raises
-	ShipStationError / ShipStationConfigError upward; the caller treats any
-	failure as a warning, never a blocker."""
+	(ffl_core.api.manual_order.cancel_order) via frappe.get_attr, and for a
+	shipment kept on a GunBroker Order. Raises ShipStationError /
+	ShipStationConfigError upward; the caller decides what a failure means.
+	A shipment somebody already voided in ShipStation counts as voided."""
 	fields = frappe.db.get_value(
-		"Sales Invoice", sales_invoice,
+		doctype, name,
 		["shipstation_order_id", "shipstation_status"], as_dict=True) or frappe._dict()
 	shipment_id = (fields.shipstation_order_id or "").strip()
 	if not shipment_id:
 		return {"ok": True, "skipped": "never pushed"}
 	if (fields.shipstation_status or "") == "Cancelled":
 		return {"ok": True, "already": True}
-	ShipStationClient.from_settings().cancel_shipment(shipment_id)
-	frappe.db.set_value("Sales Invoice", sales_invoice,
+	client = ShipStationClient.from_settings()
+	try:
+		client.cancel_shipment(shipment_id)
+	except ShipStationError:
+		if client.find_shipment_by_external_id(name):
+			raise
+	frappe.db.set_value(doctype, name,
 		"shipstation_status", "Cancelled", update_modified=False)
 	return {"ok": True, "voided": True, "shipment_id": shipment_id}
 
