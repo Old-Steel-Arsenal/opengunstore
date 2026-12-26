@@ -2018,7 +2018,7 @@ class FBMultiGunCoverage(SettingsSandbox, FrappeTestCase):
 						{"dispositionId": disp_id, "items": [{"serial": s} for s in serials]})
 				self.assertEqual(self._booked(inv), [])
 				self.assertFalse(frappe.db.exists("Comment", {"reference_name": inv,
-					"content": ("like", "%Missing 4473 dispositions booked%")}))
+					"content": ("like", "%Missing dispositions booked%")}))
 				self._complete_4473(disp_id, f"FORM-{tag}-2", *serials, 2)
 				self.assertEqual(self._booked(inv), sorted(serials))
 				self.assertTrue(self._may_submit(inv))
@@ -2030,7 +2030,7 @@ class FBMultiGunCoverage(SettingsSandbox, FrappeTestCase):
 
 	def _mismatch_alarms(self, inv: str) -> int:
 		return frappe.db.count("Comment",
-			{"reference_name": inv, "content": ("like", "%NO matching completed%")})
+			{"reference_name": inv, "content": ("like", "%does not list serial%")})
 
 	def test_a_4473_with_no_fbi_answer_books_the_sale_when_it_is_committed(self):
 		"""Delayed, and no answer after 3 business days (10 days under 21): the transfer
