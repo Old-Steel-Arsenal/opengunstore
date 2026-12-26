@@ -125,8 +125,8 @@ class SummaryFixtures(NegFixtures):
 		return si
 
 	def _checks_clear(self, s):
-		self.assertEqual(_amount(s, "E1: tickets less sales and charges"), 0)
-		self.assertEqual(_amount(s, "E2: tickets less payments"), 0)
+		self.assertEqual(_amount(s, "Tickets less sales and charges"), 0)
+		self.assertEqual(_amount(s, "Tickets less payments"), 0)
 
 	def _views_agree(self, s):
 		"""The three grouped views' Total rows equal the Summary."""
@@ -393,7 +393,7 @@ class Cases:
 				"Unpaid / on account", "Notes"):
 			self.assertNotIn(hidden, labels)
 		for shown in ("Gross sales", "Recorded discounts", "Returns", "Net sales", "Sales tax", "Tax owed",
-				"Total of tickets", "Cash", "Total", "E1: tickets less sales and charges", "E2: tickets less payments"):
+				"Total of tickets", "Cash", "Total", "Tickets less sales and charges", "Tickets less payments"):
 			self.assertIn(shown, labels)
 		for note in ss._notes():
 			self.assertIn(frappe.utils.escape_html(note), message)
@@ -487,8 +487,8 @@ class ExciseStoreSalesSummary(ExciseStoreFixtures):
 			"Non-taxable items", "Total of tickets", "Unpaid / on account")],
 			[600.0, 43.75, 55.0, 98.75, 100.0, 698.75, 698.75])
 		self.assertEqual(flt(si.grand_total, 2), 698.75)
-		self.assertEqual(_amount(s, "E1: tickets less sales and charges"), 0)
-		self.assertEqual(_amount(s, "E2: tickets less payments"), 0)
+		self.assertEqual(_amount(s, "Tickets less sales and charges"), 0)
+		self.assertEqual(_amount(s, "Tickets less payments"), 0)
 
 	def test_the_excise_line_shows_when_excise_was_collected(self):
 		self._si((GUN, 500))
