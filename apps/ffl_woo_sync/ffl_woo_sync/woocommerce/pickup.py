@@ -509,7 +509,7 @@ def close_web_order_on_pos_submit(doc, method: str | None = None) -> None:
 	that has nothing to do with it.
 	"""
 	link = (getattr(doc, "woo_online_order", None) or "").strip()
-	if not link:
+	if not link or doc.get("is_return"):
 		return
 	if frappe.db.get_value("Woo Online Order", link, "order_status") != _PENDING:
 		return  # already retired (a cancel, or a re-submit after amend)
@@ -531,9 +531,11 @@ def reopen_web_order_on_pos_cancel(doc, method: str | None = None) -> None:
 
 	The reservation is NOT re-taken: the gun is free stock again and the order
 	will re-claim one through the ordinary path if it needs to.
+
+	A cancelled RETURN of the ticket changes nothing: the sale still stands.
 	"""
 	link = (getattr(doc, "woo_online_order", None) or "").strip()
-	if not link:
+	if not link or doc.get("is_return"):
 		return
 	if frappe.db.get_value("Woo Online Order", link, "order_status") != _TRANSFERRED:
 		return

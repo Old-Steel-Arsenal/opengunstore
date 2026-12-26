@@ -33,6 +33,9 @@ from unittest.mock import MagicMock, patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
+from ffl_core.tests.test_preorder_handover import _units_in
+from ffl_woo_sync.tests.test_web_fulfillment import _ShelfOrder
+
 PICKUP = "ffl_woo_sync.woocommerce.pickup"
 # The Transferred flip + its revenue-date stamp live behind the doctype's own
 # front door (mark_transferred), so that is where the clock is.
@@ -395,6 +398,7 @@ class TestCloseAndReopen(FrappeTestCase):
 		doc.doctype = "POS Invoice"
 		doc.name = "ACC-PSINV-2026-09999"
 		doc.woo_online_order = woo_order
+		doc.get.return_value = 0  # is_return: an ordinary ticket
 		return doc
 
 	def _submit(self, *, woo_order=ORDER, status="Pending Fulfillment", held=()):
@@ -653,3 +657,45 @@ class TestOpenShift(FrappeTestCase):
 		with self.assertRaises(frappe.ValidationError) as caught:
 			self._shift([])
 		self.assertIn("Open the register", str(caught.exception))
+
+
+class AReturnOfThePickupTicket(_ShelfOrder):
+	"""A register return made against the pickup ticket carries the web order's link too. Cancelling
+	it changes nothing on the order: the sale it was made against still stands."""
+
+	def _picked_up(self) -> tuple[str, str, object]:
+		from ffl_core.tests.test_preorder_handover import _cover
+		from ffl_woo_sync.woocommerce import pickup
+
+		(gun,) = self._guns(1)
+		with patch("frappe.enqueue"):
+			_units_in(self.acc, 5)
+		order = self._send(self._typed(self._body([(self.web_gun, 1, 700, 0), (self.acc, 1, 60, 0)]), [gun]))
+		with patch.object(pickup, "is_own_license", return_value=True), patch("frappe.enqueue"):
+			name = pickup._pickup(self._row(order))["pos_invoice"]
+			_cover(name, gun)
+			ticket = frappe.get_doc("POS Invoice", name)
+			ticket.flags.ignore_permissions = True
+			ticket.submit()
+		return order, gun, ticket
+
+	def test_cancelling_the_return_leaves_the_order_picked_up(self):
+		from erpnext.accounts.doctype.pos_invoice.pos_invoice import make_sales_return
+
+		order, _gun, ticket = self._picked_up()
+		stamp = self._row(order).transferred_at
+		self.assertTrue(stamp)
+		back = make_sales_return(ticket.name)
+		self.assertEqual(back.woo_online_order, order, "the return carries the link")
+		back.set("items", [r for r in back.items if r.item_code == self.acc])
+		back.set("payments", [{"mode_of_payment": p.mode_of_payment, "amount": -60 if i == 0 else 0}
+			for i, p in enumerate(back.payments)])
+		back.set("taxes", [])
+		back.flags.ignore_permissions = True
+		with patch("frappe.enqueue"):
+			back.insert()
+			back.submit()
+			self.assertEqual(self._row(order).order_status, "Transferred")
+			back.cancel()
+		doc = self._row(order)
+		self.assertEqual((doc.order_status, doc.transferred_at), ("Transferred", stamp))
