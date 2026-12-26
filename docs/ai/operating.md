@@ -127,7 +127,7 @@ Each row is a workflow, its entry point, and the thing about it that most often 
 
 ## Marking a record as not in the bound book
 
-Sometimes a submitted acquisition or disposition should never reach the bound book at all. The usual case is an antique, a receiver made before 1899, booked by mistake: FastBound refuses it because it never acquired the gun. Such a record keeps showing on the Dashboard's **Not in the bound book yet** list, in the daily digest of stuck records, and in the daily retry.
+Sometimes a submitted acquisition or disposition should never reach the bound book at all. The usual case is an antique, a receiver made before 1899, booked by mistake: FastBound refuses it because it never acquired the gun. Such a record keeps showing on the Dashboard's **Not in FastBound yet** list, in the daily digest of stuck records, and in the daily retry.
 
 A manager can mark it as not belonging in the bound book. There is no button in the POS for this. It is done from an AI client connected to the store's full MCP server (not the read-only one), by a person signed in as a Stock Manager or System Manager. The tool is `boundbook_record_fix`, with `doctype` (`FFL Acquisition` or `FFL Disposition`), `name` and an `action`: `mark_not_in_book`, which also needs a `reason`, or `clear_mark`. It calls these server methods:
 
