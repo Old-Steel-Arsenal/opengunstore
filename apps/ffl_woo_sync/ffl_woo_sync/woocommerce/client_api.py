@@ -68,30 +68,28 @@ def _skip_message(reason: str) -> str:
 	"""
 	return {
 		"unpriced": _(
-			"Not sent to WooCommerce: no sell price is set, and the store would "
-			"list this at $0. Set a price first, then send it again."
+			"Not sent to WooCommerce: no sell price is set. Set a price, then send it again."
 		),
 		"disabled": _(
 			"Not sent to WooCommerce: this Item is disabled. Enable it, then send it again."
 		),
 		"delisted": _(
-			"Not sent to WooCommerce: this product was taken off the store by "
-			"hand. Open the Serial No and use 'Send to WooCommerce' there to put "
-			"this specific gun back on sale."
+			"Not sent to WooCommerce: this gun was taken off the store by hand. "
+			"Press Send to WooCommerce on its Serial No to put it back on sale."
 		),
 		# No "…then send it again" here, deliberately: unlike the other two, this
 		# refusal has no operator remedy and must not read as though it does. The
 		# gun belongs to a customer; the only thing that clears it is the gun
 		# ceasing to be a transfer.
 		"transfer_custody": _(
-			"Not sent to WooCommerce: this is a customer's firearm held for an "
-			"FFL transfer, not store inventory. It cannot be listed for sale."
+			"Not sent to WooCommerce: this is a customer's gun held for an FFL "
+			"transfer. It cannot be listed for sale."
 		),
 		# Remedy is the consignment's, not this button's: the gun lists again
 		# once it is back from the partner store.
 		"consigned_out": _(
-			"Not sent to WooCommerce: this firearm is out on consignment at a "
-			"partner dealer. It can be listed again once it is returned to the store."
+			"Not sent to WooCommerce: this gun is out on consignment at a "
+			"partner dealer. It can be listed again once it is back in the store."
 		),
 		# No operator remedy on THIS record, deliberately: the fix is not to
 		# "send it again" but to list the whole Item once. A per-serial product
@@ -99,10 +97,8 @@ def _skip_message(reason: str) -> str:
 		# product (the 2026-07-21 flood) — so the message points at the item-level
 		# route, not back at this button.
 		"uniform_item": _(
-			"Not sent to WooCommerce: this Item uses Uniform Pricing, so it is "
-			"listed as a single product with a quantity in stock — individual "
-			"serial numbers are not listed separately. List it from the Item form "
-			"instead."
+			"Not sent to WooCommerce: this Item uses Uniform Pricing, so its guns are "
+			"listed as one product with a quantity. Send it from the Item form."
 		),
 	}.get(reason) or _("Not sent to WooCommerce ({0}).").format(reason)
 

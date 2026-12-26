@@ -715,8 +715,8 @@ def mark_woo_delisted(doctype: str, name: str, *, site: str) -> None:
     writeback = {
         _f(site, "delisted"): 1,
         _f(site, "sync_error"): (
-            "Not republished: this product is not live on WooCommerce. Push it "
-            "to WooCommerce explicitly to relist it."
+            "Not republished: this product is not live on WooCommerce. Press "
+            "Send to WooCommerce to put it back on sale."
         ),
     }
     if doctype == "Item":
@@ -891,8 +891,7 @@ def _refuse_unpriced(
     """
     woo_id = frappe.db.get_value(doctype, name, _f(site, "product_id")) or ""
     base = (
-        "Not published: no sell price is set. WooCommerce would list this at $0. "
-        "Set a price, then push it to WooCommerce explicitly."
+        "Not published: no sell price is set. Set a price, then press Send to WooCommerce."
     )
 
     # Reason FIRST, HTTP second: the unpriced-listing guard's promise is that the reason is visible on
@@ -1257,9 +1256,8 @@ def push_item(
             # audit GC, not a retry (reconcile_now buckets this; push_item_task's
             # log then carries the pointer).
             msg = (
-                f"Item {item_code!r}: {_f(site, 'product_id')} points to a WC product "
-                f"that returned 404 — it was deleted on Woo. Run woo_audit_dangling_ids "
-                f"to clear the dangling id."
+                f"The WooCommerce product of {item_code} was deleted on the store. Ask support "
+                "to run woo_audit_dangling_ids, then send this Item again."
             )
             frappe.db.set_value("Item", item_code, _f(site, "sync_error"), msg)
             raise WooCommerceError(msg, status_code=404) from exc
@@ -1618,7 +1616,7 @@ def push_stock(
     woo_id = frappe.db.get_value("Item", item_code, _f(site, "product_id")) or ""
     if not woo_id:
         raise ValueError(
-            f"Item {item_code!r} has no {_f(site, 'product_id')} — call push_item() first."
+            f"{item_code} is not on WooCommerce yet."
         )
     # {stock_quantity}, plus the pre-order state for an Item pre-orders touch
     # (mapping.stock_payload).
@@ -1805,13 +1803,13 @@ def delist_item(
     woo_id = frappe.db.get_value("Item", item_code, _f(site, "product_id")) or ""
     if not woo_id:
         raise ValueError(
-            f"Item {item_code!r} has no {_f(site, 'product_id')} — nothing to delist."
+            f"{item_code} is not on WooCommerce, so there is nothing to delist."
         )
     kind, template, parent = _item_target(item_code, site)
     if kind == mapping.VARIANT and not parent:
         raise ValueError(
-            f"Item {item_code!r} is a variant of {template!r}, which has no "
-            f"{_f(site, 'product_id')} — nothing to delist.")
+            f"{item_code} belongs to {template}, which is not on WooCommerce, so there "
+            "is nothing to delist.")
     result = _update(wc, woo_id, dict(OFF_SALE_PAYLOAD), parent, retries=_retries)
     writeback = {
         _f(site, "listed"): 0,
@@ -1844,7 +1842,7 @@ def delist_serial(
     woo_id = frappe.db.get_value("Serial No", serial_no, _f(site, "product_id")) or ""
     if not woo_id:
         raise ValueError(
-            f"Serial No {serial_no!r} has no {_f(site, 'product_id')} — nothing to delist."
+            f"{serial_no} is not on WooCommerce, so there is nothing to delist."
         )
     hidden = frappe.db.get_value("Serial No", serial_no, _f(site, "delisted"))
     result = _update(wc, woo_id, dict(OFF_SALE_PAYLOAD), retries=_retries)
@@ -1901,7 +1899,7 @@ def archive_serial_sold(
     woo_id = frappe.db.get_value("Serial No", serial_no, _f(site, "product_id")) or ""
     if not woo_id:
         raise ValueError(
-            f"Serial No {serial_no!r} has no {_f(site, 'product_id')} — nothing to archive."
+            f"{serial_no} is not on WooCommerce, so there is nothing to archive."
         )
     meta = {"_osa_sold_at": _today()}
     if sold_price is not None:

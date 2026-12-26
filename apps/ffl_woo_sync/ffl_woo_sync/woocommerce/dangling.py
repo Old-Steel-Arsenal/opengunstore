@@ -86,9 +86,8 @@ def _clear(doctype: str, name: str, field: str, woo_id: str, site: str) -> None:
     frappe.db.set_value(doctype, name, field, None, update_modified=False)
     frappe.get_doc(doctype, name).add_comment(
         "Comment",
-        _("woo_audit_dangling_ids cleared a dangling {0}: WC product {1} was deleted "
-          "on the {2} store (404). Re-list to create a fresh product.").format(
-            field, woo_id, site),
+        _("WooCommerce product {0} was deleted on the store, so this record no longer "
+          "points to it. Press Send to WooCommerce to list it again.").format(woo_id),
     )
     frappe.logger("woo.audit").warning(
         f"woo_audit_dangling_ids: cleared {doctype} {name!r} {field}={woo_id!r} "

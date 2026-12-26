@@ -199,7 +199,5 @@ class WooOnlineOrder(Document):
 		)
 		if dupe:
 			frappe.throw(
-				_("A Woo Online Order already exists for order {0} on site {1} ({2}).").format(
-					self.woo_order_id, self.site or "retail", dupe
-				)
+				_("WooCommerce order {0} is already filed as {1}.").format(self.woo_order_id, dupe)
 			)

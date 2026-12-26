@@ -207,8 +207,8 @@ def pos_base_url() -> str:
 	its API secret, in the clear."""
 	pos_url = get_url().rstrip("/")
 	if not pos_url.startswith("https://") and not frappe.conf.developer_mode:
-		frappe.throw(frappe._("This POS is reached at {0}. Set host_name in the site config to its "
-			"https:// address, then press Connect again.").format(pos_url))
+		frappe.throw(frappe._("This POS is open at {0}, which is not https. Set host_name in the site "
+			"config to its https:// address, then press Connect again.").format(pos_url))
 	return pos_url
 
 

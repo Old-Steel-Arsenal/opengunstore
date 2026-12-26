@@ -138,12 +138,9 @@ def clean_store_url(url: str | None) -> str:
 	blank or not HTTPS (plain http only for a local dev store)."""
 	cleaned_url = str(url or "").strip().rstrip("/")
 	if not cleaned_url:
-		raise WooCommerceConfigError("WooCommerce Settings: Store URL is empty.")
+		raise WooCommerceConfigError("Store URL is empty in WooCommerce Settings.")
 	if not cleaned_url.startswith("https://") and not _LOCAL_HTTP_RE.match(cleaned_url):
-		raise WooCommerceConfigError(
-			"WooCommerce Settings: Store URL must use HTTPS (Basic auth credentials "
-			"would otherwise be sent in plaintext)."
-		)
+		raise WooCommerceConfigError("Store URL in WooCommerce Settings must start with https://.")
 	return cleaned_url
 
 
@@ -158,13 +155,13 @@ class WooCommerceConfig(RedactedRepr):
 	def from_settings(cls, site: str = "retail") -> "WooCommerceConfig":
 		s = frappe.get_single(store_entry(site)["settings"])
 		if not s.store_url:
-			raise WooCommerceConfigError("WooCommerce Settings: Store URL is empty.")
+			raise WooCommerceConfigError("Store URL is empty in WooCommerce Settings.")
 		consumer_key = s.get_password("consumer_key", raise_exception=False) or ""
 		if not consumer_key:
-			raise WooCommerceConfigError("WooCommerce Settings: Consumer Key is missing.")
+			raise WooCommerceConfigError("Consumer Key is missing in WooCommerce Settings.")
 		consumer_secret = s.get_password("consumer_secret", raise_exception=False) or ""
 		if not consumer_secret:
-			raise WooCommerceConfigError("WooCommerce Settings: Consumer Secret is missing.")
+			raise WooCommerceConfigError("Consumer Secret is missing in WooCommerce Settings.")
 		return cls(
 			store_url=clean_store_url(s.store_url),
 			consumer_key=consumer_key,

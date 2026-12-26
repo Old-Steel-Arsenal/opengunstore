@@ -668,14 +668,13 @@ def _publicize_file(path: str, *, where: str, owner: tuple[str, str]) -> str:
         new_url = set_file_privacy(src, private=False, verify_attached_field=True)
     except (FileNotFoundError, FileExistsError, frappe.ValidationError,
             frappe.PermissionError) as exc:
-        frappe.throw(f"{where}: could not make image {src} public — {exc}")
+        frappe.throw(f"{where}: photo {src} could not be made public. {exc}")
     if new_url is None:
         new_url = _public_sibling(src, where=where, owner=owner)
     if new_url.startswith(_PRIVATE_FILES_PREFIX):
         frappe.throw(
-            f"{where}: the File record for {src} is marked public but is still "
-            f"served from {new_url} — its is_private / file_url disagree; fix the "
-            "File record."
+            f"{where}: photo {src} is marked public but is still stored as private. "
+            "Remove it and upload it again."
         )
     return new_url
 
@@ -715,14 +714,13 @@ def _public_sibling(src: str, *, where: str, owner: tuple[str, str]) -> str:
         ["name", "attached_to_doctype", "attached_to_name"], as_dict=True,
     )
     elsewhere = (
-        f" (a public file of the same name exists but belongs to "
+        f" (a public file of the same name belongs to "
         f"{row.attached_to_doctype} {row.attached_to_name})"
         if row and row.attached_to_doctype else
-        " (a public file of the same name exists but is attached to nothing)" if row else ""
+        " (a public file of the same name belongs to no record)" if row else ""
     )
     frappe.throw(
-        f"{where}: image {src} is a private file with no File record{elsewhere} — "
-        "remove it and upload the photo again."
+        f"{where}: photo {src} was not found{elsewhere}. Remove it and upload it again."
     )
 
 
