@@ -529,7 +529,7 @@ class CashDrawerApp {
 	goodsPayoutDialog(receipt) {
 		const methods = this.data.payout_methods;
 		const dialog = new frappe.ui.Dialog({
-			title: __('Seller payment for {0}', [receipt]),
+			title: __('Seller payment for {0}', [cdrwEsc(receipt)]),
 			fields: [
 				{ fieldtype: 'Select', fieldname: 'method', label: __('Paid by'), reqd: 1, options: methods.join('\n'), default: 'Cash' },
 				{ fieldtype: 'Data', fieldname: 'reference', label: __('Check number, Zelle confirmation or ACH reference'),
