@@ -924,12 +924,25 @@ class PickupOfARefundedOrder(_PickupOrder):
 		body = self._paid((self.acc, 1, 20, 0))
 		self._send(body)
 		order = self._refund(body, 70, 700, **self._line(0, 700))
+		self.assertTrue(self._queued_card(order)["store_pickup"])
 		with patch("frappe.enqueue"):
 			out = pickup._pickup(self._row(order))
 		self.assertEqual(out["mode"], "closed")
 		si = frappe.get_doc("Sales Invoice", {"woo_online_order": order, "docstatus": 1})
 		self.assertEqual(([r.item_code for r in si.items], si.grand_total), ([self.acc], 20))
 		self.assertEqual(frappe.db.get_value("Serial No", self.gun_serial, ["status", "woo_reserved"]), ("Active", 0))
+
+	def test_an_order_with_nothing_left_to_hand_over_leaves_the_page(self):
+		body = self._paid(shipping=15)
+		self._send(body)
+		order = self._refund(body, 77, 700, **self._line(0, 700))
+		self.assertIsNone(self._queued_card(order))
+
+	def _queued_card(self, order) -> dict | None:
+		from ffl_woo_sync.woocommerce import fulfillment
+
+		with patch.object(fulfillment, "is_own_license", return_value=True):
+			return next((r for r in fulfillment.list_pending_web_orders() if r["woo_online_order"] == order), None)
 
 	def test_money_that_may_be_the_gun_s_asks_a_manager(self):
 		for refund_id, total, parts in ((71, 700, {}), (72, 720, {}), (73, 700, self._line(0, 700, qty=0))):

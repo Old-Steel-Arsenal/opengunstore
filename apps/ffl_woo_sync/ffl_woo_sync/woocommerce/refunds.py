@@ -396,6 +396,13 @@ def _returned_lines(order_doc) -> dict[str, dict]:
 	return out
 
 
+def lines_all_refunded(order) -> set[str]:
+	"""The order lines WooCommerce refunded every unit of."""
+	back = _returned_lines(order)
+	return {str(ln.woo_line_id) for ln in (order.lines or [])
+		if flt(back.get(str(ln.woo_line_id), {}).get("qty")) >= (flt(ln.qty) or 1)}
+
+
 def _refunds_since_completed(order) -> set[str]:
 	"""The refunds that came once WooCommerce had completed the order (its label was used), by the times
 	this POS saw both. All of them on an order first seen completed, which does not say when."""

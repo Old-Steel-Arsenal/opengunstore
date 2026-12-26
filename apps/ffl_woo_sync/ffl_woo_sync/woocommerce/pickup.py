@@ -447,11 +447,10 @@ def _pickup(order) -> dict:
 	refunded, gone = [], set()
 	if order.refunds:
 		from ffl_woo_sync.woocommerce.fulfillment import _leave_out_refunded_units
-		from ffl_woo_sync.woocommerce.refunds import _returned_lines
+		from ffl_woo_sync.woocommerce.refunds import lines_all_refunded
 
 		refunded = _leave_out_refunded_units(order, checked=1)  # _refuse_unless_ready asks instead
-		gone = {str(ln.woo_line_id) for ln in order.lines
-			if flt(_returned_lines(order).get(str(ln.woo_line_id), {}).get("qty")) >= (flt(ln.qty) or 1)}
+		gone = lines_all_refunded(order)
 	_refuse_unless_ready(order)
 
 	if not any(is_regulated_firearm_item(ln.item_code) for ln in (order.lines or [])

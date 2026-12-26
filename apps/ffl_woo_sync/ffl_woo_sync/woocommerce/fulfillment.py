@@ -378,7 +378,8 @@ def list_pending_web_orders() -> list[dict]:
 	# (lazy: a model sold on both channels can be suggested to one card of each;
 	# the server refuses the second Confirm, and one shared pool is the upgrade).
 	pool = SuggestionPool()
-	from ffl_woo_sync.woocommerce.refunds import refund_needs_a_person, refunded_units, total_refunded
+	from ffl_woo_sync.woocommerce.refunds import (
+		lines_all_refunded, refund_needs_a_person, refunded_units, total_refunded)
 
 	out: list[dict] = []
 	for o in orders:
@@ -451,9 +452,11 @@ def list_pending_web_orders() -> list[dict]:
 		preorder_waiting = not preorder.ready(doc)
 		# What a person has to settle first keeps the order on the page; the note says what.
 		unsettled = bool(undecided or lines_without_item(doc) or getattr(doc, "items_changed", None))
+		# The rest of a pickup order whose gun was refunded is handed over with the Pickup button here.
+		to_hand_over = bool(refunded) and o.name in pickup_names and len(lines_all_refunded(doc)) < len(doc.lines)
 		if not actionable_rows and not to_store_legs and not to_store_lane \
 				and not unresolved_antiques and not to_place and not failed and not preorder_waiting \
-				and not unsettled:
+				and not unsettled and not to_hand_over:
 			reason = _cannot_prove_actionless(doc, refunded)
 			if not reason:
 				continue
