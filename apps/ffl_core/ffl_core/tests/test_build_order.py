@@ -419,6 +419,65 @@ class DeferAndDispose(BuildOrderMixin, FrappeTestCase):
 		self.assertEqual(frappe.db.get_value("Serial No", serial, "status"), "Active")
 
 
+# --------------------------------------------------------------- Delivery Note
+
+
+class DeliveryNoteToAnIndividual(BuildOrderMixin, FrappeTestCase):
+	"""A Delivery Note carries neither a 4473 nor a destination FFL, so it hands a gun to a
+	licensed dealer only."""
+
+	def _note(self, serial: str, item_code: str = "BO-GUN", customer: str = INDIV):
+		dn = frappe.get_doc({"doctype": "Delivery Note", "company": self.company, "customer": customer,
+			"items": [{"item_code": item_code, "qty": 1, "rate": 900, "warehouse": self.warehouse,
+				"serial_no": serial, "use_serial_batch_fields": 1}]})
+		dn.set_missing_values()
+		dn.flags.ignore_permissions = True
+		return dn.insert()   # a draft may be prepared; nothing leaves stock yet
+
+	def test_a_firearm_does_not_leave_on_it(self):
+		serial = self._stocked_serial("BO-DN-1")
+		dn = self._note(serial)
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			dn.submit()
+		self.assertIn("4473", str(ctx.exception))
+		self.assertEqual(frappe.db.get_value("Serial No", serial, "status"), "Active")
+
+	def test_neither_does_the_gun_of_an_order_going_to_an_ffl(self):
+		"""The note has no field for the destination FFL: that gun leaves on Dispose."""
+		from erpnext.accounts.doctype.sales_invoice.sales_invoice import make_delivery_note
+		serial = self._stocked_serial("BO-DN-2")
+		dn = make_delivery_note(self._ship(serial, update_stock=0).name)
+		dn.items[0].update({"serial_no": serial, "use_serial_batch_fields": 1})
+		dn.flags.ignore_permissions = True
+		dn.insert()
+		with self.assertRaises(frappe.ValidationError):
+			dn.submit()
+		self.assertEqual(frappe.db.get_value("Serial No", serial, "status"), "Active")
+
+	def test_a_dealer_and_an_antique_still_ship_on_it(self):
+		frappe.db.set_value("Customer", DEALER, {"ez_check_status": "Verified",
+			"ffl_expiry_date": frappe.utils.add_days(frappe.utils.nowdate(), 365)}, update_modified=False)
+		for serial, item, customer in (("BO-DN-3", "BO-GUN", DEALER), ("BO-DN-4", "BO-ANTIQUE", INDIV)):
+			self._note(self._stocked_serial(serial, item_code=item), item, customer).submit()
+			self.assertEqual(frappe.db.get_value("Serial No", serial, "status"), "Delivered")
+
+	def test_a_return_brings_the_gun_back(self):
+		from erpnext.stock.doctype.delivery_note.delivery_note import make_sales_return
+		frappe.db.set_value("Customer", DEALER, {"ez_check_status": "Verified",
+			"ffl_expiry_date": frappe.utils.add_days(frappe.utils.nowdate(), 365)}, update_modified=False)
+		serial = self._stocked_serial("BO-DN-5")
+		dn = self._note(serial, customer=DEALER)
+		dn.submit()
+		# A gun that went out on a note to somebody who is no dealer (today) still comes back.
+		frappe.db.set_value("Customer", DEALER, "is_ffl_dealer", 0, update_modified=False)
+		self.addCleanup(frappe.db.set_value, "Customer", DEALER, "is_ffl_dealer", 1, update_modified=False)
+		back = make_sales_return(dn.name)
+		back.flags.ignore_permissions = True
+		back.insert()
+		back.submit()
+		self.assertEqual(frappe.db.get_value("Serial No", serial, "status"), "Active")
+
+
 # --------------------------------------------------------------- our own license
 
 

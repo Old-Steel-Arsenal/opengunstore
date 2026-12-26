@@ -10,7 +10,8 @@ Wired on Delivery Note and Sales Invoice (ffl_core/hooks.py):
   validate  → require_shippable_ffl_dealer: firearms may only ship to a
 			  dealer whose FFL is Verified AND unexpired. Stricter than the
 			  purchase-side gate (Verified|Pending) — here WE hand the gun
-			  to them. Fires at submit, like the other firearm gates.
+			  to them. A Delivery Note ships firearms to a dealer only. Fires
+			  at submit, like the other firearm gates.
   on_submit → create_dealer_dispositions: one submitted "Dealer Transfer"
 			  FFL Disposition per serial — but only when THIS document moved
 			  the stock (DN, or SI with update_stock=1; a billing-only SI
@@ -171,6 +172,8 @@ def refuse_own_license(ffl: str | None) -> None:
 def require_shippable_ffl_dealer(doc, method: str | None = None) -> None:
 	if int(getattr(doc, "docstatus", 0) or 0) != 1:
 		return
+	if int(getattr(doc, "is_return", 0) or 0):
+		return  # the gun comes back to us
 	if not _moves_stock(doc):
 		return  # billing-only SI: the Delivery Note will gate the shipment
 	firearm_rows = [r for r in (getattr(doc, "items", None) or [])
@@ -204,7 +207,13 @@ def require_shippable_ffl_dealer(doc, method: str | None = None) -> None:
 		as_dict=True,
 	)
 	if not info or not info.is_ffl_dealer:
-		return  # retail path — the 4473 gate owns this case
+		if getattr(doc, "doctype", "") == "Delivery Note":
+			# It has no 4473 fields and no destination FFL, so nothing could prove this handover.
+			frappe.throw(
+				_("{0} is not a licensed dealer, so a firearm cannot leave on a Delivery Note. Ring it on "
+					"the register with its 4473, or ship it from Pending Order with Dispose.").format(customer),
+				title=_("Firearm needs a 4473"))
+		return  # the invoices' 4473 gate owns this case
 
 	shippable, reason = customer_ffl_shippable(info, posting_date=posting)
 	if not shippable:
