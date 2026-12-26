@@ -215,6 +215,41 @@ class TestPricing(FrappeTestCase):
 		frappe.set_user("Administrator")
 		self.assertEqual(_item_price(AMMO), 24.99)
 
+	# --- the row the register reads, not another unit's or one customer's -------------------
+	def _price(self, code: str, rate: float, **fields) -> str:
+		return frappe.get_doc({"doctype": "Item Price", "item_code": code, "price_list": _default_selling_price_list(),
+			"price_list_rate": rate, **fields}).insert(ignore_permissions=True).name
+
+	def _rates(self, *names) -> list[float]:
+		return [frappe.db.get_value("Item Price", n, "price_list_rate") for n in names]
+
+	def test_a_new_price_leaves_the_box_and_the_customer_price_alone(self):
+		item = frappe.get_doc("Item", _item("_T-PRICING-ROUNDS", standard_rate=1))
+		item.append("uoms", {"uom": "Box", "conversion_factor": 50})
+		item.save(ignore_permissions=True)
+		customer = frappe.get_doc({"doctype": "Customer", "customer_name": "_T Pricing Regular",
+			"customer_type": "Individual"}).insert(ignore_permissions=True).name
+		rounds = frappe.db.get_value("Item Price", {"item_code": item.name}, "name")
+		box = self._price(item.name, 45, uom="Box")
+		theirs = self._price(item.name, 0.8, customer=customer)
+		frappe.set_user(MANAGER)
+		pricing.set_regular_price(item.name, 1.10)
+		frappe.set_user("Administrator")
+		self.assertEqual(self._rates(rounds, box, theirs), [1.10, 45, 0.8])
+		self.assertEqual(pricing.counter_list_price(item.name), 1.10)
+		_set_item_selling_price(item.name, 1.20)
+		self.assertEqual(self._rates(rounds, box, theirs), [1.20, 45, 0.8])
+
+	def test_a_price_is_created_when_only_a_box_or_an_expired_one_exists(self):
+		item = frappe.get_doc("Item", _item("_T-PRICING-BOX-ONLY"))
+		item.append("uoms", {"uom": "Box", "conversion_factor": 50})
+		item.save(ignore_permissions=True)
+		box = self._price(item.name, 45, uom="Box")
+		old = self._price(item.name, 0.5, valid_from="2020-01-01", valid_upto="2020-12-31")
+		_set_item_selling_price(item.name, 1.10)
+		self.assertEqual(self._rates(box, old), [45, 0.5])
+		self.assertEqual(pricing.counter_list_price(item.name), 1.10)
+
 	# --- Receive Goods keeps its own behaviour on the shared helper ------------------------
 	def test_receive_goods_price_write_is_unchanged(self):
 		_set_item_selling_price(ON_SALE, 520)

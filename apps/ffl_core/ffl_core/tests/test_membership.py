@@ -826,6 +826,15 @@ class PlanFees(_Base):
 		row = next(p for p in out["plans"] if p.name == plan.name)
 		self.assertEqual(row.fees, [{"label": "Period fee", "amount": 5, "charge": ms.EVERY_PERIOD}])
 
+	def test_a_new_plan_price_leaves_one_customers_price_alone(self):
+		theirs = frappe.get_doc({"doctype": "Item Price", "item_code": self.plan.item, "customer": self.customer,
+			"price_list": "Standard Selling", "price_list_rate": 20}).insert(ignore_permissions=True).name
+		self.plan.price = 35
+		ms.sync_plan_item(self.plan)
+		self.assertEqual(sorted(frappe.get_all("Item Price", filters={"item_code": self.plan.item},
+			fields=["customer", "price_list_rate"], as_list=True), key=str), [(self.customer, 20), (None, 35)])
+		frappe.delete_doc("Item Price", theirs, ignore_permissions=True)
+
 	def test_the_registration_fee_moves_to_a_sign_up_row_and_bills_the_same(self):
 		from ffl_core.patches.membership_registration_fee_to_fees import move
 

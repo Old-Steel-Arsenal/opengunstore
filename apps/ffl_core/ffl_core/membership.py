@@ -314,7 +314,7 @@ def _item_defaults(item_code: str, setup) -> None:
 
 
 def _item_price(item_code: str, rate) -> None:
-	from ffl_core.item_hooks import _default_selling_price_list
+	from ffl_core.item_hooks import _default_selling_price_list, selling_price_row
 
 	price_list = _default_selling_price_list()
 	if not price_list:
@@ -322,8 +322,7 @@ def _item_price(item_code: str, rate) -> None:
 	from ffl_core.open_price import release
 
 	release(item_code)
-	existing = frappe.db.get_value("Item Price", {"item_code": item_code, "price_list": price_list,
-		"selling": 1}, ["name", "price_list_rate"], as_dict=True)
+	existing = selling_price_row(item_code, price_list)
 	if existing:
 		if flt(existing.price_list_rate) != flt(rate):
 			frappe.db.set_value("Item Price", existing.name, "price_list_rate", flt(rate))

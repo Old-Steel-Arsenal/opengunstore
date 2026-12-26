@@ -9,7 +9,7 @@ through `tabItem Barcode`.
 from __future__ import annotations
 
 import frappe
-from frappe.utils import flt
+from frappe.utils import flt, nowdate
 
 UPC_TYPE = "UPC"
 # GTIN family ERPNext validates by exact length. The single user-facing UPC
@@ -40,6 +40,17 @@ def _default_selling_price_list() -> str | None:
 	)
 
 
+def selling_price_row(item_code: str, price_list: str):
+	"""The Item Price (``name``, ``price_list_rate``) the register reads today for one stock unit sold
+	to anyone, or None: never another unit's, a customer's, a batch's or an expired one's."""
+	from erpnext.stock.get_item_details import get_item_price, get_prices_fitting_packing_unit
+
+	uom = frappe.db.get_value("Item", item_code, "stock_uom")
+	rows = get_item_price(frappe._dict(price_list=price_list, uom=uom, transaction_date=nowdate()),
+		item_code, limit=None)
+	return next(iter(get_prices_fitting_packing_unit(rows, 1)), None)
+
+
 def sync_standard_selling_price(doc, method: str | None = None) -> None:
 	"""Item on_update: keep the POS-facing Item Price honest.
 
@@ -47,8 +58,9 @@ def sync_standard_selling_price(doc, method: str | None = None) -> None:
 	setting the rate later silently does nothing and the POS card shows no
 	price. Rules here:
 	  - no selling Item Price yet → create one (any sales item, rate > 0);
-	  - uniform_sell_price=1 → the Item Price IS standard_rate (hard sync, so
-	    the card never drifts from what the serial picker actually charges);
+	  - uniform_sell_price=1 → the row the register reads (selling_price_row) IS
+	    standard_rate (hard sync, so the card never drifts from what the serial
+	    picker actually charges);
 	  - otherwise an existing record is NEVER touched (manager-curated price).
 	Writes to the Selling Settings default price list (same as ERPNext's own
 	add_price); a POS Profile pointing at a different selling list is out of
@@ -74,27 +86,21 @@ def sync_standard_selling_price(doc, method: str | None = None) -> None:
 	from ffl_core.open_price import release
 	target = flt(item_current_price(doc.name, row=doc)) or rate
 	release(doc.name)
-	existing = frappe.db.get_value(
-		"Item Price",
-		{"item_code": doc.name, "price_list": price_list, "selling": 1},
-		["name", "price_list_rate"],
-		as_dict=True,
-	)
+	uniform = doc.get("uniform_sell_price")
+	# Not uniform: any price a manager set counts, a box's or one customer's too.
+	existing = selling_price_row(doc.name, price_list) if uniform else frappe.db.exists(
+		"Item Price", {"item_code": doc.name, "price_list": price_list, "selling": 1})
 	if existing:
-		if doc.get("uniform_sell_price") and flt(existing.price_list_rate) != target:
+		if uniform and flt(existing.price_list_rate) != target:
 			frappe.db.set_value("Item Price", existing.name, "price_list_rate", target)
 		return
 	doc.add_price(price_list)
-	if doc.get("uniform_sell_price") and target != rate:
+	if uniform and target != rate:
 		# add_price seeds from standard_rate; a sale already running at create
 		# time must land on the card immediately, not at the next daily sweep.
-		created = frappe.db.get_value(
-			"Item Price",
-			{"item_code": doc.name, "price_list": price_list, "selling": 1},
-			"name",
-		)
+		created = selling_price_row(doc.name, price_list)
 		if created:
-			frappe.db.set_value("Item Price", created, "price_list_rate", target)
+			frappe.db.set_value("Item Price", created.name, "price_list_rate", target)
 
 
 def refresh_sale_item_prices() -> None:
