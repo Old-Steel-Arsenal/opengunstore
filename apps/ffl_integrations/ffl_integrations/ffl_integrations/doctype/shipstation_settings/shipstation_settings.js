@@ -1,8 +1,6 @@
 // ShipStation Settings client script.
 //
-// One action button: "Test Connection" — sanity-check the V2 API key by
-// listing carriers. Runs the whitelisted Python entry-point and only surfaces
-// what the server returns. No credentials touch the client.
+// Test Connection checks the V2 API key by listing carriers.
 
 frappe.ui.form.on('ShipStation Settings', {
 	refresh(frm) {
@@ -14,7 +12,7 @@ function testConnection(frm) {
 	frappe.call({
 		method: 'ffl_integrations.shipstation.api.test_connection',
 		freeze: true,
-		freeze_message: __('Calling ShipStation...'),
+		freeze_message: __('Contacting ShipStation…'),
 		callback(r) {
 			if (r.message && r.message.ok) {
 				const carriers = ffl.count(r.message.carrier_count, 'carrier', 'carriers');

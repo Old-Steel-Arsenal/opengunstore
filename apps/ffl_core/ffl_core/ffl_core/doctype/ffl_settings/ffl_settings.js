@@ -1,9 +1,5 @@
-// FFL Settings client script.
-//
-// One toolbar action: Verify Our FFL runs the configured live EZ Check
-// provider against this store's own licence — the form's Test Connection.
-// The endpoint lives in ffl_integrations (the provider code is there), so
-// the button only appears when that app is installed.
+// FFL Settings. Verify Our FFL checks this store's own license with the EZ Check provider, the form's
+// Test Connection (only where ffl_integrations, which holds the provider, is installed).
 
 frappe.ui.form.on('FFL Settings', {
 	setup(frm) {
@@ -62,7 +58,7 @@ function verifyOwnFFL(frm) {
 	frappe.call({
 		method: 'ffl_integrations.atf.ez_check_api.verify_own_ffl',
 		freeze: true,
-		freeze_message: __('Checking with {0}...', [frm.doc.live_check_provider || 'ATF']),
+		freeze_message: __('Checking with {0}…', [frm.doc.live_check_provider || 'ATF']),
 		callback(r) {
 			const m = r.message || {};
 			if (m.ok) {
@@ -72,7 +68,7 @@ function verifyOwnFFL(frm) {
 				});
 			} else {
 				frappe.msgprint({
-					title: __('FFL verification did not succeed'),
+					title: __('FFL not verified'),
 					indicator: 'orange',
 					message: m.error || __('Status: {0}', [m.status]),
 				});

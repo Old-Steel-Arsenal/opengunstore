@@ -1,13 +1,6 @@
 // GunBroker Settings form.
 //
-// Two buttons, both read-only against GunBroker. Nothing here can create,
-// change or end a listing — this form is where somebody decides whether the
-// integration is safe to switch on, and a button that writes to a marketplace
-// does not belong on that page.
-//
-// The buttons appear only once the integration is enabled: before that every
-// call would come back "GunBroker is switched off", and offering an action
-// whose only outcome is that message wastes the operator's time.
+// Two buttons, shown once the integration is on. Both only read from GunBroker.
 
 frappe.ui.form.on('GunBroker Settings', {
 	refresh(frm) {
@@ -48,10 +41,7 @@ frappe.ui.form.on('GunBroker Settings', {
 	},
 });
 
-// The sandbox is the one environment worth a standing note: nothing done on it
-// reaches a buyer, and the form says so before anyone reads a sandbox result as
-// real. The live marketplace is the ordinary working state and gets no banner —
-// a red bar over the correct configuration reads as an error.
+// Only the sandbox gets a note: nothing done on it reaches a buyer.
 function _gbEnvironmentBanner(frm) {
 	if (frm.doc.enabled && frm.doc.sandbox_mode) {
 		frm.dashboard.set_headline(
