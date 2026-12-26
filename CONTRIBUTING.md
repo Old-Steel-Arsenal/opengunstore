@@ -16,10 +16,11 @@
 2. Build + test locally on `dev.localhost:8000` (`make test` — this is where
    the full suite runs for a develop PR).
 3. PR your branch → **`develop`**; merge when CI is green. The develop gate is
-   light (api-docs + image build; a PR that only prepares a release skips the build): add the **`ci:full`** label to run
-   the full test suite on a PR, **`ci:upgrade`** to also run the upgrade
-   regression (a PR that adds a patch), and keep a PR a **draft** to run nothing.
-   A new push cancels the PR's in-flight run.
+   light (api-docs + image build; a PR that only touches documentation or
+   prepares a release skips the build): add the **`ci:full`** label to run the
+   full test suite on a PR, **`ci:upgrade`** to also run the upgrade regression
+   (a PR that adds a patch), and keep a PR a **draft** to run nothing. A PR that
+   moves the framework pins runs both. A new push cancels the PR's in-flight run.
 4. **Release prep** (on `develop`, before the release PR): write the release
    note `apps/ffl_core/ffl_core/change_log/v<major>/v<x>_<y>_<z>.md`, then
    `make bump-version VERSION=x.y.z` (sets `__version__` in all three apps,
@@ -38,7 +39,7 @@
    `main` triggers the maintainers' deployment, so only maintainers merge release PRs.
    Merged while its last run is green and `main` has not moved since, `main` ends up with
    exactly the tree that run tested, so the push to `main` reuses that run's image instead of
-   building and testing it again (minutes instead of ~20); otherwise it builds and tests as usual.
+   building and testing it again; otherwise it builds and tests as usual.
 6. Nothing to tag by hand: once `main`'s tests and build pass (or it reused the release PR's
    tested image), the `release` job tags the merge commit `v<x.y.z>` (the version from step 4)
    and adds that tag to `main`'s image. A merge whose version is already tagged releases nothing — a hotfix
