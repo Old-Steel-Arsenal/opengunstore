@@ -1170,10 +1170,9 @@ def retire_departed_guns() -> None:
     """Every 15 minutes: take a gun that left the shelf off the store when its own job
     (:func:`sync_serial_listing_task`) could not, because the store was down or the job
     was lost. Reconcile's Pass 3 alone, whatever the reconcile frequency; the same
-    Enable sync switch turns it off.
-
+    Enable sync switch turns it off."""
     # lazy: a gun whose product was deleted on the store is tried on every run (one PUT,
-    # a 404) until woo_audit_dangling_ids clears its id; skip known 404s if they pile up."""
+    # a 404) until woo_audit_dangling_ids clears its id; skip known 404s if they pile up.
     if not _site_sync_enabled("retail"):
         return
     errors = _retire_departed_guns("retail")[1]
