@@ -721,9 +721,10 @@ def refund_deposit(name: str) -> dict:
 
 
 def _already_out(doc) -> bool:
-	"""The logged gun left on another disposition since it was received (a manager's transfer)."""
-	received = frappe.db.get_value("FFL Acquisition", {"purchase_receipt": doc.purchase_receipt,
-		"serial": doc.serial_no, "docstatus": 1}, "acquisition_date")
+	"""The logged gun left on another disposition (a manager's transfer) since it was last received: one sent
+	to another licensee during the job comes back on a new acquisition. An antique has none."""
+	received = frappe.db.get_value("FFL Acquisition", {"serial": doc.serial_no, "docstatus": 1},
+		"acquisition_date", order_by="acquisition_date desc, creation desc")
 	return bool(received and frappe.db.exists("FFL Disposition", {"serial": doc.serial_no, "docstatus": 1,
 		"disposition_date": (">=", received)}))
 
