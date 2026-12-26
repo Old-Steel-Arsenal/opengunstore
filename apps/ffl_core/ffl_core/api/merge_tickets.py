@@ -39,6 +39,7 @@ import frappe
 from frappe import _
 from frappe.utils import cint, flt
 
+from ffl_core.api.pending_4473 import stamp_4473_start
 from ffl_core.api.pos_session import date_for_open_shift
 from ffl_core.roles import COUNTER_ROLES
 from ffl_core.utils import commit
@@ -348,6 +349,8 @@ def _merge(names: list[str]) -> dict:
 		stamps.update({f: pending.get(f) or "" for f in _4473_FIELDS})
 	# Straight to the row: protect_webhook_4473_fields and the money guards own these on a save.
 	frappe.db.set_value(DOCTYPE, kept.name, stamps, update_modified=False)
+	if pending:
+		stamp_4473_start(kept.name, pending.get("ffl_4473_started_at"))
 	kept.add_comment("Info", _("Merged {0} into this ticket by {1}.").format(
 		", ".join(merged), frappe.session.user))
 	commit()

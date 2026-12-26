@@ -254,6 +254,16 @@ class MergeTickets(Pending4473Fixtures, FrappeTestCase):
 		self.assertEqual(frappe.db.get_value("POS Invoice", a, ["form_4473_status", "fastbound_url"]),
 			("Pending", "https://example.test/Form4473s"))
 
+	def test_a_pending_4473_keeps_the_day_it_was_started(self):
+		from ffl_core.api.pending_4473 import overdue_pending_4473
+		a, b = self._gun("MRG-F5"), self._gun("MRG-F6")
+		self._clear_tender(a, b)
+		self._stamp(b, form_4473_status="Pending", ffl_4473_started_at=add_days(nowdate(), -15))
+		merge_tickets([a, b])
+		self.assertIn(a, [r["pos_invoice"] for r in overdue_pending_4473()])
+		# The picker lists the buyer's oldest 30 tickets, and this class's tests share one buyer.
+		frappe.delete_doc("POS Invoice", a, ignore_permissions=True)
+
 	def test_two_started_4473s_refuse(self):
 		a, b = self._gun("MRG-F3"), self._gun("MRG-F4")
 		self._clear_tender(a, b)
