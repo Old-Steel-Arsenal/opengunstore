@@ -4,7 +4,7 @@ For anyone connecting Claude, ChatGPT or Grok to the store for the first time. I
 
 ## Get the address
 
-Ask your manager for the address, or open **Settings**, then the **MCP Settings** card, if you can see it.
+Ask your manager for the address, or open **Settings**, then **MCP Settings** under **FFL & Compliance**, if you can see it.
 
 | You want | Use this address |
 |---|---|
