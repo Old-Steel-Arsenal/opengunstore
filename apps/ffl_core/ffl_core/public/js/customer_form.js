@@ -1,17 +1,10 @@
-// Customer form. The FFL dealer helpers (Search ATF / Verify FFL / directory-link
-// fill; the dealer-shipment gate in ffl_core.compliance.dealer_transfer requires
-// Verified + unexpired before firearms may ship to this customer) live in
-// ffl_dealer_atf_form.js, loaded before this file (hooks.py doctype_js).
+// Customer form. The FFL menu (Search ATF, Verify FFL) is ffl_dealer_atf_form.js, loaded before this file.
 
 fflWireAtfDealerForm('Customer', 'ffl_integrations.atf.ez_check_api.verify_customer_ffl', 'customer_name');
 
 frappe.ui.form.on('Customer', {
-	// Structured individual name (setup/customer_identity.py): compose the
-	// required Customer Name from the parts, but ONLY while it's blank — never
-	// clobber a name the operator typed, and (with cust_master_name="Customer
-	// Name") the docname is taken from customer_name at insert, so it must be
-	// populated by save time. seller_defaults reads the parts for the bound
-	// book; this just spares double-entry on a fresh Individual.
+	// The parts of an individual's name (setup/customer_identity.py) fill Customer Name while it is
+	// blank; a name someone typed stays.
 	ffl_first_name: composeCustomerName,
 	middle_name: composeCustomerName,
 	ffl_last_name: composeCustomerName,
@@ -77,7 +70,7 @@ function fflRenderFamily(frm, withMerge) {
 	if (!$w) return;
 	const esc = frappe.utils.escape_html;
 	if (frm.is_new()) {
-		$w.html(`<p class="text-muted">${__('Save the customer to add family members.')}</p>`);
+		$w.html(`<p class="text-muted">${__('Save the customer first.')}</p>`);
 		return;
 	}
 	const name = frm.doc.name;
@@ -96,12 +89,12 @@ function fflRenderFamily(frm, withMerge) {
 			return;
 		}
 		const members = fam.members || [];
-		const rows = members.map((m) => `<tr><td>${fflCustomerLink(m.name, m.customer_name)}</td>`
+		const rows = members.map((m) => `<tr><td class="pl-0">${fflCustomerLink(m.name, m.customer_name)}</td>`
 			+ `<td class="text-muted">${esc(m.relationship ? __(m.relationship) : '')}</td></tr>`).join('');
 		$w.html(`${members.length
 			? `<table class="table table-sm" style="margin-bottom:8px"><tbody>${rows}</tbody></table>`
-			: `<p class="text-muted">${__('No family members yet.')}</p>`}
-			<button class="btn btn-xs btn-default" data-ffl-add-member>${__('Add family member')}</button>`);
+			: `<p class="text-muted">${__('No family members.')}</p>`}
+			<button class="btn btn-xs btn-default" style="margin-bottom:16px" data-ffl-add-member>${__('Add family member')}</button>`);
 		$w.find('[data-ffl-add-member]').on('click', () => fflAddFamilyMember(frm));
 	});
 }
@@ -147,7 +140,7 @@ function fflMergeInto(frm) {
 			},
 			{
 				fieldtype: 'HTML',
-				options: `<p class="text-muted">${__('Invoices, orders, 4473s, alerts, IDs and family members of {0} move to the customer you pick, then {0} is deleted. This cannot be undone.', [esc(frm.doc.name)])}</p>`,
+				options: `<p>${__('Everything on {0} moves to the customer you keep. Then {0} is deleted. This cannot be undone.', [`<b>${esc(frm.doc.name)}</b>`])}</p>`,
 			},
 		],
 		primary_action_label: __('Merge'),
@@ -175,24 +168,25 @@ function fflRenderAgreements(frm) {
 	const $w = field && field.$wrapper;
 	if (!$w) return;
 	if (frm.is_new()) {
-		$w.html(`<p class="text-muted">${__('Save the customer to request agreements.')}</p>`);
+		$w.html(`<p class="text-muted">${__('Save the customer first.')}</p>`);
 		return;
 	}
 	const esc = frappe.utils.escape_html;
 	const name = frm.doc.name;
-	const tones = {Signed: 'green', Pending: 'yellow', Expired: 'orange', Void: 'gray'};
+	const themes = {Signed: 'green', Pending: 'amber', Expired: 'amber'};
 	frappe.call({method: 'ffl_core.agreements.get_customer_agreements', args: {customer: name}}).then((r) => {
 		if (frm.doc.name !== name) return;
 		const rows = (r.message || {}).rows || [];
 		const body = rows.map((a) => `<tr>
-			<td>${frappe.utils.get_form_link('Customer Agreement', a.name, true, esc(a.template))}${a.serial_no ? `<div class="small text-muted">${esc(__('serial {0}', [a.serial_no]))}</div>` : ''}</td>
-			<td><span class="indicator-pill ${tones[a.status] || 'gray'}">${esc(__(a.status))}</span></td>
-			<td class="text-muted">${a.signed_on ? esc(frappe.datetime.str_to_user(a.signed_on)) : ''}${a.signed_via ? ` · ${esc(__(a.signed_via))}` : ''}</td>
+			<td class="pl-0">${frappe.utils.get_form_link('Customer Agreement', a.name, true, esc(a.template))}${a.serial_no ? `<div class="small text-muted">${esc(__('serial {0}', [a.serial_no]))}</div>` : ''}</td>
+			<td>${frappe.ui.badge.html({label: __(a.status), theme: themes[a.status] || 'gray'})}</td>
+			<td class="text-muted">${[a.signed_on && frappe.datetime.str_to_user(a.signed_on.split(' ')[0]), a.signed_via && __(a.signed_via)]
+				.filter(Boolean).map(esc).join(', ')}</td>
 			<td class="text-muted">${a.expires_on ? esc(__('Expires {0}', [frappe.datetime.str_to_user(a.expires_on)])) : ''}</td></tr>`).join('');
 		$w.html(`${rows.length
 			? `<table class="table table-sm" style="margin-bottom:8px"><tbody>${body}</tbody></table>`
-			: `<p class="text-muted">${__('No agreements yet.')}</p>`}
-			<button class="btn btn-xs btn-default" data-ffl-request-agreement>${__('Request agreement')}</button>`);
+			: `<p class="text-muted">${__('No agreements.')}</p>`}
+			<button class="btn btn-xs btn-default" style="margin-bottom:16px" data-ffl-request-agreement>${__('Request agreement')}</button>`);
 		$w.find('[data-ffl-request-agreement]').on('click', () => {
 			ffl.agreements.request(name, null, {customer_name: frm.doc.customer_name, done: () => fflRenderAgreements(frm)});
 		});
@@ -214,9 +208,7 @@ function fflRenderMarketing(frm) {
 			return;
 		}
 		const text = frappe.utils.escape_html(card.text);
-		const suppressed = ['Unsubscribed', 'Bounced', 'Complained'].includes(card.status);
-		frm.dashboard.set_headline(frappe.utils.get_form_link('Marketing Contact', card.contact, true, text),
-			suppressed ? 'orange' : 'blue');
+		frm.dashboard.set_headline(frappe.utils.get_form_link('Marketing Contact', card.contact, true, text), 'white', true);
 		frm._ffl_marketing_line = true;
 	});
 }
