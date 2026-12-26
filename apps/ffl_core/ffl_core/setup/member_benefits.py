@@ -25,7 +25,8 @@ _FIELDS = [
 	{"fieldname": MEMBERSHIP_FIELD, "fieldtype": "Link", "options": "Membership", "label": "Membership",
 		"read_only": 1, "no_copy": 0, "insert_after": BENEFIT_FIELD},
 	{"fieldname": BENEFICIARY_FIELD, "fieldtype": "Link", "options": "Customer", "label": "Member",
-		"read_only": 1, "no_copy": 0, "insert_after": MEMBERSHIP_FIELD},
+		"read_only": 1, "no_copy": 0, "insert_after": MEMBERSHIP_FIELD,
+		"search_index": 1},   # membership_benefits._used_lines counts, and at save locks, by it
 	{"fieldname": MEMBER_RATE_FIELD, "fieldtype": "Currency", "options": "currency", "label": "Member Rate",
 		"read_only": 1, "hidden": 1, "no_copy": 0, "insert_after": BENEFICIARY_FIELD},
 	{"fieldname": GUEST_FIELD, "fieldtype": "Link", "options": "Customer", "label": "Guest of the Member",
