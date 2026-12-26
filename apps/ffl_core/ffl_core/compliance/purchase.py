@@ -343,6 +343,9 @@ def _book_guns_sent_back(doc) -> None:
 		frappe.throw(_("{0} was received from a private person, so it cannot leave on a purchase return. "
 			"Ring it on the register with its 4473.").format(", ".join(serial for _row, serial in guns)),
 			title=_("Firearm needs a 4473"))
+	# Column-guarded: the app code is live before `bench migrate` adds the link to the receipt.
+	if not frappe.db.has_column("FFL Disposition", "purchase_receipt"):
+		frappe.throw(_("The POS is being updated. Try again in a few minutes."))
 	supplier = frappe.db.get_value("Supplier", doc.supplier, ["ffl_number", "atf_ffl_record"], as_dict=True) or {}
 	destination = supplier.get("atf_ffl_record") or _resolve_destination_ffl(supplier.get("ffl_number"))
 	for row, serial in guns:
@@ -584,8 +587,10 @@ def cancel_acquisitions_for_firearm_lines(doc, method: str | None = None) -> Non
 	"""Cancel every submitted FFL Acquisition linked to this PR; enqueue a
 	FastBound DELETE for each that had been pushed. A purchase return's own
 	dispositions are cancelled too (FastBound hears of it from their on_cancel)."""
+	# No column until `bench migrate` ends: no return has booked a disposition yet.
 	for name in frappe.get_all("FFL Disposition", filters={"purchase_receipt": doc.name, "docstatus": 1},
-			pluck="name") if cint(doc.get("is_return")) else ():
+			pluck="name") if cint(doc.get("is_return")) and frappe.db.has_column(
+			"FFL Disposition", "purchase_receipt") else ():
 		disp = frappe.get_doc("FFL Disposition", name)
 		disp.flags.ignore_permissions = True
 		disp.cancel()

@@ -374,6 +374,19 @@ class PurchaseValidate(FrappeTestCase):
 		self.assertEqual(frappe.db.get_value("Serial No", "TEST-BACK-004", "status"), "Active")
 		self.assertEqual(self._acquisitions("TEST-BACK-004"), 1)
 
+	def test_a_purchase_return_while_the_upgrade_runs(self):
+		"""The new code serves until `bench migrate` links a disposition to its receipt: a return booked
+		before the upgrade can be cancelled, and a new one waits."""
+		from ffl_core.compliance.purchase import cancel_acquisitions_for_firearm_lines
+		from ffl_core.tests.narrow_stubs import before_migrate
+
+		pr = self._make_real_pr("ACME-FFL", [("PR-SENT-BACK", 1, ["TEST-BACK-008"])])
+		back = self._send_back(pr.name)
+		with before_migrate("FFL Disposition.purchase_receipt"):
+			cancel_acquisitions_for_firearm_lines(back)
+			with self.assertRaisesRegex(frappe.ValidationError, "being updated"):
+				self._send_back(self._make_real_pr("ACME-FFL", [("PR-SENT-BACK", 1, ["TEST-BACK-009"])]).name)
+
 	def test_a_gun_from_a_private_person_does_not_leave_on_a_purchase_return(self):
 		"""It would go to someone with no license, and a receipt has no 4473."""
 		pr = self._make_real_pr("ACME-FFL", [("PR-SENT-BACK", 1, ["TEST-BACK-005"])])
