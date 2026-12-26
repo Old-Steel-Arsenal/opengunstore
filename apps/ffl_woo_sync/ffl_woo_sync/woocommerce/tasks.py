@@ -560,7 +560,8 @@ def archive_serial_sold_task(
 def sync_serial_listing_task(serial_no: str, site: str = "retail") -> None:
     """Reconcile ONE serial's WooCommerce listing with its committed stock
     state: sellable (Active, in a warehouse, not web-reserved) → push the
-    product; gone (delivered/consumed/reserved) → retire it per
+    product; on our own web order or a parked ticket → stock 0, page kept; gone
+    (delivered/consumed, held by another channel) → retire it per
     :func:`sync.route_serial_exit` — SOLD archive if it sold, delist otherwise.
 
     Enqueued by the SLE hook whenever a LISTED per-serial firearm moves, and
@@ -633,9 +634,15 @@ def sync_serial_listing_task(serial_no: str, site: str = "retail") -> None:
         # lapses or is released within days, and the page is the one the deal's customer
         # was sent.
         #
+        # So does a gun on OUR OWN web order (its pickup ticket, a move while it waits to
+        # ship): the page stays up until the order completes and it becomes the SOLD page.
+        # One another channel holds as well still goes down.
+        #
         # No `_relist`: a page an operator deliberately pulled stays pulled.
-        if state["reason"] == "counter_hold" and \
-                (state["detail"] or {}).get("kind") in ("pos", DEAL_HOLD):
+        kind = (state["detail"] or {}).get("kind")
+        if (state["reason"] == "counter_hold" and kind in ("pos", DEAL_HOLD)) or (
+                state["reason"] == "channel_reserved"
+                and _drift_repair(frappe._dict(row, name=serial_no)) == REPAIR_PUSH):
             sync.push_serial(serial_no, site=site, pos_fields_only=True)
             return
         sellable = state["sellable"]
