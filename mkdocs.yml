@@ -249,6 +249,7 @@ nav:
       - Start here:
           - Overview and architecture: developers/index.md
           - Set up a dev environment: developers/dev-environment.md
+          - How our screens read and look: developers/ui-style.md
           - Contributing and releases: developers/contributing.md
       - Build an extension:
           - extensions/README.md

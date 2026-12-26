@@ -20,6 +20,9 @@
 // ===========================================================================
 frappe.provide('ffl');
 
+// ffl.count(2, 'order', 'orders') -> "2 orders". For every number shown next to a noun (docs/developers/ui-style.md).
+ffl.count = (n, one, many) => `${n} ${__(Number(n) === 1 ? one : many)}`;
+
 // ffl.open4473Pdf — open a 4473's signed PDF (a Form 4473 Log row) through the viewer
 // (ffl_integrations.fastbound.pos_4473.view_4473_pdf; the stored FastBound link
 // needs the API key, so a browser opening it directly gets a 401). The tab opens

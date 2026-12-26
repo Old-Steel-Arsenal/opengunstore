@@ -28,6 +28,11 @@ def split_serials(raw: str | None) -> list[str]:
 	return [s.strip() for s in (raw or "").split("\n") if s.strip()]
 
 
+def count(n: int, one: str, many: str) -> str:
+	"""``count(2, "order", "orders")`` -> "2 orders". For every number a message shows next to a noun."""
+	return f"{n} {frappe._(one if cint(n) == 1 else many)}"
+
+
 def default_company() -> str:
 	"""The Company channel revenue / drop-ship cost books to: ERPNext's default,
 	else the first Company. Throws when the site has none."""
