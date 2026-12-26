@@ -3348,6 +3348,26 @@ def _handle_order_cancelled(body: dict) -> None:
 	_announce_commitments(set(claimed_items) | set(line_items))
 
 
+def _refunded_after_shipping(body: dict) -> bool:
+	"""Whether this full refund is for an order WooCommerce had completed (its label was used) while a gun of ours
+	on it still owes its bound book entry: a person says whether it left (``refunds.guns_to_check``), and nothing
+	goes back on sale before that."""
+	if _order_status(body) != "refunded" or not body.get("refunds"):
+		return False
+	name = frappe.db.get_value("Woo Online Order", {"woo_order_id": str(body.get("id") or "").strip(),
+		"site": frappe.flags.get("woo_sync_site") or "retail", "order_status": "Pending Fulfillment",
+		"woo_status": "completed"}, "name")
+	if not name:
+		return False
+	from ffl_woo_sync.woocommerce.fulfillment import _locally_disposed_rows
+
+	# lazy: with a distributor leg still open the order is cancelled whole, which withdraws that leg; do both
+	# here when such an order also ships our own gun.
+	order = frappe.get_doc("Woo Online Order", name)
+	return (bool(_locally_disposed_rows(order.serials)) and preorder.ready(order)
+		and (order.get("dropship_status") or "") not in _UNSETTLED_DROPSHIP_STATUSES)
+
+
 def _handle_order_upsert(body: dict) -> None:
 	"""Route ``order.created`` / ``order.updated`` by the order's status.
 
@@ -3356,9 +3376,12 @@ def _handle_order_upsert(body: dict) -> None:
 	(cancelled / refunded / trash / failed) OR pre-placement (checkout-draft /
 	draft / auto-draft, which WC fires merely when a shopper opens checkout) —
 	releases the soft-reserve instead of creating / reserving.  This is what
-	keeps a draft checkout from holding a firearm out of stock.
+	keeps a draft checkout from holding a firearm out of stock.  A full refund of
+	an order that may have shipped releases nothing (:func:`_refunded_after_shipping`).
 	"""
-	if _order_status(body) in _RELEASE_STATUSES:
+	if _refunded_after_shipping(body):
+		_handle_order_updated({**body, "status": "completed"})
+	elif _order_status(body) in _RELEASE_STATUSES:
 		_handle_order_cancelled(body)
 	else:
 		_handle_order_created(body)

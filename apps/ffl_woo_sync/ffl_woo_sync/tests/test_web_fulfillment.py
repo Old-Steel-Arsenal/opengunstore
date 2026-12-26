@@ -889,6 +889,44 @@ class RefundedGunsStay(_ShelfOrder):
 				self._dispose(order, refund_checked=1)
 				self.assertEqual(self._dispositions(order), [gun])
 
+	def test_a_completed_order_refunded_in_full_keeps_its_gun_until_a_person_answers(self):
+		"""WooCommerce then calls the order refunded, and names no line when staff only set that status."""
+		from ffl_woo_sync.woocommerce import order_audit
+
+		for refund_id, line, shipped in ((93, 0, True), (94, None, True), (95, 0, False), (96, None, False)):
+			with self.subTest(line=line, shipped=shipped):
+				(gun,) = self._guns(1)
+				body = self._typed(self._body([(self.web_gun, 1, 500, 0)], shipping=20), [gun])
+				self._send(body)
+				self._send({**body, "status": "completed"})
+				body["status"] = "refunded"
+				order = self._refund(body, refund_id, 520, line=line)
+				doc = self._row(order)
+				self.assertEqual((doc.order_status, doc.woo_status), ("Pending Fulfillment", "completed"))
+				self.assertEqual(frappe.db.get_value("Serial No", gun, "woo_order"), order)
+				self.assertIn(f"Check whether {gun} ships", self._card(order)["note"])
+				filed = order_audit._filed_orders("retail", [str(body["id"])])[str(body["id"])]
+				self.assertFalse(order_audit._missed_change(body, filed), "nothing for the daily audit to replay")
+				if shipped:
+					out = self._dispose(order, refund_checked=1)
+					self.assertEqual((self._dispositions(order), out["invoice_status"]), ([gun], "refunded_in_full"))
+				else:
+					self._stays(order, gun)
+					self._swept(order)
+					self.assertEqual(frappe.db.get_value("Serial No", gun, ["status", "woo_reserved"]), ("Active", 0))
+				self._send(body)
+				self.assertEqual(self._row(order).order_status, "Cancelled", "settled here, so it follows WooCommerce")
+
+	def test_an_order_refunded_in_full_before_it_shipped_frees_its_gun_at_once(self):
+		(gun,) = self._guns(1)
+		body = self._typed(self._body([(self.web_gun, 1, 500, 0)], shipping=20), [gun])
+		self._send(body)
+		body["status"] = "refunded"
+		order = self._refund(body, 97, 520, line=0)
+		self.assertEqual(self._row(order).order_status, "Cancelled")
+		self.assertEqual(frappe.db.get_value("Serial No", gun, ["status", "woo_reserved", "woo_order"]),
+			("Active", 0, ""))
+
 	def test_an_order_first_seen_completed_does_not_say_when_its_gun_was_refunded(self):
 		(gun,) = self._guns(1)
 		body = self._typed(self._body([(self.web_gun, 1, 500, 0)], shipping=20, status="completed"), [gun])

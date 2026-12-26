@@ -396,7 +396,8 @@ STAYS, GOES = "Stays in Store", "Goes to the Buyer"
 
 def _returned_lines(order_doc) -> dict[str, dict]:
 	"""{woo_line_id: {qty, woo_qty, total, refunds}} summed over the accepted refunds. *qty* never counts a gun
-	that goes to the buyer all the same: its money is a price allowance, like money with quantity 0."""
+	that goes to the buyer all the same: its money is a price allowance, like money with quantity 0. An order
+	refunded to its total had every unit refunded, whether WooCommerce names the lines or not."""
 	out: dict[str, dict] = {}
 	for row in (order_doc.refunds or []):
 		if row.get("breakdown_status") != _FETCHED or not row.get("returned_lines"):
@@ -406,6 +407,11 @@ def _returned_lines(order_doc) -> dict[str, dict]:
 			agg["qty"] += flt(line.get("qty"))
 			agg["total"] = round(agg["total"] + flt(line.get("total")), 2)
 			agg["refunds"].append(str(row.woo_refund_id))
+	if total_refunded(order_doc) > _TOTAL_TOLERANCE >= target_net(order_doc):
+		for ln in (order_doc.lines or []):
+			agg = out.setdefault(str(ln.woo_line_id), {"qty": 0.0, "total": flt(ln.line_total),
+				"refunds": [str(r.woo_refund_id) for r in order_doc.refunds]})
+			agg["qty"] = max(agg["qty"], flt(ln.qty) or 1)
 	for line_id, agg in out.items():
 		rows = [sr for sr in (getattr(order_doc, "serials", None) or []) if str(sr.woo_line_id) == line_id]
 		going = sum(sr.get("refunded_gun") == GOES for sr in rows)

@@ -68,8 +68,11 @@ def _missed_change(woo_order: dict, filed) -> bool:
 	not on file, another total. An order that ended is compared by what the cancel path records: its
 	status, and for a refunded one its refunds."""
 	from ffl_woo_sync.woocommerce.refunds import _woo_refund_rows
+	from ffl_woo_sync.woocommerce.webhook import _refunded_after_shipping
 
 	status = str(woo_order.get("status") or "").strip().lower()
+	if _refunded_after_shipping(woo_order):
+		status = "completed"  # what the webhook leaves on file until a person has answered
 	if status != (filed.woo_status or "").strip().lower():
 		return True
 	ended = status in _RELEASE_STATUSES
