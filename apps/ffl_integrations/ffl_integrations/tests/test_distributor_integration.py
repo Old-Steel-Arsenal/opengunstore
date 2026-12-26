@@ -440,6 +440,26 @@ class TestOrderAlerts(_Base):
 		self.assertEqual(self._sent(do)[0], ["Distributor order short-shipped"] * 2)
 
 
+class TestUpdateTransferFfl(_Base):
+	def test_the_new_dealers_address_replaces_the_old_ones(self):
+		from ffl_integrations.distributor import router
+		from ffl_integrations.tests.site_fixtures import ensure_atf_ffl_record
+
+		new = ensure_atf_ffl_record("9-99-999-07-8K-99971")
+		do = self._do([{"sku": "DC-GUN", "item_code": "DC-GUN", "wish_qty": 1}], status="Hold")
+		frappe.db.set_value("Distributor Order", do.name, {"order_type": "Dropship Firearm", "web_ref": "W-1",
+			"transfer_ffl_license": "9-99-999-07-8K-99972", "transfer_ffl_premise_street": "1 Dealer A Rd",
+			"transfer_ffl_premise_city": "Dallas", "transfer_ffl_premise_state": "CA",
+			"transfer_ffl_premise_zip": "75201"}, update_modified=False)
+		provider = mock.Mock(capabilities=lambda: {"update_ffl"})
+		with mock.patch.object(router, "_do_provider", return_value=provider):
+			router.update_order_ffl(do.name, new)
+		do.reload()
+		self.assertEqual((do.transfer_ffl_license, do.transfer_ffl_record), (new, new))
+		self.assertEqual([do.get(f"transfer_ffl_premise_{part}") for part in ("street", "city", "state", "zip")],
+			["100 Test Pkwy", "Springfield", "TX", "75024"])
+
+
 class TestPlaceOrderWorker(_Base):
 	def test_place_writes_ack_and_sets_placed(self):
 		do = self._do([{"sku": "DC-ACC", "item_code": "DC-ACC", "wish_qty": 2,

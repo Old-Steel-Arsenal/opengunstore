@@ -508,6 +508,7 @@ def update_order_ffl(do_name: str, ffl_license: str) -> dict:
 	    Distributor order/console roles (this gate is deliberately widened
 	    to the console role).
 	"""
+	from ffl_core.api.manual_order import _counter_ffl_block
 	from ffl_integrations.distributor import api
 
 	# The metabox drives the FDS-hold remedy, so the console role reaches
@@ -526,8 +527,11 @@ def update_order_ffl(do_name: str, ffl_license: str) -> dict:
 		frappe.throw(frappe._("This distributor does not support updating the order FFL."))
 
 	result = provider.update_order_ffl(do_name, ffl_license)
+	dealer = _counter_ffl_block(record)
 	do.transfer_ffl_license = ffl_license
 	do.transfer_ffl_record = record
+	for field in ("premise_street", "premise_city", "premise_state", "premise_zip"):
+		do.set(f"transfer_ffl_{field}", dealer[field])
 	do.save(ignore_permissions=True)
 	return {"name": do_name, "ffl": ffl_license, "result": result}
 
