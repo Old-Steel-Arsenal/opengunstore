@@ -210,3 +210,52 @@ class ARegisterSaveCannotMoveACustodyGunOffItsShelf(_CustodyTicketFixture):
 		doc = self._register_resave(self._start(self.CUSTODY_SERIAL))
 		fee = next(r for r in doc.items if r.item_code == TRANSFER_FEE_ITEM)
 		self.assertEqual(fee.warehouse, self.sellable)
+
+
+class AGunReceivedForSomebodyElse(_CustodyTicketFixture):
+	"""The type-ahead offers every gun in the shop. The one another customer is waiting for goes
+	to nobody else unless a manager puts it on the ticket."""
+
+	OWNER = "TCH Waiting Owner"
+
+	def setUp(self) -> None:
+		super().setUp()
+		if not frappe.db.exists("Customer", self.OWNER):
+			frappe.get_doc({"doctype": "Customer", "customer_name": self.OWNER,
+				"customer_type": "Individual"}).insert(ignore_permissions=True)
+		frappe.db.delete("FFL Acquisition", {"serial": self.CUSTODY_SERIAL})
+		self._received_for(self.OWNER)
+
+	def _received_for(self, customer) -> None:
+		from ffl_core.acquisition import record_firearm_acquisition
+		record_firearm_acquisition(item_code=self.ITEM, serial=self.CUSTODY_SERIAL, source_type="FFL Dealer",
+			source_name="Sending Dealer", source_ffl="1-99-888-01-2D-00001", cost=0, company=self.company,
+			transaction_type="FFL Transfer", transfer_for_customer=customer)
+
+	def _as_clerk(self):
+		return patch("ffl_integrations.fastbound.pos_4473.frappe.get_roles", return_value=["Sales User"])
+
+	def test_a_clerk_cannot_put_it_on_another_customers_ticket(self):
+		tickets = frappe.db.count("POS Invoice Item", {"serial_no": self.CUSTODY_SERIAL})
+		with self._as_clerk(), self.assertRaises(frappe.ValidationError) as ctx:
+			self._start(self.CUSTODY_SERIAL)
+		self.assertIn(self.OWNER, str(ctx.exception))
+		self.assertEqual(frappe.db.count("POS Invoice Item", {"serial_no": self.CUSTODY_SERIAL}), tickets)
+
+	def test_a_manager_can(self):
+		self.assertTrue(self._gun_row(self._start(self.CUSTODY_SERIAL), self.CUSTODY_SERIAL))
+
+	def test_its_own_customer_collects_it_with_a_clerk(self):
+		frappe.db.set_value("FFL Acquisition", {"serial": self.CUSTODY_SERIAL}, "transfer_for_customer", CUSTOMER)
+		with self._as_clerk():
+			self.assertTrue(self._gun_row(self._start(self.CUSTODY_SERIAL), self.CUSTODY_SERIAL))
+
+	def test_a_gun_that_left_and_came_back_is_judged_by_its_new_stay(self):
+		"""The customer it was received for the first time collected it; now it is somebody else's."""
+		frappe.get_doc({"doctype": "FFL Disposition", "disposition_date": frappe.utils.now_datetime(),
+			"disposition_type": "Retail Sale", "company": self.company, "customer": self.OWNER, "item": self.ITEM,
+			"serial": self.CUSTODY_SERIAL, "form_4473_status": "Completed", "nics_status": "Proceed",
+			"manual_override": 1, "override_reason": "collected"}).insert(ignore_permissions=True).submit()
+		self._received_for(CUSTOMER)
+		with self._as_clerk():
+			self.assertTrue(self._gun_row(self._start(self.CUSTODY_SERIAL), self.CUSTODY_SERIAL))

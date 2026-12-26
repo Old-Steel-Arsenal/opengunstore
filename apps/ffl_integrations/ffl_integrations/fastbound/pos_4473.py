@@ -13,6 +13,7 @@ import frappe
 from frappe import _
 from frappe.utils import flt
 
+from ffl_core.acquisition import _existing as open_acquisition
 from ffl_core.api.pending_4473 import stamp_4473_start
 from ffl_core.utils import commit, split_serials
 from ffl_core.compliance.disposition_lock import book_disposition_once
@@ -193,9 +194,12 @@ def start_4473_for_pos_invoice(
 	}
 
 
+def _is_manager() -> bool:
+	return bool(set(frappe.get_roles()) & {"Sales Manager", "System Manager"})
+
+
 def _check_manager_perm() -> None:
-	roles = set(frappe.get_roles())
-	if not (roles & {"Sales Manager", "System Manager"}):
+	if not _is_manager():
 		frappe.throw(
 			_("Overriding the 4473/NICS gate requires a manager (Sales Manager or "
 				"System Manager)."),
@@ -433,6 +437,18 @@ def attest_paper_4473(invoice_name: str) -> dict:
 	)
 
 
+def _refuse_another_customers_gun(serial: str, item_code: str, customer: str) -> None:
+	"""A gun received for one customer goes home with another only when a manager starts it."""
+	acquisition = open_acquisition(item_code, serial)
+	owner = acquisition and frappe.db.get_value("FFL Acquisition", acquisition, "transfer_for_customer")
+	if not owner or owner == customer or _is_manager():
+		return
+	frappe.throw(
+		_("{0} was received for {1}. Pick {1} as the customer, or ask a manager to start this transfer.").format(
+			serial, frappe.db.get_value("Customer", owner, "customer_name") or owner),
+		title=_("Another customer's gun"))
+
+
 @frappe.whitelist()
 def start_transfer_for_pos_invoice(
 	serials: list[str] | str,
@@ -466,7 +482,8 @@ def start_transfer_for_pos_invoice(
 	    The 4473 kickoff result from start_4473_for_pos_invoice.
 
 	Permissions:
-	    POS 4473 roles (_check_perm).
+	    POS 4473 roles (_check_perm). A gun received for another customer: Sales Manager /
+	    System Manager.
 	"""
 	_check_perm()
 
@@ -544,6 +561,7 @@ def start_transfer_for_pos_invoice(
 	for ser, item_code in serial_item.items():
 		if ser in existing_serials:
 			continue  # already a line on this invoice
+		_refuse_another_customers_gun(ser, item_code, doc.customer)
 		row = {
 			"item_code": item_code, "qty": 1, "rate": 0, "price_list_rate": 0,
 			"is_free_item": 1, "serial_no": ser,
