@@ -44,8 +44,6 @@ class MyTasksPage {
 	}
 
 	count(n) {
-		if (n) this.page.set_indicator(__('{0} open', [n]), 'orange');
-		else this.page.clear_indicator();
 		if (window.ffl && ffl.assignmentNotice && ffl.assignmentNotice.setCount) ffl.assignmentNotice.setCount(n);
 	}
 
@@ -60,17 +58,17 @@ class MyTasksPage {
 			const doc = r.reference_type && r.reference_name
 				? `<div><a class="mytk-doc" href="${esc(r.url || `/app/${frappe.router.slug(r.reference_type)}/${encodeURIComponent(r.reference_name)}`)}">${esc(__(r.reference_type))}: ${esc(r.title || r.reference_name)}</a></div>`
 				: '';
-			const seen = r.seen_on
-				? `<span class="text-muted">· ${esc(__('Seen {0}', [frappe.datetime.prettyDate(r.seen_on)]))}</span>`
-				: (r.asks ? `<span class="indicator-pill orange">${esc(__('Not seen'))}</span>` : '');
+			const when = [frappe.datetime.prettyDate(r.creation)];
+			if (r.seen_on) when.push(__('seen {0}', [frappe.datetime.prettyDate(r.seen_on)]));
 			return `<div class="mytk-row" data-name="${esc(r.name)}">
 				<div class="mytk-main">
-					<div><b>${esc(r.assigned_by)}</b> <span class="text-muted">${esc(frappe.datetime.prettyDate(r.creation))}</span>
-						${r.priority === 'High' ? `<span class="indicator-pill red">${esc(__('High'))}</span>` : ''} ${seen}</div>
+					<div><b>${esc(r.assigned_by)}</b> <span class="text-muted">${esc(when.join(', '))}</span>
+						${r.priority === 'High' ? frappe.ui.badge.html({ label: __('High'), theme: 'red' }) : ''}
+						${r.asks && !r.seen_on ? frappe.ui.badge.html({ label: __('Not seen'), theme: 'amber' }) : ''}</div>
 					${doc}
 					${r.description ? `<div class="mytk-desc">${esc(r.description)}</div>` : ''}
 				</div>
-				<button class="btn btn-primary btn-sm mytk-done">${esc(__('Done'))}</button>
+				<button class="btn btn-default btn-sm mytk-done">${esc(__('Done'))}</button>
 			</div>`;
 		}).join(''));
 	}
