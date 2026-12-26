@@ -19,14 +19,14 @@ You never build a product in WordPress or on the GunBroker site. You press a but
 | What you are listing | Open | One listing for |
 |---|---|---|
 | Ammunition, optics, parts, anything not a firearm | The Item | The model, with the quantity in stock |
-| A firearm Item with **Uniform Pricing** ticked | The Item | The model, with the number of free guns (web store only) |
+| A firearm Item with **Uniform Pricing** ticked | The Item | The model, with the number of free guns |
 | Any other firearm | The Serial No, one gun at a time | That one gun |
 
 Open an Item from **Items** under **Inventory** in the sidebar, and a gun from **Serial numbers**. Gun parts such as uppers, barrels and triggers are regular items: they list by model, carry no serial, and the web checkout does not ask for an FFL. A receiver or frame is a firearm. See [Models, serials and prices](items-and-serials.md).
 
 <figure markdown>
 ![The Serial No form](../screenshots/serial-no-form.webp){ .screenshot }
-<figcaption>Per-gun channel actions live on this form's toolbar, to the right of Sync with FastBound. The GunBroker group joins them once GunBroker is enabled.</figcaption>
+<figcaption>One gun is listed from this form's toolbar. The GunBroker menu shows once GunBroker is enabled.</figcaption>
 </figure>
 
 ## Put it on the web store
@@ -34,14 +34,16 @@ Open an Item from **Items** under **Inventory** in the sidebar, and a gun from *
 1. Open the Item or the Serial No.
 2. Click **Send to WooCommerce**.
 
-On a per-gun firearm Item, **Send to WooCommerce** sends every Active gun at once and reports how many went. The Serial No buttons show only for a per-gun firearm whose status is Active.
+On a per-gun firearm Item, **Send to WooCommerce** sends every Active gun at once and reports how many went. **Some guns were not sent** names each one left out and why. The Serial No buttons show only for a per-gun firearm whose status is Active.
 
 To take a record off the store:
 
-1. Click **Delist from WooCommerce**.
+1. Under **Actions**, click **Delist from WooCommerce**.
 2. Confirm.
 
 Delisting is not a deletion. The product stays in WordPress as a draft at stock 0, an orange **Delisted from WooCommerce** indicator shows on the form, and no automatic job puts it back. Only pressing **Send to WooCommerce** again does.
+
+Ticking **Disabled** on an Item also takes it off sale on the web store. It goes back when you untick it.
 
 After the first send, edits made in WordPress to the title, description, photos or categories are kept. A later content change in the POS reaches the store only when you press **Send to WooCommerce** again. Price and stock follow the POS by themselves.
 
@@ -50,14 +52,14 @@ After the first send, edits made in WordPress to the title, description, photos 
 A gun sold at the counter or on the web store keeps its product page. The page stays published at stock 0 with the store's sold marking, so the address keeps working in searches. A counter sale takes the gun off sale on the website right away.
 
 - A gun removed for any reason other than a sale is set to draft instead.
-- A gun somebody already took off the store by hand stays down.
 - A gun that comes back, through a return or an undone disposition, goes back on sale at the next update.
+- A gun somebody took off the store by hand stays down until you press **Send to WooCommerce**.
 
 ## Put a gun on GunBroker
 
 1. Open the gun's Serial No. A consigned gun needs its **Consignor** set first.
-2. In the **GunBroker** button group, click **Send to GunBroker**.
-3. Check each field in the dialog (see the table). The store's figures are filled in.
+2. In the **GunBroker** menu, click **Send to GunBroker**.
+3. Check each field in the dialog. The store's figures are filled in.
 4. Click **Send**.
 
 On success you see the GunBroker item number. If the gun is already listed, the message links the existing listing instead of making a second one.
@@ -65,16 +67,12 @@ On success you see the GunBroker item number. If the gun is already listed, the 
 | Field | What to enter |
 |---|---|
 | **Title** | Leave it to follow the item name (75 characters). A change is kept for this gun. |
-| **Listing type** | Fixed Price or Auction. |
 | **Category** | A change is saved on the Item's **GunBroker Category ID** and moves every gun of that model. |
 | **Fixed price** | Leave it to follow the POS sell price. A change is kept for this gun. |
 | **Starting bid** | Auction only. Starts at the sell price. |
-| **Reserve (optional)** | GunBroker charges for one, and refuses it on a 1-day or 3-day auction. |
-| **Buy Now (optional)** | At least the starting bid and the reserve. |
-| **Auction length (days)** | 1, 3, 5, 7, 10 or 14. |
-| **If it does not sell** | Relist until sold, or Do not relist. |
 | **Free shipping (seller pays)** | Ticked, the buyer pays nothing and the shipping box goes away. |
 | **Shipping cost (buyer pays)** | Required unless shipping is free. A change is kept for this gun. |
+| **Paid promotion** | GunBroker charges for each box, every time the gun is listed. |
 
 <figure markdown>
 ![The Send to GunBroker dialog](../screenshots/dialog-send-to-gunbroker.webp){ .screenshot }
@@ -85,13 +83,16 @@ On success you see the GunBroker item number. If the gun is already listed, the 
 
 The listing takes the Item's UPC and **MPN**. GunBroker fills Manufacturer, Model and Caliber from its own catalog by UPC.
 
+**State Restrictions** on the Item are the states a listing is not offered in, for single guns and models alike. When GunBroker Settings uses the account's own excluded states, this list replaces them, so enter every state.
+
 A send that comes back "Listed, with notes" is live. Each note says what to fix on GunBroker by hand:
 
 | Note | What to do |
 |---|---|
 | No UPC, so GunBroker could not fill Manufacturer, Model and Caliber | Click **open the listing** in the note, then Edit and add them on GunBroker. |
 | The title was shortened to GunBroker's 75-character limit | Check the title reads well, or set a shorter one. |
-| Some photos were left off — the listing hit the per-listing picture limit | Put the best photos first in the gallery. |
+| Some photos were left off: the listing is at GunBroker's photo limit | Put the best photos first in the gallery. |
+| This Item's State Restrictions replaced the excluded states of your GunBroker account | Compare the two lists. Add what is missing to **State Restrictions** and list again. |
 
 Other notes are on [Web store and GunBroker setup](../admin/online-channels.md).
 
@@ -124,23 +125,23 @@ The first bid promises the gun to the high bidder. **GunBroker Bid Lock** is tic
 
 ## List a model on GunBroker
 
-Ammunition, optics and parts list as one fixed-price listing with the quantity in stock. Firearms are refused here, uniform-priced ones included.
+Ammunition, optics, parts and firearms with **Uniform Pricing** list as one fixed-price listing with the quantity that is free to sell.
 
 1. Open the Item.
-2. Click **Send to GunBroker**.
-3. Enter the shipping rate and send.
+2. In the **GunBroker** menu, click **Send to GunBroker**.
+3. Check the **Shipping cost (buyer pays)** and click **Send**.
 
 **Reprice on GunBroker**, **GunBroker Status** and **End GunBroker Listing** work on the Item as on a gun. **Sync GunBroker Quantity** repairs a count that has drifted.
 
-Every counter or web sale updates the quantity, selling out ends the listing, and new stock relists it. A listing a person ended by hand never comes back on its own. **State Restrictions** on the Item become the listing's excluded states.
+Every counter or web sale updates the quantity, selling out ends the listing, and new stock relists it. A listing a person ended by hand never comes back on its own.
 
 ## Troubleshooting
 
 | You see | Fix |
 |---|---|
-| Not sent to WooCommerce: no sell price is set | Set the price, then send it again. |
-| Not sent to WooCommerce: this Item uses Uniform Pricing | List it from the Item form instead. |
-| Not sent to WooCommerce: this product was taken off the store by hand | Open the Serial No and press **Send to WooCommerce** there. |
+| WooCommerce did not answer. Wait a minute, then try again. | Send it again. The product is not made twice. |
+| Not sent to WooCommerce: this Item is disabled | Untick **Disabled** on the Item, then send it again. |
+| Not sent to WooCommerce: this gun was taken off the store by hand | Open the Serial No and press **Send to WooCommerce** there. |
 | This gun has no GunBroker shipping cost of its own … | Type a shipping cost, or tick free shipping. |
 | The GunBroker buttons are missing | Guns list from the Serial No, models from the Item. Or GunBroker is switched off. |
 

@@ -49,7 +49,7 @@ Gun parts are not firearms: no serial, and no FFL at web checkout. New and used 
 | Sale prices | **Sale Price** on the Item, for every unit | **Sale Price** on each gun; the Item's is ignored |
 | At the register | The serial is picked for you | The cashier picks the gun; the line reprices |
 | Web store | One product for the model, stock = free guns | One product per gun, SKU `ITEM::SERIAL` |
-| GunBroker | Cannot be listed | Listed one gun at a time |
+| GunBroker | One fixed-price listing for the model | Listed one gun at a time |
 
 The register, the web store and GunBroker all read the price the same way, so they never disagree about what a gun costs.
 
