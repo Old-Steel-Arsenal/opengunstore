@@ -64,8 +64,8 @@ The **Consignment Payable** account, created for the company and separate from o
 
 | Report | Filters | Owed |
 |---|---|---|
-| **General Ledger** | Account `Consignment Payable`, a date range, Group By `Group by Party` or one Party | Closing balance |
-| **Accounts Payable** or **Accounts Payable Summary** | Payable Account the Consignment Payable account, Party Type `Supplier` | **Outstanding** per consignor |
+| **General Ledger** | Account `Consignment Payable`, a date range, **Categorize by** `Categorize by Party` or one Party | Closing balance |
+| **Accounts Payable** or **Accounts Payable Summary** | Payable Account the Consignment Payable account, Party Type `Supplier` | **Outstanding Amount** per consignor |
 
 Always use the account filter. A consignor whose name is also a Supplier you buy from would otherwise mix balances.
 
@@ -75,9 +75,9 @@ You need **Accounts User** or **Accounts Manager**.
 
 1. Create a new **Payment Entry**.
 2. Set **Payment Type** to `Pay`, **Party Type** to `Supplier` and **Party** to the consignor.
-3. Set **Paid From** to the cash or bank account the money comes from.
-4. Set **Paid To** to **Consignment Payable**. The system proposes the ordinary payables account, and with that nothing is found to allocate against.
-5. Click **Get Outstanding Invoices**, or add rows under References. The consignor's consignment Journal Entries appear as `Journal Entry` references.
+3. Set **Account Paid From** to the cash or bank account the money comes from.
+4. Set **Account Paid To** to **Consignment Payable**. The system proposes the ordinary payables account, and with that nothing is found to allocate against.
+5. Click **Get Outstanding Invoices**, or add rows under **Payment References**. The consignor's consignment Journal Entries appear as `Journal Entry` references.
 6. Allocate the amount paid.
 7. Save and submit. The balance drops at once in both reports.
 
