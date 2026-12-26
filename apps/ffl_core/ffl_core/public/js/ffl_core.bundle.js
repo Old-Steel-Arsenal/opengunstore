@@ -3640,6 +3640,15 @@ frappe.provide('frappe.ui.form');
 				return { skip: false, ok: false };
 			}
 			if (remaining <= pc.TOLERANCE) return { skip: false, ok: true };
+			// Typed for an earlier, larger total: the card would pay out change from the drawer.
+			if (ffl.balanceDue({ ...frm.doc, paid_amount: targetNow }) < -pc.TOLERANCE) {
+				frappe.msgprint({
+					title: __('Card amount too high'), indicator: 'red',
+					message: __('The card amount is {0} and the order total is {1}. Lower the card amount, then press Complete Order again.',
+						[format_currency(targetNow), format_currency(flt(frm.doc.rounded_total) || flt(frm.doc.grand_total))]),
+				});
+				return { skip: false, ok: false };
+			}
 			if (saveOffer === undefined) saveOffer = await window.ffl.cardOnFile.offer(frm.doc.customer);
 			const req = await promptChargeAmount(frm, remaining, saveOffer);
 			if (!req) return { skip: false, ok: false };   // cashier backed out

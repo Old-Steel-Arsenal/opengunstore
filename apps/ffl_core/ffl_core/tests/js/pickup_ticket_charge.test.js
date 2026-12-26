@@ -92,6 +92,7 @@ function harness(doc, opts = {}) {
 			referenceShortfalls: kernel.referenceShortfalls,
 			referenceFix: kernel.referenceFix,
 			saveDraft: kernel.saveDraft,
+			balanceDue: kernel.balanceDue,
 			// ffl.switches (fflIntegrationSwitches, earlier in the bundle) with every key absent from boot.
 			switches: {
 				cardMop: () => 'Credit Card', cardProcessorLabel: () => 'card processor', cardProcessorEnabled: () => true,
