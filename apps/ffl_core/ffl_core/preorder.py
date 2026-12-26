@@ -720,7 +720,7 @@ def assign_serial(sales_order: str, row: str, serial: str) -> dict:
 @frappe.whitelist(methods=["POST"])
 def open_pickup(sales_order: str) -> dict:
 	"""Hand an arrived pre-order over: the draft register ticket with its goods at the order's
-	prices, taxed as any sale today, and what is held coming off them (:func:`fit_release`). The
+	prices, taxed as any sale today unless it was sold tax-exempt, and what is held coming off them (:func:`fit_release`). The
 	register takes the rest and the gun's 4473; the ticket's submit hands the order over.
 
 	Args:
@@ -776,8 +776,38 @@ def open_pickup(sales_order: str) -> dict:
 
 
 def fit_release(doc, method=None) -> None:
-	"""POS Invoice before_validate, last: the hand-over's release line follows the ticket (:func:`deposits.fit_release`)."""
+	"""POS Invoice before_validate, last: a hand-over keeps its order's tax exemption, and its release line
+	follows the ticket (:func:`deposits.fit_release`)."""
+	_keep_exemption(doc)
 	deposits.fit_release(PREORDER, doc)
+
+
+def sold_exempt(name: str) -> bool:
+	"""Whether the pre-order was taken tax-exempt: a store that taxes its orders took this one without.
+	The order says so, not the customer's record: that can have changed since."""
+	from ffl_core.compliance.interstate_tax import _default_template
+
+	order = frappe.db.get_value(DOCTYPE, name, ["company", "taxes_and_charges"], as_dict=True)
+	return bool(order and not order.taxes_and_charges and _default_template(order.company)
+		and not frappe.db.exists("Sales Taxes and Charges", {"parenttype": DOCTYPE, "parent": name}))
+
+
+def _keep_exemption(doc) -> None:
+	"""A pre-order taken tax-exempt is handed over without tax: the buyer paid it in full. On every save,
+	because the register reads the POS Profile's tax back in when it opens the ticket. The exemption is
+	the order's alone, so the ticket carries nothing else."""
+	from ffl_core.compliance.customer_tax_exempt import clear_tax_keep_freight
+
+	name = doc.get(LINK_FIELD)
+	if not is_handover(doc) or not sold_exempt(name):
+		return
+	ordered = _wanted(frappe.get_all("Sales Order Item", filters={"parent": name}, fields=["item_code", "qty"]))
+	extra = [code for code, qty in _wanted(r for r in doc.items if r.item_code and r.item_code not in locked_items()).items()
+		if qty > ordered.get(code, 0)]
+	if extra:
+		frappe.throw(_("{0} was sold tax-exempt, and {1} is not on it. Ring it as a separate sale.").format(name, ", ".join(
+			escape_html(frappe.db.get_value("Item", c, "item_name") or c) for c in extra)), title=_("Not on the order"))
+	clear_tax_keep_freight(doc)
 
 
 def hand_over(name: str, invoice: str) -> None:

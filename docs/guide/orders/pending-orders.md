@@ -25,7 +25,7 @@ Open it from **Orders** under **Sales** in the sidebar. The page is titled **Pen
 | GunBroker order | A sale won on GunBroker | "GunBroker #…" |
 | Pre-order | A **Pre-order** line on Create Order | The order number, then "Pre-order" |
 
-What a card can do depends on which kind it is. See [Web orders](web-orders.md) and [GunBroker orders](gunbroker-orders.md) for those two. A pre-order's money is taken and paid back at the register. A row leaves the queue once nothing is left to book out, collect or ship, and no distributor leg is still open.
+What a card can do depends on which kind it is. See [Web orders](web-orders.md) and [GunBroker orders](gunbroker-orders.md) for those two. A pre-order's money is taken and paid back at the register. One taken from a tax-exempt buyer is handed over without tax, even if the exemption has ended since, and nothing else can go on that ticket. A row leaves the queue once nothing is left to book out, collect or ship, and no distributor leg is still open.
 
 ## Find a row
 

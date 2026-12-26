@@ -353,6 +353,72 @@ class HandOver(_Handover):
 			preorder.open_pickup(so)
 
 
+class SoldTaxExempt(_Handover):
+	"""A pre-order taken from a tax-exempt buyer is handed over without tax: they paid it in full."""
+
+	def _exempt_order(self) -> str:
+		frappe.db.set_value("Customer", self.cust, "is_tax_exempt", 1)
+		self.addCleanup(frappe.db.set_value, "Customer", self.cust, "is_tax_exempt", 0)
+		so = self._preorder()
+		self.assertEqual(flt(frappe.db.get_value("Sales Order", so, "grand_total")), 1000)
+		return so
+
+	def test_paid_in_full_it_owes_nothing_and_books_no_tax(self):
+		so = self._exempt_order()
+		_merge(_checkout(self._payment(so, 1000), mode=CARD).name)
+		serial = self._arrive_gun()
+		ticket = frappe.get_doc("POS Invoice", preorder.open_pickup(so)["pos_invoice"])
+		self.assertEqual((flt(ticket.total_taxes_and_charges), flt(ticket.grand_total)), (0, 0))
+		# The register reads the POS Profile's tax back in when it opens the ticket.
+		ticket.set_missing_values()
+		ticket.taxes_and_charges = frappe.db.get_value("POS Profile", self.profile, "taxes_and_charges") or \
+			frappe.db.get_value("Sales Taxes and Charges Template", {"company": COMPANY, "is_default": 1})
+		ticket.append_taxes_from_master("Sales Taxes and Charges Template")
+		self.assertTrue(ticket.taxes)
+		ticket.save()
+		self.assertEqual((ticket.taxes, flt(ticket.grand_total)), ([], 0))
+		_cover(ticket.name, serial)
+		pos = _checkout(ticket.name, mode="Cash")
+		self.assertEqual((flt(pos.grand_total), flt(pos.paid_amount), preorder.held(so)), (0, 0, 0))
+		folded = _accounts_by_type(_gl(_merge(pos.name)))
+		self.assertEqual({k: folded.get(k) for k in (self.deposits, "income", "tax")},
+			{self.deposits: 1000, "income": -1000, "tax": None})
+
+	def test_it_follows_the_order_not_the_customer_today(self):
+		so = self._exempt_order()
+		taxed = self._preorder(available=4)   # exempt too; the exemption has run out by the pickup
+		frappe.db.set_value("Customer", self.cust, "is_tax_exempt", 0)
+		later = self._preorder(available=3)
+		for _n in range(3):
+			self._arrive_gun()
+		due = [flt(frappe.db.get_value("POS Invoice", preorder.open_pickup(o)["pos_invoice"], "grand_total"))
+			for o in (so, taxed, later)]
+		self.assertEqual(due, [1000, 1000, 1082.5])
+		# And an order taxed when it was placed stays taxed for a buyer who became exempt since.
+		frappe.db.set_value("Customer", self.cust, "is_tax_exempt", 1)
+		ticket = frappe.get_doc("POS Invoice", preorder.open_pickup(later)["pos_invoice"])
+		ticket.save()
+		self.assertEqual(flt(ticket.grand_total), 1082.5)
+
+	def test_nothing_else_goes_on_the_ticket(self):
+		so = self._exempt_order()
+		self._arrive_gun()
+		_units_in(self.acc, 5)
+		ticket = frappe.get_doc("POS Invoice", preorder.open_pickup(so)["pos_invoice"])
+		ticket.append("items", {"item_code": self.acc, "qty": 1, "rate": 50, "price_list_rate": 50, "warehouse": SHELF})
+		with self.assertRaisesRegex(frappe.ValidationError, "separate sale"):
+			ticket.save()
+
+	def test_a_store_that_taxes_no_order_still_taxes_at_the_register(self):
+		"""No tax on the order says nothing there."""
+		with patch("ffl_core.compliance.interstate_tax._default_template", return_value=None):
+			so = self._preorder()
+			self.assertEqual(flt(frappe.db.get_value("Sales Order", so, "grand_total")), 1000)
+			self._arrive_gun()
+			ticket = preorder.open_pickup(so)["pos_invoice"]
+		self.assertEqual(flt(frappe.db.get_value("POS Invoice", ticket, "grand_total")), 1082.5)
+
+
 class TaxAtHandOver(_Handover):
 	"""AC6: the tax is the hand-over day's. A dearer rate is paid at the pickup; a cheaper one leaves
 	money held, refunded after."""

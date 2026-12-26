@@ -42,7 +42,7 @@ way it was paid. The register checks the returns out.
 
 **Returns:** {"cancelled": True, "refunds": [{"pos_invoice", "amount"}]}.
 
-<sub>`apps/ffl_core/ffl_core/preorder.py:810`</sub>
+<sub>`apps/ffl_core/ffl_core/preorder.py:840`</sub>
 
 ## `create_preorder`
 
@@ -80,7 +80,7 @@ pay back (``blocked``).
 
 **Returns:** [{"source": "preorder", "sales_order", "customer", "customer_name", "posting_date", "grand_total", "held", "outstanding_amount", "paid", "cancelled", "handed_over", "ready", "eta", "items": [{"row", "item_code", "item_name", "qty", "serial", "reserved", "kind", "ready"}], "drafts": {"payment", "pickup", "refunds": [...]}, "stage", "blocked_reason", "age_days", "overdue"}].
 
-<sub>`apps/ffl_core/ffl_core/preorder.py:883`</sub>
+<sub>`apps/ffl_core/ffl_core/preorder.py:913`</sub>
 
 ## `open_payment`
 
@@ -109,7 +109,7 @@ tender). One open payment draft per order: a second call returns the one already
 
 Hand an arrived pre-order over: the draft register ticket with its goods at the order's
 
-prices, taxed as any sale today, and what is held coming off them (:func:`fit_release`). The
+prices, taxed as any sale today unless it was sold tax-exempt, and what is held coming off them (:func:`fit_release`). The
 register takes the rest and the gun's 4473; the ticket's submit hands the order over.
 
 | arg | type | required | default | description |
@@ -155,7 +155,7 @@ for less than was paid — the open ones, or new ones for every payment not retu
 
 **Returns:** {"refunds": [{"pos_invoice", "amount"}]}.
 
-<sub>`apps/ffl_core/ffl_core/preorder.py:842`</sub>
+<sub>`apps/ffl_core/ffl_core/preorder.py:872`</sub>
 
 ## `serial_choices`
 

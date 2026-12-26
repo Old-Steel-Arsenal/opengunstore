@@ -24315,7 +24315,7 @@
           "ffl_core"
         ],
         "summary": "Cancel a pre-order and pay back everything held for it: the order is cancelled, its",
-        "description": "quantities go back on the items, and each payment gets a draft return for its full amount, the\nway it was paid. The register checks the returns out.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/preorder.py:810`",
+        "description": "quantities go back on the items, and each payment gets a draft return for its full amount, the\nway it was paid. The register checks the returns out.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/preorder.py:840`",
         "operationId": "ffl_core.preorder.cancel_preorder",
         "responses": {
           "200": {
@@ -24415,7 +24415,7 @@
           "ffl_core"
         ],
         "summary": "Pre-orders for the Pending Order page: open ones waiting for their goods (stage ``waiting``) or",
-        "description": "with everything here (``ready_pickup``), and cancelled or handed-over ones still holding money to\npay back (``blocked``).\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/preorder.py:883`",
+        "description": "with everything here (``ready_pickup``), and cancelled or handed-over ones still holding money to\npay back (``blocked``).\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/preorder.py:913`",
         "operationId": "ffl_core.preorder.list_preorders",
         "responses": {
           "200": {
@@ -24516,7 +24516,7 @@
           "ffl_core"
         ],
         "summary": "Hand an arrived pre-order over: the draft register ticket with its goods at the order's",
-        "description": "prices, taxed as any sale today, and what is held coming off them (:func:`fit_release`). The\nregister takes the rest and the gun's 4473; the ticket's submit hands the order over.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/preorder.py:721`",
+        "description": "prices, taxed as any sale today unless it was sold tax-exempt, and what is held coming off them (:func:`fit_release`). The\nregister takes the rest and the gun's 4473; the ticket's submit hands the order over.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/preorder.py:721`",
         "operationId": "ffl_core.preorder.open_pickup",
         "responses": {
           "200": {
@@ -24619,7 +24619,7 @@
           "ffl_core"
         ],
         "summary": "The draft returns paying back what a pre-order still holds once it is cancelled, or handed over",
-        "description": "for less than was paid — the open ones, or new ones for every payment not returned yet.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/preorder.py:842`",
+        "description": "for less than was paid — the open ones, or new ones for every payment not returned yet.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/preorder.py:872`",
         "operationId": "ffl_core.preorder.refund_preorder",
         "responses": {
           "200": {
