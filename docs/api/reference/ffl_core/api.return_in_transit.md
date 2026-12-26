@@ -25,7 +25,7 @@ Show the credit note and refund payment Resolve Refund would book, without booki
 
 **Permissions:** Managers only.
 
-<sub>`apps/ffl_core/ffl_core/api/return_in_transit.py:318`</sub>
+<sub>`apps/ffl_core/ffl_core/api/return_in_transit.py:316`</sub>
 
 ## `reship_returned_unit`
 
@@ -45,7 +45,7 @@ Book a replacement disposition for one returned marketplace serial.
 
 **Permissions:** Managers only.
 
-<sub>`apps/ffl_core/ffl_core/api/return_in_transit.py:173`</sub>
+<sub>`apps/ffl_core/ffl_core/api/return_in_transit.py:171`</sub>
 
 ## `resolve_returned_unit_refund`
 
@@ -78,7 +78,7 @@ credit note already submitted by hand is checked and used instead.
 
 **Permissions:** Managers only.
 
-<sub>`apps/ffl_core/ffl_core/api/return_in_transit.py:235`</sub>
+<sub>`apps/ffl_core/ffl_core/api/return_in_transit.py:233`</sub>
 
 ## `return_in_transit`
 
@@ -103,4 +103,4 @@ Material Issue, with remarks naming both. The issue itself stays submitted.
 
 **Permissions:** Managers only.
 
-<sub>`apps/ffl_core/ffl_core/api/return_in_transit.py:91`</sub>
+<sub>`apps/ffl_core/ffl_core/api/return_in_transit.py:90`</sub>

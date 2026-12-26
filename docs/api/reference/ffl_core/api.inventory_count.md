@@ -20,7 +20,7 @@ For a wrong start or an abandoned walk-through. The scans are kept for the recor
 
 **Returns:** {ok}.
 
-<sub>`apps/ffl_core/ffl_core/api/inventory_count.py:217`</sub>
+<sub>`apps/ffl_core/ffl_core/api/inventory_count.py:218`</sub>
 
 ## `create_count`
 
@@ -44,7 +44,7 @@ the scope never shows up as a difference.
 
 **Returns:** {name, company, warehouses: [name], item_groups: [name]}.
 
-<sub>`apps/ffl_core/ffl_core/api/inventory_count.py:138`</sub>
+<sub>`apps/ffl_core/ffl_core/api/inventory_count.py:139`</sub>
 
 ## `finalize`
 
@@ -82,7 +82,7 @@ The most recent counts, newest first, with how many entries each holds.
 
 **Returns:** [{name, status, company, creation, owner, finalized_at, stock_reconciliation, entries, warehouses: [name], item_groups: [name]}].
 
-<sub>`apps/ffl_core/ffl_core/api/inventory_count.py:185`</sub>
+<sub>`apps/ffl_core/ffl_core/api/inventory_count.py:186`</sub>
 
 ## `get_item_row`
 
@@ -118,7 +118,7 @@ What the New Count dialog can offer: the company and its countable warehouses.
 
 **Returns:** {company, warehouses: [name], default_warehouse}.
 
-<sub>`apps/ffl_core/ffl_core/api/inventory_count.py:116`</sub>
+<sub>`apps/ffl_core/ffl_core/api/inventory_count.py:117`</sub>
 
 ## `get_state`
 
@@ -158,7 +158,7 @@ barcode so it shows in the report.
 
 **Returns:** {result: serial|already|item|unknown|error, message, serial, item_code, item_name, warehouse, expected, counted, entry (the row to undo), warning}. ``result`` error means nothing was saved (the message says why).
 
-<sub>`apps/ffl_core/ffl_core/api/inventory_count.py:393`</sub>
+<sub>`apps/ffl_core/ffl_core/api/inventory_count.py:394`</sub>
 
 ## `set_qty`
 
@@ -180,7 +180,7 @@ devices at the same moment are not overwritten.
 
 **Returns:** {ok, counted, entry, last_entry, last_delta}; entry is null (and nothing changes) when the item was already counted at this quantity.
 
-<sub>`apps/ffl_core/ffl_core/api/inventory_count.py:435`</sub>
+<sub>`apps/ffl_core/ffl_core/api/inventory_count.py:436`</sub>
 
 ## `toggle_serial`
 
@@ -198,7 +198,7 @@ Tick or untick a gun by hand, for a gun whose label will not scan.
 
 **Returns:** {ok, found, entry}.
 
-<sub>`apps/ffl_core/ffl_core/api/inventory_count.py:487`</sub>
+<sub>`apps/ffl_core/ffl_core/api/inventory_count.py:488`</sub>
 
 ## `undo`
 
@@ -214,7 +214,7 @@ Remove one scan or typed entry from an open count.
 
 **Returns:** {ok, kind, serial_no, code, item_code, warehouse, counted, last_entry, last_delta}: what the removal leaves behind (for a quantity entry, the item's new counted total and its newest remaining entry). Only the person who made the entry, or a Stock Manager, may remove it.
 
-<sub>`apps/ffl_core/ffl_core/api/inventory_count.py:520`</sub>
+<sub>`apps/ffl_core/ffl_core/api/inventory_count.py:521`</sub>
 
 ## `variance`
 

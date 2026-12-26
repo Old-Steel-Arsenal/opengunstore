@@ -58,7 +58,7 @@ be cancelled or deleted stops it: nothing is changed.
 
 **Permissions:** System Manager only (destructive).
 
-<sub>`apps/ffl_core/ffl_core/api/item_admin.py:610`</sub>
+<sub>`apps/ffl_core/ffl_core/api/item_admin.py:607`</sub>
 
 ## `get_item_stock`
 
@@ -78,7 +78,7 @@ show a stock badge without forcing the user to open Stock Balance.
 
 **Returns:** {item_code: total_actual_qty} — every requested code is present.
 
-<sub>`apps/ffl_core/ffl_core/api/item_admin.py:435`</sub>
+<sub>`apps/ffl_core/ffl_core/api/item_admin.py:432`</sub>
 
 ## `preview_delete`
 
@@ -96,7 +96,7 @@ Preview a force_delete: per-doctype counts of rows that would be touched.
 
 **Permissions:** System Manager.
 
-<sub>`apps/ffl_core/ffl_core/api/item_admin.py:523`</sub>
+<sub>`apps/ffl_core/ffl_core/api/item_admin.py:520`</sub>
 
 ## `recompute_all_item_actual_qty`
 
@@ -117,7 +117,7 @@ Two statements:
 
 **Permissions:** System Manager.
 
-<sub>`apps/ffl_core/ffl_core/api/item_admin.py:394`</sub>
+<sub>`apps/ffl_core/ffl_core/api/item_admin.py:391`</sub>
 
 ## `set_stock`
 
@@ -151,4 +151,4 @@ plus those units; once the close posts them the Bin reads the entered figure.
 
 **Permissions:** Stock Manager / System Manager.
 
-<sub>`apps/ffl_core/ffl_core/api/item_admin.py:205`</sub>
+<sub>`apps/ffl_core/ffl_core/api/item_admin.py:203`</sub>

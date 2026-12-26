@@ -181,7 +181,7 @@ waiting, and the default four attempts with back-off can hold the desk for
 
 **Permissions:** Inventory roles (same gate as :func:`reconcile_record_to_fastbound`).
 
-<sub>`apps/ffl_integrations/ffl_integrations/fastbound/reconcile.py:587`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/fastbound/reconcile.py:582`</sub>
 
 ## `scan_in_stock_fb_diffs`
 

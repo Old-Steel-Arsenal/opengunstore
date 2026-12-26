@@ -22,7 +22,7 @@ that owe nothing here any more.
 
 **Permissions:** Counter roles (same as the other web-order accounting actions).
 
-<sub>`apps/ffl_woo_sync/ffl_woo_sync/woocommerce/order_audit.py:546`</sub>
+<sub>`apps/ffl_woo_sync/ffl_woo_sync/woocommerce/order_audit.py:544`</sub>
 
 ## `shipped_undisposed_orders`
 
@@ -40,7 +40,7 @@ FastBound, then dispose the order in POS.
 
 **Returns:** ``[{"name", "woo_order_id", "customer_name", "modified"}, ...]``, oldest first; empty when nothing is outstanding.
 
-<sub>`apps/ffl_woo_sync/ffl_woo_sync/woocommerce/order_audit.py:522`</sub>
+<sub>`apps/ffl_woo_sync/ffl_woo_sync/woocommerce/order_audit.py:520`</sub>
 
 ## `web_stock_legs_outstanding`
 
@@ -77,4 +77,4 @@ Delivery Note, expect report cost to exceed GL COGS by the returned amount.
 
 **Permissions:** Counter roles (same as the other web-order accounting actions).
 
-<sub>`apps/ffl_woo_sync/ffl_woo_sync/woocommerce/order_audit.py:481`</sub>
+<sub>`apps/ffl_woo_sync/ffl_woo_sync/woocommerce/order_audit.py:479`</sub>

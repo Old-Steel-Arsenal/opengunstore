@@ -24,7 +24,7 @@ but does NOT submit anything.
 
 **Permissions:** Receive roles.
 
-<sub>`apps/ffl_integrations/ffl_integrations/distributor/receive_bridge.py:474`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/distributor/receive_bridge.py:469`</sub>
 
 ## `list_incoming`
 
@@ -48,7 +48,7 @@ Restock also lists the outside-POS store invoices (a parcel ordered off-system:
 
 **Permissions:** Receive roles.
 
-<sub>`apps/ffl_integrations/ffl_integrations/distributor/receive_bridge.py:403`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/distributor/receive_bridge.py:398`</sub>
 
 ## `match_incoming`
 
@@ -74,7 +74,7 @@ claims a parcel.
 
 **Permissions:** Receive roles.
 
-<sub>`apps/ffl_integrations/ffl_integrations/distributor/receive_bridge.py:360`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/distributor/receive_bridge.py:355`</sub>
 
 ## `receive_from_do`
 
@@ -100,7 +100,7 @@ DO→acquisition link.
 
 **Permissions:** Receive roles.
 
-<sub>`apps/ffl_integrations/ffl_integrations/distributor/receive_bridge.py:497`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/distributor/receive_bridge.py:492`</sub>
 
 ## `receive_invoice_lines`
 
@@ -133,7 +133,7 @@ looks like the parcel of an open POS order.
 
 **Permissions:** Receive roles.
 
-<sub>`apps/ffl_integrations/ffl_integrations/distributor/receive_bridge.py:947`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/distributor/receive_bridge.py:941`</sub>
 
 ## `receive_lines`
 
@@ -163,7 +163,7 @@ the page. Over-receiving a line (more than ``outstanding_qty``) is refused.
 
 **Permissions:** Receive roles.
 
-<sub>`apps/ffl_integrations/ffl_integrations/distributor/receive_bridge.py:579`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/distributor/receive_bridge.py:574`</sub>
 
 ## `stage_invoice`
 
@@ -186,4 +186,4 @@ firearm — the serials the distributor sent that are not in the books yet.
 
 **Permissions:** Receive roles.
 
-<sub>`apps/ffl_integrations/ffl_integrations/distributor/receive_bridge.py:879`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/distributor/receive_bridge.py:873`</sub>

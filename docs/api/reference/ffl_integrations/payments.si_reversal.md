@@ -18,7 +18,7 @@ The card charges on a Sales Invoice that a manager can void or refund, for the f
 
 **Returns:** {charges: [{name, amount, refunded_amount, left, overpaid, status, unique_reference, card_summary, locked, lock, can_void}], membership, return_blocked}. overpaid: what the charge took beyond the invoice's balance and is still the customer's credit (all that is left of it on a cancelled invoice).
 
-<sub>`apps/ffl_integrations/ffl_integrations/payments/si_reversal.py:639`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/payments/si_reversal.py:643`</sub>
 
 ## `refund_sales_invoice_charge`
 
@@ -43,7 +43,7 @@ Collect again: a Journal Entry puts the amount back on the invoice to be collect
 
 **Returns:** {ok, amount, gateway_reference, entry_type, entry, credit_note, outstanding}. entry_type and entry are None for a Collect again of a charge that was never booked.
 
-<sub>`apps/ffl_integrations/ffl_integrations/payments/si_reversal.py:475`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/payments/si_reversal.py:478`</sub>
 
 ## `resolve_card_reversal`
 
@@ -62,7 +62,7 @@ Settle a void or refund the card processor never confirmed, after looking in its
 
 **Returns:** {ok, booked, ...the booking when booked}.
 
-<sub>`apps/ffl_integrations/ffl_integrations/payments/si_reversal.py:596`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/payments/si_reversal.py:600`</sub>
 
 ## `void_sales_invoice_charge`
 
@@ -85,4 +85,4 @@ are refunded instead (type Return).
 
 **Returns:** {ok, status, entry_type, entry, outstanding}. entry_type and entry are None when the charge was never booked: the invoice still owed it.
 
-<sub>`apps/ffl_integrations/ffl_integrations/payments/si_reversal.py:440`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/payments/si_reversal.py:442`</sub>

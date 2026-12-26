@@ -16,4 +16,4 @@ Settings toolbar: catalog service + orders/invoices authentication.
 
 **Permissions:** System Manager.
 
-<sub>`apps/ffl_integrations/ffl_integrations/ffl_integrations/doctype/sports_south_settings/sports_south_settings.py:25`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/ffl_integrations/doctype/sports_south_settings/sports_south_settings.py:26`</sub>

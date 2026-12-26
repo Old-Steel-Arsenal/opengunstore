@@ -27,7 +27,7 @@ that the house has already agreed and skips the alert.
 
 **Permissions:** Distributor order/console roles.
 
-<sub>`apps/ffl_integrations/ffl_integrations/distributor/api.py:1183`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/distributor/api.py:1182`</sub>
 
 ## `catalog_by_upc`
 
@@ -48,7 +48,7 @@ from the catalog instead of typed.
 
 **Permissions:** Open read for any signed-in desk user (same as `search`).
 
-<sub>`apps/ffl_integrations/ffl_integrations/distributor/api.py:224`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/distributor/api.py:223`</sub>
 
 ## `check_availability`
 
@@ -70,7 +70,7 @@ and the counter uses it. Do not add a gate.
 
 **Permissions:** Open by design — any authenticated desk user; see `search`.
 
-<sub>`apps/ffl_integrations/ffl_integrations/distributor/api.py:316`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/distributor/api.py:315`</sub>
 
 ## `close_short_order`
 
@@ -92,7 +92,7 @@ shipment alert its last parcel would have brought.
 
 **Permissions:** Distributor order roles.
 
-<sub>`apps/ffl_integrations/ffl_integrations/distributor/api.py:1224`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/distributor/api.py:1222`</sub>
 
 ## `confirm_order`
 
@@ -120,7 +120,7 @@ a house that cannot be asked (Lipsey's) it is refused without ``not_at_house``.
 
 **Permissions:** Distributor order/console roles.
 
-<sub>`apps/ffl_integrations/ffl_integrations/distributor/api.py:1097`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/distributor/api.py:1096`</sub>
 
 ## `create_orders`
 
@@ -145,7 +145,7 @@ places anything: v1 is a human-confirmed queue.
 
 **Permissions:** Distributor order roles.
 
-<sub>`apps/ffl_integrations/ffl_integrations/distributor/api.py:782`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/distributor/api.py:781`</sub>
 
 ## `ensure_dropship_item`
 
@@ -176,7 +176,7 @@ keeps driving the web listing, web-order routing and stock publishing.
 
 **Permissions:** Counter roles (Sales User / Sales Manager / Stock Manager / System Manager).
 
-<sub>`apps/ffl_integrations/ffl_integrations/distributor/api.py:485`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/distributor/api.py:484`</sub>
 
 ## `fulfillment_freight`
 
@@ -203,7 +203,7 @@ ffl_required, and this is a display estimate (the invoiced freight wins).
 
 **Permissions:** Counter roles — the planner belongs to Create Order.
 
-<sub>`apps/ffl_integrations/ffl_integrations/distributor/api.py:745`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/distributor/api.py:744`</sub>
 
 ## `fulfillment_matrix`
 
@@ -227,7 +227,7 @@ local column and the rest render normally.
 
 **Permissions:** Open by design — any authenticated desk user; see `search`.
 
-<sub>`apps/ffl_integrations/ffl_integrations/distributor/api.py:567`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/distributor/api.py:566`</sub>
 
 ## `list_orders`
 
@@ -250,7 +250,7 @@ order type in one list (the Distributor Orders page's tracking tab).
 
 **Returns:** [{name, distributor, order_type, account, account_number, status, hold_status, web_ref, total_cost, placed_at, next_poll_at, receive_status, source_doctype, source_name, creation, last_poll_at, invoiced_freight, error}] — plus ``lines`` when asked.
 
-<sub>`apps/ffl_integrations/ffl_integrations/distributor/api.py:1281`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/distributor/api.py:1279`</sub>
 
 ## `quote`
 
@@ -289,7 +289,7 @@ so it can sit below the listing's website price. Reads the
 
 **Permissions:** Open by design — any authenticated desk user; catalog data carries no PII and the counter panel depends on it.
 
-<sub>`apps/ffl_integrations/ffl_integrations/distributor/api.py:339`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/distributor/api.py:338`</sub>
 
 ## `record_placed_order`
 
@@ -311,7 +311,7 @@ acknowledged counts as taken in full until its status says otherwise.
 
 **Permissions:** Distributor order roles.
 
-<sub>`apps/ffl_integrations/ffl_integrations/distributor/api.py:1150`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/distributor/api.py:1149`</sub>
 
 ## `search`
 
@@ -339,7 +339,7 @@ or an out-of-range limit never reaches the transport at all.
 
 **Permissions:** Open read for any signed-in desk user (load-bearing, see above).
 
-<sub>`apps/ffl_integrations/ffl_integrations/distributor/api.py:187`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/distributor/api.py:186`</sub>
 
 ## `set_shipping_service`
 
@@ -361,7 +361,7 @@ distributor); the code must be one the provider offers for this order.
 
 **Permissions:** Distributor order/console roles.
 
-<sub>`apps/ffl_integrations/ffl_integrations/distributor/api.py:1016`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/distributor/api.py:1015`</sub>
 
 ## `shipping_options`
 
@@ -381,7 +381,7 @@ flat-rate estimate, so the operator can choose before Confirm.
 
 **Permissions:** Distributor order/console roles.
 
-<sub>`apps/ffl_integrations/ffl_integrations/distributor/api.py:991`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/distributor/api.py:990`</sub>
 
 ## `transition_order`
 
@@ -402,4 +402,4 @@ The DO state machine still enforces transition legality.
 
 **Permissions:** Distributor order roles.
 
-<sub>`apps/ffl_integrations/ffl_integrations/distributor/api.py:1258`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/distributor/api.py:1256`</sub>
