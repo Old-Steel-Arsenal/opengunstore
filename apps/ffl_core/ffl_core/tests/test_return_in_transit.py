@@ -391,6 +391,23 @@ class TestRefusals(ReturnInTransitFixtures):
 			disp.submit()
 		self._refused(disp.name, "Scrap")
 
+	def test_a_destroyed_gun_is_booked_out_with_both_witnesses(self):
+		serial = self._stocked_serial(f"RIT-D-{_uid()}")
+		disp = frappe.get_doc({
+			"doctype": "FFL Disposition", "disposition_date": frappe.utils.now_datetime(),
+			"disposition_type": "Destroyed", "company": self.company, "item": "BO-GUN", "serial": serial,
+			"destroyed_witness1": "A",
+		})
+		disp.flags.ignore_permissions = True
+		disp.insert()
+		with patch("frappe.enqueue"):
+			self.assertRaises(frappe.ValidationError, disp.submit)
+			disp.reload()
+			disp.destroyed_witness2 = "B"
+			disp.submit()
+		self.assertTrue(frappe.db.get_value("FFL Disposition", disp.name, "stock_entry"))
+		self.assertNotEqual(frappe.db.get_value("Serial No", serial, "status"), "Active")
+
 	def test_stock_that_left_on_the_invoice_needs_a_credit_note(self):
 		"""Ship-now order: the invoice moved the gun, the disposition issued
 		nothing — bringing it back is a return of the sale, not ours to book."""

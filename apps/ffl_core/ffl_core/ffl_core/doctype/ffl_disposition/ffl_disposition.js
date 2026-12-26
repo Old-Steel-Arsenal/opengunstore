@@ -1,19 +1,5 @@
-// FFL Disposition — populate the "Disposition Type" dropdown from the FastBound
-// DisposeType SmartList (account presets + custom), cached on FastBound Settings.
-// Refresh via FastBound Settings → "Sync FastBound Lists".
-//
-// The doctype's static options stay as a pre-sync fallback: disposition_type is
-// required and drives compliance gating, so the dropdown must never be empty.
-// Soft-coupled to ffl_integrations — the call fails silently if it's absent.
-
-// Types FastBound may offer but this system never creates manually:
-//   Sale                              — duplicate of Retail Sale
-//   Donation, Private Party Transfer  — handle directly in FastBound
-// Retail Sale is filtered out for NEW docs without a fastbound_id; the
-// webhook-imported ones (4473 flow) keep it visible.
-const FFL_DISPOSITION_MANUAL_FORBIDDEN = new Set([
-	'Sale', 'Donation', 'Private Party Transfer',
-]);
+// FFL Disposition. The type list is the doctype's own options: the server saves no other
+// type, so FastBound's DisposeType list is not offered here.
 
 // Disposition types whose destination_ffl field is shown (and required).
 // Kept in sync with the JSON depends_on / mandatory_depends_on so the
@@ -37,15 +23,11 @@ const FFL_DISPOSITION_PUSHABLE_TYPES = new Set([
 	'Dealer Transfer', 'FFL Transfer', 'Return', 'Scrap', 'Destroyed',
 ]);
 
-// Apply the manual-forbidden + new-doc-Retail-Sale filter consistently to
-// whichever options list we end up using (synced or static fallback).
+// Retail Sale is filtered out for NEW docs without a fastbound_id; the
+// webhook-imported ones (4473 flow) keep it visible.
 function _filterDispositionTypes(types, frm) {
 	const isManualNew = frm.doc.__islocal && !frm.doc.fastbound_id;
-	const filtered = types.filter((t) => {
-		if (FFL_DISPOSITION_MANUAL_FORBIDDEN.has(t)) return false;
-		if (t === 'Retail Sale' && isManualNew) return false;
-		return true;
-	});
+	const filtered = types.filter((t) => t !== 'Retail Sale' || !isManualNew);
 	// Keep an already-stored value selectable even if it's no longer in the
 	// filtered list (e.g. webhook-imported Retail Sale).
 	const cur = frm.doc.disposition_type;
@@ -55,10 +37,6 @@ function _filterDispositionTypes(types, frm) {
 
 frappe.ui.form.on('FFL Disposition', {
 	refresh(frm) {
-		// Apply the manual-forbidden filter to the STATIC options immediately so
-		// that even when the FastBound SmartList sync hasn't run yet (fresh
-		// install) or briefly fails, the dropdown doesn't expose 'Retail Sale' /
-		// 'Sale' / 'Donation' / 'Private Party Transfer' to manual creation.
 		const staticOptions = (frm.fields_dict.disposition_type?.df?.options || '')
 			.split('\n').filter(Boolean);
 		if (staticOptions.length) {
@@ -66,18 +44,6 @@ frappe.ui.form.on('FFL Disposition', {
 			frm.set_df_property('disposition_type', 'options', filteredStatic.join('\n'));
 			frm.refresh_field('disposition_type');
 		}
-		// Disposition Type dropdown — sync override from FastBound when available.
-		frappe.call({
-			method: 'ffl_integrations.fastbound.client_api.get_dispose_types',
-			callback(r) {
-				const types = (r.message || []).slice();
-				if (!types.length) return;  // not synced yet — keep filtered static options
-				const filtered = _filterDispositionTypes(types, frm);
-				frm.set_df_property('disposition_type', 'options', filtered.join('\n'));
-				frm.refresh_field('disposition_type');
-			},
-			error() { /* FastBound integration unavailable — keep filtered static options */ },
-		});
 
 		// "Lookup FFL via ATF" button — only when destination_ffl is in play.
 		// Hits the same EZ Check endpoint the ATF FFL Record list view uses
@@ -174,8 +140,8 @@ frappe.ui.form.on('FFL Disposition', {
 
 	disposition_type(frm) {
 		// Toggle the Lookup-FFL button when the type changes. Don't call
-		// frm.refresh() — that re-fires the get_dispose_types HTTP and risks
-		// stacking duplicate custom buttons across rapid toggles.
+		// frm.refresh() — that risks stacking duplicate custom buttons across
+		// rapid toggles.
 		const needsButton = FFL_DISPOSITION_DESTINATION_TYPES.has(frm.doc.disposition_type);
 		const existing = frm.custom_buttons && frm.custom_buttons[__('Lookup FFL via ATF')];
 		if (needsButton && !existing) {

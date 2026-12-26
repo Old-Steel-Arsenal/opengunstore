@@ -15,8 +15,8 @@ from ffl_core.roles import COUNTER_4473_ROLES
 from ffl_core.serials import ledger_serial, only_active_serial
 
 
-# Disposition types that exist in FastBound's DisposeType SmartList (and may be
-# synced into the dropdown) but should NEVER be created manually in our system.
+# Disposition types that exist in FastBound's DisposeType SmartList but should
+# NEVER be created manually in our system.
 # Sale       — duplicate of Retail Sale (which itself is webhook-only).
 # Donation / Private Party Transfer — out of scope; if needed, handle directly
 #   in FastBound, not in this system.
