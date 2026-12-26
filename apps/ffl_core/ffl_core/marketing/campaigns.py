@@ -1,8 +1,9 @@
 """Marketing Campaign: one send of a stored template to an audience.
 
 **Status** moves ``Draft`` → ``Scheduled`` → ``Sending`` ⇄ ``Paused`` → ``Sent``, ``Scheduled`` →
-``Draft`` (:func:`back_to_draft`, and :func:`tick` for one that missed its time), and ``Draft`` / ``Scheduled`` / ``Paused`` → ``Cancelled``, only through
-the functions here (the DocType refuses any other change).
+``Draft`` (:func:`back_to_draft`, and :func:`tick` for one that missed its time), and ``Draft`` /
+``Scheduled`` / ``Paused`` → ``Cancelled``, only through the functions here (the DocType refuses any
+other change).
 A campaign can be edited while it is a ``Draft`` and never after.
 
 **The gate.** :func:`preview` answers the audience, the first recipient's mail and a confirmation code.
