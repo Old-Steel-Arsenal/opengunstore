@@ -11,7 +11,7 @@ from unittest.mock import MagicMock, patch
 
 import frappe
 
-from ffl_integrations.gunbroker import fulfillment, revenue
+from ffl_integrations.gunbroker import fulfillment, orders, revenue
 from ffl_integrations.shipstation import api as ss_api
 from ffl_integrations.shipstation.client import ShipStationError
 from ffl_integrations.tests import gunbroker_fixtures as fx
@@ -269,3 +269,73 @@ class TestALicenceCorrectedAfterShip(_RealShipCase):
 		order = self.correct_licence(order, OTHER_DEALER)
 		self.assertEqual(order.atf_ffl_record, FFL)
 		self.client.cancel_shipment.assert_not_called()
+
+
+class TestAnOrderCancelledAfterShip(_RealShipCase):
+	"""Cancelled on GunBroker with the shipment already in ShipStation: the gun goes
+	back on sale, so nobody may buy that label any more."""
+
+	def setUp(self):
+		super().setUp()
+		self._start(patch.object(orders, "fire_serial_channel_return"))
+		self.queued = []
+		self._start(patch("frappe.enqueue",
+			side_effect=lambda method, **kw: self.queued.append((method, kw))))
+		self.sent = []
+		self._start(patch.object(orders, "notify_admins",
+			side_effect=lambda subject, message, **kw: self.sent.append((subject, message))))
+
+	def cancelled(self, order):
+		return self.ingest(self.detail(qty=1, order_id=order.gb_order_id, status=6))
+
+	def voids(self):
+		return [kw for method, kw in self.queued if method.endswith("void_cancelled_shipment")]
+
+	def test_the_shipment_is_voided_once_the_poll_has_committed(self):
+		order = self.cancelled(self.shipped_order())
+		self.assertEqual(order.order_status, "Cancelled")
+		self.client.cancel_shipment.assert_not_called()  # the poll holds the order's lock
+		self.assertEqual(self.voids(), [{"queue": "short", "enqueue_after_commit": True,
+			"gunbroker_order": order.name}])
+		orders.void_cancelled_shipment(order.name)
+		self.client.cancel_shipment.assert_called_once_with("se-777")
+		order.reload()
+		self.assertEqual(order.shipstation_status, "Cancelled")
+		self.assertEqual(len(self.sent), 1)
+		self.assertIn("se-777", self.sent[0][1])
+
+	def test_a_shipment_that_cannot_be_voided_is_reported(self):
+		order = self.cancelled(self.shipped_order())
+		self.client.cancel_shipment.side_effect = ShipStationError("label exists", status_code=400)
+		self.client.find_shipment_by_external_id.return_value = {"shipment_id": "se-777"}
+		orders.void_cancelled_shipment(order.name)
+		subject, message = self.sent[-1]
+		self.assertIn("still open", subject)
+		self.assertIn("se-777", message)
+		self.assertIn("do not ship", message)
+
+	def test_an_order_that_is_not_cancelled_keeps_its_shipment(self):
+		order = self.shipped_order()
+		orders.void_cancelled_shipment(order.name)
+		self.client.cancel_shipment.assert_not_called()
+
+	def test_an_order_that_never_shipped_has_nothing_to_void(self):
+		order = self.paid_order(qty=1)
+		self.cancelled(order)
+		self.assertEqual(self.voids(), [])
+		self.assertNotIn("ShipStation", self.sent[0][1])
+
+	def test_a_refund_after_dispose_names_the_shipment_still_open(self):
+		order = self.shipped_order()
+		self.dispose(order)
+		self.ingest(self.detail(qty=1, order_id=order.gb_order_id, status=13))
+		self.assertIn("se-777", self.sent[-1][1])
+		self.assertEqual(self.voids(), [])
+
+	def test_a_refund_after_the_parcel_left_does_not(self):
+		order = self.shipped_order()
+		self.dispose(order)
+		frappe.db.set_value("GunBroker Order", order.name, "tracking_pushed_at",
+			frappe.utils.now_datetime())
+		self.ingest(self.detail(qty=1, order_id=order.gb_order_id, status=13))
+		self.assertNotIn("se-777", self.sent[-1][1])

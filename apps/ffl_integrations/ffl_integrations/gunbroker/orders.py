@@ -1461,6 +1461,9 @@ def _detect_unwound(order) -> None:
 	status = int(order.gb_status or 0)
 	if status not in UNWOUND_STATUSES:
 		return
+	shipment = _open_shipment(order)
+	still_open = " " + _("Shipment {0} is still open in ShipStation. Void it there if the "
+		"parcel has not left.").format(shipment) if shipment else ""
 	if order.sales_invoice:
 		notify_admins(
 			_("GunBroker order {0} was {1} after invoicing").format(
@@ -1470,7 +1473,7 @@ def _detect_unwound(order) -> None:
 				"entries are right depends on whether the gun came back. Book the "
 				"refund following your GunBroker refund procedure. {4}"
 			).format(order.name, order.gb_order_id, order.gb_status_label or status,
-				order.sales_invoice, refund_remarks_rule(order.gb_order_id)),
+				order.sales_invoice, refund_remarks_rule(order.gb_order_id)) + still_open,
 			dedup_key=f"gb_refund_{order.gb_order_id}", window_minutes=1440)
 		return
 	if (order.order_status or "") == "Transferred":
@@ -1483,7 +1486,7 @@ def _detect_unwound(order) -> None:
 				"under a booked disposition. Nothing has been reversed. Book the "
 				"refund following your GunBroker refund procedure. {3}"
 			).format(order.name, order.gb_order_id, order.gb_status_label or status,
-				refund_remarks_rule(order.gb_order_id)),
+				refund_remarks_rule(order.gb_order_id)) + still_open,
 			dedup_key=f"gb_refund_{order.gb_order_id}", window_minutes=1440)
 		return
 	if (order.order_status or "") == "Cancelled":
@@ -1492,10 +1495,50 @@ def _detect_unwound(order) -> None:
 		# into Cancelled is news; the cache throttle alone resent it every pass.
 		return
 	release_order_serials(order, order_status="Cancelled")
-	_announce_cancellation(order)
+	if shipment:
+		# Its own job, after the commit: a network call must not hold the order's lock.
+		frappe.enqueue("ffl_integrations.gunbroker.orders.void_cancelled_shipment",
+			queue="short", enqueue_after_commit=True, gunbroker_order=order.name)
+	_announce_cancellation(order, shipment)
 
 
-def _announce_cancellation(order) -> None:
+def _open_shipment(order) -> str:
+	"""The order's ShipStation shipment while nothing says the parcel has left, else ""."""
+	if order.get("tracking_pushed_at"):
+		return ""
+	from ffl_integrations.gunbroker.fulfillment import _invoice_row, _shipment
+
+	shipment_id, status = _shipment(order, _invoice_row(order.sales_invoice))
+	return "" if status in ("Cancelled", "Shipped") else shipment_id
+
+
+def void_cancelled_shipment(gunbroker_order: str) -> None:
+	"""Background: void the shipment of an order cancelled on GunBroker before Dispose.
+
+	ShipStation refuses once a label is bought, and then a person has to stop the
+	parcel: the gun is already back on sale."""
+	from ffl_integrations.shipstation.api import void_shipment
+	from ffl_integrations.shipstation.client import ShipStationError
+
+	order = frappe.db.get_value(ORDER_DOCTYPE, gunbroker_order,
+		["gb_order_id", "order_status", "shipstation_order_id"], as_dict=True)
+	if not order or order.order_status != "Cancelled":
+		return
+	try:
+		void_shipment(gunbroker_order, ORDER_DOCTYPE)
+	except ShipStationError as exc:
+		safe_log_error(f"GunBroker order {gunbroker_order}: shipment not voided",
+			frappe.get_traceback())
+		notify_admins(
+			_("GunBroker order {0} is cancelled, but its shipment is still open").format(
+				order.gb_order_id),
+			_("Void shipment {0} and its label in ShipStation, and do not ship it. {1} was "
+				"cancelled on GunBroker and the gun is back on sale. ShipStation answered: {2}"
+			).format(order.shipstation_order_id, gunbroker_order, exc),
+			dedup_key=f"gb_void_failed_{order.gb_order_id}", window_minutes=1440)
+
+
+def _announce_cancellation(order, shipment: str = "") -> None:
 	"""Cancelled before it was invoiced. Say so — especially if it was paid.
 
 	Putting the gun back on the shelf is the whole of the POS-side job when
@@ -1531,6 +1574,9 @@ def _announce_cancellation(order) -> None:
 			"was booked and nothing is owed; the gun has been released and is "
 			"back on sale on the other channels."
 		).format(order.name, order.gb_order_id)
+	if shipment:
+		body += "\n\n" + _("Do not ship it. Shipment {0} was already in ShipStation and is "
+			"being voided.").format(shipment)
 	notify_admins(subject, body,
 		dedup_key=f"gb_cancel_{order.gb_order_id}", window_minutes=1440)
 
