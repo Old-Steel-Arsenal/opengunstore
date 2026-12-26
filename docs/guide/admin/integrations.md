@@ -389,7 +389,7 @@ The full result is under **Last report**. While anything could not be linked, an
 
 <figure markdown>
 ![Data Service Settings, Categories tab](../screenshots/settings-data-service-categories.webp){ .screenshot }
-<figcaption>The Categories tab: the mirror's mode, its last run and its report.</figcaption>
+<figcaption>The Categories tab: the mode, how many could not be linked, and the last run. Open **Last report** for the list.</figcaption>
 </figure>
 
 **Buttons.** **Test Connection** on the toolbar checks the catalog for every enabled distributor and shows one line per house. Under **Categories**, **Run category mirror** runs the mirror now in its current mode. Its report appears on the Categories tab.
