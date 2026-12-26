@@ -718,12 +718,16 @@ class ReceiveGoodsApp {
 
 	// A tab left open overnight must not date today's goods yesterday.
 	_freshenDate() {
-		if (this.lines.length) return;
 		const field = this.fields.posting_date;
 		const today = frappe.datetime.now_date();
 		const date = rgFreshDate(field.get_value(), this._filledDate || today, today);
 		if (date !== field.get_value()) field.set_value(date);
 		this._filledDate = today;
+	}
+
+	// The date to book: a date set on the box is only there a moment later, so it is worked out here.
+	_postingDate() {
+		return rgFreshDate(this.fields.posting_date.get_value(), this._filledDate, frappe.datetime.now_date());
 	}
 
 	_onAcquisitionSourceChange() {
@@ -2451,7 +2455,7 @@ class ReceiveGoodsApp {
 			const bucket = lines[0].bucket;
 			const isInvoice = bucket.kind === 'invoice';
 			const items = lines.map(rgBucketItem);
-			const posting_date = this.fields.posting_date.get_value();
+			const posting_date = this._postingDate();
 			frappe.call({
 				method: isInvoice
 					? 'ffl_integrations.distributor.receive_bridge.receive_invoice_lines'
@@ -2586,7 +2590,7 @@ class ReceiveGoodsApp {
 			id_type: this.fields.seller_id_type.get_value(),
 			id_number: this.fields.seller_id_number.get_value(),
 			id_document: this.fields.seller_id_document.get_value(),
-			posting_date: this.fields.posting_date.get_value(),
+			posting_date: this._postingDate(),
 			notes: this.fields.notes.get_value(),
 			// How the private seller was paid (the Pay the seller dialog); absent otherwise.
 			...(this._sellerPayment && this._sellerPayment.method ? {

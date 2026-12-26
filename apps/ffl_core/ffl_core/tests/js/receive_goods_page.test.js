@@ -335,3 +335,34 @@ test('a list that does not load is not an order with nothing to receive, and a l
 		assert.deepStrictEqual(p.onReceipt(), []);
 	}
 });
+
+test('goods submitted the day after they were staged are dated that day, a picked date stays', async () => {
+	const order = { do_name: 'DO-1', line_name: 'L1', outstanding: 1, distributor: 'RSR', customer_name: 'Pat' };
+	for (const [picked, dated] of [[null, '2026-01-03'], ['2025-12-30', '2025-12-30']]) {
+		const p = await open();
+		p.app._showPending(gun('GUN1'), order);
+		await p.app.pending.serialsCtrl.set_value('S1');
+		await tick();
+		p.desk.pending.length = 0;   // the serial check against the order
+		await p.app._addPending();
+		await p.add(ammo('AMMO'));
+		if (picked) await p.app.fields.posting_date.set_value(picked);
+
+		globalThis.frappe.datetime.now_date = () => '2026-01-03';   // the tab stayed open overnight
+		p.submit();
+		await tick();
+		const held = p.desk.take(/receive_lines$/);
+		assert.strictEqual(held.args.posting_date, dated);
+		await held.reply({ name: 'PR-1' });
+		assert.strictEqual(JSON.parse(p.desk.take(RECEIVE).args.payload).posting_date, dated);
+	}
+});
+
+test('the date box itself moves on when the page is shown again with goods still on it', async () => {
+	const p = await open();
+	await p.add(ammo('AMMO'));
+	globalThis.frappe.datetime.now_date = () => '2026-01-03';
+	p.app._freshenDate();
+	await tick();
+	assert.strictEqual(p.app.fields.posting_date.get_value(), '2026-01-03');
+});
