@@ -63,6 +63,19 @@ class LaneNotSupported(PlanningError):
 	"""The order asks for a lane this house does not run (see its ``capabilities``)."""
 
 
+def _one_line_per_sku(lines: list) -> list:
+	"""``lines`` with a repeated SKU summed into its first line: the placement answer
+	and every status poll name a line by its SKU, so an order holds each SKU once."""
+	merged: dict = {}
+	for ln in lines:
+		first = merged.setdefault(ln["sku"], {**ln, "qty": 0})
+		if (first.get("item_code") or "") != (ln.get("item_code") or ""):
+			raise PlanningError(f"SKU {ln['sku']} is on two items, {first.get('item_code')} and "
+				f"{ln.get('item_code')}. Disable one of them, then order again.")
+		first["qty"] += ln["qty"]
+	return list(merged.values())
+
+
 class DistributorProvider(ABC):
 	"""One distributor integration. Concrete providers are registered as zero-arg
 	factories on the ``distributor_providers`` hook and keyed by ``code``."""
@@ -145,6 +158,7 @@ class DistributorProvider(ABC):
 		if not lines:
 			return []
 		ctx = ship_context or {}
+		lines = _one_line_per_sku(lines)
 		self.assert_classification(lines)
 		mode = ctx.get("mode") or lanes.DEFAULT_MODE
 		if not lanes.is_lane(mode):

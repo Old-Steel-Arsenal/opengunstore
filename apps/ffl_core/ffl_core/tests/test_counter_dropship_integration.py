@@ -259,6 +259,30 @@ class CounterDropshipIntegration(CounterDropshipFixtures):
 		self.assertEqual(frappe.db.count("Serial No",
 			{"item_code": GUN_ITEM}), 0)
 
+	def test_two_of_one_gun_are_one_order_line_that_ships_whole(self):
+		"""A gun is one unit per sale line, so two of a model are two sale lines; the
+		house answers once per SKU, for both."""
+		from ffl_integrations.distributor import api, tasks
+
+		out = self._counter(items=[
+			{"item_code": GUN_ITEM, "qty": 1, "rate": 500, "source": "dropship"}] * 2, ffl=DEST_FFL)
+		do = frappe.get_doc("Distributor Order", self._orders_for(out["sales_invoice"])[0]["name"])
+		self.assertEqual([(ln.sku, ln.wish_qty) for ln in do.lines], [(GUN_ITEM, 2)])
+
+		house = mock.Mock(
+			place_order=lambda _n: {"web_ref": "W1", "ack_lines": [
+				{"sku": GUN_ITEM, "ack_qty": 2, "unit_cost": 400}]},
+			get_order_status=lambda _n: {"lines": [
+				{"sku": GUN_ITEM, "invoiced_qty": 2, "serials": ["P4B-SNA", "P4B-SNB"]}]})
+		do.db_set("status", "Queued")
+		with mock.patch.object(api, "get_provider", return_value=house):
+			tasks.place_order_job(do.name)
+			tasks.poll_order(do.name)
+		do.reload()
+		self.assertEqual(do.status, "Complete")
+		self.assertEqual([(ln.ack_qty, ln.invoiced_qty, ln.serials) for ln in do.lines],
+			[(2, 2, "P4B-SNA,P4B-SNB")])
+
 	def test_mixed_dropship_and_in_store_order_is_refused(self):
 		"""update_stock=0 leaves an in-store line's cost with no home,
 		so v1 makes the operator ring two orders."""

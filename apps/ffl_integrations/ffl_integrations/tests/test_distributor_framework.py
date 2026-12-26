@@ -96,6 +96,22 @@ class TestPlanFulfillmentSplit(unittest.TestCase):
 			kinds = {bool(ln.get("is_firearm")) for ln in _rehydrate(p, lines)}
 			self.assertEqual(len(kinds), 1, "an order must be all-firearm or all-accessory")
 
+	def test_two_lines_of_one_sku_become_one_order_line(self):
+		"""The placement answer and every poll name a line by its SKU, so an order may
+		hold each SKU once."""
+		lines = [_handgun(), _acc(qty=2), _handgun(), _acc(qty=3)]
+		plans = self.provider.plan_fulfillment(lines, STOCKING)
+		self.assertEqual([[(ln["sku"], ln["qty"]) for ln in p["lines"]] for p in plans],
+			[[("HG-1", 2)], [("ACC-1", 5)]])
+		self.assertEqual([ln["qty"] for ln in lines], [1, 2, 1, 3])  # the caller's lines stay
+
+	def test_one_sku_on_two_items_stops_for_a_person(self):
+		with self.assertRaises(PlanningError) as caught:
+			self.provider.plan_fulfillment(
+				[_handgun(item_code="ITEM-A"), _handgun(item_code="ITEM-B")], STOCKING)
+		self.assertIn("ITEM-A", str(caught.exception))
+		self.assertIn("ITEM-B", str(caught.exception))
+
 	def test_over_400_accessory_skus_split_into_multiple_orders(self):
 		lines = [_acc(sku=f"ACC-{i}") for i in range(401)]
 		plans = self.provider.plan_fulfillment(lines, STOCKING)
