@@ -11,6 +11,10 @@ services:
       # so its X-Forwarded-Proto is trusted. Without it nginx takes every request for http, and the
       # template's socket.io origin check refuses the browser's https Origin with a 403 (realtime off).
       TRUST_UPSTREAM_FORWARDED_PROTO: "on"
+      # Same trust for the visitor's address: Caddy arrives from the Docker bridge, so any peer is
+      # believed. HTTP_PUBLISH_PORT must stay on 127.0.0.1, or a visitor can name his own address.
+      UPSTREAM_REAL_IP_ADDRESS: "0.0.0.0/0"
+      UPSTREAM_REAL_IP_HEADER: X-Forwarded-For
       # ext-replay.sh: link the extensions' built files and skip the lock and bench build when
       # every stamp is current (nginx needs neither assets.json nor sites/apps.txt).
       EXT_REPLAY_STATIC: "1"
