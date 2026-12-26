@@ -389,3 +389,26 @@ test('the card of a staged accessory opens with the units on its line', async ()
 	p.app._showPending(ammo('AMMO'));
 	assert.strictEqual(p.app.pending.qty, 1);
 });
+
+test('a staged row saved in the line editor is checked, and the next gun scanned leaves it alone', async () => {
+	const p = await open();
+	const order = parcel(glocks);
+	p.app._loadOrderLines(order, order.lines);
+	const unchecked = () => (p.app.$body.find('#lines-tbody').html().match(/Not checked yet/g) || []).length;
+	assert.strictEqual(unchecked(), 2);
+
+	p.app._expandLineEdit(0);
+	await tick();
+	const editor = p.app._editing[0];
+	for (const [field, value] of Object.entries({ manufacturer: 'Glock', model_name: '19', firearm_type: 'Pistol', caliber: '9mm' })) {
+		await editor[field].set_value(value);
+	}
+	await p.app._saveLineEdit(0);
+	assert.strictEqual(unchecked(), 1);
+
+	p.app._showPending(gun('GUN1'), heldFor(p, 0));
+	await p.app.pending.serialsCtrl.set_value('S2');
+	await p.app._addPending();
+	assert.deepStrictEqual(p.app.lines.map((l) => l.serials), [['S1'], ['S2']]);
+	assert.strictEqual(unchecked(), 0);
+});

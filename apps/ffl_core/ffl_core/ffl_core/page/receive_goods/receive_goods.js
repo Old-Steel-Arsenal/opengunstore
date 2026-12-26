@@ -1389,9 +1389,10 @@ class ReceiveGoodsApp {
 		return trio;
 	}
 
-	// The staged row of this order line that a scan confirms next.
+	// The staged row of this order line that a scan confirms next: one saved in the line editor goes last.
 	_stagedLine(lineName) {
-		return this.lines.find((l) => l.staged && !l.ticked && l.do_line === lineName);
+		const rows = this.lines.filter((l) => l.staged && !l.ticked && l.do_line === lineName);
+		return rows.find((l) => !l.edited) || rows[0];
 	}
 
 	// `cand` = the open-order candidate this unit is held for (match_incoming
@@ -1846,7 +1847,7 @@ class ReceiveGoodsApp {
 				l.storage_location && `${__('Location')} ${esc(l.storage_location)}`,
 				l.do_meta && esc(this._bucketText(l.do_meta)),
 			].filter(Boolean).map((t) => `<div class="helper">${t}</div>`).join('');
-			const unconfirmed = l.staged && !l.ticked;
+			const unconfirmed = l.staged && !l.ticked && !l.edited;
 			$tbody.append(`
 				<tr class="line-summary ${unconfirmed ? 'staged' : ''}" data-idx="${i}">
 					<td>
