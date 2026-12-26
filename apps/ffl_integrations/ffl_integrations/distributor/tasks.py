@@ -616,7 +616,7 @@ def _maybe_alert_short_ship(do) -> None:
 	notify_admins(
 		f"Distributor order short-shipped: {do.name}",
 		f"{do.name} ({do.distributor}) shipped less than ordered:\n\n{rows}\n\nRefund the customer for the "
-		"missing units by hand. The cost invoice already covers only what the distributor confirmed.",
+		"missing units by hand. The cost invoice covers only what shipped.",
 		dedup_key="dist_short_{0}_{1}".format(do.name,
 			",".join(f"{s['sku']}:{s['short_by']}" for s in short)),
 		window_minutes=_ORDER_ALERT_MINUTES)
@@ -1045,6 +1045,15 @@ def book_cost_invoices(docs, _source) -> list:
 	for do in docs:
 		try:
 			invoices.append(accounting.ensure_cost_invoice(do.name))
+			unpriced = accounting.unpriced_lines(do)
+			if unpriced:
+				notify_admins(
+					f"Drop-ship cost missing: {do.name}",
+					f"{do.distributor} shipped {', '.join(ln.sku for ln in unpriced)} on {do.name} "
+					"with no price on file, so the cost invoice leaves them out. Take the price from "
+					"the distributor's invoice, enter it as Unit Cost on the order line, and add the "
+					"line to the cost invoice.",
+					dedup_key=f"dist_unpriced_{do.name}")
 		except Exception:  # noqa: BLE001
 			notify_admins(
 				f"Drop-ship cost invoice failed: {do.name}",

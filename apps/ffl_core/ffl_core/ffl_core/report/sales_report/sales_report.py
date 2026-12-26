@@ -1179,7 +1179,7 @@ def _line_house(line) -> str | None:
 
 
 def _fetch_dropship_costs(headers, lines_by_invoice):
-	"""{(invoice, item_code, distributor): acknowledged distributor cost},
+	"""{(invoice, item_code, distributor): what the distributor charges for it},
 	for drop-ship AND ship-to-store lines.
 
 	Keyed by the house as well: one invoice can order the same SKU from two houses
@@ -1228,22 +1228,24 @@ def _fetch_dropship_costs(headers, lines_by_invoice):
 	if not invoice_by_order:
 		return {}
 
+	from ffl_integrations.distributor.accounting import billed
+
 	out = {}
 	for l in frappe.get_all(
 		"Distributor Order Line",
 		filters={"parent": ["in", list(invoice_by_order)]},
-		fields=["parent", "item_code", "sku", "unit_cost", "ack_qty"],
+		fields=["parent", "item_code", "sku", "unit_cost", "ack_qty", "invoiced_qty",
+			"invoiced_unit_cost", "line_status"],
 	):
 		invoice, house = invoice_by_order.get(l["parent"], (None, None))
 		item_code = l.get("item_code") or l.get("sku")
-		ack = int(l.get("ack_qty") or 0)
-		rate = flt(l.get("unit_cost"))
-		# ACKNOWLEDGED total (ack_qty × unit_cost) — the same figure the PI books, so
-		# the report ties to COGS even on a short-ship. ack 0 ⇒ no key ⇒ the
-		# line reports missing_cost (a real gap), never a phantom 0-cost margin.
-		if invoice and item_code and ack > 0 and rate > 0:
+		# The rule the cost Purchase Invoice bills by, so the report ties to COGS even on
+		# a short ship. Nothing billed or no price ⇒ no key ⇒ the line reports
+		# missing_cost (a real gap), never a phantom 0-cost margin.
+		units, rate = billed(l)
+		if invoice and item_code and units > 0 and rate > 0:
 			key = (invoice, item_code, house)
-			out[key] = out.get(key, 0.0) + ack * rate
+			out[key] = out.get(key, 0.0) + units * rate
 
 	# Every unit the sale ordered from the house, a ship-to-store gun already in the shop included.
 	units = {}

@@ -11,7 +11,7 @@ Two documents, two jobs, and they must never overlap:
 
 So the ledger reads::
 
-    Dr  Cost of Goods Sold - <ABBR>              <Σ ack qty × ack cost>
+    Dr  Cost of Goods Sold - <ABBR>              <Σ units × price of :func:`billed`>
     Dr  Freight and Forwarding Charges - <ABBR>  <RSR freight, when any>
         Cr  Creditors - <ABBR> [Supplier = RSR GROUP INC]
 
@@ -21,8 +21,8 @@ EXPLICITLY to the COGS account (an RSR-promoted Item usually has no expense or
 valuation account of its own, so relying on the Item master would let the cost
 drift into a valuation account); supplier = the ``Distributor.supplier``, so the
 payable ages in the ordinary AP sub-ledger and reconciles against RSR's own
-statement. The amount is RSR's **acknowledged** cost — never our sell price, and
-never the catalog price, which moves between order and invoice.
+statement. The amount is what the house charges (:func:`billed`) — never our sell
+price, and never the catalog price, which moves between order and invoice.
 
 **No automatic reversal exists in this module, by design.** When a customer's
 4473 is denied after an FDS gun has already shipped, the goods are at their
@@ -43,6 +43,7 @@ from __future__ import annotations
 
 from ffl_core.utils import default_company  # noqa: F401 — public name; ss_provider / api import it from here
 from ffl_integrations.distributor import lanes
+from ffl_integrations.distributor.tasks import SETTLED_LINE_STATES
 
 COGS_ACCOUNT = "Cost of Goods Sold"
 FREIGHT_ACCOUNT = "Freight and Forwarding Charges"
@@ -55,19 +56,21 @@ def account_name(base: str, abbr: str) -> str:
 	return f"{base} - {abbr}"
 
 
-def billable_lines(do) -> list:
-	"""The DO lines RSR has actually acknowledged.
+def billed(line) -> tuple:
+	"""``(units, unit price)`` the house charges for one order line: what it shipped once
+	the line is settled, what it acknowledged until then; at its invoice price, else the
+	acknowledged one. Price 0 = unknown, never free. The Sales Report costs by it too."""
+	settled = (line.get("line_status") or "") in SETTLED_LINE_STATES
+	units = int(line.get("invoiced_qty" if settled else "ack_qty") or 0)
+	return units, float(line.get("invoiced_unit_cost") or 0) or float(line.get("unit_cost") or 0)
 
-	A killed or never-acknowledged line costs nothing; billing it would invent a
-	payable. ``ack_qty`` (not ``wish_qty``) is the quantity RSR committed to.
-	"""
-	out = []
-	for line in (do.lines or []):
-		qty = int(line.get("ack_qty") or 0)
-		if qty <= 0:
-			continue
-		out.append(line)
-	return out
+
+def unpriced_lines(do) -> list:
+	"""The drop-ship order lines the house charges for at a price nobody knows. They are
+	left off the cost invoice, so someone has to be told (``tasks.book_cost_invoices``)."""
+	if lanes.stocks_goods(do.order_type):
+		return []
+	return [ln for ln in (do.lines or []) if billed(ln)[0] > 0 and not billed(ln)[1]]
 
 
 def build_pi_payload(do, *, supplier, company, abbr, bill_no=None,
@@ -75,26 +78,22 @@ def build_pi_payload(do, *, supplier, company, abbr, bill_no=None,
 	"""The draft Purchase Invoice for one drop-ship distributor order, or None.
 
 	Returns None — meaning "nothing to bill" — when the order's goods enter our
-	own stock (C2), or when RSR acknowledged nothing.
+	own stock (C2), or when the house charges nothing we can price.
 	"""
 	# An order whose goods enter our own inventory (stocking / procure-to-store) is an
 	# ordinary purchase — receipt → Purchase Receipt → bill — and a COGS invoice here
 	# would count the cost twice.
 	if lanes.stocks_goods(do.order_type):
 		return None
-	lines = billable_lines(do)
-	if not lines:
-		return None
-
 	cogs = account_name(COGS_ACCOUNT, abbr)
 	items = [{
 		"item_code": line.get("item_code") or line.get("sku"),
 		"item_name": (line.get("description") or line.get("sku") or "")[:140],
-		"qty": int(line.get("ack_qty") or 0),
-		"rate": float(line.get("unit_cost") or 0),
+		"qty": units,
+		"rate": price,
 		# Clause 2 — explicit, never inherited from the Item master.
 		"expense_account": cogs,
-	} for line in lines]
+	} for line in (do.lines or []) for units, price in [billed(line)] if units > 0 and price > 0]
 
 	freight = float(do.get("freight_cost") or 0)
 	if freight:
@@ -107,6 +106,9 @@ def build_pi_payload(do, *, supplier, company, abbr, bill_no=None,
 			# Sales Report reads; freight is order-level and cannot be split per SKU.
 			"expense_account": account_name(FREIGHT_ACCOUNT, abbr),
 		})
+
+	if not items:
+		return None
 
 	remark = (f"Drop-ship cost for distributor order {do.name}"
 		+ (f" (distributor invoice {bill_no})" if bill_no else ""))

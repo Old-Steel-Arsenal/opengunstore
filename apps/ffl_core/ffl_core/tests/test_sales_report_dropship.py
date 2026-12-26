@@ -423,6 +423,21 @@ class TestDropshipGunsOfOneModel(_ReportOnRealOrders, dropship.CounterDropshipFi
 		self.assertEqual((order["net_sales"], order["cost"], order["profit"]), (1000, 800, 200))
 		self.assertEqual([r["cost"] for r in self._rows(invoice, view="Product")], [400, 400])
 
+	def test_the_report_and_the_cost_invoice_bill_what_shipped(self):
+		"""One unit of two shipped, then the rest was killed; the acknowledgement stays 2."""
+		from ffl_integrations.distributor import accounting
+
+		invoice = self._counter(items=[
+			{"item_code": dropship.ACC_ITEM, "qty": 2, "rate": 100, "source": "dropship"}],
+			ship_to=SHIP_TO)["sales_invoice"]
+		self._acknowledge(invoice, 2, 60)
+		order = frappe.get_doc("Distributor Order", {"source_name": invoice})
+		order.lines[0].db_set({"invoiced_qty": 1, "invoiced_unit_cost": 61, "line_status": "Killed"})
+		order.db_set("status", "Complete")
+		self.assertEqual(self._rows(invoice)[0]["cost"], 61)
+		bill = accounting.ensure_cost_invoice(order.name)["purchase_invoice"]
+		self.assertEqual(frappe.db.get_value("Purchase Invoice", bill, "net_total"), 61)
+
 	def test_a_returned_drop_ship_line_costs_nothing_and_is_no_gap(self):
 		"""The purchase stays booked until the distributor credits it, in the ledger and here."""
 		invoice = self._counter(items=[
@@ -442,7 +457,7 @@ class TestShipToStoreOrders(_ReportOnRealOrders, to_store.CounterToStoreFixtures
 		self._acknowledge(invoice, 2, 400)
 		self.assertEqual(self._rows(invoice)[0]["cost"], 800)
 		order = self._only_do(invoice)
-		order.lines[0].db_set({"invoiced_qty": 1, "serials": "TS-SHARE-1", "line_status": "Shipped"})
+		order.lines[0].db_set({"invoiced_qty": 1, "serials": "TS-SHARE-1", "line_status": "Acked"})
 		order.db_set("status", "Partially Shipped")
 		self._receive(order)
 		lines = self._rows(invoice, view="Product")
