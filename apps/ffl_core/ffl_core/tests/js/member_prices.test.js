@@ -54,3 +54,65 @@ test('changeMessage: nothing when no rate moved; says which way the total went',
 	const other = mp.plan([{ name: 'a', ...member }], { a: { ...member, rate: 20, ffl_member_rate: 20 } });
 	assert.match(mp.changeMessage(other), /changed to the member price/);
 });
+
+// ---- the live look: a price typed while the answer is out ----
+
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const { tick, makeDesk } = require('./register_harness.js');
+
+// The register's cart with the module wired. answers: one per request, each called with the doc as it was sent.
+function live(items, answers) {
+	const { sandbox, seen } = makeDesk();
+	const handlers = {}, sent = [];
+	const frm = { doctype: 'POS Invoice', doc: { doctype: 'POS Invoice', name: 'POS-1', docstatus: 0, customer: 'A', items }, refresh_field() {} };
+	sandbox.frappe.ui.form = { on: (dt, map) => { handlers[dt] = map; } };
+	sandbox.frappe.model = { set_value: async (_dt, name, field, value) => { items.find((r) => r.name === name)[field] = value; } };
+	sandbox.frappe.xcall = async (_method, { doc }) => {
+		const asked = JSON.parse(JSON.stringify(doc));
+		sent.push(asked.items.map((r) => r.rate));
+		return answers[Math.min(sent.length, answers.length) - 1](asked);
+	};
+	vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../public/js/member_prices.js'), 'utf8'), sandbox);
+	return { frm, sent, seen, sync: () => sandbox.ffl.memberPrices.sync(frm), changed: () => handlers['POS Invoice Item'].qty(frm) };
+}
+
+// The server's answer: a member line at 80% of its list price, any other line as it was sent.
+const priced = async (doc) => {
+	await tick(10);
+	return { notices: [], rows: Object.fromEntries(doc.items.map((r) => [r.name, r.member
+		? { ...r, rate: r.price_list_rate * 0.8, discount_percentage: 20, ffl_member_benefit: 'b1' } : { ...r }])) };
+};
+const line = (extra) => ({ name: 'a', doctype: 'POS Invoice Item', item_code: 'HOLSTER', qty: 2, uom: 'Nos', rate: 100, price_list_rate: 100, ...extra });
+
+test('a price typed while the look is out stays, and the cart is looked at again as it stands', async () => {
+	const rows = [line(), line({ name: 'b', member: 1 })];
+	const r = live(rows, [priced]);
+	r.changed();
+	await tick(8);   // the request is out
+	Object.assign(rows[0], { rate: 90, discount_amount: 10 });
+	await tick(60);
+	assert.deepStrictEqual(rows.map((x) => x.rate), [90, 80]);
+	assert.deepStrictEqual(r.sent, [[100, 100], [90, 100]]);
+});
+
+test('Complete Order hears of a member price that moved, also when the first answer came too late', async () => {
+	const rows = [line({ member: 1 })];
+	const r = live(rows, [async (doc) => { const out = await priced(doc); rows[0].qty = 3; return out; }, priced]);
+	const said = await r.sync();
+	assert.deepStrictEqual([said.changed, said.failed, rows[0].rate], [true, false, 80]);
+	const again = await r.sync();
+	assert.deepStrictEqual([again.changed, again.failed], [false, false]);
+});
+
+test('a clerk still typing is not chased with requests, nor told that nothing changed', async () => {
+	const rows = [line()];
+	let typed = 100;
+	const typing = async (doc) => { const out = await priced(doc); rows[0].rate = (typed -= 1); return out; };
+	const r = live(rows, [typing, typing, priced]);
+	const said = await r.sync();
+	assert.deepStrictEqual([said.changed, said.failed, r.sent.length], [false, true, 2]);
+	await tick(40);
+	assert.deepStrictEqual([rows[0].rate, r.sent.length], [98, 3], 'looked at once more when the typing stopped');
+});
