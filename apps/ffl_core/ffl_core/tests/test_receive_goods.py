@@ -1311,6 +1311,25 @@ class ZeroCostGuard(ReceiveGoodsFixtures):
 		# ...and it was NOT pushed through the confirmed-free path.
 		self.assertFalse(sn.zero_cost_confirmed)
 
+	def test_a_consignors_gun_of_a_model_the_store_bought_before_stays_at_zero(self):
+		"""ERPNext refills a blank rate from the last purchase; a consignor's gun must still add nothing to stock."""
+		from ffl_core.setup import consignment
+		consignment.ensure()
+		_ensure_item("RG-CONS-MODEL", item_group="Rifle", has_serial_no=1)
+		create_receive(self._payload(items=[self._gun("RG-CONS-BOUGHT", item_code="RG-CONS-MODEL", rate=400)]))
+		res = create_receive(self._indiv_payload(
+			self._testMethodName, seller_customer=self._ensure_customer("_Test ZC Consignor"),
+			acquisition_type="Consignment",
+			items=[self._gun("RG-CONS-OWNED", item_code="RG-CONS-MODEL", rate=0)]))
+		row = frappe.get_doc("Purchase Receipt", res["name"]).items[0]
+		self.assertEqual((flt(row.rate), flt(row.price_list_rate), flt(row.valuation_rate)), (0, 0, 0))
+		self.assertFalse(frappe.get_all("GL Entry", {"voucher_no": res["name"], "is_cancelled": 0}))
+		sn = frappe.db.get_value("Serial No", "RG-CONS-OWNED",
+			["purchase_rate", "is_consignment", "zero_cost_confirmed"], as_dict=True)
+		self.assertEqual((flt(sn.purchase_rate), sn.is_consignment, sn.zero_cost_confirmed), (0, 1, 0))
+		self.assertEqual(flt(frappe.db.get_value("FFL Acquisition", {"serial": "RG-CONS-OWNED", "docstatus": 1}, "cost")), 0)
+		self.assertEqual(flt(frappe.db.get_value("Item", "RG-CONS-MODEL", "last_purchase_rate")), 400)
+
 	def test_consignment_is_matched_case_and_whitespace_insensitively(self):
 		"""acquisition_type is free-text Data mirroring FastBound's runtime
 		SmartList, and an earlier dead `== "transfer"` arm is the standing lesson

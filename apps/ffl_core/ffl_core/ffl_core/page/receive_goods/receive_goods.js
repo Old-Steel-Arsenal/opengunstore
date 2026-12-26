@@ -87,6 +87,12 @@ function rgLineCostGap(line, ctx) {
 	return '';
 }
 
+// The cost a new card opens with. A consignor's gun opens at $0: the store is not buying it.
+function rgOpeningCost(item, cand, acquisitionType) {
+	if (rgIsConsignmentAcquisitionType(acquisitionType)) return 0;
+	return (cand && cand.unit_cost) || item.last_rate || 0;
+}
+
 // Parcels an extension receives itself (gunstore.extensions `incomingShipments`), listed in
 // the Incoming panel beside the distributor ones. One group per switched-on extension; one that
 // cannot answer keeps its last known rows and says so (`failed`).
@@ -1468,7 +1474,7 @@ class ReceiveGoodsApp {
 			is_firearm: item.is_firearm,
 			has_serial_no: item.has_serial_no,
 			qty: item.has_serial_no ? 1 : 1,
-			rate: cand ? (cand.unit_cost || item.last_rate || 0) : (item.last_rate || 0),
+			rate: rgOpeningCost(item, cand, this.fields.acquisition_type.get_value()),
 			bucket: cand ? rgCandBucket(cand) : 'stock',
 			do_line: cand ? cand.line_name : null,
 			do_meta: cand,
@@ -2563,6 +2569,7 @@ if (typeof module !== 'undefined' && module.exports) {
 		RG_CONSIGNMENT_ACQUISITION_TYPES,
 		rgIsConsignmentAcquisitionType,
 		rgLineCostGap,
+		rgOpeningCost,
 		rgBucketKey,
 		rgBucketOf,
 		rgGroupByBucket,

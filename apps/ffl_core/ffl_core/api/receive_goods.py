@@ -474,6 +474,8 @@ def _create_receive(payload, before_push=None, no_serial_guns=()) -> dict:
 		if sell_price > 0 and not is_transfer and not (is_fa and not meta.uniform_sell_price):
 			sku_price_writes[item_code] = sell_price
 
+		# A line worth nothing to the store: a custody gun, a confirmed-free one, a consignor's.
+		zero_line = is_custody or zero_confirmed or (is_consignment_receipt and not rate)
 		pr_items.append({
 			"item_code": item_code,
 			"qty": qty,
@@ -490,7 +492,7 @@ def _create_receive(payload, before_push=None, no_serial_guns=()) -> dict:
 			# valuation history (a supplier's gift of a model we have never
 			# bought — the headline case for this hatch) would otherwise be
 			# refused at pr.submit() with ERPNext's own valuation error.
-			"allow_zero_valuation_rate": 1 if (is_custody or zero_confirmed) else 0,
+			"allow_zero_valuation_rate": 1 if zero_line else 0,
 			# Setting rate=0 is NOT enough on its own: a zero rate is falsy, so
 			# ERPNext's set_missing_item_details helpfully refills it from the
 			# price list / last_purchase_rate — a transfer of a model the store
@@ -505,8 +507,7 @@ def _create_receive(payload, before_push=None, no_serial_guns=()) -> dict:
 			# without it ERPNext re-derives the row's rate from the price list /
 			# last purchase rate and the $0 the receiver confirmed silently
 			# becomes a real cost (caught in test: rate came back 500).
-			**({"is_free_item": 1, "price_list_rate": 0}
-				if (is_custody or zero_confirmed) else {}),
+			**({"is_free_item": 1, "price_list_rate": 0} if zero_line else {}),
 			# Per-line consignment commission % (meaningful only when
 			# acquisition_type=Consignment); create_acquisitions_for_firearm_lines
 			# stamps it onto each serial at intake (blank/0 → the store default).

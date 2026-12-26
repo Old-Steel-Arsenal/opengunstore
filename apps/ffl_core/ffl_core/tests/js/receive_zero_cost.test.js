@@ -14,6 +14,7 @@ const {
 	RG_ZERO_COST_OTHER,
 	rgIsConsignmentAcquisitionType,
 	rgLineCostGap,
+	rgOpeningCost,
 } = require('../../ffl_core/page/receive_goods/receive_goods.js');
 
 const PURCHASE = { is_transfer: false, acquisition_type: 'Purchase' };
@@ -66,6 +67,14 @@ test('consignment intake: $0 needs no confirmation (m-3 must keep working)', () 
 	assert.strictEqual(rgLineCostGap({ rate: 0 }, CONSIGN), '');
 	assert.strictEqual(
 		rgLineCostGap({ rate: 0 }, { is_transfer: false, acquisition_type: '  consignment ' }), '');
+});
+
+test('a consignment card opens at $0, a purchase at what the store last paid', () => {
+	assert.strictEqual(rgOpeningCost({ last_rate: 400 }, null, 'Consignment'), 0);
+	assert.strictEqual(rgOpeningCost({ last_rate: 400 }, null, 'Purchase'), 400);
+	assert.strictEqual(rgOpeningCost({ last_rate: 400 }, { unit_cost: 380 }, ''), 380);
+	assert.strictEqual(rgOpeningCost({ last_rate: 400 }, {}, ''), 400);
+	assert.strictEqual(rgOpeningCost({}, null, undefined), 0);
 });
 
 // ---- tier 3: a real purchase with a cost ----
