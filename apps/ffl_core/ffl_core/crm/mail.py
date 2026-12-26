@@ -82,7 +82,8 @@ mailbox's Sent folder (the one the server flags ``\\Sent``, RFC 6154) is read th
 (:func:`check_sent_folders`), the first time from 30 days back. For each sent mail, in order
 (:func:`_sent_place`):
 
-1. its Message-ID is already a Communication (sent from CRM, or filed before): skipped;
+1. its Message-ID is already a Communication (sent from CRM, or filed before), or the POS sent it
+   (a receipt, an agreement request): skipped;
 2. it answers a mail on a CRM Lead / Deal (In-Reply-To / References): filed there; else the first
    To address outside the store that is a Customer's contact (their open deal) or a CRM Lead (that
    lead, other mail included; its deal Won or Lost: as a customer): filed there;
@@ -1404,6 +1405,8 @@ def _file_sent_mail(raw: bytes, email_account) -> bool:
 	message = InboundMail(raw, email_account)
 	if _machine_written(message.mail):
 		return True   # an autoreply or a list mailing: nothing of it is stored, a thread reply included
+	if message.mail.get("X-Frappe-Site") is not None:
+		return True   # Frappe's mark on every mail it builds: a receipt, a notice, or a reply from CRM, which is in
 	# lazy: a mail with no Message-ID cannot be told from one already in, so it is left out; upgrade
 	# path: match on sender, recipients and date.
 	if not message.message_id or frappe.db.exists("Communication", {"message_id": message.message_id}):
