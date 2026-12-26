@@ -450,6 +450,15 @@ def _is_item(item_code: str) -> bool:
 	return bool(frappe.db.exists("Item", item_code))
 
 
+def _sold_as(sku: str) -> tuple[str, str | None]:
+	""":func:`_map_sku_to_pos` for an order line. A per-gun SKU older than its Item's name still names the gun,
+	whose record has the Item it is of now."""
+	item_code, serial_no = _map_sku_to_pos(sku)
+	if serial_no and not _is_item(item_code):
+		item_code = frappe.db.get_value("Serial No", serial_no, "item_code") or item_code
+	return item_code, serial_no
+
+
 def _extract_line_serials(line_items: list) -> dict[str, list[str]]:
 	"""Map WC line id → dealer-entered serials from each line item's
 	``firearm_serials`` meta (set by the storefront plugin on the Edit Order screen).
@@ -1461,8 +1470,8 @@ def _process_lines(order_doc, line_items: list) -> list[str]:
 	Serial source per unit = ``firearm_serials[unit_index]`` (pre-filled for per-gun
 	SKUs, dealer-entered for uniform firearms).  When a unit has no field serial, an
 	oldest-unreserved placeholder is held so WooCommerce stock drops while the real
-	serial is awaited; ``confirmed_serial`` stays blank.  No serial is written to
-	``line.serial`` (vestigial).
+	serial is awaited; ``confirmed_serial`` stays blank.  ``line.serial`` is written
+	only on a line filed without an Item.
 
 	A line already on the order (:func:`_sync_lines`) takes the new quantity and gets
 	rows for its new units only, on the lane it was filed under.
@@ -1489,7 +1498,7 @@ def _process_lines(order_doc, line_items: list) -> list[str]:
 	# Deliberately NOT narrowed to firearms: `is_firearm_item` is itself a
 	# database read, and doing it here would double the reads on the hot path to
 	# save a lock nobody contends. Locking an accessory row costs nothing.
-	skus = {_map_sku_to_pos(line.get("sku").strip())[0]
+	skus = {_sold_as(line.get("sku").strip())[0]
 		for line in line_items if (line.get("sku") or "").strip()}
 	items = sorted(ic for ic in skus if _is_item(ic))
 	# Who fills each Item, resolved BEFORE the locks below: an unlisted
@@ -1513,7 +1522,7 @@ def _process_lines(order_doc, line_items: list) -> list[str]:
 			skipped_line_ids.append(str(line.get("id") or "?"))
 			continue
 
-		item_code, serial_from_sku = _map_sku_to_pos(sku)
+		item_code, serial_from_sku = _sold_as(sku)
 		woo_line_id = str(line.get("id") or "")
 		qty = max(1, int(line.get("quantity") or 1))
 		unit_price = float(line.get("price") or 0)
@@ -1525,6 +1534,7 @@ def _process_lines(order_doc, line_items: list) -> list[str]:
 				"Ask a manager to set the Item on the order line.")
 			order_doc.append("lines", {
 				"item_code": "",
+				"serial": serial_from_sku or "",  # for the save that gives the line its Item
 				"woo_line_id": woo_line_id,
 				"qty": qty,
 				"unit_price": unit_price,
@@ -2883,7 +2893,7 @@ def _sync_lines(order, line_items: list) -> bool:
 		if not line_id:
 			continue
 		sold = sold_lines.pop(line_id, None)
-		if sold and not line.item_code and _is_item(_map_sku_to_pos(sold.get("sku") or "")[0]):
+		if sold and not line.item_code and _is_item(_sold_as(sold.get("sku") or "")[0]):
 			# Filed without an Item, and its SKU is one now: taken like a new line.
 			gone.append(line)
 			take.append(sold)
@@ -2906,7 +2916,7 @@ def _sync_lines(order, line_items: list) -> bool:
 			line.qty = qty
 			requantified = True
 	for sold in sold_lines.values():
-		item_code, serial_no = _map_sku_to_pos(sold.get("sku") or "")
+		item_code, serial_no = _sold_as(sold.get("sku") or "")
 		if not item_code:
 			continue  # no SKU: not filed at checkout either
 		if _is_item(item_code) and (
@@ -2921,7 +2931,7 @@ def _sync_lines(order, line_items: list) -> bool:
 		return changed
 
 	# Items before Serial Nos, in name order (see _lock_item_reservations).
-	items |= {_map_sku_to_pos(sold.get("sku") or "")[0] for sold in take}
+	items |= {_sold_as(sold.get("sku") or "")[0] for sold in take}
 	for item_code in sorted(items):
 		_lock_item_reservations(item_code)
 	for sr in units_gone:

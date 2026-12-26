@@ -1089,6 +1089,31 @@ class SkuWithoutAnItem(_ShelfOrder):
 				self.assertEqual((self._dispositions(order), out["invoice_status"]), (sorted(named), "created"))
 				frappe.db.set_value("Serial No", {"item_code": self.web_gun}, "status", "Inactive")
 
+	def test_a_gun_sold_from_its_own_page_is_held_whatever_its_item_was_called(self):
+		"""The page's SKU still has the old Item code; the gun's record knows the Item it is of now."""
+		frappe.db.set_value("Item", self.web_gun, "uniform_sell_price", 0)
+		first, sold, _third = self._guns(3)
+		order = self._send(self._body([(f"OLD-{self.web_gun}::{sold}", 1, 500, 0)]))
+		self.assertEqual((self._row(order).lines[0].item_code, self._named(order), self._held(order)),
+			(self.web_gun, [sold], [sold]))
+		self.assertEqual(self._card(order)["note"], "")
+		out = self._dispose(order)
+		self.assertEqual((self._dispositions(order), out["invoice_status"]), ([sold], "created"))
+		self.assertEqual(frappe.db.get_value("Serial No", first, "status"), "Active")
+
+	def test_a_gun_nobody_knows_is_named_and_no_other_is_held_for_it(self):
+		frappe.db.set_value("Item", self.web_gun, "uniform_sell_price", 0)
+		self._guns(2)
+		order = self._send(self._body([(f"OLD-{self.web_gun}::GONE-7", 1, 500, 0)]))
+		self.assertFalse(self._row(order).lines[0].item_code)
+		self._set_item(order, 0, self.web_gun)
+		(unit,) = self._row(order).serials
+		self.assertEqual((unit.confirmed_serial or "", unit.stock_hold_serial or "", self._held(order)), ("", "", []))
+		self.assertIn("GONE-7", unit.reservation_error)
+
+	def _held(self, order: str) -> list[str]:
+		return frappe.get_all("Serial No", filters={"woo_order": order, "woo_reserved": 1}, pluck="name")
+
 	def test_a_gun_line_with_no_unit_row_is_never_closed(self):
 		body = self._body([(f"OLD-{self.web_gun}", 1, 500, 0)])
 		order = self._send(body)

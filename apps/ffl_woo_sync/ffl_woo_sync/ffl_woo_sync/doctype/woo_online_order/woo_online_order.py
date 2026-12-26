@@ -78,7 +78,8 @@ class WooOnlineOrder(Document):
 		from ffl_woo_sync.woocommerce.webhook import _process_lines
 
 		self.flags.guns_to_hold = _process_lines(self, [
-			{"id": line.woo_line_id, "sku": line.item_code, "quantity": line.qty} for line in given])
+			{"id": line.woo_line_id, "sku": f"{line.item_code}::{line.serial or ''}", "quantity": line.qty}
+			for line in given])
 		for line in given:
 			line.reservation_error = ""
 
