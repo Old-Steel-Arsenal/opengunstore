@@ -656,8 +656,9 @@ def settle(membership: str) -> bool:
 	membership Active again and clears its grace, and its receipt goes out (the renewal invoice
 	sent none on submit). A suspended membership, or a sign-up whose payment was cancelled, that pays
 	only after the invoice's period is over ends up Suspended: the months since are not billed.
-	An invoice a credit note cleared without any payment is not a paid one: its row turns Cancelled, a renewal moves nothing and a sign-up ends there (cpa: the sale never
-	was). Idempotent; True when this call changed anything."""
+	An invoice a credit note cleared without any payment is not a paid one: its row turns Cancelled, a
+	renewal moves nothing and a sign-up ends there (cpa: the sale never was). Idempotent; True when
+	this call changed anything."""
 	if not frappe.db.get_value(DOCTYPE, membership, "name", for_update=True):
 		return False
 	doc = frappe.get_doc(DOCTYPE, membership)
