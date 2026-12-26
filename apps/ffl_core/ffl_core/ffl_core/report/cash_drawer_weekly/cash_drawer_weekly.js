@@ -16,6 +16,7 @@ frappe.query_reports["Cash Drawer Weekly"] = {
 		if (value === undefined) return "";
 		value = default_formatter(value, row, column, data);
 		if (!data) return value;
+		if (column.fieldname === "day" && data.row_kind === "day") value = frappe.datetime.str_to_user(data.day);
 		if (data.row_kind === "check") {
 			// The amount of a check line sits in a far column: show it beside its label too.
 			const amount = column.fieldname === "day" && data.closing_gl !== undefined
