@@ -86,7 +86,7 @@
 					var reason = api.reasonText(v.reason, v.note);
 					if (!info.self_approves && !v.approver) return error(__('Pick the manager.'));
 					if (!info.self_approves && !v.secret) return error(authMode === 'pin' ? __('Type the PIN.') : __('Type the password.'));
-					if (!reason) return error(__('Give a reason (Other needs the details).'));
+					if (!reason) return error(v.reason ? __('Type the details.') : __('Pick a reason.'));
 					error('');
 					d.get_primary_btn().prop('disabled', true);
 					info.blocked.reduce(function (p, b) {
