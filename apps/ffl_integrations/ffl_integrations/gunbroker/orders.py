@@ -1535,7 +1535,7 @@ def void_cancelled_shipment(gunbroker_order: str) -> None:
 			_("Void shipment {0} and its label in ShipStation, and do not ship it. {1} was "
 				"cancelled on GunBroker and the gun is back on sale. ShipStation answered: {2}"
 			).format(order.shipstation_order_id, gunbroker_order, exc),
-			dedup_key=f"gb_void_failed_{order.gb_order_id}", window_minutes=1440)
+			dedup_key=f"shipment_not_voided_{gunbroker_order}", window_minutes=1440)
 
 
 def _announce_cancellation(order, shipment: str = "") -> None:
