@@ -415,6 +415,14 @@ if FrappeTestCase:
 			self.assertEqual(self.session.paths().count("Order/APIOrder"), 1)
 			self.assertEqual(do.web_ref or "", "")
 
+		def test_a_failed_login_is_not_an_order_that_may_exist(self):
+			self.session.routes["Authentication/Login"] = syn.Resp({"message": "down"}, status=503)
+			do = self._place(self._do())
+			self.assertEqual(do.status, "Error")
+			self.assertIn("Authentication/Login: HTTP 503", do.error)
+			self.assertNotIn("may or may not", do.error)
+			self.assertNotIn("Order/APIOrder", self.session.paths())
+
 		def test_a_placed_order_is_never_sent_again(self):
 			do = self._do()
 			do.db_set("web_ref", "7000001")
