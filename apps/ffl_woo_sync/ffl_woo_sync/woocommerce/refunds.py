@@ -524,19 +524,24 @@ def short_lines(order_doc) -> dict[str, tuple]:
 
 
 def _line_rows(si_items, taken: set, item_code: str, serials: set, qty: float, net: float) -> list[int]:
-	"""Where an order line stands on the invoice: its row, or the two a cent apart it was split into
-	(``revenue.cent_rates``). Empty when it is not there."""
+	"""Where an order line stands on the invoice: its row, the two a cent apart it was split into
+	(``revenue.cent_rates``), or on a register ticket one row per gun (``pickup._ticket_items``), where the
+	counter picks any gun the order does not name. Empty when it is not there."""
 	from ffl_woo_sync.woocommerce.revenue import cent_rates
 
-	split = cent_rates(net, qty)
-	for size in sorted({1, len(split)}):
+	ticket = bool(si_items) and si_items[0].get("doctype") == "POS Invoice Item"
+	split = [units for units, _rate in cent_rates(net, qty)]
+	shapes = [[qty], split, [1] * cint(qty)] if ticket else [[qty], split]
+	for shape in sorted(shapes, key=len):
+		size = len(shape)
 		for first in range(len(si_items) - size + 1):
 			at = list(range(first, first + size))
 			rows = [si_items[i] for i in at]
+			on_rows = {s for r in rows for s in split_serials(r.get("serial_no"))}
 			if (taken.isdisjoint(at) and all(r.get("item_code") == item_code for r in rows)
-					and {s for r in rows for s in split_serials(r.get("serial_no"))} == serials
+					and (on_rows == serials or (ticket and on_rows > serials))
 					and round(abs(sum(flt(r.get("rate")) * flt(r.get("qty")) for r in rows) - net), 2) <= _CENT
-					and (size == 1 or [flt(r.get("qty")) for r in rows] == [units for units, _rate in split])):
+					and (size == 1 or [flt(r.get("qty")) for r in rows] == shape)):
 				return at
 	return []
 

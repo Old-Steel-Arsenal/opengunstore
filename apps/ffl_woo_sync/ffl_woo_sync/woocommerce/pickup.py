@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import frappe
 from frappe import _
-from frappe.utils import flt, fmt_money
+from frappe.utils import cint, flt, fmt_money
 
 from ffl_core.api.manual_order import _ROLES
 from ffl_core.firearm import is_antique_item, is_own_license, is_regulated_firearm_item
@@ -43,7 +43,7 @@ from ffl_core.pos_draft import (
 	open_shift as _open_shift,
 	profile_defaults as _profile_defaults,
 )
-from ffl_core.utils import set_missing_values_keeping_taxes
+from ffl_core.utils import set_missing_values_keeping_taxes, split_serials
 from ffl_woo_sync.ffl_woo_sync.doctype.woo_online_order.woo_online_order import (
 	mark_transferred,
 	unmark_transferred,
@@ -197,6 +197,20 @@ def take_refunds_off_ticket(doc, method: str | None = None) -> None:
 			row.amount = net
 
 
+def _ticket_items(order) -> list[dict]:
+	"""The order's rows as the register rings them: one gun per line, for its own 4473
+	(compliance.firearm.require_one_firearm_per_line)."""
+	out = []
+	for row in build_invoice_items(order):
+		if row["qty"] <= 1 or not is_regulated_firearm_item(row["item_code"]):
+			out.append(row)
+			continue
+		serials = split_serials(row.get("serial_no"))
+		out += [{**row, "qty": 1, "serial_no": serials[i] if i < len(serials) else ""}
+			for i in range(cint(row["qty"]))]
+	return out
+
+
 def _open_counter_invoice(order) -> str:
 	"""Build the DRAFT POS Invoice for a firearm pickup and return its name."""
 	from ffl_woo_sync.woocommerce.refunds import apply_refund_discount
@@ -220,7 +234,7 @@ def _open_counter_invoice(order) -> str:
 		# warehouse + distributor pin) which a bespoke copy here silently dropped,
 		# making a drop-ship line try to issue stock we never received and lose
 		# its `is_distributor_dropship_row` exemption.
-		"items": build_invoice_items(order),
+		"items": _ticket_items(order),
 		# Pinned, NOT inherited, and re-asserted after set_missing_values below
 		# together with the `taxes` rows: an empty template stops a later
 		# POS-UI touch (`set_pos_data` -> for_validate=False) from pulling the
