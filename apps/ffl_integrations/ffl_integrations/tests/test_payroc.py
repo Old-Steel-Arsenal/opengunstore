@@ -1672,7 +1672,7 @@ class VoidWithNoClearAnswer(FrappeTestCase):
         inv = self._charged_invoice(cc)
         cc.from_settings.return_value.reverse.side_effect = PayrocError("Payroc PATCH 409: settled")
         self._gateway_shows(cc, "COMPLETE")
-        with self.assertRaisesRegex(frappe.ValidationError, "refused the void"):
+        with self.assertRaisesRegex(frappe.ValidationError, "refused the void.*Manual Card Settlement"):
             void_pos_invoice(inv, reason="t")
         self.assertEqual(_charge_rows(inv)[0].status, "CHARGED")
 

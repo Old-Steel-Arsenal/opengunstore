@@ -1857,8 +1857,8 @@ def _void_at_gateway(p, reference: str, reason: str | None) -> CardResult:
     if res is not None:
         return res                           # declined: the caller says so
     if known:
-        frappe.throw(_("{1} refused the void. If the charge has settled, refund it with a return instead. "
-            "{0}").format(problem, p.label))
+        frappe.throw(_("{1} refused the void. If the charge has settled, refund it in the {1} portal and record "
+            "that refund under Manual Card Settlement. {0}").format(problem, p.label))
     frappe.throw(_("{0} did not confirm the void. Click Void Card Charge again in a minute.").format(p.label),
         title=_("Void not confirmed"))
 
