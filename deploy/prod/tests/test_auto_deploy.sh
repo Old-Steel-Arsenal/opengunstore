@@ -182,7 +182,7 @@ echo "== the extension agent and a deploy never work at the same time"
 store; deploy v2
 [ "$rc" = 0 ] && grep -qx '(agent lock held)' "$T/log" && ! grep -qx '(agent lock free)' "$T/log" && ok "the deploy holds the agent's lock while it migrates" || bad "rc=$rc $(grep '(agent' "$T/log")"
 store; mkdir -p "$T/home"
-name="$(HOME="$T/home" bash -c 'set -eu; PROJECT="${COMPOSE_PROJECT_NAME:-gunstore}"; '"$(grep '^LOCK=' "$HERE/../ext-agent.sh")"'; echo "$LOCK"')"
+name="$(PROJECT=gunstore; HOME="$T/home"; unset LOCK; eval "$(grep '^LOCK=' "$HERE/../ext-agent.sh")"; echo "$LOCK")"
 ln -s "$T/agent.lock" "$name"; DEFAULT_LOCK="HOME=$T/home" deploy v2
 [ "$rc" = 0 ] && grep -qx '(agent lock held)' "$T/log" && ! grep -qx '(agent lock free)' "$T/log" && ok "the file ext-agent.sh locks when nobody names one" || bad "rc=$rc $name: $(grep '(agent' "$T/log")"
 store; rm "$T/agent.lock"; deploy v2
