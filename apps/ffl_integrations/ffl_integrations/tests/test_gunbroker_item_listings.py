@@ -23,7 +23,7 @@ from ffl_integrations.gunbroker import item_listings, listings, mapping
 from ffl_integrations.gunbroker.client import GunBrokerError
 from ffl_integrations.tests import gunbroker_fixtures as fx
 from ffl_integrations.tests.gb_model_fixtures import AMMO, ModelUnitCase
-from ffl_integrations.tests.gb_model_listing_fixtures import LISTED, FakeGB
+from ffl_integrations.tests.gb_model_listing_fixtures import LISTED, REPLACEMENT, FakeGB
 
 ITEM = "AMMO-9MM-115"
 
@@ -1572,4 +1572,54 @@ class AmmunitionOnARealShelf(ModelUnitCase):
 				patch.object(self.tasks, "safe_log_error"):
 			self.sweep()
 		self.assertEqual((self.gb.puts, self.gb.deletes), ([], []))
+		self.assertEqual(self.flags(), (LISTED, 1, 0))
+
+	def test_a_listing_a_person_ended_on_gunbroker_is_recognised(self):
+		"""Under Manual Only the store ends it on GunBroker itself. Nothing but this
+		read would ever tell POS, and the item could never be listed again."""
+		listings._settings.return_value = fx.settings_stub(end_strategy="Manual Only")
+		self.shelf(0)
+		item_listings.sync_item_quantity(AMMO, client=self.gb)
+		self.sweep()
+		self.assertEqual(self.flags(), (LISTED, 1, 0), "still for sale on GunBroker")
+		self.gb.listings[LISTED].update(active=False, quantity=0)
+		asked = len(self.alerts)
+		self.sweep()
+		self.assertEqual(self.flags(), ("", 0, 0))
+		self.assertIn(LISTED, self.item().gb_item_history)
+		self.assertEqual(len(self.alerts), asked, "no more mail about a listing that is over")
+
+	def test_a_hand_ended_listing_a_person_wanted_down_stays_down(self):
+		listings._settings.return_value = fx.settings_stub(end_strategy="Manual Only")
+		self.shelf(10)
+		item_listings.end_item_listing(AMMO, client=self.gb)
+		self.gb.listings[LISTED].update(active=False)
+		self.sweep()
+		self.assertEqual(self.flags(), ("", 0, 1))
+
+	def test_a_replacement_the_selling_list_does_not_show_yet_is_ended_too(self):
+		self.sell_out_unconfirmed()
+		self.gb.listings[LISTED].update(active=False, relisted_as=int(REPLACEMENT))
+		self.gb.listings[REPLACEMENT] = {"quantity": 2, "active": True, "relisted_as": 0, "price": 10.0}
+		rnd = self.round()
+		rnd._selling = self.tasks._Scan([])
+		row = next(r for r in self.tasks.item_sweep_candidates() if r["item_code"] == AMMO)
+		self.tasks._sweep_one_item(rnd, row)
+		self.assertEqual(self.gb.deletes, [REPLACEMENT])
+		self.assertEqual(self.flags(), ("", 0, 0))
+
+	def test_a_listing_gunbroker_cannot_answer_about_is_left_for_the_next_round(self):
+		self.sell_out_unconfirmed()
+		self.gb.errors.add(LISTED)
+		self.sweep()
+		self.assertEqual(self.gb.deletes, [])
+		self.assertEqual(self.flags(), (LISTED, 1, 0))
+
+	def test_a_404_does_not_end_a_listing_still_on_the_selling_list(self):
+		self.sell_out_unconfirmed()
+		rnd = self.round()
+		del self.gb.listings[LISTED]
+		row = next(r for r in self.tasks.item_sweep_candidates() if r["item_code"] == AMMO)
+		self.tasks._sweep_one_item(rnd, row)
+		self.assertEqual(self.gb.deletes, [LISTED], "the end is sent again instead")
 		self.assertEqual(self.flags(), (LISTED, 1, 0))

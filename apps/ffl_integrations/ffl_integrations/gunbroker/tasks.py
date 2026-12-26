@@ -654,10 +654,9 @@ def _sweep_one_item(rnd: _Round, row: dict) -> None:
 	live_id = _adopt_item_listing(rnd, item_code, sku, item_id, row)
 
 	if row.get("gb_end_pending"):
-		# Settled even when the adopt above could not name the number: the end
-		# confirms itself against the item it deletes and follows a relist from
-		# there, so it is safe on a number the scan could not vouch for.
-		_retry_item_end(rnd, item_code, row)
+		# Settled even when the adopt above could not name the number: the item is
+		# asked directly, and a relist is followed from there.
+		_retry_item_end(rnd, item_code, sku, live_id or item_id, row)
 		return
 
 	if live_id is None:
@@ -679,8 +678,12 @@ def _sweep_one_item(rnd: _Round, row: dict) -> None:
 	item_listings.sync_item_quantity(item_code, client=rnd.client, force=True)
 
 
-def _retry_item_end(rnd: _Round, item_code: str, row: dict) -> None:
+def _retry_item_end(rnd: _Round, item_code: str, sku: str, item_id: str,
+		row: dict) -> None:
 	"""Finish an end GunBroker has not confirmed, or call it off.
+
+	The listing is read first: under the Manual Only setting nothing else would ever
+	see that a person ended it on GunBroker.
 
 	An end a person asked for is sent again whatever the stock says. One a sell-out
 	asked for is void once there is stock: the live listing gets the count instead,
@@ -688,6 +691,18 @@ def _retry_item_end(rnd: _Round, item_code: str, row: dict) -> None:
 	"""
 	keep_down = item_listings.ending_by_hand(row) or bool(
 		row.get("is_firearm") and not item_listings.is_model(row))
+	listing = _our_listing_state(rnd, item_id)
+	if listing is None:
+		return
+	if listing["successor"] and not listing["live"]:
+		item_listings.claim_item_listing(item_code, listing["successor"], previous=item_id)
+	elif not listing["live"] and not (listing["gone"] and (
+			not rnd.selling.usable or rnd.selling.matches(sku))):
+		# Sold or ended, it is over. A 404 alone is no proof while the SKU is on the
+		# selling list. `_recheck_item_after_end` goes on watching the SKU.
+		item_listings.confirm_item_ended(item_code, item_id,
+			item_listings.item_state(item_code), delisted=keep_down)
+		return
 	if not keep_down:
 		try:
 			quantity = item_listings.listing_quantity(item_code, row)
@@ -830,9 +845,10 @@ def _our_listing_state(rnd: _Round, item_id: str) -> dict | None:
 		return None
 	rnd.errors = 0
 	if probe["state"] == "gone":
-		return {"live": False, "successor": ""}
+		return {"live": False, "successor": "", "gone": True}
 	item = probe.get("item") or {}
 	return {
+		"gone": False,
 		"live": get_field(item, "isActive", "IsActive") is not False,
 		"successor": listings._numeric_id(
 			get_field(item, "relistedAsItemID", "RelistedAsItemID")),
