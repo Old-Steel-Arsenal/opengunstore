@@ -788,6 +788,20 @@ class PickupOfARefundedOrder(_ShelfOrder):
 			si = frappe.get_doc("Sales Invoice", _merge(ticket.name))
 		self.assertEqual((si.grand_total, si.outstanding_amount), (653, 0))
 
+	def test_an_order_woocommerce_took_no_tax_on_is_booked_without_any(self):
+		"""The register's own template taxes a sale; the invoice this ticket merges into carries what the buyer paid."""
+		from ffl_core.compliance.interstate_tax import _default_template
+
+		ticket = self._pickup(self._send(self._paid()))
+		self.addCleanup(frappe.db.set_value, "POS Profile", ticket.pos_profile, "taxes_and_charges",
+			frappe.db.get_value("POS Profile", ticket.pos_profile, "taxes_and_charges"))
+		frappe.db.set_value("POS Profile", ticket.pos_profile, "taxes_and_charges", _default_template(ticket.company))
+		self._complete(ticket)
+		self.assertEqual(self._money(ticket), (700, [("WooCommerce", 700)], 0, 0))
+		with patch("frappe.enqueue"):
+			si = frappe.get_doc("Sales Invoice", _merge(ticket.name))
+		self.assertEqual((si.grand_total, si.total_taxes_and_charges, si.outstanding_amount), (700, 0, 0))
+
 	def test_a_refund_after_the_ticket_was_opened_comes_off_it(self):
 		body = self._paid((self.acc, 1, 20, 0), (self.acc, 3, 60, 0), shipping=15)
 		ticket = self._pickup(self._send(body))

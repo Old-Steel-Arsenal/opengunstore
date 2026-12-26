@@ -522,6 +522,8 @@ doc_events = {
 			"ffl_core.compliance.firearm.require_4473_and_nics_for_firearm_sale",
 			"ffl_core.compliance.dealer_transfer.require_shippable_ffl_dealer",
 			"ffl_core.compliance.trade_in_credit.validate_trade_in_credit_rows",
+			# The register's template does not tax a merged invoice whose tickets had no tax (api/pos_consolidate.py).
+			"ffl_core.api.pos_consolidate.keep_untaxed_tickets_untaxed",
 			"ffl_core.compliance.interstate_tax.apply_interstate_tax",
 			# MUST stay after apply_interstate_tax: that hook does doc.set("taxes", …),
 			# wholesale-replacing the table on the out-of-state template swap; this one
