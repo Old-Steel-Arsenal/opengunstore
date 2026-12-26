@@ -39,6 +39,15 @@ from ffl_core.utils import commit
 SECRET_KEY = re.compile(
 	r"(passwd|password|pwd|secret|api[_-]?key|token|webhook|private[_-]?key"
 	r"|dev[_-]?key|[_-]key\b|passphrase|credential|\bpin\b)", re.I)
+# A person's ID number or birth date (gunstore_mcp.audit._PERSONAL_NAME): rows here outlive
+# FFL Settings > Store Customer ID Numbers, which erases them everywhere else.
+PERSONAL_KEY = re.compile(r"date_of_birth|\bdob\b|(?:id|carry|passport)_?number", re.I)
+# The same in text that is not whole JSON: the name, then ": value", "= value" or a filter's
+# operator and value, up to the closing quote, the closing bracket or the end of the text.
+_PERSONAL_IN_TEXT = re.compile(
+	rf"""((?:{PERSONAL_KEY.pattern})\w*\\*["']?\s*"""
+	r"""(?:[:=]|,\s*\\*["'](?:[<>=!]{1,2}|(?:not )?(?:like|in)|between|is)\\*["']\s*,)\s*)"""
+	r"""(?:(\\*["']).*?(\2|$)|[\[{].*?(?:[\]}]|$)|[^\s,;}\])]+)""", re.I | re.S)
 ARGS_LIMIT = 4000
 STATUS = {"started": "Started", "ok": "Success", "failed": "Failed"}
 
@@ -72,21 +81,35 @@ def _require_surface(surface, user: str) -> None:
 			"Connector Manager role is needed.").format(user), frappe.PermissionError)
 
 
+def _hidden(name) -> bool:
+	return bool(SECRET_KEY.search(str(name)) or PERSONAL_KEY.search(str(name)))
+
+
 def _redact(value):
-	"""Mask secrets by key, in [field, op, value] filter triples, and inside
-	JSON-string arguments."""
+	"""Mask secrets, ID numbers and birth dates by key, in filters ([field, op, value],
+	also with the doctype first), and inside JSON-string arguments."""
 	if isinstance(value, dict):
-		return {k: ("***" if SECRET_KEY.search(str(k)) else _redact(v)) for k, v in value.items()}
+		return {k: "***" if _hidden(k) else _redact(v) for k, v in value.items()}
 	if isinstance(value, list):
-		if len(value) >= 3 and isinstance(value[0], str) and SECRET_KEY.search(value[0]):
-			return [value[0], value[1], "***", *value[3:]]
+		for i in (0, 1):
+			if len(value) >= i + 3 and isinstance(value[i], str) and _hidden(value[i]):
+				return [*value[:i + 2], "***", *value[i + 3:]]
 		return [_redact(v) for v in value]
 	if isinstance(value, str) and value[:1] in "{[":
 		try:
 			return json.dumps(_redact(json.loads(value)))
 		except ValueError:
-			return value
+			return _redact_text(value)
 	return value
+
+
+def _redact_text(text: str) -> str:
+	"""Mask ID numbers and birth dates in an error or in JSON that was cut short."""
+	return _PERSONAL_IN_TEXT.sub(lambda m: f"{m[1]}{m[2] or ''}***{m[3] or ''}", text)
+
+
+def _error_text(error: str | None) -> str | None:
+	return _redact_text(_redact(str(error or "")))[:1000] or None
 
 
 def _args_text(args) -> str:
@@ -143,7 +166,7 @@ def log_connector_call(tool: str, surface: str, phase: str = "started",
 		tool: Tool name.
 		surface: "cpa", "full" or "web_ro".
 		phase: "started", "ok" or "failed".
-		arguments: The tool arguments as JSON; secret-looking keys are masked.
+		arguments: The tool arguments as JSON; secrets, ID numbers and birth dates are masked.
 		log: The Connector Audit Log returned by the "started" call (for "ok"/"failed").
 		error: The error text, for "failed".
 
@@ -184,7 +207,7 @@ def log_connector_call(tool: str, surface: str, phase: str = "started",
 			frappe.throw(_("This call's outcome is already recorded."), frappe.PermissionError)
 		frappe.db.set_value("Connector Audit Log", log, {
 			"status": STATUS[phase], "finished_at": now_datetime(),
-			"error": _redact(str(error))[:1000] if error else None,
+			"error": _error_text(error),
 		})
 		return {"log": log}
 	return {"log": _insert_log(c, tool, surface, arguments)}
@@ -210,6 +233,6 @@ def _insert_log(c: frappe._dict, tool: str, surface: str, arguments: str | None,
 		"arguments": _args_text(args),
 	})
 	if status != STATUS["started"]:
-		doc.update({"finished_at": now, "error": _redact(str(error or ""))[:1000] or None})
+		doc.update({"finished_at": now, "error": _error_text(error)})
 	doc.insert(ignore_permissions=True)
 	return doc.name
