@@ -902,6 +902,29 @@ class TestACreateTheStoreAnsweredTooLate(StoreCase):
         self.assertFalse(frappe.db.get_value("Item", item, "woo_product_id"))
         self.assertEqual(self.store.products[pid]["type"], "variable")
 
+    def test_a_page_somebody_built_keeps_its_text(self):
+        item = self.make_item("ABC", qty=3, photos=[PHOTO])
+        pid = self.store.add(item, name="Hand-written title", description="Hand-written copy",
+            regular_price="149.99", stock_quantity=7, status="draft", images=[{"id": 5, "src": "own.jpg"}])
+        sync.push_item(item)
+        page = self.store.products[pid]
+        self.assertEqual((page["name"], page["description"]), ("Hand-written title", "Hand-written copy"))
+        self.assertEqual(page["images"], [{"id": 5, "src": "own.jpg"}])
+        self.assertEqual((page["regular_price"], *self.shown(pid)), ("100.00", "publish", 3))
+        self.assertEqual(frappe.db.get_value("Item", item, "woo_product_id"), str(pid))
+
+    def test_another_items_page_is_not_taken_over(self):
+        """A renamed Item's page keeps the old SKU, which a new Item can then carry."""
+        old = self.make_item("X", qty=2)
+        pid = self.list_item(old, stock_quantity=2)
+        renamed = frappe.rename_doc("Item", old, f"{old}-Y")
+        new = self.make_item("X", qty=9)
+        with self.assertRaisesRegex(WooCommerceError, "product_invalid_sku"):
+            sync.push_item(new)
+        self.assertFalse(frappe.db.get_value("Item", new, "woo_product_id"))
+        self.assertEqual(frappe.db.get_value("Item", renamed, "woo_product_id"), str(pid))
+        self.assertEqual(self.shown(pid), ("publish", 2))
+
 
 class TestAnUnansweredUpdate(StoreCase):
     def _drop(self, times):

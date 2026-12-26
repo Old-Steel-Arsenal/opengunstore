@@ -796,7 +796,8 @@ def _create_or_adopt(wc: WooCommerceClient, doctype: str, name: str, payload: di
 
     An unanswered create is never sent again (the first may still be running); the next
     push finds it by the SKU the store then refuses. A product found is linked and
-    committed first, then updated without the photos it has."""
+    committed first, then gets the POS-owned fields only (and photos when it has none):
+    somebody may have written the page by hand. One linked to another record is not taken."""
     for attempt in range(retries + 1):
         try:
             return _create(wc, payload, parent)
@@ -809,6 +810,10 @@ def _create_or_adopt(wc: WooCommerceClient, doctype: str, name: str, payload: di
             if not last:
                 time.sleep(2 ** attempt)
             found = _on_store(wc, payload, parent, _conflict_resource_id(exc) if taken else None)
+            if found and any(frappe.db.exists(dt, {
+                    _f(site, "product_id"): str(found["id"]), "name": ["!=", name]})
+                    for dt in ("Item", "Serial No")):
+                raise
             if found:
                 break
             if last:
@@ -820,8 +825,9 @@ def _create_or_adopt(wc: WooCommerceClient, doctype: str, name: str, payload: di
     safe_commit()
     frappe.db.set_value(doctype, name, link)
     safe_commit()
-    return _update(wc, woo_id, {k: v for k, v in payload.items()
-        if not (k in ("images", "image") and found.get(k))}, parent, retries=retries)
+    photos = {k: payload[k] for k in ("images", "image") if payload.get(k) and not found.get(k)}
+    return _update(wc, woo_id, {**_pos_owned_payload(payload, serial=doctype == "Serial No"),
+        **photos}, parent, retries=retries)
 
 
 def _on_store(wc: WooCommerceClient, payload: dict, parent: str, woo_id: int | None) -> dict | None:
