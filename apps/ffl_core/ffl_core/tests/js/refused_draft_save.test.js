@@ -128,3 +128,30 @@ test('a priced pickup ticket whose save was refused still says to take no paymen
 		assert.strictEqual(seen.submits, 0);
 	}
 });
+
+// ---- ERPNext's New Invoice button ----
+
+test('New Invoice keeps a sale in the cart that the server would not store', async () => {
+	for (const action of ['Save Changes and Load New Invoice', 'Always Ask']) {
+		for (const answer of [...NOT_STORED, 'stored']) {
+			const { sandbox, seen } = makeDesk();
+			sandbox.erpnext.PointOfSale.Controller = class {
+				init_order_summary() {}
+				new_invoice_event() { seen.stock = true; }
+				load_new_invoice_on_pos() { seen.emptied = true; }
+			};
+			runBlock('(function fflEditOrderTenderGuard() {', sandbox);
+			const pos = new sandbox.erpnext.PointOfSale.Controller();
+			pos.settings = { action_on_new_invoice: action };
+			pos.$components_wrapper = { is: () => true };
+			pos.frm = makeFrm({ __islocal: 1, __unsaved: 1, items: [{ item_code: 'GUN', qty: 2 }] }, answer);
+			pos.new_invoice_event();
+			await tick(20);
+			assert.deepStrictEqual([pos.frm.saves, !!seen.emptied, !!seen.stock], [1, answer === 'stored', false], `${action}: ${answer}`);
+			// Nothing to save: ERPNext's own New Invoice.
+			pos.frm.doc = { items: [] };
+			pos.new_invoice_event();
+			assert.strictEqual(seen.stock, true);
+		}
+	}
+});

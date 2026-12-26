@@ -6564,6 +6564,24 @@ frappe.provide('frappe.ui.form');
 			os.events.__fflTenderGuard = true;
 		};
 		C.prototype.__fflEditOrderTenderPatched = true;
+		keepRefusedCart(C.prototype);
+	}
+	// ERPNext's New Invoice empties the cart after frm.save() even when the server refused the draft. Same two
+	// choices of the POS Profile here, but the cart is emptied only once the draft is stored.
+	function keepRefusedCart(proto) {
+		const stock = proto.new_invoice_event;
+		if (typeof stock !== 'function') return;
+		proto.new_invoice_event = function fflNewInvoice() {
+			const frm = this.frm;
+			const action = this.settings.action_on_new_invoice;
+			const ask = action === 'Always Ask';
+			if (!(ask || action === 'Save Changes and Load New Invoice') || !(frm.doc.items || []).length
+				|| !(frm.is_new() || frm.is_dirty()) || !this.$components_wrapper.is(':visible')) return stock.apply(this, arguments);
+			const empty = () => this.load_new_invoice_on_pos();
+			const save = () => ffl.saveDraft(frm).then((saved) => { if (saved) empty(); });
+			if (ask) frappe.confirm(__('You have unsaved changes. Do you want to save the invoice?'), save, empty);
+			else save();
+		};
 	}
 	// Wrap the POS Payment component's checkout so a held/paid order's preserved split
 	// isn't zeroed by ERPNext's set_default_payment on entering the payment screen.
