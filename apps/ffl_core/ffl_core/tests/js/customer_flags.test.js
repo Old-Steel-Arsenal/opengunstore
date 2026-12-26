@@ -17,7 +17,7 @@ test('summarize: Banned blocks; an open override does not, and says until when',
 	assert.deepStrictEqual(banned.chips, [{ label: 'Banned', tone: 'red' }]);
 	const window = cf.summarize({ ...base, status: 'Banned', banned: false, override_until: '2026-10-16 14:35:00.123' });
 	assert.strictEqual(window.blocked, false);
-	assert.deepStrictEqual(window.chips, [{ label: 'Banned — override until 14:35', tone: 'red' }]);
+	assert.deepStrictEqual(window.chips, [{ label: 'Banned, override until 14:35', tone: 'red' }]);
 });
 
 test('summarize: IDs, family, tags and alerts', () => {
@@ -54,7 +54,7 @@ test('stripHtml escapes what customers and clerks typed', () => {
 	assert.ok(!html.includes('<img'), html);
 	assert.ok(html.includes('&lt;img'), html);
 	assert.ok(html.includes('&quot;quoted&quot; &lt;b&gt;'), html);
-	assert.ok(html.includes('1 alert(s)'), html);
+	assert.ok(html.includes('1 alert<'), html);
 });
 
 test('dupLabel and maskId', () => {

@@ -179,7 +179,7 @@ test('loading a priced ticket into the cart pins it once: save, repaint, "take n
 	await load();
 	assert.strictEqual(seen.saves, 1, 'saved so the server pins $0 — and no save loop from the repaint');
 	assert.strictEqual(seen.loads, 2, 'the load, then one repaint from the pinned doc');
-	assert.ok(seen.alerts.some((m) => /order SI-1/.test(m) && /take no payment/i.test(m)), `${seen.alerts}`);
+	assert.ok(seen.alerts.some((m) => /ticket for SI-1/.test(m) && /take no payment/i.test(m)), `${seen.alerts}`);
 	assert.strictEqual(flt(doc.grand_total), 0);
 });
 
