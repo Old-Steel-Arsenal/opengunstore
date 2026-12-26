@@ -68,6 +68,7 @@ const dialogs = [];
 let responses = {};
 
 const frappe = {
+	boot: { versions: { ffl_core: '1', ffl_integrations: '1', ffl_woo_sync: '1' } },
 	pages: { 'pending-dispositions': {} },
 	ui: {
 		make_app_page: (opts) => ({
