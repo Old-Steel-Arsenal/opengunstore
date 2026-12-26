@@ -190,6 +190,27 @@ class KeyedSalesInvoice(BuildOrderMixin, FrappeTestCase):
 			"resultCode": "A", "uniqueReference": ref}]}
 		client.retrieve_payment.return_value = _approved_payment(ref, amount)
 
+	def test_two_records_of_one_sale_book_it_once(self, cc, _p, _r):
+		client = cc.from_settings.return_value
+		client.payment_page_url.return_value = PAGE
+		client.find_transaction.return_value = {"data": []}
+		si, outstanding = self._order()
+		first = api.charge_sales_invoice(si, amount=40, keyed=1)
+		with patch.object(api, "_terminal_payments", return_value=[]):   # a read older than the first record
+			second = api.charge_sales_invoice(si, amount=40, keyed=1)
+		self.assertEqual(second["instruction_id"], first["instruction_id"])
+		ref = f"RK-{frappe.generate_hash(length=8)}"
+		self._approve_at_payroc(client, si, 40, ref=ref)
+		booked = api.poll_sales_invoice_charge(si, first["instruction_id"])
+		again = api.charge_sales_invoice(si, keyed=1)                    # settles the other record
+		self.assertTrue(again["already"])
+		self.assertEqual(again["payment_entry"], booked["payment_entry"])
+		self.assertAlmostEqual(flt(frappe.db.get_value("Sales Invoice", si, "outstanding_amount")), outstanding - 40, 2)
+		self.assertEqual(sorted(frappe.get_all(api.TERMINAL_PAYMENT, filters={"sales_invoice": si}, pluck="status")),
+			["CANCELED", "CHARGED"])
+		# The closed record is not looked up again: the balance can be charged.
+		self.assertAlmostEqual(api.charge_sales_invoice(si, keyed=1)["amount"], outstanding - 40, 2)
+
 	def test_cancel_refused_keeps_it_in_flight_and_the_next_charge_records_it(self, cc, _p, _r):
 		client = cc.from_settings.return_value
 		client.find_transaction.return_value = {"data": []}

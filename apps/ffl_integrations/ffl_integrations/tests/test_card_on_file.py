@@ -481,6 +481,25 @@ class ChargingASavedCard(_CardOnFileBase):
 		self.assertEqual(out["unique_reference"], ref)
 		self.assertEqual([(r.status, r.payment_entry) for r in self._rows(si)], [("CHARGED", out["payment_entry"])])
 
+	def test_a_charge_another_screen_recorded_first_goes_ahead_alone(self, cc):
+		client = cc.from_settings.return_value
+		cust = self._customer()
+		si, outstanding = self._unpaid_order(cust)
+		card = self._saved_card(cust)
+		first = frappe.get_doc({"doctype": api.TERMINAL_PAYMENT, "sales_invoice": si, "amount": outstanding,
+			"status": "IN_PROGRESS", "instruction_id": "PI-FIRST", "processor": "payroc"})
+		first.insert(ignore_permissions=True)
+		reads, real = [], api._terminal_payments
+
+		def stale_once(sales_invoice):      # the first read is older than the other screen's record
+			reads.append(sales_invoice)
+			return [] if len(reads) == 1 else real(sales_invoice)
+		with patch.object(api, "_terminal_payments", side_effect=stale_once), \
+				self.assertRaisesRegex(frappe.ValidationError, "not charged"):
+			saved_cards.run_saved_card_charge(si, card)
+		client.charge_stored_credential.assert_not_called()
+		self.assertEqual([r.status for r in self._rows(si)], ["IN_PROGRESS", "CANCELED"])
+
 	def test_partial_amount_and_decline(self, cc):
 		client = cc.from_settings.return_value
 		cust = self._customer()

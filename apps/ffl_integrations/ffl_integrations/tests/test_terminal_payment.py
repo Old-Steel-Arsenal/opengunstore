@@ -11,6 +11,7 @@ from frappe.tests.utils import FrappeTestCase
 from frappe.utils import flt
 
 from ffl_core.api import manual_order
+from ffl_core.tests.narrow_stubs import answer_only, doctype_is
 from ffl_core.tests.test_build_order import BuildOrderMixin
 from ffl_integrations.payments import api
 from ffl_integrations.tests.site_fixtures import ensure_credit_card_mop_account, payroc_configured
@@ -164,6 +165,20 @@ class TerminalPaymentTest(BuildOrderMixin, FrappeTestCase):
 		self._start(client, si, amount=outstanding - 40, iid="PI-TP-2")
 		self.assertEqual(
 			client.create_payment_instruction.call_args.kwargs["order_id"], f"{si}-A2")
+
+	def test_the_invoice_lock_is_the_first_read_of_its_transaction(self, cc, _p, _r):
+		"""A request that waited for the lock must see the charge the other one started: any read before
+		the lock would pin an older snapshot (REPEATABLE READ)."""
+		si, _ = self._unpaid_order()
+		events, real = [], frappe.db.get_value
+
+		def spy(*args, **kwargs):
+			events.append("lock" if kwargs.get("for_update") else "read")
+			return real(*args, **kwargs)
+		with patch.object(api, "_safe_commit", side_effect=lambda: events.append("commit")), \
+				answer_only("frappe.db.get_value", doctype_is("Sales Invoice"), side_effect=spy):
+			self._start(cc.from_settings.return_value, si)
+		self.assertEqual(events[events.index("lock") - 1], "commit")
 
 	def test_charge_is_inert_when_the_integration_is_off(self, cc, _p, ready):
 		ready.return_value = False

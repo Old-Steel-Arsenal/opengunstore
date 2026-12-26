@@ -357,6 +357,14 @@ def _commit_money_point() -> None:
     _safe_commit()
 
 
+def _lock_document(doctype: str, name: str) -> None:
+    """Serialize the charges of one document on its row lock. The commit makes the lock the
+    transaction's first read: a request that waited here then sees the charge the other one
+    started (REPEATABLE READ keeps an older snapshot, and would start a second)."""
+    _safe_commit()
+    frappe.db.get_value(doctype, name, "name", for_update=True)
+
+
 # The two REFUND LOCK sentinels _lock_and_throw stamps into
 # card_refund_reference. Everything else in that field is a real gateway
 # refund reference (or the legacy "UNKNOWN"/"MULTI" success markers) — a
@@ -752,7 +760,7 @@ def charge_pos_invoice(invoice_name: str, terminal: str | None = None,
     # everything below is read-check-insert and is only safe under the parent
     # row lock (r1 F6). Released with the request's transaction — or EARLIER,
     # by any mid-request money commit: the settle branch below re-takes it.
-    frappe.db.get_value("POS Invoice", invoice_name, "name", for_update=True)
+    _lock_document("POS Invoice", invoice_name)
     inv = frappe.get_doc("POS Invoice", invoice_name)
     rows = _charge_rows(invoice_name)
     gateway = _gateways()
@@ -803,7 +811,7 @@ def charge_pos_invoice(invoice_name: str, terminal: str | None = None,
         # an instruction in the unlocked window, and "never a SECOND live
         # instruction" must hold against the fresh rows, not the stale check
         # above.
-        frappe.db.get_value("POS Invoice", invoice_name, "name", for_update=True)
+        _lock_document("POS Invoice", invoice_name)
         inv = frappe.get_doc("POS Invoice", invoice_name)
         rows = _charge_rows(invoice_name)
         foreign = [r for r in rows if r.status == "IN_PROGRESS"]
@@ -1071,6 +1079,9 @@ def _settle_terminal_payment(p, res, row) -> dict:
         return {"ok": True, "status": "COMPLETED", "unique_reference": ref,
                 "approval_code": approval, "amount": authorized, "payment_entry": None,
                 "outstanding": 0, "paid": True}
+    twin = _booked_twin(row, ref)
+    if twin:
+        return twin
     # Card on file: after the capture is durable and before the booking, so a booking failure
     # (which throws) cannot lose the card; saving itself never raises.
     saved = _saved_cards().record_from_charge(p, res, row_doctype=TERMINAL_PAYMENT, row=row,
@@ -1084,6 +1095,26 @@ def _settle_terminal_payment(p, res, row) -> dict:
     return {"ok": True, "status": "COMPLETED", "unique_reference": ref,
             "approval_code": approval, "amount": authorized, "payment_entry": pe,
             "outstanding": outstanding, "paid": outstanding <= 0.01, **saved}
+
+
+def _booked_twin(row, reference: str) -> dict | None:
+    """Two charge records can share one gateway sale (two screens started the same keyed charge): it is
+    booked once. When another record on the invoice already booked *reference*, this one is closed and
+    the other's answer returned. Called right after a commit, so the invoice lock comes first and the
+    read under it is current."""
+    if not reference:
+        return None
+    frappe.db.get_value("Sales Invoice", row.sales_invoice, "name", for_update=True)
+    twin = next((r for r in _terminal_payments(row.sales_invoice) if r.name != row.name
+        and r.unique_reference == reference and r.payment_entry
+        and (r.processor or LEGACY_PROCESSOR) == (row.processor or LEGACY_PROCESSOR)), None)
+    if not twin:
+        return None
+    # Without its handle the record is never looked up at the gateway again (_reopen_late_keyed).
+    frappe.db.set_value(TERMINAL_PAYMENT, row.name, {"status": "CANCELED", "unique_reference": None,
+        "instruction_id": None, "response": _resp_json({"same_sale_as": twin.name,
+            "instruction_id": row.instruction_id, "unique_reference": reference})}, update_modified=False)
+    return {**_terminal_payment_result(twin), "already": True}
 
 
 def _book_terminal_payment(row_name: str, sales_invoice: str, amount: float,
@@ -1129,6 +1160,9 @@ def _record_unbooked_charge(sales_invoice: str) -> dict | None:
         return None
     # Locking read: a second screen that waited on the invoice must see what the first one booked.
     row = frappe.db.get_value(TERMINAL_PAYMENT, name, _TP_FIELDS, as_dict=True, for_update=True)
+    twin = None if row.payment_entry else _booked_twin(row, row.unique_reference)
+    if twin:
+        return twin
     if not row.payment_entry:
         _book_or_adopt(row)
         row = frappe.db.get_value(TERMINAL_PAYMENT, name, _TP_FIELDS, as_dict=True)
@@ -1251,7 +1285,7 @@ def start_sales_invoice_charge(sales_invoice: str, *, amount=None, terminal: str
     asked, and only a charge started by that same link is resumed."""
     # Two screens / a double-click must serialize on this invoice — read-check-
     # insert below is only safe under the row lock (same rule as the POS charge).
-    frappe.db.get_value("Sales Invoice", sales_invoice, "name", for_update=True)
+    _lock_document("Sales Invoice", sales_invoice)
     si = frappe.db.get_value("Sales Invoice", sales_invoice,
         ["docstatus", "outstanding_amount", "customer_name"], as_dict=True)
     if si.docstatus != 1:
@@ -1456,7 +1490,7 @@ def _record_gb_card_payment(row_name: str, gunbroker_order: str, amount: float,
 
 
 def _lock_gb_order(gunbroker_order: str):
-    frappe.db.get_value(GB_ORDER, gunbroker_order, "name", for_update=True)
+    _lock_document(GB_ORDER, gunbroker_order)
     return frappe.db.get_value(GB_ORDER, gunbroker_order,
         ["order_status", "order_total", "payment_mode_used", "customer_name", "gb_order_id"],
         as_dict=True)

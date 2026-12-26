@@ -388,6 +388,17 @@ def run_saved_card_charge(sales_invoice: str, saved_card: str, amount=None,
 	# The record is durable BEFORE money can move: whatever happens to this request, the
 	# invoice now shows a charge in flight and the next call looks it up instead of charging.
 	_commit()
+	# Only this commit shows a charge another screen recorded while we waited for the invoice lock.
+	# The one recorded first goes ahead. No commit before the lock: the renewal job's savepoint needs it.
+	known = {r.name for r in rows}
+	earlier = [r.name for r in api._terminal_payments(sales_invoice)]
+	if set(earlier[:earlier.index(rec.name)]) - known:
+		frappe.db.set_value(api.TERMINAL_PAYMENT, rec.name, {"status": "CANCELED",
+			"response": api._resp_json({"error": "another charge on this invoice was recorded first"})},
+			update_modified=False)
+		_commit()
+		frappe.throw(_("Another card charge on {0} started at the same moment, so this card was not charged. "
+			"Reload the invoice and check it before you try again.").format(sales_invoice))
 	token = get_decrypted_password(SAVED_CARD, card.name, "token", raise_exception=False) or ""
 	if not token:
 		frappe.db.set_value(api.TERMINAL_PAYMENT, rec.name, {"status": "CANCELED",
