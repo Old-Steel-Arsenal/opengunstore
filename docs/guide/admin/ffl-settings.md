@@ -20,14 +20,14 @@ The form has three tabs: **Store**, **Compliance** and **FFL Verification**.
 
 | Field | Default | What it does |
 |---|---|---|
-| **Our FFL Licence Number** | Blank | This store's own FFL |
+| **Our FFL License Number** | Blank | This store's own FFL |
 | **Alert Recipients** | Blank | Who gets the system's alert emails |
 | **Alert Assignees** | Blank | Who gets the tasks raised on stranded records |
 | **Receive Sources** | A standard list | The Source choices on Receive Goods |
 | **Default Consignment Commission %** | 20 | The store's cut on a consigned gun |
 | **Pending Order overdue after (days)** | 7 | When a queue row counts as overdue |
 
-**Our FFL Licence Number.** A web order that names this license as the receiving FFL is an in-store pickup, not a shipment. The buyer collects at the counter and completes a 4473 here, and the system refuses to book a transfer to the store itself. Blank changes nothing.
+**Our FFL License Number.** A web order that names this license as the receiving FFL is an in-store pickup, not a shipment. The buyer collects at the counter and completes a 4473 here. No order can ship a gun from the store to this license. Blank changes nothing.
 
 **Alert Recipients.** Emails, separated by commas or new lines. Sync failures, stuck-record digests and the daily overdue-orders email land here. Empty sends them to every System Manager. See [What runs automatically](background-jobs.md).
 
@@ -86,7 +86,7 @@ The duty does not change: the paper 4473 is still filled in and filed. Everythin
 !!! danger "Turning Store Customer ID Numbers off erases data"
     Unticking it and saving erases every stored ID number and date of birth from customer records. The erase cannot be undone.
 
-    The form first asks: "Turning this off erases N stored ID number(s) and date(s) of birth. Attached ID copies, change history and deleted records are kept. Continue?" **No** puts the tick back.
+    The form first says how many it would erase, and that attached ID copies, change history and deleted records are kept. **Keep them** puts the tick back. **Erase** saves.
 
     A comment on FFL Settings records who did it and how many were erased.
 
@@ -121,25 +121,25 @@ This tab sets how another dealer's license is checked against the ATF eZ Check s
 | Field | Default | What it does |
 |---|---|---|
 | **Provider** | ATF Form Scraper | Where a live check is looked up |
-| **Rate Limit (req/hr)** | 30 | The most ATF Form Scraper lookups an hour |
-| **Cache TTL (minutes)** | 1440 (one day) | How long a result is reused |
+| **Most Lookups per Hour** | 30 | The most ATF Form Scraper lookups an hour |
+| **Reuse Results For (minutes)** | 1440 (one day) | How long a result is reused |
 
 | Provider | Behavior |
 |---|---|
 | ATF Form Scraper | Queries the ATF eZ Check form directly |
 | Data Service | Uses the connection on [Data Service Settings](integrations.md#data-service-settings). The store and the web site share one cache and one request budget, and the answer includes a structured address. **Search ATF** then asks the service's national listing first and adds matching local records; a national row is saved only when picked |
-| Manual Only | No live verification. Every live lookup answers `EZ Check provider unavailable: Manual Only mode — live verification disabled.` |
+| Manual Only | No live verification. Every live lookup answers `EZ Check provider unavailable: Manual Only mode: live verification is off.` |
 
-How the cache works:
+How stored results are used:
 
-- A stored record is reused only when it was verified live and is inside **Cache TTL (minutes)**. A record loaded from the ATF bulk list was never verified live, so it is never treated as fresh.
-- **Verify FFL** and **Lookup by FFL #** always make a live call, and refresh the cache.
-- When the provider is down or the rate limit is hit, the system falls back to the stored record. It errors only when there is none, so a number looked up before keeps working through an ATF outage and a brand-new number does not.
+- A stored record is reused only when it was verified live and is inside **Reuse Results For (minutes)**.
+- **Verify FFL** and **Lookup by FFL #** always make a live call, and refresh the stored record.
+- When the provider is down or the hourly limit is hit, a stored record still fills in the name and address, but the customer or supplier is marked `Failed`. Click **Verify FFL** again once the ATF answers. A number with no stored record gives an error.
 
 | You see | Fix |
 |---|---|
-| `EZ Check provider unavailable: Local rate limit exceeded` | Too many live lookups this hour. Wait, or raise **Rate Limit (req/hr)** |
-| `EZ Check provider unavailable: Manual Only mode — live verification disabled.` | Change **Provider** |
+| `EZ Check provider unavailable: Local rate limit exceeded` | Too many live lookups this hour. Wait, or raise **Most Lookups per Hour** |
+| `EZ Check provider unavailable: Manual Only mode: live verification is off.` | Change **Provider** |
 | `Data Service: shared EZ Check budget exhausted` | Wait, or switch **Provider** to ATF Form Scraper |
 
-**Verify Our FFL** on the toolbar runs the provider against the store's own license. It is the form's connection test. Success shows a green message with the licensee name and expiry date. Failure shows an orange dialog, "FFL verification did not succeed", with the status or error. The button shows only when the integrations app is installed.
+**Verify Our FFL** on the toolbar runs the provider against the store's own license. It is the form's connection test. Success shows a green message with the licensee name and expiry date. Failure shows an orange dialog, "FFL not verified", with the status or error. The button shows only when the integrations app is installed.
