@@ -309,5 +309,69 @@ class DealerShipmentBooks(DealerTransferFixtures):
 			frappe.db.get_value("FFL Disposition", disp.name, "docstatus"), 2)
 
 
+from ffl_core.tests.test_gunsmith_work_order import COMPANY, PROFILE, _customer, _pay  # noqa: E402
+from ffl_core.tests.test_gunsmith_work_order import _Base as _CounterBase  # noqa: E402
+
+
+class DealerAtTheRegister(DealerTransferFixtures, _CounterBase):
+	"""A dealer's ticket needs no 4473, so it needs a license that can receive the gun, checked
+	while the gun is still on the counter and not first when the ticket is merged."""
+
+	def _ticket(self, serial: str, **dealer) -> str:
+		ffl = f"1-99-888-01-3D-0900{serial[-1]}"
+		frappe.get_doc({"doctype": "ATF FFL Record", "ffl_number": ffl, "licensee_name": f"Counter Dealer {serial}"}
+			).insert(ignore_permissions=True)
+		customer = _customer(is_ffl_dealer=1, ffl_number=ffl, atf_ffl_record=ffl)
+		frappe.db.set_value("Customer", customer.name, {"ez_check_status": "Verified",
+			"ffl_expiry_date": frappe.utils.add_days(frappe.utils.nowdate(), 30), **dealer}, update_modified=False)
+		inv = frappe.get_doc({"doctype": "POS Invoice", "company": COMPANY, "pos_profile": PROFILE,
+			"customer": customer.name, "items": [{"item_code": "DLT-GUN", "qty": 1, "rate": 900,
+				"price_list_rate": 900, "warehouse": "Stores - FT", "serial_no": self._gun(serial),
+				"use_serial_batch_fields": 1}]})
+		inv.set_missing_values()
+		inv.flags.ignore_permissions = True
+		inv.insert()
+		return inv.name
+
+	def _gun(self, serial: str) -> str:
+		from ffl_core.firearm import serialized_receipt_row
+		se = frappe.get_doc({"doctype": "Stock Entry", "stock_entry_type": "Material Receipt", "company": COMPANY,
+			"items": [serialized_receipt_row(item_code="DLT-GUN", qty=1, warehouse="Stores - FT", basic_rate=500,
+				serial=serial)]})
+		se.flags.ignore_permissions = True
+		se.insert()
+		se.submit()
+		return serial
+
+	def test_a_license_that_cannot_receive_is_refused_at_the_counter(self):
+		for serial, dealer, why in (
+				("DLT-POS-1", {"ffl_expiry_date": frappe.utils.add_days(frappe.utils.nowdate(), -30)}, "expired"),
+				("DLT-POS-2", {"ez_check_status": "Pending"}, "not verified"),
+				("DLT-POS-3", {"ffl_number": ""}, "No FFL number")):
+			with self.subTest(why):
+				name = self._ticket(serial, **dealer)
+				with self.assertRaises(frappe.ValidationError) as ctx:
+					_pay(name)
+				self.assertIn(why, str(ctx.exception))
+
+	def test_a_good_license_submits_and_merges_into_a_transfer(self):
+		from ffl_core.api.pos_consolidate import _consolidate_once
+		name = self._ticket("DLT-POS-4")
+		_pay(name)
+		self.assertTrue(_consolidate_once(name)["consolidated"])
+		self.assertEqual(frappe.db.get_value("FFL Disposition", {"serial": "DLT-POS-4", "docstatus": 1},
+			"disposition_type"), "Dealer Transfer")
+
+	def test_a_return_is_taken_though_the_license_expired_since(self):
+		from erpnext.accounts.doctype.pos_invoice.pos_invoice import make_sales_return
+		sale = _pay(self._ticket("DLT-POS-5"))
+		frappe.db.set_value("Customer", sale.customer, "ffl_expiry_date",
+			frappe.utils.add_days(frappe.utils.nowdate(), -1), update_modified=False)
+		back = make_sales_return(sale.name)
+		back.flags.ignore_permissions = True
+		back.insert()
+		self.assertEqual(_pay(back.name).docstatus, 1)
+
+
 if __name__ == "__main__":
 	unittest.main()

@@ -5,7 +5,8 @@ is_ffl_dealer customers), which historically left dealer sales with NO
 bound-book exit: the disposition was a separate manual Desk step nobody
 enforced — the classic "sold but never de-booked" ATF audit finding.
 
-Wired on Delivery Note and Sales Invoice (ffl_core/hooks.py):
+Wired on Delivery Note and Sales Invoice (ffl_core/hooks.py), the validate gate
+also on POS Invoice (its bound-book exit is booked by the merged Sales Invoice):
 
   validate  → require_shippable_ffl_dealer: firearms may only ship to a
 			  dealer whose FFL is Verified AND unexpired. Stricter than the
@@ -361,7 +362,8 @@ def cancel_dealer_dispositions(doc, method: str | None = None) -> None:
 
 
 def _moves_stock(doc) -> bool:
-	if getattr(doc, "doctype", "") == "Delivery Note":
+	# A register ticket's stock leaves with its merge, but the gun is handed over at submit.
+	if getattr(doc, "doctype", "") in ("Delivery Note", "POS Invoice"):
 		return True
 	return bool(int(getattr(doc, "update_stock", 0) or 0))
 
