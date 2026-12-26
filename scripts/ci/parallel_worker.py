@@ -14,9 +14,11 @@ the orchestrator judges the JSON.
 """
 import argparse
 import json
+import pkgutil
 import re
 import sys
 import time
+import types
 import unittest
 from collections import defaultdict
 
@@ -120,12 +122,14 @@ def main():
 
 	timed(result_module.TestResult)  # the runner's resultclass
 
-	# Warm every DocType meta right after the runner's own setup (which clears
-	# the cache). In one long serial run the early integration tests warm them;
-	# a worker holding only a few modules, on a cloned site whose cache is cold,
-	# would otherwise send meta loads into tests that patch frappe.db.get_value
-	# with doubles that only understand the calls under test.
 	from frappe.testing import environment
+
+	# The type checks the runner adds stop at each app's max_module_depth (1 at most), yet its walk
+	# imports every package of every app to get there: a quarter minute per worker for nothing.
+	environment.pkgutil = types.SimpleNamespace(walk_packages=pkgutil.iter_modules)
+
+	# Warm every DocType meta right after the runner's own setup (which clears the cache): a worker
+	# with few modules would otherwise load metas inside tests that patch frappe.db.get_value.
 
 	initialize = environment._initialize_test_environment
 
