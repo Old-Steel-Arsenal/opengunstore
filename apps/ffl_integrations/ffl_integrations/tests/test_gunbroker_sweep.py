@@ -38,6 +38,8 @@ from frappe.utils import add_to_date, now_datetime
 from ffl_integrations.gunbroker import listings, tasks
 from ffl_integrations.gunbroker.client import GunBrokerClient, GunBrokerConfig
 from ffl_integrations.tests import gunbroker_fixtures as fx
+from ffl_integrations.tests.gb_model_fixtures import SINGLE, ModelUnitCase
+from ffl_integrations.tests.gb_model_listing_fixtures import LISTED, FakeGB
 from ffl_core.tests.narrow_stubs import answer_only, doctype_is, query_on
 
 OLD_ID = "16087230"
@@ -807,3 +809,61 @@ class TheScheduledSyncSwitch(FrappeTestCase):
 		from ffl_integrations.gunbroker import mapping
 
 		self.assertNotIn("auto_sync_enabled", mapping.LISTING_FLAG_DEFAULTS)
+
+
+class TheSweepOnARealGun(ModelUnitCase):
+	"""One real gun on the shelf, listed by serial, against a GunBroker that
+	remembers what it was told. Only the network is a stand-in."""
+
+	def setUp(self):
+		super().setUp()
+		self.enqueued: list[tuple[str, dict]] = []
+		self._start(patch.object(frappe, "enqueue",
+			side_effect=lambda method, **kw: self.enqueued.append((method, kw))))
+		self._start(patch.object(listings, "_settings", return_value=fx.settings_stub()))
+		self._start(patch.object(listings, "notify_admins"))
+		self.gb = FakeGB(**{LISTED: {"quantity": 1, "price": 1000.0}})
+		self.gun = self.stock("SWEEP", item=SINGLE, sell_price=1000, gb_item_id=LISTED)
+
+	def mark(self, **values) -> None:
+		frappe.db.set_value("Serial No", self.gun, values, update_modified=False)
+
+	def state(self) -> dict:
+		return listings.serial_state(self.gun)
+
+	def sweep(self) -> None:
+		"""One hourly look at this gun, from the row the round would select."""
+		row = next(r for r in tasks.sweep_candidates() if r["name"] == self.gun)
+		tasks._sweep_one(tasks._Round(self.gb), row)
+
+	def test_an_end_gunbroker_never_confirmed_is_sent_again_for_a_gun_in_stock(self):
+		"""The End dialog promises the hourly retry. The gun being sellable is no
+		reason to skip it: a person wanted the listing down, not the gun sold."""
+		self.mark(gb_end_pending=1)
+		self.sweep()
+		self.assertEqual(self.gb.deletes, [LISTED])
+		state = self.state()
+		self.assertEqual((state.gb_item_id, state.gb_end_pending, state.gb_delisted), ("", 0, 1))
+
+	def test_a_gun_nobody_asked_to_end_stays_listed(self):
+		self.sweep()
+		self.assertEqual(self.gb.deletes, [])
+		self.assertEqual(self.state().gb_item_id, LISTED)
+
+	def test_a_listing_gunbroker_has_already_sold_is_not_deleted_every_hour(self):
+		"""An end that lost the race to a buyer leaves the flag and the number in
+		place. GunBroker refuses to withdraw a sold listing, so nothing is sent."""
+		self.mark(gb_end_pending=1, gb_reserved=1, gb_order="GB-ORD-TEST")
+		self.gb.listings[LISTED].update(quantity=0, active=False)
+		self.sweep()
+		self.assertEqual(self.gb.deletes, [])
+
+	def test_an_end_that_fails_again_is_not_an_edit_of_the_gun(self):
+		"""The gun is still for sale, so its form may well be open at the counter."""
+		self.mark(gb_end_pending=1)
+		before = frappe.db.get_value("Serial No", self.gun, "modified")
+		self._start(patch.object(self.gb, "get_item", side_effect=lambda _id: self.gb._detail(LISTED)
+			| {"isActive": True}))
+		self.sweep()
+		self.assertEqual(self.state().gb_end_pending, 1)
+		self.assertEqual(frappe.db.get_value("Serial No", self.gun, "modified"), before)

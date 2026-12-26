@@ -966,7 +966,7 @@ def _sweep_one(rnd: _Round, row: dict) -> None:
 	if not item_id:
 		return
 	state = serial_shelf_state(serial_no)
-	if state["sellable"]:
+	if state["sellable"] and not row.get("gb_end_pending"):
 		return
 	if _unsellable_because_of_gunbroker(state):
 		# The gun is unsellable BECAUSE GunBroker has a buyer for it. Ending the
@@ -975,7 +975,10 @@ def _sweep_one(rnd: _Round, row: dict) -> None:
 		# the call fails, raises an end-pending flag and alerts somebody about a
 		# listing that is behaving exactly as it should.
 		return
-	listings.end_listing(serial_no, reason=f"swept: {_shelf_reason(state)}")
+	# A gun still on the shelf gets here only when somebody asked for this end and
+	# GunBroker never confirmed it.
+	why = "the end was never confirmed" if state["sellable"] else _shelf_reason(state)
+	listings.end_listing(serial_no, client=rnd.client, reason=f"swept: {why}")
 
 
 def _unsellable_because_of_gunbroker(state: dict) -> bool:

@@ -1657,7 +1657,7 @@ def _mark_end_pending(doctype: str, name: str, item_id: str, *, subject: str,
 		"is no longer available to sell. End it at {3}."
 	).format(item_id, subject, why, url)
 
-	frappe.db.set_value(doctype, name, {"gb_end_pending": 1})
+	frappe.db.set_value(doctype, name, {"gb_end_pending": 1}, update_modified=False)
 	notify_admins(
 		_("End GunBroker listing {0} by hand").format(item_id),
 		f"{message}\n\n" + _("Reason given: {0}").format(reason or _("not stated")),
