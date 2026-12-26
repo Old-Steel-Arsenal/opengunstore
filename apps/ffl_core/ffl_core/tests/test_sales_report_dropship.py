@@ -469,6 +469,10 @@ class TestShipToStoreOrders(_ReportOnRealOrders, to_store.CounterToStoreFixtures
 		self.assertEqual(self._rows(invoice), [])
 		self.assertEqual(self._rows(note.name)[0]["cost"], -120)
 
+	def test_a_credit_note_orders_nothing_from_the_distributor(self):
+		note = self._credit(self._sold(1))
+		self.assertFalse(frappe.db.exists("Distributor Order", {"source_name": note.name}))
+
 
 if __name__ == "__main__":
 	unittest.main()

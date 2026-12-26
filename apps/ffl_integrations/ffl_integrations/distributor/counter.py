@@ -416,6 +416,9 @@ def guard_sales_invoice_submit(doc, method=None) -> None:
 	# create_order fires the hook itself immediately after submit; don't race it.
 	if doc.flags.get("ffl_counter_distributor_hook_pending"):
 		return
+	# A credit note keeps the sale's distributor on its lines, and orders nothing.
+	if getattr(doc, "is_return", None):
+		return
 	# The carry-forward runs FIRST — before the drop-ship-line check, not just before
 	# the existing-order probe. A partial refund that removes the
 	# drop-ship line entirely still leaves a real, shipped, already-invoiced order
