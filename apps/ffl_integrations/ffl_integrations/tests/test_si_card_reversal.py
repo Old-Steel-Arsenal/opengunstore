@@ -354,6 +354,52 @@ class SalesInvoiceCardReversal(_CardOnFileBase):
 		self.assertTrue(all(not i.enable_deferred_revenue for i in cn.items))
 		self.assertEqual(self._row(row).status, "REFUNDED")
 
+	def _ended_with_refund(self, client, refund):
+		"""A membership paid by card, then ended today with *refund* credited → (invoice, charge row, credit note)."""
+		m, si = _sell(self._customer(), self.plan, start=nowdate())
+		si, row, _amt = self._charged(client, si=si)
+		ms.cancel_membership(m, "moving", when=ms.END_NOW, refund_amount=refund)
+		return si, row, frappe.db.get_value("Sales Invoice", {"return_against": si, "docstatus": 1}, "name")
+
+	@staticmethod
+	def _credit_notes(si):
+		return frappe.get_all("Sales Invoice", filters={"is_return": 1, "docstatus": 1,
+			"customer": frappe.db.get_value("Sales Invoice", si, "customer")}, pluck="name")
+
+	@staticmethod
+	def _customer_balance(si):
+		return flt(frappe.db.sql("""select sum(debit) - sum(credit) from `tabGL Entry` where is_cancelled = 0
+			and party_type = 'Customer' and party = %s""", frappe.db.get_value("Sales Invoice", si, "customer"))[0][0])
+
+	def test_card_refund_pays_out_the_credit_note_ending_the_membership_made(self, cc):
+		client = cc.from_settings.return_value
+		si, row, note = self._ended_with_refund(client, 50)
+		self.assertAlmostEqual(self._customer_balance(si), -50, 2)      # owed to the customer
+		client.refund.return_value = {"refundReference": "RF-M1"}
+		first = rv.refund_sales_invoice_charge(row, 20, rv.RETURN, "part now")
+		self.assertAlmostEqual(self._outstanding(note), -30, 2)
+		with self.assertRaisesRegex(frappe.ValidationError, note):      # more than the credit note still owes
+			rv.refund_sales_invoice_charge(row, 50, rv.RETURN, "too much")
+		self.assertEqual(client.refund.call_count, 1)
+		self.assertIsNone(self._row(row).reversal_lock)
+		second = rv.refund_sales_invoice_charge(row, 30, rv.RETURN, "the rest")
+		self.assertEqual({first["credit_note"], second["credit_note"], *self._credit_notes(si)}, {note})
+		self.assertAlmostEqual(self._outstanding(note), 0, 2)
+		self.assertAlmostEqual(self._customer_balance(si), 0, 2)
+		self.assertAlmostEqual(flt(self._row(row).refunded_amount), 50, 2)
+		# Nothing is owed on that credit note any more: a further refund makes its own.
+		self.assertNotEqual(rv.refund_sales_invoice_charge(row, 10, rv.RETURN, "goodwill")["credit_note"], note)
+
+	def test_a_refund_confirmed_in_the_portal_pays_the_open_credit_note_too(self, cc):
+		client = cc.from_settings.return_value
+		si, row, note = self._ended_with_refund(client, 50)
+		client.refund.side_effect = requests.ConnectionError()
+		with self.assertRaises(frappe.ValidationError):
+			rv.refund_sales_invoice_charge(row, 50, rv.RETURN, "x")
+		out = rv.resolve_card_reversal(row, 1, "portal shows the refund", "PORTAL-M")
+		self.assertEqual((out["credit_note"], self._credit_notes(si)), (note, [note]))
+		self.assertAlmostEqual(self._customer_balance(si), 0, 2)
+
 	# ---------------------------------------------------------------- form + reconcile
 
 	def test_card_charges_lists_what_can_be_given_back(self, cc):
