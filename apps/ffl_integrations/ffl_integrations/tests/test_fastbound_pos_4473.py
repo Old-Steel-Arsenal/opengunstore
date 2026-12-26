@@ -275,7 +275,7 @@ class FBPosWebhook(SettingsSandbox, FrappeTestCase):
 		linked = {**data, "disposition": {"id": "D-ID"}}
 
 		def event(name, payload):
-			return json.dumps({"eventName": name, "data": payload}).encode()
+			return json.dumps({"id": frappe.generate_hash(), "eventName": name, "data": payload}).encode()
 
 		quiet = {"_record_4473_log": {}, "_authoritative_4473_serials": {"return_value": []}}
 		cases = {
@@ -297,6 +297,54 @@ class FBPosWebhook(SettingsSandbox, FrappeTestCase):
 					self.assertIn(text, row)
 				for secret in ("Zelda", "Quill", "Private", "zelda@", "5550101234", "signed.pdf"):
 					self.assertNotIn(secret, row)
+
+	def _deliver(self, body: bytes, ts: str, handler) -> dict:
+		_, sig = _signed_request(body, ts=ts)
+		frappe.local.response = frappe._dict()
+		with patch.dict(fb_webhook._HANDLERS, {"form4473.completed": handler}), self._patch_header(f"t={ts},v1={sig}"), \
+		     patch.object(fb_webhook, "_log_error"):
+			return fb_webhook.fastbound_event()
+
+	def _event(self) -> bytes:
+		return json.dumps({"id": frappe.generate_hash(), "eventName": "form4473.completed", "data": {"id": "F"}}).encode()
+
+	def test_a_delivery_is_handled_once(self):
+		body, ts, handler = self._event(), str(int(time.time())), MagicMock()
+		self.assertEqual(self._deliver(body, ts, handler), {"ok": True, "event": "form4473.completed"})
+		self.assertEqual(self._deliver(body, ts, handler),
+			{"ok": True, "event": "form4473.completed", "duplicate": True})
+		handler.assert_called_once()
+		self._deliver(self._event(), ts, handler)
+		self.assertEqual(handler.call_count, 2, "another event of the same second is its own delivery")
+
+	def test_an_event_that_failed_can_be_delivered_again(self):
+		def fails_after_a_commit(data):
+			frappe.db.commit()  # on purpose: the row of a handler that committed half-way must go too
+			raise RuntimeError("boom")
+
+		for failing in (MagicMock(side_effect=RuntimeError("boom")), fails_after_a_commit):
+			with self.subTest(failing=failing):
+				body, ts, handler = self._event(), str(int(time.time())), MagicMock()
+				self.assertFalse(self._deliver(body, ts, failing)["ok"])
+				self.assertTrue(self._deliver(body, ts, handler)["ok"])
+				handler.assert_called_once()
+
+	def test_a_repeat_that_fails_leaves_the_record_of_the_first(self):
+		body, ts, handler = self._event(), str(int(time.time())), MagicMock()
+		self._deliver(body, ts, handler)
+		with patch.object(fb_webhook, "_first_delivery", side_effect=frappe.QueryDeadlockError("1020")):
+			self.assertFalse(self._deliver(body, ts, handler)["ok"])
+		self.assertTrue(self._deliver(body, ts, handler)["duplicate"])
+		handler.assert_called_once()
+
+	def test_the_last_resend_is_accepted_and_an_older_event_is_not(self):
+		"""FastBound resends a failed delivery for 72 h 4 min, with the time the event was created."""
+		for age, accepted in ((0, True), (72 * 3600 + 4 * 60, True), (4 * 86400, False)):
+			with self.subTest(age=age):
+				handler = MagicMock()
+				self._deliver(self._event(), str(int(time.time()) - age), handler)
+				self.assertEqual(handler.called, accepted)
+				self.assertEqual(frappe.local.response.get("http_status_code"), None if accepted else 401)
 
 	def test_pdf_url_prefers_apiDownloadUrl(self):
 		self.assertEqual(

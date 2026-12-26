@@ -417,12 +417,13 @@ class FastBoundSwitchedOff(SettingsSandbox, FrappeTestCase):
 		import hashlib
 		import hmac
 		import json
+		import time
 
 		from ffl_integrations.fastbound import webhook as fb_webhook
 
 		secret = "switch-off-test-secret"
 		body = json.dumps({"eventName": "form4473.completed", "data": {"id": "x"}}).encode()
-		ts = "1700000000"
+		ts = str(int(time.time()))
 		sig = hmac.new(secret.encode(), f"{ts}.".encode() + body, hashlib.sha256).hexdigest()
 		headers = {"x-fastbound-signature": f"t={ts},v1={sig}"}
 		handler = MagicMock()

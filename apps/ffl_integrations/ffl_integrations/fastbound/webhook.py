@@ -18,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import time
 from typing import Any
 
 import frappe
@@ -127,6 +128,42 @@ def _verify_signature(raw_body: bytes, ts: str, sig_hex: str, secret: str) -> No
 	expected = hmac.new(secret.encode("utf-8"), canonical, hashlib.sha256).hexdigest()
 	if not hmac.compare_digest(expected, sig_hex):
 		raise WebhookAuthError(SIGNATURE_MISMATCH_ERROR)
+
+
+# ``t`` is when FastBound created the event, and a failed delivery is resent with it for up to 72 h 4 min (the
+# help page above). So this window is that long: a usual five-minute one would refuse the resends after an outage,
+# and with them a buyer's 4473 result. `_first_delivery` is what keeps an event from counting twice inside it.
+_MAX_EVENT_AGE = 75 * 3600
+
+
+def _check_age(ts: str) -> None:
+	"""Refuse an event older than FastBound's last resend. Call after the signature: *ts* is signed."""
+	try:
+		age = time.time() - int(ts)
+	except ValueError:
+		raise WebhookAuthError(f"Malformed X-FastBound-Signature timestamp: {ts!r}") from None
+	if age > _MAX_EVENT_AGE:
+		raise WebhookAuthError("The event is older than FastBound's last resend")
+
+
+def _delivery_key(signature: str) -> str:
+	return f"fastbound-{signature}"
+
+
+def _first_delivery(signature: str, event_name: str) -> bool:
+	"""Record this delivery and say whether it is the first with its signature, which covers the time and the body.
+
+	The row is an Integration Request named after the signature, so of two that arrive together the database lets
+	one in. It is written in the handler's transaction: an event that failed leaves none and can be sent again.
+	Log Settings clears the rows after 90 days by default, long after `_MAX_EVENT_AGE`."""
+	now = now_datetime()
+	frappe.db.sql(
+		"""INSERT IGNORE INTO `tabIntegration Request`
+			(name, creation, modified, owner, modified_by, integration_request_service, request_description,
+			 is_remote_request, status)
+		VALUES (%(name)s, %(now)s, %(now)s, %(user)s, %(user)s, 'FastBound webhook', %(event)s, 1, 'Completed')""",
+		{"name": _delivery_key(signature), "now": now, "user": frappe.session.user, "event": event_name[:140]})
+	return frappe.db._cursor.rowcount == 1
 
 
 def _get_webhook_secret() -> str:
@@ -1148,10 +1185,13 @@ def fastbound_event() -> dict:
 
 	Returns:
 	    200 with a minimal body ({ok, event/handled/error}) on success.
+	    A delivery that was already handled is acknowledged the same way, with
+	    ``duplicate``, and changes nothing.
 	    401 when the HMAC signature is missing, malformed or fails — and also,
 	    word for word, when the integration is switched off on this site (see
-	    below). Every other failure path logs + returns 200 to keep FastBound
-	    from retrying.
+	    below) — and for a signed event older than FastBound's last resend.
+	    Every other failure path logs + returns 200 to keep FastBound from
+	    retrying.
 	"""
 	# Switched off: this site has no FastBound relationship, so it must not accept
 	# bound-book state from one. Refused BEFORE any secret is read, without reading
@@ -1185,6 +1225,7 @@ def fastbound_event() -> dict:
 		ts, sig_hex = _parse_signature_header(_signature_header())
 		secret = _get_webhook_secret()
 		_verify_signature(raw_body, ts, sig_hex, secret)
+		_check_age(ts)
 	except WebhookAuthError as exc:
 		return _auth_refusal(str(exc))
 
@@ -1206,12 +1247,18 @@ def fastbound_event() -> dict:
 		)
 		return {"ok": True, "handled": False}
 
+	first = False
 	try:
+		first = _first_delivery(sig_hex, event_name)
+		if not first:
+			return {"ok": True, "event": event_name, "duplicate": True}
 		handler(data)
 		frappe.db.commit()
 	except Exception as exc:  # noqa: BLE001 — we MUST return 200 to FastBound
 		import traceback as _tb
 		frappe.db.rollback()
+		if first:  # our own row: gone with the rollback, unless something inside the handler committed
+			frappe.db.delete("Integration Request", {"name": _delivery_key(sig_hex)})
 		_log_error(
 			title=f"FastBound webhook handler failed for {event_name}",
 			message=f"{exc}\n\n{_tb.format_exc()}\n\nEvent: {event_for_log(body, _LOGGED_FIELDS)}",
