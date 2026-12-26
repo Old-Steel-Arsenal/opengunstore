@@ -100,6 +100,23 @@ roll_backend() {
 	docker rm "$old" >/dev/null
 	echo "==> backend swapped"
 }
+# Rolling back a migrate is a restore: dump the database now, with the old release still serving, and
+# stop here if that fails. Not in private/backups, where every bench backup deletes what is over a day old.
+DUMPS="/home/frappe/frappe-bench/sites/.deploy-backups/$SITE"
+dump_database() {
+	local file how="exec -T"
+	file="$DUMPS/$(date -u +%Y%m%d_%H%M%S)-database.sql.gz"
+	"$UP" exec -T backend true >/dev/null 2>&1 || how="run --rm --no-deps -T"         # no backend running: a one-off one
+	"$UP" $how backend bench --site "$SITE" backup --backup-path-db "$file"
+	echo "==> database dumped to $file (to go back: docs/self-hosting.md, Restore B)"
+}
+# After a deploy that went through: the dumps from before the previous one that did are of no use any more.
+prune_dumps() {
+	"$UP" exec -T backend sh -c 'cd "$0" && { [ ! -e .last-good ] || find . -name "*-database.sql.gz" ! -newer .last-good -delete; } && touch .last-good' "$DUMPS"
+}
+echo "==> dumping the database"
+dump_database
+
 # Workers first: they serve no page, so recreating them costs no downtime, and once they run the
 # new image no process of the old release is left to write the old assets map back (below).
 # queue-catalog (local catalog) is an opt-in compose profile: named only when it runs, since
@@ -242,6 +259,7 @@ migrate_t0=$SECONDS
 echo "==> migrate took $((SECONDS - migrate_t0)) s"
 "$UP" exec -T backend bench --site "$SITE" execute ffl_core.extensions.registry.assert_switches --args "[$(printf '%s' "$switches" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read().strip() or "{}"))')]" 2>/dev/null | tail -n 1 | grep -q '"restored": \[\]' || echo "!! extension switches changed by migrate and were restored — see Error Log on $SITE"
 "$UP" exec -T backend bench --site "$SITE" clear-cache
+prune_dumps || echo "!! old database dumps not removed: $DUMPS in backend"
 echo "==> auto-deployed $TAG to $SITE"
 
 # Remote MCP servers ride the POS release (deploy/prod/mcp): the pinned build in

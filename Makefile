@@ -232,6 +232,7 @@ ext-smoke: ## Extension-layer smoke test against an image: make ext-smoke IMAGE=
 	deploy/prod/tests/test_mcp_deploy.sh
 	deploy/prod/tests/test_prune_images.sh
 	deploy/prod/tests/test_install_new_apps.sh
+	deploy/prod/tests/test_auto_deploy.sh
 
 .PHONY: ext-lint ext-new ext-test
 

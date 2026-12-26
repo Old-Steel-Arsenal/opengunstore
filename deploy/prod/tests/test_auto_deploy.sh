@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+# auto_deploy.sh from top to bottom against a fake compose wrapper and a fake docker — no docker, no ssh.
+#   deploy/prod/tests/test_auto_deploy.sh
+# The script runs unmodified in a scratch deploy/prod. The fakes keep the state it changes: the sites
+# volume (apps.txt, the dumps), the release each container runs and the images on the host. What each
+# function does is in test_roll_backend, test_extensions_loaded, test_prune_images, test_mcp_deploy.
+set -euo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
+pass=0; fail=0
+ok()  { pass=$((pass + 1)); echo "  ✔ $*"; }
+bad() { fail=$((fail + 1)); echo "  ✘ $*"; }
+
+mkdir -p "$T/bin"
+# up.sh: $FAKE_FAILS is a glob; a call it matches fails. Paths in the container are $T/bench here.
+cat > "$T/up.sh" <<'SH'
+#!/usr/bin/env bash
+F="$(cd "$(dirname "$0")/.." && pwd)"
+echo "$*" >> "$F/log"
+tag="$(sed -n 's/^CUSTOM_TAG=//p' "$F/prod/.env")"
+sites="$F/bench/sites"
+if [ -n "${FAKE_FAILS-}" ]; then case "$*" in $FAKE_FAILS) echo "fake: failed: $*" >&2; exit 1 ;; esac; fi
+here() { local a=(); for a_ in "$@"; do a+=("${a_//\/home\/frappe\/frappe-bench/$F/bench}"); done; "${a[@]}"; }
+case "$*" in
+	"config --images") printf 'reg/pos:%s\nmariadb:11.8\n' "$tag" ;;
+	"config --services") printf '%s\n' configurator db backend frontend websocket queue-short queue-long scheduler ;;
+	"ps") echo "db Up (healthy)" ;;
+	"ps -q backend") cut -d' ' -f1 "$F/backends" ;;
+	"ps --services --status running") printf '%s\n' db backend frontend websocket queue-short queue-long scheduler ;;
+	"up -d --no-deps configurator") printf '%s\n' frappe erpnext crm ffl_core ffl_integrations ffl_woo_sync > "$sites/apps.txt" ;;
+	"run --rm --no-deps -T backend true") echo ext_hello >> "$sites/apps.txt" ;;
+	*"--scale backend=2 backend") echo x >> "$F/n"; echo "c$(wc -l < "$F/n" | tr -d ' ') reg/pos:$tag" >> "$F/backends" ;;
+	"up -d --no-deps backend") echo "c00 reg/pos:$tag" > "$F/backends" ;;
+	"exec -T backend test -f "*) ;;
+	"exec -T backend "*|"run --rm --no-deps -T backend "*)
+		if [ "$1" = exec ]; then [ -s "$F/backends" ] || exit 1; shift 3; else shift 5; fi
+		case "$*" in
+			"bench --site pos.example.com list-apps") printf '%s\n' frappe erpnext crm ffl_core ffl_woo_sync ;;
+			"bench --site pos.example.com backup --backup-path-db "*)
+				f="${6/#\/home\/frappe\/frappe-bench/$F/bench}"; mkdir -p "$(dirname "$f")"; echo "schema $(cat "$F/schema")" > "$f" ;;
+			"bench --site pos.example.com migrate") echo "$tag" > "$F/schema" ;;
+			*assert_switches*) echo '{"restored": [], "missing": []}' ;;
+			bench*|/usr/local/bin/*) ;;
+			*) here "$@" ;;
+		esac ;;
+esac
+SH
+# docker: the images on the host are $T/images ("<repo>:<tag> <id>"), a running container is a line of
+# $T/backends; the MCP stack is off (MCP_ENABLED=0 in .env)
+cat > "$T/bin/docker" <<'SH'
+#!/usr/bin/env bash
+F="$(cd "$(dirname "$0")/.." && pwd)"
+echo "docker $*" >> "$F/log"
+case "$1 $2" in
+	"ps -aq") cut -d' ' -f1 "$F/backends" ;;
+	"ps --format") cut -d' ' -f2 "$F/backends" ;;
+	"inspect --format") shift 3; for c in "$@"; do ref="$(sed -n "s/^$c //p" "$F/backends")"; sed -n "s|^$ref ||p" "$F/images"; done ;;
+	"inspect -f") echo true ;;
+	"images --no-trunc") for repo; do :; done; grep "^$repo:" "$F/images" ;;
+	rmi*) shift; for ref; do sed "s|^$ref .*||; /^\$/d" "$F/images" > "$F/images.new"; mv "$F/images.new" "$F/images"; done ;;
+	rm*) for c; do :; done; sed "/^$c /d" "$F/backends" > "$F/backends.new"; mv "$F/backends.new" "$F/backends" ;;
+esac
+SH
+printf '#!/bin/sh\nexit 0\n' > "$T/bin/sleep"                         # the script's waits
+if ! sed --version >/dev/null 2>&1; then                              # BSD sed (a Mac): -i wants a suffix
+	printf '#!/bin/sh\n[ "$1" = -i ] && { shift; exec /usr/bin/sed -i "" "$@"; }\nexec /usr/bin/sed "$@"\n' > "$T/bin/sed"
+fi
+chmod +x "$T/up.sh" "$T/bin"/*
+
+store() {   # store: a host whose stack runs v1, with one extension
+	rm -rf "$T/prod" "$T/bench"; mkdir -p "$T/prod/mcp" "$T/bench/sites"
+	cp "$HERE/../auto_deploy.sh" "$T/up.sh" "$T/prod/"
+	printf '%s\n' FRAPPE_SITE_NAME_HEADER=pos.example.com CUSTOM_TAG=v1 MCP_ENABLED=0 > "$T/prod/.env"
+	printf '%s\n' frappe erpnext crm ffl_core ffl_integrations ffl_woo_sync ext_hello > "$T/bench/sites/apps.txt"
+	echo '{"schema": 1, "extensions": {"ext_hello": {"version": "0.1.0"}}}' > "$T/bench/sites/extensions.json"
+	echo "c0 reg/pos:v1" > "$T/backends"
+	printf '%s\n' 'reg/pos:v1 sha256:1' 'mariadb:11.8 sha256:m' > "$T/images"
+	echo v1 > "$T/schema"
+}
+deploy() {   # deploy <tag>: the script's status in $rc, its output in $T/out, every call in $T/log
+	: > "$T/log"; rc=0
+	grep -q "^reg/pos:$1 " "$T/images" || echo "reg/pos:$1 sha256:${1#v}" >> "$T/images"
+	PATH="$T/bin:$PATH" bash "$T/prod/auto_deploy.sh" "$1" > "$T/out" 2>&1 </dev/null || rc=$?
+}
+line_of() { { grep -n -m1 -- "$1" "$T/log" || true; } | cut -d: -f1; }
+dumps() { cat "$T"/bench/sites/.deploy-backups/pos.example.com/*-database.sql.gz 2>/dev/null | tr '\n' '|'; }
+
+echo "== a release that goes through"
+store; deploy v2
+[ "$rc" = 0 ] && [ "$(cat "$T/schema")" = v2 ] && grep -q 'auto-deployed v2' "$T/out" && ok "exit 0, migrated" || bad "rc=$rc: $(cat "$T/out")"
+
+echo "== the database is dumped by the old release before anything is replaced"
+prep="$(line_of '^run --rm --no-deps -T backend true')"; dump="$(line_of '^exec -T backend bench .* backup --backup-path-db ')"; swap="$(line_of '^up -d --no-deps websocket')"
+[ -n "$dump" ] && [ "$prep" -lt "$dump" ] && [ "$dump" -lt "$swap" ] && ok "after the extension layer is prepared, before the workers are recreated" || bad "prepared=$prep dump=$dump workers=$swap"
+[ "$(dumps)" = "schema v1|" ] && ok "outside private/backups, where frappe deletes old dumps" || bad "dumps: '$(dumps)'"
+file="$(cd "$T/bench/sites/.deploy-backups/pos.example.com" 2>/dev/null && ls ./*.sql.gz)" || file=none
+grep -qF "sites/.deploy-backups/pos.example.com/${file#./}" "$T/out" && ok "the deploy says where it is" || bad "$file is not named: $(cat "$T/out")"
+
+echo "== the dump fails: the deploy stops with the old release serving"
+store; FAKE_FAILS='*backup --backup-path-db*' deploy v2
+[ "$rc" != 0 ] && [ "$(cat "$T/backends")" = "c0 reg/pos:v1" ] && [ -z "$(line_of '^up -d --no-deps websocket')" ] && [ "$(cat "$T/schema")" = v1 ] \
+	&& ok "non-zero, no container replaced, no migrate" || bad "rc=$rc log: $(cat "$T/log")"
+
+echo "== a failed migrate keeps the dump from before it, also once the retry went through"
+store; FAKE_FAILS='*bench*migrate' deploy v2
+[ "$rc" != 0 ] && [ "$(dumps)" = "schema v1|" ] && ok "the failed deploy leaves its dump" || bad "rc=$rc dumps: $(dumps)"
+echo "v2, half" > "$T/schema"; /bin/sleep 1; deploy v2
+[ "$rc" = 0 ] && [ "$(dumps)" = "schema v1|schema v2, half|" ] && ok "the retry keeps both" || bad "rc=$rc dumps: $(dumps)"
+/bin/sleep 1; deploy v3
+[ "$rc" = 0 ] && [ "$(dumps)" = "schema v2|" ] && ok "the next release that goes through removes them, not its own" || bad "rc=$rc dumps: $(dumps)"
+
+echo "== no backend is running (its container keeps failing): the new image takes the dump"
+store; : > "$T/backends"; deploy v2
+[ "$rc" = 0 ] && [ "$(dumps)" = "schema v1|" ] && [ -n "$(line_of '^run --rm --no-deps -T backend bench .* backup ')" ] && ok "dumped by a one-off container, deployed" || bad "rc=$rc dumps: $(dumps) $(tail -n 3 "$T/out")"
+
+echo; echo "auto-deploy: $pass passed, $fail failed"
+[ "$fail" = 0 ]
