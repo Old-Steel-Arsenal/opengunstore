@@ -18,6 +18,8 @@ Scheduled
 ``scheduled_reconcile()``        — throttled gate; reads WooCommerce Settings and
                                    queues the sweep on the long queue
 ``_run_reconcile()``             — drift-detect + push for all listed products
+``retire_departed_guns()``       — reconcile's Pass 3 every 15 minutes: guns that left
+                                   the shelf but are still on sale on the store
 ``retry_stuck_serial_reservations()``
                                  — re-apply Woo's dealer-entered serial to rows
                                    stuck on a stale ``reservation_error``
@@ -1052,6 +1054,134 @@ def _close_stock_batches(stack: contextlib.ExitStack) -> None:
                          message=frappe.get_traceback())
 
 
+def _retire_departed_guns(site: str, client=None) -> tuple[int, list[str]]:
+    """Reconcile Pass 3: archive or delist every listed gun that left the shelf.
+    Returns ``(products written, errors)``. Without a *client*, one is built only
+    when a gun is due, so a run with nothing pending never touches the store."""
+    from ffl_woo_sync.woocommerce import sync
+    from ffl_woo_sync.woocommerce.sync import SOLD_STATUS, _f
+
+    pushed = 0
+    errors: list[str] = []
+    # A per-serial firearm that was sold (status in SOLD_STATUS — Delivered from
+    # the counter, Consumed from a web order's Material Issue) or otherwise went
+    # non-Active while still listed on WooCommerce will show as in-stock on the
+    # shop indefinitely if not caught here.  The safety net splits along the
+    # routing rule of sync.route_serial_exit — SOLD guns keep a live
+    # page, everything else is drafted:
+    #
+    #   3a  status in SOLD_STATUS → archive (publish + stock 0 + sold meta)
+    #   3b  the rest               → delist  (draft + stock 0)
+    #
+    # Each arm has its own sentinel (woo_sold_archived / woo_delisted, set by
+    # the sync function on success) so a handled gun does NOT re-trigger a
+    # redundant WC PUT on every reconcile cycle — keeping push_count accurate
+    # and reducing unnecessary API pressure.  push_serial clears the sentinels
+    # on a genuine relist, so a re-listed gun that later leaves again re-enters
+    # the right arm.
+
+    # ── Pass 3a: sold serials → SOLD archive ─────────────────────────────────
+    # No sold_price: reconcile has no order line, and the rule forbids passing an
+    # asking price off as the realized one.  All three immediate routing call
+    # sites archive at exit time and set the sentinel, so a gun only reaches this
+    # arm when one of them was missed or failed.
+    #
+    # delisted=0 is deliberate.  A serial that is BOTH sold and
+    # already drafted is a historical record from before this lifecycle existed;
+    # republishing it here would flip an unknown number of pages to `publish`
+    # unsupervised within 2 hours of deploy, bypassing the owner gate that the
+    # backfill exists to provide.  Those surface only through that confirmed
+    # backfill.  Nothing NEW lands in this state — call site 3 archives counter
+    # sales directly — so the population is finite and historical.
+    safe_commit()
+    sold_listed = frappe.get_all(
+        "Serial No",
+        filters={
+            _f(site, "product_id"): ["!=", ""],
+            _f(site, "sold_archived"): 0,
+            _f(site, "delisted"): 0,
+            "status": ["in", list(SOLD_STATUS)],
+        },
+        fields=["name", _f(site, "product_id"), "status", "is_transfer_gun"],
+    )
+    for sn in sold_listed:
+        try:
+            safe_commit()
+            # A custody gun must never become a SOLD page: its handback runs
+            # through the POS transfer invoice, so it ends up wearing a
+            # sold-shaped status and would otherwise be published as "SOLD for
+            # $X" — a gun this store never sold, at a price it never charged.
+            #
+            # ROUTED here rather than filtered out of the query. An
+            # earlier revision excluded it with is_transfer_gun=0 and trusted
+            # Pass 3b to catch it — but 3b's base filters pin
+            # status NOT IN SOLD_STATUS, so a sold-shaped custody gun matched
+            # NEITHER arm and its listing would have stayed published, in stock,
+            # forever. Branching inside the one arm that already selects these
+            # rows keeps both cases covered without a second query.
+            if sn.get("is_transfer_gun"):
+                sync.delist_serial(sn.name, client=client, site=site)
+            else:
+                sync.archive_serial_sold(sn.name, client=client, site=site)
+            pushed += 1
+        except JobTimeoutException:
+            raise
+        except Exception as exc:
+            errors.append(f"{sn.name}: {str(exc)[:200]}")
+
+    # ── Pass 3b: non-sold exits → delist (draft) ─────────────────────────────
+    # status not in SOLD_STATUS: without it a sold gun would be drafted here AND
+    # archived by 3a, flapping its page between 404 and 200 every sweep.
+    # sold_archived=0: an already-archived page must never be drafted — the
+    # whole point is that it keeps serving 200 with its accrued rankings.
+    #
+    # OR consigned_out=1: a consigned-out gun stays Active the whole time
+    # it's at the dealer (unlike a sold gun, which eventually goes non-
+    # Active), so the plain status!=Active check can never catch it —
+    # it needs its own arm of the safety net.
+    # 3a owns the sold statuses, so they stay out of here (else the same page would be
+    # drafted by one arm and published by the other, flapping between 404 and 200).
+    delist_filters: dict = {
+        _f(site, "product_id"): ["!=", ""],
+        _f(site, "delisted"): 0,
+        _f(site, "sold_archived"): 0,
+        "status": ["not in", list(SOLD_STATUS)],
+    }
+    safe_commit()
+    inactive_listed = frappe.get_all(
+        "Serial No",
+        filters=delist_filters,
+        or_filters=_delist_or_filters(),
+        fields=["name", _f(site, "product_id"), "status"],
+    )
+    for sn in inactive_listed:
+        try:
+            safe_commit()
+            sync.delist_serial(sn.name, client=client, site=site)
+            pushed += 1
+        except JobTimeoutException:
+            raise
+        except Exception as exc:
+            errors.append(f"{sn.name}: {str(exc)[:200]}")
+    return pushed, errors
+
+
+def retire_departed_guns() -> None:
+    """Every 15 minutes: take a gun that left the shelf off the store when its own job
+    (:func:`sync_serial_listing_task`) could not, because the store was down or the job
+    was lost. Reconcile's Pass 3 alone, whatever the reconcile frequency; the same
+    Enable sync switch turns it off.
+
+    # lazy: a gun whose product was deleted on the store is tried on every run (one PUT,
+    # a 404) until woo_audit_dangling_ids clears its id; skip known 404s if they pile up."""
+    if not _site_sync_enabled("retail"):
+        return
+    errors = _retire_departed_guns("retail")[1]
+    if errors:
+        # The gun's own job logged the failure; reconcile reports what stays broken.
+        frappe.logger("woo.sync").warning("exit sweep: " + "; ".join(errors[:10]))
+
+
 def _run_reconcile(site: str = "retail") -> None:
     """Compare POS stock/price to WooCommerce and push any drifted records.
 
@@ -1101,7 +1231,7 @@ def _run_reconcile(site: str = "retail") -> None:
     from ffl_woo_sync.woocommerce.client import (
         WooCommerceClient, WooCommerceConfigError, store_entry,
     )
-    from ffl_woo_sync.woocommerce.sync import SOLD_STATUS, _f
+    from ffl_woo_sync.woocommerce.sync import _f
 
     settings_dt = store_entry(site)["settings"]
 
@@ -1401,106 +1531,9 @@ def _run_reconcile(site: str = "retail") -> None:
             errors.append(f"{sn.name}: {str(exc)[:200]}")
 
     # ── Pass 3: listed serials that left the shelf ───────────────────────────
-    # A per-serial firearm that was sold (status in SOLD_STATUS — Delivered from
-    # the counter, Consumed from a web order's Material Issue) or otherwise went
-    # non-Active while still listed on WooCommerce will show as in-stock on the
-    # shop indefinitely if not caught here.  The safety net splits along the
-    # routing rule of sync.route_serial_exit — SOLD guns keep a live
-    # page, everything else is drafted:
-    #
-    #   3a  status in SOLD_STATUS → archive (publish + stock 0 + sold meta)
-    #   3b  the rest               → delist  (draft + stock 0)
-    #
-    # Each arm has its own sentinel (woo_sold_archived / woo_delisted, set by
-    # the sync function on success) so a handled gun does NOT re-trigger a
-    # redundant WC PUT on every reconcile cycle — keeping push_count accurate
-    # and reducing unnecessary API pressure.  push_serial clears the sentinels
-    # on a genuine relist, so a re-listed gun that later leaves again re-enters
-    # the right arm.
-
-    # ── Pass 3a: sold serials → SOLD archive ─────────────────────────────────
-    # No sold_price: reconcile has no order line, and the rule forbids passing an
-    # asking price off as the realized one.  All three immediate routing call
-    # sites archive at exit time and set the sentinel, so a gun only reaches this
-    # arm when one of them was missed or failed.
-    #
-    # delisted=0 is deliberate.  A serial that is BOTH sold and
-    # already drafted is a historical record from before this lifecycle existed;
-    # republishing it here would flip an unknown number of pages to `publish`
-    # unsupervised within 2 hours of deploy, bypassing the owner gate that the
-    # backfill exists to provide.  Those surface only through that confirmed
-    # backfill.  Nothing NEW lands in this state — call site 3 archives counter
-    # sales directly — so the population is finite and historical.
-    safe_commit()
-    sold_listed = frappe.get_all(
-        "Serial No",
-        filters={
-            _f(site, "product_id"): ["!=", ""],
-            _f(site, "sold_archived"): 0,
-            _f(site, "delisted"): 0,
-            "status": ["in", list(SOLD_STATUS)],
-        },
-        fields=["name", _f(site, "product_id"), "status", "is_transfer_gun"],
-    )
-    for sn in sold_listed:
-        try:
-            safe_commit()
-            # A custody gun must never become a SOLD page: its handback runs
-            # through the POS transfer invoice, so it ends up wearing a
-            # sold-shaped status and would otherwise be published as "SOLD for
-            # $X" — a gun this store never sold, at a price it never charged.
-            #
-            # ROUTED here rather than filtered out of the query. An
-            # earlier revision excluded it with is_transfer_gun=0 and trusted
-            # Pass 3b to catch it — but 3b's base filters pin
-            # status NOT IN SOLD_STATUS, so a sold-shaped custody gun matched
-            # NEITHER arm and its listing would have stayed published, in stock,
-            # forever. Branching inside the one arm that already selects these
-            # rows keeps both cases covered without a second query.
-            if sn.get("is_transfer_gun"):
-                sync.delist_serial(sn.name, client=client, site=site)
-            else:
-                sync.archive_serial_sold(sn.name, client=client, site=site)
-            pushed += 1
-        except JobTimeoutException:
-            raise
-        except Exception as exc:
-            errors.append(f"{sn.name}: {str(exc)[:200]}")
-
-    # ── Pass 3b: non-sold exits → delist (draft) ─────────────────────────────
-    # status not in SOLD_STATUS: without it a sold gun would be drafted here AND
-    # archived by 3a, flapping its page between 404 and 200 every sweep.
-    # sold_archived=0: an already-archived page must never be drafted — the
-    # whole point is that it keeps serving 200 with its accrued rankings.
-    #
-    # OR consigned_out=1: a consigned-out gun stays Active the whole time
-    # it's at the dealer (unlike a sold gun, which eventually goes non-
-    # Active), so the plain status!=Active check can never catch it —
-    # it needs its own arm of the safety net.
-    # 3a owns the sold statuses, so they stay out of here (else the same page would be
-    # drafted by one arm and published by the other, flapping between 404 and 200).
-    delist_filters: dict = {
-        _f(site, "product_id"): ["!=", ""],
-        _f(site, "delisted"): 0,
-        _f(site, "sold_archived"): 0,
-        "status": ["not in", list(SOLD_STATUS)],
-    }
-    safe_commit()
-    inactive_listed = frappe.get_all(
-        "Serial No",
-        filters=delist_filters,
-        or_filters=_delist_or_filters(),
-        fields=["name", _f(site, "product_id"), "status"],
-    )
-    for sn in inactive_listed:
-        try:
-            safe_commit()
-            sync.delist_serial(sn.name, client=client, site=site)
-            pushed += 1
-        except JobTimeoutException:
-            raise
-        except Exception as exc:
-            errors.append(f"{sn.name}: {str(exc)[:200]}")
+    left, failed = _retire_departed_guns(site, client)
+    pushed += left
+    errors += failed
 
     # ── Write status fields via db.set_value (bypasses track_changes audit log) ──
     error_text = "\n".join(errors[:10]) if errors else ""

@@ -369,6 +369,11 @@ scheduler_events = {
             # outage, or a storefront plugin without the write-back route yet).
             "ffl_woo_sync.woocommerce.unit_assign.push_unsynced_unit_serials",
         ],
+        # A gun that sold or left while the store was down comes off it within minutes, not at
+        # the next reconcile (daily by default). No store call when no gun is due.
+        "*/15 * * * *": [
+            "ffl_woo_sync.woocommerce.tasks.retire_departed_guns",
+        ],
         # One 2-hourly cron carries all three, and all three gate on the same
         # per-site auto_sync_enabled switch before touching a store.
         # scheduled_reconcile additionally self-throttles via reconcile_frequency

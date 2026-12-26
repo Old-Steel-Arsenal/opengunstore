@@ -36,7 +36,8 @@ Retry policy
 ------------
 Each WooCommerce HTTP call is wrapped in :func:`_push_with_retry`: up to
 ``_retries`` additional attempts (default **2**, so up to 3 total) with
-exponential back-off on **transient** errors (network failure or HTTP 5xx).
+exponential back-off on **transient** errors (HTTP 5xx; for an update, a timeout or
+a dropped connection too, see :func:`_update`).
 4xx errors (bad payload, auth failure) fail immediately — retrying a
 deterministic rejection wastes operator time.  On permanent failure
 ``woo_sync_error`` is written to the Frappe record and the exception
@@ -609,28 +610,30 @@ def _drop_images(item_code: str, payload: dict, bad: set[str]) -> None:
     frappe.logger("woo.sync").info(f"{item_code}: dropped bad image(s) {sorted(bad)}")
 
 
-def _push_with_retry(fn, *, retries: int = 2) -> dict:
+def _push_with_retry(fn, *, retries: int = 2, resend: bool = False) -> dict:
     """Call ``fn()`` (a zero-arg callable that makes ONE WC HTTP call) with
     bounded exponential back-off retry on transient failures.
 
-    - **Transient** (retried): network error (``status_code=None``) or HTTP 5xx.
+    - **Transient** (retried): an answer that is not JSON (``status_code=None``) or HTTP 5xx.
+    - **Unanswered** (a timeout, a dropped connection): retried only with ``resend``. The
+      store may have done the work, so only a call that is safe to send twice asks for it.
     - **Deterministic** (fail-fast): HTTP 4xx — bad payload / auth / not-found.
       Retrying a 4xx just keeps the operator waiting for a predictable failure.
 
     Mirrors the ``ffl_integrations.fastbound.tasks`` retry contract.
     """
-    last_exc: WooCommerceError | None = None
     for attempt in range(retries + 1):
         try:
             return fn()
-        except WooCommerceError as exc:
-            transient = exc.status_code is None or exc.status_code >= 500
-            if transient and attempt < retries:
-                time.sleep(2 ** attempt)
-                continue
-            last_exc = exc
-            break
-    raise last_exc  # type: ignore[misc]
+        except (WooCommerceError, requests.RequestException) as exc:
+            if isinstance(exc, WooCommerceError):
+                transient = exc.status_code is None or exc.status_code >= 500
+            else:
+                transient = resend
+            if not transient or attempt == retries:
+                raise
+            time.sleep(2 ** attempt)
+    raise AssertionError("unreachable")
 
 
 # ---------------------------------------------------------------------------
@@ -730,13 +733,20 @@ def effective_item_price(item_code: str) -> float:
     return mapping.web_price_for_item(item_code)
 
 
-def _update(wc: WooCommerceClient, woo_id, payload: dict, parent: str = "") -> dict:
+def _update(wc: WooCommerceClient, woo_id, payload: dict, parent: str = "", *,
+        retries: int = 2) -> dict:
     """PUT a product — or, with *parent*, the variation *woo_id* of that variable
-    product. Every Item-level write goes through here (or :func:`_create`), so a
-    variant's variation id is never sent to ``products/{id}``."""
-    if parent:
-        return wc.update_variation(parent, woo_id, payload)
-    return wc.update_product(woo_id, payload)
+    product. Every update of one product goes through here (a create through
+    :func:`_create`), so a variant's variation id is never sent to ``products/{id}``.
+
+    An unanswered update is sent again, unless it carries photos: the store would
+    download every one of them a second time."""
+    def put():
+        if parent:
+            return wc.update_variation(parent, woo_id, payload)
+        return wc.update_product(woo_id, payload)
+    return _push_with_retry(put, retries=retries,
+                            resend=not (payload.get("images") or payload.get("image")))
 
 
 def _create(wc: WooCommerceClient, payload: dict, parent: str = "") -> dict:
@@ -762,10 +772,7 @@ def _force_draft(wc: WooCommerceClient, woo_id: str, *, _retries: int = 2,
     """Take a product off sale without deleting it — same shape as
     :func:`delist_serial`, so an un-sellable product always lands in one
     recognisable state."""
-    _push_with_retry(
-        lambda: _update(wc, woo_id, dict(OFF_SALE_PAYLOAD), parent),
-        retries=_retries,
-    )
+    _update(wc, woo_id, dict(OFF_SALE_PAYLOAD), parent, retries=_retries)
 
 
 def _refuse_unpriced(
@@ -1107,9 +1114,8 @@ def push_item(
         elif kind != mapping.VARIANT:  # a variation has no categories of its own
             _apply_category(wc, payload, item_code, site)
         if woo_id:
-            result = _without_dead_images(item_code, payload, lambda: _push_with_retry(
-                lambda: _update(wc, woo_id, payload, parent), retries=_retries
-            ))
+            result = _without_dead_images(item_code, payload,
+                lambda: _update(wc, woo_id, payload, parent, retries=_retries))
         else:
             result = _without_dead_images(item_code, payload, lambda: _push_with_retry(
                 lambda: _create(wc, payload, parent), retries=_retries
@@ -1173,8 +1179,8 @@ def _refresh_parent_preorder(wc: WooCommerceClient, template: str, parent: str, 
     can turn the parent's Pre-order notice on or off. Best effort: the variation
     already landed, and reconcile Pass 1 heals a parent whose meta drifted."""
     try:
-        _push_with_retry(lambda: wc.update_product(parent, {"meta_data": mapping._meta_data(
-            mapping.template_preorder_meta(template))}), retries=_retries)
+        _update(wc, parent, {"meta_data": mapping._meta_data(
+            mapping.template_preorder_meta(template))}, retries=_retries)
     except Exception as exc:
         frappe.logger("woo.sync").warning(
             f"pre-order meta of {template!r} (product {parent}) not refreshed: {exc}")
@@ -1229,7 +1235,7 @@ def push_new_variations(template: str, *, client: WooCommerceClient | None = Non
     wc = _client(client, site)
     attr_ids = wc.get_attribute_ids()
     attributes = mapping.template_to_product_payload(template, attr_ids=attr_ids, site=site)["attributes"]
-    _push_with_retry(lambda: wc.update_product(parent, {"attributes": attributes}), retries=_retries)
+    _update(wc, parent, {"attributes": attributes}, retries=_retries)
     out: dict[str, str] = {}
     errors: dict[str, dict] = {}
     for code in new:
@@ -1429,9 +1435,7 @@ def push_serial(
             return {"skipped": CONSIGNED_OUT, "serial_no": serial_no, "site": site,
                     "detail": "payload would publish or restock a consigned-out gun"}
         if woo_id:
-            result = _push_with_retry(
-                lambda: wc.update_product(woo_id, payload), retries=_retries
-            )
+            result = _update(wc, woo_id, payload, retries=_retries)
         else:
             result = _push_with_retry(
                 lambda: wc.create_product(payload), retries=_retries
@@ -1523,9 +1527,7 @@ def push_stock(
     # (mapping.stock_payload).
     payload = mapping.stock_payload(item_code, variation=kind == mapping.VARIANT)
     try:
-        result = _push_with_retry(
-            lambda: _update(wc, woo_id, payload, parent), retries=_retries
-        )
+        result = _update(wc, woo_id, payload, parent, retries=_retries)
         if kind == mapping.VARIANT and "meta_data" in payload:  # pre-order touched it
             _refresh_parent_preorder(wc, template, parent, _retries=_retries)
     except WooCommerceError as exc:
@@ -1713,10 +1715,7 @@ def delist_item(
         raise ValueError(
             f"Item {item_code!r} is a variant of {template!r}, which has no "
             f"{_f(site, 'product_id')} — nothing to delist.")
-    result = _push_with_retry(
-        lambda: _update(wc, woo_id, dict(OFF_SALE_PAYLOAD), parent),
-        retries=_retries,
-    )
+    result = _update(wc, woo_id, dict(OFF_SALE_PAYLOAD), parent, retries=_retries)
     writeback = {
         _f(site, "listed"): 0,
         _f(site, "synced_at"): _now(),
@@ -1748,10 +1747,7 @@ def delist_serial(
         raise ValueError(
             f"Serial No {serial_no!r} has no {_f(site, 'product_id')} — nothing to delist."
         )
-    result = _push_with_retry(
-        lambda: wc.update_product(woo_id, dict(OFF_SALE_PAYLOAD)),
-        retries=_retries,
-    )
+    result = _update(wc, woo_id, dict(OFF_SALE_PAYLOAD), retries=_retries)
     frappe.db.set_value("Serial No", serial_no, {
         _f(site, "synced_at"): _now(),
         _f(site, "delisted"): 1,  # sentinel: Pass 3 skips this serial on subsequent reconciles
@@ -1807,14 +1803,11 @@ def archive_serial_sold(
     meta = {"_osa_sold_at": _today()}
     if sold_price is not None:
         meta["_osa_sold_price"] = f"{float(sold_price):.2f}"
-    result = _push_with_retry(
-        lambda: wc.update_product(woo_id, {
-            "status": "publish",
-            "stock_quantity": 0,
-            "meta_data": mapping._meta_data(meta),
-        }),
-        retries=_retries,
-    )
+    result = _update(wc, woo_id, {
+        "status": "publish",
+        "stock_quantity": 0,
+        "meta_data": mapping._meta_data(meta),
+    }, retries=_retries)
     frappe.db.set_value("Serial No", serial_no, {
         _f(site, "synced_at"): _now(),
         _f(site, "sold_archived"): 1,  # sentinel: reconcile's archive arm skips it hereafter

@@ -21,9 +21,11 @@ from __future__ import annotations
 from unittest.mock import MagicMock, call, patch
 
 import frappe
+import requests
 from frappe.tests.utils import FrappeTestCase
 
-from ffl_woo_sync.woocommerce import sync
+from ffl_woo_sync.tests.fake_store import StoreCase
+from ffl_woo_sync.woocommerce import sync, tasks
 from ffl_woo_sync.woocommerce.client import WooCommerceConfigError, WooCommerceError
 
 _FAKE_NOW = "2026-06-16 00:00:00"
@@ -853,3 +855,40 @@ class TestPushWithRetry(FrappeTestCase):
                 sync._push_with_retry(fn, retries=2)
         # Sleeps: 2**0=1 after attempt 0, 2**1=2 after attempt 1; no sleep after final failure.
         self.assertEqual(mock_sleep.call_args_list, [call(1), call(2)])
+
+
+# ---------------------------------------------------------------------------
+# Updates the store did not answer in time (real rows, the real client)
+# ---------------------------------------------------------------------------
+
+PHOTO = "https://cdn.example.com/gun.jpg"
+
+
+class TestAnUnansweredUpdate(StoreCase):
+    def _drop(self, times):
+        """The store drops the connection of the next ``times`` updates."""
+        left = [None] * times
+
+        def on_request(method, path, params, body):
+            if method == "PUT" and left:
+                left.pop()
+                raise requests.ConnectionError("connection reset")
+        self.store.on_request = on_request
+
+    def test_a_sold_gun_is_taken_off_on_the_second_try(self):
+        serial = self.make_gun(self.make_item("RIFLE", "Rifle"))
+        pid = self.list_gun(serial)
+        frappe.db.set_value("Serial No", serial, "status", "Delivered")
+        self._drop(1)
+        tasks.sync_serial_listing_task(serial)
+        self.assertEqual(self.shown(pid), ("publish", 0))
+        self.assertEqual(frappe.db.get_value("Serial No", serial, "woo_sold_archived"), 1)
+
+    def test_an_update_with_photos_is_not_sent_twice(self):
+        """The store would download every photo again."""
+        item = self.make_item("SCOPE", photos=[PHOTO])
+        self.list_item(item)
+        self._drop(1)
+        with self.assertRaises(requests.ConnectionError):
+            sync.push_item(item)
+        self.assertEqual(len(self.store.writes), 1)
