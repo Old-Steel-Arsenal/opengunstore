@@ -65,8 +65,9 @@
 		var chunks = [];
 		for (var i = 0; i < emails.length; i += CHUNK) chunks.push(emails.slice(i, i + CHUNK));
 		return Promise.all(chunks.map(function (chunk) {
-			return frappe.db.get_list('Marketing Contact', {
-				filters: { name: ['in', chunk] }, fields: ['name', 'status'], limit: chunk.length,
+			// A POST: frappe.db.get_list puts the addresses in the URL, which the server refuses past about 100.
+			return frappe.xcall('frappe.desk.reportview.get_list', {
+				doctype: 'Marketing Contact', filters: { name: ['in', chunk] }, fields: ['name', 'status'], limit: chunk.length,
 			});
 		})).then(function (parts) {
 			var out = {};
@@ -197,7 +198,8 @@
 			draw(frm);
 		}, function (error) {
 			frappe.dom.unfreeze();
-			if (error && error.message) frappe.msgprint(esc(error.message));
+			if (!error) frappe.msgprint(__('The list was not checked. Click Preview again.'));
+			else if (error.message) frappe.msgprint(esc(error.message));
 		});
 	}
 
