@@ -65,7 +65,8 @@ The PDF comes from the POS's own copy when there is one. Otherwise the POS fetch
 ## What happens next
 
 - When FastBound reports a completed 4473, its record appears here and a copy of the signed PDF is queued at once.
-- A paper 4473 or a manager override appears with Source `Paper / override` and no PDF. **Redo 4473** marks those records NICS `Cancelled` ([Form 4473 and NICS](4473.md#redo-4473)).
+- A paper 4473 or a manager override appears with Source `Paper / override` and no PDF.
+- **Redo 4473** marks the record of the old form NICS `Cancelled`, whatever its source ([Form 4473 and NICS](4473.md#redo-4473)).
 - Every **View PDF** and **View Signed 4473** is logged with the user and the time. Nobody can delete a 4473 record.
 
 !!! warning "Federal recordkeeping"
@@ -75,8 +76,8 @@ The PDF comes from the POS's own copy when there is one. Otherwise the POS fetch
 
 | You see | Fix |
 |---|---|
-| **No 4473 PDF**: "…has no signed 4473 PDF on file…" | For a paper form, use the filed paper copy. Otherwise open the 4473 in FastBound. |
-| **FastBound unavailable**: "FastBound is not enabled or not set up on this site…" | No copy is stored and FastBound is off here. A manager checks [FastBound](../admin/fastbound.md). |
-| **FastBound unavailable**: "FastBound did not answer…" or "did not return the 4473 PDF" | Try again, or open the 4473 in FastBound. |
+| **No 4473 PDF** | For a paper form, use the filed paper copy. Otherwise open the 4473 in FastBound. |
+| **FastBound unavailable**: "FastBound is not set up on this site…" | FastBound is off here. A manager checks [FastBound](../admin/fastbound.md). |
+| **FastBound unavailable**: "FastBound did not answer…" or "FastBound did not return the 4473 PDF…" | Try again, or open the 4473 in FastBound. |
 | **4473 not found** | FastBound has no such form in the store's account. Check in FastBound. |
-| `F4473-<number> is a 4473 record — it cannot be deleted.` | Nothing to fix. Records are kept for good. |
+| `F4473-<number> is a 4473 record, so it cannot be deleted.` | Nothing to fix. Records are kept for good. |
