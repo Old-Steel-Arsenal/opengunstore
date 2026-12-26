@@ -13,6 +13,7 @@ import time
 from unittest.mock import MagicMock, patch
 
 import frappe
+import requests
 from frappe.tests.utils import FrappeTestCase
 from ffl_core.tests.live_session import live_session as _live_session
 from frappe.utils import flt
@@ -1587,6 +1588,73 @@ class VoidPersistWindow(FrappeTestCase):
             filters={"method": ["like", f"%{inv}%"]}, fields=["error"])
         self.assertTrue(logs)
         self.assertTrue(any("REF-A" in (l.error or "") for l in logs))
+
+
+class VoidWithNoClearAnswer(FrappeTestCase):
+    """A void whose answer was lost, or that is refused because the money already went back, is settled by
+    reading the capture back at the gateway. The ticket must not stay CHARGED with nothing behind it."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.company = _ensure_pos_fixtures()
+
+    _charge_and_settle = MultiCardLifecycle._charge_and_settle
+    _charged_invoice = VoidPersistWindow._charged_invoice
+
+    LOST = (requests.Timeout("read timed out"), PayrocError("Payroc PATCH 502: bad gateway", outcome_known=False))
+    REFUSED = PayrocError("Payroc PATCH 409: already reversed")
+
+    @staticmethod
+    def _gateway_shows(cc, status):
+        cc.from_settings.return_value.retrieve_payment.return_value = {"transactionResult": {"status": status}}
+
+    @patch("ffl_integrations.payroc.adapter.PayrocClient")
+    @patch("ffl_integrations.payments.api._check_refund_perm")
+    def test_money_the_gateway_no_longer_holds_is_recorded_as_voided(self, _rp, cc):
+        for error in (*self.LOST, self.REFUSED):
+            with self.subTest(error=str(error)):
+                inv = self._charged_invoice(cc)
+                cc.from_settings.return_value.reverse.side_effect = error
+                self._gateway_shows(cc, "VOID")
+                self.assertTrue(void_pos_invoice(inv, reason="t")["ok"])
+                self.assertEqual(_charge_rows(inv)[0].status, "VOIDED")
+                self.assertEqual(flt(frappe.db.get_value("POS Invoice", inv, "card_charged_amount")), 0)
+
+    @patch("ffl_integrations.payroc.adapter.PayrocClient")
+    @patch("ffl_integrations.payments.api._check_refund_perm")
+    def test_a_lost_answer_asks_for_another_click_and_keeps_the_charge(self, _rp, cc):
+        client = cc.from_settings.return_value
+        for error in self.LOST:
+            for read in ("READY", "PENDING", requests.Timeout("down")):
+                with self.subTest(error=str(error), read=str(read)):
+                    inv = self._charged_invoice(cc)
+                    client.reverse.side_effect = error
+                    self._gateway_shows(cc, read)
+                    client.retrieve_payment.side_effect = read if isinstance(read, Exception) else None
+                    with self.assertRaisesRegex(frappe.ValidationError, "did not confirm the void"):
+                        void_pos_invoice(inv, reason="t")
+                    client.retrieve_payment.side_effect = None
+                    self.assertEqual(_charge_rows(inv)[0].status, "CHARGED")
+
+    @patch("ffl_integrations.payroc.adapter.PayrocClient")
+    @patch("ffl_integrations.payments.api._check_refund_perm")
+    def test_a_refusal_with_the_money_still_held_stays_a_refusal(self, _rp, cc):
+        inv = self._charged_invoice(cc)
+        cc.from_settings.return_value.reverse.side_effect = PayrocError("Payroc PATCH 409: settled")
+        self._gateway_shows(cc, "COMPLETE")
+        with self.assertRaisesRegex(frappe.ValidationError, "refused it"):
+            void_pos_invoice(inv, reason="t")
+        self.assertEqual(_charge_rows(inv)[0].status, "CHARGED")
+
+    @patch("ffl_integrations.payroc.adapter.PayrocClient")
+    @patch("ffl_integrations.payments.api._check_refund_perm")
+    def test_a_ticket_from_before_charge_rows_is_settled_the_same_way(self, _rp, cc):
+        inv = VoidPosInvoiceRealWrite._stamped_draft_invoice(self)
+        cc.from_settings.return_value.reverse.side_effect = self.LOST[0]
+        self._gateway_shows(cc, "VOID")
+        self.assertTrue(void_pos_invoice(inv)["ok"])
+        self.assertEqual(frappe.db.get_value("POS Invoice", inv, "card_status"), "VOIDED")
 
 
 class RefundUnlock(FrappeTestCase):

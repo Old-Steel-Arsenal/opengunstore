@@ -45,7 +45,8 @@ from ffl_core.utils import commit as _safe_commit
 from ffl_integrations.integration_gate import card_reference_required
 from ffl_integrations.notifications import notify_admins, safe_log_error
 from ffl_integrations.payments import card_readers, registry
-from ffl_integrations.payments.base import APPROVED, CANCELED, DECLINED, PENDING, UNKNOWN, CardProcessorError
+from ffl_integrations.payments.base import (APPROVED, CANCELED, DECLINED, PENDING, UNKNOWN,
+    CardProcessorError, CardResult)
 from ffl_integrations.payments.setup import MODE_OF_PAYMENT_NAME
 
 LEGACY_PROCESSOR = registry.LEGACY_PROCESSOR
@@ -1755,6 +1756,37 @@ def list_terminals() -> dict:
     return p.list_terminals()
 
 
+def _void_at_gateway(p, reference: str, reason: str | None) -> CardResult:
+    """The processor's void of one capture. When it fails or its answer is lost, the capture is read
+    back: money the gateway no longer holds was given back, so that is an approved void. A full
+    reversal cannot move money twice, so clicking again is always safe."""
+    problem, known, res = "", True, None
+    try:
+        p.prepare()
+        res = p.void(reference, reason=reason or "void")
+        if res.status != DECLINED:
+            return res
+    except frappe.ValidationError:
+        raise
+    except Exception as e:
+        problem, known = str(e)[-200:], _outcome_known(e)
+    try:
+        held = p.still_held(reference)
+    except Exception:
+        held = None
+    if held is False:
+        return CardResult(status=APPROVED, unique_reference=reference,
+            raw={"void": "read back as no longer held", "error": problem})
+    if res is not None:
+        return res                           # declined: the caller says so
+    if known:
+        frappe.throw(_("Void failed: the {1} gateway refused it (the transaction may "
+            "already be settled; process a return refund instead). {0}"
+            ).format(problem, p.label))
+    frappe.throw(_("{0} did not confirm the void. Click Void Card Charge again in a minute.").format(p.label),
+        title=_("Void not confirmed"))
+
+
 @frappe.whitelist(methods=["POST"])
 def void_pos_invoice(invoice_name: str, reason: str | None = None,
         unique_reference: str | None = None) -> dict:
@@ -1798,13 +1830,7 @@ def void_pos_invoice(invoice_name: str, reason: str | None = None,
                 "voided as a whole; process a return refund instead."
                 ).format(flt(target.refunded_amount)))
         p = _processor(target.processor or LEGACY_PROCESSOR)
-        try:
-            p.prepare()
-            res = p.void(target.unique_reference, reason=reason or "void")
-        except CardProcessorError as e:
-            frappe.throw(_("Void failed: the {1} gateway refused it (the transaction may "
-                "already be settled; process a return refund instead). {0}"
-                ).format(str(e)[-200:], p.label))
+        res = _void_at_gateway(p, target.unique_reference, reason)
         resp = res.raw
         # On decline the card is still captured — the row stays armed.
         _throw_if_declined(res, invoice_name,
@@ -1831,16 +1857,7 @@ def void_pos_invoice(invoice_name: str, reason: str | None = None,
     if not ref:
         frappe.throw(_("POS Invoice {0} has no card payment to void.").format(invoice_name))
     p = _processor(LEGACY_PROCESSOR)
-    try:
-        p.prepare()
-        res = p.void(ref, reason=reason or "void")
-    except CardProcessorError as e:
-        # A gateway HTTP error (e.g. the txn already settled / not reversible).
-        # The card is still captured → keep the stamps, and surface a clean
-        # message instead of a raw traceback (matters for the manager UI).
-        frappe.throw(_("Void failed: the {1} gateway refused it (the transaction may "
-            "already be settled; process a return refund instead). {0}"
-            ).format(str(e)[-200:], p.label))
+    res = _void_at_gateway(p, ref, reason)
     resp = res.raw
     # On decline the card is still captured — keep the stamps so the re-charge
     # guard stays armed; clearing them would open a double-charge window.

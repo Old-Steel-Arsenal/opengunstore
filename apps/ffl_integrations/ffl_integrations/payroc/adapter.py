@@ -311,6 +311,13 @@ class PayrocProcessor(CardProcessor):
 		# Payroc has no discrete /void: an unsettled capture is reversed.
 		return _after_the_fact(self.client.reverse(unique_reference, reversal_reason=reason))
 
+	def still_held(self, unique_reference: str) -> bool | None:
+		"""Any status that is neither held nor VOID (PENDING needs another capture) answers None."""
+		from ffl_integrations.payroc.reconcile import HELD_STATUSES
+
+		status = str(_txn(self.client.retrieve_payment(unique_reference)).get("status") or "").upper()
+		return True if status in HELD_STATUSES else False if status == "VOID" else None
+
 	def refund(self, unique_reference: str, *, amount, reason: str, operator: str) -> CardResult:
 		return _after_the_fact(self.client.refund(unique_reference, refund_amount=amount,
 			refund_reason=reason, operator=operator))
