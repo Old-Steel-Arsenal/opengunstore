@@ -34,6 +34,7 @@ try:
 except ImportError:  # pragma: no cover — ships with ERPNext, guard anyway
 	barcodenumber = None
 
+from ffl_core.api.serial_correction import rename_refusal, repush_web_listing
 from ffl_core.utils import commit as safe_commit
 from ffl_core import serials as _serials
 from ffl_core.firearm import (
@@ -461,7 +462,8 @@ def _resync_existing(fb_item: dict[str, Any], *, aggregate_by: str,
 	  ordinary gun stays named by its serial: renamed to the new serial when that is
 	  free (keeps stock + A&D), else to a tagged key ("<serial> (FB <number>)") when
 	  another gun holds the serial or it is a "no serial" spelling. Never merged into
-	  another gun.
+	  another gun. A gun that is sold, or held on an order, keeps its old serial and is
+	  reported; the next import renames it once it is free.
 	- model / caliber now maps to a DIFFERENT Item (the gun is mis-bucketed) → it is
 	  ONLY reported (regroup_needed) for a human to reassign. The sync NEVER moves a
 	  gun between Items itself — that's the manual reassign's job. Auto-moving would
@@ -498,8 +500,16 @@ def _resync_existing(fb_item: dict[str, Any], *, aggregate_by: str,
 
 	# Serial correction in FastBound → the ledger serial follows, and the key with it
 	# when it must (rename in place keeps stock + A&D intact).
-	if new_ledger and new_ledger != _serials.ledger_serial(cur_serial):
+	follow = bool(new_ledger) and new_ledger != _serials.ledger_serial(cur_serial)
+	if follow:
 		target = _key_after_serial_edit(cur_serial, new_ledger, fb_item, force_tag=force_tag)
+		refusal = rename_refusal(cur_serial, cur_item) if target != cur_serial else ""
+		if refusal:
+			follow = False
+			if stats is not None:
+				stats.regroup.append({"serial": cur_serial, "from": cur_item, "to": cur_item,
+					"reason": "FastBound now has serial {0}. {1}".format(new_ledger, refusal)})
+	if follow:
 		if target != cur_serial:
 			frappe.rename_doc("Serial No", cur_serial, target, force=True)
 			_serials.repoint_serial_text(cur_serial, target)
@@ -508,6 +518,7 @@ def _resync_existing(fb_item: dict[str, Any], *, aggregate_by: str,
 			if stats is not None:
 				stats.corrected.append({"serial": target, "change": "renamed",
 					"from": cur_serial, "to": target})
+			_listings_follow_rename(cur_serial, target)
 			cur_serial = target
 		_stamp_ledger(cur_serial, new_ledger)
 		for acq in frappe.get_all("FFL Acquisition", filters={"serial": cur_serial}, pluck="name"):
@@ -526,6 +537,17 @@ def _resync_existing(fb_item: dict[str, Any], *, aggregate_by: str,
 			"reason": "model/caliber now maps to {0}; reassign if desired".format(new_item)})
 
 	return "updated"
+
+
+def _listings_follow_rename(old: str, new: str) -> None:
+	"""A renamed gun's web page is pushed again under the new serial; its GunBroker
+	listing, whose serial cannot be changed, ends. As in Correct Serial."""
+	from ffl_integrations.gunbroker.doc_events import on_serial_renamed
+
+	if frappe.db.has_column("Serial No", "woo_product_id") and frappe.db.get_value(
+			"Serial No", new, "woo_product_id"):  # the column is ffl_woo_sync's
+		repush_web_listing(new)
+	on_serial_renamed(old, new)
 
 
 def _key_after_serial_edit(cur_key: str, new_ledger: str, fb_item: dict, *, force_tag: bool) -> str:

@@ -644,6 +644,61 @@ class FastBoundImporter(FrappeTestCase):
 		self.assertTrue(frappe.db.exists("Stock Entry Detail", {"serial_no": new_serial}))
 		self.assertTrue(any(c["change"] == "renamed" for c in result["corrected"]))
 
+	def _park_on_a_register_ticket(self, serial: str) -> str:
+		"""A Draft POS Invoice line naming the gun, straight to the tables: a real one
+		needs a shift, a profile and payments, none of which this is about."""
+		ticket = frappe.new_doc("POS Invoice")
+		ticket.update({"name": f"HOLD-{frappe.generate_hash(length=8)}", "docstatus": 0,
+			"company": frappe.db.get_value("Company", {"company_name": "FFL Test"}, "name"),
+			"posting_date": frappe.utils.nowdate()})
+		ticket.db_insert()
+		line = frappe.new_doc("POS Invoice Item")
+		line.update({"name": frappe.generate_hash(length=10), "parent": ticket.name,
+			"parenttype": "POS Invoice", "parentfield": "items", "idx": 1, "docstatus": 0, "qty": 1,
+			"item_code": frappe.db.get_value("Serial No", serial, "item_code"), "serial_no": serial})
+		line.db_insert()
+		return ticket.name
+
+	def test_reimport_leaves_the_serial_of_a_held_gun_alone(self):
+		"""The ticket holds the gun by its serial as text: renamed, the gun would be free
+		to sell again. The import names it, and the next one renames it once it is free."""
+		from ffl_core.reservations import counter_holds
+
+		serial, _target = self._gun_and_target(None)
+		gun = {"id": frappe.db.get_value("Serial No", serial, "fastbound_item_id"), "serial": "HELD-NEW",
+			"manufacturer": "Remington Rand", "model": "19", "caliber": "9MM", "type": "Pistol", "cost": 500.0}
+		ticket = self._park_on_a_register_ticket(serial)
+		with self._patch_client([[gun]]):
+			result = importer.import_bound_book(commit_each=0, aggregate_by="model")
+		self.assertFalse(frappe.db.exists("Serial No", "HELD-NEW"))
+		self.assertEqual(frappe.db.get_value("Serial No", serial, ["ledger_serial", "manufacturer"]),
+			(serial, "Remington Rand"))
+		self.assertIn(serial, counter_holds(frappe.db.get_value("Serial No", serial, "item_code")))
+		self.assertEqual(result["corrected"], [])
+		reasons = [r["reason"] for r in result["regroup_needed"] if r["serial"] == serial]
+		self.assertTrue([r for r in reasons if ticket in r and "HELD-NEW" in r], reasons)
+
+		frappe.db.delete("POS Invoice Item", {"parent": ticket})
+		with self._patch_client([[gun]]):
+			importer.import_bound_book(commit_each=0, aggregate_by="model")
+		self.assertEqual(frappe.db.get_value("Serial No", "HELD-NEW", "status"), "Active")
+
+	def test_reimport_updates_the_listings_of_a_renamed_gun(self):
+		"""The web page is pushed again under the new serial; GunBroker cannot change a
+		listing's serial, so that listing ends."""
+		frappe.db.set_single_value("GunBroker Settings", "enabled", 1)
+		serial, _target = self._gun_and_target({"woo_product_id": "4846", "gb_item_id": "16087230"})
+		gun = {"id": frappe.db.get_value("Serial No", serial, "fastbound_item_id"), "serial": "LISTED-NEW",
+			"manufacturer": "Colt", "model": "19", "caliber": "9MM", "type": "Pistol", "cost": 500.0}
+		with self._patch_client([[gun]]), patch("frappe.enqueue") as enqueued:
+			importer.import_bound_book(commit_each=0, aggregate_by="model")
+		jobs = {c.args[0].rsplit(".", 1)[1]: c.kwargs for c in enqueued.call_args_list if c.args}
+		self.assertEqual(jobs["push_serial_task"]["serial_no"], "LISTED-NEW")
+		self.assertIs(jobs["push_serial_task"]["pos_fields_only"], False)
+		self.assertEqual(jobs["gb_end_listing_task"]["serial_no"], "LISTED-NEW")
+		self.assertTrue(jobs["push_serial_task"]["enqueue_after_commit"])
+		self.assertTrue(jobs["gb_end_listing_task"]["enqueue_after_commit"])
+
 	def test_import_partial_failure_does_not_poison_batch(self):
 		bad_then_good = [
 			{**_sample_items(self._testMethodName)[0], "id": ""},  # missing id → error

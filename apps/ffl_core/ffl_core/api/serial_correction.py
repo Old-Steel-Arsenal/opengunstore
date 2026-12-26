@@ -100,25 +100,9 @@ def correct_serial(serial: str, new_serial: str, reason: str) -> dict:
 			"supported for in-stock, unsold firearms."
 		).format(old, sn.status or "—"))
 
-	# A committed disposition means the gun has left the book under the OLD serial
-	# (its 4473 is archived to it) and FFL Disposition.serial is a plain string
-	# rename would not cascade — out of scope, hard reject.
-	if frappe.db.exists("FFL Disposition", {"serial": old, "docstatus": 1}):
-		frappe.throw(_(
-			"Serial No {0} has a committed FFL Disposition — it has been sold or "
-			"transferred. Correcting a disposed firearm's serial is out of scope."
-		).format(old))
-
-	# A gun on an open counter order / parked POS sale or reserved by a sales channel is
-	# held by its serial TEXT on that order (rename_doc cascades Link fields only): a
-	# rename would drop the hold, relist the gun and leave the order pointing at nothing.
-	from ffl_core.reservations import channel_reservation, counter_holds
-	hold = (counter_holds(sn.item_code).get(old) if sn.item_code else None) or channel_reservation(old)
-	if hold:
-		frappe.throw(_(
-			"Serial No {0} is held on {1}. Finish it or take the gun off that order first, "
-			"then correct the serial."
-		).format(old, hold.get("ref") or hold.get("tooltip") or _("an open order")))
+	refusal = rename_refusal(old, sn.item_code)
+	if refusal:
+		frappe.throw(refusal)
 
 	# The gun's key afterwards. A change of case keeps the key (MariaDB names are
 	# case-blind, so it is the same name). Otherwise the corrected serial itself when
@@ -229,19 +213,8 @@ def correct_serial(serial: str, new_serial: str, reason: str) -> dict:
 	# (lean) filters exactly those out. Lean here would leave the store selling
 	# under a serial the POS no longer has (webhook._map_sku_to_pos would then
 	# resolve web orders onto a ghost).
-	if (sn.woo_product_id or "") and _serials.listing_block_reason(target):
-		# Now a tagged gun, which may not be listed yet: take its page down instead
-		# of re-pushing (the push would be refused and leave the old serial live).
-		frappe.enqueue(
-			"ffl_woo_sync.woocommerce.tasks.delist_serial_task",
-			queue="long", enqueue_after_commit=True, serial_no=target, site="retail",
-		)
-	elif (sn.woo_product_id or ""):
-		frappe.enqueue(
-			"ffl_woo_sync.woocommerce.tasks.push_serial_task",
-			queue="long", enqueue_after_commit=True, serial_no=target,
-			pos_fields_only=False,
-		)
+	if sn.woo_product_id:
+		repush_web_listing(target)
 
 	# -------------------------------------------------- post-commit: GunBroker
 	# GunBroker cannot be corrected the way WooCommerce can. Its `SerialNumber`
@@ -263,6 +236,48 @@ def correct_serial(serial: str, new_serial: str, reason: str) -> dict:
 
 	return {"ok": True, "old_serial": old, "new_serial": target, "ledger_serial": new,
 		"fastbound_item_id": fb_item_id}
+
+
+def rename_refusal(serial: str, item_code: str | None) -> str:
+	"""Why this gun's Serial No may not be renamed now, or "". Shared by Correct Serial
+	and the bound-book import."""
+	# A committed disposition means the gun has left the book under the OLD serial
+	# (its 4473 is archived to it) and FFL Disposition.serial is a plain string
+	# rename would not cascade — out of scope, hard reject.
+	if frappe.db.exists("FFL Disposition", {"serial": serial, "docstatus": 1}):
+		return _(
+			"Serial No {0} has a committed FFL Disposition — it has been sold or "
+			"transferred. Correcting a disposed firearm's serial is out of scope."
+		).format(serial)
+
+	# A gun on an open counter order / parked POS sale or reserved by a sales channel is
+	# held by its serial TEXT on that order (rename_doc cascades Link fields only): a
+	# rename would drop the hold, relist the gun and leave the order pointing at nothing.
+	from ffl_core.reservations import channel_reservation, counter_holds
+	hold = (counter_holds(item_code).get(serial) if item_code else None) or channel_reservation(serial)
+	if hold:
+		return _(
+			"Serial No {0} is held on {1}. Finish it or take the gun off that order first, "
+			"then correct the serial."
+		).format(serial, hold.get("ref") or hold.get("tooltip") or _("an open order"))
+	return ""
+
+
+def repush_web_listing(serial: str) -> None:
+	"""Queue the web page of a renamed, listed gun to follow its new serial, after commit."""
+	if _serials.listing_block_reason(serial):
+		# Now a tagged gun, which may not be listed yet: take its page down instead
+		# of re-pushing (the push would be refused and leave the old serial live).
+		frappe.enqueue(
+			"ffl_woo_sync.woocommerce.tasks.delist_serial_task",
+			queue="long", enqueue_after_commit=True, serial_no=serial, site="retail",
+		)
+		return
+	frappe.enqueue(
+		"ffl_woo_sync.woocommerce.tasks.push_serial_task",
+		queue="long", enqueue_after_commit=True, serial_no=serial,
+		pos_fields_only=False,
+	)
 
 
 def _append_acq_note(acq_name: str, line: str) -> None:
