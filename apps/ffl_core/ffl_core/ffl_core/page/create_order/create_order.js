@@ -1,14 +1,12 @@
 // Create Order — manual build-and-ship order for firearms mailed to a
 // destination FFL (the buyer does the 4473 there, not at our counter).
 //
-// Flow (top-to-bottom = the real counter workflow):
-//   0. Buyer type: Individual or Business (FFL).
-//   1. Buyer: pick/create the Customer; Business buyers ARE an FFL.
-//   2. Destination FFL (when firearms are on the order): where the guns ship.
-//   3. Recipient & Ship-To: locked to the FFL address for firearm orders.
-//   4. Items: scan/search; firearms pick an in-stock serial (price-first).
-//   5. Payment: Cash / Credit Card / Zelle / ACH / Check/Money Order + a "received" toggle.
-//   6. Fulfillment: dispose & ship now, or queue for Pending Dispositions.
+// Flow (top to bottom = the order of a phone call):
+//   1. Buyer: Individual (a Customer) or Business (the buyer IS an FFL).
+//   2. Items: scan/search; firearms pick an in-stock serial (price-first).
+//   3. Ship to: pickup, the destination FFL when a firearm is on the order, or an address.
+//   4. Payment: shipping, tax and total, then how it is paid.
+//   5. Fulfillment: dispose & ship now, or later from Pending Order.
 //
 // "Create Order" → ffl_core.api.manual_order.create_order builds a submitted
 // Sales Order → Sales Invoice; the receipt is emailed and (when shipping now)
@@ -145,317 +143,221 @@ class CreateOrderApp {
 		this.$body = $(`
 			<div class="ffl-build">
 				<style>
-					.ffl-build { max-width: 900px; margin: 0 auto; padding: 4px 0 90px; }
-					.ffl-build .section {
-						background: var(--card-bg); border: 1px solid var(--border-color);
-						border-radius: 8px; padding: 18px 20px; margin-bottom: 14px;
-					}
-					.ffl-build .section.muted { opacity: 0.55; }
-					.ffl-build .section h3 { margin: 0 0 14px 0; font-size: 15px; font-weight: 600; }
-					/* Number only the sections on screen, so a hidden one leaves no gap. */
-					.ffl-build { counter-reset: ffl-sec; }
-					.ffl-build .section.numbered { counter-increment: ffl-sec; }
-					.ffl-build .section.numbered > h3::before { content: counter(ffl-sec) ". "; }
+					.ffl-build { max-width: 900px; margin: 0 auto; padding: 0 15px; color: var(--text-color); }
+					.ffl-build .section { padding: 18px 0 20px; border-bottom: 1px solid var(--border-color); }
+					.ffl-build .section:nth-last-child(2) { border-bottom: none; }
+					.ffl-build h3 { margin: 0 0 12px; font-size: 15px; font-weight: 600; }
+					.ffl-build.is-editing .not-editing, .ffl-build.is-preorder .not-preorder { display: none !important; }
 					/* margin 0 cancels Bootstrap's -15px .row gutter so fields line up with the heading. */
-					.ffl-build .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: start; margin-left: 0; margin-right: 0; }
-					.ffl-build .row.cols-3 { grid-template-columns: 2fr 1fr 1fr; }
-					.ffl-build .row.cols-buyer { grid-template-columns: 3fr 2fr 3fr; }
-					.ffl-build #seg-buyer { margin-bottom: 14px; }
+					.ffl-build .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: start; margin: 0 0 12px; }
+					.ffl-build .row.cols-3 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+					.ffl-build .row.cols-3 > :first-child { grid-column: span 2; }
+					.ffl-build .row.cols-buyer { grid-template-columns: 3fr 2fr 3fr; margin-top: 12px; }
+					.ffl-build .frappe-control, .ffl-build .form-group { margin-bottom: 0; }
+					.ffl-build .help-box:empty { display: none; }
+					.ffl-build .ffl-row { display: flex; gap: 8px; align-items: flex-end; margin-bottom: 8px; }
+					.ffl-build .row > .ffl-row { margin-bottom: 0; }
+					.ffl-build .ffl-row .grow { flex: 1; min-width: 0; }
+					.ffl-build .btn-icon { display: inline-flex; align-items: center; height: 28px; padding: 0 6px; }
+					.ffl-build .helper, .co-helper { font-size: 13px; color: var(--text-muted); }
+					.ffl-build .needs, .co-needs { color: var(--text-on-orange); }
+					.ffl-build .stop { color: var(--text-on-red); }
+					.ffl-build .lines { overflow-x: auto; margin: 12px 0; }
+					.ffl-build .lines table { margin: 0; }
+					.ffl-build .lines th { color: var(--text-muted); font-weight: 400; border-top: 0; border-bottom-width: 1px; }
+					.ffl-build .lines td { vertical-align: middle; }
+					.ffl-build .lines .right { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+					.ffl-build input[type=number] { appearance: textfield; text-align: right; font-variant-numeric: tabular-nums; }
+					.ffl-build input[type=number]::-webkit-inner-spin-button { appearance: none; margin: 0; }
+					.ffl-build .line-qty { display: inline-block; width: 56px; }
+					.ffl-build .line-rate { display: inline-block; width: 96px; }
+					.ffl-build .line-loc { max-width: 260px; margin-top: 4px; }
+					.ffl-build .pending { border: 1px solid var(--border-color); border-radius: var(--border-radius-md); padding: 14px; margin-top: 12px; }
+					.ffl-build .pending-name { font-weight: 600; margin-bottom: 8px; }
+					.ffl-build .pay-cols { display: grid; grid-template-columns: minmax(0, 340px) minmax(0, 1fr); gap: 16px 48px; }
+					.co-total { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 3px 0; font-variant-numeric: tabular-nums; }
+					.co-total > :last-child { white-space: nowrap; }
+					.co-total.sum { font-size: 18px; font-weight: 600; }
+					.ffl-build .totals input { width: 120px; text-align: right; }
+					.ffl-build #f-shipping .control-label { display: none; }
+					.ffl-build #biz-ffl-notice, .ffl-build #seg-dispose { margin-bottom: 8px; }
+					.ffl-build #edit-refund-controls .frappe-control { margin-bottom: 8px; }
+					.ffl-build .checks { display: flex; flex-wrap: wrap; gap: 4px 28px; }
+					.ffl-build .submit-bar {
+						position: sticky; bottom: 0; z-index: 2; background: var(--bg-color); border-top: 1px solid var(--border-color);
+						padding: 12px 0; display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px;
+					}
+					.ffl-build #readiness { flex: 1; min-width: 200px; }
+					.ffl-build .scan-wrap { position: relative; }
+					.ffl-build .typeahead {
+						position: absolute; top: 100%; left: 0; right: 0; z-index: 100; margin-top: 4px; display: none;
+						background: var(--card-bg); border: 1px solid var(--border-color); border-radius: var(--border-radius-md);
+						box-shadow: var(--shadow-md); max-height: 320px; overflow-y: auto;
+					}
 					@media (max-width: 600px) {
-						.ffl-build .row, .ffl-build .row.cols-buyer { grid-template-columns: 1fr; }
+						.ffl-build .row, .ffl-build .row.cols-buyer, .ffl-build .pay-cols { grid-template-columns: minmax(0, 1fr); }
 						.ffl-build .row.cols-3 { grid-template-columns: 1fr 1fr; }
-						.ffl-build .row.cols-3 > :first-child { grid-column: 1 / -1; }
-						.ffl-build .submit-bar { flex-wrap: wrap; }
-						.ffl-build .submit-left { flex-basis: 100%; }
-						.ffl-build .submit-actions { flex: 1; justify-content: flex-end; }
-						.ffl-build > div.submit-bar { padding-left: 12px; padding-right: 12px; }
-						/* Stacked cells: the customer cell drops the control margin (see .ffl-row), so put it back. */
-						.ffl-build .row > .ffl-row { margin-bottom: 16px; }
 						/* FFL picker + two buttons: the input takes its own line instead of shrinking to ~100px. */
 						.ffl-build .ffl-row:has(.btn-sm) { flex-wrap: wrap; }
 						.ffl-build .ffl-row:has(.btn-sm) .grow { flex-basis: 100%; }
-						.ffl-build .total-bar { flex-wrap: wrap; gap: 8px; }
-						.ffl-build .total-bar > :last-child { flex-basis: 100%; }
-						.ffl-build #btn-plan, .ffl-build .total-bar label { white-space: nowrap; }
+						.ffl-build .lines .table td, .ffl-build .lines .table th { padding: 8px 4px; }
+						.ffl-build #readiness { flex-basis: 100%; }
+						.ffl-build #btn-submit { flex: 1; }
 					}
-					.ffl-build .ffl-row { display: flex; gap: 8px; align-items: flex-end; }
-					.ffl-build .ffl-row .grow { flex: 1; }
-					/* Frappe controls add a bottom margin + empty help-box; zero them so
-					   the buttons line up with the input box, not below it. */
-					.ffl-build .ffl-row .frappe-control,
-					.ffl-build .ffl-row .form-group { margin-bottom: 0; }
-					.ffl-build .ffl-row .help-box { display: none; }
-					.ffl-build .ffl-row .btn { margin-bottom: 1px; }
-					.ffl-build .lines {
-						margin-top: 12px; border: 1px solid var(--border-color);
-						border-radius: 6px; overflow-x: auto;
-					}
-					/* A phone scrolls the table inside its box rather than crushing the Item column. */
-					.ffl-build .lines table { width: 100%; min-width: 560px; border-collapse: collapse; }
-					.ffl-build .lines th, .ffl-build .lines td {
-						padding: 8px 10px; border-bottom: 1px solid var(--border-color);
-						font-size: 13px; vertical-align: top;
-					}
-					.ffl-build .lines th { background: var(--bg-light-gray); text-align: left; font-weight: 600; }
-					.ffl-build .lines tr:last-child td { border-bottom: none; }
-					.ffl-build .lines .firearm-mark, .plan-grid .firearm-mark {
-						display: inline-block; background: var(--blue-100); color: var(--blue-700);
-						padding: 1px 6px; border-radius: 4px; font-size: 11px; margin-right: 6px;
-					}
-					.ffl-build .lines .dropship-mark {
-						display: inline-block; background: var(--orange-100); color: var(--orange-700);
-						padding: 1px 6px; border-radius: 4px; font-size: 11px; margin-right: 6px;
-					}
-					.ffl-build .lines .serials { color: var(--text-muted); font-size: 11px; margin-top: 2px; }
-					.ffl-build .lines .right { text-align: right; white-space: nowrap; }
-					.ffl-build .pending {
-						background: var(--highlight-color); border: 1px dashed var(--blue-300);
-						border-radius: 6px; padding: 14px; margin-top: 12px;
-					}
-					.ffl-build .pending .row { margin-bottom: 8px; }
-					.ffl-build .total-bar {
-						display: flex; justify-content: space-between; align-items: center;
-						padding: 12px 0; font-size: 14px; font-weight: 600;
-						border-top: 1px solid var(--border-color); margin-top: 10px;
-					}
-					.ffl-build .total-bar .total { font-size: 18px; }
-					.ffl-build .submit-bar {
-						position: sticky; bottom: 0; background: var(--card-bg);
-						border-top: 1px solid var(--border-color); padding: 12px 0; margin-top: 18px;
-						display: flex; justify-content: space-between; align-items: center; gap: 12px;
-					}
-					.ffl-build .submit-left {
-						display: flex; flex-direction: column; align-items: flex-start; gap: 4px;
-						min-width: 0;
-					}
-					.ffl-build .submit-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
-					.ffl-build .drafts-link {
-						background: none; border: none; padding: 0; cursor: pointer;
-						display: inline-flex; align-items: center; gap: 5px;
-						font-size: 12px; color: var(--text-muted);
-					}
-					.ffl-build .drafts-link:hover { color: var(--blue-500); }
-					.ffl-build .drafts-count {
-						min-width: 17px; padding: 0 5px; border-radius: 9px; text-align: center;
-						background: var(--control-bg); color: var(--text-color);
-						font-size: 11px; font-weight: 600; line-height: 17px;
-					}
-					.ffl-build .drafts-link:hover .drafts-count { background: var(--blue-100); color: var(--blue-600); }
-					.ffl-build .line-rate, .ffl-build .line-qty {
-						width: 90px; text-align: right; padding: 3px 6px;
-						border: 1px solid var(--border-color); border-radius: 5px;
-						background: var(--control-bg); color: inherit; font: inherit;
-					}
-					.ffl-build .line-qty { width: 56px; }
-					.ffl-build .line-rate:focus, .ffl-build .line-qty:focus { border-color: var(--blue-300); outline: none; }
-					.ffl-build .helper { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
-					.ffl-build .btn-remove { background: none; border: none; color: var(--red-500); cursor: pointer; padding: 0 4px; }
-					.ffl-build .scan-wrap { position: relative; }
-					.ffl-build .typeahead {
-						position: absolute; top: 100%; left: 0; right: 0; z-index: 100;
-						background: var(--card-bg); border: 1px solid var(--border-color);
-						border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,0.08);
-						max-height: 320px; overflow-y: auto; margin-top: 4px; display: none;
-					}
-					.ffl-build .seg { display: inline-flex; border: 1px solid var(--border-color); border-radius: 6px; overflow: hidden; }
-					.ffl-build .seg button {
-						border: none; background: var(--card-bg); padding: 7px 16px; cursor: pointer;
-						font-size: 13px; color: var(--text-color);
-					}
-					/* FE-B2 (b), 2026-07-14: active segment = Frappe native btn-primary
-					   (var(--btn-primary)/var(--neutral)), not --blue-500 — matches this
-					   page's primary buttons. Kept in sync with ship_consignment's two seg
-					   blocks (family-wide, per lead). */
-					.ffl-build .seg button.active { background: var(--btn-primary); color: var(--neutral); }
-					.ffl-build .seg button + button { border-left: 1px solid var(--border-color); }
-					.ffl-build .ffl-card {
-						margin-top: 12px; padding: 12px 14px; border: 1px solid var(--border-color);
-						border-radius: 6px; background: var(--bg-light-gray); font-size: 13px;
-					}
-					.ffl-build .ffl-card .lic { font-weight: 600; }
-					.ffl-build .badge { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 11px; margin-left: 6px; }
-					.ffl-build .badge.ok { background: var(--bg-green); color: var(--green-700); }
-					.ffl-build .badge.warn { background: var(--bg-red); color: var(--red-700); }
 				</style>
 
-				<!-- 1. BUYER (type toggle + who) -->
-				<div class="section numbered">
+				<div class="section">
 					<h3>${__('Buyer')}</h3>
-					<div class="seg" id="seg-buyer">
-						<button data-v="individual" class="active">${__('Individual')}</button>
-						<button data-v="business">${__('Business (FFL)')}</button>
-					</div>
-					<div id="buyer-individual">
-						<div class="row cols-buyer">
-							<div class="ffl-row">
-								<div class="grow" id="f-customer"></div>
-								<button class="btn btn-default" id="btn-rename-cust" title="${__('Fix customer name spelling')}">✎</button>
-							</div>
-							<div id="f-phone"></div>
-							<div id="f-email"></div>
+					<div id="seg-buyer"></div>
+					<div class="row cols-buyer" id="buyer-individual">
+						<div class="ffl-row">
+							<div class="grow" id="f-customer"></div>
+							<button class="btn btn-default btn-icon" id="btn-rename-cust" title="${__('Fix customer name spelling')}"
+								aria-label="${__('Fix customer name spelling')}">${frappe.utils.icon('edit', 'sm')}</button>
 						</div>
+						<div id="f-phone"></div>
+						<div id="f-email"></div>
 					</div>
-					<div id="buyer-business" style="display:none">
+					<div id="buyer-business" style="display:none; margin-top:12px">
 						<div class="ffl-row">
 							<div class="grow" id="f-biz_ffl"></div>
 							<button class="btn btn-default btn-sm" id="btn-verify-biz">${__('Verify FFL')}</button>
 							<button class="btn btn-default btn-sm" id="btn-lookup-biz">${__('Lookup by FFL #')}</button>
 						</div>
-						<div id="biz-ffl-notice" style="margin-top:6px"></div>
+						<div id="biz-ffl-notice"></div>
 						<div id="biz-ffl-card"></div>
 						<div id="biz-tax" style="display:none; margin-top:12px">
 							<div id="f-tax_exempt"></div>
-							<div id="tax-cert-area" class="helper" style="margin-top:4px"></div>
+							<div id="tax-cert-area"></div>
 						</div>
 					</div>
 					<div id="le-exempt" style="display:none; margin-top:12px">
 						<div id="f-le_excise_exempt"></div>
-						<div id="le-exempt-detail" style="display:none">
-							<div id="f-le_exempt_buyer"></div>
-							<div id="le-cert-area" class="helper" style="margin-top:4px"></div>
+						<div id="le-exempt-detail" style="display:none; margin-top:8px">
+							<div class="row"><div id="f-le_exempt_buyer"></div></div>
+							<div id="le-cert-area"></div>
 						</div>
 					</div>
 				</div>
 
-				<!-- 2. DESTINATION FFL -->
-				<div class="section numbered" id="sec-dest" style="display:none">
-					<h3>${__('Destination FFL')}</h3>
-					<div id="f-cr_transfer"></div>
-					<div id="dest-standard">
-						<div class="ffl-row">
-							<div class="grow" id="f-dest_ffl"></div>
-							<button class="btn btn-default btn-sm" id="btn-verify-dest">${__('Verify FFL')}</button>
-							<button class="btn btn-default btn-sm" id="btn-lookup-dest">${__('Lookup by FFL #')}</button>
-						</div>
-					</div>
-					<div id="dest-cr" style="display:none">
-						<div class="helper">${__('The gun ships to the licensed premises on the license copy.')}</div>
-						<div style="margin-top:12px" id="f-cr_contact_name"></div>
-						<div class="row">
-							<div id="f-cr_license_number"></div>
-							<div id="f-cr_license_expiry"></div>
-						</div>
-						<div class="row" style="margin-top:12px">
-							<div id="f-cr_premise_street"></div>
-							<div id="f-cr_premise_street2"></div>
-						</div>
-						<div class="row cols-3" style="margin-top:12px">
-							<div id="f-cr_premise_city"></div>
-							<div id="f-cr_premise_state"></div>
-							<div id="f-cr_premise_zip"></div>
-						</div>
-						<div style="margin-top:12px">
-							<button class="btn btn-default btn-sm" id="btn-apply-cr">${__('Use this C&R license')}</button>
-						</div>
-					</div>
-					<div id="dest-ffl-card"></div>
-				</div>
-
-				<!-- 3. RECIPIENT & SHIP-TO -->
-				<div class="section numbered">
-					<h3>${__('Recipient & Ship-To')}</h3>
-					<div id="f-pickup"></div>
-					<div class="row">
-						<div id="f-recipient_name"></div>
-						<div id="f-recipient_phone"></div>
-					</div>
-					<div class="row" style="margin-top:12px">
-						<div id="f-ship_line1"></div>
-						<div id="f-ship_line2"></div>
-					</div>
-					<div class="row cols-3" style="margin-top:12px">
-						<div id="f-ship_city"></div>
-						<div id="f-ship_state"></div>
-						<div id="f-ship_zip"></div>
-					</div>
-					<div class="helper" id="shipto-note"></div>
-				</div>
-
-				<!-- 4. ITEMS -->
-				<div class="section numbered">
+				<div class="section">
 					<h3>${__('Items')}</h3>
 					<div class="scan-wrap">
 						<div id="f-scan"></div>
 						<div class="typeahead" id="typeahead"></div>
 					</div>
 					<div id="pending-area"></div>
-					<div class="lines" id="lines-area" style="display:none">
-						<table>
+					<div id="lines-area" style="display:none">
+						<div class="lines"><table class="table">
 							<thead><tr>
 								<th>${__('Item')}</th>
 								<th class="right">${__('Qty')}</th>
-								<th class="right">${__('Cost')}</th>
+								<th class="right hidden-xs">${__('Cost')}</th>
 								<th class="right">${__('Price')}</th>
-								<th class="right">${__('Subtotal')}</th>
+								<th class="right hidden-xs">${__('Subtotal')}</th>
 								<th></th>
 							</tr></thead>
 							<tbody id="lines-tbody"></tbody>
-						</table>
+						</table></div>
+						<button class="btn btn-default btn-sm not-preorder" id="btn-plan">${__('Plan fulfillment')}</button>
 					</div>
-					<div class="total-bar">
-						<div>${__('Lines')}: <span id="line-count">0</span>
-							<a href="#" id="btn-plan" style="margin-left:10px; font-size:12px; font-weight:400">${__('Plan fulfillment')}</a></div>
-						<div style="text-align:right">
-							<div id="f-shipping" style="max-width:220px; margin:0 0 6px auto"></div>
-							<div class="helper" id="tax-line" style="margin:0 0 2px"></div>
-							<div class="total">${__('Total')}: <span id="total">0.00</span></div>
-							<div class="helper" style="display:flex; gap:6px; justify-content:flex-end; align-items:center; margin-top:4px">
-								<label for="target-total" style="margin:0">${__('Charge exactly')}</label>
-								<input type="number" id="target-total" class="form-control input-sm" min="0" step="0.01"
-									style="width:120px; text-align:right" placeholder="${__('total incl. tax')}"
-									title="${__('Type the total the customer pays; line prices are worked back from it before tax.')}">
+				</div>
+
+				<div class="section not-preorder">
+					<h3>${__('Ship to')}</h3>
+					<div id="f-pickup"></div>
+					<div id="sec-dest" style="display:none">
+						<div class="ffl-row" id="dest-standard">
+							<div class="grow" id="f-dest_ffl"></div>
+							<button class="btn btn-default btn-sm" id="btn-verify-dest">${__('Verify FFL')}</button>
+							<button class="btn btn-default btn-sm" id="btn-lookup-dest">${__('Lookup by FFL #')}</button>
+						</div>
+						<div id="f-cr_transfer"></div>
+						<div id="dest-cr" style="display:none">
+							<div class="row">
+								<div id="f-cr_license_number"></div>
+								<div id="f-cr_license_expiry"></div>
+								<div id="f-cr_contact_name"></div>
 							</div>
+							<div class="row">
+								<div id="f-cr_premise_street"></div>
+								<div id="f-cr_premise_street2"></div>
+							</div>
+							<div class="row cols-3">
+								<div id="f-cr_premise_city"></div>
+								<div id="f-cr_premise_state"></div>
+								<div id="f-cr_premise_zip"></div>
+							</div>
+							<button class="btn btn-default btn-sm" id="btn-apply-cr">${__('Use this C&R license')}</button>
+						</div>
+						<div id="dest-ffl-card"></div>
+					</div>
+					<div id="ship-address">
+						<div class="row">
+							<div id="f-recipient_name"></div>
+							<div id="f-recipient_phone"></div>
+						</div>
+						<div class="row">
+							<div id="f-ship_line1"></div>
+							<div id="f-ship_line2"></div>
+						</div>
+						<div class="row cols-3">
+							<div id="f-ship_city"></div>
+							<div id="f-ship_state"></div>
+							<div id="f-ship_zip"></div>
 						</div>
 					</div>
+					<div id="shipto-note"></div>
 				</div>
 
-				<!-- 5. PAYMENT -->
-				<div class="section numbered">
+				<div class="section">
 					<h3>${__('Payment')}</h3>
-					<div class="row">
-						<div id="f-mode"></div>
-						<div id="f-amount"></div>
+					<div class="pay-cols"><div class="totals">
+						<div id="tax-line"></div>
+						<div class="co-total not-preorder"><span>${__('Shipping')}</span><div id="f-shipping"></div></div>
+						<div class="helper not-preorder" id="shipping-note"></div>
+						<div class="co-total sum"><span>${__('Total')}</span><span id="total"></span></div>
+						<div class="co-total"><label for="target-total" style="margin:0">${__('Charge exactly')}</label>
+							<input type="number" id="target-total" class="form-control" min="0" step="0.01"
+								title="${__('The total the customer pays, tax included. The line prices are worked back from it.')}"></div>
 					</div>
-					<div class="row" style="margin-top:12px">
-						<div id="f-charge-terminal"></div>
-						<div id="f-keyed-card" style="display:none"></div>
-						<div id="f-send-link" style="display:none"></div>
-						<div id="f-pay-later"></div>
-					</div>
-					<div class="helper" id="deposit-note" style="margin-top:4px"></div>
-					<div class="helper" id="terminal-note" style="margin-top:4px;display:none"></div>
-					<div class="row" id="f-txn-row" style="margin-top:12px;display:none"><div id="f-txn"></div></div>
+					<div class="not-editing not-preorder">
+						<div class="row">
+							<div id="f-mode"></div>
+							<div id="f-amount"></div>
+							<div id="f-txn-row" style="display:none"><div id="f-txn"></div></div>
+						</div>
+						<div class="checks">
+							<div id="f-charge-terminal"></div>
+							<div id="f-keyed-card" style="display:none"></div>
+							<div id="f-send-link" style="display:none"></div>
+							<div id="f-pay-later"></div>
+						</div>
+						<div id="deposit-note"></div>
+					</div></div>
 				</div>
 
-				<!-- 6. FULFILLMENT -->
-				<div class="section numbered">
-					<h3>${__('Fulfillment')}</h3>
-					<div class="seg" id="seg-dispose">
-						<button data-v="later" class="active">${__('Create only — dispose later')}</button>
-						<button data-v="now">${__('Dispose & ship now')}</button>
+				<div class="section">
+					<div class="not-editing not-preorder" style="margin-bottom:12px">
+						<h3>${__('Fulfillment')}</h3>
+						<div id="seg-dispose"></div>
+						<div class="needs" id="dispose-note"></div>
+						<div id="legs-preview" style="display:none"></div>
 					</div>
-					<div class="helper" id="dispose-note">${__('The gun stays in stock and on the bound book until you ship it.')}</div>
-					<div class="helper" id="legs-preview" style="display:none; margin-top:8px"></div>
-					<div style="margin-top:12px" id="f-note"></div>
+					<div id="f-note"></div>
 				</div>
 
 				<div class="submit-bar">
-					<div class="submit-left">
-						<div id="readiness" class="helper"></div>
-						<button class="drafts-link" id="btn-drafts" type="button" title="${__('Open saved drafts')}">
-							<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M2 3.5h4l1.5 2H14v7H2z"/></svg>
-							${__('Drafts')}<span class="drafts-count" id="drafts-count" style="display:none"></span>
-						</button>
-					</div>
-					<div class="submit-actions">
-						<button class="btn btn-default btn-lg" id="btn-save-draft">${__('Save Draft')}</button>
-						<button class="btn btn-primary btn-lg" id="btn-submit" disabled>${__('Create Order')}</button>
-					</div>
+					<div id="readiness" class="helper" role="status"></div>
+					<button class="btn btn-default not-editing" id="btn-drafts">${__('Drafts')} <span id="drafts-count"></span></button>
+					<button class="btn btn-default not-editing" id="btn-save-draft">${__('Save Draft')}</button>
+					<button class="btn btn-primary" id="btn-submit" disabled>${__('Create Order')}</button>
 				</div>
 			</div>
 		`).appendTo(this.page.body);
 
 		this._buildFields();
+		this.fields.shipping.$input.attr('aria-label', __('Shipping'));   // its label is beside the control
 		// make_control does not apply df.default to a fresh Check — set it.
 		this.fields.charge_terminal.set_value(1);
 		this._syncPaymentFields();
@@ -487,6 +389,7 @@ class CreateOrderApp {
 			customer: this._f('#f-customer', {
 				label: __('Customer'), fieldtype: 'Link', options: 'Customer', fieldname: 'customer',
 				get_query: () => ({ filters: { is_ffl_dealer: 0 } }),
+				filter_description: __('Dealers are under Business (FFL).'),
 				change: () => this._onCustomerChange(),
 			}),
 			email: this._f('#f-email', { label: __('Receipt Email'), fieldtype: 'Data', options: 'Email', fieldname: 'email', change: rr }),
@@ -501,7 +404,7 @@ class CreateOrderApp {
 				change: () => this._onTaxExemptChange(),
 			}),
 			le_excise_exempt: this._f('#f-le_excise_exempt', {
-				label: __('Peace officer / law enforcement agency — excise tax exempt'),
+				label: __('Peace officer / law enforcement agency: excise tax exempt'),
 				description: __('Active or retired peace officer, or the agency employing one, with a CDTFA-230-FET certificate for this sale; takes off the excise tax only, sales tax stays.'),
 				fieldtype: 'Check', fieldname: 'le_excise_exempt',
 				change: () => this._onLeExemptChange(),
@@ -516,7 +419,7 @@ class CreateOrderApp {
 				change: () => this._onDestFflChange(),
 			}),
 			cr_transfer: this._f('#f-cr_transfer', {
-				label: __('C&R (Type 03) — ships to the collector\'s own license'),
+				label: __('C&R (Type 03): ships to the collector\'s own license'),
 				fieldtype: 'Check', fieldname: 'cr_transfer',
 				change: () => this._onCrToggle(),
 			}),
@@ -533,7 +436,7 @@ class CreateOrderApp {
 			cr_premise_state: this._f('#f-cr_premise_state', { label: __('State'), fieldtype: 'Data', fieldname: 'cr_premise_state' }),
 			cr_premise_zip: this._f('#f-cr_premise_zip', { label: __('ZIP'), fieldtype: 'Data', fieldname: 'cr_premise_zip' }),
 			pickup: this._f('#f-pickup', {
-				label: __('Pickup in store — the customer collects at the counter'),
+				label: __('Pickup in store'),
 				fieldtype: 'Check', fieldname: 'pickup',
 				change: () => this._onPickupChange(),
 			}),
@@ -574,6 +477,7 @@ class CreateOrderApp {
 			// processor's payment page instead of the terminal. Not kept on drafts.
 			keyed_card: this._f('#f-keyed-card', {
 				label: __('Key in card number (no terminal)'), fieldtype: 'Check', fieldname: 'keyed_card',
+				description: __('Card-not-present rates apply.'),
 				default: 0, change: () => this._syncPaymentFields(),
 			}),
 			// Payment link (payments.pay_link): the order books on account and the customer is
@@ -584,11 +488,10 @@ class CreateOrderApp {
 			}),
 			pay_later: this._f('#f-pay-later', {
 				label: __('Pay later'), fieldtype: 'Check', fieldname: 'pay_later',
-				description: __('No payment now: the order books on account; collect it from Pending Order.'),
 				change: () => this._syncPaymentFields(),
 			}),
 			note: this._f('#f-note', {
-				label: __('Order Note (staff)'), fieldtype: 'Small Text', fieldname: 'note',
+				label: __('Order Note (staff)'), fieldtype: 'Small Text', fieldname: 'note', max_height: '72px',
 			}),
 			transaction_number: this._f('#f-txn', {
 				label: __('Transaction Number'), fieldtype: 'Data', fieldname: 'transaction_number',
@@ -669,16 +572,12 @@ class CreateOrderApp {
 			&& !!this.fields.keyed_card.get_value();
 	}
 
-	_syncTerminalNote() {
-		const $n = this.$body.find('#terminal-note');
-		if (!this._terminalPath()) { $n.hide().empty(); return; }
-		const dispose = this.disposeNow
-			? ` ${__('Dispose & Ship Now is skipped for a terminal charge — the order ships from Pending Order once the card is approved.')}`
-			: '';
-		const how = this._keyedCard()
-			? __('The payment page opens right after the order is created — type the card there (card-not-present rates apply).')
-			: __('The card is charged on the terminal right after the order is created.');
-		$n.show().html(`<span style="color:var(--blue-600,#1d4ed8)">${how}${dispose}</span>`);
+	_syncDisposeNote() {
+		// _submit books a terminal or link payment on account: nothing is disposed yet.
+		const waits = this._terminalPath() || this._payLink();
+		this.$body.find('#dispose-note').text(!this.disposeNow ? '' : (waits
+			? __('This order does not ship now. Ship it from Pending Order once the card is paid.')
+			: __('Create Order will take the gun out of stock and send the transfer to FastBound.')));
 	}
 
 	_syncPaymentFields() {
@@ -695,42 +594,23 @@ class CreateOrderApp {
 		this.$body.find('#f-send-link').toggle(this._payLinkOffered());
 		this.$body.find('#f-keyed-card').toggle(this._terminalPath()
 			&& !!(window.ffl.keyedCard && window.ffl.keyedCard.available()));
-		this.$body.find('#f-amount').toggle(!payLater);
+		this.$body.find('#f-mode, #f-amount').toggle(!payLater);
 		this._syncDepositNote();
-		this._syncTerminalNote();
+		this._syncDisposeNote();
 		this._reflectReadiness();
 	}
 
 	_wireSegments() {
-		this.$body.find('#seg-buyer button').on('click', (e) => {
-			const v = $(e.currentTarget).data('v');
-			this.buyerType = v;
-			this.$body.find('#seg-buyer button').removeClass('active');
-			$(e.currentTarget).addClass('active');
-			this.$body.find('#buyer-individual').toggle(v === 'individual');
-			this.$body.find('#buyer-business').toggle(v === 'business');
-			if (v === 'individual') {
-				this._clearTaxExempt();
-			} else {
-				// Refresh the exemption + checkbox for the (maybe already-resolved)
-				// business customer so the box matches their standing status.
-				this._loadBizTaxStatus();
-			}
-			this._syncDestSection();
-			this._reflectReadiness();
-			this._updateTotals();
-		});
-		this.$body.find('#seg-dispose button').on('click', (e) => {
-			const v = $(e.currentTarget).data('v');
-			this.disposeNow = (v === 'now');
-			this.$body.find('#seg-dispose button').removeClass('active');
-			$(e.currentTarget).addClass('active');
-			this.$body.find('#dispose-note').text(this.disposeNow
-				? __('Takes the gun out of stock, books the transfer and pushes to FastBound now.')
-				: __('The gun stays in stock and on the bound book until you ship it.'));
-			this._syncDepositNote();
-			this._syncTerminalNote();
-		});
+		const tabs = (host, label, options, on_change) => {
+			const t = new frappe.ui.TabButtons({ label, on_change,
+				options: Object.entries(options).map(([value, text]) => ({ value, label: text })) });
+			this.$body.find(host).append(t.$el);
+			return t;
+		};
+		this.buyerTabs = tabs('#seg-buyer', __('Buyer type'),
+			{ individual: __('Individual'), business: __('Business (FFL)') }, (v) => this._setBuyerType(v));
+		this.disposeTabs = tabs('#seg-dispose', __('Fulfillment'),
+			{ later: __('Dispose later'), now: __('Dispose & ship now') }, (v) => this._setDispose(v));
 		this.disposeNow = false;
 
 		this.$body.find('#btn-verify-biz').on('click', () => this._verify(this.fields.biz_ffl, () => this._onBizFflChange()));
@@ -738,6 +618,30 @@ class CreateOrderApp {
 		this.$body.find('#btn-verify-dest').on('click', () => this._verify(this.fields.dest_ffl, () => this._onDestFflChange()));
 		this.$body.find('#btn-lookup-dest').on('click', () => this._lookupDialog(this.fields.dest_ffl, () => this._onDestFflChange()));
 		this.$body.find('#btn-apply-cr').on('click', () => this._applyCrLicense());
+	}
+
+	_setBuyerType(v) {
+		this.buyerType = v;
+		this.buyerTabs.set_value(v, { silent: true });
+		this.$body.find('#buyer-individual').toggle(v === 'individual');
+		this.$body.find('#buyer-business').toggle(v === 'business');
+		if (v === 'individual') {
+			this._clearTaxExempt();
+		} else {
+			// Refresh the exemption + checkbox for the (maybe already-resolved)
+			// business customer so the box matches their standing status.
+			this._loadBizTaxStatus();
+		}
+		this._syncDestSection();
+		this._reflectReadiness();
+		this._updateTotals();
+	}
+
+	_setDispose(v) {
+		this.disposeNow = (v === 'now');
+		this.disposeTabs.set_value(v, { silent: true });
+		this._syncDepositNote();
+		this._syncDisposeNote();
 	}
 
 	_wireKeyboard() {
@@ -785,7 +689,7 @@ class CreateOrderApp {
 		// The same for the whole form (_unsaved); an event fired by code has no originalEvent.
 		this.$body.on('input change awesomplete-selectcomplete', (e) => { if (e.originalEvent) this._typed = true; });
 		this.$body.find('#btn-submit').on('click', () => this._submit());
-		this.$body.find('#btn-plan').on('click', (e) => { e.preventDefault(); this._openPlanner(); });
+		this.$body.find('#btn-plan').on('click', () => this._openPlanner());
 		this.$body.find('#target-total').on('change', (e) => {
 			const $inp = $(e.currentTarget);
 			this._applyTargetTotal(flt($inp.val()));
@@ -834,7 +738,7 @@ class CreateOrderApp {
 			this._renderApiPending(row);
 			return;
 		}
-		$area.html(`<div class="pending">${__('Quoting {0}…', [frappe.utils.escape_html(row.sku)])}</div>`);
+		$area.html(`<div class="pending">${__('Checking price and stock of {0}…', [frappe.utils.escape_html(row.sku)])}</div>`);
 		this._reflectReadiness();
 		const asked = this._quoting = {};   // another card opened meanwhile keeps its place
 		frappe.call({
@@ -851,12 +755,12 @@ class CreateOrderApp {
 		const known = offers.filter((o) => flt(o.cost) > 0);
 		const lowest = known.length ? Math.min(...known.map((o) => flt(o.cost))) : 0;
 		const facts = [
-			__('{0} source(s)', [offers.length || (row.sources || []).length || 1]),
+			ffl.count(offers.length || (row.sources || []).length || 1, 'distributor', 'distributors'),
 			lowest ? __('lowest cost {0}', [format_currency(lowest)]) : __('cost unknown'),
-			`${__('Total qty')} ${cint(row.qty)}`,
-		].join(' · ');
+			__('{0} available', [cint(row.qty)]),
+		].join(', ');
 		this._renderDropshipPending({
-			mark: __('API'), name, facts, isFirearm,
+			name, facts, isFirearm,
 			price: flt(row.map || row.msrp || 0).toFixed(2),
 			line: { sku: null, upc: row.upc || null, item_name: name, distributor: null, sources: row.sources || [], cost: null },
 		});
@@ -865,7 +769,7 @@ class CreateOrderApp {
 	_renderRemotePending(q, row) {
 		if (!q.found) {
 			this._closeCard();
-			frappe.show_alert({ message: __('This distributor item is not currently orderable.'), indicator: 'orange' });
+			frappe.show_alert({ message: __('The distributor cannot supply this item now.'), indicator: 'orange' });
 			this.fields.scan.set_focus?.();
 			return;
 		}
@@ -878,14 +782,12 @@ class CreateOrderApp {
 		// blocked/OOS item may still be ADDED (the planner will show why direct is
 		// off and, from P2 on, offer procure-to-store).
 		const facts = [
-			`${__('Cost')} ${format_currency(flt(q.cost))}`,
-			`${__('Live qty')} ${cint(q.qty)}`,
-			blocked
-				? `<span class="text-danger">${esc(q.fulfillment_reason || __('cannot drop-ship — ship to store only'))}</span>`
-				: __('drop-ship OK'),
-		].join(' · ');
+			esc(q.distributor || __('Distributor')),
+			__('cost {0}', [format_currency(flt(q.cost))]),
+			__('{0} available', [cint(q.qty)]),
+		].join(', ') + (blocked ? `<div>${esc(q.fulfillment_reason || __('Ship to store only.'))}</div>` : '');
 		this._renderDropshipPending({
-			mark: q.distributor || __('Distributor'), name, facts, isFirearm,
+			name, facts, isFirearm,
 			price: flt(q.suggested_price),
 			line: { sku: q.sku, item_name: name || q.sku, distributor: q.distributor, cost: flt(q.cost) || null },
 		});
@@ -893,21 +795,16 @@ class CreateOrderApp {
 
 	// The pending drop-ship card both lookups share. `facts` is HTML the caller
 	// already escaped; `line` carries the caller's own line fields.
-	_renderDropshipPending({ mark, name, facts, price, isFirearm, line }) {
+	_renderDropshipPending({ name, facts, price, isFirearm, line }) {
 		const $area = this._newCard();
 		if (!$area) return;
-		const esc = frappe.utils.escape_html;
 		const $card = $(`
 			<div class="pending">
-				<div style="font-weight:600;margin-bottom:8px">
-					${isFirearm ? `<span class="firearm-mark">${__('Firearm')}</span>` : ''}
-					<span class="dropship-mark">${esc(mark)}</span>
-					${esc(name)}
-				</div>
+				<div class="pending-name">${frappe.utils.escape_html(name)}</div>
 				<div class="helper" style="margin-bottom:8px">${facts}</div>
 				<div class="ffl-row">
-					<div><label>${__('Qty')}</label><br><input type="number" id="rp-qty" class="form-control" value="1" min="1" step="1" ${isFirearm ? 'readonly' : ''} style="width:80px"></div>
-					<div><label>${__('Price')}</label><br><input type="number" id="rp-rate" class="form-control" value="${price}" min="0" step="0.01" style="width:130px"></div>
+					<div><label for="rp-qty">${__('Qty')}</label><input type="number" id="rp-qty" class="form-control" value="1" min="1" step="1" ${isFirearm ? 'readonly' : ''} style="width:80px"></div>
+					<div><label for="rp-rate">${__('Price')}</label><input type="number" id="rp-rate" class="form-control" value="${price}" min="0" step="0.01" style="width:130px"></div>
 					<div class="grow"></div>
 					<button class="btn btn-default btn-sm" id="rp-cancel">${__('Cancel')}</button>
 					<button class="btn btn-primary btn-sm" id="rp-add">${__('Add to order')}</button>
@@ -948,7 +845,7 @@ class CreateOrderApp {
 		frappe.call({
 			method: 'ffl_integrations.distributor.api.fulfillment_matrix',
 			args: { lines, sales_invoice: this._editing?.si },
-			freeze: true, freeze_message: __('Quoting every channel…'),
+			freeze: true, freeze_message: __('Checking prices and stock…'),
 			callback: (r) => { if (r.message) this._renderPlanner(r.message); },
 		});
 	}
@@ -1045,48 +942,46 @@ class CreateOrderApp {
 		const esc = frappe.utils.escape_html;
 		const pickup = this._isPickup();
 		const cols = matrix.columns || [];
-		let head = `<th style="text-align:left">${__('Item')}</th><th>${__('Local stock')}</th>`;
-		cols.forEach((c) => { head += `<th>${esc(c)}</th>`; });
+		const head = [__('Item'), __('Local stock'), ...cols].map((c) => `<th>${esc(c)}</th>`).join('');
+		const pill = (cls, on, attrs, label) => `<button type="button" class="es-pill ${cls}" data-state="${on ? 'active' : 'inactive'}" aria-pressed="${on}" ${attrs}>${label}</button>`;
 		let body = '';
 		this.lines.forEach((l, i) => {
 			const row = matrix.rows[i] || { local: {}, channels: [] };
 			const sel = this._planSel[i];
+			const name = `<td>${esc(l.item_name)} ×${l.qty}</td>`;
 			if (l.ordered_do) {
-				body += `<tr><td style="text-align:left">${esc(l.item_name)} ×${l.qty}</td>`
-					+ `<td class="plan-off" colspan="${cols.length + 1}">`
-					+ `${__('Already ordered on {0} — not re-routable here', [esc(l.ordered_do)])}</td></tr>`;
+				body += `<tr>${name}<td class="plan-off" colspan="${cols.length + 1}">${__('Already ordered on {0}', [esc(l.ordered_do)])}</td></tr>`;
 				return;
 			}
 			const localCell = (() => {
 				const st = row.local || {};
-				const can = !!st.feasible;
 				const splittable = !l.serial && st.in_stock > 0 && st.in_stock < l.qty;
-				const cls = sel === 'local' ? 'plan-sel' : (can || splittable ? 'plan-can' : 'plan-off');
-				const label = l.serial ? `${__('serial in hand')}`
-					: `${cint(st.in_stock)} ${__('in stock')}`;
-				const extra = splittable ? `<div class="helper">${__('short {0} — click to split', [l.qty - cint(st.in_stock)])}</div>` : '';
-				return `<td class="${cls}" data-i="${i}" data-ch="local" data-split="${splittable ? 1 : 0}">${label}${extra}</td>`;
+				const can = !!st.feasible || splittable;
+				const cls = sel === 'local' ? 'plan-sel' : (can ? 'plan-can' : 'plan-off');
+				const label = l.serial ? __('serial in hand') : __('{0} in stock', [cint(st.in_stock)]);
+				// The press reaches the cell's own handler below.
+				const press = splittable ? __('Use {0}, order {1}', [cint(st.in_stock), l.qty - cint(st.in_stock)]) : __('From stock');
+				return `<td class="${cls}" data-i="${i}" data-ch="local" data-split="${splittable ? 1 : 0}">${label}`
+					+ (cls === 'plan-off' ? '' : `<div class="es-tab-buttons">${pill('', sel === 'local', '', press)}</div>`) + '</td>';
 			})();
 			let cells = '';
 			(row.channels || []).forEach((c) => {
-				if (c.error) { cells += `<td class="plan-off">${__('unavailable')}</td>`; return; }
+				if (c.error) { cells += `<td class="plan-off">${__('No answer')}</td>`; return; }
 				if (!c.modes) { cells += `<td class="plan-off">—</td>`; return; }
 				const picked = sel === c.distributor;
 				const cls = picked ? 'plan-sel' : (c.feasible ? 'plan-can' : 'plan-off');
 				const btn = (mode, label) => {
 					const m = c.modes[mode] || {};
-					const on = picked && this._planMode[i] === mode;
 					// A pickup order can only be ordered to the store.
 					const blocked = pickup && mode === 'direct';
-					const why = blocked ? __('Pickup in store — order it to the store') : (m.reason || '');
-					return `<button type="button" class="plan-mode${on ? ' on' : ''}" data-i="${i}" data-ch="${esc(c.distributor)}" data-mode="${mode}"`
-						+ `${(m.feasible && !blocked) ? '' : ' disabled'} title="${esc(why)}">${label}</button>`;
+					const why = blocked ? __('A pickup order is sent to the store.') : (m.reason || '');
+					return pill('plan-mode', picked && this._planMode[i] === mode, `data-i="${i}" data-ch="${esc(c.distributor)}" data-mode="${mode}"`
+						+ `${(m.feasible && !blocked) ? '' : ' disabled'} title="${esc(why)}"`, label);
 				};
-				// The reason is what the clerk needs to read — for a To-Store brand it
-				// names the manufacturer restriction (e.g. "Ruger: Sports South does not
-				// fulfil this manufacturer — ship to store only").
-				const why = (c.reason ? `<div class="helper">${esc(c.reason)}</div>` : '')
-					+ (c.case_note ? `<div class="helper">${__('Ship to store')}: ${esc(c.case_note)}</div>` : '');
+				// The reason is what the clerk needs to read: for a To-Store brand it
+				// names the manufacturer restriction.
+				const why = (c.reason ? `<div class="co-helper">${esc(c.reason)}</div>` : '')
+					+ (c.case_note ? `<div class="co-helper">${__('Ship to store')}: ${esc(c.case_note)}</div>` : '');
 				// Only the ways this house can ever ship get a button: a greyed-out one
 				// means "not for this line"; a missing one means the house has no such
 				// lane at all (fulfillment_matrix leaves the key out).
@@ -1095,67 +990,58 @@ class CreateOrderApp {
 					.filter((mode) => c.modes[mode])
 					.map((mode) => btn(mode, labels[mode])).join('');
 				cells += `<td class="${cls}" data-i="${i}" data-ch="${esc(c.distributor)}">`
-					+ `${format_currency(this._planCost(c, picked ? this._planMode[i] : c.mode))} · ${__('qty')} ${cint(c.qty)}`
-					+ `<div class="plan-modes">${buttons}</div>${why}</td>`;
+					+ `${format_currency(this._planCost(c, picked ? this._planMode[i] : c.mode))}, ${__('{0} available', [cint(c.qty)])}`
+					+ `<div class="es-tab-buttons">${buttons}</div>${why}</td>`;
 			});
-			body += `<tr><td style="text-align:left">${l.is_firearm ? `<span class="firearm-mark">${__('Firearm')}</span>` : ''}${esc(l.item_name)} ×${l.qty}</td>${localCell}${cells}</tr>`;
+			body += `<tr>${name}${localCell}${cells}</tr>`;
 		});
 		// Summary: sale total vs selected distributor cost + estimated freight
 		// (local cost not quoted here).
-		let dsCost = 0; let saleTotal = 0; const legNames = new Set();
+		let dsCost = 0; let saleTotal = 0;
 		this.lines.forEach((l, i) => {
 			saleTotal += l.qty * l.rate;
-			const sel = this._planSel[i];
-			if (sel === 'local') { legNames.add(__('Local')); return; }
 			const cell = this._planCell(i);
-			if (cell) {
-				dsCost += this._planCost(cell, this._planMode[i]) * l.qty;
-				legNames.add(`${sel} ${this._planMode[i] === 'to_store' ? __('ship to store') : __('dropship')}`);
-			}
+			if (cell) dsCost += this._planCost(cell, this._planMode[i]) * l.qty;
 		});
 		const unresolved = this._planSel.filter((x) => !x).length;
 		const fr = this._planFreight;
 		const freightKnown = fr && fr.key === this._planFreightRequestKey();
 		const freight = freightKnown ? flt(fr.total) : 0;
-		const freightText = !dsCost ? ''
-			: (freightKnown
-				? ` · ${__('freight est.')} ${format_currency(freight)}${fr.complete ? '' : ' ' + __('(partial)')}`
-				: ` · ${__('freight est.')} …`);
 		// The last answer's orders stay on screen while a changed option re-prices,
 		// so the checkboxes don't blink away; their figures read "…" until it lands.
 		if (freightKnown) this._planFreightOrders = fr.orders || [];
-		const detailOrders = dsCost ? (this._planFreightOrders || []) : [];
 		const optionLabels = [['signature', __('Signature')], ['adult_signature', __('Adult signature')],
 			['insurance', __('Insurance')]];
-		const freightDetail = detailOrders.length
-			? `<div class="helper" style="margin-top:4px">${detailOrders.map((o) => {
-				const text = esc(`${o.distributor} ${o.mode === 'to_store' ? __('to store') : (o.mode === 'fds' ? __('dropship firearm') : __('dropship'))}`
-					+ ` · ${o.line_count} ${__('line(s)')} · ${!freightKnown ? '…' : (o.freight == null ? __('freight unknown') : (flt(o.freight) ? format_currency(o.freight) : __('free')))}`);
-				if (!o.options) return text;
-				const picked = this._planOptions[o.options_key] || o.options;
-				return text + `<span class="plan-opts">${optionLabels.map(([k, label]) =>
-					`<label><input type="checkbox" class="plan-opt" data-key="${esc(o.options_key)}" data-opt="${k}"${picked[k] ? ' checked' : ''}> ${label}</label>`).join('')}</span>`;
-			}).join('<br>')}</div>`
-			: '';
+		const sum = (label, amount) => `<div class="co-total"><span>${label}</span><span>${amount}</span></div>`;
+		const parcels = (dsCost ? (this._planFreightOrders || []) : []).map((o) => {
+			const how = o.mode === 'to_store' ? __('ship to store') : (o.mode === 'fds' ? __('dropship firearm') : __('dropship'));
+			const picked = this._planOptions[o.options_key] || o.options;
+			const options = !o.options ? '' : `<span class="plan-opts">${optionLabels.map(([k, label]) =>
+				`<label><input type="checkbox" class="plan-opt" data-key="${esc(o.options_key)}" data-opt="${k}"${picked[k] ? ' checked' : ''}> ${label}</label>`).join('')}</span>`;
+			return sum(`${esc(o.distributor)}, ${how}, ${ffl.count(o.line_count, 'line', 'lines')}${options}`,
+				!freightKnown ? '…' : (o.freight == null ? __('freight unknown') : (flt(o.freight) ? format_currency(o.freight) : __('free'))));
+		}).join('');
 		const summary = unresolved
-			? `<span class="text-danger">${__('{0} line(s) have no feasible channel — remove them.', [unresolved])}</span>`
-			: `${__('Legs')}: ${Array.from(legNames).map(esc).join(' + ')} · ${__('sale')} ${format_currency(saleTotal)} · ${__('distributor cost')} ${format_currency(dsCost)}${freightText} · ${__('margin excl. local cost')} ${format_currency(saleTotal - dsCost - freight)}${freightDetail}`;
+			? `<div class="co-needs">${__('No source can fill {0}. Close the plan and change the order.', [ffl.count(unresolved, 'line', 'lines')])}</div>`
+			: `<div>${parcels}</div><div class="plan-money">${sum(__('Sale'), format_currency(saleTotal))}
+				${sum(__('Distributor cost'), format_currency(dsCost))}
+				${dsCost ? sum(__('Estimated freight'), freightKnown ? `${format_currency(freight)}${fr.complete ? '' : ' ' + __('(partial)')}` : '…') : ''}
+				${sum(__('Margin before local cost'), format_currency(saleTotal - dsCost - freight))}</div>`;
 		const html = `
 			<style>
-				.plan-grid { width:100%; border-collapse:collapse; }
-				.plan-grid th, .plan-grid td { border:1px solid var(--border-color); padding:8px 10px; font-size:12.5px; text-align:center; }
-				.plan-grid td.plan-can { cursor:pointer; }
-				.plan-grid td.plan-can:hover { background: var(--control-bg); }
-				.plan-grid td.plan-sel { background: var(--blue-100); box-shadow: inset 0 0 0 2px var(--blue-500); font-weight:600; }
-				.plan-grid td.plan-off { color: var(--text-muted); opacity:.65; }
-				.plan-modes { display:flex; gap:4px; justify-content:center; margin-top:6px; flex-wrap:wrap; }
-				.plan-mode { border:1px solid var(--border-color); background: var(--bg-color); border-radius:10px; padding:1px 8px; font-size:11.5px; font-weight:500; }
-				.plan-mode.on { background: var(--blue-500); border-color: var(--blue-500); color:#fff; }
-				.plan-mode:disabled { opacity:.45; cursor:not-allowed; }
-				.plan-summary { margin-top:10px; font-size:13px; }
-				.plan-opts { margin-left:10px; white-space:nowrap; }
-				.plan-opts label { margin:0 10px 0 0; font-weight:normal; cursor:pointer; }
-				.plan-opts input { vertical-align:middle; margin:0 3px 0 0; }
+				.plan-grid { width: 100%; }
+				.plan-grid th { color: var(--text-muted); font-weight: 400; }
+				.plan-grid th, .plan-grid td { border-bottom: 1px solid var(--border-color); padding: 8px 12px; vertical-align: top; }
+				.plan-grid td.plan-can { cursor: pointer; }
+				.plan-grid td.plan-can:hover { background: var(--subtle-accent); }
+				.plan-grid td.plan-sel { box-shadow: inset 0 0 0 1.5px var(--text-color); }
+				.plan-grid td.plan-off { color: var(--text-muted); }
+				.plan-grid .es-tab-buttons { display: table; margin: 6px 0 4px; white-space: nowrap; }
+				.plan-summary { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px 40px; margin-top: 16px; }
+				.plan-summary > div { flex: 1 1 300px; max-width: 440px; }
+				.plan-opts { display: block; }
+				.plan-opts label { margin: 0 12px 0 0; }
+				.plan-opts input { vertical-align: middle; margin: 0 3px 0 0; }
 			</style>
 			<div style="overflow-x:auto"><table class="plan-grid">
 				<thead><tr>${head}</tr></thead><tbody>${body}</tbody>
@@ -1257,7 +1143,7 @@ class CreateOrderApp {
 	async _applyPlan() {
 		const matrix = this._plannerMatrix;
 		if (this._planSel.some((x) => !x)) {
-			frappe.show_alert({ message: __('Some lines have no feasible channel — resolve them first.'), indicator: 'orange' });
+			frappe.show_alert({ message: __('Choose a source for every line first.'), indicator: 'orange' });
 			return;
 		}
 		// ensure_dropship_item is a network round-trip per distributor line — say
@@ -1277,7 +1163,7 @@ class CreateOrderApp {
 				continue;
 			}
 			const cell = ((matrix.rows[i] || {}).channels || []).find((c) => c.distributor === sel);
-			if (!cell) { failures.push(`${l.item_name} — ${__('channel vanished, requote')}`); continue; }
+			if (!cell) { failures.push(`${l.item_name}: ${__('the distributor no longer offers it. Open the plan again.')}`); continue; }
 			const toStore = this._planMode[i] === 'to_store';
 			if (toStore && l.item_code) {
 				// Ordered into the shop for an Item we already have: nothing to set up,
@@ -1302,14 +1188,14 @@ class CreateOrderApp {
 						error: reject,
 					});
 				});
-				if (!m.item_code) { failures.push(`${l.item_name} — ${__('could not be set up')}`); continue; }
+				if (!m.item_code) { failures.push(`${l.item_name}: ${__('could not be set up. Try again.')}`); continue; }
 				l.item_code = m.item_code;
 				l.sku = cell.sku;
 				l.is_firearm = !!(m.is_firearm ?? cell.is_firearm ?? cell.ffl_required);
 				l.channel = toStore ? 'to_store' : 'dropship'; l.channel_confirmed = true;
 				l.distributor = sel; l.cost = this._planCost(cell, this._planMode[i]) || null;
 			} catch (e) {
-				failures.push(`${l.item_name} — ${__('setup failed')}`);
+				failures.push(`${l.item_name}: ${__('could not be set up. Try again.')}`);
 			}
 		}
 		const fr = this._planFreight;
@@ -1334,7 +1220,6 @@ class CreateOrderApp {
 			return;
 		}
 		this._plannerDialog.hide();
-		frappe.show_alert({ message: __('Fulfillment plan applied.'), indicator: 'green' }, 4);
 		this.fields.scan.set_focus?.();
 	}
 
@@ -1346,12 +1231,11 @@ class CreateOrderApp {
 			.map((l) => [l.distributor, l.channel, l.sku, l.qty]));
 	}
 
-	// Section 6 becomes a legs preview once confirmed distributor lines exist —
-	// the dispose seg only means something for a pure local order.
+	// Fulfillment lists the shipments once confirmed distributor lines exist:
+	// the dispose choice only means something for a pure local order.
 	_renderLegsPreview() {
 		const $host = this.$body.find('#legs-preview');
-		const $seg = this.$body.find('#seg-dispose');
-		const $note = this.$body.find('#dispose-note');
+		const $choice = this.$body.find('#seg-dispose, #dispose-note');
 		const byLeg = {};
 		let localCount = 0;
 		let unconfirmed = 0;
@@ -1359,30 +1243,25 @@ class CreateOrderApp {
 		this.lines.forEach((l) => {
 			if (!l.channel_confirmed) { unconfirmed++; return; }
 			if (l.channel === 'dropship' || l.channel === 'to_store') {
-				const key = `${esc(l.distributor || '?')} ${l.channel === 'to_store' ? __('ship to store') : __('drop-ship')}`;
+				const key = `${esc(l.distributor || '?')}, ${l.channel === 'to_store' ? __('ship to store') : __('dropship')}`;
 				byLeg[key] = (byLeg[key] || 0) + 1;
 			} else localCount++;
 		});
 		const legs = Object.keys(byLeg);
 		if (!legs.length && !unconfirmed) {
-			$host.hide().empty(); $seg.show(); $note.show();
+			$host.hide().empty(); $choice.show();
 			return;
 		}
-		const parts = [];
-		if (localCount) parts.push(`▸ ${__('Local shipment')} × ${localCount} ${__('line(s)')}`);
-		legs.forEach((k) => parts.push(`▸ ${k} × ${byLeg[k]} ${__('line(s)')}`));
-		// The leg count counts LEGS — the awaiting-plan warning rides below it,
-		// never inside it (a "3 legs" headline over 2 legs + 1 warning misleads).
-		const legCount = (localCount ? 1 : 0) + legs.length;
+		const parts = [__('Shipped from Pending Order once it is paid in full:')];
+		if (localCount) parts.push(`${__('From the store')}: ${ffl.count(localCount, 'line', 'lines')}`);
+		legs.forEach((k) => parts.push(`${k}: ${ffl.count(byLeg[k], 'line', 'lines')}`));
 		const fr = this._planFreightTotal;
-		const freight = (fr && fr.sig === this._legsSig() && legs.length)
-			? `<br>▸ ${__('Estimated distributor freight')}: ${format_currency(fr.total)}${fr.complete ? '' : ' ' + __('(partial)')}` : '';
-		const warn = unconfirmed
-			? `<br><span class="text-danger">▸ ${__('{0} line(s) awaiting the fulfillment plan', [unconfirmed])}</span>` : '';
-		$seg.hide(); $note.hide();
-		$host.show().html(
-			`${__('This order fulfills as {0} leg(s) — released on full payment from the Pending Order queue:', [legCount])}<br>`
-			+ parts.join('<br>') + freight + warn);
+		if (fr && fr.sig === this._legsSig() && legs.length) {
+			parts.push(`${__('Estimated distributor freight')}: ${format_currency(fr.total)}${fr.complete ? '' : ' ' + __('(partial)')}`);
+		}
+		if (unconfirmed) parts.push(`<span class="needs">${__('{0} without a source. Use Plan fulfillment.', [ffl.count(unconfirmed, 'line', 'lines')])}</span>`);
+		$choice.hide();
+		$host.show().html(parts.join('<br>'));
 	}
 
 	// ------------------------------------------------------------- drafts
@@ -1446,7 +1325,7 @@ class CreateOrderApp {
 				this._draftName = r.message.name;
 				this._markSaved();
 				frappe.show_alert({
-					message: __('Draft saved — {0}. Safe to leave; resume from the Drafts button.', [r.message.title]),
+					message: __('Draft saved: {0}', [r.message.title]),
 					indicator: 'green',
 				}, 6);
 				this._refreshDraftCount();
@@ -1459,8 +1338,7 @@ class CreateOrderApp {
 			method: 'ffl_core.api.manual_order.list_order_drafts',
 			callback: (r) => {
 				this._drafts = r.message || [];
-				const n = this._drafts.length;
-				this.$body.find('#drafts-count').text(n).toggle(n > 0);
+				this.$body.find('#drafts-count').text(this._drafts.length || '');
 			},
 		});
 	}
@@ -1470,27 +1348,26 @@ class CreateOrderApp {
 		const drafts = this._drafts || [];
 		const rows = drafts.map((d, i) => `
 			<tr>
-				<td>${esc(d.title || d.name)}<div class="text-muted" style="font-size:11px">
-					${esc(d.modified_by || '')} · ${frappe.datetime.prettyDate(d.modified)}</div></td>
-				<td class="right">${format_currency(d.total || 0)}</td>
-				<td class="right">
-					<button class="btn btn-xs btn-primary dr-load" data-i="${i}">${__('Load')}</button>
-					<button class="btn btn-xs btn-danger dr-del" data-i="${i}">✕</button>
+				<td>${esc(d.title || d.name)}<div class="text-muted">${esc(frappe.user.full_name(d.modified_by))}, ${frappe.datetime.prettyDate(d.modified)}</div></td>
+				<td class="text-right text-nowrap">${format_currency(d.total || 0)}</td>
+				<td class="text-right text-nowrap">
+					<button class="btn btn-xs btn-default dr-load" data-i="${i}">${__('Load')}</button>
+					<button class="btn btn-xs btn-default dr-del" data-i="${i}">${__('Delete')}</button>
 				</td>
 			</tr>`).join('');
 		const d = new frappe.ui.Dialog({
 			title: __('Order Drafts'),
 			fields: [{ fieldtype: 'HTML', fieldname: 'list', options: drafts.length
-				? `<table class="table table-bordered" style="margin:0"><tbody>${rows}</tbody></table>`
-				: `<div class="text-muted">${__('No drafts saved.')}</div>` }],
+				? `<table class="table" style="margin:0"><tbody>${rows}</tbody></table>`
+				: `<div class="text-muted">${__('No drafts.')}</div>` }],
 		});
 		d.show();
 		d.$wrapper.find('.dr-load').on('click', (e) => {
 			const row = drafts[$(e.currentTarget).data('i')];
 			d.hide();
 			if (this._unsaved()) {
-				frappe.confirm(__('Loading a draft replaces everything on this page. Continue?'),
-					() => this._loadDraft(row.name));
+				frappe.confirm(__('The order on this page is not saved. Replace it with the draft {0}?', [esc(row.title || row.name)]),
+					() => this._loadDraft(row.name), null, __('Replace'), __('Keep'));
 			} else {
 				this._loadDraft(row.name);
 			}
@@ -1535,7 +1412,7 @@ class CreateOrderApp {
 			? { ...p.distributor_options } : {};
 		this._crmDeal = p.crm_deal || null;
 		// Buyer type first — it shows/hides the sections the rest fill.
-		this.$body.find(`#seg-buyer button[data-v="${p.buyer_type === 'business' ? 'business' : 'individual'}"]`).click();
+		this._setBuyerType(p.buyer_type === 'business' ? 'business' : 'individual');
 		if (p.buyer_type === 'business') {
 			if (p.biz_ffl) this.fields.biz_ffl.set_value(p.biz_ffl);
 		} else if (p.customer) {
@@ -1558,7 +1435,7 @@ class CreateOrderApp {
 		}
 		if (p.paid_amount) { this.fields.amount.set_value(p.paid_amount); this._amountEdited = true; }
 		this._setLeExempt(!!p.le_excise_exempt, p.le_exempt_buyer, p.le_exempt_certificate);
-		this.$body.find(`#seg-dispose button[data-v="${p.dispose_now ? 'now' : 'later'}"]`).click();
+		this._setDispose(p.dispose_now ? 'now' : 'later');
 
 		const items = p.items || [];
 		const withSerial = items.filter((i) => (i.serials || []).length);
@@ -1582,8 +1459,8 @@ class CreateOrderApp {
 		(p.items || []).forEach((i) => {
 			const serial = (i.serials || [])[0] || null;
 			if (serial) {
-				const c = checks[serial] || { ok: false, reason: __('validation unavailable') };
-				if (!c.ok) { dropped.push(`${serial} — ${c.reason}`); return; }
+				const c = checks[serial] || { ok: false, reason: __('could not be checked') };
+				if (!c.ok) { dropped.push(`${serial}: ${c.reason}`); return; }
 				this._addLine({ item_code: c.item_code, item_name: c.item_name,
 					is_firearm: true, is_antique: !!c.is_antique,
 					qty: 1, rate: flt(i.rate) || 0, serial: c.serial, pickup_gun: !!i.pickup_gun });
@@ -1599,12 +1476,10 @@ class CreateOrderApp {
 			frappe.msgprint({
 				title: __('Some firearms are no longer available'),
 				message: `<ul>${dropped.map((x) => `<li>${frappe.utils.escape_html(x)}</li>`).join('')}</ul>`
-					+ `<p>${__('They were removed from the draft — pick replacements.')}</p>`,
+					+ `<p>${__('They are off this order. Pick replacements.')}</p>`,
 				indicator: 'orange',
 			});
 		}
-		frappe.show_alert({ message: this._editing
-			? __('Order loaded for editing.') : __('Draft loaded.'), indicator: 'green' }, 4);
 		// A CRM deal's gun with no serial picked yet: its serial picker opens, the others are named.
 		// Taken after the lines above are in, so a picked gun of the same model does not cancel its entry.
 		const unpicked = this._unpicked = (p.unpicked_firearms || []).slice();
@@ -1621,15 +1496,13 @@ class CreateOrderApp {
 		const amt = flt(this.fields.amount.get_value());
 		const total = this._lastTotal || 0;
 		if (!received || !total || amt <= 0 || amt + 0.005 >= total) {
-			$n.hide().empty();
+			$n.empty();
 			return;
 		}
-		const due = total - amt;
-		const base = __('Deposit: {0} now — {1} still due.', [format_currency(amt), format_currency(due)]);
+		const due = format_currency(total - amt);
 		const warn = (this.disposeNow && this.buyerType === 'individual')
-			? ` <span style="color:var(--red-600);font-weight:600">${__('Individual orders need FULL payment to Dispose & ship now — switch Fulfillment to "dispose later" or collect the balance.')}</span>`
-			: '';
-		$n.show().html(`<span style="color:var(--orange-700,#92400e)">${base}</span>${warn}`);
+			? `<div class="stop">${__('An individual pays in full before the gun ships. Collect {0} more or choose Dispose later.', [due])}</div>` : '';
+		$n.html(`${__('Deposit: {0} now, {1} still due.', [format_currency(amt), due])}${warn}`);
 	}
 
 	_addBySerial(term) {
@@ -1658,7 +1531,7 @@ class CreateOrderApp {
 					serial: m.serial,
 				})) {
 					frappe.show_alert({
-						message: __('{0} — SN {1} added.', [m.item_name, m.serial]),
+						message: __('Added {0}, serial {1}.', [m.item_name, m.serial]),
 						indicator: 'green',
 					}, 5);
 				}
@@ -1756,7 +1629,7 @@ class CreateOrderApp {
 			this.fields.pickup.set_value(0);
 			frappe.msgprint({
 				title: __('Not for a firearm from stock'), indicator: 'orange',
-				message: __('A firearm the customer collects here is a retail sale with a 4473 — ring it on the POS register, or give this order a destination FFL to ship to. Only a gun ordered to the store can be picked up here later.'),
+				message: __('A gun handed over here needs a 4473. Sell it on the Point of Sale, or ship it to a destination FFL.'),
 			});
 			return;
 		}
@@ -1772,21 +1645,21 @@ class CreateOrderApp {
 			if (this.fields.dest_ffl.get_value()) this.fields.dest_ffl.set_value('');
 			CreateOrderApp.SHIP_TO_FIELDS.forEach(([, f]) => this.fields[f].set_value(''));
 			this._lockShipTo(true);
-			this.$body.find('#shipto-note').text(
-				__('Counter pickup: no shipping address needed. Distributor lines can only be ordered to the store.'));
+			this.$body.find('#shipto-note').empty();
 			let unplanned = 0;
 			this.lines.forEach((l) => {
 				if (l.channel === 'dropship') { l.channel_confirmed = false; unplanned++; }
 			});
 			if (unplanned) {
-				frappe.show_alert({ indicator: 'orange', message: __(
-					'{0} drop-ship line(s) need re-planning — a pickup order can only ship them to the store.',
-					[unplanned]) }, 6);
+				frappe.show_alert({ indicator: 'orange', message: __('Plan fulfillment again for {0}. A pickup order is sent to the store.',
+					[ffl.count(unplanned, 'line', 'lines')]) }, 6);
 			}
 			this._renderLines();
 		} else if (!this.destinationFfl) {
 			this._lockShipTo(false);
 			this.$body.find('#shipto-note').empty();
+		} else {
+			this._applyFflToShipTo(this.destinationFfl);   // Pickup had cleared a dealer's address.
 		}
 		// A pickup is handed over at the counter, so there is nothing to charge
 		// shipping for — and the totals line reads the field.
@@ -1812,7 +1685,7 @@ class CreateOrderApp {
 			this._lockShipTo(false);
 			this.$body.find('#shipto-note').empty();
 			frappe.show_alert({ indicator: 'orange', message: __(
-				'Pickup in store turned off — a firearm from stock ships to a destination FFL.') }, 6);
+				'Pickup in store is off. A gun from stock ships to a destination FFL.') }, 6);
 		}
 		this.fields.pickup?.$input?.prop('disabled', this._hasStockRegulated() && !coOwnPickupGuns(this.lines));
 		this.$body.find('#sec-dest').toggle(show);
@@ -1826,13 +1699,10 @@ class CreateOrderApp {
 			this.$body.find('#dest-ffl-card').empty();
 		}
 		if (this.buyerType === 'individual') this.destinationFfl = staleDest ? null : (this.fields.dest_ffl.get_value() || null);
-		// No FFL governs the ship-to (individual without a destination FFL, or a
-		// business buyer that cleared its FFL) — unlock the address fields, which
-		// _applyFflToShipTo locked. They re-lock when an FFL is picked again.
-		// A pickup keeps them locked: there is no address to type (this runs from
-		// _syncPickup too, and would otherwise undo it).
+		// No FFL governs the ship-to: the address is typed, unless this order can
+		// only go to an FFL that is still to be picked. A pickup has no address.
 		if (!this.destinationFfl && !this._isPickup()) {
-			this._lockShipTo(false);
+			this._lockShipTo(this.buyerType === 'business' || this._hasRegulated());
 			this.$body.find('#shipto-note').empty();
 		}
 	}
@@ -1842,6 +1712,7 @@ class CreateOrderApp {
 		this.$body.find('#dest-ffl-card').empty();
 		this.destinationFfl = ffl || null;
 		if (ffl) { this._renderFflCard('#dest-ffl-card', ffl); this._applyFflToShipTo(ffl); }
+		else this._syncDestSection();
 		this._reflectReadiness();
 	}
 
@@ -1931,27 +1802,20 @@ class CreateOrderApp {
 				// the card and locks the ship-to to the licensed premises.
 				this.fields.dest_ffl.set_value(r.message.name);
 				frappe.show_alert({ indicator: 'green', message: __(
-					'C&R license saved — the order ships to the licensed premises.') }, 5);
+					'C&R license saved.') }, 5);
 			},
 		});
 	}
 
 	_renderFflCard(sel, ffl) {
 		frappe.db.get_value('ATF FFL Record', ffl,
-			['licensee_name', 'street', 'street2', 'city', 'state', 'zip', 'phone', 'expiry_date']).then((r) => {
+			['licensee_name', 'expiry_date']).then((r) => {
 			if (this.destinationFfl !== ffl) return;
 			const m = r.message || {};
 			const expired = !m.expiry_date || frappe.datetime.get_diff(m.expiry_date, frappe.datetime.now_date()) < 0;
-			const badge = expired
-				? `<span class="badge warn">${__('Expired / unverified')}</span>`
-				: `<span class="badge ok">${__('Valid to')} ${frappe.datetime.str_to_user(m.expiry_date)}</span>`;
-			this.$body.find(sel).html(`
-				<div class="ffl-card">
-					<div class="lic">${frappe.utils.escape_html(m.licensee_name || ffl)} ${badge}</div>
-					<div>${frappe.utils.escape_html([m.street, m.street2, m.city, m.state, m.zip].filter(Boolean).join(', '))}</div>
-					${m.phone ? `<div>${frappe.utils.escape_html(m.phone)}</div>` : ''}
-					<div class="helper">FFL #: ${frappe.utils.escape_html(ffl)}</div>
-				</div>`);
+			this.$body.find(sel).html([frappe.utils.escape_html(m.licensee_name || ''), `${__('FFL')} ${frappe.utils.escape_html(ffl)}`,
+				expired ? `<span class="stop">${__('Expired / unverified')}</span>` : __('valid to {0}', [frappe.datetime.str_to_user(m.expiry_date)]),
+			].filter(Boolean).join(', '));
 		});
 	}
 
@@ -1969,7 +1833,8 @@ class CreateOrderApp {
 			this.fields.ship_zip.set_value(m.zip || '');
 			// Firearm orders ship to the FFL — lock the ship-to so it can't drift.
 			this._lockShipTo(true);
-			this.$body.find('#shipto-note').text(__('Locked to the destination FFL\'s address.'));
+			this.$body.find('#shipto-note').text(this._isPickup() ? '' : [m.street, m.street2, m.city,
+				[m.state, m.zip].filter(Boolean).join(' '), m.phone].filter(Boolean).join(', '));
 			this._updateTotals();
 		});
 	}
@@ -2024,17 +1889,14 @@ class CreateOrderApp {
 		const isFirearm = !!item.is_firearm;
 		const $card = $(`
 			<div class="pending">
-				<div style="font-weight:600;margin-bottom:8px">
-					${isFirearm ? `<span class="firearm-mark">${__('Firearm')}</span>` : ''}
-					${frappe.utils.escape_html(item.item_name || item.item_code)}
-				</div>
+				<div class="pending-name">${frappe.utils.escape_html(item.item_name || item.item_code)}</div>
 				<div class="row cols-3">
 					<div id="p-serial"></div><div id="p-qty"></div><div id="p-rate"></div>
 				</div>
-				<div style="margin-top:10px;display:flex;gap:8px;justify-content:flex-end">
+				<div style="display:flex;gap:8px;justify-content:flex-end">
 					<button class="btn btn-default btn-sm" id="p-cancel">${__('Cancel')}</button>
 					<button class="btn btn-default btn-sm" id="p-preorder" style="display:none">${__('Pre-order')}</button>
-					<button class="btn btn-primary btn-sm" id="p-add">${__('Add to Order')}</button>
+					<button class="btn btn-primary btn-sm" id="p-add">${__('Add to order')}</button>
 				</div>
 			</div>`).appendTo($area);
 		// Pre-order (ffl_core.preorder): offered only while the item takes pre-orders and none is on our shelves.
@@ -2050,7 +1912,7 @@ class CreateOrderApp {
 		}
 
 		const qtyCtrl = frappe.ui.form.make_control({ parent: $card.find('#p-qty')[0],
-			df: { label: __('Qty'), fieldtype: 'Float', fieldname: 'pqty' }, render_input: true });
+			df: { label: __('Qty'), fieldtype: 'Data', fieldname: 'pqty' }, render_input: true });
 		qtyCtrl.refresh(); qtyCtrl.set_value(1);
 		const rateCtrl = frappe.ui.form.make_control({ parent: $card.find('#p-rate')[0],
 			df: { label: __('Price'), fieldtype: 'Currency', fieldname: 'prate' }, render_input: true });
@@ -2071,12 +1933,13 @@ class CreateOrderApp {
 					this._serialPrices = {};
 					const opts = rows.map((row) => {
 						this._serialPrices[row.serial] = flt(row.sell_price);
-						return `${row.serial}${row.sell_price != null ? `  —  ${format_currency(row.sell_price)}` : ''}`;
+						return `${row.serial}${row.sell_price != null ? ` (${format_currency(row.sell_price)})` : ''}`;
 					});
 					serialCtrl.df.options = ['', ...opts.map((_, i) => rows[i].serial)].join('\n');
 					serialCtrl.refresh();
 					// Build a friendly label map for the dropdown.
 					serialCtrl.$input?.find('option').each((i, o) => { if (rows[i - 1]) $(o).text(opts[i - 1]); });
+					serialCtrl.set_description(rows.length ? '' : __('None in stock.'));
 					if (rows.length === 1) { serialCtrl.set_value(rows[0].serial); this._onSerialPick(rows[0].serial); }
 				},
 			});
@@ -2085,7 +1948,6 @@ class CreateOrderApp {
 		} else {
 			$card.find('#p-serial').remove();
 			$card.find('.row').removeClass('cols-3');
-			qtyCtrl.df.onchange = () => { this.pending.qty = flt(qtyCtrl.get_value()) || 0; };
 		}
 		rateCtrl.$input?.on('change', () => { this.pending.rate = flt(rateCtrl.get_value()) || 0; });
 
@@ -2101,7 +1963,7 @@ class CreateOrderApp {
 		if (!p || !p.preorder) return;
 		const isFirearm = !!p.item.is_firearm;
 		const qty = isFirearm ? 1 : cint(p.qtyCtrl.get_value());
-		if (qty <= 0) { frappe.show_alert({ message: __('Quantity must be > 0.'), indicator: 'orange' }); return; }
+		if (qty <= 0) { frappe.show_alert({ message: __('Quantity must be more than 0.'), indicator: 'orange' }); return; }
 		if (qty > p.preorder.available) {
 			frappe.show_alert({ message: __('Only {0} can still be pre-ordered.', [p.preorder.available]), indicator: 'orange' });
 			return;
@@ -2167,7 +2029,7 @@ class CreateOrderApp {
 			frappe.show_alert({ message: __('Pick an in-stock serial.'), indicator: 'orange' }); return;
 		}
 		if (!isFirearm) p.qty = flt(p.qtyCtrl.get_value()) || 0;
-		if (!isFirearm && p.qty <= 0) { frappe.show_alert({ message: __('Quantity must be > 0.'), indicator: 'orange' }); return; }
+		if (!isFirearm && p.qty <= 0) { frappe.show_alert({ message: __('Quantity must be more than 0.'), indicator: 'orange' }); return; }
 		if (!this._addLine({
 			item_code: p.item.item_code, item_name: p.item.item_name || p.item.item_code,
 			is_firearm: isFirearm, is_antique: !!p.item.is_antique,
@@ -2184,22 +2046,18 @@ class CreateOrderApp {
 		const $tb = this.$body.find('#lines-tbody').empty();
 		this.$body.find('#lines-area').toggle(this.lines.length > 0);
 		this.lines.forEach((l, idx) => {
-			const unconfirmed = l.channel_confirmed ? '' : 'style="opacity:.6;border:1px dashed var(--orange-400)"';
 			$(`<tr>
-				<td>${l.is_firearm ? `<span class="firearm-mark">${__('Firearm')}</span>` : ''}${l.channel === 'preorder' ? `<span class="dropship-mark">${__('Pre-order')}${l.eta ? ' · ' + frappe.datetime.str_to_user(l.eta) : ''}</span>` : ''}${l.channel === 'dropship' ? `<span class="dropship-mark" ${unconfirmed}>${l.distributor ? `${__('Drop-ship')} · ${frappe.utils.escape_html(l.distributor)}` : __('API')}${l.channel_confirmed ? '' : ' · ' + (l.distributor ? __('unconfirmed') : __('choose source in the plan'))}</span>` : ''}${l.channel === 'to_store' ? `<span class="dropship-mark" ${unconfirmed}>${__('Ship to store')} · ${frappe.utils.escape_html(l.distributor || '')}${l.channel_confirmed ? '' : ' · ' + __('unconfirmed')}</span>` : ''}${frappe.utils.escape_html(l.item_name)}
-					${l.serial ? `<div class="serials">${__('Serial')}: ${frappe.utils.escape_html(l.serial)}</div>` : ''}
-					${l.channel === 'dropship' ? `<div class="serials">${__('Ships from distributor — no in-store serial')}</div>` : ''}
-					${l.channel === 'to_store' ? `<div class="serials">${l.is_firearm ? __('Ordered to the store — serial assigned and held when it arrives') : __('Ordered to the store — ships once it arrives')}</div>` : ''}
-					${l.ordered_do ? `<div class="serials">${__('Already ordered on {0} — quantity and source are fixed; the price can still change.', [frappe.utils.escape_html(l.ordered_do)])}</div>` : ''}
-					${this._takesLocation(l) ? `<div class="loc-wrap" data-idx="${idx}" style="display:none;margin-top:4px">
-						<select class="line-loc form-control input-sm" data-idx="${idx}" style="max-width:260px;display:inline-block"></select></div>` : ''}</td>
-				<td class="right">${(l.is_firearm || l.ordered_do) ? l.qty : `<input type="number" class="line-qty" data-idx="${idx}"
-					value="${l.qty}" min="1" step="1">`}</td>
-				<td class="right line-cost">${this._costHtml(l)}</td>
-				<td class="right"><input type="number" class="line-rate" data-idx="${idx}"
-					value="${flt(l.rate)}" min="0" step="0.01"></td>
-				<td class="right">${format_currency(l.qty * l.rate)}</td>
-				<td class="right">${l.ordered_do ? '' : `<button class="btn-remove" data-idx="${idx}">✕</button>`}</td>
+				<td>${frappe.utils.escape_html(l.item_name)}<div class="helper">${this._lineNotes(l)}</div>
+					${this._takesLocation(l) ? `<div class="loc-wrap" data-idx="${idx}" style="display:none">
+						<select class="line-loc form-control input-sm" data-idx="${idx}" aria-label="${__('Taken from')}"></select></div>` : ''}</td>
+				<td class="right">${(l.is_firearm || l.ordered_do) ? l.qty : `<input type="number" class="line-qty form-control input-sm" data-idx="${idx}"
+					aria-label="${__('Qty')}" value="${l.qty}" min="1" step="1">`}</td>
+				<td class="right hidden-xs line-cost">${this._costHtml(l)}</td>
+				<td class="right"><input type="number" class="line-rate form-control input-sm" data-idx="${idx}"
+					aria-label="${__('Price')}" value="${flt(l.rate).toFixed(2)}" min="0" step="0.01"></td>
+				<td class="right hidden-xs">${format_currency(l.qty * l.rate)}</td>
+				<td class="right">${l.ordered_do ? '' : `<button class="btn btn-default btn-icon btn-remove" data-idx="${idx}"
+					title="${__('Remove')}" aria-label="${__('Remove')}">${frappe.utils.icon('x', 'sm')}</button>`}</td>
 			</tr>`).appendTo($tb);
 		});
 		// Price is editable in place — a scanned gun lands with its tag price
@@ -2235,7 +2093,6 @@ class CreateOrderApp {
 			const line = this.lines[$sel.data('idx')];
 			line.storage_location = $sel.val() || '';
 			line._locTouched = true; // a deliberate blank stays blank
-			$sel.css({ borderColor: '' });
 		});
 		this._loadLocations();
 		this._renderLegsPreview();
@@ -2243,6 +2100,18 @@ class CreateOrderApp {
 		// Deferred so lines added in one go (a resumed draft) share one request.
 		clearTimeout(this._costTimer);
 		this._costTimer = setTimeout(() => this._refreshCosts());
+	}
+
+	// Under the item's name: its serial, or where the line comes from.
+	_lineNotes(l) {
+		const esc = frappe.utils.escape_html;
+		if (l.serial) return `${__('Serial')} ${esc(l.serial)}`;
+		if (l.channel === 'preorder') return l.eta ? __('Pre-order, expected {0}', [frappe.datetime.str_to_user(l.eta)]) : __('Pre-order');
+		if (l.channel !== 'dropship' && l.channel !== 'to_store') return '';
+		if (!l.distributor) return `<span class="needs">${__('Choose a source in Plan fulfillment')}</span>`;
+		const from = l.channel === 'to_store' ? __('Ship to store from {0}', [esc(l.distributor)]) : __('Dropship from {0}', [esc(l.distributor)]);
+		if (l.ordered_do) return `${from}. ${__('Already ordered on {0}', [esc(l.ordered_do)])}`;
+		return l.channel_confirmed ? from : `<span class="needs">${from}. ${__('Confirm it in Plan fulfillment.')}</span>`;
 	}
 
 	// A loose-stock line taken from our own shelf names where in the store it comes
@@ -2285,8 +2154,7 @@ class CreateOrderApp {
 			const opts = [`<option value="">${__('Taken from: not said')}</option>`].concat(
 				info.locations.map((x) => `<option value="${frappe.utils.escape_html(x.location)}"
 					${x.location === l.storage_location ? 'selected' : ''}>${frappe.utils.escape_html(x.label)} (${flt(x.qty)})</option>`));
-			const $sel = $(el).find('select').html(opts.join(''));
-			$sel.css({ borderColor: !l.storage_location ? 'var(--orange-500, #f57c00)' : '' });
+			$(el).find('select').html(opts.join(''));
 			$(el).show();
 		});
 	}
@@ -2422,7 +2290,7 @@ class CreateOrderApp {
 		const pct = this._blendedPct(this._taxPct());
 		const goal = flt(target - shipping - this._shippingTax(shipping, this._taxPct(), pct), 2);
 		if (goal <= 0) {
-			frappe.show_alert({ message: __('Total must be more than the shipping charge.'), indicator: 'orange' });
+			frappe.show_alert({ message: __('The total must be more than the shipping.'), indicator: 'orange' });
 			return;
 		}
 		let net = flt(goal / (1 + pct / 100), 2);
@@ -2444,7 +2312,6 @@ class CreateOrderApp {
 
 	_updateTotals() {
 		const net = this.lines.reduce((s, l) => s + l.qty * l.rate, 0);
-		this.$body.find('#line-count').text(this.lines.length);
 		const state = (this.fields.ship_state.get_value() || '').trim();
 		const taxed = this._inState();
 		const rate = this._taxPct();
@@ -2455,16 +2322,16 @@ class CreateOrderApp {
 		const shipTax = this._shippingTax(shipping, rate, goodsTax);
 		const grand = net + tax + shipping + shipTax;
 		this.$body.find('#total').html(format_currency(grand));
-		const shippingLabel = shipping > 0
-			? `  ·  ${__('Shipping')} ${format_currency(shipping)}${shipTax > 0 ? ` (+${format_currency(shipTax)} ${__('tax')})`
-				: (this._freightTaxed(goodsTax) && this._shipTaxIncluded() ? ` ${__('(sales tax included)')}` : '')}` : '';
-		this.$body.find('#tax-line').text(
-			net > 0 && rate > 0
-				? `${__('Subtotal')} ${format_currency(net)}  ·  ${__('Sales Tax')} ${rate}% ${format_currency(tax)}${
-					this._leExempt ? ` (${__('excise exempt')})` : ''}${shippingLabel}`
-				: (net > 0 && this._taxExempt ? `${__('Tax exempt — no sales tax')}${shippingLabel}`
-				   : (net > 0 && !this._homeState ? this._noHomeStateNotice()
-				      : (net > 0 && state && !taxed ? `${__('Out-of-state — no sales tax')}${shippingLabel}` : ''))));
+		const row = (label, amount) => `<div class="co-total"><span>${label}</span><span>${format_currency(amount)}</span></div>`;
+		const taxRow = net > 0 && rate > 0
+			? row(`${__('Sales tax')} ${flt(rate, 3)}%${this._leExempt ? ` (${__('excise exempt')})` : ''}`, tax + shipTax)
+			: (net > 0 && this._taxExempt ? row(__('Sales tax (tax exempt)'), 0)
+			   : (net > 0 && !this._homeState ? this._noHomeStateNotice()
+			      : (net > 0 && state && !taxed ? row(__('Sales tax (out of state)'), 0) : '')));
+		this.$body.find('#tax-line').html((net > 0 ? row(__('Subtotal'), net) : '') + taxRow);
+		this.$body.find('#shipping-note').text(!this._freightTaxable
+			? __('Shipping is not taxed here: enter only what the carrier charges. Put markup or handling on its own line.')
+			: (shipping > 0 && this._freightTaxed(goodsTax) && this._shipTaxIncluded() ? __('Shipping includes its sales tax.') : ''));
 		if (!this._amountEdited) {
 			this._lastAutoAmount = grand;
 			this.fields.amount.set_value(grand);
@@ -2477,9 +2344,9 @@ class CreateOrderApp {
 	// Shown in the totals area while the home state is unknown, so a blank tax line is
 	// never mistaken for "no tax due". The server's own message is shown by frappe.
 	_noHomeStateNotice() {
-		return `${__('Sales tax not calculated')}: ${this._taxConfigFailed
-			? __("the store's tax settings could not be loaded (set the Company's address, with a US state, in Company › Addresses)")
-			: __("the store's tax settings have not loaded yet")}`;
+		return `<div class="needs">${__('Sales tax not calculated')}: ${this._taxConfigFailed
+			? __("the store's tax settings could not be loaded. Ask a manager to add the store's address, with its state, to the Company.")
+			: __("the store's tax settings have not loaded yet")}</div>`;
 	}
 
 	_loadTaxConfig() {
@@ -2506,8 +2373,6 @@ class CreateOrderApp {
 				this._syncLeExempt();
 				this._usStates = m.us_states || {};
 				this._stateCodes = new Set(Object.values(this._usStates));
-				this.fields.shipping.set_description(this._freightTaxable ? '' : __(
-					'Enter the actual carrier cost (not taxed here); put any mark-up or handling on its own taxable line.'));
 				this._updateTotals();
 			},
 		});
@@ -2523,13 +2388,10 @@ class CreateOrderApp {
 			: !!this.fields.customer.get_value();
 		if (!buyerOk) missing.push(__('Buyer'));
 		if (this.buyerType === 'business' && this._taxAsked) missing.push(__('The buyer\'s tax status'));
-		// Recommended, not required: no email just means no receipt is sent.
-		this.fields.email.set_description(this.fields.email.get_value() ? '' : __(
-			'Without an email no receipt is sent.'));
 		if (!this.lines.length) missing.push(__('At least one item'));
 		if (this._cardOpen()) missing.push(__('Add or cancel the open item'));
 		const preorder = this._isPreorder();
-		if (this._mixesPreorder()) missing.push(__('Pre-order lines on an order of their own'));
+		if (this._mixesPreorder()) missing.push(__('Pre-order items on their own order'));
 		if (!preorder && this._hasRegulated() && !this.destinationFfl && !this._isPickup()) {
 			// Typing the C&R block is not choosing a destination — the license
 			// has to be saved before there is one. Name the button, or the
@@ -2544,27 +2406,10 @@ class CreateOrderApp {
 			missing.push(tenderRef.missing);
 		}
 		if (this._payLink() && !(this.fields.email.get_value() || '').trim()) missing.push(__('Receipt Email'));
-		const needsPlan = this.lines.some((l) => !l.channel_confirmed);
-		if (needsPlan) {
-			missing.push(__('Fulfillment plan (unconfirmed distributor lines)'));
-		}
-		// The submit button is DISABLED while lines are unconfirmed, so its
-		// _openPlanner fallback is unreachable — the planner link must carry the
-		// weight instead: promote it to a highlighted pill while planning is due.
-		this.$body.find('#btn-plan').css(needsPlan
-			? { background: 'var(--orange-100)', color: 'var(--orange-700)',
-				padding: '2px 10px', 'border-radius': '10px', 'font-weight': '600' }
-			: { background: '', color: '', padding: '', 'border-radius': '', 'font-weight': '' });
-
-		const $btn = this.$body.find('#btn-submit');
-		const $rd = this.$body.find('#readiness');
-		if (missing.length) {
-			$rd.text(__('Required: ') + missing.join(', ')).css('color', 'var(--text-muted)');
-			$btn.prop('disabled', true);
-		} else {
-			$rd.text(this._editing ? __('Ready to save.') : __('Ready to create.')).css('color', 'var(--green-700)');
-			$btn.prop('disabled', !!this._submitting);
-		}
+		if (this.lines.some((l) => !l.channel_confirmed)) missing.push(__('Fulfillment plan'));
+		this.$body.toggleClass('is-preorder', preorder);
+		this.$body.find('#readiness').text(missing.length ? __('Required: ') + missing.join(', ') : '');
+		this.$body.find('#btn-submit').prop('disabled', missing.length > 0 || !!this._submitting);
 		this._updateTotals();
 	}
 
@@ -2655,62 +2500,39 @@ class CreateOrderApp {
 	_exitEditMode() {
 		this._editing = null;
 		this._paidChoiceCtl = null;
-		// Re-home the Order Note BEFORE removing #edit-note, or removing that
-		// block would take the live control with it.
-		this._restoreNoteHome();
-		this.$body.find('#edit-banner, #edit-money, #edit-note').remove();
-		this.fields.mode.$wrapper.closest('.section').show();
-		this.$body.find('#seg-dispose').closest('.section').show();
-		this.$body.find('#btn-save-draft, #btn-drafts').show();
+		this.$body.removeClass('is-editing').find('#edit-banner, #edit-money').remove();
 		this._resetForNext(); // also restores the 'Create Order' button label
 	}
 
-	// The staff Order Note control lives in the Fulfillment section, which edit
-	// mode hides (dispose is N/A while editing). Edit mode relocates the control
-	// into a visible #edit-note block; this returns it to its markup home so
-	// create mode — and the next _renderEditChrome — find it where they expect.
-	// #dispose-note is static (never removed), so it's a stable re-home anchor.
-	_restoreNoteHome() {
-		this.$body.find('#dispose-note').after(this.$body.find('#f-note'));
-	}
-
 	_renderEditChrome() {
-		// Idempotent — a re-enter (edit A → pending → edit B without a create-mode
-		// exit) must not leave A's banner + money summary mounted. Re-home the note
-		// control first so removing #edit-note never takes the live control with it.
-		this._restoreNoteHome();
-		this.$body.find('#edit-banner, #edit-money, #edit-note').remove();
+		// Idempotent: a re-enter (edit A, pending, edit B without a create-mode
+		// exit) must not leave A's banner and money summary mounted.
+		this.$body.find('#edit-banner, #edit-money').remove();
 		const ctx = this._editing.ctx;
 		const esc = frappe.utils.escape_html;
-		this.$body.prepend(`
-			<div id="edit-banner" class="section" style="border-color: var(--orange-400); background: var(--orange-50, var(--card-bg));">
-				<b>${__('Editing {0}', [esc(ctx.sales_invoice)])}</b> —
-				${__('saving cancels it and creates a replacement invoice.')}
-				<a href="#" id="edit-exit" style="float:right">${__('Exit without saving')}</a>
+		this.$body.addClass('is-editing').prepend(`
+			<div id="edit-banner" class="section ffl-row" style="align-items:center">
+				<div class="grow"><h3 style="margin:0">${__('Editing {0}', [esc(ctx.sales_invoice)])}</h3>
+					${__('Saving cancels this invoice and makes a new one.')}</div>
+				<button class="btn btn-default" id="edit-exit">${__('Exit without saving')}</button>
 			</div>`);
-		this.$body.find('#edit-exit').on('click', (e) => {
-			e.preventDefault();
+		this.$body.find('#edit-exit').on('click', () => {
 			this._exitEditMode();
 			frappe.set_route('create-order');
 		});
-		// Payments were already recorded on the original invoice — they carry
-		// over server-side. Hide the payment + fulfillment sections and show a
-		// read-only money summary instead.
-		this.fields.mode.$wrapper.closest('.section').hide();
-		this.$body.find('#seg-dispose').closest('.section').hide();
-		this.$body.find('#btn-save-draft, #btn-drafts').hide();
+		// Payments were already recorded on the original invoice: they carry over
+		// server-side, so the payment fields give way to a read-only summary.
 		const paidLine = ctx.paid_total > 0
-			? __('Paid so far: {0} ({1})', [format_currency(ctx.paid_total), esc(ctx.last_payment_mode || __('recorded payments'))])
+			? __('Paid: {0} ({1}).', [format_currency(ctx.paid_total), esc(ctx.last_payment_mode || __('recorded payments'))])
 				// A changed buyer's choice decides that instead (_syncEditDelta).
-				+ `<span id="edit-paid-carries"> — ${__('carries to the edited order on save.')}</span>`
+				+ ` <span id="edit-paid-carries">${__('It moves to the new invoice.')}</span>`
 			: __('Nothing paid yet.');
-		this.$body.find('#edit-banner').after(`
-			<div id="edit-money" class="section">
-				<h3>${__('Money')}</h3>
+		this.$body.find('.pay-cols').append(`
+			<div id="edit-money">
 				<div>${paidLine}</div>
-				<div id="edit-delta" style="margin-top:6px"></div>
-				<div id="edit-paid-choice" style="display:none; margin-top:8px; max-width:340px"></div>
-				<div id="edit-refund-controls" style="display:none; margin-top:8px; max-width:340px"></div>
+				<div id="edit-delta"></div>
+				<div id="edit-paid-choice" style="display:none; margin-top:12px; max-width:340px"></div>
+				<div id="edit-refund-controls" style="display:none; margin-top:12px; max-width:340px"></div>
 			</div>`);
 		// A changed buyer on a paid order: staff say where the money goes — no
 		// default, so a payment is never refunded (or moved) by accident.
@@ -2718,7 +2540,7 @@ class CreateOrderApp {
 			label: __('Payment'), fieldtype: 'Select', fieldname: 'paid_choice',
 			options: ['', CreateOrderApp.REFUND_OLD, ...(ctx.carry_block ? [] : [CreateOrderApp.CARRY_NEW])].join('\n'),
 			description: ctx.carry_block
-				? __("Can't move it to the new buyer: {0}. If {1} is not getting the money back, don't save — ask the bookkeeper to move the payment.",
+				? __('It cannot move to the new buyer: {0}. If {1} should not be refunded, do not save. Ask the bookkeeper to move the payment.',
 					[esc(ctx.carry_block), esc(ctx.customer_name || ctx.customer)])
 				: '',
 			change: () => this._reflectReadiness(),
@@ -2732,19 +2554,12 @@ class CreateOrderApp {
 		this._refundRefCtl = this._f('#edit-refund-controls', {
 			label: __('Refund Reference'), fieldtype: 'Data',
 			fieldname: 'refund_reference', change: () => this._reflectReadiness(),
-			description: __('The confirmation, check or approval number for the refund method.'),
+			description: __('Confirmation, check or approval number'),
 		});
 		this._refundDateCtl = this._f('#edit-refund-controls', {
 			label: __('Refund Date'), fieldtype: 'Date', fieldname: 'refunded_on',
 		});
 		this._refundDateCtl.set_value(frappe.datetime.get_today());
-		// Surface the staff Order Note (normally in the edit-hidden Fulfillment
-		// section) right under the money summary, so an edit can read and change
-		// it. Move the LIVE control — its value is already prefilled by
-		// _applyPayload — and its own "Order Note (staff)" label heads the block.
-		this.$body.find('#edit-money').after('<div id="edit-note" class="section"></div>');
-		this.$body.find('#edit-note').append(this.$body.find('#f-note'));
-
 		this.$body.find('#btn-submit').text(__('Save Changes'));
 		this._syncEditDelta();
 	}
@@ -2784,21 +2599,20 @@ class CreateOrderApp {
 		const payer = frappe.utils.escape_html(ctx.customer_name || ctx.customer);
 		let html = '';
 		if (choosing && choice === CreateOrderApp.REFUND_OLD) {
-			html = `<span style="color:var(--orange-600)">${__('Buyer changed — the full {0} refunds to {1}; the new order starts unpaid.',
-				[format_currency(ctx.paid_total), payer])}</span>`;
+			html = `<span class="needs">${__('{0} goes back to {1}. The new order starts unpaid.', [format_currency(ctx.paid_total), payer])}</span>`;
 		} else if (choosing && choice === CreateOrderApp.CARRY_NEW) {
-			html = __('Buyer changed — the {0} {1} paid now pays the new order.', [format_currency(ctx.paid_total), payer]);
+			html = __('The {0} from {1} pays for the new order.', [format_currency(ctx.paid_total), payer]);
 			if (refund > 0.01) {
-				html += ` <span style="color:var(--orange-600)">${__('New total is lower — {0} goes back to {1} the way it was paid.', [format_currency(refund), payer])}</span>`;
+				html += ` <span class="needs">${__('The new total is lower: {0} goes back to {1} the way it was paid.', [format_currency(refund), payer])}</span>`;
 			} else if ((this._lastTotal || 0) - ctx.paid_total > 0.01) {
-				html += ' ' + __('Balance to collect after save: {0}', [format_currency(this._lastTotal - ctx.paid_total)]);
+				html += ' ' + __('Still due after saving: {0}', [format_currency(this._lastTotal - ctx.paid_total)]);
 			}
 		} else if (choosing) {
-			html = `<span style="color:var(--orange-600)">${__('Buyer changed — choose what happens to the {0} {1} paid.', [format_currency(ctx.paid_total), payer])}</span>`;
+			html = `<span class="needs">${__('The buyer changed. Choose what happens to the {0} from {1}.', [format_currency(ctx.paid_total), payer])}</span>`;
 		} else if (refund > 0.01) {
-			html = `<span style="color:var(--orange-600)">${__('New total is lower — {0} will be refunded.', [format_currency(refund)])}</span>`;
+			html = `<span class="needs">${__('The new total is lower: {0} will be refunded.', [format_currency(refund)])}</span>`;
 		} else if (ctx.paid_total > 0 && (this._lastTotal || 0) - ctx.paid_total > 0.01) {
-			html = __('Balance to collect after save: {0}', [format_currency(this._lastTotal - ctx.paid_total)]);
+			html = __('Still due after saving: {0}', [format_currency(this._lastTotal - ctx.paid_total)]);
 		}
 		$d.html(html);
 		this.$body.find('#edit-paid-choice').toggle(choosing);
@@ -2855,9 +2669,9 @@ class CreateOrderApp {
 				this._submitting = false;
 				const bits = [
 					__('Replaced {0} with {1}.', [m.replaced, `<a href="/app/sales-invoice/${m.sales_invoice}">${m.sales_invoice}</a>`]),
-					m.carried_amount > 0 ? __('Carried payment: {0}.', [format_currency(m.carried_amount)]) : '',
+					m.carried_amount > 0 ? __('The {0} already paid is on the new invoice.', [format_currency(m.carried_amount)]) : '',
 					m.refund_entry ? __('Refunded {0} ({1}).', [format_currency(m.refunded_amount), m.refund_entry]) : '',
-					m.outstanding > 0 ? __('Outstanding: {0} — collect via Record Payment.', [format_currency(m.outstanding)]) : '',
+					m.outstanding > 0 ? __('{0} still due. Collect it with Record Payment on Pending Order.', [format_currency(m.outstanding)]) : '',
 				].filter(Boolean);
 				const agreementNote = this._agreementNote(m);
 				if (agreementNote) bits.push(agreementNote);
@@ -2879,7 +2693,7 @@ class CreateOrderApp {
 			title: __('Fix Customer Name'),
 			fields: [
 				{ fieldtype: 'HTML', fieldname: 'note', options:
-					`<div class="text-muted" style="margin-bottom:8px">${__('Renames {0} everywhere; use it for spelling fixes only.', [frappe.utils.escape_html(cust)])}</div>` },
+					`<div class="text-muted" style="margin-bottom:8px">${__('Only for spelling. {0} is renamed on every record.', [frappe.utils.escape_html(cust)])}</div>` },
 				{ fieldtype: 'Data', fieldname: 'new_name', label: __('Correct Name'), reqd: 1, default: cust },
 			],
 			primary_action_label: __('Rename'),
@@ -2962,14 +2776,13 @@ class CreateOrderApp {
 				const m = r.message;
 				if (m?.ok) {
 					const so = m.sales_order, si = m.sales_invoice;
-					let pay = m.outstanding > 0
-						? __('On account — outstanding {0}', [format_currency(m.outstanding)])
-						: __('Paid {0}', [format_currency(m.paid_amount)]);
+					let pay = __('Paid {0}.', [format_currency(m.paid_amount)]);
+					if (m.outstanding > 0) pay = `${m.paid_amount > 0 ? pay : ''} ${__('{0} still due.', [format_currency(m.outstanding)])}`;
 					let retryCard = null;
 					if (payLink && m.outstanding > 0) {
 						pay = await window.ffl.payLink.send(si, linkAmount > 0 ? Math.min(linkAmount, m.outstanding) : m.outstanding, linkEmail).then(
-							(out) => __('On account — payment link for {0} sent to {1}.', [format_currency(out.amount), frappe.utils.escape_html(out.email_to)]),
-							() => `<span style="color:var(--orange-700,#92400e)">${__('On account — {0} outstanding. The payment link was not sent: send it from Pending Order → Record Payment.', [format_currency(m.outstanding)])}</span>`);
+							(out) => __('Not paid yet. A payment link for {0} was sent to {1}.', [format_currency(out.amount), frappe.utils.escape_html(out.email_to)]),
+							() => `<span class="co-needs">${__('{0} still due. The payment link was not sent. Send it with Record Payment on Pending Order.', [format_currency(m.outstanding)])}</span>`);
 					}
 					if (terminalAmount > 0 && m.outstanding > 0) {
 						const card = await this._chargeOnTerminal(si, Math.min(terminalAmount, m.outstanding), m.outstanding, keyed);
@@ -2977,31 +2790,30 @@ class CreateOrderApp {
 						retryCard = card.retry;
 					}
 					let ship = m.disposed
-						? __('Disposed & shipping; FastBound push queued.')
-						: __('Queued for <a href="/app/pending-dispositions">Pending Dispositions</a>.');
+						? __('The gun is out of stock and its transfer is going to FastBound.')
+						: __('The order waits on {0}.', [`<a href="/app/pending-dispositions">${__('Pending Order')}</a>`]);
 					if (m.ship_pushed) {
-						ship += ' ' + __('Pushed to ShipStation — buy the label there.');
+						ship += ' ' + __('Buy the label in ShipStation.');
 					} else if (m.disposed && m.ship_error) {
-						ship += ` <span style="color:var(--orange-600)">${__('ShipStation push failed — use Ship on the Pending Order page.')}</span>`;
+						ship += ` <span class="co-needs">${__('ShipStation did not get the shipment. Use Ship on Pending Order.')}</span>`;
 					}
 					// Dedicated dialog instead of the shared frappe.msgprint msg_dialog:
 					// saving the SI auto-creates an Item Price whose _server_messages
-					// were clobbering the success body, leaving the dialog blank. The
-					// primary action prints the invoice (browser print view).
+					// were clobbering the success body, leaving the dialog blank.
 					const resultDialog = new frappe.ui.Dialog({
 						title: __('Order Created'),
-						primary_action_label: __('Print Invoice'),
-						primary_action: () => window.open(`/app/print/Sales Invoice/${encodeURIComponent(si)}`, '_blank'),
+						secondary_action_label: __('Print Invoice'),
+						secondary_action: () => window.open(`/app/print/Sales Invoice/${encodeURIComponent(si)}`, '_blank'),
 						// A declined / cancelled terminal charge: try the card again
 						// from here (the order already exists — nothing is re-created).
-						...(retryCard ? { secondary_action_label: __('Retry card'), secondary_action: async () => {
+						...(retryCard ? { primary_action_label: __('Retry card'), primary_action: async () => {
 							const card = await retryCard();
 							resultDialog.$body.find('.pay-line').html(card.text);
-							if (!card.retry) resultDialog.get_secondary_btn().hide();
+							if (!card.retry) resultDialog.get_primary_btn().hide();
 						} } : {}),
 					});
 					resultDialog.$body.html(`
-						<p><span class="indicator-pill green"></span> ${__('Sales Order')}: <a href="/app/sales-order/${so}">${so}</a></p>
+						<p>${__('Sales Order')}: <a href="/app/sales-order/${so}">${so}</a></p>
 						<p>${__('Sales Invoice')}: <a href="/app/sales-invoice/${si}">${si}</a></p>
 						<p class="pay-line">${pay}</p>
 						<p>${ship}</p>
@@ -3075,17 +2887,16 @@ class CreateOrderApp {
 		const failed = rows.filter((a) => a.state === 'failed');
 		const lines = [];
 		if (sent.length) {
-			lines.push(__('Not signed yet: {0}. Signing link emailed to {1}.', [sent.map(name).join(', '), esc(sent[0].email || '')]));
+			lines.push(__('Waiting for a signature: {0}. The link was emailed to {1}.', [sent.map(name).join(', '), esc(sent[0].email || '')]));
 		}
 		if (failed.length) {
-			lines.push(`<b>${__('Not signed and NOT emailed: {0}.', [failed.map(name).join(', ')])}</b> `
-				+ esc(m.agreement_email_error || '') + ' '
-				+ __('Use Resend link on the order in Pending Order (you can type an email there).'));
+			lines.push(`${__('The signing link was not emailed: {0}.', [failed.map(name).join(', ')])} ${esc(m.agreement_email_error || '')}
+				${__('Use Resend link on Pending Order.')}`);
 		}
 		lines.push(m.ship_held_for_agreements
-			? `<b>${__('Not disposed: the gun ships from Pending Order once the customer signs.')}</b>`
-			: __('Dispose on Pending Order waits for the signature.'));
-		return `<div style="margin-top:8px;padding:10px 12px;border-radius:6px;background:var(--bg-${failed.length ? 'red' : 'yellow'});color:var(--${failed.length ? 'red' : 'yellow'}-700)">${lines.join('<br>')}</div>`;
+			? __('The gun was not disposed. Ship it from Pending Order once the customer signs.')
+			: __('The gun can be disposed on Pending Order once the customer signs.'));
+		return `<p class="co-needs">${lines.join('<br>')}</p>`;
 	}
 
 	// Run the card on the terminal against the new Sales Invoice (the server
@@ -3095,15 +2906,15 @@ class CreateOrderApp {
 	async _chargeOnTerminal(si, amount, outstanding, keyed) {
 		const outcome = (res) => {
 			if (res.skip) {
-				return { text: __('On account — outstanding {0}. Terminal not configured: record the card payment from Pending Order.', [format_currency(outstanding)]), retry: null };
+				return { text: __('{0} still due. No terminal is set up: use Record Payment on Pending Order.', [format_currency(outstanding)]), retry: null };
 			}
 			if (res.ok) {
 				return { text: res.paid
 					? __('Paid {0} on the terminal (auth {1}).', [format_currency(res.amount), res.approval_code || res.unique_reference || 'OK'])
-					: __('Deposit {0} on the terminal (auth {1}) — {2} still due.', [format_currency(res.amount), res.approval_code || res.unique_reference || 'OK', format_currency(res.outstanding)]),
+					: __('Deposit {0} on the terminal (auth {1}). {2} still due.', [format_currency(res.amount), res.approval_code || res.unique_reference || 'OK', format_currency(res.outstanding)]),
 					retry: null };
 			}
-			return { text: `<span style="color:var(--orange-700,#92400e)">${__('Card not charged — on account, {0} outstanding. Retry the card here or collect it from Pending Order → Record Payment.', [format_currency(outstanding)])}</span>`,
+			return { text: `<span class="co-needs">${__('The card was not charged. {0} still due. Retry the card, or use Record Payment on Pending Order.', [format_currency(outstanding)])}</span>`,
 				retry: () => this._chargeOnTerminal(si, amount, outstanding, keyed) };
 		};
 		if (!(window.ffl && window.ffl.chargeSalesInvoice)) return outcome({ skip: true });
@@ -3141,15 +2952,11 @@ class CreateOrderApp {
 		this.fields.pickup?.$input?.prop('disabled', false);
 		this.fields.mode.set_value('Cash');
 		this._lockShipTo(false);
-		// Restore the Buyer-Type and Fulfillment toggles to their defaults.
-		this.$body.find('#seg-buyer button').removeClass('active');
-		this.$body.find('#seg-buyer button[data-v="individual"]').addClass('active');
+		this.buyerTabs.set_value('individual', { silent: true });
+		this.disposeTabs.set_value('later', { silent: true });
 		this.$body.find('#buyer-individual').show();
 		this.$body.find('#buyer-business').hide();
-		this.$body.find('#seg-dispose button').removeClass('active');
-		this.$body.find('#seg-dispose button[data-v="later"]').addClass('active');
-		this.$body.find('#dispose-note').text(__('The gun stays in stock and on the bound book until you ship it.'));
-		this.$body.find('#pending-area, #biz-ffl-card, #dest-ffl-card, #shipto-note').empty();
+		this.$body.find('#dispose-note, #pending-area, #biz-ffl-card, #dest-ffl-card, #shipto-note').empty();
 		this._renderLines();
 		this._syncDestSection();
 		this._reflectReadiness();
@@ -3175,7 +2982,7 @@ class CreateOrderApp {
 		this.$body.find('#le-exempt').toggle(!!this._leOffered && !preorder);
 		if (!preorder || !this._leExempt) return;
 		this._setLeExempt(false);
-		frappe.show_alert({ message: __('The peace officer exemption is off this pre-order. Click LE Exempt at the register when it is picked up.'), indicator: 'orange' }, 10);
+		frappe.show_alert({ message: __('A pre-order has no peace officer exemption. Click LE Exempt at the register when it is picked up.'), indicator: 'orange' }, 10);
 	}
 
 	// The buyer the order is for — the record the certificate has to be on.
@@ -3208,10 +3015,11 @@ class CreateOrderApp {
 		const $a = this.$body.find('#le-cert-area').empty();
 		if (!this._leExempt) return;
 		if (this._leCertOk()) {
-			$a.html(`${__('CDTFA-230-FET')}: <a href="${frappe.utils.escape_html(this._leCert)}" target="_blank">${__('view')}</a> · <a href="#" id="le-reupload">${__('replace')}</a>`);
-			$a.find('#le-reupload').on('click', (e) => { e.preventDefault(); this._uploadLeCert(); });
+			$a.html(`<a href="${frappe.utils.escape_html(this._leCert)}" target="_blank">${__('CDTFA-230-FET')}</a>
+				<button class="btn btn-xs btn-default" id="le-reupload">${__('Replace')}</button>`);
+			$a.find('#le-reupload').on('click', () => this._uploadLeCert());
 		} else {
-			$a.html(`<button class="btn btn-xs btn-default" id="le-upload">${__('Upload CDTFA-230-FET')}</button> <span class="text-muted">${__('(required)')}</span>`);
+			$a.html(`<button class="btn btn-xs btn-default" id="le-upload">${__('Upload CDTFA-230-FET')}</button>`);
 			$a.find('#le-upload').on('click', () => this._uploadLeCert());
 		}
 	}
@@ -3219,7 +3027,7 @@ class CreateOrderApp {
 	_uploadLeCert() {
 		const cust = this._leBuyer();
 		if (!cust) {
-			frappe.show_alert({ message: __('Pick the buyer first — the certificate is kept on their record.'), indicator: 'orange' });
+			frappe.show_alert({ message: __('Pick the buyer first.'), indicator: 'orange' });
 			return;
 		}
 		new frappe.ui.FileUploader({
@@ -3265,10 +3073,11 @@ class CreateOrderApp {
 		const $a = this.$body.find('#tax-cert-area').empty();
 		if (!this.fields.tax_exempt.get_value()) return;
 		if (this._taxCert) {
-			$a.html(`${__('Certificate on file')}: <a href="${frappe.utils.escape_html(this._taxCert)}" target="_blank">${__('view')}</a> · <a href="#" id="reupload-cert">${__('replace')}</a>`);
-			$a.find('#reupload-cert').on('click', (e) => { e.preventDefault(); this._uploadCert(); });
+			$a.html(`<a href="${frappe.utils.escape_html(this._taxCert)}" target="_blank">${__('Certificate on file')}</a>
+				<button class="btn btn-xs btn-default" id="reupload-cert">${__('Replace')}</button>`);
+			$a.find('#reupload-cert').on('click', () => this._uploadCert());
 		} else {
-			$a.html(`<button class="btn btn-xs btn-default" id="upload-cert">${__('Upload Certificate')}</button> <span class="text-muted">${__('(optional)')}</span>`);
+			$a.html(`<button class="btn btn-xs btn-default" id="upload-cert">${__('Upload Certificate')}</button>`);
 			$a.find('#upload-cert').on('click', () => this._uploadCert());
 		}
 	}
@@ -3296,10 +3105,9 @@ class CreateOrderApp {
 		this._settingExempt = false;
 	}
 
-	// Lock (firearm ships to the FFL) or unlock the ship-to address fields.
+	// An FFL's address is not typed, and a pickup has none: the fields are hidden.
 	_lockShipTo(locked) {
-		['recipient_name', 'recipient_phone', 'ship_line1', 'ship_line2', 'ship_city', 'ship_state', 'ship_zip']
-			.forEach((k) => this.fields[k].$input?.prop('readonly', locked));
+		this.$body.find('#ship-address').toggle(!locked);
 	}
 
 	// Reset the tax-exempt preview state + UI (no DB write — that's create_order).
@@ -3326,7 +3134,7 @@ class CreateOrderApp {
 				this._renderTaxCert();
 				this._updateTotals();
 				this._reflectReadiness();
-				frappe.show_alert({ message: __('Certificate uploaded — the exemption applies when you create the order.'), indicator: 'green' });
+				frappe.show_alert({ message: __('Certificate uploaded.'), indicator: 'green' });
 			},
 		});
 	}
