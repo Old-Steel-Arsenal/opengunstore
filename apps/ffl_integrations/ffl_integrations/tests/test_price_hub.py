@@ -87,6 +87,12 @@ class PriceHubDetail(_Base):
 		self._do([line], status="Hold")              # held before any answer: the same
 		self.assertEqual(price_hub.detail(upc=UPC)["store"]["on_order"], before + 12)
 
+	def test_a_unit_shipped_before_the_line_was_killed_is_on_order(self):
+		before = price_hub.detail(upc=UPC)["store"]["on_order"]
+		self._do([{"sku": "DC-UPC-ACC", "item_code": UPC, "wish_qty": 5, "ack_qty": 5, "invoiced_qty": 2,
+			"received_qty": 1, "line_status": "Killed"}], status="Partially Shipped")
+		self.assertEqual(price_hub.detail(upc=UPC)["store"]["on_order"], before + 1)
+
 	def test_sold_is_stock_out_on_sales_less_returns_inside_the_window(self):
 		before = price_hub.detail(upc=UPC)["store"]
 		for qty, days_ago, voucher in ((-3, 10, "POS Invoice"), (1, 5, "POS Invoice"),

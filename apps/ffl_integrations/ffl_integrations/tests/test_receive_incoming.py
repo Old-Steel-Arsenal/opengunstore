@@ -203,6 +203,25 @@ class TestReceiveLines(_IncomingBase):
 		with self.assertRaises(frappe.ValidationError):
 			rb.receive_lines(do.name, [{"line_name": do.lines[0].name, "qty": 2}])
 
+	def test_a_unit_shipped_before_the_house_killed_the_line_is_still_received(self):
+		"""The house shipped 1 of 2, then killed the rest: the parcel is on its way, the second unit is not."""
+		do = self._do([
+			{"sku": "DC-ACC", "item_code": "DC-ACC", "wish_qty": 2, "ack_qty": 2, "invoiced_qty": 1, "unit_cost": 1.0,
+				"line_status": "Killed"},
+			{"sku": "DC-GUN", "item_code": "DC-GUN", "wish_qty": 1, "ack_qty": 1, "unit_cost": 400.0},
+			{"sku": "DC-ACC-2", "item_code": "DC-ACC", "wish_qty": 1, "ack_qty": 1, "line_status": "Killed"}],
+			status="Placed")
+		short, gun = do.lines[0].name, do.lines[1].name
+		rb.receive_lines(do.name, [{"line_name": gun, "qty": 1, "serials": ["KILLED-LEG-1"]}], warehouse=self._warehouse)
+		self.assertEqual(frappe.db.get_value("Distributor Order", do.name, "receive_status"), "Partial")
+		listed = next(o for g in rb.list_incoming()["groups"] for o in g["orders"] if o["do_name"] == do.name)
+		self.assertEqual((listed["expected"], listed["outstanding"]), (1, 1))
+		self.assertEqual([(l["line_name"], l["outstanding"]) for l in listed["lines"]], [(short, 1)])
+		with self.assertRaises(frappe.ValidationError):
+			rb.receive_lines(do.name, [{"line_name": short, "qty": 2}], warehouse=self._warehouse)
+		rb.receive_lines(do.name, [{"line_name": short, "qty": 1}], warehouse=self._warehouse)
+		self.assertEqual(frappe.db.get_value("Distributor Order", do.name, "receive_status"), "Received")
+
 	def test_gun_takes_the_receiver_serial_not_the_order_echo(self):
 		do = self._do([{"sku": "DC-GUN", "item_code": "DC-GUN", "wish_qty": 1, "ack_qty": 1,
 			"unit_cost": 400.0, "serials": "ECHO-1"}], status="Placed")

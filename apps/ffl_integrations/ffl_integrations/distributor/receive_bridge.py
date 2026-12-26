@@ -63,10 +63,12 @@ def _csv_list(value) -> list:
 
 def expected_qty(line: dict) -> int:
 	"""Units the house said it is sending on this order line: the larger of acked and invoiced
-	(a parcel can beat the poll, so an acked line already counts). A killed line sends nothing."""
+	(a parcel can beat the poll, so an acked line already counts). A killed line sends only what it had
+	invoiced before the kill."""
+	invoiced = int(line.get("invoiced_qty") or 0)
 	if (line.get("line_status") or "") == "Killed":
-		return 0
-	return max(int(line.get("ack_qty") or 0), int(line.get("invoiced_qty") or 0))
+		return invoiced
+	return max(int(line.get("ack_qty") or 0), invoiced)
 
 
 def outstanding_qty(line: dict) -> int:
@@ -451,7 +453,7 @@ def list_incoming() -> dict:
 			"is_firearm": _is_firearm_row(meta), "outstanding": r["outstanding"],
 			"unit_cost": float(r.get("invoiced_unit_cost") or r.get("unit_cost") or 0),
 			"serials": r["serials"]})
-		o["expected"] += max(int(r["ack_qty"] or 0), int(r["invoiced_qty"] or 0))
+		o["expected"] += expected_qty(r)
 		o["received"] += int(r["received_qty"] or 0)
 		o["outstanding"] += r["outstanding"]
 		for t in r["tracking_numbers"]:
@@ -1238,11 +1240,11 @@ def _bump_received(do, receivable: list) -> None:
 			line.received_qty = (line.received_qty or 0) + delta
 	# Received when every line is fully booked, covered from shelf stock
 	# (substituted_qty — that parcel books as plain restock, never against the DO)
-	# OR Killed — such a line will never be booked here, so it must not pin
-	# receive_status at Partial forever.
+	# OR Killed with nothing shipped still on its way — such a line will never be
+	# booked here, so it must not pin receive_status at Partial forever.
 	fully = all(
 		(line.received_qty or 0) + (line.substituted_qty or 0) >= (line.wish_qty or 0)
-		or line.line_status == "Killed"
+		or (line.line_status == "Killed" and not outstanding_qty(line))
 		for line in do.lines)
 	do.receive_status = "Received" if fully else "Partial"
 	do.save(ignore_permissions=True)
