@@ -91,6 +91,9 @@ def verify(ffl_number: str, *, force_live: bool = False) -> EZCheckResult:
 	return result
 
 
+REVERIFY_JOB = "ffl_reverify_all"
+
+
 @frappe.whitelist()
 def re_verify_all() -> dict:
 	"""Re-run live EZ Check for every ATF FFL Record.
@@ -100,13 +103,42 @@ def re_verify_all() -> dict:
 	without manual clicks. Skips gracefully when a row no longer exists
 	upstream.
 
+	One live lookup per record outlasts a web request, so a call over the web
+	queues the run, one at a time. When it ends, whoever started it gets a
+	notification with the counts and each record that got no answer; a record's
+	live_verified_at is when it was last answered. Called from bench or code it
+	runs at once.
+
 	Returns:
-	    {updated, not_found, failed, total, errors: ["<record>: <error>", ...]}.
-	    not_found counts rows EZ Check did not list (C&R records are left
-	    as entered; a dealer's expiry is voided); failed includes rows the
-	    provider gave no answer for.
+	    Over the web {queued, total}: queued is false while an earlier run is
+	    still waiting or going. From bench or code {updated, not_found, failed,
+	    total, errors: ["<record>: <error>", ...]}: not_found counts rows EZ
+	    Check did not list (C&R records are left as entered; a dealer's expiry
+	    is voided); failed includes rows the provider gave no answer for.
+
+	Permissions:
+	    System Manager.
 	"""
 	frappe.only_for(SYSTEM_ROLES)
+	if not getattr(frappe.local, "request", None):
+		return _re_verify_all()
+	job = frappe.enqueue("ffl_integrations.atf.ez_check.run_re_verify_all", queue="long",
+		timeout=4 * 3600, job_id=REVERIFY_JOB, deduplicate=True, started_by=frappe.session.user)
+	return {"queued": job is not None, "total": frappe.db.count("ATF FFL Record")}
+
+
+def run_re_verify_all(started_by: str) -> None:
+	"""Job (long queue): the run, then a notification to who started it."""
+	done = _re_verify_all()
+	frappe.get_doc({
+		"doctype": "Notification Log", "for_user": started_by, "type": "Alert",
+		"subject": frappe._("FFL check done. Updated: {0}. Not listed by ATF: {1}. No answer: {2}.").format(
+			done["updated"], done["not_found"], done["failed"]),
+		"email_content": "<br>".join(frappe.utils.escape_html(e) for e in done["errors"]),
+	}).insert(ignore_permissions=True)
+
+
+def _re_verify_all() -> dict:
 	codes = frappe.get_all("ATF FFL Record", pluck="name")
 	updated = not_found = failed = 0
 	errors = []

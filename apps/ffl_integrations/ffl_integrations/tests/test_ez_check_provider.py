@@ -594,3 +594,28 @@ class VerifyDuringAnOutage(FrappeTestCase):
 			out = ez_check.re_verify_all()
 		self.assertEqual((out["updated"], out["failed"], out["total"]), (0, 1, 1))
 		self.assertIn(self.DEALER, out["errors"][0])
+
+	def test_re_verify_all_over_the_web_is_queued_once_and_answers_at_once(self):
+		total = frappe.db.count("ATF FFL Record")
+		with patch.object(frappe.local, "request", frappe._dict(method="POST"), create=True), \
+				patch("frappe.enqueue", side_effect=[object(), None]) as enqueue, \
+				patch("ffl_integrations.atf.scraper.requests.post") as atf:
+			first, while_it_runs = ez_check.re_verify_all(), ez_check.re_verify_all()
+		atf.assert_not_called()
+		self.assertEqual(first, {"queued": True, "total": total})
+		self.assertEqual(while_it_runs, {"queued": False, "total": total})
+		for call in enqueue.call_args_list:
+			self.assertIs(frappe.get_attr(call.args[0]), ez_check.run_re_verify_all)
+			self.assertEqual((call.kwargs["queue"], call.kwargs["job_id"], call.kwargs["deduplicate"]),
+				("long", ez_check.REVERIFY_JOB, True))
+			self.assertEqual(call.kwargs["started_by"], frappe.session.user)
+
+	def test_the_queued_run_tells_who_started_it_how_it_went(self):
+		with answer_only("frappe.get_all", doctype_is("ATF FFL Record"), return_value=[self.DEALER, self.COLLECTOR]), \
+				patch("ffl_integrations.atf.scraper.requests.post",
+					side_effect=[self.NOT_LISTED["return_value"], requests.ConnectionError("down")]):
+			ez_check.run_re_verify_all(started_by="Administrator")
+		note = frappe.get_last_doc("Notification Log", {"for_user": "Administrator"})
+		self.assertEqual(note.subject, "FFL check done. Updated: 0. Not listed by ATF: 1. No answer: 1.")
+		self.assertIn(self.COLLECTOR, note.email_content)
+		self.assertNotIn(self.DEALER, note.email_content)
