@@ -63,7 +63,6 @@
   "column_break_tracking_notes",
   "notes_posted",
   "section_raw",
-  "raw_request",
   "raw_response"
  ],
  "fields": [
@@ -398,13 +397,6 @@
    "fieldtype": "Section Break",
    "label": "Raw",
    "collapsible": 1
-  },
-  {
-   "fieldname": "raw_request",
-   "fieldtype": "Code",
-   "label": "Raw Request",
-   "options": "JSON",
-   "read_only": 1
   },
   {
    "fieldname": "raw_response",
