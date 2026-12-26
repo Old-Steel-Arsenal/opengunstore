@@ -1455,7 +1455,6 @@ app: `ffl_integrations` · module: FFL Integrations · roles: Purchase Manager, 
 | `invoiced_freight` | Currency | Invoiced Freight |  |  |
 | `error` | Small Text | Error |  |  |
 | `notes_posted` | Small Text | Tracking Notes Posted |  |  |
-| `raw_request` | Code | Raw Request |  | JSON |
 | `raw_response` | Code | Raw Response |  | JSON |
 
 ## Distributor Order Line

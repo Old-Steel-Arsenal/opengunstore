@@ -4908,10 +4908,6 @@
             "type": "string",
             "description": "Tracking Notes Posted"
           },
-          "raw_request": {
-            "type": "string",
-            "description": "Raw Request"
-          },
           "raw_response": {
             "type": "string",
             "description": "Raw Response"
@@ -17647,25 +17643,6 @@
         ]
       }
     },
-    "/api/method/ffl_core.api.oauth_dcr.register_client": {
-      "post": {
-        "tags": [
-          "webhooks"
-        ],
-        "summary": "RFC 7591 dynamic client registration (Frappe's), plus localhost loopback",
-        "description": "redirects. Open by design like Frappe's: the client still needs a user to\nsign in and approve before it gets any token.\n\n**Auth (derived from code):** Guest — no session; the endpoint verifies the caller itself (HMAC signature, HTTP Basic credentials or a one-time token).\n\nSource: `apps/ffl_core/ffl_core/api/oauth_dcr.py:35`",
-        "operationId": "ffl_core.api.oauth_dcr.register_client",
-        "responses": {
-          "200": {
-            "description": "Frappe's registration response (201 with the client metadata, or 400)."
-          },
-          "default": {
-            "$ref": "#/components/responses/FrappeError"
-          }
-        },
-        "security": []
-      }
-    },
     "/api/method/ffl_core.api.pending_4473.alert_overdue_pending_4473": {
       "post": {
         "tags": [
@@ -18953,7 +18930,7 @@
           "ffl_core"
         ],
         "summary": "Source dropdown values for Receive Goods + FFL Acquisition + Purchase",
-        "description": "Receipt.\n\nAdmin-edited in FFL Settings → Receive Sources (one per line).\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/receive_goods.py:1123`",
+        "description": "Receipt.\n\nAdmin-edited in FFL Settings → Receive Sources (one per line).\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/receive_goods.py:1126`",
         "operationId": "ffl_core.api.receive_goods.get_receive_sources",
         "responses": {
           "200": {
@@ -22588,7 +22565,7 @@
           "ffl_core"
         ],
         "summary": "Open (or return) the draft register return that pays back the deposit still held",
-        "description": "— a cancelled job's, or what a smaller bill left over. A return goes against one\npayment and refunds at most that payment, newest first; with several payments held\nthe rest is refunded with the next return.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/gunsmith.py:690`",
+        "description": "— a cancelled job's, or what a smaller bill left over. A return goes against one\npayment and refunds at most that payment, newest first; with several payments held\nthe rest is refunded with the next return.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/gunsmith.py:688`",
         "operationId": "ffl_core.gunsmith.refund_deposit",
         "responses": {
           "200": {
@@ -24334,7 +24311,7 @@
           "ffl_core"
         ],
         "summary": "Cancel a pre-order and pay back everything held for it: the order is cancelled, its",
-        "description": "quantities go back on the items, and each payment gets a draft return for its full amount, the\nway it was paid. The register checks the returns out.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/preorder.py:827`",
+        "description": "quantities go back on the items, and each payment gets a draft return for its full amount, the\nway it was paid. The register checks the returns out.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/preorder.py:810`",
         "operationId": "ffl_core.preorder.cancel_preorder",
         "responses": {
           "200": {
@@ -24434,7 +24411,7 @@
           "ffl_core"
         ],
         "summary": "Pre-orders for the Pending Order page: open ones waiting for their goods (stage ``waiting``) or",
-        "description": "with everything here (``ready_pickup``), and cancelled or handed-over ones still holding money to\npay back (``blocked``).\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/preorder.py:900`",
+        "description": "with everything here (``ready_pickup``), and cancelled or handed-over ones still holding money to\npay back (``blocked``).\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/preorder.py:883`",
         "operationId": "ffl_core.preorder.list_preorders",
         "responses": {
           "200": {
@@ -24638,7 +24615,7 @@
           "ffl_core"
         ],
         "summary": "The draft returns paying back what a pre-order still holds once it is cancelled, or handed over",
-        "description": "for less than was paid — the open ones, or new ones for every payment not returned yet.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/preorder.py:859`",
+        "description": "for less than was paid — the open ones, or new ones for every payment not returned yet.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/preorder.py:842`",
         "operationId": "ffl_core.preorder.refund_preorder",
         "responses": {
           "200": {
@@ -28140,7 +28117,7 @@
           "ffl_integrations"
         ],
         "summary": "Record that this order's 4473s were completed on PAPER, and book the",
-        "description": "bound-book Disposition for every gun on the ticket.\n\nWhat the counter's \"Paper 4473 completed\" checkbox calls. A store with no\nFastBound account keeps paper 4473s and runs NICS by phone or the FBI portal;\nnothing will ever arrive to stamp this order Completed, so the cashier states\nit instead and the sale can be finished.\n\nNot manager-gated, unlike ``manager_override_4473``, and that difference is\ndeliberate. The override exists because something went WRONG and a manager is\naccountable for the exception. This is the store's ordinary, configured way of\nworking: the same cashier who filled the paper form in says it is filled in.\nMaking it a manager action would put a manager behind every single gun sale.\nThe two share a booking path, so the record is identically audited either way —\n``manual_override`` with the attesting user and a reason naming paper mode.\n\nAvailable ONLY while FFL Settings → Paper 4473 Mode is on. With FastBound\nrunning, a cashier must not be able to click past a pending 4473: that is what\nthe manager override is for.\n\nRecording the attestation is all this can do. Whether the form was actually\ncompleted and the background check actually cleared is a fact about the real\nworld (27 CFR 478.102 / 478.124) that no software can verify — hence storing\nWHO said so, and when.\n\nIdempotent per (invoice, serial): a double-tapped checkbox books one\ndisposition per gun, not two.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\n**Permissions:** POS 4473 roles (_check_perm).\n\nSource: `apps/ffl_integrations/ffl_integrations/fastbound/pos_4473.py:369`",
+        "description": "bound-book Disposition for every gun on the ticket.\n\nWhat the counter's \"Paper 4473 completed\" checkbox calls. A store with no\nFastBound account keeps paper 4473s and runs NICS by phone or the FBI portal;\nnothing will ever arrive to stamp this order Completed, so the cashier states\nit instead and the sale can be finished.\n\nNot manager-gated, unlike ``manager_override_4473``, and that difference is\ndeliberate. The override exists because something went WRONG and a manager is\naccountable for the exception. This is the store's ordinary, configured way of\nworking: the same cashier who filled the paper form in says it is filled in.\nMaking it a manager action would put a manager behind every single gun sale.\nThe two share a booking path, so the record is identically audited either way —\n``manual_override`` with the attesting user and a reason naming paper mode.\n\nAvailable ONLY while FFL Settings → Paper 4473 Mode is on. With FastBound\nrunning, a cashier must not be able to click past a pending 4473: that is what\nthe manager override is for.\n\nRecording the attestation is all this can do. Whether the form was actually\ncompleted and the background check actually cleared is a fact about the real\nworld (27 CFR 478.102 / 478.124) that no software can verify — hence storing\nWHO said so, and when.\n\nIdempotent per (invoice, serial): a double-tapped checkbox books one\ndisposition per gun, not two.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\n**Permissions:** POS 4473 roles (_check_perm).\n\nSource: `apps/ffl_integrations/ffl_integrations/fastbound/pos_4473.py:372`",
         "operationId": "ffl_integrations.fastbound.pos_4473.attest_paper_4473",
         "responses": {
           "200": {
@@ -28188,7 +28165,7 @@
           "ffl_integrations"
         ],
         "summary": "Manager force-complete a stuck firearm POS sale.",
-        "description": "The escape hatch for when FastBound is the problem, not us: the 4473 was\ngenuinely completed in FastBound but never synced back (a serial edited in\nthe shared account so the webhook couldn't match, the disposition deleted by\na partner FFL, FastBound down). Normally the sale can't submit — the gate\nneeds a Retail Sale FFL Disposition (4473 Completed / NICS Proceed) for each\ngun. This mints exactly that, marked `manual_override` with WHO + WHY, so the\nbound book stays honest and the override is auditable.\n\nManager-gated (Sales Manager / System Manager) and reason-required. Idempotent\nper (invoice, serial). Does NOT push to FastBound — the operator reconciles the\nFastBound bound book separately.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_integrations/ffl_integrations/fastbound/pos_4473.py:211`",
+        "description": "The escape hatch for when FastBound is the problem, not us: the 4473 was\ngenuinely completed in FastBound but never synced back (a serial edited in\nthe shared account so the webhook couldn't match, the disposition deleted by\na partner FFL, FastBound down). Normally the sale can't submit — the gate\nneeds a Retail Sale FFL Disposition (4473 Completed / NICS Proceed) for each\ngun. This mints exactly that, marked `manual_override` with WHO + WHY, so the\nbound book stays honest and the override is auditable.\n\nManager-gated (Sales Manager / System Manager) and reason-required. Idempotent\nper (invoice, serial). Does NOT push to FastBound — the operator reconciles the\nFastBound bound book separately.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_integrations/ffl_integrations/fastbound/pos_4473.py:214`",
         "operationId": "ffl_integrations.fastbound.pos_4473.manager_override_4473",
         "responses": {
           "200": {
@@ -28241,7 +28218,7 @@
           "ffl_integrations"
         ],
         "summary": "Hold a POS / Sales Invoice in Draft while the cashier completes a 4473",
-        "description": "in FastBound's UI.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_integrations/ffl_integrations/fastbound/pos_4473.py:93`",
+        "description": "in FastBound's UI.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_integrations/ffl_integrations/fastbound/pos_4473.py:96`",
         "operationId": "ffl_integrations.fastbound.pos_4473.start_4473_for_pos_invoice",
         "responses": {
           "200": {
@@ -28293,7 +28270,7 @@
           "ffl_integrations"
         ],
         "summary": "Build a customer-transfer POS Invoice (N $0 firearm lines + one Transfer",
-        "description": "Fee line) then hand off to the 4473 kickoff.\n\nA transfer starts from an EMPTY POS cart: there's no saved invoice to mutate,\nand ERPNext won't let the cart save empty client-side. So the whole invoice is\nbuilt server-side — get_item_details fills item_name / uom / income_account (a\nclient add_child leaves those blank → mandatory-field error), and is_free_item=1\nmakes ERPNext SKIP the price-list fetch so each gun stays $0\n(get_item_details.py:1217). A second save then pins the economics (guns free,\nfee = configured amount) so no price-list lookup can override them. The\ncustomer is charged only the per-gun Transfer Fee; the guns are already theirs.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\n**Permissions:** POS 4473 roles (_check_perm). Another customer's gun needs a manager (compliance.firearm.refuse_another_customers_gun, on save).\n\nSource: `apps/ffl_integrations/ffl_integrations/fastbound/pos_4473.py:437`",
+        "description": "Fee line) then hand off to the 4473 kickoff.\n\nA transfer starts from an EMPTY POS cart: there's no saved invoice to mutate,\nand ERPNext won't let the cart save empty client-side. So the whole invoice is\nbuilt server-side — get_item_details fills item_name / uom / income_account (a\nclient add_child leaves those blank → mandatory-field error), and is_free_item=1\nmakes ERPNext SKIP the price-list fetch so each gun stays $0\n(get_item_details.py:1217). A second save then pins the economics (guns free,\nfee = configured amount) so no price-list lookup can override them. The\ncustomer is charged only the per-gun Transfer Fee; the guns are already theirs.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\n**Permissions:** POS 4473 roles (_check_perm). A store gun, or another customer's gun, needs a manager (compliance.firearm.refuse_another_customers_gun, on save).\n\nSource: `apps/ffl_integrations/ffl_integrations/fastbound/pos_4473.py:450`",
         "operationId": "ffl_integrations.fastbound.pos_4473.start_transfer_for_pos_invoice",
         "responses": {
           "200": {
@@ -28369,7 +28346,7 @@
           "ffl_integrations"
         ],
         "summary": "Show a 4473's signed PDF (a Form 4473 Log row) inline in the browser tab.",
-        "description": "Served from the row's private copy when it has one. Otherwise it is fetched\nlive from this site's own FastBound account — by the stored form id only, so\nnothing stored can point the server anywhere else — and a copy is queued.\nEvery view is written to Access Log.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_integrations/ffl_integrations/fastbound/pos_4473.py:618`",
+        "description": "Served from the row's private copy when it has one. Otherwise it is fetched\nlive from this site's own FastBound account — by the stored form id only, so\nnothing stored can point the server anywhere else — and a copy is queued.\nEvery view is written to Access Log.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / System Manager\n\nSource: `apps/ffl_integrations/ffl_integrations/fastbound/pos_4473.py:632`",
         "operationId": "ffl_integrations.fastbound.pos_4473.view_4473_pdf",
         "responses": {
           "200": {
@@ -31151,7 +31128,7 @@
           "ffl_integrations"
         ],
         "summary": "Record that a gateway-charged sale's refund was issued in the card processor's portal.",
-        "description": "The manager-level exit for the switched-off refund guard. Deliberately its\nown field plus a timeline entry — never the tender row's ``reference_no``,\nwhich the standalone-terminal flow collects for a different purpose and\nwhich therefore cannot double as this guard's evidence (a guard whose\nevidence another rule force-collects clears itself).\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\n**Permissions:** Manager role (_check_manager).\n\nSource: `apps/ffl_integrations/ffl_integrations/payments/api.py:2906`",
+        "description": "The manager-level exit for the refund guard while the processor is off, and\nwhile it is on for a refund the POS cannot send (a firearm return, a locked\nrefund, more than the cards still hold). Deliberately its\nown field plus a timeline entry — never the tender row's ``reference_no``,\nwhich the standalone-terminal flow collects for a different purpose and\nwhich therefore cannot double as this guard's evidence (a guard whose\nevidence another rule force-collects clears itself).\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\n**Permissions:** Manager role (_check_manager).\n\nSource: `apps/ffl_integrations/ffl_integrations/payments/api.py:2961`",
         "operationId": "ffl_integrations.payments.api.confirm_out_of_band_refund",
         "responses": {
           "200": {
@@ -31405,7 +31382,7 @@
         "operationId": "ffl_integrations.payments.api.refund_pos_invoice",
         "responses": {
           "200": {
-            "description": "{ok: True, refund_reference, amount, original}; {\"skip\": True} when no card processor is switched on and configured, or the original never took gateway money.",
+            "description": "{ok: True, refund_reference, amount, original}; {\"skip\": True} when no card processor is switched on and configured, the original never took gateway money, or a manager confirmed the refund in the portal.",
             "content": {
               "application/json": {
                 "schema": {
@@ -31456,7 +31433,7 @@
           "ffl_integrations"
         ],
         "summary": "Manager unlock for a return whose automatic card refund armed the",
-        "description": "UNKNOWN-OUTCOME re-refund lock (the amplifier: the\nlock had no product-side unlock, so a locked return died in bench\nconsole).\n\nONLY ``UNKNOWN-OUTCOME`` unlocks — zero slices booked, so a full-amount\nretry is exactly the original entitlement. A ``PARTIAL:*`` sentinel is\nthe ONE record of how much this return already pushed back; clearing it\nre-arms a full-amount retry that the per-ORIGINAL-card caps cannot bound\n(an original with headroom would refund the booked slices again).\nIts residue goes to back-office manual processing.\nA real refund reference means the refund COMPLETED and never unlocks.\n\nThe unlock is an attestation, not a reconciliation: the gateway may\nactually have refunded (rows still show headroom), so the manager must\nverify in the processor's portal FIRST — the reason is required and the whole\naction lands in the document timeline (who/when/why/previous lock),\nmirroring manager_override_4473's audit posture.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\n**Permissions:** Manager gate (roles per the derived Auth line) + required reason — the reason must record what was verified in the processor's portal.\n\nSource: `apps/ffl_integrations/ffl_integrations/payments/api.py:2510`",
+        "description": "UNKNOWN-OUTCOME re-refund lock (the amplifier: the\nlock had no product-side unlock, so a locked return died in bench\nconsole).\n\nONLY ``UNKNOWN-OUTCOME`` unlocks — zero slices booked, so a full-amount\nretry is exactly the original entitlement. A ``PARTIAL:*`` sentinel is\nthe ONE record of how much this return already pushed back; clearing it\nre-arms a full-amount retry that the per-ORIGINAL-card caps cannot bound\n(an original with headroom would refund the booked slices again).\nIts residue goes to back-office manual processing.\nA real refund reference means the refund COMPLETED and never unlocks.\n\nThe unlock is an attestation, not a reconciliation: the gateway may\nactually have refunded (rows still show headroom), so the manager must\nverify in the processor's portal FIRST — the reason is required and the whole\naction lands in the document timeline (who/when/why/previous lock),\nmirroring manager_override_4473's audit posture.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\n**Permissions:** Manager gate (roles per the derived Auth line) + required reason — the reason must record what was verified in the processor's portal.\n\nSource: `apps/ffl_integrations/ffl_integrations/payments/api.py:2512`",
         "operationId": "ffl_integrations.payments.api.unlock_refund_lock",
         "responses": {
           "200": {
@@ -34737,7 +34714,7 @@
           "ffl_woo_sync"
         ],
         "summary": "Report web orders WooCommerce says shipped while POS still holds them open.",
-        "description": "A shipped firearm with no disposition is a missing A&D entry, and nothing\nsurfaced it before — the seven such orders on 2026-08-14 were found by hand.\n\nReports only; it never disposes anything. Which rifle went in the box is\nexactly what POS does not know in this state, and guessing it is the mistake\nthe whole serial-handling rework exists to stop.\n\n**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\n**Permissions:** Counter roles (manual path; the scheduler runs as Administrator).\n\nSource: `apps/ffl_woo_sync/ffl_woo_sync/woocommerce/tasks.py:1739`",
+        "description": "A shipped firearm with no disposition is a missing A&D entry, and nothing\nsurfaced it before — the seven such orders on 2026-08-14 were found by hand.\n\nReports only; it never disposes anything. Which rifle went in the box is\nexactly what POS does not know in this state, and guessing it is the mistake\nthe whole serial-handling rework exists to stop.\n\n**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\n**Permissions:** Counter roles (manual path; the scheduler runs as Administrator).\n\nSource: `apps/ffl_woo_sync/ffl_woo_sync/woocommerce/tasks.py:1745`",
         "operationId": "ffl_woo_sync.woocommerce.tasks.alert_shipped_undisposed_orders",
         "responses": {
           "200": {
@@ -34767,7 +34744,7 @@
           "ffl_woo_sync"
         ],
         "summary": "Re-apply the serial WooCommerce still holds to rows stuck on a STALE",
-        "description": "``reservation_error``.\n\nA rejection is a snapshot of the moment it was written (\"that gun is held by\nWOO-ORD-x\"). The only thing that ever retried it was the next\n``order.updated`` webhook — so when the obstacle cleared (the other order\ncancelled, or swapped to a different gun) nothing re-ran, and a Woo order that\nhas gone ``completed`` sends no further webhook. The row then sat in the\nPending Order queue indefinitely, quoting a reason that had stopped being\ntrue, and staff had no way to clear it but to re-save the serial on Woo.\n(2026-08-07: WOO-ORD-01488 was refused C2322, which WOO-ORD-01491 released\neight minutes later; only an unrelated update two hours on unstuck it.)\n\nWhitelisted so staff can run it on demand rather than waiting out the cron —\nwhich also gives the aged-out orders below a manual way back in.\n\nBounded on every axis, because this is an unattended writer that calls an\nexternal store:\n\n* ``LIMIT`` per run, oldest first;\n* orders older than ``_RETRY_MAX_AGE_DAYS`` are reported **once** and then\n  left alone — a sweep that retries forever is how a permanent failure turns\n  into permanent noise (the lesson ``_fb_error_is_terminal`` encodes);\n* out-of-stock rejections are excluded outright: no dealer serial exists on\n  Woo to re-apply, so re-reading that order could never fix it;\n* per-site ``auto_sync_enabled`` gate, one Settings read per site.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Counter roles (manual path; the scheduler runs as Administrator).\n\nSource: `apps/ffl_woo_sync/ffl_woo_sync/woocommerce/tasks.py:1770`",
+        "description": "``reservation_error``.\n\nA rejection is a snapshot of the moment it was written (\"that gun is held by\nWOO-ORD-x\"). The only thing that ever retried it was the next\n``order.updated`` webhook — so when the obstacle cleared (the other order\ncancelled, or swapped to a different gun) nothing re-ran, and a Woo order that\nhas gone ``completed`` sends no further webhook. The row then sat in the\nPending Order queue indefinitely, quoting a reason that had stopped being\ntrue, and staff had no way to clear it but to re-save the serial on Woo.\n(2026-08-07: WOO-ORD-01488 was refused C2322, which WOO-ORD-01491 released\neight minutes later; only an unrelated update two hours on unstuck it.)\n\nWhitelisted so staff can run it on demand rather than waiting out the cron —\nwhich also gives the aged-out orders below a manual way back in.\n\nBounded on every axis, because this is an unattended writer that calls an\nexternal store:\n\n* ``LIMIT`` per run, oldest first;\n* orders older than ``_RETRY_MAX_AGE_DAYS`` are reported **once** and then\n  left alone — a sweep that retries forever is how a permanent failure turns\n  into permanent noise (the lesson ``_fb_error_is_terminal`` encodes);\n* out-of-stock rejections are excluded outright: no dealer serial exists on\n  Woo to re-apply, so re-reading that order could never fix it;\n* per-site ``auto_sync_enabled`` gate, one Settings read per site.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Counter roles (manual path; the scheduler runs as Administrator).\n\nSource: `apps/ffl_woo_sync/ffl_woo_sync/woocommerce/tasks.py:1776`",
         "operationId": "ffl_woo_sync.woocommerce.tasks.retry_stuck_serial_reservations",
         "responses": {
           "200": {

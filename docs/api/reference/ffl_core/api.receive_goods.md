@@ -129,7 +129,7 @@ Admin-edited in FFL Settings → Receive Sources (one per line).
 
 **Returns:** List of source strings, in configured order.
 
-<sub>`apps/ffl_core/ffl_core/api/receive_goods.py:1123`</sub>
+<sub>`apps/ffl_core/ffl_core/api/receive_goods.py:1126`</sub>
 
 ## `lookup_item`
 

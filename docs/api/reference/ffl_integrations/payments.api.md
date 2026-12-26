@@ -175,7 +175,9 @@ one while an earlier approval on this invoice is unrecorded.
 
 Record that a gateway-charged sale's refund was issued in the card processor's portal.
 
-The manager-level exit for the switched-off refund guard. Deliberately its
+The manager-level exit for the refund guard while the processor is off, and
+while it is on for a refund the POS cannot send (a firearm return, a locked
+refund, more than the cards still hold). Deliberately its
 own field plus a timeline entry — never the tender row's ``reference_no``,
 which the standalone-terminal flow collects for a different purpose and
 which therefore cannot double as this guard's evidence (a guard whose
@@ -189,11 +191,11 @@ evidence another rule force-collects clears itself).
 
 **Returns:** {ok: True, invoice, portal_reference}.
 
-**Raises:** ValidationError: Missing reference/reason, a PAN-shaped reference, the charging processor switched on (the live path owns refunds then), unknown or cancelled document, not a return, an original that never took gateway money, or a confirmation that already exists.
+**Raises:** ValidationError: Missing reference/reason, a PAN-shaped reference, the charging processor switched on and able to take this refund, unknown or cancelled document, not a return, an original that never took gateway money, or a confirmation that already exists.
 
 **Permissions:** Manager role (_check_manager).
 
-<sub>`apps/ffl_integrations/ffl_integrations/payments/api.py:2906`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/payments/api.py:2961`</sub>
 
 ## `list_terminals`
 
@@ -295,7 +297,7 @@ originals refund across rows within per-original-card caps.
 | `return_invoice_name` | string | yes | — | The POS RETURN invoice. |
 | `reason` | string \| null | no | `None` | Optional audit reason. |
 
-**Returns:** {ok: True, refund_reference, amount, original}; {"skip": True} when no card processor is switched on and configured, or the original never took gateway money.
+**Returns:** {ok: True, refund_reference, amount, original}; {"skip": True} when no card processor is switched on and configured, the original never took gateway money, or a manager confirmed the refund in the portal.
 
 **Raises:** ValidationError: When the processor that charged the ORIGINAL on the terminal is switched off / unconfigured and no manager has confirmed the portal refund yet (confirm_out_of_band_refund is the exit — ops are also emailed). Also: firearm returns (bound-book reversal is a separate project), a repeat refund of an already-refunded return, or a refund whose sibling returns' booked money exceeds their documented card entitlement.
 
@@ -338,7 +340,7 @@ mirroring manager_override_4473's audit posture.
 
 **Permissions:** Manager gate (roles per the derived Auth line) + required reason — the reason must record what was verified in the processor's portal.
 
-<sub>`apps/ffl_integrations/ffl_integrations/payments/api.py:2510`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/payments/api.py:2512`</sub>
 
 ## `void_pos_invoice`
 

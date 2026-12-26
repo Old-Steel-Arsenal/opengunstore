@@ -246,7 +246,7 @@ the rest is refunded with the next return.
 
 **Returns:** {"pos_invoice", "already": bool, "amount": what this return pays back}.
 
-<sub>`apps/ffl_core/ffl_core/gunsmith.py:690`</sub>
+<sub>`apps/ffl_core/ffl_core/gunsmith.py:688`</sub>
 
 ## `register_work_orders`
 

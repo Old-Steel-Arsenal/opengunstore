@@ -42,7 +42,7 @@ way it was paid. The register checks the returns out.
 
 **Returns:** {"cancelled": True, "refunds": [{"pos_invoice", "amount"}]}.
 
-<sub>`apps/ffl_core/ffl_core/preorder.py:827`</sub>
+<sub>`apps/ffl_core/ffl_core/preorder.py:810`</sub>
 
 ## `create_preorder`
 
@@ -80,7 +80,7 @@ pay back (``blocked``).
 
 **Returns:** [{"source": "preorder", "sales_order", "customer", "customer_name", "posting_date", "grand_total", "held", "outstanding_amount", "paid", "cancelled", "handed_over", "ready", "eta", "items": [{"row", "item_code", "item_name", "qty", "serial", "reserved", "kind", "ready"}], "drafts": {"payment", "pickup", "refunds": [...]}, "stage", "blocked_reason", "age_days", "overdue"}].
 
-<sub>`apps/ffl_core/ffl_core/preorder.py:900`</sub>
+<sub>`apps/ffl_core/ffl_core/preorder.py:883`</sub>
 
 ## `open_payment`
 
@@ -155,7 +155,7 @@ for less than was paid — the open ones, or new ones for every payment not retu
 
 **Returns:** {"refunds": [{"pos_invoice", "amount"}]}.
 
-<sub>`apps/ffl_core/ffl_core/preorder.py:859`</sub>
+<sub>`apps/ffl_core/ffl_core/preorder.py:842`</sub>
 
 ## `serial_choices`
 
