@@ -76,6 +76,27 @@ class Planning(unittest.TestCase):
 		self.assertEqual(groups, [["only"]])
 
 
+class History(unittest.TestCase):
+	def test_own_measurements_win_and_the_committed_ones_fill_the_gaps(self):
+		"""A CI cache can be evicted, or hold one shard's modules only: the split must not fall back to test counts."""
+		from unittest import mock
+		with tempfile.TemporaryDirectory() as tmp:
+			base, own = Path(tmp, "base.json"), Path(tmp, "own.json")
+			base.write_text('{"a": 100, "b": 5}')
+			own.write_text('{"a": 40}')
+			with mock.patch.object(pt, "BASE_TIMINGS", base):
+				self.assertEqual(pt.history(str(own)), {"a": 40, "b": 5})
+				self.assertEqual(pt.history(str(Path(tmp, "evicted.json"))), {"a": 100, "b": 5})
+				self.assertEqual(pt.history(""), {"a": 100, "b": 5})
+
+	def test_the_committed_history_covers_nearly_every_module(self):
+		"""Refresh scripts/ci/test_timings.json from the "module seconds" of a full run when this fails."""
+		apps = Path(__file__).resolve().parents[2] / "apps"
+		modules = pt.discover(apps, ["ffl_core", "ffl_integrations", "ffl_woo_sync"])
+		known = pt.read_json(pt.BASE_TIMINGS, {})
+		self.assertGreater(len([m for m in modules if m in known]) / len(modules), 0.8)
+
+
 class Shards(unittest.TestCase):
 	"""`parallel_tests.py plan`: the shards a CI run splits the suite into."""
 
