@@ -165,6 +165,9 @@ def list_pending_gb_orders() -> list[dict]:
 	names = frappe.get_all(
 		ORDER_DOCTYPE,
 		filters={"order_status": ("in", ("Pending Fulfillment", "Transferred"))},
+		# What _pending_row would drop, left out before it costs a document load.
+		or_filters=[["order_status", "=", "Pending Fulfillment"],
+			["tracking_pushed_at", "is", "not set"], ["payment_mode_used", "is", "not set"]],
 		pluck="name", order_by="creation asc")
 	ss_enabled = _shipstation_enabled()
 	limit_days = overdue_limit_days()
