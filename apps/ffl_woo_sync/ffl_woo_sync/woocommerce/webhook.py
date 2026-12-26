@@ -11,9 +11,10 @@ WooCommerce sends:
   Header X-WC-Webhook-Topic:     "order.created" | "order.updated" | …
   Body: WooCommerce Order object (JSON)
 
-WC retries non-2xx up to ~5 times over 5 days and disables webhooks after
-repeated failures — we ALWAYS return 200 after HMAC passes (even on handler
-errors, after logging) to prevent retry storms / auto-disable.
+WC never sends a failed delivery again, and disables a webhook after repeated
+failures — we ALWAYS return 200 after HMAC passes (even on handler errors, after
+logging). An event that loses a row race is retried here (run_handler); one lost
+for good is found by the daily order audit (order_audit._audit_site).
 
 Loop guard: frappe.flags.woo_sync_inbound is set to True for the entire
 handler body so T10's doc_events don't echo stock changes back to WooCommerce.
@@ -3353,6 +3354,28 @@ _HANDLERS: dict[str, Any] = {
 # Webhook entry point
 # ---------------------------------------------------------------------------
 
+# Tries for an event that loses a database row to another writer.
+_ROW_RACE_ATTEMPTS = 3
+
+
+def run_handler(handler, body: dict, site: str) -> None:
+	"""Run *handler* on *body* for *site* and commit. One that loses a row to another writer (Dispose, a
+	job, a second webhook) is run again from a full rollback, which gives it a fresh snapshot; a lock wait
+	is tried once more only, since each can take most of a minute. The last failure is raised."""
+	attempt = 1
+	while True:
+		try:
+			with woo_site(site):
+				handler(body)
+				frappe.db.commit()
+			return
+		except (frappe.QueryDeadlockError, frappe.QueryTimeoutError, frappe.TimestampMismatchError) as exc:
+			if attempt >= (2 if isinstance(exc, frappe.QueryTimeoutError) else _ROW_RACE_ATTEMPTS):
+				raise
+			frappe.db.rollback()
+			attempt += 1
+
+
 @frappe.whitelist(allow_guest=True, methods=["POST"])
 def woo_event() -> dict:
 	"""Single WooCommerce webhook entry point (guest, HMAC-verified).
@@ -3433,9 +3456,7 @@ def woo_event() -> dict:
 	# Inbound loop guard + originating site for the entire handler body, set and
 	# restored by the shared context manager (see :func:`woo_site`).
 	try:
-		with woo_site(site):
-			handler(body)
-			frappe.db.commit()
+		run_handler(handler, body, site)
 	except Exception as exc:
 		frappe.db.rollback()
 		_log_error(
