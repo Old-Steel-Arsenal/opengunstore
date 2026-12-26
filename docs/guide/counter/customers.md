@@ -75,7 +75,9 @@ Each alert records who added it and when. The **Identification** tab holds the *
 
 ### Customer status
 
-A new customer is **Active**. A manager sets **Customer Status** to **Banned** for someone the store will not serve; a reason is required. **Banned** shows in red on the customer list and at the top of the record, and stops a sale at the register and on Create Order until a manager overrides it for 30 minutes. A Banned member gets no member prices or free visits, during an override too. Their membership stays as it is, and the benefits come back when the ban is lifted.
+A new customer is **Active**. A manager sets **Customer Status** to **Banned** for someone the store will not serve; a reason is required. **Banned** shows in red on the customer list and at the top of the record, and stops a sale at the register and on Create Order until a manager overrides it for 30 minutes.
+
+A Banned member gets no member prices or free visits, during an override too. Their membership stays as it is, and the benefits come back when the ban is lifted.
 
 For someone who no longer shops here, tick **Disabled** on the **Settings** tab instead. A disabled customer cannot be put on any new sale; untick it if they come back.
 

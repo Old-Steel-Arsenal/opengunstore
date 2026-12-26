@@ -93,7 +93,7 @@ Marked before the guns are booked out, it closes the shipping only. The bound bo
 
 ## Hand a gun over at the counter (Pickup)
 
-For an order the buyer collects here with a gun on it: a web order placed to your own license, or a counter order built with **Pickup in store**. These cannot be disposed, because a transfer to yourself would record an exit that never happened.
+For an order the buyer collects here with a gun on it: a web or GunBroker order placed to your own license, or a counter order built with **Pickup in store**. These cannot be disposed, because a transfer to yourself would record an exit that never happened.
 
 1. Click **Pickup** on the card. A draft register ticket opens for the gun.
 2. Run the [Form 4473](../compliance/4473.md) on that ticket.
@@ -101,7 +101,7 @@ For an order the buyer collects here with a gun on it: a web order placed to you
 
 The button then reads **Open counter order** and returns you to the same draft. A counter pickup's ticket usually opens by itself when the gun is received during an open register shift. See [Hand over a gun on a pickup ticket](../counter/sell-a-gun.md#hand-over-a-gun-on-a-pickup-ticket).
 
-While the ticket cannot open yet, Pickup stays greyed with the reason, for example "The goods ordered to the store have not arrived yet." A web order with no regulated gun finishes on the spot.
+While the ticket cannot open yet, Pickup stays greyed with the reason, for example "The goods ordered to the store have not arrived yet." A web or GunBroker order with no regulated gun finishes on the spot.
 
 ## Place the distributor order
 
