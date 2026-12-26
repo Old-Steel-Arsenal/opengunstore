@@ -43,7 +43,7 @@ For a member in a term, choose in **Ends**:
 
 For a membership without a term, tick **End it today** to stop now. Leave it empty to let the paid time run out.
 
-When a renewal was not paid, the paid time is already over. The membership then ends today, and the box asks only for a reason. A member who is still in a term can also end at the term end.
+When a renewal was not paid, the paid time is already over. The membership then ends today, and the box asks only for a reason. A **Past Due** member in a term can also end at the term end.
 
 ## Give money back
 
