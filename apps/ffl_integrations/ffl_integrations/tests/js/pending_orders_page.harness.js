@@ -72,8 +72,10 @@ const frappe = {
 	ui: {
 		make_app_page: (opts) => ({
 			body: new FakeNode(), wrapper: opts.parent,
-			set_primary_action: () => {},
+			set_secondary_action: () => {},
 		}),
+		badge: { html: ({ label, theme }) => `<span class="es-badge" data-theme="${theme}">${label}</span>` },
+		TabButtons: class { constructor() { this.$el = new FakeNode(); } },
 		Dialog: class {
 			constructor(opts) {
 				this.opts = opts;
@@ -172,7 +174,8 @@ const GB = 'ffl_integrations.gunbroker.fulfillment.list_pending_gb_orders';
 // -------------------------------------------------------------------- driver
 const source = fs.readFileSync(process.argv[2], 'utf8');
 const flt = (v) => Number(v || 0);
-const sandbox = { frappe, $, __, format_currency, flt, window: {}, console };
+const ffl = { count: (n, one, many) => `${n} ${Number(n) === 1 ? one : many}` };
+const sandbox = { frappe, $, __, format_currency, flt, ffl, window: {}, console };
 sandbox.window.ffl = null;
 vm.createContext(sandbox);
 vm.runInContext(source, sandbox, { filename: 'pending_dispositions.js' });
@@ -347,7 +350,7 @@ check('an all-antique GunBroker card badges no FFL and ships to the buyer', () =
 	app._confirmDispose(antique);
 	const html = JSON.stringify(dialogs[dialogs.length - 1].opts);
 	assert(/the buyer directly/.test(html), 'dispose dialog still says Ship to FFL on an antique order');
-	assert(!/pushes to FastBound/.test(html), 'dispose dialog promises a FastBound push for an antique');
+	assert(!/bound book and FastBound/.test(html), 'dispose dialog promises a FastBound push for an antique');
 	assert(/No bound-book entry/.test(html), 'dispose dialog does not say the antique skips the bound book');
 });
 
@@ -367,8 +370,8 @@ check('an item-level GunBroker order lists quantities where the serials would be
 	app._confirmDispose(ammo);
 	const html = JSON.stringify(dialogs[dialogs.length - 1].opts);
 	assert(/AMMO-9MM-115/.test(html), 'dispose dialog does not name the item sold');
-	assert(/Item\(s\)/.test(html), 'dispose dialog still calls them Serial(s)');
-	assert(!/pushes to FastBound/.test(html), 'dispose dialog promises a FastBound push for ammunition');
+	assert(/Items:/.test(html), 'dispose dialog still calls them Serial(s)');
+	assert(!/bound book and FastBound/.test(html), 'dispose dialog promises a FastBound push for ammunition');
 	assert(!/undefined/.test(html), 'dispose dialog rendered "undefined"');
 });
 
@@ -379,14 +382,14 @@ check('a regulated GunBroker card still badges its FFL and names the dealer', ()
 	dialogs.length = 0;
 	app._confirmDispose(gbRow);
 	const html = JSON.stringify(dialogs[dialogs.length - 1].opts);
-	assert(/Ship to FFL/.test(html) && /pushes to FastBound/.test(html),
+	assert(/Ship to FFL/.test(html) && /bound book and FastBound/.test(html),
 		'regulated dispose dialog changed');
 });
 
 check('a GunBroker card shows the GunBroker status, not a WC status', () => {
 	const { cards } = render({ gb: [gbRow] });
-	assert(/GB<\/span>|GB: /.test(cards[0]), 'GunBroker status badge missing');
-	assert(!/WC: /.test(cards[0]), 'WooCommerce badge on a GunBroker row');
+	assert(/GunBroker: /.test(cards[0]), 'GunBroker status badge missing');
+	assert(!/WooCommerce: /.test(cards[0]), 'WooCommerce badge on a GunBroker row');
 });
 
 check('the counter card is byte-for-byte what it was (regression)', () => {
@@ -579,7 +582,7 @@ check('an undisposed order is marked shipped but told the bound book is untouche
 	app._confirmShip(shipRow);
 	const d = dialogs[dialogs.length - 1];
 	const html = JSON.stringify(d.opts.fields[0].options);
-	assert(/SHIPPING half/.test(html), `dialog does not warn: ${html.slice(0, 600)}`);
+	assert(/does not write the bound book/.test(html), `dialog does not warn: ${html.slice(0, 600)}`);
 	assert(!d.get_secondary_btn().props || d.get_secondary_btn().props.disabled !== true,
 		'Mark Shipped disabled on an undisposed row — that gate is gone');
 });
