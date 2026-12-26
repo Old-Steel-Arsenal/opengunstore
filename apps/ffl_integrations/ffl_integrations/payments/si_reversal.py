@@ -24,6 +24,9 @@ customer's credit, unapplied on the charge's Payment Entry. A void or a Collect 
 credit back first and never puts it on the invoice. On a cancelled invoice all of it is such credit
 until it goes back: to the card from here, or another way (:func:`take_refund_from_cards`).
 
+A charge whose booking failed has nothing in the books (:func:`_booked`): a void or a Collect again
+books nothing, since the invoice never stopped owing it. A Return books the charge first.
+
 The charge row is locked BEFORE the processor is asked (``reversal_lock``, committed): if the
 answer never comes back — or the request dies after money moved — the row stays locked and nothing
 can move money on it until a manager checks the processor's portal and resolves it
@@ -61,7 +64,17 @@ def _row(terminal_payment: str):
 	row = frappe.db.get_value(api.TERMINAL_PAYMENT, terminal_payment,
 		["name", "sales_invoice", "amount", "status", "unique_reference", "approval_code", "card_summary",
 			"payment_entry", "processor", "refunded_amount", "reversal_lock"], as_dict=True, for_update=True)
-	return row, frappe.get_doc("Sales Invoice", si_name)
+	si = frappe.get_doc("Sales Invoice", si_name)
+	by_hand = not _booked(row) and api.entry_by_hand(row, si.customer)
+	if by_hand:
+		row.payment_entry = by_hand
+		frappe.db.set_value(api.TERMINAL_PAYMENT, row.name, "payment_entry", by_hand, update_modified=False)
+	return row, si
+
+
+def _booked(row) -> bool:
+	"""Whether the charge is in the books: a failed booking left no Payment Entry, a cancelled one is none."""
+	return bool(row.payment_entry) and frappe.db.get_value("Payment Entry", row.payment_entry, "docstatus") == 1
 
 
 def _left(row, si) -> float:
@@ -250,7 +263,10 @@ def _cancellable_payment(row) -> bool:
 
 
 def _book_void(row, si, reference: str, reason: str) -> dict:
-	if _cancellable_payment(row):
+	entry_type = entry = None
+	if not _booked(row):
+		pass                                 # nothing to take back: the invoice still owes it
+	elif _cancellable_payment(row):
 		pe = frappe.get_doc("Payment Entry", row.payment_entry)
 		pe.flags.ignore_permissions = True
 		pe.cancel()
@@ -260,8 +276,8 @@ def _book_void(row, si, reference: str, reason: str) -> dict:
 			_("Void of card charge {0} on {1}: {2}").format(row.unique_reference, si.name, reason))
 	frappe.db.set_value(api.TERMINAL_PAYMENT, row.name, {"status": VOIDED, "refunded_amount": flt(row.amount),
 		"reversal_entry_type": entry_type, "reversal_entry": entry, "reversal_lock": None}, update_modified=False)
-	_note(si, _("{0} Voided card charge {1} ({2}, {3}): {4}. Booked: {5} {6}.").format(MARKER,
-		row.unique_reference, row.card_summary or _("card"), _money(row.amount), reason, entry_type, entry))
+	_note(si, _("{0} Voided card charge {1} ({2}, {3}): {4}. Booked: {5}.").format(MARKER,
+		row.unique_reference, row.card_summary or _("card"), _money(row.amount), reason, _named(entry_type, entry)))
 	return {"entry_type": entry_type, "entry": entry}
 
 
@@ -296,8 +312,7 @@ def _refund_payment(si, cn_name: str, amount: float, account: str, reference: st
 
 
 def _book_refund(row, si, amount: float, refund_type: str, reference: str, reason: str) -> dict:
-	account = _clearing_account(row, si)
-	cn_name = None
+	cn_name = entry_type = entry = None
 	credit_notes = row.credit_notes
 	if refund_type == RETURN:
 		# The refund already left: a credit note for exactly what went back, the open one if it covers it.
@@ -309,8 +324,9 @@ def _book_refund(row, si, amount: float, refund_type: str, reference: str, reaso
 			_quietly(lambda: _muted(cn.submit))
 			cn_name = cn.name
 			credit_notes = "\n".join(filter(None, [credit_notes, cn_name]))
-		entry_type, entry = "Payment Entry", _refund_payment(si, cn_name, amount, account, reference, reason)
-	else:
+		entry_type, entry = "Payment Entry", _refund_payment(si, cn_name, amount, _clearing_account(row, si),
+			reference, reason)
+	elif _booked(row):
 		entry_type, entry = "Journal Entry", _back_on_invoice(row, si, amount, reference,
 			_("Card refund {0} on {1} (collect again): {2}").format(reference, si.name, reason))
 	refunded = flt(flt(row.refunded_amount) + amount, 2)
@@ -319,8 +335,12 @@ def _book_refund(row, si, amount: float, refund_type: str, reference: str, reaso
 		update_modified=False)
 	_note(si, _("{0} Refunded {1} of card charge {2} ({3}) — {4}: {5}. Gateway reference {6}. Booked: {7}{8}.").format(
 		MARKER, _money(amount), row.unique_reference, row.card_summary or _("card"), _(refund_type), reason,
-		reference or "—", f"{_('Credit Note')} {cn_name}, " if cn_name else "", f"{entry_type} {entry}"))
+		reference or "—", f"{_('Credit Note')} {cn_name}, " if cn_name else "", _named(entry_type, entry)))
 	return {"entry_type": entry_type, "entry": entry, "credit_note": cn_name}
+
+
+def _named(entry_type: str | None, entry: str | None) -> str:
+	return f"{entry_type} {entry}" if entry else _("nothing, because this charge was not in the books")
 
 
 def _credit_note(si, amount: float, reason: str):
@@ -428,7 +448,8 @@ def void_sales_invoice_charge(terminal_payment: str, reason: str) -> dict:
 	    reason: Why (kept on the invoice timeline and the booking).
 
 	Returns:
-	    {ok, status, entry_type, entry, outstanding}.
+	    {ok, status, entry_type, entry, outstanding}. entry_type and entry are None when the
+	    charge was never booked: the invoice still owed it.
 	"""
 	api._check_refund_perm()
 	reason = (reason or "").strip()
@@ -465,7 +486,8 @@ def refund_sales_invoice_charge(terminal_payment: str, amount, refund_type: str,
 	    reason: Why (kept on the invoice timeline and the bookings).
 
 	Returns:
-	    {ok, amount, gateway_reference, entry_type, entry, credit_note, outstanding}.
+	    {ok, amount, gateway_reference, entry_type, entry, credit_note, outstanding}. entry_type and
+	    entry are None for a Collect again of a charge that was never booked.
 	"""
 	api._check_refund_perm()
 	reason = (reason or "").strip()
@@ -478,6 +500,11 @@ def refund_sales_invoice_charge(terminal_payment: str, amount, refund_type: str,
 		frappe.throw(_("Amount must be more than zero."))
 	row, si = _row(terminal_payment)
 	_check_live(row, si)
+	if refund_type == RETURN and not _booked(row):
+		# The credit note is paid out of the charge's entry. Booking commits, so lock and check again.
+		api._book_or_adopt(row)
+		row, si = _row(terminal_payment)
+		_check_live(row, si)
 	left = _left(row, si)
 	if amt > left + _EPS:
 		frappe.throw(_("Only {0} is left to refund on this charge.").format(_money(left)))

@@ -1008,7 +1008,8 @@ def cancel_pos_charge(invoice_name: str, instruction_id: str) -> dict:
 TERMINAL_PAYMENT = "Card Terminal Payment"
 _TP_FIELDS = ["name", "sales_invoice", "gunbroker_order", "amount", "status", "instruction_id",
     "unique_reference", "approval_code", "card_summary", "payment_entry", "processor",
-    "save_card", "save_reference", "save_usage", "saved_card", "card_reader", "payment_request"]
+    "save_card", "save_reference", "save_usage", "saved_card", "card_reader", "payment_request",
+    "refunded_amount"]
 
 
 def _terminal_payments(sales_invoice: str) -> list:
@@ -1283,13 +1284,18 @@ def _record_unbooked_charge(sales_invoice: str) -> dict | None:
     return {**_terminal_payment_result(row), "already": True}
 
 
+def entry_by_hand(row, customer: str) -> str | None:
+    """The entry the back office recorded for a capture whose booking failed (the failure alert asks for it):
+    that entry is this money."""
+    return row.unique_reference and frappe.db.get_value("Payment Entry", {"docstatus": 1,
+        "payment_type": "Receive", "party_type": "Customer", "party": customer,
+        "reference_no": row.unique_reference}, "name")
+
+
 def _book_or_adopt(row) -> None:
     si = frappe.db.get_value("Sales Invoice", row.sales_invoice, ["customer", "outstanding_amount"],
         as_dict=True)
-    # The failure alert asks the back office to record it by hand: that entry is this money.
-    by_hand = row.unique_reference and frappe.db.get_value("Payment Entry", {"docstatus": 1,
-        "payment_type": "Receive", "party_type": "Customer", "party": si.customer,
-        "reference_no": row.unique_reference}, "name")
+    by_hand = entry_by_hand(row, si.customer)
     if by_hand:
         if not frappe.db.exists("Payment Entry Reference", {"parent": by_hand,
                 "reference_doctype": "Sales Invoice", "reference_name": row.sales_invoice}):
@@ -1304,7 +1310,8 @@ def _book_or_adopt(row) -> None:
             "is not recorded. Ask the back office to check it.").format(reference or row.name,
             frappe.format_value(row.amount, {"fieldtype": "Currency"}), row.sales_invoice),
             title=_("Card already charged"))
-    _book_terminal_payment(row.name, row.sales_invoice, flt(row.amount), reference,
+    # Card refund may have given a part back already: only the rest is still the store's.
+    _book_terminal_payment(row.name, row.sales_invoice, flt(row.amount) - flt(row.refunded_amount), reference,
         processor_label=registry.label_for(row.processor or LEGACY_PROCESSOR))
 
 

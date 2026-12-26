@@ -332,6 +332,80 @@ class SalesInvoiceCardReversal(_CardOnFileBase):
 		self.assertAlmostEqual(self._outstanding(si), owed - 60, 2)
 		self.assertEqual(self._row(row).status, "REFUNDED")
 
+	# ---------------------------------------------------------------- a charge whose booking failed
+
+	def _unbooked(self, client, si=None):
+		"""An order whose card was charged while the booking failed → (invoice, charge row, amount)."""
+		cust = frappe.db.get_value("Sales Invoice", si, "customer") if si else self._customer()
+		if not si:
+			si, _owed = self._unpaid_order(cust, rate=100)
+		owed = self._outstanding(si)
+		client.charge_stored_credential.return_value = _payment(f"REF-{frappe.generate_hash(length=6)}", owed)
+		with patch("ffl_core.api.manual_order.record_payment", side_effect=RuntimeError("books closed")), \
+				patch("ffl_integrations.payments.api.notify_admins"), self.assertRaises(frappe.ValidationError):
+			saved_cards.charge_saved_card(si, self._card(cust))
+		row = frappe.db.get_value(api.TERMINAL_PAYMENT, {"sales_invoice": si, "status": "CHARGED"}, "name")
+		self.assertFalse(self._row(row).payment_entry)
+		self.assertAlmostEqual(self._outstanding(si), owed, 2)
+		return si, row, owed
+
+	def test_giving_back_a_charge_that_was_never_booked_books_nothing(self, cc):
+		client = cc.from_settings.return_value
+		client.reverse.return_value = {}
+		client.refund.return_value = {"refundReference": "RF-NB"}
+		for status, give_back, gateway in (
+				("VOIDED", lambda row, amt: rv.void_sales_invoice_charge(row, "wrong card"), client.reverse),
+				("REFUNDED", lambda row, amt: rv.refund_sales_invoice_charge(
+					row, amt, rv.COLLECT_AGAIN, "paying cash"), client.refund)):
+			with self.subTest(status=status):
+				si, row, owed = self._unbooked(client)
+				out = give_back(row, owed)
+				gateway.assert_called_once()
+				r = self._row(row)
+				self.assertEqual((r.status, flt(r.refunded_amount), r.reversal_lock), (status, owed, None))
+				self.assertEqual((out["entry_type"], out["entry"], r.reversal_entry), (None, None, None))
+				self.assertAlmostEqual(self._outstanding(si), owed, 2)
+				self.assertAlmostEqual(self._on_account(si), owed, 2)
+
+	def test_a_charge_whose_entry_was_cancelled_is_not_put_back_twice(self, cc):
+		client = cc.from_settings.return_value
+		client.reverse.return_value = {}
+		si, row, owed = self._charged(client)
+		frappe.get_doc("Payment Entry", self._row(row).payment_entry).cancel()
+		rv.void_sales_invoice_charge(row, "wrong card")
+		self.assertEqual(self._row(row).status, "VOIDED")
+		self.assertAlmostEqual(self._outstanding(si), owed, 2)
+
+	def test_a_charge_the_back_office_recorded_by_hand_is_taken_back(self, cc):
+		client = cc.from_settings.return_value
+		client.reverse.return_value = {}
+		si, row, owed = self._unbooked(client)
+		manual_order.record_payment(si, api.MODE_OF_PAYMENT_NAME, amount=owed,
+			transaction_number=frappe.db.get_value(api.TERMINAL_PAYMENT, row, "unique_reference"))
+		self.assertAlmostEqual(self._outstanding(si), 0, 2)
+		rv.void_sales_invoice_charge(row, "wrong card")
+		self.assertAlmostEqual(self._outstanding(si), owed, 2)
+		self.assertAlmostEqual(self._on_account(si), owed, 2)
+
+	def test_only_the_rest_of_an_unbooked_charge_is_booked_after_a_part_went_back(self, cc):
+		client = cc.from_settings.return_value
+		client.refund.return_value = {"refundReference": "RF-NB2"}
+		si, row, owed = self._unbooked(client)
+		rv.refund_sales_invoice_charge(row, 30, rv.COLLECT_AGAIN, "paying part in cash")
+		self.assertAlmostEqual(self._outstanding(si), owed, 2)
+		self.assertTrue(api._record_unbooked_charge(si)["already"])
+		self.assertAlmostEqual(self._outstanding(si), 30, 2)
+		self.assertAlmostEqual(self._on_account(si), 30, 2)
+
+	def test_a_return_books_the_charge_before_paying_the_credit_note_out_of_it(self, cc):
+		client = cc.from_settings.return_value
+		client.refund.return_value = {"refundReference": "RF-NB3"}
+		si, row, owed = self._unbooked(client, si=self._taxed_invoice(100))
+		out = rv.refund_sales_invoice_charge(row, owed, rv.RETURN, "returned")
+		self.assertTrue(self._row(row).payment_entry)
+		self.assertAlmostEqual(self._outstanding(out["credit_note"]), 0, 2)
+		self.assertAlmostEqual(self._on_account(si), 0, 2)
+
 	# ---------------------------------------------------------------- memberships
 
 	def test_membership_invoice_needs_the_membership_ended(self, cc):
