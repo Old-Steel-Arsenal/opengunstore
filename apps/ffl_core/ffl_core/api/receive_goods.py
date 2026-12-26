@@ -28,7 +28,7 @@ from typing import Any
 
 import frappe
 from frappe import _
-from frappe.utils import cint, flt, now_datetime
+from frappe.utils import cint, flt, formatdate, getdate, now_datetime, nowdate, nowtime
 
 from ffl_core import cash_drawer, serials as gun_serials, storage
 from ffl_core.api._helpers import coerce_payload
@@ -141,8 +141,8 @@ def create_receive(payload, before_push=None) -> dict:
 			"supplier": "ACME-FFL",
 			"source": "RSR",                       # required — internal procurement channel
 			"acquisition_type": "Purchase",        # optional — FastBound bound-book acquisition type
-			"posting_date": "2026-05-05",          # optional, defaults to today
-			"posting_time": "14:30:00",            # optional, defaults to now
+			"posting_date": "2026-05-05",          # optional: when the goods came in, defaults to today
+			"posting_time": "14:30:00",            # optional, read only with an earlier posting_date
 			"warehouse": "Main - GS",              # optional, defaults to company default
 			"notes": "...",                        # optional
 			"items": [
@@ -474,6 +474,8 @@ def _create_receive(payload, before_push=None, no_serial_guns=()) -> dict:
 		if sell_price > 0 and not is_transfer and not (is_fa and not meta.uniform_sell_price):
 			sku_price_writes[item_code] = sell_price
 
+		# A line worth nothing to the store: a custody gun, a confirmed-free one, a consignor's.
+		zero_line = is_custody or zero_confirmed or (is_consignment_receipt and not rate)
 		pr_items.append({
 			"item_code": item_code,
 			"qty": qty,
@@ -490,7 +492,7 @@ def _create_receive(payload, before_push=None, no_serial_guns=()) -> dict:
 			# valuation history (a supplier's gift of a model we have never
 			# bought — the headline case for this hatch) would otherwise be
 			# refused at pr.submit() with ERPNext's own valuation error.
-			"allow_zero_valuation_rate": 1 if (is_custody or zero_confirmed) else 0,
+			"allow_zero_valuation_rate": 1 if zero_line else 0,
 			# Setting rate=0 is NOT enough on its own: a zero rate is falsy, so
 			# ERPNext's set_missing_item_details helpfully refills it from the
 			# price list / last_purchase_rate — a transfer of a model the store
@@ -505,8 +507,7 @@ def _create_receive(payload, before_push=None, no_serial_guns=()) -> dict:
 			# without it ERPNext re-derives the row's rate from the price list /
 			# last purchase rate and the $0 the receiver confirmed silently
 			# becomes a real cost (caught in test: rate came back 500).
-			**({"is_free_item": 1, "price_list_rate": 0}
-				if (is_custody or zero_confirmed) else {}),
+			**({"is_free_item": 1, "price_list_rate": 0} if zero_line else {}),
 			# Per-line consignment commission % (meaningful only when
 			# acquisition_type=Consignment); create_acquisitions_for_firearm_lines
 			# stamps it onto each serial at intake (blank/0 → the store default).
@@ -552,6 +553,7 @@ def _create_receive(payload, before_push=None, no_serial_guns=()) -> dict:
 	# A slot that is taken, a disabled location or a slot for loose stock is refused
 	# NOW, before anything is written, with a message that says what to pick instead.
 	storage.validate_placements(placements, frappe.db.get_value("Warehouse", warehouse, "company"))
+	_refuse_goods_dated_before_a_count({r["item_code"] for r in pr_items}, warehouse, posting_date, posting_time)
 
 	# Persist confirmed firearm details onto each Item BEFORE the PR submits.
 	#
@@ -626,6 +628,8 @@ def _create_receive(payload, before_push=None, no_serial_guns=()) -> dict:
 		"ffl_seller_id_document": seller_id_document,
 		"posting_date": posting_date,
 		"posting_time": posting_time,
+		# Without this ERPNext books the receipt now, whatever its date.
+		"set_posting_time": 1 if getdate(posting_date) != getdate(nowdate()) else 0,
 		"set_warehouse": warehouse,
 		"items": pr_items,
 		"remarks": (payload.get("notes") or "").strip() or None,
@@ -846,7 +850,8 @@ def search_items(query: str, limit: int = 10) -> list[dict]:
 	Returns:
 	    Up to `limit` rows with the same shape as `lookup_item`'s
 	    successful response (minus the `found` flag), so the JS can hand a
-	    picked row directly to the pending-card builder.
+	    picked row directly to the pending-card builder. `last_rate` is 0 for an
+	    item never purchased; `lookup_item` also asks the distributor catalog.
 	"""
 	frappe.only_for(COUNTER_ROLES)
 	q = (query or "").strip()
@@ -911,8 +916,9 @@ def search_items(query: str, limit: int = 10) -> list[dict]:
 			# every used / antique gun, exactly the ones without a barcode).
 			"year_made": sane_year_made(r.get("year_made")),
 			"antique_locked": r["item_code"] in booked,
-			# Cost prefill: history → RSR dealer price → 0. Never standard_rate.
-			"last_rate": float(r.get("last_purchase_rate") or _rsr_dealer_price(r["item_code"]) or 0),
+			# The item's own last cost only: no distributor call here, this answers on every
+			# typing pause. lookup_item asks the catalog for the one item picked.
+			"last_rate": float(r.get("last_purchase_rate") or 0),
 			"stock_uom": r.get("stock_uom"),
 			"uniform_sell_price": bool(r.get("uniform_sell_price")),
 			"standard_rate": float(r.get("standard_rate") or 0),
@@ -1173,6 +1179,24 @@ def _rsr_dealer_price(item_code: str) -> float:
 	except ImportError:
 		return 0.0
 	return rsr_dealer_price(item_code)
+
+
+def _refuse_goods_dated_before_a_count(item_codes, warehouse: str, posting_date, posting_time) -> None:
+	"""A count or Adjust Quantity sets the balance, so goods dated before it never reach the quantity
+	on hand and their cost ends up in Stock Adjustment. A receipt for today is always booked after it."""
+	from erpnext.stock.utils import get_combine_datetime
+
+	if getdate(posting_date) >= getdate(nowdate()):
+		return
+	counted = frappe.get_all("Stock Ledger Entry", fields=["item_code", "posting_date"], order_by="posting_datetime desc",
+		limit=1, filters={"item_code": ("in", list(item_codes)), "warehouse": warehouse, "is_cancelled": 0,
+			"voucher_type": "Stock Reconciliation", "is_adjustment_entry": 0,
+			"posting_datetime": (">=", get_combine_datetime(posting_date, posting_time or nowtime()))})
+	if counted:
+		frappe.throw(_("{0} was counted or adjusted on {1}. Enter a later date, or today. If that count already "
+			"included these goods, correct the quantity after you receive them.").format(
+				frappe.utils.escape_html(counted[0].item_code), formatdate(counted[0].posting_date)),
+			title=_("Counted since then"))
 
 
 def _default_warehouse() -> str:

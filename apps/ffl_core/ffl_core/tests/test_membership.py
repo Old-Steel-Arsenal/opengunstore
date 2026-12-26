@@ -242,6 +242,25 @@ class SignUp(_Base):
 		# Asking again hands back the same unpaid invoice.
 		self.assertEqual(ms.invoice_membership(m)["sales_invoice"], si.name)
 
+	def test_dues_are_taxed_here_whatever_address_the_member_has(self):
+		"""The club is served in the store: an out-of-state Shipping address on file does not take
+		the sales tax off the dues."""
+		from ffl_core.compliance.interstate_tax import _default_template
+		from ffl_core.setup import tax
+
+		tax.ensure()   # the 0% out-of-state template
+		frappe.get_doc({"doctype": "Address", "address_title": self.customer, "address_type": "Shipping",
+			"address_line1": "1 Strip Blvd", "city": "Las Vegas", "state": "NV", "pincode": "89101",
+			"country": "United States", "is_shipping_address": 1,
+			"links": [{"link_doctype": "Customer", "link_name": self.customer}]}).insert(ignore_permissions=True)
+		# Service items may be exempt altogether: a plan billed on a taxed item shows the difference.
+		plan = _plan(fee=0, item=_item("TAXED", group="Products"))
+		_m, si_name = _sell(self.customer, plan.name)
+		si = frappe.get_doc("Sales Invoice", si_name)
+		self.assertEqual(si.taxes_and_charges, _default_template(COMPANY))
+		self.assertGreater(flt(si.total_taxes_and_charges), 0)
+		self.assertFalse(si.shipping_address_name)
+
 	def test_unpaid_stays_pending_paid_turns_active(self):
 		m, si = _sell(self.customer, self.plan.name)
 		_pay(si, amount=50)
@@ -419,6 +438,232 @@ class DeferredRevenue(_Base):
 		ret.insert(ignore_permissions=True)
 		self.assertEqual({r.enable_deferred_revenue for r in ret.items}, {0})
 		self.assertEqual({r.income_account for r in ret.items}, {self.income})
+
+
+class CreditedUnpaid(_Base):
+	"""A credit note on an unpaid membership invoice takes the sale back; it is not a payment."""
+
+	def setUp(self):
+		super().setUp()
+		frappe.db.savepoint("credited_unpaid_test")
+		self.addCleanup(frappe.db.rollback, save_point="credited_unpaid_test")
+		self.simple = _plan(fee=0, grace_enabled=1, grace_days=3)
+
+	def _credit(self, si, day="2026-11-20", rate=None, for_self=0):
+		from erpnext.accounts.doctype.sales_invoice.sales_invoice import make_sales_return
+
+		ret = make_sales_return(si)
+		ret.update({"set_posting_time": 1, "posting_date": day, "update_outstanding_for_self": for_self})
+		if rate:
+			ret.items[0].update({"rate": rate, "price_list_rate": rate})
+		ret.flags.ignore_permissions = True
+		ret.insert()
+		ret.submit()
+		return ret.name
+
+	def _reconcile(self, si):
+		doc = frappe.get_doc("Payment Reconciliation")
+		doc.update({"company": COMPANY, "party_type": "Customer", "party": self.customer,
+			"receivable_payable_account": frappe.db.get_value("Sales Invoice", si, "debit_to")})
+		doc.get_unreconciled_entries()
+		doc.allocate_entries(frappe._dict(invoices=[x.as_dict() for x in doc.invoices if x.invoice_number == si],
+			payments=[x.as_dict() for x in doc.payments]))
+		doc.reconcile()
+		self.assertAlmostEqual(flt(frappe.db.get_value("Sales Invoice", si, "outstanding_amount")), 0, places=2)
+
+	def _panel(self, m, day="2026-11-20"):
+		with patch("ffl_core.membership.nowdate", return_value=day):
+			return next(r for r in ms.get_memberships(self.customer)["memberships"] if r["name"] == m)
+
+	def test_a_credited_sign_up_is_cancelled_not_activated(self):
+		m, si = _sell(self.customer, self.simple.name)
+		note = self._credit(si)
+		self.assertEqual(self._panel(m)["status"], ms.CANCELLED)
+		doc = frappe.get_doc(ms.DOCTYPE, m)
+		self.assertEqual((doc.start_date, doc.invoices[0].status, doc.invoices[0].credit_note), (None, ms.CANCELLED, note))
+		self.assertIn(note, doc.cancel_reason)
+		self.assertFalse(ms.is_member(self.customer))
+		self.assertEqual({getdate(r.service_stop_date) for r in frappe.get_doc("Sales Invoice", si).items},
+			{date(2026, 11, 20)})
+		self.assertTrue(ms.start_membership(self.customer, self.simple.name)["name"])   # may sign up again
+
+	def test_a_sign_up_with_an_open_credit_note_can_be_dropped(self):
+		m, si = _sell(self.customer, self.simple.name)
+		note = self._credit(si, for_self=1)
+		self.assertEqual(self._panel(m)["status"], ms.PENDING)
+		with patch("ffl_core.membership.nowdate", return_value="2026-11-20"):
+			self.assertEqual(ms.discard_membership(m, "walked out")["status"], ms.CANCELLED)
+		self.assertEqual(frappe.db.get_value("Sales Invoice", si, "docstatus"), 1)
+		self.assertEqual(frappe.get_doc(ms.DOCTYPE, m).invoices[0].credit_note, note)
+
+	def test_a_credited_renewal_moves_no_period(self):
+		m, si = _sell(self.customer, self.simple.name)
+		_pay(si)
+		frappe.db.set_value(ms.DOCTYPE, m, {"status": ms.PAST_DUE, "grace_until": "2026-12-17"})
+		with patch("ffl_core.membership.nowdate", return_value="2026-12-16"):
+			renewal = ms.invoice_renewal(m)["sales_invoice"]
+		note = self._credit(renewal, day="2026-12-16", for_self=1)
+		self._reconcile(renewal)
+		with patch("ffl_core.receipts.send_sale_receipt") as receipt:
+			self.assertEqual(self._panel(m, "2026-12-16")["status"], ms.PAST_DUE)
+		receipt.assert_not_called()
+		doc = frappe.get_doc(ms.DOCTYPE, m)
+		self.assertEqual((getdate(doc.current_period_end), doc.invoices[1].status, doc.invoices[1].credit_note),
+			(date(2026, 12, 14), ms.CANCELLED, note))
+		with patch("ffl_core.membership.nowdate", return_value="2026-12-17"):
+			self.assertNotEqual(ms.invoice_renewal(m)["sales_invoice"], renewal)       # billed again, to be paid
+
+	def test_a_price_cut_on_a_paid_invoice_still_activates(self):
+		m, si = _sell(self.customer, self.simple.name)
+		self._credit(si, rate=5)
+		self.assertAlmostEqual(flt(frappe.db.get_value("Sales Invoice", si, "outstanding_amount")), 25, places=2)
+		_pay(si)
+		self.assertEqual(frappe.db.get_value(ms.DOCTYPE, m, "status"), ms.ACTIVE)
+
+
+class PaymentReversed(_Base):
+	"""A cancelled Payment Entry (a bounced check) takes back what that payment gave the membership."""
+
+	def setUp(self):
+		super().setUp()
+		frappe.db.savepoint("payment_reversed_test")
+		self.addCleanup(frappe.db.rollback, save_point="payment_reversed_test")
+		self.simple = _plan(fee=0)
+		self.grace = _plan(fee=0, grace_enabled=1, grace_days=5)
+
+	def _bounce(self, si, day):
+		pe = frappe.get_all("Payment Entry Reference", filters={"reference_name": si, "docstatus": 1}, pluck="parent")[-1]
+		with patch("ffl_core.membership.nowdate", return_value=day):
+			frappe.get_doc("Payment Entry", pe).cancel()
+
+	def _renew(self, m, day):
+		with patch("ffl_core.membership.nowdate", return_value=day):
+			si = ms.invoice_renewal(m)["sales_invoice"]
+		self._pay_on(si, day)
+		return si
+
+	def _pay_on(self, si, day):
+		with patch("ffl_core.membership.nowdate", return_value=day):
+			_pay(si)
+
+	def _doc(self, m):
+		return frappe.get_doc(ms.DOCTYPE, m)
+
+	def _period(self, m):
+		doc = self._doc(m)
+		return doc.status, getdate(doc.current_period_start), getdate(doc.current_period_end)
+
+	def test_the_first_payment_goes_back_to_pending(self):
+		plan = _plan(period=ms.YEARLY, price=650, fee=100, term_months=12)
+		m, si = _sell(self.customer, plan.name)
+		_pay(si)
+		self._bounce(si, "2026-11-20")
+		doc = self._doc(m)
+		self.assertEqual((doc.status, doc.start_date, doc.current_period_start, doc.current_period_end, doc.term_start,
+			doc.term_end, doc.invoices[0].status), (ms.PENDING, None, None, None, None, None, ms.UNPAID))
+		self.assertFalse(ms.is_member(self.customer))
+		row = next(r for r in ms.get_memberships(self.customer)["memberships"] if r["name"] == m)
+		self.assertEqual((row["unpaid_invoice"], row["outstanding"]), (si, 750))
+		self.assertEqual(ms.invoice_membership(m)["sales_invoice"], si)          # collected on the same invoice
+		self._pay_on(si, "2026-11-21")
+		self.assertEqual(self._period(m), (ms.ACTIVE, date(2026, 11, 15), date(2027, 11, 14)))
+		self.assertEqual(getdate(self._doc(m).term_end), date(2027, 11, 14))
+		self._bounce(si, "2026-11-22")
+		with patch("ffl_core.membership.nowdate", return_value="2026-11-22"):
+			ms.discard_membership(m, "never paid")
+		self.assertEqual(frappe.db.get_value("Sales Invoice", si, "docstatus"), 2)
+
+	def test_a_part_payment_that_goes_back_counts_too(self):
+		m, si = _sell(self.customer, self.simple.name)
+		_pay(si, amount=10)
+		_pay(si)
+		self._bounce(si, "2026-11-20")
+		self.assertEqual(self._doc(m).status, ms.PENDING)
+
+	def test_a_renewal_goes_back_to_the_last_paid_period(self):
+		for plan, status in ((self.grace, ms.PAST_DUE), (self.simple, ms.SUSPENDED)):
+			self.customer = _customer().name
+			m, si = _sell(self.customer, plan.name)
+			_pay(si)
+			renewal = self._renew(m, "2026-12-15")
+			self.assertEqual(self._period(m), (ms.ACTIVE, date(2026, 12, 15), date(2027, 1, 14)))
+			self._bounce(renewal, "2026-12-18")
+			self.assertEqual(self._period(m), (status, date(2026, 11, 15), date(2026, 12, 14)))
+			self.assertIn(renewal, self._doc(m).last_charge_status)
+			with patch("ffl_core.membership.nowdate", return_value="2026-12-18"):
+				self.assertEqual(ms.is_member(self.customer), status == ms.PAST_DUE)
+				self.assertIn(m, [r["membership"] for r in ms.needs_attention()["rows"]])
+			# Taking the payment again collects the same invoice and gives the same period.
+			self.assertEqual(self._renew(m, "2026-12-20"), renewal)
+			self.assertEqual(self._period(m), (ms.ACTIVE, date(2026, 12, 15), date(2027, 1, 14)))
+
+	def test_grace_already_over_suspends(self):
+		m, si = _sell(self.customer, self.grace.name)
+		_pay(si)
+		renewal = self._renew(m, "2026-12-15")
+		self._bounce(renewal, "2027-01-05")
+		self.assertEqual(self._period(m), (ms.SUSPENDED, date(2026, 11, 15), date(2026, 12, 14)))
+		self.assertNotEqual(self._renew(m, "2027-02-10"), renewal)       # its period is over: a new one from today
+
+	def test_a_bounced_renewal_paid_after_its_period_starts_nothing(self):
+		m, si = _sell(self.customer, self.grace.name)
+		_pay(si)
+		renewal = self._renew(m, "2026-12-15")
+		self._bounce(renewal, "2027-01-05")
+		self._pay_on(renewal, "2027-03-20")
+		self.assertEqual(self._period(m), (ms.SUSPENDED, date(2026, 12, 15), date(2027, 1, 14)))
+		self.assertEqual([r.status for r in self._doc(m).invoices], [ms.PAID, ms.PAID])
+		self.assertIn(renewal, self._doc(m).last_charge_status)
+		self.assertFalse(ms.is_member(self.customer))
+		self.assertNotEqual(self._renew(m, "2027-03-20"), renewal)
+		self.assertEqual(self._period(m), (ms.ACTIVE, date(2027, 3, 20), date(2027, 4, 19)))
+
+	def test_a_bounced_sign_up_paid_after_its_period_starts_nothing(self):
+		plan = _plan(fee=100)
+		m, si = _sell(self.customer, plan.name)
+		_pay(si)
+		self._bounce(si, "2026-11-20")
+		self._pay_on(si, "2027-01-10")
+		self.assertEqual(self._period(m), (ms.SUSPENDED, date(2026, 11, 15), date(2026, 12, 14)))
+		self.assertFalse(ms.is_member(self.customer))
+		renewal = self._renew(m, "2027-01-10")
+		self.assertEqual(flt(frappe.db.get_value("Sales Invoice", renewal, "grand_total")), 30)   # no second sign-up fee
+		self.assertEqual(self._period(m), (ms.ACTIVE, date(2027, 1, 10), date(2027, 2, 9)))
+
+	def test_a_rejoin_that_goes_back_restores_the_start_date(self):
+		m, si = _sell(self.customer, self.simple.name)
+		_pay(si)
+		self._renew(m, "2026-12-15")
+		frappe.db.set_value(ms.DOCTYPE, m, "status", ms.SUSPENDED)
+		rejoin = self._renew(m, "2027-03-20")
+		self.assertEqual(getdate(self._doc(m).start_date), date(2027, 3, 20))
+		self._bounce(rejoin, "2027-03-25")
+		self.assertEqual(self._period(m), (ms.SUSPENDED, date(2026, 12, 15), date(2027, 1, 14)))
+		self.assertEqual(getdate(self._doc(m).start_date), date(2026, 11, 15))
+
+	def test_an_earlier_period_leaves_the_membership_running(self):
+		m, si = _sell(self.customer, self.simple.name)
+		_pay(si)
+		self._renew(m, "2026-12-15")
+		self._bounce(si, "2026-12-20")
+		self.assertEqual(self._period(m), (ms.ACTIVE, date(2026, 12, 15), date(2027, 1, 14)))
+		self.assertEqual([r.status for r in self._doc(m).invoices], [ms.UNPAID, ms.PAID])
+		with patch("ffl_core.membership.nowdate", return_value="2026-12-21"):
+			ms.cancel_membership(m, "not renewing")
+		self.assertEqual(frappe.db.get_value("Sales Invoice", si, "docstatus"), 1)   # that month was used: still owed
+		_pay(si)
+		self.assertEqual(self._period(m), (ms.ACTIVE, date(2026, 12, 15), date(2027, 1, 14)))
+
+	def test_a_failure_never_blocks_the_cancel(self):
+		m, si = _sell(self.customer, self.simple.name)
+		_pay(si)
+		with patch("ffl_core.membership._take_back", side_effect=RuntimeError("boom"), create=True):
+			self._bounce(si, "2026-11-20")
+		self.assertAlmostEqual(flt(frappe.db.get_value("Sales Invoice", si, "outstanding_amount")), 30, places=2)
+		self.assertEqual(self._doc(m).status, ms.ACTIVE)
+		log = {"method": f"Membership {m} not updated on a cancelled payment"}
+		self.assertTrue(frappe.db.exists("Error Log", log))
+		frappe.db.delete("Error Log", log)                        # MyISAM: not rolled back
 
 
 class Cancel(_Base):
@@ -628,6 +873,15 @@ class PlanFees(_Base):
 		out = ms.page_overview()
 		row = next(p for p in out["plans"] if p.name == plan.name)
 		self.assertEqual(row.fees, [{"label": "Period fee", "amount": 5, "charge": ms.EVERY_PERIOD}])
+
+	def test_a_new_plan_price_leaves_one_customers_price_alone(self):
+		theirs = frappe.get_doc({"doctype": "Item Price", "item_code": self.plan.item, "customer": self.customer,
+			"price_list": "Standard Selling", "price_list_rate": 20}).insert(ignore_permissions=True).name
+		self.plan.price = 35
+		ms.sync_plan_item(self.plan)
+		self.assertEqual(sorted(frappe.get_all("Item Price", filters={"item_code": self.plan.item},
+			fields=["customer", "price_list_rate"], as_list=True), key=str), [(self.customer, 20), (None, 35)])
+		frappe.delete_doc("Item Price", theirs, ignore_permissions=True)
 
 	def test_the_registration_fee_moves_to_a_sign_up_row_and_bills_the_same(self):
 		from ffl_core.patches.membership_registration_fee_to_fees import move

@@ -607,11 +607,7 @@ def _enqueue_recategorize(site, under=None):
 	a Settings-button Apply)."""
 	scope = "all" if under is None else hashlib.sha1(
 		",".join(sorted(set(under))).encode()).hexdigest()[:12]
-	from ffl_core.catalog_tree import legacy_job_queued
-
 	job_id = f"catalog_category_recategorize:{site}:{scope}"
-	if legacy_job_queued(job_id):
-		return
 	frappe.enqueue("ffl_woo_sync.woocommerce.categories.recategorize_site", queue="long",
 		timeout=3600, job_id=job_id, deduplicate=True, site=site, under=under, now=frappe.flags.in_test)
 

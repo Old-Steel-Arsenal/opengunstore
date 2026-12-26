@@ -417,6 +417,20 @@ class TheCardOffersGuns(_AssignCase):
 		self.assertEqual(cards[first.name]["assign_units"][0]["suggested"], guns[0])
 		self.assertEqual(cards[second.name]["assign_units"][0]["suggested"], guns[1])
 
+	def test_an_order_the_buyer_has_tracking_for_is_not_even_loaded(self):
+		"""Transferred is the last status, so every order ever sold has it."""
+		stamp = {"order_status": "Transferred", "payment_mode_used": "GunBroker Check",
+			"tracking_pushed_at": frappe.utils.now_datetime()}
+		done, unsent, unpaid, pending = (self.order_of(qty=1) for _ in range(4))
+		for order, values in ((done, stamp), (unsent, {**stamp, "tracking_pushed_at": None}),
+				(unpaid, {**stamp, "payment_mode_used": ""}),
+				(pending, {**stamp, "order_status": "Pending Fulfillment"})):
+			frappe.db.set_value("GunBroker Order", order.name, values)
+		with patch.object(fulfillment, "_pending_row", wraps=fulfillment._pending_row) as built:
+			listed = [r["gunbroker_order"] for r in fulfillment.list_pending_gb_orders()]
+		self.assertEqual(listed, [unsent.name, unpaid.name, pending.name])
+		self.assertEqual([c.args[0].name for c in built.call_args_list], listed)
+
 	def test_more_units_than_guns_leaves_the_rest_with_no_suggestion(self):
 		gun = self.stock("GBM-P20")
 		order = self.order_of(qty=2)

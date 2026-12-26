@@ -310,7 +310,7 @@
  },
  {
   "default": "0",
-  "description": "Set when a GunBroker exit (not a person) delisted this gun; a GunBroker release relists only these.",
+  "description": "Set when the POS, not a person, took this gun off the website. Only these go back up by themselves.",
   "docstatus": 0,
   "doctype": "Custom Field",
   "dt": "Serial No",

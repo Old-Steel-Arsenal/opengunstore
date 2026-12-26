@@ -70,5 +70,33 @@ ensure osa_ai -
 ensure osa_ai osa_ai
 [ "$rc" = 1 ] && grep -q '!! still not loaded after the replay: osa_ai' "$T/out" && ok "still missing: the deploy fails" || bad "rc=$rc out=$(cat "$T/out")"
 
+echo "== the replay waits for every process it restarts, and stops the deploy when one never comes back"
+{ fn wait_for_replay; fn reload_extensions; } > "$T/reload.sh"
+cat > "$T/up_marks.sh" <<'SH'
+#!/usr/bin/env bash
+# each service's replay marker is $T/marks/<service>: gone with rm, back after a restart (not for $FAKE_STUCK)
+echo "$*" >> "$FAKE_LOG"
+case "$*" in
+	*ext-reload.sh*) [ -z "${FAKE_RELOAD_FAILS-}" ] ;;
+	"exec -T "*" rm -f "*) rm -f "$FAKE_MARKS/$3" ;;
+	"exec -T "*" test -f "*) test -f "$FAKE_MARKS/$3" ;;
+	restart*) for s; do case "$s" in restart|-t|60|"${FAKE_STUCK-}") ;; *) : > "$FAKE_MARKS/$s" ;; esac; done ;;
+esac
+SH
+chmod +x "$T/up_marks.sh"
+reload() {
+	rm -rf "$T/marks"; mkdir "$T/marks"; touch "$T"/marks/{backend,queue-short,queue-long,scheduler,frontend}; : > "$T/log"; rc=0
+	FAKE_LOG="$T/log" FAKE_MARKS="$T/marks" UP="$T/up_marks.sh" SITE=pos.example.com MARK=/home/frappe/frappe-bench/.ext-replay.done \
+		bash -c 'set -euo pipefail; sleep() { :; }; source "$0"; reload_extensions' "$T/reload.sh" > "$T/out" 2>&1 || rc=$?
+}
+line_of() { { grep -n -m1 -- "$1" "$T/log" || true; } | cut -d: -f1; }
+reload
+[ "$rc" = 0 ] && ! grep -q '^restart backend' "$T/log" && [ -n "$(line_of 'clear-cache')" ] && ok "reloaded in place" || bad "rc=$rc $(cat "$T/log")"
+FAKE_RELOAD_FAILS=1 reload
+restart="$(line_of '^restart backend')"; waited="$(line_of '^exec -T backend test -f ')"; cleared="$(line_of 'clear-cache')"
+[ "$rc" = 0 ] && [ -n "$waited" ] && [ "$restart" -lt "$waited" ] && [ "$waited" -lt "$cleared" ] && ok "backend restarted instead: its replay is awaited before bench runs in it" || bad "rc=$rc restart=$restart waited=$waited clear-cache=$cleared"
+FAKE_STUCK=queue-long reload
+[ "$rc" = 1 ] && grep -q '!! queue-long never finished its extension replay' "$T/out" && [ -z "$(line_of 'clear-cache')" ] && ok "queue-long never finishes: named, and the deploy fails" || bad "rc=$rc $(cat "$T/out")"
+
 echo "test_extensions_loaded: $pass passed, $fail failed"
 [ "$fail" = 0 ]

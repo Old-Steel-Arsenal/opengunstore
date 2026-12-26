@@ -195,8 +195,12 @@ class LipseysClient:
 		if not (c.email and c.password):
 			raise LipseysConfigError(
 				f"Lipseys Settings: the {self.label} login (email and password) is not filled in.")
-		data = self._send(EP_LOGIN, {"Email": c.email, "Password": Secret(c.password)},
-			with_token=False)
+		try:
+			data = self._send(EP_LOGIN, {"Email": c.email, "Password": Secret(c.password)},
+				with_token=False)
+		except LipseysError as exc:
+			exc.maybe_sent = False  # signing in places nothing
+			raise
 		contact = data.get("econtact") or {}
 		token = str(data.get("token") or "").strip()
 		if not token or contact.get("authorized") is False or contact.get("success") is False:

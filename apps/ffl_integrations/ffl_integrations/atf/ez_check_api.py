@@ -5,7 +5,9 @@ import frappe
 from frappe import _
 from frappe.utils import now_datetime
 
+from ffl_core.compliance.ffl_number import is_cr_license
 from ffl_core.roles import STOCK_ROLES
+from ffl_core.utils import commit
 
 from ffl_integrations.atf import ez_check
 
@@ -18,28 +20,32 @@ def _verify_party_ffl(doctype: str, name: str) -> dict:
 
 	try:
 		result = ez_check.verify(doc.ffl_number, force_live=True)
-		new_status = result.status if result.found else "Failed"
+		outage = result.outage
 	except ez_check.EZCheckUnavailable as exc:
-		new_status = "Failed"
-		result = ez_check.EZCheckResult(
-			ffl_number=doc.ffl_number, found=False, status="Failed",
-			raw={"error": str(exc)},
-		)
+		outage = str(exc)
+	if outage:
+		# Nobody answered: no verdict, and the record keeps what it says of the licence.
+		result = ez_check.EZCheckResult(ffl_number=doc.ffl_number, found=False, status="Failed")
+	new_status = result.status if result.found else "Failed"
+	expiry = result.expiry_date or doc.get("ffl_expiry_date")
+	if not (outage or result.found or is_cr_license(doc.ffl_number)):
+		expiry = None  # the ATF no longer lists it: verify() voids the library's date too
 
 	frappe.db.set_value(doctype, name, {
 		"ez_check_status": new_status,
 		"ez_check_last_run": now_datetime(),
 		"licensee_name": result.licensee_name or doc.get("licensee_name"),
 		"licensee_address": result.address or doc.get("licensee_address"),
-		"ffl_expiry_date": result.expiry_date or doc.get("ffl_expiry_date"),
+		"ffl_expiry_date": expiry,
 	}, update_modified=False)
-	frappe.db.commit()
+	commit()
 
 	return {
 		"ok": True,
 		"status": new_status,
 		"licensee_name": result.licensee_name,
 		"expiry_date": result.expiry_date.isoformat() if result.expiry_date else None,
+		"error": outage,
 	}
 
 
@@ -57,7 +63,8 @@ def verify_customer_ffl(customer_name: str) -> dict:
 	    customer_name: Customer with a non-empty ffl_number.
 
 	Returns:
-	    {ok, status, licensee_name, expiry_date}.
+	    {ok, status, licensee_name, expiry_date, error}. ``error`` is why the
+	    ATF could not be asked, else None.
 	"""
 	frappe.only_for(STOCK_ROLES)
 	return _verify_party_ffl("Customer", customer_name)
@@ -75,7 +82,8 @@ def verify_supplier_ffl(supplier_name: str) -> dict:
 	    supplier_name: Supplier with a non-empty ffl_number.
 
 	Returns:
-	    {ok, status, licensee_name, expiry_date}.
+	    {ok, status, licensee_name, expiry_date, error}. ``error`` is why the
+	    ATF could not be asked, else None.
 	"""
 	frappe.only_for(STOCK_ROLES)
 	return _verify_party_ffl("Supplier", supplier_name)
@@ -99,6 +107,8 @@ def verify_own_ffl() -> dict:
 		frappe.throw(_("Enter Our FFL Licence Number first."))
 	try:
 		result = ez_check.verify(ffl_number, force_live=True)
+		if result.outage:
+			raise ez_check.EZCheckUnavailable(result.outage)
 		status = result.status if result.found else "NotFound"
 		error = None
 	except ez_check.EZCheckUnavailable as exc:

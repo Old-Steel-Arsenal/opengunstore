@@ -318,9 +318,12 @@ def create_preorder(payload: str | dict) -> dict:
 	:func:`open_payment`. The customer collects here.
 
 	Args:
-	    payload: {customer, items: [{item_code, qty, rate}], notes?, pos_profile?, price_approval?} —
-	        dict or JSON string. A serial-numbered item is one unit per line. Every item must have pre-order slots left
-	        and none on our shelves.
+	    payload: {customer, items: [{item_code, qty, rate}], notes?, pos_profile?, price_approval?,
+	        tax_exempt?, tax_certificate?, draft?} — dict or JSON string. A serial-numbered item is one
+	        unit per line. Every item must have pre-order slots left and none on our shelves. tax_exempt
+	        (kept on the customer, with the certificate's file URL) decides whether the order is taxed;
+	        without it the customer's standing exemption does. draft: the Create Order Draft it came
+	        from, deleted.
 
 	Returns:
 	    {"sales_order", "customer", "grand_total": what the order comes to with tax, "eta"}.
@@ -328,7 +331,7 @@ def create_preorder(payload: str | dict) -> dict:
 	from ffl_core import price_approval
 	from ffl_core.api._helpers import coerce_payload
 	from ffl_core.api.manual_order import (_apply_default_tax_template, _default_pos_profile, _resolve_pos_profile,
-		_store_warehouse)
+		_store_warehouse, delete_order_draft, set_customer_tax_exempt)
 
 	frappe.only_for(COUNTER_ROLES)
 	if not frappe.db.exists("Item", PREORDER_ITEM):
@@ -381,6 +384,9 @@ def create_preorder(payload: str | dict) -> dict:
 		except price_approval.PriceApprovalRequired:
 			frappe.clear_last_message()   # worth nothing; the validate gate still refuses a price that needs one
 
+	if "tax_exempt" in data:   # before the order is built: its validate reads the customer's flag
+		set_customer_tax_exempt(customer, data["tax_exempt"], str(data.get("tax_certificate") or "").strip() or None)
+
 	etas = [getdate(e) for e in frappe.get_all("Item", filters={"name": ["in", [r.item_code for r in rows]]},
 		pluck=ETA_FIELD) if e]
 	eta = max(etas) if etas else None
@@ -389,6 +395,7 @@ def create_preorder(payload: str | dict) -> dict:
 	so.company = company
 	so.customer = customer
 	so.set(FLAG_FIELD, 1)
+	so.flags.ffl_no_destination = True  # collected here, so taxed here (interstate_tax)
 	so.delivery_date = eta if eta and eta >= getdate(nowdate()) else add_days(nowdate(), 7)
 	so.set_warehouse = warehouse
 	for r in rows:
@@ -398,9 +405,13 @@ def create_preorder(payload: str | dict) -> dict:
 	so.flags.ignore_permissions = True
 	so.insert()
 	so.submit()
+	so.db_set("shipping_address_name", None, update_modified=False)  # ERPNext's auto-fill
 	notes = str(data.get("notes") or "").strip()
 	if notes:
 		so.add_comment("Comment", escape_html(notes))
+	draft = str(data.get("draft") or "").strip()
+	if draft:
+		delete_order_draft(draft)
 	return {"sales_order": so.name, "customer": so.customer, "grand_total": flt(so.grand_total),
 		"eta": str(eta) if eta else None}
 
@@ -1033,6 +1044,14 @@ def before_invoice_cancel(doc, method=None) -> None:
 		if held(name, exclude=doc.name) < -TOL:
 			frappe.throw(_("The payment on {0} has already been refunded or taken off its pickup ticket. Cancel that "
 				"one first.").format(name), title=_("Payment already used"))
+
+
+def refuse_amendment(doc, method=None) -> None:
+	"""Sales Order before_insert: a cancelled pre-order is never amended. The Desk copies its mark, but
+	the copy takes no pre-order slots, and cancelling it would give back slots it never took."""
+	if is_preorder(doc.get("amended_from")):
+		frappe.throw(_("{0} was a pre-order and cannot be amended. Take a new pre-order in Create Order.").format(
+			doc.amended_from), title=_("Pre-order"))
 
 
 def before_order_cancel(doc, method=None) -> None:

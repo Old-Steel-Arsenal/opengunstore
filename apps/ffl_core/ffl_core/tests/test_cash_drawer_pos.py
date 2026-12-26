@@ -92,6 +92,41 @@ class ShiftFixtures(CashFixtures):
 		finally:
 			frappe.set_user("Administrator")
 
+	def _park(self, rate, cash=0, taken=False) -> str:
+		"""A register ticket the cashier leaves as a draft; ``taken`` = Take Payment was pressed on it."""
+		frappe.set_user(self.cashier)
+		try:
+			inv = frappe.new_doc("POS Invoice")
+			inv.pos_profile = self.profile
+			inv.customer = "_Test CD Customer"
+			inv.append("items", {"item_code": "CD-SERVICE", "qty": 1, "rate": rate, "price_list_rate": rate})
+			inv.set_missing_values()
+			inv.items[0].rate = inv.items[0].price_list_rate = rate
+			inv.set("payments", [])
+			inv.append("payments", {"mode_of_payment": "Cash", "amount": cash})
+			if taken:
+				inv.ffl_cash_taken_at = now_datetime()
+			inv.flags.ignore_permissions = True
+			inv.save()
+			return inv.name
+		finally:
+			frappe.set_user("Administrator")
+
+	def _set_cash(self, ticket, cash, taken=False, submit=False):
+		"""The cashier opens a parked ticket and its Cash row now reads ``cash``."""
+		frappe.set_user(self.cashier)
+		try:
+			inv = frappe.get_doc("POS Invoice", ticket)
+			inv.payments[0].amount = cash
+			if taken:
+				inv.ffl_cash_taken_at = now_datetime()
+			inv.flags.ignore_permissions = True
+			inv.save()
+			if submit:
+				inv.submit()
+		finally:
+			frappe.set_user("Administrator")
+
 	def _receive_cash(self, amount):
 		pe = frappe.get_doc({
 			"doctype": "Payment Entry", "payment_type": "Receive", "company": self.company, "posting_date": nowdate(),
@@ -242,6 +277,51 @@ class ShiftCases:
 			frappe.set_user("Administrator")
 		self.assertEqual(self._expected(), flt(before + total, 2))  # the sale now, not the draft as well
 
+	def test_an_open_order_counts_only_the_cash_take_payment_took(self):
+		"""An order paid in part another way: cash typed at a later checkout and never received is not in the drawer."""
+		self._open_shift()
+		before = self._expected()
+		ticket = self._park(300, cash=0, taken=True)
+		self._set_cash(ticket, 200)  # the Cash tile filled in the balance, the customer left
+		self.assertEqual(self._expected(), before)
+		self._set_cash(ticket, 120, taken=True)
+		self._set_cash(ticket, 200)
+		self.assertEqual(self._expected(), before + 120)
+		self._set_cash(ticket, 50)  # 70 handed back
+		self.assertEqual(self._expected(), before + 50)
+		self._set_cash(ticket, 90, taken=True)
+		self.assertEqual(self._expected(), before + 90)
+		self._set_cash(ticket, 300, submit=True)
+		self.assertEqual(self._expected(), before + 300)
+
+	def test_the_cash_taken_on_a_draft_is_the_servers_figure(self):
+		self._open_shift()
+		before = self._expected()
+		ticket = self._park(300, cash=100, taken=True)
+		stale = frappe.get_doc("POS Invoice", ticket)
+		stale.payments[0].amount = 250
+		stale.ffl_cash_taken_log = None  # a screen loaded before Take Payment, or a script
+		stale.save(ignore_permissions=True)
+		self.assertEqual(self._expected(), before + 100)
+		# Deleted and put back from the recycle bin: still only what was taken.
+		data = frappe.get_doc("POS Invoice", ticket).as_json()
+		frappe.delete_doc("POS Invoice", ticket, force=1, ignore_permissions=True)
+		self.assertEqual(self._expected(), before)
+		restored = frappe.get_doc(frappe.parse_json(data))
+		restored.flags.from_restore = True
+		restored.insert(ignore_permissions=True, set_name=ticket)
+		self.assertEqual(self._expected(), before + 100)
+
+	def test_a_draft_stamped_before_the_cash_taken_was_kept_counts_its_cash_row(self):
+		self._open_shift()
+		before = self._expected()
+		ticket = self._park(300, cash=100, taken=True)
+		frappe.db.set_value("POS Invoice", ticket, "ffl_cash_taken_log", None)
+		self.assertEqual(self._expected(), before + 100)
+		self._set_cash(ticket, 180, taken=True)
+		self._set_cash(ticket, 300)
+		self.assertEqual(self._expected(), before + 180)
+
 	def test_cash_a_count_holds_is_not_listed_again_when_its_sale_merges(self):
 		"""Cash taken on a draft before a count, the sale completed and merged after it: already in the opening."""
 		from ffl_core.api.pos_consolidate import consolidate_pos_invoice_now
@@ -300,6 +380,102 @@ class ShiftCases:
 		between, rest = cd.log_rows(self.company, self.cash, add_days(taken, 1), add_days(taken, 2))
 		self.assertEqual(between, flt(first_opening + sum(flt(r.amount) for r in first), 2))
 		self.assertNotIn(inv.name, [r.voucher_no for r in rest])
+
+	def _drawer(self):
+		exp = cd.drawer_expected(self.company)
+		return exp.history, exp.expected
+
+	def test_a_ticket_parked_before_the_first_count_and_paid_after_it_is_in_the_drawer(self):
+		"""The first count saw no cash on it: what the customer pays when the 4473 clears is not history."""
+		from ffl_core.api.pos_consolidate import consolidate_pos_invoice_now
+
+		self._open_shift()
+		ticket = self._park(500)
+		self._first_count(books=1000, counted=1000)
+		self._next_day()
+		self._open_shift()
+		self._set_cash(ticket, 500, submit=True)
+		self.assertEqual(self._drawer(), (0, 1500))
+		consolidate_pos_invoice_now(ticket)
+		self.assertEqual(self._drawer(), (0, 1500))
+		r = self._close(1500)
+		self.assertEqual((r["variance"], r["variance_je"], r["trueup_je"]), (0, None, None))
+
+	def test_only_the_cash_taken_before_the_first_count_is_history(self):
+		"""Tickets paid in part before the first count: the later payments, on a draft or at the submit, are the drawer's."""
+		from ffl_core.api.pos_consolidate import consolidate_pos_invoice_now
+
+		self._open_shift()
+		completed = self._park(500, cash=100, taken=True)
+		again = self._park(500, cash=100, taken=True)
+		self._first_count(books=1000, counted=1200)
+		self._next_day()
+		self._open_shift()
+		self._set_cash(again, 300, taken=True)  # a second part payment of 200
+		self.assertEqual(self._drawer(), (0, 1400))
+		self._set_cash(completed, 500, submit=True)
+		self.assertEqual(self._drawer(), (0, 1800))
+		consolidate_pos_invoice_now(completed)
+		self.assertEqual(self._drawer(), (0, 1800))
+		self._set_cash(again, 500, submit=True)
+		consolidate_pos_invoice_now(again)
+		self.assertEqual(self._drawer(), (0, 2000))
+		self.assertEqual(self._close(2000)["variance_je"], None)
+
+	def test_a_ticket_part_paid_before_the_log_was_kept_dates_the_rest_at_its_submit(self):
+		"""A ticket the release before the log stamped at 100, finished with 400 on Complete Order: no second Take Payment."""
+		self._open_shift()
+		ticket = self._park(500, cash=100, taken=True)
+		frappe.db.set_value("POS Invoice", ticket, "ffl_cash_taken_log", None)
+		self._first_count(books=1000, counted=1100)
+		self._next_day()
+		self._open_shift()
+		self._set_cash(ticket, 500, submit=True)
+		self.assertEqual(self._drawer(), (0, 1500))
+		self.assertEqual([r.amount for r in cd.pending_pos_rows(self.company) if r.voucher_no == ticket], [100, 400])
+
+	def test_a_shift_merged_after_the_first_count_brings_only_its_earlier_tickets_as_history(self):
+		self._open_shift()
+		self._pos_sale()
+		with patch.object(cd, "close_open_shifts", return_value=([], ["the shift did not close"], None)):
+			self._first_count(books=1000, counted=1100)
+		self._next_day()
+		self._pos_sale(rate=40, tendered=40)
+		r = self._close(1140)  # merges both tickets into one invoice
+		self.assertEqual((r["variance_je"], r["trueup_je"], self._drawer()), (None, None, (0, 1140)))
+
+	def test_the_page_and_the_log_show_a_parked_ticket_when_its_cash_came_in(self):
+		"""Parked before a close, paid after it: cash in today, not an unexplained change. What was taken before the close
+		stays on its own day."""
+		from ffl_core.api.pos_consolidate import consolidate_pos_invoice_now
+
+		self._first_count(books=1000, counted=1000)
+		self._next_day()
+		self._open_shift()
+		unpaid = self._park(300)
+		part = self._park(400, cash=100, taken=True)
+		self._close(1100)
+		self._next_day()
+		self._open_shift()
+		self._set_cash(unpaid, 300, submit=True)
+		self._set_cash(part, 400, submit=True)
+		for merged in (False, True):
+			if merged:
+				consolidate_pos_invoice_now(unpaid)
+				consolidate_pos_invoice_now(part)
+			frappe.set_user(self.manager)
+			page = api.get_today(self.company)
+			frappe.set_user("Administrator")
+			self.assertEqual([(l["kind"], l["voucher_no"], l["amount"]) for l in page["lines"]],
+				[("sale_pos", unpaid, 300), ("sale_pos", part, 300)])
+			self.assertEqual((page["opening"], page["cash_in"], page["other"], page["expected"]), (1100, 600, 0, 1700))
+		yesterday = getdate(add_days(nowdate(), -1))
+		frappe.db.set_value("POS Invoice", part, "ffl_cash_taken_at", f"{yesterday} 12:00:00")
+		opening, today = cd.log_rows(self.company, self.cash, getdate(), getdate())
+		before, earlier = cd.log_rows(self.company, self.cash, yesterday, yesterday)
+		self.assertEqual([r.amount for r in earlier if r.voucher_no == part], [100])
+		self.assertEqual([r.amount for r in today if r.voucher_no == part], [300])
+		self.assertEqual(opening, flt(before + sum(flt(r.amount) for r in earlier), 2))
 
 	def test_a_closing_made_on_the_pos_screen_is_per_shift_and_not_a_count(self):
 		"""One shift at a time: the Cash row is that shift's own cash (ERPNext's figure), opening 0, never the whole drawer."""
@@ -467,6 +643,48 @@ class ShiftCases:
 		r = self._close(220)
 		self.assertEqual(r["close"], other.name)
 		self.assertEqual(frappe.db.get_value("Cash Drawer Close", other.name, ["status", "is_counted"]), ("Closed", 1))
+
+	def test_an_entry_the_running_count_relied_on_cannot_be_undone(self):
+		"""Merging the shift releases the drawer before the count is written: undoing what the count saw waits for it."""
+		self._first_count(books=1000, counted=1000)
+		self._next_day()
+		self._open_shift()
+		mistake = cd.record_deposit(self.company, 200)  # never left the drawer
+		in_desk = frappe.get_doc("Journal Entry", mistake.journal_entry)
+		in_desk.flags.ignore_permissions = True
+		merge, made = cd.close_open_shifts, []
+
+		def another_register(*args, **kwargs):
+			out = merge(*args, **kwargs)
+			made.append(cd.record_deposit(self.company, 50))
+			for undo in (lambda: api.undo_entry(mistake.entry), in_desk.cancel):
+				with self.assertRaises(frappe.ValidationError) as ctx:
+					undo()
+				self.assertIn("a count was taken after", str(ctx.exception).lower())
+			return out
+
+		frappe.set_user(self.manager)
+		with patch.object(cd, "close_open_shifts", another_register):
+			r = api.close_day(self.company, 1000, reason="a deposit typed by mistake")
+		frappe.set_user("Administrator")
+		self.assertEqual((r["variance"], self._gl_cash()), (200, 950))
+		cd.void_entry(made[0].entry)  # made while the day was closing: not in the count
+		self.assertEqual(self._gl_cash(), 1000)
+		with self.assertRaises(frappe.ValidationError):
+			cd.void_entry(mistake.entry)
+
+	def test_a_count_that_never_finished_does_not_hold_an_entry_for_long(self):
+		self._first_count(books=1000, counted=1000)
+		self._next_day()
+		deposit = cd.record_deposit(self.company, 200)
+		claim = frappe.get_doc({"doctype": "Cash Drawer Close", "company": self.company, "business_date": nowdate(),
+			"status": "Closing", "counted_by": self.cashier, "counted_at": now_datetime()}).insert(ignore_permissions=True)
+		with self.assertRaises(frappe.ValidationError):
+			cd.void_entry(deposit.entry)
+		frappe.db.set_value("Cash Drawer Close", claim.name, "modified",
+			add_to_date(now_datetime(), minutes=-cd._CLAIM_MINUTES - 1), update_modified=False)
+		cd.void_entry(deposit.entry)
+		self.assertEqual(self._gl_cash(), 1000)
 
 	def test_a_failure_after_the_merge_leaves_no_closing_claiming_a_count(self):
 		opening = self._setup_for_a_close_attempt()

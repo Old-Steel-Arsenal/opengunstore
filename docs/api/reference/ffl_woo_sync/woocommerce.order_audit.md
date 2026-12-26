@@ -15,13 +15,14 @@ Run the web revenue / stock backstop sweep by hand.
 Same sweep the 2-hourly cron runs (``scheduled_web_revenue_backstop``):
 books the revenue of Transferred web orders that never got an invoice and
 issues the missing accessory stock legs, alerting instead of acting on
-anything a person already touched.
+anything a person already touched. First it closes orders WooCommerce completed
+that owe nothing here any more.
 
 **Returns:** ``{"booked": [...], "delivered": [...], "failed": [...], "held": [...]}`` — order / invoice names per outcome.
 
 **Permissions:** Counter roles (same as the other web-order accounting actions).
 
-<sub>`apps/ffl_woo_sync/ffl_woo_sync/woocommerce/order_audit.py:456`</sub>
+<sub>`apps/ffl_woo_sync/ffl_woo_sync/woocommerce/order_audit.py:546`</sub>
 
 ## `shipped_undisposed_orders`
 
@@ -39,7 +40,7 @@ FastBound, then dispose the order in POS.
 
 **Returns:** ``[{"name", "woo_order_id", "customer_name", "modified"}, ...]``, oldest first; empty when nothing is outstanding.
 
-<sub>`apps/ffl_woo_sync/ffl_woo_sync/woocommerce/order_audit.py:432`</sub>
+<sub>`apps/ffl_woo_sync/ffl_woo_sync/woocommerce/order_audit.py:522`</sub>
 
 ## `web_stock_legs_outstanding`
 
@@ -76,4 +77,4 @@ Delivery Note, expect report cost to exceed GL COGS by the returned amount.
 
 **Permissions:** Counter roles (same as the other web-order accounting actions).
 
-<sub>`apps/ffl_woo_sync/ffl_woo_sync/woocommerce/order_audit.py:391`</sub>
+<sub>`apps/ffl_woo_sync/ffl_woo_sync/woocommerce/order_audit.py:481`</sub>

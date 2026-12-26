@@ -309,9 +309,12 @@ doc_events = {
 		# Its customer memory loses the key (ffl_core.crm.memory).
 		"on_trash": ["ffl_core.customer_profile.refuse_delete_with_family", "ffl_core.marketing.customers.customer_trashed",
 			"ffl_core.crm.memory.customer_trashed"],
+		# No merge of two customers on live memberships of one plan (Desk's Rename merges too).
+		"before_rename": "ffl_core.customer_profile.refuse_membership_clash",
 		# A merge or rename: marketing contacts are linked again (marketing/customers.py); a merge leaves one
-		# customer memory (ffl_core.crm.memory).
-		"after_rename": ["ffl_core.marketing.customers.customer_renamed", "ffl_core.crm.memory.customer_renamed"],
+		# customer memory (ffl_core.crm.memory). The customer's deals follow the new name (ffl_core.crm.customer).
+		"after_rename": ["ffl_core.marketing.customers.customer_renamed", "ffl_core.crm.memory.customer_renamed",
+			"ffl_core.crm.customer.customer_renamed"],
 	},
 	"Supplier": {
 		"validate": "ffl_core.atf_link.sync_party_atf_link",
@@ -417,6 +420,8 @@ doc_events = {
 		# A mail the store sends on a lead or deal drops the reply drafted ahead (ffl_core.crm.arrival_draft).
 		"after_insert": ["ffl_core.crm.mail.on_incoming", "ffl_core.crm.mail.claim_on_reply",
 			"ffl_core.crm.arrival_draft.mail_sent"],
+		# Mail on a lead that became a deal marks the deal waiting or answered (ffl_core.crm.mail).
+		"on_update": "ffl_core.crm.mail.status_on_deal",
 		"onload": "ffl_core.crm.mail.mark_screened_out",   # Make lead button (public/js/communication_form.js)
 	},
 	"Serial No": {
@@ -510,10 +515,15 @@ doc_events = {
 			# A gun a web or GunBroker order holds goes out on that order's own documents only
 			# (reservations.refuse_channel_reserved_serials; returns, merges and the channels' invoices pass).
 			"ffl_core.reservations.refuse_channel_reserved_serials",
+			# A gun sold on an open counter order goes out on that order only
+			# (reservations.refuse_counter_order_serials; its pickup ticket, returns, merges and mirrors pass).
+			"ffl_core.reservations.refuse_counter_order_serials",
 			"ffl_core.compliance.firearm.require_serial_for_firearm",
 			"ffl_core.compliance.firearm.require_4473_and_nics_for_firearm_sale",
 			"ffl_core.compliance.dealer_transfer.require_shippable_ffl_dealer",
 			"ffl_core.compliance.trade_in_credit.validate_trade_in_credit_rows",
+			# The register's template does not tax a merged invoice whose tickets had no tax (api/pos_consolidate.py).
+			"ffl_core.api.pos_consolidate.keep_untaxed_tickets_untaxed",
 			"ffl_core.compliance.interstate_tax.apply_interstate_tax",
 			# MUST stay after apply_interstate_tax: that hook does doc.set("taxes", …),
 			# wholesale-replacing the table on the out-of-state template swap; this one
@@ -577,6 +587,8 @@ doc_events = {
 			"ffl_core.crm.holds.release_sold",
 			# The invoice's CRM deal: its value, Won on the first sale (never blocks; crm/orders.py).
 			"ffl_core.crm.orders.on_submit",
+			# Accessories on an order that ships later are sold: the channels count again.
+			"ffl_core.compliance.web_hold.counter_order_changed",
 		],
 		"on_cancel": [
 			# First: a merged invoice whose ticket's payout a drawer count relied on stays
@@ -596,6 +608,7 @@ doc_events = {
 			"ffl_core.agreements.release_firearm_agreements",
 			# The invoice's CRM deal: its value, a task for the owner (never blocks; crm/orders.py).
 			"ffl_core.crm.orders.on_cancel",
+			"ffl_core.compliance.web_hold.counter_order_changed",
 		],
 		# A membership invoice is never cancelled from the invoice: refunds are credit notes (membership.py).
 		"before_cancel": "ffl_core.membership.refuse_invoice_cancel",
@@ -603,14 +616,20 @@ doc_events = {
 	# The payment that settles a membership's invoice makes the membership Active (membership.py).
 	"Payment Entry": {"on_submit": ["ffl_core.membership.activate_paid_memberships",
 		# The receipt of an order that owed at submit goes out once it is paid off (receipts.py).
-		"ffl_core.receipts.send_when_paid"]},
+		"ffl_core.receipts.send_when_paid"],
+		# A cancelled payment (a bounced check) takes back the membership period it paid for.
+		"on_cancel": "ffl_core.membership.reopen_unpaid_memberships"},
 	"Sales Order": {
 		# The timeline comment of a price approval the save recorded (price_approval.py).
 		"on_update": "ffl_core.price_approval.post_approval_comment",
 		# A service with no price keeps none after a sale (open_price.py).
 		"before_validate": "ffl_core.open_price.hold_open_prices",
-		# A new order's freight tax basis from FFL Settings.
-		"before_insert": "ffl_core.compliance.shipping_charge.stamp_shipping_tax_basis",
+		"before_insert": [
+			# A cancelled pre-order is taken again in Create Order, never amended (preorder.py).
+			"ffl_core.preorder.refuse_amendment",
+			# A new order's freight tax basis from FFL Settings.
+			"ffl_core.compliance.shipping_charge.stamp_shipping_tax_basis",
+		],
 		"validate": [
 			# No counter sale to a Banned customer without a manager's open override
 			# (customer_flags.refuse_banned_customer; returns and channel mirrors pass).
@@ -660,6 +679,13 @@ doc_events = {
 			"ffl_core.storage.stock_document_cancelled",
 		],
 	},
+	# A line saved by itself, never with its sale: the price gate could not judge it (price_approval.py).
+	"POS Invoice Item": {"validate": "ffl_core.price_approval.refuse_lone_line"},
+	"Sales Invoice Item": {"validate": "ffl_core.price_approval.refuse_lone_line"},
+	"Sales Order Item": {
+		"validate": ["ffl_core.price_approval.refuse_lone_line", "ffl_core.price_approval.judge_updated_line"],
+		"before_update_after_submit": "ffl_core.price_approval.judge_updated_line",
+	},
 	"POS Closing Entry": {
 		# Every closing carries a Cash row built from the cash ledger (cash drawer).
 		"before_insert": "ffl_core.cash_drawer.stamp_closing_entry",
@@ -679,6 +705,8 @@ doc_events = {
 			# not sell — first, so the hooks below and ERPNext's validate (pricing,
 			# totals, change amount) all see $0. Closed by assert_ticket_free.
 			"ffl_core.api.counter_pickup.keep_ticket_free",
+			# Fields of a Sales Invoice sent on a ticket (is_consolidated, ...): off before the hooks below read them.
+			"ffl_core.compliance.firearm.drop_sales_invoice_fields",
 			# A service with no price keeps none after a sale (open_price.py).
 			"ffl_core.open_price.hold_open_prices",
 			# The register puts every line on its own warehouse at each save: a customer's
@@ -729,6 +757,8 @@ doc_events = {
 			# A gun held for a CRM deal goes to that deal's customer only (crm/holds.py; returns,
 			# merges and web / GunBroker mirrors pass). A manager's override ends the hold first.
 			"ffl_core.crm.holds.refuse_deal_held_serials",
+			# A customer's gun leaves on somebody else's transfer ticket only with a manager.
+			"ffl_core.compliance.firearm.refuse_another_customers_gun",
 			# A gun put by for a pre-order goes out on that pre-order's pickup ticket only, and a pre-order
 			# is billed only there (preorder.py).
 			"ffl_core.preorder.refuse_held_serials",
@@ -736,6 +766,9 @@ doc_events = {
 			# A gun a web or GunBroker order holds goes out on that order's own documents only
 			# (reservations.refuse_channel_reserved_serials; returns, merges and the channels' invoices pass).
 			"ffl_core.reservations.refuse_channel_reserved_serials",
+			# A gun sold on an open counter order goes out on that order only
+			# (reservations.refuse_counter_order_serials; its pickup ticket, returns, merges and mirrors pass).
+			"ffl_core.reservations.refuse_counter_order_serials",
 			"ffl_core.compliance.firearm.require_serial_for_firearm",
 			# One gun per line — fires on EVERY validate (Draft too) so a qty>1 /
 			# multi-serial firearm line never persists to break the 4473 match
@@ -743,6 +776,8 @@ doc_events = {
 			# assumes the invariant this enforces.
 			"ffl_core.compliance.firearm.require_one_firearm_per_line",
 			"ffl_core.compliance.firearm.require_4473_and_nics_for_firearm_sale",
+			# A dealer needs no 4473 but a license that can receive the gun: refused here, or the merge would refuse.
+			"ffl_core.compliance.dealer_transfer.require_shippable_ffl_dealer",
 			# Trade-in tax floor again on ERPNext's final amounts, before anything reads the total.
 			"ffl_core.compliance.negative_trade_in.floor_trade_in_tax",
 			"ffl_core.compliance.trade_in_credit.validate_trade_in_credit_rows",
@@ -862,6 +897,7 @@ doc_events = {
 	"Purchase Receipt": {
 		"validate": [
 			"ffl_core.compliance.purchase.require_ffl_supplier_for_firearm_lines",
+			"ffl_core.compliance.purchase.refuse_receipt_before_the_gun_left",
 			# A row claiming a $0 acquisition must carry a readable reason. Narrow
 			# by design: only rows already ticked are constrained, so no other
 			# receive path needs an exemption (see the docstring).
@@ -912,6 +948,11 @@ doc_events = {
 			"ffl_core.storage.stock_entry_posted",
 			"ffl_core.storage.stock_document_cancelled",
 		],
+	},
+	# Judged like a Stock Entry: a new cost posts the gun out and back in.
+	"Stock Reconciliation": {
+		"on_submit": "ffl_core.storage.stock_entry_posted",
+		"on_cancel": "ffl_core.storage.stock_entry_posted",
 	},
 	"Stock Ledger Entry": {
 		# Mirror Bin.actual_qty into the Item.actual_qty custom field so the
@@ -1063,7 +1104,6 @@ after_install = [
 	"ffl_core.setup.desktop_icons.ensure_gun_shop_desktop_tile",
 	"ffl_core.setup.item_groups.ensure",
 	"ffl_core.setup.tax.ensure",
-	"ffl_core.setup.pos_compat.ensure_pos_invoice_compat_fields",
 	"ffl_core.setup.pos_compat.ensure_pos_invoice_mode",
 	# ERPNext ≥ 16.50 gates the register on POS Profile select-or-read (pos_compat).
 	"ffl_core.setup.pos_compat.ensure_cashier_pos_profile_select",
@@ -1127,7 +1167,6 @@ after_migrate = [
 	"ffl_core.setup.desktop_icons.ensure_gun_shop_desktop_tile",
 	"ffl_core.setup.item_groups.ensure",
 	"ffl_core.setup.tax.ensure",
-	"ffl_core.setup.pos_compat.ensure_pos_invoice_compat_fields",
 	"ffl_core.setup.pos_compat.ensure_pos_invoice_mode",
 	"ffl_core.setup.pos_compat.ensure_cashier_pos_profile_select",
 	# Permissions granted by user decision (pos_compat.ROLE_GRANTS): the counter's 4473 / pickup reports.
@@ -1227,7 +1266,11 @@ gunshop_extension_toggled = ["ffl_core.setup.gunshop_sidebar.on_extension_toggle
 
 # Units put by for pre-orders come off every channel's count like a channel's sold units
 # (reservations.committed_units; preorder.py).
-channel_committed_units = ["ffl_core.preorder.channel_committed_units"]
+# Accessories on counter orders that ship later, too (compliance/web_hold.py).
+channel_committed_units = [
+	"ffl_core.preorder.channel_committed_units",
+	"ffl_core.compliance.web_hold.counter_committed_units",
+]
 
 # Integration Cleanup
 # -------------------
@@ -1393,6 +1436,8 @@ scheduler_events = {
 		"ffl_core.extensions.updates.check",
 		# Signed agreements past their expiry date → Expired (agreements.py).
 		"ffl_core.agreements.expire_agreements",
+		# An alert when the server's own database backups have stopped (backup_watch.py).
+		"ffl_core.backup_watch.alert_if_stale",
 		# CRM Product prices back to the register's: prices also change where no Item hook runs
 		# (Receive Goods, the daily sale refresh, the drop-ship sync) (ffl_core.crm.item).
 		"ffl_core.crm.item.refresh_product_prices",

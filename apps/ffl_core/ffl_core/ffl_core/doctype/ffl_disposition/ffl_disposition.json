@@ -24,6 +24,7 @@
   "column_break_2",
   "sales_invoice",
   "sales_order",
+  "purchase_receipt",
   "section_compliance",
   "form_4473_status",
   "nics_status",
@@ -60,7 +61,7 @@
    "fieldtype": "Select",
    "in_list_view": 1,
    "label": "Disposition Type",
-   "options": "Retail Sale\nFFL Transfer\nReturn\nScrap\nGunsmithing\nDealer Transfer\nNFA",
+   "options": "Retail Sale\nFFL Transfer\nReturn\nScrap\nDestroyed\nGunsmithing\nDealer Transfer\nNFA",
    "reqd": 1
   },
   {
@@ -143,7 +144,8 @@
    "fieldname": "serial",
    "fieldtype": "Autocomplete",
    "in_list_view": 1,
-   "label": "Serial"
+   "label": "Serial",
+   "search_index": 1
   },
   {
    "description": "The serial exactly as the bound book records it. Differs from Serial only for a gun with no serial number or one that shares its number with another gun.",
@@ -160,13 +162,22 @@
    "fieldname": "sales_invoice",
    "fieldtype": "Link",
    "label": "Sales Invoice",
-   "options": "Sales Invoice"
+   "options": "Sales Invoice",
+   "search_index": 1
   },
   {
    "fieldname": "sales_order",
    "fieldtype": "Link",
    "label": "Sales Order",
    "options": "Sales Order"
+  },
+  {
+   "depends_on": "purchase_receipt",
+   "fieldname": "purchase_receipt",
+   "fieldtype": "Link",
+   "label": "Purchase Receipt",
+   "options": "Purchase Receipt",
+   "read_only": 1
   },
   {
    "fieldname": "section_compliance",
@@ -293,7 +304,7 @@
  ],
  "is_submittable": 1,
  "links": [],
- "modified": "2026-12-02 12:00:00",
+ "modified": "2026-12-26 14:00:00",
  "modified_by": "Administrator",
  "module": "FFL Core",
  "name": "FFL Disposition",

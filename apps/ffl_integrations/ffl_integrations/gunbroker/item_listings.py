@@ -81,9 +81,10 @@ ITEM_DOCTYPE = "Item"
 # than two; short enough that a day's stock is never off the channel.
 RELIST_COOLDOWN_SECONDS = 4 * 60 * 60
 
-# Item-level's own skip reason. The rest are shared with the per-gun matrix so
+# Item-level's own skip reasons. The rest are shared with the per-gun matrix so
 # a caller matching on names does not need to know which kind it asked about.
 IS_FIREARM = "is_firearm"
+BEING_ENDED = "being_ended"
 
 _ITEM_STATE_FIELDS = (
 	"item_code", "item_name", "item_group", "is_firearm", "uniform_sell_price", "disabled",
@@ -179,6 +180,23 @@ def is_model(row: dict) -> bool:
 	Items are models.
 	"""
 	return bool(row) and _is_firearm_row(row) and bool(cint(row.get("uniform_sell_price")))
+
+
+def ending_by_hand(row: dict) -> bool:
+	"""Has a person asked for this listing to come down, with GunBroker yet to confirm it?
+
+	An end a sell-out asked for is recorded as a count of 0 sent and no ``gb_delisted``
+	(see :func:`end_item_listing`). That one is void once there is stock again; any
+	other unconfirmed end is a person's.
+	"""
+	return bool(row.get("gb_end_pending")
+		and (row.get("gb_delisted") or cint(row.get("gb_qty_pushed"))))
+
+
+def _being_ended(item_code: str) -> dict:
+	return skip(BEING_ENDED, _(
+		"The GunBroker listing for {0} is being ended, so its quantity was not sent."
+	).format(item_code))
 
 
 def listing_quantity(item_code: str, row: dict | None = None) -> int:
@@ -757,9 +775,13 @@ def sync_item_quantity(item_code: str, *, client: GunBrokerClient | None = None,
 	if quantity <= 0:
 		result = end_item_listing(
 			item_code, reason=_("sold out — GunBroker does not accept a quantity of zero"),
-			client=client, delisted=False)
+			client=client, delisted=ending_by_hand(row))
 		result["quantity"] = 0
 		return result
+	if ending_by_hand(row):
+		return _being_ended(item_code)
+	# A sell-out's end still unconfirmed: send the count even if it matches the last one.
+	force = force or bool(row.get("gb_end_pending"))
 
 	if not force and cint(row.get("gb_qty_pushed") or 0) == quantity:
 		return {"ok": True, "quantity": quantity, "unchanged": True}
@@ -768,6 +790,7 @@ def sync_item_quantity(item_code: str, *, client: GunBrokerClient | None = None,
 		client = client or GunBrokerClient.from_settings()
 		client.update_listing(item_id, {"Quantity": quantity})
 	except Exception as exc:  # noqa: BLE001 — a stock hook must never fail a sale
+		commit()  # the call took seconds: see the one after the read-back below
 		log_sync_error(item_code, f"quantity update failed: {exc}")
 		return skip(listings.REPRICE_FAILED, _(
 			"Could not update the GunBroker quantity for item {0}: {1}"
@@ -781,6 +804,9 @@ def sync_item_quantity(item_code: str, *, client: GunBrokerClient | None = None,
 	# how long GunBroker takes to reflect one, and a comparison resting on an
 	# unmeasured delay would fail-close writes that did land.
 	moved_to = _listing_moved_on(client, item_id)
+	# A fresh snapshot: a sale made while the calls were out is invisible to the
+	# re-reads below without it, and writing its Item row fails (MariaDB 1020).
+	commit()
 	if moved_to is not None:
 		if moved_to:
 			# The replacement is named, so there is no reason to wait an hour for
@@ -808,6 +834,7 @@ def sync_item_quantity(item_code: str, *, client: GunBrokerClient | None = None,
 
 	frappe.db.set_value(ITEM_DOCTYPE, item_code, {
 		"gb_qty_pushed": quantity,
+		"gb_end_pending": int(ending_by_hand(current)),
 		"gb_synced_at": now_datetime(),
 		"gb_sync_error": "",
 	}, update_modified=False)
@@ -897,13 +924,16 @@ def sync_model_quantity(item_code: str, *, client: GunBrokerClient | None = None
 	if target <= 0:
 		result = end_item_listing(
 			item_code, reason=_("sold out — GunBroker does not accept a quantity of zero"),
-			client=client, delisted=False)
+			client=client, delisted=ending_by_hand(row))
 		result["quantity"] = 0
 		return result
+	if ending_by_hand(row):
+		return _being_ended(item_code)
+	force = force or bool(row.get("gb_end_pending"))
 
 	try:
 		client = client or GunBrokerClient.from_settings()
-	except (GunBrokerConfigError, GunBrokerError) as exc:
+	except GunBrokerConfigError as exc:
 		log_sync_error(item_code, f"quantity not sent: {exc}")
 		return skip(QUANTITY_UNREADABLE, str(exc))
 
@@ -914,6 +944,7 @@ def sync_model_quantity(item_code: str, *, client: GunBrokerClient | None = None
 		# the sweep adopted by SKU, say). Read the one we hold, with no baseline: an
 		# honest "cannot tell what was sold" is zero here, never a guess.
 		listing = read_model_listing(client, {**row, "gb_qty_basis_id": ""})
+	commit()  # a fresh snapshot, as in sync_item_quantity
 	if listing["state"] == "unreadable":
 		log_sync_error(item_code, "quantity not sent: GunBroker's listing could not be read")
 		return skip(QUANTITY_UNREADABLE, _(
@@ -957,6 +988,7 @@ def sync_model_quantity(item_code: str, *, client: GunBrokerClient | None = None
 	try:
 		client.update_listing(live_id, {"Quantity": push})
 	except Exception as exc:  # noqa: BLE001 — a stock hook must never fail a sale
+		commit()  # the call took seconds: see the one after the read-back below
 		log_sync_error(item_code, f"quantity update failed: {exc}")
 		return skip(listings.REPRICE_FAILED, _(
 			"Could not update the GunBroker quantity for item {0}: {1}"
@@ -966,6 +998,7 @@ def sync_model_quantity(item_code: str, *, client: GunBrokerClient | None = None
 	# have been discarded is addressed to a listing that sold in the meantime. See
 	# sync_item_quantity for why only `isActive` is read back, not the count.
 	moved_to = _listing_moved_on(client, live_id)
+	commit()  # a fresh snapshot, as in sync_item_quantity
 	if moved_to is not None:
 		if moved_to:
 			claim_item_listing(item_code, moved_to, previous=live_id)
@@ -987,6 +1020,7 @@ def sync_model_quantity(item_code: str, *, client: GunBrokerClient | None = None
 		"gb_qty_basis": push,
 		"gb_qty_basis_id": live_id,
 		"gb_qty_basis_ingested": _ingested_units(item_code, {live_id}),
+		"gb_end_pending": int(ending_by_hand(current)),
 		"gb_synced_at": now_datetime(),
 		"gb_sync_error": "",
 	}, update_modified=False)
@@ -1233,9 +1267,10 @@ def end_item_listing(item_code: str, *, reason: str | None = None,
 	        for the button, FALSE when the caller is
 	        :func:`sync_item_quantity` reacting to stock hitting zero — that is
 	        not a person, and marking it as one would stop the item ever coming
-	        back on its own.
+	        back on its own. Recorded even when the end is not confirmed, so the
+	        sweep's retry knows which of the two it is finishing.
 	"""
-	return listings.end_listing_for(
+	result = listings.end_listing_for(
 		ITEM_DOCTYPE, item_code, item_state(item_code),
 		reason=reason, client=client,
 		subject=_("item {0}").format(item_code),
@@ -1248,6 +1283,11 @@ def end_item_listing(item_code: str, *, reason: str | None = None,
 		# old number out of the history that claim had just written.
 		confirm=lambda item_id: confirm_item_ended(
 			item_code, item_id, item_state(item_code), delisted=delisted))
+	if result.get("pending_manual"):
+		frappe.db.set_value(ITEM_DOCTYPE, item_code,
+			{"gb_delisted": 1} if delisted else {"gb_delisted": 0, "gb_qty_pushed": 0},
+			update_modified=False)
+	return result
 
 
 def claim_item_listing(item_code: str, item_id: str, *, previous: str = "") -> None:

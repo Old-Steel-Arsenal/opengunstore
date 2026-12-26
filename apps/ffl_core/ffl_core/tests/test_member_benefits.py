@@ -171,6 +171,11 @@ class Wiring(FrappeTestCase):
 
 		self.assertIn("ffl_core.membership_benefits.extend_bootinfo", _hooks_list("extend_bootinfo"))
 
+	def test_a_members_lines_are_found_by_index(self):
+		"""Without it counting a member's uses reads, and at save locks, every invoice of the period."""
+		for table in ("tabPOS Invoice Item", "tabSales Invoice Item"):
+			self.assertTrue(frappe.db.get_column_index(table, BENEFICIARY_FIELD, unique=False), table)
+
 
 class PlanConfig(_Base):
 

@@ -185,6 +185,23 @@ def _consolidate_once(pos_invoice: str) -> dict:
 	return {"consolidated": bool(si), "pos_invoice": pos_invoice, "sales_invoice": si}
 
 
+def keep_untaxed_tickets_untaxed(doc, method: str | None = None) -> None:
+	"""Sales Invoice validate: an invoice merged from tickets with no tax row carries none (a web pickup
+	WooCommerce collected no tax on). ERPNext fills the empty table from the register's own template."""
+	from ffl_core.compliance.trade_in_settlement import _merged_tickets
+
+	if not cint(doc.get("is_consolidated")) or not (doc.get("taxes") or doc.get("taxes_and_charges")):
+		return
+	tickets = _merged_tickets(doc)
+	if not tickets or frappe.db.exists("Sales Taxes and Charges",
+			{"parenttype": "POS Invoice", "parent": ("in", list(tickets))}):
+		return
+	doc.taxes_and_charges = None
+	if doc.get("taxes"):
+		doc.set("taxes", [])
+		doc.calculate_taxes_and_totals()
+
+
 def _repair_serial_case(pos_invoice: str) -> None:
 	"""Rewrite this submitted POS Invoice's line serials to the stored Serial No
 	case before merging. Lines rung before the validate-time canonicalizer

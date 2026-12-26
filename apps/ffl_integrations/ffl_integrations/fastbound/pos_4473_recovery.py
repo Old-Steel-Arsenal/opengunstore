@@ -21,9 +21,11 @@ from __future__ import annotations
 import frappe
 from frappe import _
 
+from ffl_core.api.pending_4473 import stamp_4473_start
 from ffl_core.compliance.firearm import (
 	FORM_4473_REQUIRED,
 	covered_serials_for_invoice,
+	refuse_another_buyers_4473,
 	regulated_firearm_serials,
 )
 from ffl_core import serials as _serials
@@ -128,7 +130,7 @@ def _notify_pos(invoice_name: str) -> None:
 	)
 
 
-def _ledger_rows(invoice_name: str, serials: list[str]) -> list:
+def _ledger_rows(invoice_name: str, serials: list[str], customer: str) -> list:
 	"""The committed Retail Sale dispositions backing these serials — the same
 	criteria covered_serials_for_invoice applies, plus the fields we report."""
 	if not serials:
@@ -137,6 +139,7 @@ def _ledger_rows(invoice_name: str, serials: list[str]) -> list:
 		"FFL Disposition",
 		filters={
 			"linked_pos_invoice": invoice_name,
+			"customer": customer,
 			"serial": ("in", serials),
 			"disposition_type": "Retail Sale",
 			"form_4473_status": FORM_4473_REQUIRED,
@@ -145,6 +148,18 @@ def _ledger_rows(invoice_name: str, serials: list[str]) -> list:
 		},
 		fields=["name", "serial", "fastbound_id", "manual_override"],
 	)
+
+
+def _form_was_voided(rows) -> bool:
+	"""True when FastBound's last word on the 4473 behind one of these records is a
+	denial or a void, with no Proceed on the same disposition. Such a record proves
+	nothing about the sale."""
+	for fb_id in {r.fastbound_id for r in rows if (r.fastbound_id or "").strip()}:
+		verdicts = set(frappe.get_all("Form 4473 Log",
+			filters={"fastbound_disposition_id": fb_id}, pluck="nics_status"))
+		if verdicts & {"Denied", "Cancelled"} and NICS_PROCEED not in verdicts:
+			return True
+	return False
 
 
 def _probe_client() -> FastBoundClient:
@@ -261,8 +276,10 @@ def _backfill_from_4473_log(doc, missing: list[str]) -> list[str]:
 			continue
 		_record_disposition_audit(invoice_name=doc.name, serials=hits,
 			disposition_id=fb_id, nics_status=NICS_PROCEED)
-		used.append(log.name)
-		for s in hits:
+		booked = covered_serials_for_invoice(doc.name, hits)
+		if booked:
+			used.append(log.name)
+		for s in booked:
 			wanted.pop(s.casefold(), None)
 	if used:
 		_add_comment(doc.name, _(
@@ -282,7 +299,8 @@ def refresh_4473_status(invoice_name: str) -> dict:
 	stale. Report and stop.
 	Layer 2 — every firearm on the order has a committed Retail Sale disposition
 	but the doc-level flags say otherwise: the flags are stale, restore them from
-	the ledger. This is the past invoice shape.
+	the ledger. This is the past invoice shape. Not when the 4473 behind a
+	disposition was denied or voided since: then the flags are right.
 	Layer 3 — coverage is incomplete: ask FastBound what it knows and REPORT it.
 
 	Before any of that, a gun with no disposition is backfilled from this
@@ -290,6 +308,9 @@ def refresh_4473_status(invoice_name: str) -> dict:
 	added to the cart after the form4473.completed webhook ran is on the 4473
 	but got no Retail Sale record. Doc-level flags alone never count as
 	"completed" — the submit gate reads per-gun coverage, so this does too.
+
+	A 4473 completed for a customer who is no longer on the order is refused by name, as
+	at submit (refuse_another_buyers_4473).
 
 	Never writes NICS from a FastBound probe: the API does not carry the outcome,
 	so inferring Proceed from "the gun left the bound book" would fabricate a
@@ -322,12 +343,15 @@ def refresh_4473_status(invoice_name: str) -> dict:
 		# started the 4473 yet.
 		return _result(STATE_NO_SERIALS, invoice_name)
 
-	covered = covered_serials_for_invoice(invoice_name, serials)
+	covered = covered_serials_for_invoice(invoice_name, serials, customer=doc.customer)
 	missing = [s for s in serials if s not in covered]
 	backfilled_from = _backfill_from_4473_log(doc, missing)
 	if backfilled_from:
-		covered = covered_serials_for_invoice(invoice_name, serials)
+		covered = covered_serials_for_invoice(invoice_name, serials, customer=doc.customer)
 		missing = [s for s in serials if s not in covered]
+
+	if missing and int(doc.docstatus or 0) == 0:
+		refuse_another_buyers_4473(doc, missing)
 
 	flags = _flags(invoice_name)
 	if (not missing and not backfilled_from
@@ -336,7 +360,9 @@ def refresh_4473_status(invoice_name: str) -> dict:
 		return _result(STATE_COMPLETED, invoice_name, covered=serials)
 
 	if not missing and int(doc.docstatus or 0) == 0:
-		rows = _ledger_rows(invoice_name, serials)
+		rows = _ledger_rows(invoice_name, serials, doc.customer)
+		if _form_was_voided(rows):
+			return _result(STATE_NOT_READY, invoice_name, missing=serials)
 		if ((flags.get("form_4473_status") or "") == FORM_4473_REQUIRED
 				and (flags.get("nics_status") or "") == NICS_PROCEED):
 			# Only the backfill above was missing; the flags were already right.
@@ -394,9 +420,11 @@ def manager_redo_4473(invoice_name: str, reason: str) -> dict:
 	  reachable through a legitimate path either. ``fastbound_url`` goes too: it
 	  is the "electronic 4473 in flight" marker that makes ``attest_paper_4473``
 	  refuse, and whose error message sends the cashier here;
-	* marks this order's Paper / override Form 4473 Log rows Cancelled (the
-	  status the webhook gives a voided electronic 4473), so the row the redone
-	  form left behind can be told apart from the corrected one logged next.
+	* marks the Form 4473 Log rows of the form being redone Cancelled (the status
+	  the webhook gives a voided electronic 4473): this order's Paper / override
+	  rows, and the FastBound rows on the disposition it was booked under. The
+	  corrected form logged next can be told apart, and Refresh 4473 cannot book
+	  the old one again. A Denied row stays Denied.
 
 	Does NOT touch FastBound — void the disposition there first.
 
@@ -423,6 +451,7 @@ def manager_redo_4473(invoice_name: str, reason: str) -> dict:
 		frappe.throw(_("Cannot redo the 4473 on a submitted invoice."))
 
 	flags = _flags(invoice_name)
+	redone = {flags.get("fastbound_disposition_id")}
 	cancelled: list[str] = []
 	for name in frappe.get_all(
 		"FFL Disposition",
@@ -437,6 +466,7 @@ def manager_redo_4473(invoice_name: str, reason: str) -> dict:
 		disp.flags.ignore_permissions = True
 		disp.cancel()
 		cancelled.append(name)
+		redone.add(disp.fastbound_id)
 
 	frappe.db.set_value("POS Invoice", invoice_name, {
 		"form_4473_status": FORM_4473_PENDING,
@@ -445,9 +475,13 @@ def manager_redo_4473(invoice_name: str, reason: str) -> dict:
 		"fastbound_4473_pdf_url": "",
 		"fastbound_url": "",
 	}, update_modified=False)
+	stamp_4473_start(invoice_name, None)
 	frappe.db.set_value("Form 4473 Log",
 		{"source": "Paper / override", "pos_invoice": invoice_name},
 		"nics_status", "Cancelled")
+	for fb_id in filter(None, redone):
+		frappe.db.set_value("Form 4473 Log", {"source": "FastBound", "fastbound_disposition_id": fb_id,
+			"nics_status": ("in", (NICS_PROCEED, "Delayed"))}, "nics_status", "Cancelled")
 
 	_add_comment(invoice_name, _(
 		"<b>4473 redo by {0}</b><br>Reason: {1}<br>"
@@ -586,6 +620,7 @@ def manager_abandon_4473(invoice_name: str, reason: str) -> dict:
 	    Sales Manager / System Manager (manager gate) + required reason.
 	"""
 	from ffl_integrations.notifications import safe_log_error
+	from ffl_integrations.payments.api import refuse_live_charge_delete
 
 	_check_manager_perm()
 
@@ -601,6 +636,8 @@ def manager_abandon_4473(invoice_name: str, reason: str) -> dict:
 			"cancelled. Nothing was changed.").format(invoice_name))
 
 	doc = frappe.get_doc("POS Invoice", invoice_name)
+	# Before FastBound is touched: the delete at the end refuses an order that holds a card charge.
+	refuse_live_charge_delete(doc)
 	serials = _firearm_serials(doc)
 
 	deleted: list[str] = []

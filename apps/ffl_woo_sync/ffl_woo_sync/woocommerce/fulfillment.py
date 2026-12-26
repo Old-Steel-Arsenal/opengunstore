@@ -24,10 +24,10 @@ import re
 
 import frappe
 from frappe import _
-from frappe.utils import flt, get_datetime, getdate, now_datetime, nowdate
+from frappe.utils import cint, flt, fmt_money, get_datetime, getdate, now_datetime, nowdate
 
 from ffl_core.api.manual_order import _ROLES, _has_ship_role  # canonical "may ship firearms" roles
-from ffl_core.api.manual_order import overdue_limit_days, stamp_stage
+from ffl_core.api.manual_order import overdue_limit_days, stamp_stage, trouble_legs
 from ffl_core.compliance.ffl_number import is_cr_license
 from ffl_core.compliance.dealer_transfer import book_disposition
 # Aliased: tests patch fulfillment._serial_company.
@@ -39,7 +39,7 @@ from ffl_woo_sync.woocommerce import unit_assign
 from ffl_woo_sync.woocommerce.pickup import open_drafts_for_orders
 from ffl_core.compliance.cr_transfer import cr_note_suffix, record_cr_verification
 from ffl_woo_sync.woocommerce.cr_transfer import reject_cr_details_on_non_cr_order
-from ffl_woo_sync.woocommerce.revenue import create_sales_invoice_for_web_order
+from ffl_woo_sync.woocommerce.revenue import create_sales_invoice_for_web_order, lines_without_item
 from ffl_woo_sync.woocommerce.sync import _f  # site -> Serial/Item product_id field name
 
 # WooCommerce statuses that mean the customer has PAID — WC's own
@@ -244,7 +244,27 @@ def _to_store_receive_map(order_names) -> dict:
 	return _to_store_receives(_distributor_order_map(order_names))
 
 
-def _cannot_prove_actionless(doc) -> str:
+def _refund_note(doc, refunded, undecided) -> str:
+	"""What the card says about money WooCommerce gave back on the order ("" when none)."""
+	from ffl_woo_sync.woocommerce.refunds import guns_to_check, total_refunded
+
+	amount = total_refunded(doc)
+	if amount <= 0:
+		return ""
+	note = [_("Refunded on WooCommerce: {0}.").format(fmt_money(amount, currency=doc.currency))]
+	if refunded:
+		note.append(_("Not shipping: {0}.").format(", ".join(
+			(sr.confirmed_serial or "").strip() or sr.item_code for sr in refunded)))
+	if undecided:
+		note.append(_("Unassign the gun that stays in the store: {0}.").format(", ".join(undecided)))
+	to_check = guns_to_check(doc)
+	if to_check:
+		note.append(_("Check whether {0} ships or has shipped. A manager sets Refunded Gun on the order to Stays in "
+			"Store or Goes to the Buyer.").format(", ".join(to_check)))
+	return " ".join(note)
+
+
+def _cannot_prove_actionless(doc, refunded=()) -> str:
 	"""Why this web order must STAY in the queue — ``""`` when POS can PROVE it has
 	nothing to do.
 
@@ -267,7 +287,8 @@ def _cannot_prove_actionless(doc) -> str:
 	on this surface fail-loud beats a tidy UI.
 
 	So the drop needs POSITIVE proof: the order HAS commerce lines, every line's
-	item_code resolves to a real Item, and none of them is GCA-regulated.
+	item_code resolves to a real Item, and none of them is GCA-regulated. A line whose
+	gun units were all *refunded* before they shipped owes nothing.
 	"""
 	if not doc.lines:
 		# _process_lines appends nothing at all for a blank-SKU line, so "no lines"
@@ -277,7 +298,10 @@ def _cannot_prove_actionless(doc) -> str:
 
 	unresolved: list[str] = []
 	regulated: list[str] = []
+	stays = {str(sr.woo_line_id) for sr in refunded}
 	for ln in doc.lines:
+		if stays and str(ln.woo_line_id) in stays:
+			continue
 		item_code = (ln.item_code or "").strip()
 		# ONE cached read answers both questions, and it is the SAME read
 		# ffl_core.firearm.is_regulated_firearm_item() makes — except that here a
@@ -354,6 +378,9 @@ def list_pending_web_orders() -> list[dict]:
 	# (lazy: a model sold on both channels can be suggested to one card of each;
 	# the server refuses the second Confirm, and one shared pool is the upgrade).
 	pool = SuggestionPool()
+	from ffl_woo_sync.woocommerce.refunds import (
+		guns_to_check, lines_all_refunded, refund_needs_a_person, refunded_units, total_refunded)
+
 	out: list[dict] = []
 	for o in orders:
 		# Only PAID orders are shippable. Skip a placed-but-unpaid order (WC
@@ -393,15 +420,17 @@ def list_pending_web_orders() -> list[dict]:
 		# They retire through antique.retire_antique_web_order instead. Every other
 		# row still counts, so this reduces to the old `not doc.serials` test for
 		# every order that has no antique on it.
+		# A gun refunded on WooCommerce before it shipped stays in the store: no action either.
+		refunded, undecided = refunded_units(doc)
 		actionable_rows = [sr for sr in (doc.serials or [])
-			if not is_antique_item(sr.item_code)]
+			if not is_antique_item(sr.item_code) and sr not in refunded]
 		# …with one exception. An antique that names NO gun is not "nothing to do":
 		# since POS stopped reserving a placeholder for it, nothing takes that rifle
 		# out of stock or off the storefront, and both exits now refuse the order
 		# until the serial arrives. Dropping it out of the queue here would leave it
 		# with no badge, no error and no sweep to rescue it.
 		unresolved_antiques = [sr for sr in (doc.serials or [])
-			if is_antique_item(sr.item_code)
+			if is_antique_item(sr.item_code) and sr not in refunded
 			and (sr.get("fulfillment") or "local") in _LOCALLY_DISPOSED_LANES
 			and not (sr.confirmed_serial or "").strip()]
 		# Goods a distributor ships that nobody has ordered from it yet are work
@@ -421,9 +450,15 @@ def list_pending_web_orders() -> list[dict]:
 		from ffl_woo_sync.woocommerce import preorder
 
 		preorder_waiting = not preorder.ready(doc)
+		# What a person has to settle first keeps the order on the page; the note says what.
+		unsettled = bool(undecided or guns_to_check(doc) or lines_without_item(doc)
+			or getattr(doc, "items_changed", None))
+		# The rest of a pickup order whose gun was refunded is handed over with the Pickup button here.
+		to_hand_over = bool(refunded) and o.name in pickup_names and len(lines_all_refunded(doc)) < len(doc.lines)
 		if not actionable_rows and not to_store_legs and not to_store_lane \
-				and not unresolved_antiques and not to_place and not failed and not preorder_waiting:
-			reason = _cannot_prove_actionless(doc)
+				and not unresolved_antiques and not to_place and not failed and not preorder_waiting \
+				and not unsettled and not to_hand_over:
+			reason = _cannot_prove_actionless(doc, refunded)
 			if not reason:
 				continue
 			# Error Log, not merely frappe.logger: the logger only reaches logs/*.log
@@ -457,7 +492,7 @@ def list_pending_web_orders() -> list[dict]:
 		# Uniform-price units the store fills from its own shelf: staff name the
 		# gun right on the card, so an unnamed one is work to do now, not a wait
 		# (and a serial WooCommerce sent and the gate refused shows on its unit).
-		assign_units, assign_candidates = unit_assign.assign_units(doc, pool)
+		assign_units, assign_candidates = unit_assign.assign_units(doc, pool, refunded)
 		on_card = {unit_assign.unit_key(sr) for sr in (doc.serials or [])
 			if unit_assign.is_assignable(sr)}
 		# Lanes of the units still without a serial. Only a local unit's comes from
@@ -585,6 +620,12 @@ def list_pending_web_orders() -> list[dict]:
 			"awaiting_serial_lanes": sorted(awaiting_lanes),
 			"pending_serials": pending,
 			"serial_errors": serial_errors,
+			# Money back that names no unit: Dispose asks staff to check first.
+			"refund_unmatched": refund_needs_a_person(doc),
+			"refunded_total": flt(total_refunded(doc)),
+			"note": " ".join(filter(None, [
+				_("Changed on WooCommerce: {0}.").format(doc.items_changed) if doc.get("items_changed") else "",
+				*lines_without_item(doc), _refund_note(doc, refunded, undecided)])),
 			# Uniform-price units named on the card ({row, item_code, unit_label,
 			# serial, suggested, suggested_label, error, unsynced}) and the free guns
 			# per Item for its pick list. Dispose waits until every unit has a gun.
@@ -600,6 +641,9 @@ def list_pending_web_orders() -> list[dict]:
 			"awaiting_preorder": preorder_waiting,
 			"failed_distributor_orders": failed,
 			"distributor_orders": do_map.get(o.name, []),
+			# A settled order to the store that sent less than the buyer paid for: needs a person.
+			"legs": {"trouble": trouble_legs([frappe._dict(d) for d in do_map.get(o.name, [])
+				if d["order_type"] == "Procure To Store" and d["status"] == "Complete"])},
 		})
 		# Section / reason / age: the one rulebook in ffl_core.
 		stamp_stage(out[-1], o.creation, limit_days, today)
@@ -656,7 +700,7 @@ def _stamp_line_locations(order, locations) -> None:
 
 
 @frappe.whitelist()
-def dispose_web_order(woo_online_order: str, cr_details=None, locations=None) -> dict:
+def dispose_web_order(woo_online_order: str, cr_details=None, locations=None, refund_checked=0) -> dict:
 	"""Dispose the firearms on a paid Woo Online Order (web Dispose action).
 
 	No ShipStation push here: the store's own ShipStation WooCommerce
@@ -671,6 +715,9 @@ def dispose_web_order(woo_online_order: str, cr_details=None, locations=None) ->
 	transfer to; the buyer collects at the counter under a retail 4473, and
 	booking it here would write a disposition to ourselves into the bound book.
 
+	A gun refunded on WooCommerce before it shipped is left out: it goes back on
+	sale and its line comes off the invoice.
+
 	Args:
 	    woo_online_order: Woo Online Order name (must be Pending
 	        Fulfillment).
@@ -682,6 +729,9 @@ def dispose_web_order(woo_online_order: str, cr_details=None, locations=None) ->
 	        staff took each loose-stock line from (see get_dispose_stock_lines).
 	        The units leave that location with the order's delivery; a line left out
 	        goes to the "to confirm" list on the Storage Locations page.
+	    refund_checked: 1 when a person has checked on WooCommerce that every gun on
+	        the order still ships. Needed only when a refund names no item (the
+	        card's ``refund_unmatched``).
 
 	Returns:
 	    {ok, dispositions: [names], disposed_count, sales_invoice,
@@ -721,11 +771,13 @@ def dispose_web_order(woo_online_order: str, cr_details=None, locations=None) ->
 			"{0} has not been paid on WooCommerce (status: {1}); an unpaid order "
 			"cannot be shipped."
 		).format(woo_online_order, order.woo_status or "—"))
+	refuse_if_items_changed(order)
+	refunded = _leave_out_refunded_units(order, cint(refund_checked))
 	# A pre-order ships whole, once everything on it has arrived and is put by.
 	from ffl_woo_sync.woocommerce.preorder import refuse_unless_ready
 	refuse_unless_ready(order)
 
-	local_rows = _locally_disposed_rows(order.serials)
+	local_rows = [sr for sr in _locally_disposed_rows(order.serials) if sr not in refunded]
 	# An antique carries a serial row for inventory reasons but owes NO bound-book
 	# exit. It must never reach the disposition builder below: that would write into
 	# the A&D book a gun which does not exist in ATF's eyes. Its inventory leg (stock
@@ -734,6 +786,11 @@ def dispose_web_order(woo_online_order: str, cr_details=None, locations=None) ->
 	antique_rows = [sr for sr in local_rows if is_antique_item(sr.item_code)]
 	serial_rows = [sr for sr in local_rows if not is_antique_item(sr.item_code)]
 	if not serial_rows:
+		if refunded and not antique_rows:
+			frappe.throw(_(
+				"Every gun on {0} was refunded on WooCommerce, so there is nothing to dispose. "
+				"The order closes when WooCommerce marks it completed."
+			).format(woo_online_order), title=_("Nothing to Dispose"))
 		if antique_rows:
 			# Checked BEFORE the distributor branch: an antique order does have
 			# locally-held units, so "every unit ships from the distributor" would be
@@ -783,6 +840,13 @@ def dispose_web_order(woo_online_order: str, cr_details=None, locations=None) ->
 			"disposition, but its serial is still what takes the rifle out of stock "
 			"and off the storefront — enter it on the WooCommerce order first."
 		).format(woo_online_order), title=_("Awaiting Serial"))
+	# One gun fills one unit. Checked over every local unit, antiques included.
+	named = [sr.confirmed_serial.strip() for sr in local_rows]
+	twice = sorted({s for s in named if named.count(s) > 1})
+	if twice:
+		frappe.throw(_(
+			"{0} is on two units of {1}. Put the right gun on each unit, then dispose."
+		).format(", ".join(twice), woo_online_order), title=_("Same Gun Twice"))
 	firearm_serials = [(sr.item_code, sr.confirmed_serial.strip()) for sr in serial_rows]
 
 	# Where the loose-stock lines came from -- checked now, before anything is booked, so
@@ -878,6 +942,46 @@ def dispose_web_order(woo_online_order: str, cr_details=None, locations=None) ->
 
 
 # ------------------------------------------------------------------ internals
+
+
+def refuse_if_items_changed(order) -> None:
+	"""Dispose and Pickup: an order edited on WooCommerce that the POS could not follow
+	(webhook._sync_lines) ships nothing until the two match."""
+	changed = getattr(order, "items_changed", None)
+	if changed:
+		frappe.throw(_(
+			"The items on {0} changed on WooCommerce ({1}). Ask a manager to make the two match, "
+			"then save the order on WooCommerce."
+		).format(order.name, changed), title=_("Order Changed"))
+
+
+def _leave_out_refunded_units(order, checked: int) -> list:
+	"""Take the guns WooCommerce refunded off the order before it ships and return their rows. A refund
+	not read yet is read first; one that names no unit needs a person's word (*checked*)."""
+	from ffl_woo_sync.woocommerce import refunds
+
+	if refunds.has_unread_refund(order):
+		refunds._reconcile(order)
+	units, undecided = refunds.refunded_units(order)
+	if undecided:
+		frappe.throw(_(
+			"A unit of {0} was refunded on WooCommerce. Unassign the gun that stays in the store, "
+			"then try again."
+		).format(", ".join(undecided)), title=_("Refunded Unit"))
+	to_check = [] if checked else refunds.guns_to_check(order)
+	if to_check:
+		frappe.throw(_(
+			"WooCommerce refunded {0}, but it may still ship or have shipped. Reload the page and check the refund, "
+			"then dispose. If the gun never left, ask a manager to set Refunded Gun on {1} to Stays in Store."
+		).format(", ".join(to_check), order.name), title=_("Check the Refund"))
+	if not checked and refunds.refund_needs_a_person(order):
+		frappe.throw(_(
+			"{0} was refunded on {1}, and WooCommerce does not say which item. Reload the page and "
+			"check the refund, then dispose."
+		).format(fmt_money(refunds.total_refunded(order), currency=order.currency), order.name),
+			title=_("Check the Refund"))
+	refunds.release_units(order, units)
+	return units
 
 
 def _sold_prices(order) -> dict[str, float]:

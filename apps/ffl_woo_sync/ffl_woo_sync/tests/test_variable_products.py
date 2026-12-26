@@ -11,6 +11,7 @@ import random
 from unittest.mock import patch
 
 import frappe
+import requests
 from erpnext.controllers.item_variant import create_variant
 
 from ffl_core.setup.preorder import AVAILABLE_FIELD, ETA_FIELD
@@ -126,6 +127,23 @@ class Push(_Variable):
 		self.assertEqual(self.client.update_product.call_args.args[0], str(self.P))
 		self.assertEqual(sorted(c.args[1] for c in self.client.update_variation.call_args_list),
 			[str(self.P + i) for i in (1, 2, 3)])
+
+	def test_a_variation_created_without_an_answer_is_linked_under_its_parent(self):
+		code, vid = self.v[("SP5", "Navy")], self.P + 50
+		create = self.client.create_variation.side_effect
+
+		def create_variation(parent, payload):
+			if payload["sku"] == code:
+				raise requests.ReadTimeout("read timed out")
+			return create(parent, payload)
+
+		self.client.create_variation.side_effect = create_variation
+		self.client.find_by_sku.side_effect = lambda sku, parent="": (
+			[{"id": vid, "sku": code}] if (sku, str(parent)) == (code, str(self.P)) else [])
+		self.assertEqual(self._push_all()["variation_errors"], {})
+		self.assertEqual(self._pid(code), str(vid))
+		self.client.update_variation.assert_called_once()
+		self.assertEqual(self.client.update_variation.call_args.args[:2], (str(self.P), str(vid)))
 
 	def test_a_variant_pushed_before_its_template_brings_the_template(self):
 		code = self.v[("SP5", "Navy")]
@@ -250,6 +268,29 @@ class Reconcile(_Variable):
 		self.assertEqual((parent, vid, payload["stock_quantity"]), (str(self.P), self._pid(code), 0))
 		self.assertNotIn("attributes", payload)
 
+	def test_a_slot_sold_while_the_sweep_ran_is_not_sold_again(self):
+		"""The store already shows the slot gone; the sweep's snapshot does not until it commits."""
+		code = self.v[("PTR", "SEF")]
+		frappe.db.set_value("Item", code, {AVAILABLE_FIELD: 1})
+		self.variations[self._pid(code)].update(stock_quantity=0,
+			meta_data=mapping.variant_to_variation_payload(code)["meta_data"])
+		read = self.client.list_variations.side_effect
+		sold = []
+
+		def list_variations(parent):
+			sold.append("committed")
+			return read(parent)
+
+		def commit():
+			if sold == ["committed"]:
+				sold.append("visible")
+				frappe.db.set_value("Item", code, AVAILABLE_FIELD, 0)
+
+		self.client.list_variations.side_effect = list_variations
+		with patch.object(tasks, "safe_commit", side_effect=commit), patch.object(sync, "safe_commit", side_effect=commit):
+			self._run()
+		self.assertNotIn(1, [c.args[2].get("stock_quantity") for c in self.client.update_variation.call_args_list])
+
 	def test_a_variation_disabled_in_wp_admin_is_marked_delisted(self):
 		code = self.v[("SP5", "SEF")]
 		self.variations[self._pid(code)]["status"] = "private"
@@ -267,6 +308,7 @@ class Reconcile(_Variable):
 
 	def test_the_dangling_audit_asks_for_a_variation_under_its_parent(self):
 		gone = self._pid(self.v[("SP5", "Navy")])
+		del self.variations[gone]  # nor does the parent list it
 
 		def get_variation(parent, vid):
 			if str(parent) == str(self.P) and str(vid) == gone:

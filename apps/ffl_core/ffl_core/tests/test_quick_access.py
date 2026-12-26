@@ -123,6 +123,27 @@ class QuickAccess(FrappeTestCase):
 		self.assertIsInstance(qa.top_sellers(self.profile), list)
 		self.assertEqual([t["item_code"] for t in qa.get_tiles(self.profile, [LANE, OLD, AMMO])], [LANE, AMMO])
 
+	def test_stock_is_read_once_however_many_tiles(self):
+		codes = [_priced_item(f"_Test QA Stock {i}", 10) for i in range(8)]
+		frappe.db.set_value("Item", {"name": ("in", codes)}, "is_stock_item", 1)
+		profile = qa._profile(self.profile)
+		qa.tiles(profile, codes)   # warms the caches
+		with self.assertQueryCount(12):
+			self.assertEqual([t["actual_qty"] for t in qa.tiles(profile, codes)], [0] * 8)
+
+	def test_stock_is_the_warehouse_less_open_tickets(self):
+		code = _priced_item(f"_Test QA Sold {frappe.generate_hash(length=6)}", 10)
+		frappe.db.set_value("Item", code, "is_stock_item", 1)
+		profile = qa._profile(self.profile)
+		for doc in ({"doctype": "Bin", "item_code": code, "warehouse": profile.warehouse, "actual_qty": 10, "reserved_stock": 1},
+				{"doctype": "POS Invoice", "name": f"_T-{code}", "docstatus": 1},
+				{"doctype": "POS Invoice Item", "parent": f"_T-{code}", "parenttype": "POS Invoice", "parentfield": "items",
+					"docstatus": 1, "item_code": code, "warehouse": profile.warehouse, "qty": 2, "stock_qty": 2}):
+			row = frappe.get_doc(doc)
+			row.name = row.name or frappe.generate_hash(length=10)
+			row.db_insert()
+		self.assertEqual([(t["item_code"], t["actual_qty"]) for t in qa.tiles(profile, [code, AMMO])], [(code, 7), (AMMO, None)])
+
 	def test_tints_follow_the_group_and_a_firearm_is_purple(self):
 		self.assertEqual(qa.color_of("Ammunition", 0), qa.color_of("Ammunition", 0))
 		self.assertEqual(qa.color_of("Ammunition", 1), qa.FIREARM_COLOR)

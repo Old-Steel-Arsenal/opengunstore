@@ -326,6 +326,7 @@ check('a GunBroker card offers Ship once it has been disposed', () => {
 		pending_serials: [], disposed_serials: ['SN-G'] });
 	const { cards } = render({ gb: [shipping] });
 	assert(/btn-ship/.test(cards[0]), 'Ship missing — the store buys this label');
+	assert(/class="pill disposed"[^>]*>SN-G</.test(cards[0]), 'the disposed gun has no serial on its pill');
 });
 
 check('an all-antique GunBroker card badges no FFL and ships to the buyer', () => {
@@ -883,6 +884,7 @@ check('counter cards never grow assignment controls, even handed units', () => {
 // The same unit rows on a web card: the gun is picked here or on WooCommerce.
 
 const WEB_ASSIGN = 'ffl_woo_sync.woocommerce.unit_assign.assign_web_unit_serial';
+const WEB_DISPOSE = 'ffl_woo_sync.woocommerce.fulfillment.dispose_web_order';
 const W0 = '777:0';
 const webUnitRow = (units, extra) => Object.assign({}, webRow, {
 	stage: 'ready_ship', pending_serials: [], needs_disposition: true, assign_units: units,
@@ -917,6 +919,30 @@ check('a web unit not yet written to WooCommerce says so', () => {
 		{ pending_serials: [{ item_code: 'CZ75', serial: 'CZ-1' }] })] });
 	assert(/Not on WooCommerce yet/.test(cards[0]), 'the unsynced badge is missing');
 	assert(!/btn-dispose"\s+disabled/.test(cards[0]), 'an unsynced pick should not hold Dispose back');
+});
+
+check('a web refund that names no item is shown before Dispose, and the answer is sent', () => {
+	const dispose = (row) => {
+		calls.length = 0;
+		app._confirmDispose(row);
+		const d = dialogs[dialogs.length - 1];
+		d.values.confirm = 1;
+		d.opts.primary_action(d.values);
+		return { html: JSON.stringify(d.opts.fields), args: lastCall(WEB_DISPOSE).args };
+	};
+	const plain = dispose(webRow);
+	assert(!/refunded on WooCommerce/.test(plain.html) && !('refund_checked' in plain.args), 'asked with no refund');
+	const refunded = dispose(Object.assign({}, webRow, { refund_unmatched: true, refunded_total: 20 }));
+	assert(/\$20\.00 was refunded on WooCommerce/.test(refunded.html), 'the refund is not shown');
+	assert(refunded.args.refund_checked === 1, `wrong arguments: ${JSON.stringify(refunded.args)}`);
+});
+
+check('a blocked GunBroker line is not sent to WooCommerce', () => {
+	const error = 'Held by woo WOO-7. Release the other channel or refund one of them.';
+	const { cards } = render({ gb: [Object.assign({}, gbRow, { paid: true, channel_stage: 'ready_to_dispose',
+		serial_errors: [{ item_code: 'RIFLE', error }] })] });
+	assert(cards[0].includes(error), 'the reason is not on the card');
+	assert(!/WooCommerce order/.test(cards[0]), 'the hint sends staff to WooCommerce');
 });
 
 check('unit labels and serials are escaped', () => {

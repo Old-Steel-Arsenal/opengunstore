@@ -23,9 +23,10 @@ Field notes (kept here, not in the form, which is for staff):
 - Every Datetime is site local time, converted from GunBroker's ``…UTC`` twin
   (or its Eastern reading where there is none); the verbatim values stay in
   ``raw_payload``. The poll watermark in GunBroker Settings stays UTC.
-- Correcting ``ffl_number`` in the C&R dialog also clears ``atf_ffl_record``,
-  so the two never describe different licences. ``is_cr_transfer`` is derived
-  from ``ffl_number`` and never stored independently.
+- Correcting ``ffl_number`` before Dispose also clears ``atf_ffl_record`` (and
+  voids an open shipment), so the two never describe different licences.
+  ``is_cr_transfer`` is derived from ``ffl_number`` and never stored
+  independently.
 - ``sales_tax_total`` is GunBroker's combined figure (marketplace tax plus the
   1% ``compliance_fee``); the invoice splits it by ``compliance_fee`` and stays
   in Draft when that field is missing rather than guessing.
@@ -45,7 +46,9 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import getdate, nowdate
 
-from ffl_core.compliance.ffl_number import is_cr_license
+from ffl_core.compliance.ffl_number import is_cr_license, normalize
+from ffl_integrations.notifications import safe_log_error
+from ffl_integrations.shipstation.client import ShipStationError
 
 
 class GunBrokerOrder(Document):
@@ -53,6 +56,7 @@ class GunBrokerOrder(Document):
 		self._require_order_id()
 		self._derive_cr_flag()
 		self._check_payment_invariants()
+		self._follow_corrected_licence()  # last: it may void a shipment
 
 	# ---------------------------------------------------------------- identity
 
@@ -84,6 +88,38 @@ class GunBrokerOrder(Document):
 		ordinary dealer transfer through the collector dialog.
 		"""
 		self.is_cr_transfer = 1 if is_cr_license(self.ffl_number or "") else 0
+
+	# ---------------------------------------------------------- receiving dealer
+
+	def _follow_corrected_licence(self) -> None:
+		"""A corrected licence number takes the destination and the shipment with it.
+
+		Dispose and Ship read ``atf_ffl_record`` first, so one resolved from the
+		old number would still send the gun there. After Dispose the record is what
+		the bound book says and stays."""
+		before = self.get_doc_before_save()
+		if not before or self.order_status != "Pending Fulfillment" \
+				or not normalize(before.ffl_number) \
+				or normalize(before.ffl_number) == normalize(self.ffl_number):
+			return
+		if normalize(self.atf_ffl_record) != normalize(self.ffl_number):
+			self.atf_ffl_record = ""
+		if not (before.shipstation_order_id or "").strip():
+			return
+		from ffl_integrations.shipstation.api import void_shipment
+
+		try:
+			void_shipment(self.name, self.doctype)
+		except ShipStationError:
+			safe_log_error(f"GunBroker order {self.name}: shipment not voided",
+				frappe.get_traceback())
+			frappe.throw(_(
+				"The shipment to the old dealer is still open in ShipStation. "
+				"Void its label there, then change the FFL number."),
+				title=_("Shipment Still Open"))
+		self.shipstation_order_id = self.shipstation_status = ""
+		frappe.msgprint(_("The shipment to the old dealer was voided. Press Ship again."),
+			alert=True, indicator="orange")
 
 	# ----------------------------------------------------------------- payment
 

@@ -194,6 +194,19 @@ class TestPricing(FrappeTestCase):
 		self.assertEqual(frappe.db.get_value("Item", UNIFORM, "standard_rate"), 579)
 		self.assertEqual(_item_price(UNIFORM), 579)
 
+	def test_a_manager_sets_the_first_price_of_an_item(self):
+		plain = _item("_T-PRICING-FIRST")
+		uniform = _item("_T-PRICING-FIRST-GUN", is_stock_item=1, has_serial_no=1, is_firearm=1, uniform_sell_price=1)
+		frappe.set_user(MANAGER)
+		for code in (plain, uniform):
+			with self.subTest(item=code):
+				self.assertFalse(frappe.db.exists("Item Price", {"item_code": code}))
+				pricing.set_regular_price(code, 12.5)
+				self.assertEqual(frappe.db.get_value("Item", code, "standard_rate"), 12.5)
+				self.assertEqual(frappe.get_all("Item Price", filters={"item_code": code},
+					fields=["price_list", "price_list_rate", "uom", "currency"], as_list=True),
+					((_default_selling_price_list(), 12.5, "Nos", "USD"),))
+
 	def test_the_same_price_again_saves_nothing(self):
 		frappe.set_user(MANAGER)
 		pricing.set_regular_price(UNIFORM, 589)
@@ -214,6 +227,41 @@ class TestPricing(FrappeTestCase):
 			pricing.set_regular_price(AMMO, 19.99)
 		frappe.set_user("Administrator")
 		self.assertEqual(_item_price(AMMO), 24.99)
+
+	# --- the row the register reads, not another unit's or one customer's -------------------
+	def _price(self, code: str, rate: float, **fields) -> str:
+		return frappe.get_doc({"doctype": "Item Price", "item_code": code, "price_list": _default_selling_price_list(),
+			"price_list_rate": rate, **fields}).insert(ignore_permissions=True).name
+
+	def _rates(self, *names) -> list[float]:
+		return [frappe.db.get_value("Item Price", n, "price_list_rate") for n in names]
+
+	def test_a_new_price_leaves_the_box_and_the_customer_price_alone(self):
+		item = frappe.get_doc("Item", _item("_T-PRICING-ROUNDS", standard_rate=1))
+		item.append("uoms", {"uom": "Box", "conversion_factor": 50})
+		item.save(ignore_permissions=True)
+		customer = frappe.get_doc({"doctype": "Customer", "customer_name": "_T Pricing Regular",
+			"customer_type": "Individual"}).insert(ignore_permissions=True).name
+		rounds = frappe.db.get_value("Item Price", {"item_code": item.name}, "name")
+		box = self._price(item.name, 45, uom="Box")
+		theirs = self._price(item.name, 0.8, customer=customer)
+		frappe.set_user(MANAGER)
+		pricing.set_regular_price(item.name, 1.10)
+		frappe.set_user("Administrator")
+		self.assertEqual(self._rates(rounds, box, theirs), [1.10, 45, 0.8])
+		self.assertEqual(pricing.counter_list_price(item.name), 1.10)
+		_set_item_selling_price(item.name, 1.20)
+		self.assertEqual(self._rates(rounds, box, theirs), [1.20, 45, 0.8])
+
+	def test_a_price_is_created_when_only_a_box_or_an_expired_one_exists(self):
+		item = frappe.get_doc("Item", _item("_T-PRICING-BOX-ONLY"))
+		item.append("uoms", {"uom": "Box", "conversion_factor": 50})
+		item.save(ignore_permissions=True)
+		box = self._price(item.name, 45, uom="Box")
+		old = self._price(item.name, 0.5, valid_from="2020-01-01", valid_upto="2020-12-31")
+		_set_item_selling_price(item.name, 1.10)
+		self.assertEqual(self._rates(box, old), [45, 0.5])
+		self.assertEqual(pricing.counter_list_price(item.name), 1.10)
 
 	# --- Receive Goods keeps its own behaviour on the shared helper ------------------------
 	def test_receive_goods_price_write_is_unchanged(self):

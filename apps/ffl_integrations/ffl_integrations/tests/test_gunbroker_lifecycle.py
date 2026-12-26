@@ -24,13 +24,14 @@ import frappe
 import requests
 from frappe.tests.utils import FrappeTestCase
 
-from ffl_integrations.gunbroker import listings, mapping
+from ffl_integrations.gunbroker import listings, mapping, tasks
 from ffl_integrations.gunbroker.client import (
 	GunBrokerClient,
 	GunBrokerConfig,
 	GunBrokerConfigError,
 )
 from ffl_integrations.tests import gunbroker_fixtures as fx
+from ffl_integrations.tests.gb_model_fixtures import SINGLE, ModelUnitCase
 
 SKU = "COLT-PYTHON::SN-001"
 
@@ -122,6 +123,20 @@ class PostingAListing(_LifecycleCase):
 		self.assertIsNone(self.row["gb_push_attempted_at"])
 		self.assertEqual(self.row["gb_sync_error"], "")
 		self.assertEqual(session.count("POST", "/Items"), 1)
+
+	def test_a_listing_that_went_up_is_checked_against_the_shelf(self):
+		"""Eight photos take a while to upload, and the counter can sell the gun
+		meanwhile. Nothing about that sale knew there was a listing."""
+		self._allow_push()
+		client, _session = self._client([
+			(("POST", "/Items"), fx.make_response(fx.CREATE_LISTING_OK)),
+		])
+		with patch("frappe.enqueue") as enqueue:
+			listings.push_serial("SN-001", client=client)
+		enqueue.assert_called_once()
+		self.assertTrue(enqueue.call_args.args[0].endswith("gb_sync_serial_listing_task"))
+		self.assertEqual(enqueue.call_args.kwargs["serial_no"], "SN-001")
+		self.assertNotIn("job_id", enqueue.call_args.kwargs)
 
 	def test_the_attempt_is_committed_before_the_request_goes_out(self):
 		"""The ordering IS the protection.
@@ -1113,3 +1128,29 @@ class TheRowLockIsNotHeldAcrossHttp(_LifecycleCase):
 			"then be paging through GunBroker while holding the row lock")
 		self.assertNotIn(True, self.locked_reads,
 			"the pending path must not take the row lock at all")
+
+
+class TheEndByHandAlertOnARealGun(ModelUnitCase):
+	"""It says what is known: the listing can still be bought, and why it should end."""
+
+	def setUp(self):
+		super().setUp()
+		self.mails: list[str] = []
+		self._start(patch.object(listings, "_settings",
+			return_value=fx.settings_stub(end_strategy="Manual Only")))
+		self._start(patch.object(listings, "notify_admins",
+			side_effect=lambda _s, message, **_kw: self.mails.append(message)))
+
+	def test_a_gun_still_on_the_shelf_is_not_called_unavailable(self):
+		gun = self.stock("GBL-SHELF", item=SINGLE, gb_item_id="16087239")
+		result = listings.end_listing(gun)
+		for text in (result["message"], self.mails[0]):
+			self.assertIn("can still be bought", text)
+			self.assertNotIn("no longer available", text)
+
+	def test_a_gun_sold_elsewhere_says_so_in_the_reason(self):
+		gun = self.stock("GBL-SOLD", item=SINGLE, gb_item_id="16087239",
+			woo_reserved=1, woo_order="WOO-7")
+		tasks.gb_sync_serial_listing_task(gun)
+		self.assertIn("can still be bought", self.mails[0])
+		self.assertIn("WOO-7", self.mails[0])

@@ -6,6 +6,7 @@
 #   render-template.py (an upstream change to the template fails here, not in production)
 # · rendered with the frontend's environment it passes `nginx -t`, and backend / websocket are
 #   resolved per request (no upstream block left, Docker's resolver set)
+# · with the settings of compose.frontend.yaml the host proxy's scheme and visitor address are believed
 set -euo pipefail
 IMAGE="${1:?usage: test_frontend_template.sh <image>}"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -54,6 +55,28 @@ read -r own other <<<"$codes"
 [ "$trust" = on ] && ok "compose.frontend.yaml trusts the proxy's X-Forwarded-Proto" || bad "compose.frontend.yaml: TRUST_UPSTREAM_FORWARDED_PROTO is '$trust', not on"
 [ -n "$own" ] && [ "$own" != 403 ] && ok "same-site https Origin passes ($own: no websocket here)" || bad "same-site https Origin refused: '$codes'"
 [ "$other" = 403 ] && ok "another site's Origin is still refused" || bad "another site's Origin not refused: '$codes'"
+
+echo "== the backend is told the visitor's address, not the host proxy's"
+# The frontend's own UPSTREAM_REAL_IP_*, from compose.frontend.yaml. The proxy on the host arrives from the
+# Docker bridge gateway, never from 127.0.0.1 (the image's default): 127.0.0.2 stands for it here.
+real="$(sed -n 's/^ *\(UPSTREAM_REAL_IP_[A-Z]*\): *"\{0,1\}\([^" ]*\)"\{0,1\}$/-e \1=\2/p' "$HERE/../compose.frontend.yaml" | tr '\n' ' ')"
+seen="$(docker run --rm $PLATFORM -v "$NGX/frappe.conf.template:/templates/nginx/frappe.conf.template:ro" \
+	-e BACKEND=127.0.0.1:8001 -e SOCKETIO=127.0.0.1:1 -e FRAPPE_SITE_NAME_HEADER=pos.example.com $real \
+	--entrypoint bash "$IMAGE" -c 'sed "s/^exec nginx .*/nginx/" /usr/local/bin/nginx-entrypoint.sh > /tmp/e.sh && bash /tmp/e.sh >/dev/null 2>&1
+		python3 -c "
+import http.server
+class H(http.server.BaseHTTPRequestHandler):
+	def do_GET(self):
+		self.send_response(200); self.end_headers(); self.wfile.write(self.headers[\"X-Forwarded-For\"].encode() + b\" \")
+	def log_message(self, *a): pass
+http.server.HTTPServer((\"127.0.0.1\", 8001), H).serve_forever()" &
+		port=$(sed -n "s/^[[:space:]]*listen \([0-9]*\);/\1/p" /etc/nginx/conf.d/frappe.conf | head -1)
+		for xff in "203.0.113.9" "198.51.100.7, 203.0.113.9"; do
+			curl -s --retry 20 --retry-delay 1 --retry-all-errors -f --interface 127.0.0.2 -H "Host: pos.example.com" -H "X-Forwarded-For: $xff" "http://127.0.0.1:$port/api/method/ping"
+		done' 2>&1)" || true
+read -r one forged <<<"$seen"
+[ "$one" = 203.0.113.9 ] && ok "X-Forwarded-For from the proxy reaches the backend" || bad "the backend saw '$one', not 203.0.113.9 ('$seen')"
+[ "$forged" = 203.0.113.9 ] && ok "an address the visitor put in front of it does not count" || bad "the backend saw '$forged' ('$seen')"
 
 echo; echo "passed $pass, failed $fail"
 [ "$fail" = 0 ]

@@ -7,8 +7,9 @@ transfer at their discretion). This is the queue the operator works every
 morning: ring Delayed customers whose Brady date arrived, clean up Denied
 orders, chase 4473s nobody finished.
 
-Posting date stands in for the NICS-check date: the 4473 is kicked off from
-the same cart session that creates the draft, so they coincide in practice.
+Parked On is the day the draft was first saved. Brady counts from the first NICS
+answer on file for the order's 4473 (Form 4473 Log); with none on file, from the
+draft's last save (its posting date), never from the day it was opened.
 
 The "FB Pending Disp." column is the other half of DISP-2026-02000: an
 abandoned 4473 leaves an UNCOMMITTED disposition holding the item inside
@@ -32,6 +33,8 @@ from ffl_core.serials import serials_for_lines
 # integration app at all (see ffl_core.alerts on why the dependency only points
 # one way).
 PENDING_DISPOSITION_PROBE_HOOK = "ffl_pending_disposition_probe"
+
+BRADY_BUSINESS_DAYS = 3
 
 
 def add_business_days(start: date, days: int) -> date:
@@ -121,9 +124,14 @@ def _rows(filters):
 	# queue then showed a blank Firearms column and the FastBound probe had
 	# nothing to ask about). Same two-column + shared-helper shape as
 	# ffl_core.reservations._draft_pos_serials.
+	started = "pi.ffl_4473_started_at" if frappe.db.has_column("POS Invoice", "ffl_4473_started_at") else "NULL"
 	lines = frappe.db.sql(
 		f"""
-		SELECT pi.name AS pos_invoice, pi.posting_date, pi.customer,
+		SELECT pi.name AS pos_invoice, pi.creation, pi.posting_date, pi.customer,
+		       {started} AS form_4473_started_at,
+		       (SELECT MAX(form.completed_on) FROM `tabForm 4473 Log` form
+		        WHERE form.fastbound_disposition_id = pi.fastbound_disposition_id
+		          AND form.fastbound_disposition_id != '' AND form.nics_status != 'Cancelled') AS nics_answered_on,
 		       COALESCE(pi.form_4473_status, '') AS form_4473_status,
 		       COALESCE(pi.nics_status, '') AS nics_status,
 		       COALESCE(pi.is_ffl_transfer, 0) AS is_ffl_transfer,
@@ -133,7 +141,7 @@ def _rows(filters):
 		INNER JOIN `tabPOS Invoice Item` pii ON pii.parent = pi.name
 		INNER JOIN `tabItem` i ON i.name = pii.item_code AND i.is_firearm = 1 AND COALESCE(i.is_antique, 0) = 0
 		WHERE {" AND ".join(conditions)}
-		ORDER BY pi.posting_date ASC, pi.name, pii.idx
+		ORDER BY pi.creation ASC, pi.name, pii.idx
 		""",
 		params,
 		as_dict=True,
@@ -145,7 +153,7 @@ def _rows(filters):
 		name = line["pos_invoice"]
 		if name not in serials_by_invoice:
 			serials_by_invoice[name] = []
-			parked = getdate(line["posting_date"])
+			parked = getdate(line.creation)
 			rows.append({
 				"pos_invoice": name,
 				"customer": line["customer"],
@@ -155,7 +163,9 @@ def _rows(filters):
 				"grand_total": line["grand_total"],
 				"parked_on": parked,
 				"days_pending": date_diff(today, parked),
-				"brady_date": add_business_days(parked, 3),
+				"brady_date": add_business_days(line.nics_answered_on or line.posting_date, BRADY_BUSINESS_DAYS),
+				# No column: the abandoned-4473 watch counts from it (api/pending_4473.py).
+				"form_4473_started_at": line.form_4473_started_at,
 				"fb_pending_disposition": "",
 			})
 		for serial in line_serials:

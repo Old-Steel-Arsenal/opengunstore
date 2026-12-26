@@ -16,16 +16,48 @@ UP="$HERE/up.sh"
 SITE="$(grep '^FRAPPE_SITE_NAME_HEADER=' "$ENV_FILE" | head -1 | cut -d= -f2-)"
 : "${SITE:?FRAPPE_SITE_NAME_HEADER not found in .env}"
 
+# The extension agent (ext-agent.sh) restarts the same containers and migrates as well: its lock is ours
+# until this script ends. No lock file: no agent has run on this host.
+#   LOCK      the agent's flock file, as in ext-agent.sh
+#   EXT_WAIT  seconds to wait for extension jobs in all (default 1800: an older job counts as dead)
+AGENT_LOCK="${LOCK:-/tmp/ext-agent.lock}"
+if command -v flock >/dev/null 2>&1 && [ -r "$AGENT_LOCK" ]; then exec 9<"$AGENT_LOCK"; else AGENT_LOCK=""; fi
+agent_lock() { [ -z "$AGENT_LOCK" ] || flock "$@" 9; }
+EXT_WAIT_UNTIL=$((SECONDS + ${EXT_WAIT:-1800}))
+# Replacing the containers kills an extension job half way. The agent needs the lock to finish one, so it
+# is given back while we wait.
+wait_for_extensions() {
+	local busy
+	while :; do
+		busy="the extension agent is at work"
+		if agent_lock -w 60; then
+			busy="$("$UP" exec -T backend bench --site "$SITE" execute ffl_core.extensions.sideload.pipeline_busy 2>/dev/null | tail -n 1)" || busy=""
+			[ -n "$busy" ] || return 0
+		fi
+		if [ "$SECONDS" -ge "$EXT_WAIT_UNTIL" ]; then
+			echo "!! deploying although an extension job has not finished: $busy"
+			return 0
+		fi
+		echo "==> waiting for an extension job: $busy"
+		agent_lock -u
+		"$UP" exec -T backend bench --site "$SITE" execute ffl_core.extensions.registry.reset_stale_jobs >/dev/null 2>&1 || true
+		sleep 10
+	done
+}
+
 echo "==> rolling out $TAG to $SITE"
+wait_for_extensions
 # The images of this host's stacks (the POS and its services, the MCP servers) as compose resolves
 # them from .env and mcp/.env right now.
 stack_images() {
 	"$UP" config --images
 	env -u COMPOSE_PROJECT_NAME docker compose -f "$HERE/mcp/compose.yaml" --env-file "$HERE/mcp/.env" config --images 2>/dev/null || true
 }
-# What the stacks run before this deploy: prune_images (at the end) keeps it, so rolling back to the
-# release this one replaces needs no download.
-KEEP_IMAGES="$(stack_images 2>/dev/null || true)"
+# What prune_images (at the end) keeps, so a rollback needs no download: what .env names now and what the
+# last deploy that went through ran. The two differ after a failed one. No record yet: what runs now.
+LAST_GOOD="$HERE/.last-good-images"
+[ -s "$LAST_GOOD" ] || docker ps --format '{{.Image}}' > "$LAST_GOOD" || true
+KEEP_IMAGES="$(stack_images 2>/dev/null || true; cat "$LAST_GOOD" || true)"
 sed -i "s|^CUSTOM_TAG=.*|CUSTOM_TAG=${TAG}|" "$ENV_FILE"
 
 # Only the POS image: `pull` with no service also pulls the floating mariadb / redis / ofelia tags,
@@ -42,13 +74,15 @@ done
 # to the service; a bench command exec'd into the container must not overtake it.
 # Worst case ≈ N extensions × ~40 s compile in the one container that holds the
 # lock, plus the others' cached passes — 10 minutes covers a handful.
+#   wait_for_replay [service, default backend]
 wait_for_replay() {
+	local svc="${1:-backend}"
 	for _ in $(seq 1 120); do
-		"$UP" exec -T backend test -f /home/frappe/frappe-bench/.ext-replay.done 2>/dev/null && return 0
+		"$UP" exec -T "$svc" test -f /home/frappe/frappe-bench/.ext-replay.done </dev/null 2>/dev/null && return 0
 		sleep 5
 	done
-	echo "!! backend never finished its extension replay (10 min). Last log lines:"
-	"$UP" logs --tail=50 backend || true
+	echo "!! $svc never finished its extension replay (10 min). Last log lines:"
+	"$UP" logs --tail=50 "$svc" || true
 	return 1
 }
 
@@ -59,8 +93,18 @@ wait_for_replay() {
 # stamps current and take the cached pass (~3 s), so the site is down for a start, not a build.
 # `run` gives the container no service alias: nothing routes requests to it.
 echo "==> preparing the extension layer with the new image (old release still serving)"
+# From the configurator to the end of that replay apps.txt names no extension, and the old release would
+# run without them from its next cache clear: a deploy that stops in between puts the file back.
+APPS_TXT=/home/frappe/frappe-bench/sites/apps.txt
+APPS_TXT_WAS=/home/frappe/frappe-bench/sites/.apps.txt.before-deploy
+if "$UP" exec -T backend true >/dev/null 2>&1; then
+	"$UP" exec -T backend cp "$APPS_TXT" "$APPS_TXT_WAS"
+	trap '"$UP" exec -T backend mv -f "$APPS_TXT_WAS" "$APPS_TXT" >/dev/null 2>&1 || true' EXIT
+fi
 "$UP" up -d --no-deps configurator
 "$UP" run --rm --no-deps -T backend true
+trap - EXIT
+"$UP" exec -T backend rm -f "$APPS_TXT_WAS" >/dev/null 2>&1 || true
 
 # The backend is swapped, not stopped: a second backend container of the new image starts next
 # to the old one, and only once it answers is the old one stopped. The frontend resolves
@@ -100,6 +144,24 @@ roll_backend() {
 	docker rm "$old" >/dev/null
 	echo "==> backend swapped"
 }
+# Rolling back a migrate is a restore: dump the database now, with the old release still serving, and
+# stop here if that fails. Not in private/backups, where every bench backup deletes what is over a day old.
+DUMPS="/home/frappe/frappe-bench/sites/.deploy-backups/$SITE"
+dump_database() {
+	local file how="exec -T"
+	file="$DUMPS/$(date -u +%Y%m%d_%H%M%S)-database.sql.gz"
+	"$UP" exec -T backend true >/dev/null 2>&1 || how="run --rm --no-deps -T"         # no backend running: a one-off one
+	"$UP" $how backend bench --site "$SITE" backup --backup-path-db "$file"
+	echo "==> database dumped to $file (to go back: docs/self-hosting.md, Restore B)"
+}
+# After a deploy that went through: the dumps from before the previous one that did are of no use any more.
+prune_dumps() {
+	"$UP" exec -T backend sh -c 'cd "$0" && { [ ! -e .last-good ] || find . -name "*-database.sql.gz" ! -newer .last-good -delete; } && touch .last-good' "$DUMPS"
+}
+echo "==> dumping the database"
+dump_database
+
+wait_for_extensions                     # one may have started since: its worker is replaced next
 # Workers first: they serve no page, so recreating them costs no downtime, and once they run the
 # new image no process of the old release is left to write the old assets map back (below).
 # queue-catalog (local catalog) is an opt-in compose profile: named only when it runs, since
@@ -167,18 +229,14 @@ reload_extensions() {
 	if ! "$UP" exec -T backend /usr/local/bin/ext-reload.sh 90 </dev/null; then
 		"$UP" exec -T backend rm -f "$MARK" </dev/null >/dev/null 2>&1 || true
 		"$UP" restart backend
+		wait_for_replay
 	fi
 	workers="queue-short queue-long scheduler $("$UP" ps --services --status running 2>/dev/null | grep -x queue-catalog || true)"
 	for svc in $workers; do
 		"$UP" exec -T "$svc" rm -f "$MARK" </dev/null >/dev/null 2>&1 || true
 	done
 	"$UP" restart -t 60 $workers
-	for svc in $workers; do
-		for _ in $(seq 1 120); do
-			"$UP" exec -T "$svc" test -f "$MARK" </dev/null 2>/dev/null && break
-			sleep 5
-		done
-	done
+	for svc in $workers; do wait_for_replay "$svc"; done
 	"$UP" exec -T frontend /usr/local/bin/ext-replay.sh </dev/null
 	"$UP" exec -T frontend nginx -s reload </dev/null
 	"$UP" exec -T backend bench --site "$SITE" clear-cache </dev/null
@@ -242,6 +300,7 @@ migrate_t0=$SECONDS
 echo "==> migrate took $((SECONDS - migrate_t0)) s"
 "$UP" exec -T backend bench --site "$SITE" execute ffl_core.extensions.registry.assert_switches --args "[$(printf '%s' "$switches" | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read().strip() or "{}"))')]" 2>/dev/null | tail -n 1 | grep -q '"restored": \[\]' || echo "!! extension switches changed by migrate and were restored — see Error Log on $SITE"
 "$UP" exec -T backend bench --site "$SITE" clear-cache
+prune_dumps || echo "!! old database dumps not removed: $DUMPS in backend"
 echo "==> auto-deployed $TAG to $SITE"
 
 # Remote MCP servers ride the POS release (deploy/prod/mcp): the pinned build in
@@ -310,10 +369,12 @@ deploy_mcp() {
 }
 deploy_mcp || echo "::warning title=MCP servers not healthy on $SITE::The POS deployed, but the remote MCP servers did not come up healthy — check 'docker compose -f ~/gunstore-pos/deploy/prod/mcp/compose.yaml ps' on the host."
 
+stack_images > "$LAST_GOOD" || true
+
 # Every release pulls a new ~4 GB image and nothing removed the old ones, so a store's disk filled
 # up after a few dozen releases and the next pull failed. After a deploy that went through, remove
-# the images of this host's stacks that no container uses, except the ones the stacks ran before
-# this deploy. Other images on the host are not touched. An image whose tag moved to a newer pull
+# the images of this host's stacks that no container uses, except the ones in KEEP_IMAGES. Other
+# images on the host are not touched. An image whose tag moved to a newer pull
 # is listed as <repo>:<none>, which is not a reference: it goes by its ID.
 prune_images() {
 	local used old

@@ -371,7 +371,8 @@ def _post_chunk(chunk: list[dict], company: str, account: str, warehouse: str, p
 	})
 	sr.flags.ignore_permissions = True
 	sr.insert()
-	sr.submit()
+	# Not submit(): over 100 rows ERPNext only queues that, and a failure would never reach the report.
+	sr._submit()
 	_note(sr.name, source, chunk, posting_date, first=first)
 	commit()
 	return sr.name

@@ -9,6 +9,7 @@ from frappe.tests.utils import FrappeTestCase
 
 from ffl_integrations.fastbound.client import FastBoundClient, FastBoundError
 from ffl_integrations.fastbound.tasks import push_acquisition_to_fastbound
+from ffl_integrations.tests.fastbound_stub import FastBoundStub
 
 
 def _shared_sku_acquisition(company: str, sku: str, serial: str):
@@ -260,6 +261,25 @@ class FBAcquisitionPush(FrappeTestCase):
 		self.assertIsNotNone(acq.fastbound_synced_at)
 		self.assertEqual(acq.fastbound_sync_error or "", "")
 
+	def test_a_cancel_during_the_push_queues_the_delete(self):
+		"""The cancel saw no FastBound id and queued no delete, so the push has to: the gun
+		is in the book now, and nothing else looks at a cancelled record without an error."""
+		acq_name = self._make_acquisition(self._testMethodName)
+
+		def post_while_cancelled(_doc):
+			frappe.get_doc("FFL Acquisition", acq_name).cancel()
+			return {"acquisitionId": "fb-late", "items": []}
+
+		with patch.object(FastBoundClient, "from_settings") as factory, patch("frappe.enqueue") as enqueue:
+			factory.return_value.post_acquisition.side_effect = post_while_cancelled
+			push_acquisition_to_fastbound(acq_name, _commit=False)
+		self.assertEqual(frappe.db.get_value("FFL Acquisition", acq_name, ["docstatus", "fastbound_id"]),
+			(2, "fb-late"))
+		deletes = [c.kwargs for c in enqueue.call_args_list
+			if c.args and str(c.args[0]).endswith("delete_acquisition_from_fastbound")]
+		self.assertEqual([(d["acquisition_name"], d["fastbound_id"], d["enqueue_after_commit"]) for d in deletes],
+			[(acq_name, "fb-late", True)])
+
 	def test_idempotent_when_already_synced(self):
 		acq_name = self._make_acquisition(self._testMethodName)
 		# Mark as already synced.
@@ -387,6 +407,25 @@ class FBAcquisitionPush(FrappeTestCase):
 			self.assertIn(seen[0], listed)
 			self.assertNotIn(seen[1], listed)
 			self.assertNotIn(seen[2], listed)
+
+	def test_an_outage_mid_receipt_names_the_guns_already_in_the_book(self):
+		"""FastBound takes the first gun and stops answering. The clerk gets the list
+		of what is already there, not a server error, and nobody waits for a second
+		round of the retries the session has already made."""
+		from ffl_integrations.fastbound.tasks import push_receipt_acquisitions_sync
+		names = [self._shared_sku_acquisition(f"SKU-{self._testMethodName}", f"OUTAGE-{n}") for n in "AB"]
+		for a in names:
+			frappe.db.set_value("FFL Acquisition", a, "purchase_receipt", "PR-SYNC-OUTAGE",
+				update_modified=False)
+		with FastBoundStub() as fb:
+			fb.add_contact(fflNumber="112345678K99999", licenseName="RSR Group")
+			fb.fail_after_acquiring = {"POST": 0}
+			with self.assertRaises(frappe.ValidationError) as caught:
+				push_receipt_acquisitions_sync("PR-SYNC-OUTAGE")
+			accepted, lost = [c[3]["items"][0]["serial"] for c in fb.sent("POST", "Acquisitions")]
+		listed = str(caught.exception).split("Already entered in FastBound")[1]
+		self.assertIn(accepted, listed)
+		self.assertNotIn(lost, listed)
 
 	# ------------------------------------------------- cancelled-acquisition delete
 

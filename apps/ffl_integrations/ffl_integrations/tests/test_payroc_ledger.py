@@ -294,3 +294,14 @@ class TestSearchTransactions(FrappeTestCase):
 		client, _ = self._client([{"data": [{}], "next": "X"}] * 3)
 		rows, truncated = client.search_transactions(after="a", before="b", max_pages=2)
 		self.assertEqual((len(rows), truncated), (2, True))
+
+
+class LookupIndexes(FrappeTestCase):
+	def test_every_column_a_gateway_row_is_looked_up_by_is_indexed(self):
+		"""A web or Virtual Terminal sale matches nothing, so each lookup would read the whole table."""
+		for doctype, column in (("Card Charge", "unique_reference"), ("POS Invoice", "card_unique_reference"),
+				("Card Terminal Payment", "unique_reference"), ("Card Terminal Payment", "sales_invoice"),
+				("Woo Online Order", "woo_order_id")):
+			with self.subTest(doctype=doctype, column=column):
+				self.assertTrue(frappe.db.sql(f"SHOW INDEX FROM `tab{doctype}` "
+					"WHERE Column_name = %s AND Seq_in_index = 1", column))

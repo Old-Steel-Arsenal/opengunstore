@@ -128,15 +128,22 @@ frappe.query_reports["Firearms In Stock"] = {
 };
 
 function fis_on_fb_diff_scan_done(data) {
-	const list = (data || {}).divergent || [];
-	if (!list.length) {
+	const { issues = [], checked = 0, total = 0, error = "" } = data || {};
+	if (!issues.length && checked === total) {
 		frappe.msgprint({ title: __("FastBound scan"), indicator: "green",
-			message: __("All in-stock firearms match FastBound.") });
+			message: __("All in-stock guns linked to FastBound match it.") });
 		return;
 	}
-	const rows = list.map((x) =>
-		`${frappe.utils.get_form_link("Serial No", x.serial, true)}: ${frappe.utils.escape_html((x.fields || []).join(", "))}`).join("<br>");
-	frappe.msgprint({ title: __("FastBound scan: {0} with differences", [ffl.count(list.length, "gun", "guns")]),
-		indicator: "orange",
-		message: __("Open each gun and use Sync with FastBound.") + `<br><br>${rows}` });
+	const esc = frappe.utils.escape_html;
+	const parts = [];
+	if (checked < total) {
+		parts.push(__("Checked {0} of {1} guns. Run the scan again for the rest.", [checked, total])
+			+ (error ? `<br><span class="text-muted">${esc(error)}</span>` : ""));
+	}
+	if (issues.length) {
+		parts.push(__("Open each gun and use Sync with FastBound."));
+		parts.push(issues.map((x) => `${frappe.utils.get_form_link("Serial No", x.serial, true)}: ${esc(x.note)}`).join("<br>"));
+	}
+	frappe.msgprint({ title: issues.length ? __("FastBound scan: {0} to check", [ffl.count(issues.length, "gun", "guns")]) : __("FastBound scan"),
+		indicator: "orange", message: parts.join("<br><br>") });
 }

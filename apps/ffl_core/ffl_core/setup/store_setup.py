@@ -323,18 +323,7 @@ def _item_tax_templates(c: dict, a: dict) -> str:
 			ig.append("taxes", {"item_tax_template": itt})
 			ig.save(ignore_permissions=True)
 			log("item group tax attached", g, "->", itt)
-	# ffl_core's service exemption: re-point to this store's accounts (0% on each)
-	nts = frappe.db.get_value("Item Tax Template",
-		{"company": c["COMPANY_NAME"], "title": "Non-Taxable Service"}, "name")
-	if nts:
-		d = frappe.get_doc("Item Tax Template", nts)
-		want = [(acct, 0.0) for acct in [a["sales_tax"]] + ([a["cfet"]] if a["cfet"] else [])]
-		if [(t.tax_type, flt(t.tax_rate)) for t in d.taxes] != want:
-			d.taxes = []
-			for acct, _rate in want:
-				d.append("taxes", {"tax_type": acct, "tax_rate": 0})
-			d.save(ignore_permissions=True)
-			log("non-taxable service template re-synced", nts)
+	# The service exemption (Non-Taxable Service) follows this store's accounts, at 0% each.
 	from ffl_core.setup.tax import ensure as tax_ensure
 	log("ffl_core tax.ensure ->", json.dumps(tax_ensure(), default=str))
 	return itt

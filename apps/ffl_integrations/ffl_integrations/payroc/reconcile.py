@@ -100,13 +100,11 @@ def _captured_charges(since, until=None) -> list[frappe._dict]:
 			doctype=doctype, draft=False))
 	# A counter order refunded through Cancel Order books a Pay PE ("Refund for
 	# cancelled <SI>") — attributable only when the SI took ONE card capture.
-	# lazy: an Edit (update_order) moves the order to a new SI, so a later
-	# Cancel Order refund on the replacement is not seen here (an extra alert);
-	# Follow-up: a structured replaced-by link to read the lineage.
 	for c in out.values():
 		if c.doctype == "Sales Invoice" and frappe.db.count("Card Terminal Payment",
 				{"sales_invoice": c.name, "status": ("in", CAPTURED_ROW_STATUSES)}) <= 1:
-			c.refunded_amount = max(flt(c.refunded_amount), _cancel_order_refund(c.name))
+			# Card refund records on the row, Cancel Order books only what that left.
+			c.refunded_amount = flt(c.refunded_amount) + _cancel_order_refund(c.name)
 	# Invoice-level refunds (return invoices) only attribute unambiguously to a
 	# sale with ONE card capture; a multi-card sale keeps each row's own
 	# refunded_amount — an unattributable portal refund may then over-alert,

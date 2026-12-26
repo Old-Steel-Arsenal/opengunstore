@@ -3,9 +3,11 @@
 A webhook handler exception rolls back and STILL returns 200 (webhook.py's own
 note: "we ALWAYS return 200 after HMAC passes"), so WooCommerce never retries and
 the order simply never books — only an Error Log marks it. This scheduled audit
-is the safety net: it pulls the last N days of WooCommerce orders and Error-Logs
-any that SHOULD have a Woo Online Order in ERP but don't. Alert only — it never
-auto-creates (a missing order may need serials / FFL resolution a human drives).
+is the safety net: it pulls the WooCommerce orders changed in the last N days and
+Error-Logs any that SHOULD have a Woo Online Order in ERP but don't. Alert only — it
+never auto-creates (a missing order may need serials / FFL resolution a human drives).
+An order that IS on file but missed a change (a cancellation, a refund, a new status or
+total) is read again from WooCommerce and put through the webhook's own handler.
 
 Gated + throttled exactly like ``tasks.scheduled_reconcile``: one cron entry, a
 per-site ``auto_sync_enabled`` check, and a daily ``_due()`` throttle on
@@ -14,7 +16,7 @@ per-site ``auto_sync_enabled`` check, and a daily ``_due()`` throttle on
 from __future__ import annotations
 
 import frappe
-from frappe.utils import add_to_date, get_datetime, now_datetime
+from frappe.utils import add_to_date, flt, get_datetime, now_datetime
 
 from ffl_core.utils import commit as safe_commit
 from ffl_woo_sync.woocommerce.tasks import (
@@ -48,12 +50,67 @@ def _missing_orders(woo_orders: list[dict], existing_ids) -> list[dict]:
 	]
 
 
+def _filed_orders(site: str, woo_ids: list[str]) -> dict[str, frappe._dict]:
+	"""{woo order id: what this POS has of it (name, woo_status, order_total, refund ids)}."""
+	rows = frappe.get_all("Woo Online Order", filters={"site": site, "woo_order_id": ["in", woo_ids]},
+		fields=["name", "woo_order_id", "woo_status", "order_total"]) if woo_ids else []
+	filed = {str(row.woo_order_id): frappe._dict(row, refund_ids=set()) for row in rows}
+	by_name = {row.name: row for row in filed.values()}
+	for refund in frappe.get_all("Woo Online Order Refund",
+			filters={"parenttype": "Woo Online Order", "parent": ["in", list(by_name)]},
+			fields=["parent", "woo_refund_id"]) if by_name else []:
+		by_name[refund.parent].refund_ids.add(str(refund.woo_refund_id))
+	return filed
+
+
+def _missed_change(woo_order: dict, filed) -> bool:
+	"""Whether WooCommerce changed this order and the POS did not hear: another status, a refund
+	not on file, another total. An order that ended is compared by what the cancel path records: its
+	status, and for a refunded one its refunds."""
+	from ffl_woo_sync.woocommerce.refunds import _woo_refund_rows
+	from ffl_woo_sync.woocommerce.webhook import _refunded_after_shipping
+
+	status = str(woo_order.get("status") or "").strip().lower()
+	if _refunded_after_shipping(woo_order):
+		status = "completed"  # what the webhook leaves on file until a person has answered
+	if status != (filed.woo_status or "").strip().lower():
+		return True
+	ended = status in _RELEASE_STATUSES
+	if (not ended or status == "refunded") and {
+			row["woo_refund_id"] for row in _woo_refund_rows(woo_order)} - filed.refund_ids:
+		return True
+	return not ended and abs(flt(woo_order.get("total")) - flt(filed.order_total)) > 0.005
+
+
+def _catch_up(client, site: str, woo_id: str) -> None:
+	"""Put one order that missed a change through the webhook's handler. Read again first: the listing may
+	be older than a webhook that has landed since."""
+	from ffl_woo_sync.woocommerce.webhook import _handle_order_upsert, run_handler
+
+	try:
+		order = client.get_order(woo_id)
+		filed = _filed_orders(site, [woo_id]).get(woo_id)
+		if not filed or not _missed_change(order, filed):
+			return
+		run_handler(_handle_order_upsert, order, site)
+		frappe.log_error(
+			title=f"Woo order {woo_id} ({site}): a missed change was applied",
+			message=(f"{filed.name} had status '{filed.woo_status}' and total {filed.order_total}; WooCommerce "
+				f"has status '{order.get('status')}' and total {order.get('total')}, with "
+				f"{len(order.get('refunds') or [])} refund(s). Its webhook never landed here."))
+	except Exception:
+		frappe.db.rollback()
+		frappe.log_error(title=f"Woo order {woo_id} ({site}): missed change could not be applied",
+			message=frappe.get_traceback())
+	safe_commit()
+
+
 def _audit_site(site: str) -> bool:
-	"""Pull recent WC orders for one site and Error-Log every live order missing
-	from ERP. Returns True when the audit ran to completion (caller may stamp the
-	throttle); False when it could not fetch (config or API error) so the caller
-	does NOT advance the throttle and next cron retries. Never writes to Woo or ERP
-	beyond the log."""
+	"""Pull the WC orders changed recently for one site, Error-Log every live order
+	missing from ERP, and catch up the ones on file that missed a change. Returns
+	True when the audit ran to completion (caller may stamp the throttle); False when
+	it could not fetch (config or API error) so the caller does NOT advance the
+	throttle and next cron retries. Never writes to Woo."""
 	from ffl_woo_sync.woocommerce.client import (
 		WooCommerceClient, WooCommerceConfigError, WooCommerceError)
 
@@ -67,7 +124,7 @@ def _audit_site(site: str) -> bool:
 	woo_orders: list[dict] = []
 	try:
 		for page in range(1, _MAX_PAGES + 1):
-			batch = client.list_orders(after=after, status="any", per_page=100, page=page)
+			batch = client.list_orders(modified_after=after, status="any", per_page=100, page=page)
 			if not batch:
 				break
 			woo_orders.extend(batch)
@@ -83,9 +140,8 @@ def _audit_site(site: str) -> bool:
 				"throttle was NOT advanced so the next cron retries."))
 		return False
 
-	existing = frappe.get_all(
-		"Woo Online Order", filters={"site": site}, pluck="woo_order_id")
-	for o in _missing_orders(woo_orders, existing):
+	filed = _filed_orders(site, [str(o.get("id") or "") for o in woo_orders])
+	for o in _missing_orders(woo_orders, filed):
 		frappe.log_error(
 			title=f"Woo order {o.get('id')} ({site}) missing from ERP",
 			message=(
@@ -96,6 +152,11 @@ def _audit_site(site: str) -> bool:
 				"re-fire the order from WooCommerce (Edit Order → Update), or build "
 				"+ dispose it in the POS."),
 		)
+	safe_commit()  # a failed catch-up rolls back, and must not take the reports above with it
+	for o in woo_orders:
+		woo_id = str(o.get("id") or "")
+		if woo_id in filed and _missed_change(o, filed[woo_id]):
+			_catch_up(client, site, woo_id)
 	return True
 
 
@@ -278,6 +339,34 @@ def _alert_cancelled_invoice(order_name: str, cancelled: str) -> None:
 	)
 
 
+def _close_completed_orders() -> list[str]:
+	"""Close the orders WooCommerce completed that owe nothing here any more but got no webhook since
+	what held them was settled (a refund read later, a line put right). Same rule and same next job as
+	the webhook's (``webhook._auto_clear_non_firearm_if_completed``). Returns the orders closed."""
+	from ffl_woo_sync.woocommerce.webhook import (
+		_auto_clear_non_firearm_if_completed, _book_revenue_after_auto_clear, woo_site)
+
+	closed = []
+	for name in frappe.db.sql_list(
+			"""SELECT name FROM `tabWoo Online Order` WHERE order_status = 'Pending Fulfillment'
+			AND LOWER(COALESCE(woo_status, '')) = 'completed' AND modified >= %s ORDER BY modified""",
+			add_to_date(now_datetime(), days=-_BACKSTOP_LOOKBACK_DAYS)):
+		try:
+			order = frappe.get_doc("Woo Online Order", name)
+			with woo_site(order.site or "retail"):
+				if not _auto_clear_non_firearm_if_completed(order):
+					continue
+				order.flags.ignore_permissions = True
+				order.save()
+				_book_revenue_after_auto_clear(order)
+			safe_commit()
+			closed.append(name)
+		except Exception:
+			frappe.db.rollback()
+			frappe.log_error(title=f"Web order {name} could not be closed", message=frappe.get_traceback())
+	return closed
+
+
 def scheduled_web_revenue_backstop() -> dict:
 	"""Cron entry (rides the 2-hourly tick; no daily throttle — both queries are
 	cheap, every hit is an incident, and the alerts dedupe themselves).
@@ -287,6 +376,7 @@ def scheduled_web_revenue_backstop() -> dict:
 		book_web_order_completion, deliver_web_stock_lines)
 
 	booked, delivered, failed, held = [], [], [], []
+	_close_completed_orders()
 	for name in _transferred_without_invoice():
 		# A dangling DRAFT is retried (the booking re-verifies and submits it); a
 		# CANCELLED invoice with nothing live behind it is a decision, and gets a
@@ -459,7 +549,8 @@ def run_web_revenue_backstop_now() -> dict:
 	Same sweep the 2-hourly cron runs (``scheduled_web_revenue_backstop``):
 	books the revenue of Transferred web orders that never got an invoice and
 	issues the missing accessory stock legs, alerting instead of acting on
-	anything a person already touched.
+	anything a person already touched. First it closes orders WooCommerce completed
+	that owe nothing here any more.
 
 	Args:
 	    (none)

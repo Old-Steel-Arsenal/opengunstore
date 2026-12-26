@@ -880,6 +880,62 @@ class BoundBook(_Base):
 		self.assertEqual((disp.docstatus, disp.disposition_type, disp.customer), (1, "Gunsmithing", self.cust.name))
 		self.assertNotEqual(frappe.db.get_value("Serial No", job.serial_number, "status"), "Active")
 
+	def test_a_gun_already_transferred_out_leaves_the_book_once(self):
+		"""The owner sold it while it was here and a manager put it on the buyer's 4473."""
+		job = _job(self.cust, log_in_bound_book=1, id_type="Driver License", id_number="D1234568")
+		buyer = _customer().name
+		frappe.get_doc({"doctype": "FFL Disposition", "disposition_date": frappe.utils.now_datetime(),
+			"disposition_type": "Retail Sale", "company": COMPANY, "customer": buyer,
+			"item": frappe.db.get_value("Serial No", job.serial_number, "item_code"), "serial": job.serial_number,
+			"form_4473_status": "Completed", "nics_status": "Proceed", "manual_override": 1,
+			"override_reason": "sold to the buyer"}).insert(ignore_permissions=True).submit()
+		_ready(job)
+		self.assertTrue(gunsmith.open_pickup(job.name)["picked_up"])
+		job.reload()
+		self.assertEqual(job.status, "Picked Up")
+		self.assertEqual(frappe.get_all("FFL Disposition", {"serial": job.serial_number, "docstatus": 1},
+			pluck="customer"), [buyer])
+
+	def test_a_gun_back_from_another_licensee_leaves_the_book_at_pickup(self):
+		"""Sent out for finishing and received back during the job: two stays, and pick-up closes the second."""
+		from ffl_core.acquisition import _existing
+		from ffl_core.api.receive_goods import create_receive
+		from ffl_integrations.tests.site_fixtures import ensure_ffl_supplier
+
+		finisher = _uniq("Finisher")
+		ensure_ffl_supplier(finisher, ffl_number="9-99-999-99-9X-99962")
+		job = _job(self.cust, log_in_bound_book=1, id_type="Driver License", id_number="D1234569")
+		item, serial = frappe.db.get_value("Serial No", job.serial_number, "item_code"), job.serial_number
+		frappe.get_doc({"doctype": "FFL Disposition", "disposition_date": frappe.utils.now_datetime(),
+			"disposition_type": "Gunsmithing", "company": COMPANY, "item": item, "serial": serial,
+			"notes": "To the finisher"}).insert(ignore_permissions=True).submit()
+		create_receive({"supplier": finisher, "source": "Other", "acquisition_type": "Gunsmithing", "is_ffl_transfer": 1,
+			"transfer_for_customer": self.cust.name, "items": [{"item_code": item, "qty": 1, "rate": 0, "serials": [serial],
+				"manufacturer": "Colt", "model_name": "1911", "firearm_type": "Pistol", "caliber": ".45 ACP"}]})
+		self.assertTrue(_existing(item, serial), "back in the book")
+		_ready(job)
+		self.assertTrue(gunsmith.open_pickup(job.name)["picked_up"])
+		job.reload()
+		self.assertEqual(frappe.db.get_value("FFL Disposition", job.disposition, "customer"), self.cust.name)
+		self.assertIsNone(_existing(item, serial))
+		self.assertNotEqual(frappe.db.get_value("Serial No", serial, "status"), "Active")
+
+	def test_a_logged_antique_leaves_stock_at_pickup(self):
+		"""An antique has no acquisition in the book: that is not a gun already gone."""
+		token = frappe.generate_hash(length=8).upper()
+		frappe.get_doc({"doctype": "Item", "item_code": f"_T-GW-OLD-{token}", "item_name": "Rolling Block",
+			"item_group": "All Item Groups", "stock_uom": "Nos", "is_stock_item": 1, "has_serial_no": 1,
+			"is_firearm": 1, "is_antique": 1, "firearm_type": "Rifle"}).insert(ignore_permissions=True)
+		frappe.get_doc({"doctype": "Serial No", "serial_no": f"OLD{token}", "item_code": f"_T-GW-OLD-{token}",
+			"company": COMPANY}).insert(ignore_permissions=True)
+		job = _job(self.cust, serial_number=f"OLD{token}", firearm_type="Rifle", log_in_bound_book=1,
+			id_type="Driver License", id_number="D1234570")
+		self.assertFalse(frappe.db.exists("FFL Acquisition", {"serial": job.serial_number}))
+		self.assertEqual(frappe.db.get_value("Serial No", job.serial_number, "status"), "Active")
+		_ready(job)
+		gunsmith.open_pickup(job.name)
+		self.assertNotEqual(frappe.db.get_value("Serial No", job.serial_number, "status"), "Active")
+
 	def test_the_bound_book_takes_the_address_on_the_job(self):
 		job = _job(self.cust, log_in_bound_book=1, id_type="Driver License", id_number="D8642097",
 			address_line1="9 Range Rd", city="Austin", state="TX", zip="78701")

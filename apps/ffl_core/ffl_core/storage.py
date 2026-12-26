@@ -837,10 +837,11 @@ def on_stock_ledger_entry(doc, method: str | None = None) -> None:
 	"""Stock Ledger Entry on_submit / on_cancel: a serialized entry may have taken a
 	gun off the shelf. Cheap for everything else (no serial, no work).
 
-	A Stock Entry is left to :func:`stock_entry_posted`: a transfer between two of our own
-	warehouses posts its outgoing leg (warehouse emptied, status Delivered) BEFORE its
-	incoming one, and judging the gun in that gap would clear a location it keeps."""
-	if doc.get("voucher_type") == "Stock Entry":
+	A Stock Entry and a Stock Reconciliation are left to :func:`stock_entry_posted`: a transfer
+	between two of our own warehouses, or a new cost, posts its outgoing leg (warehouse emptied,
+	status Delivered) BEFORE its incoming one, and judging the gun in that gap would clear a
+	location it keeps."""
+	if doc.get("voucher_type") in ("Stock Entry", "Stock Reconciliation"):
 		return
 	serials = _serials_of(doc.get("serial_and_batch_bundle"), doc.get("serial_no"))
 	if serials:
@@ -848,12 +849,14 @@ def on_stock_ledger_entry(doc, method: str | None = None) -> None:
 
 
 def stock_entry_posted(doc, method: str | None = None) -> None:
-	"""Stock Entry on_submit / on_cancel, after ALL its ledger entries: release only the
-	guns that are really off our shelves now (a transfer between own warehouses keeps its
-	location, one into a consignment / custody warehouse or out of stock clears it)."""
+	"""Stock Entry / Stock Reconciliation on_submit / on_cancel, after ALL its ledger entries:
+	release only the guns that are really off our shelves now (a transfer between own warehouses
+	keeps its location, one into a consignment / custody warehouse or out of stock clears it)."""
 	serials: list[str] = []
 	for row in doc.get("items") or []:
 		serials += _serials_of(row.get("serial_and_batch_bundle"), row.get("serial_no"))
+		# What a reconciliation found on the shelf before it, the guns it removes included.
+		serials += _serials_of(row.get("current_serial_and_batch_bundle"), row.get("current_serial_no"))
 	if serials:
 		never_block(lambda: release_departed(sorted(set(serials))))
 

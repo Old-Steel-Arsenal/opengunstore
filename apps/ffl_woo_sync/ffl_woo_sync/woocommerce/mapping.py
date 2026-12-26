@@ -60,7 +60,7 @@ from ffl_core.reservations import (
 from ffl_core.setup.preorder import AVAILABLE_FIELD as PREORDER_AVAILABLE_FIELD
 from ffl_core.setup.preorder import ETA_FIELD as PREORDER_ETA_FIELD
 from ffl_core.serials import ledger_serial
-from ffl_core.utils import set_file_privacy
+from ffl_core.utils import is_another_records_file, serial_description_html, set_file_privacy
 
 # All item_group values that classify an item as ammunition.
 _AMMO_GROUPS: frozenset[str] = frozenset({AMMUNITION, *AMMO_LEAVES})
@@ -662,6 +662,8 @@ def _publicize_file(path: str, *, where: str, owner: tuple[str, str]) -> str:
     src = (path or "").strip()
     if not src.startswith(_PRIVATE_FILES_PREFIX):
         return src
+    if is_another_records_file(src):
+        frappe.throw(f"{where}: {src} belongs to another record and stays private. Upload the photo here instead.")
     try:
         new_url = set_file_privacy(src, private=False, verify_attached_field=True)
     except (FileNotFoundError, FileExistsError, frappe.ValidationError,
@@ -2176,9 +2178,10 @@ def serial_stock_qty(*, woo_reserved: bool, channel_reserved: bool, counter_held
         or consigned_out or not is_active) else 1
 
 
-def serial_stock_inputs(serial, site: str = "retail") -> dict:
+def serial_stock_inputs(serial, site: str = "retail", *, item=None) -> dict:
     """The facts :func:`serial_stock_qty` reads, for the Serial No document *serial* on *site*: what
-    :func:`serial_to_product_payload` builds a gun's stock from, and nothing else."""
+    :func:`serial_to_product_payload` builds a gun's stock from, and nothing else. *item*: its Item,
+    when the caller has it."""
     # Imported here, not at module scope: the rulebook is patched per-test as
     # `ffl_core.reservations.counter_holds`, which only reaches a call-time lookup.
     from ffl_core.reservations import counter_holds
@@ -2187,6 +2190,7 @@ def serial_stock_inputs(serial, site: str = "retail") -> dict:
 
     serial_no = serial.name
     archived = serial.get(_f(site, "sold_archived"))
+    off = item.get("disabled") if item else frappe.db.get_value("Item", serial.item_code, "disabled")
     return dict(
         woo_reserved=bool(serial.get("woo_reserved")),
         # ANOTHER channel's hold — resolved through the one predicate rather
@@ -2221,9 +2225,16 @@ def serial_stock_inputs(serial, site: str = "retail") -> dict:
         # the listing flow went out publish + stock 1 (7237k / 157598, 2026-10).
         consigned_out=is_consigned_out(
             consigned_out=serial.get("consigned_out"), warehouse=serial.get("warehouse")),
-        is_active=(serial.status == "Active"),
+        # A gun of a switched-off model cannot be sold: its page stays up at stock 0.
+        is_active=serial.status == "Active" and not off,
         sold_archived=is_sold_state(serial.status, archived),
     )
+
+
+def listed_guns(item_code: str) -> list[str]:
+    """The model's Active guns that have a page of their own on the store."""
+    return frappe.get_all("Serial No", pluck="name", filters={
+        "item_code": item_code, "woo_product_id": ["is", "set"], "status": "Active"})
 
 
 def serial_web_qty(serial_no: str, site: str = "retail") -> int:
@@ -2298,16 +2309,8 @@ def serial_to_product_payload(
 
     # Description: per-serial first, fall back to the parent item's.  Mirrors the
     # serial-wins-with-item-fallback rule used above for caliber / manufacturer /
-    # model.  Serial No.description is a plain-text Text field, so render its
-    # newlines → <br> and HTML-escape it for the storefront; the item's
-    # description is already HTML and passes through untouched.
-    serial_desc = (serial.get("description") or "").strip()
-    if serial_desc:
-        description = "<br>\n".join(
-            frappe.utils.escape_html(line) for line in serial_desc.splitlines()
-        )
-    else:
-        description = item.description or ""
+    # model.
+    description = serial_description_html(serial.get("description"), item.description)
 
     # SOLD lifecycle.  Imported lazily: sync imports this module at
     # module scope, so a top-level import back into sync would be circular.
@@ -2327,7 +2330,7 @@ def serial_to_product_payload(
         sale_to=sale_to,
         **_serial_attribute_inputs(serial, item),
         upc=(item.get("upc") or ""),
-        **serial_stock_inputs(serial, site),
+        **serial_stock_inputs(serial, site, item=item),
         clear_sold=is_relisted_state(serial.status, archived),
         image_srcs=image_srcs,
         attr_ids=attr_ids,

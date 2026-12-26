@@ -2,7 +2,7 @@
 # One-time: create the production site and install all apps.
 # Run AFTER `deploy/prod/up.sh up -d` and the db + backend are healthy.
 #
-#   ADMIN_PASSWORD='strong-desk-admin-pw' ./scripts/prod_bootstrap.sh
+#   read -rsp 'Desk Administrator password: ' ADMIN_PASSWORD && export ADMIN_PASSWORD && ./scripts/prod_bootstrap.sh
 #
 # SITE defaults to FRAPPE_SITE_NAME_HEADER from deploy/prod/.env.
 # The site is empty afterwards (no company, tax rules or POS Profile): the setup wizard and
@@ -29,11 +29,10 @@ if "$UP" exec -T backend bench --site "$SITE" doctor >/dev/null 2>&1; then
   echo "Site $SITE already exists — skipping new-site."
 else
   echo "Creating site $SITE ..."
-  "$UP" exec -T backend bench new-site "$SITE" \
-    --no-mariadb-socket \
-    --mariadb-root-password "$DB_PASSWORD" \
-    --admin-password "$ADMIN_PASSWORD" \
-    --install-app erpnext
+  # Both passwords on stdin: bench writes its command line to logs/bench.log. Without a terminal frappe
+  # asks for the MariaDB root password first, then the Administrator's.
+  printf '%s\n%s\n' "$DB_PASSWORD" "$ADMIN_PASSWORD" |
+    "$UP" exec -T backend bench new-site "$SITE" --no-mariadb-socket --install-app erpnext
 fi
 
 # crm (Frappe CRM) first: ffl_core requires it (installing ffl_core would pull it in as well).

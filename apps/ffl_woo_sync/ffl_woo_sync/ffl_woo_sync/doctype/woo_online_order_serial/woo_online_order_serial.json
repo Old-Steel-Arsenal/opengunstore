@@ -12,6 +12,7 @@
   "confirmed_serial",
   "stock_hold_serial",
   "reservation_error",
+  "refunded_gun",
   "fulfillment",
   "woo_serial_seen",
   "woo_serial_unsynced"
@@ -62,6 +63,13 @@
    "read_only": 1
   },
   {
+   "description": "Set after a refund on WooCommerce. A gun that has shipped goes to the buyer.",
+   "fieldname": "refunded_gun",
+   "fieldtype": "Select",
+   "label": "Refunded Gun",
+   "options": "\nStays in Store\nGoes to the Buyer"
+  },
+  {
    "default": "local",
    "description": "Only local, to_store and preorder units are disposed here; an fds serial just records the distributor's shipment.",
    "fieldname": "fulfillment",
@@ -85,7 +93,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-08 12:00:00.000000",
+ "modified": "2026-12-26 16:00:00.000000",
  "modified_by": "Administrator",
  "module": "FFL Woo Sync",
  "name": "Woo Online Order Serial",

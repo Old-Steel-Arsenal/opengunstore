@@ -45,7 +45,7 @@ is free.
 
 **Permissions:** Sales Manager / System Manager (manager gate) + required reason.
 
-<sub>`apps/ffl_integrations/ffl_integrations/fastbound/pos_4473_recovery.py:550`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/fastbound/pos_4473_recovery.py:584`</sub>
 
 ## `manager_redo_4473`
 
@@ -71,9 +71,11 @@ here instead:
   reachable through a legitimate path either. ``fastbound_url`` goes too: it
   is the "electronic 4473 in flight" marker that makes ``attest_paper_4473``
   refuse, and whose error message sends the cashier here;
-* marks this order's Paper / override Form 4473 Log rows Cancelled (the
-  status the webhook gives a voided electronic 4473), so the row the redone
-  form left behind can be told apart from the corrected one logged next.
+* marks the Form 4473 Log rows of the form being redone Cancelled (the status
+  the webhook gives a voided electronic 4473): this order's Paper / override
+  rows, and the FastBound rows on the disposition it was booked under. The
+  corrected form logged next can be told apart, and Refresh 4473 cannot book
+  the old one again. A Denied row stays Denied.
 
 Does NOT touch FastBound — void the disposition there first.
 
@@ -86,7 +88,7 @@ Does NOT touch FastBound — void the disposition there first.
 
 **Permissions:** Sales Manager / System Manager (manager gate) + required reason.
 
-<sub>`apps/ffl_integrations/ffl_integrations/fastbound/pos_4473_recovery.py:378`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/fastbound/pos_4473_recovery.py:404`</sub>
 
 ## `refresh_4473_status`
 
@@ -100,7 +102,8 @@ Layer 1 — the DB already says Completed/Proceed: the caller's page was just
 stale. Report and stop.
 Layer 2 — every firearm on the order has a committed Retail Sale disposition
 but the doc-level flags say otherwise: the flags are stale, restore them from
-the ledger. This is the past invoice shape.
+the ledger. This is the past invoice shape. Not when the 4473 behind a
+disposition was denied or voided since: then the flags are right.
 Layer 3 — coverage is incomplete: ask FastBound what it knows and REPORT it.
 
 Before any of that, a gun with no disposition is backfilled from this
@@ -108,6 +111,9 @@ order's own FastBound Form 4473 Log (see _backfill_from_4473_log): a gun
 added to the cart after the form4473.completed webhook ran is on the 4473
 but got no Retail Sale record. Doc-level flags alone never count as
 "completed" — the submit gate reads per-gun coverage, so this does too.
+
+A 4473 completed for a customer who is no longer on the order is refused by name, as
+at submit (refuse_another_buyers_4473).
 
 Never writes NICS from a FastBound probe: the API does not carry the outcome,
 so inferring Proceed from "the gun left the bound book" would fabricate a
@@ -121,4 +127,4 @@ compliance fact.
 
 **Permissions:** POS 4473 roles (_check_perm).
 
-<sub>`apps/ffl_integrations/ffl_integrations/fastbound/pos_4473_recovery.py:278`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/fastbound/pos_4473_recovery.py:295`</sub>

@@ -973,6 +973,18 @@ class TestSerialToProductPayload(FrappeTestCase):
         self.assertIn("<br>", desc)                     # newline → HTML line break
         self.assertIn("&amp;", desc)                    # '&' HTML-escaped, not raw
 
+    def test_an_items_html_copied_onto_the_serial_is_sent_as_html(self):
+        """ERPNext copies the Item's description onto every serial it receives."""
+        serial = self._mock_serial(name="SN-HTML", item_code="GLOCK-19",
+                                   sell_price=700.0, woo_reserved=0,
+                                   description="<div><p>Colt Python, <b>1978</b></p></div>")
+        item = self._mock_item(item_code="GLOCK-19", is_used=1,
+                               uniform_sell_price=0, standard_rate=0.0,
+                               description="<p>Colt Python, <b>1978</b></p>")
+        with answer_only("frappe.get_doc", doctype_is("File", "Item", "Serial No"), side_effect=[serial, item]):
+            payload = serial_to_product_payload("SN-HTML")
+        self.assertEqual(payload["description"], "<div><p>Colt Python, <b>1978</b></p></div>")
+
     def test_description_falls_back_to_item_when_serial_blank(self):
         """When the serial has no description, fall back to the item's."""
         serial = self._mock_serial(name="SN-NODESC", item_code="GLOCK-19",
@@ -2002,3 +2014,21 @@ class TestPublicizeFileOnDisk(FrappeTestCase):
         fresh = frappe.get_doc("Item", item.name)
         self.assertEqual(fresh.image, pub_cover, "gallery-only file must not become the cover")
         self.assertEqual([r.image for r in fresh.image_gallery], [pub_cover, pub_extra])
+
+    def test_a_customers_private_file_is_not_published(self):
+        """A scan of a customer's ID picked as an item's cover and gallery photo: the push refuses it.
+        Saving the Item gave the scan a second File row, attached to the Item."""
+        token = frappe.generate_hash(length=8)
+        customer = frappe.get_doc({"doctype": "Customer", "customer_name": f"Woo guard {token}",
+                                   "customer_type": "Individual"}).insert(ignore_permissions=True).name
+        scan = self._private_file(f"license-{token}.txt", attached_to=("Customer", customer, None))
+        item = frappe.get_doc({
+            "doctype": "Item", "item_code": f"WOO-ID-{token}", "item_name": f"Woo guard {token}",
+            "item_group": "Products", "stock_uom": "Nos", "is_stock_item": 1,
+            "image_gallery": [{"image": scan.file_url, "is_primary": 1}],
+        }).insert(ignore_permissions=True)
+        self.assertTrue(frappe.db.exists("File", {"file_url": scan.file_url, "attached_to_name": item.name}))
+        with self.assertRaises(frappe.ValidationError) as cm:
+            _publicize_listing_images(item, doctype="Item")
+        self.assertIn(item.name, str(cm.exception))
+        self.assertEqual(frappe.db.get_value("File", scan.name, ["is_private", "file_url"]), (1, scan.file_url))

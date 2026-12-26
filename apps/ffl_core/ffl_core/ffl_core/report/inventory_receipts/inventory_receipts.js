@@ -48,7 +48,8 @@
 			case "Today":
 				return { from: today, to: today };
 			case "This Week":
-				return { from: d.week_start(), to: today };
+				// Monday, as in the Sales Report (d.week_start() is Sunday on most sites).
+				return { from: d.add_days(today, -((d.str_to_obj(today).getDay() + 6) % 7)), to: today };
 			case "This Month":
 				return { from: d.month_start(), to: today };
 			case "Last Month": {

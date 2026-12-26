@@ -529,12 +529,14 @@ function _gbShowWarnings(warnings, url) {
 		: __('open the listing on GunBroker');
 	const LABELS = {
 		no_upc: __('No UPC, so GunBroker could not fill Manufacturer, Model and Caliber. Add them by hand: {0}, then Edit.', [link]),
+		states_from_item: __('This Item\'s State Restrictions replaced the excluded states of your GunBroker account. Check that the list is complete.'),
 		title_truncated: __('The title was shortened to GunBroker\'s 75-character limit.'),
 		pictures_truncated: __('Some photos were left off — the listing hit the per-listing picture limit.'),
 		pictures_partial: __('The listing is live, but some of the extra photos failed to upload. Add them on GunBroker.'),
 		condition_antique_used: __('An antique is always listed as Used, so the condition you picked was not used.'),
 		image_format_skipped: __('A photo was skipped: GunBroker takes JPG, PNG and GIF only.'),
 		image_unreadable: __('A photo could not be read and was left off the listing.'),
+		image_private: __('A photo belongs to another record and was left off. Upload it again on this gun.'),
 		insecure_image_removed: __('An image in the description pointed at a local address no buyer could reach, and was removed.'),
 		upgraded_to_https: __('Links in the description were switched to https so buyers\' browsers do not block them.'),
 		plain_http_in_text: __('The description mentions an http:// address in its text. Buyers can read it, but it will not be clickable as an asset.'),
@@ -579,8 +581,7 @@ function _gbEndResult(m) {
 	frappe.msgprint({
 		title: __('End it on GunBroker by hand'),
 		message: `${__('This listing was not ended: {0}.', [m.detail || __('no reason given')])}
-			<br><br><b>${__('Until you end it on GunBroker, it can still be bought')}</b> —
-			${__('and this gun is no longer available to sell.')}${retryLine}${downgradeLine}
+			<br><br><b>${__('Until you end it on GunBroker, it can still be bought.')}</b>${retryLine}${downgradeLine}
 			<br><br>${__('Open')} <a href="${url}" target="_blank" rel="noopener">${__('item {0} on GunBroker', [m.gb_item_id || ''])}</a>
 			${__('and use End Item Early.')}`,
 		indicator: 'orange',

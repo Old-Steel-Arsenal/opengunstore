@@ -16,6 +16,7 @@ from frappe.tests.utils import FrappeTestCase
 
 from ffl_integrations.gunbroker import mapping
 from ffl_integrations.tests import gunbroker_fixtures as fx
+from ffl_integrations.tests.gb_model_fixtures import MODEL, SINGLE, ModelUnitCase
 
 
 def _category_map(rows):
@@ -865,3 +866,112 @@ class PictureParts(FrappeTestCase):
 		and it is applied by the caller, not here."""
 		result = self._parts([])
 		self.assertEqual(result["parts"], [])
+
+
+class ARealGunsPayload(ModelUnitCase):
+	"""Built from a real Item and a gun really received under it, so what ERPNext and
+	the field lists do on the way is part of the test."""
+
+	def setUp(self):
+		super().setUp()
+		self.settings = fx.settings_stub(category_map=_category_map([
+			{"item_group": "", "firearm_type": "Pistol", "is_cr_eligible": 0, "category_id": 3026}]))
+		self._start(patch.object(mapping, "listing_flags", return_value=fx.flags_stub()))
+		for item in (SINGLE, MODEL):
+			frappe.db.set_value("Item", item, {"firearm_type": "Pistol", "is_antique": 0,
+				"restricted_states": "", "description": item}, update_modified=False)
+
+	def item(self, name: str, **values) -> None:
+		frappe.db.set_value("Item", name, values, update_modified=False)
+
+	def build(self, serial: str) -> dict:
+		return mapping.build_listing_payload(serial, settings=self.settings)
+
+	def test_a_customers_private_file_is_not_sent_as_a_photo(self):
+		"""A scan of a customer's ID picked from the file library, beside the listing's own photo."""
+		token = frappe.generate_hash(length=8)
+		customer = frappe.get_doc({"doctype": "Customer", "customer_name": f"GB guard {token}",
+			"customer_type": "Individual"}).insert(ignore_permissions=True).name
+
+		def private(name, **attached):
+			return frappe.get_doc({"doctype": "File", "file_name": f"{name}-{token}.gif", "is_private": 1,
+				"content": f"{name} {token}".encode(), **attached}).insert(ignore_permissions=True).file_url
+
+		scan = private("license", attached_to_doctype="Customer", attached_to_name=customer)
+		for doctype, name, paths, parts in (
+				("Serial No", self.stock("SCAN", item=SINGLE), mapping.candidate_image_paths, mapping.picture_parts),
+				("Item", MODEL, mapping.item_candidate_image_paths, mapping.item_picture_parts)):
+			with self.subTest(doctype):
+				doc = frappe.get_doc(doctype, name)
+				doc.append("image_gallery", {"image": scan, "is_primary": 1})
+				doc.save(ignore_permissions=True)
+				self.assertEqual(paths(name, settings=self.settings), [])
+
+				photo = private("gun", attached_to_doctype=doctype, attached_to_name=name)
+				doc.append("image_gallery", {"image": photo})
+				doc.save(ignore_permissions=True)
+				built = parts(name, settings=self.settings)
+				self.assertEqual([p[0] for p in built["parts"]], [f"gun-{token}.gif"])
+				self.assertEqual(built["warnings"], ["image_private"])
+
+	def test_a_gun_is_not_offered_where_its_item_may_not_ship(self):
+		"""A seller cannot cancel a completed GunBroker sale, so a buyer in a state on
+		the list must never be able to press Buy."""
+		self.item(SINGLE, restricted_states="ca NY\nnj, CA")
+		built = self.build(self.stock("STATES", item=SINGLE, sell_price=900))
+		self.assertIs(built["payload"]["UseDefaultExcludeStates"], False)
+		self.assertEqual(built["payload"]["ExcludeStates"], "CA,NY,NJ")
+		self.assertIn("states_from_item", built["warnings"])
+
+	def test_a_gun_whose_item_names_no_state_keeps_the_account_default(self):
+		built = self.build(self.stock("DEFAULT", item=SINGLE, sell_price=900))
+		self.assertIs(built["payload"]["UseDefaultExcludeStates"], True)
+		self.assertNotIn("ExcludeStates", built["payload"])
+		self.assertNotIn("states_from_item", built["warnings"])
+
+	def test_an_items_states_add_to_the_list_typed_in_settings(self):
+		"""With the account default off POS holds both lists, so neither is given up."""
+		self._start(patch.object(mapping, "listing_flags",
+			return_value=fx.flags_stub(use_default_exclude_states=0)))
+		self.settings = fx.settings_stub(exclude_states="CA, NY,NJ,MA",
+			category_map=self.settings.get("category_map"))
+		self.item(SINGLE, restricted_states="CT, NY")
+		self.item(MODEL, restricted_states="CT, NY")
+		gun = self.build(self.stock("BOTH", item=SINGLE, sell_price=900))
+		model = mapping.build_model_listing_payload(MODEL, quantity=1, settings=self.settings)
+		for built in (gun, model):
+			self.assertIs(built["payload"]["UseDefaultExcludeStates"], False)
+			self.assertEqual(built["payload"]["ExcludeStates"], "CT,NY,CA,NJ,MA")
+		self.assertNotIn("states_from_item", gun["warnings"])
+
+	def test_a_model_and_a_gun_send_the_same_list(self):
+		for item in (SINGLE, MODEL):
+			self.item(item, restricted_states="CA, NY")
+		model = mapping.build_model_listing_payload(MODEL, quantity=1, settings=self.settings)
+		gun = self.build(self.stock("SAME", item=SINGLE, sell_price=900))
+		self.assertEqual(model["payload"]["ExcludeStates"], "CA,NY")
+		self.assertEqual(gun["payload"]["ExcludeStates"], "CA,NY")
+
+	def body(self, serial: str) -> str:
+		return self.build(serial)["payload"]["Description"]
+
+	def test_the_items_html_copied_onto_a_received_gun_is_not_shown_as_tags(self):
+		"""ERPNext copies the Item's description onto every serial it receives, HTML and
+		all. Nobody typed anything on this gun."""
+		self.item(SINGLE, description='<div class="ql-editor read-mode"><p>Colt Python, <b>1978</b></p></div>')
+		gun = self.stock("COPIED", item=SINGLE, sell_price=900)
+		self.assertIn("<p>", frappe.db.get_value("Serial No", gun, "description"))
+		self.assertIn("<p>Colt Python, <b>1978</b></p>", self.body(gun))
+		self.assertNotIn("&lt;", self.body(gun))
+
+	def test_what_a_clerk_typed_on_the_gun_is_still_text(self):
+		self.item(SINGLE, description="<p>The model.</p>")
+		gun = self.stock("TYPED", item=SINGLE, sell_price=900,
+			description="Bore < bright.\n<matching numbers>")
+		self.assertEqual(self.body(gun), "Bore &lt; bright.<br>\n&lt;matching numbers&gt;")
+
+	def test_a_guns_own_html_is_kept_without_its_scripts(self):
+		gun = self.stock("OWNHTML", item=SINGLE, sell_price=900,
+			description="<p>Import <b>marked</b></p><script>alert(1)</script>")
+		self.assertIn("<p>Import <b>marked</b></p>", self.body(gun))
+		self.assertNotIn("script", self.body(gun))

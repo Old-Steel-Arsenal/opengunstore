@@ -54,6 +54,7 @@ from ffl_core.reservations import (
 	channel_presale_probe,
 	channel_hold_reason,
 	counter_holds,
+	notify_channel_commitments_changed,
 	serial_shelf_state,
 	shelf_state_columns,
 	si_firearm_serial_state,
@@ -67,7 +68,7 @@ from ffl_core.api._helpers import coerce_payload as _coerce_payload
 from ffl_core.roles import COUNTER_ROLES
 from ffl_core.serials import match_typed_serial, serial_label
 from ffl_core.compliance.shipping_charge import shipping_tax_inclusive_setting
-from ffl_core.utils import set_missing_values_keeping_taxes
+from ffl_core.utils import commit, set_missing_values_keeping_taxes
 
 _ROLES = COUNTER_ROLES  # canonical tuple moved to ffl_core.roles (endpoint-gates)
 # Zelle (a manual bank transfer with no gateway) must carry its app/bank
@@ -185,13 +186,20 @@ def ship_arrival_block(si) -> str | None:
 	one parcel to one destination, so while a ship-to-store Distributor Order is
 	unreceived, shipping would send it out short — and the Delivery Note leg would
 	issue someone else's shelf stock in place of the goods still on their way.
-	Returns the throwable message, or None."""
-	waiting = _unreceived_to_store_orders(si.name)
-	if not waiting:
-		return None
-	return _(
-		"{0} is still waiting for ship-to-store goods — receive {1} first."
-	).format(si.name, ", ".join(waiting))
+	A line the distributor killed is not on its way: someone has to choose for it
+	before the rest ships. Returns the throwable message, or None."""
+	line_rows = _to_store_line_rows(si.name)
+	waiting = _unreceived_to_store_orders(si.name, line_rows)
+	if waiting:
+		return _(
+			"{0} is still waiting for ship-to-store goods — receive {1} first."
+		).format(si.name, ", ".join(waiting))
+	killed = [r for r in substitutable_rows(si, line_rows) if r["killed"]] if line_rows else []
+	if killed:
+		return _(
+			"{0} killed {1}. Re-source it, fulfill it from local stock or cancel the line first."
+		).format(killed[0]["distributor"], ", ".join(r["item_code"] for r in killed))
+	return None
 
 
 def ship_payment_block(si) -> str | None:
@@ -303,18 +311,28 @@ def create_order(payload) -> dict:
 	    Sales User / Sales Manager / Stock Manager / System Manager.
 	"""
 	frappe.only_for(_ROLES)
+	payload = _coerce_payload(payload)
+	# A dealer's order ships to the dealer's own license (biz_ffl, the one the page shows as the buyer).
+	biz_ffl, destination = ((str(payload.get(k) or "")).strip() for k in ("biz_ffl", "destination_ffl"))
+	if _normalize_buyer_type(payload) == _BUYER_BUSINESS and biz_ffl and destination and biz_ffl != destination:
+		frappe.throw(_(
+			"The order would ship to FFL {0}, but the buyer is FFL {1}. Pick the dealer's FFL again."
+		).format(destination, biz_ffl), title=_("Two Different FFLs"))
 	return _create_order(payload)
 
 
 def _create_order(payload, *, shipping_tax_inclusive: int | None = None,
-		prior_rates: dict | None = None, keep_deal: bool = False) -> dict:
+		prior_rates: dict | None = None, keep_deal: bool = False,
+		pickup_guns: frozenset[str] = frozenset(), pickup_ticket: str | None = None) -> dict:
 	"""create_order's body. ``shipping_tax_inclusive`` pins the freight tax
 	basis instead of reading FFL Settings — update_order passes the edited
 	order's own. Never a payload key, so a
 	client cannot re-price the tax. ``prior_rates`` (update_order): the edited
 	order's line prices, which the rebuild keeps without a manager's approval.
 	``keep_deal`` (update_order): the invoice stays on the payload's CRM deal even when its
-	customer is not the buyer; otherwise the deal stays only for its own customer."""
+	customer is not the buyer; otherwise the deal stays only for its own customer.
+	``pickup_guns`` / ``pickup_ticket`` (update_order): the guns the edited pickup order holds, and
+	its open pickup ticket, which carries them."""
 	payload = _coerce_payload(payload)
 
 	customer = (str(payload.get("customer") or "")).strip()
@@ -333,14 +351,15 @@ def _create_order(payload, *, shipping_tax_inclusive: int | None = None,
 		tax_exempt = bool(frappe.db.get_value("Customer", customer, "is_tax_exempt"))
 	le_exemption = _le_exemption(payload)
 
-	rows, _serials, has_regulated = _validate_items(payload.get("items") or [], customer=customer)
+	rows, _serials, has_regulated = _validate_items(payload.get("items") or [], customer=customer,
+		own_ticket=pickup_ticket)
 	# Counter pickup: the customer collects here, so the order HAS no destination —
 	# no address is asked for and none is stored (which is what makes the invoice a
 	# pickup downstream). Anything that needs a destination is refused here rather
 	# than booked against a blank one.
 	pickup = bool(int(payload.get("pickup_in_store") or 0))
 	if pickup:
-		_assert_pickup_order(rows, payload, has_regulated)
+		_assert_pickup_order(rows, payload, has_regulated, own_guns=pickup_guns)
 		payload["ship_to"] = {}
 		# Nothing is shipped, so nothing is charged for shipping. The page clears the
 		# box when Pickup goes on, but a figure typed AFTER that would otherwise ride
@@ -498,6 +517,7 @@ def _create_order(payload, *, shipping_tax_inclusive: int | None = None,
 		so.ffl_destination_ffl = destination_ffl
 	if ship_address:
 		so.shipping_address_name = ship_address
+	so.flags.ffl_no_destination = not ship_address  # taxed in the store (interstate_tax)
 	for r in rows:
 		line = {"item_code": r["item_code"], "qty": r["qty"], "rate": r["rate"]}
 		if r.get("warehouse"):
@@ -523,6 +543,8 @@ def _create_order(payload, *, shipping_tax_inclusive: int | None = None,
 	so.flags.ignore_permissions = True
 	so.insert()
 	so.submit()
+	if not ship_address:
+		so.db_set("shipping_address_name", None, update_modified=False)  # ERPNext's auto-fill
 	notes = (str(payload.get("notes") or "")).strip()
 
 	# --- Sales Invoice (derived from the SO) -------------------------------
@@ -559,6 +581,7 @@ def _create_order(payload, *, shipping_tax_inclusive: int | None = None,
 	si.flags.ffl_shipping_tax_basis_set = True
 	if ship_address:
 		si.shipping_address_name = ship_address
+	si.flags.ffl_no_destination = not ship_address
 	if not tax_exempt:
 		_apply_default_tax_template(si, company)
 	email = (str(payload.get("contact_email") or "")).strip()
@@ -712,8 +735,7 @@ def _create_order(payload, *, shipping_tax_inclusive: int | None = None,
 		# push_shipment's precheck and build_ship_to all read this field (via
 		# invoice_ship_address). Only an operator-chosen destination may
 		# ship, so drop the auto-fill AFTER the final write, where nothing
-		# can resurrect it. Taxes were computed at submit exactly as before
-		# this feature — the clear only affects shippability.
+		# can resurrect it. The tax never read it (flags.ffl_no_destination).
 		si.db_set("shipping_address_name", None, update_modified=False)
 
 	if partial_deposit:
@@ -935,8 +957,9 @@ def pending_orders_digest() -> dict:
 	frappe.sendmail(
 		recipients=recipients,
 		subject=f"[POS Alert] Pending orders needing attention — {nowdate()}",
-		message="These counter orders are blocked or have waited longer than "
-			f"{limit} days:\n\n" + "\n".join(lines) + "\n\nOpen Pending Order to act on them.",
+		message=f"<p>These counter orders are blocked or have waited longer than {limit} days:</p><ul>"
+			+ "".join(f"<li>{frappe.utils.escape_html(line)}</li>" for line in lines)
+			+ "</ul><p>Open Pending Order to act on them.</p>",
 		now=False)
 	frappe.cache().set_value(key, "1", expires_in_sec=20 * 3600)
 	return {"lines": len(lines), "sent": True}
@@ -957,6 +980,51 @@ def age_days(posting_date, today=None) -> int:
 		return 0
 	current = date.fromisoformat(str(today or nowdate())[:10])
 	return max(0, (current - started).days)
+
+
+def _still_open(names: list[str], ss_enabled: bool) -> set[str]:
+	"""Which of these submitted invoices list_pending_dispositions' retention rule may still keep,
+	in one query, so that no finished order is loaded. One-sided: every condition is the rule's own
+	or wider, and what SQL cannot judge (a pickup, whose guns leave on a register ticket; a line with
+	several serials, or one kept in a bundle) stays in for the rule. Change the rule, change this too."""
+	from ffl_core.firearm import ALL_FIREARM_GROUPS, firearm_item_sql
+
+	if not names:
+		return set()
+	regulated = f"{firearm_item_sql('it')} AND COALESCE(it.is_antique, 0) = 0"
+	return set(frappe.db.sql_list(f"""
+		SELECT si.name FROM `tabSales Invoice` si
+		WHERE si.name IN %(names)s AND (
+			si.outstanding_amount > %(tolerance)s
+			OR COALESCE(si.ffl_pickup_in_store, 0) = 1
+			OR EXISTS (  -- a gun without its disposition, or not here yet
+				SELECT 1 FROM `tabSales Invoice Item` i INNER JOIN `tabItem` it ON it.name = i.item_code
+				WHERE i.parent = si.name AND (
+					(COALESCE(i.ffl_to_store_distributor, '') != '' AND COALESCE(i.serial_no, '') = ''
+						AND {firearm_item_sql('it')})
+					OR ({regulated} AND (i.delivered_by_supplier = 0 OR COALESCE(i.serial_no, '') != '')
+						AND NOT EXISTS (SELECT 1 FROM `tabFFL Disposition` d WHERE d.sales_invoice = si.name
+							AND d.docstatus = 1 AND BINARY d.serial = i.serial_no))))
+			OR si.name IN (  -- a distributor still working on it, or goods still on their way here
+				SELECT o.source_name FROM `tabDistributor Order` o
+				WHERE o.source_doctype = 'Sales Invoice' AND o.status != 'Cancelled'
+					AND IF(o.order_type = 'Procure To Store',
+						EXISTS (SELECT 1 FROM `tabDistributor Order Line` l
+							WHERE l.parent = o.name AND (COALESCE(l.line_status, '') != 'Killed'
+									OR COALESCE(l.invoiced_qty, 0) > COALESCE(l.received_qty, 0))
+								AND COALESCE(l.wish_qty, 0) > COALESCE(l.received_qty, 0) + COALESCE(l.substituted_qty, 0)),
+						o.status != 'Complete'))
+			OR (COALESCE(si.shipstation_order_id, '') = ''  -- never pushed nor marked shipped
+				AND COALESCE(si.shipstation_status, '') IN %(unpushed)s
+				AND ((%(shipstation)s AND EXISTS (SELECT 1 FROM `tabFFL Disposition` d
+						WHERE d.sales_invoice = si.name AND d.docstatus = 1))
+					OR (si.update_stock = 0 AND EXISTS (
+						SELECT 1 FROM `tabSales Invoice Item` i INNER JOIN `tabItem` it ON it.name = i.item_code
+						INNER JOIN `tabSales Order Item` so ON so.name = i.so_detail AND so.docstatus = 1
+						WHERE i.parent = si.name AND i.delivered_by_supplier = 0 AND it.is_stock_item = 1
+							AND NOT ({regulated}) AND so.delivered_qty < so.qty))))
+		)""", {"names": tuple(names), "tolerance": _PAID_TOLERANCE, "unpushed": _UNPUSHED_STATUSES,
+			"shipstation": 1 if ss_enabled else 0, "firearm_groups": tuple(ALL_FIREARM_GROUPS)}))
 
 
 @frappe.whitelist()
@@ -1003,8 +1071,9 @@ def list_pending_dispositions(customer: str | None = None) -> list[dict]:
 		"outstanding_amount", "shipstation_status", "shipstation_order_id",
 		"ffl_staff_note", "shipping_address_name", "update_stock"]
 	# SQL prefilter — three arms, ORed across separate queries because
-	# get_all can't OR an AND-group; the arms only bound the get_doc loop,
-	# the retention rule below decides precisely.
+	# get_all can't OR an AND-group; then _still_open drops the orders of the
+	# last two that are finished. Both only bound the get_doc loop, the
+	# retention rule below decides precisely.
 	#   arm1: still owes money AND carries the create_order fingerprint (a
 	#         POS Profile) — a desk-made receivable is not a counter order
 	#         and must not gain this page's Cancel/Edit surface;
@@ -1029,14 +1098,18 @@ def list_pending_dispositions(customer: str | None = None) -> list[dict]:
 			"shipstation_order_id": ("is", "not set"),
 			"shipstation_status": ("in", _UNPUSHED_STATUSES)},
 	]
+	others = []
 	for arm in arm_filters:
 		for inv in frappe.get_all("Sales Invoice", filters=arm, fields=fields):
 			if inv.name not in seen:
 				seen.add(inv.name)
-				invoices.append(inv)
+				others.append(inv)
+	still_open = _still_open([inv.name for inv in others], ss_enabled)
+	invoices += [inv for inv in others if inv.name in still_open]
 	invoices.sort(key=lambda r: (r.posting_date, r.creation))
 	# Counter pickups' open 4473 tickets (api/counter_pickup), one query.
 	pickup_map = open_pickup_drafts_for_invoices([inv.name for inv in invoices])
+	returned = _card_returns([inv.name for inv in invoices], changing=False)
 	out = []
 	for inv in invoices:
 		si = frappe.get_doc("Sales Invoice", inv.name)
@@ -1158,6 +1231,9 @@ def list_pending_dispositions(customer: str | None = None) -> list[dict]:
 			"shipstation_order_id": inv.shipstation_order_id or "",
 			# Cancel-dialog payload.
 			"paid_total": flt(inv.grand_total) - outstanding,
+			# What Cancel Order still has to refund.
+			"refund_due": flt(inv.grand_total) - outstanding
+				- (returned[inv.name].amount if inv.name in returned else 0),
 			"last_payment_mode": _last_payment_mode(inv.name),
 			"sales_orders": _linked_sales_orders(si),
 			# P1: per-leg status for the queue card.
@@ -1176,7 +1252,7 @@ def list_pending_dispositions(customer: str | None = None) -> list[dict]:
 				# leg (goods come to us — placeable on a deposit; see
 				# _leg_needs_full_payment).
 				"releasable": any(
-					d.status == "Draft" and (paid or not _leg_needs_full_payment(d.order_type))
+					d.status in ("Draft", "Error") and (paid or not _leg_needs_full_payment(d.order_type))
 					for d in dropship_legs),
 				# A drop-ship leg the house is still working on (placed / acked /
 				# held / partly shipped): nothing to do here but watch it.
@@ -1412,11 +1488,64 @@ def _reject_pan_reference(reference: str) -> None:
 			"confirmation code — never the card number."))
 
 
-def _validated_refund(refund_mode, refund_reference) -> tuple[str, str]:
+def _card_left(sales_invoice: str) -> dict | None:
+	"""What the card charges the POS took on this invoice can still give back
+	(si_reversal.left_on_cards), or None. Read before the invoice changes."""
+	if not frappe.db.exists("DocType", "Card Terminal Payment"):   # ffl_integrations is installed
+		return None
+	from ffl_integrations.payments.si_reversal import left_on_cards
+	return left_on_cards(sales_invoice)
+
+
+def _card_returns(sales_invoices: list, changing: bool = True) -> dict:
+	"""What Card refund already gave back on these invoices with a credit note of
+	its own (si_reversal.card_returns), which paid_total does not show."""
+	if not frappe.db.exists("DocType", "Card Terminal Payment"):
+		return {}
+	# Column-guarded: the app code is live before `bench migrate` adds it. Without it
+	# a cancel or an edit could give the same money back twice.
+	if not frappe.db.has_column("Card Terminal Payment", "credit_notes"):
+		if changing:
+			frappe.throw(_("The POS is being updated. Try again in a few minutes."))
+		return {}
+	from ffl_integrations.payments.si_reversal import card_returns
+	return card_returns(sales_invoices)
+
+
+def _settle_card_charges(si) -> None:
+	"""Cancel Order's and an edit's check, before anything is read off the order: no
+	card charge on it may still be running, or be approved and not recorded yet.
+	Locks the order, then reads it again: a charge it waited for may have paid it."""
+	if frappe.db.exists("DocType", "Card Terminal Payment"):
+		from ffl_integrations.payments.api import settle_before_change
+		settle_before_change(si.name)
+		si.reload()
+
+
+def _take_refund_from_cards(receipts, si, refund_entry: str) -> None:
+	if frappe.db.exists("DocType", "Card Terminal Payment"):
+		from ffl_integrations.payments.si_reversal import take_refund_from_cards
+		take_refund_from_cards(receipts, si, refund_entry)
+
+
+def _refund_day(refunded_on, si) -> str:
+	"""The day the refund was made (blank = today), never before the sale or in the future."""
+	if not refunded_on:
+		return nowdate()
+	day = getdate(refunded_on)
+	if not getdate(si.posting_date) <= day <= getdate(nowdate()):
+		frappe.throw(_("Enter the day the refund was made, from {0} to today.").format(
+			frappe.format_value(si.posting_date, {"fieldtype": "Date"})))
+	return str(day)
+
+
+def _validated_refund(si, amount: float, card: dict | None, refund_mode, refund_reference,
+		carry: bool = False) -> tuple[str, str]:
 	"""The refund tender gate shared by cancel_order and update_order: a valid
-	mode, a reference for the bank tenders, a terminal approval code for a card
-	refund when one is required, and never a card number. Returns the stripped
-	(refund_mode, refund_reference)."""
+	mode, a reference for the bank tenders and for a card refunded outside the
+	POS, and never a card number. A charge the POS took (`card`, _card_left) goes
+	back through Card refund only: an entry booked here sends nothing. Returns
+	the stripped (refund_mode, refund_reference)."""
 	refund_mode = (str(refund_mode or "")).strip()
 	if refund_mode not in _MODES_OF_PAYMENT:
 		frappe.throw(_("Pick a valid refund method."))
@@ -1424,16 +1553,25 @@ def _validated_refund(refund_mode, refund_reference) -> tuple[str, str]:
 	if refund_mode in _REFERENCED_BANK_MODES and not refund_reference:
 		frappe.throw(_("Enter the {0} for the refund.").format(
 			_reference_name(refund_mode)))
+	charged = card and refund_mode == "Credit Card"
+	if charged and card["live"]:
+		back = frappe.format_value(min(amount + card["credit"], card["left"]), {"fieldtype": "Currency"})
+		if carry:
+			frappe.throw(_("The card paid more than the new total. Save the new buyer without lowering the total. "
+				"Then ask a manager to open the new invoice and give back {0} with Card refund, type Collect again, "
+				"and lower the price after that.").format(back))
+		frappe.throw(_("No refund of this card is on record. Ask a manager to open {0} and give back {1} with Card "
+			"refund, type Collect again, or to record it there if the portal already refunded it. Then try "
+			"again.").format(si.name, back))
 	# Cards refunded on the standalone terminal need their approval code
 	# here too. THIS is the path the store actually refunds through — it
 	# has never raised a POS return document — so a control that lived only
 	# on returns was a control over nothing.
-	if not refund_reference and _card_reference_required_for(refund_mode):
+	if not refund_reference and (charged
+			or _card_reference_required_for(refund_mode, off_terminal=True)):
 		frappe.throw(_(
-			"Enter the approval code from the terminal for the {0} refund. The "
-			"card is refunded on a standalone terminal, so this is the only "
-			"record that the money actually went back."
-		).format(refund_mode))
+			"Refund the card on the terminal or in the card processor's portal first. "
+			"Then enter its approval code or reference here."))
 	_reject_pan_reference(refund_reference)
 	return refund_mode, refund_reference
 
@@ -1524,6 +1662,9 @@ def record_payment(sales_invoice: str, mode_of_payment: str, amount=None,
 	# reorder the errors an operator already knows ("already paid" and "exceeds
 	# the balance" still answer first). It only needs `si` for the lower bound.
 	posting_date = _received_on_posting_date(received_on, si)
+	if frappe.db.exists("DocType", "Card Terminal Payment"):   # ffl_integrations is installed
+		from ffl_integrations.payments.api import settle_before_payment
+		settle_before_payment(sales_invoice)
 
 	pe_name = _book_payment_entry(si, mode_of_payment, pay, transaction_number,
 		posting_date=posting_date)
@@ -1545,7 +1686,7 @@ def release_order_legs(sales_invoice: str | None = None,
 	"""Release the Draft distributor legs of a counter or web order.
 
 	P1 — one-click release: confirms every Draft
-	Distributor Order sourced from the order. The payment rule is the
+	Distributor Order sourced from the order, and one that failed to place (Error) again. The payment rule is the
 	leg's (ffl_integrations.distributor.api.placement_payment_block, applied
 	by confirm_order): a counter drop-ship leg needs the invoice settled, a
 	ship-to-store leg may go out on a deposit or unpaid, and a web order's
@@ -1583,7 +1724,7 @@ def release_order_legs(sales_invoice: str | None = None,
 	released, failed = [], []
 	draft_dos = frappe.get_all("Distributor Order",
 		filters={"source_doctype": source[0],
-			"source_name": source[1], "status": "Draft"},
+			"source_name": source[1], "status": ("in", ("Draft", "Error"))},
 		pluck="name")
 	for idx, do_name in enumerate(draft_dos):
 		savepoint = f"release_leg_{idx}"
@@ -1693,7 +1834,8 @@ def dispose_order(sales_invoice: str, override_agreement: int = 0, reason: str |
 		frappe.throw(_("Could not resolve the destination FFL for {0}.").format(sales_invoice))
 	destination, disposition_type = target
 	# Only while a gun is still to go (a re-run on a disposed order stays a no-op).
-	unsigned = agreements.missing_requirements(si) if si_pending_firearm_serials(si) else []
+	pending = {p["serial"] for p in si_pending_firearm_serials(si)}
+	unsigned = agreements.missing_requirements(si) if pending else []
 	if unsigned and not cint(override_agreement):
 		frappe.throw(_(
 			"{0} has not signed {1}. Send the link again from the order's Agreements, or "
@@ -1702,7 +1844,7 @@ def dispose_order(sales_invoice: str, override_agreement: int = 0, reason: str |
 			agreements.AgreementRequired, title=_("Agreement not signed"))
 	names = dealer_transfer._register_dispositions(
 		si, destination=destination, disposition_type=disposition_type,
-		link_field="sales_invoice")
+		link_field="sales_invoice", serials=pending)
 	if unsigned and names:
 		reason = (str(reason or "")).strip()
 		si.add_comment("Comment", _("Disposed by {0} without the signed agreement: {1}. Reason: {2}").format(
@@ -1866,6 +2008,7 @@ def deliver_pending_stock_lines(si) -> list[str]:
 	try:
 		for so_name in sorted({row.sales_order for row in lines}):
 			dn = make_delivery_note(so_name)
+			dn.flags.ffl_no_destination = not (si.shipping_address_name or si.ffl_destination_ffl)
 			kept = []
 			for d in dn.items:
 				if d.so_detail not in si_qty:
@@ -2061,19 +2204,19 @@ def _committed_distributor_orders(sales_invoice: str) -> list[str]:
 	withdrawn by a cancel (see ffl_integrations.distributor.cancellation.classify).
 	An order every line of which is dead (killed by the house) or already covered
 	elsewhere (fulfilled from stock / re-sourced, ``substituted_qty``) no longer
-	binds the invoice: editing it re-orders nothing that is still coming. Empty
-	without the app."""
+	binds the invoice: editing it re-orders nothing that is still coming. A unit on its
+	way to the store since before the kill still binds it. Empty without the app."""
 	if not frappe.db.table_exists("Distributor Order"):
 		return []
 	names = frappe.get_all("Distributor Order",
 		filters={"source_doctype": "Sales Invoice", "source_name": sales_invoice,
 			"status": ("not in", ("Draft", "Queued", "Cancelled"))},
 		pluck="name")
-	live = []
+	live, coming = [], _unreceived_to_store_orders(sales_invoice)
 	for name in names:
 		lines = frappe.get_all("Distributor Order Line", filters={"parent": name},
 			fields=["wish_qty", "substituted_qty", "line_status"])
-		if any(l.line_status != "Killed" and int(l.wish_qty or 0) > int(l.substituted_qty or 0)
+		if name in coming or any(l.line_status != "Killed" and int(l.wish_qty or 0) > int(l.substituted_qty or 0)
 				for l in lines):
 			live.append(name)
 	return live
@@ -2258,6 +2401,17 @@ def _carry_arrived_goods(old_invoice: str, new_invoice: str, arrived: dict,
 			old_invoice, new_invoice))
 
 
+def _retire_reordered_lines(old_invoice: str, locks: dict) -> None:
+	"""A line the house killed is settled by the edit (ordered again, served another way or dropped),
+	unless that house and item were carried over as they were (*locks*). Left open it would block the
+	new order's shipping and free the units ordered again for other buyers."""
+	for key, lines in _to_store_line_rows(old_invoice).items():
+		for line in lines:
+			if key not in locks and line.line_status == "Killed" and line.uncovered:
+				frappe.db.set_value("Distributor Order Line", line.name, "substituted_qty",
+					int(line.substituted_qty or 0) + line.uncovered)
+
+
 def _hold_days_limit(distributor: str) -> int:
 	"""Days a house may hold an order before the queue flags it (that house's
 	Settings → hold_escalate_days; 3 when the house has no Settings)."""
@@ -2274,9 +2428,9 @@ def trouble_legs(dropship_legs: list) -> list[dict]:
 		if d.status in ("Cancelled", "Draft", "Queued"):
 			continue
 		lines = frappe.get_all("Distributor Order Line", filters={"parent": d.name},
-			fields=["sku", "wish_qty", "invoiced_qty", "line_status", "substituted_qty"])
+			fields=["sku", "wish_qty", "invoiced_qty", "received_qty", "line_status", "substituted_qty"])
 		killed = [l.sku for l in lines if l.line_status == "Killed"
-			and int(l.wish_qty or 0) > int(l.substituted_qty or 0)]
+			and int(l.wish_qty or 0) > int(l.received_qty or 0) + int(l.substituted_qty or 0)]
 		short = [l.sku for l in lines if l.line_status in ("Shipped", "Received")
 			and int(l.invoiced_qty or 0) < int(l.wish_qty or 0) - int(l.substituted_qty or 0)]
 		head = frappe.db.get_value("Distributor Order", d.name,
@@ -2329,6 +2483,10 @@ def resource_line(sales_invoice: str, row_name: str, distributor: str) -> dict:
 			row_name, sales_invoice))
 	if distributor == target["distributor"]:
 		frappe.throw(_("{0} is the house this line is already ordered from.").format(distributor))
+	if target["shipped_before_kill"]:
+		frappe.throw(_("{0} shipped {1} x {2} before it killed the rest. Receive that parcel first, "
+			"then re-source what is missing.").format(
+			target["distributor"], target["shipped_before_kill"], row.item_code))
 	# Only what the old house still owes: units it already delivered (a short
 	# ship) are on the shelf for this order and must not be bought again.
 	qty = min(int(row.qty), int(target["owed"]))
@@ -2353,8 +2511,9 @@ def resource_line(sales_invoice: str, row_name: str, distributor: str) -> dict:
 
 def _to_store_line_rows(sales_invoice: str) -> dict:
 	"""``{(distributor, item_code): [DO line dict…]}`` of this counter order's live
-	ship-to-store lines, each with ``owed`` = wish − received − substituted (the
-	units the order still needs from that parcel) — 0 on a killed line."""
+	ship-to-store lines, each with ``uncovered`` = wish − received − substituted (the
+	units the order still needs) and ``owed``, the part of it that is still on its way:
+	the same, but on a killed line only what the house had shipped before the kill."""
 	if not frappe.db.table_exists("Distributor Order"):
 		return {}
 	dos = {d.name: d.distributor for d in frappe.get_all("Distributor Order",
@@ -2365,11 +2524,14 @@ def _to_store_line_rows(sales_invoice: str) -> dict:
 	if not dos:
 		return out
 	for l in frappe.get_all("Distributor Order Line", filters={"parent": ("in", list(dos))},
-			fields=["name", "parent", "item_code", "wish_qty", "received_qty",
+			fields=["name", "parent", "item_code", "wish_qty", "invoiced_qty", "received_qty",
 				"substituted_qty", "line_status"]):
 		l["do_name"] = l.parent
-		l["owed"] = 0 if l.line_status == "Killed" else max(0,
+		l["uncovered"] = max(0,
 			int(l.wish_qty or 0) - int(l.received_qty or 0) - int(l.substituted_qty or 0))
+		l["owed"] = l["uncovered"]
+		if l.line_status == "Killed":
+			l["owed"] = min(l["uncovered"], max(0, int(l.invoiced_qty or 0) - int(l.received_qty or 0)))
 		out.setdefault((dos[l.parent], l.item_code), []).append(l)
 	return out
 
@@ -2386,8 +2548,9 @@ def _unreceived_to_store_orders(sales_invoice: str, line_rows: dict | None = Non
 
 
 def substitutable_rows(si, line_rows: dict | None = None) -> list[dict]:
-	"""The order's ship-to-store lines that have not arrived and could be served
-	from the shelf instead — what the queue's Fulfill from stock button offers.
+	"""The order's ship-to-store lines that have not arrived, killed ones included, and
+	could be served from the shelf or ordered elsewhere instead — what the queue's
+	Fulfill from stock, Re-source and Cancel line buttons offer.
 	``line_rows`` is a :func:`_to_store_line_rows` result already read for it."""
 	rows = []
 	by_key = _to_store_line_rows(si.name) if line_rows is None else line_rows
@@ -2395,22 +2558,26 @@ def substitutable_rows(si, line_rows: dict | None = None) -> list[dict]:
 		house = (row.ffl_to_store_distributor or "").strip()
 		if not house or (row.serial_no or "").strip() or int(row.delivered_by_supplier or 0):
 			continue
-		lines = [l for l in by_key.get((house, row.item_code), []) if l.owed > 0]
+		# Two order lines of one item at one house: the killed one needs the person first.
+		lines = sorted((l for l in by_key.get((house, row.item_code), []) if l.uncovered > 0),
+			key=lambda l: l.line_status != "Killed")
 		if not lines:
 			continue
 		rows.append({"row_name": row.name, "item_code": row.item_code, "item_name": row.item_name,
 			"qty": int(row.qty), "is_firearm": is_firearm_item(row.item_code),
 			"distributor": house, "do_name": lines[0].do_name, "do_line": lines[0].name,
-			"owed": int(lines[0].owed)})
+			"owed": int(lines[0].uncovered), "killed": lines[0].line_status == "Killed",
+			"shipped_before_kill": int(lines[0].owed) if lines[0].line_status == "Killed" else 0})
 	return rows
 
 
 def _attach_shelf_stock(orders: list[list[dict]]) -> None:
 	"""Write ``available`` — the units of each line's item the shelf could serve
 	right now — onto every order's substitutable rows. Counted exactly the way
-	fulfill_from_stock checks it (unheld serials for a gun, on-hand qty for an
-	accessory), so a Fulfill from local stock button the queue offers is one the
-	server honours instead of a click that ends in "nothing on the shelf".
+	fulfill_from_stock checks it (unheld serials for a gun, free units for an
+	accessory plus those of the line that have come in already), so a Fulfill from
+	local stock button the queue offers is one the server honours instead of a
+	click that ends in "nothing on the shelf".
 
 	Takes the WHOLE queue at once: counting the unheld serials of one gun walks
 	every submitted invoice that ever carried it (reservations.counter_holds), so
@@ -2418,7 +2585,7 @@ def _attach_shelf_stock(orders: list[list[dict]]) -> None:
 	popular model. Within one order the units are allotted in row order — two
 	lines of the same accessory cannot both be served by the shelf's last one.
 	"""
-	from ffl_core.api.item_admin import _get_item_stock
+	from ffl_core.compliance.web_hold import free_units
 	from ffl_core.firearm import available_serials_for_items
 
 	rows = [r for order in orders for r in order]
@@ -2427,16 +2594,15 @@ def _attach_shelf_stock(orders: list[list[dict]]) -> None:
 	guns = sorted({r["item_code"] for r in rows if r["is_firearm"]})
 	others = sorted({r["item_code"] for r in rows if not r["is_firearm"]})
 	free = available_serials_for_items(guns, exclude_unavailable=True) if guns else {}
-	on_hand = _get_item_stock(others) if others else {}
+	units = {code: int(free_units(code)) for code in others}
 	for order in orders:
 		left: dict[str, int] = {}
 		for r in order:
 			code = r["item_code"]
 			if code not in left:
-				left[code] = (len(free.get(code) or []) if r["is_firearm"]
-					else int(flt(on_hand.get(code) or 0)))
-			need = 1 if r["is_firearm"] else int(r["qty"])
-			r["available"] = left[code]
+				left[code] = len(free.get(code) or []) if r["is_firearm"] else units[code]
+			need = 1 if r["is_firearm"] else min(r["qty"], r["owed"])
+			r["available"] = left[code] + (0 if r["is_firearm"] else r["qty"] - need)
 			if left[code] >= need:
 				left[code] -= need
 
@@ -2468,7 +2634,7 @@ def fulfill_from_stock(sales_invoice: str, row_name: str, serial_no: str | None 
 	    Sales User / Sales Manager / Stock Manager / System Manager.
 	"""
 	frappe.only_for(_ROLES)
-	from ffl_core.api.item_admin import _get_item_stock
+	from ffl_core.compliance.web_hold import free_units
 	from ffl_core.firearm import available_serials_for_items
 
 	si = frappe.get_doc("Sales Invoice", sales_invoice)
@@ -2481,7 +2647,8 @@ def fulfill_from_stock(sales_invoice: str, row_name: str, serial_no: str | None 
 	if not target:
 		frappe.throw(_("{0} is not waiting for ship-to-store goods (already arrived, "
 			"or not a ship-to-store line).").format(row.item_code))
-	qty = int(row.qty)
+	# Units of the line that have come in are on the shelf for it already.
+	qty = min(int(row.qty), target["owed"])
 	serial_no = (serial_no or "").strip()
 	if target["is_firearm"]:
 		free = available_serials_for_items([row.item_code], exclude_unavailable=True,
@@ -2500,12 +2667,13 @@ def fulfill_from_stock(sales_invoice: str, row_name: str, serial_no: str | None 
 		_fire_counter_hold_changed(sales_invoice)
 	else:
 		serial_no = ""
-		on_hand = float((_get_item_stock([row.item_code]) or {}).get(row.item_code) or 0)
-		if on_hand < qty:
-			frappe.throw(_("Only {0} of {1} on the shelf — {2} needed.").format(
-				on_hand, row.item_code, qty))
+		free = free_units(row.item_code)
+		if free < qty:
+			frappe.throw(_("{0}: {1} needed, {2} free in the store. Units sold on other orders are not free.").format(
+				row.item_code, qty, int(free)))
 		frappe.db.set_value("Sales Invoice Item", row.name, "ffl_to_store_distributor", "",
 			update_modified=False)
+		notify_channel_commitments_changed(row.item_code, source="counter")  # sold off the shelf now
 	# The order line keeps its record; its units are simply no longer owed here.
 	do_line = frappe.get_doc("Distributor Order Line", target["do_line"])
 	do_line.db_set("substituted_qty", int(do_line.substituted_qty or 0) + qty)
@@ -2656,6 +2824,10 @@ def _editable_or_throw(si) -> None:
 		frappe.throw(_(
 			"{0} has booked disposition(s) — editing would touch the bound "
 			"book. Use Cancel Order, then re-create the order.").format(si.name))
+	returned = _card_returns([si.name]).get(si.name)
+	if returned:
+		frappe.throw(_("Part of {0} was given back to the card (credit note {1}), so it cannot be edited. "
+			"Use Cancel Order, then create the order again.").format(si.name, ", ".join(returned.credit_notes)))
 	_refuse_with_pickup_ticket(si, drafts=False)
 	if shipstation_pushed(getattr(si, "shipstation_order_id", None),
 			getattr(si, "shipstation_status", None)):
@@ -2686,7 +2858,8 @@ def get_order_for_edit(sales_invoice: str) -> dict:
 	    customer, customer_name, contact_email, grand_total, paid_total,
 	    last_payment_mode, carry_block, shipping_tax_inclusive}}. A payload item whose goods are already on order
 	    carries ``ordered_do`` (that order's name): the page locks the row, and
-	    update_order enforces the lock against the orders themselves.
+	    update_order enforces the lock against the orders themselves. A pickup's gun
+	    served from local stock carries ``pickup_gun``.
 
 	Permissions:
 	    Sales User / Sales Manager / Stock Manager / System Manager.
@@ -2737,6 +2910,10 @@ def get_order_for_edit(sales_invoice: str) -> dict:
 				"sku": (ordered.get((row.ffl_to_store_distributor, row.item_code)) or {}).get("sku"),
 				"is_firearm": bool(is_firearm_item(row.item_code)),
 			})
+		elif serials and is_pickup_order(si) and is_regulated_firearm_item(row.item_code):
+			# Served from local stock: the page keeps Pickup on for it. A label only:
+			# update_order reads the order's guns off the invoice.
+			item["pickup_gun"] = 1
 		# Already bought from the house: the page locks the row (quantity, house and
 		# removal), and update_order re-checks it against the orders themselves —
 		# this flag is the page's label, never the server's proof.
@@ -2917,17 +3094,45 @@ def _inline_tender_gl(si) -> list[frappe._dict]:
 	return out
 
 
+def _put_back_on(si_name: str) -> list[frappe._dict]:
+	"""Journal Entry rows that put money back on this invoice (Card refund: a
+	void, or Collect again). Snapshot BEFORE cancelling the invoice — the
+	cancel unlinks them."""
+	return frappe.get_all("Journal Entry Account", filters={"reference_type": "Sales Invoice",
+		"reference_name": si_name, "docstatus": 1, "debit_in_account_currency": (">", 0)},
+		fields=["name", "parent", "debit_in_account_currency as amount"])
+
+
+def _carry_put_back(new_si, rows) -> float:
+	"""Point those rows at the rebuilt invoice, so it owes again what the old one
+	did and a receipt whose card was refunded is not carried in full. Returns
+	their total; refreshes new_si's balance."""
+	from erpnext.accounts.utils import reconcile_against_document
+
+	if rows:
+		reconcile_against_document([frappe._dict({
+			"voucher_type": "Journal Entry", "voucher_no": row.parent, "voucher_detail_no": row.name,
+			"against_voucher_type": "Sales Invoice", "against_voucher": new_si.name,
+			"account": new_si.debit_to, "party_type": "Customer", "party": new_si.customer,
+			"dr_or_cr": "debit_in_account_currency", "unadjusted_amount": flt(row.amount),
+			"unreconciled_amount": flt(row.amount), "allocated_amount": flt(row.amount),
+			"exchange_rate": 1, "difference_amount": 0,
+		}) for row in rows])
+		new_si.reload()
+	return sum(flt(row.amount) for row in rows)
+
+
 def _allocate_advances(new_si, sources) -> float:
 	"""Re-point the order's surviving Receive PEs — unallocated customer
 	advances since the old invoice's cancel unlinked them — at the rebuilt
-	invoice, oldest first, capped at its grand total. Goes through ERPNext's
+	invoice, oldest first, capped at what it owes. Goes through ERPNext's
 	own reconciliation engine (the Payment Reconciliation tool's path), which
 	also refreshes the invoice outstanding. Never cancels a PE: the money
 	really arrived. Returns the total allocated; any excess stays on the PE
 	as an advance for the over-payment refund to net out."""
 	from erpnext.accounts.utils import reconcile_against_document
 
-	remaining = flt(new_si.grand_total)
+	remaining = flt(new_si.outstanding_amount)
 	args, allocated = [], 0.0
 	for src in sources:
 		take = min(flt(src.allocated), remaining)
@@ -3108,15 +3313,23 @@ def _carry_receipt(name: str, old_si, new_si, take: float) -> str:
 	pe.flags.ignore_permissions = True
 	pe.insert()
 	pe.submit()
-	if frappe.db.exists("DocType", "Card Terminal Payment"):
-		for card in frappe.get_all("Card Terminal Payment", filters={"payment_entry": old.name},
-				pluck="name"):
-			frappe.db.set_value("Card Terminal Payment", card, {"payment_entry": pe.name,
-				"sales_invoice": new_si.name}, update_modified=False)
-			frappe.get_doc("Card Terminal Payment", card).add_comment("Comment", _(
-				"Moved from {0} to {1} with its payment {2} (was {3}): buyer changed.").format(
-				old_si.name, new_si.name, pe.name, old.name))
+	_move_card_charges({"payment_entry": old.name}, new_si.name, _(
+		"Moved from {0} to {1} with its payment {2} (was {3}): buyer changed.").format(
+		old_si.name, new_si.name, pe.name, old.name), payment_entry=pe.name)
 	return pe.name
+
+
+def _move_card_charges(filters: dict, new_invoice: str, note: str, **values) -> None:
+	"""The card charge records follow their money to the rebuilt invoice, where
+	Card refund looks for them. origin_invoice keeps the invoice each was taken
+	on: the processor's order number names that one for good."""
+	if not frappe.db.exists("DocType", "Card Terminal Payment"):
+		return
+	for card in frappe.get_all("Card Terminal Payment", filters=filters,
+			fields=["name", "sales_invoice", "origin_invoice"]):
+		frappe.db.set_value("Card Terminal Payment", card.name, {**values, "sales_invoice": new_invoice,
+			"origin_invoice": card.origin_invoice or card.sales_invoice}, update_modified=False)
+		frappe.get_doc("Card Terminal Payment", card.name).add_comment("Comment", note)
 
 
 def _try_void_shipment(sales_invoice: str) -> tuple[bool, str]:
@@ -3137,7 +3350,7 @@ def _try_void_shipment(sales_invoice: str) -> tuple[bool, str]:
 
 @frappe.whitelist()
 def cancel_order(sales_invoice: str, reason: str, refund_mode: str | None = None,
-		refund_reference: str | None = None) -> dict:
+		refund_reference: str | None = None, refunded_on: str | None = None) -> dict:
 	"""Cancel a counter order: cascade documents, refund what was paid.
 
 	The Pending Order page's Cancel Order action. The POS document work
@@ -3146,7 +3359,8 @@ def cancel_order(sales_invoice: str, reason: str, refund_mode: str | None = None
 	FastBound delete), cancel the linked Sales Order(s), and book a refund
 	Payment Entry for whatever was actually paid (an at-counter inline payment
 	is first restored to its own accounts, since the invoice cancel reversed
-	it) — then a best-effort
+	it), less what Card refund already gave back as a Return, whose credit notes
+	are cancelled with the sale — then a best-effort
 	ShipStation void runs after that commit. Never deletes documents —
 	cancelled records stay as the audit trail. Orders carrying a 4473
 	disposition are refused.
@@ -3155,9 +3369,12 @@ def cancel_order(sales_invoice: str, reason: str, refund_mode: str | None = None
 	    sales_invoice: Submitted counter-order Sales Invoice name.
 	    reason: Required free-text cancellation reason.
 	    refund_mode: Payment mode for the refund entry (required when
-	        anything was paid).
+	        anything was paid). Refused for a card the POS charged: give that
+	        money back with Card refund on the invoice first.
 	    refund_reference: Processor reference (required for Zelle, ACH and
-	        Check/Money Order refunds).
+	        Check/Money Order refunds, and for a card refunded outside the POS).
+	    refunded_on: The day the refund was made (blank = today); it dates the
+	        refund entry.
 
 	Returns:
 	    {ok, dispositions_cancelled, delivery_notes_cancelled,
@@ -3189,11 +3406,17 @@ def cancel_order(sales_invoice: str, reason: str, refund_mode: str | None = None
 			"{0} has a 4473 disposition — counter-pickup sales cannot be "
 			"cancelled from the Pending Order page.").format(sales_invoice))
 	_refuse_with_pickup_ticket(si)
+	_settle_card_charges(si)
 
 	# Snapshots BEFORE cancel mutates them.
 	paid_total = flt(si.grand_total) - flt(si.outstanding_amount)
-	if paid_total > _PAID_TOLERANCE:
-		refund_mode, refund_reference = _validated_refund(refund_mode, refund_reference)
+	receipts = [p.name for p in _receive_payment_entries(si.name)]
+	returned = _card_returns([si.name]).get(si.name)
+	refund_due = flt(paid_total - (returned.amount if returned else 0), 2)
+	if refund_due > _PAID_TOLERANCE:
+		refund_mode, refund_reference = _validated_refund(si, refund_due, _card_left(si.name),
+			refund_mode, refund_reference)
+		refunded_on = _refund_day(refunded_on, si)
 	# The is_pos inline tender (payment rows + change) is reversed by
 	# si.cancel() itself, account by account. Snapshot exactly what the
 	# invoice posted to those accounts so it can be restored after the cancel;
@@ -3224,6 +3447,14 @@ def cancel_order(sales_invoice: str, reason: str, refund_mode: str | None = None
 			frappe.throw(_(
 				"Delivery Note {0} also carries lines from another order — "
 				"cancel it manually first.").format(dn_name))
+
+	# 0) The credit notes a card Return made: with the sale undone they would leave
+	# negative revenue and tax. Their refund entries stay, the money did go back.
+	for name in returned.credit_notes if returned else []:
+		note = frappe.get_doc("Sales Invoice", name)
+		note.flags.ignore_permissions = True
+		note.cancel()
+		si.reload()
 
 	# 1) The invoice. Payments auto-unlink (Accounts Settings), and the
 	# on_cancel hook cancels the transfer dispositions, each of which cancels
@@ -3268,9 +3499,12 @@ def cancel_order(sales_invoice: str, reason: str, refund_mode: str | None = None
 			_refund_payment_entry(si, -g.net, g.mode_of_payment, None,
 				_("change given at the counter"), account=g.account)
 	refund_entry = None
-	if paid_total > _PAID_TOLERANCE:
+	if refund_due > _PAID_TOLERANCE:
 		refund_entry = _refund_payment_entry(
-			si, paid_total, refund_mode, refund_reference, reason)
+			si, refund_due, refund_mode, refund_reference, reason, posting_date=refunded_on)
+	for entry in [*(returned.entries if returned else []), refund_entry]:
+		if entry:
+			_take_refund_from_cards(receipts, si, entry)
 
 	si.add_comment("Comment", _(
 		"Order cancelled by {0}. Reason: {1}").format(frappe.session.user, reason))
@@ -3278,7 +3512,7 @@ def cancel_order(sales_invoice: str, reason: str, refund_mode: str | None = None
 	# The POS unit of work is complete — commit it so the external void can
 	# never be voided-then-rolled-back (the inverse divergence of the warning
 	# path) and no row locks are held across an outbound HTTP call.
-	frappe.db.commit()
+	commit()
 
 	# 4) Best-effort ShipStation void — LAST: nothing DB-critical follows, so
 	# a void can neither poison the transaction nor fire before the cancel is
@@ -3298,7 +3532,7 @@ def cancel_order(sales_invoice: str, reason: str, refund_mode: str | None = None
 		"delivery_notes_cancelled": cancelled_dns,
 		"sales_orders_cancelled": cancelled_sos,
 		"refund_entry": refund_entry,
-		"refunded_amount": paid_total if paid_total > _PAID_TOLERANCE else 0,
+		"refunded_amount": refund_due if refund_entry else 0,
 		"shipstation_voided": shipstation_voided,
 		"warning": warning,
 	}
@@ -3306,7 +3540,7 @@ def cancel_order(sales_invoice: str, reason: str, refund_mode: str | None = None
 
 @frappe.whitelist()
 def update_order(sales_invoice: str, payload, refund_mode: str | None = None,
-		refund_reference: str | None = None, carry_payment=0) -> dict:
+		refund_reference: str | None = None, carry_payment=0, refunded_on: str | None = None) -> dict:
 	"""Edit a pending counter order — the Pending Order page's Edit action.
 	Cancels the submitted invoice (+ its Sales Orders) and rebuilds it through
 	create_order with the edited payload, in ONE transaction: editing is gated
@@ -3337,8 +3571,10 @@ def update_order(sales_invoice: str, payload, refund_mode: str | None = None,
 	        applies).
 	    payload: Edited create_order-shaped payload (dict or JSON string).
 	    refund_mode: Refund payment mode when the edit produces an overpay.
+	        Refused for a card the POS charged, as in cancel_order.
 	    refund_reference: Processor reference (required for Zelle, ACH and
-	        Check/Money Order refunds).
+	        Check/Money Order refunds, and for a card refunded outside the POS).
+	    refunded_on: The day the refund was made (blank = today).
 	    carry_payment: 1 when the buyer changed and what was paid should settle
 	        the rebuilt order under the new buyer instead of being refunded to
 	        the old one. Ignored when the buyer is unchanged.
@@ -3356,6 +3592,7 @@ def update_order(sales_invoice: str, payload, refund_mode: str | None = None,
 	payload = _coerce_payload(payload)
 	si = frappe.get_doc("Sales Invoice", sales_invoice)
 	_editable_or_throw(si)
+	_settle_card_charges(si)
 
 	paid_total = flt(si.grand_total) - flt(si.outstanding_amount)
 	pes = _receive_payment_entries(si.name)
@@ -3363,8 +3600,10 @@ def update_order(sales_invoice: str, payload, refund_mode: str | None = None,
 	# cancel below reverses exactly this, so it is what gets re-booked. The gross
 	# payment rows would carry the change handed back as a phantom advance.
 	inline_gl = _inline_tender_gl(si)
+	card = _card_left(si.name)
 	new_customer = (str(payload.get("customer") or "")).strip()
 	customer_changed = bool(new_customer) and new_customer != si.customer
+	put_back = [] if customer_changed else _put_back_on(si.name)
 	old_contact_email = (str(si.contact_email or "")).strip()
 	carry = customer_changed and paid_total > _PAID_TOLERANCE and bool(cint(carry_payment))
 
@@ -3376,7 +3615,9 @@ def update_order(sales_invoice: str, payload, refund_mode: str | None = None,
 				"The payment on {0} cannot move to the new buyer: {1}. Leave the order "
 				"as it is and ask the bookkeeper to move the payment.").format(si.name, block))
 	elif customer_changed and paid_total > _PAID_TOLERANCE:
-		refund_mode, refund_reference = _validated_refund(refund_mode, refund_reference)
+		refund_mode, refund_reference = _validated_refund(si, paid_total, card,
+			refund_mode, refund_reference)
+		refunded_on = _refund_day(refunded_on, si)
 	# Goods already in hand ride the edit (_carry_arrived_goods); read once here.
 	arrived = _arrived_to_store_serials(si)
 	draft_ticket = open_pickup_drafts_for_invoices([si.name]).get(si.name)
@@ -3389,6 +3630,9 @@ def update_order(sales_invoice: str, payload, refund_mode: str | None = None,
 
 	locks = _ordered_line_locks(si)
 	_assert_ordered_lines_intact(si, payload, locks, customer_changed)
+	# The guns this pickup holds stay a pickup's, one served from local stock too.
+	pickup_guns = frozenset(p["serial"] for p in si_pending_firearm_serials(si)) \
+		if is_pickup_order(si) else frozenset()
 
 	# 1) Cancel the old order. Payments auto-unlink into customer advances
 	# (Accounts Settings unlink_payment_on_cancellation_of_invoice); the
@@ -3455,7 +3699,7 @@ def update_order(sales_invoice: str, payload, refund_mode: str | None = None,
 			# The order's own prices carry over; only a price lowered in this edit asks.
 			prior_rates=price_approval.prior_rates(si),
 			# The rebuilt invoice stays on the old one's deal, even if this edit changed the buyer.
-			keep_deal=True)
+			keep_deal=True, pickup_guns=pickup_guns, pickup_ticket=draft_ticket)
 	finally:
 		frappe.flags.ffl_suppress_sale_receipt = _prev_suppress
 		frappe.flags.ffl_carried_distributor_lines = _prev_carried
@@ -3466,6 +3710,7 @@ def update_order(sales_invoice: str, payload, refund_mode: str | None = None,
 
 		carry_due(si.name, new_si.name)
 
+	_retire_reordered_lines(si.name, locks)
 	# 3) The purchases follow the order: every distributor order that survived the
 	# cancel now belongs to the rebuilt invoice (the same re-point an amend does).
 	# Unconditional — the cancel above let EVERY live order through, so anything
@@ -3478,7 +3723,7 @@ def update_order(sales_invoice: str, payload, refund_mode: str | None = None,
 
 	# 4) Money follows the order.
 	carried, refund_entry, refunded = 0.0, None, 0.0
-	if paid_total > _PAID_TOLERANCE:
+	if paid_total > _PAID_TOLERANCE or put_back:
 		if customer_changed and not carry:
 			# Same restore cancel_order does before its full refund.
 			for g in inline_gl:
@@ -3489,7 +3734,8 @@ def update_order(sales_invoice: str, payload, refund_mode: str | None = None,
 						_("change given at the counter"), account=g.account)
 			refund_entry = _refund_payment_entry(
 				si, paid_total, refund_mode, refund_reference,
-				_("order edited — buyer changed to {0}").format(new_customer))
+				_("order edited — buyer changed to {0}").format(new_customer), posting_date=refunded_on)
+			_take_refund_from_cards([p.name for p in pes], si, refund_entry)
 			refunded = paid_total
 		else:
 			moved = []
@@ -3503,6 +3749,7 @@ def update_order(sales_invoice: str, payload, refund_mode: str | None = None,
 					carried += take
 					remaining -= take
 			else:
+				carried -= _carry_put_back(new_si, put_back)
 				carried += _allocate_advances(new_si, pes)
 			# A carry re-books on the sale's own day, booked to the new buyer.
 			carry_kw = {"posting_date": si.posting_date} if carry else {}
@@ -3531,7 +3778,7 @@ def update_order(sales_invoice: str, payload, refund_mode: str | None = None,
 					si.customer, si.name, ", ".join(moved)))
 			if over > 0.01:
 				refund_mode, refund_reference = _validated_refund(
-					refund_mode, refund_reference)
+					si, over, card, refund_mode, refund_reference, carry=carry)
 				if carry:
 					# Never pay a third party's money back to someone else or another way.
 					paid_by = {p.mode_of_payment for p in pes} | {
@@ -3545,9 +3792,13 @@ def update_order(sales_invoice: str, payload, refund_mode: str | None = None,
 						"{3} {4}; received on {5}").format(new_si.name, si.customer_name,
 						si.customer, refund_mode, refund_reference or "", ", ".join(moved))
 				new_si.reload()
-				refund_entry = _refund_payment_entry(
-					new_si, over, refund_mode, refund_reference, reason)
+				refund_entry = _refund_payment_entry(new_si, over, refund_mode, refund_reference,
+					reason, posting_date=_refund_day(refunded_on, si))
+				_take_refund_from_cards(moved if carry else [p.name for p in pes], new_si, refund_entry)
 				refunded = over
+	if not customer_changed:
+		_move_card_charges({"sales_invoice": si.name, "status": ("in", ["CHARGED", "REFUNDED", "VOIDED"])},
+			new_si.name, _("Moved from {0} to {1}: order edited.").format(si.name, new_si.name))
 
 	si.add_comment("Comment", _(
 		"Order edited by {0} — replaced by {1}.").format(
@@ -4112,7 +4363,7 @@ def quick_create_individual(payload) -> dict:
 	contact.first_name = name
 	contact.append("email_ids", {"email_id": email, "is_primary": 1})
 	if phone:
-		contact.append("phone_nos", {"phone": phone, "is_primary_phone": 1})
+		contact.append("phone_nos", {"phone": phone, "is_primary_mobile_no": 1})   # the one a Customer copies
 	contact.append("links", {"link_doctype": "Customer", "link_name": cust.name})
 	contact.flags.ignore_permissions = True
 	contact.insert()
@@ -4170,11 +4421,13 @@ def rename_customer(customer: str, new_name: str) -> dict:
 # ------------------------------------------------------------------ internals
 
 
-def _validate_items(items: list, customer: str | None = None) -> tuple[list[dict], set[str], bool]:
+def _validate_items(items: list, customer: str | None = None,
+		own_ticket: str | None = None) -> tuple[list[dict], set[str], bool]:
 	"""Normalise + validate order lines. Firearms are one-per-row with exactly
 	one in-stock serial, each serial used only once across the order. Returns
 	(rows, serials_seen, has_regulated_firearm). ``customer``: the buyer, whom a
-	gun held for their CRM deal is sold to."""
+	gun held for their CRM deal is sold to. ``own_ticket``: the edited order's open
+	pickup ticket, whose hold is this order's own."""
 	rows: list[dict] = []
 	serials_seen: set[str] = set()
 	serial_ctx: dict = {}  # shared per-item cache for _serial_status
@@ -4267,7 +4520,8 @@ def _validate_items(items: list, customer: str | None = None) -> tuple[list[dict
 			# customer only when there is one: the four-argument call stays as it was for anyone
 			# standing in for _validate_serial.
 			serial_wh = _validate_serial(serial, item_code, serials_seen, serial_ctx,
-				**({"customer": customer} if customer else {}))
+				**({"customer": customer} if customer else {}),
+				**({"own_ticket": own_ticket} if own_ticket else {}))
 			serials_seen.add(serial)
 			rows.append({"item_code": item_code, "qty": 1, "rate": rate,
 				"serials": [serial], "warehouse": serial_wh})
@@ -4504,14 +4758,16 @@ def _order_has_dropship(rows: list) -> bool:
 	return any(r.get("source") == _SOURCE_DROPSHIP for r in rows)
 
 
-def _assert_pickup_order(rows: list, payload: dict, has_regulated: bool) -> None:
+def _assert_pickup_order(rows: list, payload: dict, has_regulated: bool,
+		own_guns: frozenset[str] = frozenset()) -> None:
 	"""What a counter pickup may not be (the page mirrors all three, but the
 	server is the gate):
 
 	* a FIREARM from stock — a gun the customer takes home today is a retail
 	  sale with a 4473, which the POS register books. A gun ordered to the
 	  store is the exception: it is handed over on its own POS Invoice, with
-	  the 4473, when it arrives (api/counter_pickup);
+	  the 4473, when it arrives (api/counter_pickup). So is a gun the edited
+	  pickup order already holds (``own_guns``): served from local stock instead;
 	* a DROP-SHIP order — the distributor ships to the buyer's door, and a pickup
 	  has no door on file. Ship it to the store instead (the same goods, the same
 	  order, collected here);
@@ -4524,7 +4780,8 @@ def _assert_pickup_order(rows: list, payload: dict, has_regulated: bool) -> None
 		# Invoice with its 4473 once it arrives (api/counter_pickup). A gun that
 		# is on the shelf right now is a retail sale today — the register.
 		stock_guns = [r["item_code"] for r in rows
-			if r.get("source") != _SOURCE_TO_STORE and is_regulated_firearm_item(r["item_code"])]
+			if r.get("source") != _SOURCE_TO_STORE and is_regulated_firearm_item(r["item_code"])
+			and not (r.get("serials") and own_guns.issuperset(r["serials"]))]
 		if stock_guns:
 			frappe.throw(_(
 				"A firearm collected in the shop is a retail sale (4473 + background "
@@ -4738,13 +4995,14 @@ def _fire_counter_distributor_hook(sales_invoice_name: str, context: dict) -> No
 
 
 def _validate_serial(serial: str, item_code: str, serials_seen: set[str],
-		ctx: dict | None = None, customer: str | None = None) -> str:
+		ctx: dict | None = None, customer: str | None = None, own_ticket: str | None = None) -> str:
 	"""Validate the serial is sellable for item_code; return its warehouse so the
 	order ships each firearm from where it actually is (not the POS default).
 
 	The sellable verdict is _serial_status — the same rulebook scan-to-add uses —
 	because the serial dropdown and an API/MCP caller reach here without a scan.
-	update_order needs no own-hold exemption: it cancels the old invoice first."""
+	update_order cancels the old invoice first, so only its open pickup ticket
+	(``own_ticket``) can still hold the order's own gun."""
 	if serial in serials_seen:
 		frappe.throw(_("Serial {0} was selected on more than one line.").format(serial))
 	sn = frappe.db.get_value(
@@ -4754,15 +5012,15 @@ def _validate_serial(serial: str, item_code: str, serials_seen: set[str],
 	if sn.item_code != item_code:
 		frappe.throw(_("Serial {0} belongs to {1}, not {2}.").format(
 			serial, sn.item_code, item_code))
-	_data, reason = _serial_status(serial, ctx, probe=False, customer=customer)
+	_data, reason = _serial_status(serial, ctx, own_ticket, probe=False, customer=customer)
 	if reason:
 		crm.throw_reason(reason)
 	return sn.warehouse
 
 
 def _require_valid_ffl(ffl: str) -> None:
-	"""Destination FFL must exist, be unexpired, AND carry a complete shippable
-	address (a street + a normalizable US state) before we ship. The address
+	"""Destination FFL must be somebody else's, exist, be unexpired, AND carry a complete
+	shippable address (a street + a normalizable US state) before we ship. The address
 	drives the destination-based sales-tax decision, so a blank/garbled state
 	would otherwise silently tax an out-of-state shipment at the in-state rate.
 
@@ -4773,6 +5031,7 @@ def _require_valid_ffl(ffl: str) -> None:
 	a hand-copied third statement of the same condition set, free to drift
 	away from the badge (_dealer_shippable) and the submit hook
 	(require_shippable_ffl_dealer) that are supposed to agree with it."""
+	dealer_transfer.refuse_own_license(ffl)
 	block = dealer_transfer.atf_record_block(ffl, require_address=True)
 	if not block:
 		return

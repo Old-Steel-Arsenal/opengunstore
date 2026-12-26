@@ -142,6 +142,9 @@ test('Place order: a counter row follows the server verdict; GunBroker never get
 	assert.strictEqual(pdCanPlace({ stage: 'blocked', legs }), true);
 	assert.deepStrictEqual(pdDraftLegs({ source: 'sales_invoice', legs }).map((d) => d.name), ['DO-9']);
 	assert.strictEqual(pdCanPlace({ source: 'sales_invoice', legs: { ...legs, releasable: false } }), false);
+	// One that failed to place is placed again by the same button.
+	assert.deepStrictEqual(pdDraftLegs({ source: 'sales_invoice', legs: { ...legs,
+		distributor_orders: [{ name: 'DO-10', status: 'Error' }] } }).map((d) => d.name), ['DO-10']);
 	assert.strictEqual(pdCanPlace({ source: 'gunbroker', stage: 'to_place', legs,
 		distributor_orders: legs.distributor_orders }), false);
 });

@@ -19,6 +19,6 @@ FFL Acquisition.serial in case the Item has been deleted.
 |---|---|---|---|---|
 | `serial` | string | yes | — | Serial number (whitespace-stripped; blank returns not-found). |
 
-**Returns:** {found: false} — nothing on file; {found: true, source: "erpnext", item, acquisition} — already an Item (acquisition may be null); {found: true, source: "acquisition_only", acquisition} — an FFL Acquisition exists but its Item is gone.
+**Returns:** {found: false} — nothing on file; {found: true, source: "erpnext", item, acquisition} — already an Item; acquisition is this gun's own newest one (null when it has none); {found: true, source: "acquisition_only", acquisition} — an FFL Acquisition exists but its Item is gone.
 
-<sub>`apps/ffl_core/ffl_core/api/firearm_intake.py:52`</sub>
+<sub>`apps/ffl_core/ffl_core/api/firearm_intake.py:55`</sub>

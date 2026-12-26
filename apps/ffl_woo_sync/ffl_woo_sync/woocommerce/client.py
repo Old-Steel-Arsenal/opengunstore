@@ -428,6 +428,13 @@ class WooCommerceClient:
 		"""``GET /wc/v3/products/{woo_id}`` — fetch a product by ID."""
 		return self.get(f"products/{woo_id}")
 
+	def find_by_sku(self, sku: str, parent: str | int = "") -> list[dict]:
+		"""``GET /wc/v3/products?sku=…`` — the products (with *parent*, that product's
+		variations) WooCommerce finds under ``sku``, any status but trash."""
+		rows = self.get(f"products/{parent}/variations" if parent else "products",
+			params={"sku": sku, "status": "any", "per_page": 100})
+		return rows if isinstance(rows, list) else []
+
 	# A variation is addressed under its parent product: ``products/{parent}/variations/{id}``.
 	# ``products/{id}`` and ``products?include=`` do not reliably answer a variation id.
 
@@ -522,10 +529,11 @@ class WooCommerceClient:
 				break
 		return refunds
 
-	def list_orders(self, *, after: str | None = None, status: str = "any",
-			per_page: int = 100, page: int = 1) -> list[dict]:
+	def list_orders(self, *, after: str | None = None, modified_after: str | None = None,
+			status: str = "any", per_page: int = 100, page: int = 1) -> list[dict]:
 		"""``GET /wc/v3/orders`` — one page of orders, newest first. Powers the
-		daily order-integrity audit (D2): ``after`` is an ISO-8601 cutoff,
+		daily order-integrity audit (D2): ``after`` (placed) and ``modified_after``
+		(last changed, placed included) are ISO-8601 cutoffs,
 		``status='any'`` includes cancelled/trash so the audit can tell a missing
 		order apart from a released one. Returns [] on a non-list response."""
 		params = {
@@ -534,6 +542,8 @@ class WooCommerceClient:
 		}
 		if after:
 			params["after"] = after
+		if modified_after:
+			params["modified_after"] = modified_after
 		result = self.get("orders", params=params)
 		return result if isinstance(result, list) else []
 

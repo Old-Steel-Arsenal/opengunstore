@@ -5,7 +5,8 @@ In ERPNext, sales fan out across documents: counter POS sales are POS Invoices
 direct Sales Invoices. To count each sale exactly once — and still see
 today's not-yet-consolidated POS sales — the source is the union of:
 
-  - POS Invoice (docstatus=1)                         → channel "POS"
+  - POS Invoice (docstatus=1)                         → channel "POS", or "Web"
+                                                        for a web order picked up
   - Sales Invoice (docstatus=1, is_consolidated=0)    → channel "Order"
 
 The consolidated Sales Invoices (is_consolidated=1) are excluded: they are
@@ -245,6 +246,8 @@ _DROPSHIP_FIELD = "dropship_distributor"
 # Order line the drop-ship branch reads (2026-09-16: two prod orders read cost 0).
 _TO_STORE_FIELD = "ffl_to_store_distributor"
 _HOUSE_FIELDS = (_DROPSHIP_FIELD, _TO_STORE_FIELD)
+# Stamped on a line by _fetch_dropship_costs: its share of the order's cost for its SKU.
+_COST_SHARE = "house_cost_share"
 _OPTIONAL_HEADER_FIELDS = ("po_no", "is_ffl_transfer")
 
 # GunBroker's three invoice-header stamps, all ffl_integrations custom fields.
@@ -274,21 +277,20 @@ def _fetch_headers(filters, extended=False):
 	}
 	fields = ["name", "posting_date", "customer", "company", "base_net_total", "grand_total",
 		"rounded_total", "is_return"]
-	pos_opt = [f for f in _OPTIONAL_HEADER_FIELDS if _has_column(_POS, f)]
+	# A web order picked up at the counter is sold on the register ticket alone.
+	pos_opt = [f for f in (*_OPTIONAL_HEADER_FIELDS, "woo_online_order") if _has_column(_POS, f)]
 	# A counter pickup's 4473 ticket is not a sale (see the module docstring).
 	pos_base = ({**base, "ffl_counter_order": ("is", "not set")}
 		if _has_column(_POS, "ffl_counter_order") else base)
 	pos = frappe.get_all(_POS, filters=pos_base, fields=fields + pos_opt)
 	for p in pos:
 		p["voucher_type"], p["channel"] = _POS, "POS"
-		# Neither channel marker exists on POS Invoice; both read falsy, so every
-		# POS row lands on the POS channel.
-		p["woo_online_order"] = None
+		p.setdefault("woo_online_order", None)
 		p["gunbroker_order"] = None
 		if extended:
 			p["exempt_from_sales_tax"] = 0
-	# woo_online_order / exempt_from_sales_tax are custom fields on Sales Invoice
-	# only. woo_online_order is ALWAYS fetched — it drives the 3-way channel filter
+	# exempt_from_sales_tax is a custom field on Sales Invoice only.
+	# woo_online_order is ALWAYS fetched — it drives the 3-way channel filter
 	# (POS/Web/Manual) in every view, including Order; exempt is only fetched
 	# when a product view needs to display it.
 	si_opt = [f for f in _OPTIONAL_HEADER_FIELDS if _has_column(_SI, f)]
@@ -845,14 +847,17 @@ def _sale_hand_overs(sales, ledger) -> dict:
 		or_filters=[[field, "in", list(values)] for field, values in links],
 		fields=["name", "serial", "stock_entry"] + [field for field, _values in links]) if (
 		links and _has_column("FFL Disposition", "stock_entry")) else []
+	by_serial: dict[str, list] = {}
+	for d in dispositions:
+		by_serial.setdefault((d.serial or "").strip().upper(), []).append(d)
 	out = {}
 	for key in sales:
 		doctype, inv, sn, _customer, web = key
 		names = {inv} | deliveries.get(inv, set()) | ({merged[inv]} if inv in merged else set())
 		mine = issued.get(sn, {})
 		tied = {v for v in names if v in mine}
-		for d in dispositions:
-			if (d.serial or "").strip().upper() != sn or not (
+		for d in by_serial.get(sn, ()):
+			if not (
 					(doctype == _SI and d.get("sales_invoice") == inv)
 					or (doctype == _POS and (d.get("linked_pos_invoice") == inv
 						or (inv in merged and d.get("sales_invoice") == merged[inv])))
@@ -1181,9 +1186,14 @@ def _fetch_dropship_costs(headers, lines_by_invoice):
 
 	Keyed by the house as well: one invoice can order the same SKU from two houses
 	(a drop-ship leg and a ship-to-store leg), and a two-part key would hand each
-	line the SUM of both orders.
+	line the SUM of both orders. Each line is stamped with its share of that total
+	(_COST_SHARE): one invoice may hold several lines of one SKU.
 
-	Two bulk queries and only when a distributor line actually appears, matching
+	A credit note is costed from the sale it returns: a returned ship-to-store line
+	reverses its share, a returned drop-ship line nothing, because that purchase
+	stays booked until the house credits it.
+
+	Bulk queries and only when a distributor line actually appears, matching
 	the other prefetches: never a per-row lookup inside the costing loop.
 	"""
 	invoices = {
@@ -1193,7 +1203,14 @@ def _fetch_dropship_costs(headers, lines_by_invoice):
 	if not invoices:
 		return {}
 	heads = [h for h in (headers or []) if h["name"] in invoices]
-	invoice_by_key = _dropship_source_keys(heads)  # the one builder
+	sale_of = {h["name"]: h["return_against"] for h in heads if cint(h.get("is_return")) and h.get("return_against")}
+	sales, sold = [h for h in heads if h["name"] not in sale_of], lines_by_invoice
+	earlier = set(sale_of.values()) - {h["name"] for h in sales}
+	if earlier:
+		originals = [{**r, "voucher_type": _SI} for r in frappe.get_all(_SI,
+			filters={"name": ["in", sorted(earlier)]}, fields=["name", "woo_online_order"])]
+		sales, sold = sales + originals, {**lines_by_invoice, **_fetch_lines(originals)}
+	invoice_by_key = _dropship_source_keys(sales)  # the one builder
 	if not invoice_by_key:
 		return {}
 
@@ -1229,6 +1246,24 @@ def _fetch_dropship_costs(headers, lines_by_invoice):
 		if invoice and item_code and ack > 0 and rate > 0:
 			key = (invoice, item_code, house)
 			out[key] = out.get(key, 0.0) + ack * rate
+
+	# Every unit the sale ordered from the house, a ship-to-store gun already in the shop included.
+	units = {}
+	for sale in sales:
+		for l in sold.get(sale["name"], ()):
+			key = (sale["name"], l.get("item_code"), _line_house(l))
+			units[key] = units.get(key, 0.0) + abs(flt(l.get("qty")))
+	for h in heads:
+		sale = sale_of.get(h["name"], h["name"])
+		for l in lines_by_invoice[h["name"]]:
+			key = (sale, l.get("item_code"), _line_house(l))
+			if not units.get(key):
+				continue
+			l[_COST_SHARE] = abs(flt(l.get("qty"))) / units[key]
+			if sale != h["name"] and l.get(_DROPSHIP_FIELD):
+				l[_COST_SHARE] = 0.0
+			elif sale != h["name"] and key in out:
+				out[(h["name"], *key[1:])] = out[key]
 	return out
 
 
@@ -1351,11 +1386,14 @@ def _line_cost(line, item_meta, serial_cost, consignment=None, is_ffl_transfer=F
 		# unit_cost), NOT a unit rate scaled by the SI's sold quantity — RSR can
 		# short-ship (ack < ordered), and the PI books the ack. Multiplying the sold
 		# qty would over-count cost the moment ack ≠ sold and break the tie-out.
-		# Only the sign follows qty, so a return reverses cleanly.
+		# The line takes its share of the total (_COST_SHARE); the sign follows qty,
+		# so a return reverses cleanly.
 		total = (dropship_cost or {}).get((line.get("parent"), line.get("item_code"), house))
 		if total is None:
-			return 0.0, True, False  # no ack yet — a REAL data gap, not a fake one
-		return (1 if qty >= 0 else -1) * flt(total), False, False
+			# No ack yet: a REAL data gap. A returned drop-ship line has none: its
+			# purchase stays booked until the house credits it.
+			return 0.0, not (qty < 0 and line.get(_DROPSHIP_FIELD)), False
+		return (1 if qty >= 0 else -1) * flt(total) * line.get(_COST_SHARE, 1.0), False, False
 	if meta.get("is_firearm") and serials:
 		# missing: what the ledger concluded (as_of); serial_missing: a gap on
 		# the Serial No path only, the one the legacy net-0 inference below may clear.
@@ -1811,13 +1849,14 @@ def _is_freight_tax_row(tax_row) -> bool:
 
 
 def _channel(voucher_type, woo_online_order, gunbroker_order=None):
-	"""POS (counter) / Web / GunBroker / Manual (a direct SI, no marker).
+	"""POS (counter) / Web (a web order, picked up at the counter included) / GunBroker /
+	Manual (a direct SI, no marker).
 
 	`gunbroker_order` defaults to None so a caller on a site whose Sales Invoice
 	has no such column — this report runs with ffl_integrations absent — reads
 	exactly as it did before."""
 	if voucher_type == _POS:
-		return "POS"
+		return "Web" if woo_online_order else "POS"
 	if gunbroker_order:
 		return "GunBroker"
 	return "Web" if woo_online_order else "Manual"

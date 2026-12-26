@@ -115,6 +115,45 @@ class TestConnectorApi(ConnectorFixtures):
 		self.assertIn("Tom", row.arguments)
 		json.loads(row.arguments)
 
+	def test_a_persons_id_number_and_birth_date_are_masked_wherever_they_travel(self):
+		scan = {"first": "Sam", "idNumber": "D1234567", "carryNumber": "D1234567", "dob": "1990-01-01"}
+		for sent in (
+			{"id_type": "Driver License", "id_number": "D1234567"},
+			{"values": {"ffl_seller_id_number": "D1234567", "customer_ids": [{"id_number": "D1234567"}]}},
+			{"kwargs": {"scan": scan}}, {"kwargs": {"scan": json.dumps(scan)}},
+			{"kwargs": json.dumps({"scan": json.dumps(scan)})},
+			{"filters": [["id_number", "=", "D1234567"], ["date_of_birth", "=", "1990-01-01"]]},
+			{"filters": [["Customer ID Document", "id_number", "=", "D1234567"]]},
+			{"filters": json.dumps({"date_of_birth": ["=", "1990-01-01"]})},
+		):
+			with self.subTest(sent=sent), self._as(self.connector_token):
+				kept = frappe.db.get_value("Connector Audit Log", connector.log_connector_call(
+					"frappe_run_method", "full", arguments=json.dumps(sent))["log"], "arguments")
+				self.assertNotIn("D1234567", kept)
+				self.assertNotIn("1990-01-01", kept)
+				json.loads(kept)
+		plain = {"id_type": "Driver License", "filters": [["Item", "item_code", "=", "X"], ["qty", ">", 1]],
+			"fields": ["name", "status", "customer", "grand_total"]}
+		self.assertEqual(connector._redact(plain), plain)
+
+	def test_an_id_number_is_masked_in_an_error_and_in_json_cut_short(self):
+		cut = json.dumps({"id_number": "D1234567", "scan": json.dumps({"dob": "1990-01-01", "last": "Doe"}),
+			"filters": [["id_number", "=", "D1234567"], ["date_of_birth", "in", ["1990-01-01"]]]})
+		with self._as(self.connector_token):
+			for error in ("ValueError: {'id_number': 'D1234567', 'qty': 2}", "id_number=D1234567 is not valid",
+					'"date_of_birth": "1990-01-01" is in the future', cut[:-1], cut[:20], cut[:-6]):
+				with self.subTest(error=error):
+					log = connector.log_connector_call("x", "full")["log"]
+					connector.log_connector_call("x", "full", phase="failed", log=log, error=error)
+					kept = frappe.db.get_value("Connector Audit Log", log, "error")
+					self.assertNotIn("D123", kept)
+					self.assertNotIn("1990", kept)
+			log = connector.log_connector_call("x", "full")["log"]
+			connector.log_connector_call("x", "full", phase="failed", log=log,
+				error="ID Number is required for a private seller, qty: 2")
+		self.assertEqual(frappe.db.get_value("Connector Audit Log", log, "error"),
+			"ID Number is required for a private seller, qty: 2")
+
 	def test_long_arguments_stay_valid_json(self):
 		with self._as(self.connector_token):
 			row = frappe.get_doc("Connector Audit Log", connector.log_connector_call(
@@ -208,6 +247,66 @@ class TestConnectorApi(ConnectorFixtures):
 		with self._as(self.connector_token):
 			with self.assertRaises(frappe.PermissionError):
 				connector.log_connector_call("x", "cpa", phase="ok", log=log)
+
+
+class TestMaskOldRowsPatch(FrappeTestCase):
+	"""patches.mask_connector_audit_log over rows written before ID numbers were masked."""
+
+	def _row(self, arguments, error=None):
+		doc = frappe.get_doc({"doctype": "Connector Audit Log", "started_at": "2026-10-02 10:00:00",
+			"user": "Administrator", "tool": "customer_manage", "surface": "full", "status": "Failed",
+			"arguments": arguments, "error": error}).insert(ignore_permissions=True)
+		frappe.db.set_value("Connector Audit Log", doc.name,
+			{"modified": "2026-10-02 10:00:01", "modified_by": "Guest"}, update_modified=False)
+		return doc.name
+
+	def _stored(self, *names):
+		return [frappe.db.get_value("Connector Audit Log", n, "*", as_dict=True) for n in names]
+
+	def test_old_rows_lose_the_numbers_and_nothing_else(self):
+		from ffl_core.patches import mask_connector_audit_log as patch_module
+
+		sent = {"doctype": "Customer", "values": {"id_number": "D1234567", "city": "Reno"},
+			"kwargs": {"scan": json.dumps({"dob": "1990-01-01", "last": "Doe"})}, "note": "y" * 5000}
+		whole = json.dumps({k: v for k, v in sent.items() if k != "note"}, separators=(",", ":"))
+		# As a row over the limit was kept: the start of the JSON text, ended mid-value.
+		cut = json.dumps({"truncated": True, "head": json.dumps(sent, separators=(",", ":"))[:3900]})
+		cut_in_scan = json.dumps({"truncated": True, "head": whole[:whole.index("1990") + 6]})
+		broken = '{"id_number": "D1234567", "city": "Re'
+		masked = [self._row(whole), self._row(cut), self._row(cut_in_scan), self._row(broken),
+			self._row('{"qty":3}', "ValueError: {'id_number': 'D1234567'}")]
+		clean = [self._row('{"qty":3,"kwargs":"{\\"a\\":1}"}', "boom"), self._row("not json"), self._row("", ""),
+			self._row(None), self._row('{"api_key":"***"}')]
+		before = self._stored(*masked, *clean)
+		with patch.object(patch_module, "BATCH", 2):
+			patch_module.execute()
+		after = self._stored(*masked, *clean)
+		for old, new in zip(before, after):
+			self.assertEqual({k: v for k, v in old.items() if k not in ("arguments", "error")},
+				{k: v for k, v in new.items() if k not in ("arguments", "error")})
+			for number in ("D123", "1990"):
+				self.assertNotIn(number, f"{new.arguments} {new.error}")
+		self.assertEqual(before[len(masked):], after[len(masked):])
+		self.assertEqual(json.loads(after[0].arguments), {"doctype": "Customer",
+			"values": {"id_number": "***", "city": "Reno"},
+			"kwargs": {"scan": json.dumps({"dob": "***", "last": "Doe"})}})
+		self.assertIn("Reno", json.loads(after[1].arguments)["head"])
+		self.assertTrue(json.loads(after[2].arguments)["truncated"])
+		patch_module.execute()
+		self.assertEqual(self._stored(*masked, *clean), after)
+
+	def test_a_row_that_cannot_be_read_does_not_stop_the_others(self):
+		from ffl_core.patches import mask_connector_audit_log as patch_module
+
+		bad, good = self._row("[" * 200000), self._row('{"id_number":"D1234567"}')
+		patch_module.execute()
+		self.assertEqual(frappe.db.get_value("Connector Audit Log", good, "arguments"), '{"id_number":"***"}')
+		self.assertEqual(len(frappe.db.get_value("Connector Audit Log", bad, "arguments")), 200000)
+		self.assertTrue(frappe.db.exists("Error Log", {"method": f"Connector Audit Log {bad} not masked"}))
+
+	def test_the_patch_is_listed(self):
+		self.assertIn("ffl_core.patches.mask_connector_audit_log",
+			open(frappe.get_app_path("ffl_core", "patches.txt")).read().split("\n"))
 
 
 class TestWebConnector(ConnectorFixtures):

@@ -37,7 +37,6 @@ WEB_ORDERS_CARD = "Web Orders"
 SAVEPOINT = "gunshop_sidebar_sync"
 WRITTEN_DEFAULT = "gunshop_sidebar_extension_rows"      # see _written()
 ATTENTION_ANCHOR = "To Receive"          # the card Web Orders follows when it is put back
-_SWITCH_DOCTYPES = ("WooCommerce Settings", "GunBroker Settings", "Payroc Settings", "Marketing Settings")
 
 
 def integrations_off() -> set[str]:

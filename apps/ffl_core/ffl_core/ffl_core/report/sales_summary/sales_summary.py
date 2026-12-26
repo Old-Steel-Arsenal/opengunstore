@@ -48,7 +48,8 @@ UNCATEGORIZED = "Uncategorized"
 # Channels whose whole-ticket discount is a refund rather than a price cut. The Woo refund flow
 # (ffl_woo_sync refunds.apply_refund_discount) books what Woo refunded as a Net Total discount on
 # the amended invoice. A GunBroker partial refund is a person's cancel + amend with a lower price,
-# so it stays a recorded discount until the store says otherwise.
+# so it stays a recorded discount until the store says otherwise. On a register ticket (a web order
+# picked up) the discount is the cashier's own.
 # lazy: by channel, not by document; add "GunBroker" here if the store books its partial refunds as
 # refunds.
 REFUND_DISCOUNT_CHANNELS = frozenset({"Web"})
@@ -166,7 +167,7 @@ def _collect(filters) -> frappe._dict:
 			plr, sold = flt(line.get("base_price_list_rate")), flt(line.get("base_rate"))
 			line_disc = max(0.0, plr - sold) * flt(line.get("qty")) if plr > 0 else 0.0
 			shared = flt(line.get("distributed_discount_amount")) * rate
-			if channel in REFUND_DISCOUNT_CHANNELS:
+			if channel in REFUND_DISCOUNT_CHANNELS and h["voucher_type"] == sr._SI:
 				d.web_refund += shared
 				row[2] += shared
 				shared = 0.0
@@ -301,7 +302,8 @@ def _non_taxable(d, h, lines, x, bd, tax_rows, acct_class, exempt_customers, oos
 		reason = _("Tax-exempt customer")
 	accounts = [t.get("account_head") for t in tax_rows
 		if acct_class.get(t.get("account_head")) == sr._SALES_TAX and t.get("charge_type") == "On Net Total"]
-	if not reason and not accounts and d.net:
+	# A web order's tax is a fixed amount from Woo, not a rate on the net: it is taxed all the same.
+	if not reason and not accounts and d.net and not flt(bd["sales_tax_charged"], 2):
 		reason = _("No sales tax on the ticket")
 	if reason:
 		d.non_taxable[reason] = d.net
@@ -587,24 +589,3 @@ def _message(ctx, view) -> str:
 		parts.append('<span class="text-muted">{0}</span>'.format(
 			_("Register = the ticket's POS profile. Employee = who opened the ticket.")))
 	return "".join(parts)
-
-
-# ------------------------------------------------------------------ pre-launch check (not on screen)
-
-def gl_sales_tax_memo(filters) -> dict:
-	"""E3, for checking a period before launch: the GL's net credit on the company's sales-tax
-	accounts against the report's Sales tax. Expected differences: tax on register tickets not yet
-	consolidated, consolidated invoices dated differently from their tickets, and journal entries on
-	the tax accounts."""
-	filters = _validate(filters)
-	from ffl_core.setup.tax import sales_tax_and_excise_accounts
-
-	accounts = sales_tax_and_excise_accounts(filters.company)[0]
-	gl = 0.0
-	if accounts:
-		gl = flt(frappe.db.sql(
-			"""SELECT IFNULL(SUM(credit - debit), 0) FROM `tabGL Entry` WHERE company = %s AND is_cancelled = 0
-			AND account IN %s AND posting_date BETWEEN %s AND %s""",
-			(filters.company, tuple(accounts), filters.from_date, filters.to_date))[0][0], 2)
-	report = _collect(filters).totals.sales_tax
-	return {"gl": gl, "report": report, "difference": flt(gl - report, 2)}

@@ -133,13 +133,13 @@ def get_today(company: str | None = None) -> dict:
 
 def _register_sales_one_by_one(company: str, account: str, rows: list, since) -> list:
 	"""``rows`` with each merged register invoice replaced by its POS invoices, leaving out the ones whose cash the
-	drawer counted before ``since`` (the last close): a sale rung up, or a draft whose cash was taken, before that close
-	and merged after it is already in the opening. A merged invoice whose parts do not add up to its line stays as is."""
+	drawer counted before ``since`` (the last close): cash taken before that close on a sale merged after it is already
+	in the opening. A merged invoice whose parts do not add up to its line stays as is."""
 	parts = cd.merged_parts(company, account, {r.voucher_no: r.amount for r in rows if r.voucher_type == "Sales Invoice"})
 	out = []
 	for r in rows:
 		if r.voucher_no in parts:
-			out += [p for p in parts[r.voucher_no] if not since or get_datetime(p.cash_at) > get_datetime(since)]
+			out += [p for p in parts[r.voucher_no] if not since or p.creation > get_datetime(since)]
 		else:
 			out.append(r)
 	return out

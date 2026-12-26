@@ -30,7 +30,7 @@ import frappe
 from ffl_core.firearm import PISTOL, REVOLVER, current_price, effective_serial_price
 from ffl_core.images import ordered_gallery_paths
 from ffl_core.serials import ledger_serial
-from ffl_core.utils import single_flags
+from ffl_core.utils import is_another_records_file, serial_description_html, single_flags
 
 SETTINGS_DOCTYPE = "GunBroker Settings"
 
@@ -503,9 +503,8 @@ def gb_description(*, serial_description: str, item_description: str,
 		footer: str = "") -> tuple[str, list[str]]:
 	"""The listing body, plus the store's boilerplate.
 
-	A per-gun description is plain text typed by staff, so its newlines become
-	``<br>`` and its content is HTML-escaped. An Item description is already HTML
-	and passes through. The footer is appended either way.
+	The body is the gun's own text or its Item's
+	(:func:`ffl_core.utils.serial_description_html`). The footer is appended either way.
 
 	Every ``http://`` asset is then dealt with, because GunBroker serves listings
 	over https and a browser silently blocks mixed content — the seller sees a
@@ -523,12 +522,7 @@ def gb_description(*, serial_description: str, item_description: str,
 	    ``(html, warnings)``.
 	"""
 	warnings: list[str] = []
-	text = (serial_description or "").strip()
-	if text:
-		body = "<br>\n".join(frappe.utils.escape_html(line) for line in text.splitlines())
-	else:
-		body = item_description or ""
-
+	body = serial_description_html(serial_description, item_description)
 	if footer:
 		body = f"{body}\n{footer}" if body else footer
 
@@ -580,12 +574,11 @@ _SERIAL_FIELDS = ("name", "item_code", "item_name", "description", "status",
 	"gb_condition", *(field for field, _key in PREMIUM_FEATURES.values()))
 _ITEM_FIELDS = ("item_name", "description", "is_used", "is_antique", "is_firearm",
 	"firearm_type", "year_made", "upc", "mpn", "uniform_sell_price", "standard_rate",
-	"gb_category_id", "image")
+	"gb_category_id", "image", "restricted_states")
 
 # The item-level listing reads the same Item row plus what only it needs: the
-# group that resolves its category, the state list that shapes ExcludeStates,
-# and the listing state it keeps on itself.
-_ITEM_LISTING_FIELDS = _ITEM_FIELDS + ("item_code", "item_group", "restricted_states",
+# group that resolves its category and the listing state it keeps on itself.
+_ITEM_LISTING_FIELDS = _ITEM_FIELDS + ("item_code", "item_group",
 	"gb_item_id", "gb_delisted", "gb_qty_pushed", "gb_ship_cost",
 	# What only a MODEL (uniform-price gun) listing reads: the price window the web
 	# store follows, and the paid promotions the Send dialog recorded on the Item.
@@ -791,8 +784,8 @@ def build_listing_payload(serial_no: str, *, settings=None, context: dict | None
 		"SKU": listing_sku(serial.get("item_code"), serial_no),
 		"SerialNumber": ledger_serial(serial_no),
 	}
-	if not payload["UseDefaultExcludeStates"] and settings.get("exclude_states"):
-		payload["ExcludeStates"] = settings.get("exclude_states")
+	if _apply_exclude_states(payload, item, settings):
+		warnings.append("states_from_item")
 	# Paid promotions go in only for the flags that are on, and the object is
 	# left out when none are: GunBroker bills per feature and a POST is the only
 	# moment they can be bought. A POS-side relist re-POSTs this payload, so it
@@ -808,6 +801,26 @@ def build_listing_payload(serial_no: str, *, settings=None, context: dict | None
 		warnings.append("no_upc")
 
 	return {"payload": payload, "warnings": warnings}
+
+
+def _apply_exclude_states(payload: dict, item: dict, settings) -> bool:
+	"""The states a listing is not offered in: the Item's own and the list typed in
+	Settings. Returns whether the Item's list replaced the account default.
+
+	GunBroker reads ExcludeStates solely when UseDefaultExcludeStates is false, and POS
+	cannot read the account's own list, so an Item's states can only replace that one.
+	"""
+	def codes(typed) -> list[str]:
+		return re.findall(r"[A-Z]+", str(typed or "").upper())
+
+	states = codes(item.get("restricted_states"))
+	replaced = bool(states) and payload["UseDefaultExcludeStates"]
+	if not payload["UseDefaultExcludeStates"]:
+		states += codes(settings.get("exclude_states"))
+	if states:
+		payload["UseDefaultExcludeStates"] = False
+		payload["ExcludeStates"] = ",".join(dict.fromkeys(states))
+	return replaced
 
 
 def _add_product_codes(payload: dict, item: dict) -> bool:
@@ -986,15 +999,7 @@ def _quantity_listing_payload(item_code: str, item: dict, settings, *, title: st
 		"UseDefaultExcludeStates": flags["use_default_exclude_states"],
 		"SKU": item_listing_sku(item_code),
 	}
-	states = (item.get("restricted_states") or "").strip()
-	if states:
-		# The Item's own list REPLACES the account default rather than adding to
-		# it, because that is the only shape GunBroker accepts: ExcludeStates is
-		# read solely when UseDefaultExcludeStates is false.
-		payload["UseDefaultExcludeStates"] = False
-		payload["ExcludeStates"] = states
-	elif not payload["UseDefaultExcludeStates"] and settings.get("exclude_states"):
-		payload["ExcludeStates"] = settings.get("exclude_states")
+	_apply_exclude_states(payload, item, settings)
 	return payload, _add_product_codes(payload, item)
 
 
@@ -1219,14 +1224,19 @@ def _resolve_gallery(serial_no: str, *, settings=None,
 
 def _usable_gallery(paths: list[str], settings, warnings: list[str]
 		) -> tuple[list[str], list[str]]:
-	"""Drop what GunBroker will not take, then cap at the configured limit.
+	"""Drop what GunBroker will not take and a private file of another record (a
+	customer's ID scan), then cap at the configured limit.
 
 	Shared by both gallery resolvers so a per-gun and an item-level listing
 	cannot disagree about which photos count or how many of them go up.
 	"""
-	usable = [p for p in paths if _image_content_type(p)]
-	if len(usable) < len(paths):
+	accepted = [p for p in paths if _image_content_type(p)]
+	if len(accepted) < len(paths):
 		warnings.append("image_format_skipped")
+	usable = [p for p in accepted
+		if not (p.startswith("/private/files/") and is_another_records_file(p))]
+	if len(usable) < len(accepted):
+		warnings.append("image_private")
 
 	limit = frappe.utils.cint(settings.get("max_pictures") or 16)
 	if len(usable) > limit:

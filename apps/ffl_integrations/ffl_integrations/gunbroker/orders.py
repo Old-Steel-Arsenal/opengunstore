@@ -226,6 +226,7 @@ def _sync_pass() -> dict:
 	summary = {"seen": 0, "ingested": 0, "failed": 0, "watermark": None}
 	if not gunbroker_enabled():
 		return summary
+	_retry_blocked_orders()  # before the network call, so an outage does not hold it up
 
 	settings = frappe.get_single(SETTINGS_DOCTYPE)
 	since = _query_floor(settings)
@@ -239,6 +240,8 @@ def _sync_pass() -> dict:
 		_record_batch_failure(exc)
 		summary["unreadable"] = True
 		return summary
+	if settings.get("last_sync_error"):  # the outage it describes is over
+		frappe.db.set_single_value(SETTINGS_DOCTYPE, "last_sync_error", "")
 
 	summary["seen"] = len(rows)
 	advance_to = None
@@ -439,10 +442,19 @@ def _ingest_with_savepoint(client: GunBrokerClient, row: dict, index: int) -> st
 		safe_commit()
 		return "ingested"
 	except Exception as exc:  # noqa: BLE001 — one order must not stop the batch
-		frappe.db.rollback(save_point=savepoint)
+		_undo_order(savepoint)
 		safe_log_error(f"GunBroker order {order_id} could not be ingested",
 			frappe.get_traceback())
 		return _record_order_failure(order_id, exc)
+
+
+def _undo_order(savepoint: str) -> None:
+	"""Undo what one order wrote. The savepoint is gone after the commit in
+	:func:`_ingest_order` or a lock conflict; everything since that is this order's."""
+	try:
+		frappe.db.rollback(save_point=savepoint)
+	except Exception:  # noqa: BLE001 — the savepoint went with its transaction
+		frappe.db.rollback()
 
 
 def _record_order_failure(order_id: str, exc: Exception) -> str:
@@ -510,9 +522,11 @@ def _ingest_order(client: GunBrokerClient, row: dict) -> str:
 		# Lock before reading the document: two workers polling the same order
 		# (a manual "Sync Orders Now" alongside the cron) would otherwise both
 		# load it, both write, and the later write would silently discard the
-		# earlier one's line matches.
-		frappe.db.get_value(ORDER_DOCTYPE, name, "name", for_update=True)
-		order = frappe.get_doc(ORDER_DOCTYPE, name)
+		# earlier one's line matches. Ship and Record Payment write it as well.
+		# The commit makes the lock this transaction's first read. After an older
+		# snapshot MariaDB refuses it (1020) or a plain read answers from before the lock.
+		safe_commit()
+		order = frappe.get_doc(ORDER_DOCTYPE, name, for_update=True)
 		reload_children_for_update(order)
 	else:
 		order = frappe.new_doc(ORDER_DOCTYPE)
@@ -1051,7 +1065,7 @@ def _resolve_short_item_sku(sku: str) -> str:
 # Line → serial matching and reservation
 # ---------------------------------------------------------------------------
 
-def reserve_order_serials(order) -> None:
+def reserve_order_serials(order, *, quiet: bool = False) -> None:
 	"""Match each line to a gun and hold it, or say clearly why not.
 
 	The order is saved either way. A line that cannot be matched is a problem
@@ -1070,6 +1084,8 @@ def reserve_order_serials(order) -> None:
 	it (and re-confirms the hold, which is idempotent), and keeps its refunded
 	mark. Losing either on a re-poll would turn a finished assignment back into an
 	open claim — hourly, for the life of the order.
+
+	``quiet`` leaves the alerts out: a retry of a line somebody was already told about.
 	"""
 	if (order.order_status or "") != "Pending Fulfillment":
 		return
@@ -1093,12 +1109,13 @@ def reserve_order_serials(order) -> None:
 			line.reservation_error = ""
 			continue
 		if is_model_unit_line(line):
-			_reserve_model_line(order, line, prev, claimed)
+			_reserve_model_line(order, line, prev, claimed, quiet=quiet)
 			continue
 		serial, why = _match_serial(line, claimed)
 		if not serial:
 			line.reservation_error = why
-			_alert_unmatched(order, line, why)
+			if not quiet:
+				_alert_unmatched(order, line, why)
 			continue
 		error, newly_held = _hold_serial(order, serial, line.gb_item_id)
 		order.append("serials", {
@@ -1115,7 +1132,8 @@ def reserve_order_serials(order) -> None:
 		claimed[serial] = line.gb_item_id
 		line.reservation_error = error or ""
 		if error:
-			_alert_conflict(order, serial, error)
+			if not quiet:
+				_alert_conflict(order, serial, error)
 		elif newly_held:
 			# Only on the transition. This order comes back through here every
 			# time GunBroker touches it, and re-announcing an exit we announced
@@ -1125,10 +1143,60 @@ def reserve_order_serials(order) -> None:
 	_release_dropped_units(order, prev)
 	order.flags.ignore_permissions = True
 	order.save()
-	_alert_if_oversold(order)
+	if not quiet:
+		_alert_if_oversold(order)
 
 
-def _reserve_model_line(order, line, prev: dict, claimed: dict[str, str]) -> None:
+def _blocked_lines(order) -> list[tuple[str, str]]:
+	return [(_text(line.gb_item_id), _text(line.reservation_error))
+		for line in (order.lines or []) if _text(line.reservation_error)]
+
+
+def retry_blocked_lines(gunbroker_order: str):
+	"""Try again to hold the guns this order could not hold when it was read.
+
+	The conflict is cleared in POS (a counter or web order cancelled), which
+	GunBroker never hears about, so no poll would bring the order back. Returns the
+	order, row-locked. Nothing is written while the same lines are still blocked for
+	the same reasons.
+	"""
+	order = frappe.get_doc(ORDER_DOCTYPE, gunbroker_order, for_update=True)
+	reload_children_for_update(order)
+	blocked = _blocked_lines(order)
+	if not blocked or (order.order_status or "") != "Pending Fulfillment":
+		return order
+	owed = _owed_to_other_channels(order)
+	frappe.db.savepoint("retry_blocked_lines")
+	reserve_order_serials(order, quiet=True)
+	if _blocked_lines(order) == blocked:
+		frappe.db.rollback(save_point="retry_blocked_lines")
+		return frappe.get_doc(ORDER_DOCTYPE, gunbroker_order)
+	_announce_commitment_changes(owed, _owed_to_other_channels(order))
+	return order
+
+
+def _retry_blocked_orders() -> None:
+	"""One more try for every open order with a line that holds no gun. Never raises."""
+	names = frappe.db.sql_list("""
+		SELECT DISTINCT o.name FROM `tabGunBroker Order` o
+		INNER JOIN `tabGunBroker Order Line` l ON l.parent = o.name
+		WHERE l.parenttype = 'GunBroker Order' AND o.order_status = 'Pending Fulfillment'
+		  AND COALESCE(TRIM(l.reservation_error), '') != ''
+	""")
+	safe_commit()  # so each lock below is its transaction's first read
+	for name in names:
+		frappe.db.savepoint("retry_blocked_order")
+		try:
+			retry_blocked_lines(name)
+		except Exception:  # noqa: BLE001 — one order must not stop the poll
+			_undo_order("retry_blocked_order")
+			safe_log_error(f"GunBroker order {name}: blocked lines not retried",
+				frappe.get_traceback())
+		safe_commit()
+
+
+def _reserve_model_line(order, line, prev: dict, claimed: dict[str, str], *,
+		quiet: bool = False) -> None:
 	"""One serial row per unit of a model-level line.
 
 	A unit is an open claim until staff name a gun for it; nothing is held and no
@@ -1162,7 +1230,8 @@ def _reserve_model_line(order, line, prev: dict, claimed: dict[str, str]) -> Non
 		row.reservation_error = error or ""
 		if error:
 			line.reservation_error = line.reservation_error or error
-			_alert_conflict(order, serial, error)
+			if not quiet:
+				_alert_conflict(order, serial, error)
 		elif newly_held:
 			_announce_exit(serial)
 
@@ -1461,6 +1530,9 @@ def _detect_unwound(order) -> None:
 	status = int(order.gb_status or 0)
 	if status not in UNWOUND_STATUSES:
 		return
+	shipment = _open_shipment(order)
+	still_open = " " + _("Shipment {0} is still open in ShipStation. Void it there if the "
+		"parcel has not left.").format(shipment) if shipment else ""
 	if order.sales_invoice:
 		notify_admins(
 			_("GunBroker order {0} was {1} after invoicing").format(
@@ -1470,7 +1542,7 @@ def _detect_unwound(order) -> None:
 				"entries are right depends on whether the gun came back. Book the "
 				"refund following your GunBroker refund procedure. {4}"
 			).format(order.name, order.gb_order_id, order.gb_status_label or status,
-				order.sales_invoice, refund_remarks_rule(order.gb_order_id)),
+				order.sales_invoice, refund_remarks_rule(order.gb_order_id)) + still_open,
 			dedup_key=f"gb_refund_{order.gb_order_id}", window_minutes=1440)
 		return
 	if (order.order_status or "") == "Transferred":
@@ -1483,7 +1555,7 @@ def _detect_unwound(order) -> None:
 				"under a booked disposition. Nothing has been reversed. Book the "
 				"refund following your GunBroker refund procedure. {3}"
 			).format(order.name, order.gb_order_id, order.gb_status_label or status,
-				refund_remarks_rule(order.gb_order_id)),
+				refund_remarks_rule(order.gb_order_id)) + still_open,
 			dedup_key=f"gb_refund_{order.gb_order_id}", window_minutes=1440)
 		return
 	if (order.order_status or "") == "Cancelled":
@@ -1492,10 +1564,50 @@ def _detect_unwound(order) -> None:
 		# into Cancelled is news; the cache throttle alone resent it every pass.
 		return
 	release_order_serials(order, order_status="Cancelled")
-	_announce_cancellation(order)
+	if shipment:
+		# Its own job, after the commit: a network call must not hold the order's lock.
+		frappe.enqueue("ffl_integrations.gunbroker.orders.void_cancelled_shipment",
+			queue="short", enqueue_after_commit=True, gunbroker_order=order.name)
+	_announce_cancellation(order, shipment)
 
 
-def _announce_cancellation(order) -> None:
+def _open_shipment(order) -> str:
+	"""The order's ShipStation shipment while nothing says the parcel has left, else ""."""
+	if order.get("tracking_pushed_at"):
+		return ""
+	from ffl_integrations.gunbroker.fulfillment import _invoice_row, _shipment
+
+	shipment_id, status = _shipment(order, _invoice_row(order.sales_invoice))
+	return "" if status in ("Cancelled", "Shipped") else shipment_id
+
+
+def void_cancelled_shipment(gunbroker_order: str) -> None:
+	"""Background: void the shipment of an order cancelled on GunBroker before Dispose.
+
+	ShipStation refuses once a label is bought, and then a person has to stop the
+	parcel: the gun is already back on sale."""
+	from ffl_integrations.shipstation.api import void_shipment
+	from ffl_integrations.shipstation.client import ShipStationError
+
+	order = frappe.db.get_value(ORDER_DOCTYPE, gunbroker_order,
+		["gb_order_id", "order_status", "shipstation_order_id"], as_dict=True)
+	if not order or order.order_status != "Cancelled":
+		return
+	try:
+		void_shipment(gunbroker_order, ORDER_DOCTYPE)
+	except ShipStationError as exc:
+		safe_log_error(f"GunBroker order {gunbroker_order}: shipment not voided",
+			frappe.get_traceback())
+		notify_admins(
+			_("GunBroker order {0} is cancelled, but its shipment is still open").format(
+				order.gb_order_id),
+			_("Void shipment {0} and its label in ShipStation, and do not ship it. {1} was "
+				"cancelled on GunBroker and the gun is back on sale. ShipStation answered: {2}"
+			).format(order.shipstation_order_id, gunbroker_order, exc),
+			dedup_key=f"shipment_not_voided_{gunbroker_order}", window_minutes=1440)
+
+
+def _announce_cancellation(order, shipment: str = "") -> None:
 	"""Cancelled before it was invoiced. Say so — especially if it was paid.
 
 	Putting the gun back on the shelf is the whole of the POS-side job when
@@ -1531,6 +1643,9 @@ def _announce_cancellation(order) -> None:
 			"was booked and nothing is owed; the gun has been released and is "
 			"back on sale on the other channels."
 		).format(order.name, order.gb_order_id)
+	if shipment:
+		body += "\n\n" + _("Do not ship it. Shipment {0} was already in ShipStation and is "
+			"being voided.").format(shipment)
 	notify_admins(subject, body,
 		dedup_key=f"gb_cancel_{order.gb_order_id}", window_minutes=1440)
 

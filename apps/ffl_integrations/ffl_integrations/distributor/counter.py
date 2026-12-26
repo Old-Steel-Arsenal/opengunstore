@@ -37,6 +37,7 @@ def _counter_snapshot(sales_invoice_name: str, context: dict) -> dict:
 	(:func:`api._source_fully_paid`), so a deposit order still lands in the queue.
 	"""
 	context = context or {}
+	buyer_name, buyer_phone = _buyer(sales_invoice_name)
 	lines = []
 	for ln in (context.get("lines") or []):
 		item_code = ln.get("item_code")
@@ -85,10 +86,20 @@ def _counter_snapshot(sales_invoice_name: str, context: dict) -> dict:
 		"fill_or_kill": True,
 		"ship_to": context.get("ship_to"),            # the ORIGINAL payload ship-to
 		"destination_ffl": _ffl_block(context.get("destination_ffl")),
-		"consumer_name": context.get("consumer_name") or "",
-		"contact_num": context.get("contact_num") or "",
+		"consumer_name": context.get("consumer_name") or buyer_name,
+		"contact_num": context.get("contact_num") or buyer_phone,
 		"lines": lines,
 	}
+
+
+def _buyer(sales_invoice_name) -> tuple:
+	"""``(name, phone)`` of the invoice's customer. Not the sale's recipient fields:
+	on a gun those hold the transfer dealer."""
+	si = frappe.db.get_value("Sales Invoice", sales_invoice_name,
+		["customer", "customer_name", "contact_mobile"], as_dict=True) or {}
+	phone = si.get("contact_mobile") or (si.get("customer") and frappe.db.get_value(
+		"Customer", si["customer"], "mobile_no"))
+	return si.get("customer_name") or "", phone or ""
 
 
 def _planned_sku(item_code, distributor):
@@ -405,6 +416,9 @@ def guard_sales_invoice_submit(doc, method=None) -> None:
 	# create_order fires the hook itself immediately after submit; don't race it.
 	if doc.flags.get("ffl_counter_distributor_hook_pending"):
 		return
+	# A credit note keeps the sale's distributor on its lines, and orders nothing.
+	if getattr(doc, "is_return", None):
+		return
 	# The carry-forward runs FIRST — before the drop-ship-line check, not just before
 	# the existing-order probe. A partial refund that removes the
 	# drop-ship line entirely still leaves a real, shipped, already-invoiced order
@@ -413,6 +427,9 @@ def guard_sales_invoice_submit(doc, method=None) -> None:
 	# side. The order belongs to the live invoice FAMILY, whatever lines survive.
 	# On an ordinary (non-amended) invoice this is a no-op.
 	carry_forward_amended_orders(doc)
+	# A web order's distributor order hangs on the order itself, and its own routing places it.
+	if getattr(doc, "woo_online_order", None):
+		return
 
 	from ffl_integrations.distributor import lanes
 

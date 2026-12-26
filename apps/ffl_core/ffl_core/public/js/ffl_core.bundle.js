@@ -195,8 +195,11 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 			const open = this.$dropdown.is(':visible') && this.results.length;
 			if (e.key === 'Enter') {
 				e.preventDefault();
-				if (open && this.active >= 0) this._pick(this.results[this.active]);
-				else if (open && this.results.length === 1) this._pick(this.results[0]);
+				// A scan types its code and Enter before the list catches up: only a list that answers
+				// what the box says now is picked from.
+				const current = open && this._shownFor === this._q();
+				if (current && this.active >= 0) this._pick(this.results[this.active]);
+				else if (current && this.results.length === 1) this._pick(this.results[0]);
 				else this._scan();
 				return;
 			}
@@ -316,6 +319,7 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 		const serialRow = (this._serialHit && this._serialHit.q === this.lastQuery)
 			? [this._serialHit.row] : [];
 		this.results = [...serialRow, ...(this._lastLocal || []), ...(this._lastRsr || [])];
+		this._shownFor = this.lastQuery;
 		this.active = this.results.length ? 0 : -1;
 		this._render(this.results);
 	}
@@ -936,9 +940,9 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 			// UPGRADE-SAFE tender guard: only reset
 			// payments to the POS Profile default on a genuinely unpaid draft. A held,
 			// already-charged firearm order must keep its recorded card/Zelle split;
-			// resetting it silently drops the tender. hasLiveTender is the pure,
+			// resetting it silently drops the tender. reopenKeepsTender is the pure,
 			// unit-tested predicate in pos_tender_guard.js (window.ffl).
-			const _preserveTender = window.ffl && ffl.hasLiveTender && ffl.hasLiveTender(pos.frm.doc);
+			const _preserveTender = window.ffl && ffl.reopenKeepsTender && ffl.reopenKeepsTender(pos.frm.doc);
 			if (!_preserveTender) {
 				try { await pos.frm.call('reset_mode_of_payments'); } catch (e) { /* cosmetic */ }
 			}
@@ -1148,6 +1152,7 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 				args: { customer: cust },
 				callback: (r) => {
 					const d = r.message || {};
+					if (dialog.get_value('source_name') !== cust) return;
 					['source_first_name', 'source_middle_name', 'source_last_name',
 						'source_suffix', 'source_address_line1', 'source_city',
 						'source_zip'].forEach((f) => {
@@ -1157,6 +1162,17 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 				},
 			});
 		};
+		// Name, address and ID in the dialog are the seller's before: another one starts blank.
+		let seller = posCustomer;
+		const clearOtherSeller = async () => {
+			const before = seller;
+			seller = dialog.get_value('source_name') || '';
+			if (!before || before === seller) return;
+			await Promise.all(['source_first_name', 'source_middle_name', 'source_last_name', 'source_suffix',
+				'source_address_line1', 'source_city', 'source_state', 'source_zip', 'id_number']
+				.map((f) => dialog.set_value(f, '')));
+			await dialog.set_value('id_type', 'Driver License');
+		};
 
 		const dialog = new frappe.ui.Dialog({
 			title: __('Trade-in (Individual)'),
@@ -1165,7 +1181,8 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 				{
 					label: __('Customer'), fieldname: 'source_name', fieldtype: 'Link',
 					options: 'Customer', reqd: 1, default: posCustomer,
-					change: () => {
+					change: async () => {
+						await clearOtherSeller();
 						// Banned box / alerts first (customer_flags.js): a Banned seller is
 						// cleared and nothing of theirs is filled in.
 						const cf = window.ffl && ffl.customerFlags;
@@ -1587,7 +1604,7 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 		if (api && api.cartConflict(pos.frm.doc, customer)) {
 			if (pos.frm.is_new() || pos.frm.is_dirty()) {
 				if (!(await askToPark())) return false;
-				try { await pos.frm.save(); } catch (e) { return false; }   // the server said why
+				if (!(await ffl.saveDraft(pos.frm))) return false;   // the server said why
 			}
 			await pos.make_new_invoice();
 		}
@@ -1634,7 +1651,7 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 		const frm = pos.frm;
 		if (frm.doc.name !== name && (frm.doc.items || []).length && (frm.is_new() || frm.is_dirty())) {
 			if (!(await askToPark())) return false;
-			try { await frm.save(); } catch (e) { return false; }   // the server said why
+			if (!(await ffl.saveDraft(frm))) return false;   // the server said why
 		}
 		hideRecentOrders(pos);
 		const ok = await loadInvoiceIntoCart(name);
@@ -1906,15 +1923,22 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 		dialog.show();
 	}
 
+	// One observer outlives every visit to the register: it watches the page body, which ERPNext never replaces.
+	let toolbarObserver = null;
 	function startObserver() {
 		// Try once immediately in case the page is already rendered.
 		maybeInjectButton(document);
-		const observer = new MutationObserver((mutations) => {
-			for (const m of mutations) {
-				if (m.addedNodes.length) maybeInjectButton(document);
-			}
+		if (toolbarObserver) return;
+		let scheduled = false;
+		toolbarObserver = new MutationObserver((mutations) => {
+			if (scheduled || !isPosRoute() || !mutations.some((m) => m.addedNodes.length)) return;
+			scheduled = true;
+			requestAnimationFrame(() => {
+				scheduled = false;
+				if (isPosRoute()) maybeInjectButton(document);
+			});
 		});
-		observer.observe(document.body, { childList: true, subtree: true });
+		toolbarObserver.observe(document.body, { childList: true, subtree: true });
 	}
 
 	function isPosRoute() {
@@ -2134,19 +2158,11 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 					callback: (r) => {
 						const out = r.message || {};
 						d.hide();
-						if (!out.ok && (out.errors || []).length) {
-							frappe.msgprint({
-								title: __('Delete completed with errors'),
-								message: `<pre style="white-space:pre-wrap;font-size:12px">${frappe.utils.escape_html((out.errors || []).join('\n'))}</pre>`,
-								indicator: 'orange',
-							});
-						} else {
-							frappe.show_alert({
-								message: __('Deleted {0} item(s); cancelled {1}; removed {2} draft(s).',
-									[(out.deleted || []).length, (out.cancelled || []).length, (out.deleted_drafts || []).length]),
-								indicator: 'green',
-							});
-						}
+						frappe.show_alert({
+							message: __('Deleted {0} item(s); cancelled {1}; removed {2} draft(s).',
+								[(out.deleted || []).length, (out.cancelled || []).length, (out.deleted_drafts || []).length]),
+							indicator: 'green',
+						});
 						if (window.cur_frm && window.cur_frm.doctype === 'Item' && (out.deleted || []).includes(window.cur_frm.doc.name)) {
 							frappe.set_route('List', 'Item');
 						} else if (window.cur_list && window.cur_list.refresh) {
@@ -2947,6 +2963,10 @@ frappe.provide('frappe.ui.form');
 					const m = r.message || {};
 					if (!m.ok) return;
 					applyFflToSupplierQE(qe, m);
+					if (m.error) {
+						$status.text(__('No answer from the ATF, so the license was not checked. Try again later.')).css('color', 'var(--orange-600)');
+						return;
+					}
 					$status.html(`<b style="color:var(--green-700)">✓ ${frappe.utils.escape_html(m.licensee_name || m.name)}</b> · ${frappe.utils.escape_html(m.status)} · ${m.expiry_date || ''}`);
 					frappe.show_alert({
 						message: __('Filled from ATF · {0}', [m.name]),
@@ -2987,7 +3007,7 @@ frappe.provide('frappe.ui.form');
 		setIf('licensee_name', m.licensee_name);
 		setIf('licensee_address', m.address);
 		setIf('ffl_expiry_date', m.expiry_date);
-		// We just verified live (lookup_and_create calls force_live=True).
+		// We just asked the ATF live (lookup_and_create); a check it did not answer comes back as Failed.
 		// Stamp the audit fields directly so the saved Supplier shows green
 		// without forcing the user to click "Verify FFL" again.
 		setIf('ez_check_status', m.status === 'Verified' ? 'Verified'
@@ -3311,16 +3331,46 @@ frappe.provide('frappe.ui.form');
 	}
 
 	// What the screen says when it gives up on a charge (lost contact / timed out). A keyed
-	// charge's cancel can be refused (Payroc already answered), so it never claims "cancelled".
-	function gaveUpMessage(keyed, timedOut) {
+	// charge's cancel can be refused (Payroc already answered), so it never claims "cancelled",
+	// nor does a terminal charge whose cancel failed (stuck).
+	function gaveUpMessage(keyed, timedOut, stuck) {
 		if (keyed) {
 			return timedOut
 				? { title: __('Payment page not finished'), message: __('The payment page was closed. If the card was approved there, charging this order again records it instead of charging twice.') }
 				: { title: __('Lost contact'), message: __('Lost contact while waiting for the payment page. Charge this order again: an approval is recorded instead of charging twice.') };
 		}
+		if (stuck) {
+			return { title: __('Charge not cancelled'), message: __('The charge may still be on the terminal. Charge again: a charge still there is picked up, and an approval is recorded instead of charging twice.') };
+		}
 		return timedOut
 			? { title: __('Terminal timed out'), message: __('No response from the terminal. The charge was cancelled — please retry.') }
 			: { title: __('Terminal error'), message: __('Lost contact while waiting for the terminal. The charge was cancelled — please retry.') };
+	}
+
+	// Why a finished charge did not pay what was asked.
+	function notPaidMessage(m, amount) {
+		return m.partial
+			? __('Partial approval ${0} of ${1} — get a manager to reverse and re-tender.',
+				[(m.authorized_amount || 0).toFixed(2), amount.toFixed(2)])
+			: (m.error || __('Card declined. Try another card or payment method.'));
+	}
+
+	// This screen gave a charge up (how: 'cancel' by the clerk, 'lost' contact, 'timeout'); m is the answer to its cancel.
+	// Says what became of it, all but an approval that won the race, which the caller keeps. Returns afterSwitch's word.
+	function sayGaveUp(m, how, keyed, amount) {
+		const next = window.ffl.cardReader.afterSwitch(m);
+		if (next === 'settled') {
+			frappe.msgprint({ title: __('Payment not completed'), indicator: 'red', message: notPaidMessage(m, amount) });
+		} else if (next === 'stuck' || (next === 'restart' && how !== 'cancel')) {
+			frappe.msgprint(Object.assign({ indicator: how === 'lost' ? 'red' : 'orange' },
+				gaveUpMessage(keyed, how !== 'lost', next === 'stuck')));
+		}
+		return next;
+	}
+
+	function sayApproved(m) {
+		frappe.show_alert({ indicator: 'green', message: __('Approved · auth {0}', [m.approval_code || m.unique_reference || 'OK']) });
+		window.ffl.cardOnFile.report(m);
 	}
 
 	function hideDialog(dlg) {
@@ -3494,7 +3544,7 @@ frappe.provide('frappe.ui.form');
 			frappe.show_alert({ message: __('Pickup ticket — the money is on order {0}. Take no payment.',
 				[ticket.order]), indicator: 'orange' }, 10);
 			frm.dirty();
-			try { await frm.save(); } catch (e) { return; }   // the server said why
+			await ffl.saveDraft(frm);   // refused: still priced, said below
 			try { cart.load_invoice(); } catch (e) { /* cosmetic */ }
 			const after = pickupTicket(frm.doc);
 			if (after && after.carriesMoney) ticketStillPriced(ticket.order);
@@ -3565,16 +3615,8 @@ frappe.provide('frappe.ui.form');
 		}
 
 		// Save-as-draft to mint a name; the backend needs an existing invoice.
-		if (frm.doc.__islocal || frm.is_dirty()) {
-			try {
-				await frm.save();
-			} catch (e) {
-				frappe.msgprint({
-					title: __('Could not save invoice'), indicator: 'red',
-					message: (e && e.message) || __('Frappe blocked save — fix validation errors and retry.'),
-				});
-				return { skip: false, ok: false };
-			}
+		if ((frm.doc.__islocal || frm.is_dirty()) && !(await ffl.saveDraft(frm))) {
+			return { skip: false, ok: false };   // the server said why
 		}
 
 		// Multi-card loop: one dialog + one terminal instruction per card until
@@ -3605,6 +3647,15 @@ frappe.provide('frappe.ui.form');
 				return { skip: false, ok: false };
 			}
 			if (remaining <= pc.TOLERANCE) return { skip: false, ok: true };
+			// Typed for an earlier, larger total: the card would pay out change from the drawer.
+			if (ffl.balanceDue({ ...frm.doc, paid_amount: targetNow }) < -pc.TOLERANCE) {
+				frappe.msgprint({
+					title: __('Card amount too high'), indicator: 'red',
+					message: __('The card amount is {0} and the order total is {1}. Lower the card amount, then press Complete Order again.',
+						[format_currency(targetNow), format_currency(flt(frm.doc.rounded_total) || flt(frm.doc.grand_total))]),
+				});
+				return { skip: false, ok: false };
+			}
 			if (saveOffer === undefined) saveOffer = await window.ffl.cardOnFile.offer(frm.doc.customer);
 			const req = await promptChargeAmount(frm, remaining, saveOffer);
 			if (!req) return { skip: false, ok: false };   // cashier backed out
@@ -3659,24 +3710,37 @@ frappe.provide('frappe.ui.form');
 		}
 		if (!instructionId) return { skip: false, ok: false };
 
-		// 2. Poll loop (overall timeout). Cancel sets the flag + cancels the instruction.
-		let cancelled = false;
-		let switching = null;   // the charge moved to another card reader: its outcome
+		// 2. Poll loop (overall timeout) until the charge ends, or this screen gives it up.
+		let ending = null;   // given up (Cancel, another reader, lost contact, timeout): the charge's outcome
 		const page = keyedWindow(keyedUrl);
-		const giveUp = async () => { page.close(); return cancelInstruction(frm, instructionId); };
-		const dlg = showWaitingDialog(amount, async () => {
-			cancelled = true;
+		const cancelIt = () => { page.close(); return cancelInstruction(frm, instructionId); };
+		const giveUp = (how) => {
+			ending = ending || (async () => {
+				const m = await cancelIt();
+				const next = sayGaveUp(m, how, !!keyedUrl, amount);
+				if (next === 'charged' || next === 'settled') await frm.reload_doc();   // the captured money, as the server has it
+				if (next !== 'charged') return { skip: false, ok: false };
+				if (how !== 'cancel') { sayApproved(m); return { skip: false, ok: true }; }
+				// The clerk stopped this sale, so it is not completed for them.
+				frappe.msgprint({ title: __('Card already charged'), indicator: 'orange',
+					message: __('The card was approved for {0} before the cancel. Press Complete Order to finish, or have a manager void the charge.',
+						[format_currency(m.amount)]) });
+				window.ffl.cardOnFile.report(m);
+				return { skip: false, ok: false };
+			})();
+			return ending;
+		};
+		const dlg = showWaitingDialog(amount, () => {
 			hideDialog(dlg);   // free the UI now, don't wait out the in-flight poll
-			await giveUp();
+			giveUp('cancel');
 		}, keyedUrl, page.open, onReader, () => {
 			// The card is on the wrong reader: cancel here (an approval that won the race is
 			// recorded, never charged twice), choose another, charge the same amount there —
 			// only after a plain cancel (card_reader.js afterSwitch).
-			if (cancelled) return;
-			cancelled = true;
+			if (ending) return;
 			hideDialog(dlg);
-			switching = (async () => {
-				const m = await giveUp();
+			ending = (async () => {
+				const m = await cancelIt();
 				const next = window.ffl.cardReader.afterSwitch(m);
 				if (next === 'charged') { await frm.reload_doc(); return { skip: false, ok: true }; }
 				if (next !== 'restart') {
@@ -3690,7 +3754,7 @@ frappe.provide('frappe.ui.form');
 		});
 		const deadline = Date.now() + (keyedUrl ? KEYED_TIMEOUT_MS : POLL_TIMEOUT_MS);
 		try {
-			while (Date.now() < deadline && !cancelled) {
+			while (Date.now() < deadline && !ending) {
 				let p;
 				try {
 					p = await frappe.call({
@@ -3702,17 +3766,11 @@ frappe.provide('frappe.ui.form');
 					// charge may still be live on the terminal — cancel it (the server
 					// reconciles a raced approval) rather than leaving it stranded
 					// and letting the rejection escape submit_invoice unhandled.
-					if (!cancelled) {
-						await giveUp();
-						frappe.msgprint(Object.assign({ indicator: 'red' }, gaveUpMessage(!!keyedUrl, false)));
-					}
-					return switching || { skip: false, ok: false };
+					return await giveUp('lost');
 				}
 				const m = (p && p.message) || {};
-				// Cancel may have fired during the await — respect it. If the charge
-				// raced to approval, cancel_pos_charge has reconciled+stamped it, so
-				// it is recorded (voidable), not stranded; we just don't auto-submit.
-				if (cancelled) { hideDialog(dlg); return switching || { skip: false, ok: false }; }
+				// Given up during the await: the cancel's answer decides, not this poll's.
+				if (ending) return await ending;
 				if (m.status === 'IN_PROGRESS') {
 					// Pace the loop — the terminal takes seconds to prompt/read; a
 					// zero-delay re-poll hammers the gateway (each poll is a full
@@ -3726,11 +3784,7 @@ frappe.provide('frappe.ui.form');
 					// Backend stamped card_unique_reference — reload so
 					// savesubmit doesn't write the stale doc back.
 					await frm.reload_doc();
-					frappe.show_alert({
-						message: __('Approved · auth {0}', [m.approval_code || m.unique_reference || 'OK']),
-						indicator: 'green',
-					});
-					window.ffl.cardOnFile.report(m);
+					sayApproved(m);
 					return { skip: false, ok: true };
 				}
 				if (m.partial) {
@@ -3739,22 +3793,14 @@ frappe.provide('frappe.ui.form');
 					// reading a stale, unstamped local doc.
 					await frm.reload_doc();
 				}
-				const why = m.partial
-					? __('Partial approval ${0} of ${1} — get a manager to reverse and re-tender.',
-						[(m.authorized_amount || 0).toFixed(2), amount.toFixed(2)])
-					: (m.error || __('Card declined. Try another card or payment method.'));
-				frappe.msgprint({ title: __('Payment not completed'), indicator: 'red', message: why });
+				frappe.msgprint({ title: __('Payment not completed'), indicator: 'red', message: notPaidMessage(m, amount) });
 				return { skip: false, ok: false };
 			}
 		} finally {
 			hideDialog(dlg);
 		}
-		// Timed out without a response (and not cancelled) → cancel to avoid a hang.
-		if (!cancelled) {
-			await giveUp();
-			frappe.msgprint(Object.assign({ indicator: 'orange' }, gaveUpMessage(!!keyedUrl, true)));
-		}
-		return switching || { skip: false, ok: false };
+		// Given up already, or timed out without a response → cancel to avoid a hang.
+		return giveUp('timeout');
 	}
 
 	// Terminal charge for a document that is NOT a POS Invoice — a counter Sales
@@ -3763,8 +3809,9 @@ frappe.provide('frappe.ui.form');
 	// the POS flow; the endpoints and their args are the caller's (poll/cancel get
 	// instruction_id merged in). Resolves {skip:true} when the integration is
 	// off, {ok:true, ...server result} on approval (the server has already booked
-	// the Payment Entry), {ok:false} on decline / cancel / timeout — the caller
-	// decides what an on-account order does next. Never throws.
+	// the Payment Entry), one that beat a cancel or timeout included; {ok:false} on
+	// decline / cancel / timeout — the caller decides what an on-account order does
+	// next. Never throws.
 	// lazy: runSingleCharge above keeps its own copy of this loop — its partial-
 	// approval and frm.reload_doc semantics are POS-specific; fold it onto this
 	// helper once the multi-card flow is expressed in terms of it.
@@ -3906,19 +3953,32 @@ frappe.provide('frappe.ui.form');
 				return (r && r.message) || {};
 			} catch (e) { return {}; /* best-effort */ }
 		};
-		let cancelled = false;
-		let switching = null;   // the charge moved to another card reader: its outcome
-		const dlg = showWaitingDialog(flt(created.amount || amount), async () => {
-			cancelled = true;
+		let ending = null;   // given up (Cancel, another reader, lost contact, timeout): the charge's outcome
+		const giveUp = (how) => {
+			ending = ending || (async () => {
+				const m = await cancelIt();
+				if (sayGaveUp(m, how, !!keyedUrl, amount) !== 'charged') return Object.assign({ skip: false }, m, { ok: false });
+				if (how === 'cancel') {
+					frappe.show_alert({ indicator: 'orange',
+						message: __('The card was approved for {0} before the cancel.', [format_currency(m.amount)]) }, 10);
+					window.ffl.cardOnFile.report(m);
+				}
+				// Not booked yet: it stays unpaid here, and the server's own message says what to do.
+				if (!m.payment_entry && !m.paid) return { skip: false, ok: false };
+				if (how !== 'cancel') sayApproved(m);
+				return Object.assign({ skip: false }, m);
+			})();
+			return ending;
+		};
+		const dlg = showWaitingDialog(flt(created.amount || amount), () => {
 			hideDialog(dlg);
-			await cancelIt();
+			giveUp('cancel');
 		}, keyedUrl, page.open, onReader, () => {
 			// Wrong reader: cancel (an approval that won the race is recorded, never charged
 			// twice), choose another, start again there — only after a plain cancel.
-			if (cancelled) return;
-			cancelled = true;
+			if (ending) return;
 			hideDialog(dlg);
-			switching = (async () => {
+			ending = (async () => {
 				const m = await cancelIt();
 				const next = window.ffl.cardReader.afterSwitch(m);
 				if (next === 'charged') return Object.assign({ skip: false }, m);
@@ -3932,19 +3992,15 @@ frappe.provide('frappe.ui.form');
 		});
 		const deadline = Date.now() + (keyedUrl ? KEYED_TIMEOUT_MS : POLL_TIMEOUT_MS);
 		try {
-			while (Date.now() < deadline && !cancelled) {
+			while (Date.now() < deadline && !ending) {
 				let p;
 				try {
 					p = await call(poll, { instruction_id: instructionId });
 				} catch (err) {
-					if (!cancelled) {
-						await cancelIt();
-						frappe.msgprint(Object.assign({ indicator: 'red' }, gaveUpMessage(!!keyedUrl, false)));
-					}
-					return switching || { skip: false, ok: false };
+					return await giveUp('lost');
 				}
 				const m = (p && p.message) || {};
-				if (cancelled) return switching || { skip: false, ok: false };
+				if (ending) return await ending;
 				if (m.status === 'IN_PROGRESS') {
 					await new Promise((r) => setTimeout(r, keyedUrl ? 3000 : 1500));
 					continue;
@@ -3952,9 +4008,7 @@ frappe.provide('frappe.ui.form');
 				hideDialog(dlg);
 				page.close();
 				if (m.ok) {
-					frappe.show_alert({ indicator: 'green',
-						message: __('Approved · auth {0}', [m.approval_code || m.unique_reference || 'OK']) });
-					window.ffl.cardOnFile.report(m);
+					sayApproved(m);
 					return Object.assign({ skip: false }, m);
 				}
 				frappe.msgprint({ title: __('Payment not completed'), indicator: 'red',
@@ -3964,11 +4018,7 @@ frappe.provide('frappe.ui.form');
 		} finally {
 			hideDialog(dlg);
 		}
-		if (!cancelled) {
-			await cancelIt();
-			frappe.msgprint(Object.assign({ indicator: 'orange' }, gaveUpMessage(!!keyedUrl, true)));
-		}
-		return switching || { skip: false, ok: false };
+		return giveUp('timeout');
 	};
 
 	// Terminal charge against a Sales Invoice (counter order, membership dues).
@@ -4108,16 +4158,8 @@ frappe.provide('frappe.ui.form');
 			return { skip: false, ok: true };  // already refunded
 		}
 
-		if (frm.doc.__islocal || frm.is_dirty()) {
-			try {
-				await frm.save();
-			} catch (e) {
-				frappe.msgprint({
-					title: __('Could not save return'), indicator: 'red',
-					message: (e && e.message) || __('Fix validation errors and retry.'),
-				});
-				return { skip: false, ok: false };
-			}
+		if ((frm.doc.__islocal || frm.is_dirty()) && !(await ffl.saveDraft(frm))) {
+			return { skip: false, ok: false };   // the server said why
 		}
 
 		const dlg = new frappe.ui.Dialog({
@@ -4282,6 +4324,19 @@ frappe.provide('frappe.ui.form');
 		});
 	}
 
+	// Store the draft with what the counter just took on it. A refused save takes the stamps back off the cart, so the
+	// screen never shows money as recorded that the server does not have.
+	async function saveStamped(frm, stamps) {
+		const doc = frm.doc;
+		const before = {};
+		Object.keys(stamps).forEach((f) => { before[f] = doc[f]; doc[f] = stamps[f]; });
+		if (Object.keys(stamps).length) frm.dirty();
+		if (!frm.is_dirty() && !doc.__islocal) return true;
+		if (await ffl.saveDraft(frm)) return true;
+		Object.assign(doc, before);
+		return false;
+	}
+
 	function wrapSubmitInvoice(controller) {
 		if (!controller || !controller.payment || controller.payment.__cardWrapped) return;
 		// Checkout gate: the $0 interim line trips frappe's child-mandatory save
@@ -4302,7 +4357,7 @@ frappe.provide('frappe.ui.form');
 		}
 		const events = controller.payment.events;
 		const originalSubmit = events.submit_invoice;
-		events.submit_invoice = async () => {
+		const completeOrder = async () => {
 			// RETURNS: refund the card against the original sale. Returns do NOT go
 			// through the forward-sale 4473/NICS gate (it would wrongly block a
 			// firearm-containing return; firearm returns are refused server-side).
@@ -4328,7 +4383,7 @@ frappe.provide('frappe.ui.form');
 				frappe.show_alert({ message: __('This is a pickup ticket for {0} — the money is on that order.',
 					[ticket.order]), indicator: 'orange' }, 7);
 				controller.frm.dirty();
-				try { await controller.frm.save(); } catch (e) { return; }   // the server said why
+				await ffl.saveDraft(controller.frm);   // refused: still priced, said below
 				try { controller.cart.load_invoice(); controller.payment.render_payment_section(); } catch (e) { /* cosmetic */ }
 				if (pickupTicket(controller.frm.doc).carriesMoney) {   // never submit a ticket still charging
 					ticketStillPriced(ticket.order);
@@ -4400,7 +4455,7 @@ frappe.provide('frappe.ui.form');
 				// Zelle Transaction Number set above) survives until the 4473 clears
 				// and isn't re-prompted on resume — the card path already saved in
 				// chargeViaCardProcessor; this covers no-card tenders. The 4473 gate is
-				// submit-only, so a Draft save here is allowed; best-effort.
+				// submit-only, so a Draft save here is allowed.
 				// Stamp the hold — ONLY when the tender covers the order. The charge
 				// loop above returned ok, so any card portion is fully captured; the
 				// cash / Zelle / ACH rows are whatever the cashier typed, and an
@@ -4411,19 +4466,12 @@ frappe.provide('frappe.ui.form');
 				// reloaded clean).
 				const fullyTendered = !neg.negative && !!(window.ffl && ffl.isFullyTendered
 					&& ffl.isFullyTendered(controller.frm.doc));
-				if (fullyTendered && !parseInt(controller.frm.doc.ffl_payment_held, 10)) {
-					controller.frm.doc.ffl_payment_held = 1;
-					controller.frm.dirty();
-				}
+				const stamps = {};
+				if (fullyTendered && !parseInt(controller.frm.doc.ffl_payment_held, 10)) stamps.ffl_payment_held = 1;
 				// Money was taken on this draft: the cash drawer counts its cash from now on
 				// (cash_drawer.stamp_draft_payment; the server sets the time).
-				if (!neg.negative) {
-					controller.frm.doc.ffl_cash_taken_at = frappe.datetime.now_datetime();
-					controller.frm.dirty();
-				}
-				if (controller.frm.is_dirty() || controller.frm.doc.__islocal) {
-					try { await controller.frm.save(); } catch (e) { /* held regardless; backend gate backstops */ }
-				}
+				if (!neg.negative) stamps.ffl_cash_taken_at = frappe.datetime.now_datetime();
+				if (!(await saveStamped(controller.frm, stamps))) return;   // the server said why
 				try { if (window.__ffl4473 && window.__ffl4473.refreshBadge) window.__ffl4473.refreshBadge(); } catch (e) { /* cosmetic */ }
 				if (neg.negative) {
 					// No money moved: the payout is booked when the order completes.
@@ -4457,9 +4505,8 @@ frappe.provide('frappe.ui.form');
 			const doc = controller.frm.doc;
 			if (!doc.is_return && !neg.negative && window.ffl && ffl.isFullyTendered
 				&& !ffl.isFullyTendered(doc)) {
-				doc.ffl_cash_taken_at = frappe.datetime.now_datetime();   // the drawer counts this cash (as above)
-				controller.frm.dirty();
-				try { await controller.frm.save(); } catch (e) { return; }   // the server said why
+				// The drawer counts this cash (as above). Refused: the server said why.
+				if (!(await saveStamped(controller.frm, { ffl_cash_taken_at: frappe.datetime.now_datetime() }))) return;
 				const due = ffl.balanceDue(doc);
 				frappe.msgprint({
 					title: __('Part payment saved'),
@@ -4471,23 +4518,30 @@ frappe.provide('frappe.ui.form');
 			}
 			return originalSubmit();
 		};
+		// Nothing shows until the server has answered a few questions: a second press joins the run under way.
+		let running = null;
+		events.submit_invoice = () => {
+			if (!running) running = completeOrder().finally(() => { running = null; });
+			return running;
+		};
 		controller.payment.__cardWrapped = true;
 	}
 
-	// Read the authoritative 4473 flags WITHOUT frm.reload_doc(): this runs on the
+	// Read the authoritative 4473 fields WITHOUT frm.reload_doc(): this runs on the
 	// payment screen, where a reload discards the tender split the cashier just
-	// typed (P2). Patch the two fields the badge and
-	// the submit gate actually read. The badge itself lives in the 4473 button's
-	// own IIFE below, which publishes a repaint hook on window.__ffl4473.
+	// typed (P2). The whole group the server writes: the next save sends this copy back,
+	// and must not put a voided form back on the order. The badge itself lives in the
+	// 4473 button's own IIFE below, which publishes a repaint hook on window.__ffl4473.
+	const STORED_4473 = ['form_4473_status', 'nics_status', 'fastbound_disposition_id', 'fastbound_4473_pdf_url',
+		'fastbound_url', 'ffl_4473_started_at'];
 	async function syncGateFlags(frm) {
 		if (!frm || !frm.doc || frm.doc.__islocal) return {};
+		const doc = frm.doc;
 		try {
-			const r = await frappe.db.get_value('POS Invoice', frm.doc.name,
-				['form_4473_status', 'nics_status']);
+			const r = await frappe.db.get_value('POS Invoice', doc.name, [...STORED_4473, 'modified']);
 			const v = (r && r.message) || {};
 			if (v.form_4473_status) {
-				frm.doc.form_4473_status = v.form_4473_status;
-				frm.doc.nics_status = v.nics_status;
+				STORED_4473.forEach((f) => { doc[f] = v[f]; });
 				try {
 					if (window.__ffl4473 && window.__ffl4473.refreshBadge) {
 						window.__ffl4473.refreshBadge();
@@ -4503,32 +4557,31 @@ frappe.provide('frappe.ui.form');
 	// Returns true iff either no firearm in cart OR both 4473 signed + NICS Proceed.
 	// The 4473 IIFE below paints the primary button from the same two facts, so
 	// the firearm-subset probe is shared via window.__ffl4473 (one cache, one call).
-	let _firearmCheckCache = null;
-	let _firearmCheckCacheKey = null;
-	async function cartHasFirearm(frm) {
+	let _firearmCheck = { key: null };
+	function cartHasFirearm(frm) {
 		const codes = (frm.doc.items || []).map((r) => r.item_code).filter(Boolean);
-		// Cache the firearm subset for the current cart shape so re-clicks
-		// don't refetch.
-		const cacheKey = codes.slice().sort().join('|');
-		if (_firearmCheckCacheKey !== cacheKey) {
-			_firearmCheckCacheKey = cacheKey;
-			_firearmCheckCache = null;
-		}
-		if (_firearmCheckCache === null) {
-			if (!codes.length) {
-				_firearmCheckCache = [];
-			} else {
+		// The answer belongs to the cart it was asked about: every look at the same cart shares one request.
+		const key = codes.slice().sort().join('|');
+		if (_firearmCheck.key === key) return _firearmCheck.answer;
+		const check = _firearmCheck = { key };
+		check.answer = (async () => {
+			if (!codes.length) return false;
+			try {
 				const r = await frappe.call({
 					method: 'ffl_core.firearm.firearm_items_in',
 					args: { item_codes: codes },
 				});
-				_firearmCheckCache = (r && r.message) || [];
+				return ((r && r.message) || []).length > 0;
+			} catch (e) {
+				if (_firearmCheck === check) _firearmCheck = { key: null };   // ask again next time
+				throw e;
 			}
-		}
-		return _firearmCheckCache.length > 0;
+		})();
+		return check.answer;
 	}
 	window.__ffl4473 = window.__ffl4473 || {};
 	window.__ffl4473.cartHasFirearm = cartHasFirearm;
+	window.__ffl4473.syncGateFlags = syncGateFlags;
 
 	async function is4473Cleared(frm) {
 		if (!await cartHasFirearm(frm)) return true;  // no firearm → gate doesn't apply
@@ -4886,23 +4939,14 @@ frappe.provide('frappe.ui.form');
 		if (frm.doc.__islocal || frm.is_dirty()) {
 			// The server books against a saved invoice; save first so the cashier
 			// isn't told "not found" for a cart that plainly exists.
-			try {
-				await frm.save();
-			} catch (e) {
-				frappe.msgprint({
-					title: __('Could not save the order'), indicator: 'red',
-					message: (e && e.message) || __('Fix the errors on the order, then record the 4473.'),
-				});
-				return;
-			}
+			if (!(await ffl.saveDraft(frm))) return;   // the server said why
 		}
 		// Never decide this from the in-memory doc — the same reason open4473Dialog
 		// gives (a page loaded before the flags landed shows a stale status;
 		// A past incident). Reuse the existing server read.
 		await refresh4473FromServer(frm, { silent: true });
 		if ((frm.doc.form_4473_status || 'N/A') === 'Completed') {
-			frappe.show_alert({
-				message: __('The paper 4473 is already recorded on this order.'), indicator: 'blue' });
+			show4473Complete(frm, __('The paper 4473 is already recorded on this order.'));
 			return;
 		}
 		const dlg = new frappe.ui.Dialog({
@@ -4946,6 +4990,20 @@ frappe.provide('frappe.ui.form');
 		dlg.show();
 	}
 
+	// Nothing to start on a completed 4473. A manager gets the way to re-open it.
+	function show4473Complete(frm, message) {
+		const isManager = (frappe.user_roles || []).some(
+			(r) => r === 'Sales Manager' || r === 'System Manager');
+		const d = frappe.msgprint({
+			title: __('4473 already complete'),
+			message,
+			primary_action: isManager ? {
+				label: __('Redo 4473'),
+				action() { d.hide(); promptRedo4473(frm); },
+			} : undefined,
+		});
+	}
+
 	async function open4473Dialog() {
 		const frm = curFrm();
 		if (!frm) {
@@ -4958,16 +5016,7 @@ frappe.provide('frappe.ui.form');
 		// outright, so this also keeps the cashier from hitting that error).
 		await refresh4473FromServer(frm, { silent: true });
 		if ((frm.doc.form_4473_status || 'N/A') === 'Completed') {
-			const isManager = (frappe.user_roles || []).some(
-				(r) => r === 'Sales Manager' || r === 'System Manager');
-			const d = frappe.msgprint({
-				title: __('4473 already complete'),
-				message: __('This order already has a completed 4473. To redo it, void the FastBound disposition first.'),
-				primary_action: isManager ? {
-					label: __('Redo 4473'),
-					action() { d.hide(); promptRedo4473(frm); },
-				} : undefined,
-			});
+			show4473Complete(frm, __('This order already has a completed 4473. To redo it, void the FastBound disposition first.'));
 			return;
 		}
 		const itemCodes = (frm.doc.items || []).map((r) => r.item_code).filter(Boolean);
@@ -5053,10 +5102,11 @@ frappe.provide('frappe.ui.form');
 				});
 				dialog.disable_primary_action();
 				frappe.dom.freeze(__('Holding order for 4473…'));
-				// POS Invoice may still be client-side (e.g. "new-pos-invoice-…").
-				// Save first so the backend can frappe.get_doc by real name.
-				const ensureSaved = frm.doc.__islocal ? frm.save() : Promise.resolve();
-				ensureSaved.then(() => {
+				// The server works on the stored order, and the cart is emptied afterwards: an order
+				// never saved ("new-pos-invoice-…") or changed since goes to the server first.
+				const ensureSaved = frm.doc.__islocal || frm.is_dirty() ? ffl.saveDraft(frm) : Promise.resolve(true);
+				ensureSaved.then((saved) => {
+					if (!saved) throw new Error('draft not stored');   // the server said why; the dialog stays open
 					// After save, dialog's serial_by_item_row keys reference the old
 					// child-row names — remap to current row names by ordinal.
 					const remapped = {};
@@ -5119,16 +5169,16 @@ frappe.provide('frappe.ui.form');
 	// Refresh button can't resurrect the old status afterwards.
 	function promptRedo4473(frm) {
 		frappe.prompt([
-			{
+			...(!fastboundLive() ? [] : [{
 				fieldtype: 'Check', fieldname: 'voided', default: 0,
 				label: __('I have already voided this disposition in FastBound'),
-			},
+			}]),
 			{
 				fieldtype: 'Small Text', fieldname: 'reason', reqd: 1,
 				label: __('Reason (recorded on the order)'),
 			},
 		], (values) => {
-			if (!values.voided) {
+			if (fastboundLive() && !values.voided) {
 				frappe.show_alert({
 					message: __('Void the disposition in FastBound first, then redo the 4473.'),
 					indicator: 'orange',
@@ -5143,8 +5193,9 @@ frappe.provide('frappe.ui.form');
 				frappe.dom.unfreeze();
 				const m = (r && r.message) || {};
 				if (!m.ok) return;
-				frm.doc.form_4473_status = 'Pending';
-				frm.doc.nics_status = 'N/A';
+				// Everything the server cleared, or the next save writes the voided form back.
+				Object.assign(frm.doc, { form_4473_status: 'Pending', nics_status: 'N/A', fastbound_disposition_id: '',
+					fastbound_4473_pdf_url: '', fastbound_url: '', ffl_4473_started_at: null });
 				refresh4473ButtonStyle();
 				frappe.show_alert({
 					message: __('4473 re-opened ({0} disposition(s) cancelled). Start a new 4473 when ready.', [m.n_cancelled]),
@@ -5162,7 +5213,7 @@ frappe.provide('frappe.ui.form');
 	// Reuses start_4473_for_pos_invoice as-is; normal sales add no fee.
 
 	// The transfer button lives on the MAIN cart screen (above Checkout), not the
-	// payment screen where the 4473 button sits: a transfer starts from an EMPTY
+	// payment screen where the 4473 button sits: a transfer may start from an EMPTY
 	// cart, and ERPNext POS won't advance an empty cart to payment. Scoped to
 	// .cart-totals-section so it never lands on the payment numpad's checkout-btn.
 	function injectTransferButton() {
@@ -5182,6 +5233,22 @@ frappe.provide('frappe.ui.form');
 		$btn.on('click', () => openTransferDialog());
 	}
 
+	// What is in the cart already (ammo, a cleaning kit) goes on the transfer's own ticket, so it is saved first.
+	// A gun being sold cannot: the ticket's guns go home at $0 and skip the register's price checks.
+	async function cartReadyForTransfer(frm) {
+		if (!(frm.doc.items || []).some((r) => r.item_code)) return true;
+		if (!cint(frm.doc.is_ffl_transfer) && await window.__ffl4473.cartHasFirearm(frm)) {
+			frappe.msgprint({ title: __('Gun for sale in the cart'), indicator: 'orange',
+				message: __('A gun being sold cannot go on a transfer. Finish that sale first, then start the transfer.') });
+			return false;
+		}
+		// The ticket's total is about to grow: a tender nobody entered is only ERPNext's pre-fill of the old one.
+		if (!ffl.hasEnteredTender(frm.doc) && !ffl.typedOnDefault(frm)) {
+			(frm.doc.payments || []).filter((p) => flt(p.amount)).forEach((p) => { p.amount = 0; frm.dirty(); });
+		}
+		return (!frm.doc.__islocal && !frm.is_dirty()) || ffl.saveDraft(frm);   // refused: the server said why
+	}
+
 	function openTransferDialog() {
 		const frm = curFrm();
 		if (!frm) {
@@ -5196,12 +5263,13 @@ frappe.provide('frappe.ui.form');
 		// A transfer is a counter 4473 disposition to an individual. The server
 		// 4473 gate is SKIPPED for FFL dealers (compliance/firearm.py), so block
 		// dealer transferees here — dealer-to-dealer is a separate B2B flow.
-		frappe.db.get_value('Customer', frm.doc.customer, 'is_ffl_dealer').then((r) => {
+		frappe.db.get_value('Customer', frm.doc.customer, 'is_ffl_dealer').then(async (r) => {
 			if (r && r.message && r.message.is_ffl_dealer) {
 				frappe.msgprint({ title: __('Not for dealer transfers'), indicator: 'red',
 					message: __('{0} is an FFL dealer — a counter 4473 transfer is for individuals only. Handle a dealer-to-dealer shipment through the bound book disposition instead.', [frappe.utils.escape_html(frm.doc.customer_name || frm.doc.customer)]) });
 				return;
 			}
+			if (!(await cartReadyForTransfer(frm))) return;
 			// Independent calls — fetch the stock list and the fee config together.
 			Promise.all([
 				frappe.call({ method: 'ffl_core.firearm.in_stock_firearm_serials', args: { customer: frm.doc.customer } }),
@@ -5342,11 +5410,8 @@ frappe.provide('frappe.ui.form');
 				const feeItem = cfg.fee_item || 'TRANSFER-FEE';
 				dialog.disable_primary_action();
 				frappe.dom.freeze(__('Building transfer order…'));
-				// The whole transfer invoice is built server-side: the cart is
-				// empty (can't save empty client-side) and a bare add_child row
-				// lacks item_name/uom/income_account. The backend builds N $0 gun
-				// lines + one Transfer Fee line, sets is_ffl_transfer, and kicks
-				// off the 4473 — then we open FastBound and park.
+				// Built server-side, because a bare add_child row lacks item_name / uom / income_account: a $0 line
+				// per gun and one fee line, on a new order or the one the cart was saved as (cartReadyForTransfer).
 				frappe.call({
 					method: 'ffl_integrations.fastbound.pos_4473.start_transfer_for_pos_invoice',
 					args: {
@@ -5440,17 +5505,41 @@ frappe.provide('frappe.ui.form');
 		return obs;
 	}
 
+	// The open order changed on the server. A 4473 update leaves `modified` alone; a merge or a save on another
+	// screen moves it. Unsaved work (the tender being typed) is never reloaded over.
+	let toldChanged = '';
+	async function onOrderUpdate(frm) {
+		const doc = frm.doc;
+		const before = doc.modified;
+		const prefilled = !ffl.hasEnteredTender(doc) && ffl.isFullyTendered(doc);
+		if (!frm.is_dirty()) {
+			await frm.reload_doc();   // also needed because Frappe's own listener drops a clean doc from its cache
+			const pos = window.cur_pos;
+			if (curFrm() === frm && frm.doc.modified !== before && !cint(frm.doc.docstatus) && pos.cart) {
+				if (prefilled) frm.cscript.calculate_outstanding_amount();   // ERPNext's pre-fill of the old total follows the new one
+				// load_invoice shows the cart: hide it again behind Recent Orders. Not :visible, false on every other page.
+				const shown = pos.cart.$component.css('display') !== 'none';
+				pos.cart.load_invoice();
+				pos.cart.toggle_component(shown);
+				if (pos.payment.$component.is(':visible')) pos.payment.render_payment_section();
+			}
+			return refresh4473ButtonStyle();
+		}
+		const stored = await window.__ffl4473.syncGateFlags(frm);
+		const saving = frappe.ui.form && frappe.ui.form.is_saving;   // this register's own save announces itself too
+		if (saving || frm.doc !== doc || !stored.modified || stored.modified === doc.modified || stored.modified === toldChanged) return;
+		toldChanged = stored.modified;
+		frappe.msgprint({ title: __('Order changed on another screen'), indicator: 'orange',
+			message: __('This order was changed on another screen. Open it again from Recent Orders before you take the payment.') });
+	}
+
 	function listenForDocUpdates() {
 		if (!frappe.realtime || frappe.realtime.__ffl4473Bound) return;
 		frappe.realtime.on('doc_update', (evt) => {
-			try {
-				const frm = curFrm();
-				if (!frm || !frm.doc) return;
-				if ((evt.doctype === 'POS Invoice' || evt.doctype === 'Sales Invoice')
-					&& evt.name === frm.doc.name) {
-					frm.reload_doc().then(() => refresh4473ButtonStyle());
-				}
-			} catch (e) { /* ignore */ }
+			const frm = curFrm();
+			if (!frm || !frm.doc || evt.name !== frm.doc.name) return;
+			if (evt.doctype !== 'POS Invoice' && evt.doctype !== 'Sales Invoice') return;
+			onOrderUpdate(frm).catch((e) => console.error('ffl: order update not shown', e));
 		});
 		frappe.realtime.__ffl4473Bound = true;
 	}
@@ -5519,6 +5608,8 @@ frappe.provide('frappe.ui.form');
 				};
 				hideAdv(10);
 
+				// Frappe shows every Item in this one form: only the latest refresh may paint the table below.
+				const seq = frm._ffl_serials_seq = (frm._ffl_serials_seq || 0) + 1;
 				if (!frm.doc.is_firearm) return;
 				const $wrap = frm.fields_dict.firearm_serials_html
 					&& frm.fields_dict.firearm_serials_html.$wrapper;
@@ -5562,6 +5653,7 @@ frappe.provide('frappe.ui.form');
 					frappe.xcall('ffl_integrations.gunbroker.fulfillment.reserved_gb_serials',
 						{ item_code: frm.doc.name }).catch(() => ({})),
 				]).then(([rows, counter, web, gb]) => {
+					if (seq !== frm._ffl_serials_seq) return;
 					// One serial is held by at most one open order; on the rare
 					// collision the counter source wins, then GunBroker, then web —
 					// a GunBroker sale is the one that cannot be undone, so it
@@ -6292,7 +6384,8 @@ frappe.provide('frappe.ui.form');
 		if (!win || win.closed) { stop(); return; }
 		var doc = (window.cur_pos && cur_pos.frm && cur_pos.frm.doc) || {};
 		var snap = window.FFLCustomerDisplay.buildSnapshot(doc);
-		var stage = window.FFLCustomerDisplay.deriveStage(prevStage, snap);
+		var screen = window.cur_pos && cur_pos.payment && cur_pos.payment.$component;
+		var stage = window.FFLCustomerDisplay.deriveStage(prevStage, snap, screen ? screen.is(':visible') : undefined);
 		var payload = {
 			type: 'snapshot', stage: stage,
 			items: snap.items, totals: snap.totals, payment: snap.payment,
@@ -6543,7 +6636,7 @@ frappe.provide('frappe.ui.form');
 // drops the recorded card/Zelle split (the saved
 // 855.17+584.55 split was replaced by a profile-default 1,439.72 card row,
 // tripping the false "Charged amount mismatch"). We re-decorate events.edit_order
-// to skip the reset when hasLiveTender(frm.doc) is true.
+// to skip the reset when reopenKeepsTender(frm.doc) is true.
 //
 // UPGRADE-SAFE: same Controller-prototype monkey-patch style as the card
 // init_payments wrap and the on_cart_update rate-seed wrap above. edit_order is
@@ -6567,7 +6660,7 @@ frappe.provide('frappe.ui.form');
 			const os = this.order_summary;
 			if (!os || !os.events || os.events.__fflTenderGuard) return;
 			const stockEditOrder = os.events.edit_order;
-			os.events.edit_order = function fflEditOrder(doctype, name) {
+			const editOrder = function fflEditOrder(doctype, name) {
 				// Fall back to the stock handler if the controller API we mirror
 				// changed — never break resume just to save a tender.
 				if (!(window.ffl && typeof ffl.editOrderResumeSteps === 'function')
@@ -6582,9 +6675,40 @@ frappe.provide('frappe.ui.form');
 				// source of the step list + the "skip reset iff live tender" rule.
 				return frappe.run_serially(ffl.editOrderResumeSteps(controller, doctype, name));
 			};
+			const stockReturn = os.events.process_return;
+			const backToCart = () => controller.toggle_recent_order_list(false);
+			// The order already in the cart is read again as it is stored: what to do when another screen changed it.
+			os.events.edit_order = (doctype, name) => (name === controller.frm.doc.name ? editOrder(doctype, name)
+				: storeCart(controller, () => editOrder(doctype, name), backToCart));
+			os.events.process_return = (doctype, name) => storeCart(controller, () => stockReturn(doctype, name), backToCart);
 			os.events.__fflTenderGuard = true;
 		};
 		C.prototype.__fflEditOrderTenderPatched = true;
+		keepRefusedCart(C.prototype);
+	}
+	// Something else is about to take the cart's place: `next` runs once an unsaved sale in it is stored, or dropped by
+	// the clerk. Asked, unless the POS Profile saves without asking: never a return, whose save is a refund a manager is
+	// asked to approve. A sale the server refuses stays, then `refused` runs.
+	function storeCart(controller, next, refused) {
+		const frm = controller.frm;
+		if (!(frm.doc.items || []).length || !(frm.is_new() || frm.is_dirty())) return next();
+		const save = () => ffl.saveDraft(frm).then((saved) => (saved ? next() : refused && refused()));
+		const unsavedReturn = cint(frm.doc.is_return) && frm.is_new();
+		if (!unsavedReturn && controller.settings.action_on_new_invoice === 'Save Changes and Load New Invoice') return save();
+		frappe.confirm(__('You have unsaved changes. Do you want to save the invoice?'), save, next);
+	}
+	// ERPNext's New Invoice empties the cart after frm.save() even when the server refused the draft. Same two
+	// choices of the POS Profile here, but the cart is emptied only once the draft is stored.
+	function keepRefusedCart(proto) {
+		const stock = proto.new_invoice_event;
+		if (typeof stock !== 'function') return;
+		proto.new_invoice_event = function fflNewInvoice() {
+			const frm = this.frm;
+			const action = this.settings.action_on_new_invoice;
+			if (!['Always Ask', 'Save Changes and Load New Invoice'].includes(action) || !(frm.doc.items || []).length
+				|| !(frm.is_new() || frm.is_dirty()) || !this.$components_wrapper.is(':visible')) return stock.apply(this, arguments);
+			storeCart(this, () => this.load_new_invoice_on_pos());
+		};
 	}
 	// Wrap the POS Payment component's checkout so a held/paid order's preserved split
 	// isn't zeroed by ERPNext's set_default_payment on entering the payment screen.
@@ -6625,20 +6749,21 @@ frappe.provide('frappe.ui.form');
 		}
 		P.prototype.__fflPaymentTenderPatched = true;
 	}
-	// A web pickup ticket's WooCommerce row is not the profile's default mode, so
-	// ERPNext's set_default_payment zeroed it on the cart's first recompute — long
-	// before checkout, and after the onload that re-arms frm.set_default_payment.
-	// Skip it for that ticket only (pos_tender_guard.isPaidOnlineTicket); every
-	// other sale keeps ERPNext's default-MOP pre-fill. Patched on the base class:
-	// the POS Invoice controller inherits the method and does not override it.
+	// ERPNext's default-MOP pre-fill runs on every cart recompute: never over money entered on the sale
+	// (pos_tender_guard.prefillTender). Patched on the base class: the POS Invoice controller inherits the method.
 	function applyDefaultPaymentPatch(T) {
 		const proto = T && T.prototype;
 		if (!proto || proto.__fflWebTenderPatched || typeof proto.set_default_payment !== 'function') return;
 		const original = proto.set_default_payment;
 		proto.set_default_payment = function fflSetDefaultPayment() {
-			const paidOnline = window.ffl && ffl.isPaidOnlineTicket;
-			if (paidOnline && this.frm && paidOnline(this.frm.doc)) return;
-			return original.apply(this, arguments);
+			const kernel = window.ffl || {};
+			const frm = this.frm;
+			const fill = () => original.apply(this, arguments);
+			if (!frm || !frm.doc || !kernel.prefillTender) return fill();
+			if (kernel.isPaidOnlineTicket(frm.doc)) return;
+			const atRegister = !!(window.cur_pos && cur_pos.frm === frm);
+			if (!atRegister && frm.doc.doctype !== 'POS Invoice') return fill();
+			kernel.prefillTender(frm, fill, atRegister);
 		};
 		proto.__fflWebTenderPatched = true;
 	}

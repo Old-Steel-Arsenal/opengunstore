@@ -289,11 +289,13 @@ def short_shipped_lines(do_lines) -> list:
 
 
 def _line_status(dl: dict, upd: dict) -> str:
+	"""A line can ship in several parcels: it is Shipped once all the house took has
+	gone out (no acknowledgement on file: all we ordered), and Acked until then."""
 	if _is_killed(upd["item_status"]):
 		return "Killed"
-	if upd["invoiced_qty"] > 0:
+	if 0 < upd["invoiced_qty"] >= (upd["ack_qty"] or int(dl.get("wish_qty") or 0)):
 		return "Shipped"
-	if upd["ack_qty"] > 0:
+	if upd["ack_qty"] > 0 or upd["invoiced_qty"] > 0:
 		return "Acked"
 	return "Pending"
 
@@ -301,13 +303,12 @@ def _line_status(dl: dict, upd: dict) -> str:
 def _overall_status(do_lines: list, line_updates: dict, hold: str) -> str:
 	if hold:
 		return order_state.HOLD
-	statuses = []
-	for dl in do_lines:
-		u = line_updates.get(dl["sku"])
-		statuses.append(u["line_status"] if u else (dl.get("line_status") or "Pending"))
+	lines = [{**dl, **line_updates.get(dl["sku"], {})} for dl in do_lines]
+	statuses = [l.get("line_status") or "Pending" for l in lines]
 	if not statuses:
 		return order_state.PLACED
-	any_shipped = any(st in SHIPPED_LINE_STATES for st in statuses)
+	any_shipped = any(l.get("invoiced_qty") for l in lines) or any(
+		st in SHIPPED_LINE_STATES for st in statuses)
 	all_settled = all(st in SETTLED_LINE_STATES for st in statuses)
 	any_acked = any(st == "Acked" or st in SHIPPED_LINE_STATES for st in statuses)
 	# All lines settled (each Shipped/Received/Killed) → terminal Complete, even
@@ -347,13 +348,16 @@ def _hold_escalation_level(elapsed_seconds):
 
 def poll_distributor_orders() -> None:
 	"""`*/30` cron gate. Enqueues one poll per live, due order across enabled,
-	poll-enabled distributors; alerts (once) on 14-day-stale orders and stops
+	poll-enabled distributors; alerts (weekly) on 14-day-stale orders and stops
 	polling them. Self-throttling — a distributor with no due orders is a no-op."""
 	distributors = frappe.get_all(
 		"Distributor", filters={"enabled": 1, "poll_enabled": 1}, pluck="name")
 	if not distributors:
 		return
 	now = now_datetime()
+	# The hub shows it. The house's modified stays: it breaks ties in the hub's order.
+	frappe.db.set_value("Distributor", {"name": ("in", distributors)}, "last_poll_run_at", now,
+		update_modified=False)
 	due = frappe.get_all(
 		"Distributor Order",
 		filters={
@@ -391,7 +395,9 @@ def poll_order(do_name: str) -> None:
 		safe_commit()
 		notify_admins(
 			f"Distributor Order poll failed: {do_name}", str(exc),
-			dedup_key=f"dist_poll_fail_{do_name}")
+			dedup_key="dist_poll_fail_{0}_{1}_{2}".format(do_name, type(exc).__name__,
+				getattr(exc, "rsr_status", None) or ""),
+			window_minutes=_ORDER_ALERT_MINUTES)
 		return
 
 	do_line_dicts = [_line_to_dict(l) for l in do.lines]
@@ -501,12 +507,15 @@ def place_order_job(do_name: str) -> None:
 		for ack in result.get("ack_lines") or []:
 			line = by_sku.get(ack.get("sku"))
 			if line:
-				line.ack_qty = ack.get("ack_qty") or 0
+				# None: the house has the order but did not say how much of it. Then it
+				# counts as taken in full, as in api.record_placed_order.
+				line.ack_qty = line.wish_qty if ack.get("ack_qty") is None else ack["ack_qty"]
 				line.unit_cost = ack.get("unit_cost") or line.unit_cost
 				line.item_status = ack.get("item_status") or ""
 		new_status = order_state.HOLD if do.hold_status else order_state.PLACED
 		if order_state.can_transition(do.status, new_status):
 			do.status = new_status
+		do.error = ""
 		do.placed_at = now_datetime()
 		do.next_poll_at = _compute_next_poll_at(do, do.placed_at)
 		if result.get("queued"):
@@ -577,20 +586,26 @@ def _to_error(do, message: str) -> None:
 	safe_commit()
 
 
+# These alerts are raised again at every poll while the order stays open. One mail per
+# cause a week; the cause is in the dedup key, so a new one is mailed at once.
+_ORDER_ALERT_MINUTES = 7 * 24 * 60
+
+
 def _alert_stale(row) -> None:
+	hint = (" If nothing more is coming, open it and press Actions, Nothing more coming."
+		if row.status == order_state.PARTIALLY_SHIPPED else "")
 	notify_admins(
 		f"Distributor Order stale >14d: {row.name}",
 		f"{row.name} ({row.distributor}) has been in status {row.status} since "
-		f"{row.placed_at} with no completion. Polling paused — please investigate.",
-		dedup_key=f"dist_stale_{row.name}")
+		f"{row.placed_at} with no completion. Polling paused — please investigate.{hint}",
+		dedup_key=f"dist_stale_{row.name}", window_minutes=_ORDER_ALERT_MINUTES)
 
 
 def _maybe_alert_short_ship(do) -> None:
-	"""Alert (once per DO) when a line settled below what we ordered (M4②).
+	"""Alert when a line settled below what we ordered (M4②).
 
 	v1 only ALERTS — the partial refund is manual (docs/rsr-fds-after-sale-sop.md).
-	A customer who paid for N and received M must not be silently left short.
-	Dedup per DO so a multi-poll settle does not re-nag."""
+	A customer who paid for N and received M must not be silently left short."""
 	short = short_shipped_lines([_line_to_dict(l) for l in do.lines])
 	if not short:
 		return
@@ -603,7 +618,9 @@ def _maybe_alert_short_ship(do) -> None:
 		f"Arrange a partial refund for the un-shipped units — this is a manual step "
 		f"(docs/rsr-fds-after-sale-sop.md). The cost invoice already books only the "
 		f"acknowledged quantity.",
-		dedup_key=f"dist_short_{do.name}")
+		dedup_key="dist_short_{0}_{1}".format(do.name,
+			",".join(f"{s['sku']}:{s['short_by']}" for s in short)),
+		window_minutes=_ORDER_ALERT_MINUTES)
 
 
 def freight_variance(invoiced, estimated, limit) -> float | None:
@@ -621,7 +638,7 @@ def _freight_limit(distributor: str) -> float:
 
 
 def _maybe_alert_freight(do) -> None:
-	"""Alert (once per DO) when the invoiced freight strays from the placement
+	"""Alert when the invoiced freight strays from the placement
 	figure by more than the house's limit — the one check
 	of whether the Freight tab's rules match what the house actually charges."""
 	gap = freight_variance(do.invoiced_freight, do.freight_cost, _freight_limit(do.distributor))
@@ -632,7 +649,7 @@ def _maybe_alert_freight(do) -> None:
 		f"{do.name} ({do.distributor}) was booked with freight {float(do.freight_cost or 0):.2f} "
 		f"but the invoice says {float(do.invoiced_freight or 0):.2f} (gap {gap:+.2f}). Check the "
 		f"house's freight rules in its Settings → Freight tab.",
-		dedup_key=f"dist_freight_{do.name}")
+		dedup_key=f"dist_freight_{do.name}_{gap}", window_minutes=_ORDER_ALERT_MINUTES)
 
 
 def _maybe_alert_hold(do, now) -> None:
@@ -645,7 +662,7 @@ def _maybe_alert_hold(do, now) -> None:
 		f"FDS Hold escalation ({level}): {do.name}",
 		f"{do.name} ({do.distributor}) has been on hold '{do.hold_status}' since "
 		f"{do.placed_at}. Attach/replace the ShipFFL to release it.",
-		dedup_key=f"dist_hold_{do.name}_{level}")
+		dedup_key=f"dist_hold_{do.name}_{level}_{do.hold_status}", window_minutes=_ORDER_ALERT_MINUTES)
 
 
 # ============================================================ feed watchdog (P3)

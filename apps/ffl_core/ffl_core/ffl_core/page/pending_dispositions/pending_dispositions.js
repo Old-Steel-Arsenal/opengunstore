@@ -227,12 +227,12 @@ function pdSections(rows, filter, query) {
 	})).filter((s) => s.rows.length);
 }
 
-// Place order: the Draft distributor orders it confirms. A counter row carries
+// Place order: the distributor orders it confirms, in Draft or failed to place (Error). A counter row carries
 // them under `legs` (and the server's `releasable` verdict); a web row carries
 // them on the row and offers the button only while it sits in To place.
 function pdDraftLegs(row) {
 	const dos = (row && KIND[row.source] === 'woo') ? row.distributor_orders : ((row && row.legs) || {}).distributor_orders;
-	return (dos || []).filter((d) => d && d.status === 'Draft');
+	return (dos || []).filter((d) => d && ['Draft', 'Error'].includes(d.status));
 }
 
 function pdCanPlace(row) {
@@ -615,12 +615,13 @@ class PendingDispositionsApp {
 					? __('Arrived — assign the received serial on the WooCommerce order.')
 					: __('Serial comes with the distributor order when it arrives.'))
 				: (openUnits ? __('Assign a gun to every unit first.')
+				: (isGb && serialErrors.length ? __('Clear the serial problem shown above, then Dispose.')
 				: (serialErrors.length ? __('Serial rejected — correct it on the WooCommerce order.')
 					: (awaiting ? __('Awaiting serial from WooCommerce.')
 						: (blockShipUnpaid ? (noAddress ? __('Record payment before it is picked up.')
 							: __('Record payment before shipping.'))
 							: (noAddressHint ? __('Counter pickup — hand it over and Mark Picked Up.')
-								: (awaitingGoods ? __('Waiting for ship-to-store goods to arrive.') : '')))))));
+								: (awaitingGoods ? __('Waiting for ship-to-store goods to arrive.') : ''))))))));
 			// A direct row never disposes — there is no FFL transfer to book;
 			// the server refuses it anyway (fail closed), so don't render it.
 			const showDispose = isCounter
@@ -671,7 +672,7 @@ class PendingDispositionsApp {
 				? pendingSerials.map((s) =>
 					`<span class="pill">${frappe.utils.escape_html(s.serial)}</span>`).join('')
 				: (row.disposed_serials || []).map((s) =>
-					`<span class="pill disposed" title="${__('On the bound book')}">${frappe.utils.escape_html(s.serial)}</span>`).join('');
+					`<span class="pill disposed" title="${__('On the bound book')}">${frappe.utils.escape_html((s && s.serial) || s)}</span>`).join('');
 			const conflictBadge = serialErrors.length
 				? `<span class="badge warn">${__('Serial conflict')}</span>` : '';
 			// Says WHY this row has no Dispose button, so nobody goes looking for
@@ -1344,7 +1345,7 @@ class PendingDispositionsApp {
 					frappe.msgprint({
 						title: __('Some distributor orders were not placed'), indicator: 'orange',
 						message: m.failed.map((f) => `${frappe.utils.escape_html(f.name)} — ${frappe.utils.escape_html(f.error)}`).join('<br>')
-							+ `<p>${__('They stay in Draft — fix and place again.')}</p>`,
+							+ `<p>${__('Fix the cause, then place again.')}</p>`,
 					});
 				}
 				this._load();
@@ -1765,6 +1766,10 @@ class PendingDispositionsApp {
 				...locFields.map((f) => ({ fieldtype: 'Select', fieldname: f.fieldname, label: f.label,
 					options: f.options, default: f.default })),
 				...(isCr ? this._crFields(row, ctx) : []),
+				...(row.refund_unmatched ? [{
+					fieldtype: 'HTML', fieldname: 'refund_warning',
+					options: `<div style="color:var(--orange-600)">${__('{0} was refunded on WooCommerce. Check there that every gun above still ships.', [format_currency(row.refunded_total)])}</div>`,
+				}] : []),
 				{
 					fieldtype: 'Check', fieldname: 'confirm',
 					label: isCr
@@ -1780,6 +1785,7 @@ class PendingDispositionsApp {
 				const method = DISPOSE_METHOD[kind];
 				const args = { [DISPOSE_ARG[kind]]: row[DISPOSE_ARG[kind]] };
 				if (isCr) args.cr_details = this._crDetails(d);
+				if (row.refund_unmatched) args.refund_checked = 1;
 				if (unsigned.length) {
 					args.override_agreement = 1;
 					args.reason = (d.get_value('agreement_reason') || '').trim();
@@ -2078,14 +2084,14 @@ class PendingDispositionsApp {
 	// the node once, after show(), and drive both through that handle.
 	_confirmCancel(row) {
 		const esc = frappe.utils.escape_html;
-		const paid = (row.paid_total || 0) > 0.005;
+		const paid = (row.refund_due || 0) > 0.005;
 		const will = [];
 		if (row.disposed)
 			will.push(__('Return the firearm(s) to stock and the FastBound book (undo any disposition).'));
 		if (row.shipstation_order_id)
 			will.push(__('Void ShipStation shipment {0}.', [esc(row.shipstation_order_id)]));
 		if (paid)
-			will.push(__('Record a {0} refund to the customer.', [format_currency(row.paid_total)]));
+			will.push(__('Record a {0} refund to the customer.', [format_currency(row.refund_due)]));
 		(row.sales_orders || []).forEach((so) => will.push(__('Cancel Sales Order {0}.', [esc(so)])));
 		will.push(__('Cancel invoice {0} — cancelled documents are kept as the audit trail.', [esc(row.sales_invoice)]));
 		const serials = (row.pending_serials || []).map((s) =>
@@ -2108,21 +2114,25 @@ class PendingDispositionsApp {
 				default: row.last_payment_mode || 'Cash', reqd: 1,
 			});
 			// Same modes the server's cancel_order demands a reference for — the
-			// Zelle/ACH confirmation, or the number of the check written back.
-			const needsRef = 'eval:' + JSON.stringify(window.ffl && window.ffl.tenderReference
-				? window.ffl.tenderReference.modes() : ['Zelle', 'ACH', 'Check/Money Order'])
-				+ '.includes(doc.refund_mode)';
+			// Zelle/ACH confirmation, or the number of the check written back. A card
+			// can take one too (refunded in the portal); the server says when it must.
+			const refModes = window.ffl && window.ffl.tenderReference
+				? window.ffl.tenderReference.modes() : ['Zelle', 'ACH', 'Check/Money Order'];
+			const modeIn = (modes) => `eval:${JSON.stringify(modes)}.includes(doc.refund_mode)`;
 			fields.push({
 				fieldtype: 'Data', fieldname: 'refund_reference', label: __('Refund Reference'),
 				description: __('The confirmation, check or approval number for the refund method.'),
-				depends_on: needsRef, mandatory_depends_on: needsRef,
+				depends_on: modeIn([...refModes, 'Credit Card']), mandatory_depends_on: modeIn(refModes),
+			}, {
+				fieldtype: 'Date', fieldname: 'refunded_on', label: __('Refund Date'),
+				default: frappe.datetime.get_today(), depends_on: modeIn(['Credit Card']),
 			});
 		}
 		let $primary = null;
 		fields.push({
 			fieldtype: 'Check', fieldname: 'confirm',
 			label: paid
-				? __('I understand this cancels the order and records a {0} refund', [format_currency(row.paid_total)])
+				? __('I understand this cancels the order and records a {0} refund', [format_currency(row.refund_due)])
 				: __('I understand this cancels the order'),
 			change: () => $primary.prop('disabled', !d.get_value('confirm')),
 		});
@@ -2139,6 +2149,7 @@ class PendingDispositionsApp {
 						reason: v.reason,
 						refund_mode: v.refund_mode || '',
 						refund_reference: v.refund_reference || '',
+						refunded_on: v.refund_mode === 'Credit Card' ? v.refunded_on || '' : '',
 					},
 					freeze: true, freeze_message: __('Cancelling…'),
 					callback: (r) => {

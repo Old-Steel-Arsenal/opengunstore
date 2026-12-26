@@ -24,6 +24,7 @@
   "utm_campaign",
   "placed_at",
   "section_lines",
+  "items_changed",
   "lines",
   "section_serials",
   "serials",
@@ -31,6 +32,7 @@
   "currency",
   "order_total",
   "total_tax",
+  "tax_by_rate",
   "col_amounts_1",
   "shipping_total",
   "discount_total",
@@ -79,7 +81,8 @@
    "label": "Woo Order ID",
    "no_copy": 1,
    "read_only": 1,
-   "reqd": 1
+   "reqd": 1,
+   "search_index": 1
   },
   {
    "default": "Pending Fulfillment",
@@ -203,6 +206,13 @@
    "label": "Order Lines"
   },
   {
+   "depends_on": "items_changed",
+   "fieldname": "items_changed",
+   "fieldtype": "Small Text",
+   "label": "Changed on WooCommerce",
+   "read_only": 1
+  },
+  {
    "fieldname": "lines",
    "fieldtype": "Table",
    "label": "Lines",
@@ -243,6 +253,14 @@
    "fieldtype": "Currency",
    "label": "Total Tax",
    "options": "currency",
+   "read_only": 1
+  },
+  {
+   "description": "What WooCommerce charged under each of its tax rates (JSON).",
+   "fieldname": "tax_by_rate",
+   "fieldtype": "Small Text",
+   "hidden": 1,
+   "label": "Tax by Rate",
    "read_only": 1
   },
   {
@@ -475,7 +493,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-11 12:00:00.000000",
+ "modified": "2026-12-26 15:00:00.000000",
  "modified_by": "Administrator",
  "module": "FFL Woo Sync",
  "name": "Woo Online Order",

@@ -16,8 +16,8 @@ import frappe
 from frappe import _
 
 from ffl_core.custody import custody_serials
-from ffl_core.firearm import _is_firearm_row, is_regulated_firearm_item
-from ffl_core.serials import serials_for_line
+from ffl_core.firearm import _is_firearm_row, is_antique_item, is_regulated_firearm_item
+from ffl_core.serials import serials_for_line, serials_for_lines
 
 
 def si_firearm_serial_state(si) -> tuple[list[dict], set[str], list[tuple]]:
@@ -49,9 +49,20 @@ def si_firearm_serial_state(si) -> tuple[list[dict], set[str], list[tuple]]:
 				filters={"linked_pos_invoice": ("in", tickets), "docstatus": 1,
 					"disposition_type": "Retail Sale"},
 				pluck="serial"))
+	back = _back_on_credit_notes(si.name) if getattr(si, "update_stock", 0) else set()
 	pending = [{"item_code": ic, "serial": s}
-		for (ic, s) in firearm_serials if s not in disposed]
+		for (ic, s) in firearm_serials if s not in disposed and s not in back]
 	return pending, disposed, row_serials
+
+
+def _back_on_credit_notes(sales_invoice: str) -> set[str]:
+	"""The guns an invoice that shipped its own stock got back on its credit notes (Update Stock):
+	nothing of them is left to ship, whatever became of their disposition."""
+	notes = frappe.get_all("Sales Invoice", pluck="name",
+		filters={"return_against": sales_invoice, "is_return": 1, "docstatus": 1, "update_stock": 1})
+	rows = frappe.get_all("Sales Invoice Item", filters={"parent": ("in", notes)},
+		fields=["serial_no", "serial_and_batch_bundle"]) if notes else []
+	return {serial for serials in serials_for_lines(rows) for serial in serials}
 
 
 def si_pending_firearm_serials(si) -> list[dict]:
@@ -96,6 +107,110 @@ def _draft_pos_serials(item_code: str) -> list[tuple[str, str]]:
 	return out
 
 
+def _disposed_by_order(orders: list) -> dict[str, set[str]]:
+	"""{Sales Invoice: the serials a submitted disposition took off it}: si_firearm_serial_state's
+	own rule for many orders at once (*orders*: rows with name and ffl_pickup_in_store)."""
+	from ffl_core.api.counter_pickup import LINK_FIELD, is_pickup_order
+
+	out: dict[str, set[str]] = {}
+	for d in frappe.get_all("FFL Disposition", fields=["sales_invoice", "serial"],
+			filters={"sales_invoice": ("in", [o.name for o in orders]), "docstatus": 1}):
+		out.setdefault(d.sales_invoice, set()).add(d.serial)
+	pickups = [o.name for o in orders if is_pickup_order(o)]
+	if not pickups or not frappe.db.has_column("POS Invoice", LINK_FIELD):
+		return out
+	tickets = dict(frappe.get_all("POS Invoice", fields=["name", LINK_FIELD], as_list=True,
+		filters={LINK_FIELD: ("in", pickups), "docstatus": 1}))
+	for d in frappe.get_all("FFL Disposition", fields=["linked_pos_invoice", "serial"],
+			filters={"linked_pos_invoice": ("in", list(tickets)), "docstatus": 1,
+				"disposition_type": "Retail Sale"}) if tickets else ():
+		out.setdefault(tickets[d.linked_pos_invoice], set()).add(d.serial)
+	return out
+
+
+def _left_stock(serials: set[str]) -> dict:
+	"""{serial: when it last left our stock}. A move between our own warehouses or a revaluation
+	takes it out and back in on one voucher, and is not leaving."""
+	if not serials:
+		return {}
+	return dict(frappe.db.sql("""
+		SELECT e.serial_no, MAX(b.creation) FROM `tabSerial and Batch Entry` e
+		INNER JOIN `tabSerial and Batch Bundle` b ON b.name = e.parent
+		WHERE e.serial_no IN %(serials)s AND b.type_of_transaction = 'Outward'
+			AND b.docstatus = 1 AND b.is_cancelled = 0
+			AND NOT EXISTS (SELECT 1 FROM `tabSerial and Batch Bundle` i
+				INNER JOIN `tabSerial and Batch Entry` ie ON ie.parent = i.name
+				WHERE i.voucher_no = b.voucher_no AND i.type_of_transaction = 'Inward'
+					AND i.is_cancelled = 0 AND ie.serial_no = e.serial_no)
+		GROUP BY e.serial_no""", {"serials": tuple(serials)}))
+
+
+def counter_order_serials(item_code: str) -> dict[str, str]:
+	"""{serial: the open counter order (Sales Invoice) it is sold on} for the guns of one Item:
+	si_pending_firearm_serials of every order carrying it that ships later, in a fixed number of
+	queries however many of those orders are long finished. An order that shipped its own stock
+	(Update Stock) holds nothing on our shelf. An antique has no disposition to finish it: its order
+	holds it until it leaves stock (:func:`_left_stock`)."""
+	# Scope to Sales Invoices that actually carry this gun. The item_code filter on the line
+	# table mirrors api/item_admin.py's scoped lookup.
+	si_item_parents = set(frappe.get_all(
+		"Sales Invoice Item",
+		filters={"item_code": item_code, "docstatus": 1},
+		pluck="parent"))
+	if not si_item_parents:
+		return {}
+	# Same base filter as manual_order.list_pending_dispositions
+	# (channel_invoice.pending_si_base_filter): it drops the kinds of SI whose fulfilment does NOT live on the SI
+	# itself, so si_pending_firearm_serials can never see their guns disposed
+	# and would flag them "pending" for good — a web order's revenue SI (its
+	# disposition is booked BEFORE the SI exists, fulfillment.dispose_web_order,
+	# and links the Woo Online Order; the in-stock hold is the web side's
+	# Serial No.woo_reserved / reserved_web_serials), an outbound-consignment
+	# settlement SI (disposition on the Consignment Out line), a consolidated
+	# POS invoice (the POS Invoice carried the sale), and a return.
+	# GunBroker is the same shape of thing and joins the list the same way: its
+	# dispositions link the GunBroker Order, so a shipped GunBroker gun would
+	# read as "still on an open counter order" for ever and never be sellable
+	# again. The exclusions are column-guarded — see channel_invoice.
+	from ffl_core.compliance.channel_invoice import pending_si_base_filter
+
+	# An FFL shipment, OR a counter pickup whose gun was ordered to the store
+	# and hung on the line at receive (api/counter_pickup) — that gun is the
+	# customer's from the moment it arrives, until its 4473 ticket submits.
+	# Column-guarded: the app code is live before `bench migrate` adds it.
+	fields, arms = ["name"], [["Sales Invoice", "ffl_destination_ffl", "is", "set"]]
+	if frappe.db.has_column("Sales Invoice", "ffl_pickup_in_store"):
+		fields.append("ffl_pickup_in_store")
+		arms.append(["Sales Invoice", "ffl_pickup_in_store", "=", 1])
+	# One query, the arms OR-ed; the database de-duplicates an invoice that
+	# is both an FFL shipment and a pickup (it cannot be, but cheaply).
+	base = {"name": ("in", list(si_item_parents)), "update_stock": 0, **pending_si_base_filter()}
+	antique = is_antique_item(item_code)
+	if antique:
+		# Any deferred counter order (manual_order._is_counter_order), shipped to a door or collected.
+		fields += ["creation", "ffl_destination_ffl"]
+		arms.append(["Sales Invoice", "pos_profile", "is", "set"])
+	orders = frappe.get_all("Sales Invoice", fields=fields, or_filters=arms, order_by="creation asc", filters=base)
+	if not orders or not (antique or is_regulated_firearm_item(item_code)):
+		return {}
+	rows = frappe.get_all("Sales Invoice Item",
+		fields=["parent", "serial_no", "serial_and_batch_bundle", "sales_order"],
+		filters={"parent": ("in", [o.name for o in orders]), "item_code": item_code})
+	sold: dict[str, list[str]] = {}
+	for row, serials in zip(rows, serials_for_lines(rows)):
+		sold.setdefault(row.parent, []).extend(serials)
+	if antique:
+		from_order = {r.parent for r in rows if r.sales_order}
+		orders = [o for o in orders if o.ffl_destination_ffl or o.name in from_order]
+		left = _left_stock({serial for serials in sold.values() for serial in serials})
+		disposed = {o.name: {s for s in sold.get(o.name, ()) if s in left and left[s] > o.creation} for o in orders}
+	else:
+		disposed = _disposed_by_order(orders)
+	# Newest order last: it wins a serial two orders name.
+	return {serial: o.name for o in orders for serial in sold.get(o.name, ())
+		if serial not in disposed.get(o.name, ())}
+
+
 def counter_holds(item_code: str) -> dict:
 	"""Counter-hold registry for one Item's in-stock serials — UNGATED.
 
@@ -123,52 +238,12 @@ def counter_holds(item_code: str) -> dict:
 	    {serial: {source, ref, kind, tooltip, url}} — only held serials appear.
 	"""
 	out: dict[str, dict] = {}
-	# Scope to Sales Invoices that actually carry this gun, so we don't get_doc the
-	# whole open dealer-transfer backlog on every Item-form open. The item_code
-	# filter on the line table mirrors api/item_admin.py's scoped lookup.
-	si_item_parents = set(frappe.get_all(
-		"Sales Invoice Item",
-		filters={"item_code": item_code, "docstatus": 1},
-		pluck="parent"))
-	# Same base filter as manual_order.list_pending_dispositions
-	# (channel_invoice.pending_si_base_filter): it drops the kinds of SI whose fulfilment does NOT live on the SI
-	# itself, so si_pending_firearm_serials can never see their guns disposed
-	# and would flag them "pending" for good — a web order's revenue SI (its
-	# disposition is booked BEFORE the SI exists, fulfillment.dispose_web_order,
-	# and links the Woo Online Order; the in-stock hold is the web side's
-	# Serial No.woo_reserved / reserved_web_serials), an outbound-consignment
-	# settlement SI (disposition on the Consignment Out line), a consolidated
-	# POS invoice (the POS Invoice carried the sale), and a return.
-	# GunBroker is the same shape of thing and joins the list the same way: its
-	# dispositions link the GunBroker Order, so a shipped GunBroker gun would
-	# read as "still on an open counter order" for ever and never be sellable
-	# again. The exclusions are column-guarded — see channel_invoice.
-	from ffl_core.compliance.channel_invoice import pending_si_base_filter
-
-	# An FFL shipment, OR a counter pickup whose gun was ordered to the store
-	# and hung on the line at receive (api/counter_pickup) — that gun is the
-	# customer's from the moment it arrives, until its 4473 ticket submits.
-	# Column-guarded: the app code is live before `bench migrate` adds it.
-	arms = [["Sales Invoice", "ffl_destination_ffl", "is", "set"]]
-	if frappe.db.has_column("Sales Invoice", "ffl_pickup_in_store"):
-		arms.append(["Sales Invoice", "ffl_pickup_in_store", "=", 1])
-	pending_sis: list[str] = []
-	if si_item_parents:
-		base = {"name": ("in", list(si_item_parents)), **pending_si_base_filter()}
-		# One query, the arms OR-ed; the database de-duplicates an invoice that
-		# is both an FFL shipment and a pickup (it cannot be, but cheaply).
-		pending_sis = frappe.get_all("Sales Invoice", filters=base, or_filters=arms,
-			pluck="name", order_by="creation asc")
-	for name in pending_sis:
-		si = frappe.get_doc("Sales Invoice", name)
-		for d in si_pending_firearm_serials(si):
-			if d["item_code"] != item_code:
-				continue
-			out[d["serial"]] = {
-				"source": "sales_invoice", "ref": name, "kind": "sales_invoice",
-				"tooltip": _("On Sales Invoice {0}").format(name),
-				"url": f"/app/sales-invoice/{name}",
-			}
+	for serial, name in counter_order_serials(item_code).items():
+		out[serial] = {
+			"source": "sales_invoice", "ref": name, "kind": "sales_invoice",
+			"tooltip": _("On Sales Invoice {0}").format(name),
+			"url": f"/app/sales-invoice/{name}",
+		}
 	# A gun put by for a counter pre-order (ffl_core.preorder): the customer's from arrival until
 	# the hand-over ticket submits. Ahead of the draft register holds: the hand-over ticket carrying
 	# it is that same order's.
@@ -195,8 +270,16 @@ def counter_holds(item_code: str) -> dict:
 	# truth for a gun someone is actively ringing up.
 	# Extensions' holds (hooks gunshop_counter_holds, docs/extensions/hooks.md):
 	# same shape, merged AFTER the core sources so a serial the counter already
-	# holds keeps the counter's reason. A provider that fails is logged and
-	# contributes nothing — it cannot name serials, so it cannot block them.
+	# holds keeps the counter's reason.
+	for serial, hold in _extension_holds(item_code).items():
+		out.setdefault(serial, hold)
+	return out
+
+
+def _extension_holds(item_code: str) -> dict:
+	"""{serial: hold} from the gunshop_counter_holds providers. One that fails is logged and
+	contributes nothing — it cannot name serials, so it cannot block them."""
+	out: dict[str, dict] = {}
 	for hook in frappe.get_hooks("gunshop_counter_holds"):
 		try:
 			rows = frappe.get_attr(hook)(item_code) or []
@@ -207,6 +290,30 @@ def counter_holds(item_code: str) -> dict:
 			if r.get("serial"):
 				out.setdefault(r["serial"], {k: r.get(k, "") for k in ("source", "ref", "kind", "tooltip", "url")})
 	return out
+
+
+def counter_holds_of(item_codes) -> dict[str, dict]:
+	"""{item_code: its counter_holds}, for a list that may be the whole stock. One query per source
+	finds the items with a document that could hold a gun, and only those are read one by one.
+	# lazy: an extension's provider is still asked item by item; upgrade path: a list in its signature."""
+	from ffl_core.compliance.channel_invoice import pending_si_base_filter
+	from ffl_core.preorder import _open_lines
+
+	codes = list(dict.fromkeys(item_codes))
+	if not codes:
+		return {}
+	orders = [["Sales Invoice", field, *(want if isinstance(want, (list, tuple)) else ("=", want))]
+		for field, want in pending_si_base_filter().items()]
+	held = {r.item_code for r in frappe.get_all("Sales Invoice", fields=["items.item_code as item_code"],
+		filters=[*orders, ["Sales Invoice Item", "item_code", "in", codes]], distinct=True, order_by=None)}
+	held.update(frappe.get_all("POS Invoice Item", filters={"item_code": ("in", codes), "docstatus": 0},
+		pluck="item_code"))
+	held.update(line.item_code for line in _open_lines() if line.serial)
+	if frappe.db.table_exists("CRM Deal Hold"):
+		held.update(frappe.get_all("CRM Deal Hold", filters={"item_code": ("in", codes), "status": "Active"},
+			pluck="item_code"))
+	held = {str(code).casefold() for code in held}   # the database ignores case, a set does not
+	return {code: counter_holds(code) if str(code).casefold() in held else _extension_holds(code) for code in codes}
 
 
 @frappe.whitelist()
@@ -443,8 +550,8 @@ def channel_hold_reason(serial_no: str, held: dict) -> str:
 			serial_no, channel)
 
 
-def channel_reserved_serials(item_code: str) -> dict[str, dict]:
-	"""Every channel-reserved serial of one Item, in one query per channel.
+def channel_reserved_serials(item_code: str | list[str]) -> dict[str, dict]:
+	"""Every channel-reserved serial of one Item, or of a list of them, in one query per channel.
 
 	The set form of :func:`channel_reservation` for callers that already hold (or
 	are about to build) a list of an Item's serials — the POS serial pickers and
@@ -452,7 +559,7 @@ def channel_reserved_serials(item_code: str) -> dict[str, dict]:
 	`get_value` at a time is a query per gun on a page that opens constantly.
 
 	Args:
-	    item_code: Item whose serials to check.
+	    item_code: Item whose serials to check, or several.
 
 	Returns:
 	    ``{serial: {"channel": …, "ref": …, "field": …}}`` — only reserved serials
@@ -465,7 +572,7 @@ def channel_reserved_serials(item_code: str) -> dict[str, dict]:
 	for flag_field, ref_field, channel in _channel_fields_present():
 		for row in frappe.get_all(
 				"Serial No",
-				filters={"item_code": item_code, flag_field: 1},
+				filters={"item_code": ("in", item_code) if isinstance(item_code, list) else item_code, flag_field: 1},
 				fields=["name", ref_field]):
 			out.setdefault(row["name"], {
 				"channel": channel,
@@ -487,6 +594,16 @@ def _from_channel_invoice(doc) -> bool:
 		any(frappe.db.get_value("Sales Invoice", name, fields) or ()) for name in invoices)
 
 
+def _serials_by_item(doc) -> dict[str, list[str]]:
+	"""{item_code: the serials on this document's lines}."""
+	rows = doc.get("items") or []
+	out: dict[str, list[str]] = {}
+	for row, serials in zip(rows, serials_for_lines(rows)):
+		if row.get("item_code") and serials:
+			out.setdefault(row.item_code, []).extend(serials)
+	return out
+
+
 def refuse_channel_reserved_serials(doc, method=None) -> None:
 	"""POS Invoice / Sales Invoice / Delivery Note validate: a gun a sales channel holds (a web order,
 	a GunBroker order, an auction with bids) is not sold on any other document. The counter's
@@ -498,17 +615,12 @@ def refuse_channel_reserved_serials(doc, method=None) -> None:
 	from frappe.utils import escape_html
 
 	from ffl_core.compliance.channel_invoice import is_channel_mirrored_invoice
-	from ffl_core.serials import serials_for_lines
 
 	if doc.get("is_return") or doc.get("is_consolidated") or is_channel_mirrored_invoice(doc):
 		return
 	if frappe.flags.in_import or frappe.flags.in_patch or frappe.flags.in_migrate:
 		return
-	rows = doc.get("items") or []
-	selling: dict[str, list[str]] = {}
-	for row, serials in zip(rows, serials_for_lines(rows)):
-		if row.get("item_code") and serials:
-			selling.setdefault(row.item_code, []).extend(serials)
+	selling = _serials_by_item(doc)
 	if not selling or _from_channel_invoice(doc):
 		return
 	# lazy: a hold committed between this read and the sale's commit is not seen (the gate takes no
@@ -520,6 +632,42 @@ def refuse_channel_reserved_serials(doc, method=None) -> None:
 			if serial in held:
 				frappe.throw(escape_html(channel_hold_reason(serial, held[serial])),
 					title=_("Reserved by another order"))
+
+
+def refuse_counter_order_serials(doc, method=None) -> None:
+	"""POS Invoice / Sales Invoice validate: a gun sold on an open counter order goes out on that
+	order only — disposed from Pending Order, or handed over on the pickup ticket that names it
+	(``ffl_counter_order``). Returns, merges and the channels' own invoices pass. No manager override:
+	the gun is another customer's until their order is cancelled or edited."""
+	from frappe.utils import escape_html
+
+	from ffl_core.compliance.channel_invoice import is_channel_mirrored_invoice
+
+	if doc.get("is_return") or doc.get("is_consolidated") or is_channel_mirrored_invoice(doc):
+		return
+	if frappe.flags.in_import or frappe.flags.in_patch or frappe.flags.in_migrate:
+		return
+	selling = _serials_by_item(doc)
+	own = {doc.get("name"), doc.get("ffl_counter_order")}
+	for item_code in sorted(selling):
+		sold = counter_order_serials(item_code)
+		for serial in selling[item_code]:
+			if sold.get(serial) and sold[serial] not in own:
+				frappe.throw(_("Serial {0} is sold on order {1}. Pick a different gun, or cancel that order "
+					"first.").format(escape_html(serial), sold[serial]), title=_("Already sold"))
+	if doc.get("docstatus") == 1 and selling:
+		claim_serials([s for serials in selling.values() for s in serials])
+
+
+def claim_serials(serials: list[str]) -> None:
+	"""One gun, two registers, the same moment: every sale writes the gun's row as it submits, so
+	the second waits for the first and is then refused (MariaDB 1020: the row changed since it began)."""
+	try:
+		frappe.db.sql("UPDATE `tabSerial No` SET modified = %s WHERE name IN %s",
+			(frappe.utils.now(), tuple(sorted(serials))))
+	except (frappe.QueryDeadlockError, frappe.QueryTimeoutError):
+		frappe.throw(_("Serial {0} was updated a moment ago by another sale or a website sync. Check the gun, then "
+			"try again.").format(", ".join(sorted(serials))), title=_("Try again"))
 
 
 def shelf_state_columns() -> list[str]:

@@ -11,6 +11,7 @@ the Desk form shows those read-only).
   ``mobile_no``. Otherwise the fields take the Contact's values.
 - Contact on_update (:func:`contact_changed`): an edit on the Contact itself reaches the customers it
   is the primary Contact of.
+- :func:`fill_from` gives a merged customer's contact to the record that is kept.
 - :func:`backfill` fills the fields once for customers made before them (setup, every migrate).
 """
 from __future__ import annotations
@@ -64,9 +65,32 @@ def _make_primary(contact: str, email: str | None, phone: str | None) -> None:
 
 def contact_changed(doc, method=None) -> None:
 	"""Contact on_update: its customers' copies follow it."""
-	frappe.db.set_value("Customer", {"customer_primary_contact": doc.name},
-		{"email_id": doc.email_id or "", "mobile_no": doc.mobile_no or "",
-		"ffl_email": doc.email_id or "", "ffl_phone": doc.mobile_no or ""}, update_modified=False)
+	# Read, then update by name: customer_primary_contact has no index, so an UPDATE filtered by it
+	# locks every customer until this transaction ends.
+	names = frappe.get_all("Customer", filters={"customer_primary_contact": doc.name}, pluck="name")
+	if names:
+		frappe.db.set_value("Customer", {"name": ("in", names)},
+			{"email_id": doc.email_id or "", "mobile_no": doc.mobile_no or "",
+			"ffl_email": doc.email_id or "", "ffl_phone": doc.mobile_no or ""}, update_modified=False)
+
+
+def fill_from(src, target: str) -> None:
+	"""A merge: the kept record takes the merged one's gender, primary address and primary contact where it has
+	none, or the email or phone its own contact lacks. After the rename, once they are the target's."""
+	kept = frappe.db.get_value("Customer", target, ["gender", "customer_primary_address", "customer_primary_contact",
+		"email_id", "mobile_no"], as_dict=True)
+	take = []
+	if not kept.gender:
+		take.append("gender")
+	if not kept.customer_primary_address:
+		take += ["customer_primary_address", "primary_address"]
+	if not (kept.customer_primary_contact or kept.email_id or kept.mobile_no):
+		take += ["customer_primary_contact", "first_name", "last_name", *(f for pair in _PAIRS for f in pair)]
+	# Not a save: ERPNext's would need the merging manager to have rights on Contact and Address.
+	frappe.db.set_value("Customer", target, {f: src.get(f) for f in take if src.get(f)})
+	missing = {f: src.get(f) for _field, f in _PAIRS if not kept.get(f)}
+	if kept.customer_primary_contact and any(missing.values()):
+		_make_primary(kept.customer_primary_contact, missing.get("email_id"), missing.get("mobile_no"))
 
 
 def backfill() -> None:

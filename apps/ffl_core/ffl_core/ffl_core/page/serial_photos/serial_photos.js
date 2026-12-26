@@ -98,7 +98,16 @@ frappe.pages['serial-photos'].on_page_load = function (wrapper) {
 		if (files.length) add($(this).data('serial'), files);
 	});
 
-	// Arriving from an Item form's "Upload by serial…" button.
-	const routed = frappe.route_options && frappe.route_options.item_code;
-	if (routed) { frappe.route_options = null; item.set_value(routed); } else { load(); }
+	// An Item form's "Upload by serial…" button names the Item. The page stays loaded, so this is
+	// read on every visit; the state is set first, a control's own change comes later.
+	wrapper.on_page_show = () => {
+		const routed = (frappe.route_options || {}).item_code;
+		if (!routed) return;
+		frappe.route_options = null;
+		Object.assign(state, { item: routed, search: '' });
+		search.set_value('');
+		item.set_value(routed);
+		load();
+	};
+	load();
 };

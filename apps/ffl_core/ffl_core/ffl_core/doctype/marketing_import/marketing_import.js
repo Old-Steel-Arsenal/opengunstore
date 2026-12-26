@@ -11,7 +11,7 @@
 		'Yes, on another list': 'another list',
 	};
 	var SHOWN = 20;   // preview rows on the page; the download has them all
-	var CHUNK = 500;  // addresses per status read
+	var CHUNK = 500;  // rows per call, when their statuses are read and when they are imported
 	var esc = function (value) { return frappe.utils.escape_html(String(value == null ? '' : value)); };
 
 	// ── reading the file ────────────────────────────────────────────────────────────────────────────────
@@ -65,8 +65,9 @@
 		var chunks = [];
 		for (var i = 0; i < emails.length; i += CHUNK) chunks.push(emails.slice(i, i + CHUNK));
 		return Promise.all(chunks.map(function (chunk) {
-			return frappe.db.get_list('Marketing Contact', {
-				filters: { name: ['in', chunk] }, fields: ['name', 'status'], limit: chunk.length,
+			// A POST: frappe.db.get_list puts the addresses in the URL, which the server refuses past about 100.
+			return frappe.xcall('frappe.desk.reportview.get_list', {
+				doctype: 'Marketing Contact', filters: { name: ['in', chunk] }, fields: ['name', 'status'], limit: chunk.length,
 			});
 		})).then(function (parts) {
 			var out = {};
@@ -197,25 +198,45 @@
 			draw(frm);
 		}, function (error) {
 			frappe.dom.unfreeze();
-			if (error && error.message) frappe.msgprint(esc(error.message));
+			if (!error) frappe.msgprint(__('The list was not checked. Click Preview again.'));
+			else if (error.message) frappe.msgprint(esc(error.message));
 		});
 	}
 
+	// CHUNK rows a call, one after another: a call has to end before the web server's timeout.
 	function run(frm) {
 		var p = frm.mkt_preview;
-		frappe.call({ method: IMPORT, args: args(frm, p.rows, false), freeze: true, freeze_message: __('Importing...') })
-			.then(function (r) {
-				var done = (r.message.created || 0) + (r.message.existing || 0);
-				frm.mkt_preview = null;
-				// The list has done its work: it is not kept on the form.
-				return frappe.call({ method: 'ffl_core.ffl_core.doctype.marketing_import.marketing_import.forget_file' })
-					.then(function () { return done; }, function () { return done; });
-			}).then(function (done) {
-				if (done === undefined) return;
+		var seen = {};
+		var rows = p.rows.filter(function (row) {   // an address in two parts would count twice
+			var email = normal(row.email);
+			if (email && seen[email]) return false;
+			seen[email] = true;
+			return true;
+		});
+		var done = 0;
+		var next = function (from) {
+			if (from >= rows.length) return null;
+			return frappe.call({ method: IMPORT, args: args(frm, rows.slice(from, from + CHUNK), false) }).then(function (r) {
+				done += (r.message.created || 0) + (r.message.existing || 0);
+				return next(from + CHUNK);
+			});
+		};
+		frappe.dom.freeze(__('Importing...'));
+		next(0).then(function () {
+			frappe.dom.unfreeze();
+			frm.mkt_preview = null;
+			// The list has done its work: it is not kept on the form.
+			var leave = function () {
 				frappe.set_route('List', 'Marketing Contact').then(function () {
 					frappe.show_alert({ message: __('{0} imported', [format_number(done, null, 0)]), indicator: 'green' });
 				});
-			});
+			};
+			frappe.call({ method: 'ffl_core.ffl_core.doctype.marketing_import.marketing_import.forget_file' }).then(leave, leave);
+		}, function () {
+			frappe.dom.unfreeze();
+			frappe.msgprint(__('{0} of {1} imported. Import again to add the rest.',
+				[format_number(done, null, 0), format_number(p.report.created + p.report.existing, null, 0)]));
+		});
 	}
 
 	function draw(frm) {

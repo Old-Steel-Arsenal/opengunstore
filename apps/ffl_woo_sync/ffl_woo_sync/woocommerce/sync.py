@@ -6,7 +6,6 @@ Public surface
   Item is a variable product (with all its variations), a variant Item one
   variation under it (``mapping.variant_kind``)
 * :func:`push_serial`    — create or update a per-serial WC product
-* :func:`push_all_serials` — push every Active Serial No for an item
 * :func:`push_stock`     — lightweight: update stock_quantity only
 * :func:`delist_item`    — set item WC product to ``status=draft`` + qty 0
 * :func:`delist_serial`  — set serial WC product to ``status=draft`` + qty 0
@@ -14,8 +13,6 @@ Public surface
   (``publish`` + qty 0 + ``_osa_sold_*`` meta) instead of drafting it to a 404
 * :func:`route_serial_exit` — archive-or-delist decision for a serial leaving
   the shelf; the single source of truth every caller must ask
-* :func:`relist_item`    — re-publish a delisted item (full push)
-* :func:`relist_serial`  — re-publish a delisted serial (full push)
 
 All public functions accept an optional ``client`` argument so callers (tests,
 ``client_api.py``) can inject a pre-built :class:`.WooCommerceClient` and avoid
@@ -28,7 +25,7 @@ Each push function calls :meth:`.WooCommerceClient.get_attribute_ids` once
 (``GET /wc/v3/products/attributes → {slug: id}``) and threads the result into
 the mapping layer so pushed products link to the real ``pa_caliber`` /
 ``pa_condition`` global WooCommerce taxonomies.  Callers that process *many*
-records in a loop (e.g. :func:`push_all_serials`, ``reconcile_now``) should
+records in a loop (``client_api.push_all_serials``, ``reconcile_now``) should
 pre-fetch and pass ``attr_ids=`` directly to avoid an extra HTTP round-trip per
 record.
 
@@ -36,7 +33,8 @@ Retry policy
 ------------
 Each WooCommerce HTTP call is wrapped in :func:`_push_with_retry`: up to
 ``_retries`` additional attempts (default **2**, so up to 3 total) with
-exponential back-off on **transient** errors (network failure or HTTP 5xx).
+exponential back-off on **transient** errors (HTTP 5xx; for an update, a timeout or
+a dropped connection too, see :func:`_update`).
 4xx errors (bad payload, auth failure) fail immediately — retrying a
 deterministic rejection wastes operator time.  On permanent failure
 ``woo_sync_error`` is written to the Frappe record and the exception
@@ -72,6 +70,7 @@ from ffl_woo_sync.woocommerce.client import (
     SITES,
     WooCommerceClient,
     WooCommerceError,
+    _conflict_resource_id,
     store_entry,
 )
 from ffl_woo_sync.woocommerce import mapping
@@ -153,6 +152,10 @@ CHANNEL_RESERVED = "channel_reserved"
 # re-checked against the built payload, not assumed.
 CONSIGNED_OUT = "consigned_out"
 
+# The Item is switched off (``Item.disabled``): off the store until it is switched on
+# again. Not a human delist, so no ``delisted`` mark: enabling the Item republishes it.
+DISABLED_ITEM = "disabled"
+
 # A tagged gun whose key is too long for the channel to keep (ffl_core.serials.listing_block_reason).
 TAGGED_SERIAL = "tagged_serial"
 
@@ -217,6 +220,13 @@ def is_sold_state(status: object, sold_archived: object = 0) -> bool:
     if (status or "") in SOLD_STATUS:
         return True
     return bool(int(sold_archived or 0)) and (status or "") != ACTIVE_STATUS
+
+
+def sells_as_one_product(item, site: str = RETAIL_SITE) -> bool:
+    """True when a Uniform Pricing gun model has its own product on the store: a gun's own
+    page for sale beside it would sell that gun twice. *item*: a fetched Item row."""
+    return bool(_is_firearm_row(item) and item.get("uniform_sell_price")
+        and item.get(_f(site, "product_id")) and item.get(_f(site, "listed")))
 
 
 def is_relisted_state(status: object, sold_archived: object = 0) -> bool:
@@ -523,7 +533,9 @@ def _verify_shipping_class(result: dict, slug: str, item_code: str) -> None:
         )
 
 
-_DEAD_IMAGE = re.compile(r"Error getting remote image (\S+?)\.?\s+Error", re.I)
+# The second group is set when the reason given means the file is gone for good.
+_DEAD_IMAGE = re.compile(
+    r"Error getting remote image (\S+?)\.?\s+Error(?::\s*(Not Found|Gone|404|410)\b)?", re.I)
 # A sideload refusal that does NOT say which image — "Invalid image: File is
 # empty." (a CDN serving a 0-byte file), a disallowed file type, a failed move.
 # Same error code as the named case; only probing can tell which src is bad.
@@ -534,19 +546,27 @@ _DEAD_IMAGE_TRIES = 3
 _PROBE_MAX_IMAGES = 12
 
 
-def _without_dead_images(item_code: str, payload: dict, send) -> dict:
-    """``send()``, and when WooCommerce refuses the product over an image, drop
-    the bad image(s) from the payload and from the Item, then send again.
+def _without_dead_images(item_code: str, payload: dict, send, *, update: bool = False,
+        skipped: list | None = None) -> dict:
+    """``send()``, and when WooCommerce refuses the product over an image, take
+    the image(s) out of the payload and send again. Only an image known to be dead
+    is dropped from the Item as well.
 
-    - The error names the URL (``Error getting remote image <url>``: a CDN that
-      dropped a gallery variant after we recorded it) — drop that one; a few
-      times, since more than one image can be dead.
+    - The error names the URL (``Error getting remote image <url>``). ``Not Found``
+      / ``Gone`` (a CDN that dropped a gallery variant after we recorded it), or a
+      probe that finds it dead: drop that one; a few times, since more than one
+      image can be dead. Any other reason (a timeout, a 403, a 503) can be the
+      store's bad minute: the photo sits out this push only and goes on ``skipped``.
+      An *update* then sends no photos at all, because a shorter list would delete
+      the missing one from the live product; so does the last try.
     - The error names none (``Invalid image: File is empty``) — probe the
       payload's images once (``ffl_core.utils.probe_image_url``) and drop the
       ones known bad; retry once. Images the probe cannot judge are kept.
 
     Any other error, a named URL the payload does not carry, or an unnamed
     refusal no probe can pin on an image is raised as it was."""
+    from ffl_core.utils import probe_image_url
+
     probed = False
     for attempt in range(_DEAD_IMAGE_TRIES + 1):
         try:
@@ -559,18 +579,37 @@ def _without_dead_images(item_code: str, payload: dict, send) -> dict:
             srcs = [i.get("src") for i in [*(payload.get("images") or []), payload.get("image") or {}]
                     if i.get("src")]
             match = _DEAD_IMAGE.search(text)
+            named = {match.group(1).replace("\\/", "/")} & set(srcs) if match else set()
             if match:
-                bad = {match.group(1).replace("\\/", "/")} & set(srcs)
+                bad = named if match.group(2) else {u for u in named if probe_image_url(u) is False}
             elif not probed and _UNNAMED_BAD_IMAGE.search(text):
                 probed = True
-                from ffl_core.utils import probe_image_url
                 bad = {u for u in srcs[:_PROBE_MAX_IMAGES] if probe_image_url(u) is False}
             else:
                 bad = set()
-            if not bad:
+            if bad:
+                _drop_images(item_code, payload, bad)
+            elif named:
+                _leave_out_images(payload, set(srcs) if update or attempt == _DEAD_IMAGE_TRIES - 1
+                                  else named)
+                if skipped is not None:
+                    skipped.extend(named)
+            else:
                 raise
-            _drop_images(item_code, payload, bad)
     raise AssertionError("unreachable")
+
+
+def _leave_out_images(payload: dict, urls: set[str]) -> None:
+    """Take the images with these srcs out of the payload, in place."""
+    kept = [i for i in (payload.get("images") or []) if i.get("src") not in urls]
+    if kept:
+        payload["images"] = kept
+    else:
+        # An empty list on an UPDATE deletes every image the product already
+        # has on the store; no key leaves them alone (and a create gets none).
+        payload.pop("images", None)
+    if (payload.get("image") or {}).get("src") in urls:
+        payload.pop("image")  # a variation's one image: no key keeps the store's
 
 
 def _drop_images(item_code: str, payload: dict, bad: set[str]) -> None:
@@ -583,15 +622,7 @@ def _drop_images(item_code: str, payload: dict, bad: set[str]) -> None:
     not a bad gallery row: only the upgrade is withdrawn."""
     from ffl_core.images import ordered_gallery_paths
 
-    kept = [i for i in (payload.get("images") or []) if i.get("src") not in bad]
-    if kept:
-        payload["images"] = kept
-    else:
-        # An empty list on an UPDATE deletes every image the product already
-        # has on the store; no key leaves them alone (and a create gets none).
-        payload.pop("images", None)
-    if (payload.get("image") or {}).get("src") in bad:
-        payload.pop("image")  # a variation's one image: no key keeps the store's
+    _leave_out_images(payload, bad)
     for std, resolved in list(mapping._HIGHRES_CACHE.items()):
         if resolved in bad and resolved != std:
             mapping._HIGHRES_CACHE[std] = std
@@ -609,28 +640,30 @@ def _drop_images(item_code: str, payload: dict, bad: set[str]) -> None:
     frappe.logger("woo.sync").info(f"{item_code}: dropped bad image(s) {sorted(bad)}")
 
 
-def _push_with_retry(fn, *, retries: int = 2) -> dict:
+def _push_with_retry(fn, *, retries: int = 2, resend: bool = False) -> dict:
     """Call ``fn()`` (a zero-arg callable that makes ONE WC HTTP call) with
     bounded exponential back-off retry on transient failures.
 
-    - **Transient** (retried): network error (``status_code=None``) or HTTP 5xx.
+    - **Transient** (retried): an answer that is not JSON (``status_code=None``) or HTTP 5xx.
+    - **Unanswered** (a timeout, a dropped connection): retried only with ``resend``. The
+      store may have done the work, so only a call that is safe to send twice asks for it.
     - **Deterministic** (fail-fast): HTTP 4xx — bad payload / auth / not-found.
       Retrying a 4xx just keeps the operator waiting for a predictable failure.
 
     Mirrors the ``ffl_integrations.fastbound.tasks`` retry contract.
     """
-    last_exc: WooCommerceError | None = None
     for attempt in range(retries + 1):
         try:
             return fn()
-        except WooCommerceError as exc:
-            transient = exc.status_code is None or exc.status_code >= 500
-            if transient and attempt < retries:
-                time.sleep(2 ** attempt)
-                continue
-            last_exc = exc
-            break
-    raise last_exc  # type: ignore[misc]
+        except (WooCommerceError, requests.RequestException) as exc:
+            if isinstance(exc, WooCommerceError):
+                transient = exc.status_code is None or exc.status_code >= 500
+            else:
+                transient = resend
+            if not transient or attempt == retries:
+                raise
+            time.sleep(2 ** attempt)
+    raise AssertionError("unreachable")
 
 
 # ---------------------------------------------------------------------------
@@ -688,6 +721,10 @@ def mark_woo_delisted(doctype: str, name: str, *, site: str) -> None:
     }
     if doctype == "Item":
         writeback[_f(site, "listed")] = 0
+    elif frappe.db.get_value(doctype, name, _f(site, "delisted")):
+        return  # taken down since the sweep listed it, and marked by whoever did
+    else:
+        writeback[_f(site, "channel_delisted")] = 0  # a person's: no machine undoes it
     frappe.db.set_value(doctype, name, writeback)
 
 
@@ -730,13 +767,20 @@ def effective_item_price(item_code: str) -> float:
     return mapping.web_price_for_item(item_code)
 
 
-def _update(wc: WooCommerceClient, woo_id, payload: dict, parent: str = "") -> dict:
+def _update(wc: WooCommerceClient, woo_id, payload: dict, parent: str = "", *,
+        retries: int = 2) -> dict:
     """PUT a product — or, with *parent*, the variation *woo_id* of that variable
-    product. Every Item-level write goes through here (or :func:`_create`), so a
-    variant's variation id is never sent to ``products/{id}``."""
-    if parent:
-        return wc.update_variation(parent, woo_id, payload)
-    return wc.update_product(woo_id, payload)
+    product. Every update of one product goes through here (a create through
+    :func:`_create`), so a variant's variation id is never sent to ``products/{id}``.
+
+    An unanswered update is sent again, unless it offers stock (sold meanwhile, the goods
+    would go back on sale) or carries photos (the store would download them a second time)."""
+    def put():
+        if parent:
+            return wc.update_variation(parent, woo_id, payload)
+        return wc.update_product(woo_id, payload)
+    return _push_with_retry(put, retries=retries, resend=not (
+        int(payload.get("stock_quantity") or 0) > 0 or payload.get("images") or payload.get("image")))
 
 
 def _create(wc: WooCommerceClient, payload: dict, parent: str = "") -> dict:
@@ -744,6 +788,69 @@ def _create(wc: WooCommerceClient, payload: dict, parent: str = "") -> dict:
     if parent:
         return wc.create_variation(parent, payload)
     return wc.create_product(payload)
+
+
+def _create_or_adopt(wc: WooCommerceClient, doctype: str, name: str, payload: dict, *,
+        parent: str = "", site: str, retries: int) -> dict:
+    """:func:`_create`, or the product (with *parent*, the variation) the store already
+    holds under this SKU: a create that outlives the request timeout, as one with many
+    photos can, is still finished and published by WooCommerce.
+
+    An unanswered create is never sent again (the first may still be running); the next
+    push finds it by the SKU the store then refuses. A product found is linked and
+    committed first, then gets the POS-owned fields only (and photos when it has none):
+    somebody may have written the page by hand. One linked to another record is not taken."""
+    for attempt in range(retries + 1):
+        try:
+            return _create(wc, payload, parent)
+        except (WooCommerceError, requests.RequestException) as exc:
+            status = getattr(exc, "status_code", None)
+            taken = status == 400 and "product_invalid_sku" in str(exc)
+            if status is not None and status < 500 and not taken:
+                raise
+            last = taken or isinstance(exc, requests.RequestException) or attempt == retries
+            if not last:
+                time.sleep(2 ** attempt)
+            found = _on_store(wc, payload, parent, _conflict_resource_id(exc) if taken else None)
+            if found and any(frappe.db.exists(dt, {
+                    _f(site, "product_id"): str(found["id"]), "name": ["!=", name]})
+                    for dt in ("Item", "Serial No")):
+                raise
+            if found:
+                break
+            if last:
+                raise
+    woo_id = str(found["id"])
+    link = {_f(site, "product_id"): woo_id}
+    if doctype == "Item":
+        link[_f(site, "listed")] = 1
+    safe_commit()
+    frappe.db.set_value(doctype, name, link)
+    safe_commit()
+    photos = {k: payload[k] for k in ("images", "image") if payload.get(k) and not found.get(k)}
+    return _update(wc, woo_id, {**_pos_owned_payload(payload, serial=doctype == "Serial No"),
+        **photos}, parent, retries=retries)
+
+
+def _on_store(wc: WooCommerceClient, payload: dict, parent: str, woo_id: int | None) -> dict | None:
+    """The store's product (with *parent*, its variation) under exactly this payload's SKU
+    and of its type, read back by *woo_id* or by SKU; None when there is none or the store
+    does not answer."""
+    sku = payload.get("sku")
+    if not sku:
+        return None
+    try:
+        if woo_id:
+            rows = [wc.get_variation(parent, woo_id) if parent else wc.get_product(woo_id)]
+        else:
+            rows = wc.find_by_sku(sku, parent)
+    except (WooCommerceError, requests.RequestException):
+        return None
+    for row in rows if isinstance(rows, list) else []:
+        if isinstance(row, dict) and row.get("sku") == sku and (
+                parent or row.get("type") == payload.get("type")):
+            return row
+    return None
 
 
 def _item_target(item_code: str, site: str) -> tuple[str, str, str]:
@@ -762,10 +869,7 @@ def _force_draft(wc: WooCommerceClient, woo_id: str, *, _retries: int = 2,
     """Take a product off sale without deleting it — same shape as
     :func:`delist_serial`, so an un-sellable product always lands in one
     recognisable state."""
-    _push_with_retry(
-        lambda: _update(wc, woo_id, dict(OFF_SALE_PAYLOAD), parent),
-        retries=_retries,
-    )
+    _update(wc, woo_id, dict(OFF_SALE_PAYLOAD), parent, retries=_retries)
 
 
 def _refuse_unpriced(
@@ -971,12 +1075,13 @@ def push_item(
         re-raised so the caller can surface it.
 
     Raises :class:`ValueError` for per-serial firearms (no item-level WC
-    product; callers should use :func:`push_all_serials` instead).
+    product; ``client_api.push_all_serials`` pushes its guns).
 
     WooCommerce HTTP calls are retried up to ``_retries`` times on transient
     failures (5xx / network); 4xx errors fail immediately.
 
-    Two guards run before any HTTP, mirroring :func:`push_serial`:
+    A disabled Item is refused (:data:`DISABLED_ITEM`) and its product, if still on
+    sale, taken down. Two more guards run before any HTTP, mirroring :func:`push_serial`:
 
     * ``{site}_delisted`` set → refuse unless ``_relist``.  A product
       a human pulled off the shop stays off until a human puts it back.
@@ -1039,9 +1144,15 @@ def push_item(
     # skip dict, silently breaking the routing and stamping a misleading
     # "no sell price" error on every per-serial firearm SKU.
     meta = frappe.db.get_value(
-        "Item", item_code, ["is_firearm", "item_group", "uniform_sell_price"], as_dict=True
+        "Item", item_code, ["is_firearm", "item_group", "uniform_sell_price", "disabled",
+                            _f(site, "listed")], as_dict=True
     ) or frappe._dict()
     is_per_serial_firearm = _is_firearm_row(meta) and not meta.get("uniform_sell_price")
+
+    if meta.get("disabled") and not is_per_serial_firearm:
+        if meta.get(_f(site, "listed")):
+            delist_item(item_code, client=client, _retries=_retries, site=site)
+        return {"skipped": DISABLED_ITEM, "item_code": item_code, "site": site}
 
     # A template carries no price: its variations do (each one guarded here).
     if (kind != mapping.TEMPLATE and not is_per_serial_firearm
@@ -1106,21 +1217,24 @@ def push_item(
             payload = _pos_owned_payload(payload)
         elif kind != mapping.VARIANT:  # a variation has no categories of its own
             _apply_category(wc, payload, item_code, site)
+        skipped_photos: list[str] = []
         if woo_id:
-            result = _without_dead_images(item_code, payload, lambda: _push_with_retry(
-                lambda: _update(wc, woo_id, payload, parent), retries=_retries
-            ))
+            result = _without_dead_images(item_code, payload,
+                lambda: _update(wc, woo_id, payload, parent, retries=_retries),
+                update=True, skipped=skipped_photos)
         else:
-            result = _without_dead_images(item_code, payload, lambda: _push_with_retry(
-                lambda: _create(wc, payload, parent), retries=_retries
-            ))
+            result = _without_dead_images(item_code, payload, lambda: _create_or_adopt(
+                wc, "Item", item_code, payload, parent=parent, site=site, retries=_retries),
+                skipped=skipped_photos)
             woo_id = str(result["id"])
         _verify_shipping_class(result, shipping_class, item_code)
         writeback = {
             _f(site, "product_id"): woo_id,
             _f(site, "listed"): 1,
             _f(site, "synced_at"): _now(),
-            _f(site, "sync_error"): "",
+            _f(site, "sync_error"): (
+                f"WooCommerce could not download {', '.join(skipped_photos)}. Send this Item to "
+                "WooCommerce again to update its photos." if skipped_photos else ""),
         }
         if _relist:
             # ONLY here — the same rule the serial guard learned the hard way in
@@ -1155,6 +1269,11 @@ def push_item(
         safe_commit()
         frappe.db.set_value("Item", item_code, _f(site, "sync_error"), str(exc))
         raise
+    # A model that now sells as one product: its guns' own pages come down.
+    if (_is_firearm_row(meta) and meta.get("uniform_sell_price") and not meta.get(_f(site, "listed"))
+            and mapping.listed_guns(item_code)):
+        frappe.enqueue("ffl_woo_sync.woocommerce.tasks.push_guns_task", queue="long",
+                       enqueue_after_commit=True, item_code=item_code)
     # Outside the try: the parent landed and its write-back stands; a variation
     # that fails is that variant's error (its own sync_error), not the template's.
     if kind == mapping.TEMPLATE and not lean:
@@ -1173,8 +1292,8 @@ def _refresh_parent_preorder(wc: WooCommerceClient, template: str, parent: str, 
     can turn the parent's Pre-order notice on or off. Best effort: the variation
     already landed, and reconcile Pass 1 heals a parent whose meta drifted."""
     try:
-        _push_with_retry(lambda: wc.update_product(parent, {"meta_data": mapping._meta_data(
-            mapping.template_preorder_meta(template))}), retries=_retries)
+        _update(wc, parent, {"meta_data": mapping._meta_data(
+            mapping.template_preorder_meta(template))}, retries=_retries)
     except Exception as exc:
         frappe.logger("woo.sync").warning(
             f"pre-order meta of {template!r} (product {parent}) not refreshed: {exc}")
@@ -1229,7 +1348,7 @@ def push_new_variations(template: str, *, client: WooCommerceClient | None = Non
     wc = _client(client, site)
     attr_ids = wc.get_attribute_ids()
     attributes = mapping.template_to_product_payload(template, attr_ids=attr_ids, site=site)["attributes"]
-    _push_with_retry(lambda: wc.update_product(parent, {"attributes": attributes}), retries=_retries)
+    _update(wc, parent, {"attributes": attributes}, retries=_retries)
     out: dict[str, str] = {}
     errors: dict[str, dict] = {}
     for code in new:
@@ -1338,12 +1457,12 @@ def push_serial(
     # create is refused.  Not gated on `_relist`: a uniform Item never had a
     # per-serial product to relist, so the operator button is refused too (which is
     # why the UI also HIDES that button — belt and suspenders).  Checked BEFORE
-    # the client is built so a refusal costs no HTTP and no config read; the Item
-    # lookup runs ONLY on the create path (blank product_id), so ordinary updates
-    # pay a single extra read.
+    # the client is built so a refusal costs no HTTP and no config read.
     _pid_field = _f(site, "product_id")
     _sn = frappe.db.get_value(
-        "Serial No", serial_no, [_pid_field, "item_code", "consigned_out", "warehouse"],
+        "Serial No", serial_no,
+        [_pid_field, "item_code", "consigned_out", "warehouse", _f(site, "delisted"),
+         _f(site, "channel_delisted")],
         as_dict=True,
     ) or {}
     # Out on consignment — see CONSIGNED_OUT. Down-only: a machine update of an
@@ -1352,13 +1471,13 @@ def push_serial(
         consigned_out=_sn.get("consigned_out"), warehouse=_sn.get("warehouse"))
     if _consigned and not (pos_fields_only and _sn.get(_pid_field)):
         return {"skipped": CONSIGNED_OUT, "serial_no": serial_no, "site": site}
-    if not _sn.get(_pid_field):
-        _item = frappe.db.get_value(
-            "Item", _sn.get("item_code"),
-            ["is_firearm", "item_group", "uniform_sell_price"], as_dict=True,
-        ) if _sn.get("item_code") else None
-        if _item and _is_firearm_row(_item) and bool(_item.get("uniform_sell_price")):
-            return {"skipped": UNIFORM_ITEM, "serial_no": serial_no, "site": site}
+    _item = (frappe.db.get_value(
+        "Item", _sn.get("item_code"),
+        ["is_firearm", "item_group", "uniform_sell_price", "disabled", _pid_field, _f(site, "listed")],
+        as_dict=True,
+    ) if _sn.get("item_code") else None) or {}
+    if not _sn.get(_pid_field) and _is_firearm_row(_item) and _item.get("uniform_sell_price"):
+        return {"skipped": UNIFORM_ITEM, "serial_no": serial_no, "site": site}
 
     # A gun the owner pulled off the web stays off until a HUMAN puts it back.
     # ``{site}_delisted`` has always carried that meaning, but only the EXIT
@@ -1369,6 +1488,11 @@ def push_serial(
     # Fail closed: refuse by default, and make the callers that genuinely mean
     # "relist" say so.  Checked BEFORE the client is built so a refused push
     # costs no HTTP and no config read.
+    #
+    # A machine's relist (a gun returned, a hold released) undoes a machine's delist
+    # only: without its mark, a person hid the page.
+    if pos_fields_only and not _sn.get(_f(site, "channel_delisted")):
+        _relist = False
     if not _relist and frappe.db.get_value("Serial No", serial_no, _f(site, "delisted")):
         return {"skipped": "delisted", "serial_no": serial_no, "site": site}
 
@@ -1398,6 +1522,14 @@ def push_serial(
         # Machine update vs create — same rule as push_item: only an existing
         # product carries Woo-owned content to protect.
         lean = pos_fields_only and bool(woo_id)
+        # A gun of a switched-off model: only its page's own update, which the payload
+        # keeps at stock 0. Nothing new goes up, and a sold gun keeps its SOLD page.
+        if _item.get("disabled") and not lean and not is_sold_state(
+                state.get("status"), state.get(_f(site, "sold_archived"))):
+            return {"skipped": DISABLED_ITEM, "serial_no": serial_no, "site": site}
+        if sells_as_one_product(_item, site) and int(payload.get("stock_quantity") or 0) > 0:
+            delist_serial(serial_no, client=wc, _retries=_retries, site=site)
+            return {"skipped": UNIFORM_ITEM, "serial_no": serial_no, "site": site}
         if lean:
             payload = _pos_owned_payload(payload, serial=True)
         else:
@@ -1429,13 +1561,10 @@ def push_serial(
             return {"skipped": CONSIGNED_OUT, "serial_no": serial_no, "site": site,
                     "detail": "payload would publish or restock a consigned-out gun"}
         if woo_id:
-            result = _push_with_retry(
-                lambda: wc.update_product(woo_id, payload), retries=_retries
-            )
+            result = _update(wc, woo_id, payload, retries=_retries)
         else:
-            result = _push_with_retry(
-                lambda: wc.create_product(payload), retries=_retries
-            )
+            result = _create_or_adopt(wc, "Serial No", serial_no, payload, site=site,
+                                      retries=_retries)
             woo_id = str(result["id"])
         writeback = {
             _f(site, "product_id"): woo_id,
@@ -1462,34 +1591,6 @@ def push_serial(
         safe_commit()
         frappe.db.set_value("Serial No", serial_no, _f(site, "sync_error"), str(exc)[:1000])
         raise
-
-
-def push_all_serials(
-    item_code: str,
-    *,
-    client: WooCommerceClient | None = None,
-    attr_ids: dict[str, int] | None = None,
-    _retries: int = 2,
-    site: str = "retail",
-) -> list[dict]:
-    """Push every Active Serial No for ``item_code``.
-
-    Uses a shared pre-built client and pre-fetched attribute IDs to minimise
-    HTTP round-trips.  Returns the list of WC API responses (one per serial).
-    Per-serial errors are re-raised immediately (caller decides how to handle).
-    """
-    wc = _client(client, site)
-    if attr_ids is None:
-        attr_ids = wc.get_attribute_ids()
-    serials = frappe.get_all(
-        "Serial No",
-        filters={"item_code": item_code, "status": "Active"},
-        pluck="name",
-    )
-    results = []
-    for sn in serials:
-        results.append(push_serial(sn, client=wc, attr_ids=attr_ids, _retries=_retries, site=site))
-    return results
 
 
 def push_stock(
@@ -1523,9 +1624,7 @@ def push_stock(
     # (mapping.stock_payload).
     payload = mapping.stock_payload(item_code, variation=kind == mapping.VARIANT)
     try:
-        result = _push_with_retry(
-            lambda: _update(wc, woo_id, payload, parent), retries=_retries
-        )
+        result = _update(wc, woo_id, payload, parent, retries=_retries)
         if kind == mapping.VARIANT and "meta_data" in payload:  # pre-order touched it
             _refresh_parent_preorder(wc, template, parent, _retries=_retries)
     except WooCommerceError as exc:
@@ -1699,8 +1798,8 @@ def delist_item(
     (a machine take-down through ``distributor.distributor_listing_push``). If
     that raised the sentinel, the same pipeline listing the product again would
     enqueue ``push_item_task`` → ``push_item`` with no ``_relist`` → refused, and
-    the take-down would silently become one-way.  Serials have no equivalent trap: their automated
-    return path (``sync_serial_listing_task``) already passes ``_relist=True``.
+    the take-down would silently become one-way.  Serials have no equivalent trap: a machine's
+    delist of a gun carries its own mark (``{site}_channel_delisted``), which its return undoes.
     """
     wc = _client(client, site)
     woo_id = frappe.db.get_value("Item", item_code, _f(site, "product_id")) or ""
@@ -1713,10 +1812,7 @@ def delist_item(
         raise ValueError(
             f"Item {item_code!r} is a variant of {template!r}, which has no "
             f"{_f(site, 'product_id')} — nothing to delist.")
-    result = _push_with_retry(
-        lambda: _update(wc, woo_id, dict(OFF_SALE_PAYLOAD), parent),
-        retries=_retries,
-    )
+    result = _update(wc, woo_id, dict(OFF_SALE_PAYLOAD), parent, retries=_retries)
     writeback = {
         _f(site, "listed"): 0,
         _f(site, "synced_at"): _now(),
@@ -1738,7 +1834,9 @@ def delist_serial(
     """Set the serial WC product to ``status=draft`` and ``stock_quantity=0``.
 
     Write-back on success:
-        ``{site}_synced_at``, ``{site}_delisted=1``
+        ``{site}_synced_at``, ``{site}_delisted=1``; and ``{site}_channel_delisted=1``
+        when the page was not hidden already — a machine hid it, so the gun's return
+        puts it back (:func:`push_serial`). The form's own button clears that mark.
 
     Raises :class:`ValueError` if the site product_id field is blank.
     """
@@ -1748,14 +1846,15 @@ def delist_serial(
         raise ValueError(
             f"Serial No {serial_no!r} has no {_f(site, 'product_id')} — nothing to delist."
         )
-    result = _push_with_retry(
-        lambda: wc.update_product(woo_id, dict(OFF_SALE_PAYLOAD)),
-        retries=_retries,
-    )
-    frappe.db.set_value("Serial No", serial_no, {
+    hidden = frappe.db.get_value("Serial No", serial_no, _f(site, "delisted"))
+    result = _update(wc, woo_id, dict(OFF_SALE_PAYLOAD), retries=_retries)
+    writeback = {
         _f(site, "synced_at"): _now(),
         _f(site, "delisted"): 1,  # sentinel: Pass 3 skips this serial on subsequent reconciles
-    })
+    }
+    if not hidden:
+        writeback[_f(site, "channel_delisted")] = 1
+    frappe.db.set_value("Serial No", serial_no, writeback)
     return result
 
 
@@ -1807,58 +1906,15 @@ def archive_serial_sold(
     meta = {"_osa_sold_at": _today()}
     if sold_price is not None:
         meta["_osa_sold_price"] = f"{float(sold_price):.2f}"
-    result = _push_with_retry(
-        lambda: wc.update_product(woo_id, {
-            "status": "publish",
-            "stock_quantity": 0,
-            "meta_data": mapping._meta_data(meta),
-        }),
-        retries=_retries,
-    )
+    result = _update(wc, woo_id, {
+        "status": "publish",
+        "stock_quantity": 0,
+        "meta_data": mapping._meta_data(meta),
+    }, retries=_retries)
     frappe.db.set_value("Serial No", serial_no, {
         _f(site, "synced_at"): _now(),
         _f(site, "sold_archived"): 1,  # sentinel: reconcile's archive arm skips it hereafter
         _f(site, "delisted"): 0,
+        _f(site, "channel_delisted"): 0,
     })
     return result
-
-
-# ---------------------------------------------------------------------------
-# Relist (re-publish after a delist)
-# ---------------------------------------------------------------------------
-
-def relist_item(
-    item_code: str,
-    *,
-    client: WooCommerceClient | None = None,
-    attr_ids: dict[str, int] | None = None,
-    _retries: int = 2,
-    site: str = "retail",
-) -> dict:
-    """Re-publish a delisted item by doing a full :func:`push_item`.
-
-    This refreshes all fields (name, price, stock, images, attributes) in
-    addition to setting ``status=publish``, which is the desired behaviour after
-    an inventory or pricing change.
-    Asking to relist IS the deliberate human act the hidden-product guard waits
-    for, so this overrides it (the item-level twin of :func:`relist_serial`).
-    """
-    return push_item(item_code, client=client, attr_ids=attr_ids, _retries=_retries,
-                     site=site, _relist=True)
-
-
-def relist_serial(
-    serial_no: str,
-    *,
-    client: WooCommerceClient | None = None,
-    attr_ids: dict[str, int] | None = None,
-    _retries: int = 2,
-    site: str = "retail",
-) -> dict:
-    """Re-publish a delisted serial by doing a full :func:`push_serial`.
-
-    This is one of the four callers allowed to override the hidden-serial guard
-    (see :func:`push_serial`): asking to relist IS the deliberate act the guard
-    waits for."""
-    return push_serial(serial_no, client=client, attr_ids=attr_ids,
-                       _retries=_retries, site=site, _relist=True)

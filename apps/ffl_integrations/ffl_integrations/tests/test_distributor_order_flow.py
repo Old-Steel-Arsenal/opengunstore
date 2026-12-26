@@ -42,6 +42,7 @@ class TestOrderStateMachine(unittest.TestCase):
 			("Partially Shipped", "Complete"),
 			("Placed", "Error"),
 			("Error", "Queued"),
+			("Error", "Placed"),   # the house has it after all (api.record_placed_order)
 			("Placed", "Cancelled"),
 		]:
 			self.assertTrue(order_state.can_transition(a, b), f"{a}->{b} should be legal")
@@ -230,6 +231,50 @@ class TestPollApply(unittest.TestCase):
 		self.assertEqual(res["status"], "Complete")
 
 
+	# One line billed on two invoices: 12 shipped, then 8 more two days later.
+	FIRST_PARCEL = {"PartNum": "A", "Invoiced": 12, "InvoiceQty": "12,", "Invoices": "INV-1,",
+		"DateShipped": "20260916,", "TrackingNum": "1Z1,"}
+
+	def _fold(self, line, row):
+		return tasks.compute_do_updates([line], normalize_order_status({"Items": [row]}))
+
+	def test_a_line_stays_open_until_all_the_house_took_has_shipped(self):
+		line = _do_line("A", wish_qty=20, ack_qty=20)
+		first = self._fold(line, self.FIRST_PARCEL)
+		self.assertEqual((first["status"], first["lines"]["A"]["line_status"]),
+			("Partially Shipped", "Acked"))
+		self.assertEqual(tasks.short_shipped_lines([{**line, **first["lines"]["A"]}]), [])
+
+		second = self._fold({**line, **first["lines"]["A"]}, dict(self.FIRST_PARCEL, Invoiced=20,
+			InvoiceQty="12,8,", Invoices="INV-1,INV-2,", DateShipped="20260916,20260918,",
+			TrackingNum="1Z1,1Z2,"))
+		self.assertEqual((second["status"], second["lines"]["A"]["line_status"]),
+			("Complete", "Shipped"))
+		self.assertEqual(second["lines"]["A"]["tracking_numbers"], "1Z1,1Z2")
+
+	def test_a_line_the_house_took_in_part_ships_at_what_it_took(self):
+		res = self._fold(_do_line("A", wish_qty=20, ack_qty=12), self.FIRST_PARCEL)
+		self.assertEqual((res["status"], res["lines"]["A"]["line_status"]), ("Complete", "Shipped"))
+
+	def test_with_no_acknowledgement_on_file_the_ordered_quantity_decides(self):
+		# Adopted from check-order after a timeout: that answer has no AckQty.
+		res = self._fold(_do_line("A", wish_qty=20), self.FIRST_PARCEL)
+		self.assertEqual((res["status"], res["lines"]["A"]["line_status"]),
+			("Partially Shipped", "Acked"))
+
+	def test_a_killed_remainder_settles_the_line(self):
+		res = self._fold(_do_line("A", wish_qty=20, ack_qty=20),
+			dict(self.FIRST_PARCEL, ItemStatus="Killed"))
+		self.assertEqual((res["status"], res["lines"]["A"]["invoiced_qty"]), ("Complete", 12))
+
+	def test_an_invoice_still_waiting_for_its_parcel_is_not_counted(self):
+		res = self._fold(_do_line("A", wish_qty=20, ack_qty=20), dict(self.FIRST_PARCEL,
+			Invoiced=20, InvoiceQty="12,8,", Invoices="INV-1,INV-2,",
+			DateShipped="20260916,Pending,", TrackingNum="1Z1,Pending,"))
+		self.assertEqual(res["lines"]["A"]["invoiced_qty"], 12)
+		self.assertEqual(res["status"], "Partially Shipped")
+
+
 class TestPollSchedule(unittest.TestCase):
 	"""Per-order backoff must progress 30m→1h→2h→2h across successive polls.
 	Exercises the poll_order scheduling WIRING (compute-before-overwrite), which the
@@ -405,6 +450,77 @@ class TestPlaceOrderIdempotent(unittest.TestCase):
 		with self.assertRaises(RSRConfigError):
 			RSRProvider()._place(do, self._mock_client(calls, order_email=""))
 		self.assertEqual(calls, [], "nothing may reach the wire")
+
+
+class TestPlaceAgainAtRSR(unittest.TestCase):
+	"""An order that failed once may still have landed (place-order and the check-order
+	after it both timed out): it is looked up by PONum before it is sent again."""
+
+	def _client(self, found):
+		class Client:
+			config = types.SimpleNamespace(order_email="orders@example.com")
+			sent = []
+
+			def find_existing_order(self, po_num, account):
+				if isinstance(found, Exception):
+					raise found
+				return found
+
+			def place_order_idempotent(self, po_num, payload, account):
+				self.sent.append(po_num)
+				return {"PONum": po_num, "WebRef": "W-NEW", "Items": []}
+		return Client()
+
+	def _place(self, found, error="read timeout"):
+		client = self._client(found)
+		client.sent.clear()
+		do = _FakeDO("DO-2607-0009", lines=[_FakeLine(sku="A", wish_qty=2)], error=error)
+		return RSRProvider()._place(do, client), client.sent
+
+	def test_an_order_rsr_has_is_adopted_not_sent(self):
+		result, sent = self._place({"PONum": "DO-2607-0009", "WebRef": "W-7", "Items": [
+			{"PartNum": "A", "Invoiced": 0, "Cost": "$5.00"}]})
+		self.assertEqual((result["web_ref"], sent), ("W-7", []))
+		self.assertEqual(result["ack_lines"][0]["unit_cost"], 5.0)
+
+	def test_an_order_rsr_does_not_have_is_sent(self):
+		result, sent = self._place(None)
+		self.assertEqual((result["web_ref"], sent), ("W-NEW", ["DO-2607-0009"]))
+
+	def test_a_first_attempt_is_not_looked_up(self):
+		_result, sent = self._place(AssertionError("no lookup on a first attempt"), error=None)
+		self.assertEqual(sent, ["DO-2607-0009"])
+
+	def test_a_failed_lookup_sends_nothing(self):
+		client = self._client(RuntimeError("RSR down"))
+		client.sent.clear()
+		do = _FakeDO("DO-2607-0009", lines=[_FakeLine(sku="A", wish_qty=2)], error="timeout")
+		with self.assertRaises(RuntimeError):
+			RSRProvider()._place(do, client)
+		self.assertEqual(client.sent, [])
+
+	def test_someone_elses_order_under_our_number_is_refused(self):
+		from ffl_integrations.rsr.api_client import RSRError
+
+		with self.assertRaises(RSRError) as caught:
+			self._place({"PONum": "DO-2607-0009", "Items": [{"PartNum": "ZZZ"}]})
+		self.assertIn("ZZZ", str(caught.exception))
+		self.assertNotIn("create it again", str(caught.exception))   # RSR may ship this one too
+
+	def test_an_order_rsr_merged_with_another_of_ours_is_adopted(self):
+		"""check-combined-order lists the goods of both orders."""
+		result, sent = self._place({"CombinedOrders": "DO-2607-0009,DO-2607-0010", "WebRef": "W-7",
+			"Items": [{"PartNum": "A"}, {"PartNum": "B"}]})
+		self.assertEqual((result["web_ref"], sent), ("W-7", []))
+
+	def test_an_order_that_shares_only_some_of_our_goods_is_refused(self):
+		from ffl_integrations.rsr.api_client import RSRError
+
+		client = self._client({"PONum": "DO-2607-0009", "Items": [{"PartNum": "A"}, {"PartNum": "ZZZ"}]})
+		do = _FakeDO("DO-2607-0009", lines=[_FakeLine(sku="A", wish_qty=2), _FakeLine(sku="B", wish_qty=1)],
+			error="read timeout")
+		with self.assertRaises(RSRError):
+			RSRProvider()._place(do, client)
 
 
 class TestNormalizeResponses(unittest.TestCase):

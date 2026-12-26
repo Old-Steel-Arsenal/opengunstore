@@ -210,6 +210,42 @@ class MergeTickets(Pending4473Fixtures, FrappeTestCase):
 		kept = frappe.get_doc("POS Invoice", a)
 		self.assertEqual(sum(flt(p.amount) for p in kept.payments if p.mode_of_payment == "Cash"), 600)
 
+	def _default_row(self, name: str, amount: float = 0, ref: str = "") -> float:
+		"""The default payment row as the register saves it: *amount* typed on it, else the pre-fill of the total."""
+		doc = frappe.get_doc("POS Invoice", name)
+		total = flt(doc.rounded_total) or flt(doc.grand_total)
+		row = next(p for p in doc.payments if p.default)
+		row.amount, row.reference_no = amount or total, ref
+		doc.outstanding_amount = total - row.amount
+		doc.save(ignore_permissions=True)
+		return row.amount
+
+	def test_the_kept_tickets_prefill_of_its_old_total_goes(self):
+		a, b = self._gun("MRG-Q1"), self._gun("MRG-Q2")
+		self._default_row(a)
+		self._default_row(b)
+		merge_tickets([a, b])
+		kept = frappe.get_doc("POS Invoice", a)
+		self.assertEqual((flt(kept.paid_amount), [p.amount for p in kept.payments if p.amount]), (0, []))
+		self.assertAlmostEqual(flt(kept.outstanding_amount), flt(kept.rounded_total) or flt(kept.grand_total), places=2)
+		# The picker lists the buyer's oldest 30 tickets, and this class's tests share one buyer.
+		frappe.delete_doc("POS Invoice", a, ignore_permissions=True)
+
+	def test_an_amount_on_the_default_row_that_is_no_prefill_stays(self):
+		for i, (typed, stamps) in enumerate((
+				({"amount": 200}, {}),
+				({"ref": "APPROVAL-1"}, {}),
+				({}, {"ffl_cash_taken_at": frappe.utils.now_datetime()}),
+				({}, {"ffl_payment_held": 1}))):
+			a, b = self._gun(f"MRG-Q{3 + 2 * i}"), self._gun(f"MRG-Q{4 + 2 * i}")
+			self._default_row(b)
+			amount = self._default_row(a, **typed)
+			if stamps:
+				self._stamp(a, **stamps)
+			merge_tickets([a, b])
+			self.assertEqual(flt(frappe.db.get_value("POS Invoice", a, "paid_amount")), amount, (typed, stamps))
+			frappe.delete_doc("POS Invoice", a, ignore_permissions=True)
+
 	def test_an_unstamped_payment_with_a_reference_is_money(self):
 		a, b = self._gun("MRG-R1"), self._gun("MRG-R2")
 		self._clear_tender(a, b)
@@ -253,6 +289,16 @@ class MergeTickets(Pending4473Fixtures, FrappeTestCase):
 		merge_tickets([a, b])
 		self.assertEqual(frappe.db.get_value("POS Invoice", a, ["form_4473_status", "fastbound_url"]),
 			("Pending", "https://example.test/Form4473s"))
+
+	def test_a_pending_4473_keeps_the_day_it_was_started(self):
+		from ffl_core.api.pending_4473 import overdue_pending_4473
+		a, b = self._gun("MRG-F5"), self._gun("MRG-F6")
+		self._clear_tender(a, b)
+		self._stamp(b, form_4473_status="Pending", ffl_4473_started_at=add_days(nowdate(), -15))
+		merge_tickets([a, b])
+		self.assertIn(a, [r["pos_invoice"] for r in overdue_pending_4473()])
+		# The picker lists the buyer's oldest 30 tickets, and this class's tests share one buyer.
+		frappe.delete_doc("POS Invoice", a, ignore_permissions=True)
 
 	def test_two_started_4473s_refuse(self):
 		a, b = self._gun("MRG-F3"), self._gun("MRG-F4")

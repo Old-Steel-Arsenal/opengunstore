@@ -13,8 +13,10 @@ import frappe
 from frappe import _
 from frappe.utils import flt
 
+from ffl_core.api.pending_4473 import stamp_4473_start
 from ffl_core.utils import commit, split_serials
 from ffl_core.compliance.disposition_lock import book_disposition_once
+from ffl_core.compliance.firearm import refuse_another_buyers_4473
 from ffl_core.compliance.mode import paper_4473_mode
 from ffl_core.ffl_core.doctype.form_4473_log.form_4473_log import record_4473
 from ffl_core.roles import COUNTER_4473_ROLES
@@ -175,6 +177,8 @@ def start_4473_for_pos_invoice(
 		"form_4473_status": "Pending",
 		"nics_status": "N/A",
 	}, update_modified=False)
+	if doc.get("form_4473_status") != "Pending" or not doc.get("ffl_4473_started_at"):
+		stamp_4473_start(invoice_name, frappe.utils.now_datetime())   # not on a second click
 
 	commit()
 	frappe.publish_realtime(
@@ -287,6 +291,7 @@ def _book_hand_asserted_4473(invoice_name: str, *, reason: str, note_prefix: str
 	if missing:
 		frappe.throw(_("Enter a serial on every firearm row before {0} (row {1}).").format(
 			verb, ", ".join(missing)))
+	refuse_another_buyers_4473(doc, [s for row in firearm_rows for s in split_serials(row.serial_no)])
 
 	user = frappe.session.user
 	now = frappe.utils.now_datetime()
@@ -461,7 +466,8 @@ def start_transfer_for_pos_invoice(
 	    The 4473 kickoff result from start_4473_for_pos_invoice.
 
 	Permissions:
-	    POS 4473 roles (_check_perm).
+	    POS 4473 roles (_check_perm). Another customer's gun needs a manager
+	    (compliance.firearm.refuse_another_customers_gun, on save).
 	"""
 	_check_perm()
 

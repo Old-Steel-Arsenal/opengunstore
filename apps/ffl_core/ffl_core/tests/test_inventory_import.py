@@ -210,6 +210,23 @@ class InventoryImportTest(FrappeTestCase):
 		self.assertIn("boom", result["rows"][1]["message"])
 		self.assertEqual(result["summary"]["value"], 5.0)
 
+	def test_a_long_batch_that_cannot_post_says_so(self):
+		"""ERPNext's submit() only queues a reconciliation of more than 100 rows, so its failure would never be reported."""
+		row, = imp.run(self.plan(_csv(f"{self.upc(1)},Long {self.seed},,,Magazine,1,5,")),
+			warehouse=self.warehouse, posting_date=frappe.utils.nowdate())["rows"]
+		planned = []
+		for n in range(101):
+			item = frappe.copy_doc(frappe.get_doc("Item", row["item_code"]))
+			item.update({"name": f"{row['item_code']}-{n}", "item_code": f"{row['item_code']}-{n}"})
+			item.db_insert()
+			planned.append({**row, "outcome": imp.MATCHED, "item_code": item.name})
+		result = imp.run([dict(r) for r in planned], warehouse=self.warehouse, posting_date="2019-06-01")
+		self.assertEqual({r["outcome"] for r in result["rows"]}, {"error"})
+		self.assertIn("Fiscal Year", result["rows"][0]["message"])
+		result = imp.run(planned, warehouse=self.warehouse, posting_date=frappe.utils.nowdate())
+		self.assertEqual({r["outcome"] for r in result["rows"]}, {"matched"})
+		self.assertEqual(frappe.db.count("Stock Ledger Entry", {"voucher_no": result["reconciliations"][0]}), 101)
+
 	def test_windows_1252_csv_is_read(self):
 		from ffl_core.ffl_core.doctype.inventory_import.inventory_import import _decode
 		self.assertEqual(_decode("Leupold\u00ae 3\u20139\u00d740".encode("cp1252")), "Leupold\u00ae 3\u20139\u00d740")

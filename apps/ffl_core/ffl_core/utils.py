@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import random
+import re
 import string
 from contextlib import contextmanager
 
@@ -75,6 +76,27 @@ def commit() -> None:
 	if frappe.flags.in_test:
 		return
 	frappe.db.commit()
+
+
+# Tries for work that loses a database row to another writer.
+_ROW_RACE_ATTEMPTS = 3
+
+
+def retry_row_race(step) -> None:
+	"""Run *step*, which commits its own work. One that loses a row to another writer (a save at the
+	register, a job, a second webhook) is run again from a full rollback, which gives it a fresh snapshot;
+	a lock wait is tried once more only, since each can take most of a minute. The last failure is raised.
+	For the outermost call of a request or job: the rollback drops whatever the caller has not committed."""
+	attempt = 1
+	while True:
+		try:
+			step()
+			return
+		except (frappe.QueryDeadlockError, frappe.QueryTimeoutError, frappe.TimestampMismatchError) as exc:
+			if attempt >= (2 if isinstance(exc, frappe.QueryTimeoutError) else _ROW_RACE_ATTEMPTS):
+				raise
+			frappe.db.rollback()
+			attempt += 1
 
 
 def single_flag(doctype: str, fieldname: str, *, default: int = 0) -> bool:
@@ -253,6 +275,15 @@ def set_file_privacy(
 	if original_field and file_doc.attached_to_field != original_field:
 		file_doc.db_set("attached_to_field", original_field, update_modified=False)
 	return file_doc.file_url
+
+
+def is_another_records_file(file_url: str) -> bool:
+	"""Whether the private file at *file_url* was uploaded to a record that is not an Item or a gun (a customer's ID
+	scan, a mail attachment): it is never made public as a product photo. The first File row decides, because
+	attaching a file to a second record adds a row for the same URL."""
+	first = frappe.get_all("File", filters={"file_url": file_url, "is_private": 1}, pluck="attached_to_doctype",
+		order_by="creation asc", limit=1)
+	return bool(first and first[0] and first[0] not in ("Item", "Serial No"))
 
 
 @contextmanager
@@ -485,3 +516,24 @@ def html_to_plain_text(html: str | None) -> str:
 		if line or (cleaned and cleaned[-1]):
 			cleaned.append(line)
 	return "\n".join(cleaned).strip()
+
+
+# Known tags only: a clerk's "<not a tag>" or "barrel < 16" is text.
+_MARKUP_RE = re.compile(
+	r"</?(?:p|div|span|br|b|strong|i|em|u|ul|ol|li|h[1-6]|table|tr|td|a|img|hr|blockquote)\b[^>]*>",
+	re.IGNORECASE)
+
+
+def serial_description_html(serial_description: str | None, item_description: str | None) -> str:
+	"""One gun's sales text as HTML: its own, else its Item's (already HTML).
+
+	Text a person typed on the gun is plain, so it is escaped and its lines kept.
+	Text with tags is HTML and passes through sanitized: ERPNext copies the Item's
+	HTML onto every serial it receives.
+	"""
+	text = (serial_description or "").strip()
+	if not text:
+		return item_description or ""
+	if _MARKUP_RE.search(text):
+		return frappe.utils.sanitize_html(text, always_sanitize=True)
+	return "<br>\n".join(frappe.utils.escape_html(line) for line in text.splitlines())

@@ -309,7 +309,7 @@ class DeferredTradeInStaysQuiet(CounterStorageFixtures):
 		res = firearm_intake.create_intake({"serial": sn, "source_type": "Individual", "source_name": "Jane",
 			"source_id_type": "Driver License", "source_id_number": "D1", "manufacturer": "Smith & Wesson",
 			"model_name": "Model 19", "caliber": ".357 Magnum", "firearm_type": "Revolver",
-			"acquisition_cost": 350, "condition_grade": "Excellent", "storage_location": a}, defer_booking=True)
+			"acquisition_cost": 350, "condition_grade": "Excellent", "storage_location": a})
 		storage.assign_serial(self.gun(), a)
 		frappe.local.message_log = []
 		out = firearm_intake.complete_intake(res["acquisition"])

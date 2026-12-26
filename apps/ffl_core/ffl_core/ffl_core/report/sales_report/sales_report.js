@@ -1106,7 +1106,6 @@ if (typeof frappe !== "undefined") {
 				const inner = r.muted
 					? `<span class="text-muted">${r.text}</span>`
 					: frappe.utils.escape_html(r.text);
-				if (data.double_sale && !data.is_total) inner += sr_double_sale_mark();
 				return data.is_total ? `<b>${inner}</b>` : inner;
 			}
 			// Serial (truncate + title) — Order view ONLY; the product views' own

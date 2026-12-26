@@ -15,7 +15,7 @@
 // does not complete a sale whose total just changed: a submit is never repriced on the server. It
 // always asks, whatever boot says, so a benefit added after the page loaded is still caught.
 //
-// The pure half (rowFix, plan, changeMessage) is Node-tested.
+// The pure half (rowFix, plan, changeMessage, cartKey) is Node-tested.
 (function (root, factory) {
 	var api = factory();
 	if (typeof module === 'object' && module.exports) module.exports = api;
@@ -67,7 +67,14 @@
 		return 'The total changed: member prices were updated. Collect the new total, then press Complete Order again.';
 	}
 
-	return { rowFix: rowFix, plan: plan, changeMessage: changeMessage };
+	// What an answer was asked about: it holds only while the lines still read so.
+	function cartKey(items) {
+		return JSON.stringify((items || []).map(function (r) {
+			return [r.name, text(r.uom), num(r.qty), num(r.rate), num(r.price_list_rate), num(r.discount_percentage), num(r.discount_amount)];
+		}));
+	}
+
+	return { rowFix: rowFix, plan: plan, changeMessage: changeMessage, cartKey: cartKey };
 });
 
 (function fflMemberPricesWire() {
@@ -104,18 +111,26 @@
 		return p;
 	}
 
-	async function run(frm) {
+	async function run(frm, again) {
 		if (!eligible(frm)) return { changed: false, failed: false };
 		var dt = frm.doctype;
+		var about = ffl.memberPrices.cartKey(frm.doc.items);
 		var ticket = (asked[dt] = (asked[dt] || 0) + 1);
 		var out;
 		try {
-			out = await frappe.xcall(METHOD, { doc: frm.doc });
+			// frappe.call, not xcall: Complete Order waits for this, and xcall never answers a refused or timed out call.
+			out = (await frappe.call({ method: METHOD, args: { doc: frm.doc } })).message;
 		} catch (e) {
 			return { changed: false, failed: true };   // the save prices it anyway
 		}
 		if (ticket !== asked[dt]) return latest[dt];   // a newer look was asked for: its answer counts
 		if (!out || !eligible(frm)) return { changed: false, failed: !out };
+		if (ffl.memberPrices.cartKey(frm.doc.items) !== about) {
+			// The clerk typed a price meanwhile: never write over it. Ask once more now, then when they pause.
+			if (!again) return run(frm, true);
+			schedule(frm);
+			return { changed: false, failed: true };
+		}
 		var fixes = ffl.memberPrices.plan(frm.doc.items, out.rows);
 		var pos = window.cur_pos;
 		for (var i = 0; i < fixes.length; i++) {

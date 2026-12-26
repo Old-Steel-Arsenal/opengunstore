@@ -208,7 +208,7 @@ class TestSearchRemote(_ConfiguredBase):
 
 class TestSearchMerge(_ConfiguredBase):
 	LOCAL_FFL = "1-99-888-01-XX-12345"  # placeholder-code twin of remote 8L row
-	# Rows other suites (test_atf_loader) may have left on a shared dev site —
+	# Rows earlier runs may have left on a shared dev site —
 	# same licences under other spellings would pollute the LIKE results.
 	STRAY_FFLS = (
 		"1-99-888-01-XX-12345", "1-99-888-01-8L-12345",

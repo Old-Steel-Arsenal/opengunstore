@@ -30,6 +30,7 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 
 from ffl_core.tests.narrow_stubs import answer_only, doctype_is
+from ffl_woo_sync.tests.fake_store import StoreCase
 from ffl_woo_sync.woocommerce import mapping, sync
 
 _FAKE_NOW = "2026-07-18 09:30:00"
@@ -1276,3 +1277,62 @@ class TestReconcileArmsCoverConsumed(Pass3ArmsHelpers):
         self.assertFalse(_matches(web_sold, delist_call.kwargs.get("filters"),
                                   delist_call.kwargs.get("or_filters")),
                          "and must NOT be drafted by the delist arm")
+
+
+class TestAFailedExitIsRetriedWithinMinutes(StoreCase):
+    """The gun's own job gives up after a few seconds; reconcile runs daily by default, or
+    never. ``retire_departed_guns`` finishes what an outage left on sale."""
+
+    def setUp(self):
+        super().setUp()
+        frappe.db.set_single_value("WooCommerce Settings", {"auto_sync_enabled": 1,
+            "reconcile_frequency": "Disabled"})
+        self.requests = []
+        self.down = False
+
+        def on_request(method, path, params, body):
+            self.requests.append((method, path))
+            return (503, {"message": "maintenance"}) if self.down else None
+        self.store.on_request = on_request
+
+    def _gun(self, name, **fields):
+        serial = self.make_gun(self.make_item(name, "Rifle"), name)
+        pid = self.list_gun(serial)
+        frappe.db.set_value("Serial No", serial, fields)
+        return serial, pid
+
+    def test_guns_sold_or_gone_during_an_outage_come_off_when_the_store_is_back(self):
+        from ffl_woo_sync.woocommerce import tasks
+
+        sold, sold_pid = self._gun("SOLD", status="Delivered")
+        away, away_pid = self._gun("AWAY", consigned_out=1)
+        shelf, shelf_pid = self._gun("SHELF")
+        self.down = True
+        with patch("frappe.log_error"):
+            for serial in (sold, away):
+                tasks.sync_serial_listing_task(serial)
+        tasks.retire_departed_guns()
+        self.assertEqual([self.shown(p) for p in (sold_pid, away_pid)], [("publish", 1)] * 2)
+
+        self.down = False
+        tasks.retire_departed_guns()
+        self.assertEqual(self.shown(sold_pid), ("publish", 0))
+        self.assertEqual(self.shown(away_pid), ("draft", 0))
+        self.assertEqual(self.shown(shelf_pid), ("publish", 1))
+
+        self.requests.clear()
+        tasks.retire_departed_guns()
+        mine = [f"products/{p}" for p in (sold_pid, away_pid, shelf_pid)]
+        self.assertEqual([r for r in self.requests if r[1] in mine], [], "nothing pending, nothing asked")
+
+    def test_enable_sync_off_stops_it(self):
+        from ffl_woo_sync.woocommerce import tasks
+
+        _serial, pid = self._gun("SOLD", status="Delivered")
+        frappe.db.set_single_value("WooCommerce Settings", "auto_sync_enabled", 0)
+        tasks.retire_departed_guns()
+        self.assertEqual((self.requests, self.shown(pid)), ([], ("publish", 1)))
+
+    def test_it_runs_every_fifteen_minutes(self):
+        self.assertIn("ffl_woo_sync.woocommerce.tasks.retire_departed_guns",
+            frappe.get_hooks("scheduler_events", app_name="ffl_woo_sync")["cron"]["*/15 * * * *"])

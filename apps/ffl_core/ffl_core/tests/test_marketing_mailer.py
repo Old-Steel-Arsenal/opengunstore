@@ -412,6 +412,20 @@ class TestSendTestEmail(MailTestCase):
 		self.assertTrue(send_test_email()["queued"], "each test is its own campaign")
 		frappe.set_user("Administrator")
 
+	def test_the_test_is_a_stored_mail_like_every_other(self):
+		"""So a fault in what every marketing mail goes through shows in the test."""
+		from ffl_core.api.marketing_mail import send_test_email
+
+		self.set_single(SETTINGS, "track_clicks", 1)
+		frappe.set_user(user(MANAGER, "Sales Manager"))
+		self.addCleanup(frappe.set_user, "Administrator")
+		self.assertTrue(send_test_email()["queued"])
+		html = html_of(queue_rows(MANAGER)[0].message)
+		self.assertIn(f"sent to {MANAGER} by {MANAGER}", html)
+		self.assertIn(track.CLICK_PATH, html)
+		with patch.object(mailer, "render_stored", side_effect=RuntimeError("no such template")), self.assertRaises(RuntimeError):
+			send_test_email()
+
 	def test_an_unsubscribed_address_gets_no_test(self):
 		from ffl_core.api.marketing_mail import send_test_email
 

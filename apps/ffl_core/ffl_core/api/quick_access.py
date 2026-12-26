@@ -111,7 +111,7 @@ def tiles(profile, codes) -> list[dict]:
 	"""Each sellable code as a tile, in order: name, UOM and price on the profile's price list (as
 	ERPNext's grid picks them), stock in the profile's warehouse less open tickets (None for a non-stock
 	item), tint."""
-	from erpnext.accounts.doctype.pos_invoice.pos_invoice import get_stock_availability
+	from erpnext.accounts.doctype.pos_invoice.pos_invoice import get_available_stock_qty
 	from erpnext.stock.get_item_details import get_conversion_factor
 
 	items = _sellable(codes, profile.name)
@@ -126,6 +126,10 @@ def tiles(profile, codes) -> list[dict]:
 			if (p.valid_from and str(p.valid_from) > today) or (p.valid_upto and str(p.valid_upto) < today):
 				continue
 			prices.setdefault(p.item_code, []).append(p)
+	# lazy: open tickets are found among every register line ever sold of these items; start from the
+	# unconsolidated tickets once a store's volume makes a tab slow.
+	stock = {(c, profile.warehouse): 0 for c, it in items.items() if cint(it.is_stock_item)} if profile.warehouse else {}
+	available = get_available_stock_qty(stock)[0] if stock else {}
 	out = []
 	for code in dict.fromkeys(codes):
 		it = items.get(code)
@@ -133,12 +137,10 @@ def tiles(profile, codes) -> list[dict]:
 			continue
 		uom, rate = _price(it, prices.get(code, []))
 		qty = None
-		if cint(it.is_stock_item) and profile.warehouse:
-			qty = flt(get_stock_availability(code, profile.warehouse)[0])
-			if uom != it.stock_uom:
+		if cint(it.is_stock_item):
+			qty = flt(available.get((code, profile.warehouse)))
+			if qty and uom != it.stock_uom:
 				qty = qty // (flt(get_conversion_factor(code, uom).get("conversion_factor")) or 1)
-		elif cint(it.is_stock_item):
-			qty = 0.0
 		out.append({"item_code": code, "item_name": it.item_name or code, "uom": uom, "rate": rate,
 			"is_firearm": cint(it.is_firearm), "actual_qty": qty, "color": color_of(it.item_group, it.is_firearm)})
 	return out

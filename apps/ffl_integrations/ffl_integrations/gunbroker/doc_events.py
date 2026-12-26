@@ -58,7 +58,7 @@ PROBE_CACHE_TTL = 3
 PROBE_CONNECT_TIMEOUT = 1.0
 
 # Fields the gate and the sync task read off a Serial No.
-_GATE_FIELDS = ("item_code", "gb_item_id", "gb_sold_unknown", "gb_bid_locked")
+_GATE_FIELDS = ("item_code", "gb_item_id", "gb_sold_unknown", "gb_bid_locked", "gb_push_pending")
 
 # The probe verdict for a live auction that has a bid. Not "sold" — no order
 # exists and none may ever (the reserve can go unmet) — but the gun is
@@ -123,8 +123,14 @@ def _enqueue_sync(serial_no: str) -> None:
 		serial_no=serial_no)
 
 
+def _on_gunbroker(serial_no: str) -> bool:
+	"""Is this gun listed, or was a listing sent that GunBroker never answered about?"""
+	return bool(frappe.db.get_value("Serial No", serial_no, "gb_item_id")
+		or frappe.db.get_value("Serial No", serial_no, "gb_push_pending"))
+
+
 def _listed_serials(rows) -> list[str]:
-	"""The serials on these document rows that GunBroker currently carries.
+	"""The serials on these document rows that GunBroker carries, or may carry.
 
 	Filtering here rather than in the task keeps a counter sale of five
 	accessories and one un-listed rifle from queueing six pointless jobs.
@@ -132,7 +138,7 @@ def _listed_serials(rows) -> list[str]:
 	out: list[str] = []
 	for row in rows:
 		for serial_no in serials_for_line(row):
-			if frappe.db.get_value("Serial No", serial_no, "gb_item_id"):
+			if _on_gunbroker(serial_no):
 				out.append(serial_no)
 	return out
 
@@ -319,7 +325,7 @@ def on_woo_order_change(doc, method=None) -> None:
 			if not serial_no or serial_no in seen:
 				continue
 			seen.add(serial_no)
-			if frappe.db.get_value("Serial No", serial_no, "gb_item_id"):
+			if _on_gunbroker(serial_no):
 				_enqueue_sync(serial_no)
 	# A web order that reserves (or releases) a gun of a model GunBroker also lists
 	# changes the pool that model's quantity is cut from.
@@ -350,7 +356,7 @@ def on_serial_update(doc, method=None) -> None:
 	"""
 	if _skip():
 		return
-	if not doc.get("gb_item_id"):
+	if not (doc.get("gb_item_id") or doc.get("gb_push_pending")):
 		return
 	changed = [f for f in _SERIAL_WATCHED if doc.has_value_changed(f)]
 	if not changed:
@@ -787,12 +793,15 @@ def block_sale_of_sold_gb_listing(doc, method=None) -> None:
 	# Guns of a MODEL listing carry no listing of their own: what could already be
 	# sold there is a count, asked of the Item below.
 	models = _model_lines(rows)
-	if not listed and not models:
+	# Sent to GunBroker with no answer yet: it may be for sale there under a number
+	# POS does not know, so there is nothing to ask about and only a warning to give.
+	unresolved = [f"{sn} (listing not confirmed)" for sn, state in rows
+		if state.get("gb_push_pending") and not state.get("gb_item_id")]
+	if not listed and not models and not unresolved:
 		return
 	budget = flt(_settings().get("probe_timeout_seconds") or 3)
 	deadline = time.monotonic() + budget
 	sold: list[str] = []
-	unresolved: list[str] = []
 	for serial_no, item_id in listed:
 		verdict = _probe_item(item_id, budget=deadline - time.monotonic())
 		if verdict["state"] == STATE_BID_LOCKED:

@@ -21,6 +21,7 @@ from rq.timeouts import JobTimeoutException
 
 from ffl_woo_sync.woocommerce import mapping, sync, tasks
 from ffl_woo_sync.woocommerce.client import WooCommerceClient, WooCommerceError
+from ffl_woo_sync.tests.fake_store import StoreCase
 from ffl_woo_sync.tests.test_channel_exclusion import _serial_row_reader
 from ffl_core.tests.narrow_stubs import answer_only, doctype_is
 
@@ -413,3 +414,84 @@ class AConsignedGunIsNeverPublished(FrappeTestCase):
 		from ffl_woo_sync.woocommerce.client_api import _skip_message
 
 		self.assertIn("consignment", _skip_message(sync.CONSIGNED_OUT))
+
+
+class SoldWhileTheSweepRuns(StoreCase):
+	"""The sweep takes minutes on a REPEATABLE READ database, so what sold since it started
+	is invisible to it until it commits. Our commit is a no-op in tests, so the other
+	connection's sale is written at the first commit after the store answered with it."""
+
+	def _gun(self, name="SN", **store):
+		serial = self.make_gun(self.make_item(name, "Rifle"), name)
+		return serial, self.list_gun(serial, **store)
+
+	def _sweep(self, pid, sale, store=None):
+		"""Run the sweep. ``sale`` is another connection's: the store shows it (``store``) when
+		the sweep reads ``pid``, the database from the sweep's next commit on. Returns what
+		the sweep wrote to ``pid``."""
+		state = {"sale": "to come"}
+
+		def on_request(method, path, params, body):
+			if state["sale"] == "to come" and str(pid) in str(params.get("include") or "").split(","):
+				self.store.products[pid].update(store or {})
+				state["sale"] = "committed"
+
+		def commit():
+			if state["sale"] == "committed":
+				state["sale"] = "visible"
+				sale()
+
+		self.store.on_request = on_request
+		with patch.object(tasks, "safe_commit", side_effect=commit), \
+				patch.object(sync, "safe_commit", side_effect=commit):
+			tasks._run_reconcile()
+		self.assertEqual(state["sale"], "visible")
+		return [body for method, path, body in self.store.writes if path == f"products/{pid}"]
+
+	def test_a_gun_sold_at_the_register_is_not_put_back_on_sale(self):
+		serial, pid = self._gun()
+		writes = self._sweep(pid, lambda: frappe.db.set_value("Serial No", serial, "status", "Delivered"),
+			{"stock_quantity": 0})
+		self.assertNotIn(1, [w["stock_quantity"] for w in writes])
+		self.assertEqual(self.shown(pid), ("publish", 0))
+		self.assertEqual(frappe.db.get_value("Serial No", serial, "woo_sold_archived"), 1)
+
+	def test_a_gun_a_web_order_reserved_is_not_put_back_on_sale(self):
+		serial, pid = self._gun()
+		writes = self._sweep(pid, lambda: frappe.db.set_value("Serial No", serial, "woo_reserved", 1),
+			{"stock_quantity": 0})
+		self.assertNotIn(1, [w["stock_quantity"] for w in writes])
+
+	def test_a_gun_gunbroker_let_go_is_not_taken_down(self):
+		"""Held by GunBroker when the pass listed its guns, released and relisted since."""
+		serial, pid = self._gun()
+		frappe.db.set_value("Serial No", serial, "gb_reserved", 1)
+		self._sweep(pid, lambda: frappe.db.set_value("Serial No", serial, "gb_reserved", 0))
+		self.assertEqual(self.shown(pid), ("publish", 1))
+		self.assertEqual(frappe.db.get_value("Serial No", serial, "woo_delisted"), 0)
+
+	def test_the_last_accessory_sold_is_not_put_back_on_sale(self):
+		item = self.make_item("SCOPE", qty=1)
+		pid = self.list_item(item, stock_quantity=1)
+		writes = self._sweep(pid, lambda: frappe.db.set_value("Bin", {"item_code": item}, "actual_qty", 0),
+			{"stock_quantity": 0})
+		self.assertNotIn(1, [w["stock_quantity"] for w in writes])
+
+	def test_a_row_is_released_before_the_next_one(self):
+		"""The write-back of one gun is committed before the sweep turns to the next."""
+		events = []
+		pids = [self._gun(f"G{i}", stock_quantity=0)[1] for i in range(2)]
+		self.store.on_request = lambda method, path, params, body: events.append((method, path))
+		set_value = frappe.db.set_value
+
+		def write(doctype, *args, **kwargs):
+			if doctype == "Serial No":
+				events.append("write")
+			return set_value(doctype, *args, **kwargs)
+
+		with patch.object(tasks, "safe_commit", side_effect=lambda: events.append("commit")), \
+				patch.object(frappe.db, "set_value", side_effect=write):
+			tasks._run_reconcile()
+		puts = [i for i, e in enumerate(events) if e in [("PUT", f"products/{p}") for p in pids]]
+		self.assertEqual(len(puts), 2)
+		self.assertEqual(events[puts[0] + 1:puts[0] + 3], ["write", "commit"])

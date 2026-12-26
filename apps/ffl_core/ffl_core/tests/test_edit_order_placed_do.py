@@ -13,7 +13,8 @@ from ffl_core.api import manual_order
 from ffl_core.tests.test_counter_dropship_integration import (ACC_ITEM,
 	CounterDropshipFixtures)
 from ffl_core.tests.test_counter_to_store import (ACC, DEST_FFL, DISTRIBUTOR, GUN,
-	CounterToStoreFixtures)
+	CounterToStoreFixtures, _ensure)
+from ffl_integrations.tests import catalog_stub
 
 
 class EditWithPlacedOrder(CounterToStoreFixtures):
@@ -220,6 +221,57 @@ class EditWithPlacedOrder(CounterToStoreFixtures):
 		res = manual_order.update_order(si.name, self._payload(si))
 		self.assertEqual([d["name"] for d in self._dos(res["sales_invoice"])], [do.name])
 		self.assertEqual(self._dos(si.name), [])
+
+	# ------------------------------------------------------------- killed lines
+
+	_SHIP_TO = {"address_line1": "5 Elm St", "city": "Springfield", "state": "TX", "pincode": "75024"}
+
+	def _killed_order(self, *others):
+		"""An order for two ACC, which the house killed, and one of each of *others*, which it did not."""
+		si_name = self._counter([self._line(ACC, qty=2, rate=40), *(self._line(code, rate=40) for code in others)],
+			ship_to=self._SHIP_TO)["sales_invoice"]
+		do = self._only_do(si_name)
+		frappe.db.set_value("Distributor Order", do.name, {"web_ref": "TEST-REF",
+			"status": "Placed" if others else "Complete"}, update_modified=False)
+		frappe.db.set_value("Distributor Order Line", {"parent": do.name, "item_code": ACC}, "line_status", "Killed",
+			update_modified=False)
+		return frappe.get_doc("Sales Invoice", si_name), do
+
+	def test_a_killed_line_ordered_again_from_the_same_house_is_done_with(self):
+		from ffl_core.compliance.web_hold import _owed_to_counter_orders
+
+		si, old = self._killed_order()
+		new_si = manual_order.update_order(si.name, self._payload(si))["sales_invoice"]
+		new, = [d["name"] for d in self._dos(new_si) if d["name"] != old.name]
+		self._receive(self._ship_to_store(frappe.get_doc("Distributor Order", new)))
+		self.assertEqual(_owed_to_counter_orders(ACC).get(new_si), 2, "the two that came are this customer's")
+		self.assertEqual(self._queue_row(new_si)["legs"]["trouble"], [])
+		self.assertTrue(manual_order.mark_shipped_manually(new_si)["delivery_notes"])
+
+	def test_an_edit_does_not_order_again_what_shipped_before_the_kill(self):
+		si, do = self._killed_order()
+		frappe.db.set_value("Distributor Order Line", {"parent": do.name}, {"ack_qty": 2, "invoiced_qty": 1},
+			update_modified=False)
+		payload = self._payload(si)
+		payload["notes"] = "calls on Friday"
+		new_si = manual_order.update_order(si.name, payload)["sales_invoice"]
+		self.assertEqual([d["name"] for d in self._dos(new_si)], [do.name])
+		self.assertEqual(manual_order._unreceived_to_store_orders(new_si), [do.name])
+
+	def test_a_killed_line_the_edit_did_not_order_again_still_needs_a_person(self):
+		light = "TS-P2-LIGHT"
+		_ensure("Item", light, {"item_code": light, "item_name": light, "item_group": "All Item Groups",
+			"is_stock_item": 1, "stock_uom": "Nos"})
+		catalog_stub.seed_catalog([{"rsr_stock_number": light, "dealer_price": 20.0, "quantity": 9,
+			"department_number": "10", "model": light, "dropship_blocked": 1}])
+		si, do = self._killed_order(light)
+		payload = self._payload(si)
+		payload["notes"] = "calls on Friday"
+		new_si = manual_order.update_order(si.name, payload)["sales_invoice"]
+		self.assertEqual([d["name"] for d in self._dos(new_si)], [do.name], "nothing was ordered again")
+		frappe.db.set_value("Distributor Order Line", {"parent": do.name, "item_code": light},
+			{"received_qty": 1, "line_status": "Received"}, update_modified=False)
+		self.assertIn(f"killed {ACC}", manual_order.ship_arrival_block(frappe.get_doc("Sales Invoice", new_si)))
 
 
 class EditWithPlacedDropshipOrder(CounterDropshipFixtures):

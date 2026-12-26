@@ -7,6 +7,8 @@ own warehouses so unrelated stock in "Stores" never shows up.
 """
 from __future__ import annotations
 
+from unittest.mock import patch
+
 import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_to_date, flt, now_datetime
@@ -479,7 +481,37 @@ class Variance(Fixtures):
 		self.assertNotIn(AMMO, {r["item_code"] for r in ic.variance(count)["items"]})
 
 
+class SerialCorrectedDuringACount(Fixtures):
+	def test_a_gun_counted_before_its_serial_was_corrected_stays_counted(self):
+		from ffl_core.api.serial_correction import correct_serial
+
+		self._receive_gun("INVC-SN-TYPO")
+		count = self._new_count()
+		ic.scan(count, "INVC-SN-TYPO")
+		with patch("ffl_integrations.integration_gate.fastbound_enabled", return_value=False):
+			correct_serial("INVC-SN-TYPO", "INVC-SN-RIGHT", "mistyped")
+		serial = ic.variance(count)["serial"]
+		self.assertEqual((serial["missing"], serial["unexpected"]), ([], []))
+		self.assertEqual(ic.scan(count, "INVC-SN-RIGHT")["result"], "already")
+
+
 class Finalize(Fixtures):
+	def test_more_than_a_hundred_items_are_adjusted_before_the_count_closes(self):
+		"""ERPNext's submit() only queues a reconciliation this long: the count would close with nothing adjusted."""
+		_ensure_item("INVC-MANY", group="Ammunition")
+		frappe.db.set_value("Item", "INVC-MANY", "last_purchase_rate", 3)
+		count = self._new_count()
+		codes = [f"INVC-MANY-{n}" for n in range(101)]
+		for code in codes:
+			item = frappe.copy_doc(frappe.get_doc("Item", "INVC-MANY"))
+			item.update({"name": code, "item_code": code, "item_name": code})
+			item.db_insert()
+			ic._insert_entry(count, kind="qty", method="manual", item_code=code, warehouse=self.shelf, qty_delta=4)
+		r = ic.finalize(count)
+		self.assertEqual(len(r["adjusted"]), 101)
+		self.assertEqual(frappe.db.get_value("Stock Reconciliation", r["stock_reconciliation"], "docstatus"), 1)
+		self.assertEqual({self._bin_qty(code) for code in codes}, {4.0})
+
 	def _sr_rows(self, name):
 		return {(r.item_code, r.warehouse): r for r in frappe.get_doc("Stock Reconciliation", name).items}
 

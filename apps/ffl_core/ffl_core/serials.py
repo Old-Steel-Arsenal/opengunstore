@@ -388,6 +388,29 @@ def serials_for_lines(rows) -> list[list[str]]:
 		else by_bundle.get(r.get("serial_and_batch_bundle") or "", []) for r in rows]
 
 
+def repoint_serial_text(old: str, new: str) -> None:
+	"""Follow a renamed Serial No into the documents that keep its serial as text: rename_doc moves Links only.
+	Call right after the rename, in the same transaction (FFL Acquisition stays with the caller)."""
+	from ffl_core.ffl_core.doctype.inventory_count_entry.inventory_count_entry import serial_key
+
+	for doctype in ("Purchase Receipt Item", "Stock Entry Detail"):  # one serial per line
+		for name, text in frappe.db.sql(f"select name, serial_no from `tab{doctype}` where instr(serial_no, %s)", old):
+			lines = [new if s.strip().casefold() == old.casefold() else s for s in text.splitlines()]
+			frappe.db.set_value(doctype, name, "serial_no", "\n".join(lines), update_modified=False)
+	for doctype, field in (("Cash Drawer Entry", "serial"), ("Storage Move", "serial_no")):
+		frappe.db.set_value(doctype, {field: old}, field, new, update_modified=False)
+	for name, count in frappe.db.sql("""
+			select e.name, e.inventory_count from `tabInventory Count Entry` e
+			join `tabInventory Count` c on c.name = e.inventory_count
+			where c.status = 'Open' and e.kind = 'serial' and e.serial_no = %s""", old):
+		key = serial_key(count, new)
+		if frappe.db.exists("Inventory Count Entry", {"serial_key": key}):  # counted under both
+			frappe.db.delete("Inventory Count Entry", {"name": name})
+		else:
+			frappe.db.set_value("Inventory Count Entry", name, {"serial_no": new, "serial_key": key},
+				update_modified=False)
+
+
 def receipts_of(serial: str) -> list:
 	"""The gun's standing receipts — submitted Purchase Receipts that took it IN,
 	not purchase returns nor a receipt's rejected guns — latest first, each with

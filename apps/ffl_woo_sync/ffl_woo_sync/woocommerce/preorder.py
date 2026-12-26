@@ -70,16 +70,19 @@ def _gun_rows(order) -> list:
 def ready(order) -> bool:
 	"""Everything the order waits for on pre-order is here and put by for it (True for an order
 	with no pre-order line): every gun unit of the lane names its gun, every counted line has its
-	units put by. A gun's line is answered by its serial rows."""
+	units put by. A gun's line is answered by its serial rows; a unit refunded on Woo is not waited for."""
 	from ffl_core.firearm import is_firearm_item
 	from ffl_core.preorder import QTY, line_kind
+
+	from ffl_woo_sync.woocommerce.refunds import refunded_units
 
 	for line in preorder_lines(order):
 		if is_firearm_item(line.item_code):
 			continue
 		if line_kind(line.item_code) == QTY and flt(line.get("preorder_reserved")) < flt(line.qty) - TOL:
 			return False
-	return all((r.get("confirmed_serial") or "").strip() for r in _gun_rows(order))
+	refunded, _undecided = refunded_units(order)
+	return all((r.get("confirmed_serial") or "").strip() for r in _gun_rows(order) if r not in refunded)
 
 
 def refuse_unless_ready(order) -> None:

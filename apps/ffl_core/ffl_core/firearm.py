@@ -591,7 +591,7 @@ def _pos_picker_excluded_serials(item_codes, current_invoice: str | None = None,
 	picker can label them."""
 	from ffl_core.compliance.channel_invoice import CHANNEL_INVOICE_LINKS
 	from ffl_core.crm.interface import DEAL_HOLD_KIND as DEAL_HOLD
-	from ffl_core.reservations import channel_reserved_serials, counter_holds
+	from ffl_core.reservations import channel_reserved_serials, counter_holds_of
 	from ffl_core.warehouses import consignment_warehouse_names, custody_warehouse_names
 
 	codes = [c for c in dict.fromkeys(item_codes or []) if c]
@@ -623,8 +623,8 @@ def _pos_picker_excluded_serials(item_codes, current_invoice: str | None = None,
 			{"name": current_invoice, "docstatus": 0}, list(links.values()), as_dict=True) or {}
 		own_channel_orders = {channel: ticket[f] for channel, f in links.items() if ticket.get(f)}
 	excluded: set[str] = set()
-	for code in codes:
-		for serial, hold in counter_holds(code).items():
+	for holds in counter_holds_of(codes).values():
+		for serial, hold in holds.items():
 			# Self-hold exemption: lift ONLY a serial that is on this invoice's own
 			# line AND whose winning reservation is this invoice's own POS hold —
 			# or its own counter order's.
@@ -639,12 +639,12 @@ def _pos_picker_excluded_serials(item_codes, current_invoice: str | None = None,
 					kept_for_customer.add(serial)
 				continue
 			excluded.add(serial)
-		# Rule 5. Being on the current invoice's line does NOT lift this one: a
-		# channel reservation is a paid order on another storefront, and a
-		# counter ticket naming that gun would be exactly the double sale. The
-		# one rightful owner is the ticket opened FOR that order.
-		excluded.update(serial for serial, hold in channel_reserved_serials(code).items()
-			if own_channel_orders.get(hold["channel"]) != hold["ref"])
+	# Rule 5. Being on the current invoice's line does NOT lift this one: a
+	# channel reservation is a paid order on another storefront, and a
+	# counter ticket naming that gun would be exactly the double sale. The
+	# one rightful owner is the ticket opened FOR that order.
+	excluded.update(serial for serial, hold in channel_reserved_serials(codes).items()
+		if own_channel_orders.get(hold["channel"]) != hold["ref"])
 	consignment_whs = consignment_warehouse_names()
 	custody_whs = custody_warehouse_names() if exclude_custody else set()
 	# has_column guard: during a deploy the app code is live before

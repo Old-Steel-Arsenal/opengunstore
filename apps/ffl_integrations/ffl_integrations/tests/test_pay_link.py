@@ -273,6 +273,16 @@ class PayLink(BuildOrderMixin, FrappeTestCase):
 		self.assertEqual(pay_link.load(self._token(pr))["state"], "paid")
 		self.assertEqual(self._row(pr), "CHARGED")
 
+	def test_a_page_paid_after_its_cancel_is_recorded_before_the_order_changes(self):
+		si = self._invoice()
+		pr = self._request(si)
+		pay_link.start(self._token(pr))
+		frappe.db.set_value(api.TERMINAL_PAYMENT, self._row(pr, "name"), "status", "CANCELED")
+		Gateway.paid[self._row(pr, "instruction_id")] = flt(pr.grand_total)
+		with self.assertRaisesRegex(frappe.ValidationError, "just recorded"):
+			manual_order.cancel_order(si, "changed their mind")
+		self.assertEqual((self._row(pr), frappe.db.get_value("Sales Invoice", si, "docstatus")), ("CHARGED", 1))
+
 	def test_money_taken_but_not_booked_is_never_asked_for_again(self):
 		pr = self._request(self._invoice())
 		pay_link.start(self._token(pr))

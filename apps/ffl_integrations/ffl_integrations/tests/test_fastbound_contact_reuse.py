@@ -19,6 +19,7 @@ from ffl_integrations.fastbound.client import (
 	FastBoundConfig,
 	FastBoundError,
 )
+from ffl_integrations.tests.fastbound_stub import FastBoundStub
 
 
 class FBContactReuse(FrappeTestCase):
@@ -151,6 +152,71 @@ class FBContactReuse(FrappeTestCase):
 		retry_body = req.call_args_list[1].kwargs["json_body"]
 		self.assertEqual(retry_body.get("ContactId"), "won-contact")
 		self.assertNotIn("contact", retry_body)
+
+
+class ALongContactList(FrappeTestCase):
+	"""Every buyer, seller and dealer is a FastBound contact, so the list outgrows any
+	page cap. A dealer or seller far down it, or not on it, is still an answer."""
+
+	DEALER = "1-12-345-67-8K-99999"
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		from ffl_core.setup import test_bootstrap
+		test_bootstrap.run()
+		cls.company = frappe.db.get_value("Company", {"company_name": "FFL Test"}, "name")
+
+	def _book(self, *, filters: bool) -> FastBoundStub:
+		"""2,500 contacts; whether GET /Contacts honours its filters is up to FastBound."""
+		fb = FastBoundStub(filters=filters)
+		for n in range(2500):
+			fb.add_contact(firstName="Buyer", lastName=f"No {n}")
+		fb.contacts[2300].update(fflNumber="112345678K99999", licenseName="FAR DOWN ARMS")
+		fb.contacts[5].update(firstName="Pat", lastName="Sampleton")
+		return fb
+
+	def test_a_dealer_and_a_seller_are_found_wherever_they_are(self):
+		for filters in (True, False):
+			with self.subTest(filters=filters), self._book(filters=filters) as fb:
+				client = FastBoundClient.from_settings()
+				self.assertEqual(client.find_contact_by_ffl_number(self.DEALER)["licenseName"], "FAR DOWN ARMS")
+				self.assertIsNone(client.find_contact_by_ffl_number("9-99-999-01-9X-12345"))
+				self.assertEqual(client.find_contact_by_name("pat", "SAMPLETON")["id"], fb.contacts[5]["id"])
+				self.assertIsNone(client.find_contact_by_name("Nobody", "Here"))
+				fb.contacts[2400].update(firstName="Pat", lastName="Sampleton")
+				with self.assertRaises(FastBoundError):  # two of that name: still nobody's guess
+					client.find_contact_by_name("Pat", "Sampleton")
+
+	def _acquisition(self, serial: str):
+		from ffl_core.acquisition import record_firearm_acquisition
+		code = "FB-CONTACT-ITEM"
+		if not frappe.db.exists("Item", code):
+			frappe.get_doc({"doctype": "Item", "item_code": code, "item_name": code, "item_group": "Rifle",
+				"stock_uom": "Nos", "is_stock_item": 1, "has_serial_no": 1, "is_firearm": 1}).insert(
+				ignore_permissions=True)
+		return frappe.get_doc("FFL Acquisition", record_firearm_acquisition(
+			item_code=code, serial=serial, source_type="FFL Dealer", source_name="FAR DOWN ARMS",
+			source_ffl=self.DEALER, source_address="1 Elm St, Springfield TX 75024", cost=100,
+			company=self.company))
+
+	def test_one_receipt_asks_for_its_dealer_once(self):
+		with self._book(filters=True) as fb:
+			client = FastBoundClient.from_settings()
+			for n in range(3):
+				client.post_acquisition(self._acquisition(f"FB-CONTACT-{n}"))
+			self.assertEqual(len(fb.sent("GET", "Contacts")), 2)  # by external id, then by the filter
+			self.assertEqual({c[3]["ContactId"] for c in fb.sent("POST", "Acquisitions")},
+				{fb.contacts[2300]["id"]})
+
+	def test_a_new_dealer_is_created_once_and_known_by_its_licence_after(self):
+		with FastBoundStub() as fb:
+			FastBoundClient.from_settings().post_acquisition(self._acquisition("FB-CONTACT-NEW-1"))
+			self.assertEqual([c["externalId"] for c in fb.contacts], ["ffl-112345678K99999"])
+			fb.calls.clear()
+			FastBoundClient.from_settings().post_acquisition(self._acquisition("FB-CONTACT-NEW-2"))
+			self.assertEqual([c[1] for c in fb.sent("GET")], ["Contacts/GetByExternalId/ffl-112345678K99999"])
+			self.assertEqual(len(fb.contacts), 1)
 
 
 if __name__ == "__main__":

@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import frappe
 from frappe import _
-from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
 
 from ffl_core.roles import COUNTER_ROLES
 
@@ -372,35 +371,3 @@ def ensure_pos_invoice_mode() -> None:
 	if current == "POS Invoice":
 		return
 	frappe.db.set_single_value("POS Settings", "invoice_type", "POS Invoice")
-
-
-def ensure_pos_invoice_compat_fields() -> None:
-	"""Mirror Sales Invoice's `is_created_using_pos` onto POS Invoice.
-
-	ERPNext 16.17.0's shared `update_multi_mode_option` (sales_invoice.py) reads
-	`doc.is_created_using_pos`, but that field exists only on Sales Invoice — not
-	POS Invoice. So `reset_mode_of_payments` (fired when the POS recalls a Draft
-	via Recent Orders → Edit) raises AttributeError, breaking the resume flow.
-
-	Add the field to POS Invoice (Check, default 0, hidden) so the attribute
-	resolves; it only drives a cosmetic "payment methods refreshed" toast, so the
-	default value is behaviourally neutral. Idempotent. Remove if a later ERPNext
-	adds the field to POS Invoice natively.
-	"""
-	create_custom_fields(
-		{
-			"POS Invoice": [
-				{
-					"fieldname": "is_created_using_pos",
-					"fieldtype": "Check",
-					"label": "Is created using POS",
-					"default": "0",
-					"hidden": 1,
-					"print_hide": 1,
-					"read_only": 1,
-					"insert_after": "is_pos",
-				}
-			]
-		},
-		ignore_validate=True,
-	)

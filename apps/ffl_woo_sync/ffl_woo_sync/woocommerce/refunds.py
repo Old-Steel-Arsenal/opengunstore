@@ -41,7 +41,7 @@ import json
 
 import frappe
 from frappe import _
-from frappe.utils import flt, now_datetime
+from frappe.utils import cint, flt, get_datetime, now_datetime
 
 # _TOTAL_TOLERANCE: the amended SI must also mirror the Woo net to the cent.
 from ffl_woo_sync.woocommerce.revenue import _TOTAL_TOLERANCE, _ensure_paid
@@ -83,14 +83,15 @@ def record_order_refunds(order_doc, body: dict) -> bool:
 	refund id. A new row is "Pending": its tax / shipping breakdown is read
 	later, by :func:`_reconcile` in the long queue — never inside the webhook
 	request, where a slow WooCommerce could hold the delivery long enough for Woo
-	to disable the webhook. Returns True if any NEW refund row was added (so the
-	caller persists + triggers a reconcile). A re-delivered webhook → False."""
+	to disable the webhook. Returns True if any NEW refund row was added, or one
+	was dropped (:func:`_drop_deleted_refunds`), so the caller persists + triggers
+	a reconcile. A re-delivered webhook → False."""
 	_refresh_breakdown_fields(order_doc)
+	changed = _drop_deleted_refunds(order_doc, body)
 	rows = _woo_refund_rows(body)
 	if not rows:
-		return False  # nothing to record — don't even touch the child table
+		return changed  # nothing to record — don't even touch the child table
 	known = {str(r.woo_refund_id) for r in (order_doc.refunds or [])}
-	changed = False
 	for row in rows:
 		if row["woo_refund_id"] in known:
 			continue
@@ -101,12 +102,73 @@ def record_order_refunds(order_doc, body: dict) -> bool:
 	return changed
 
 
+def _drop_deleted_refunds(order_doc, body: dict) -> bool:
+	"""Follow refunds deleted on WooCommerce (*body* lists every refund the order has left). One Woo had
+	reported as manual never moved money: its row goes. Any other may have paid the buyer, or is on a
+	credit note already: it stays, and a person is asked. Returns True when a row went."""
+	if not isinstance(body.get("refunds"), list):
+		return False  # the body says nothing about refunds
+	listed = {str(r.get("id")) for r in body["refunds"] if isinstance(r, dict)}
+	gone = [r for r in (order_doc.refunds or []) if str(r.woo_refund_id) not in listed]
+	return bool(gone) and _settle_deleted_refunds(order_doc, gone)
+
+
+@guest_job_elevated()
+def _settle_deleted_refunds(order_doc, gone: list) -> bool:
+	"""Elevated: the webhook runs as Guest, who may not assign a ToDo."""
+	from ffl_core.alerts import alert_once
+
+	invoice = frappe.db.get_value("Sales Invoice",
+		{"woo_online_order": order_doc.name, "docstatus": 1, "is_return": 0}, "name")
+	credited = invoice and frappe.db.exists("Sales Invoice", {"return_against": invoice, "docstatus": 1})
+	dropped = False
+	for row in gone:
+		what = f"refund {row.woo_refund_id} ({flt(row.refund_amount):.2f})"
+		if credited or not cint(row.get("manual_refund")):
+			alert_once(
+				"Woo Online Order", order_doc.name, dedupe_on_title=True,
+				title=f"Web order {order_doc.name}: refund {row.woo_refund_id} deleted on WooCommerce",
+				message=(
+					f"Woo #{order_doc.woo_order_id}: {what} is no longer on WooCommerce. "
+					+ ("A credit note is booked on this order" if credited
+						else "WooCommerce did not report it as a manual refund, so the buyer may have the money back")
+					+ ", so it still counts here."),
+				description=(
+					f"Web order {order_doc.name}: {what} was deleted on WooCommerce and still counts here. "
+					+ (f"Check the credit note on {invoice}." if credited else
+						"If the card processor shows no refund, remove the row from the order's refunds.")))
+			continue
+		order_doc.remove(row)
+		if row.get("name"):
+			frappe.db.delete("Woo Online Order Refund", {"name": row.name})
+		order_doc.add_comment("Comment", _("Refund {0} of {1} was deleted on WooCommerce. No payment had gone "
+			"back, so it no longer counts here.").format(row.woo_refund_id, f"{flt(row.refund_amount):.2f}"))
+		dropped = True
+		if invoice:
+			alert_once(
+				"Sales Invoice", invoice, dedupe_on_title=True,
+				title=f"Web order {order_doc.name}: refund {row.woo_refund_id} deleted after invoicing",
+				message=(
+					f"{invoice} was booked less {what}, which staff then deleted on WooCommerce; no payment had "
+					f"gone back. The order's net is now {target_net(order_doc):.2f}."),
+				description=(
+					f"Web order {order_doc.name}: {what} was deleted on WooCommerce after {invoice} was booked "
+					f"without that money. Amend the invoice to {target_net(order_doc):.2f}."))
+	return dropped
+
+
 # Refund row breakdown_status. Only FETCHED rows move tax / shipping; every other
 # row books the old way (its whole amount a goods discount). PENDING is re-read;
 # the other two are terminal.
 _FETCHED, _PENDING, _NOT_IN_WOO, _REJECTED = "Fetched", "Pending", "Not in Woo", "Rejected"
 _CENT = 0.01  # slack when checking a breakdown against the refund / the order
-_BREAKDOWN_FIELDS = ("breakdown_status", "tax_refunded", "shipping_refunded", "returned_lines")
+_BREAKDOWN_FIELDS = ("breakdown_status", "tax_refunded", "shipping_refunded", "returned_lines", "manual_refund",
+	"tax_by_rate")
+
+
+def _breakdown_columns() -> list[str]:
+	"""Column-guarded: the app code is live before `bench migrate` adds the newest of them."""
+	return [f for f in _BREAKDOWN_FIELDS if frappe.db.has_column("Woo Online Order Refund", f)]
 
 
 def has_pending_breakdown(order_doc) -> bool:
@@ -125,6 +187,10 @@ def _lines_unread_ids(order_doc) -> set[str]:
 		if r.get("breakdown_status") == _FETCHED and r.get("returned_lines") is None}
 
 
+def has_unread_refund(order_doc) -> bool:
+	return bool(_pending_ids(order_doc) or _lines_unread_ids(order_doc))
+
+
 def _refresh_breakdown_fields(order_doc) -> None:
 	"""Pull the breakdown fields of the saved refund rows from the database into
 	this in-memory order. The reconcile job writes them on the child rows only
@@ -133,23 +199,30 @@ def _refresh_breakdown_fields(order_doc) -> None:
 	names = [r.name for r in (order_doc.refunds or []) if r.get("name")]
 	if not names:
 		return
+	columns = _breakdown_columns()
 	current = {d.name: d for d in frappe.get_all("Woo Online Order Refund",
-		filters={"name": ("in", names)}, fields=["name", *_BREAKDOWN_FIELDS])}
+		filters={"name": ("in", names)}, fields=["name", *columns])}
 	for row in order_doc.refunds:
 		if row.get("name") in current:
-			for field in _BREAKDOWN_FIELDS:
+			for field in columns:
 				setattr(row, field, current[row.name].get(field))
 
 
 def _settle_row(row, status: str, tax: float = 0.0, shipping: float = 0.0,
-		lines: list | None = None) -> None:
+		lines: list | None = None, manual: bool = False, by_rate: dict | None = None) -> None:
 	"""Write a refund row's breakdown straight onto the child row — never a save
 	of the parent order, whose ``modified`` a concurrent webhook save checks."""
 	values = {"breakdown_status": status, "tax_refunded": tax, "shipping_refunded": shipping,
 		"returned_lines": json.dumps(lines or [])}
+	if manual:
+		values["manual_refund"] = 1
+	if by_rate:
+		values["tax_by_rate"] = json.dumps(by_rate)
 	for field, value in values.items():
 		setattr(row, field, value)
-	frappe.db.set_value("Woo Online Order Refund", row.name, values, update_modified=False)
+	columns = _breakdown_columns()
+	frappe.db.set_value("Woo Online Order Refund", row.name, {f: v for f, v in values.items() if f in columns},
+		update_modified=False)
 
 
 # _fetch_woo_refunds outcomes
@@ -238,11 +311,13 @@ def _apply_refund_breakdowns(order_doc, listed: dict, ids: set[str]) -> bool:
 			why = "WooCommerce does not list it on the order"
 		else:
 			tax, shipping = _refund_breakdown(refund)
+			manual = refund.get("refunded_payment") is False
 			why = _breakdown_problems(order_doc, flt(row.refund_amount), tax, shipping)
 			if not why:
-				_settle_row(row, _FETCHED, tax, shipping, _refund_lines(refund))
+				_settle_row(row, _FETCHED, tax, shipping, _refund_lines(refund), manual,
+					_refund_tax_by_rate(refund))
 				continue
-			_settle_row(row, _REJECTED)
+			_settle_row(row, _REJECTED, manual=manual)
 			why += f" (Woo reported tax {tax:.2f}, shipping {shipping:.2f})"
 		alert_once(
 			"Woo Online Order", order_doc.name, dedupe_on_title=True,
@@ -288,6 +363,18 @@ def _refund_breakdown(refund: dict) -> tuple[float, float]:
 	return round(tax, 2), round(shipping, 2)  # cents from Woo's own strings
 
 
+def _refund_tax_by_rate(refund: dict) -> dict[str, float]:
+	"""{WooCommerce tax rate id: the tax one WC refund gives back under it}, magnitudes."""
+	out: dict[str, float] = {}
+	for key in ("line_items", "shipping_lines", "fee_lines"):
+		for line in (refund.get(key) or []):
+			for tax in (line.get("taxes") or []):
+				if flt(tax.get("total")):
+					rate = str(tax.get("id"))
+					out[rate] = round(out.get(rate, 0.0) + abs(flt(tax.get("total"))), 2)
+	return out
+
+
 def _refund_lines(refund: dict) -> list[dict]:
 	"""The order lines one WC refund gives money back on: [{line_id, qty, total}],
 	magnitudes, goods only (``total`` is before tax). WooCommerce names the order
@@ -303,8 +390,14 @@ def _refund_lines(refund: dict) -> list[dict]:
 	return out
 
 
+# Woo Online Order Serial.refunded_gun: a manager's answer where WooCommerce cannot say (guns_to_check).
+STAYS, GOES = "Stays in Store", "Goes to the Buyer"
+
+
 def _returned_lines(order_doc) -> dict[str, dict]:
-	"""{woo_line_id: {qty, total, refunds}} summed over the accepted refunds."""
+	"""{woo_line_id: {qty, woo_qty, total, refunds}} summed over the accepted refunds. *qty* never counts a gun
+	that goes to the buyer all the same: its money is a price allowance, like money with quantity 0. An order
+	refunded to its total had every unit refunded, whether WooCommerce names the lines or not."""
 	out: dict[str, dict] = {}
 	for row in (order_doc.refunds or []):
 		if row.get("breakdown_status") != _FETCHED or not row.get("returned_lines"):
@@ -314,7 +407,126 @@ def _returned_lines(order_doc) -> dict[str, dict]:
 			agg["qty"] += flt(line.get("qty"))
 			agg["total"] = round(agg["total"] + flt(line.get("total")), 2)
 			agg["refunds"].append(str(row.woo_refund_id))
+	if total_refunded(order_doc) > _TOTAL_TOLERANCE >= target_net(order_doc):
+		for ln in (order_doc.lines or []):
+			agg = out.setdefault(str(ln.woo_line_id), {"qty": 0.0, "total": flt(ln.line_total),
+				"refunds": [str(r.woo_refund_id) for r in order_doc.refunds]})
+			agg["qty"] = max(agg["qty"], flt(ln.qty) or 1)
+	for line_id, agg in out.items():
+		rows = [sr for sr in (getattr(order_doc, "serials", None) or []) if str(sr.woo_line_id) == line_id]
+		going = sum(sr.get("refunded_gun") == GOES for sr in rows)
+		agg["woo_qty"] = agg["qty"]
+		if going:
+			agg["qty"] = min(agg["qty"], len(rows) - going)
 	return out
+
+
+def lines_all_refunded(order) -> set[str]:
+	"""The order lines WooCommerce refunded every unit of."""
+	back = _returned_lines(order)
+	return {str(ln.woo_line_id) for ln in (order.lines or [])
+		if flt(back.get(str(ln.woo_line_id), {}).get("qty")) >= (flt(ln.qty) or 1)}
+
+
+def _refunds_since_completed(order) -> set[str]:
+	"""The refunds that came once WooCommerce had completed the order (its label was used), by the times
+	this POS saw both. All of them on an order first seen completed, which does not say when."""
+	completed = order.get("completed_at")
+	if not completed and (order.woo_status or "").strip().lower() != "completed":
+		return set()
+	return {str(r.woo_refund_id) for r in order.refunds
+		if not (completed and r.recorded_on and get_datetime(r.recorded_on) < get_datetime(completed))}
+
+
+def _refunded_gun_rows(order) -> dict[str, tuple[list, int, bool]]:
+	"""{woo_line_id: (its serial rows, the units refunded, whether they may ship all the same)} for each gun
+	line with a quantity refunded. They may when less than their price went back: a fee kept on a gun that
+	stays and an allowance on one that ships look the same on WooCommerce. They may have shipped already
+	when the refund came after the order completed. Once a manager answers for one gun of the line, only
+	the answers count."""
+	from ffl_woo_sync.woocommerce.fulfillment import _locally_disposed_rows
+
+	out = {}
+	if not getattr(order, "refunds", None):
+		return out
+	late = _refunds_since_completed(order)
+	prices = {str(ln.woo_line_id): flt(ln.line_total) / (flt(ln.qty) or 1) for ln in (order.lines or [])}
+	for line_id, back in _returned_lines(order).items():
+		rows = [sr for sr in _locally_disposed_rows(order.serials) if str(sr.woo_line_id) == line_id]
+		if rows and cint(back["qty"]) > 0:
+			short = round(prices.get(line_id, 0.0) * back["qty"] - back["total"], 2) > _CENT
+			out[line_id] = (rows, cint(back["qty"]), short or not late.isdisjoint(back["refunds"])
+				or any(sr.get("refunded_gun") for sr in rows))
+	return out
+
+
+def guns_to_check(order) -> list[str]:
+	"""The refunded guns that may ship, or have shipped, all the same, until a manager answers for them on
+	the order (``refunded_gun``). They stay on the order meanwhile."""
+	out = []
+	for rows, qty, may_ship in _refunded_gun_rows(order).values():
+		if may_ship and sum(sr.get("refunded_gun") == STAYS for sr in rows) < min(qty, len(rows)):
+			out += [(sr.confirmed_serial or "").strip() or sr.item_code for sr in rows if not sr.get("refunded_gun")]
+	return out
+
+
+def refunded_units(order) -> tuple[list, list[str]]:
+	"""The gun units WooCommerce refunded before they shipped: (their serial rows, the item codes where
+	a person must first say which gun stays). A line refunded in full gives all its units; one refunded
+	in part gives its units without a gun first. Of the guns that may ship all the same
+	(:func:`guns_to_check`), only those a manager said stay."""
+	units, undecided = [], []
+	for rows, qty, may_ship in _refunded_gun_rows(order).values():
+		if may_ship:
+			units.extend(sr for sr in rows if sr.get("refunded_gun") == STAYS)
+			continue
+		if qty < len(rows):
+			unnamed = [sr for sr in rows if not (sr.confirmed_serial or "").strip()]
+			if qty > len(unnamed):
+				undecided.append(rows[0].item_code)
+			rows = unnamed[-qty:]
+		units.extend(rows)
+	return units, undecided
+
+
+def refund_needs_a_person(order) -> bool:
+	"""Whether money went back that WooCommerce does not tie to a unit: a custom amount, a breakdown not
+	read, a gun's whole price with no quantity, or a gun that may ship all the same
+	(:func:`guns_to_check`). Only a person can say whether every gun still ships."""
+	if guns_to_check(order):
+		return True
+	for refund in getattr(order, "refunds", None) or []:
+		if flt(refund.refund_amount) <= _TOTAL_TOLERANCE:
+			continue
+		if refund.get("breakdown_status") != _FETCHED or refund.get("returned_lines") is None:
+			return True
+		goods = flt(refund.refund_amount) - flt(refund.get("tax_refunded")) - flt(refund.get("shipping_refunded"))
+		if goods > _TOTAL_TOLERANCE and not json.loads(refund.returned_lines):
+			return True
+	returned = _returned_lines(order)
+	guns = {str(sr.woo_line_id) for sr in (order.serials or [])} & set(returned)
+	for line in (order.lines or []):
+		back = returned[str(line.woo_line_id)] if str(line.woo_line_id) in guns else None
+		if back and back["qty"] <= 0 < back["total"] and (
+				back["total"] >= flt(line.line_total) / (flt(line.qty) or 1) - _CENT):
+			return True
+	return False
+
+
+def release_units(order, units) -> None:
+	"""Take refunded *units* off the order: their guns go back on sale and their rows name none, so
+	neither the bound book nor the invoice carries them. The order keeps a comment naming the guns."""
+	from ffl_woo_sync.woocommerce.webhook import _free_unit
+
+	guns = []
+	for sr in units:
+		freed = _free_unit(order, sr)
+		if freed:
+			frappe.db.set_value("Woo Online Order Serial", sr.name,
+				{"confirmed_serial": "", "stock_hold_serial": ""}, update_modified=False)
+			guns += freed
+	if guns:
+		order.add_comment("Comment", _("Refunded on WooCommerce, not shipped: {0}.").format(", ".join(guns)))
 
 
 def _refund_may_cover_serials(order, serials: set[str]) -> bool:
@@ -336,7 +548,7 @@ def _refund_may_cover_serials(order, serials: set[str]) -> bool:
 	lines = _line_serials(order)
 	if not serials.issubset({s for units in lines.values() for s in units}):
 		return True
-	return any(refund["qty"] > 0 and serials.intersection(lines.get(line, ()))
+	return any(refund["woo_qty"] > 0 and serials.intersection(lines.get(line, ()))
 		for line, refund in _returned_lines(order).items())
 
 
@@ -355,11 +567,64 @@ def _in_transit_refund_blocker(order) -> str:
 	return ""
 
 
+def unexplained_amount(order_doc) -> float:
+	"""The goods money of the read refunds that WooCommerce ties to no line, or to a line with no quantity."""
+	tax, shipping = refund_split(order_doc) or (0.0, 0.0)
+	units = sum(back["total"] for back in _returned_lines(order_doc).values() if back["qty"] > 0)
+	return round(total_refunded(order_doc) - tax - shipping - units, 2)
+
+
+def short_lines(order_doc) -> dict[str, tuple]:
+	"""{woo_line_id: (units, money) the buyer kept} for each line refunded in part, where the money is
+	those units' share of the line and the guns that ship are named. Any other part is a person's
+	call (:func:`_line_plan` holds it)."""
+	from ffl_woo_sync.woocommerce.revenue import _line_serials
+
+	returned = _returned_lines(order_doc)
+	if not returned:
+		return {}
+	guns, out = _line_serials(order_doc), {}
+	for line in (order_doc.lines or []):
+		line_id, qty, net = str(line.woo_line_id), flt(line.qty), flt(line.line_total)
+		back = returned.get(line_id)
+		if not back or not 0 < back["qty"] < qty:
+			continue
+		kept = qty - back["qty"]
+		if (round(abs(net * back["qty"] / qty - back["total"]), 2) <= _CENT
+				and len(guns.get(line_id, ())) <= kept):
+			out[line_id] = (kept, round(net - back["total"], 2))
+	return out
+
+
+def _line_rows(si_items, taken: set, item_code: str, serials: set, qty: float, net: float) -> list[int]:
+	"""Where an order line stands on the invoice: its row, the two a cent apart it was split into
+	(``revenue.cent_rates``), or on a register ticket one row per gun (``pickup._ticket_items``), where the
+	counter picks any gun the order does not name. Empty when it is not there."""
+	from ffl_woo_sync.woocommerce.revenue import cent_rates
+
+	ticket = bool(si_items) and si_items[0].get("doctype") == "POS Invoice Item"
+	split = [units for units, _rate in cent_rates(net, qty)]
+	shapes = [[qty], split, [1] * cint(qty)] if ticket else [[qty], split]
+	for shape in sorted(shapes, key=len):
+		size = len(shape)
+		for first in range(len(si_items) - size + 1):
+			at = list(range(first, first + size))
+			rows = [si_items[i] for i in at]
+			on_rows = {s for r in rows for s in split_serials(r.get("serial_no"))}
+			if (taken.isdisjoint(at) and all(r.get("item_code") == item_code for r in rows)
+					and (on_rows == serials or (ticket and on_rows > serials))
+					and round(abs(sum(flt(r.get("rate")) * flt(r.get("qty")) for r in rows) - net), 2) <= _CENT
+					and (size == 1 or [flt(r.get("qty")) for r in rows] == shape)):
+				return at
+	return []
+
+
 def _line_plan(si_items, order_doc) -> tuple[list, float, float, list[str]]:
-	"""(rows to take off the invoice, value of every line refunded in full, the part
+	"""(rows to take off the invoice, value of the goods refunded, the part
 	of that value already off this invoice, reasons to hold) for the order lines
 	WooCommerce refunded. A fully refunded line no longer on the invoice was taken
 	off by an earlier amend: settled, but its value still stays out of the discount.
+	So is a line refunded in part whose invoice was built with the units kept only.
 
 	A line refunded in FULL (its whole quantity, at least its net) is goods the
 	buyer never kept: it leaves the invoice with its serial, so revenue and the
@@ -367,16 +632,29 @@ def _line_plan(si_items, order_doc) -> tuple[list, float, float, list[str]]:
 	discount. Quantity 0 is a price allowance — the line stays, the money is a
 	discount. Anything a person must judge is held, never guessed: quantity back
 	but less money than the line (a restocking fee, or a mistyped quantity), part
-	of a multi-unit line, a serial this order already dispositioned (shipped and
+	of a line invoiced whole, a serial this order already dispositioned (shipped and
 	came back — a return), or a refund that would leave no goods on the invoice."""
-	from ffl_woo_sync.woocommerce.revenue import _line_serials
+	from ffl_woo_sync.woocommerce.revenue import invoiced_serials
 
 	returned = _returned_lines(order_doc) or {}
 	if not returned:
 		return [], 0.0, 0.0, []
 	lines = {str(l.woo_line_id): l for l in (order_doc.lines or [])}
-	serials_by_line = _line_serials(order_doc)
+	serials_by_line, short = invoiced_serials(order_doc), short_lines(order_doc)
 	remove, value, absent, held, taken = [], 0.0, 0.0, [], set()
+
+	def rows_of(line_id, qty, net) -> list[int]:
+		at = _line_rows(si_items, taken, lines[line_id].item_code, set(serials_by_line.get(line_id) or []), qty, net)
+		taken.update(at)
+		return at
+
+	# On a register ticket a refunded gun's row may carry any gun of the Item: what the buyer keeps claims its
+	# rows first, the guns the order names before the others.
+	kept = {i: short.get(i) or (flt(l.qty) or 1, flt(l.line_total)) for i, l in lines.items()
+		if si_items and si_items[0].get("doctype") == "POS Invoice Item"
+		and (i in short or i not in returned or returned[i]["qty"] <= 0)}
+	for line_id in sorted(kept, key=lambda i: not serials_by_line.get(i)):
+		kept[line_id] = rows_of(line_id, *kept[line_id])
 	for line_id, ret in returned.items():
 		line = lines.get(line_id)
 		if not line or ret["qty"] <= 0:
@@ -384,7 +662,12 @@ def _line_plan(si_items, order_doc) -> tuple[list, float, float, list[str]]:
 		line_qty, line_net = flt(line.qty) or 1, flt(line.line_total)
 		label = f"{line.item_code} (Woo refund {', '.join(ret['refunds'])})"
 		if ret["qty"] < line_qty:
-			# lazy: part of a multi-unit line is held; reduce qty when that shows up for real
+			if line_id in short and (kept[line_id] if line_id in kept else rows_of(line_id, *short[line_id])):
+				value += ret["total"]
+				absent += ret["total"]
+				continue
+			# lazy: units refunded once their line is invoiced whole are a person's to settle; reduce
+			# the quantity here when no Delivery Note has issued them.
 			held.append(f"{label}: {ret['qty']:g} of {line_qty:g} units refunded")
 			continue
 		if ret["total"] < line_net - _CENT:
@@ -398,15 +681,11 @@ def _line_plan(si_items, order_doc) -> tuple[list, float, float, list[str]]:
 				"a return, book a credit note")
 			continue
 		value += line_net
-		row = next((r for i, r in enumerate(si_items) if i not in taken
-			and r.get("item_code") == line.item_code
-			and set(split_serials(r.get("serial_no"))) == expected
-			and abs(flt(r.get("rate")) * flt(r.get("qty")) - line_net) <= _CENT), None)
-		if row is None:
+		at = rows_of(line_id, line_qty, line_net)
+		if not at:
 			absent += line_net
 			continue
-		taken.add(next(i for i, r in enumerate(si_items) if r is row))
-		remove.append(row)
+		remove += [si_items[i] for i in at]
 	if remove and len(remove) >= len(si_items):
 		return [], 0.0, 0.0, held + ["the refund would leave no goods on the invoice"]
 	return remove, round(value, 2), round(absent, 2), held
@@ -424,16 +703,51 @@ def refund_split(order_doc) -> tuple[float, float] | None:
 		flt(sum(flt(r.shipping_refunded) for r in fetched), 2))
 
 
+def net_excise(order_doc, company: str) -> tuple[float, str | None, str]:
+	"""(the excise tax the store kept on the order, its account, why that cannot be told):
+	``revenue.excise_split`` less what the refunds gave back under the excise rates."""
+	from ffl_woo_sync.woocommerce.revenue import excise_rate_ids, excise_split
+
+	excise, account, why = excise_split(order_doc, company)
+	if not excise:
+		return 0.0, None, why
+	ids = excise_rate_ids()
+	for row in (order_doc.refunds or []):
+		if row.get("breakdown_status") != _FETCHED or flt(row.get("tax_refunded")) <= _TOTAL_TOLERANCE:
+			continue
+		if not row.get("tax_by_rate"):
+			return excise, account, _("WooCommerce does not say how much of the tax on refund {0} is excise "
+				"tax. Set the two tax rows on the invoice by hand.").format(row.woo_refund_id)
+		excise -= sum(amount for rate, amount in json.loads(row.tax_by_rate).items() if rate in ids)
+	return max(0.0, round(excise, 2)), account, ""
+
+
 def _woo_tax_rows(si) -> list:
-	"""The Woo-collected tax row(s) on a web SI: Actual, on the sales-tax account
-	(revenue._build_invoice appends exactly one; channel SIs never carry freight
+	"""The Woo-collected tax rows on a web SI: Actual, on the sales-tax account or an
+	excise account (``revenue.collected_tax_rows``; channel SIs never carry freight
 	tax rows)."""
 	taxes = si.get("taxes") or []
 	if not taxes:
 		return []
+	from ffl_core.setup.tax import sales_tax_and_excise_accounts
 	from ffl_woo_sync.woocommerce.revenue import _sales_tax_account
-	account = _sales_tax_account(si.company)
-	return [t for t in taxes if t.charge_type == "Actual" and t.account_head == account]
+	accounts = {_sales_tax_account(si.company), *sales_tax_and_excise_accounts(si.company)[1]}
+	return [t for t in taxes if t.charge_type == "Actual" and t.account_head in accounts]
+
+
+def _tax_per_row(rows, new_tax: float, order_doc, company: str) -> tuple[list[float], str]:
+	"""(*new_tax* laid over the invoice's Woo tax rows, why that cannot be told): the excise row keeps
+	the excise not refunded, the first other row the rest. An invoice booked on one account keeps it."""
+	from ffl_core.setup.tax import sales_tax_and_excise_accounts
+
+	out, why = [0.0] * len(rows), ""
+	excise_at = [i for i, t in enumerate(rows) if t.account_head in sales_tax_and_excise_accounts(company)[1]]
+	if excise_at:
+		excise, _account, why = net_excise(order_doc, company)
+		out[excise_at[0]] = min(excise, new_tax)
+	rest = next((i for i in range(len(rows)) if i not in excise_at), 0)
+	out[rest] = round(out[rest] + new_tax - sum(out), 2)
+	return out, why
 
 
 def _refund_split_targets(si, order_doc) -> tuple[list, float | None, float | None, float]:
@@ -469,9 +783,38 @@ def target_net(order_doc) -> float:
 	return flt(flt(order_doc.order_total) - total_refunded(order_doc))
 
 
+def _set_shipping(doc, amount: float) -> None:
+	"""An invoice carries the shipping in its own field, a register ticket as a tax row."""
+	if getattr(doc, "doctype", "") != "POS Invoice":
+		doc.ffl_shipping_amount = amount
+		return
+	from ffl_core.setup.shipping_charge import shipping_account_name
+
+	account = shipping_account_name(doc.company)
+	for row in doc.taxes:
+		if row.charge_type == "Actual" and row.account_head == account:
+			row.tax_amount = amount
+
+
+def held_lines(si, order_doc) -> list[str]:
+	"""Why a person must look at this invoice before it is submitted: the refunded lines that
+	:func:`apply_refund_discount` could only put under the discount."""
+	return _line_plan(list(si.items), order_doc)[3]
+
+
+def alert_held(si_name: str, order_doc, held: list[str], what: str, todo: str) -> None:
+	from ffl_core.alerts import alert_once
+
+	alert_once("Sales Invoice", si_name, title=f"Web refund held for {order_doc.name}",
+		message=(f"Woo order {order_doc.woo_order_id} was refunded {total_refunded(order_doc):.2f} "
+			f"{what}:\n\n- " + "\n- ".join(held)),
+		description=f"Web order {order_doc.name}: {todo}")
+
+
 def apply_refund_discount(si, order_doc) -> None:
 	"""Reduce a (draft) web SI to the net — the grand total lands at
-	``target_net`` WITHOUT touching qty (no phantom -1 firearm).
+	``target_net`` WITHOUT touching qty (no phantom -1 firearm; units that never
+	shipped are already left out by ``revenue.build_invoice_items``).
 
 	Where the refunds' breakdown was read (:func:`refund_split`), the tax Woo gave
 	back comes off the Woo tax row and the shipping off ``ffl_shipping_amount``
@@ -489,20 +832,20 @@ def apply_refund_discount(si, order_doc) -> None:
 	if _returned_lines(order_doc):
 		remove, value, _absent, _held = _line_plan(list(si.items), order_doc)
 	for row in remove:
-		si.remarks = (si.remarks or "") + _(
-			" Refunded on WooCommerce, taken off this invoice: {0}{1}.").format(
+		note = _(" Refunded on WooCommerce, taken off this invoice: {0}{1}.").format(
 			row.item_code, f" ({ledger_serial_text(row.serial_no)})" if row.serial_no else "")
+		if note not in (si.remarks or ""):
+			si.remarks = (si.remarks or "") + note
 		si.remove(row)
 	if remove:
 		for idx, row in enumerate(si.items, start=1):
 			row.idx = idx
 	goods = max(0.0, round(goods - value, 2))
 	if new_tax is not None:
-		rows[0].tax_amount = new_tax
-		for extra in rows[1:]:
-			extra.tax_amount = 0
+		for row, amount in zip(rows, _tax_per_row(rows, new_tax, order_doc, si.company)[0]):
+			row.tax_amount = amount
 	if new_ship is not None:
-		si.ffl_shipping_amount = new_ship
+		_set_shipping(si, new_ship)
 	si.apply_discount_on = "Net Total"
 	si.discount_amount = goods
 
@@ -597,6 +940,9 @@ def _reconcile(order) -> dict:
 		if split and split[0] > 0 else []))
 	tax_rows, new_tax, new_ship, goods_refund = _refund_split_targets(light, order)
 	tax_move = 0.0 if new_tax is None else flt(sum(flt(t.tax_amount) for t in tax_rows)) - new_tax
+	per_row, tax_unknown = ([], "") if new_tax is None else _tax_per_row(
+		tax_rows, new_tax, order, existing.get("company"))
+	taxes_match = all(abs(flt(t.tax_amount) - amount) <= _TOTAL_TOLERANCE for t, amount in zip(tax_rows, per_row))
 	remove, _value, absent, line_held = _line_plan(frappe.get_all("Sales Invoice Item",
 		filters={"parent": existing.get("name"), "parenttype": "Sales Invoice"},
 		fields=["item_code", "qty", "rate", "serial_no"], order_by="idx asc"), order)
@@ -605,7 +951,7 @@ def _reconcile(order) -> dict:
 		line_held.append(in_transit_blocker)
 	ship_move = 0.0 if new_ship is None else flt(existing.get("ffl_shipping_amount")) - new_ship
 	if (abs(flt(existing.get("grand_total")) - target) <= _TOTAL_TOLERANCE
-			and abs(tax_move) <= _TOTAL_TOLERANCE and abs(ship_move) <= _TOTAL_TOLERANCE
+			and taxes_match and abs(ship_move) <= _TOTAL_TOLERANCE
 			and not remove and not line_held):
 		# Never "already_net" while a breakdown is unread: the net is right but the
 		# split may not be — a later read re-amends it.
@@ -617,10 +963,9 @@ def _reconcile(order) -> dict:
 	# discovered halfway rolls the whole job back and the refund goes unrecorded
 	# (SI + Woo Clearing left at gross, TX tax base overstated) with nothing but
 	# an Error Log to show for it.
-	from ffl_core.alerts import alert_once
 	from ffl_woo_sync.woocommerce.revenue import stock_leg_cancel_blockers
 
-	held = stock_leg_cancel_blockers(existing.get("name")) + line_held
+	held = stock_leg_cancel_blockers(existing.get("name")) + line_held + ([tax_unknown] if tax_unknown else [])
 	# The amend re-posts the invoice through an ABSOLUTE Net-Total discount equal
 	# to all refunds (apply_refund_discount replaces ``discount_amount``). On a
 	# second partial refund the current invoice is already net of the first one,
@@ -644,18 +989,10 @@ def _reconcile(order) -> dict:
 			f"Invoice {existing.get('name')} does not mirror WooCommerce: at the net "
 			f"it would come to {projected:.2f} against a Woo net of {target:.2f}.")
 	if held:
-		alert_once(
-			"Sales Invoice", existing.get("name"),
-			title=f"Web refund held for {order.name}",
-			message=(
-				f"Woo order {order.woo_order_id} was refunded {total_refunded(order):.2f} "
-				f"but its invoice was NOT amended — nothing was changed:\n\n- "
-				+ "\n- ".join(held)),
-			description=(
-				f"Web order {order.name}: a WooCommerce refund could not be booked "
-				"automatically. Resolve the reason(s) in the Error Log, then run "
-				"reconcile_web_order_refund."),
-		)
+		alert_held(existing.get("name"), order, held,
+			"but its invoice was NOT amended — nothing was changed",
+			"a WooCommerce refund could not be booked automatically. Resolve the reason(s) in "
+			"the Error Log, then run reconcile_web_order_refund.")
 		return {"status": "held", "sales_invoice": existing.get("name"), "reasons": held}
 	amended = _amend_si_to_net(existing.get("name"), order, target)
 	return {"status": "adjusted", "sales_invoice": amended}

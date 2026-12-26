@@ -120,6 +120,7 @@ def ship_method_for(line: dict) -> str:
 
 class SSProvider(RemoteCatalogMixin, DistributorProvider):
 	code = DISTRIBUTOR_CODE
+	finds_sent_orders = True
 	display_name = "Sports South"
 	settings_doctype = "Sports South Settings"
 	max_order_lines = MAX_ORDER_SKUS

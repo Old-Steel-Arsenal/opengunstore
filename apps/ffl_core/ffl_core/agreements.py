@@ -200,10 +200,6 @@ def _template_rows(names=None) -> dict:
 	return {r.name: r for r in rows}
 
 
-def is_per_firearm(template: str) -> bool:
-	return frappe.db.get_value(TEMPLATE, template, "scope") == PER_FIREARM
-
-
 # ------------------------------------------------------------------ status
 
 
@@ -445,11 +441,6 @@ def sale_requirements(doc, transfer: set[str] | None = None) -> list[dict]:
 		else:
 			add(t, None, None)
 	return out
-
-
-def required_templates(doc) -> list[str]:
-	"""The templates :func:`sale_requirements` names (each once)."""
-	return list(dict.fromkeys(n["template"] for n in sale_requirements(doc)))
 
 
 def _sale_name(doc) -> str | None:

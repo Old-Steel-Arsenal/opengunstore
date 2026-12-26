@@ -63,10 +63,12 @@ def _csv_list(value) -> list:
 
 def expected_qty(line: dict) -> int:
 	"""Units the house said it is sending on this order line: the larger of acked and invoiced
-	(a parcel can beat the poll, so an acked line already counts). A killed line sends nothing."""
+	(a parcel can beat the poll, so an acked line already counts). A killed line sends only what it had
+	invoiced before the kill."""
+	invoiced = int(line.get("invoiced_qty") or 0)
 	if (line.get("line_status") or "") == "Killed":
-		return 0
-	return max(int(line.get("ack_qty") or 0), int(line.get("invoiced_qty") or 0))
+		return invoiced
+	return max(int(line.get("ack_qty") or 0), invoiced)
 
 
 def outstanding_qty(line: dict) -> int:
@@ -280,14 +282,16 @@ def _prepare(do):
 
 _INCOMING_ORDER_TYPES = ("Stocking", "Procure To Store")
 _INCOMING_DEAD_STATES = ("Draft", "Queued", "Cancelled", "Error")
+# Every order a parcel for the store is or was coming on, received ones included.
+_INCOMING_ORDERS = {"order_type": ("in", _INCOMING_ORDER_TYPES),
+	"status": ("not in", _INCOMING_DEAD_STATES)}
 
 
 def _incoming_line_rows(item_code: str | None = None) -> list:
-	"""Open store-bound order lines (one dict per DO line, parent fields folded
-	in) — the candidate pool every incoming lookup reads."""
+	"""Lines of the store-bound orders not fully received (one dict per DO line, parent
+	fields folded in) — the candidate pool every incoming lookup reads."""
 	filters = {"parent": ("in", frappe.get_all("Distributor Order",
-		filters={"order_type": ("in", _INCOMING_ORDER_TYPES),
-			"status": ("not in", _INCOMING_DEAD_STATES)}, pluck="name") or [""])}
+		filters={**_INCOMING_ORDERS, "receive_status": ("!=", "Received")}, pluck="name") or [""])}
 	if item_code:
 		filters["item_code"] = item_code
 	lines = frappe.get_all("Distributor Order Line", filters=filters,
@@ -332,19 +336,20 @@ def _package_index(rows: list) -> dict:
 	"""``{do_name: "n/m"}`` — this order is the n-th of m parcels for its source.
 
 	``m`` counts every placed (non-Draft/Queued/Cancelled/Error) order of the
-	source, received ones included — ``rows`` comes from the unfiltered
-	``_incoming_line_rows()``, not the outstanding-only candidate list — so the
+	sources in ``rows``, received ones included, so the
 	number reads "parcel n of m" for the WHOLE order: a receiver seeing "2/2"
 	knows this is the last piece and the order is now whole. Tie-break matches
 	``rank_candidates``: unplaced sorts last."""
+	sources = sorted({r["source_name"] for r in rows if r["source_name"]})
+	if not sources:
+		return {}
 	by_source: dict = {}
-	for r in rows:
-		key = (r["source_doctype"], r["source_name"])
-		if r["source_name"]:
-			by_source.setdefault(key, set()).add(
-				(r.get("placed_at") is None, str(r.get("placed_at") or ""), r["do_name"]))
+	for o in frappe.get_all("Distributor Order", filters={**_INCOMING_ORDERS, "source_name": ("in", sources)},
+			fields=["name", "source_doctype", "source_name", "placed_at"]):
+		by_source.setdefault((o.source_doctype, o.source_name), set()).add(
+			(o.placed_at is None, str(o.placed_at or ""), o.name))
 	out = {}
-	for key, dos in by_source.items():
+	for dos in by_source.values():
 		ordered = [name for *_, name in sorted(dos)]
 		for i, name in enumerate(ordered, start=1):
 			out[name] = f"{i}/{len(ordered)}"
@@ -378,8 +383,7 @@ def match_incoming(item_code: str) -> dict:
 	if not item_code:
 		return {"item_code": "", "candidates": []}
 	rows = rank_candidates(_incoming_line_rows(item_code))
-	# Parcel numbering counts EVERY open order of the source, not just this item's.
-	index = _package_index(_incoming_line_rows()) if rows else {}
+	index = _package_index(rows)
 	suppliers = {d.name: d.supplier for d in frappe.get_all("Distributor",
 		filters={"name": ("in", sorted({r["distributor"] for r in rows}) or [""])},
 		fields=["name", "supplier"])}
@@ -449,7 +453,7 @@ def list_incoming() -> dict:
 			"is_firearm": _is_firearm_row(meta), "outstanding": r["outstanding"],
 			"unit_cost": float(r.get("invoiced_unit_cost") or r.get("unit_cost") or 0),
 			"serials": r["serials"]})
-		o["expected"] += max(int(r["ack_qty"] or 0), int(r["invoiced_qty"] or 0))
+		o["expected"] += expected_qty(r)
 		o["received"] += int(r["received_qty"] or 0)
 		o["outstanding"] += r["outstanding"]
 		for t in r["tracking_numbers"]:
@@ -572,7 +576,7 @@ def _payload_item(it: dict, item_code: str, meta: dict, qty: int, serials: list,
 
 
 @frappe.whitelist()
-def receive_lines(do_name: str, items, warehouse: str | None = None) -> dict:
+def receive_lines(do_name: str, items, warehouse: str | None = None, posting_date: str | None = None) -> dict:
 	"""Receive SOME units of a Distributor Order — the ones a receiver just
 	scanned — into stock and the A&D book, and hold them for the waiting order.
 
@@ -589,6 +593,7 @@ def receive_lines(do_name: str, items, warehouse: str | None = None) -> dict:
 	        firearm_type?, caliber?, importer?, service_need?, zero_cost_*?}] —
 	        list or JSON string.
 	    warehouse: Optional target warehouse (defaults like create_receive).
+	    posting_date: When the goods came in (default today).
 
 	Returns:
 	    create_receive's result ({ok, name, total}) plus ``do_name``.
@@ -602,6 +607,9 @@ def receive_lines(do_name: str, items, warehouse: str | None = None) -> dict:
 	do = frappe.get_doc("Distributor Order", do_name)
 	if not lanes.stocks_goods(do.order_type):
 		frappe.throw(frappe._("{0} is a drop-ship order: nothing arrives at the store.").format(do.name))
+	if do.status == "Error":
+		frappe.throw(frappe._("{0} is in Error. If {1} has the order, open it and choose Actions, "
+			"Already placed. Then receive it.").format(do.name, do.distributor))
 	if do.status in _INCOMING_DEAD_STATES:
 		frappe.throw(frappe._("{0} is {1} — nothing is expected from it.").format(do.name, do.status))
 	distributor = _receiving_distributor(do)
@@ -634,6 +642,7 @@ def receive_lines(do_name: str, items, warehouse: str | None = None) -> dict:
 		"source": (distributor.code or "").strip() or "Distributor",
 		"acquisition_type": "Purchase",
 		"distributor_order": do.name,
+		"posting_date": posting_date,
 		"items": payload_items,
 	}
 	if warehouse:
@@ -935,7 +944,8 @@ def stage_invoice(invoice_name: str) -> dict:
 
 
 @frappe.whitelist()
-def receive_invoice_lines(invoice_name: str, items, warehouse: str | None = None) -> dict:
+def receive_invoice_lines(invoice_name: str, items, warehouse: str | None = None,
+		posting_date: str | None = None) -> dict:
 	"""Receive units of an outside-POS store invoice into stock and the A&D book —
 	``receive_lines`` for a parcel that has no Distributor Order.
 
@@ -955,6 +965,7 @@ def receive_invoice_lines(invoice_name: str, items, warehouse: str | None = None
 	        firearm_type?, caliber?, importer?, service_need?, sell_price?,
 	        is_antique?, year_made?, zero_cost_*?}] — list or JSON string.
 	    warehouse: Optional target warehouse (defaults like create_receive).
+	    posting_date: When the goods came in (default today).
 
 	Returns:
 	    create_receive's result ({ok, name, total}) plus ``invoice_name`` and
@@ -1011,6 +1022,7 @@ def receive_invoice_lines(invoice_name: str, items, warehouse: str | None = None
 		"source": (distributor.code or "").strip() or "Distributor",
 		"acquisition_type": "Purchase",
 		"notes": f"{distributor.name} invoice {inv.invoice_number}",
+		"posting_date": posting_date,
 		"items": payload_items,
 	}
 	if warehouse:
@@ -1226,15 +1238,7 @@ def _bump_received(do, receivable: list) -> None:
 		delta = deltas.get(line.name)
 		if delta:
 			line.received_qty = (line.received_qty or 0) + delta
-	# Received when every line is fully booked, covered from shelf stock
-	# (substituted_qty — that parcel books as plain restock, never against the DO)
-	# OR Killed — such a line will never be booked here, so it must not pin
-	# receive_status at Partial forever.
-	fully = all(
-		(line.received_qty or 0) + (line.substituted_qty or 0) >= (line.wish_qty or 0)
-		or line.line_status == "Killed"
-		for line in do.lines)
-	do.receive_status = "Received" if fully else "Partial"
+	do.receive_status = "Partial"  # the controller makes it Received when nothing is left to book
 	do.save(ignore_permissions=True)
 	safe_commit()
 

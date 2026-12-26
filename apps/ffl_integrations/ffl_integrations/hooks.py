@@ -419,9 +419,11 @@ doc_events = {
 		"on_update": ["ffl_integrations.gunbroker.doc_events.on_invoice_draft_change"],
 		# A return carrying ANY refund money fact (lock, completed reference,
 		# or booked amount) is the record the refund gates count — deleting
-		# it re-arms a clean full-amount refund.
+		# it re-arms a clean full-amount refund. A draft sale still holding a card
+		# charge is refused there too.
 		"on_trash": ["ffl_integrations.payments.api.block_locked_return_trash",
 			"ffl_integrations.gunbroker.doc_events.on_invoice_draft_change"],
+		"after_delete": "ffl_integrations.payments.api.keep_charged_number",
 	},
 	# A uniform-price gun's MODEL listing follows its Item: a price or promotion
 	# edit reprices it, and an Item that stops being a uniform-price gun (or is
@@ -538,7 +540,10 @@ doc_events = {
 			# is booked by whatever raised it.
 			"ffl_integrations.gunbroker.revenue.rebook_on_amended_submit",
 		],
-		"before_cancel": ["ffl_integrations.distributor.counter.guard_sales_invoice_cancel",
+		# First: a card charge still running would be approved on a cancelled invoice. Recording what it finds
+		# commits, so nothing of the cancel may be written yet (the guard withdraws draft distributor orders).
+		"before_cancel": ["ffl_integrations.payments.api.settle_before_cancel",
+			"ffl_integrations.distributor.counter.guard_sales_invoice_cancel",
 			# Its payment links go with it (they would block the cancel as linked documents).
 			"ffl_integrations.payments.pay_link.cancel_with_invoice"],
 		"on_cancel": [

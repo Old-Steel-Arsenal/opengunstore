@@ -85,15 +85,17 @@ def validate_credit(order, credits: list) -> None:
 	split = refund_split(order) if all(
 		r.get("breakdown_status") == "Fetched" for r in (order.refunds or [])) else None
 	from ffl_core.setup.shipping_charge import shipping_account_name
+	from ffl_core.setup.tax import sales_tax_and_excise_accounts
 	from ffl_woo_sync.woocommerce.revenue import _sales_tax_account
 
 	company = credits[0].company
-	tax_account, ship_account = _sales_tax_account(company), shipping_account_name(company)
+	tax_accounts = {_sales_tax_account(company), *sales_tax_and_excise_accounts(company)[1]}
+	ship_account = shipping_account_name(company)
 	tax = ship = total = 0.0
 	for credit in credits:
 		total += abs(flt(credit.grand_total))
 		for row in credit.get("taxes") or []:
-			if row.account_head == tax_account:
+			if row.account_head in tax_accounts:
 				tax -= flt(row.tax_amount)
 			elif row.account_head == ship_account:
 				ship -= flt(row.tax_amount)
@@ -127,7 +129,7 @@ def refund_plan(order, doc, original, prior: list, entered: dict, reference: str
 		unresolved_return_serials,
 	)
 	from ffl_core.setup.shipping_charge import shipping_account_name
-	from ffl_woo_sync.woocommerce.refunds import target_net
+	from ffl_woo_sync.woocommerce.refunds import net_excise, target_net
 	from ffl_woo_sync.woocommerce.revenue import _sales_tax_account
 
 	if any(v is not None for v in entered.values()) or reference:
@@ -143,15 +145,24 @@ def refund_plan(order, doc, original, prior: list, entered: dict, reference: str
 	booked_total = flt(original.grand_total) - sum(abs(flt(c.grand_total)) for c in prior)
 	gap = flt(booked_total - target_net(order), 2)
 	left = remaining_charges(original, prior)
-	tax = ship = 0.0
+	tax = excise = ship = 0.0
+	excise_account = None
 	breakdown_read = all(r.get("breakdown_status") == "Fetched" for r in (order.refunds or []))
 	if breakdown_read:
 		tax_refunded, ship_refunded = refund_split(order) or (0.0, 0.0)
+		excise_kept, excise_account, unknown = net_excise(order, company)
+		if not left.get(excise_account):  # booked whole on the sales tax account
+			excise_kept, excise_account = 0.0, None
+		elif unknown:
+			frappe.throw(unknown, ManualCreditRequired, title=_("Refund Needs a Hand-Made Credit Note"))
+		else:
+			excise = max(0.0, flt(left[excise_account] - excise_kept, 2))
 		if left.get(tax_account):
-			tax = max(0.0, flt(left[tax_account] - max(0.0, flt(order.total_tax) - tax_refunded), 2))
+			tax = max(0.0, flt(left[tax_account] - max(0.0,
+				flt(order.total_tax) - tax_refunded - excise_kept), 2))
 		if left.get(ship_account):
 			ship = max(0.0, flt(left[ship_account] - max(0.0, flt(order.shipping_total) - ship_refunded), 2))
-	goods = flt(gap - tax - ship, 2)
+	goods = flt(gap - tax - excise - ship, 2)
 	notes = []
 	cap = unit_net(original, doc)
 	if goods > cap + 0.005:
@@ -163,13 +174,16 @@ def refund_plan(order, doc, original, prior: list, entered: dict, reference: str
 				ManualCreditRequired, title=_("Refund Needs a Hand-Made Credit Note"))
 		share = cap / goods
 		notes.append(_("WooCommerce refunded {0} more than this unit; it stays for the next credit note.").format(
-			flt(gap - cap - tax * share, 2)))
-		goods, tax, ship = cap, flt(tax * share, 2), 0.0
+			flt(gap - cap - (tax + excise) * share, 2)))
+		goods, tax, excise, ship = cap, flt(tax * share, 2), flt(excise * share, 2), 0.0
 	recorded = max((r.recorded_on for r in (order.refunds or []) if r.get("recorded_on")), default=None)
 	posting_date = open_posting_date(company, recorded)
+	charges = {tax_account: tax, ship_account: ship}
+	labels = {tax_account: _("Sales tax"), ship_account: _("Shipping")}
+	if excise_account:
+		charges[excise_account], labels[excise_account] = excise, _("Excise tax")
 	return {
-		"goods": goods, "charges": {tax_account: tax, ship_account: ship},
-		"labels": {tax_account: _("Sales tax"), ship_account: _("Shipping")},
+		"goods": goods, "charges": charges, "labels": labels,
 		"posting_date": posting_date, "editable": False, "notes": notes,
 		"payment": {"mode": _woo_mode(company), "posting_date": posting_date,
 			"reference": f"Woo #{order.woo_order_id} refund", "remarks": None},

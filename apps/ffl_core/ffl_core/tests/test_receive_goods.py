@@ -16,7 +16,7 @@ from unittest.mock import patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
-from frappe.utils import flt
+from frappe.utils import add_days, flt, getdate, now_datetime, nowdate
 
 from ffl_core.api.receive_goods import create_receive
 from ffl_core.firearm import toggle_serial_service_need
@@ -591,6 +591,22 @@ class ReceiveGoodsCreate(ReceiveGoodsFixtures):
 		self.assertEqual(float(frappe.db.get_value("Item", code, "standard_rate")), 12.50)
 		self.assertEqual(float(frappe.db.get_value("Item Price",
 			{"item_code": code, "price_list": pl, "selling": 1}, "price_list_rate")), 12.50)
+
+	def test_the_search_box_never_asks_the_distributor_catalog(self):
+		"""It answers on every typing pause: a never-bought row has no cost there, and the lookup of
+		the one item picked asks the catalog for it."""
+		from ffl_core.api.receive_goods import lookup_item, search_items
+
+		for code in ("RG-SEARCH-NEW-1", "RG-SEARCH-NEW-2", "RG-SEARCH-BOUGHT"):
+			_ensure_item(code, item_group="Ammunition", has_serial_no=0)
+		frappe.db.set_value("Item", "RG-SEARCH-BOUGHT", "last_purchase_rate", 12)
+		with patch("ffl_integrations.rsr.promote.rsr_dealer_price", return_value=99.0) as catalog:
+			rows = {r["item_code"]: r["last_rate"] for r in search_items("RG-SEARCH-")}
+			self.assertEqual(rows, {"RG-SEARCH-NEW-1": 0, "RG-SEARCH-NEW-2": 0, "RG-SEARCH-BOUGHT": 12})
+			catalog.assert_not_called()
+			self.assertEqual(lookup_item("RG-SEARCH-NEW-1")["last_rate"], 99)
+			self.assertEqual(lookup_item("RG-SEARCH-BOUGHT")["last_rate"], 12)
+			catalog.assert_called_once_with("RG-SEARCH-NEW-1")
 
 	def test_in_stock_firearm_serials_excludes_antiques(self):
 		"""The customer-transfer picker offers regulated firearms but NOT antiques
@@ -1311,6 +1327,25 @@ class ZeroCostGuard(ReceiveGoodsFixtures):
 		# ...and it was NOT pushed through the confirmed-free path.
 		self.assertFalse(sn.zero_cost_confirmed)
 
+	def test_a_consignors_gun_of_a_model_the_store_bought_before_stays_at_zero(self):
+		"""ERPNext refills a blank rate from the last purchase; a consignor's gun must still add nothing to stock."""
+		from ffl_core.setup import consignment
+		consignment.ensure()
+		_ensure_item("RG-CONS-MODEL", item_group="Rifle", has_serial_no=1)
+		create_receive(self._payload(items=[self._gun("RG-CONS-BOUGHT", item_code="RG-CONS-MODEL", rate=400)]))
+		res = create_receive(self._indiv_payload(
+			self._testMethodName, seller_customer=self._ensure_customer("_Test ZC Consignor"),
+			acquisition_type="Consignment",
+			items=[self._gun("RG-CONS-OWNED", item_code="RG-CONS-MODEL", rate=0)]))
+		row = frappe.get_doc("Purchase Receipt", res["name"]).items[0]
+		self.assertEqual((flt(row.rate), flt(row.price_list_rate), flt(row.valuation_rate)), (0, 0, 0))
+		self.assertFalse(frappe.get_all("GL Entry", {"voucher_no": res["name"], "is_cancelled": 0}))
+		sn = frappe.db.get_value("Serial No", "RG-CONS-OWNED",
+			["purchase_rate", "is_consignment", "zero_cost_confirmed"], as_dict=True)
+		self.assertEqual((flt(sn.purchase_rate), sn.is_consignment, sn.zero_cost_confirmed), (0, 1, 0))
+		self.assertEqual(flt(frappe.db.get_value("FFL Acquisition", {"serial": "RG-CONS-OWNED", "docstatus": 1}, "cost")), 0)
+		self.assertEqual(flt(frappe.db.get_value("Item", "RG-CONS-MODEL", "last_purchase_rate")), 400)
+
 	def test_consignment_is_matched_case_and_whitespace_insensitively(self):
 		"""acquisition_type is free-text Data mirroring FastBound's runtime
 		SmartList, and an earlier dead `== "transfer"` arm is the standing lesson
@@ -1346,6 +1381,90 @@ class ZeroCostGuard(ReceiveGoodsFixtures):
 
 if __name__ == "__main__":
 	unittest.main()
+
+
+class ReceiveOnAnEarlierDate(ReceiveGoodsFixtures):
+	"""The Date on Receive Goods is when the goods came in: stock, books and bound book all carry it."""
+
+	def _gun(self, serial, **over):
+		return {"item_code": "RG-FIREARM", "qty": 1, "rate": 300, "serials": [serial], "manufacturer": "Colt",
+			"model_name": "1911", "firearm_type": "Pistol", "caliber": ".45 ACP", **over}
+
+	def _dates(self, res, serial):
+		"""(receipt, stock ledger, bound book) dates of one receive."""
+		return (str(frappe.db.get_value("Purchase Receipt", res["name"], "posting_date")),
+			str(frappe.db.get_value("Stock Ledger Entry", {"voucher_no": res["name"]}, "posting_date")),
+			str(getdate(frappe.db.get_value("FFL Acquisition",
+				{"purchase_receipt": res["name"], "serial": serial, "docstatus": 1}, "acquisition_date"))))
+
+	def test_the_date_entered_reaches_the_receipt_the_stock_and_the_bound_book(self):
+		friday = add_days(nowdate(), -3)
+		res = create_receive(self._payload(posting_date=friday, items=[self._gun("RG-DATED-1")]))
+		self.assertEqual(self._dates(res, "RG-DATED-1"), (friday,) * 3)
+
+	def test_today_or_no_date_is_booked_now(self):
+		before = now_datetime()
+		for serial, extra in (("RG-DATED-2", {}), ("RG-DATED-3", {"posting_date": nowdate()})):
+			res = create_receive(self._payload(items=[self._gun(serial)], **extra))
+			self.assertEqual(self._dates(res, serial), (nowdate(),) * 3)
+			self.assertGreaterEqual(frappe.db.get_value("FFL Acquisition", {"serial": serial, "docstatus": 1},
+				"acquisition_date"), before.replace(microsecond=0))
+
+	def test_a_gun_cannot_come_back_before_it_left(self):
+		"""Dated before the gun's last sale, the new stay would read as closed by that sale."""
+		serial = "RG-DATED-BACK"
+		first = create_receive(self._payload(posting_date=add_days(nowdate(), -9), items=[self._gun(serial)]))
+		frappe.db.delete("Stock Ledger Entry", {"voucher_no": first["name"]})
+		sold = frappe.get_doc({"doctype": "FFL Disposition", "disposition_date": add_days(now_datetime(), -4),
+			"disposition_type": "Retail Sale", "customer": self._ensure_customer("_Test First Seller"),
+			"company": self.company, "item": "RG-FIREARM", "serial": serial, "form_4473_status": "Completed",
+			"nics_status": "Proceed", "fastbound_id": f"FB-{serial}"})
+		sold.insert(ignore_permissions=True)
+		sold.submit()
+		frappe.db.set_value("Serial No", serial, {"status": "Delivered", "warehouse": None})
+		with self.assertRaisesRegex(frappe.ValidationError, f"{serial} left the store"):
+			create_receive(self._payload(posting_date=add_days(nowdate(), -6), items=[self._gun(serial)]))
+
+	def test_goods_dated_before_their_last_count_are_refused_and_today_adds_them(self):
+		"""A count sets the balance: units dated before it would never reach the shelf's number."""
+		from ffl_core.api.item_admin import set_stock
+
+		ammo = f"RG-AMMO-{frappe.generate_hash(length=6)}"
+		_ensure_item(ammo, item_group="Ammunition", has_serial_no=0)
+
+		def receive(qty, days_ago):
+			return create_receive(self._payload(posting_date=add_days(nowdate(), -days_ago),
+				items=[{"item_code": ammo, "qty": qty, "rate": 10}]))
+
+		def on_hand():
+			return flt(frappe.db.get_value("Bin", {"item_code": ammo}, "actual_qty"))
+
+		receive(50, 6)
+		receive(5, 5)   # nothing counted since: an earlier date is fine
+		self.assertEqual(on_hand(), 55)
+		set_stock(ammo, 48)
+		with self.assertRaisesRegex(frappe.ValidationError, f"{ammo} was counted or adjusted on"):
+			receive(20, 3)
+		self.assertEqual(on_hand(), 48)
+		receive(20, 0)
+		self.assertEqual(on_hand(), 68)
+
+	def test_a_gun_dated_before_a_count_of_its_model_is_refused_in_the_same_words(self):
+		model = f"RG-GUN-{frappe.generate_hash(length=6)}"
+		_ensure_item(model, item_group="Rifle", has_serial_no=1)
+		frappe.db.set_value("Item", model, "is_firearm", 1)
+		first, second = f"{model}-1", f"{model}-2"
+		create_receive(self._payload(posting_date=add_days(nowdate(), -6), items=[self._gun(first, item_code=model)]))
+		warehouse = frappe.db.get_value("Serial No", first, "warehouse")
+		count = frappe.get_doc({"doctype": "Stock Reconciliation", "company": self.company,
+			"purpose": "Stock Reconciliation", "items": [{"item_code": model, "warehouse": warehouse, "qty": 1,
+				"valuation_rate": 320, "serial_no": first, "use_serial_batch_fields": 1}]})
+		count.flags.ignore_permissions = True
+		count.insert()
+		count.submit()
+		with self.assertRaisesRegex(frappe.ValidationError, f"{model} was counted or adjusted on"):
+			create_receive(self._payload(posting_date=add_days(nowdate(), -3),
+				items=[self._gun(second, item_code=model)]))
 
 
 class ZeroCostStampIsClearable(ReceiveGoodsFixtures):

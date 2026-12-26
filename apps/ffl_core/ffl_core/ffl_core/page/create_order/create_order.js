@@ -74,6 +74,12 @@ function coDraftLine(i) {
 	};
 }
 
+// Every regulated gun from stock on these lines is one the edited pickup order already holds
+// (get_order_for_edit marks it), so Pickup in store may stay on.
+function coOwnPickupGuns(lines) {
+	return lines.every((l) => !(l.is_firearm && !l.is_antique && l.serial) || !!l.pickup_gun);
+}
+
 if (typeof frappe !== 'undefined') {
 frappe.pages['create-order'].on_page_load = function (wrapper) {
 	const page = frappe.ui.make_app_page({
@@ -635,10 +641,6 @@ class CreateOrderApp {
 		return null;
 	}
 
-	_needsZelleTxn() {
-		return !!this._tenderReference();
-	}
-
 	// Card + processor live: the card is charged on the terminal right after the order
 	// books (never money without an invoice), so the server sees an on-account
 	// order and the page runs the terminal against the new Sales Invoice. The
@@ -742,11 +744,11 @@ class CreateOrderApp {
 		this._itemPicker = new ffl.FirearmItemPicker({
 			$input: this.fields.scan.$input,
 			$dropdown: this.$body.find('#typeahead'),
-			onSelect: (item) => this._showPending(item),
+			onSelect: (item) => this._booking() || this._showPending(item),
 			// Enter with no item match falls back to a firearm serial-number
 			// lookup, so one box serves barcodes, SKUs, names AND serials —
 			// a scanned serial lands the gun as a finished line in one step.
-			onNoMatch: (term) => this._addBySerial(term),
+			onNoMatch: (term) => this._booking() || this._addBySerial(term),
 			// And while TYPING, silently probe the term as a serial so the gun
 			// shows up as a pickable suggestion — staff hand-keying a serial
 			// expect a dropdown, not an Enter-only shortcut. Uses the
@@ -776,8 +778,12 @@ class CreateOrderApp {
 					error: () => resolve([]),
 				});
 			}),
-			onRemoteSelect: (row) => this._showRemotePending(row),
+			onRemoteSelect: (row) => this._booking() || this._showRemotePending(row),
 		});
+		// Typed in since the card opened (values the page fills in fire no event).
+		this.$body.find('#pending-area').on('input change', () => { this._cardTouched = true; });
+		// The same for the whole form (_unsaved); an event fired by code has no originalEvent.
+		this.$body.on('input change awesomplete-selectcomplete', (e) => { if (e.originalEvent) this._typed = true; });
 		this.$body.find('#btn-submit').on('click', () => this._submit());
 		this.$body.find('#btn-plan').on('click', (e) => { e.preventDefault(); this._openPlanner(); });
 		this.$body.find('#target-total').on('change', (e) => {
@@ -798,9 +804,30 @@ class CreateOrderApp {
 	// channel_confirmed=false; the Fulfillment planner (matrix dialog) confirms
 	// channels, runs ensure_dropship_item, and only then can the order submit.
 
-	_showRemotePending(row) {
+	// The item card's area, emptied for another card; null while the open one is filled in.
+	_newCard() {
+		if (this._cardOpen() && (this._cardTouched || this.pending?.serial)) {
+			frappe.show_alert({ message: __('The open item is not on the order yet. Add it or cancel it first.'), indicator: 'orange' }, 8);
+			return null;
+		}
 		this.pending = null;
-		const $area = this.$body.find('#pending-area').empty();
+		this._cardTouched = false;
+		this._quoting = null;
+		return this.$body.find('#pending-area').empty();
+	}
+
+	_cardOpen() { return this.$body.find('#pending-area').children().length > 0; }
+
+	_closeCard() {
+		this.pending = null;
+		this._quoting = null;
+		this.$body.find('#pending-area').empty();
+		this._reflectReadiness();
+	}
+
+	_showRemotePending(row) {
+		const $area = this._newCard();
+		if (!$area) return;
 		if (!row.distributor) {
 			// An "API" pick: one product, N possible houses. No quote here — the
 			// house (and with it cost / mode) is chosen in the Fulfillment planner.
@@ -808,12 +835,13 @@ class CreateOrderApp {
 			return;
 		}
 		$area.html(`<div class="pending">${__('Quoting {0}…', [frappe.utils.escape_html(row.sku)])}</div>`);
+		this._reflectReadiness();
+		const asked = this._quoting = {};   // another card opened meanwhile keeps its place
 		frappe.call({
 			method: 'ffl_integrations.distributor.api.quote',
 			args: { sku: row.sku, distributor: row.distributor || undefined },
-			callback: (r) => this._renderRemotePending(r.message || {}, row),
-			error: () => $area.empty(),
-		});
+		}).then((r) => { if (this._quoting === asked) this._renderRemotePending(r.message || {}, row); },
+			() => { if (this._quoting === asked) this._closeCard(); });
 	}
 
 	_renderApiPending(row) {
@@ -836,7 +864,7 @@ class CreateOrderApp {
 
 	_renderRemotePending(q, row) {
 		if (!q.found) {
-			this.$body.find('#pending-area').empty();
+			this._closeCard();
 			frappe.show_alert({ message: __('This distributor item is not currently orderable.'), indicator: 'orange' });
 			this.fields.scan.set_focus?.();
 			return;
@@ -866,7 +894,8 @@ class CreateOrderApp {
 	// The pending drop-ship card both lookups share. `facts` is HTML the caller
 	// already escaped; `line` carries the caller's own line fields.
 	_renderDropshipPending({ mark, name, facts, price, isFirearm, line }) {
-		const $area = this.$body.find('#pending-area').empty();
+		const $area = this._newCard();
+		if (!$area) return;
 		const esc = frappe.utils.escape_html;
 		const $card = $(`
 			<div class="pending">
@@ -884,7 +913,7 @@ class CreateOrderApp {
 					<button class="btn btn-primary btn-sm" id="rp-add">${__('Add to order')}</button>
 				</div>
 			</div>`).appendTo($area);
-		$card.find('#rp-cancel').on('click', () => { $area.empty(); this.fields.scan.set_focus?.(); });
+		$card.find('#rp-cancel').on('click', () => { this._closeCard(); this.fields.scan.set_focus?.(); });
 		$card.find('#rp-add').on('click', () => {
 			const qty = isFirearm ? 1 : Math.max(1, cint($card.find('#rp-qty').val()));
 			const rate = Math.max(0, flt($card.find('#rp-rate').val()));
@@ -895,10 +924,11 @@ class CreateOrderApp {
 				channel: 'dropship', channel_confirmed: false,
 				...line,
 			})) return;
-			$area.empty();
+			this._closeCard();
 			this.fields.scan.set_value('');
 			this.fields.scan.set_focus?.();
 		});
+		this._reflectReadiness();
 	}
 
 	// ----------------------------------------------- fulfillment planner (P1)
@@ -917,7 +947,7 @@ class CreateOrderApp {
 			upc: l.upc || undefined, qty: l.qty }));
 		frappe.call({
 			method: 'ffl_integrations.distributor.api.fulfillment_matrix',
-			args: { lines },
+			args: { lines, sales_invoice: this._editing?.si },
 			freeze: true, freeze_message: __('Quoting every channel…'),
 			callback: (r) => { if (r.message) this._renderPlanner(r.message); },
 		});
@@ -1414,6 +1444,7 @@ class CreateOrderApp {
 			callback: (r) => {
 				if (!r.message?.name) return;
 				this._draftName = r.message.name;
+				this._markSaved();
 				frappe.show_alert({
 					message: __('Draft saved — {0}. Safe to leave; resume from the Drafts button.', [r.message.title]),
 					indicator: 'green',
@@ -1457,8 +1488,7 @@ class CreateOrderApp {
 		d.$wrapper.find('.dr-load').on('click', (e) => {
 			const row = drafts[$(e.currentTarget).data('i')];
 			d.hide();
-			const dirty = this.lines.length || this.fields.customer.get_value() || this.fields.biz_ffl.get_value();
-			if (dirty) {
+			if (this._unsaved()) {
 				frappe.confirm(__('Loading a draft replaces everything on this page. Continue?'),
 					() => this._loadDraft(row.name));
 			} else {
@@ -1471,7 +1501,7 @@ class CreateOrderApp {
 				method: 'ffl_core.api.manual_order.delete_order_draft',
 				args: { name: row.name },
 				callback: () => {
-					if (this._draftName === row.name) this._draftName = null;
+					if (this._draftName === row.name) this._draftName = this._savedOrder = null;
 					frappe.show_alert({ message: __('Draft deleted.'), indicator: 'orange' }, 4);
 					d.hide();
 					this._refreshDraftCount();
@@ -1556,7 +1586,7 @@ class CreateOrderApp {
 				if (!c.ok) { dropped.push(`${serial} — ${c.reason}`); return; }
 				this._addLine({ item_code: c.item_code, item_name: c.item_name,
 					is_firearm: true, is_antique: !!c.is_antique,
-					qty: 1, rate: flt(i.rate) || 0, serial: c.serial });
+					qty: 1, rate: flt(i.rate) || 0, serial: c.serial, pickup_gun: !!i.pickup_gun });
 			} else {
 				this._addLine(coDraftLine(i));
 			}
@@ -1564,6 +1594,7 @@ class CreateOrderApp {
 		if (p.buyer_type !== 'business' && p.destination_ffl) {
 			this.fields.dest_ffl.set_value(p.destination_ffl);
 		}
+		this._markSaved();
 		if (dropped.length) {
 			frappe.msgprint({
 				title: __('Some firearms are no longer available'),
@@ -1639,55 +1670,60 @@ class CreateOrderApp {
 
 	// ---------------------------------------------------------------- buyer
 
-	_onCustomerChange() {
-		const cust = this.fields.customer.get_value();
-		// Editing + buyer changed: if the email still holds the ORIGINAL buyer's
-		// carried address, drop it so it can't email the wrong person — the
-		// fill-if-empty below then loads the new buyer's own (or leaves it blank).
-		const cur = (this.fields.email.get_value() || '').trim();
-		if (this._editing && cur
-			&& cur.toLowerCase() === (this._editing.ctx.contact_email || '').trim().toLowerCase()) {
-			this.fields.email.set_value('');
-		}
+	async _onCustomerChange() {
+		const cust = this.fields.customer.get_value() || '';
+		this._reflectReadiness();
+		await this._buyerIs(cust);
+		if (!cust) return;
 		// Banned box / alerts first (customer_flags.js): a Banned customer is cleared
 		// and nothing of theirs is filled in.
 		const cf = window.ffl && ffl.customerFlags;
-		const allowed = cust && cf && cf.guardControl ? cf.guardControl(this.fields.customer) : Promise.resolve(true);
-		if (cust) {
-			allowed.then((ok) => ok && frappe.db.get_value('Customer', cust, ['email_id', 'mobile_no', 'customer_name'])).then((r) => {
-				if (!r) return;
-				const m = r.message || {};
-				if (m.email_id && !this.fields.email.get_value()) this.fields.email.set_value(m.email_id);
-				if (m.mobile_no && !this.fields.phone.get_value()) this.fields.phone.set_value(m.mobile_no);
-				if (!this.fields.recipient_name.get_value()) this.fields.recipient_name.set_value(m.customer_name || cust);
-			});
-		}
-		this._reflectReadiness();
+		if (cf && cf.guardControl && !(await cf.guardControl(this.fields.customer))) return;
+		const r = await frappe.db.get_value('Customer', cust, ['email_id', 'mobile_no', 'customer_name']);
+		if (this.fields.customer.get_value() !== cust) return;
+		const m = r.message || {};
+		const name = m.customer_name || cust;
+		Object.assign(this._buyer, { phone: m.mobile_no, name });
+		if (m.email_id && !this.fields.email.get_value()) this.fields.email.set_value(m.email_id);
+		if (m.mobile_no && !this.fields.phone.get_value()) this.fields.phone.set_value(m.mobile_no);
+		if (!this.fields.recipient_name.get_value()) this.fields.recipient_name.set_value(name);
+	}
+
+	// The order's buyer is now this Customer: the receipt email of the one before goes, whoever
+	// typed it, and so do that one's phone and name (an FFL's shipment keeps the dealer's name).
+	async _buyerIs(customer) {
+		const last = this._buyer || {};
+		if (last.customer === customer) return;
+		this._buyer = { customer, name: customer };
+		if (!last.customer) return;
+		const theirs = ['email'];
+		if (this.fields.phone.get_value() === last.phone) theirs.push('phone');
+		if (!this.destinationFfl && this.fields.recipient_name.get_value() === last.name) theirs.push('recipient_name');
+		await Promise.all(theirs.map((f) => this.fields[f].set_value('')));
 	}
 
 	_onBizFflChange() {
 		const ffl = this.fields.biz_ffl.get_value();
 		this.$body.find('#biz-ffl-card').empty();
-		if (!ffl) {
-			// FFL cleared — no business customer / destination, and the ship-to is
-			// no longer governed by an FFL, so reset that state and unlock it.
-			this.destinationFfl = null;
-			this._businessCustomer = null;
-			this._clearTaxExempt();
-			this._syncDestSection();
-			this._updateTotals();
-			this._reflectReadiness();
-			return;
-		}
+		// Nothing of the FFL picked before stays on the order: no buyer, destination or
+		// exemption until this one is looked up, and none if the lookup fails.
+		this.destinationFfl = null;
+		this._businessCustomer = null;
+		this._clearTaxExempt();
+		this._syncDestSection();
+		this._updateTotals();
+		this._reflectReadiness();
+		if (!ffl) return;
 		// Business buyer IS the FFL — resolve/create the dealer Customer and set
 		// the destination to their own license.
 		frappe.call({
 			method: 'ffl_core.api.atf_link.create_party_from_atf',
 			args: { record: ffl, party_type: 'Customer' },
 			callback: (r) => {
-				if (r.message?.name) {
+				if (r.message?.name && this.fields.biz_ffl.get_value() === ffl) {
 					this._businessCustomer = r.message.name;
 					this.destinationFfl = ffl;
+					this._buyerIs(r.message.name);
 					this._renderFflCard('#biz-ffl-card', ffl);
 					this._applyFflToShipTo(ffl);
 					this._loadBizTaxStatus();
@@ -1716,7 +1752,7 @@ class CreateOrderApp {
 		// 4473 and no destination FFL, and a regulated gun ordered to the store is
 		// handed over on its pickup ticket — the server's own pickup rule
 		// (manual_order._assert_pickup_order) reads the same.
-		if (this._isPickup() && this._hasStockRegulated()) {
+		if (this._isPickup() && this._hasStockRegulated() && !coOwnPickupGuns(this.lines)) {
 			this.fields.pickup.set_value(0);
 			frappe.msgprint({
 				title: __('Not for a firearm from stock'), indicator: 'orange',
@@ -1755,7 +1791,7 @@ class CreateOrderApp {
 		// A pickup is handed over at the counter, so there is nothing to charge
 		// shipping for — and the totals line reads the field.
 		if (pickup && flt(this.fields.shipping.get_value())) this.fields.shipping.set_value(0);
-		this.fields.pickup.$input?.prop('disabled', this._hasStockRegulated());
+		this.fields.pickup.$input?.prop('disabled', this._hasStockRegulated() && !coOwnPickupGuns(this.lines));
 		this._syncDestSection();
 		this._reflectReadiness();
 		this._updateTotals();
@@ -1768,7 +1804,7 @@ class CreateOrderApp {
 		// with at least one firearm line — business buyers ship to their own FFL,
 		// and a pickup's gun is handed over here (no destination at all).
 		const show = this.buyerType === 'individual' && this._hasFirearm() && !this._isPickup();
-		if (this._hasStockRegulated() && this._isPickup()) {
+		if (this._hasStockRegulated() && !coOwnPickupGuns(this.lines) && this._isPickup()) {
 			// A gun from stock arrived after the toggle went on (scan, draft
 			// resume): that is a register sale or an FFL shipment, so pickup
 			// cannot stand.
@@ -1778,7 +1814,7 @@ class CreateOrderApp {
 			frappe.show_alert({ indicator: 'orange', message: __(
 				'Pickup in store turned off — a firearm from stock ships to a destination FFL.') }, 6);
 		}
-		this.fields.pickup?.$input?.prop('disabled', this._hasStockRegulated());
+		this.fields.pickup?.$input?.prop('disabled', this._hasStockRegulated() && !coOwnPickupGuns(this.lines));
 		this.$body.find('#sec-dest').toggle(show);
 		// The last firearm line was removed: drop the now-hidden destination FFL so
 		// the remaining goods do not ship to that dealer and the ship-to unlocks.
@@ -1903,6 +1939,7 @@ class CreateOrderApp {
 	_renderFflCard(sel, ffl) {
 		frappe.db.get_value('ATF FFL Record', ffl,
 			['licensee_name', 'street', 'street2', 'city', 'state', 'zip', 'phone', 'expiry_date']).then((r) => {
+			if (this.destinationFfl !== ffl) return;
 			const m = r.message || {};
 			const expired = !m.expiry_date || frappe.datetime.get_diff(m.expiry_date, frappe.datetime.now_date()) < 0;
 			const badge = expired
@@ -1921,6 +1958,7 @@ class CreateOrderApp {
 	_applyFflToShipTo(ffl) {
 		frappe.db.get_value('ATF FFL Record', ffl,
 			['licensee_name', 'street', 'street2', 'city', 'state', 'zip', 'phone']).then((r) => {
+			if (this.destinationFfl !== ffl) return;
 			const m = r.message || {};
 			this.fields.recipient_name.set_value(m.licensee_name || ffl);
 			if (m.phone) this.fields.recipient_phone.set_value(m.phone);
@@ -1942,7 +1980,13 @@ class CreateOrderApp {
 		frappe.call({
 			method: 'ffl_core.api.manual_order.verify_ffl', args: { ffl_number: ffl },
 			freeze: true, freeze_message: __('Verifying FFL…'),
-			callback: (r) => { if (r.message?.ok) { frappe.show_alert({ message: __('FFL verified.'), indicator: 'green' }); cb && cb(); } },
+			callback: (r) => {
+				if (!r.message?.ok) return;
+				frappe.show_alert(r.message.error
+					? { message: __('No answer from the ATF, so the license was not checked. Try again later.'), indicator: 'orange' }
+					: { message: __('FFL verified.'), indicator: 'green' });
+				cb && cb();
+			},
 		});
 	}
 
@@ -1955,7 +1999,7 @@ class CreateOrderApp {
 				frappe.call({
 					method: 'ffl_core.api.manual_order.verify_ffl', args: { ffl_number: v.ffl },
 					freeze: true, freeze_message: __('Looking up…'),
-					callback: (r) => { if (r.message?.name) { d.hide(); ctrl.set_value(r.message.name); cb && cb(); } },
+					callback: (r) => { if (r.message?.name) { d.hide(); this._typed = true; ctrl.set_value(r.message.name); cb && cb(); } },
 				});
 			},
 		});
@@ -1971,11 +2015,12 @@ class CreateOrderApp {
 	_hasStockRegulated() { return this.lines.some((l) => l.is_firearm && !l.is_antique && !!l.serial); }
 
 	_showPending(item) {
+		const $area = this._newCard();
+		if (!$area) return;
 		// Prefill the SELLING price (Item.standard_rate). `uniform_sell_price` is a
 		// bool flag and `last_rate` is the purchase cost — neither is the sale price.
 		// For per-gun firearms standard_rate is 0; the serial pick fills the real price.
 		this.pending = { item, qty: 1, rate: flt(item.standard_rate || 0), serial: null };
-		const $area = this.$body.find('#pending-area').empty();
 		const isFirearm = !!item.is_firearm;
 		const $card = $(`
 			<div class="pending">
@@ -2044,9 +2089,10 @@ class CreateOrderApp {
 		}
 		rateCtrl.$input?.on('change', () => { this.pending.rate = flt(rateCtrl.get_value()) || 0; });
 
-		$card.find('#p-cancel').on('click', () => { this.pending = null; $area.empty(); this.fields.scan.set_value(''); });
+		$card.find('#p-cancel').on('click', () => { this._closeCard(); this.fields.scan.set_value(''); });
 		$card.find('#p-add').on('click', () => this._addPending());
 		$card.find('#p-preorder').on('click', () => this._addPreorderLine());
+		this._reflectReadiness();
 	}
 
 	// A pre-order line: no serial (the gun is not here yet), one unit per gun.
@@ -2066,8 +2112,7 @@ class CreateOrderApp {
 			qty, rate: flt(p.rateCtrl.get_value()) || 0, serial: null,
 			channel: 'preorder', channel_confirmed: true, eta: p.preorder.eta || null,
 		})) return;
-		this.pending = null;
-		this.$body.find('#pending-area').empty();
+		this._closeCard();
 		this.fields.scan.set_value('');
 		this._itemPicker?.close?.();
 	}
@@ -2129,8 +2174,7 @@ class CreateOrderApp {
 			qty: isFirearm ? 1 : p.qty, rate: flt(p.rateCtrl.get_value()) || 0,
 			serial: isFirearm ? p.serial : null,
 		})) return;
-		this.pending = null;
-		this.$body.find('#pending-area').empty();
+		this._closeCard();
 		this.fields.scan.set_value('');
 		this._itemPicker?.close?.();
 		this.fields.scan.set_focus?.();
@@ -2458,7 +2502,8 @@ class CreateOrderApp {
 				this._freightTaxable = m.freight_taxable !== false;
 				this._shipInclusive = !!m.shipping_tax_inclusive;
 				this._leExciseRate = flt(m.le_excise_rate) || 0;
-				this.$body.find('#le-exempt').toggle(!!m.le_exempt_offered);
+				this._leOffered = !!m.le_exempt_offered;
+				this._syncLeExempt();
 				this._usStates = m.us_states || {};
 				this._stateCodes = new Set(Object.values(this._usStates));
 				this.fields.shipping.set_description(this._freightTaxable ? '' : __(
@@ -2471,15 +2516,18 @@ class CreateOrderApp {
 	// ------------------------------------------------------------- readiness
 
 	_reflectReadiness() {
+		this._syncLeExempt();
 		const missing = [];
 		const buyerOk = this.buyerType === 'business'
 			? !!this._businessCustomer
 			: !!this.fields.customer.get_value();
 		if (!buyerOk) missing.push(__('Buyer'));
+		if (this.buyerType === 'business' && this._taxAsked) missing.push(__('The buyer\'s tax status'));
 		// Recommended, not required: no email just means no receipt is sent.
 		this.fields.email.set_description(this.fields.email.get_value() ? '' : __(
 			'Without an email no receipt is sent.'));
 		if (!this.lines.length) missing.push(__('At least one item'));
+		if (this._cardOpen()) missing.push(__('Add or cancel the open item'));
 		const preorder = this._isPreorder();
 		if (this._mixesPreorder()) missing.push(__('Pre-order lines on an order of their own'));
 		if (!preorder && this._hasRegulated() && !this.destinationFfl && !this._isPickup()) {
@@ -2515,9 +2563,24 @@ class CreateOrderApp {
 			$btn.prop('disabled', true);
 		} else {
 			$rd.text(this._editing ? __('Ready to save.') : __('Ready to create.')).css('color', 'var(--green-700)');
-			$btn.prop('disabled', false);
+			$btn.prop('disabled', !!this._submitting);
 		}
 		this._updateTotals();
+	}
+
+	// _submitting: from the press of the button until the order is booked (its card included) or refused.
+	// An item added in between would not be on the order.
+	_booking() {
+		if (this._submitting) {
+			frappe.show_alert({ message: __('The order is being booked. Add this item to the next one.'), indicator: 'orange' });
+		}
+		return !!this._submitting;
+	}
+
+	_submitFailed() {
+		this._submitting = false;
+		this.$body.find('#btn-submit').text(this._editing ? __('Save Changes') : __('Create Order'));
+		this._reflectReadiness();
 	}
 
 	// ---------------------------------------------------------------- edit mode
@@ -2530,18 +2593,42 @@ class CreateOrderApp {
 		const r = frappe.get_route(); // ['create-order'] | ['create-order','edit',SI] | ['create-order','draft',name]
 		// A draft opened by address (Open order on a CRM deal): loaded once per address.
 		const draft = r[1] === 'draft' ? r[2] : null;
-		if (draft !== this._routedDraft) {
-			this._routedDraft = draft;
-			if (draft) {
-				if (this._editing) this._exitEditMode();
-				this._loadDraft(draft);
-				return;
-			}
-		}
-		if (draft) return;
+		if (draft && draft === this._routedDraft) return;
 		const si = r[1] === 'edit' ? r[2] : null;
-		if (si && this._editing?.si !== si) this._enterEditMode(si);
-		else if (!si && this._editing) this._exitEditMode();
+		const here = this._editing?.si || null;
+		if (!draft && si === here) { this._routedDraft = null; return; }
+		const go = () => {
+			this._routedDraft = draft;
+			if (here && !si) this._exitEditMode();
+			if (draft) this._loadDraft(draft);
+			else if (si) this._enterEditMode(si);
+		};
+		if (!this._unsaved()) { go(); return; }
+		const asked = frappe.get_route_str();
+		frappe.confirm(here ? __('The changes to {0} are not saved. Discard them?', [frappe.utils.escape_html(here)])
+			: __('The order on this page is not saved. Discard it?'), go, () => {
+			// Kept: back to its address, unless the question closed because the clerk went elsewhere.
+			if (frappe.get_route_str() === asked) frappe.set_route('create-order', ...(here ? ['edit', here] : []));
+		}, __('Discard'), __('Keep'));
+	}
+
+	// What another order on this page would wipe: anything entered, or, on a draft or an edit, what
+	// changed since it was loaded or saved.
+	_unsaved() {
+		if (this._savedOrder) return this._typed || this._orderKey() !== this._savedOrder;
+		return !!(this.lines.length || this.fields.customer.get_value() || this.fields.biz_ffl.get_value())
+			|| this._cardOpen();
+	}
+
+	// Only what staff change themselves: the page fills in costs, locations and contacts later.
+	_orderKey() {
+		return JSON.stringify([this.deliveryOptions,
+			this.lines.map((l) => [l.item_code, l.serial, l.qty, l.rate, l.channel, l.distributor])]);
+	}
+
+	_markSaved() {
+		this._typed = false;
+		this._savedOrder = this._orderKey();
 	}
 
 	_enterEditMode(si) {
@@ -2603,6 +2690,7 @@ class CreateOrderApp {
 			</div>`);
 		this.$body.find('#edit-exit').on('click', (e) => {
 			e.preventDefault();
+			this._exitEditMode();
 			frappe.set_route('create-order');
 		});
 		// Payments were already recorded on the original invoice — they carry
@@ -2646,6 +2734,10 @@ class CreateOrderApp {
 			fieldname: 'refund_reference', change: () => this._reflectReadiness(),
 			description: __('The confirmation, check or approval number for the refund method.'),
 		});
+		this._refundDateCtl = this._f('#edit-refund-controls', {
+			label: __('Refund Date'), fieldtype: 'Date', fieldname: 'refunded_on',
+		});
+		this._refundDateCtl.set_value(frappe.datetime.get_today());
 		// Surface the staff Order Note (normally in the edit-hidden Fulfillment
 		// section) right under the money summary, so an edit can read and change
 		// it. Move the LIVE control — its value is already prefilled by
@@ -2712,8 +2804,11 @@ class CreateOrderApp {
 		this.$body.find('#edit-paid-choice').toggle(choosing);
 		this.$body.find('#edit-paid-carries').toggle(!choosing);
 		this.$body.find('#edit-refund-controls').toggle(refund > 0.01);
+		// A card can take a reference too (refunded in the portal); the server says when it must.
+		const byCard = this._refundModeCtl?.get_value() === 'Credit Card';
 		this._refundRefCtl?.$wrapper.toggle(
-			refund > 0.01 && this._refundNeedsReference());
+			refund > 0.01 && (byCard || this._refundNeedsReference()));
+		this._refundDateCtl?.$wrapper.toggle(refund > 0.01 && byCard);
 	}
 
 	// Mirrors update_order's refund gate: Zelle / ACH / Check/Money Order always,
@@ -2735,6 +2830,7 @@ class CreateOrderApp {
 		if (refund > 0.01) {
 			args.refund_mode = this._refundModeCtl.get_value();
 			args.refund_reference = (this._refundRefCtl.get_value() || '').trim();
+			if (args.refund_mode === 'Credit Card') args.refunded_on = this._refundDateCtl.get_value() || '';
 			if (this._refundNeedsReference() && !args.refund_reference) {
 				frappe.msgprint(__('Enter the {0} reference for the refund.', [args.refund_mode]));
 				return;
@@ -2744,16 +2840,19 @@ class CreateOrderApp {
 		// Disable before the (network) approval check so a second click in that
 		// window cannot send a second update.
 		const $btn = this.$body.find('#btn-submit');
+		this._submitting = true;
 		$btn.prop('disabled', true);
-		if (!(await ffl.priceApproval.forOrder(payload, this._editing.si))) { $btn.prop('disabled', false); return; }
+		if (!(await ffl.priceApproval.forOrder(payload, this._editing.si))) { this._submitting = false; $btn.prop('disabled', false); return; }
 		args.payload = JSON.stringify(payload);
 		$btn.text(__('Saving…'));
 		frappe.call({
 			method: 'ffl_core.api.manual_order.update_order',
 			args,
+			freeze: true, freeze_message: __('Saving…'),
 			callback: (r) => {
 				const m = r.message;
 				if (!m?.ok) return;
+				this._submitting = false;
 				const bits = [
 					__('Replaced {0} with {1}.', [m.replaced, `<a href="/app/sales-invoice/${m.sales_invoice}">${m.sales_invoice}</a>`]),
 					m.carried_amount > 0 ? __('Carried payment: {0}.', [format_currency(m.carried_amount)]) : '',
@@ -2767,8 +2866,7 @@ class CreateOrderApp {
 				this._exitEditMode();
 				frappe.set_route('pending-dispositions');
 			},
-			error: () => { $btn.prop('disabled', false).text(__('Save Changes')); },
-		});
+		}).then((r) => { if (!r.message?.ok) this._submitFailed(); }, () => this._submitFailed());
 	}
 
 	_renameCustomerDialog() {
@@ -2793,6 +2891,7 @@ class CreateOrderApp {
 					callback: (r) => {
 						d.hide();
 						if (!r.message?.name) return;
+						if (this._buyer?.customer === cust) this._buyer.customer = r.message.name;
 						if (this.buyerType !== 'business') {
 							this.fields.customer.set_value(r.message.name);
 						}
@@ -2819,6 +2918,7 @@ class CreateOrderApp {
 	// ---------------------------------------------------------------- submit
 
 	async _submit() {
+		if (this._submitting) return;
 		if (this.lines.some((l) => !l.channel_confirmed)) {
 			this._openPlanner();
 			return;
@@ -2850,12 +2950,14 @@ class CreateOrderApp {
 		// Disable before the (network) approval check: a double click in that
 		// window would otherwise book the order and its payment twice.
 		const $btn = this.$body.find('#btn-submit');
+		this._submitting = true;
 		$btn.prop('disabled', true);
-		if (!(await ffl.priceApproval.forOrder(payload))) { $btn.prop('disabled', false); return; }
+		if (!(await ffl.priceApproval.forOrder(payload))) { this._submitting = false; $btn.prop('disabled', false); return; }
 		$btn.text(__('Creating…'));
 		frappe.call({
 			method: 'ffl_core.api.manual_order.create_order',
 			args: { payload: JSON.stringify(payload) },
+			freeze: true, freeze_message: __('Creating…'),
 			callback: async (r) => {
 				const m = r.message;
 				if (m?.ok) {
@@ -2909,24 +3011,23 @@ class CreateOrderApp {
 					// The consumed draft (if any) was deleted server-side.
 					this._draftName = null;
 					this._refreshDraftCount();
+					this._submitting = false;
 					this._resetForNext();
 					if (frappe.get_route()[1] === 'draft') frappe.set_route('create-order');
 				}
 			},
-			error: () => { $btn.prop('disabled', false).text(__('Create Order')); },
-		});
+		}).then((r) => { if (!r.message?.ok) this._submitFailed(); }, () => this._submitFailed());
 	}
 
 	// A pre-order: the Sales Order now, the money at the register (Take payment).
 	async _submitPreorder() {
-		const payload = {
-			customer: this.buyerType === 'business' ? this._businessCustomer : this.fields.customer.get_value(),
-			items: this.lines.map((l) => ({ item_code: l.item_code, qty: l.qty, rate: l.rate })),
-			notes: this.fields.note.get_value() || '',
-		};
+		const { customer, notes, tax_exempt, tax_certificate } = this._collectPayload();
+		const payload = { customer, notes, tax_exempt, tax_certificate, draft: this._draftName || undefined,
+			items: this.lines.map((l) => ({ item_code: l.item_code, qty: l.qty, rate: l.rate })) };
 		const $btn = this.$body.find('#btn-submit');
+		this._submitting = true;
 		$btn.prop('disabled', true);
-		if (!(await ffl.priceApproval.forOrder(payload))) { $btn.prop('disabled', false); return; }
+		if (!(await ffl.priceApproval.forOrder(payload))) { this._submitting = false; $btn.prop('disabled', false); return; }
 		frappe.call({
 			method: 'ffl_core.preorder.create_preorder',
 			args: { payload: JSON.stringify(payload) },
@@ -2934,7 +3035,10 @@ class CreateOrderApp {
 			callback: (r) => {
 				const m = r.message;
 				if (!m) return;
+				this._refreshDraftCount();   // the draft it came from was deleted
+				this._submitting = false;
 				this._resetForNext();
+				if (frappe.get_route()[1] === 'draft') frappe.set_route('create-order');
 				const open = (amount) => frappe.call({
 					method: 'ffl_core.preorder.open_payment',
 					args: { sales_order: m.sales_order, amount }, freeze: true,
@@ -2956,8 +3060,7 @@ class CreateOrderApp {
 				});
 				d.show();
 			},
-			error: () => { $btn.prop('disabled', false); },
-		});
+		}).then((r) => { if (!r.message) this._submitFailed(); }, () => this._submitFailed());
 	}
 
 	// Agreements the buyer has not signed yet (manual_order.create_order's
@@ -3013,8 +3116,10 @@ class CreateOrderApp {
 		this.lines = []; this.pending = null; this.destinationFfl = null; this._businessCustomer = null;
 		this.deliveryOptions = {};
 		this.buyerType = 'individual'; this.disposeNow = false; this._amountEdited = false;
-		this._draftName = null;
+		this._draftName = this._savedOrder = null;
 		this._crmDeal = null;
+		this._buyer = null;
+		this._quoting = null;
 		this._unpicked = [];
 		// Clearing amount to '' matches _lastAutoAmount ('' → 0), so the async change
 		// handler won't mistake the reset for a user edit and re-pin _amountEdited.
@@ -3062,6 +3167,15 @@ class CreateOrderApp {
 		// write comes back here: only a real flip goes on.
 		if (on === !!this._leExempt) return;
 		this._setLeExempt(on, this.fields.le_exempt_buyer.get_value(), this._leCert);
+	}
+
+	// A pre-order has no box for it: the register takes the excise off when the buyer collects.
+	_syncLeExempt() {
+		const preorder = this._isPreorder();
+		this.$body.find('#le-exempt').toggle(!!this._leOffered && !preorder);
+		if (!preorder || !this._leExempt) return;
+		this._setLeExempt(false);
+		frappe.show_alert({ message: __('The peace officer exemption is off this pre-order. Click LE Exempt at the register when it is picked up.'), indicator: 'orange' }, 10);
 	}
 
 	// The buyer the order is for — the record the certificate has to be on.
@@ -3126,10 +3240,14 @@ class CreateOrderApp {
 		const cust = this._businessCustomer;
 		this.$body.find('#biz-tax').toggle(!!cust);
 		if (!cust) { this._clearTaxExempt(); return; }
+		// create_order saves the exemption on the buyer's record, so the order waits for the answer.
+		const asked = this._taxAsked = {};
 		frappe.call({
 			method: 'ffl_core.api.manual_order.get_customer_tax_status',
 			args: { customer: cust },
 			callback: (r) => {
+				if (this._taxAsked !== asked) return;
+				this._taxAsked = null;
 				const m = r.message || {};
 				this._taxExempt = !!m.is_tax_exempt;
 				this._taxCert = m.certificate || null;
@@ -3186,6 +3304,7 @@ class CreateOrderApp {
 
 	// Reset the tax-exempt preview state + UI (no DB write — that's create_order).
 	_clearTaxExempt() {
+		this._taxAsked = null;
 		this._taxCert = null;
 		this._revertExemptCheckbox();
 		this.$body.find('#biz-tax').hide();
@@ -3217,5 +3336,5 @@ class CreateOrderApp {
 // Node unit tests import the pure kernel (no DOM / Frappe). Harmless in the
 // browser, where `module` is undefined.
 if (typeof module !== 'undefined' && module.exports) {
-	module.exports = { coPayloadItem, coDraftLine };
+	module.exports = { CreateOrderApp, coPayloadItem, coDraftLine, coOwnPickupGuns };
 }

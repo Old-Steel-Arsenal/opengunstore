@@ -152,6 +152,12 @@ class CardProcessor:
 		refused inside a success reply. Raises :class:`CardProcessorError` when the call failed."""
 		raise NotImplementedError
 
+	def still_held(self, unique_reference: str) -> bool | None:
+		"""Whether the gateway still holds this capture: True, False once it was voided or reversed, or
+		None when the processor cannot tell (the default). Reads only. The core asks it after a void
+		that failed or whose answer was lost."""
+		return None
+
 	def refund(self, unique_reference: str, *, amount: float, reason: str, operator: str) -> CardResult:
 		"""Refund ``amount`` of a capture back to its card. APPROVED (``unique_reference`` = the
 		refund's reference) or DECLINED; raises :class:`CardProcessorError` with ``outcome_known``

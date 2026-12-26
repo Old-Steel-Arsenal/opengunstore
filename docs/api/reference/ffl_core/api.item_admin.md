@@ -31,7 +31,7 @@ compliance flow runs.
 
 **Permissions:** Stock Manager / System Manager.
 
-<sub>`apps/ffl_core/ffl_core/api/item_admin.py:116`</sub>
+<sub>`apps/ffl_core/ffl_core/api/item_admin.py:118`</sub>
 
 ## `force_delete`
 
@@ -44,20 +44,21 @@ DESTRUCTIVE: cancel referencing docs, drop links, delete Items outright.
 Cancels referencing submitted docs, deletes referencing drafts, wipes
 simple linked rows (Stock Ledger, Serial No, Bin, Batch, Item Price,
 FFL Acquisition/Disposition), then deletes the Items. Cancelled-doc
-history rows are left alone — they're audit trail.
+history rows are left alone — they're audit trail. A document that cannot
+be cancelled or deleted stops it: nothing is changed.
 
 | arg | type | required | default | description |
 |---|---|---|---|---|
 | `item_codes` | — | yes | — | A list, JSON-encoded list, or comma-separated string. |
 | `cancel_submitted` | bool | int | str | no | `False` | Must be truthy to proceed when submitted docs reference the Items; the UI re-prompts with True. |
 
-**Returns:** {ok, deleted: [...], cancelled: [{doctype, name}], deleted_drafts: [{doctype, name}], simple: [{doctype, count}], errors: [...], missing: [...]} — ok is False when any per-row step errored.
+**Returns:** {ok, deleted: [...], cancelled: [{doctype, name}], deleted_drafts: [{doctype, name}], simple: [{doctype, count}], missing: [...]}.
 
-**Raises:** ValidationError: cancel_submitted is falsy and submitted docs exist.
+**Raises:** ValidationError: cancel_submitted is falsy and submitted docs exist, or a document cannot be cancelled or deleted (the message names it).
 
 **Permissions:** System Manager only (destructive).
 
-<sub>`apps/ffl_core/ffl_core/api/item_admin.py:597`</sub>
+<sub>`apps/ffl_core/ffl_core/api/item_admin.py:610`</sub>
 
 ## `get_item_stock`
 
@@ -77,7 +78,7 @@ show a stock badge without forcing the user to open Stock Balance.
 
 **Returns:** {item_code: total_actual_qty} — every requested code is present.
 
-<sub>`apps/ffl_core/ffl_core/api/item_admin.py:433`</sub>
+<sub>`apps/ffl_core/ffl_core/api/item_admin.py:435`</sub>
 
 ## `preview_delete`
 
@@ -95,7 +96,7 @@ Preview a force_delete: per-doctype counts of rows that would be touched.
 
 **Permissions:** System Manager.
 
-<sub>`apps/ffl_core/ffl_core/api/item_admin.py:521`</sub>
+<sub>`apps/ffl_core/ffl_core/api/item_admin.py:523`</sub>
 
 ## `recompute_all_item_actual_qty`
 
@@ -116,7 +117,7 @@ Two statements:
 
 **Permissions:** System Manager.
 
-<sub>`apps/ffl_core/ffl_core/api/item_admin.py:392`</sub>
+<sub>`apps/ffl_core/ffl_core/api/item_admin.py:394`</sub>
 
 ## `set_stock`
 
@@ -150,4 +151,4 @@ plus those units; once the close posts them the Bin reads the entered figure.
 
 **Permissions:** Stock Manager / System Manager.
 
-<sub>`apps/ffl_core/ffl_core/api/item_admin.py:203`</sub>
+<sub>`apps/ffl_core/ffl_core/api/item_admin.py:205`</sub>

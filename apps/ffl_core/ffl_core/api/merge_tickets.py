@@ -39,6 +39,7 @@ import frappe
 from frappe import _
 from frappe.utils import cint, flt
 
+from ffl_core.api.pending_4473 import stamp_4473_start
 from ffl_core.api.pos_session import date_for_open_shift
 from ffl_core.roles import COUNTER_ROLES
 from ffl_core.utils import commit
@@ -274,6 +275,15 @@ def _copy_lines(kept, other) -> None:
 		kept.append("items", values)
 
 
+def _drop_prefill(kept) -> None:
+	"""Zero the register's pre-fill of the kept ticket's old total, told from money and from a typed part as the
+	register tells it (pos_tender_guard.js reopenKeepsTender): Checkout fills in the merged total."""
+	rows = [p for p in kept.get("payments") or [] if flt(p.amount)]
+	if (len(rows) == 1 and cint(rows[0].default) and not (rows[0].reference_no or "").strip()
+			and flt(kept.outstanding_amount) <= TOL and not pinned_money(kept) and not captured(kept.name)):
+		rows[0].amount = 0
+
+
 def _add_card_tender(kept, amount: float) -> None:
 	if not amount:
 		return
@@ -322,6 +332,7 @@ def _merge(names: list[str]) -> dict:
 	held = all(cint(d.get("ffl_payment_held")) for d in docs)
 	pending = next((d for d in docs if (d.get("form_4473_status") or "N/A") == "Pending"), None)
 
+	_drop_prefill(kept)
 	for other in others:
 		_copy_lines(kept, other)
 		# Only what the terminal captured: anything else on an unpinned ticket is a typed pre-fill.
@@ -348,6 +359,8 @@ def _merge(names: list[str]) -> dict:
 		stamps.update({f: pending.get(f) or "" for f in _4473_FIELDS})
 	# Straight to the row: protect_webhook_4473_fields and the money guards own these on a save.
 	frappe.db.set_value(DOCTYPE, kept.name, stamps, update_modified=False)
+	if pending:
+		stamp_4473_start(kept.name, pending.get("ffl_4473_started_at"))
 	kept.add_comment("Info", _("Merged {0} into this ticket by {1}.").format(
 		", ".join(merged), frappe.session.user))
 	commit()

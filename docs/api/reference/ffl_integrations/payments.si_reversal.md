@@ -16,9 +16,9 @@ The card charges on a Sales Invoice that a manager can void or refund, for the f
 |---|---|---|---|---|
 | `sales_invoice` | string | yes | — | The Sales Invoice. |
 
-**Returns:** {charges: [{name, amount, refunded_amount, left, status, unique_reference, card_summary, locked, lock, can_void}], membership, return_blocked}.
+**Returns:** {charges: [{name, amount, refunded_amount, left, overpaid, status, unique_reference, card_summary, locked, lock, can_void}], membership, return_blocked}. overpaid: what the charge took beyond the invoice's balance and is still the customer's credit (all that is left of it on a cancelled invoice).
 
-<sub>`apps/ffl_integrations/ffl_integrations/payments/si_reversal.py:459`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/payments/si_reversal.py:639`</sub>
 
 ## `refund_sales_invoice_charge`
 
@@ -30,8 +30,8 @@ Refund part or all of a card charge on a counter Sales Invoice to the card it ca
 
 Return: a credit note takes the amount back from the sale, pro rata over its lines and tax, and
 a Pay Payment Entry settles it (only for invoices that never touched stock or the bound book;
-membership lines once the membership has ended). Collect again: a Journal Entry puts the amount
-back on the invoice to be collected another way.
+membership lines once the membership has ended, paying out the credit note its ending made).
+Collect again: a Journal Entry puts the amount back on the invoice to be collected another way.
 
 | arg | type | required | default | description |
 |---|---|---|---|---|
@@ -39,10 +39,11 @@ back on the invoice to be collected another way.
 | `amount` | — | yes | — | How much to give back, at most what is left on the charge. A Return refunds the credit note's total, which can differ from this by a cent of rounding. |
 | `refund_type` | string | yes | — | "Return" or "Collect again". |
 | `reason` | string | yes | — | Why (kept on the invoice timeline and the bookings). |
+| `portal_reference` | string \| null | no | `None` | The reference of a refund already made in the processor's portal. It is recorded the same way, and nothing is sent to the card. |
 
-**Returns:** {ok, amount, gateway_reference, entry_type, entry, credit_note, outstanding}.
+**Returns:** {ok, amount, gateway_reference, entry_type, entry, credit_note, outstanding}. entry_type and entry are None for a Collect again of a charge that was never booked.
 
-<sub>`apps/ffl_integrations/ffl_integrations/payments/si_reversal.py:332`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/payments/si_reversal.py:475`</sub>
 
 ## `resolve_card_reversal`
 
@@ -61,7 +62,7 @@ Settle a void or refund the card processor never confirmed, after looking in its
 
 **Returns:** {ok, booked, ...the booking when booked}.
 
-<sub>`apps/ffl_integrations/ffl_integrations/payments/si_reversal.py:416`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/payments/si_reversal.py:596`</sub>
 
 ## `void_sales_invoice_charge`
 
@@ -82,6 +83,6 @@ are refunded instead (type Return).
 | `terminal_payment` | string | yes | — | The Card Terminal Payment row of the charge. |
 | `reason` | string | yes | — | Why (kept on the invoice timeline and the booking). |
 
-**Returns:** {ok, status, entry_type, entry, outstanding}.
+**Returns:** {ok, status, entry_type, entry, outstanding}. entry_type and entry are None when the charge was never booked: the invoice still owed it.
 
-<sub>`apps/ffl_integrations/ffl_integrations/payments/si_reversal.py:298`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/payments/si_reversal.py:440`</sub>

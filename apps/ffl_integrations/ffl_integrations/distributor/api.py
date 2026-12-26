@@ -8,7 +8,7 @@ call ``distributor.api.*`` and stay provider-agnostic.
 from __future__ import annotations
 
 import frappe
-from frappe.utils import cint, flt
+from frappe.utils import cint, flt, now_datetime
 
 from ffl_integrations.distributor import order_state
 from ffl_integrations.distributor import freight, lanes, offers
@@ -564,7 +564,7 @@ def ensure_dropship_item(sku: str, distributor: str | None = None, claim=1) -> d
 
 
 @frappe.whitelist()
-def fulfillment_matrix(lines) -> dict:
+def fulfillment_matrix(lines, sales_invoice: str | None = None) -> dict:
 	"""One-shot batch quote for the Create Order Fulfillment planner.
 
 	Every line × (local stock + each
@@ -576,6 +576,7 @@ def fulfillment_matrix(lines) -> dict:
 	    lines: [{"item_code": str?, "sku": str?, "upc": str?, "qty": int}] —
 	        list or JSON string. A line with only ``upc`` (an "API" pick
 	        whose house is not chosen yet) resolves per column by UPC.
+	    sales_invoice: The order being edited: its own units count as in stock.
 
 	Returns:
 	    {"columns": [distributor, ...], "rows": [{item_code, sku, qty,
@@ -593,6 +594,7 @@ def fulfillment_matrix(lines) -> dict:
 	    desk user; see `search`.
 	"""
 	from ffl_core.api.item_admin import _get_item_stock as get_item_stock
+	from ffl_core.compliance.web_hold import free_units
 	from ffl_core.firearm import is_firearm_item
 
 	if isinstance(lines, str):
@@ -614,13 +616,15 @@ def fulfillment_matrix(lines) -> dict:
 		qty = max(1, int(l.get("qty") or 1))
 		item_code = (l.get("item_code") or "").strip() or None
 		in_stock = float(stock.get(item_code) or 0) if item_code else 0.0
+		is_firearm = is_firearm_item(item_code) if item_code and frappe.db.exists("Item", item_code) else None
+		if in_stock and not is_firearm:
+			in_stock = free_units(item_code, own_order=sales_invoice)   # less what other orders own
 		row = {
 			"item_code": item_code, "sku": (l.get("sku") or "").strip() or None,
 			"upc": (l.get("upc") or "").strip() or None,
 			"qty": qty,
 			"local": {"in_stock": in_stock, "feasible": in_stock >= qty},
-			"is_firearm": (is_firearm_item(item_code)
-				if item_code and frappe.db.exists("Item", item_code) else None),
+			"is_firearm": is_firearm,
 			"channels": [],
 		}
 		for d in dists:
@@ -1090,16 +1094,20 @@ def placement_payment_block(do) -> str | None:
 
 
 @frappe.whitelist()
-def confirm_order(do_name: str) -> dict:
-	"""Confirm a Draft Distributor Order: Draft → Queued + enqueue placement.
+def confirm_order(do_name: str, not_at_house=0) -> dict:
+	"""Confirm a Draft Distributor Order, or place one in Error again: → Queued +
+	enqueue placement.
 
 	Human confirmation (the v1 queue gate); the placement worker is
 	idempotent. A counter-sourced drop-ship DO must be fully paid first
 	(placement_payment_block); a ship-to-store leg may be placed on a deposit.
-	A web order's DO is refused once the Woo order is no longer paid.
+	A web order's DO is refused once the Woo order is no longer paid. An order in
+	Error may have reached the house: RSR and Sports South are asked for it first; for
+	a house that cannot be asked (Lipsey's) it is refused without ``not_at_house``.
 
 	Args:
 	    do_name: Distributor Order name.
+	    not_at_house: 1 = a person checked that the house does not have this order.
 
 	Returns:
 	    {"name": ..., "status": "Queued"}.
@@ -1108,21 +1116,66 @@ def confirm_order(do_name: str) -> dict:
 	    Distributor order/console roles.
 	"""
 	frappe.only_for(ORDER_ROLES_WITH_CONSOLE)
-	return _confirm_order(do_name)
+	return _confirm_order(do_name, bool(cint(not_at_house)))
 
 
-def _confirm_order(do_name: str) -> dict:
+def resend_needs_check(do) -> bool:
+	"""Could placing this order again buy it twice? Yes when it is in Error at a house
+	whose provider cannot look an order up."""
+	if do.status != order_state.ERROR:
+		return False
+	provider = get_providers().get(frappe.db.get_value("Distributor", do.distributor, "provider"))
+	return not getattr(provider, "finds_sent_orders", False)
+
+
+def _confirm_order(do_name: str, not_at_house: bool = False) -> dict:
 	"""Gate-free body of :func:`confirm_order` — Pending Order's Place order runs it
 	under its own (counter-role) gate, the way ``_create_orders`` serves Re-source."""
 	do = frappe.get_doc("Distributor Order", do_name)
 	block = placement_payment_block(do)
 	if block:
 		frappe.throw(block)
+	if resend_needs_check(do) and not not_at_house:
+		frappe.throw(frappe._("{0} may already have {1}. Check with them, then open the order and "
+			"press Place again.").format(do.distributor, do.name))
 	do.status = order_state.QUEUED  # controller.validate enforces legality
 	do.save(ignore_permissions=True)
 	enqueue_distributor(
 		"ffl_integrations.distributor.tasks.place_order_job",
 		job_name=f"dist_place_{do.name}", do_name=do.name)
+	return {"name": do.name, "status": do.status}
+
+
+@frappe.whitelist()
+def record_placed_order(do_name: str, order_number: str) -> dict:
+	"""Record that the house has an order that ended in Error here: Error → Placed.
+
+	It is then tracked and received like any other order. A line the house never
+	acknowledged counts as taken in full until its status says otherwise.
+
+	Args:
+	    do_name: Distributor Order name.
+	    order_number: The house's own number for the order.
+
+	Returns:
+	    {"name": ..., "status": "Placed"}.
+
+	Permissions:
+	    Distributor order roles.
+	"""
+	frappe.only_for(ORDER_ROLES)
+	order_number = str(order_number or "").strip()
+	do = frappe.get_doc("Distributor Order", do_name, for_update=True)
+	if not order_number:
+		frappe.throw(frappe._("Enter the order number {0} gave.").format(do.distributor))
+	if do.status != order_state.ERROR:
+		frappe.throw(frappe._("{0} is {1}. Only an order in Error can be recorded as placed.")
+			.format(do_name, do.status))
+	do.web_ref, do.error, do.status = order_number, "", order_state.PLACED
+	do.placed_at = do.next_poll_at = now_datetime()
+	for line in do.lines:
+		line.ack_qty = line.ack_qty or line.wish_qty
+	do.save()
 	return {"name": do.name, "status": do.status}
 
 
@@ -1164,6 +1217,40 @@ def cancel_order(do_name: str, reason: str | None = None, confirmed=False) -> di
 	if reason:
 		do.hold_reason = reason
 	do.save()
+	return {"name": do.name, "status": do.status}
+
+
+@frappe.whitelist()
+def close_short_order(do_name: str) -> dict:
+	"""Close a Partially Shipped Distributor Order the house will send nothing more of.
+
+	Every line still open settles at the quantity already shipped (none = Killed),
+	and the order goes Complete with the cost invoice, tracking mail and short
+	shipment alert its last parcel would have brought.
+
+	Args:
+	    do_name: Distributor Order name.
+
+	Returns:
+	    {"name": ..., "status": "Complete"}.
+
+	Permissions:
+	    Distributor order roles.
+	"""
+	from ffl_integrations.distributor import tasks
+
+	frappe.only_for(ORDER_ROLES)
+	do = frappe.get_doc("Distributor Order", do_name, for_update=True)
+	if do.status != order_state.PARTIALLY_SHIPPED:
+		frappe.throw(frappe._("{0} is {1}. Only a Partially Shipped order can be closed this way.")
+			.format(do_name, do.status))
+	for line in do.lines:
+		if line.line_status not in tasks.SETTLED_LINE_STATES:
+			line.ack_qty = line.invoiced_qty
+			line.line_status = "Shipped" if line.invoiced_qty else "Killed"
+	do.status = order_state.COMPLETE
+	do.save()
+	tasks._maybe_alert_short_ship(do)
 	return {"name": do.name, "status": do.status}
 
 

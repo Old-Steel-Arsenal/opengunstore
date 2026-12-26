@@ -54,6 +54,15 @@ class TestDealHoldListing(DealHoldCase):
 		push.assert_called_once_with(serial, site="retail", _relist=True, pos_fields_only=True)
 		delist.assert_not_called()
 
+	def test_the_upgrade_leaves_a_held_gun_staff_took_down_alone(self):
+		"""A deal hold never takes a page down, so a hidden page is a person's."""
+		from ffl_woo_sync.patches import mark_guns_the_pos_took_down
+
+		serial, _name = self._listed_hold()
+		frappe.db.set_value("Serial No", serial, "woo_delisted", 1)
+		mark_guns_the_pos_took_down.execute()
+		self.assertEqual(frappe.db.get_value("Serial No", serial, "woo_channel_delisted"), 0)
+
 	def test_the_push_publishes_stock_zero_for_a_held_gun(self):
 		from ffl_woo_sync.woocommerce import mapping
 

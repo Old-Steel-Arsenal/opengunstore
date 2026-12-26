@@ -104,6 +104,7 @@ class ProfileSetup(FrappeTestCase):
 		self.assertIn("ffl_core.customer_profile.validate_customer", events["validate"])
 		self.assertIn("ffl_core.customer_profile.privatize_id_attachments", events["on_update"])
 		self.assertIn("ffl_core.customer_profile.refuse_delete_with_family", events["on_trash"])
+		self.assertEqual(events["before_rename"], "ffl_core.customer_profile.refuse_membership_clash")
 
 	def test_an_existing_customer_without_a_status_becomes_active_and_nothing_else_moves(self):
 		doc = _customer()
@@ -996,6 +997,80 @@ class MergeKeepsOrderMatching(SettingsSandbox, FrappeTestCase):
 		other_email = _email()
 		frappe.db.set_value("Customer", retail.name, "email_id", other_email)
 		self.assertEqual(self._no_new_customer(self._gb, src.gb_user_id, other_email), retail.name)
+
+
+class MergeFillsTheKeptRecord(FrappeTestCase):
+	"""What the kept record has no value for comes from the merged one."""
+
+	def setUp(self):
+		frappe.set_user("Administrator")
+		self.addCleanup(frappe.set_user, "Administrator")
+
+	def _web_customer(self, **fields):
+		"""A record with a primary Contact and Address of its own."""
+		doc = _customer(ffl_email=_email(), ffl_phone=f"512555{random.randint(1000, 9999)}", **fields)
+		address = frappe.get_doc({"doctype": "Address", "address_title": doc.name, "address_type": "Billing",
+			"address_line1": "1 Test St", "city": "Austin", "state": "Texas", "country": "United States",
+			"pincode": "78701", "links": [{"link_doctype": "Customer", "link_name": doc.name}]})
+		address.insert(ignore_permissions=True)
+		doc.reload()
+		doc.customer_primary_address = address.name
+		doc.save(ignore_permissions=True)
+		return doc
+
+	def test_a_name_only_record_takes_the_contact_and_address(self):
+		from ffl_core.customer_flags import find_possible_duplicates
+
+		if not frappe.db.exists("Gender", "Female"):
+			frappe.get_doc({"doctype": "Gender", "gender": "Female"}).insert()
+		src, tgt = self._web_customer(gender="Female"), _customer()
+		frappe.set_user(_user("profile-manager@example.com", "Sales Manager"))
+		customer_profile.merge_customer(src.name, tgt.name)
+		frappe.set_user("Administrator")
+		kept = frappe.get_doc("Customer", tgt.name)
+		self.assertEqual((kept.customer_primary_contact, kept.customer_primary_address, kept.gender),
+			(src.customer_primary_contact, src.customer_primary_address, "Female"))
+		self.assertEqual((kept.email_id, kept.ffl_email, kept.mobile_no, kept.ffl_phone),
+			(src.email_id, src.email_id, src.mobile_no, src.mobile_no))
+		self.assertIn("1 Test St", kept.primary_address)
+		self.assertEqual(kept.customer_name, tgt.customer_name)
+		self.assertEqual([r.value for r in kept.customer_aliases], [src.email_id])
+		self.assertIn(tgt.name, json.dumps(find_possible_duplicates(phone=src.mobile_no), default=str))
+
+	def test_an_email_missing_beside_a_phone_is_filled_and_nothing_is_replaced(self):
+		src, tgt = self._web_customer(), _customer(ffl_phone="5125550199")
+		customer_profile.merge_customer(src.name, tgt.name)
+		kept = frappe.get_doc("Customer", tgt.name)
+		self.assertEqual((kept.customer_primary_contact, kept.email_id, kept.mobile_no),
+			(tgt.customer_primary_contact, src.email_id, "5125550199"))
+		self.assertEqual(frappe.db.get_value("Contact", kept.customer_primary_contact, "email_id"), src.email_id)
+
+	def test_a_sales_manager_merges_into_a_record_with_an_address(self):
+		src, tgt = _customer(ffl_phone="5125550198"), self._web_customer()
+		manager = _user("profile-manager@example.com", "Sales Manager")
+		frappe.set_user(manager)
+		self.assertFalse(frappe.has_permission("Address", "write", tgt.customer_primary_address))
+		customer_profile.merge_customer(src.name, tgt.name)
+		self.assertEqual(frappe.session.user, manager)
+		frappe.set_user("Administrator")
+		self.assertFalse(frappe.db.exists("Customer", src.name))
+		kept = frappe.get_doc("Customer", tgt.name)
+		self.assertEqual((kept.customer_primary_address, kept.mobile_no), (tgt.customer_primary_address, tgt.mobile_no))
+		self.assertIn(f"by {manager}", " ".join(frappe.get_all("Comment", filters={"reference_doctype": "Customer",
+			"reference_name": kept.name, "comment_type": "Comment", "owner": manager}, pluck="content")))
+
+	def test_a_tax_exemption_is_noted_not_carried(self):
+		def notes(name):
+			return " ".join(frappe.get_all("Comment", filters={"reference_doctype": "Customer", "reference_name": name,
+				"comment_type": "Comment"}, pluck="content"))
+
+		src, tgt = _customer(is_tax_exempt=1), _customer()
+		customer_profile.merge_customer(src.name, tgt.name)
+		self.assertFalse(frappe.db.get_value("Customer", tgt.name, "is_tax_exempt"))
+		self.assertIn("was tax exempt", notes(tgt.name))
+		src, tgt = _customer(is_tax_exempt=1), _customer(is_tax_exempt=1)
+		customer_profile.merge_customer(src.name, tgt.name)
+		self.assertNotIn("was tax exempt", notes(tgt.name))
 
 
 class AliasesAreWrittenOnlyByMerge(FrappeTestCase):

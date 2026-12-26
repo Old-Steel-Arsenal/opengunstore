@@ -314,6 +314,39 @@ class Cases:
 			[200.0, 0, 50.0, 150.0])
 		self._checks_clear(s)
 
+	def _web_order(self, tax):
+		"""A web order's invoice, the way revenue books it: the tax Woo collected, as a fixed amount."""
+		si = self._si([(GOODS, 1000)], submit=False)
+		account = si.taxes[0].account_head
+		si.taxes_and_charges = None
+		si.set("taxes", [{"charge_type": "Actual", "account_head": account, "tax_amount": tax,
+			"description": "Sales tax collected by WooCommerce"}] if tax else [])
+		si.save(ignore_permissions=True)
+		si.submit()
+		frappe.db.set_value("Sales Invoice", si.name, "woo_online_order", "_TEST-WOO", update_modified=False)
+
+	def test_a_taxed_web_order_is_not_a_non_taxable_sale(self):
+		self._web_order(82.5)
+		s = _summary(self.company)
+		self.assertEqual(_amount(s, "Sales tax"), 82.5)
+		self.assertNotIn("No sales tax on the ticket", s)
+		self._checks_clear(s)
+
+	def test_a_web_order_with_no_tax_is(self):
+		self._web_order(0)
+		self.assertEqual(_amount(_summary(self.company), "No sales tax on the ticket"), 1000.0)
+
+	def test_a_web_order_picked_up_at_the_register_is_a_web_sale(self):
+		"""Its only sales document is the register ticket. A price cut the cashier gives on it stays a discount."""
+		inv = self._sale([(GOODS, 200)], [("Cash", 194.85)], discount=21.65)
+		frappe.db.set_value("POS Invoice", inv.name, {"woo_online_order": "_TEST-WOO", "po_no": "2135"},
+			update_modified=False)
+		for channel, listed in (("Web", True), ("POS", False), ("", True)):
+			rows = sr.execute({"from_date": nowdate(), "to_date": nowdate(), "channel": channel})[1]
+			self.assertEqual(inv.name in {r["invoice"] for r in rows}, listed, channel)
+		s = _summary(self.company)
+		self.assertEqual((_amount(s, "Recorded discounts"), _amount(s, "Returns")), (20.0, 0))
+
 	def test_credit_notes_against_their_invoice_and_refunded(self):
 		"""A credit note set off against its unpaid invoice, and one refunded by a Pay entry: both are Returns,
 		and the payments side still ties."""
@@ -461,8 +494,3 @@ class ExciseStoreSalesSummary(ExciseStoreFixtures):
 		self._si((GUN, 500))
 		_c, rows, *_ = _run(self.company)
 		self.assertIn("Excise (CFET)", [r["line"] for r in rows])
-
-	def test_the_gl_memo_matches_on_sales_invoices(self):
-		self._si((GUN, 500))
-		memo = ss.gl_sales_tax_memo({"company": self.company, "from_date": nowdate(), "to_date": nowdate()})
-		self.assertEqual((memo["gl"], memo["report"], memo["difference"]), (43.75, 43.75, 0))

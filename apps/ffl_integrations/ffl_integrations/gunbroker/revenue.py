@@ -47,6 +47,7 @@ from frappe import _
 from frappe.utils import cint, flt, getdate, nowdate
 
 from ffl_core.api.manual_order import _ensure_ship_address
+from ffl_core.api.return_in_transit import books_closed
 # The shipping hook's resolution, so the freight row and GunBroker's own charge
 # rows on one invoice cannot disagree. Module-level name kept: tests patch it.
 from ffl_core.compliance.shipping_charge import company_cost_center as _cost_center
@@ -398,13 +399,34 @@ def _build_invoice(order, company: str):
 	# would book a second exit for the same firearm.
 	si.update_stock = 0
 	si.gunbroker_order = order.name
-	si.posting_date = nowdate()
+	# The month of the cost, however late this runs; today once that month is closed.
+	left_on = _goods_left_on(order)
+	closed = books_closed(company, left_on)
+	si.posting_date = nowdate() if closed else str(left_on)
 	si.set_posting_time = 1
 	si.ignore_pricing_rule = 1
 	_apply_derived(si, order, company)
 	si.flags.ignore_permissions = True
 	si.insert()
+	if closed:
+		notify_admins(
+			_("GunBroker order {0} is invoiced in a later month").format(order.gb_order_id),
+			_("{0} left the store on {1}, but the books are closed for that day, so invoice {2} "
+				"is dated today. Give your accountant this order: its sale belongs to {1}."
+			).format(order.name, left_on, si.name),
+			dedup_key=f"invoiced_late_{order.name}", window_minutes=1440)
 	return si
+
+
+def _goods_left_on(order):
+	"""The day the order left the shelf: its disposition, or the stock issue of an
+	antique or a stock-only order. Both carry the order's cost."""
+	left_on = frappe.db.get_value("FFL Disposition",
+		{"gunbroker_order": order.name, "docstatus": 1}, "disposition_date",
+		order_by="disposition_date asc") or frappe.db.get_value("Stock Entry",
+		{"docstatus": 1, "remarks": ("like", f"GunBroker Order #{order.gb_order_id} Item #%")},
+		"posting_date", order_by="posting_date asc")
+	return getdate(left_on or nowdate())
 
 
 def _refresh_draft(order, existing, company: str):
@@ -528,6 +550,8 @@ def _invoice_items(order) -> list[dict]:
 	the line — so an invoice without it reports inflated profit and silently
 	fails to pay a supplier.
 	"""
+	from ffl_integrations.gunbroker.fulfillment import _unit_item_code
+
 	serial_by_item = {}
 	refunded_by_item: dict[str, int] = {}
 	for row in (order.serials or []):
@@ -545,7 +569,7 @@ def _invoice_items(order) -> list[dict]:
 		if qty <= 0:
 			continue
 		row = {
-			"item_code": line.item_code,
+			"item_code": _unit_item_code(line, order),
 			"qty": qty,
 			"rate": flt(line.unit_price),
 		}
@@ -761,7 +785,9 @@ def _accrue_fees(order, si) -> None:
 	# sale's month shows the fee twice, this month shows it once negative, and
 	# neither agrees with GunBroker's statement. Desk copies posting_date on an
 	# amend, so this is not a rare shape.
-	posting_date = nowdate() if (si.amended_from or "") \
+	# So is an invoice rebuilt after its first one was cancelled, for the same reason.
+	posting_date = nowdate() if (si.amended_from or "") or frappe.db.exists(
+			"Sales Invoice", {"gunbroker_order": order.name, "docstatus": 2}) \
 		else _receipt_posting_date(si)
 	try:
 		je = frappe.get_doc({
@@ -1037,6 +1063,7 @@ def _ensure_paid(si, order) -> None:
 		# best-effort and logs rather than raises, and once payment_entry was
 		# set nothing came back for it, so the bank reconciliation stayed out by
 		# the difference for ever.
+		_put_receipts_back(si, order)
 		_top_up_overpayment(si, order)
 		return
 	si.reload()
@@ -1068,16 +1095,51 @@ def _ensure_paid(si, order) -> None:
 	frappe.db.set_value(ORDER_DOCTYPE, order.name, "payment_entry", name,
 		update_modified=False)
 	order.payment_entry = name
-	# A card the store charged for this order before it had an invoice: tie the charge
-	# to the invoice and its receipt, so void / refund / reconcile find it.
-	from ffl_integrations.payments.api import link_gb_card_charges
-	from ffl_integrations.payments.setup import MODE_OF_PAYMENT_NAME
-	if mode == MODE_OF_PAYMENT_NAME:
-		link_gb_card_charges(order.name, si.name, name)
+	_link_card_charges(si, order)
 
 	overpaid = flt(banked - allocated, 2)
 	if overpaid >= 0.01:
 		_book_overpayment(si, order, overpaid, posting_date)
+
+
+def _link_card_charges(si, order) -> None:
+	"""A card the store charged for this order before it had this invoice: tie the charge
+	to the invoice and its receipt, so void / refund / reconcile find it."""
+	from ffl_integrations.payments.api import link_gb_card_charges
+	from ffl_integrations.payments.setup import MODE_OF_PAYMENT_NAME
+
+	if (order.payment_mode_used or "").strip() == MODE_OF_PAYMENT_NAME:
+		link_gb_card_charges(order.name, si.name, order.payment_entry)
+
+
+def _put_receipts_back(si, order) -> None:
+	"""Pay a replacement invoice from the receipts its cancelled original let go of.
+
+	Allocates what is still unallocated on them, up to what the invoice is owed, and
+	posts nothing new: the rest stays the customer's credit until it is refunded."""
+	from ffl_core.api.manual_order import _allocate_advances
+
+	si.reload()
+	owed = flt(si.outstanding_amount)
+	names = [n for n in (order.payment_entry, order.gb_overpayment_pe) if n]
+	if owed <= 0.01 or not names:
+		return
+	linked = frappe.get_all("Payment Entry Reference",
+		filters={"parent": ("in", names), "reference_name": si.name}, pluck="parent")
+	rows = frappe.get_all("Payment Entry",
+		filters={"name": ("in", names), "docstatus": 1, "party": si.customer,
+			"unallocated_amount": (">", 0.01)},
+		fields=["name", "unallocated_amount"])
+	sources = []
+	for row in sorted(rows, key=lambda row: names.index(row.name)):
+		take = min(flt(row.unallocated_amount), owed)
+		if row.name in linked or take <= 0.01:
+			continue
+		sources.append(frappe._dict(name=row.name, allocated=take))
+		owed = flt(owed - take, 2)
+	if sources:
+		_allocate_advances(si, sources)
+		_link_card_charges(si, order)
 
 
 def _live_entry(name: str | None) -> bool:
@@ -1142,13 +1204,12 @@ def _receipt_posting_date(si) -> str:
 	has since been frozen. Refusing to post at all would leave the cash off the
 	ledger entirely, so it lands today instead and says so.
 	"""
-	frozen = frappe.db.get_value("Company", si.company, "accounts_frozen_till_date")
-	if frozen and getdate(si.posting_date) <= getdate(frozen):
+	if books_closed(si.company, si.posting_date):
 		frappe.msgprint(_(
-			"{0} is dated {1}, which is inside the frozen period (closed through "
-			"{2}), so its receipt is posted today instead. The deposit date is on "
-			"the entry's remarks either way."
-		).format(si.name, si.posting_date, frozen), indicator="orange")
+			"{0} is dated {1}, and the books are closed for that day, so its receipt "
+			"is posted today instead. The deposit date is on the entry's remarks "
+			"either way."
+		).format(si.name, si.posting_date), indicator="orange")
 		return nowdate()
 	return str(si.posting_date)
 

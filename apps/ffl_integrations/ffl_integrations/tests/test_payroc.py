@@ -13,6 +13,7 @@ import time
 from unittest.mock import MagicMock, patch
 
 import frappe
+import requests
 from frappe.tests.utils import FrappeTestCase
 from ffl_core.tests.live_session import live_session as _live_session
 from frappe.utils import flt
@@ -25,6 +26,7 @@ from ffl_integrations.payroc.client import (
     PayrocError,
 )
 from ffl_integrations.payments.api import (
+    block_locked_return_trash,
     block_partial_submit,
     charge_pos_invoice,
     poll_pos_charge,
@@ -672,10 +674,8 @@ class PayrocSetup(FrappeTestCase):
         ensure_mode_of_payment()
         self.assertTrue(frappe.db.exists("Mode of Payment", MODE_OF_PAYMENT_NAME))
 
-    def test_ensure_mode_of_payment_adds_to_pos_profile(self):
-        from ffl_integrations.payments.setup import ensure_mode_of_payment, MODE_OF_PAYMENT_NAME
+    def _profile_without_credit_card(self, profile_name="_PayrocSetupTest"):
         # Pick (or create) a disposable POS Profile without "Credit Card".
-        profile_name = "_PayrocSetupTest"
         if frappe.db.exists("POS Profile", profile_name):
             frappe.delete_doc("POS Profile", profile_name, force=1, ignore_permissions=True)
         # Prefer a company that already has a POS Profile to borrow the
@@ -705,13 +705,29 @@ class PayrocSetup(FrappeTestCase):
         })
         profile.flags.ignore_permissions = True
         profile.insert()
-        try:
-            ensure_mode_of_payment()
-            profile.reload()
-            modes = {row.mode_of_payment for row in profile.payments}
-            self.assertIn(MODE_OF_PAYMENT_NAME, modes)
-        finally:
-            frappe.delete_doc("POS Profile", profile_name, force=1, ignore_permissions=True)
+        self.addCleanup(frappe.delete_doc, "POS Profile", profile_name, force=1, ignore_permissions=True)
+        return profile
+
+    def test_ensure_mode_of_payment_adds_to_pos_profile(self):
+        from ffl_integrations.payments.setup import ensure_mode_of_payment, MODE_OF_PAYMENT_NAME
+        profile = self._profile_without_credit_card()
+        ensure_mode_of_payment()
+        profile.reload()
+        self.assertIn(MODE_OF_PAYMENT_NAME, {row.mode_of_payment for row in profile.payments})
+
+    def test_a_card_mode_with_no_account_does_not_stop_the_upgrade(self):
+        """ERPNext refuses to save the profile while "Credit Card" has no account for its company; the store upgrades
+        all the same, and the Error Log says which profile has no card button."""
+        from ffl_integrations.payments.setup import ensure_mode_of_payment, MODE_OF_PAYMENT_NAME
+        profile = self._profile_without_credit_card("_PayrocNoAccount")
+        account = {"parent": MODE_OF_PAYMENT_NAME, "company": profile.company}
+        frappe.db.savepoint("payroc_no_account")
+        self.addCleanup(frappe.db.rollback, save_point="payroc_no_account")
+        frappe.db.delete("Mode of Payment Account", account)
+        ensure_mode_of_payment()
+        profile.reload()
+        self.assertEqual([row.mode_of_payment for row in profile.payments], ["Cash"])
+        self.assertTrue(frappe.db.exists("Error Log", {"method": ("like", "%_PayrocNoAccount%")}))
 
 
 _RW_ITEM = "_Test Payroc Void Item"
@@ -1194,6 +1210,21 @@ class MultiCardR1Closures(FrappeTestCase):
         with self.assertRaises(frappe.ValidationError):
             block_partial_submit(doc)
 
+    @patch("ffl_integrations.payments.api._integration_ready", return_value=True)
+    @patch("ffl_integrations.payroc.adapter.PayrocClient")
+    @patch("ffl_integrations.payments.api._check_perm")
+    def test_submit_guard_refuses_a_captured_card_paid_again_in_cash(self, _p, cc, _r):
+        """The card went through after all and the whole total is then tendered in cash: the
+        customer paid twice. A captured card with no tender row at all still passes."""
+        inv = _pos_draft_invoice(rate=100)
+        self._charge_and_settle(cc, inv, ask=100, ref="REF-A")
+        doc = frappe.get_doc("POS Invoice", inv)
+        doc.payments[0].amount = 0
+        block_partial_submit(doc)   # no throw
+        doc.append("payments", {"mode_of_payment": "Cash", "amount": 100})
+        with self.assertRaises(frappe.ValidationError):
+            block_partial_submit(doc)
+
     def test_manual_settlement_requires_manager(self):
         """The override is a MANAGER path — the guard must invoke the
         role check, not trust the checkbox."""
@@ -1586,6 +1617,73 @@ class VoidPersistWindow(FrappeTestCase):
             filters={"method": ["like", f"%{inv}%"]}, fields=["error"])
         self.assertTrue(logs)
         self.assertTrue(any("REF-A" in (l.error or "") for l in logs))
+
+
+class VoidWithNoClearAnswer(FrappeTestCase):
+    """A void whose answer was lost, or that is refused because the money already went back, is settled by
+    reading the capture back at the gateway. The ticket must not stay CHARGED with nothing behind it."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.company = _ensure_pos_fixtures()
+
+    _charge_and_settle = MultiCardLifecycle._charge_and_settle
+    _charged_invoice = VoidPersistWindow._charged_invoice
+
+    LOST = (requests.Timeout("read timed out"), PayrocError("Payroc PATCH 502: bad gateway", outcome_known=False))
+    REFUSED = PayrocError("Payroc PATCH 409: already reversed")
+
+    @staticmethod
+    def _gateway_shows(cc, status):
+        cc.from_settings.return_value.retrieve_payment.return_value = {"transactionResult": {"status": status}}
+
+    @patch("ffl_integrations.payroc.adapter.PayrocClient")
+    @patch("ffl_integrations.payments.api._check_refund_perm")
+    def test_money_the_gateway_no_longer_holds_is_recorded_as_voided(self, _rp, cc):
+        for error in (*self.LOST, self.REFUSED):
+            with self.subTest(error=str(error)):
+                inv = self._charged_invoice(cc)
+                cc.from_settings.return_value.reverse.side_effect = error
+                self._gateway_shows(cc, "VOID")
+                self.assertTrue(void_pos_invoice(inv, reason="t")["ok"])
+                self.assertEqual(_charge_rows(inv)[0].status, "VOIDED")
+                self.assertEqual(flt(frappe.db.get_value("POS Invoice", inv, "card_charged_amount")), 0)
+
+    @patch("ffl_integrations.payroc.adapter.PayrocClient")
+    @patch("ffl_integrations.payments.api._check_refund_perm")
+    def test_a_lost_answer_asks_for_another_click_and_keeps_the_charge(self, _rp, cc):
+        client = cc.from_settings.return_value
+        for error in self.LOST:
+            for read in ("READY", "PENDING", requests.Timeout("down")):
+                with self.subTest(error=str(error), read=str(read)):
+                    inv = self._charged_invoice(cc)
+                    client.reverse.side_effect = error
+                    self._gateway_shows(cc, read)
+                    client.retrieve_payment.side_effect = read if isinstance(read, Exception) else None
+                    with self.assertRaisesRegex(frappe.ValidationError, "did not confirm the void"):
+                        void_pos_invoice(inv, reason="t")
+                    client.retrieve_payment.side_effect = None
+                    self.assertEqual(_charge_rows(inv)[0].status, "CHARGED")
+
+    @patch("ffl_integrations.payroc.adapter.PayrocClient")
+    @patch("ffl_integrations.payments.api._check_refund_perm")
+    def test_a_refusal_with_the_money_still_held_stays_a_refusal(self, _rp, cc):
+        inv = self._charged_invoice(cc)
+        cc.from_settings.return_value.reverse.side_effect = PayrocError("Payroc PATCH 409: settled")
+        self._gateway_shows(cc, "COMPLETE")
+        with self.assertRaisesRegex(frappe.ValidationError, "refused it"):
+            void_pos_invoice(inv, reason="t")
+        self.assertEqual(_charge_rows(inv)[0].status, "CHARGED")
+
+    @patch("ffl_integrations.payroc.adapter.PayrocClient")
+    @patch("ffl_integrations.payments.api._check_refund_perm")
+    def test_a_ticket_from_before_charge_rows_is_settled_the_same_way(self, _rp, cc):
+        inv = VoidPosInvoiceRealWrite._stamped_draft_invoice(self)
+        cc.from_settings.return_value.reverse.side_effect = self.LOST[0]
+        self._gateway_shows(cc, "VOID")
+        self.assertTrue(void_pos_invoice(inv)["ok"])
+        self.assertEqual(frappe.db.get_value("POS Invoice", inv, "card_status"), "VOIDED")
 
 
 class RefundUnlock(FrappeTestCase):
@@ -2287,6 +2385,130 @@ class LockedReturnTrashGuard(FrappeTestCase):
         clean = _marked_return_draft(None)
         frappe.delete_doc("POS Invoice", clean)
         self.assertFalse(frappe.db.exists("POS Invoice", clean))
+
+
+class ChargedTicketDelete(FrappeTestCase):
+    """A draft ticket is the only tie to the card money it took, and its number is the order id the
+    processor files that charge under."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.company = _ensure_pos_fixtures()
+
+    _charge_and_settle = MultiCardLifecycle._charge_and_settle
+
+    def setUp(self):
+        super().setUp()
+        for target in ("_check_perm", "_check_refund_perm"):
+            p = patch(f"ffl_integrations.payments.api.{target}")
+            p.start()
+            self.addCleanup(p.stop)
+
+    def _delete(self, inv):
+        frappe.get_attr("frappe.client.delete")("POS Invoice", inv)     # the register's Delete Order
+
+    @patch("ffl_integrations.payroc.adapter.PayrocClient")
+    def test_a_ticket_holding_a_charge_is_not_deleted_until_it_is_voided(self, cc):
+        client = cc.from_settings.return_value
+        inv = _pos_draft_invoice(rate=100)
+        client.create_payment_instruction.return_value = {"paymentInstructionId": "PI-D", "status": "IN_PROGRESS"}
+        charge_pos_invoice(inv, amount=60)
+        with self.assertRaisesRegex(frappe.ValidationError, "still running"):
+            self._delete(inv)
+        client.poll_payment_instruction.return_value = {"status": "COMPLETED"}
+        client.payment_link.return_value = "https://x/payments/REF-DEL"
+        client.retrieve_payment.return_value = _approved_payment("REF-DEL", 60)
+        poll_pos_charge(inv, "PI-D")
+        with self.assertRaisesRegex(frappe.ValidationError, "Void Card Charge"):
+            self._delete(inv)
+        self.assertEqual([r.status for r in _charge_rows(inv)], ["CHARGED"])
+        client.reverse.return_value = {}
+        void_pos_invoice(inv, reason="called off")
+        self._delete(inv)
+        self.assertFalse(frappe.db.exists("POS Invoice", inv))
+
+    def _charge_left_open(self, client):
+        inv = _pos_draft_invoice(rate=100)
+        client.create_payment_instruction.return_value = {"paymentInstructionId": "PI-LEFT", "status": "IN_PROGRESS"}
+        charge_pos_invoice(inv, amount=60)
+        client.create_payment_instruction.reset_mock()
+        return inv
+
+    @patch("ffl_integrations.payroc.adapter.PayrocClient")
+    def test_a_ticket_whose_charge_ended_after_the_register_closed_can_be_deleted(self, cc):
+        client = cc.from_settings.return_value
+        inv = self._charge_left_open(client)
+        client.poll_payment_instruction.side_effect = Exception("network down")
+        with self.assertRaisesRegex(frappe.ValidationError, "could not be checked"):
+            self._delete(inv)
+        client.poll_payment_instruction.side_effect = None
+        client.poll_payment_instruction.return_value = {"status": "CANCELED"}
+        self._delete(inv)
+        self.assertFalse(frappe.db.exists("POS Invoice", inv))
+        client.create_payment_instruction.assert_not_called()
+        # The card was approved after all: the money is recorded on the ticket, which stays.
+        inv = self._charge_left_open(client)
+        client.poll_payment_instruction.return_value = {"status": "COMPLETED"}
+        client.payment_link.return_value = "https://x/payments/REF-LEFT"
+        client.retrieve_payment.return_value = _approved_payment("REF-LEFT", 60)
+        with self.assertRaisesRegex(frappe.ValidationError, "Void Card Charge"):
+            self._delete(inv)
+        self.assertEqual([(r.status, r.unique_reference) for r in _charge_rows(inv)], [("CHARGED", "REF-LEFT")])
+
+    @patch("ffl_integrations.payroc.adapter.PayrocClient")
+    def test_an_open_charge_of_a_processor_switched_off_does_not_hold_the_ticket(self, cc):
+        client = cc.from_settings.return_value
+        inv = self._charge_left_open(client)
+        with patch("ffl_integrations.payments.api._integration_ready", return_value=False), \
+                patch("ffl_integrations.payments.api._money_logger") as log:
+            self._delete(inv)
+        self.assertFalse(frappe.db.exists("POS Invoice", inv))
+        self.assertIn("PI-LEFT", str(log.return_value.info.call_args))    # its last trace in the POS
+        client.poll_payment_instruction.assert_not_called()
+
+    @patch("ffl_integrations.payroc.adapter.PayrocClient")
+    def test_a_charge_refunded_in_the_portal_is_released_by_a_manager(self, cc):
+        inv = _pos_draft_invoice(rate=100)
+        self._charge_and_settle(cc, inv, ask=100, ref="REF-SETTLED")
+        frappe.db.set_value("POS Invoice", inv, {"card_manual_settlement": 1,
+            "card_manual_settlement_reason": "settled; refunded in the portal, RF-9"})
+        with patch("ffl_integrations.payments.api.frappe.get_roles", return_value=["Sales User"]), \
+                self.assertRaises(frappe.ValidationError):
+            block_locked_return_trash(frappe.get_doc("POS Invoice", inv))
+        self._delete(inv)
+        self.assertFalse(frappe.db.exists("POS Invoice", inv))
+
+    def test_a_ticket_with_only_the_old_stamps_is_kept_but_its_amended_copy_is_not(self):
+        inv = VoidPosInvoiceRealWrite._stamped_draft_invoice(self)
+        with self.assertRaisesRegex(frappe.ValidationError, "Void Card Charge"):
+            self._delete(inv)
+        frappe.db.set_value("POS Invoice", inv, "amended_from", inv, update_modified=False)
+        block_locked_return_trash(frappe.get_doc("POS Invoice", inv))   # no throw
+
+    @patch("ffl_integrations.payroc.adapter.PayrocClient")
+    def test_the_number_of_a_ticket_that_was_charged_is_not_given_out_again(self, cc):
+        unused = _pos_draft_invoice(rate=100)
+        self._delete(unused)
+        inv = _pos_draft_invoice(rate=100)
+        self.assertEqual(inv, unused)                 # Frappe hands the last number out again
+        self._charge_and_settle(cc, inv, ask=100, ref="REF-OLD")
+        cc.from_settings.return_value.reverse.return_value = {}
+        void_pos_invoice(inv, reason="called off")
+        self._delete(inv)
+        self.assertNotEqual(_pos_draft_invoice(rate=100), inv)
+
+    @patch("ffl_integrations.payroc.adapter.PayrocClient")
+    def test_clear_abandoned_order_stops_before_fastbound(self, cc):
+        from ffl_integrations.fastbound import pos_4473_recovery as recovery
+        inv = _pos_draft_invoice(rate=100)
+        self._charge_and_settle(cc, inv, ask=100, ref="REF-GONE")
+        with patch.object(recovery, "_firearm_serials", return_value=["S-1"]), \
+                patch.object(recovery, "_probe_fastbound") as probe, \
+                self.assertRaisesRegex(frappe.ValidationError, "Void Card Charge"):
+            recovery.manager_abandon_4473(inv, "customer left")
+        probe.assert_not_called()
+        self.assertTrue(frappe.db.exists("POS Invoice", inv))
 
 
 class PayrocEndpointMethods(FrappeTestCase):

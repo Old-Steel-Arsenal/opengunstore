@@ -30,6 +30,7 @@ class PurchaseValidate(FrappeTestCase):
 		cls._ensure_item("PR-NEW-FIREARM", item_group="Pistol", has_serial_no=1)
 		cls._ensure_item("PR-USED-FIREARM", item_group="Rifle", has_serial_no=0)
 		cls._ensure_item("PR-AMMO", item_group="Ammunition", has_serial_no=0)
+		cls._ensure_item("PR-SENT-BACK", item_group="Pistol", has_serial_no=1)
 		# Antique firearm — GCA-exempt: received like a gun but no FFL Acquisition.
 		cls._ensure_item("PR-ANTIQUE", item_group="Pistol", has_serial_no=1)
 		frappe.db.set_value("Item", "PR-ANTIQUE", "is_antique", 1, update_modified=False)
@@ -319,6 +320,91 @@ class PurchaseValidate(FrappeTestCase):
 		self.assertEqual(
 			frappe.db.get_value("FFL Acquisition", acq_name, "docstatus"), 2
 		)
+
+	# ---------- a purchase return sends the gun out: the book's D side ----------
+
+	def _send_back(self, receipt, rejected=False):
+		from erpnext.controllers.sales_and_purchase_return import make_return_doc
+		if not frappe.db.exists("ATF FFL Record", "1-99-999-99-9X-99999"):
+			frappe.get_doc({"doctype": "ATF FFL Record", "ffl_number": "1-99-999-99-9X-99999",
+				"licensee_name": "Test Return Distributor"}).insert(ignore_permissions=True)
+		back = make_return_doc("Purchase Receipt", receipt, return_against_rejected_qty=rejected)
+		back.flags.ignore_permissions = True
+		back.insert()
+		back.submit()
+		return back
+
+	def _dispositions(self, serial):
+		return frappe.get_all("FFL Disposition", filters={"serial": serial, "docstatus": 1},
+			fields=["name", "disposition_type", "destination_ffl", "purchase_receipt", "stock_entry"])
+
+	def _acquisitions(self, serial):
+		return frappe.db.count("FFL Acquisition", {"serial": serial, "docstatus": 1})
+
+	def test_a_purchase_return_books_each_gun_out(self):
+		serials = ["TEST-BACK-001", "TEST-BACK-002"]
+		pr = self._make_real_pr("ACME-FFL", [("PR-SENT-BACK", 2, serials), ("PR-AMMO", 5, []),
+			("PR-ANTIQUE", 1, ["TEST-BACK-ANTIQUE"])])
+		back = self._send_back(pr.name)
+		for serial in serials:
+			with self.subTest(serial):
+				booked = self._dispositions(serial)
+				self.assertEqual([(d.disposition_type, d.destination_ffl, d.purchase_receipt) for d in booked],
+					[("Return", "1-99-999-99-9X-99999", back.name)])
+				self.assertFalse(booked[0].stock_entry)  # the return moved the stock itself
+				self.assertNotEqual(frappe.db.get_value("Serial No", serial, "status"), "Active")
+				self.assertEqual(self._acquisitions(serial), 1)
+		self.assertEqual(self._dispositions("TEST-BACK-ANTIQUE"), [])
+
+	def test_a_gun_sent_back_and_received_again_is_a_new_acquisition(self):
+		pr = self._make_real_pr("ACME-FFL", [("PR-SENT-BACK", 1, ["TEST-BACK-003"])])
+		self._send_back(pr.name)
+		again = self._make_real_pr("ACME-FFL", [("PR-SENT-BACK", 1, ["TEST-BACK-003"])])
+		self.assertTrue(frappe.db.exists("FFL Acquisition",
+			{"serial": "TEST-BACK-003", "purchase_receipt": again.name, "docstatus": 1}))
+		self.assertEqual(self._acquisitions("TEST-BACK-003"), 2)
+
+	def test_cancelling_a_purchase_return_cancels_its_disposition(self):
+		pr = self._make_real_pr("ACME-FFL", [("PR-SENT-BACK", 1, ["TEST-BACK-004"])])
+		back = self._send_back(pr.name)
+		self.assertEqual(len(self._dispositions("TEST-BACK-004")), 1)
+		back.reload()
+		back.cancel()
+		self.assertEqual(self._dispositions("TEST-BACK-004"), [])
+		self.assertEqual(frappe.db.get_value("Serial No", "TEST-BACK-004", "status"), "Active")
+		self.assertEqual(self._acquisitions("TEST-BACK-004"), 1)
+
+	def test_a_purchase_return_while_the_upgrade_runs(self):
+		"""The new code serves until `bench migrate` links a disposition to its receipt: a return booked
+		before the upgrade can be cancelled, and a new one waits."""
+		from ffl_core.compliance.purchase import cancel_acquisitions_for_firearm_lines
+		from ffl_core.tests.narrow_stubs import before_migrate
+
+		pr = self._make_real_pr("ACME-FFL", [("PR-SENT-BACK", 1, ["TEST-BACK-008"])])
+		back = self._send_back(pr.name)
+		with before_migrate("FFL Disposition.purchase_receipt"):
+			cancel_acquisitions_for_firearm_lines(back)
+			with self.assertRaisesRegex(frappe.ValidationError, "being updated"):
+				self._send_back(self._make_real_pr("ACME-FFL", [("PR-SENT-BACK", 1, ["TEST-BACK-009"])]).name)
+
+	def test_a_gun_from_a_private_person_does_not_leave_on_a_purchase_return(self):
+		"""It would go to someone with no license, and a receipt has no 4473."""
+		pr = self._make_real_pr("ACME-FFL", [("PR-SENT-BACK", 1, ["TEST-BACK-005"])])
+		frappe.db.set_value("Purchase Receipt", pr.name, "ffl_acquisition_source", "Individual")
+		with self.assertRaisesRegex(frappe.ValidationError, "TEST-BACK-005.*4473"):
+			self._send_back(pr.name)
+
+	def test_a_rejected_gun_sent_back_was_never_on_the_book(self):
+		shelf = self._ensure_warehouse()
+		rejected = frappe.db.get_value("Warehouse", {"is_group": 0, "name": ("!=", shelf),
+			"company": frappe.db.get_value("Warehouse", shelf, "company")}, "name")
+		pr = self._make_real_pr("ACME-FFL", [("PR-SENT-BACK", 1, ["TEST-BACK-006"],
+			{"rejected_qty": 1, "received_qty": 2, "rejected_warehouse": rejected,
+				"rejected_serial_no": "TEST-BACK-007"})])
+		self.assertEqual(self._acquisitions("TEST-BACK-007"), 0)
+		self._send_back(pr.name, rejected=True)
+		self.assertEqual(self._dispositions("TEST-BACK-006"), [])
+		self.assertEqual(self._dispositions("TEST-BACK-007"), [])
 
 
 if __name__ == "__main__":

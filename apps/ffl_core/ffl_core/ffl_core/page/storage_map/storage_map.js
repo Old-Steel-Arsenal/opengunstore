@@ -639,8 +639,9 @@ class StorageMapApp {
 
 	// ------------------------------------------------------------- plumbing
 
+	// A real promise: frappe.call gives jQuery's, which has no finally or catch.
 	api(method, args, opts) {
-		return frappe.call(Object.assign({ method: `${STG_API}.${method}`, args: args || {} }, opts || {}))
+		return Promise.resolve(frappe.call(Object.assign({ method: `${STG_API}.${method}`, args: args || {} }, opts || {})))
 			.then((r) => r.message);
 	}
 
@@ -1622,11 +1623,12 @@ class StorageMapApp {
 
 	doMove(to, code, fromLocation) {
 		const qty = Number(this.$tab.find('input.qty').val()) || 1;
+		let asking = false;
 		this.api('scan_move', { to_location: to, code, qty, from_location: fromLocation || undefined },
 			{ freeze: false, no_spinner: true }).then((r) => {
 			if (r.result === 'error') return this.say('err', r.message);
 			if (r.result === 'already') return this.say('warn', r.message);
-			if (r.result === 'choose') return this.chooseSource(to, code, r);
+			if (r.result === 'choose') { asking = true; return this.chooseSource(to, code, r); }
 			this.say('ok', r.message);
 			this.session = stgPushSession(this.session, Object.assign({ at: moment(frappe.datetime.now_time(), 'HH:mm:ss').format('h:mm A') }, r));
 			this.paintSession();
@@ -1634,7 +1636,8 @@ class StorageMapApp {
 			// The map is not refetched per scan (a scanner fires many a minute): the session list
 			// is already up to date, and the map reloads when another tab is opened.
 			this._stale = true;
-		}).always(() => this.$scan && this.$scan.focus());
+		}, () => this.say('err', __('{0} was not saved. Scan it again.', [code])))
+			.finally(() => { if (!asking && this.$scan) this.$scan.focus(); });
 	}
 
 	chooseSource(to, code, r) {
@@ -1647,6 +1650,7 @@ class StorageMapApp {
 			],
 			primary_action_label: __('Move'),
 			primary_action: (v) => { d.hide(); this.doMove(to, code, v.from_location); },
+			on_hide: () => this.$scan && this.$scan.focus(),
 		});
 		d.fields_dict.note.$wrapper.html(`<div class="muted">${this.e(r.message)}</div>`);
 		d.show();
@@ -1944,10 +1948,10 @@ class StorageMapApp {
 	}
 }
 
-// Node loads this file to test the kernel above. The page class and the frappe hooks only
-// exist in the browser, so nothing below runs there.
+// Node loads this file to test the kernel above and the Move tab's scan.
 if (typeof module !== 'undefined' && module.exports) {
 	module.exports = {
+		StorageMapApp,
 		stgNorm,
 		stgBuildIndex,
 		stgResolveLocation,

@@ -1,7 +1,7 @@
 """Pluggable ATF EZ Check provider with TTL-based caching to ATF FFL Record."""
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from typing import Protocol
 
@@ -10,6 +10,7 @@ from frappe.utils import getdate, now_datetime
 
 from ffl_core.compliance.ffl_number import is_cr_license
 from ffl_core.roles import COUNTER_ROLES, SYSTEM_ROLES
+from ffl_core.utils import commit
 
 
 class EZCheckUnavailable(RuntimeError):
@@ -36,6 +37,9 @@ class EZCheckResult:
 	zip: str | None = None
 	raw: dict | None = None
 	fetched_at: datetime = field(default_factory=now_datetime)
+	# Why the provider gave no answer. Set: the rest is only the library's copy,
+	# which proves nothing about the licence today.
+	outage: str | None = None
 
 
 class EZCheckProvider(Protocol):
@@ -60,7 +64,8 @@ def get_provider() -> EZCheckProvider:
 
 def verify(ffl_number: str, *, force_live: bool = False) -> EZCheckResult:
 	"""Cache-first lookup. force_live skips the cache hit check but still
-	caches the result. Falls back to the cached row when the provider fails."""
+	caches the result. Falls back to the cached row when the provider fails, with
+	the reason in ``outage``: a caller that stamps a verdict must read it."""
 	cache = _load_cache(ffl_number)
 	if not force_live and _is_fresh(cache):
 		return _result_from_cache(cache)
@@ -68,9 +73,9 @@ def verify(ffl_number: str, *, force_live: bool = False) -> EZCheckResult:
 	try:
 		provider = get_provider()
 		result = provider.verify(ffl_number)
-	except EZCheckUnavailable:
+	except EZCheckUnavailable as exc:
 		if cache:
-			return _result_from_cache(cache)
+			return replace(_result_from_cache(cache), outage=str(exc))
 		raise
 
 	if result.found:
@@ -86,6 +91,9 @@ def verify(ffl_number: str, *, force_live: bool = False) -> EZCheckResult:
 	return result
 
 
+REVERIFY_JOB = "ffl_reverify_all"
+
+
 @frappe.whitelist()
 def re_verify_all() -> dict:
 	"""Re-run live EZ Check for every ATF FFL Record.
@@ -95,21 +103,54 @@ def re_verify_all() -> dict:
 	without manual clicks. Skips gracefully when a row no longer exists
 	upstream.
 
+	One live lookup per record outlasts a web request, so a call over the web
+	queues the run, one at a time. When it ends, whoever started it gets a
+	notification with the counts and each record that got no answer; a record's
+	live_verified_at is when it was last answered. Called from bench or code it
+	runs at once.
+
 	Returns:
-	    {updated, not_found, failed, total, errors: ["<record>: <error>", ...]}.
-	    not_found counts rows EZ Check did not list (C&R records are left
-	    as entered; a dealer's expiry is voided).
+	    Over the web {queued, total}: queued is false while an earlier run is
+	    still waiting or going. From bench or code {updated, not_found, failed,
+	    total, errors: ["<record>: <error>", ...]}: not_found counts rows EZ
+	    Check did not list (C&R records are left as entered; a dealer's expiry
+	    is voided); failed includes rows the provider gave no answer for.
+
+	Permissions:
+	    System Manager.
 	"""
 	frappe.only_for(SYSTEM_ROLES)
+	if not getattr(frappe.local, "request", None):
+		return _re_verify_all()
+	job = frappe.enqueue("ffl_integrations.atf.ez_check.run_re_verify_all", queue="long",
+		timeout=4 * 3600, job_id=REVERIFY_JOB, deduplicate=True, started_by=frappe.session.user)
+	return {"queued": job is not None, "total": frappe.db.count("ATF FFL Record")}
+
+
+def run_re_verify_all(started_by: str) -> None:
+	"""Job (long queue): the run, then a notification to who started it."""
+	done = _re_verify_all()
+	frappe.get_doc({
+		"doctype": "Notification Log", "for_user": started_by, "type": "Alert",
+		"subject": frappe._("FFL check done. Updated: {0}. Not listed by ATF: {1}. No answer: {2}.").format(
+			done["updated"], done["not_found"], done["failed"]),
+		"email_content": "<br>".join(frappe.utils.escape_html(e) for e in done["errors"]),
+	}).insert(ignore_permissions=True)
+
+
+def _re_verify_all() -> dict:
 	codes = frappe.get_all("ATF FFL Record", pluck="name")
 	updated = not_found = failed = 0
 	errors = []
 	for c in codes:
 		try:
-			found = verify(c, force_live=True).found
+			result = verify(c, force_live=True)
 			# Each row is its own live lookup; keep what is done if a later one fails.
-			frappe.db.commit()
-			if found:
+			commit()
+			if result.outage:
+				failed += 1
+				errors.append(f"{c}: {result.outage}")
+			elif result.found:
 				updated += 1
 			else:
 				not_found += 1
@@ -130,9 +171,10 @@ def lookup_and_create(ffl_number: str) -> dict:
 	    ffl_number: FFL number (separators tolerated; loose format check).
 
 	Returns:
-	    {ok, found, status, name, licensee_name, licensee_dba,
+	    {ok, found, status, error, name, licensee_name, licensee_dba,
 	    license_type, expiry_date, address, street, street2, city, state,
-	    zip}.
+	    zip}. ``error`` is why the ATF could not be asked, else None: status is
+	    then "Failed" and the rest is the library's copy.
 
 	Raises:
 	    ValidationError: The number is missing, malformed, or the provider
@@ -180,7 +222,8 @@ def _lookup_and_create(ffl_number: str) -> dict:
 	return {
 		"ok": True,
 		"found": True,
-		"status": result.status,
+		"status": "Failed" if result.outage else result.status,
+		"error": result.outage,
 		"name": result.ffl_number,
 		"licensee_name": result.licensee_name,
 		"licensee_dba": result.licensee_dba,

@@ -4,7 +4,7 @@ and Phase 1 development workflows depend on.
 Idempotent — safe to re-run.
 
 Run inside the bench container:
-    bench --site dev.localhost execute scripts.setup_dev_site.run
+    bench --site dev.localhost execute ffl_core.setup.dev_site.run
 
 Used by:
 - Local dev after `make dev-bench-init` (one-shot)

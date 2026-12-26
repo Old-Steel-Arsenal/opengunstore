@@ -38,7 +38,6 @@ from ffl_core.roles import CASH_LOG_ROLES, COUNT_ROLES, COUNTER_ROLES, OVERVIEW_
 
 PICKUP_ROWS = 4
 ARRIVING_ROWS = 4
-OLD_PICKUP_DAYS = 21               # the page turns a pickup amber past this (sovDaysClass)
 NOT_LOGGED_AFTER_MINUTES = 15      # a push normally lands within seconds; younger ones are in flight
 REVIEW_ROWS = 50                   # lazy: the Review dialog lists the first 50, upgrade = page it
 PURCHASE_ROLES = ("Purchase User", "Purchase Manager")

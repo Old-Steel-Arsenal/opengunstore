@@ -8,6 +8,7 @@
   "sales_invoice",
   "gunbroker_order",
   "payment_request",
+  "origin_invoice",
   "amount",
   "status",
   "card_summary",
@@ -18,6 +19,7 @@
   "refunded_amount",
   "reversal_entry_type",
   "reversal_entry",
+  "credit_notes",
   "reversal_lock",
   "section_gateway",
   "processor",
@@ -39,7 +41,8 @@
    "in_standard_filter": 1,
    "label": "Sales Invoice",
    "options": "Sales Invoice",
-   "read_only": 1
+   "read_only": 1,
+   "search_index": 1
   },
   {
    "fieldname": "gunbroker_order",
@@ -56,6 +59,13 @@
    "fieldtype": "Link",
    "label": "Payment Request",
    "options": "Payment Request",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "origin_invoice",
+   "fieldtype": "Data",
+   "label": "Charged On",
    "read_only": 1,
    "search_index": 1
   },
@@ -96,7 +106,8 @@
    "fieldtype": "Data",
    "in_list_view": 1,
    "label": "Gateway Reference",
-   "read_only": 1
+   "read_only": 1,
+   "search_index": 1
   },
   {
    "fieldname": "payment_entry",
@@ -125,6 +136,12 @@
    "fieldtype": "Dynamic Link",
    "label": "Void Entry",
    "options": "reversal_entry_type",
+   "read_only": 1
+  },
+  {
+   "fieldname": "credit_notes",
+   "fieldtype": "Small Text",
+   "label": "Credit Notes",
    "read_only": 1
   },
   {
@@ -205,7 +222,7 @@
  "index_web_pages_for_search": 0,
  "istable": 0,
  "links": [],
- "modified": "2026-12-05 12:00:00.000000",
+ "modified": "2026-12-26 15:00:00.000000",
  "modified_by": "Administrator",
  "module": "FFL Integrations",
  "name": "Card Terminal Payment",

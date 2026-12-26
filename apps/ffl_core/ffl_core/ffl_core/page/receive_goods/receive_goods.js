@@ -87,6 +87,26 @@ function rgLineCostGap(line, ctx) {
 	return '';
 }
 
+// The cost a new card opens with. A consignor's gun opens at $0: the store is not buying it.
+function rgOpeningCost(item, cand, acquisitionType) {
+	if (rgIsConsignmentAcquisitionType(acquisitionType)) return 0;
+	return (cand && cand.unit_cost) || item.last_rate || 0;
+}
+
+// What the distributor catalog asks for an item picked from the list that the store never bought: the list
+// carries only the item's own last cost, so the lookup a scan uses is asked once. 0 without an answer.
+async function rgCatalogCost(item, xcall) {
+	if (item._source !== 'local' || item.last_rate) return 0;
+	const found = await xcall('ffl_core.api.receive_goods.lookup_item', { scan: item.item_code }).catch(() => null);
+	// An item code can also be another item's barcode.
+	return (found && found.item_code === item.item_code && found.last_rate) || 0;
+}
+
+// The date to show: one someone picked stays, the one the page filled in itself moves on to today.
+function rgFreshDate(value, filled, today) {
+	return !value || value === filled ? today : value;
+}
+
 // Parcels an extension receives itself (gunstore.extensions `incomingShipments`), listed in
 // the Incoming panel beside the distributor ones. One group per switched-on extension; one that
 // cannot answer keeps its last known rows and says so (`failed`).
@@ -285,6 +305,7 @@ if (typeof frappe !== 'undefined') {
 	// route_options.distributor_order; the page stays loaded between visits, so
 	// the hand-over is read on every show, not only on load.
 	frappe.pages['receive-goods'].on_page_show = function (wrapper) {
+		wrapper.receive_goods_app?._freshenDate();
 		wrapper.receive_goods_app?._stageFromRoute();
 		// Back from an extension's own receive page: what was received there is off the list.
 		if (wrapper.receive_goods_app?.shipmentGroups) wrapper.receive_goods_app._loadShipments();
@@ -632,7 +653,7 @@ class ReceiveGoodsApp {
 			}),
 			seller_customer: f('#f-seller_customer', {
 				label: __('Seller (Customer)'), fieldtype: 'Link', options: 'Customer', fieldname: 'seller_customer',
-				change: () => { this._guardCustomer('seller_customer').then((ok) => ok && this._prefillSellerName()); this._reflectReadiness(); },
+				change: () => this._onSellerChange(),
 			}),
 			seller_id_type: f('#f-seller_id_type', {
 				label: __('Seller ID Type'), fieldtype: 'Select', fieldname: 'seller_id_type',
@@ -691,8 +712,22 @@ class ReceiveGoodsApp {
 				label: '', fieldtype: 'Small Text', fieldname: 'notes',
 			}),
 		};
-		this.fields.posting_date.set_value(frappe.datetime.now_date());
+		this._freshenDate();
 		this.fields.acquisition_source.set_value('FFL Dealer');
+	}
+
+	// A tab left open overnight must not date today's goods yesterday.
+	_freshenDate() {
+		const field = this.fields.posting_date;
+		const today = frappe.datetime.now_date();
+		const date = rgFreshDate(field.get_value(), this._filledDate || today, today);
+		if (date !== field.get_value()) field.set_value(date);
+		this._filledDate = today;
+	}
+
+	// The date to book: a date set on the box is only there a moment later, so it is worked out here.
+	_postingDate() {
+		return rgFreshDate(this.fields.posting_date.get_value(), this._filledDate, frappe.datetime.now_date());
 	}
 
 	_onAcquisitionSourceChange() {
@@ -825,6 +860,20 @@ class ReceiveGoodsApp {
 		return cf.guardControl(this.fields[field]).then((ok) => { this._reflectReadiness(); return ok; });
 	}
 
+	async _onSellerChange() {
+		const before = this._seller;
+		const seller = this._seller = this.fields.seller_customer.get_value() || '';
+		this._reflectReadiness();
+		// Name, address and ID on the form are the seller's before: none of it goes
+		// into the bound book under another one.
+		if (before && before !== seller) {
+			await Promise.all(Object.keys(this.fields)
+				.filter((f) => f.startsWith('seller_') && f !== 'seller_customer')
+				.map((f) => this.fields[f].set_value('')));
+		}
+		if (await this._guardCustomer('seller_customer')) this._prefillSellerName();
+	}
+
 	_prefillSellerName() {
 		// Best-effort head start via the shared server-side splitter
 		// (ffl_core.api.trade_in.seller_defaults) — one home for the
@@ -839,6 +888,7 @@ class ReceiveGoodsApp {
 			args: { customer: cust },
 			callback: (r) => {
 				const d = r.message || {};
+				if (this.fields.seller_customer.get_value() !== cust) return;
 				if (!d.source_first_name && !d.source_last_name) return;
 				this.fields.seller_first_name.set_value(d.source_first_name || '');
 				this.fields.seller_middle_name.set_value(d.source_middle_name || '');
@@ -901,6 +951,26 @@ class ReceiveGoodsApp {
 		});
 
 		this.$body.find('#btn-submit').on('click', () => this._submitBuckets());
+		// Typed in since the card / the line editor opened (values the page fills in fire no event).
+		this.$body.find('#pending-area').on('input change', () => { this._cardTouched = true; });
+		this.$body.find('#lines-tbody').on('input change', () => { this._lineTouched = true; });
+	}
+
+	// Would another item's card take the place of one somebody has filled in?
+	_cardInUse() {
+		if (!this.pending || !this._cardTouched) return false;
+		frappe.msgprint(__('{0} is not on the receipt yet. Add it or cancel it first.',
+			[frappe.utils.escape_html(this.pending.item_name)]));
+		return true;
+	}
+
+	_lineOpen() { return Object.keys(this._editing || {}).length > 0; }
+
+	// Would the lines be drawn again over an editor with changes in it?
+	_lineInUse() {
+		if (!this._lineTouched || !this._lineOpen()) return false;
+		frappe.msgprint(__('The changes to the open line are not saved. Save or cancel them first.'));
+		return true;
 	}
 
 	// ------------------------------------------------ scan-first
@@ -909,6 +979,7 @@ class ReceiveGoodsApp {
 	// to. One candidate → "hold it for this order?" (Enter = yes); several → pick;
 	// none → plain stock. The answer for an item is remembered for the session.
 	_matchThenShow(item, opts = {}) {
+		if (this._cardInUse()) return;
 		if (this._isTransfer() || this.fields.acquisition_source.get_value() === 'Individual') {
 			// A customer's gun / a private seller is never a distributor parcel.
 			this._showPending(item);
@@ -1075,6 +1146,8 @@ class ReceiveGoodsApp {
 	}
 
 	_loadIncoming() {
+		const stage = this._stageOrderName;   // this answer stages the order, no later one does
+		this._stageOrderName = null;
 		frappe.call({
 			method: 'ffl_integrations.distributor.receive_bridge.list_incoming',
 			callback: (r) => {
@@ -1082,11 +1155,18 @@ class ReceiveGoodsApp {
 				this.incomingError = false;
 				this._incomingButton(this._incomingCount());
 				this._renderIncoming(this.incoming);
-				if (this._stageOrderName) this._stageOrder(this._stageOrderName);
+				if (stage) this._stageOrder(stage);
 			},
 			// Never let a failed load read as "Nothing on the way." — that is the
 			// answer that strands a customer's parcel as plain restock.
-			error: () => { this.incomingError = true; this._renderIncoming(this.incoming); },
+			error: () => {
+				this.incomingError = true;
+				this._renderIncoming(this.incoming);
+				if (stage) {
+					frappe.msgprint({ title: __('Incoming orders did not load'), indicator: 'orange',
+						message: __('{0} is not on the receipt. Open Incoming shipments and receive it from there.', [frappe.utils.escape_html(stage)]) });
+				}
+			},
 		});
 		this._loadShipments();
 	}
@@ -1187,18 +1267,17 @@ class ReceiveGoodsApp {
 		});
 	}
 
-	// A Distributor Order handed over by its form's Receive button: stage its
-	// lines (once the incoming list is in hand) so the clerk confirms each gun.
+	// A Distributor Order handed over by its form's Receive button: stage its lines so the clerk
+	// confirms each gun. Always from a fresh list: this page stays loaded, the order may be newer.
 	_stageFromRoute() {
 		const name = (frappe.route_options || {}).distributor_order;
 		if (!name) return;
 		delete frappe.route_options.distributor_order;
-		if (this.incoming) this._stageOrder(name);
-		else { this._stageOrderName = name; this._loadIncoming(); }
+		this._stageOrderName = name;
+		this._loadIncoming();
 	}
 
 	_stageOrder(name) {
-		this._stageOrderName = null;
 		const order = (this.incoming || []).flatMap((g) => g.orders || []).find((o) => o.do_name === name);
 		if (!order) {
 			frappe.msgprint({ title: __('Nothing to receive'), indicator: 'orange',
@@ -1462,13 +1541,16 @@ class ReceiveGoodsApp {
 	// `cand` = the open-order candidate this unit is held for (match_incoming
 	// shape), or null for plain stock.
 	_showPending(item, cand = null) {
+		if (this._cardInUse()) return;
+		this._cardTouched = false;
+		this._freshenDate();
 		this.pending = {
 			item_code: item.item_code,
 			item_name: item.item_name,
 			is_firearm: item.is_firearm,
 			has_serial_no: item.has_serial_no,
 			qty: item.has_serial_no ? 1 : 1,
-			rate: cand ? (cand.unit_cost || item.last_rate || 0) : (item.last_rate || 0),
+			rate: rgOpeningCost(item, cand, this.fields.acquisition_type.get_value()),
 			bucket: cand ? rgCandBucket(cand) : 'stock',
 			do_line: cand ? cand.line_name : null,
 			do_meta: cand,
@@ -1749,6 +1831,15 @@ class ReceiveGoodsApp {
 				}
 			},
 		});
+		const lacksCost = () => this.pending === pending && pending.zeroCost.isAsked()
+			&& !pending.zeroCost.read().zero_cost_confirmed;
+		if (lacksCost()) {
+			rgCatalogCost(item, frappe.xcall).then((cost) => {
+				if (!cost) return;
+				item.last_rate = cost;   // the next card of this pick ("change") opens with it
+				if (lacksCost()) pending.rateCtrl.set_value(cost);
+			});
+		}
 		this._suggestLocation(isGun).then((name) => {
 			if (name && this.pending === pending && !pending.storage_location) pending.storageCtrl.set_value(name);
 		});
@@ -1761,6 +1852,7 @@ class ReceiveGoodsApp {
 			this._cancelPending();
 			this._matchThenShow(item, { skipInvoice: true });
 		});
+		this._reflectReadiness();
 	}
 
 	// The location offered for the next item: the one just used (open locations), or the
@@ -1796,12 +1888,13 @@ class ReceiveGoodsApp {
 	_cancelPending() {
 		this.pending = null;
 		this.$body.find('#pending-area').empty();
+		this._reflectReadiness();
 		this.fields.scan.set_focus?.();
 	}
 
 	async _addPending() {
 		const p = this.pending;
-		if (!p) return;
+		if (!p || this._lineInUse()) return;
 		if (!(p.qty > 0)) { frappe.msgprint(__('Qty must be > 0.')); return; }
 		// Cost was the one box on this card marked required (reqd=1) and then
 		// never checked here — a red star, and nothing behind it. That is how
@@ -1912,6 +2005,10 @@ class ReceiveGoodsApp {
 	}
 
 	_renderLines() {
+		if (this._lineTouched && this._lineOpen()) {
+			frappe.show_alert({ message: __('The open line was closed. Its changes were not saved.'), indicator: 'orange' }, 8);
+		}
+		this._editing = {};
 		const $tbody = this.$body.find('#lines-tbody');
 		const $area = this.$body.find('#lines-area');
 		if (!this.lines.length) { $area.hide(); return; }
@@ -1990,6 +2087,7 @@ class ReceiveGoodsApp {
 			`);
 		});
 		$tbody.find('.btn-remove').on('click', (e) => {
+			if (this._lineInUse()) return;
 			const idx = parseInt(e.currentTarget.dataset.idx, 10);
 			this.lines.splice(idx, 1);
 			this._renderLines();
@@ -2016,7 +2114,7 @@ class ReceiveGoodsApp {
 
 	_expandLineEdit(idx) {
 		const line = this.lines[idx];
-		if (!line) return;
+		if (!line || this._lineInUse()) return;
 		const showConsignment = line.is_firearm && this._isConsignmentIntake();
 		const $tbody = this.$body.find('#lines-tbody');
 		// Collapse any other open editor first.
@@ -2056,7 +2154,8 @@ class ReceiveGoodsApp {
 		$editRow.find('[data-edit-is_antique]').empty();
 		$editRow.find('[data-edit-year_made]').empty();
 
-		this._editing = this._editing || {};
+		this._lineTouched = false;
+		this._editing = {};
 		this._editing[idx] = {
 			qty: fp('[data-edit-qty]', {
 				label: __('Qty'), fieldtype: 'Float', fieldname: 'qty', reqd: 1,
@@ -2172,6 +2271,7 @@ class ReceiveGoodsApp {
 				this._editing[idx].is_antique.$input && this._editing[idx].is_antique.$input.prop('disabled', true);
 			}
 		}
+		this._reflectReadiness();
 	}
 
 	async _saveLineEdit(idx) {
@@ -2242,7 +2342,7 @@ class ReceiveGoodsApp {
 			qty, rate, zero: zc, sell_price, consignment_commission_pct, serials, no_serial_qty, confirmed_serials, fa,
 			service_need: ctrls.service.get_value() ? 1 : 0,
 		});
-		delete this._editing[idx];
+		this._editing = {};
 		this._renderLines();
 		this._reflectReadiness();
 	}
@@ -2252,6 +2352,7 @@ class ReceiveGoodsApp {
 		$tbody.find(`.line-edit-row[data-idx="${idx}"]`).hide();
 		$tbody.find(`.line-summary[data-idx="${idx}"]`).removeClass('editing');
 		if (this._editing) delete this._editing[idx];
+		this._reflectReadiness();
 	}
 
 	_updateTotals() {
@@ -2286,6 +2387,8 @@ class ReceiveGoodsApp {
 		if (!sellerOk) missing.push(__('Seller + ID'));
 		if (!sourceOk) missing.push(__('Source'));
 		if (!linesOk) missing.push(__('At least one line'));
+		if (this.pending) missing.push(__('Add or cancel the open item'));
+		if (this._lineOpen()) missing.push(__('Save or cancel the open line'));
 		// The per-line readiness gate the "no blanket cost > 0 rule" decision left
 		// behind, now asking the same kernel _addPending asks. A line is
 		// added valid, but a HEADER change can invalidate it afterwards —
@@ -2312,7 +2415,7 @@ class ReceiveGoodsApp {
 			$btn.prop('disabled', true);
 		} else {
 			$rd.text(__('Ready to receive.')).css('color', 'var(--green-700)');
-			$btn.prop('disabled', false);
+			$btn.prop('disabled', !!this._submitting);
 		}
 		this._updateTotals();
 	}
@@ -2322,19 +2425,22 @@ class ReceiveGoodsApp {
 	// Order buckets first (receive_lines: booked against the order's own house,
 	// serials the receiver typed, then held for the customer), then the stock
 	// bucket (create_receive, the classic path). A bucket that fails stays in the
-	// session so it can be fixed and submitted again.
+	// session so it can be fixed and submitted again. One Submit at a time
+	// (_submitting, until finish()): only the lines sent leave the page.
 	//
 	// Bought from a private seller: the server says first whether and how much the
 	// seller is paid (seller_payment_preview: the rule and the amount the receipt
 	// will book), then one dialog asks how (Cash already picked). The answer lasts
 	// for this one Submit (finish() clears it): a retry asks again.
 	_submitBuckets() {
+		if (this._submitting) return;
 		if (this.fields.acquisition_source.get_value() === 'Individual' && !this._sellerPayment) {
 			this._askSellerPayment();
 			return;
 		}
 		const groups = rgGroupByBucket(this.lines);
 		const order = Object.keys(groups).filter((k) => k !== 'stock');
+		this._submitting = true;
 		const $btn = this.$body.find('#btn-submit');
 		$btn.prop('disabled', true).text(__('Submitting...'));
 		const failed = [];
@@ -2349,19 +2455,19 @@ class ReceiveGoodsApp {
 			const bucket = lines[0].bucket;
 			const isInvoice = bucket.kind === 'invoice';
 			const items = lines.map(rgBucketItem);
+			const posting_date = this._postingDate();
 			frappe.call({
 				method: isInvoice
 					? 'ffl_integrations.distributor.receive_bridge.receive_invoice_lines'
 					: 'ffl_integrations.distributor.receive_bridge.receive_lines',
-				args: isInvoice ? { invoice_name: bucket.name, items: JSON.stringify(items) }
-					: { do_name: bucket.name, items: JSON.stringify(items) },
-				callback: (r) => {
-					results.push({ bucket: key, name: (r.message || {}).name, lines });
-					this.lines = this.lines.filter((l) => rgBucketOf(l) !== key);
-					next(i + 1);
-				},
-				error: () => { failed.push(rgCandLabel(lines[0].do_meta) || bucket.name); next(i + 1); },
-			});
+				args: isInvoice ? { invoice_name: bucket.name, items: JSON.stringify(items), posting_date }
+					: { do_name: bucket.name, items: JSON.stringify(items), posting_date },
+				freeze: true, freeze_message: __('Receiving…'),
+			}).then((r) => {
+				results.push({ bucket: key, name: (r.message || {}).name, lines });
+				this._dropLines(lines);
+				next(i + 1);
+			}, () => { failed.push(rgCandLabel(lines[0].do_meta) || bucket.name); next(i + 1); });
 		};
 		next(0);
 	}
@@ -2420,6 +2526,7 @@ class ReceiveGoodsApp {
 
 	_submitStockBucket(stockLines, failed, results) {
 		const finish = () => {
+			this._submitting = false;
 			this._sellerPayment = null;
 			this._renderLines();
 			this._reflectReadiness();
@@ -2442,19 +2549,24 @@ class ReceiveGoodsApp {
 					message: __('Still in the session — fix and submit again: {0}', [esc(failed.join(', '))]),
 				});
 			}
-			if (!this.lines.length) this._resetForNext();
+			// An item card opened, or a line added, while this ran is the start of the next receipt.
+			if (!this.lines.length && !this.pending) this._resetForNext();
 		};
 		if (!stockLines.length) { finish(); return; }
 		this._submitStock(stockLines, (name, message) => {
 			if (name) {
 				results.push({ bucket: 'stock', name, paid: (message || {}).seller_payment });
-				this.lines = this.lines.filter((l) => rgBucketOf(l) !== 'stock');
+				this._dropLines(stockLines);
 				ffl.showNoSerialNames((message || {}).no_serial);
 			} else {
 				failed.push('stock');
 			}
 			finish();
 		});
+	}
+
+	_dropLines(sent) {
+		this.lines = this.lines.filter((l) => !sent.includes(l));
 	}
 
 	// The create_receive payload of these lines (also what seller_payment_preview reads).
@@ -2478,7 +2590,7 @@ class ReceiveGoodsApp {
 			id_type: this.fields.seller_id_type.get_value(),
 			id_number: this.fields.seller_id_number.get_value(),
 			id_document: this.fields.seller_id_document.get_value(),
-			posting_date: this.fields.posting_date.get_value(),
+			posting_date: this._postingDate(),
 			notes: this.fields.notes.get_value(),
 			// How the private seller was paid (the Pay the seller dialog); absent otherwise.
 			...(this._sellerPayment && this._sellerPayment.method ? {
@@ -2521,9 +2633,8 @@ class ReceiveGoodsApp {
 		frappe.call({
 			method: 'ffl_core.api.receive_goods.create_receive',
 			args: { payload: JSON.stringify(this._stockPayload(lines)) },
-			callback: (r) => onDone(r.message?.ok ? r.message.name : null, r.message),
-			error: () => onDone(null),
-		});
+			freeze: true, freeze_message: __('Receiving…'),
+		}).then((r) => onDone(r.message?.ok ? r.message.name : null, r.message), () => onDone(null));
 	}
 
 	_resetForNext() {
@@ -2532,10 +2643,13 @@ class ReceiveGoodsApp {
 		this.session = { choices: {} };
 		this.fields.scan.set_value('');
 		this.fields.notes.set_value('');
+		this._filledDate = frappe.datetime.now_date();
+		this.fields.posting_date.set_value(this._filledDate);
 		// The seller's identity and the transfer box belong to THIS receive: kept,
 		// the next private purchase would be booked (and pushed to the bound book)
 		// under the previous seller's name, ID and address. Supplier, source and
 		// acquisition type stay, so batch distributor receiving still works.
+		this._seller = '';
 		['seller_customer', 'seller_first_name', 'seller_middle_name', 'seller_last_name',
 			'seller_suffix', 'seller_id_type', 'seller_id_number', 'seller_id_document',
 			'seller_address_line1', 'seller_city', 'seller_state', 'seller_zip',
@@ -2555,6 +2669,7 @@ class ReceiveGoodsApp {
 // browser, where `module` is undefined.
 if (typeof module !== 'undefined' && module.exports) {
 	module.exports = {
+		ReceiveGoodsApp,
 		rgCanLackSerial,
 		rgNoSerialQty,
 		rgSerialsText,
@@ -2563,6 +2678,9 @@ if (typeof module !== 'undefined' && module.exports) {
 		RG_CONSIGNMENT_ACQUISITION_TYPES,
 		rgIsConsignmentAcquisitionType,
 		rgLineCostGap,
+		rgOpeningCost,
+		rgCatalogCost,
+		rgFreshDate,
 		rgBucketKey,
 		rgBucketOf,
 		rgGroupByBucket,

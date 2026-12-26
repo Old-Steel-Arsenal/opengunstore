@@ -201,7 +201,7 @@ class TestPostEnvelope(FrappeTestCase):
 	def test_fulfillment_account_selects_fulfillment_credentials(self):
 		client, session = _client()
 		session.request.return_value = _ok({"StatusCode": "00"})
-		client.get_transfer_dealers(account="fulfillment")
+		client.get_item_attributes("ABC", account="fulfillment")
 		body = _last_json(session)
 		self.assertEqual(body["Username"], "88002")
 		self.assertEqual(body["Password"], "fulfillment-secret")
@@ -221,7 +221,7 @@ class TestPostEnvelope(FrappeTestCase):
 	def test_missing_selected_credentials_raise_config_error(self):
 		client, session = _client(_cfg(fulfillment_account="", fulfillment_password=""))
 		with self.assertRaises(RSRConfigError):
-			client.get_transfer_dealers(account="fulfillment")
+			client.get_item_attributes("ABC", account="fulfillment")
 		session.request.assert_not_called()
 
 
@@ -289,8 +289,8 @@ class TestStatusCodeSplit(FrappeTestCase):
 
 	def test_absent_status_treated_as_success(self):
 		client, session = _client()
-		session.request.return_value = _ok({"Dealers": []})
-		self.assertEqual(client.get_transfer_dealers(), [])
+		session.request.return_value = _ok({"Attributes": []})
+		self.assertEqual(client.get_item_attributes("ABC", account="fulfillment"), [])
 
 	def test_unknown_error_status_is_terminal(self):
 		client, session = _client()
@@ -608,14 +608,6 @@ class TestLiveContractShapes(FrappeTestCase):
 		self.assertEqual(body["Departments"], "1")
 		self.assertEqual(body["Limit"], 500)
 		self.assertEqual(out["TotalFound"], "1")     # raw envelope for pagination
-
-	def test_get_transfer_dealers_sends_no_filter(self):
-		client, session = self._ok_client({"StatusCode": 0, "Dealers": [
-			{"Name": "EXAMPLE FIREARMS", "FFL": "9-99-999-07-7E-17760"}]})
-		out = client.get_transfer_dealers(account="fulfillment")
-		body = _last_json(session)
-		self.assertNotIn("SearchZip", body)
-		self.assertEqual(out[0]["Name"], "EXAMPLE FIREARMS")
 
 	def test_dealer_accept_transfers_keys_on_ffl(self):
 		client, session = self._ok_client({"StatusCode": "00",

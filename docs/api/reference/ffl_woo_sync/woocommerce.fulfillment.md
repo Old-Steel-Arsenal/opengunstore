@@ -24,17 +24,21 @@ licence (``FFL Settings.own_ffl_license``). There is no far-end dealer to
 transfer to; the buyer collects at the counter under a retail 4473, and
 booking it here would write a disposition to ourselves into the bound book.
 
+A gun refunded on WooCommerce before it shipped is left out: it goes back on
+sale and its line comes off the invoice.
+
 | arg | type | required | default | description |
 |---|---|---|---|---|
 | `woo_online_order` | string | yes | — | Woo Online Order name (must be Pending Fulfillment). |
 | `cr_details` | — | no | `None` | Staff verification captured in the dispose dialog for a Type 03 (Curio & Relic) order — see cr_transfer.py. Defaults to None and is only consulted for a C&R order. Dict from Python or JSON string from the browser. |
 | `locations` | — | no | `None` | Optional {woo_line_id: Storage Location} — where in the store staff took each loose-stock line from (see get_dispose_stock_lines). The units leave that location with the order's delivery; a line left out goes to the "to confirm" list on the Storage Locations page. |
+| `refund_checked` | — | no | `0` | 1 when a person has checked on WooCommerce that every gun on the order still ships. Needed only when a refund names no item (the card's ``refund_unmatched``). |
 
 **Returns:** {ok, dispositions: [names], disposed_count, sales_invoice, invoice_status, ...}.
 
 **Permissions:** Counter roles.
 
-<sub>`apps/ffl_woo_sync/ffl_woo_sync/woocommerce/fulfillment.py:659`</sub>
+<sub>`apps/ffl_woo_sync/ffl_woo_sync/woocommerce/fulfillment.py:703`</sub>
 
 ## `get_dispose_stock_lines`
 
@@ -52,7 +56,7 @@ from, for the "where did these come from?" step of Dispose.
 
 **Returns:** [{line, item_code, item_name, qty, locations: [{location, label, qty}], unassigned, chosen}] -- one per line that ships from the shelf as loose stock. ``chosen`` is the location already recorded for the line, or the sole place the item can only have come from (exactly one holds it, none is unassigned).
 
-<sub>`apps/ffl_woo_sync/ffl_woo_sync/woocommerce/fulfillment.py:612`</sub>
+<sub>`apps/ffl_woo_sync/ffl_woo_sync/woocommerce/fulfillment.py:656`</sub>
 
 ## `list_pending_web_orders`
 
@@ -74,7 +78,7 @@ we failed to recognise its firearm line stays listed and is logged.
 
 **Permissions:** Counter roles.
 
-<sub>`apps/ffl_woo_sync/ffl_woo_sync/woocommerce/fulfillment.py:306`</sub>
+<sub>`apps/ffl_woo_sync/ffl_woo_sync/woocommerce/fulfillment.py:330`</sub>
 
 ## `reserved_web_serials`
 
@@ -97,4 +101,4 @@ Numbers tab.
 
 **Permissions:** Canonical shipping roles (passive read, same gate as reserved_counter_serials). A caller WITHOUT the role gets an empty {} back silently — no error is raised — so an empty result is not proof of "no holds".
 
-<sub>`apps/ffl_woo_sync/ffl_woo_sync/woocommerce/fulfillment.py:1045`</sub>
+<sub>`apps/ffl_woo_sync/ffl_woo_sync/woocommerce/fulfillment.py:1149`</sub>

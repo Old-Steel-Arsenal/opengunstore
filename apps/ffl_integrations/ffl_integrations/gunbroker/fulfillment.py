@@ -165,6 +165,9 @@ def list_pending_gb_orders() -> list[dict]:
 	names = frappe.get_all(
 		ORDER_DOCTYPE,
 		filters={"order_status": ("in", ("Pending Fulfillment", "Transferred"))},
+		# What _pending_row would drop, left out before it costs a document load.
+		or_filters=[["order_status", "=", "Pending Fulfillment"],
+			["tracking_pushed_at", "is", "not set"], ["payment_mode_used", "is", "not set"]],
 		pluck="name", order_by="creation asc")
 	ss_enabled = _shipstation_enabled()
 	limit_days = overdue_limit_days()
@@ -1191,6 +1194,7 @@ def dispose_gb_order(gunbroker_order: str, cr_details=None, locations=None) -> d
 	order = frappe.get_doc(ORDER_DOCTYPE, gunbroker_order)
 
 	_refuse_what_must_never_be_booked(order)
+	order = _with_blocked_lines_retried(order)
 	_require_ready_to_dispose(order)
 
 	regulated, antiques, others = _split_units(order)
@@ -1278,12 +1282,17 @@ def _refuse_what_must_never_be_booked(order) -> None:
 	"""
 	if is_own_license(order.ffl_number or ""):
 		frappe.throw(_(
-			"{0} names this store as the receiving dealer. Nothing ships and "
-			"there is no far-end dealer to transfer to — booking it here would "
-			"put a disposition to ourselves in the bound book while the sale that "
-			"really happens (a 4473 at the counter) went unrecorded. Run the 4473 "
-			"when the buyer collects."
+			"{0} names this store as the receiving dealer, so nothing ships. The buyer "
+			"needs a Form 4473 at the counter, and POS cannot open one for a GunBroker "
+			"order yet. Keep the gun aside and ask a manager."
 		).format(order.name), title=_("In-Store Pickup"))
+
+
+def _with_blocked_lines_retried(order):
+	"""The order after one more try at the lines whose gun was not free when it was read."""
+	if not any((line.reservation_error or "").strip() for line in (order.lines or [])):
+		return order
+	return gb_orders.retry_blocked_lines(order.name)
 
 
 def _require_ready_to_dispose(order) -> None:
@@ -1702,7 +1711,8 @@ def enter_gb_tracking(gunbroker_order: str, tracking_number: str) -> dict:
 	POS's own shipment has no label, so the poll has nothing to find. The
 	number must belong to a live (not voided) ShipStation label — that is
 	still the "a label was bought" fact the write-back waits for — and it is
-	then sent the same way the poll sends one.
+	then sent the same way the poll sends one. A number GunBroker already has is
+	replaced only once its own label is voided.
 
 	Args:
 	    gunbroker_order: GunBroker Order name (disposed, invoice posted).
@@ -1725,7 +1735,15 @@ def enter_gb_tracking(gunbroker_order: str, tracking_number: str) -> dict:
 	if (order.order_status or "") != "Transferred" \
 			or _invoice_row(order.sales_invoice).get("docstatus") != 1:
 		frappe.throw(_("Dispose this order and post its invoice first."))
-	if order.tracking_pushed_at:
+
+	def live_labels(number):
+		try:
+			return ShipStationClient.from_settings().labels_for_tracking(number)
+		except ShipStationError as exc:
+			frappe.throw(_("Could not check the label in ShipStation: {0}").format(exc))
+
+	# A number already sent is only replaced once its label is voided.
+	if order.tracking_pushed_at and live_labels(order.tracking_number):
 		frappe.throw(_("GunBroker already has tracking {0} for this order.").format(
 			order.tracking_number))
 	# A live label proves a label was bought, not whose it is: the likeliest slip
@@ -1734,14 +1752,13 @@ def enter_gb_tracking(gunbroker_order: str, tracking_number: str) -> dict:
 		{"tracking_number": tracking, "name": ("!=", order.name)}, "gb_order_id")
 	if other:
 		frappe.throw(_("Tracking {0} is already on GunBroker order {1}.").format(tracking, other))
-	try:
-		live = ShipStationClient.from_settings().labels_for_tracking(tracking)
-	except ShipStationError as exc:
-		frappe.throw(_("Could not check the label in ShipStation: {0}").format(exc))
-	if not live:
+	if not live_labels(tracking):
 		frappe.throw(_("ShipStation has no live label with tracking {0}. Check the number.").format(tracking))
 	frappe.db.set_value(shipping.ORDER_DOCTYPE, order.name, "tracking_number", tracking,
 		update_modified=False)
+	if order.tracking_pushed_at:
+		frappe.db.set_value(shipping.ORDER_DOCTYPE, order.name, "tracking_pushed_at", None,
+			update_modified=False)
 	return shipping.push_tracking(order.name)
 
 
@@ -1786,6 +1803,7 @@ def push_gb_shipment(gunbroker_order: str) -> dict:
 		return already
 
 	_refuse_what_must_never_be_booked(order)
+	order = _with_blocked_lines_retried(order)
 	_require_ready_to_dispose(order)
 	return ss_api._create_or_adopt_and_stamp(ORDER_DOCTYPE, order.name,
 		lambda client: ss_api.shipment_body(

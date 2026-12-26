@@ -588,6 +588,22 @@ class TestReviewR1(_Base):
 		self.assertIn(f"{CODE2}_snapshot", out["enqueued"])
 		self.assertEqual(out["yielded"], [f"{CODE}_snapshot"])
 
+	def test_a_failing_heavy_lane_gives_way_to_its_sibling_and_to_every_house(self):
+		second = catalog_testhouse.install(CODE2)
+		self.driver.fail = {"snapshot"}
+		second.snapshot_rows = [make_row(2, sku="T2-2")]
+		sibling = sync.Lane("extra", gate=lambda run: run.due("extra", timedelta(hours=2)),
+			run=lambda run: {}, heavy=True)
+		heavy = {f"{CODE}_snapshot", f"{CODE}_extra", f"{CODE2}_snapshot"}
+		ran = []
+		with patch.object(self.driver, "lanes", return_value=(*self.driver.lanes(), sibling)):
+			for _tick in range(4):
+				out, queued = self._tick()
+				ran.append([source for source in out["enqueued"] if source in heavy])
+				for kw in queued:
+					sync.run_lane(kw["code"], kw["lane"])
+		self.assertEqual(ran, [[f"{CODE}_snapshot"], [f"{CODE}_extra"], [f"{CODE2}_snapshot"],
+			[f"{CODE}_snapshot"]])
 
 	def test_a_case_only_change_bumps_change_seq(self):
 		self.load([make_row(1)])

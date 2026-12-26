@@ -223,6 +223,56 @@ class Panel(_Base):
 		self.assertEqual(plan.max_members, 3)
 
 
+class MergedCustomers(_Base):
+	"""Two customer records on live memberships of one plan are not merged: the membership could not be saved again."""
+
+	def _refused(self, source: str, target: str, *named: str):
+		from frappe.model.rename_doc import rename_doc
+
+		from ffl_core.customer_profile import merge_customer
+
+		for merge in (merge_customer, lambda a, b: rename_doc("Customer", a, b, merge=True, show_alert=False)):
+			with self.assertRaises(frappe.ValidationError) as ctx:
+				merge(source, target)
+			for text in (self.plan.name, *named):
+				self.assertIn(text, str(ctx.exception))
+			self.assertTrue(frappe.db.exists("Customer", source))
+
+	def test_both_hold_the_plan(self):
+		twin = gw._customer().name
+		other = tmb._member(twin, self.plan)
+		self._refused(twin, self.holder, self.membership, other)
+
+	def test_the_holder_and_their_own_member(self):
+		twin = gw._customer().name
+		ms.add_member(self.membership, twin)
+		self._refused(twin, self.holder, self.membership)
+		self._refused(self.holder, twin, self.membership)
+
+	def test_two_members_of_one_membership(self):
+		a, b = gw._customer().name, gw._customer().name
+		ms.add_member(self.membership, a)
+		ms.add_member(self.membership, b)
+		self._refused(a, b, self.membership)
+
+	def test_one_holds_the_plan_the_other_shares_it(self):
+		twin = gw._customer().name
+		family = tmb._member(gw._customer().name, self.plan)
+		ms.add_member(family, twin)
+		self._refused(twin, self.holder, self.membership, family)
+
+	def test_other_plans_and_ended_memberships_merge(self):
+		from ffl_core.customer_profile import merge_customer
+
+		twin = gw._customer().name
+		other = tmb._member(twin, _plan(1))
+		tmb._member(twin, self.plan, status=ms.CANCELLED)
+		merge_customer(twin, self.holder)
+		self.assertEqual(ms.memberships_of(self.holder, ms.LIVE), sorted([self.membership, other]))
+		for name in (self.membership, other):
+			ms._save(frappe.get_doc(ms.DOCTYPE, name))
+
+
 class TwoScreensAtOnce(FrappeTestCase):
 	"""Two counters add a member to the same membership with one place left: one gets it. Commits on
 	purpose (a second connection sees only committed rows) and deletes what it made."""

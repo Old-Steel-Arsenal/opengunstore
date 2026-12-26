@@ -38,6 +38,11 @@ frappe.ui.form.on('Distributor Order', {
 			});
 		}
 
+		if (status === 'Error') {
+			frm.add_custom_button(__('Place again'), () => _place_again(frm)).addClass('btn-primary');
+			frm.add_custom_button(__('Already placed'), () => _already_placed(frm), __('Actions'));
+		}
+
 		// Only stocking / procure-to-store goods come to the store; a drop-ship leg
 		// went straight to the buyer (the server refuses it too).
 		const stocked = ['Stocking', 'Procure To Store'].includes(frm.doc.order_type);
@@ -68,6 +73,10 @@ frappe.ui.form.on('Distributor Order', {
 			&& (frm.doc.web_ref || '').trim()
 			&& ['Placed', 'Acknowledged', 'Hold'].includes(status)) {
 			frm.add_custom_button(__('Update Transfer FFL'), () => _update_ffl(frm), __('Actions'));
+		}
+
+		if (status === 'Partially Shipped') {
+			frm.add_custom_button(__('Nothing more coming'), () => _close_short(frm), __('Actions'));
 		}
 
 		if (!['Complete', 'Cancelled'].includes(status)) {
@@ -124,6 +133,50 @@ function _confirm(frm) {
 	frappe.confirm(__('Confirm and queue {0} for placement?', [frm.doc.name]), () => {
 		frappe.call({
 			method: 'ffl_integrations.distributor.api.confirm_order',
+			args: { do_name: frm.doc.name },
+			freeze: true,
+			callback: () => frm.reload_doc(),
+		});
+	});
+}
+
+// RSR and Sports South are asked for the order before it is sent again. Lipsey's
+// cannot be asked, so there a person has to have checked.
+function _place_again(frm) {
+	const send = (not_at_house) => frappe.call({
+		method: 'ffl_integrations.distributor.api.confirm_order',
+		args: { do_name: frm.doc.name, not_at_house },
+		freeze: true,
+		callback: () => frm.reload_doc(),
+	});
+	if (!(frm.doc.__onload || {}).resend_needs_check) {
+		frappe.confirm(__('Place {0} with {1} again?', [frm.doc.name, frm.doc.distributor]), () => send(0));
+		return;
+	}
+	frappe.prompt([{
+		fieldtype: 'Check', fieldname: 'not_at_house',
+		label: __('I checked: {0} does not have {1}', [frm.doc.distributor, frm.doc.name]),
+	}], (v) => send(v.not_at_house ? 1 : 0), __('Place again'), __('Place again'));
+}
+
+function _already_placed(frm) {
+	frappe.prompt([{
+		fieldtype: 'Data', fieldname: 'order_number', reqd: 1,
+		label: __('{0} order number', [frm.doc.distributor]),
+		default: frm.doc.web_ref || '',
+	}], (v) => frappe.call({
+		method: 'ffl_integrations.distributor.api.record_placed_order',
+		args: { do_name: frm.doc.name, order_number: v.order_number },
+		freeze: true,
+		callback: () => frm.reload_doc(),
+	}), __('Already placed'), __('Save'));
+}
+
+function _close_short(frm) {
+	frappe.confirm(__('Close {0} with only what has shipped? POS stops checking {1} for the rest.',
+		[frm.doc.name, frm.doc.distributor]), () => {
+		frappe.call({
+			method: 'ffl_integrations.distributor.api.close_short_order',
 			args: { do_name: frm.doc.name },
 			freeze: true,
 			callback: () => frm.reload_doc(),

@@ -35,7 +35,6 @@ import json
 import frappe
 from frappe.utils import cint, now_datetime
 
-from ffl_core import catalog_tree
 from ffl_core.catalog_tree import (
 	DOCTYPE, ROOT_GROUP, _is_group_node, apply_item, category_of, group_for, group_for_product,
 	is_firearm_group, legal_issue, nodes, plan_item,
@@ -261,12 +260,13 @@ def master_product(key):
 		return None
 
 
-def classify(row, house, *, title=None) -> frappe._dict:
+def classify(row, house, *, title=None, firearm_type=None) -> frappe._dict:
 	"""How to file a catalog row at promotion: ``{item_group, is_firearm, category}``.
 
 	``is_firearm``: the law's answer — the service's class, which the master derives
 	from its legal fields (``legal_firearm``). The group: the master category's,
-	else the title / class fallback (the master unreachable or silent)."""
+	else the title / class fallback (the master unreachable or silent), which reads
+	``firearm_type``, the Item.firearm_type the row gets if it is a firearm."""
 	from ffl_integrations.distributor.util import legal_firearm
 
 	from ffl_integrations.distributor.util import master_key
@@ -278,13 +278,13 @@ def classify(row, house, *, title=None) -> frappe._dict:
 	is_firearm = legal_firearm(dict(row, legal=(product or {}).get("legal")), house)
 	slug = category_of(product)
 	group = group_for_product(slug, is_firearm=is_firearm) if slug else None
-	return frappe._dict(item_group=group or fallback_group(row, is_firearm=is_firearm, title=title),
-		is_firearm=is_firearm, category=slug)
+	return frappe._dict(item_group=group or fallback_group(row, is_firearm=is_firearm, title=title,
+		firearm_type=firearm_type), is_firearm=is_firearm, category=slug)
 
 
-def fallback_group(row, *, is_firearm, title=None) -> str:
-	"""The group from the service's class and the title, for when the master has no
-	category: distributor-agnostic (no department tables)."""
+def fallback_group(row, *, is_firearm, title=None, firearm_type=None) -> str:
+	"""The group from the service's class, the firearm type and the title, for when the
+	master has no category: distributor-agnostic (no department tables)."""
 	from ffl_core.accessory_groups import (
 		SUPPRESSOR_TITLE, ammo_group, refine_accessory_group, refine_parts_group,
 	)
@@ -296,6 +296,9 @@ def fallback_group(row, *, is_firearm, title=None) -> str:
 			group = "Suppressor" if SUPPRESSOR_TITLE.search(title) else "NFA"
 		else:
 			group = {"Handgun": "Pistol", "Long Gun": "Rifle"}.get(klass, "Other Firearm")
+			# The class does not tell these apart; each type has the Item Group of its name.
+			if firearm_type in ("Revolver", "Shotgun", "Receiver") and frappe.db.exists("Item Group", firearm_type):
+				group = firearm_type
 	elif klass == "Ammunition":
 		group = ammo_group(title) or "Ammunition"
 	elif klass == "Gun Parts":
@@ -451,7 +454,7 @@ def scheduled() -> None:
 	do (mode Off, or neither half set up) enqueues nothing."""
 	if capability(CATEGORY_TREE) == OFF:   # confirmed off: never on an unread setting
 		clear_stale_mirror_state()
-	if not any(_halves()) or catalog_tree.legacy_job_queued(TICK_JOB):
+	if not any(_halves()):
 		return
 	frappe.enqueue("ffl_integrations.catalog_master.tick", queue="long", timeout=1800,
 		job_id=TICK_JOB, deduplicate=True, now=frappe.flags.in_test)
@@ -486,9 +489,8 @@ def run_category_mirror(full: int = 0) -> dict:
 	"""
 	frappe.only_for("System Manager")
 	require(CATEGORY_TREE)
-	if not catalog_tree.legacy_job_queued(MIRROR_JOB):
-		frappe.enqueue("ffl_integrations.catalog_master.run_mirror", queue="long", timeout=1800,
-			job_id=MIRROR_JOB, deduplicate=True, full=bool(cint(full)), now=frappe.flags.in_test)
+	frappe.enqueue("ffl_integrations.catalog_master.run_mirror", queue="long", timeout=1800,
+		job_id=MIRROR_JOB, deduplicate=True, full=bool(cint(full)), now=frappe.flags.in_test)
 	return {"queued": True}
 
 

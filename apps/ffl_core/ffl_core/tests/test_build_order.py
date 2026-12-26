@@ -24,6 +24,8 @@ from types import SimpleNamespace
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
+from ffl_core.tests.settings_sandbox import SettingsSandbox
+
 INDIV = "_Test BO Individual"
 DEALER = "_Test BO Dealer"
 DEST_FFL = "1-99-888-01-2D-09999"
@@ -266,6 +268,23 @@ class BuildOrderFixtures(BuildOrderMixin, FrappeTestCase):
 		self.assertNotEqual(
 			frappe.db.get_value("Serial No", serial, "status"), "Active")
 
+	def test_a_dealers_order_names_the_same_ffl_as_buyer_and_destination(self):
+		"""A business buyer ships to its own license: a page that shows one dealer and sends another's
+		destination is refused before anything is booked."""
+		from ffl_core.api.manual_order import create_order
+		serial = self._stocked_serial("BO-BIZFFL-1")
+		payload = {
+			"buyer_type": "business", "customer": DEALER, "biz_ffl": DEALER_FFL,
+			"destination_ffl": DEST_FFL, "dispose_now": 0, "payment_received": 0,
+			"pos_profile": frappe.db.get_value("POS Profile", {"company": self.company, "disabled": 0}, "name"),
+			"items": [{"item_code": "BO-GUN", "qty": 1, "rate": 700, "serials": [serial]}],
+		}
+		with self.assertRaises(frappe.ValidationError) as cm:
+			create_order(payload)
+		self.assertIn("Pick the dealer's FFL again", str(cm.exception))
+		self.assertFalse(frappe.db.exists("Sales Invoice Item", {"serial_no": serial}))
+		self.assertTrue(create_order({**payload, "destination_ffl": DEALER_FFL})["ok"])
+
 	def test_create_order_cross_company_profile_clear_error(self):
 		"""A POS Profile whose company differs from where the gun is stocked fails
 		with an actionable message, not a raw ERPNext warehouse-company crash."""
@@ -415,6 +434,108 @@ class DeferAndDispose(BuildOrderMixin, FrappeTestCase):
 		# Nothing booked; gun still on the shelf.
 		self.assertFalse(self._disp(si.name))
 		self.assertEqual(frappe.db.get_value("Serial No", serial, "status"), "Active")
+
+
+# --------------------------------------------------------------- Delivery Note
+
+
+class DeliveryNoteToAnIndividual(BuildOrderMixin, FrappeTestCase):
+	"""A Delivery Note carries neither a 4473 nor a destination FFL, so it hands a gun to a
+	licensed dealer only."""
+
+	def _note(self, serial: str, item_code: str = "BO-GUN", customer: str = INDIV):
+		dn = frappe.get_doc({"doctype": "Delivery Note", "company": self.company, "customer": customer,
+			"items": [{"item_code": item_code, "qty": 1, "rate": 900, "warehouse": self.warehouse,
+				"serial_no": serial, "use_serial_batch_fields": 1}]})
+		dn.set_missing_values()
+		dn.flags.ignore_permissions = True
+		return dn.insert()   # a draft may be prepared; nothing leaves stock yet
+
+	def test_a_firearm_does_not_leave_on_it(self):
+		serial = self._stocked_serial("BO-DN-1")
+		dn = self._note(serial)
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			dn.submit()
+		self.assertIn("4473", str(ctx.exception))
+		self.assertEqual(frappe.db.get_value("Serial No", serial, "status"), "Active")
+
+	def test_neither_does_the_gun_of_an_order_going_to_an_ffl(self):
+		"""The note has no field for the destination FFL: that gun leaves on Dispose."""
+		from erpnext.accounts.doctype.sales_invoice.sales_invoice import make_delivery_note
+		serial = self._stocked_serial("BO-DN-2")
+		dn = make_delivery_note(self._ship(serial, update_stock=0).name)
+		dn.items[0].update({"serial_no": serial, "use_serial_batch_fields": 1})
+		dn.flags.ignore_permissions = True
+		dn.insert()
+		with self.assertRaises(frappe.ValidationError):
+			dn.submit()
+		self.assertEqual(frappe.db.get_value("Serial No", serial, "status"), "Active")
+
+	def test_a_dealer_and_an_antique_still_ship_on_it(self):
+		frappe.db.set_value("Customer", DEALER, {"ez_check_status": "Verified",
+			"ffl_expiry_date": frappe.utils.add_days(frappe.utils.nowdate(), 365)}, update_modified=False)
+		for serial, item, customer in (("BO-DN-3", "BO-GUN", DEALER), ("BO-DN-4", "BO-ANTIQUE", INDIV)):
+			self._note(self._stocked_serial(serial, item_code=item), item, customer).submit()
+			self.assertEqual(frappe.db.get_value("Serial No", serial, "status"), "Delivered")
+
+	def test_a_return_brings_the_gun_back(self):
+		from erpnext.stock.doctype.delivery_note.delivery_note import make_sales_return
+		frappe.db.set_value("Customer", DEALER, {"ez_check_status": "Verified",
+			"ffl_expiry_date": frappe.utils.add_days(frappe.utils.nowdate(), 365)}, update_modified=False)
+		serial = self._stocked_serial("BO-DN-5")
+		dn = self._note(serial, customer=DEALER)
+		dn.submit()
+		# A gun that went out on a note to somebody who is no dealer (today) still comes back.
+		frappe.db.set_value("Customer", DEALER, "is_ffl_dealer", 0, update_modified=False)
+		self.addCleanup(frappe.db.set_value, "Customer", DEALER, "is_ffl_dealer", 1, update_modified=False)
+		back = make_sales_return(dn.name)
+		back.flags.ignore_permissions = True
+		back.insert()
+		back.submit()
+		self.assertEqual(frappe.db.get_value("Serial No", serial, "status"), "Active")
+
+
+# --------------------------------------------------------------- our own license
+
+
+class OurOwnLicenseIsNoDestination(SettingsSandbox, BuildOrderMixin, FrappeTestCase):
+	"""An order shipped to the store itself would skip the 4473 and put a transfer to
+	ourselves in the bound book while the gun goes over the counter."""
+
+	def setUp(self):
+		super().setUp()
+		self.set_single("FFL Settings", "own_ffl_license", "1-99-888-01-2D-09997")
+		self.own = "1-99-888-01-2D-09997"
+		if not frappe.db.exists("ATF FFL Record", self.own):
+			frappe.get_doc({"doctype": "ATF FFL Record", "ffl_number": self.own, "licensee_name": "This Store",
+				"street": "1 Main St", "city": "Springfield", "state": "TX", "zip": "75024",
+				"expiry_date": frappe.utils.add_days(frappe.utils.nowdate(), 365)}).insert(ignore_permissions=True)
+
+	def _refused(self, call, serial):
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			call()
+		self.assertIn("our own license", str(ctx.exception))
+		self.assertEqual(frappe.db.get_value("Serial No", serial, "status"), "Active")
+		self.assertFalse(frappe.db.exists("FFL Disposition", {"serial": serial, "docstatus": 1}))
+
+	def test_create_order_refuses_it(self):
+		from ffl_core.api.manual_order import create_order
+		serial = self._stocked_serial("BO-OWN-1")
+		self._refused(lambda: create_order({
+			"buyer_type": "individual", "customer": self._indiv("BO Own Buyer"),
+			"destination_ffl": self.own, "dispose_now": 0, "payment_received": 0,
+			"items": [{"item_code": "BO-GUN", "qty": 1, "rate": 700, "serials": [serial]}],
+		}), serial)
+
+	def test_dispose_refuses_an_order_that_already_names_it(self):
+		from ffl_core.api.manual_order import dispose_order
+		serial = self._stocked_serial("BO-OWN-2")
+		si = self._ship(serial, destination_ffl=self.own, update_stock=0, buyer_type="Business")
+		self._refused(lambda: dispose_order(si.name), serial)
+
+	def test_a_desk_invoice_that_ships_now_refuses_it(self):
+		serial = self._stocked_serial("BO-OWN-3")
+		self._refused(lambda: self._ship(serial, destination_ffl=self.own), serial)
 
 
 # --------------------------------------------------------------- payment setup

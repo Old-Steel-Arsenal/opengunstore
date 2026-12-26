@@ -44,6 +44,18 @@ MAPPING = "ffl_woo_sync.woocommerce.mapping"
 UNIFORM = "QA-QH-UNIFORM"
 OTHER = "QA-QH-OTHER-ITEM"
 
+_IS_ITEM = patch("ffl_woo_sync.woocommerce.webhook._is_item", return_value=True)
+
+
+def setUpModule():
+	# These doubles sell SKUs that are no Item on the site; a SKU that is none has its own tests on
+	# real documents (test_web_fulfillment.SkuWithoutAnItem).
+	_IS_ITEM.start()
+
+
+def tearDownModule():
+	_IS_ITEM.stop()
+
 
 def _order_doc():
 	"""A pre-insert order doc, the shape `_process_lines` mutates."""
@@ -477,7 +489,7 @@ class TestLastUnitIsStillNamed(FrappeTestCase):
 		self.assertEqual(order.serials[0]["stock_hold_serial"], "SN-LAST")
 		self.assertEqual(order.serials[0]["reservation_error"], "")
 		self.assertEqual(to_reserve, ["SN-LAST"])
-		pick.assert_called_once_with(UNIFORM)
+		pick.assert_called_once_with(UNIFORM, exclude=set())
 
 	def test_two_free_units_are_still_left_unnamed(self):
 		order, to_reserve, pick = self._run(stock=2)

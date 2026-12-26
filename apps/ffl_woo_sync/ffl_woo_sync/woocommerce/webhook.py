@@ -11,9 +11,10 @@ WooCommerce sends:
   Header X-WC-Webhook-Topic:     "order.created" | "order.updated" | …
   Body: WooCommerce Order object (JSON)
 
-WC retries non-2xx up to ~5 times over 5 days and disables webhooks after
-repeated failures — we ALWAYS return 200 after HMAC passes (even on handler
-errors, after logging) to prevent retry storms / auto-disable.
+WC never sends a failed delivery again, and disables a webhook after repeated
+failures — we ALWAYS return 200 after HMAC passes (even on handler errors, after
+logging). An event that loses a row race is retried here (run_handler); one lost
+for good is found by the daily order audit (order_audit._audit_site).
 
 Loop guard: frappe.flags.woo_sync_inbound is set to True for the entire
 handler body so T10's doc_events don't echo stock changes back to WooCommerce.
@@ -31,7 +32,7 @@ from contextlib import contextmanager
 from typing import Any
 
 import frappe
-from frappe.utils import flt
+from frappe.utils import flt, now_datetime
 
 from ffl_core.alerts import safe_log_error
 from ffl_core.compliance.ffl_number import FFL_NUMBER_RE, is_cr_license
@@ -56,13 +57,14 @@ from ffl_core.reservations import (
 	notify_channel_commitments_changed,
 )
 from ffl_core.serials import ledger_serials, match_typed_serial, same_serial
+from ffl_core.utils import retry_row_race
 from ffl_core.warehouses import custody_warehouse_names
 
 from ffl_woo_sync.woocommerce import preorder
 from ffl_woo_sync.woocommerce.cr_transfer import _clear_cr_verification
 
 from ffl_woo_sync.woocommerce.client import resolve_site, store_entry
-from ffl_woo_sync.woocommerce.revenue import intake_customer
+from ffl_woo_sync.woocommerce.revenue import alert_if_excise_unknown, intake_customer
 from ffl_woo_sync.woocommerce.sync import _f
 
 
@@ -444,13 +446,27 @@ def _map_sku_to_pos(sku: str) -> tuple[str, str | None]:
 	return sku.strip(), None
 
 
+def _is_item(item_code: str) -> bool:
+	return bool(frappe.db.exists("Item", item_code))
+
+
+def _sold_as(sku: str) -> tuple[str, str | None]:
+	""":func:`_map_sku_to_pos` for an order line. A per-gun SKU older than its Item's name still names the gun,
+	whose record has the Item it is of now."""
+	item_code, serial_no = _map_sku_to_pos(sku)
+	if serial_no and not _is_item(item_code):
+		item_code = frappe.db.get_value("Serial No", serial_no, "item_code") or item_code
+	return item_code, serial_no
+
+
 def _extract_line_serials(line_items: list) -> dict[str, list[str]]:
 	"""Map WC line id → dealer-entered serials from each line item's
 	``firearm_serials`` meta (set by the storefront plugin on the Edit Order screen).
 
 	The meta value arrives either as a list (WC REST), a JSON-encoded string
 	(some webhook payloads), or a bare string (single serial). Lines without the
-	key — or whose serials are all blank — are omitted.
+	key — or whose serials are all blank — are omitted. The list is one slot per
+	unit, so a blank slot before a named one stays in place.
 	"""
 	out: dict[str, list[str]] = {}
 	for line in line_items or []:
@@ -477,7 +493,9 @@ def _extract_line_serials(line_items: list) -> dict[str, list[str]]:
 				raw = [text] if text else []
 		if not isinstance(raw, (list, tuple)):
 			raw = [raw]
-		serials = [str(s).strip() for s in raw if str(s).strip()]
+		serials = ["" if s is None else str(s).strip() for s in raw]
+		while serials and not serials[-1]:
+			serials.pop()
 		if serials:
 			out[line_id] = serials
 	return out
@@ -493,6 +511,14 @@ def _extract_pricing(body: dict) -> dict:
 		"shipping_total": flt(body.get("shipping_total")),
 		"discount_total": flt(body.get("discount_total")),
 	}
+
+
+def _tax_by_rate(tax_lines: list) -> str:
+	"""What the order was taxed under each WooCommerce rate, on goods and shipping (JSON)."""
+	rates = [{"id": str(t.get("rate_id")), "label": t.get("label") or "",
+		"amount": round(flt(t.get("tax_total")) + flt(t.get("shipping_tax_total")), 2)}
+		for t in tax_lines if isinstance(t, dict)]
+	return json.dumps([t for t in rates if t["amount"]])
 
 
 def _sync_woo_status_and_pricing(order_doc, body: dict) -> bool:
@@ -514,6 +540,11 @@ def _sync_woo_status_and_pricing(order_doc, body: dict) -> bool:
 		value = pricing[field]
 		if flt(getattr(order_doc, field, 0)) != value:
 			setattr(order_doc, field, value)
+			changed = True
+	if isinstance(body.get("tax_lines"), list):  # a reduced payload says nothing about them
+		rates = _tax_by_rate(body["tax_lines"])
+		if (getattr(order_doc, "tax_by_rate", None) or "[]") != rates:
+			order_doc.tax_by_rate = rates
 			changed = True
 	return changed
 
@@ -1185,6 +1216,11 @@ def _several_guns_reason(typed: str, names: list[str]) -> str:
 		"Pick the gun on the order in the POS.")
 
 
+def _on_another_unit_reason(serial_no: str) -> str:
+	return (f"Serial {serial_no!r} is already on another unit of this order. "
+		"Enter the serial of the gun that fills this unit.")
+
+
 def _serial_unavailable_reason(serial_no: str, item_code: str) -> str:
 	"""Return '' when ``serial_no`` is an Active, item-matching Serial No that is
 	free to reserve, else a human-readable reason. Thin wrapper over
@@ -1434,13 +1470,19 @@ def _process_lines(order_doc, line_items: list) -> list[str]:
 	Serial source per unit = ``firearm_serials[unit_index]`` (pre-filled for per-gun
 	SKUs, dealer-entered for uniform firearms).  When a unit has no field serial, an
 	oldest-unreserved placeholder is held so WooCommerce stock drops while the real
-	serial is awaited; ``confirmed_serial`` stays blank.  No serial is written to
-	``line.serial`` (vestigial).
+	serial is awaited; ``confirmed_serial`` stays blank.  ``line.serial`` is written
+	only on a line filed without an Item.
+
+	A line already on the order (:func:`_sync_lines`) takes the new quantity and gets
+	rows for its new units only, on the lane it was filed under.
 	"""
+	filed = {str(line.woo_line_id): line for line in (order_doc.lines or []) if line.woo_line_id}
 	to_reserve: list[str] = []
 	line_serials = _extract_line_serials(line_items)
+	typed = {s for slots in line_serials.values() for s in slots if s}
 	has_dropship = False
 	skipped_line_ids: list[str] = []
+	without_item: list[str] = []
 	# Units this order has already spent, per Item — claimed OR named. The order is
 	# not inserted yet, so neither its claims nor its just-named rifles are visible
 	# to the availability query; without this every unit of a two-unit order would
@@ -1456,8 +1498,9 @@ def _process_lines(order_doc, line_items: list) -> list[str]:
 	# Deliberately NOT narrowed to firearms: `is_firearm_item` is itself a
 	# database read, and doing it here would double the reads on the hot path to
 	# save a lock nobody contends. Locking an accessory row costs nothing.
-	items = sorted({_map_sku_to_pos(line.get("sku").strip())[0]
-		for line in line_items if (line.get("sku") or "").strip()})
+	skus = {_sold_as(line.get("sku").strip())[0]
+		for line in line_items if (line.get("sku") or "").strip()}
+	items = sorted(ic for ic in skus if _is_item(ic))
 	# Who fills each Item, resolved BEFORE the locks below: an unlisted
 	# accessory's brand-policy read can wait on the catalog service, and must
 	# not do it while holding other checkouts' reservation locks.
@@ -1479,10 +1522,30 @@ def _process_lines(order_doc, line_items: list) -> list[str]:
 			skipped_line_ids.append(str(line.get("id") or "?"))
 			continue
 
-		item_code, serial_from_sku = _map_sku_to_pos(sku)
+		item_code, serial_from_sku = _sold_as(sku)
 		woo_line_id = str(line.get("id") or "")
 		qty = max(1, int(line.get("quantity") or 1))
 		unit_price = float(line.get("price") or 0)
+
+		if item_code not in sources:
+			# Filed without an Item (the link would fail the whole order): the line keeps
+			# its money, and the invoice waits until a person sets the Item.
+			reason = (f"WooCommerce sold SKU {sku!r}, which is not an Item here. "
+				"Ask a manager to set the Item on the order line.")
+			order_doc.append("lines", {
+				"item_code": "",
+				"serial": serial_from_sku or "",  # for the save that gives the line its Item
+				"woo_line_id": woo_line_id,
+				"qty": qty,
+				"unit_price": unit_price,
+				"subtotal": flt(line.get("subtotal")),
+				"line_total": flt(line.get("total")),
+				"line_tax": flt(line.get("total_tax")),
+				"reservation_error": reason,
+				"lane": LANE_LOCAL,
+			})
+			without_item.append(f"Line {woo_line_id}: {reason}")
+			continue
 
 		# The LANE stays on the ATF test: a drop-ship lane decides who ships a
 		# REGULATED gun and to whose FFL, which an antique has no part in.
@@ -1491,24 +1554,30 @@ def _process_lines(order_doc, line_items: list) -> list[str]:
 		# Nothing of it on our shelf and pre-orders open on the Item: the storefront
 		# sold it on pre-order (preorder.is_preorder_line). Decided under the Item
 		# locks above, from the same count the storefront was given.
-		if (lane == LANE_LOCAL and not serial_from_sku
-				and preorder.is_preorder_line(item_code, spent_units[item_code])):
-			lane = preorder.LANE
+		first_new_unit = 0
+		if woo_line_id in filed:
+			filed[woo_line_id].qty = qty
+			lane = filed[woo_line_id].lane
+			first_new_unit = len(_line_units(order_doc, woo_line_id))
+		else:
+			if (lane == LANE_LOCAL and not serial_from_sku
+					and preorder.is_preorder_line(item_code, spent_units[item_code])):
+				lane = preorder.LANE
 
-		order_doc.append("lines", {
-			"item_code": item_code,
-			"serial": "",  # vestigial — firearm serials live in the `serials` table
-			"woo_line_id": woo_line_id,
-			"qty": qty,
-			"unit_price": unit_price,
-			"subtotal": flt(line.get("subtotal")),
-			"line_total": flt(line.get("total")),
-			"line_tax": flt(line.get("total_tax")),
-			"reservation_error": "",
-			"lane": lane,
-			"source_distributor": source["distributor"],
-			"source_sku": source["sku"],
-		})
+			order_doc.append("lines", {
+				"item_code": item_code,
+				"serial": "",  # vestigial — firearm serials live in the `serials` table
+				"woo_line_id": woo_line_id,
+				"qty": qty,
+				"unit_price": unit_price,
+				"subtotal": flt(line.get("subtotal")),
+				"line_total": flt(line.get("total")),
+				"line_tax": flt(line.get("total_tax")),
+				"reservation_error": "",
+				"lane": lane,
+				"source_distributor": source["distributor"],
+				"source_sku": source["sku"],
+			})
 
 		if lane not in (LANE_LOCAL, preorder.LANE):
 			has_dropship = True
@@ -1531,7 +1600,7 @@ def _process_lines(order_doc, line_items: list) -> list[str]:
 			continue  # accessory: no serial rows
 
 		provided = line_serials.get(woo_line_id) or []
-		for unit_index in range(qty):
+		for unit_index in range(first_new_unit, qty):
 			field_serial = (provided[unit_index].strip()
 				if unit_index < len(provided) and provided[unit_index] else "")
 			# Per-gun SKU fallback applies only to a single-gun line (qty 1): a
@@ -1574,8 +1643,12 @@ def _process_lines(order_doc, line_items: list) -> list[str]:
 				if field_serial != serial_from_sku:
 					match, several = match_typed_serial(field_serial, item_code)
 					field_serial = match or field_serial
-				reason, blocked_by = (_several_guns_reason(field_serial, several), "") if several \
-					else _serial_availability(field_serial, item_code)
+				if field_serial in to_reserve:
+					reason, blocked_by = _on_another_unit_reason(field_serial), ""
+				elif several:
+					reason, blocked_by = _several_guns_reason(field_serial, several), ""
+				else:
+					reason, blocked_by = _serial_availability(field_serial, item_code)
 				# Staff typed this serial before the webhook landed, so it is the
 				# same physical fact the order.updated path honours: if the ONLY
 				# thing in the way is another order's PLACEHOLDER, move it —
@@ -1682,7 +1755,7 @@ def _process_lines(order_doc, line_items: list) -> list[str]:
 					# it also puts this unit back on the ordinary reserved-serial path,
 					# which carries its own lock, its own stock push and its own
 					# release on cancel.
-					placeholder = _pick_oldest_unreserved_serial(item_code)
+					placeholder = _pick_oldest_unreserved_serial(item_code, exclude=typed.union(to_reserve))
 					if placeholder:
 						row["stock_hold_serial"] = placeholder
 						to_reserve.append(placeholder)
@@ -1711,7 +1784,7 @@ def _process_lines(order_doc, line_items: list) -> list[str]:
 			else:
 				# Per-serial listing reaching here means a per-gun SKU carried
 				# qty>1 (a WC data error the comment above calls out). Unchanged.
-				placeholder = _pick_oldest_unreserved_serial(item_code)
+				placeholder = _pick_oldest_unreserved_serial(item_code, exclude=typed.union(to_reserve))
 				if placeholder:
 					row["stock_hold_serial"] = placeholder
 					to_reserve.append(placeholder)
@@ -1727,6 +1800,9 @@ def _process_lines(order_doc, line_items: list) -> list[str]:
 
 			order_doc.append("serials", row)
 
+	if without_item:
+		_log_error(title=f"Woo webhook: order {order_doc.woo_order_id} sold a SKU that is not an Item",
+			message="\n".join(without_item))
 	# ONE Error Log per order, not one per line: a webhook that spams the log gets
 	# muted by humans, which defeats the point. Error Log (not just frappe.logger)
 	# because logs/*.log on the box is not a surface anyone watches — this has to be
@@ -1760,6 +1836,34 @@ def _process_lines(order_doc, line_items: list) -> list[str]:
 	preorder.take_order_slots(order_doc)
 
 	return to_reserve
+
+
+def _hold_units(order, to_reserve: list[str], *, site: str, also: set[str] = frozenset()) -> None:
+	"""Reserve the guns a filed order named and tell every channel what it took off the
+	shelf (*also*: Items it gave back). Every push is queued after the commit."""
+	# Reserve serials (confirmed + placeholders) and enqueue the outbound stock
+	# push on the originating store.
+	for serial_no in to_reserve:
+		try:
+			_reserve_serial(serial_no, order.name)
+		except Exception as exc:
+			_log_error(
+				title=f"Woo webhook: reserve {serial_no} failed",
+				message=str(exc),
+			)
+		_enqueue_serial_or_item_push(serial_no, site=site)
+
+	# A claimed unit names no Serial No, so the loop above — the ONLY outbound push
+	# on this path — never sees it. Nothing else picks up the slack either: no
+	# serial is written, so no Serial No doc_event fires; no stock moves, so no
+	# Stock Ledger Entry does; and there is no doc_event on Woo Online Order at all. Without this the count would be right
+	# in the database and wrong on the storefront until the next reconcile sweep.
+	for item_code in sorted(_claimed_items(order) | also):
+		_push_item_stock_everywhere(item_code)
+
+	# The other channels hear it too: the claim (and an accessory's open line) is
+	# what they subtract from their own quantity.
+	_announce_commitments(_committed_items(order) | also)
 
 
 # ---------------------------------------------------------------------------
@@ -1853,6 +1957,10 @@ def _handle_order_created(body: dict) -> None:
 			),
 		)
 
+	# Refunds the order already carries: its sale is booked at the net from the start.
+	from ffl_woo_sync.woocommerce.refunds import record_order_refunds
+	refunded = record_order_refunds(order, body)
+
 	# An order whose FIRST webhook arrives already completed (the original one was
 	# lost and staff re-fired it from WooCommerce, as order_audit tells them to)
 	# gets no later order.updated: clear it now, or an accessory-only order sits
@@ -1877,30 +1985,12 @@ def _handle_order_created(body: dict) -> None:
 	frappe.db.set_value("Woo Online Order", order.name, "_user_tags", ",web",
 		update_modified=False)
 
-	# Reserve serials (confirmed + placeholders) and enqueue the outbound stock
-	# push on the originating store.
-	for serial_no in to_reserve:
-		try:
-			_reserve_serial(serial_no, order.name)
-		except Exception as exc:
-			_log_error(
-				title=f"Woo webhook: reserve {serial_no} failed",
-				message=str(exc),
-			)
-		_enqueue_serial_or_item_push(serial_no, site=_site)
+	_hold_units(order, to_reserve, site=_site)
+	alert_if_excise_unknown(order)
 
-	# A claimed unit names no Serial No, so the loop above — the ONLY outbound push
-	# on this path — never sees it. Nothing else picks up the slack either: no
-	# serial is written, so no Serial No doc_event fires; no stock moves, so no
-	# Stock Ledger Entry does; and there is no doc_event on Woo Online Order at all. Without this the count would be right
-	# in the database and wrong on the storefront until the next reconcile sweep.
-	for item_code in sorted(_claimed_items(order)):
-		_push_item_stock_everywhere(item_code)
-
-	# The other channels hear it too: the claim (and an accessory's open line) is
-	# what they subtract from their own quantity.
-	_announce_commitments(_committed_items(order))
-
+	if refunded:
+		_note_refunds(order)
+		_enqueue_refund_reconcile(order.name)
 	if auto_cleared:
 		_book_revenue_after_auto_clear(order)
 
@@ -2084,6 +2174,22 @@ def _named_by_sibling_row(order_doc, this_row, serial: str) -> bool:
 				(row.get("confirmed_serial") or "").strip()}:
 			return True
 	return False
+
+
+def _free_unit(order_doc, serial_row) -> list[str]:
+	"""Let go of the gun a unit names or holds: back on sale when it is this order's and no
+	other unit names it. Blanks the row (the caller saves it) and returns the guns."""
+	guns = []
+	for field in ("confirmed_serial", "stock_hold_serial"):
+		gun = (serial_row.get(field) or "").strip()
+		if not gun:
+			continue
+		if (frappe.db.get_value("Serial No", gun, "woo_order") == order_doc.name
+				and not _named_by_sibling_row(order_doc, serial_row, gun)):
+			_release_serial(gun, site=order_doc.site or "retail")
+		serial_row.set(field, "")
+		guns.append(gun)
+	return guns
 
 
 # What happens on WooCommerce's side after a refusal there. A refusal of a pick
@@ -2365,6 +2471,7 @@ def _apply_serials_from_woo(order, line_items: list | None = None, *,
 			)
 			return False
 	changed = False
+	reads = []
 	for row in rows:
 		provided = line_serials.get(str(row.woo_line_id)) or []
 		idx = int(row.unit_index or 0)
@@ -2374,13 +2481,29 @@ def _apply_serials_from_woo(order, line_items: list | None = None, *,
 		# news, and must not undo a gun picked (or a unit unassigned) on the POS
 		# since (unit_assign). Only a refused one is offered again — the retry.
 		refused = bool((row.reservation_error or "").strip())
-		if value and (value != seen or refused) \
-				and _apply_dealer_serial(order, row, value):
+		reads.append((row, value, seen, bool(value) and (value != seen or refused)))
+	for at, (row, value, seen, apply) in enumerate(reads):
+		# The units already done in this pass, and those it leaves alone, keep their
+		# guns. A unit still to be read may be giving its gun up: two units can swap.
+		kept = [other for i, (other, _v, _s, later) in enumerate(reads) if i < at or (i > at and not later)]
+		if apply and _names_a_gun_on(kept, value) and not _names_a_gun_on([row], value):
+			reason = _on_another_unit_reason(value)
+			if _reject_serial_row(order, row, reason, title=f"Woo webhook: serial {value!r} is on two units"):
+				changed = True
+		elif apply and _apply_dealer_serial(order, row, value):
 			changed = True
 		if value != seen:
 			row.woo_serial_seen = value
 			changed = True
 	return changed
+
+
+def _names_a_gun_on(rows, typed: str) -> bool:
+	"""True when *typed* (a Serial No name or a bound-book serial) is the gun already
+	confirmed on one of *rows*."""
+	guns = {(row.get("confirmed_serial") or "").strip() for row in rows} - {""}
+	return bool(guns) and any(same_serial(typed, name) or same_serial(typed, ledger)
+		for name, ledger in ledger_serials(guns).items())
 
 
 def _recapture_ffl_if_empty(order, body: dict) -> bool:
@@ -2601,13 +2724,31 @@ def _auto_clear_non_firearm_if_completed(order_doc) -> bool:
 	# A pre-order whose goods are not all here has not shipped, whatever Woo says.
 	if not preorder.ready(order_doc):
 		return False
+	if getattr(order_doc, "items_changed", None):
+		return False
+	# A line with no Item may be a gun, and its sale cannot be booked yet.
+	if any(not (line.get("item_code") or "").strip() for line in (order_doc.lines or [])):
+		return False
+	# A gun line with no unit row still owes its disposition.
+	with_units = {str(sr.woo_line_id) for sr in (order_doc.serials or [])}
+	if any(str(line.woo_line_id) not in with_units and is_regulated_firearm_item(line.item_code)
+			for line in (order_doc.lines or [])):
+		return False
+	# A gun refunded before it shipped stays in the store and owes nothing. One that may have shipped waits for a
+	# manager's answer: an antique has no Dispose to ask it.
+	from ffl_woo_sync.woocommerce.refunds import guns_to_check, has_unread_refund, refunded_units, release_units
+
+	refunded, undecided = refunded_units(order_doc)
+	if undecided or guns_to_check(order_doc) or (order_doc.serials and has_unread_refund(order_doc)):
+		return False
+	units = [sr for sr in (order_doc.serials or []) if sr not in refunded]
 	# Antique units are the one kind of serial row that owes no bound-book exit: a
 	# pre-1899 receiver is not a GCA firearm, so there is no disposition to book and
 	# no FFL to ship to. Every other row — local, to_store, drop-ship — still has to
 	# leave through its own path, so a SINGLE non-antique row keeps the order out of
 	# auto-clear exactly as before this test learned about antiques (an empty
 	# `serials` table still falls straight through, unchanged).
-	if any(not is_antique_item(sr.item_code) for sr in (order_doc.serials or [])):
+	if any(not is_antique_item(sr.item_code) for sr in units):
 		return False
 	# …and a LOCALLY HELD antique that never got a serial owes one before it may
 	# leave. Its stock-out (`antique._issue_antique_units`) skips a row that names
@@ -2632,7 +2773,7 @@ def _auto_clear_non_firearm_if_completed(order_doc) -> bool:
 	if any(
 		(sr.get("fulfillment") or LANE_LOCAL) in _LOCALLY_DISPOSED_LANES
 		and not (sr.get("confirmed_serial") or "").strip()
-		for sr in (order_doc.serials or [])
+		for sr in units
 	):
 		return False
 	# #3 — a drop-ship order is "completed" on WooCommerce the moment the shopper
@@ -2643,6 +2784,7 @@ def _auto_clear_non_firearm_if_completed(order_doc) -> bool:
 	# hold it up.
 	if (order_doc.get("dropship_status") or "").strip() in _UNSETTLED_DROPSHIP_STATUSES:
 		return False
+	release_units(order_doc, refunded)
 	order_doc.order_status = "Transferred"
 	return True
 
@@ -2725,6 +2867,107 @@ def _reopen_if_revived(order, body: dict) -> bool:
 	return True
 
 
+def _line_units(order, woo_line_id: str) -> list:
+	return sorted((sr for sr in (order.serials or []) if str(sr.woo_line_id) == woo_line_id),
+		key=lambda sr: int(sr.unit_index or 0))
+
+
+def _sync_lines(order, line_items: list) -> bool:
+	"""Bring a pending order's lines in step with the order as edited on WooCommerce: a
+	line added, removed, or given another quantity. True when the order changed.
+
+	Only what comes off our own shelf is followed. A line a distributor ships, a
+	pre-order, and a gun line that would lose a named gun stay as filed and are written
+	to ``items_changed``, which holds the order (dispose, pickup and auto-clear refuse
+	it) until WooCommerce and the order agree again. A body without lines says nothing
+	about them, and a refund leaves line quantities alone."""
+	if (order.order_status or "") != "Pending Fulfillment" or not line_items:
+		return False
+	sold_lines = {str(line.get("id")): line for line in line_items
+		if isinstance(line, dict) and line.get("id")}
+	take, gone, units_gone, left = [], [], [], []
+	items = _committed_items(order)
+	requantified = False
+	for line in (order.lines or []):
+		line_id = str(line.woo_line_id or "")
+		if not line_id:
+			continue
+		sold = sold_lines.pop(line_id, None)
+		if sold and not line.item_code and _is_item(_sold_as(sold.get("sku") or "")[0]):
+			# Filed without an Item, and its SKU is one now: taken like a new line.
+			gone.append(line)
+			take.append(sold)
+			continue
+		qty = max(1, int(sold.get("quantity") or 1)) if sold else 0
+		if qty == int(line.qty or 0):
+			continue
+		units = _line_units(order, line_id)
+		leaving = units[qty:]
+		if (line.lane or "") != LANE_LOCAL or (
+				sold and any((sr.confirmed_serial or "").strip() for sr in leaving)):
+			left.append(f"{line.item_code}: {qty} on WooCommerce, {line.qty} here")
+			continue
+		units_gone += leaving
+		if not sold:
+			gone.append(line)
+		elif units and qty > len(units):
+			take.append(sold)
+		else:
+			line.qty = qty
+			requantified = True
+	for sold in sold_lines.values():
+		item_code, serial_no = _sold_as(sold.get("sku") or "")
+		if not item_code:
+			continue  # no SKU: not filed at checkout either
+		if _is_item(item_code) and (
+				_fulfillment_lane(item_code, is_firearm=is_regulated_firearm_item(item_code)) != LANE_LOCAL
+				or (not serial_no and preorder.is_preorder_line(item_code))):
+			left.append(f"{item_code}: {sold.get('quantity') or 1} on WooCommerce, none here")
+		else:
+			take.append(sold)
+
+	changed = _note_items_changed(order, "; ".join(left))
+	if not (take or gone or units_gone or requantified):
+		return changed
+
+	# Items before Serial Nos, in name order (see _lock_item_reservations).
+	items |= {_sold_as(sold.get("sku") or "")[0] for sold in take}
+	for item_code in sorted(items):
+		_lock_item_reservations(item_code)
+	for sr in units_gone:
+		_free_unit(order, sr)
+	if units_gone:
+		# Off the table now: the count the new units are taken from reads it.
+		frappe.db.delete("Woo Online Order Serial", {"name": ("in", [sr.name for sr in units_gone])})
+	for row in [*units_gone, *gone]:
+		order.remove(row)
+	to_reserve = _process_lines(order, take)
+	_hold_units(order, to_reserve, site=order.site or "retail", also=items)
+	return True
+
+
+def _note_items_changed(order, note: str) -> bool:
+	"""Record what differs between the order and WooCommerce (blank: nothing) and ask a
+	manager once when something does. True when the note changed."""
+	if note == (order.get("items_changed") or ""):
+		return False
+	order.items_changed = note
+	if note:
+		from ffl_core.alerts import alert_once
+		from ffl_core.utils import guest_job_elevated
+
+		with guest_job_elevated():
+			alert_once(
+				"Woo Online Order", order.name,
+				title=f"Web order {order.name}: items changed on WooCommerce",
+				message=(f"Woo #{order.woo_order_id} was edited after it was filed here, and the POS did not "
+					f"follow this part:\n\n{note}\n\nThe order cannot be disposed or picked up until the two "
+					"match. Put the order right, then save it on WooCommerce."),
+				description=(f"Web order {order.name}: its items changed on WooCommerce ({note}). Make the two "
+					"match, then save the order on WooCommerce."))
+	return True
+
+
 def _handle_order_updated(body: dict) -> None:
 	"""Apply dealer-entered serials to an EXISTING Woo Online Order — the
 	order.updated path after a dealer saves a serial on the WC Edit Order screen.
@@ -2753,8 +2996,14 @@ def _handle_order_updated(body: dict) -> None:
 
 	# Always mirror the live WC status + amounts onto the order (status changes,
 	# edits), regardless of fulfillment state — order-level and per-line.
+	status_before = order.woo_status
 	changed = _sync_woo_status_and_pricing(order, body) or revived
+	# Before the refunds below are recorded: one that comes with the completion did not come before it.
+	if order.woo_status != status_before and _order_status(body) == "completed" and not order.completed_at:
+		order.completed_at = now_datetime()
 	if _apply_attribution(order, body):
+		changed = True
+	if _sync_lines(order, body.get("line_items") or []):
 		changed = True
 	if _sync_line_amounts(order, body.get("line_items") or []):
 		changed = True
@@ -2777,6 +3026,11 @@ def _handle_order_updated(body: dict) -> None:
 	if _refresh_ship_to_if_unrouted(order, body):
 		changed = True
 
+	# The order's refunds, before auto-clear asks which guns were refunded.
+	from ffl_woo_sync.woocommerce.refunds import has_pending_breakdown, record_order_refunds
+	known_refunds = {str(row.woo_refund_id) for row in order.get("refunds") or []}
+	new_refund = record_order_refunds(order, body)
+
 	# A non-firearm order completed on WooCommerce has no FFL disposition step to
 	# exit through — clear it from the Pending Fulfillment queue (firearm orders
 	# are untouched; they still go through Dispose).
@@ -2790,21 +3044,16 @@ def _handle_order_updated(body: dict) -> None:
 	if _apply_serials_from_woo(order, body.get("line_items")):
 		changed = True
 
-	# WooCommerce partial refunds (D1): record any NEW refund on the order (deduped
-	# by Woo refund id). When one landed — or a refund's tax/shipping breakdown is
+	# WooCommerce partial refunds (D1): recorded above (deduped by Woo refund id).
+	# When one landed — or a refund's tax/shipping breakdown is
 	# still unread — enqueue the SI reconcile AFTER commit: the breakdown read (a
 	# REST call) and the cancel+amend are too heavy for the webhook response, and
 	# enqueue-after-commit means the refund row is already persisted when the job
 	# runs (so a job failure is retryable, never a lost refund). No-op on orders
 	# with no refunds.
-	from ffl_woo_sync.woocommerce.refunds import has_pending_breakdown, record_order_refunds
-	known_refunds = {str(row.woo_refund_id) for row in order.get("refunds") or []}
-	new_refund = record_order_refunds(order, body)
 	if new_refund:
 		changed = True
-		for row in order.refunds:
-			if str(row.woo_refund_id) not in known_refunds:
-				note_web_order(order.name, REFUNDED, key=str(row.woo_refund_id), amount=row.refund_amount)
+		_note_refunds(order, known_refunds)
 		# Refunds that reach the order's total undo its deal like a cancel; a partial one changes nothing.
 		crm_after_commit(order.name, paid=False)
 	if new_refund or has_pending_breakdown(order):
@@ -2854,6 +3103,12 @@ _RELEASE_STATUSES: frozenset[str] = frozenset({
 
 def _order_status(body: dict) -> str:
 	return (body.get("status") or "").strip().lower()
+
+
+def _note_refunds(order, known=frozenset()) -> None:
+	for row in order.refunds:
+		if str(row.woo_refund_id) not in known:
+			note_web_order(order.name, REFUNDED, key=str(row.woo_refund_id), amount=row.refund_amount)
 
 
 def _enqueue_refund_reconcile(order_name: str) -> None:
@@ -3103,6 +3358,26 @@ def _handle_order_cancelled(body: dict) -> None:
 	_announce_commitments(set(claimed_items) | set(line_items))
 
 
+def _refunded_after_shipping(body: dict) -> bool:
+	"""Whether this full refund is for an order WooCommerce had completed (its label was used) while a gun of ours
+	on it still owes its bound book entry: a person says whether it left (``refunds.guns_to_check``), and nothing
+	goes back on sale before that."""
+	if _order_status(body) != "refunded" or not body.get("refunds"):
+		return False
+	name = frappe.db.get_value("Woo Online Order", {"woo_order_id": str(body.get("id") or "").strip(),
+		"site": frappe.flags.get("woo_sync_site") or "retail", "order_status": "Pending Fulfillment",
+		"woo_status": "completed"}, "name")
+	if not name:
+		return False
+	from ffl_woo_sync.woocommerce.fulfillment import _locally_disposed_rows
+
+	# lazy: with a distributor leg still open the order is cancelled whole, which withdraws that leg; do both
+	# here when such an order also ships our own gun.
+	order = frappe.get_doc("Woo Online Order", name)
+	return (bool(_locally_disposed_rows(order.serials)) and preorder.ready(order)
+		and (order.get("dropship_status") or "") not in _UNSETTLED_DROPSHIP_STATUSES)
+
+
 def _handle_order_upsert(body: dict) -> None:
 	"""Route ``order.created`` / ``order.updated`` by the order's status.
 
@@ -3111,9 +3386,12 @@ def _handle_order_upsert(body: dict) -> None:
 	(cancelled / refunded / trash / failed) OR pre-placement (checkout-draft /
 	draft / auto-draft, which WC fires merely when a shopper opens checkout) —
 	releases the soft-reserve instead of creating / reserving.  This is what
-	keeps a draft checkout from holding a firearm out of stock.
+	keeps a draft checkout from holding a firearm out of stock.  A full refund of
+	an order that may have shipped releases nothing (:func:`_refunded_after_shipping`).
 	"""
-	if _order_status(body) in _RELEASE_STATUSES:
+	if _refunded_after_shipping(body):
+		_handle_order_updated({**body, "status": "completed"})
+	elif _order_status(body) in _RELEASE_STATUSES:
 		_handle_order_cancelled(body)
 	else:
 		_handle_order_created(body)
@@ -3146,6 +3424,16 @@ _HANDLERS: dict[str, Any] = {
 # ---------------------------------------------------------------------------
 # Webhook entry point
 # ---------------------------------------------------------------------------
+
+def run_handler(handler, body: dict, site: str) -> None:
+	"""Run *handler* on *body* for *site* and commit; again when it loses a row to another writer."""
+	def step():
+		with woo_site(site):
+			handler(body)
+			frappe.db.commit()
+
+	retry_row_race(step)
+
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])
 def woo_event() -> dict:
@@ -3227,9 +3515,7 @@ def woo_event() -> dict:
 	# Inbound loop guard + originating site for the entire handler body, set and
 	# restored by the shared context manager (see :func:`woo_site`).
 	try:
-		with woo_site(site):
-			handler(body)
-			frappe.db.commit()
+		run_handler(handler, body, site)
 	except Exception as exc:
 		frappe.db.rollback()
 		_log_error(

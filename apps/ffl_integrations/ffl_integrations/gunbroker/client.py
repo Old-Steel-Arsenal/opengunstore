@@ -50,6 +50,7 @@ travels in a login body and the DevKey in a header. Failures carry the first
 """
 from __future__ import annotations
 
+import hmac
 import random
 import re
 import time
@@ -161,17 +162,6 @@ def kv_key(value: Any, default: Any = None) -> Any:
 	if value is None:
 		return default
 	return value
-
-
-def kv_value(value: Any, default: str = "") -> str:
-	"""The LABEL out of a GunBroker enum field (see :func:`kv_key`)."""
-	if isinstance(value, dict):
-		for v in value.values():
-			return str(v)
-		return default
-	if value is None:
-		return default
-	return str(value)
 
 
 def parse_gb_datetime(value: Any) -> datetime | None:
@@ -469,7 +459,11 @@ class GunBrokerClient:
 
 	@property
 	def _token_cache_key(self) -> str:
-		return f"gunbroker:access_token:{'sandbox' if self.config.sandbox else 'prod'}"
+		"""One entry per sign-in, so changed credentials never reuse the old account's
+		token. Keyed with the DevKey: the cache must not hold a plain hash of a password."""
+		who = hmac.new(self.config.dev_key.encode(),
+			f"{self.config.username}\0{self.config.password}".encode(), "sha256").hexdigest()[:16]
+		return f"gunbroker:access_token:{'sandbox' if self.config.sandbox else 'prod'}:{who}"
 
 	def cached_token(self) -> str:
 		"""The access token currently in the shared cache, or "" — no login."""
@@ -768,20 +762,6 @@ class GunBrokerClient:
 		DevKey's authorisation for the operation has been withdrawn.
 		"""
 		return self._request("DELETE", f"/Items/{item_id}")
-
-	def delete_listings(self, item_ids: list[str]) -> Any:
-		"""``DELETE /Items/?itemIds=a,b`` — end several listings in one call.
-
-		ONLY the ids echoed back under ``successfullyEndedItems`` may be treated
-		as ended. The shape of the failure half of that response has never been
-		observed, so nothing may parse it speculatively — anything not listed as
-		succeeded goes back through :meth:`delete_listing` one at a time.
-
-		The batch ceiling the callers use (50) is an assumption, not a measured
-		limit: the only batch ever sent held two ids.
-		"""
-		return self._request("DELETE", "/Items/",
-			params={"itemIds": ",".join(str(i) for i in item_ids)})
 
 	def get_item(self, item_id: str) -> dict:
 		"""``GET /Items/{itemID}`` — full detail for one listing.

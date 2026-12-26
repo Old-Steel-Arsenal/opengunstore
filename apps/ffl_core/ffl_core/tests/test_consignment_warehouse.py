@@ -298,6 +298,23 @@ class DefaultStockWarehouseResolutionOrder(DefaultStockWarehouseFixtures):
 		finally:
 			frappe.db.set_value("Company", company, "default_warehouse", prev)
 
+	def test_a_trade_in_and_an_import_go_to_the_live_register_not_a_retired_one(self):
+		"""Both put goods where the register sells from, ahead of the company default."""
+		from ffl_core.api import firearm_intake
+		from ffl_core.warehouses import default_stock_warehouse
+		from ffl_integrations.fastbound import importer
+
+		company = self._fresh_company("E")
+		live, retired, configured = (self._plain_eligible_warehouse(company, label)
+			for label in ("Live Register E", "Old Counter E", "Configured Default E"))
+		self._ensure_pos_profile(company, live)
+		old = self._ensure_pos_profile(company, retired, name="_Test M6 Retired Register E")
+		frappe.db.set_value("POS Profile", old, "disabled", 1)
+		frappe.db.set_value("Company", company, "default_warehouse", configured)
+		for module in (firearm_intake, importer):
+			self.assertEqual(module._default_warehouse(company), live, module.__name__)
+		self.assertEqual(default_stock_warehouse(company), configured)
+
 	def test_falls_back_to_oldest_match_and_logs_when_nothing_else_resolves(self):
 		"""No Company default warehouse, no POS Profile warehouse, and Stores
 		itself renamed away — the last-resort heuristic still returns SOME

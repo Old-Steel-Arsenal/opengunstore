@@ -316,6 +316,8 @@ doc_events = {
         # ...and deleting the draft (the POS recycle bin / the manager cleanup
         # button) is what releases it again.
         "on_trash": "ffl_woo_sync.woocommerce.doc_events.on_pos_invoice_trash",
+        # What WooCommerce refunded comes off a pickup ticket before ERPNext totals it.
+        "before_validate": "ffl_woo_sync.woocommerce.pickup.take_refunds_off_ticket",
         # An in-store pickup's ticket carries the gun the buyer ordered, from
         # the save that starts its 4473 onwards.
         "validate": "ffl_woo_sync.woocommerce.pickup.require_ordered_guns_on_ticket",
@@ -368,6 +370,11 @@ scheduler_events = {
             # Serials picked on the POS that did not reach the web order (an
             # outage, or a storefront plugin without the write-back route yet).
             "ffl_woo_sync.woocommerce.unit_assign.push_unsynced_unit_serials",
+        ],
+        # A gun that sold or left while the store was down comes off it within minutes, not at
+        # the next reconcile (daily by default). No store call when no gun is due.
+        "*/15 * * * *": [
+            "ffl_woo_sync.woocommerce.tasks.retire_departed_guns",
         ],
         # One 2-hourly cron carries all three, and all three gate on the same
         # per-site auto_sync_enabled switch before touching a store.

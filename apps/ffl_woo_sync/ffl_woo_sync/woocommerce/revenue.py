@@ -10,8 +10,8 @@ mints the missing accounting document the moment an order is fully disposed:
 - One submitted Sales Invoice per Transferred web order, mirroring the Woo
   amounts verbatim: lines at ``line_total / qty`` (discounts baked in), freight
   through the shared ``ffl_shipping_amount`` mechanism, and the tax
-  WooCommerce actually collected as a single Actual row (the interstate-tax
-  engine skips these SIs — there is no shipping Address to judge, and the
+  WooCommerce actually collected as Actual rows, sales tax and any excise on
+  their own accounts (the interstate-tax engine skips these SIs — there is no shipping Address to judge, and the
   destination call was made at Woo checkout).
 - ``update_stock=0``: stock already left via the dispositions, so the
   ``_moves_stock`` guards skip the dealer-disposition and shippable-FFL hooks
@@ -34,6 +34,8 @@ call, logs, and ``create_web_invoice_now`` retries — resumable at every stage
 (draft left behind, submitted-but-unpaid) via the ``SI.woo_online_order`` key.
 """
 from __future__ import annotations
+
+import json
 
 import frappe
 from frappe import _
@@ -219,7 +221,76 @@ def _sales_tax_account(company: str) -> str:
 	return account
 
 
+def excise_rate_ids() -> set[str]:
+	from ffl_core.utils import single_raw
+
+	return set((single_raw("WooCommerce Settings", "excise_tax_rate_ids") or "").replace(",", " ").split())
+
+
+def excise_split(order, company: str) -> tuple[float, str | None, str]:
+	"""(the excise tax in what WooCommerce taxed the order, its account, why that cannot be told).
+
+	California's firearm and ammunition excise is owed apart from sales tax. WooCommerce Settings
+	names its rates: a rate's label or percentage can change, so neither is read. A store with no
+	excise account may have any number of sales tax rates."""
+	raw = getattr(order, "tax_by_rate", None)
+	rates = json.loads(raw) if raw and isinstance(raw, str) else []
+	ids = excise_rate_ids() if rates else set()
+	excise = round(sum(t["amount"] for t in rates if t["id"] in ids), 2)
+	if not excise and (ids or len(rates) < 2):
+		return 0.0, None, ""
+	from ffl_core.setup.tax import sales_tax_and_excise_accounts
+
+	accounts = sales_tax_and_excise_accounts(company)[1]
+	if excise and len(accounts) == 1:
+		return excise, accounts[0], ""
+	if excise:
+		return 0.0, None, _("WooCommerce charged {0} of excise tax on order {1}, and {2} needs one excise tax "
+			"account on its default sales tax template.").format(f"{excise:.2f}", order.woo_order_id, company)
+	if not accounts:
+		return 0.0, None, ""
+	return 0.0, None, _("WooCommerce charged more than one tax on order {0}: {1}. Fill in Excise tax rate IDs in "
+		"WooCommerce Settings.").format(order.woo_order_id, ", ".join(
+			_("rate {0} {1} {2}").format(t["id"], t["label"], f"{t['amount']:.2f}") for t in rates))
+
+
+def alert_if_excise_unknown(order) -> None:
+	"""Tell the system managers, who can fill in the setting, when an order comes in whose taxes cannot be told
+	apart (:func:`excise_split`): its pickup is refused and its invoice stays a draft. One open ToDo per store."""
+	from ffl_core.alerts import alert_assignees, alert_once
+
+	why = excise_split(order, _default_company())[2] if getattr(order, "tax_by_rate", None) else ""
+	if not why:
+		return
+	with guest_job_elevated():
+		alert_once(
+			"WooCommerce Settings", "WooCommerce Settings",
+			title="WooCommerce taxes cannot be told apart",
+			message=f"{why}\n\nUntil then web orders like it stay in draft and their pickup is refused.",
+			description=f"{why} Until then web orders like it stay in draft and their pickup is refused.",
+			assignees=alert_assignees(("System Manager",)))
+
+
+def collected_tax_rows(order, company: str, sales_account: str) -> list[dict]:
+	"""The tax WooCommerce collected, verbatim: an Actual row for sales tax, and one for excise."""
+	excise, excise_account, _why = excise_split(order, company)
+	rows = [
+		(sales_account, round(flt(order.total_tax) - excise, 2),
+			_("Sales tax collected by WooCommerce (Woo #{0})")),
+		(excise_account, excise, _("Excise tax collected by WooCommerce (Woo #{0})")),
+	]
+	return [{"charge_type": "Actual", "account_head": account,
+		"description": label.format(order.woo_order_id), "tax_amount": amount}
+		for account, amount, label in rows if amount]
+
+
 # ------------------------------------------------------------------- building
+
+
+def lines_without_item(order) -> list[str]:
+	"""Why each line WooCommerce sold under a SKU that is no Item here has none (webhook._process_lines)."""
+	return [line.get("reservation_error") or _("Line {0} has no Item.").format(line.get("woo_line_id"))
+		for line in (order.lines or []) if not (line.get("item_code") or "").strip()]
 
 
 def _line_serials(order) -> dict[str, list[str]]:
@@ -251,6 +322,15 @@ def _recorded_lanes(order) -> dict[str, str]:
 	return lanes
 
 
+def invoiced_serials(order) -> dict[str, list[str]]:
+	"""woo_line_id → the serials its invoice row carries: none for a gun a distributor shipped, whose
+	recorded serial was never in our book (:func:`build_invoice_items`)."""
+	lanes = _recorded_lanes(order)
+	lanes.update({str(line.woo_line_id): line.get("lane") for line in (order.lines or []) if line.get("lane")})
+	return {line_id: serials for line_id, serials in _line_serials(order).items()
+		if lanes.get(line_id) not in _SUPPLIER_LANES}
+
+
 def local_stock_lines(order) -> list:
 	"""The order lines whose goods ship from OUR shelf as loose stock: a non-serialized,
 	non-firearm stock item that is not on a drop-ship lane. These are the lines whose
@@ -277,8 +357,35 @@ def local_stock_lines(order) -> list:
 	return out
 
 
+def cent_rates(total: float, qty: float) -> list[tuple]:
+	"""[(units, rate)] that multiply back to a line's *total* to the cent. ERPNext rounds a rate to
+	cents, so a total that does not divide evenly needs two rates, a cent apart."""
+	rate = flt(total) / qty
+	if abs(round(rate, 2) * qty - flt(total)) < 0.005:
+		return [(qty, rate)]
+	cents, over = divmod(round(flt(total) * 100), int(qty))
+	rates = [(int(qty) - over, cents / 100), (over, (cents + 1) / 100)]
+	return rates if over else rates[:1]
+
+
+def _priced_rows(row: dict, total: float, qty: float, serials: list[str]) -> list[dict]:
+	"""*row* once per rate of :func:`cent_rates`, each with its own guns."""
+	rows, rates = [], cent_rates(total, qty)
+	for units, rate in rates:
+		priced = {**row, "qty": units, "rate": rate}
+		if not rate:
+			priced["price_list_rate"] = 0  # left blank, ERPNext would charge the list price
+		mine = serials if len(rows) == len(rates) - 1 else serials[:units]
+		serials = serials[len(mine):]
+		if mine:
+			priced["serial_no"] = "\n".join(mine)
+		rows.append(priced)
+	return rows
+
+
 def build_invoice_items(order) -> list[dict]:
-	"""SI item rows mirroring the Woo lines: rate = post-discount line_total/qty,
+	"""SI item rows mirroring the Woo lines: rate = post-discount line_total/qty
+	(two rows when that is not whole cents, :func:`cent_rates`),
 	real serials joined on firearm lines (the serial gate wants them; the
 	accessory lines just carry price).
 
@@ -292,19 +399,18 @@ def build_invoice_items(order) -> list[dict]:
 	``dropship_distributor`` is stamped so the Sales Report can price the line
 	from the distributor order rather than from a valuation we never recorded.
 	"""
+	from ffl_woo_sync.woocommerce.refunds import short_lines
 	from ffl_woo_sync.woocommerce.sync import _dropship_distributor
 	from ffl_woo_sync.woocommerce.webhook import _fulfillment_lane
 
 	by_line = _line_serials(order)
 	lanes = _recorded_lanes(order)
+	short = short_lines(order)
 	items: list[dict] = []
 	for line in (order.lines or []):
-		qty = flt(line.qty) or 1
-		row = {
-			"item_code": line.item_code,
-			"qty": qty,
-			"rate": flt(line.line_total) / qty,
-		}
+		# Units refunded before they shipped are neither sold nor issued.
+		qty, total = short.get(str(line.woo_line_id)) or (flt(line.qty) or 1, line.line_total)
+		row = {"item_code": line.item_code}
 		# The lane and source recorded on the line at checkout win; a line taken
 		# before they were recorded falls back to its serial rows, then (an
 		# accessory) to resolving it the way the webhook would have.
@@ -318,16 +424,14 @@ def build_invoice_items(order) -> list[dict]:
 				or _dropship_distributor(line.item_code))
 			if distributor:
 				row["dropship_distributor"] = distributor
-			items.append(row)
+			items += _priced_rows(row, total, qty, [])
 			continue
-		serials = by_line.get(str(line.woo_line_id))
-		if serials:
-			row["serial_no"] = "\n".join(serials)
-		elif line.get("storage_location"):
+		serials = by_line.get(str(line.woo_line_id)) or []
+		if not serials and line.get("storage_location"):
 			# Where staff took these loose units from when the order shipped: rides the
 			# invoice row, then the Delivery Note, which takes it out of that location.
 			row["ffl_storage_location"] = line.storage_location
-		items.append(row)
+		items += _priced_rows(row, total, qty, serials)
 	return items
 
 
@@ -369,29 +473,28 @@ def _build_invoice(order, company: str):
 			" Booked {0}; the order carries no Transferred timestamp (it left before "
 			"that was recorded), so this invoice is dated the booking day."
 		).format(nowdate())
+	_mirror_amounts(si, order, company)
+	si.flags.ignore_permissions = True
+	si.insert()
+	return si
+
+
+def _mirror_amounts(si, order, company: str) -> None:
+	"""The order's lines, shipping and tax onto an empty invoice, less what was refunded."""
 	for row in build_invoice_items(order):
 		si.append("items", row)
 	# Customer-paid shipping as Woo books it (its freight tax rides in total_tax);
 	# income is always the taxes table's Shipping row, never this field.
 	si.ffl_shipping_amount = flt(order.shipping_total)
-	tax = flt(order.total_tax)
-	if tax:
-		si.append("taxes", {
-			"charge_type": "Actual",
-			"account_head": _sales_tax_account(company),
-			"description": _("Sales tax collected by WooCommerce (Woo #{0})").format(
-				order.woo_order_id),
-			"tax_amount": tax,
-		})
+	if flt(order.total_tax):
+		for row in collected_tax_rows(order, company, _sales_tax_account(company)):
+			si.append("taxes", row)
 	# WooCommerce partial refunds (D1): a recorded refund books this SI at the net
 	# via a Net-Total discount — never a phantom -1 firearm line. No-op when the
 	# order has no refunds (target_net == order_total). Lazy import: refunds.py
 	# imports _ensure_paid from here.
 	from ffl_woo_sync.woocommerce.refunds import apply_refund_discount
 	apply_refund_discount(si, order)
-	si.flags.ignore_permissions = True
-	si.insert()
-	return si
 
 
 def _ensure_paid(si, order, posting_date=None) -> None:
@@ -443,6 +546,12 @@ def create_sales_invoice_for_web_order(order) -> dict:
 		frappe.throw(_(
 			"{0} is not Transferred yet — dispose it before booking revenue."
 		).format(order.name))
+	from ffl_core.alerts import alert_once
+	from ffl_woo_sync.woocommerce import refunds
+
+	# A refund not read yet is read first, before the lock below: it says which units never shipped.
+	if refunds.has_unread_refund(order):
+		refunds._reconcile(order)
 	# Serialise the three callers that can be in flight at once for one order —
 	# the completion job, the 2-hourly backstop and a staff retry — on the
 	# order row (same posture as refunds._reconcile), so two of them cannot both
@@ -464,6 +573,32 @@ def create_sales_invoice_for_web_order(order) -> dict:
 		return {"sales_invoice": si.name, "status": "exists",
 			"delivery_notes": deliver_web_stock_lines(si)}
 
+	# A firearm in-store pickup is booked on its submitted POS Invoice; the
+	# Sales Invoice only appears when that ticket consolidates (async, and it
+	# can stay stuck — the */15 sweep alerts on that). Building one here
+	# would book the sale twice once the merge lands.
+	ticket = not existing and frappe.db.get_value(
+		"POS Invoice",
+		{"woo_online_order": order.name, "docstatus": 1, "is_return": 0},
+		"name")
+	if ticket:
+		return {"sales_invoice": None, "status": "counter_sale", "pos_invoice": ticket}
+
+	net = refunds.target_net(order)
+	if flt(order.order_total) > _TOTAL_TOLERANCE >= net:
+		alert_once(
+			"Woo Online Order", order.name,
+			title=f"Web order {order.name}: refunded in full, not invoiced",
+			message=(
+				f"{order.name} (Woo #{order.woo_order_id}) has left the store, but its refunds "
+				f"({refunds.total_refunded(order):.2f}) come to its total ({flt(order.order_total):.2f}), so its "
+				"sale is not booked."),
+			description=(
+				f"Web order {order.name}: its refunds come to the whole order, so no invoice was made. Check "
+				"the refunds on WooCommerce, and whether the goods shipped."))
+		return {"sales_invoice": existing.name if existing else None, "status": "refunded_in_full"}
+
+	held, tax_unknown = [], ""
 	if existing:
 		si = frappe.get_doc("Sales Invoice", existing.name)
 		# A dangling draft may predate a refund's breakdown (or the refund itself):
@@ -472,36 +607,55 @@ def create_sales_invoice_for_web_order(order) -> dict:
 		# (modified == creation: every save, by staff or by this re-split, moves
 		# `modified`). A draft staff have edited — typically after the
 		# draft_total_mismatch alert — is theirs; it is verified as it stands.
-		from ffl_woo_sync.woocommerce.refunds import apply_refund_discount, total_refunded
-		if (total_refunded(order) > _TOTAL_TOLERANCE
-				and get_datetime(si.modified) == get_datetime(si.creation)):
-			apply_refund_discount(si, order)
-			si.flags.ignore_permissions = True
-			si.save()
+		if get_datetime(si.modified) == get_datetime(si.creation):
+			excise, excise_account, tax_unknown = refunds.net_excise(order, company)
+			if refunds.total_refunded(order) > _TOTAL_TOLERANCE or (
+					excise and excise_account not in {t.account_head for t in si.taxes}):
+				si.set("items", [])
+				si.set("taxes", [])
+				_mirror_amounts(si, order, company)
+				held = refunds.held_lines(si, order)
+				if not (held or tax_unknown):  # a save would make the draft look like a person's
+					si.flags.ignore_permissions = True
+					si.save()
 	else:
-		# A firearm in-store pickup is booked on its submitted POS Invoice; the
-		# Sales Invoice only appears when that ticket consolidates (async, and it
-		# can stay stuck — the */15 sweep alerts on that). Building one here
-		# would book the sale twice once the merge lands.
-		ticket = frappe.db.get_value(
-			"POS Invoice",
-			{"woo_online_order": order.name, "docstatus": 1, "is_return": 0},
-			"name")
-		if ticket:
-			return {"sales_invoice": None, "status": "counter_sale", "pos_invoice": ticket}
+		missing = lines_without_item(order)
+		if missing:
+			alert_once(
+				"Woo Online Order", order.name,
+				title=f"Web order {order.name}: not invoiced, a line has no Item",
+				message=(
+					f"{order.name} (Woo #{order.woo_order_id}) has left the store but its sale is not "
+					"booked:\n\n- " + "\n- ".join(missing) + "\n\nSet the Item on the order line, then run "
+					"create_web_invoice_now. If the line is a gun, book its disposition too."),
+				description=(
+					f"Web order {order.name}: set the Item on the line that has none, then run "
+					"create_web_invoice_now to book the sale."))
+			return {"sales_invoice": None, "status": "line_without_item"}
 		si = _build_invoice(order, company)
+		held = refunds.held_lines(si, order)
+		tax_unknown = refunds.net_excise(order, company)[2]
+
+	if tax_unknown:
+		alert_once(
+			"Sales Invoice", si.name,
+			title=f"Web order {order.name}: excise tax not told apart",
+			message=f"{tax_unknown}\n\n{si.name} stays a draft until then.",
+			description=f"Web order {order.name}: {tax_unknown} Then run create_web_invoice_now.")
+		return {"sales_invoice": si.name, "status": "draft_tax_unknown"}
+	if held:
+		refunds.alert_held(si.name, order, held,
+			f"before its sale was booked, and the POS cannot tell what shipped. {si.name} stays a draft",
+			f"put on draft invoice {si.name} what the buyer got and submit it, then run create_web_invoice_now.")
+		return {"sales_invoice": si.name, "status": "draft_refund_held"}
 
 	# Mirror against the NET Woo owes us (gross order_total minus any recorded
 	# partial refunds), not the gross — a refunded order is booked net (D1).
-	from ffl_woo_sync.woocommerce.refunds import target_net
-	net = target_net(order)
 	diff = abs(flt(si.grand_total) - net)
 	if diff > _TOTAL_TOLERANCE:
 		# alert_once, not a bare log: the draft stays a backstop candidate, so a
 		# bare log would repeat every two hours — and a mismatch nobody is told
 		# about is an unbooked sale that goes quiet after the log's 14 days.
-		from ffl_core.alerts import alert_once
-
 		alert_once(
 			"Sales Invoice", si.name,
 			title=f"Web SI total mismatch for {order.name}",

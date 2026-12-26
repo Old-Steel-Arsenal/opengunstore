@@ -207,7 +207,8 @@ def _clear_gone_tracking() -> dict:
 
 
 def _log_sync_error(serial_no: str, message: str) -> None:
-	frappe.db.set_value("Serial No", serial_no, "gb_sync_error", str(message)[:1000])
+	frappe.db.set_value("Serial No", serial_no, "gb_sync_error", str(message)[:1000],
+		update_modified=False)
 
 
 # ---------------------------------------------------------------------------
@@ -1059,8 +1060,15 @@ def push_serial(serial_no: str, *, relist: bool = False,
 	commit()
 
 	# --- transaction B: talk to GunBroker, then record what happened ---------
-	return _post_listing(serial_no, payload, pictures["parts"],
+	result = _post_listing(serial_no, payload, pictures["parts"],
 		warnings=warnings, relist=relist, client=client, settings=settings)
+	if result.get("ok"):
+		# The gun may have been sold while the post was out. No `job_id`: a sync already
+		# running for that sale would make Frappe drop this one.
+		frappe.enqueue(
+			"ffl_integrations.gunbroker.tasks.gb_sync_serial_listing_task",
+			queue="short", enqueue_after_commit=True, serial_no=serial_no)
+	return result
 
 
 def _resolve_pending_push(serial_no: str, state: dict, *,
@@ -1427,7 +1435,7 @@ def update_price_for(doctype: str, name: str, *, subject: str, read_locked,
 		"gb_price_dirty": 0,
 		"gb_synced_at": now_datetime(),
 		"gb_sync_error": "",
-	})
+	}, update_modified=False)
 	commit()
 	return {"ok": True, "fixed_price": price, "verified": True}
 
@@ -1437,8 +1445,12 @@ def update_price_for(doctype: str, name: str, *, subject: str, read_locked,
 # ---------------------------------------------------------------------------
 
 def end_listing(serial_no: str, *, reason: str | None = None,
-		client: GunBrokerClient | None = None) -> dict:
+		client: GunBrokerClient | None = None, by_hand: bool = False) -> dict:
 	"""End this gun's GunBroker listing. See :func:`end_listing_for`.
+
+	``by_hand``: the listing is to come down whether or not the gun is for sale (a
+	person asked, or the listing itself is wrong). An end GunBroker does not confirm
+	keeps that as ``gb_delisted``, so the sweep finishes it for a gun in stock too.
 
 	Refused outright for an auction that has bids. Ending one from here would
 	mean either cancelling somebody's bid or selling to them early, and which
@@ -1454,7 +1466,7 @@ def end_listing(serial_no: str, *, reason: str | None = None,
 		).format(serial_no, row.get("gb_item_id") or "?")
 		_log_sync_error(serial_no, message)
 		return skip(AUCTION_HAS_BIDS, message)
-	return end_listing_for(
+	result = end_listing_for(
 		"Serial No", serial_no, row,
 		reason=reason, client=client,
 		subject=_("serial {0}").format(serial_no),
@@ -1466,6 +1478,9 @@ def end_listing(serial_no: str, *, reason: str | None = None,
 		# the history, and confirming from a stale row would drop it again.
 		confirm=lambda item_id: confirm_ended(
 			serial_no, item_id, serial_state(serial_no)))
+	if by_hand and result.get("pending_manual"):
+		frappe.db.set_value("Serial No", serial_no, "gb_delisted", 1, update_modified=False)
+	return result
 
 
 def end_listing_for(doctype: str, name: str, row: dict, *, reason: str | None,
@@ -1640,24 +1655,23 @@ def _mark_end_pending(doctype: str, name: str, item_id: str, *, subject: str,
 	"""T4: record that this listing still needs ending, and tell somebody.
 
 	Every path through here means the same thing to the person at the counter —
-	the gun has left the shelf and its listing is still buyable — so they all
+	the listing should be gone and is still buyable — so they all
 	return the same shape: `pending_manual`, a link to the listing, and a message
 	that says so. The distinction the return still carries is `strategy`, because
 	"the setting says do this by hand" and "the automatic attempt failed" differ
 	in whether the system will try again on its own.
 
-	The alert says the listing can still be bought. That is the whole content of
-	the message: an unended listing on a gun that is no longer available is a
-	sale waiting to happen that cannot be filled.
+	The alert says the listing can still be bought: on a gun that is gone, that is a
+	sale waiting to happen that cannot be filled. Whether the gun is gone is in the
+	reason, never in the message: a person also ends listings of guns on the shelf.
 	"""
 	url = gb_item_url(item_id)
 	message = _(
-		"GunBroker listing {0} for {1} has NOT been ended — {2}. "
-		"Until somebody ends it on GunBroker it can still be bought, and the stock "
-		"is no longer available to sell. End it at {3}."
+		"GunBroker listing {0} for {1} was not ended: {2}. "
+		"It can still be bought until somebody ends it at {3}."
 	).format(item_id, subject, why, url)
 
-	frappe.db.set_value(doctype, name, {"gb_end_pending": 1})
+	frappe.db.set_value(doctype, name, {"gb_end_pending": 1}, update_modified=False)
 	notify_admins(
 		_("End GunBroker listing {0} by hand").format(item_id),
 		f"{message}\n\n" + _("Reason given: {0}").format(reason or _("not stated")),

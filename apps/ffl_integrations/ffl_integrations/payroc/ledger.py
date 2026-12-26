@@ -141,6 +141,9 @@ def _pos_by_order(order_id: str) -> frappe._dict | None:
 	if not order_id:
 		return None
 	doc = ATTEMPT_SUFFIX.sub("", order_id)
+	# A counter order edited since the charge: its record moved to the replacing invoice, stamped.
+	if frappe.db.has_column("Card Terminal Payment", "origin_invoice"):   # not until `bench migrate` ends
+		doc = frappe.db.get_value("Card Terminal Payment", {"origin_invoice": doc}, "sales_invoice") or doc
 	for doctype in ("POS Invoice", "Sales Invoice"):
 		docstatus = frappe.db.get_value(doctype, doc, "docstatus")
 		if docstatus is not None:
@@ -166,13 +169,13 @@ def _pos_refunded(doctype: str, name: str) -> float:
 		return max(rows, reconcile._pos_recorded_refund(name))
 	if doctype == "Sales Invoice":
 		# Card refund (si_reversal) records on the charge row; a void never
-		# reaches the gateway as a REFUND, so VOIDED rows are left out. Same
-		# max() rule as reconcile._captured_charges for a Cancel Order refund.
+		# reaches the gateway as a REFUND, so VOIDED rows are left out. A Cancel
+		# Order refund comes on top, as in reconcile._captured_charges.
 		rows = sum(flt(r.refunded_amount) for r in frappe.get_all("Card Terminal Payment",
 			filters={"sales_invoice": name, "status": ("in", ["CHARGED", "REFUNDED"])},
 			fields=["refunded_amount", "processor"])
 			if (r.processor or reconcile.LEGACY_PROCESSOR) == reconcile.PROCESSOR)
-		return max(rows, reconcile._cancel_order_refund(name))
+		return rows + reconcile._cancel_order_refund(name)
 	if doctype == "Woo Online Order":
 		return sum(flt(x) for x in frappe.get_all("Woo Online Order Refund",
 			filters={"parent": name, "parenttype": "Woo Online Order"},

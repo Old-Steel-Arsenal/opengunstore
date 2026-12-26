@@ -23,8 +23,10 @@ from unittest.mock import MagicMock, patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
-from ffl_integrations.gunbroker import revenue
+from ffl_integrations.gunbroker import fulfillment, revenue
 from ffl_integrations.tests import gunbroker_fixtures as fx
+from ffl_integrations.tests.gb_model_fixtures import AMMO, SINGLE
+from ffl_integrations.tests.test_gunbroker_model_accounting import _BookedCase
 
 
 def _tier(upper, rate):
@@ -1432,3 +1434,191 @@ class TestDraftRecovery(_RevenueCase):
 		existing = frappe._dict({"name": self.si.name, "docstatus": 0})
 		revenue._refresh_draft(order, existing, "TSA")
 		self.assertEqual(self.si["posting_date"], "2026-07-31")
+
+
+# ---------------------------------------------------------------------------
+# Real documents
+# ---------------------------------------------------------------------------
+
+class TestAListingWhoseSkuNamesNoItem(_BookedCase):
+	"""The Item was renamed, or the listing typed by hand: the gun still matched on its
+	serial number, and that is the Item the sale is booked for."""
+
+	def setUp(self):
+		super().setUp()
+		self.gun = self.stock("GBR-SKU", item=SINGLE)
+		self.order = self.paid_order(qty=1, sku=f"NO-SUCH-ITEM::{self.gun}")
+		self.assertFalse(self.order.lines[0].item_code)
+		self.assertFalse(self.order.lines[0].reservation_error)
+
+	def test_dispose_books_the_sale_for_the_guns_own_item(self):
+		self.assertEqual(self.dispose(self.order)["invoice_status"], "created")
+		row = self.invoice(self.order).items[0]
+		self.assertEqual((row.item_code, row.serial_no), (SINGLE, self.gun))
+
+	def test_the_ship_dialog_lists_the_gun(self):
+		self.assertEqual([(i["item_code"], i["serials"]) for i in fulfillment._ship_items(self.order)],
+			[(SINGLE, [self.gun])])
+
+
+class TestTheInvoiceIsDatedTheDayTheGunLeft(_BookedCase):
+	"""Revenue belongs in the month of its cost, however late the invoice is raised."""
+
+	def setUp(self):
+		super().setUp()
+		self.left_on = frappe.utils.add_days(frappe.utils.nowdate(), -3)
+
+	def disposed_without_invoice(self):
+		gun = self.stock("GBR-DATE", item=SINGLE)
+		order = self.paid_order(qty=1, sku=f"{SINGLE}::{gun}")
+		with patch.object(revenue, "create_sales_invoice_for_gb_order",
+				side_effect=RuntimeError("down")), patch.object(fulfillment, "safe_log_error"):
+			self.dispose(order)
+		frappe.db.set_value("FFL Disposition", {"gunbroker_order": order.name},
+			"disposition_date", f"{self.left_on} 10:00:00")
+		return order
+
+	def dates(self, order):
+		order.reload()
+		return [str(frappe.db.get_value(dt, name, "posting_date")) for dt, name in (
+			("Sales Invoice", order.sales_invoice), ("Payment Entry", order.payment_entry),
+			("Journal Entry", order.fee_accrual_je))]
+
+	def test_a_later_create_invoice_takes_the_disposition_date(self):
+		order = self.disposed_without_invoice()
+		revenue.create_gb_invoice_now(order.name)
+		self.assertEqual(self.dates(order), [self.left_on] * 3)
+		revenue.notify_admins.assert_not_called()
+
+	def test_a_closed_month_takes_today_and_is_reported(self):
+		order = self.disposed_without_invoice()
+		frappe.db.set_value("Company", self.company, "accounts_frozen_till_date", self.left_on)
+		self.addCleanup(frappe.db.set_value, "Company", self.company,
+			"accounts_frozen_till_date", None)
+		revenue.create_gb_invoice_now(order.name)
+		self.assertEqual(self.dates(order), [frappe.utils.nowdate()] * 3)
+		self.assertIn(self.left_on, revenue.notify_admins.call_args.args[1])
+
+	def test_a_year_closed_with_a_voucher_takes_today_and_is_reported(self):
+		order = self.disposed_without_invoice()
+		# Only the row: submitting a real one wants the whole year's stock reconciled.
+		frappe.get_doc({"doctype": "Period Closing Voucher", "name": "GBR-PCV", "docstatus": 1,
+			"company": self.company, "period_end_date": self.left_on}).db_insert()
+		self.addCleanup(frappe.db.delete, "Period Closing Voucher", "GBR-PCV")
+		revenue.create_gb_invoice_now(order.name)
+		self.assertEqual(self.dates(order), [frappe.utils.nowdate()] * 3)
+		self.assertIn(self.left_on, revenue.notify_admins.call_args.args[1])
+
+	def test_a_closed_accounting_period_takes_today_for_all_three_entries(self):
+		"""Whichever of them it closes: an invoice without its receipt or its fee is no use."""
+		for document_type in ("Sales Invoice", "Payment Entry", "Journal Entry"):
+			with self.subTest(document_type):
+				order = self.disposed_without_invoice()
+				period = frappe.get_doc({"doctype": "Accounting Period", "company": self.company,
+					"period_name": f"GBR {frappe.generate_hash(length=6)}",
+					"start_date": self.left_on, "end_date": self.left_on,
+					"closed_documents": [{"document_type": document_type, "closed": 1}],
+				}).insert(ignore_permissions=True)
+				self.addCleanup(frappe.delete_doc, "Accounting Period", period.name,
+					force=1, ignore_permissions=True, ignore_missing=True)
+				revenue.create_gb_invoice_now(order.name)
+				period.delete(ignore_permissions=True)
+				self.assertEqual(self.dates(order), [frappe.utils.nowdate()] * 3)
+
+	def test_an_accounting_period_that_closes_something_else_keeps_the_day(self):
+		order = self.disposed_without_invoice()
+		period = frappe.get_doc({"doctype": "Accounting Period", "company": self.company,
+			"period_name": f"GBR {frappe.generate_hash(length=6)}",
+			"start_date": self.left_on, "end_date": self.left_on, "closed_documents": [
+				{"document_type": "Sales Invoice", "closed": 0},
+				{"document_type": "Purchase Invoice", "closed": 1}],
+		}).insert(ignore_permissions=True)
+		self.addCleanup(period.delete, ignore_permissions=True)
+		revenue.create_gb_invoice_now(order.name)
+		self.assertEqual(self.dates(order), [self.left_on] * 3)
+
+	def test_an_order_with_no_gun_takes_the_day_its_stock_was_issued(self):
+		receipt = frappe.get_doc({"doctype": "Stock Entry", "company": self.company,
+			"stock_entry_type": "Material Receipt",
+			"items": [{"item_code": AMMO, "qty": 5, "t_warehouse": self.warehouse,
+				"basic_rate": 1}]})
+		receipt.insert(ignore_permissions=True)
+		receipt.submit()
+		order = self.paid_order(qty=1, sku=AMMO, ffl_required=False, ffl_number="")
+		with patch.object(revenue, "create_sales_invoice_for_gb_order",
+				side_effect=RuntimeError("down")), patch.object(fulfillment, "safe_log_error"):
+			issued = self.dispose(order)["issued"]
+		frappe.db.set_value("Stock Entry", issued[0]["stock_entry"], "posting_date", self.left_on)
+		revenue.create_gb_invoice_now(order.name)
+		self.assertEqual(self.dates(order), [self.left_on] * 3)
+
+	def test_a_rebuilt_invoice_puts_the_fee_where_its_reversal_went(self):
+		order = self.disposed_without_invoice()
+		revenue.create_gb_invoice_now(order.name)
+		order.reload()
+		frappe.get_doc("Sales Invoice", order.sales_invoice).cancel()
+		revenue.create_gb_invoice_now(order.name)
+		self.assertEqual(self.dates(order)[::2], [self.left_on, frappe.utils.nowdate()])
+
+
+class TestAnAmendedInvoiceKeepsItsReceipt(_BookedCase):
+	"""Cancelling the invoice unlinks the receipt but the money is still in the bank, so
+	the invoice that replaces it is paid from the same entry."""
+
+	def setUp(self):
+		super().setUp()
+		gun = self.stock("GBR-AMEND", item=SINGLE)
+		self.order = self.paid_order(qty=1, sku=f"{SINGLE}::{gun}")
+		self.dispose(self.order)
+		self.order.reload()
+		self.receipt = self.order.payment_entry
+		self.first = frappe.get_doc("Sales Invoice", self.order.sales_invoice)
+		self.assertEqual((self.first.grand_total, self.first.outstanding_amount), (629.0, 0.0))
+
+	def unallocated(self, entry):
+		return frappe.utils.flt(frappe.db.get_value("Payment Entry", entry, "unallocated_amount"))
+
+	def amend(self, change):
+		self.first.cancel()
+		si = frappe.copy_doc(self.first)
+		si.amended_from = self.first.name
+		si.docstatus = 0
+		si.items[0].rate = si.items[0].price_list_rate = 499.0 + change
+		si.insert(ignore_permissions=True)
+		si.submit()
+		self.order.reload()
+		self.assertEqual(self.order.sales_invoice, si.name)
+		return si
+
+	def outstanding(self, si):
+		return frappe.utils.flt(frappe.db.get_value("Sales Invoice", si.name, "outstanding_amount"))
+
+	def test_a_lower_total_is_paid_and_the_rest_stays_credit(self):
+		si = self.amend(-100.0)
+		self.assertEqual(self.outstanding(si), 0.0)
+		self.assertEqual(self.unallocated(self.receipt), 100.0)
+		self.assertEqual(self.order.payment_entry, self.receipt)
+		self.assertFalse(self.order.gb_overpayment_pe)
+		revenue.create_gb_invoice_now(self.order.name)
+		self.assertEqual((self.outstanding(si), self.unallocated(self.receipt)), (0.0, 100.0))
+
+	def test_a_higher_total_takes_what_there_is_and_stays_owed_the_rest(self):
+		si = self.amend(50.0)
+		self.assertEqual((self.outstanding(si), self.unallocated(self.receipt)), (50.0, 0.0))
+
+	def test_an_overpayment_covers_a_higher_total(self):
+		frappe.db.set_value("GunBroker Order", self.order.name, "payment_amount", 659.0)
+		revenue.create_gb_invoice_now(self.order.name)
+		self.order.reload()
+		extra = self.order.gb_overpayment_pe
+		self.assertEqual(self.unallocated(extra), 30.0)
+		si = self.amend(20.0)
+		self.assertEqual((self.outstanding(si), self.unallocated(extra)), (0.0, 10.0))
+
+	def test_create_invoice_pays_an_amendment_left_unpaid(self):
+		"""An amendment submitted before this ran is put right by Create Invoice."""
+		with patch.object(revenue, "_ensure_paid"):
+			si = self.amend(-100.0)
+		self.assertEqual(self.outstanding(si), 529.0)
+		revenue.create_gb_invoice_now(self.order.name)
+		self.assertEqual((self.outstanding(si), self.unallocated(self.receipt)), (0.0, 100.0))

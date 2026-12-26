@@ -5,10 +5,11 @@ import time
 
 import frappe
 from frappe import _
-from frappe.utils import now_datetime
+from frappe.utils import add_to_date, now_datetime
 
 from ffl_core import serials as _serials
 from ffl_core.firearm import NOT_IN_BOOK_PREFIX  # reconcile imports it from here
+from ffl_core.utils import commit
 
 from ffl_integrations.fastbound.client import (
 	FastBoundClient,
@@ -79,6 +80,12 @@ def _fb_error_is_terminal(err: str | None) -> bool:
 	return bool(err) and err.startswith(_TERMINAL_PREFIX)
 
 
+def _worth_another_try(exc: FastBoundError) -> bool:
+	"""Whether trying again within seconds can help. Not after a terminal refusal, and not without an
+	answer: the session has retried that already, and the daily reconcile goes on with the record."""
+	return not exc.terminal and exc.status_code is not None
+
+
 @frappe.task(queue="long", timeout=120)
 def push_acquisition_to_fastbound(
 	acquisition_name: str,
@@ -87,7 +94,7 @@ def push_acquisition_to_fastbound(
 	_commit: bool = True,
 ) -> None:
 	"""Push one FFL Acquisition to FastBound. Idempotent (no-op when already synced).
-	Retries `_retries` times with exponential backoff on FastBoundError."""
+	Retries `_retries` times with exponential backoff on an error FastBound answered with."""
 	if not fastbound_enabled():
 		return  # switched off — the record stays local (see module header)
 	doc = frappe.get_doc("FFL Acquisition", acquisition_name)
@@ -109,16 +116,27 @@ def push_acquisition_to_fastbound(
 		try:
 			client = FastBoundClient.from_settings()
 			result = client.post_acquisition(doc)
+			_settle_adopted_entry(client, doc, result)
+			# As in push_disposition_to_fastbound: a cancel that landed while the push was
+			# in flight saw no id and queued no delete, so queue it here.
+			if _commit:
+				commit()
+			docstatus = frappe.db.get_value("FFL Acquisition", acquisition_name,
+				"docstatus", for_update=True)
 			_record_acquisition_push(acquisition_name, result)
+			if docstatus == 2:
+				frappe.enqueue(
+					"ffl_integrations.fastbound.tasks.delete_acquisition_from_fastbound",
+					queue="long", acquisition_name=acquisition_name,
+					fastbound_id=result["acquisitionId"], enqueue_after_commit=True,
+				)
 			if _commit:
 				frappe.db.commit()
 			return
 		except FastBoundError as exc:
 			last_error = str(exc)
 			last_terminal = bool(getattr(exc, "terminal", False))
-			# Terminal failures (already disposed / can't auto-adopt) won't change
-			# on retry — fail fast; everything else backs off and retries.
-			if last_terminal or attempt >= _retries:
+			if attempt >= _retries or not _worth_another_try(exc):
 				break
 			time.sleep(2 ** attempt)
 
@@ -127,6 +145,41 @@ def push_acquisition_to_fastbound(
 		_notify_terminal("FFL Acquisition", acquisition_name, last_error or "")
 	if _commit:
 		frappe.db.commit()
+
+
+def _settle_adopted_entry(client, doc, result: dict) -> None:
+	"""FastBound already had this gun, so the push linked its entry instead of making one
+	(``adopted``): the entry may not say what `doc` says.
+
+	An amendment exists to correct the entry we made, so its details are written over it.
+	A failure there fails the push: the record stays unsynced and is retried daily until
+	the book is right. Any other entry may be somebody's own work in FastBound and is left
+	alone. Whatever still differs then is told to the managers."""
+	item_id = next((it.get("fbItemId") for it in result.get("items") or []), None)
+	if not result.get("adopted") or not item_id:
+		return
+	if doc.amended_from and frappe.db.get_value("Serial No", doc.serial, "fastbound_item_id") == item_id:
+		try:
+			client.amend_acquired_item(item_id, doc)
+		except FastBoundError as exc:
+			raise FastBoundError(f"FastBound still shows this gun as it was before the amendment. {exc}",
+				status_code=exc.status_code, terminal=exc.terminal) from exc
+	try:
+		differences = client.acquisition_differences(item_id, doc)
+	except FastBoundError as exc:
+		doc.add_comment("Comment", _("FastBound already had this gun. Its entry was linked but could not "
+			"be compared with this record: {0}").format(frappe.utils.escape_html(str(exc))))
+		return
+	if not differences:
+		return
+	from ffl_core.alerts import ALERT_ROLES, notify_staff
+
+	doc.add_comment("Comment", _("FastBound already had this gun, and its entry says something else. "
+		"Correct the one that is wrong.") + "<br>" + "<br>".join(
+			frappe.utils.escape_html(f"{what}: {theirs} in FastBound, {mine} here")
+			for what, (theirs, mine) in differences.items()))
+	notify_staff("FFL Acquisition", doc.name,
+		f"A&D book: FastBound has a different {', '.join(differences)} for {doc.name}", ALERT_ROLES)
 
 
 def _record_acquisition_push(acquisition_name: str, result: dict) -> None:
@@ -194,14 +247,14 @@ def _delete_amended_predecessor(doc, *, _commit: bool) -> None:
 
 
 def _post_acquisition_with_retry(client, doc, *, _retries: int = 3):
-	"""post_acquisition with bounded backoff, retrying only TRANSIENT failures
-	(network / 5xx). A 4xx rejection (e.g. a bad contact) fails fast — retrying a
-	deterministic error would just keep the operator waiting."""
+	"""post_acquisition with bounded backoff, retrying only a 5xx answer. A 4xx
+	rejection (e.g. a bad contact) fails fast, and so does no answer at all: the
+	session's adapter has retried that already, and the operator is waiting."""
 	for attempt in range(max(1, _retries) + 1):
 		try:
 			return client.post_acquisition(doc)
 		except FastBoundError as exc:
-			transient = exc.status_code is None or exc.status_code >= 500
+			transient = (exc.status_code or 0) >= 500
 			if transient and attempt < _retries:
 				time.sleep(2 ** attempt)
 				continue
@@ -243,6 +296,7 @@ def push_receipt_acquisitions_sync(purchase_receipt: str) -> None:
 		doc = frappe.get_doc("FFL Acquisition", name)
 		try:
 			result = _post_acquisition_with_retry(client, doc)
+			_settle_adopted_entry(client, doc, result)
 		except FastBoundError as exc:
 			msg = _("FastBound rejected this firearm, so nothing was received — fix "
 				"the issue and receive again.\n\n{0}").format(exc)
@@ -317,40 +371,32 @@ def unsynced_records() -> list[dict]:
 @frappe.task(queue="long", timeout=600)
 def reconcile_failed_deletes() -> None:
 	"""Retry every cancelled Acquisition / Disposition whose DELETE to FastBound
-	failed (transient 5xx, network blip, etc.). Symmetric with reconcile_failed_pushes
-	— without this, a delete failure during a brief outage leaves a permanent
-	orphan in the FastBound bound book that we never re-attempt."""
+	failed (transient 5xx, network blip, etc.), or whose delete job died without
+	storing an error: still linked an hour after the cancel. Symmetric with
+	reconcile_failed_pushes — without this, a delete failure during a brief outage
+	leaves a permanent orphan in the FastBound bound book that we never re-attempt.
+
+	Dispositions of a type we push only: a cancelled Retail Sale keeps the id of
+	the buyer's 4473, which is FastBound's own record and not ours to delete."""
 	if not fastbound_enabled():
 		return  # switched off — the record stays local (see module header)
-	stale_acq = frappe.get_all(
-		"FFL Acquisition",
-		filters={
-			"docstatus": 2,
-			"fastbound_id": ("is", "set"),
-			"fastbound_sync_error": ("like", "DELETE failed%"),
-		},
-		fields=["name", "fastbound_id"],
-	)
-	for row in stale_acq:
-		frappe.enqueue(
-			"ffl_integrations.fastbound.tasks.delete_acquisition_from_fastbound",
-			queue="long", acquisition_name=row.name, fastbound_id=row.fastbound_id,
-			_notify=True,
-		)
-	stale_disp = frappe.get_all(
-		"FFL Disposition",
-		filters={
-			"docstatus": 2,
-			"fastbound_id": ("is", "set"),
-			"fastbound_sync_error": ("like", "DELETE failed%"),
-		},
-		fields=["name", "fastbound_id"],
-	)
-	for row in stale_disp:
-		frappe.enqueue(
-			"ffl_integrations.fastbound.tasks.delete_disposition_from_fastbound",
-			queue="long", disposition_name=row.name, fastbound_id=row.fastbound_id,
-		)
+	an_hour_ago = add_to_date(now_datetime(), hours=-1)
+	for doctype, extra, method, arg, options in (
+		("FFL Acquisition", {}, "delete_acquisition_from_fastbound", "acquisition_name", {"_notify": True}),
+		("FFL Disposition", {"disposition_type": ("in", list(PUSHABLE_DISPOSITION_TYPES))},
+			"delete_disposition_from_fastbound", "disposition_name", {}),
+	):
+		for row in frappe.get_all(
+			doctype,
+			filters={"docstatus": 2, "fastbound_id": ("is", "set"), **extra},
+			or_filters=[["fastbound_sync_error", "like", "DELETE failed%"],
+				["fastbound_sync_error", "is", "not set"]],
+			fields=["name", "fastbound_id", "fastbound_sync_error", "modified"],
+		):
+			if not row.fastbound_sync_error and row.modified > an_hour_ago:
+				continue  # the cancel's own delete job may still be on its way
+			frappe.enqueue(f"ffl_integrations.fastbound.tasks.{method}", queue="long",
+				**{arg: row.name}, fastbound_id=row.fastbound_id, **options)
 
 
 @frappe.task(queue="long", timeout=300)
@@ -370,7 +416,8 @@ def enqueue_delete_on_cancel(doc, method: str | None = None) -> None:
 	FastBound's UI. Amend flows stay safe: the cancel's DELETE is enqueued
 	before the amendment's push, and _delete_amended_predecessor remains as
 	belt-and-braces; if the record still survives, the push's adopt path
-	links the existing item rather than failing.
+	links the existing item and writes the amendment over it
+	(_settle_adopted_entry) rather than failing.
 
 	Stock is deliberately NOT auto-reversed — cancelling the A&D entry can
 	mean "full unwind" (also cancel the Material Receipt) or "amending the
@@ -513,7 +560,7 @@ def delete_acquisition_from_fastbound(
 		except FastBoundError as exc:
 			last_error = str(exc)
 			terminal = bool(getattr(exc, "terminal", False))
-			if not terminal and attempt < _retries:
+			if attempt < _retries and _worth_another_try(exc):
 				time.sleep(2 ** attempt)
 				continue
 			break
@@ -597,7 +644,10 @@ def push_disposition_to_fastbound(
 			fb_id = client.post_disposition(doc)
 			# No row lock across the HTTP call (a slow FastBound would hold it past the
 			# lock timeout). Instead re-read under lock: a cancel that landed while the
-			# push was in flight saw no id and enqueued no delete, so reverse it here.
+			# push was in flight saw no id and enqueued no delete, so reverse it here. Commit
+			# first: MariaDB refuses a locking read of a row changed since our snapshot (1020).
+			if _commit:
+				commit()
 			docstatus = frappe.db.get_value("FFL Disposition", disposition_name,
 				"docstatus", for_update=True)
 			frappe.db.set_value("FFL Disposition", disposition_name, {
@@ -617,9 +667,7 @@ def push_disposition_to_fastbound(
 		except FastBoundError as exc:
 			last_error = str(exc)
 			last_terminal = bool(getattr(exc, "terminal", False))
-			# Terminal failures (already disposed / can't auto-adopt) won't change
-			# on retry — fail fast; everything else backs off and retries.
-			if last_terminal or attempt >= _retries:
+			if attempt >= _retries or not _worth_another_try(exc):
 				break
 			time.sleep(2 ** attempt)
 
@@ -668,11 +716,26 @@ def delete_disposition_from_fastbound(
 		{"name": disposition_name, "docstatus": 2}, "fastbound_id", for_update=True)
 	if not current_id or current_id != fastbound_id:
 		return
+	# Submitted dispositions on the same entry: the gun's own replacement owns it, and one of
+	# another gun (FastBound books several guns on one entry) means only this gun may leave it.
+	sharing = {d.serial: d.name for d in frappe.get_all("FFL Disposition",
+		filters={"fastbound_id": fastbound_id, "docstatus": 1}, fields=["name", "serial"])}
+	replacement = sharing and sharing.get(
+		frappe.db.get_value("FFL Disposition", disposition_name, "serial"))
+	if replacement:
+		frappe.db.set_value("FFL Disposition", disposition_name,
+			{"fastbound_id": "", "fastbound_sync_error": ""}, update_modified=False)
+		frappe.get_doc("FFL Disposition", disposition_name).add_comment("Comment", _(
+			"Its FastBound entry now belongs to {0}. Nothing was deleted there.").format(replacement))
+		if _commit:
+			commit()
+		return
 	last_error: str | None = None
 	for attempt in range(max(1, _retries) + 1):
 		try:
 			client = FastBoundClient.from_settings()
-			client.delete_disposition(fastbound_id)
+			if not sharing:
+				client.delete_disposition(fastbound_id)
 			review = _ensure_undisposed(client, disposition_name, fastbound_id)
 			# The DELETE landed, so the id goes either way. A mismatch is a person's
 			# call, not a retry, and not a sync error: nothing clears one on a
@@ -692,7 +755,7 @@ def delete_disposition_from_fastbound(
 			return
 		except FastBoundError as exc:
 			last_error = str(exc)
-			if attempt < _retries:
+			if attempt < _retries and _worth_another_try(exc):
 				time.sleep(2 ** attempt)
 				continue
 			break

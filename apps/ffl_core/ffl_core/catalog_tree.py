@@ -19,24 +19,6 @@ from frappe.utils import cint
 DOCTYPE = "Catalog Category"
 ROOT_GROUP = "All Item Groups"
 
-# The mirror's job ids were ``osa_category_*`` before the rename. A job queued under the old id
-# when the new code deploys is still that job.
-# lazy: one release (until no queue can hold an osa_category_* job), then delete with its callers.
-LEGACY_JOB_PREFIX, JOB_PREFIX = "osa_category", "catalog_category"
-
-
-def legacy_job_queued(job_id: str) -> bool:
-	"""Is the same job queued or running under its pre-rename id? The enqueue paths treat it as
-	a duplicate, like ``deduplicate=True`` does for the new id."""
-	if not job_id.startswith(JOB_PREFIX):
-		return False
-	from frappe.utils.background_jobs import is_job_enqueued
-
-	try:
-		return is_job_enqueued(LEGACY_JOB_PREFIX + job_id[len(JOB_PREFIX):])
-	except Exception:                     # no queue to ask (redis down): enqueue as before
-		return False
-
 
 _NODE_FIELDS = ["name", "slug", "node_name", "parent_slug", "level", "position", "active",
 	"menu", "store_hint", "path", "item_group", "group_parent", "woo_term_retail"]
