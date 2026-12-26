@@ -36,7 +36,7 @@ Sales fan out across two document types, so the report reads both and counts eac
 
 Consolidated Sales Invoices are left out. They are the nightly roll-ups of POS Invoices the report already counted, so including them would double the day. Today's counter sales show at once, before the nightly close.
 
-The **Tax lines** view reads per-line tax from the invoice's tax detail. It adds an order-level shipping row, and an unclassified-charge row for any tax account that is not sales tax, excise tax or shipping. Excise tax has its own column and card in a store that collects it.
+The **Tax lines** view reads per-line tax from the invoice's tax detail. It adds an order-level shipping row, and an unclassified-charge row for any tax account that is not sales tax, excise tax, shipping or a GunBroker account. Excise tax has its own column and card in a store that collects it.
 
 ## Sales Report and the books
 

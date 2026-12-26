@@ -350,7 +350,7 @@ While **Enable sync** is off, nothing is pushed, reconciled or audited, and the 
 
 **Excise tax rate IDs.** A California store enters the ID of every web store tax rate that charges the firearm and ammunition excise, separated by commas. The web store's tax is then booked on two accounts, sales tax and excise.
 
-While it is blank, a web order taxed at two or more rates cannot be picked up and its invoice stays a draft. The System Managers get one task that names each rate and its ID. Once the field is filled in, the POS books those drafts by itself within a few hours.
+While it is blank in a store with an excise account, a web order taxed at two or more rates cannot be picked up and its invoice stays a draft. The System Managers get one task that names each rate and its ID. Once the field is filled in, the POS books those drafts by itself within a few hours.
 
 **Status tab.** **Last push**, **Items pushed**, **Last reconcile**, **Last order audit** and **Last error** are read-only. Last order audit is the daily check for web orders the POS missed. **Connect** holds the result of the **Connect** button.
 

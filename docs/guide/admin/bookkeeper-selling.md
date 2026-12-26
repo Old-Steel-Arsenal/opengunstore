@@ -229,7 +229,7 @@ The web order's **Refunds** table has, per refund: refund id, amount, reason, wh
 | Not in Woo, Rejected | A discount on the goods, and an alert is raised for each |
 
 - **Refunded before it shipped.** The refunded units are left off the invoice, so sales, stock and cost follow what the buyer kept. When the refund does not show what shipped, the invoice stays a draft with a task: change the draft to what the buyer got and leave it. The POS submits it.
-- **Refunded after the invoice.** The invoice is cancelled and amended to the net on its own date. When that is not possible, a task on the invoice says why.
+- **Refunded after the invoice.** The invoice is cancelled and amended to the net on its own date. When that is not possible, a task on the invoice says so and the Error Log says why.
 - **Deleted on WooCommerce.** With **Manual Refund** ticked, no money went back, so the row is removed. Otherwise it still counts and a manager is asked to check the card processor.
 
 ## GunBroker payments and invoices

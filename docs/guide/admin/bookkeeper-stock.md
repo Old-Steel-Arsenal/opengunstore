@@ -147,7 +147,7 @@ It is all or nothing: a document that cannot be cancelled or deleted stops it, t
 
 | Event | Stock effect |
 |---|---|
-| **Import Bound Book** | Each FastBound item becomes an Item, an FFL Acquisition and a Material Receipt. Matched by FastBound id, so a rerun skips imported items |
+| **Import Bound Book** | Each FastBound item becomes an Item, an FFL Acquisition and a Material Receipt. Matched by FastBound id, so a rerun updates an imported gun and books no stock for it again |
 | **Sync Bound Book** | A Material Issue removes the guns FastBound shows as disposed, only those shown in the preview |
 | `disposition.committed` for a gun disposed in FastBound with no POS sale | A Material Issue takes the gun out of stock, unless it is on an open order or part of a 4473; then an alert is raised and the gun is held |
 

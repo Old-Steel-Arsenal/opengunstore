@@ -134,8 +134,8 @@ Read the reason, correct the firearm details or the supplier's FFL, and receive 
 
 Three errors need more than a fix and a retry:
 
-- "Already disposed" in FastBound: do not push again. If FastBound already holds this same transfer, [link the record](#link-a-record-to-its-fastbound-entry). If that entry is wrong, void it in FastBound, then retry.
-- "Was not found in FastBound": its acquisition never landed. Fix the acquisition first, then retry the disposition.
+- "is already disposed in FastBound": do not push again. If FastBound already holds this same transfer, [link the record](#link-a-record-to-its-fastbound-entry). If that entry is wrong, void it in FastBound, then retry.
+- "was not found in FastBound": its acquisition never landed. Fix the acquisition first, then retry the disposition.
 - Details wrong on the record itself: cancel and amend it. Submit the amendment at once, and FastBound's entry is corrected with it. A private seller's name and address are the exception: correct those on the contact in FastBound.
 
 If the record should never have been in the bound book at all, do not push it again. Mark it, as below.
@@ -215,7 +215,7 @@ It previews first. With nothing to do: "No firearm to remove from stock." Otherw
 | `... serial '<n>' was not found in FastBound. Check that its acquisition was sent.` | The gun was never acquired in the bound book. | Fix the acquisition first, then retry the disposition. |
 | `... is already disposed in FastBound ...` | The bound book already records this gun leaving. | [Link the record](#link-a-record-to-its-fastbound-entry), or void the FastBound entry and retry. |
 | `FastBound rejected this firearm, so nothing was received` | A receive was refused and rolled back. | Fix what the message names and receive again. Guns listed as already entered are linked on the next receive. |
-| A cancelled acquisition's **FastBound Sync Error** reads `DELETE failed: still in the book`, and a bell notice says its gun is still in FastBound | Cancelling does not take a committed entry out of FastBound. | Amending the record or receiving the gun again takes the entry over. Otherwise delete the item in FastBound; the next daily check clears the error. |
+| A cancelled acquisition's **FastBound Sync Error** reads `DELETE failed: serial … is still in FastBound …`, and a bell notice says its gun is still in FastBound | Cancelling does not take a committed entry out of FastBound. | Amending the record or receiving the gun again takes the entry over. Otherwise delete the item in FastBound; the next daily check clears the error. |
 | **FastBound Sync Error** begins `[NOT A&D]` | A manager marked it as not in the bound book. | Nothing, unless it does belong. Then clear the mark. |
 | `Say why this record is not in the bound book.` | The mark was asked for without a reason. | Give the reason. |
 | `… is not a submitted record missing from the bound book, so there is nothing to mark.` | The record is a draft, cancelled, or already in FastBound. | Nothing to mark. |

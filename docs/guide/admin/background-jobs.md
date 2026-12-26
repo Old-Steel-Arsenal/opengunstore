@@ -59,7 +59,7 @@ Close-out, daily. A membership that does not renew turns Cancelled or Expired af
 
 **Card charge check, daily.** The system reads the last week's captured card charges back from Payroc. A charge voided or refunded on the terminal's own menu or in the Payroc portal never reaches the POS, so the invoice still says paid.
 
-Each one found gets a comment on its invoice, and the managers get one email titled "Payroc: _N_ card charges voided or reversed outside the POS". The job never re-books money. See [Card voids and refunds](../manager/card-refunds.md).
+Each one found gets a comment on its invoice, and the alert recipients get one email titled "Payroc: _N_ card charges voided or reversed outside the POS". The job never re-books money. See [Card voids and refunds](../manager/card-refunds.md).
 
 **Unfinished card charges, every ten minutes.** A payment link paid after the customer closed the page, or a counter order's charge whose window was closed, is read from the processor and recorded.
 
@@ -172,6 +172,6 @@ Two close on their own: a stuck invoice's task once the invoice posts, and an ab
 | A NICS verdict: Proceed, Delayed, Denied, a Delayed check clearing, a 4473 voided after its Proceed | Sales User, Sales Manager, System Manager |
 | A new web or GunBroker order | Sales User, Sales Manager, Stock Manager, System Manager |
 | A distributor shipped a stocking or ship-to-store order | Same counter roles |
-| FastBound refused a record for good, or holds different details for a gun | Stock Manager, Sales Manager, System Manager |
+| FastBound refused a record for good, or holds different details for a gun | **Alert Assignees**, or Stock Manager, Sales Manager, System Manager when that is empty |
 
 The Administrator account never gets bells. Check all three places as part of [Daily checks](../compliance/daily-checks.md).

@@ -73,7 +73,7 @@ The POS sends a calculated figure, not a raw warehouse count.
 
 - **Non-firearm**: everything in the bins, less stock held in customer custody, less units sold on a web or counter order that has not shipped.
 - **Uniform-priced firearm**: Active guns that no web order holds, less any pending web order that owes a unit without naming a gun.
-- **Per-gun firearm**: 1 when the gun is Active and free. 0 when a web order, another channel or an open counter sale holds it, it is no longer Active, or it is archived as sold.
+- **Per-gun firearm**: 1 when the gun is Active and free. 0 when a web order, another channel or an open counter sale holds it, it is out on consignment, it is no longer Active, or it is archived as sold.
 
 Submitting or cancelling a counter invoice, a stock movement, or a change to a watched field queues an update. Many changes at once go to the store in one request. A gun a marketplace sold is set to draft as well as stock 0, because it might come back.
 
@@ -89,7 +89,7 @@ Every two hours a job checks whether the store is due a reconcile, and if so rep
 
 1. Item-level products: stock, regular price, and the sale price with its dates. A product with no price, or whose Item is disabled, is drafted.
 2. Per-gun products on Active guns: the stock figure, 1 or 0.
-3. Listed guns that are no longer Active, held by another channel, or held as a customer transfer. These come down, and a sold gun gets its sold page. This step also runs every 15 minutes, even with **Reconcile frequency** on Disabled.
+3. Listed guns that are no longer Active, held by another channel, out on consignment, or held as a customer transfer. These come down, and a sold gun gets its sold page. This step also runs every 15 minutes, even with **Reconcile frequency** on Disabled.
 
 Every push this job makes is limited to the POS-owned fields, so it never overwrites content curated in WordPress.
 

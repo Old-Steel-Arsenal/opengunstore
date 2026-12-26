@@ -128,13 +128,13 @@ This tab sets how another dealer's license is checked against the ATF eZ Check s
 |---|---|
 | ATF Form Scraper | Queries the ATF eZ Check form directly |
 | Data Service | Uses the connection on [Data Service Settings](integrations.md#data-service-settings). The store and the web site share one cache and one request budget, and the answer includes a structured address. **Search ATF** then asks the service's national listing first and adds matching local records; a national row is saved only when picked |
-| Manual Only | No live verification. Every live lookup answers `EZ Check provider unavailable: Manual Only mode: live verification is off.` |
+| Manual Only | No live verification. A lookup with no stored record answers `EZ Check provider unavailable: Manual Only mode: live verification is off.` |
 
 How stored results are used:
 
 - A stored record is reused only when it was verified live and is inside **Reuse Results For (minutes)**.
 - **Verify FFL** and **Lookup by FFL #** always make a live call, and refresh the stored record.
-- When the provider is down or the hourly limit is hit, a stored record still fills in the name and address, but the customer or supplier is marked `Failed`. Click **Verify FFL** again once the ATF answers. A number with no stored record gives an error.
+- When the provider is down or the hourly limit is hit, **Verify FFL** on a customer or supplier marks it `Failed` and leaves its license details as they were. Click it again once the ATF answers. **Lookup by FFL #** answers from the stored record, or gives an error when there is none.
 
 | You see | Fix |
 |---|---|
