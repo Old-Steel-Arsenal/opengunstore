@@ -23,7 +23,7 @@ Before a sale, a payment, a stock or bound-book entry, a listing or a deletion, 
 
 Several changes can come as one list. Read every line: one yes runs them all in order, and an error stops the rest.
 
-Small entries go through without a form, such as a scan in a stocktake count, moving a gun between storage locations, a note, a gun's listing title or, for an administrator, a setting. Check those on screen.
+Some edits go through without a form: a field on a record, such as a price or a phone number, a scan in a stocktake count, moving a gun between storage locations, a note, or, for an administrator, a setting. Ask it to tell you first, and check them on screen.
 
 Never tell it to skip the confirmation. If it did something you did not expect, stop and tell your manager; the **Connector Audit Log** shows exactly what it did.
 
