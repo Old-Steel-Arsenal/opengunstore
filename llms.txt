@@ -26,12 +26,16 @@ Notes for assistants: the self-hosting guide is the source of truth for commands
 
 - [Backups, restore and upgrades](https://github.com/Old-Steel-Arsenal/opengunstore/blob/main/docs/self-hosting.md#backups-and-restore): machine snapshots, the 6-hourly database backup, restoring one database
 - [Extensions runbook](https://github.com/Old-Steel-Arsenal/opengunstore/blob/main/docs/extensions-runbook.md): replay, the extension agent, manual install, upgrade rollback
+- [Release downtime](https://github.com/Old-Steel-Arsenal/opengunstore/blob/main/docs/zero-downtime-deploys.md): what an upgrade does to a running store, step by step
+- [The MCP server](https://github.com/Old-Steel-Arsenal/opengunstore/blob/main/docs/ai/mcp.md): connecting an assistant to a running store, its tools and its limits
+- [Working as an AI agent](https://github.com/Old-Steel-Arsenal/opengunstore/blob/main/docs/ai/operating.md): how an assistant works on a live store
 - [RSR after-sale procedure](https://github.com/Old-Steel-Arsenal/opengunstore/blob/main/docs/rsr-fds-after-sale-sop.md): denied 4473, refused transfer and returns for drop-shipped guns
 - [Pinned versions](https://github.com/Old-Steel-Arsenal/opengunstore/blob/main/docs/versions.md): the Frappe, ERPNext and runtime versions in use
 
 ## Develop
 
 - [README](https://github.com/Old-Steel-Arsenal/opengunstore/blob/main/README.md): what the project is, the local development quick start, architecture
+- [Set up a dev environment](https://github.com/Old-Steel-Arsenal/opengunstore/blob/main/docs/developers/dev-environment.md): the containers, the bench and the targets used every day
 - [Contributing](https://github.com/Old-Steel-Arsenal/opengunstore/blob/main/CONTRIBUTING.md): branches, CI, release preparation
 - [Testing](https://github.com/Old-Steel-Arsenal/opengunstore/blob/main/docs/testing.md): how make test works and the traps that make it lie
 - [API reference](https://github.com/Old-Steel-Arsenal/opengunstore/blob/main/docs/api/README.md): every whitelisted endpoint, generated from source (make api-docs)

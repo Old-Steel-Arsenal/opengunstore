@@ -2,7 +2,7 @@
 
 > Source: `https://cloud.fastbound.com/swagger/index.html`
 > Spec snapshots fetched into this directory (git-ignored, not committed):
-> - `v1-account.json` — main API (95 endpoints)
+> - `v1-account.json` — main API (96 endpoints)
 > - `v1-partner.json` — account creation + transfer between FastBound accounts (2 endpoints)
 > - `v1-webhookmodels.json` — webhook event payload schemas
 
@@ -19,7 +19,7 @@ Every Account-API call carries:
 | Where | Name | Required | Purpose |
 |---|---|---|---|
 | Path | `accountNum` | yes | FastBound account number |
-| Header | `X-AuditUser` | yes | Who-changed-what audit (the POS sends the Audit user from FastBound Settings) |
+| Header | `X-AuditUser` | yes, on POST / PUT / DELETE | Who-changed-what audit (the POS sends the Audit user from FastBound Settings on every call) |
 | Header | `x-api-version` | optional | API version pin (the client always sends `1.0`) |
 | Auth | `Authorization: Basic ...` | yes | API key as username, empty password |
 
@@ -29,16 +29,17 @@ Base URL: `https://cloud.fastbound.com/{accountNum}/api/...`
 
 | Tag | Endpoints | Our use |
 |---|---|---|
-| **DispositionsV1** | 27 | Sale to individual / FFL transfer / Theft-Loss / Destroyed |
+| **DispositionsV1** | 27 | FFL transfer / return / destruction. Never a sale to an individual (4473) and never theft or loss |
 | **AcquisitionsV1** | 18 | Trade-in / new stock receipt / dealer transfer in |
-| **ContactsV1** | 13 | Customer & receiving FFL records |
-| **ItemsV1** | 11 | Firearm Item lookup (≈ ERPNext Item with serial) |
-| SmartListsV1 | 14 | Saved searches (probably skip for v1) |
-| WebhooksV1 | 5 | Event subscriptions (NICS callback pathway) |
+| **ContactsV1** | 13 | Find an existing customer or FFL contact; a new one is created inside the acquisition or disposition |
+| **ItemsV1** | 11 | Firearm lookup (one FastBound item = one Serial No), corrections, undispose |
+| SmartListsV1 | 14 | The `AcquireType` and `DisposeType` values (section 6, Cached lists) |
+| WebhooksV1 | 5 | Not called: the webhook is registered by hand in FastBound (section 6) |
 | Form4473sV1 | 1 | Download printed 4473 PDF (only) |
-| MultipleSaleReportsV1 | 1 | 3310.4 multi-handgun report |
-| InventoryV1 | 1 | Inventory query |
-| AccountV1 / AttachmentsV1 / DownloadsV1 / UsersV1 | 1 each | Admin |
+| MultipleSaleReportsV1 | 1 | Not called (3310.4 multi-handgun report) |
+| InventoryV1 | 2 | Not called (bulk location check) |
+| AccountV1 | 1 | Test Connection |
+| AttachmentsV1 / DownloadsV1 / UsersV1 | 1 each | Not called |
 
 **Note**: Form4473s exposes only `Download`. Filling out a 4473 happens **inside FastBound's hosted UI**, not via API. The POS holds the order in Draft and sends the cashier to FastBound's Form4473s page; FastBound fires `form4473.completed` when the form is done, and the webhook handler matches the disposition's items back to the invoice by serial (`fastbound/pos_4473.py`).
 
@@ -46,27 +47,36 @@ Base URL: `https://cloud.fastbound.com/{accountNum}/api/...`
 
 Event categories observed:
 
-- **Acquisition**: Created, Committed, Edited, Deleted, Transfer, ItemsAdded, ItemsRemoved
-- **Disposition**: Created, Committed, Edited, Deleted, ItemsAdded, ItemsRemoved
+- **Acquisition**: Created, Committed, Deleted, Transfer
+- **Disposition**: Committed, Edited, Deleted, ItemsAdded, ItemsEdited, ItemsRemoved
+- **Form4473**: Completed
 - **Contact**: Created, Edited, Deleted
+- **Item**: Imported, Edited, Deleted, Undeleted, Undisposed
+- **Inventory**: LocationMoved, LocationVerified, NotFound
+- **MultipleSaleReport**: Transmitted
 
-Subscribe via `POST /{accountNum}/api/Webhooks`; available event types via `GET /Webhooks/Events`.
+FastBound's API can create a subscription (`POST /{accountNum}/api/Webhooks`; event types via `GET /Webhooks/Events`). The POS does not call it: register the webhook by hand, as section 6 says.
 
-The POS subscribes to `form4473.completed` and `disposition.committed` (section 6): a committed 4473 plus NICS Proceed lets the POS mark the related Sales Invoice as compliance-cleared and unblock its submission.
+The POS handles two events and logs any other one it receives:
+
+- `form4473.completed` writes the 4473 and the NICS result on the draft POS Invoice that holds the gun's serial. On a NICS Proceed it also books the disposition of each gun, and the invoice can then be submitted.
+- `disposition.committed` sets NICS to Proceed on that invoice, which is how a delayed check clears. It also takes a gun that was disposed directly in FastBound, without a 4473, out of stock.
 
 ## 4. CreateDisposition Command — top-level fields
 
+The POS does not send this command. It posts `Dispositions/CreateAndCommit`, which takes most of the same fields plus the contact and the items in one call. The POS fills only the fields marked "Sent".
+
 | Field | Type | Notes |
 |---|---|---|
-| `externalId` | string | **Use ERPNext SI/SO name** for round-trip mapping |
-| `date` | date-time | Transaction date |
-| `type` | string | **required**; e.g. Sale / FFL Transfer / Theft / Loss / Destroyed |
-| `note` | string | Free text |
+| `externalId` | string | Sent: the FFL Disposition's name |
+| `date` | date-time | Sent: the disposition date |
+| `type` | string | **required** here. Sent for a transfer or return: the FFL Disposition's type (Dealer Transfer, FFL Transfer, Return). A destruction sends `requestType: Destroyed` instead |
+| `note` | string | Sent: the disposition's notes, when it has any |
 | `ttsn` | string | Transaction Tracking Serial Number |
 | `generateTTSN` | boolean | Server-generated TTSN |
 | `otsn` | string | Original TTSN (corrections) |
 | `purchaseOrderNumber` | string | |
-| `invoiceNumber` | string | **Map to ERPNext SI name** |
+| `invoiceNumber` | string | |
 | `shipmentTrackingNumber` | string | UPS / FedEx |
 | `isManufacturingDisposition` | boolean | NA for retail/dealer |
 
@@ -75,12 +85,12 @@ Items, contact, 4473 link arrive via secondary endpoints (`AttachContact`, `Item
 ## 5. How the integration is wired
 
 1. **Settings doctype** `FastBound Settings` (in `ffl_integrations`): account number, API key (encrypted), base URL, audit user, webhook secret, look-up-FFL switch, request timeout (section 6 explains the fields).
-2. **Client** `ffl_integrations.fastbound.client.FastBoundClient`: a thin REST wrapper that reads the settings, paginates on the consumer's side and retries 429/5xx with exponential back-off.
-3. **Webhook receiver** `ffl_integrations.fastbound.webhook.fastbound_event`: verifies FastBound's `X-FastBound-Signature` header (`t=<ts>,v1=<hex>`, HMAC-SHA256 over `<ts>.<raw body>`) with the webhook secret. It answers 401 when the signature is missing, malformed or wrong (and, with the same response, when the integration is switched off on the site) and 200 otherwise, so FastBound does not retry or disable the webhook over a handler error; handler errors are logged, not returned.
+2. **Client** `ffl_integrations.fastbound.client.FastBoundClient`: a thin REST wrapper that reads the settings, paginates on the consumer's side and retries 429/5xx with exponential back-off (GET, PUT and DELETE; a POST is not repeated).
+3. **Webhook receiver** `ffl_integrations.fastbound.webhook.fastbound_event`: verifies FastBound's `X-FastBound-Signature` header (`t=<ts>,v1=<hex>`, HMAC-SHA256 over `<ts>.<raw body>`) with the webhook secret. It answers 401 when the signature is missing, malformed or wrong (and, with the same response, when no webhook secret is saved or the integration is switched off on the site) and 200 otherwise, so FastBound does not retry or disable the webhook over a handler error; handler errors are logged, not returned.
 4. **Outbound pushes**, wired in `hooks.py`:
-   - `FFL Acquisition` submit enqueues an Acquisition push, cancel enqueues the delete; `FFL Disposition` submit and cancel push or cancel non-4473 dispositions (transfers, destruction). Receive Goods pushes its acquisitions synchronously inside the receive transaction, so a firearm is in FastBound and in the POS or in neither.
+   - `FFL Acquisition` submit enqueues an Acquisition push, cancel enqueues the delete; `FFL Disposition` submit and cancel push or cancel non-4473 dispositions (transfers, returns, destruction). FastBound does not take a committed acquisition out of the book on that delete: the record keeps a `DELETE failed` sync error until a person deletes the item in FastBound (an amendment or a new receipt of the same gun takes the entry over instead). Receive Goods pushes its acquisitions synchronously inside the receive transaction. If FastBound rejects one, the whole receive is rolled back. Guns of that receipt that FastBound had already accepted stay in its book, and receiving again links them.
    - Retail 4473 dispositions are never created through the API (POST `/Form4473s` is 405): the cashier completes the 4473 in FastBound and the webhook ties it back.
-5. **Reconciliation**: scheduled jobs retry failed pushes and deletes and alert on items stuck in FastBound; a per-gun diff (`fastbound/reconcile.py`) compares a Serial No's identity fields with the FastBound item and applies the operator's per-field choice; the bound-book sync previews, then removes on confirmation, guns that FastBound shows as disposed but that are still in stock here (guns held at a consignment dealer are left alone).
+5. **Reconciliation**: daily jobs retry failed pushes and deletes and email a list of the records still unsynced (an error marked `[TERMINAL]` is not retried and needs a person); a per-gun diff (`fastbound/reconcile.py`) compares a Serial No's identity fields with the FastBound item and applies the operator's per-field choice; the bound-book sync previews, then removes on confirmation, guns that FastBound shows as disposed but that are still in stock here (guns held at a consignment dealer are left alone).
 
 ## 6. Settings page: what the one-line descriptions leave out
 
@@ -110,10 +120,11 @@ have any lives here.
   in FastBound → Settings → Webhooks, subscribed to `form4473.completed` and
   `disposition.committed`; the shared HMAC secret from that screen verifies the
   inbound POSTs.
-- **Look up FFL on push** — FFL Dealer acquisitions send `lookupFFL=true` so
+- **Look up FFL on push** — FFL Dealer acquisitions, and transfers to a dealer
+  FastBound has no contact for (except Type 03), send `lookupFFL=true` so
   FastBound populates the contact from its own FFL database. Switch it off only
   on a test account whose FFL numbers that lookup does not know; FastBound then
   accepts the FFL string as-is.
 - **Cached lists** — the AcquireType / DisposeType values (presets + custom)
-  behind the Acquisition Type and Disposition Type dropdowns. Sync FastBound
-  Lists refreshes them; the scheduler also does.
+  behind the Acquisition Type and Disposition Type dropdowns. **FastBound ›
+  Sync FastBound Lists** refreshes them; a daily job also does.
