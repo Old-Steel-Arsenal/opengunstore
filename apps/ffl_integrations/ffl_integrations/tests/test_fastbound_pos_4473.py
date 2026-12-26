@@ -1744,15 +1744,18 @@ class FBMultiGunCoverage(SettingsSandbox, FrappeTestCase):
 			["name", "pos_invoice", "nics_status", "source", "serials", "pdf_status",
 				"fastbound_disposition_id", "pdf_url"], as_dict=True)
 
-	def _complete_4473(self, disp_id: str, form_id: str, ser_a: str, ser_b: str, response: int):
-		client, _ = _items_client([
-			{"items": [
-				{"id": f"FBIT-{ser_a}", "serial": ser_a, "dispositionId": disp_id},
-				{"id": f"FBIT-{ser_b}", "serial": ser_b, "dispositionId": disp_id},
-			]},
-			{"items": []},
-		])
-		with patch.object(fb_webhook.FastBoundClient, "from_settings_fast", return_value=client), \
+	def _bound_book_with(self, disp_id: str, *serials: str, disposed: bool = False):
+		"""FastBound answering every item lookup with these guns on the disposition."""
+		return patch.object(fb_webhook.FastBoundClient, "from_settings_fast",
+			side_effect=lambda **_kw: _items_client([
+				{"items": [{"id": f"FBIT-{s}", "serial": s, "dispositionId": disp_id, "disposed": disposed}
+					for s in serials]},
+				{"items": []},
+			])[0])
+
+	def _complete_4473(self, disp_id: str, form_id: str, ser_a: str, ser_b: str, response: int,
+			disposed: bool = False):
+		with self._bound_book_with(disp_id, ser_a, ser_b, disposed=disposed), \
 				patch("frappe.enqueue") as enqueue:
 			fb_webhook._handle_form4473_completed({
 				"id": form_id,
@@ -1940,6 +1943,47 @@ class FBMultiGunCoverage(SettingsSandbox, FrappeTestCase):
 				self._complete_4473(disp_id, f"FORM-{tag}-2", *serials, 2)
 				self.assertEqual(self._booked(inv), sorted(serials))
 				self.assertTrue(self._may_submit(inv))
+
+	def _commit_4473(self, disp_id: str, *serials: str) -> None:
+		with self._bound_book_with(disp_id, *serials, disposed=True), patch("frappe.enqueue"):
+			fb_webhook._handle_disposition_committed({"dispositionId": disp_id, "is4473": True,
+				"items": [{"id": f"FBIT-{s}", "serial": s} for s in serials]})
+
+	def _mismatch_alarms(self, inv: str) -> int:
+		return frappe.db.count("Comment",
+			{"reference_name": inv, "content": ("like", "%NO matching completed%")})
+
+	def test_a_4473_with_no_fbi_answer_books_the_sale_when_it_is_committed(self):
+		"""Delayed, and no answer after 3 business days (10 days under 21): the transfer
+		is legal, and FastBound's commit is the word that it happened."""
+		for response in (10, 12):
+			with self.subTest(response):
+				inv, disp_id, serials = self._two_gun_order(f"NOANS{response}")
+				self._complete_4473(disp_id, f"FORM-NOANS{response}", *serials, response)
+				self.assertEqual(self._booked(inv), [])  # nothing left the shop yet
+				self.assertFalse(self._may_submit(inv))
+				self._commit_4473(disp_id, *serials)
+				self.assertEqual(self._booked(inv), sorted(serials))
+				self.assertTrue(self._may_submit(inv))
+				self.assertEqual(self._mismatch_alarms(inv), 0)
+
+	def test_the_commit_of_a_no_answer_4473_may_arrive_before_its_form(self):
+		inv, disp_id, serials = self._two_gun_order("NOANSX")
+		self._commit_4473(disp_id, *serials)
+		self._complete_4473(disp_id, "FORM-NOANSX", *serials, 10, disposed=True)
+		self.assertEqual(frappe.db.get_value("POS Invoice", inv, "nics_status"), "Proceed")
+		self.assertEqual(self._log_for("FORM-NOANSX").nics_status, "Proceed")
+		self.assertEqual(self._booked(inv), sorted(serials))
+		self.assertTrue(self._may_submit(inv))
+
+	def test_a_commit_never_books_a_denied_or_voided_4473(self):
+		for response in (3, 4):
+			with self.subTest(response):
+				inv, disp_id, serials = self._two_gun_order(f"NOBOOK{response}")
+				self._complete_4473(disp_id, f"FORM-NOBOOK{response}", *serials, response, disposed=True)
+				self._commit_4473(disp_id, *serials)
+				self.assertEqual(self._booked(inv), [])
+				self.assertFalse(self._may_submit(inv))
 
 	def test_a_failed_log_write_never_costs_the_sale(self):
 		ser_a, ser_b = "MG-LOGF-A", "MG-LOGF-B"

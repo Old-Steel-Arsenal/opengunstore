@@ -665,6 +665,9 @@ _4473_RESPONSE_TO_NICS = {
 	1: "Delayed", 10: "Delayed", 12: "Delayed",
 }
 _4473_PROCEED_RESPONSES = frozenset({2, 5, 6, 7, 11})
+# Delayed, and the FBI never answered within 3 business days (12: 10 days, buyer under
+# 21). The dealer may transfer, so these stay Delayed until FastBound commits the 4473.
+_4473_NO_ANSWER_RESPONSES = frozenset({10, 12})
 
 
 def _nics_from_4473_event(data: dict) -> tuple[str, bool]:
@@ -687,6 +690,12 @@ def _nics_from_4473_event(data: dict) -> tuple[str, bool]:
 	if text in ("proceed", "nfaexempt", "permitexempt", "delayedproceed", "deniedproceedoverturned"):
 		return "Proceed", True
 	return "Delayed", False  # unknown / missing → fail safe
+
+
+def _4473_is_committed(disposition_id: str) -> bool:
+	"""True when FastBound's bound book shows the guns on this 4473 as disposed under it."""
+	items = _fetch_4473_disposition_items(disposition_id)
+	return bool(items) and all(FastBoundClient._item_is_disposed(_item_node(it)) for it in items)
 
 
 def _handle_form4473_completed(data: dict) -> None:
@@ -727,6 +736,9 @@ def _handle_form4473_completed(data: dict) -> None:
 	serials = _authoritative_4473_serials(disposition_id, data)
 	matches = _find_draft_invoices_for_serials(serials) if serials else {}
 	nics_status, is_proceed = _nics_from_4473_event(data)
+	if data.get("response") in _4473_NO_ANSWER_RESPONSES and _4473_is_committed(disposition_id):
+		# disposition.committed came first and found no order to clear.
+		nics_status, is_proceed = "Proceed", True
 	# The durable 4473 record, written before anything can bail out: a 4473 whose
 	# guns resolve to no Serial No here, that matched no draft (done straight in
 	# FastBound), or whose draft is later deleted / redone still has to be on file
@@ -894,11 +906,19 @@ def _handle_disposition_committed(data: dict) -> None:
 
 	# Resolve the backstop's gun list BEFORE the writes below, same as
 	# _handle_form4473_completed: this is a network call, and everything after this
-	# point holds row locks until commit. `rows` is a read, so the retail gate can be
-	# evaluated here without touching anything.
+	# point holds row locks until commit. `rows` and `names` are reads, so the retail gate
+	# can be evaluated here without touching anything.
 	retail_committed = any(r.disposition_type in ("Retail Sale", "Sale") for r in rows)
+	names = frappe.get_all(
+		"POS Invoice",
+		filters={"fastbound_disposition_id": disposition_id},
+		pluck="name",
+	)
+	# A Delayed 4473 booked nothing when it was completed, and this commit is what
+	# clears it. Never a Denied or voided one: the loop below overwrites those too.
+	was_delayed = any(frappe.db.get_value("POS Invoice", name, "nics_status") == "Delayed" for name in names)
 	coverage_serials: list[str] = []
-	if retail_committed:
+	if retail_committed or was_delayed:
 		coverage_serials = _authoritative_4473_serials(disposition_id, data)
 
 	for row in rows:
@@ -907,11 +927,6 @@ def _handle_disposition_committed(data: dict) -> None:
 			updates["nics_status"] = "Proceed"
 		frappe.db.set_value("FFL Disposition", row.name, updates, update_modified=False)
 
-	names = frappe.get_all(
-		"POS Invoice",
-		filters={"fastbound_disposition_id": disposition_id},
-		pluck="name",
-	)
 	for name in names:
 		prev_nics = frappe.db.get_value("POS Invoice", name, "nics_status")
 		frappe.db.set_value("POS Invoice", name, {
@@ -934,8 +949,9 @@ def _handle_disposition_committed(data: dict) -> None:
 			"nics_status", "Proceed", update_modified=False)
 
 	# Backstop — RETAIL 4473 sales only: cover any firearm on this committed
-	# disposition that a partial form4473.completed missed. Gated on an existing
-	# Retail Sale row for this fastbound_id so that none of the OTHER disposition
+	# disposition that a partial form4473.completed missed, or that a Delayed one left
+	# for this commit. Gated on an existing Retail Sale row for this fastbound_id, or an
+	# order waiting on its Delayed 4473, so that none of the OTHER disposition
 	# types — FFL Transfer, Return, Scrap, Gunsmithing, Dealer Transfer, NFA (the
 	# full set, see the FFL Disposition doctype's select options) — can spuriously
 	# create a Retail Sale record, which would satisfy the 4473 gate for a re-listed
