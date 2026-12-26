@@ -552,11 +552,15 @@ class TestSsLanes(_SsBase):
 		gone = _offer(sku(12))
 		self.assertEqual((gone["discontinued"], gone["status_flag"], gone["qty"]),
 			(1, "Discontinued", 0))
+		_age_all(7 * 24)
 		self.transport.files["DailyItemUpdate"] = daily_items(range(1, 7))
-		self.assertIsNone(sync.run_lane(TCODE, "snapshot", force=True))
+		self.assertIsNone(sync.run_lane(TCODE, "snapshot"))
 		self.assertEqual(_runs()[-1], (TCODE + "_snapshot", "failed", "ValueError"))
 		for n in range(7, 12):
 			self.assertEqual(_offer(sku(n))["discontinued"], 0, n)
+		self.assertEqual(sync.run_lane(TCODE, "snapshot", force=True)["disappeared"], 5)
+		for n in range(7, 12):
+			self.assertEqual((_offer(sku(n))["discontinued"], _offer(sku(n))["qty"]), (1, 0), n)
 
 	def test_a_refused_snapshot_is_not_downloaded_again_on_every_tick(self):
 		sync.run_house(TCODE)

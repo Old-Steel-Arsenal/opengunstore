@@ -58,7 +58,8 @@ class FeedAuthError(FeedUnavailable):
 @dataclass(frozen=True)
 class Tick:
 	now: datetime | None = None   # None: stamp the run's own start (UTC, naive)
-	# A forced run from bench: every gate open AND an overridable guard (the restrictions shrink guard) overridden
+	# A forced run from bench: every gate open AND an overridable guard (the restrictions
+	# shrink guard, the bar on vanished rows) overridden
 	force: bool = False
 	# Sync now (the distributor hub): every gate open; no guard is touched
 	skip_schedule: bool = False

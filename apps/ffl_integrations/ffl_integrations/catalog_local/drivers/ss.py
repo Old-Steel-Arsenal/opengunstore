@@ -12,7 +12,8 @@ tick enqueues them in this order on the one catalog worker):
   snapshot       heavy  weekly full DailyItemUpdate rebuild. Sports South has no
                         deletion feed, so a row missing from the snapshot is
                         discontinued; refused when more than 2% of the live rows
-                        vanish, and then tried again after 6 hours. Runs when due or
+                        vanish (a forced run retires them all the same), and then
+                        tried again after 6 hours. Runs when due or
                         forced from bench, never on Sync now.
   catalog               daily DailyItemUpdate delta on its own daily cadence, with a
                         one-day overlap from the newer of the last delta and the last
@@ -309,10 +310,11 @@ class SsDriver(sync.Driver):
 			AND NOT discontinued AND NOT {store.deleted_sql()}""", (self.code,)))
 		missing = sorted(live - present)
 		if missing:
-			if len(missing) > len(live) * DISAPPEARED_FRACTION:
+			if len(missing) > len(live) * DISAPPEARED_FRACTION and not run.tick.force:
 				raise ValueError(f"disappeared diff too large: {len(missing)} of {len(live)} live "
 					f"rows vanished from the snapshot (more than {DISAPPEARED_FRACTION:.0%}) - "
-					"refusing to flag")
+					"not retiring them; a forced run applies the diff: "
+					f"sync.run_lane({self.code!r}, 'snapshot', force=True)")
 			d = store.apply_deleted(missing, distributor=self.code, status_flag="Discontinued")
 			if d.get("lock_skipped"):
 				raise RuntimeError("write lock busy while flagging vanished rows - the next snapshot retries")
