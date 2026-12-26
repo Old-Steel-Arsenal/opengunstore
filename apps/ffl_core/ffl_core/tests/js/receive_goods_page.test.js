@@ -1,0 +1,134 @@
+'use strict';
+// The Receive Goods page as the clerk drives it: its real class, with the server answering when the test says so.
+const test = require('node:test');
+const assert = require('node:assert');
+const { openPage, tick } = require('./desk_page_harness.js');
+
+const RECEIVE = /create_receive$/;
+const ammo = (code) => ({ item_code: code, item_name: code, is_firearm: 0, has_serial_no: 0, last_rate: 2 });
+const gun = (code) => ({ item_code: code, item_name: code, is_firearm: 1, has_serial_no: 1, last_rate: 500,
+	manufacturer: 'Glock', model_name: '19', firearm_type: 'Pistol', caliber: '9mm' });
+
+async function open(opts = {}) {
+	const page = await openPage('receive_goods', 'ReceiveGoodsApp', { ...opts, auto: {
+		'ffl_integrations.distributor.receive_bridge.list_incoming': () => ({ groups: [] }), ...(opts.auto || {}) } });
+	const { app, desk } = page;
+	app.fields.supplier.set_value('RSR');
+	app.fields.source.set_value('Distributor');
+	await tick();
+	return Object.assign(page, {
+		// Scan an item and fill its card in, without adding it.
+		async card(item, serial) {
+			app._showPending(item);
+			if (serial) await app.pending.serialsCtrl.set_value(serial);
+			await tick();
+		},
+		async add(item, serial) {
+			await page.card(item, serial);
+			await app._addPending();
+			await tick();
+		},
+		onReceipt: () => app.lines.map((l) => l.item_code),
+		sent: (call) => JSON.parse(call.args.payload).items.map((i) => i.item_code),
+		said: () => desk.messages.join('\n'),
+	});
+}
+
+test('a receive under way is sent once: a gun added meanwhile does not turn Submit back on, and stays for the next', async () => {
+	const p = await open();
+	await p.add(ammo('AMMO'));
+	p.submit();
+	await tick();
+	const first = p.desk.take(RECEIVE);
+	assert.deepStrictEqual(p.sent(first), ['AMMO']);
+
+	await p.add(gun('GUN9'), 'S9');
+	assert.strictEqual(p.ready(), false, 'Submit stays off while the first receipt is being booked');
+	p.app._submitBuckets();
+	await tick();
+	assert.strictEqual(p.desk.count(RECEIVE), 0, 'nothing is sent twice');
+
+	await first.reply({ ok: true, name: 'PR-1' });
+	assert.deepStrictEqual(p.onReceipt(), ['GUN9'], 'the gun added meanwhile is still to receive');
+	assert.strictEqual(p.app.fields.source.get_value(), 'Distributor');
+	assert.strictEqual(p.ready(), true);
+	p.submit();
+	await tick();
+	assert.deepStrictEqual(p.sent(p.desk.take(RECEIVE)), ['GUN9']);
+});
+
+test('a card opened while the receive runs is still there afterwards', async () => {
+	const p = await open();
+	await p.add(ammo('AMMO'));
+	p.submit();
+	await tick();
+	await p.card(gun('GUN9'), 'S9');
+	await p.desk.take(RECEIVE).reply({ ok: true, name: 'PR-1' });
+	assert.strictEqual(p.app.pending && p.app.pending.item_code, 'GUN9');
+	assert.strictEqual(p.app.$body.find('#pending-area').children().length, 1);
+});
+
+test('after a refused receive, or one Frappe reports nowhere but on the promise, the lines stay and Submit works again', async () => {
+	for (const silent of [false, true]) {
+		const p = await open();
+		await p.add(ammo('AMMO'));
+		p.submit();
+		await tick();
+		await p.desk.take(RECEIVE).fail(silent);
+		assert.deepStrictEqual(p.onReceipt(), ['AMMO']);
+		assert.match(p.said(), /Still in the session/);
+		assert.strictEqual(p.ready(), true);
+		p.submit();
+		await tick();
+		await p.desk.take(RECEIVE).reply({ ok: true, name: 'PR-1' });
+		assert.deepStrictEqual(p.onReceipt(), []);
+	}
+});
+
+test('an order bucket and the stock bucket each take only their own lines off the page', async () => {
+	const p = await open();
+	const order = { do_name: 'DO-1', line_name: 'L1', outstanding: 1, distributor: 'RSR', customer_name: 'Pat' };
+	p.app._showPending(gun('GUN1'), order);
+	await p.app.pending.serialsCtrl.set_value('S1');
+	await tick();
+	p.desk.pending.length = 0;   // the serial check against the order
+	await p.app._addPending();
+	await p.add(ammo('AMMO'));
+	p.submit();
+	await tick();
+	await p.desk.take(/receive_lines$/).reply({ name: 'PR-1' });
+	assert.deepStrictEqual(p.onReceipt(), ['AMMO']);
+	assert.strictEqual(p.ready(), false);
+	await p.desk.take(RECEIVE).fail();
+	assert.deepStrictEqual(p.onReceipt(), ['AMMO'], 'the failed bucket stays');
+	assert.strictEqual(p.ready(), true);
+});
+
+test('a private seller is asked about and paid once per receive', async () => {
+	const p = await open();
+	await p.app.fields.acquisition_source.set_value('Individual');
+	for (const [field, value] of Object.entries({ seller_first_name: 'Pat', seller_last_name: 'Lee', seller_id_type: 'State ID',
+		seller_id_number: '1', seller_address_line1: '1 First St', seller_city: 'Reno', seller_state: 'NV', seller_zip: '89501' })) {
+		p.app.fields[field].set_value(value);
+	}
+	p.app.fields.seller_customer.set_value('Pat Lee');
+	await tick();
+	p.desk.pending.length = 0;   // the seller lookup
+	await p.add(ammo('AMMO'));
+	p.submit();
+	await tick();
+	await p.desk.take(/seller_payment_preview$/).reply({ pays: true, amount: 2, methods: ['Cash'] });
+	const dialog = p.desk.dialogs.pop();
+	globalThis.ffl.payoutProblem = () => '';
+	dialog.config.primary_action({ method: 'Cash' });
+	await tick();
+	const first = p.desk.take(RECEIVE);
+	assert.strictEqual(JSON.parse(first.args.payload).seller_payment_method, 'Cash');
+	p.app._submitBuckets();
+	await tick();
+	assert.strictEqual(p.desk.count(RECEIVE), 0);
+	await first.fail();
+	p.submit();
+	await tick();
+	assert.strictEqual(p.desk.count(/seller_payment_preview$/), 1, 'the retry asks how the seller is paid again');
+});

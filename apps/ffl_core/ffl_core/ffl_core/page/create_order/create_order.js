@@ -744,11 +744,11 @@ class CreateOrderApp {
 		this._itemPicker = new ffl.FirearmItemPicker({
 			$input: this.fields.scan.$input,
 			$dropdown: this.$body.find('#typeahead'),
-			onSelect: (item) => this._showPending(item),
+			onSelect: (item) => this._booking() || this._showPending(item),
 			// Enter with no item match falls back to a firearm serial-number
 			// lookup, so one box serves barcodes, SKUs, names AND serials —
 			// a scanned serial lands the gun as a finished line in one step.
-			onNoMatch: (term) => this._addBySerial(term),
+			onNoMatch: (term) => this._booking() || this._addBySerial(term),
 			// And while TYPING, silently probe the term as a serial so the gun
 			// shows up as a pickable suggestion — staff hand-keying a serial
 			// expect a dropdown, not an Enter-only shortcut. Uses the
@@ -778,7 +778,7 @@ class CreateOrderApp {
 					error: () => resolve([]),
 				});
 			}),
-			onRemoteSelect: (row) => this._showRemotePending(row),
+			onRemoteSelect: (row) => this._booking() || this._showRemotePending(row),
 		});
 		this.$body.find('#btn-submit').on('click', () => this._submit());
 		this.$body.find('#btn-plan').on('click', (e) => { e.preventDefault(); this._openPlanner(); });
@@ -2517,9 +2517,24 @@ class CreateOrderApp {
 			$btn.prop('disabled', true);
 		} else {
 			$rd.text(this._editing ? __('Ready to save.') : __('Ready to create.')).css('color', 'var(--green-700)');
-			$btn.prop('disabled', false);
+			$btn.prop('disabled', !!this._submitting);
 		}
 		this._updateTotals();
+	}
+
+	// _submitting: from the press of the button until the order is booked (its card included) or refused.
+	// An item added in between would not be on the order.
+	_booking() {
+		if (this._submitting) {
+			frappe.show_alert({ message: __('The order is being booked. Add this item to the next one.'), indicator: 'orange' });
+		}
+		return !!this._submitting;
+	}
+
+	_submitFailed() {
+		this._submitting = false;
+		this.$body.find('#btn-submit').text(this._editing ? __('Save Changes') : __('Create Order'));
+		this._reflectReadiness();
 	}
 
 	// ---------------------------------------------------------------- edit mode
@@ -2754,16 +2769,19 @@ class CreateOrderApp {
 		// Disable before the (network) approval check so a second click in that
 		// window cannot send a second update.
 		const $btn = this.$body.find('#btn-submit');
+		this._submitting = true;
 		$btn.prop('disabled', true);
-		if (!(await ffl.priceApproval.forOrder(payload, this._editing.si))) { $btn.prop('disabled', false); return; }
+		if (!(await ffl.priceApproval.forOrder(payload, this._editing.si))) { this._submitting = false; $btn.prop('disabled', false); return; }
 		args.payload = JSON.stringify(payload);
 		$btn.text(__('Saving…'));
 		frappe.call({
 			method: 'ffl_core.api.manual_order.update_order',
 			args,
+			freeze: true, freeze_message: __('Saving…'),
 			callback: (r) => {
 				const m = r.message;
 				if (!m?.ok) return;
+				this._submitting = false;
 				const bits = [
 					__('Replaced {0} with {1}.', [m.replaced, `<a href="/app/sales-invoice/${m.sales_invoice}">${m.sales_invoice}</a>`]),
 					m.carried_amount > 0 ? __('Carried payment: {0}.', [format_currency(m.carried_amount)]) : '',
@@ -2777,8 +2795,7 @@ class CreateOrderApp {
 				this._exitEditMode();
 				frappe.set_route('pending-dispositions');
 			},
-			error: () => { $btn.prop('disabled', false).text(__('Save Changes')); },
-		});
+		}).then((r) => { if (!r.message?.ok) this._submitFailed(); }, () => this._submitFailed());
 	}
 
 	_renameCustomerDialog() {
@@ -2829,6 +2846,7 @@ class CreateOrderApp {
 	// ---------------------------------------------------------------- submit
 
 	async _submit() {
+		if (this._submitting) return;
 		if (this.lines.some((l) => !l.channel_confirmed)) {
 			this._openPlanner();
 			return;
@@ -2860,12 +2878,14 @@ class CreateOrderApp {
 		// Disable before the (network) approval check: a double click in that
 		// window would otherwise book the order and its payment twice.
 		const $btn = this.$body.find('#btn-submit');
+		this._submitting = true;
 		$btn.prop('disabled', true);
-		if (!(await ffl.priceApproval.forOrder(payload))) { $btn.prop('disabled', false); return; }
+		if (!(await ffl.priceApproval.forOrder(payload))) { this._submitting = false; $btn.prop('disabled', false); return; }
 		$btn.text(__('Creating…'));
 		frappe.call({
 			method: 'ffl_core.api.manual_order.create_order',
 			args: { payload: JSON.stringify(payload) },
+			freeze: true, freeze_message: __('Creating…'),
 			callback: async (r) => {
 				const m = r.message;
 				if (m?.ok) {
@@ -2919,12 +2939,12 @@ class CreateOrderApp {
 					// The consumed draft (if any) was deleted server-side.
 					this._draftName = null;
 					this._refreshDraftCount();
+					this._submitting = false;
 					this._resetForNext();
 					if (frappe.get_route()[1] === 'draft') frappe.set_route('create-order');
 				}
 			},
-			error: () => { $btn.prop('disabled', false).text(__('Create Order')); },
-		});
+		}).then((r) => { if (!r.message?.ok) this._submitFailed(); }, () => this._submitFailed());
 	}
 
 	// A pre-order: the Sales Order now, the money at the register (Take payment).
@@ -2935,8 +2955,9 @@ class CreateOrderApp {
 			notes: this.fields.note.get_value() || '',
 		};
 		const $btn = this.$body.find('#btn-submit');
+		this._submitting = true;
 		$btn.prop('disabled', true);
-		if (!(await ffl.priceApproval.forOrder(payload))) { $btn.prop('disabled', false); return; }
+		if (!(await ffl.priceApproval.forOrder(payload))) { this._submitting = false; $btn.prop('disabled', false); return; }
 		frappe.call({
 			method: 'ffl_core.preorder.create_preorder',
 			args: { payload: JSON.stringify(payload) },
@@ -2944,6 +2965,7 @@ class CreateOrderApp {
 			callback: (r) => {
 				const m = r.message;
 				if (!m) return;
+				this._submitting = false;
 				this._resetForNext();
 				const open = (amount) => frappe.call({
 					method: 'ffl_core.preorder.open_payment',
@@ -2966,8 +2988,7 @@ class CreateOrderApp {
 				});
 				d.show();
 			},
-			error: () => { $btn.prop('disabled', false); },
-		});
+		}).then((r) => { if (!r.message) this._submitFailed(); }, () => this._submitFailed());
 	}
 
 	// Agreements the buyer has not signed yet (manual_order.create_order's
@@ -3227,5 +3248,5 @@ class CreateOrderApp {
 // Node unit tests import the pure kernel (no DOM / Frappe). Harmless in the
 // browser, where `module` is undefined.
 if (typeof module !== 'undefined' && module.exports) {
-	module.exports = { coPayloadItem, coDraftLine, coOwnPickupGuns };
+	module.exports = { CreateOrderApp, coPayloadItem, coDraftLine, coOwnPickupGuns };
 }

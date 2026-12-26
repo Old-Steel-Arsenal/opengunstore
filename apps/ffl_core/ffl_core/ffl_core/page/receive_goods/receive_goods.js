@@ -2353,7 +2353,7 @@ class ReceiveGoodsApp {
 			$btn.prop('disabled', true);
 		} else {
 			$rd.text(__('Ready to receive.')).css('color', 'var(--green-700)');
-			$btn.prop('disabled', false);
+			$btn.prop('disabled', !!this._submitting);
 		}
 		this._updateTotals();
 	}
@@ -2363,19 +2363,22 @@ class ReceiveGoodsApp {
 	// Order buckets first (receive_lines: booked against the order's own house,
 	// serials the receiver typed, then held for the customer), then the stock
 	// bucket (create_receive, the classic path). A bucket that fails stays in the
-	// session so it can be fixed and submitted again.
+	// session so it can be fixed and submitted again. One Submit at a time
+	// (_submitting, until finish()): only the lines sent leave the page.
 	//
 	// Bought from a private seller: the server says first whether and how much the
 	// seller is paid (seller_payment_preview: the rule and the amount the receipt
 	// will book), then one dialog asks how (Cash already picked). The answer lasts
 	// for this one Submit (finish() clears it): a retry asks again.
 	_submitBuckets() {
+		if (this._submitting) return;
 		if (this.fields.acquisition_source.get_value() === 'Individual' && !this._sellerPayment) {
 			this._askSellerPayment();
 			return;
 		}
 		const groups = rgGroupByBucket(this.lines);
 		const order = Object.keys(groups).filter((k) => k !== 'stock');
+		this._submitting = true;
 		const $btn = this.$body.find('#btn-submit');
 		$btn.prop('disabled', true).text(__('Submitting...'));
 		const failed = [];
@@ -2397,13 +2400,12 @@ class ReceiveGoodsApp {
 					: 'ffl_integrations.distributor.receive_bridge.receive_lines',
 				args: isInvoice ? { invoice_name: bucket.name, items: JSON.stringify(items), posting_date }
 					: { do_name: bucket.name, items: JSON.stringify(items), posting_date },
-				callback: (r) => {
-					results.push({ bucket: key, name: (r.message || {}).name, lines });
-					this.lines = this.lines.filter((l) => rgBucketOf(l) !== key);
-					next(i + 1);
-				},
-				error: () => { failed.push(rgCandLabel(lines[0].do_meta) || bucket.name); next(i + 1); },
-			});
+				freeze: true, freeze_message: __('Receiving…'),
+			}).then((r) => {
+				results.push({ bucket: key, name: (r.message || {}).name, lines });
+				this._dropLines(lines);
+				next(i + 1);
+			}, () => { failed.push(rgCandLabel(lines[0].do_meta) || bucket.name); next(i + 1); });
 		};
 		next(0);
 	}
@@ -2462,6 +2464,7 @@ class ReceiveGoodsApp {
 
 	_submitStockBucket(stockLines, failed, results) {
 		const finish = () => {
+			this._submitting = false;
 			this._sellerPayment = null;
 			this._renderLines();
 			this._reflectReadiness();
@@ -2484,19 +2487,24 @@ class ReceiveGoodsApp {
 					message: __('Still in the session — fix and submit again: {0}', [esc(failed.join(', '))]),
 				});
 			}
-			if (!this.lines.length) this._resetForNext();
+			// An item card opened, or a line added, while this ran is the start of the next receipt.
+			if (!this.lines.length && !this.pending) this._resetForNext();
 		};
 		if (!stockLines.length) { finish(); return; }
 		this._submitStock(stockLines, (name, message) => {
 			if (name) {
 				results.push({ bucket: 'stock', name, paid: (message || {}).seller_payment });
-				this.lines = this.lines.filter((l) => rgBucketOf(l) !== 'stock');
+				this._dropLines(stockLines);
 				ffl.showNoSerialNames((message || {}).no_serial);
 			} else {
 				failed.push('stock');
 			}
 			finish();
 		});
+	}
+
+	_dropLines(sent) {
+		this.lines = this.lines.filter((l) => !sent.includes(l));
 	}
 
 	// The create_receive payload of these lines (also what seller_payment_preview reads).
@@ -2563,9 +2571,8 @@ class ReceiveGoodsApp {
 		frappe.call({
 			method: 'ffl_core.api.receive_goods.create_receive',
 			args: { payload: JSON.stringify(this._stockPayload(lines)) },
-			callback: (r) => onDone(r.message?.ok ? r.message.name : null, r.message),
-			error: () => onDone(null),
-		});
+			freeze: true, freeze_message: __('Receiving…'),
+		}).then((r) => onDone(r.message?.ok ? r.message.name : null, r.message), () => onDone(null));
 	}
 
 	_resetForNext() {
@@ -2599,6 +2606,7 @@ class ReceiveGoodsApp {
 // browser, where `module` is undefined.
 if (typeof module !== 'undefined' && module.exports) {
 	module.exports = {
+		ReceiveGoodsApp,
 		rgCanLackSerial,
 		rgNoSerialQty,
 		rgSerialsText,
