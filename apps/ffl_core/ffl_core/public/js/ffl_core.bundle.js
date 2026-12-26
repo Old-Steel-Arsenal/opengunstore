@@ -4496,13 +4496,14 @@ frappe.provide('frappe.ui.form');
 	// own IIFE below, which publishes a repaint hook on window.__ffl4473.
 	async function syncGateFlags(frm) {
 		if (!frm || !frm.doc || frm.doc.__islocal) return {};
+		const doc = frm.doc;
 		try {
-			const r = await frappe.db.get_value('POS Invoice', frm.doc.name,
-				['form_4473_status', 'nics_status']);
+			const r = await frappe.db.get_value('POS Invoice', doc.name,
+				['form_4473_status', 'nics_status', 'modified']);
 			const v = (r && r.message) || {};
 			if (v.form_4473_status) {
-				frm.doc.form_4473_status = v.form_4473_status;
-				frm.doc.nics_status = v.nics_status;
+				doc.form_4473_status = v.form_4473_status;
+				doc.nics_status = v.nics_status;
 				try {
 					if (window.__ffl4473 && window.__ffl4473.refreshBadge) {
 						window.__ffl4473.refreshBadge();
@@ -4544,6 +4545,7 @@ frappe.provide('frappe.ui.form');
 	}
 	window.__ffl4473 = window.__ffl4473 || {};
 	window.__ffl4473.cartHasFirearm = cartHasFirearm;
+	window.__ffl4473.syncGateFlags = syncGateFlags;
 
 	async function is4473Cleared(frm) {
 		if (!await cartHasFirearm(frm)) return true;  // no firearm → gate doesn't apply
@@ -5470,17 +5472,36 @@ frappe.provide('frappe.ui.form');
 		return obs;
 	}
 
+	// The open order changed on the server. A 4473 update leaves `modified` alone; a merge or a save on another
+	// screen moves it. Unsaved work (the tender being typed) is never reloaded over.
+	let toldChanged = '';
+	async function onOrderUpdate(frm) {
+		const doc = frm.doc;
+		const before = doc.modified;
+		if (!frm.is_dirty()) {
+			await frm.reload_doc();   // also needed because Frappe's own listener drops a clean doc from its cache
+			const pos = window.cur_pos;
+			if (curFrm() === frm && frm.doc.modified !== before && !cint(frm.doc.docstatus) && pos.cart) {
+				pos.cart.load_invoice();
+				if (pos.payment.$component.is(':visible')) pos.payment.render_payment_section();
+			}
+			return refresh4473ButtonStyle();
+		}
+		const stored = await window.__ffl4473.syncGateFlags(frm);
+		const saving = frappe.ui.form && frappe.ui.form.is_saving;   // this register's own save announces itself too
+		if (saving || frm.doc !== doc || !stored.modified || stored.modified === doc.modified || stored.modified === toldChanged) return;
+		toldChanged = stored.modified;
+		frappe.msgprint({ title: __('Order changed on another screen'), indicator: 'orange',
+			message: __('This order was changed on another screen. Open it again from Recent Orders before you take the payment.') });
+	}
+
 	function listenForDocUpdates() {
 		if (!frappe.realtime || frappe.realtime.__ffl4473Bound) return;
 		frappe.realtime.on('doc_update', (evt) => {
-			try {
-				const frm = curFrm();
-				if (!frm || !frm.doc) return;
-				if ((evt.doctype === 'POS Invoice' || evt.doctype === 'Sales Invoice')
-					&& evt.name === frm.doc.name) {
-					frm.reload_doc().then(() => refresh4473ButtonStyle());
-				}
-			} catch (e) { /* ignore */ }
+			const frm = curFrm();
+			if (!frm || !frm.doc || evt.name !== frm.doc.name) return;
+			if (evt.doctype !== 'POS Invoice' && evt.doctype !== 'Sales Invoice') return;
+			onOrderUpdate(frm).catch((e) => console.error('ffl: order update not shown', e));
 		});
 		frappe.realtime.__ffl4473Bound = true;
 	}

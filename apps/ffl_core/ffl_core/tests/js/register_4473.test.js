@@ -115,3 +115,63 @@ test('FastBound 4473: tender typed on a saved order is stored before the cart is
 	assert.deepStrictEqual([dialog.shown, dialog.primaryOff], [true, false], 'the dialog is still there to try again');
 });
 
+// ---- a 4473 update arriving while the order is open ----
+
+// The open order as the server has it now, and the update that announces it.
+function openOrder(doc, stored, { visible = true } = {}) {
+	const r = register(doc);
+	Object.assign(r.seen, { painted: [] });
+	r.sandbox.frappe.db.get_value = async (_dt, _name, fields) => ({ message:
+		Object.fromEntries([].concat(fields).map((f) => [f, stored[f]])) });
+	r.frm.on_reload = () => { r.frm.doc = JSON.parse(JSON.stringify(stored)); };
+	const pos = r.sandbox.cur_pos;
+	pos.payment.$component.is = () => visible;
+	pos.payment.render_payment_section = () => r.seen.painted.push('payment');
+	pos.cart = { load_invoice: () => r.seen.painted.push('cart') };
+	return Object.assign(r, { update: async () => {
+		r.seen.realtime.doc_update({ doctype: 'POS Invoice', name: 'POS-5' });
+		await tick(10);
+	} });
+}
+
+const order = (extra) => ({ name: 'POS-5', customer: 'A', modified: 'T1', form_4473_status: 'Pending', nics_status: 'N/A',
+	items: [{ item_code: 'GUN', name: 'r1' }], payments: [{ mode_of_payment: 'Credit Card', default: 1, amount: 1000 },
+		{ mode_of_payment: 'Cash', amount: 0 }], ...extra });
+const typed = () => order({ __unsaved: 1, payments: [{ mode_of_payment: 'Credit Card', default: 1, amount: 0 },
+	{ mode_of_payment: 'Cash', amount: 1000 }] });
+const CLEARED = { form_4473_status: 'Completed', nics_status: 'Proceed' };
+
+test('a 4473 that clears while tender is being typed keeps the tender', async () => {
+	const r = openOrder(typed(), order(CLEARED));
+	await r.update();
+	assert.strictEqual(r.frm.reloads, 0);
+	assert.deepStrictEqual(r.frm.doc.payments.map((p) => p.amount), [0, 1000]);
+	assert.deepStrictEqual([r.frm.doc.form_4473_status, r.frm.doc.nics_status, r.said()], ['Completed', 'Proceed', '']);
+});
+
+test('an order changed on another screen while tender is being typed: the clerk is told once', async () => {
+	const stored = order({ modified: 'T2', payments: [] });
+	const r = openOrder(typed(), stored);
+	await r.update();
+	await r.update();
+	assert.match(r.said(), /changed on another screen/);
+	assert.strictEqual(r.seen.msgprints.length, 1);
+	assert.deepStrictEqual(r.frm.doc.payments.map((p) => p.amount), [0, 1000]);
+	// The register's own save announces itself too, and may still be on its way back.
+	const own = openOrder(typed(), stored);
+	own.sandbox.frappe.ui.form = { is_saving: true };
+	await own.update();
+	assert.strictEqual(own.said(), '');
+});
+
+test('nothing typed: the order is read again, and repainted when it changed on another screen', async () => {
+	const cleared = openOrder(order(), order(CLEARED));
+	await cleared.update();
+	assert.deepStrictEqual([cleared.frm.reloads, cleared.frm.doc.nics_status, cleared.seen.painted], [1, 'Proceed', []]);
+	const merged = order({ modified: 'T2', items: [{ item_code: 'GUN', name: 'r1' }, { item_code: 'AMMO', name: 'r2' }] });
+	for (const [visible, painted] of [[true, ['cart', 'payment']], [false, ['cart']]]) {
+		const r = openOrder(order(), merged, { visible });
+		await r.update();
+		assert.deepStrictEqual([r.frm.reloads, r.frm.doc.items.length, r.seen.painted], [1, 2, painted]);
+	}
+});
