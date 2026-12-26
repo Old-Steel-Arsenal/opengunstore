@@ -61,7 +61,7 @@ While drawing, **Undo** takes back the last change and **Delete** removes the se
 
 <figure markdown>
 ![Drawing a floor plan](../screenshots/page-storage-map-edit.webp){ .screenshot }
-<figcaption>Drawing a floor plan: zones, walls and doors, with the side panel for exact sizes.</figcaption>
+<figcaption>Drawing a floor plan. The panel beside it sets the exact size of the shape you picked.</figcaption>
 </figure>
 
 To change a plan later, pick it on the **Map** tab and click **Edit layout**. **Plan settings** changes its name and size, and has **Delete this plan**. Deleting a plan leaves its zones as they are, on no plan.
