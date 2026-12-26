@@ -189,9 +189,7 @@ def _validate(filters) -> None:
 	filters["product_type"] = product_type
 	if product_type and product_type not in PRODUCT_TYPES:
 		frappe.throw(_(
-			"Unknown product_type {0} — use one of: {1} (or leave it empty for all "
-			"products). It is refused rather than ignored, so an unfiltered total is "
-			"never mistaken for a filtered one."
+			"Unknown product type {0}. Use one of these, or leave it empty for all products: {1}."
 		).format(product_type, ", ".join(PRODUCT_TYPES)))
 
 
@@ -204,18 +202,18 @@ def _columns():
 	# keyed on voucher_type. FE owns the .js formatter + default-hidden seeding;
 	# this is the server-side column set (order = render order).
 	return [
-		{"label": _("Date"), "fieldname": "posting_date", "fieldtype": "Date", "width": 95},
-		{"label": _("Invoice"), "fieldname": "invoice", "fieldtype": "Dynamic Link", "options": "voucher_type", "width": 150},
-		{"label": _("Order Ref"), "fieldname": "order_ref", "fieldtype": "Data", "width": 110},
+		{"label": _("Date"), "fieldname": "posting_date", "fieldtype": "Date", "width": 110},
+		{"label": _("Invoice"), "fieldname": "invoice", "fieldtype": "Dynamic Link", "options": "voucher_type", "width": 205},
+		{"label": _("Order Ref"), "fieldname": "order_ref", "fieldtype": "Data", "width": 110, "align": "left"},
 		{"label": _("Channel"), "fieldname": "channel", "fieldtype": "Data", "width": 80},
 		{"label": _("Customer"), "fieldname": "customer", "fieldtype": "Link", "options": "Customer", "width": 170},
-		{"label": _("Serial"), "fieldname": "serials", "fieldtype": "Data", "width": 150},
+		{"label": _("Serial"), "fieldname": "serials", "fieldtype": "Data", "width": 150, "align": "left"},
 		{"label": _("Category"), "fieldname": "category", "fieldtype": "Data", "width": 110},
 		{"label": _("Qty"), "fieldname": "qty", "fieldtype": "Float", "width": 60, "precision": 0},
 		{"label": _("Net Sales"), "fieldname": "net_sales", "fieldtype": "Currency", "width": 110},
 		{"label": _("Cost"), "fieldname": "cost", "fieldtype": "Currency", "width": 110},
 		{"label": _("Profit"), "fieldname": "profit", "fieldtype": "Currency", "width": 110},
-		{"label": _("Margin %"), "fieldname": "margin", "fieldtype": "Percent", "width": 90},
+		{"label": _("Margin %"), "fieldname": "margin", "fieldtype": "Percent", "width": 90, "precision": 1},
 		# Default-hidden on screen (sales_report.js SR_DEFAULT_HIDDEN)
 		# and always in the CSV: the marketplace's cut and the profit left after
 		# it. Placed after Margin so the goods figures stay adjacent.
@@ -1686,29 +1684,15 @@ def _build_rows(headers, lines_by_invoice, item_meta, serial_cost, product_type,
 # ------------------------------------------- period summary + message
 
 def _report_message(view, data, filters):
-	"""Above-datatable hint (Frappe `message`, HTML): the view-purpose helper
- when there are rows, or a friendly empty-state when the
-	period has no sales — never a bare "Nothing to show". Wrapped in a muted span
-	so it reads as a low-key hint. The flag legend is the FE's job (.js);
-	this carries only the one-line purpose / empty text."""
-	if not data:
-		body = _(
-			"No sales in {0}–{1} for these filters. Try a wider date range or "
-			"clear Channel / Product Type."
-		).format(filters.get("from_date") or "", filters.get("to_date") or "")
-	else:
-		helps = {
-			"Order": _("One row per sale across all channels. Flags understated cost."),
-			"Order Detail": _("Open ▸ Lines for the product, shipping and tax lines."),
-			"Product": _("Flat one-row-per-line table for the tax CSV. Exports all columns."),
-		}
-		body = helps.get(view, helps["Order"])
-	return '<span class="text-muted">{0}</span>'.format(body)
+	"""The line above the table: only for a period with no sales, never a bare "Nothing to show"."""
+	if data:
+		return ""
+	return _("No sales from {0} to {1} with these filters.").format(filters.get("from_date") or "", filters.get("to_date") or "")
 
 
 # The card builders live in ffl_core.report_cards, shared with the month-end
 # reports. What matters is not the dict shape — that is Frappe's — but
-# the conventions: "✓ Clean" in green for a zero flag, red for anything else.
+# the conventions: "Clean" in green for a zero flag, red for anything else.
 # Two copies of that are two conventions the first time one is edited.
 _card = report_cards.card
 _flag_card = report_cards.flag_card
@@ -1719,7 +1703,7 @@ def _report_summary(view, data, filters=None):
 	+ a flag scan — introduces NO new accounting basis. Order view = 5 cards; Order
 	Detail / Product = 7 (Sales Tax + Shipping inserted after Margin), plus the
 	Texas marketplace card when the period has been narrowed to one marketplace.
-	An empty period → zero-value cards + "✓ Clean", so no-sales reads as
+	An empty period → zero-value cards + "Clean", so no-sales reads as
 	"$0", not a broken report.
 
 	`filters` is optional so every existing 2-argument caller keeps working."""
@@ -1748,10 +1732,10 @@ def _report_summary(view, data, filters=None):
 		n_uncl = sum(1 for r in body if r.get("row_kind") == "unclassified")
 		n_review = sum(1 for r in products if r.get("double_sale")) + sum(1 for r in products if r.get("unledgered_cost"))
 		cards = [
-			_card(net, _("Net Sales"), "Currency", "Blue"),
+			_card(net, _("Net Sales"), "Currency", "Grey"),
 			_card(cost, _("Cost"), "Currency", "Grey"),
-			_card(profit, _("Goods Profit"), "Currency", "Green" if profit >= 0 else "Red"),
-			_card(margin, _("Margin %"), "Percent", "Green" if margin >= 0 else "Red"),
+			_card(profit, _("Goods Profit"), "Currency", "Grey" if profit >= 0 else "Red"),
+			_card(flt(margin, 1), _("Margin %"), "Percent", "Grey" if margin >= 0 else "Red"),
 			_card(flt(total.get("sales_tax")), _("Sales Tax"), "Currency", "Grey"),
 			_card(flt(total.get("shipping")), _("Shipping"), "Currency", "Grey"),
 		]
@@ -1767,7 +1751,7 @@ def _report_summary(view, data, filters=None):
 			cards.append(_card(flt(total.get("marketplace_tx")),
 				_("Marketplace sales ({0})").format(total.get("marketplace_state")
 					or _site_home_state()),
-				"Currency", "Blue"))
+				"Currency", "Grey"))
 		cards.append(_flag_card(n_missing + n_mismatch + n_uncl + n_review, _("Data Flags")))
 		return cards
 
@@ -1777,10 +1761,10 @@ def _report_summary(view, data, filters=None):
 	# Cost Flags = rows with missing_cost + rows costed from the Serial No's current marks (unledgered_cost).
 	n_flags = sum(1 for r in body if r.get("missing_cost")) + sum(1 for r in body if r.get("unledgered_cost"))
 	return [
-		_card(flt(total.get("net_sales")), _("Net Sales"), "Currency", "Blue"),
+		_card(flt(total.get("net_sales")), _("Net Sales"), "Currency", "Grey"),
 		_card(flt(total.get("cost")), _("Cost"), "Currency", "Grey"),
-		_card(profit, _("Goods Profit"), "Currency", "Green" if profit >= 0 else "Red"),
-		_card(margin, _("Margin %"), "Percent", "Green" if margin >= 0 else "Red"),
+		_card(profit, _("Goods Profit"), "Currency", "Grey" if profit >= 0 else "Red"),
+		_card(flt(margin, 1), _("Margin %"), "Percent", "Grey" if margin >= 0 else "Red"),
 		_flag_card(n_flags, _("Cost Flags")),
 	]
 
@@ -2336,8 +2320,8 @@ def _build_product_rows(headers, lines_by_invoice, item_meta, serial_cost, consi
 
 def _product_columns(detail):
 	head = [
-		{"label": _("Date"), "fieldname": "posting_date", "fieldtype": "Date", "width": 90},
-		{"label": _("Invoice"), "fieldname": "invoice", "fieldtype": "Dynamic Link", "options": "voucher_type", "width": 160},
+		{"label": _("Date"), "fieldname": "posting_date", "fieldtype": "Date", "width": 110},
+		{"label": _("Invoice"), "fieldname": "invoice", "fieldtype": "Dynamic Link", "options": "voucher_type", "width": 205},
 		{"label": _("Channel"), "fieldname": "channel", "fieldtype": "Data", "width": 95},
 		{"label": _("Customer"), "fieldname": "customer", "fieldtype": "Link", "options": "Customer", "width": 150},
 	]
@@ -2345,7 +2329,7 @@ def _product_columns(detail):
 		return head + [
 			{"label": _("Category"), "fieldname": "category", "fieldtype": "Data", "width": 130},
 			{"label": _("Item"), "fieldname": "item_code", "fieldtype": "Link", "options": "Item", "width": 160},
-			{"label": _("Serial No"), "fieldname": "serial_no", "fieldtype": "Data", "width": 120},
+			{"label": _("Serial No"), "fieldname": "serial_no", "fieldtype": "Data", "width": 120, "align": "left"},
 			{"label": _("Qty"), "fieldname": "qty", "fieldtype": "Float", "width": 60, "precision": 0},
 			{"label": _("Unit Price"), "fieldname": "unit_price", "fieldtype": "Currency", "width": 100},
 			{"label": _("Net Sales"), "fieldname": "net_sales", "fieldtype": "Currency", "width": 110},
@@ -2354,15 +2338,15 @@ def _product_columns(detail):
 			{"label": _("Net Amount"), "fieldname": "net_amount", "fieldtype": "Currency", "width": 110},
 			{"label": _("Line Tax"), "fieldname": "line_tax", "fieldtype": "Currency", "width": 95},
 			{"label": _("Shipping"), "fieldname": "shipping", "fieldtype": "Currency", "width": 95},
-			{"label": _("Unclassified"), "fieldname": "unclassified", "fieldtype": "Currency", "width": 105},
+			{"label": _("Unclassified"), "fieldname": "unclassified", "fieldtype": "Currency", "width": 115},
 			{"label": _("Sales Tax"), "fieldname": "sales_tax", "fieldtype": "Currency", "width": 95},
 			{"label": _("Excise Tax"), "fieldname": "excise_tax", "fieldtype": "Currency", "width": 95},
 			{"label": _("Cost"), "fieldname": "cost", "fieldtype": "Currency", "width": 100},
 			{"label": _("Profit"), "fieldname": "profit", "fieldtype": "Currency", "width": 100},
 			{"label": _("Channel Fees"), "fieldname": "channel_fees", "fieldtype": "Currency", "width": 105},
 			{"label": _("Profit after Fees"), "fieldname": "profit_after_fees", "fieldtype": "Currency", "width": 125},
-			{"label": _("Ship-to State"), "fieldname": "ship_to_state", "fieldtype": "Data", "width": 90},
-			{"label": _("Tax Mismatch"), "fieldname": "tax_mismatch", "fieldtype": "Check", "width": 95},
+			{"label": _("Ship-to State"), "fieldname": "ship_to_state", "fieldtype": "Data", "width": 115},
+			{"label": _("Tax Mismatch"), "fieldname": "tax_mismatch", "fieldtype": "Check", "width": 120},
 			{"label": _("Trade-in Applied"), "fieldname": "trade_in_applied", "fieldtype": "Currency", "width": 120},
 			{"label": _("Trade-in Paid Out"), "fieldname": "trade_in_payout", "fieldtype": "Currency", "width": 125},
 			{"label": _("Total"), "fieldname": "total", "fieldtype": "Currency", "width": 110},
@@ -2371,7 +2355,7 @@ def _product_columns(detail):
 		{"label": _("Kind"), "fieldname": "row_kind", "fieldtype": "Data", "width": 90},
 		{"label": _("Item"), "fieldname": "item_code", "fieldtype": "Link", "options": "Item", "width": 160},
 		{"label": _("Category"), "fieldname": "category", "fieldtype": "Data", "width": 130},
-		{"label": _("Serial No"), "fieldname": "serial_no", "fieldtype": "Data", "width": 120},
+		{"label": _("Serial No"), "fieldname": "serial_no", "fieldtype": "Data", "width": 120, "align": "left"},
 		{"label": _("Qty"), "fieldname": "qty", "fieldtype": "Float", "width": 60, "precision": 0},
 		{"label": _("Unit Price"), "fieldname": "unit_price", "fieldtype": "Currency", "width": 100},
 		{"label": _("List Price"), "fieldname": "list_price", "fieldtype": "Currency", "width": 100},
@@ -2382,18 +2366,18 @@ def _product_columns(detail):
 		{"label": _("Line Tax"), "fieldname": "line_tax", "fieldtype": "Currency", "width": 95},
 		{"label": _("Excise Tax"), "fieldname": "excise_tax", "fieldtype": "Currency", "width": 95},
 		{"label": _("Shipping"), "fieldname": "shipping", "fieldtype": "Currency", "width": 95},
-		{"label": _("Unclassified"), "fieldname": "unclassified", "fieldtype": "Currency", "width": 105},
+		{"label": _("Unclassified"), "fieldname": "unclassified", "fieldtype": "Currency", "width": 115},
 		{"label": _("Cost"), "fieldname": "cost", "fieldtype": "Currency", "width": 100},
 		{"label": _("Profit"), "fieldname": "profit", "fieldtype": "Currency", "width": 100},
-		{"label": _("Missing Cost"), "fieldname": "missing_cost", "fieldtype": "Check", "width": 90},
-		{"label": _("Tax Mismatch"), "fieldname": "tax_mismatch", "fieldtype": "Check", "width": 95},
-		{"label": _("Trade-in?"), "fieldname": "is_trade_in", "fieldtype": "Check", "width": 75},
-		{"label": _("Consignment?"), "fieldname": "is_consignment", "fieldtype": "Check", "width": 95},
+		{"label": _("Missing Cost"), "fieldname": "missing_cost", "fieldtype": "Check", "width": 115},
+		{"label": _("Tax Mismatch"), "fieldname": "tax_mismatch", "fieldtype": "Check", "width": 120},
+		{"label": _("Trade-in?"), "fieldname": "is_trade_in", "fieldtype": "Check", "width": 95},
+		{"label": _("Consignment?"), "fieldname": "is_consignment", "fieldtype": "Check", "width": 125},
 		{"label": _("Exempt"), "fieldname": "exempt_from_sales_tax", "fieldtype": "Check", "width": 70},
 		# Worksheet pair. Ship-to State is the sum key; Marketplace Exempt
 		# is why a $0-tax row is $0 — the buyer's exemption rather than a state
 		# with no sales tax. Both stay VISIBLE: the CSV is the evidence Texas
 		# wants kept for four years, and a hidden column reads as a missing one.
-		{"label": _("Ship-to State"), "fieldname": "ship_to_state", "fieldtype": "Data", "width": 90},
-		{"label": _("Marketplace Exempt"), "fieldname": "gb_tax_exempt", "fieldtype": "Check", "width": 90},
+		{"label": _("Ship-to State"), "fieldname": "ship_to_state", "fieldtype": "Data", "width": 115},
+		{"label": _("Marketplace Exempt"), "fieldname": "gb_tax_exempt", "fieldtype": "Check", "width": 165},
 	]

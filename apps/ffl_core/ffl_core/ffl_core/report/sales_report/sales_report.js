@@ -290,8 +290,7 @@ function sr_order_margin(order) {
 	return (Number((order && order.profit) || 0) / gross) * 100;
 }
 
-// Dialog footer flag summary: "✓ No data flags on this
-// order" when clean, else "⚠ …" listing each flag type present, " · "-joined.
+// Dialog footer flag summary: each flag type present, comma-joined; nothing on a clean order.
 function sr_order_footer(flags) {
 	const f = flags || {};
 	const missing = f.missingCost || 0;
@@ -299,7 +298,7 @@ function sr_order_footer(flags) {
 	const double = f.doubleSale || 0;
 	const unledgered = f.unledgered || 0;
 	if (missing === 0 && !f.taxMismatch && uncl === 0 && double === 0 && unledgered === 0) {
-		return { clean: true, text: "✓ No data flags on this order" };
+		return { clean: true, text: "" };
 	}
 	const lines = (n) => `${n} line${n === 1 ? "" : "s"}`;
 	const parts = [];
@@ -308,13 +307,11 @@ function sr_order_footer(flags) {
 	if (uncl > 0) parts.push(`${uncl} unclassified charge${uncl === 1 ? "" : "s"}`);
 	if (double > 0) parts.push(`${lines(double)} sold twice`);
 	if (unledgered > 0) parts.push(`${lines(unledgered)} costed from the serial record`);
-	return { clean: false, text: `⚠ ${parts.join(" · ")}` };
+	return { clean: false, text: parts.join(", ") };
 }
 
-// Lines drill-down entry: "▸ N lines" anchor keyed by
-// invoice; an order-level flag appends ⚠. An <a href="#"> so it is Tab-focusable
-// + Enter-activatable; the click handler preventDefaults the "#". The
-// data-invoice attribute is escaped defensively.
+// Lines drill-down entry: a link keyed by invoice, ", check" when the order carries a flag. An <a href="#"> so it is
+// Tab-focusable; the click handler preventDefaults the "#". The data-invoice attribute is escaped defensively.
 function sr_lines_cell_html(invoice, count, hasFlag) {
 	const inv = String(invoice == null ? "" : invoice)
 		.replace(/&/g, "&amp;")
@@ -322,11 +319,10 @@ function sr_lines_cell_html(invoice, count, hasFlag) {
 		.replace(/</g, "&lt;")
 		.replace(/>/g, "&gt;");
 	const n = Number(count) || 0;
-	const label = `▸ ${n} ${n === 1 ? "line" : "lines"}`;
-	return `<a class="sr-lines" data-invoice="${inv}" href="#">${label}${hasFlag ? " ⚠" : ""}</a>`;
+	return `<a class="sr-lines" data-invoice="${inv}" href="#">${n} ${n === 1 ? "line" : "lines"}${hasFlag ? ", check" : ""}</a>`;
 }
 
-// Keyboard-activation keys for the ▸ Lines link: Enter + Space, the a11y
+// Keyboard-activation keys for the Lines link: Enter + Space, the a11y
 // convention for a link acting as a button. frappe-datatable swallows the
 // anchor's native Enter→click, so the keydown handler wires activation explicitly.
 function sr_is_activation_key(key) {
@@ -384,31 +380,23 @@ function sr_apply_hidden(hiddenSet) {
 function sr_open_column_picker() {
 	const cols = (frappe.query_report && frappe.query_report.columns) || [];
 	if (!cols.length) {
-		frappe.msgprint(__("Run the report first, then choose which columns to show."));
+		frappe.msgprint(__("Run the report first."));
 		return;
 	}
-	const view = sr_current_view();
 	const hidden = sr_read_hidden();
 	// per-option `checked` (NOT a field-level default) — see sr_build_column_options.
 	const options = sr_build_column_options(cols, hidden, SR_LOCK_FIELD);
 
 	const d = new frappe.ui.Dialog({
-		title: __("Choose Columns — {0}", [view]),
+		title: __("Columns"),
 		fields: [
-			{
-				fieldname: "note",
-				fieldtype: "HTML",
-				options: `<p class="text-muted small" style="margin-bottom:8px">${__(
-					"Hidden columns only affect this screen; the Product view's CSV export always keeps the full tax-report columns."
-				)}</p>`,
-			},
 			{
 				fieldname: "cols",
 				fieldtype: "MultiCheck",
-				label: __("Columns"),
 				options: options,
 				columns: 3,
 			},
+			{ fieldtype: "HTML", options: `<p class="text-muted">${__("The export always has every column.")}</p>` },
 		],
 		primary_action_label: __("Apply"),
 		primary_action(values) {
@@ -481,51 +469,24 @@ function sr_open_column_picker() {
 const SR_COL_ORDER_REF = "order_ref";
 const SR_COL_SERIALS = "serials";
 
-// Always-on flag legend. teal falls back to gray-700 where the
-// Desk build doesn't ship --teal-600.
-const SR_LEGEND_ITEMS = [
-	{ icon: "⚠", color: "--orange-600", label: "cost understated" },
-	{ icon: "⚠", color: "--orange-600", label: "tax mismatch" },
-	{ icon: "◐", color: "--blue-600", label: "trade-in" },
-	{ icon: "▲", color: "--teal-600, var(--gray-700)", label: "consignment" },
-	{ icon: "●", color: "--orange-600", label: "unclassified charge" },
-	{ icon: "⧉", color: "--orange-600", label: "sold twice" },
-];
-const SR_DOUBLE_SALE_TIP = "This gun is on another sale with no credit note — check for a missing credit note or buy-back.";
-const SR_UNLEDGERED_TIP = "Costed from the gun's serial record: its stock history has an entry the report cannot read.";
-function sr_double_sale_mark() {
-	return ` <span style="color:var(--orange-600)" title="${frappe.utils.escape_html(__(SR_DOUBLE_SALE_TIP))}">⧉</span>`;
-}
-
-function sr_legend_html() {
-	return SR_LEGEND_ITEMS
-		.map(
-			(it) =>
-				`<span style="white-space:nowrap"><span style="color:var(${it.color})">${it.icon}</span> ${frappe.utils.escape_html(__(it.label))}</span>`
-		)
-		.join('<span style="opacity:.35"> · </span>');
-}
-
-// Always-on flag legend, injected just above the datatable.
-// Idempotent — replaces any prior hint so replay/refresh passes don't stack.
-// Muted, borderless, low visual weight. The view-purpose helper is
-// rendered by the BE's `message` (per the lead's split: legend = FE .js, helper
-// = BE message), so it is NOT duplicated here.
-function sr_render_hint_area(datatable) {
-	if (typeof $ === "undefined") return;
-	const el =
-		(datatable && datatable.wrapper) ||
-		(frappe.query_report && frappe.query_report.$report && frappe.query_report.$report[0]);
-	if (!el) return;
-	const $wrap = $(el);
-	const html = `<div class="sr-hint-area text-muted small" style="margin:2px 2px 8px;line-height:1.8">${sr_legend_html()}</div>`;
-	$wrap.parent().find(".sr-hint-area").remove();
-	$wrap.before(html);
+// What a marked cell means: the cell's tooltip and the Flags dialog.
+const SR_TIPS = {
+	missing_cost: "A gun on this sale has no purchase price, so the cost is too low and the profit too high.",
+	unledgered_cost: "Cost taken from the gun's serial record, because its stock history could not be read.",
+	tax_mismatch: "The tax on the lines does not add up to the sales tax charged.",
+	unclassified: "This charge is neither sales tax nor shipping. Decide what it is before filing.",
+	double_sale: "This gun is on another sale with no credit note. Check for a missing credit note or buy-back.",
+	trade_in: "Net Sales counts the full price before the trade-in. Total is what was charged.",
+	consignment: "Consigned gun. The profit is the store's commission.",
+};
+// A cell with something to say: dotted underline, tooltip, and orange when a person has to look at it.
+function sr_note(value, tip, act) {
+	return `<span style="text-decoration:underline dotted${act ? ";color:var(--orange-600)" : ""}" title="${frappe.utils.escape_html(__(tip))}">${value}</span>`;
 }
 
 // Grid height. Frappe sizes every report grid body as calc(100vh - 240px) — right
 // when the grid sits straight under the filters. This report stacks summary cards
-// (two rows of them in the detail views) and the flag legend above it, so the body
+// (two rows of them in the detail views) above it, so the body
 // starts 150–230px lower while keeping that height: its bottom — and the
 // HORIZONTAL scrollbar that lives there — falls below the fold, and the page grows
 // a second vertical scroller around the grid's own.
@@ -592,7 +553,9 @@ function sr_fit_grid_height() {
 // observer settles after one pass.
 let sr_grid_observer = null;
 function sr_watch_grid_height(report) {
-	frappe.dom.set_style(sr_grid_rule_css(), "sr-grid-fit-style");
+	// No view is a tree here, so Frappe's level controls under the grid do nothing.
+	frappe.dom.set_style(`${sr_grid_rule_css()} .sr-lines { text-decoration: underline; }
+		body[data-route="${SR_GRID_ROUTE}"] .tree-footer { display: none; }`, "sr-grid-fit-style");
 	const main = report && report.page && report.page.main && report.page.main[0];
 	if (!main || sr_grid_observer || typeof ResizeObserver === "undefined") return;
 	sr_grid_observer = new ResizeObserver(sr_fit_grid_height);
@@ -629,44 +592,23 @@ function sr_set_flag_card_tooltip() {
 	}
 }
 
-// "Flags…" toolbar dialog: every symbol + colour + full meaning, and the
-// filing gate (the Cost/Data Flags card must read Clean).
+// "Flags…" toolbar dialog: what each mark means, and the filing gate (the Cost/Data Flags card must read Clean).
 function sr_open_flags_help() {
 	const rows = [
-		["⚠", "--orange-600", "Cost understated", "A firearm on this sale has no recorded purchase price — cost and profit are understated."],
-		["⚠", "--orange-600", "Tax mismatch", "Per-line tax disagrees with the charged sales tax — audit this order against the GL."],
-		["●", "--orange-600", "Unclassified charge", "A charge on an account that is neither sales tax nor shipping — classify it before filing."],
-		["◐", "--blue-600", "Trade-in allowance", "Trade-in allowance (non-cash consideration for a gun taken into inventory)."],
-		["▲", "--teal-600, var(--gray-700)", "Consignment", "Consigned gun — the profit shown is the store's commission, not full margin."],
-	];
-	const body = rows
-		.map(
-			([icon, color, name, desc]) =>
-				`<tr>
-					<td style="text-align:center;font-size:1.15em;color:var(${color})">${icon}</td>
-					<td style="white-space:nowrap"><b>${frappe.utils.escape_html(__(name))}</b></td>
-					<td class="text-muted">${frappe.utils.escape_html(__(desc))}</td>
-				</tr>`
-		)
-		.join("");
-	const d = new frappe.ui.Dialog({
+		["Cost understated", SR_TIPS.missing_cost],
+		["Cost from serial record", SR_TIPS.unledgered_cost],
+		["Tax mismatch", SR_TIPS.tax_mismatch],
+		["Unclassified charge", SR_TIPS.unclassified],
+		["Sold twice", SR_TIPS.double_sale],
+		["Trade-in", SR_TIPS.trade_in],
+		["Consignment", SR_TIPS.consignment],
+	].map(([name, tip]) => `<tr><td style="white-space:nowrap">${__(name)}</td><td>${frappe.utils.escape_html(__(tip))}</td></tr>`).join("");
+	new frappe.ui.Dialog({
 		title: __("Data flags"),
-		fields: [
-			{
-				fieldtype: "HTML",
-				options: `
-					<p class="text-muted small" style="margin-bottom:8px">${__(
-						"Before you cite this report for filing, the summary's Cost / Data Flags card must read Clean (0)."
-					)}</p>
-					<table class="table table-sm">${body}</table>`,
-			},
-		],
-		primary_action_label: __("Close"),
-		primary_action() {
-			d.hide();
-		},
-	});
-	d.show();
+		fields: [{ fieldtype: "HTML", options: `<p>${__(
+			"Before filing from this report, the Cost Flags or Data Flags card must read Clean."
+		)}</p><table class="table table-sm">${rows}</table>` }],
+	}).show();
 }
 
 // Quick-range preset ⇄ from/to sync. A guard stops the programmatic
@@ -768,12 +710,12 @@ function sr_order_detail_prepare() {
 		r.category_detail = agg.categoryDetail;
 		r.is_consignment = agg.isConsignment;
 	});
-	sr_raw_insert(rc, { label: __("Lines"), fieldname: "lines_cell", fieldtype: "Data", width: 100 }, "invoice");
+	sr_raw_insert(rc, { label: __("Lines"), fieldname: "lines_cell", fieldtype: "Data", width: 120 }, "invoice");
 	// Order Ref (default-hidden/restorable): the BE carries the
 	// order_ref scalar on the parent order row but adds no column; add it so the
 	// picker can restore it. Formatter renders it "#<woo>" / "—" like Order view.
-	sr_raw_insert(rc, { label: __("Order Ref"), fieldname: "order_ref", fieldtype: "Data", width: 110 }, "customer");
-	sr_raw_insert(rc, { label: __("Margin %"), fieldname: "margin", fieldtype: "Percent", width: 90 }, "profit");
+	sr_raw_insert(rc, { label: __("Order Ref"), fieldname: "order_ref", fieldtype: "Data", width: 110, align: "left" }, "customer");
+	sr_raw_insert(rc, { label: __("Margin %"), fieldname: "margin", fieldtype: "Percent", width: 90, precision: 1 }, "profit");
 	if (typeof qr.prepare_columns === "function") {
 		// m1: the one Frappe-internal call not yet guarded. If a future version
 		// changes its signature, degrade to the raw columns (no FE format binding)
@@ -823,7 +765,7 @@ function sr_force_datatable_rebuild() {
 	qr.render_datatable();
 }
 
-// Delegated ▸ Lines activation → open the order Dialog. Handles BOTH mouse click
+// Delegated Lines activation → open the order Dialog. Handles BOTH mouse click
 // and keyboard (Enter/Space): frappe-datatable swallows the anchor's native
 // Enter→click, so keyboard activation is wired explicitly. Idempotent
 // (namespaced, rebound each render); preventDefault stops the "#" jump,
@@ -855,8 +797,7 @@ function sr_bind_lines_click(datatable) {
 	}
 }
 
-// Build + show the per-order detail Dialog: subline chips + 7-number
-// summary bar + LINE ITEMS table + CHARGES section (only if any) + flag footer.
+// The per-order detail Dialog: the order's figures, its lines, and its flags if any.
 function sr_open_order_dialog(invoice) {
 	try {
 		const agg = (sr_od_aggregates || {})[invoice];
@@ -866,85 +807,56 @@ function sr_open_order_dialog(invoice) {
 		}
 		const o = agg.order;
 		const esc = (s) => frappe.utils.escape_html(String(s == null ? "" : s));
-		const cur = (v) => frappe.format(flt(v), { fieldtype: "Currency" });
-		const pct = (v) => frappe.format(flt(v), { fieldtype: "Percent" });
-
-		const chips = [
+		const cur = (v) => format_currency(flt(v));
+		const head = [
+			o.posting_date ? frappe.datetime.str_to_user(o.posting_date) : null,
 			o.channel ? esc(o.channel) : null,
 			o.order_ref ? `${esc(__("Order Ref"))} #${esc(o.order_ref)}` : null,
-			o.posting_date ? frappe.format(o.posting_date, { fieldtype: "Date" }) : null,
-		].filter(Boolean).join(' <span style="opacity:.4">·</span> ');
+		].filter(Boolean).join(", ");
 
+		// Net Sales is gross of the trade-in, so every figure between it and Total is named: they add up to Total.
 		const summary = [
 			[__("Net Sales"), cur(o.net_sales)],
-			// Trade-in orders report Net Sales gross of the allowance, so the bar
-			// would no longer foot to Total without naming the credit: Net Sales
-			// + Trade-in + Sales Tax + Shipping == Total again.
-			...(flt(o.trade_in_net)
-				? [[__("Trade-in"), `<span style="color:var(--blue-600)">◐ ${cur(o.trade_in_net)}</span>`]]
-				: []),
+			...(flt(o.trade_in_net) ? [[__("Trade-in"), cur(o.trade_in_net)]] : []),
 			[__("Sales Tax"), cur(agg.charges.salesTax)],
 			...(flt(agg.charges.excise) ? [[__("Excise Tax"), cur(agg.charges.excise)]] : []),
 			[__("Shipping"), cur(agg.charges.shipping)],
+			...agg.charges.unclassified.map((u) => [esc(u.label), sr_note(cur(u.amount), SR_TIPS.unclassified, true)]),
 			[__("Total"), cur(o.total)],
 			// A negative ticket: the store paid the customer the difference.
-			...(flt(o.trade_in_payout)
-				? [[__("Paid to customer"), cur(o.trade_in_payout)]]
-				: []),
+			...(flt(o.trade_in_payout) ? [[__("Paid to customer"), cur(o.trade_in_payout)]] : []),
 			[__("Cost"), cur(o.cost)],
 			[__("Goods Profit"), cur(o.profit)],
-			[__("Margin %"), pct(sr_order_margin(o))],
-		].map(([l, v]) => `<div style="min-width:88px"><div class="text-muted" style="font-size:11px">${l}</div><div>${v}</div></div>`).join("");
+			[__("Margin %"), `${sr_order_margin(o).toFixed(1)}%`],
+		].map(([l, v]) => `<div><div class="text-muted">${l}</div>${v}</div>`).join("");
 
 		const lineRows = agg.lines.map((ln) => {
 			const item = `${esc(ln.item_name || ln.item_code || "")}${ln.item_code && ln.item_name ? ` <span class="text-muted">${esc(ln.item_code)}</span>` : ""}`;
-			const serial_text = ln.serial_no ? esc(ln.serial_no) : '<span class="text-muted">—</span>';
-			let cost = cur(ln.cost), net = cur(ln.net_amount), profit = cur(ln.profit);
-			if (ln.missing_cost) cost = `<span style="color:var(--orange-600)" title="${esc(__("A firearm on this sale has no recorded purchase price — cost and profit are understated."))}">${cost} ⚠</span>`;
-			else if (ln.unledgered_cost) cost = `<span style="color:var(--orange-600)" title="${esc(__(SR_UNLEDGERED_TIP))}">${cost} ⚠</span>`;
-			const sold_twice = ln.double_sale ? ` <span style="color:var(--orange-600)" title="${esc(__(SR_DOUBLE_SALE_TIP))}">⧉</span>` : "";
-			if (ln.is_trade_in) { net = `<span style="color:var(--blue-600)">◐ ${net}</span>`; profit = `<span style="color:var(--blue-600)">${profit}</span>`; }
-			if (ln.is_consignment) profit = `${profit} <span style="color:var(--teal-600, var(--gray-700))" title="${esc(__("Consigned gun — the profit shown is the store's commission, not full margin."))}">▲</span>`;
-			return `<tr><td>${item}</td><td>${serial_text}${sold_twice}</td><td class="text-right">${flt(ln.qty)}</td><td class="text-right">${cur(ln.unit_price)}</td><td class="text-right">${net}</td><td class="text-right">${cost}</td><td class="text-right">${profit}</td></tr>`;
+			const serial = ln.serial_no ? (ln.double_sale ? sr_note(esc(ln.serial_no), SR_TIPS.double_sale, true) : esc(ln.serial_no)) : "—";
+			const cost_tip = ln.missing_cost ? SR_TIPS.missing_cost : ln.unledgered_cost ? SR_TIPS.unledgered_cost : "";
+			const cost = cost_tip ? sr_note(cur(ln.cost), cost_tip, true) : cur(ln.cost);
+			const profit = ln.is_consignment ? sr_note(cur(ln.profit), SR_TIPS.consignment) : cur(ln.profit);
+			const num = (v) => `<td class="text-right text-nowrap">${v}</td>`;
+			return `<tr><td>${item}</td><td class="text-nowrap">${serial}</td>${[flt(ln.qty), cur(ln.unit_price), cur(ln.net_amount), cost, profit].map(num).join("")}</tr>`;
 		}).join("");
 
-		const chargeRows = [];
-		if (flt(agg.charges.shipping)) chargeRows.push([__("Shipping"), cur(agg.charges.shipping), ""]);
-		if (flt(agg.charges.salesTax)) chargeRows.push([__("Sales tax"), cur(agg.charges.salesTax), ""]);
-		if (flt(agg.charges.excise)) chargeRows.push([__("Excise tax"), cur(agg.charges.excise), ""]);
-		agg.charges.unclassified.forEach((u) => chargeRows.push([esc(u.label), cur(u.amount), "color:var(--orange-600)"]));
-		const chargesBlock = chargeRows.length
-			? `<div class="text-muted" style="font-size:11px;margin:14px 0 4px">${__("CHARGES")}</div>
-			   <table class="table table-sm" style="margin:0"><tbody>${chargeRows.map(([l, v, s]) => `<tr><td style="${s}">${l}</td><td class="text-right" style="${s}">${v}</td></tr>`).join("")}</tbody></table>`
-			: "";
-
 		const footer = sr_order_footer(agg.flags);
-		const footerHtml = `<div style="margin-top:14px;${footer.clean ? "color:var(--text-muted)" : "color:var(--orange-600)"}">${esc(footer.text)}</div>`;
-
 		const html = `
-			<div class="text-muted small" style="margin:-4px 0 10px">${chips}</div>
-			<div style="display:flex;gap:18px;flex-wrap:wrap;padding:10px 0;border-bottom:1px solid var(--border-color)">${summary}</div>
-			<div class="text-muted" style="font-size:11px;margin:14px 0 4px">${__("LINE ITEMS")}</div>
-			<table class="table table-sm" style="margin:0"><thead><tr>
+			<p class="text-muted">${head}</p>
+			<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:12px;margin-bottom:16px">${summary}</div>
+			<div style="overflow-x:auto"><table class="table table-sm" style="margin:0"><thead><tr>
 				<th>${__("Item")}</th><th>${__("Serial")}</th><th class="text-right">${__("Qty")}</th>
-				<th class="text-right">${__("Unit Price")}</th><th class="text-right">${__("Net")}</th>
+				<th class="text-right">${__("Price")}</th><th class="text-right">${__("Net")}</th>
 				<th class="text-right">${__("Cost")}</th><th class="text-right">${__("Profit")}</th>
-			</tr></thead><tbody>${lineRows || `<tr><td colspan="7" class="text-muted">${__("No line items recorded.")}</td></tr>`}</tbody></table>
-			${chargesBlock}${footerHtml}`;
+			</tr></thead><tbody>${lineRows || `<tr><td colspan="7" class="text-muted">${__("No line items recorded.")}</td></tr>`}</tbody></table></div>
+			${footer.clean ? "" : `<p style="margin-top:12px;color:var(--orange-600)">${esc(footer.text)}</p>`}`;
 
 		const d = new frappe.ui.Dialog({
-			title: `${esc(o.invoice)} · ${esc(o.customer || "")}`,
+			title: `${esc(o.invoice)}, ${esc(o.customer || "")}`,
 			size: "large",
 			fields: [{ fieldtype: "HTML", options: html }],
-			primary_action_label: __("Close"),
-			primary_action() {
-				d.hide();
-			},
 		});
-		if (o.voucher_type && o.invoice) {
-			d.set_secondary_action_label(__("Open invoice ↗"));
-			d.set_secondary_action(() => frappe.set_route("Form", o.voucher_type, o.invoice));
-		}
+		if (o.voucher_type && o.invoice) d.set_primary_action(__("Open invoice"), () => frappe.set_route("Form", o.voucher_type, o.invoice));
 		d.show();
 	} catch (e) {
 		frappe.msgprint(__("Could not open the order detail."));
@@ -1002,7 +914,7 @@ if (typeof frappe !== "undefined") {
 				// each order into indented product/shipping/tax child rows. "Product" is
 				// the flat order×product table for the CPA tax CSV.
 				options: [
-					{ value: "Order", label: __("Orders — one row per sale") },
+					{ value: "Order", label: __("Orders") },
 					{ value: "Order Detail", label: __("Orders + line detail") },
 					{ value: "Product", label: __("Tax lines (CSV export)") },
 				],
@@ -1032,7 +944,7 @@ if (typeof frappe !== "undefined") {
 			},
 		],
 
-		// Toolbar buttons: the column picker and the flag legend/help dialog.
+		// Toolbar buttons: the column picker and the flags dialog.
 		onload(report) {
 			report.page.add_inner_button(__("Columns"), sr_open_column_picker);
 			report.page.add_inner_button(__("Flags…"), sr_open_flags_help);
@@ -1055,11 +967,7 @@ if (typeof frappe !== "undefined") {
 		// hidden set already matches the saved set, do nothing — so the render it
 		// triggers settles after exactly one extra pass instead of looping forever.
 		after_datatable_render(datatable) {
-			// Flag legend hint area + the flag-card split tooltip
-			// both re-rendered idempotently on every pass. Done BEFORE the
-			// convergence early-return so they are present once the replay settles.
-			// (The view-purpose helper is the BE's `message`, not rendered here.)
-			sr_render_hint_area(datatable);
+			// The flag-card split tooltip, before the convergence early-return so it is there once the replay settles.
 			sr_set_flag_card_tooltip();
 			// Deferred to the next frame (see sr_fit_grid_height) — every pass asks,
 			// the last one wins.
@@ -1082,7 +990,7 @@ if (typeof frappe !== "undefined") {
 				frappe.query_report.render_datatable();
 				return;
 			}
-			// Converged. Order Detail post-step: (re)bind the ▸ Lines clicks. Child
+			// Converged. Order Detail post-step: (re)bind the Lines clicks. Child
 			// rows are already gone from the datatable data (removed in prepare, M2),
 			// so no DOM hiding is needed — a native sort/column-resize re-render can't
 			// resurface them.
@@ -1094,6 +1002,8 @@ if (typeof frappe !== "undefined") {
 		formatter(value, row, column, data, default_formatter) {
 			value = default_formatter(value, row, column, data);
 			if (!data) return value;
+			// Whole quantities without decimals (the report grid forces them).
+			if (column.fieldname === "qty" && data.qty != null) value = frappe.format(data.qty, { fieldtype: "Float" });
 
 			// --- Identity columns that FULLY replace the cell (returned first). ---
 			// Order Ref (#woo / — for POS): the Order view and the Order
@@ -1120,11 +1030,11 @@ if (typeof frappe !== "undefined") {
 				} else {
 					inner = frappe.utils.escape_html(s.text);
 				}
-				if (data.double_sale && !data.is_total) inner += sr_double_sale_mark();
+				if (data.double_sale && !data.is_total) inner = sr_note(inner, SR_TIPS.double_sale, true);
 				return data.is_total ? `<b>${inner}</b>` : inner;
 			}
 
-			// --- Order Detail "Lines" drill-down cell: the ▸ N lines
+			// --- Order Detail "Lines" drill-down cell: the N lines
 			// entry, fully replacing the cell. Only order rows carry it (child rows are
 			// hidden; the Total row shows none). ---
 			if (sr_is_order_detail() && column.fieldname === "lines_cell") {
@@ -1136,10 +1046,7 @@ if (typeof frappe !== "undefined") {
 				return sr_lines_cell_html(data.invoice, agg.lineCount, hasFlag);
 			}
 
-			// Totals row and the Order-Detail parent (order) row — bold across the line.
-			if (data.is_total || data.row_kind === "order") {
-				value = `<b>${value}</b>`;
-			}
+			if (data.is_total) value = `<b>${value}</b>`;
 			// Loss → red profit / margin.
 			if (
 				(column.fieldname === "profit" || column.fieldname === "margin") &&
@@ -1147,74 +1054,30 @@ if (typeof frappe !== "undefined") {
 			) {
 				value = `<span style="color:var(--red-600)">${value}</span>`;
 			}
-			// Cost we couldn't fully resolve (a gun with no recorded purchase price):
-			// flag the Cost cell so the inflated profit is obviously an estimate.
-			if (column.fieldname === "cost" && data.missing_cost) {
-				value = `<span style="color:var(--orange-600)" title="${__(
-					"A firearm on this sale has no recorded purchase price — cost and profit are understated."
-				)}">${value} ⚠</span>`;
-			} else if (column.fieldname === "cost" && data.unledgered_cost) {
-				value = `<span style="color:var(--orange-600)" title="${__(SR_UNLEDGERED_TIP)}">${value} ⚠</span>`;
-			}
-			if (column.fieldname === "serial_no" && data.double_sale) {
-				value = `${value}${sr_double_sale_mark()}`;
-			}
+			// Cost we couldn't fully resolve: flag the Cost cell so the inflated profit is obviously an estimate.
+			if (column.fieldname === "cost" && data.missing_cost) value = sr_note(value, SR_TIPS.missing_cost, true);
+			else if (column.fieldname === "cost" && data.unledgered_cost) value = sr_note(value, SR_TIPS.unledgered_cost, true);
+			if (column.fieldname === "serial_no" && data.double_sale) value = sr_note(value, SR_TIPS.double_sale, true);
 			// Per-line tax (item_wise_tax_details) disagrees with the charged
 			// post-discount sales tax — a real item-wise/GL anomaly to audit.
-			if (
-				(column.fieldname === "line_tax" || column.fieldname === "sales_tax") &&
-				data.tax_mismatch
-			) {
-				value = `<span style="color:var(--orange-600)" title="${__(
-					"Per-line tax disagrees with the charged sales tax — audit this order against the GL."
-				)}">${value} ⚠</span>`;
+			if ((column.fieldname === "line_tax" || column.fieldname === "sales_tax") && data.tax_mismatch) {
+				value = sr_note(value, SR_TIPS.tax_mismatch, true);
 			}
 			// Fail-closed: a charge on an account that is neither sales tax nor
-			// shipping gets its own row (never folded into tax) — flag it so the CPA
-			// classifies it before filing. Tint the whole row; the ● legend mark sits
-			// once, on the charge-amount cell, so it isn't repeated across the line.
-			if (data.row_kind === "unclassified") {
-				const mark = column.fieldname === "unclassified" ? " ●" : "";
-				value = `<span style="color:var(--orange-600)" title="${__(
-					"Charge on an account that is neither sales tax nor shipping — classify before filing."
-				)}">${value}${mark}</span>`;
-			}
-			// Trade-in credit: negative revenue and (on historical net-method sales)
-			// negative tax are real — tint them so they read as an allowance, not an
-			// error. The ◐ legend mark sits once, on the net (allowance) cell.
-			if (
-				data.is_trade_in &&
-				(column.fieldname === "net_amount" || column.fieldname === "line_tax")
-			) {
-				const mark = column.fieldname === "net_amount" ? "◐ " : "";
-				value = `<span style="color:var(--blue-600)" title="${__(
-					"Trade-in allowance (non-cash consideration for a gun taken into inventory)."
-				)}">${mark}${value}</span>`;
-			}
-			// A trade-in ORDER row (Order view / Order Detail parent): Net Sales is
-			// gross of the allowance while Total stays the charged amount, so this
-			// is the one row where Net Sales > Total. Mark the cell and name the
-			// allowance so the gap reads as the trade-in, not a data error.
-			if (data.is_trade_in && column.fieldname === "net_sales" && !data.is_total) {
-				const allowance = frappe.format(Math.abs(flt(data.trade_in_net)), { fieldtype: "Currency" });
-				value = `<span style="color:var(--blue-600)" title="${__(
-					"Sale reported gross of a {0} trade-in allowance (a gun taken into inventory); Total is the amount actually charged.",
-					[allowance]
-				)}">◐ ${value}</span>`;
+			// shipping gets its own row (never folded into tax), marked on the whole row.
+			if (data.row_kind === "unclassified") value = sr_note(value, SR_TIPS.unclassified, true);
+			// A trade-in: the credit line's negative amounts, and the ORDER row whose Net Sales
+			// is gross of the allowance while Total stays the charged amount.
+			if (data.is_trade_in && !data.is_total && ["net_amount", "line_tax", "net_sales"].includes(column.fieldname)) {
+				value = sr_note(value, `${__("Trade-in")} ${format_currency(Math.abs(flt(data.trade_in_net)))}. ${__(SR_TIPS.trade_in)}`);
 			}
 			// "Mixed" category → tooltip listing the real item groups.
 			// category_detail is an additive BE key; absent → no tooltip (graceful).
 			if (column.fieldname === "category" && data.category === "Mixed" && data.category_detail) {
 				value = `<span title="${frappe.utils.escape_html(data.category_detail)}">${value}</span>`;
 			}
-			// Consignment gun → mark the Profit cell so the reader knows the profit is
-			// the store's commission, not full margin. Additive
-			// ▲ after any loss-red wrapping; only fires where is_consignment is set.
-			if (column.fieldname === "profit" && data.is_consignment) {
-				value = `${value} <span style="color:var(--teal-600, var(--gray-700))" title="${__(
-					"Consigned gun — the profit shown is the store's commission, not full margin."
-				)}">▲</span>`;
-			}
+			// Consignment gun: the profit is the store's commission, not full margin.
+			if (column.fieldname === "profit" && data.is_consignment) value = sr_note(value, SR_TIPS.consignment);
 			return value;
 		},
 	};
