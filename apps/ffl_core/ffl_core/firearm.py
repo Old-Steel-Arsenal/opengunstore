@@ -460,7 +460,12 @@ def firearm_items_in(item_codes: list[str] | str) -> list[str]:
 	    The subset of item_codes that are regulated firearms.
 	"""
 	frappe.only_for(COUNTER_ROLES)
-	codes = list({c for c in _coerce_item_codes(item_codes) if c})
+	return regulated_firearms_among(_coerce_item_codes(item_codes))
+
+
+def regulated_firearms_among(item_codes) -> list[str]:
+	""":func:`firearm_items_in` for server code, whoever is signed in."""
+	codes = list({c for c in item_codes if c})
 	if not codes:
 		return []
 	rows = frappe.get_all(
@@ -593,6 +598,9 @@ def _pos_picker_excluded_serials(item_codes, current_invoice: str | None = None,
 	# Ground-truth serials on THIS invoice's own lines — the only ones the
 	# self-hold exemption may lift (empty for a bogus / non-Draft name).
 	own_serials = _current_invoice_own_serials(current_invoice, codes) if current_invoice else set()
+	# A transfer ticket hands its customer's gun back, so rule 4 does not hide that gun from its
+	# own 4473: it would offer the store's guns of the same model instead.
+	own_transfer = bool(own_serials and frappe.db.get_value("POS Invoice", current_invoice, "is_ffl_transfer"))
 	# A counter pickup's 4473 ticket (api/counter_pickup) carries a gun the
 	# ORDER holds (kind='sales_invoice'), and that hold outranks the ticket's
 	# own POS hold — so the ticket's picker must also lift its order's hold,
@@ -655,7 +663,8 @@ def _pos_picker_excluded_serials(item_codes, current_invoice: str | None = None,
 	):
 		if sn.consigned_out or sn.warehouse in consignment_whs:
 			excluded.add(sn.name)
-		elif exclude_custody and (sn.is_transfer_gun or sn.warehouse in custody_whs):
+		elif exclude_custody and (sn.is_transfer_gun or sn.warehouse in custody_whs) \
+				and not (own_transfer and sn.name in own_serials):
 			excluded.add(sn.name)
 	return excluded
 

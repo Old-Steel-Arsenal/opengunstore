@@ -40,7 +40,8 @@ from frappe import _
 from frappe.utils import cint, flt
 
 from ffl_core.compliance.payment_mode import looks_like_pan, require_tender_reference
-from ffl_core.firearm import firearm_items_in
+from ffl_core.customer_flags import is_manager
+from ffl_core.firearm import firearm_items_in, regulated_firearms_among
 from ffl_core.utils import commit as _safe_commit
 from ffl_integrations.integration_gate import card_reference_required
 from ffl_integrations.notifications import notify_admins, safe_log_error
@@ -2892,15 +2893,24 @@ def block_unconfirmed_gateway_refund(doc, method=None):
         title=_("Card refund cannot be sent"))
 
 
+def _refund_not_sent(doc) -> float:
+    """How much of this return's card tender the POS has not sent back. An amended return counts what the
+    ones it replaces sent: its own amount starts at 0 (restore_charge_rows)."""
+    sent = flt(frappe.db.get_value("POS Invoice", doc.name, "card_refunded_amount"))
+    before = doc.get("amended_from")
+    while before:
+        amount, before = frappe.db.get_value("POS Invoice", before,
+            ["card_refunded_amount", "amended_from"]) or (0, None)
+        sent += flt(amount)
+    return max(flt(_card_total(doc, absolute=True) - sent, 2), 0)
+
+
 def _require_card_refund_sent(doc, original: str) -> None:
-    """The processor is on: the return's card tender must have gone back to the card. A PARTIAL lock
-    passes, because its messages have a manager finish the rest in the portal and submit here."""
-    tender = flt(_card_total(doc, absolute=True), 2)
-    sent = frappe.db.get_value("POS Invoice", doc.name, ["card_refund_reference",
-        "card_refunded_amount"], as_dict=True) or frappe._dict()
-    lock = sent.card_refund_reference or ""
-    if tender <= _MONEY_EPSILON or lock.startswith(REFUND_LOCK_PARTIAL_PREFIX) or (
-            lock != REFUND_LOCK_UNKNOWN and flt(sent.card_refunded_amount) + _MONEY_EPSILON >= tender):
+    """The processor is on: the return's card tender must have gone back to the card. With part of it back,
+    a manager's submit says the rest was refunded in the portal, as the lock's messages ask."""
+    owed = _refund_not_sent(doc)
+    lock = frappe.db.get_value("POS Invoice", doc.name, "card_refund_reference") or ""
+    if owed <= _MONEY_EPSILON or (lock.startswith(REFUND_LOCK_PARTIAL_PREFIX) and is_manager()):
         return
     label = _original_label(doc)
     if lock == REFUND_LOCK_UNKNOWN:
@@ -2910,22 +2920,23 @@ def _require_card_refund_sent(doc, original: str) -> None:
     elif _refund_is_manual(doc.name, original):
         message = _("{0} has not been refunded to the card, and the POS cannot send this refund. Refund it in "
             "the {1} portal, then click Confirm Portal Refund on this return.").format(
-            frappe.format_value(tender, {"fieldtype": "Currency"}), label)
+            frappe.format_value(owed, {"fieldtype": "Currency"}), label)
     else:
         message = _("{0} has not been refunded to the card yet. Open this return at the register and complete "
-            "it there: that sends the refund.").format(frappe.format_value(tender, {"fieldtype": "Currency"}))
+            "it there: that sends the refund.").format(frappe.format_value(owed, {"fieldtype": "Currency"}))
     frappe.throw(message, title=_("Card not refunded"))
 
 
 def _refund_is_manual(return_invoice_name: str, original: str) -> bool:
-    """Whether the card refund of this return has to be made in the processor's portal although the
-    processor is on: refund_pos_invoice refuses it (a firearm, a lock, more than the cards still hold,
-    an amended single-charge sale)."""
+    """Whether this return still owes the card money that has to be sent in the processor's portal although
+    the processor is on: refund_pos_invoice refuses it (a firearm, a lock or an earlier refund on this
+    return, more than the cards still hold, an amended single-charge sale)."""
     if not frappe.db.exists("POS Invoice", return_invoice_name):
         return False
     ret = frappe.get_doc("POS Invoice", return_invoice_name)
-    if _is_refund_lock(ret.get("card_refund_reference")) or firearm_items_in(
-            [r.item_code for r in ret.items if r.item_code]):
+    if _refund_not_sent(ret) <= _MONEY_EPSILON:
+        return False
+    if ret.get("card_refund_reference") or regulated_firearms_among([r.item_code for r in ret.items]):
         return True
     rows = [r for r in _charge_rows(original) if r.status == "CHARGED"]
     if rows:

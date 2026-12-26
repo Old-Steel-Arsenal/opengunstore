@@ -2442,16 +2442,68 @@ class CardReturnSubmitGuard(FrappeTestCase):
         frappe.db.set_value("POS Invoice", name, "card_refund_reference", "UNKNOWN-OUTCOME", update_modified=False)
         with self.assertRaisesRegex(frappe.ValidationError, "never confirmed"):
             self._submit(name)
-        # Its messages have a manager finish a partial refund in the portal, then submit here.
         frappe.db.set_value("POS Invoice", name, {"card_refund_reference": "PARTIAL:RF-1",
             "card_refunded_amount": 40}, update_modified=False)
-        self.assertEqual(self._submit(name), 1)
+        with patch("ffl_integrations.payments.api.is_manager", return_value=False), \
+                self.assertRaisesRegex(frappe.ValidationError, r"60\.00 has not been refunded.*Confirm Portal Refund"):
+            self._submit(name)
+        self.assertEqual(self._submit(name), 1)       # a manager, who refunded the rest in the portal
+
+    def _refunded(self, cc, amount=-100, qty=None):
+        """A return refunded at the register and submitted."""
+        name = self._return(cc) if qty is None else self._partial_return(cc, amount, qty)
+        cc.from_settings.return_value.refund.return_value = {"refundReference": "RF-1"}
+        refund_pos_invoice(name)
+        self._submit(name)
+        return name
+
+    def _partial_return(self, cc, amount, qty):
+        with patch("ffl_integrations.payments.api._check_perm"):
+            inv = _pos_draft_invoice(rate=100, qty=3)
+            self._charge_and_settle(cc, inv, ask=300, ref=f"REF-{frappe.generate_hash(length=6)}")
+        doc = frappe.get_doc("POS Invoice", inv)
+        doc.flags.ignore_permissions = True
+        doc.submit()
+        return _cc_return_against(inv, amount, qty=qty)
+
+    @staticmethod
+    def _offers_portal_refund(name):
+        doc = frappe.get_doc("POS Invoice", name)
+        run_onload(doc)
+        return bool((doc.get("__onload") or {}).get("card_portal_refund"))
+
+    @patch("ffl_integrations.payroc.adapter.PayrocClient")
+    def test_a_refunded_return_is_not_offered_a_second_refund(self, cc):
+        name = self._refunded(cc)
+        self.assertFalse(self._offers_portal_refund(name))
+        with self.assertRaisesRegex(frappe.ValidationError, "switched on"):
+            confirm_out_of_band_refund(name, "PORTAL-1", "x")
+
+    @patch("ffl_integrations.payroc.adapter.PayrocClient")
+    def test_an_amended_return_submits_on_the_refund_its_predecessor_sent(self, cc):
+        for amount, qty in ((-100, None), (-100, -1)):
+            doc = frappe.get_doc("POS Invoice", self._refunded(cc, amount, qty))
+            doc.cancel()
+            amended = frappe.copy_doc(doc)
+            amended.update({"amended_from": doc.name, "docstatus": 0})
+            amended.insert(ignore_permissions=True)
+            self.assertEqual(amended.card_refund_reference, "RF-1")
+            self.assertEqual(flt(amended.card_refunded_amount), 0)
+            self.assertFalse(self._offers_portal_refund(amended.name))
+            self.assertEqual(self._submit(amended.name), 1)
+
+    @patch("ffl_integrations.payroc.adapter.PayrocClient")
+    def test_a_bookkeeper_opens_a_card_return(self, cc):
+        name = self._return(cc)
+        with patch("frappe.get_roles", return_value=["Accounts User"]), \
+                patch("frappe.only_for", side_effect=frappe.PermissionError):
+            self.assertFalse(self._offers_portal_refund(name))
 
     @patch("ffl_integrations.payroc.adapter.PayrocClient")
     def test_a_firearm_return_is_refunded_in_the_portal_and_recorded(self, cc):
         client = cc.from_settings.return_value
         name = self._return(cc)
-        with patch("ffl_integrations.payments.api.firearm_items_in", return_value=[_RW_ITEM]):
+        with patch("ffl_integrations.payments.api.regulated_firearms_among", return_value=[_RW_ITEM]):
             with self.assertRaisesRegex(frappe.ValidationError, "Confirm Portal Refund"):
                 self._submit(name)
             doc = frappe.get_doc("POS Invoice", name)
