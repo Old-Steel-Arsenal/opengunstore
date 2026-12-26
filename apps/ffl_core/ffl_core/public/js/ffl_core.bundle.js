@@ -5510,7 +5510,10 @@ frappe.provide('frappe.ui.form');
 			const pos = window.cur_pos;
 			if (curFrm() === frm && frm.doc.modified !== before && !cint(frm.doc.docstatus) && pos.cart) {
 				if (prefilled) frm.cscript.calculate_outstanding_amount();   // ERPNext's pre-fill of the old total follows the new one
+				// load_invoice shows the cart: hide it again behind Recent Orders. Not :visible, false on every other page.
+				const shown = pos.cart.$component.css('display') !== 'none';
 				pos.cart.load_invoice();
+				pos.cart.toggle_component(shown);
 				if (pos.payment.$component.is(':visible')) pos.payment.render_payment_section();
 			}
 			return refresh4473ButtonStyle();

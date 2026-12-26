@@ -119,7 +119,7 @@ test('FastBound 4473: tender typed on a saved order is stored before the cart is
 // ---- a 4473 update arriving while the order is open ----
 
 // The open order as the server has it now, and the update that announces it.
-function openOrder(doc, stored, { visible = true } = {}) {
+function openOrder(doc, stored, { visible = true, cart = 'flex' } = {}) {
 	const r = register(doc);
 	Object.assign(r.seen, { painted: [] });
 	r.sandbox.frappe.db.get_value = async (_dt, _name, fields) => ({ message:
@@ -128,8 +128,10 @@ function openOrder(doc, stored, { visible = true } = {}) {
 	const pos = r.sandbox.cur_pos;
 	pos.payment.$component.is = () => visible;
 	pos.payment.render_payment_section = () => r.seen.painted.push('payment');
-	pos.cart = { load_invoice: () => r.seen.painted.push('cart') };
-	return Object.assign(r, { update: async () => {
+	// ERPNext's ItemCart: load_invoice ends by showing the cart, whatever the screen is.
+	pos.cart = { $component: { css: () => cart }, toggle_component: (show) => { cart = show ? 'flex' : 'none'; },
+		load_invoice() { r.seen.painted.push('cart'); this.toggle_component(true); } };
+	return Object.assign(r, { cartDisplay: () => cart, update: async () => {
 		r.seen.realtime.doc_update({ doctype: 'POS Invoice', name: 'POS-5' });
 		await tick(10);
 	} });
@@ -174,6 +176,14 @@ test('nothing typed: the order is read again, and repainted when it changed on a
 		const r = openOrder(order(), merged, { visible });
 		await r.update();
 		assert.deepStrictEqual([r.frm.reloads, r.frm.doc.items.length, r.seen.painted], [1, 2, painted]);
+	}
+});
+
+test('the order in the cart changes while Recent Orders is showing: the cart stays out of sight', async () => {
+	for (const cart of ['none', 'flex']) {
+		const r = openOrder(order(), order({ modified: 'T2' }), { visible: false, cart });
+		await r.update();
+		assert.deepStrictEqual([r.seen.painted, r.cartDisplay()], [['cart'], cart]);
 	}
 });
 
