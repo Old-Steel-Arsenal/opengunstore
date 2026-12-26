@@ -442,10 +442,19 @@ def _ingest_with_savepoint(client: GunBrokerClient, row: dict, index: int) -> st
 		safe_commit()
 		return "ingested"
 	except Exception as exc:  # noqa: BLE001 — one order must not stop the batch
-		frappe.db.rollback(save_point=savepoint)
+		_undo_order(savepoint)
 		safe_log_error(f"GunBroker order {order_id} could not be ingested",
 			frappe.get_traceback())
 		return _record_order_failure(order_id, exc)
+
+
+def _undo_order(savepoint: str) -> None:
+	"""Undo what one order wrote. The savepoint is gone after the commit in
+	:func:`_ingest_order` or a lock conflict; everything since that is this order's."""
+	try:
+		frappe.db.rollback(save_point=savepoint)
+	except Exception:  # noqa: BLE001 — the savepoint went with its transaction
+		frappe.db.rollback()
 
 
 def _record_order_failure(order_id: str, exc: Exception) -> str:
@@ -513,9 +522,11 @@ def _ingest_order(client: GunBrokerClient, row: dict) -> str:
 		# Lock before reading the document: two workers polling the same order
 		# (a manual "Sync Orders Now" alongside the cron) would otherwise both
 		# load it, both write, and the later write would silently discard the
-		# earlier one's line matches.
-		frappe.db.get_value(ORDER_DOCTYPE, name, "name", for_update=True)
-		order = frappe.get_doc(ORDER_DOCTYPE, name)
+		# earlier one's line matches. Ship and Record Payment write it as well.
+		# The commit makes the lock this transaction's first read. After an older
+		# snapshot MariaDB refuses it (1020) or a plain read answers from before the lock.
+		safe_commit()
+		order = frappe.get_doc(ORDER_DOCTYPE, name, for_update=True)
 		reload_children_for_update(order)
 	else:
 		order = frappe.new_doc(ORDER_DOCTYPE)
@@ -1172,12 +1183,13 @@ def _retry_blocked_orders() -> None:
 		WHERE l.parenttype = 'GunBroker Order' AND o.order_status = 'Pending Fulfillment'
 		  AND COALESCE(TRIM(l.reservation_error), '') != ''
 	""")
+	safe_commit()  # so each lock below is its transaction's first read
 	for name in names:
 		frappe.db.savepoint("retry_blocked_order")
 		try:
 			retry_blocked_lines(name)
 		except Exception:  # noqa: BLE001 — one order must not stop the poll
-			frappe.db.rollback(save_point="retry_blocked_order")
+			_undo_order("retry_blocked_order")
 			safe_log_error(f"GunBroker order {name}: blocked lines not retried",
 				frappe.get_traceback())
 		safe_commit()
