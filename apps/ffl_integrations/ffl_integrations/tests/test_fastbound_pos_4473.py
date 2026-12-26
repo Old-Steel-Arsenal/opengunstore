@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import json
 import time
+from contextlib import ExitStack
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -252,6 +253,50 @@ class FBPosWebhook(SettingsSandbox, FrappeTestCase):
 				res = fb_webhook.fastbound_event()
 		self.assertTrue(res.get("ok"), res)
 		fetch.assert_called_once_with("DISP-2", is_4473=True)
+
+	def _logged(self, body: bytes, **patches) -> str:
+		"""Post a signed *body* and return the title and message of the one Error Log row it leaves."""
+		ts, sig = _signed_request(body)
+		with ExitStack() as stack:
+			for name, kw in patches.items():
+				stack.enter_context(patch.object(fb_webhook, name, **kw))
+			log = stack.enter_context(patch.object(fb_webhook, "_log_error"))
+			stack.enter_context(self._patch_header(f"t={ts},v1={sig}"))
+			fb_webhook.fastbound_event()
+		log.assert_called_once()
+		return "\n".join(log.call_args.kwargs.values())
+
+	def test_a_logged_event_keeps_its_ids_and_no_personal_value(self):
+		people = {"firstName": "Zelda", "lastName": "Quill", "premiseAddress1": "77 Private Rd",
+			"emailAddress": "zelda@example.com", "phoneNumber": "5550101234"}
+		data = {"id": "F-ID", "statusText": "Complete", "apiDownloadUrl": "https://example.com/signed.pdf",
+			"contact": {"id": "C-ID", "externalId": "Zelda Quill", **people},
+			"items": [{"id": "IT-ID", "serial": "LOG-1", "acquire_FirstName": "Zelda", "acquire_Address1": "77 Private Rd"}]}
+		linked = {**data, "disposition": {"id": "D-ID"}}
+
+		def event(name, payload):
+			return json.dumps({"eventName": name, "data": payload}).encode()
+
+		quiet = {"_record_4473_log": {}, "_authoritative_4473_serials": {"return_value": []}}
+		cases = {
+			"no disposition id": (event("form4473.completed", data), {}, ("F-ID", "LOG-1", "emailAddress")),
+			"no serials": (event("form4473.completed", linked), quiet, ("D-ID", "LOG-1")),
+			"no draft": (event("form4473.completed", linked), {**quiet,
+				"_authoritative_4473_serials": {"return_value": ["LOG-1"]},
+				"_find_draft_invoices_for_serials": {"return_value": {}}}, ("D-ID", "LOG-1")),
+			"committed without id": (event("disposition.committed", {"contact": people}), {}, ("contact", "lastName")),
+			"unhandled": (event("contact.edited", data["contact"]), {}, ("contact.edited", "C-ID")),
+			"handler failed": (event("form4473.completed", linked), {
+				"_authoritative_4473_serials": {"side_effect": RuntimeError("boom")}}, ("boom", "D-ID")),
+			"not JSON": (b"Zelda Quill, 77 Private Rd {", {}, ("28 bytes",)),
+		}
+		for name, (body, patches, kept) in cases.items():
+			with self.subTest(name):
+				row = self._logged(body, **patches)
+				for text in kept:
+					self.assertIn(text, row)
+				for secret in ("Zelda", "Quill", "Private", "zelda@", "5550101234", "signed.pdf"):
+					self.assertNotIn(secret, row)
 
 	def test_pdf_url_prefers_apiDownloadUrl(self):
 		self.assertEqual(

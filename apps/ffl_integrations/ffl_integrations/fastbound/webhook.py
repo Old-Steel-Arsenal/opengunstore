@@ -42,6 +42,36 @@ SETTINGS_DOCTYPE = "FastBound Settings"
 _log_error = safe_log_error
 
 
+# The values an Error Log row keeps of an event (`_event_for_log`): what finds it in FastBound and here.
+_LOGGED_FIELDS = frozenset({"id", "eventName", "event", "dispositionId", "disposition_id", "status", "statusText",
+	"response", "responseText", "is4473", "serial", "itemNumber"})
+
+
+def _event_for_log(payload) -> str:
+	"""An event as an Error Log row shows it: ids, statuses and serials, and the names of its other fields.
+
+	An event names people, with address, phone and e-mail, and links the signed 4473. None of those values
+	belong in the Error Log; the record itself is in FastBound, under the ids kept here."""
+	def pick(node):
+		if isinstance(node, list):
+			return [pick(v) for v in node[:20]]
+		if not isinstance(node, dict):
+			return "(value)"
+		out, other = {}, []
+		for key, value in node.items():
+			if value and isinstance(value, (dict, list)):
+				out[key] = pick(value)
+			elif key in _LOGGED_FIELDS:
+				out[key] = str(value)[:100]
+			else:
+				other.append(key)
+		if other:
+			out["other_fields"] = sorted(map(str, other))
+		return out
+
+	return json.dumps(pick(payload), indent=1)[:5000]
+
+
 class WebhookAuthError(Exception):
 	"""HMAC verification failed — return 401."""
 
@@ -697,7 +727,7 @@ def _handle_form4473_completed(data: dict) -> None:
 	if not disposition_id:
 		_log_error(
 			title="FastBound form4473.completed without disposition.id",
-			message=json.dumps(data)[:5000],
+			message=_event_for_log(data),
 		)
 		return
 	pdf_url = _pdf_url_from_event(data)
@@ -734,13 +764,13 @@ def _handle_form4473_completed(data: dict) -> None:
 	if not serials:
 		_log_error(
 			title=f"FastBound form4473.completed: disposition {disposition_id} has no item serials",
-			message=json.dumps(data)[:5000],
+			message=_event_for_log(data),
 		)
 		return
 	if not matches:
 		_log_error(
 			title=f"FastBound form4473.completed: no Draft POS Invoice matches serials {serials}",
-			message=json.dumps(data)[:5000],
+			message=_event_for_log(data),
 		)
 		return
 
@@ -831,7 +861,7 @@ def _handle_disposition_committed(data: dict) -> None:
 	if not disposition_id:
 		_log_error(
 			title="FastBound disposition.committed without dispositionId",
-			message=json.dumps(data)[:5000],
+			message=_event_for_log(data),
 		)
 		return
 
@@ -1187,7 +1217,7 @@ def fastbound_event() -> dict:
 		body = json.loads(raw_body or b"{}")
 	except ValueError:
 		_log_error(title="FastBound webhook: non-JSON body",
-			message=(raw_body[:5000] if raw_body else "").decode("utf-8", errors="replace"))
+			message=f"{len(raw_body)} bytes that do not parse as JSON; the signature was valid.")
 		return {"ok": False, "error": "non-JSON body"}
 
 	event_name = (body or {}).get("eventName") or (body or {}).get("event") or ""
@@ -1197,7 +1227,7 @@ def fastbound_event() -> dict:
 		# Subscribed events we don't act on — just log + ack.
 		_log_error(
 			title=f"FastBound webhook: unhandled event {event_name}",
-			message=json.dumps(body)[:5000],
+			message=_event_for_log(body),
 		)
 		return {"ok": True, "handled": False}
 
@@ -1209,7 +1239,7 @@ def fastbound_event() -> dict:
 		frappe.db.rollback()
 		_log_error(
 			title=f"FastBound webhook handler failed for {event_name}",
-			message=f"{exc}\n\n{_tb.format_exc()}\n\nBody: {json.dumps(body)[:5000]}",
+			message=f"{exc}\n\n{_tb.format_exc()}\n\nEvent: {_event_for_log(body)}",
 		)
 		return {"ok": False, "error": "internal", "event": event_name}
 
