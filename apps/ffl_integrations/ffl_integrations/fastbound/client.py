@@ -121,6 +121,12 @@ def _said_item_is_held(exc: FastBoundError) -> bool:
 	return _HOLD_400_FRAGMENT in (getattr(exc, "body", "") or str(exc)).lower()
 
 
+# Contact searches read the list to its end, 100 at a time (FastBound's most per page).
+# lazy: 50,000 contacts; past that the search raises, and the ceiling needs raising.
+_CONTACT_PAGE_SIZE = 100
+_CONTACT_MAX_PAGES = 500
+
+
 # The FastBound API version this client is written against, sent as
 # ``x-api-version``. A constant, not a setting: the request shapes below are
 # tied to it, so it is not something to change from a form.
@@ -192,6 +198,8 @@ class FastBoundClient:
 	def __init__(self, config: FastBoundConfig, session: requests.Session | None = None) -> None:
 		self.config = config
 		self.session = session or self._build_session()
+		# FFL contacts already found, by number: a receipt asks for its dealer once per gun.
+		self._ffl_contacts: dict[str, dict] = {}
 
 	@classmethod
 	def from_settings(cls) -> "FastBoundClient":
@@ -376,15 +384,15 @@ class FastBoundClient:
 		name for individuals (which also adopts a contact created outside our push,
 		e.g. by a prior 4473 or directly in FastBound).
 		"""
+		if getattr(acq, "source_type", None) == "FFL Dealer" and getattr(acq, "source_ffl", None):
+			found = self.find_contact_by_ffl_number(acq.source_ffl)
+			return (found or {}).get("id") or (found or {}).get("contactId")
 		ext = _contact_external_id(acq)
 		if ext:
 			found = self.find_contact_by_external_id(ext)
 			cid = (found or {}).get("id") or (found or {}).get("contactId")
 			if cid:
 				return cid
-		if getattr(acq, "source_type", None) == "FFL Dealer" and getattr(acq, "source_ffl", None):
-			found = self.find_contact_by_ffl_number(acq.source_ffl)
-			return (found or {}).get("id") or (found or {}).get("contactId")
 		first, _middle, last = _individual_name(acq)
 		if first or last:
 			found = self.find_contact_by_name(first, last)
@@ -1223,93 +1231,75 @@ class FastBoundClient:
 				return None
 			raise
 
+	def _iter_contacts(self, **filters) -> Iterator[dict]:
+		"""Every contact `GET /Contacts` returns for `filters`, to the end of the list.
+		FastBound may ignore a filter, so callers compare again. Raises rather than
+		stop short: "not found" on a list read halfway would make the caller create a
+		DUPLICATE contact (FastBound then 400s on the existing one)."""
+		# FastBound `skip` is a page index, not a record offset (see iter_items).
+		for page in range(_CONTACT_MAX_PAGES):
+			try:
+				res = self._request("GET", "Contacts", params={
+					"take": _CONTACT_PAGE_SIZE, "skip": page, **filters}) or {}
+			except FastBoundError as exc:
+				if exc.status_code == 404:
+					return
+				raise
+			contacts = res.get("contacts") or res.get("items") or res.get("results") or []
+			yield from contacts
+			if len(contacts) < _CONTACT_PAGE_SIZE:
+				return
+		raise FastBoundError(
+			f"Contact search read {_CONTACT_MAX_PAGES * _CONTACT_PAGE_SIZE} contacts without "
+			f"reaching the end of the list — aborting to avoid a duplicate.")
+
 	def find_contact_by_ffl_number(self, ffl_number: str) -> dict | None:
-		"""Paginate /Contacts and return the first contact whose fflNumber
-		matches once dashes/spaces are stripped. FastBound normalises FFL
-		numbers when storing them (`5-99-888-01-9D-26128` becomes
-		`599888019D26128`) and its `/Contacts` list endpoint ignores the
-		fflNumber query parameter, so we filter client-side.
+		"""The contact holding this licence, compared once dashes/spaces are stripped
+		(FastBound stores `5-99-888-01-9D-26128` as `599888019D26128`).
+
+		Cheapest first: a contact this client already found, the externalId our pushes
+		give a dealer, the fflNumber filter, and only then the whole list.
 		"""
 		needle = _normalize_ffl(ffl_number)
 		if not needle:
 			return None
-		# FastBound `skip` is a page index, not a record offset (see iter_items);
-		# advance one page per request and cap the scan at ~2000 contacts.
-		take, page, seen = 100, 0, 0
-		while seen <= 2000:
-			try:
-				res = self._request("GET", "Contacts",
-					params={"take": take, "skip": page}) or {}
-			except FastBoundError as exc:
-				if exc.status_code == 404:
-					return None
-				raise
-			contacts = res.get("contacts") or res.get("items") or res.get("results") or []
-			if not contacts:
-				return None
-			for ct in contacts:
+		found = self._ffl_contacts.get(needle) or self.find_contact_by_external_id(f"ffl-{needle}")
+		if not found:
+			read_all = False
+			for ct in self._iter_contacts(fflNumber=needle):
 				if _normalize_ffl(ct.get("fflNumber")) == needle:
-					return ct
-			if len(contacts) < take:
-				return None
-			page += 1
-			seen += take
-		# Loop exited via the 2000-contact cap, NOT via exhaustion — we did not
-		# scan the whole list. Returning None ("not found") here would make the
-		# caller create a DUPLICATE contact (FastBound then 400s on the existing
-		# FFL), so fail loudly instead.
-		raise FastBoundError(
-			f"Contact search for FFL {ffl_number} scanned {seen} contacts without a "
-			f"match and without exhausting the list — aborting to avoid a duplicate."
-		)
+					found = ct
+					break
+				read_all = True  # another licence came back: the filter is ignored, this IS the list
+			if not found and not read_all:
+				found = next((ct for ct in self._iter_contacts()
+					if _normalize_ffl(ct.get("fflNumber")) == needle), None)
+		if found:
+			self._ffl_contacts[needle] = found
+		return found
 
 	def find_contact_by_name(self, first_name: str, last_name: str) -> dict | None:
 		"""Find an individual contact by first + last name. Returns the matching
 		contact dict, None if none match, and RAISES on more than one match.
 
-		Like `find_contact_by_ffl_number`, FastBound's `/Contacts` list endpoint
-		ignores the firstName/lastName query params, so we paginate and compare
-		client-side (case/space-insensitive). We scan the WHOLE list rather than
-		returning the first hit: two people sharing a name is ambiguous, and
-		linking a regulated bound-book acquisition to the wrong seller is worse
-		than failing loudly — the record stays stuck with a clear error instead.
+		FastBound's `/Contacts` list endpoint may ignore the firstName/lastName query
+		params, so we paginate and compare client-side (case/space-insensitive). We
+		scan the WHOLE list rather than returning the first hit: two people sharing a
+		name is ambiguous, and linking a regulated bound-book acquisition to the wrong
+		seller is worse than failing loudly — the record stays stuck with a clear error
+		instead.
 		"""
 		nf = str(first_name or "").strip().casefold()
 		nl = str(last_name or "").strip().casefold()
 		if not (nf or nl):
 			return None
-		take, page, seen = 100, 0, 0
 		matches: dict[str, dict] = {}  # id -> contact (de-dupes a contact seen across pages)
-		while seen <= 2000:
-			try:
-				res = self._request("GET", "Contacts", params={
-					"take": take, "skip": page,
-					"firstName": first_name, "lastName": last_name,
-				}) or {}
-			except FastBoundError as exc:
-				if exc.status_code == 404:
-					break
-				raise
-			contacts = res.get("contacts") or res.get("items") or res.get("results") or []
-			if not contacts:
-				break
-			for ct in contacts:
-				if (str(ct.get("firstName") or "").strip().casefold() == nf and
-						str(ct.get("lastName") or "").strip().casefold() == nl):
-					cid = ct.get("id") or ct.get("contactId")
-					if cid:
-						matches[cid] = ct
-			if len(contacts) < take:
-				break
-			page += 1
-			seen += take
-		else:
-			# Hit the cap without exhausting the list — a later page could hold
-			# another match, so we can't be sure this name is unique. Fail loud.
-			raise FastBoundError(
-				f"Contact search for {first_name!r} {last_name!r} scanned {seen} "
-				f"contacts without exhausting the list — aborting to avoid a wrong match."
-			)
+		for ct in self._iter_contacts(firstName=first_name, lastName=last_name):
+			if (str(ct.get("firstName") or "").strip().casefold() == nf and
+					str(ct.get("lastName") or "").strip().casefold() == nl):
+				cid = ct.get("id") or ct.get("contactId")
+				if cid:
+					matches[cid] = ct
 		if len(matches) > 1:
 			raise FastBoundError(
 				f"{len(matches)} FastBound contacts match {first_name!r} {last_name!r} — "
@@ -1556,11 +1546,11 @@ def _contact_external_id(acq) -> str | None:
 	"""Stable, unique externalId for the seller contact so re-pushes resolve the
 	same FastBound contact (GetByExternalId) instead of creating a duplicate.
 
-	Individuals key off the linked Customer (`source_customer`). FFL dealers keep
-	their existing FFL-number resolution path untouched — return None so nothing
-	about that flow changes."""
+	Individuals key off the linked Customer (`source_customer`), FFL dealers off
+	their licence number, the same id the disposition push gives a dealer."""
 	if getattr(acq, "source_type", None) == "FFL Dealer":
-		return None
+		ffl = _normalize_ffl(getattr(acq, "source_ffl", None))
+		return f"ffl-{ffl}" if ffl else None
 	cust = (acq.get("source_customer") if hasattr(acq, "get")
 		else getattr(acq, "source_customer", None)) or ""
 	cust = str(cust).strip()
