@@ -57,9 +57,9 @@ FFL_DEPARTMENTS = frozenset(num for num, (_name, ffl) in _DEPARTMENTS.items() if
 # device, not an NFA item; a "SUPPRESSOR READY" pistol, a threaded barrel or an
 # upper is not itself an NFA item. _RECEIVER/_NOT_RECEIVER find the regulated part
 # of a gun (receiver, lower, frame, barreled action) but not uppers, parts kits,
-# pins, springs, buffers. One local addition to _NOT_RECEIVER: RSR abbreviates an
-# upper as "UP RCVR", which the Data Service never needed (its department rule keeps
-# every 41-43 row a part).
+# pins, springs, buffers. Two local additions, which the Data Service never needed (its
+# department rule keeps every 41-43 row a part): RSR abbreviates an upper as "UP RCVR",
+# and a title that names a lower (_LOWER) is a receiver whatever comes with it.
 _NFA_TITLE = re.compile(r"\b(sbr|sbs|aow|silencers?)\b|(?<!flash )(?<!flash-)\bsuppressors?\b"
 	r"|short[- ]barrel(l?ed)? (rifle|shotgun)|any other weapon|machine ?gun", re.I)
 _NOT_NFA_ITEM = re.compile(r"\b(suppressors?|silencers?|supp)[- ]?(ready|height|hgt|sights?|compatible)\b"
@@ -69,6 +69,10 @@ _RECEIVER = re.compile(r"\blower receiver\b|\b(stripped|complete|cmplt|cmp|bille
 	r"\bframe\b|\bbarrel(l)?ed action\b|\bbbl'?d action\b", re.I)
 _NOT_RECEIVER = re.compile(r"\bupper|\buppr\b|\bupr\b|\bextension\b|\bparts\b|\bkit\b|\bpins?\b|vise|"
 	r"\bblock\b|\bsprings?\b|\bscrews?\b|\bplate\b|\bbuffer|\bup\.?\s+(rcvr|recvr|receiver)\b", re.I)
+# A lower, unless the next word makes it a part for one ("COMPLETE LOWER PARTS KIT").
+_LOWER = re.compile(r"\b(lower\s+(receiver|rcvr|recvr)|(stripped|complete|cmplt|cmp|billet|forged)\.?\s+"
+	r"(ar-?1[05]\s+|ar\s+)?lower)\b(?!\s+((receiver|rcvr|recvr)\s+)?"
+	r"(extension|parts|kit|pins?|springs?|screws?|plate|block|vise|buffer))", re.I)
 _UPPERS = ("41", "42", "43")
 
 
@@ -79,9 +83,11 @@ def nfa_title(title: str) -> bool:
 
 
 def names_a_receiver(title: str) -> bool:
-	"""The title names a receiver, lower, frame or barreled action (the Data Service's receiver rule)."""
+	"""The title names a receiver, lower, frame or barreled action (the Data Service's
+	receiver rule), or a lower sold with parts, a buffer or an upper."""
 	title = title or ""
-	return bool(_RECEIVER.search(title)) and not _NOT_RECEIVER.search(title)
+	return bool(_LOWER.search(title)) or (
+		bool(_RECEIVER.search(title)) and not _NOT_RECEIVER.search(title))
 
 
 def department_key(department: str) -> str:
