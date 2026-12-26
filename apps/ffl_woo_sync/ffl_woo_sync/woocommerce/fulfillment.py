@@ -955,7 +955,7 @@ def _leave_out_refunded_units(order, checked: int) -> list:
 	if undecided:
 		frappe.throw(_(
 			"A unit of {0} was refunded on WooCommerce. Unassign the gun that stays in the store, "
-			"then dispose."
+			"then try again."
 		).format(", ".join(undecided)), title=_("Refunded Unit"))
 	if not checked and refunds.refund_needs_a_person(order):
 		frappe.throw(_(

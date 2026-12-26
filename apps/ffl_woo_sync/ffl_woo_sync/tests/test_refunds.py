@@ -1392,6 +1392,28 @@ class ExciseTaxOnline(_RefundFlow):
 		self.assertEqual((self._taxes(ticket), ticket.grand_total),
 			({self.sales_tax: 43.75, self.excise: 55}, 598.75))
 
+	def test_a_refund_comes_off_both_taxes_of_a_pickup_ticket(self):
+		from ffl_woo_sync.woocommerce import pickup
+
+		back = [{"id": 1, "total": "-17.5"}, {"id": 21, "total": "-22"}]
+		for refund_id, reported in ((9306, {"taxes": back}), (9307, {})):
+			with self.subTest(reported=reported):
+				self.client.list_order_refunds.return_value = []
+				(gun,) = self._guns(1)
+				body = self._typed(self._body([(self.web_gun, 1, 500, 98.75), (self.acc, 1, 200, 39.5)],
+					total_tax=138.25), [gun])
+				body["tax_lines"] = _tax_lines(61.25, 77)
+				order = self._send(body)
+				self._second_line_back(body, refund_id, **reported)
+				with patch.object(pickup, "is_own_license", return_value=True), patch("frappe.enqueue"):
+					if not reported:
+						with self.assertRaisesRegex(frappe.ValidationError, "does not say how much"):
+							pickup._pickup(self._row(order))
+						continue
+					ticket = frappe.get_doc("POS Invoice", pickup._pickup(self._row(order))["pos_invoice"])
+				self.assertEqual((self._taxes(ticket), ticket.grand_total, ticket.payments[0].amount),
+					({self.sales_tax: 43.75, self.excise: 55}, 598.75, 598.75))
+
 	def test_the_credit_note_of_a_returned_gun_takes_both_taxes_back(self):
 		from ffl_woo_sync.woocommerce import return_in_transit
 

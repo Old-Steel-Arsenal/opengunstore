@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import frappe
 from frappe import _
-from frappe.utils import flt
+from frappe.utils import flt, fmt_money
 
 from ffl_core.api.manual_order import _ROLES
 from ffl_core.firearm import is_antique_item, is_own_license, is_regulated_firearm_item
@@ -109,14 +109,9 @@ def _refuse_unless_ready(order) -> None:
 			"{0} still has an outstanding distributor order. Ringing it now would "
 			"book the sale before anything shipped."
 		).format(order.name), title=_("Distributor Leg Outstanding"))
-	if order.refunds:
-		# The invoice below mirrors the ORIGINAL total. revenue.py nets a refunded
-		# order down via apply_refund_discount; rather than half-copy that, refuse
-		# and let the operator sort the refund out first.
-		frappe.throw(_(
-			"{0} carries a WooCommerce refund. Ringing it at the counter would "
-			"collect the gross. Settle the refund first."
-		).format(order.name), title=_("Refunded Order"))
+	doubt = _refund_in_doubt(order)
+	if doubt:
+		frappe.throw(doubt, title=_("Refunded Order"))
 	refuse_if_items_changed(order)
 	missing = lines_without_item(order)
 	if missing:
@@ -131,8 +126,81 @@ def _refuse_unless_ready(order) -> None:
 		).format(order.name), title=_("Not Arrived"))
 
 
+def _refund_in_doubt(order) -> str:
+	"""Why the refunds on this order cannot be taken off its ticket, "" when they can."""
+	from ffl_woo_sync.woocommerce.refunds import target_net, unexplained_amount
+
+	if not order.refunds:
+		return ""
+	for row in order.refunds:
+		if (row.get("breakdown_status") or "Pending") == "Pending" or row.get("returned_lines") is None:
+			return _("A refund on {0} has not been read from WooCommerce yet. Try again in a few minutes.").format(
+				order.name)
+		if row.breakdown_status != "Fetched":
+			return _("Refund {0} on {1} does not match WooCommerce. Ask a manager to check it.").format(
+				row.woo_refund_id, order.name)
+	if target_net(order) <= _TOTAL_TOLERANCE:
+		return _("Everything on {0} was refunded on WooCommerce, so there is nothing to hand over.").format(order.name)
+	guns = [flt(ln.line_total) / (flt(ln.qty) or 1) for ln in (order.lines or [])
+		if is_regulated_firearm_item(ln.item_code)]
+	amount = unexplained_amount(order)
+	if guns and amount >= min(guns) - _TOTAL_TOLERANCE:
+		return _("{0} was refunded on {1}, and WooCommerce does not say for what. It may be the gun: ask a manager "
+			"to check before handing anything over.").format(fmt_money(amount, currency=order.currency), order.name)
+	return ""
+
+
+def _held_refund(doc, order) -> str:
+	"""Which refunded line of the ticket only a person can settle, "" when none."""
+	from ffl_woo_sync.woocommerce.refunds import held_lines, net_excise
+
+	if not order.refunds:
+		return ""
+	held = held_lines(doc, order)
+	if not held:
+		return net_excise(order, doc.company)[2]
+	return _("WooCommerce refunded part of {0}: {1}. Set the quantity on the ticket to what the buyer gets, "
+		"or ask a manager to check the refund.").format(order.name, "; ".join(held))
+
+
+def _refunded_gun_on(doc, order) -> bool:
+	"""Whether the ticket has more guns on it than WooCommerce left on the order."""
+	from ffl_woo_sync.woocommerce.refunds import _returned_lines
+
+	back = _returned_lines(order) if order.refunds else {}
+	owed = refunded = 0.0
+	for line in (order.lines or []) if back else []:
+		if is_regulated_firearm_item(line.item_code):
+			owed += flt(line.qty) or 1
+			refunded += flt(back.get(str(line.woo_line_id), {}).get("qty"))
+	return refunded > 0 and sum(flt(row.qty) for row in doc.items
+		if is_regulated_firearm_item(row.item_code)) > owed - refunded
+
+
+def take_refunds_off_ticket(doc, method: str | None = None) -> None:
+	"""POS Invoice before_validate — a pickup ticket comes to what the buyer still paid for, on every
+	save up to Complete Order: a refund can arrive while the 4473 runs. What only a person can settle
+	is left as it is, and :func:`require_web_tender_on_submit` refuses it."""
+	from ffl_woo_sync.woocommerce.refunds import apply_refund_discount, target_net
+
+	link = (doc.get("woo_online_order") or "").strip()
+	if not link or doc.get("is_return") or not frappe.db.exists("Woo Online Order Refund", {"parent": link}):
+		return
+	order = frappe.get_doc("Woo Online Order", link)
+	if (order.order_status != _PENDING or _refund_in_doubt(order) or _refunded_gun_on(doc, order)
+			or _held_refund(doc, order)):
+		return
+	apply_refund_discount(doc, order)
+	net = target_net(order)
+	for row in doc.payments:
+		if row.mode_of_payment == WOO_MODE_OF_PAYMENT and abs(flt(row.amount) - net) > _TOTAL_TOLERANCE:
+			row.amount = net
+
+
 def _open_counter_invoice(order) -> str:
 	"""Build the DRAFT POS Invoice for a firearm pickup and return its name."""
+	from ffl_woo_sync.woocommerce.refunds import apply_refund_discount
+
 	company = _default_company()
 	shift = _open_shift(company)
 	payload = {
@@ -176,6 +244,10 @@ def _open_counter_invoice(order) -> str:
 	doc = frappe.get_doc(payload)
 	doc.flags.ignore_permissions = True
 	set_missing_values_keeping_taxes(doc)
+	held = _held_refund(doc, order)
+	if held:
+		frappe.throw(held, title=_("Refunded Order"))
+	apply_refund_discount(doc, order)
 	doc.calculate_taxes_and_totals()
 	_attach_payment(doc, order)
 	doc.insert()
@@ -231,8 +303,10 @@ def _attach_payment(doc, order) -> None:
 	allowed" AT SUBMIT — with the buyer at the counter and the 4473 already run.
 	Same tolerance the revenue path uses for the same comparison.
 	"""
+	from ffl_woo_sync.woocommerce.refunds import target_net
+
 	total = flt(doc.grand_total)
-	expected = flt(order.order_total)
+	expected = target_net(order)
 	if abs(total - expected) > _TOTAL_TOLERANCE:
 		frappe.throw(_(
 			"Counter total {0} does not match what WooCommerce charged ({1}) for "
@@ -246,7 +320,7 @@ def _attach_payment(doc, order) -> None:
 	}])
 
 
-def _unresolved_local_unit(order):
+def _unresolved_local_unit(order, refunded=()):
 	"""``(kind, item_code)`` for the first serial row that owes a serial, else None.
 
 	Mirrors ``_auto_clear_non_firearm_if_completed``'s pair of guards, in its
@@ -265,6 +339,8 @@ def _unresolved_local_unit(order):
 	from ffl_woo_sync.woocommerce.fulfillment import _LOCALLY_DISPOSED_LANES
 
 	for sr in (order.serials or []):
+		if sr in refunded:
+			continue  # stays in the store
 		if not is_antique_item(sr.item_code):
 			return ("regulated", sr.item_code)
 		if ((sr.get("fulfillment") or "local") in _LOCALLY_DISPOSED_LANES
@@ -273,8 +349,8 @@ def _unresolved_local_unit(order):
 	return None
 
 
-def _finish_non_firearm_pickup(order) -> dict:
-	"""Close a pickup that carries no regulated firearm: no 4473, so no invoice
+def _finish_non_firearm_pickup(order, refunded=()) -> dict:
+	"""Close a pickup that carries no regulated firearm (or none that was not *refunded*): no 4473, so no invoice
 	to open — the order just needs its stock out, its listing retired and its
 	revenue booked.
 
@@ -300,7 +376,7 @@ def _finish_non_firearm_pickup(order) -> dict:
 	"""
 	from ffl_woo_sync.woocommerce.revenue import book_web_order_completion
 
-	unresolved = _unresolved_local_unit(order)
+	unresolved = _unresolved_local_unit(order, refunded)
 	if unresolved and unresolved[0] == "regulated":
 		frappe.throw(_(
 			"{0} carries a serialised non-antique unit ({1}) that owes its own "
@@ -350,10 +426,19 @@ def _pickup(order) -> dict:
 		return {"ok": True, "mode": "counter", "pos_invoice": existing,
 			"order_status": order.order_status}
 
+	refunded, gone = [], set()
+	if order.refunds:
+		from ffl_woo_sync.woocommerce.fulfillment import _leave_out_refunded_units
+		from ffl_woo_sync.woocommerce.refunds import _returned_lines
+
+		refunded = _leave_out_refunded_units(order, checked=1)  # _refuse_unless_ready asks instead
+		gone = {str(ln.woo_line_id) for ln in order.lines
+			if flt(_returned_lines(order).get(str(ln.woo_line_id), {}).get("qty")) >= (flt(ln.qty) or 1)}
 	_refuse_unless_ready(order)
 
-	if not any(is_regulated_firearm_item(ln.item_code) for ln in (order.lines or [])):
-		return _finish_non_firearm_pickup(order)
+	if not any(is_regulated_firearm_item(ln.item_code) for ln in (order.lines or [])
+			if str(ln.woo_line_id) not in gone):
+		return _finish_non_firearm_pickup(order, refunded)
 
 	return {"ok": True, "mode": "counter",
 		"pos_invoice": _open_counter_invoice(order),
@@ -456,8 +541,8 @@ def require_web_tender_on_submit(doc, method: str | None = None) -> None:
 	submit, the API).
 
 	Strict on purpose, the same mirror `_attach_payment` checks at creation: the
-	ticket must still total what WooCommerce charged, and carry nothing but that
-	tender. A counter tender here is the customer paying twice; a WooCommerce
+	ticket must total what WooCommerce charged less what it refunded, and carry
+	nothing but that tender. A counter tender here is the customer paying twice; a WooCommerce
 	amount off the order total books money nobody collected. Extra goods go on a
 	ticket of their own.
 
@@ -466,6 +551,8 @@ def require_web_tender_on_submit(doc, method: str | None = None) -> None:
 	buyer who cancelled or was refunded online in the meantime must not leave
 	with the gun while the full amount is booked as collected.
 	"""
+	from ffl_woo_sync.woocommerce.refunds import target_net
+
 	link = (doc.get("woo_online_order") or "").strip()
 	if not link or doc.get("is_return"):
 		return
@@ -476,7 +563,13 @@ def require_web_tender_on_submit(doc, method: str | None = None) -> None:
 			"over; ask a manager."
 		).format(link, order.order_status), title=_("Web Order Changed"))
 	_refuse_unless_ready(order)
-	charged = flt(order.order_total)
+	if _refunded_gun_on(doc, order):
+		frappe.throw(_("A gun on this ticket was refunded on WooCommerce. Do not hand it over. Delete the ticket, "
+			"then press Pickup for what is left of {0}.").format(link), title=_("Refunded Gun"))
+	held = _held_refund(doc, order)
+	if held:
+		frappe.throw(held, title=_("Refunded Order"))
+	charged = target_net(order)
 	web = sum(flt(p.amount) for p in (doc.payments or [])
 		if p.mode_of_payment == WOO_MODE_OF_PAYMENT)
 	counter = sorted({p.mode_of_payment for p in (doc.payments or [])

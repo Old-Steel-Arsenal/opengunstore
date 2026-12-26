@@ -489,6 +489,13 @@ def _in_transit_refund_blocker(order) -> str:
 	return ""
 
 
+def unexplained_amount(order_doc) -> float:
+	"""The goods money of the read refunds that WooCommerce ties to no line, or to a line with no quantity."""
+	tax, shipping = refund_split(order_doc) or (0.0, 0.0)
+	units = sum(back["total"] for back in _returned_lines(order_doc).values() if back["qty"] > 0)
+	return round(total_refunded(order_doc) - tax - shipping - units, 2)
+
+
 def short_lines(order_doc) -> dict[str, tuple]:
 	"""{woo_line_id: (units, money) the buyer kept} for each line refunded in part, where the money is
 	those units' share of the line and the guns that ship are named. Any other part is a person's
@@ -684,6 +691,19 @@ def target_net(order_doc) -> float:
 	return flt(flt(order_doc.order_total) - total_refunded(order_doc))
 
 
+def _set_shipping(doc, amount: float) -> None:
+	"""An invoice carries the shipping in its own field, a register ticket as a tax row."""
+	if getattr(doc, "doctype", "") != "POS Invoice":
+		doc.ffl_shipping_amount = amount
+		return
+	from ffl_core.setup.shipping_charge import shipping_account_name
+
+	account = shipping_account_name(doc.company)
+	for row in doc.taxes:
+		if row.charge_type == "Actual" and row.account_head == account:
+			row.tax_amount = amount
+
+
 def held_lines(si, order_doc) -> list[str]:
 	"""Why a person must look at this invoice before it is submitted: the refunded lines that
 	:func:`apply_refund_discount` could only put under the discount."""
@@ -733,7 +753,7 @@ def apply_refund_discount(si, order_doc) -> None:
 		for row, amount in zip(rows, _tax_per_row(rows, new_tax, order_doc, si.company)[0]):
 			row.tax_amount = amount
 	if new_ship is not None:
-		si.ffl_shipping_amount = new_ship
+		_set_shipping(si, new_ship)
 	si.apply_discount_on = "Net Total"
 	si.discount_amount = goods
 

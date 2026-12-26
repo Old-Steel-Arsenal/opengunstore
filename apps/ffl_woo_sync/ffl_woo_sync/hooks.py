@@ -316,6 +316,8 @@ doc_events = {
         # ...and deleting the draft (the POS recycle bin / the manager cleanup
         # button) is what releases it again.
         "on_trash": "ffl_woo_sync.woocommerce.doc_events.on_pos_invoice_trash",
+        # What WooCommerce refunded comes off a pickup ticket before ERPNext totals it.
+        "before_validate": "ffl_woo_sync.woocommerce.pickup.take_refunds_off_ticket",
         # An in-store pickup's ticket carries the gun the buyer ordered, from
         # the save that starts its 4473 onwards.
         "validate": "ffl_woo_sync.woocommerce.pickup.require_ordered_guns_on_ticket",

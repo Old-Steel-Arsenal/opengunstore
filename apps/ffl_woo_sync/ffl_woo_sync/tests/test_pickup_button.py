@@ -33,6 +33,7 @@ from unittest.mock import MagicMock, patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
+from ffl_core.tests.test_preorder import _merge
 from ffl_core.tests.test_preorder_handover import _units_in
 from ffl_woo_sync.tests.test_web_fulfillment import _ShelfOrder
 
@@ -699,3 +700,179 @@ class AReturnOfThePickupTicket(_ShelfOrder):
 			back.cancel()
 		doc = self._row(order)
 		self.assertEqual((doc.order_status, doc.transferred_at), ("Transferred", stamp))
+
+
+class PickupOfARefundedOrder(_ShelfOrder):
+	"""A refund on WooCommerce does not keep the buyer from the rest of the order: the ticket comes to
+	what they still paid for. A gun that was refunded stays in the store."""
+
+	def setUp(self):
+		super().setUp()
+		from ffl_woo_sync.woocommerce import pickup
+
+		own = patch.object(pickup, "is_own_license", return_value=True)
+		own.start()
+		self.addCleanup(own.stop)
+		self.client.list_order_refunds.return_value = []
+		(self.gun_serial,) = self._guns(1)
+		with patch("frappe.enqueue"):
+			_units_in(self.acc, 5)
+
+	def _paid(self, *more, **kwargs) -> dict:
+		"""One gun at 700, then *more* lines."""
+		return self._typed(self._body([(self.web_gun, 1, 700, 0), *more], **kwargs), [self.gun_serial])
+
+	def _refund(self, body, refund_id, total, *, read=True, **parts) -> str:
+		self.client.list_order_refunds.return_value.append({"id": refund_id, **parts})
+		body.setdefault("refunds", []).append({"id": refund_id, "total": f"-{total}"})
+		order = self._send(body)
+		if read:
+			from ffl_woo_sync.woocommerce import refunds
+			with patch("frappe.enqueue"):
+				refunds._reconcile(order)
+		return order
+
+	@staticmethod
+	def _line(line, total, qty=1) -> dict:
+		return {"line_items": [{"quantity": -qty, "total": f"-{total}", "total_tax": "0",
+			"meta_data": [{"key": "_refunded_item_id", "value": str(100 + line)}]}]}
+
+	def _pickup(self, order):
+		from ffl_woo_sync.woocommerce import pickup
+
+		with patch("frappe.enqueue"):
+			return frappe.get_doc("POS Invoice", pickup._pickup(self._row(order))["pos_invoice"])
+
+	def _complete(self, ticket):
+		"""The 4473 done, then Complete Order with the ticket as the register loaded it."""
+		from ffl_core.tests.test_preorder_handover import _cover
+
+		_cover(ticket.name, self.gun_serial)
+		ticket.form_4473_status, ticket.nics_status = "Completed", "Proceed"
+		ticket.flags.ignore_permissions = True
+		with patch("frappe.enqueue"):
+			ticket.submit()
+		return ticket
+
+	def _money(self, ticket) -> tuple:
+		return (ticket.grand_total, [(p.mode_of_payment, p.amount) for p in ticket.payments if p.amount],
+			ticket.outstanding_amount, ticket.change_amount)
+
+	def test_refunded_shipping_is_not_on_the_ticket(self):
+		body = self._paid(shipping=15, total_tax=3)
+		self._send(body)
+		order = self._refund(body, 61, 15, shipping_lines=[{"total": "-15", "total_tax": "0"}])
+		ticket = self._complete(self._pickup(order))
+		self.assertEqual(self._money(ticket), (703, [("WooCommerce", 703)], 0, 0))
+		self.assertEqual([t.tax_amount for t in ticket.taxes if t.tax_amount], [3])
+		self.assertEqual(self._row(order).order_status, "Transferred")
+
+	def test_a_refunded_accessory_is_not_on_the_ticket(self):
+		body = self._paid((self.acc, 1, 20, 0), (self.acc, 3, 60, 0))
+		self._send(body)
+		self._refund(body, 62, 20, **self._line(1, 20))
+		order = self._refund(body, 63, 20, **self._line(2, 20))
+		ticket = self._complete(self._pickup(order))
+		self.assertEqual([(r.item_code, r.qty, r.rate) for r in ticket.items],
+			[(self.web_gun, 1, 700), (self.acc, 2, 20)])
+		self.assertEqual(self._money(ticket), (740, [("WooCommerce", 740)], 0, 0))
+
+	def test_a_price_allowance_is_a_discount_on_the_ticket(self):
+		body = self._paid(total_tax=3)
+		self._send(body)
+		order = self._refund(body, 64, 50)
+		ticket = self._complete(self._pickup(order))
+		self.assertEqual((ticket.items[0].rate, ticket.discount_amount), (700, 50))
+		self.assertEqual(self._money(ticket), (653, [("WooCommerce", 653)], 0, 0))
+		with patch("frappe.enqueue"):
+			si = frappe.get_doc("Sales Invoice", _merge(ticket.name))
+		self.assertEqual((si.grand_total, si.outstanding_amount), (653, 0))
+
+	def test_a_refund_after_the_ticket_was_opened_comes_off_it(self):
+		body = self._paid((self.acc, 1, 20, 0), (self.acc, 3, 60, 0), shipping=15)
+		ticket = self._pickup(self._send(body))
+		self.assertEqual(ticket.grand_total, 795)
+		self._refund(body, 65, 35, **self._line(1, 20), shipping_lines=[{"total": "-15", "total_tax": "0"}])
+		self._complete(ticket)
+		self.assertEqual([(r.item_code, r.qty) for r in ticket.items], [(self.web_gun, 1), (self.acc, 3)])
+		self.assertEqual(self._money(ticket), (760, [("WooCommerce", 760)], 0, 0))
+
+	def test_units_refunded_after_the_ticket_was_opened_are_the_clerk_s_to_take_off(self):
+		body = self._paid((self.acc, 3, 60, 0))
+		name = self._pickup(self._send(body)).name
+		self._refund(body, 66, 20, **self._line(1, 20))
+		with self.assertRaisesRegex(frappe.ValidationError, "1 of 3 units refunded"):
+			self._complete(frappe.get_doc("POS Invoice", name))
+		ticket = frappe.get_doc("POS Invoice", name)
+		ticket.items[1].qty = 2
+		ticket.flags.ignore_permissions = True
+		with patch("frappe.enqueue"):
+			ticket.save()
+			ticket.submit()
+		self.assertEqual(self._money(ticket), (740, [("WooCommerce", 740)], 0, 0))
+
+	def test_a_refund_not_read_yet_is_read_when_pickup_is_pressed(self):
+		body = self._paid(shipping=15)
+		self._send(body)
+		order = self._refund(body, 67, 15, read=False, shipping_lines=[{"total": "-15", "total_tax": "0"}])
+		self.assertEqual(self._pickup(order).grand_total, 700)
+
+	def test_a_refund_woocommerce_will_not_explain_waits(self):
+		from ffl_woo_sync.woocommerce.client import WooCommerceError
+
+		body = self._paid(shipping=15)
+		self._send(body)
+		order = self._refund(body, 68, 15, read=False)
+		self.client.list_order_refunds.side_effect = WooCommerceError("down", status_code=503)
+		with self.assertRaisesRegex(frappe.ValidationError, "not been read"):
+			self._pickup(order)
+
+	def test_the_refunded_gun_is_not_handed_over(self):
+		body = self._paid((self.acc, 1, 20, 0))
+		ticket = self._pickup(self._send(body))
+		self._refund(body, 69, 700, **self._line(0, 700))
+		with self.assertRaisesRegex(frappe.ValidationError, "Do not hand it over"):
+			self._complete(ticket)
+		self.assertEqual(frappe.db.get_value("Serial No", self.gun_serial, "status"), "Active")
+
+	def test_what_is_left_without_the_gun_closes_on_the_spot(self):
+		from ffl_woo_sync.woocommerce import pickup
+
+		body = self._paid((self.acc, 1, 20, 0))
+		self._send(body)
+		order = self._refund(body, 70, 700, **self._line(0, 700))
+		with patch("frappe.enqueue"):
+			out = pickup._pickup(self._row(order))
+		self.assertEqual(out["mode"], "closed")
+		si = frappe.get_doc("Sales Invoice", {"woo_online_order": order, "docstatus": 1})
+		self.assertEqual(([r.item_code for r in si.items], si.grand_total), ([self.acc], 20))
+		self.assertEqual(frappe.db.get_value("Serial No", self.gun_serial, ["status", "woo_reserved"]), ("Active", 0))
+
+	def test_money_that_may_be_the_gun_s_asks_a_manager(self):
+		for refund_id, total, parts in ((71, 700, {}), (72, 720, {}), (73, 700, self._line(0, 700, qty=0))):
+			with self.subTest(refund=refund_id):
+				self.client.list_order_refunds.return_value = []
+				(self.gun_serial,) = self._guns(1)
+				body = self._paid((self.acc, 1, 60, 0))
+				self._send(body)
+				order = self._refund(body, refund_id, total, **parts)
+				with self.assertRaisesRegex(frappe.ValidationError, "does not say"):
+					self._pickup(order)
+
+	def test_an_accessory_refunded_for_part_of_its_price_asks_a_manager(self):
+		body = self._paid((self.acc, 1, 60, 0))
+		self._send(body)
+		order = self._refund(body, 74, 50, **self._line(1, 50))
+		with self.assertRaisesRegex(frappe.ValidationError, "less than its 60.00"):
+			self._pickup(order)
+
+	def test_an_order_refunded_in_full_has_nothing_to_hand_over(self):
+		body = self._paid()
+		self._send(body)
+		order = self._refund(body, 75, 700, **self._line(0, 700))
+		with self.assertRaisesRegex(frappe.ValidationError, "nothing to hand over"):
+			self._pickup(order)
+
+	def test_it_runs_before_erpnext_totals_the_ticket(self):
+		hooks = frappe.get_hooks("doc_events")["POS Invoice"]["before_validate"]
+		self.assertIn("ffl_woo_sync.woocommerce.pickup.take_refunds_off_ticket", hooks)
