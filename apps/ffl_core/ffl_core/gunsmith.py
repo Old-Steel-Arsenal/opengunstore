@@ -649,7 +649,8 @@ def open_pickup(name: str) -> dict:
 def _pickup(doc) -> dict:
 	"""Hand a Ready job back (no draft of either kind open, the caller checked): picked
 	up now with nothing to bill, else the draft pick-up invoice — the job's charges and
-	a locked negative deposit line releasing what is held, up to the bill with tax."""
+	a locked negative deposit line releasing what is held, up to the bill with tax
+	(:func:`fit_release`)."""
 	held = deposit_held(doc.name)
 	labor = setup.labor_item()
 	# The labor charge every job starts with, left at $0, is no labor billed; a $0 part
@@ -663,15 +664,12 @@ def _pickup(doc) -> dict:
 	items = [{"item_code": r.item_code, "qty": flt(r.qty) or 1, "rate": flt(r.rate), "price_list_rate": flt(r.rate),
 		"description": (r.description or (labor_desc if r.item_code == labor else "") or None), LINK_FIELD: doc.name}
 		for r in lines]
+	if held > _TOL:
+		items.append(_deposit_row(doc, -held))
 	inv = _new_invoice(doc, items)
 	# The job's charges are the bill the work order set: no manager price approval for them here
 	# (price_approval.mark_system_priced); a lower price at the register asks as any other.
 	mark_system_priced(inv)
-	inv.calculate_taxes_and_totals()
-	release = min(held, flt(inv.rounded_total) or flt(inv.grand_total))
-	if release > _TOL:
-		inv.append("items", _deposit_row(doc, -flt(release, 2)))
-		inv.set_missing_values()
 	inv.insert()
 	# Pricing may have moved a charge on the way in; the job's charges are the bill.
 	want = {i: flt(r.rate) for i, r in enumerate(lines, 1)}
@@ -766,6 +764,11 @@ def _refuse_taxed_lines(doc) -> None:
 			deposits.refuse_taxed_line(doc, row, _("gunsmith deposit"))
 		elif row.item_code == labor and row.get(LINK_FIELD) and exempt and row.get("item_tax_template") == exempt:
 			deposits.refuse_taxed_line(doc, row, _("gunsmith labor"))
+
+
+def fit_release(doc, method=None) -> None:
+	"""POS Invoice before_validate: the pick-up's deposit release follows the bill (:func:`deposits.fit_release`)."""
+	deposits.fit_release(GUNSMITH, doc)
 
 
 def guard_deposit_lines(doc, method=None) -> None:

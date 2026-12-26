@@ -728,8 +728,9 @@ doc_events = {
 			# A return of a negative trade-in ticket: goods only, no tax refunded
 			# (compliance/trade_in_settlement), before core totals it.
 			"ffl_core.compliance.trade_in_settlement.return_goods_only",
-			# A pre-order's pickup ticket takes off what is held, up to what the ticket comes to after the tax
-			# hooks above (preorder.py). Last.
+			# A gunsmith pick-up and a pre-order's pickup ticket take off what is held, up to what the ticket
+			# comes to after the tax hooks above (deposits.py). Last.
+			"ffl_core.gunsmith.fit_release",
 			"ffl_core.preorder.fit_release",
 		],
 		# The register's Return button maps the ticket, then asks the server for its POS

@@ -776,25 +776,8 @@ def open_pickup(sales_order: str) -> dict:
 
 
 def fit_release(doc, method=None) -> None:
-	"""POS Invoice before_validate, after the hooks that change its tax: a hand-over's release line
-	takes off what is held for its pre-order, never more than the ticket comes to — so an exemption
-	ticked at the register, a dearer or cheaper tax rate than when the money was taken, or a line
-	taken off never leaves the ticket below zero. What it does not take off stays held (refunded
-	after). Sets the line's locked amount with it, which the locked-line gate then holds it to."""
-	from ffl_core.compliance.locked_lines import pin_row
-
-	if doc.doctype != "POS Invoice" or cint(doc.get("is_return")) or cint(doc.get("is_consolidated")):
-		return
-	rows = [r for r in doc.get("items") or [] if r.item_code == PREORDER_ITEM
-		and flt(r.get(LOCKED_RATE_FIELD)) < 0 and r.get(LINK_FIELD)]
-	if len(rows) != 1:
-		return   # the payment guard says what is wrong
-	row = rows[0]
-	have = held(row.get(LINK_FIELD), exclude=doc.name)
-	pin_row(row, 0)
-	doc.calculate_taxes_and_totals()
-	release = flt(min(have, max(0.0, flt(doc.grand_total))), 2)
-	pin_row(row, -release)
+	"""POS Invoice before_validate, last: the hand-over's release line follows the ticket (:func:`deposits.fit_release`)."""
+	deposits.fit_release(PREORDER, doc)
 
 
 def hand_over(name: str, invoice: str) -> None:

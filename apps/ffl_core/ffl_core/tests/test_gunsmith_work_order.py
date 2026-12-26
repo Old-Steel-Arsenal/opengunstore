@@ -724,16 +724,43 @@ class Register(_Base):
 		self.assertEqual(frappe.db.get_value(gunsmith.DOCTYPE, job.name, "status"), "Picked Up")
 		self.assertEqual(gunsmith.deposit_held(job.name), 0)
 
-	def test_a_bill_cut_below_the_release_is_refused(self):
-		"""Complete sized the release to the bill; cutting the charges in the cart afterwards
-		would ring a negative pick-up: ERPNext refuses a negative non-return ticket."""
-		job = _job(self.cust)
-		_pay(_payment(job, 100))
-		inv = frappe.get_doc("POS Invoice", gunsmith.complete_work(job.name, "Done.",
-			frappe.as_json([{"item_code": LABOR_ITEM, "qty": 1, "rate": 150}]))["pos_invoice"])
-		inv.items[0].rate = inv.items[0].price_list_rate = 60
-		with self.assertRaises(frappe.ValidationError):
-			inv.save()
+	def test_a_bill_changed_at_the_register_moves_the_release(self):
+		"""The deposit comes off up to the bill as it stands at checkout: a part lowered leaves the rest held for its
+		refund, a part added is paid from what is still held."""
+		def pick_up(deposit):
+			job = _job(self.cust)
+			_pay(_payment(job, deposit))
+			return job, frappe.get_doc("POS Invoice", gunsmith.complete_work(job.name, "Done.",
+				frappe.as_json([{"item_code": "_Test GW Part", "qty": 1, "rate": 100}]))["pos_invoice"])
+
+		def figures(inv):
+			release = next(r.amount for r in inv.items if r.item_code == DEPOSIT_ITEM)
+			return flt(inv.total_taxes_and_charges), flt(release), flt(inv.grand_total)
+
+		job, inv = pick_up(106)
+		self.assertEqual(figures(inv), (6, -106, 0))
+		inv.items[0].rate = inv.items[0].price_list_rate = 80
+		inv.save()
+		self.assertEqual(figures(inv), (4.8, -84.8, 0))
+		_pay(inv.name)
+		self.assertEqual(gunsmith.deposit_held(job.name), 21.2)
+		self.assertEqual(gunsmith.refund_deposit(job.name)["amount"], 21.2)
+
+		job, inv = pick_up(200)
+		self.assertEqual(figures(inv), (6, -106, 0))
+		inv.append("items", {"item_code": "_Test GW Part", "qty": 1, "rate": 50})
+		inv.save()
+		self.assertEqual(figures(inv), (9, -159, 0))
+		for r in inv.items:
+			if r.item_code != DEPOSIT_ITEM:
+				r.rate = r.price_list_rate = 0
+		inv.save()
+		self.assertEqual(figures(inv), (0, 0, 0))
+		inv.items[0].rate = inv.items[0].price_list_rate = 150
+		inv.save()
+		self.assertEqual(figures(inv), (9, -159, 0))
+		_pay(inv.name)
+		self.assertEqual(gunsmith.deposit_held(job.name), 41)
 
 	def test_a_closed_job_holding_money_is_listed_for_its_refund(self):
 		job = _job(self.cust)
