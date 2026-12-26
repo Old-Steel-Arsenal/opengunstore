@@ -6,7 +6,7 @@ from unittest.mock import patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
-from ffl_core.tests.test_build_order import INDIV, BuildOrderMixin
+from ffl_core.tests.test_build_order import DEST_FFL, INDIV, BuildOrderMixin
 
 
 class TestSiPendingFirearmSerials(BuildOrderMixin, FrappeTestCase):
@@ -99,6 +99,78 @@ class TestReservedCounterSerials(BuildOrderMixin, FrappeTestCase):
 			out = reserved_counter_serials("BO-GUN")
 		self.assertEqual(out, {})
 
+
+class TestCounterOrderReads(BuildOrderMixin, FrappeTestCase):
+	"""counter_holds reads the invoices of an Item in a fixed number of queries, and answers what
+	each order's own serial state (the Pending Order queue's) says."""
+
+	def setUp(self) -> None:
+		super().setUp()
+		self.tag = f"RSV-{frappe.generate_hash(length=6).upper()}-"   # a class rolls back once, at its end
+
+	def _orders(self) -> dict:
+		from ffl_core.api.manual_order import dispose_order
+
+		def ship(numbers, update_stock=0):
+			serials = [f"{self.tag}{n}" for n in numbers]
+			for s in serials:
+				self._stocked_serial(s)
+			si = frappe.new_doc("Sales Invoice")
+			si.update({"company": self.company, "customer": INDIV, "ffl_destination_ffl": DEST_FFL,
+				"ffl_buyer_type": "Business"})
+			si.append("items", {"item_code": "BO-GUN", "qty": len(serials), "rate": 900,
+				"warehouse": self.warehouse, "serial_no": "\n".join(serials), "use_serial_batch_fields": 1})
+			si.set_missing_values()
+			si.flags.ignore_permissions = True
+			si.insert()
+			si.update_stock = update_stock
+			si.save()
+			si.submit()
+			return si
+
+		def undispose(si, n):
+			frappe.db.delete("FFL Disposition", {"sales_invoice": si.name, "serial": f"{self.tag}{n}"})
+
+		def bundle_only(si):
+			row = si.items[0].name
+			self.assertTrue(frappe.db.get_value("Sales Invoice Item", row, "serial_and_batch_bundle"))
+			frappe.db.set_value("Sales Invoice Item", row, "serial_no", None)
+
+		out = {"open": ship([1]), "shipped": ship([2], update_stock=1)}
+		out["half"] = ship([3, 4])
+		dispose_order(out["half"].name)
+		undispose(out["half"], 4)
+		out["bundle"] = ship([5], update_stock=1)
+		bundle_only(out["bundle"])
+		out["bundle_open"] = ship([6], update_stock=1)
+		bundle_only(out["bundle_open"])
+		undispose(out["bundle_open"], 6)
+		return out
+
+	def test_the_registry_agrees_with_each_orders_own_serial_state(self):
+		from ffl_core.reservations import counter_holds, si_pending_firearm_serials
+
+		orders = self._orders()
+		expected = {d["serial"]: si.name for si in orders.values()
+			for d in si_pending_firearm_serials(frappe.get_doc("Sales Invoice", si.name))}
+		self.assertEqual(expected, {f"{self.tag}{n}": orders[key].name
+			for n, key in ((1, "open"), (4, "half"), (6, "bundle_open"))})
+		held = {s: h["ref"] for s, h in counter_holds("BO-GUN").items()
+			if h["kind"] == "sales_invoice" and s.startswith(self.tag)}
+		self.assertEqual(held, expected)
+
+	def test_finished_orders_add_no_queries(self):
+		from ffl_core.reservations import counter_holds
+
+		self._orders()
+		counter_holds("BO-GUN")   # caches warm
+		with self.assertQueryCount(14):
+			counter_holds("BO-GUN")
+
+	def test_a_disposition_is_found_by_its_invoice_or_serial_without_a_scan(self):
+		keys = {r.Column_name for r in frappe.db.sql("show index from `tabFFL Disposition`", as_dict=True)
+			if r.Seq_in_index == 1}
+		self.assertLessEqual({"sales_invoice", "serial"}, keys)
 
 
 class AnAuctionWithBidsIsAHold(FrappeTestCase):

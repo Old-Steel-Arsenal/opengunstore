@@ -17,7 +17,7 @@ from frappe import _
 
 from ffl_core.custody import custody_serials
 from ffl_core.firearm import _is_firearm_row, is_regulated_firearm_item
-from ffl_core.serials import serials_for_line
+from ffl_core.serials import serials_for_line, serials_for_lines
 
 
 def si_firearm_serial_state(si) -> tuple[list[dict], set[str], list[tuple]]:
@@ -96,6 +96,79 @@ def _draft_pos_serials(item_code: str) -> list[tuple[str, str]]:
 	return out
 
 
+def _disposed_by_order(orders: list) -> dict[str, set[str]]:
+	"""{Sales Invoice: the serials a submitted disposition took off it}: si_firearm_serial_state's
+	own rule for many orders at once (*orders*: rows with name and ffl_pickup_in_store)."""
+	from ffl_core.api.counter_pickup import LINK_FIELD, is_pickup_order
+
+	out: dict[str, set[str]] = {}
+	for d in frappe.get_all("FFL Disposition", fields=["sales_invoice", "serial"],
+			filters={"sales_invoice": ("in", [o.name for o in orders]), "docstatus": 1}):
+		out.setdefault(d.sales_invoice, set()).add(d.serial)
+	pickups = [o.name for o in orders if is_pickup_order(o)]
+	if not pickups or not frappe.db.has_column("POS Invoice", LINK_FIELD):
+		return out
+	tickets = dict(frappe.get_all("POS Invoice", fields=["name", LINK_FIELD], as_list=True,
+		filters={LINK_FIELD: ("in", pickups), "docstatus": 1}))
+	for d in frappe.get_all("FFL Disposition", fields=["linked_pos_invoice", "serial"],
+			filters={"linked_pos_invoice": ("in", list(tickets)), "docstatus": 1,
+				"disposition_type": "Retail Sale"}) if tickets else ():
+		out.setdefault(tickets[d.linked_pos_invoice], set()).add(d.serial)
+	return out
+
+
+def counter_order_serials(item_code: str) -> dict[str, str]:
+	"""{serial: the open counter order (Sales Invoice) it is sold on} for the guns of one Item:
+	si_pending_firearm_serials of every order carrying it, in a fixed number of queries however
+	many of those orders are long finished."""
+	# Scope to Sales Invoices that actually carry this gun. The item_code filter on the line
+	# table mirrors api/item_admin.py's scoped lookup.
+	si_item_parents = set(frappe.get_all(
+		"Sales Invoice Item",
+		filters={"item_code": item_code, "docstatus": 1},
+		pluck="parent"))
+	if not si_item_parents:
+		return {}
+	# Same base filter as manual_order.list_pending_dispositions
+	# (channel_invoice.pending_si_base_filter): it drops the kinds of SI whose fulfilment does NOT live on the SI
+	# itself, so si_pending_firearm_serials can never see their guns disposed
+	# and would flag them "pending" for good — a web order's revenue SI (its
+	# disposition is booked BEFORE the SI exists, fulfillment.dispose_web_order,
+	# and links the Woo Online Order; the in-stock hold is the web side's
+	# Serial No.woo_reserved / reserved_web_serials), an outbound-consignment
+	# settlement SI (disposition on the Consignment Out line), a consolidated
+	# POS invoice (the POS Invoice carried the sale), and a return.
+	# GunBroker is the same shape of thing and joins the list the same way: its
+	# dispositions link the GunBroker Order, so a shipped GunBroker gun would
+	# read as "still on an open counter order" for ever and never be sellable
+	# again. The exclusions are column-guarded — see channel_invoice.
+	from ffl_core.compliance.channel_invoice import pending_si_base_filter
+
+	# An FFL shipment, OR a counter pickup whose gun was ordered to the store
+	# and hung on the line at receive (api/counter_pickup) — that gun is the
+	# customer's from the moment it arrives, until its 4473 ticket submits.
+	# Column-guarded: the app code is live before `bench migrate` adds it.
+	fields, arms = ["name"], [["Sales Invoice", "ffl_destination_ffl", "is", "set"]]
+	if frappe.db.has_column("Sales Invoice", "ffl_pickup_in_store"):
+		fields.append("ffl_pickup_in_store")
+		arms.append(["Sales Invoice", "ffl_pickup_in_store", "=", 1])
+	# One query, the arms OR-ed; the database de-duplicates an invoice that
+	# is both an FFL shipment and a pickup (it cannot be, but cheaply).
+	orders = frappe.get_all("Sales Invoice", fields=fields, or_filters=arms, order_by="creation asc",
+		filters={"name": ("in", list(si_item_parents)), **pending_si_base_filter()})
+	if not orders or not is_regulated_firearm_item(item_code):
+		return {}
+	disposed = _disposed_by_order(orders)
+	rows = frappe.get_all("Sales Invoice Item", fields=["parent", "serial_no", "serial_and_batch_bundle"],
+		filters={"parent": ("in", [o.name for o in orders]), "item_code": item_code})
+	sold: dict[str, list[str]] = {}
+	for row, serials in zip(rows, serials_for_lines(rows)):
+		sold.setdefault(row.parent, []).extend(serials)
+	# Newest order last: it wins a serial two orders name.
+	return {serial: o.name for o in orders for serial in sold.get(o.name, ())
+		if serial not in disposed.get(o.name, ())}
+
+
 def counter_holds(item_code: str) -> dict:
 	"""Counter-hold registry for one Item's in-stock serials — UNGATED.
 
@@ -123,52 +196,12 @@ def counter_holds(item_code: str) -> dict:
 	    {serial: {source, ref, kind, tooltip, url}} — only held serials appear.
 	"""
 	out: dict[str, dict] = {}
-	# Scope to Sales Invoices that actually carry this gun, so we don't get_doc the
-	# whole open dealer-transfer backlog on every Item-form open. The item_code
-	# filter on the line table mirrors api/item_admin.py's scoped lookup.
-	si_item_parents = set(frappe.get_all(
-		"Sales Invoice Item",
-		filters={"item_code": item_code, "docstatus": 1},
-		pluck="parent"))
-	# Same base filter as manual_order.list_pending_dispositions
-	# (channel_invoice.pending_si_base_filter): it drops the kinds of SI whose fulfilment does NOT live on the SI
-	# itself, so si_pending_firearm_serials can never see their guns disposed
-	# and would flag them "pending" for good — a web order's revenue SI (its
-	# disposition is booked BEFORE the SI exists, fulfillment.dispose_web_order,
-	# and links the Woo Online Order; the in-stock hold is the web side's
-	# Serial No.woo_reserved / reserved_web_serials), an outbound-consignment
-	# settlement SI (disposition on the Consignment Out line), a consolidated
-	# POS invoice (the POS Invoice carried the sale), and a return.
-	# GunBroker is the same shape of thing and joins the list the same way: its
-	# dispositions link the GunBroker Order, so a shipped GunBroker gun would
-	# read as "still on an open counter order" for ever and never be sellable
-	# again. The exclusions are column-guarded — see channel_invoice.
-	from ffl_core.compliance.channel_invoice import pending_si_base_filter
-
-	# An FFL shipment, OR a counter pickup whose gun was ordered to the store
-	# and hung on the line at receive (api/counter_pickup) — that gun is the
-	# customer's from the moment it arrives, until its 4473 ticket submits.
-	# Column-guarded: the app code is live before `bench migrate` adds it.
-	arms = [["Sales Invoice", "ffl_destination_ffl", "is", "set"]]
-	if frappe.db.has_column("Sales Invoice", "ffl_pickup_in_store"):
-		arms.append(["Sales Invoice", "ffl_pickup_in_store", "=", 1])
-	pending_sis: list[str] = []
-	if si_item_parents:
-		base = {"name": ("in", list(si_item_parents)), **pending_si_base_filter()}
-		# One query, the arms OR-ed; the database de-duplicates an invoice that
-		# is both an FFL shipment and a pickup (it cannot be, but cheaply).
-		pending_sis = frappe.get_all("Sales Invoice", filters=base, or_filters=arms,
-			pluck="name", order_by="creation asc")
-	for name in pending_sis:
-		si = frappe.get_doc("Sales Invoice", name)
-		for d in si_pending_firearm_serials(si):
-			if d["item_code"] != item_code:
-				continue
-			out[d["serial"]] = {
-				"source": "sales_invoice", "ref": name, "kind": "sales_invoice",
-				"tooltip": _("On Sales Invoice {0}").format(name),
-				"url": f"/app/sales-invoice/{name}",
-			}
+	for serial, name in counter_order_serials(item_code).items():
+		out[serial] = {
+			"source": "sales_invoice", "ref": name, "kind": "sales_invoice",
+			"tooltip": _("On Sales Invoice {0}").format(name),
+			"url": f"/app/sales-invoice/{name}",
+		}
 	# A gun put by for a counter pre-order (ffl_core.preorder): the customer's from arrival until
 	# the hand-over ticket submits. Ahead of the draft register holds: the hand-over ticket carrying
 	# it is that same order's.
