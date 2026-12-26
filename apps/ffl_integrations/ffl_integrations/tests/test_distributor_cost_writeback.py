@@ -94,8 +94,22 @@ class CostInvoiceBillsWhatShipped(unittest.TestCase):
 	def test_goods_killed_after_the_acknowledgement_are_not_billed(self):
 		_do, payload = self._payload({"ack_qty": 2, "unit_cost": 5, "line_status": "Killed"})
 		self.assertIsNone(payload)
-		_do, payload = self._payload({"ack_qty": 2, "unit_cost": 5, "line_status": "Killed"}, freight=10)
-		self.assertEqual([i["item_name"] for i in payload["items"]], ["Distributor freight"])
+
+	def test_freight_is_billed_with_the_goods_and_not_when_nothing_shipped(self):
+		def lines(**line):
+			payload = self._payload(line, freight=10)[1]
+			return [i["item_name"] for i in (payload or {}).get("items", [])]
+
+		self.assertEqual(lines(ack_qty=2, unit_cost=5, line_status="Killed"), [])
+		self.assertEqual(lines(unit_cost=5, line_status="Killed"), [])
+		self.assertEqual(lines(ack_qty=2, invoiced_qty=1, unit_cost=5, line_status="Killed"), ["A", "Distributor freight"])
+		self.assertEqual(lines(invoiced_qty=1, line_status="Shipped"), ["Distributor freight"])   # goods with no price
+
+	def test_a_line_closed_at_its_first_parcel_keeps_the_cost_it_was_billed_at(self):
+		"""Older versions called a line Shipped at the first unit invoiced and stopped asking."""
+		_do, payload = self._payload(
+			{"ack_qty": 2, "invoiced_qty": 1, "unit_cost": 5, "line_status": "Shipped"})
+		self.assertEqual(self._goods(payload), [(2, 5.0)])
 
 	def test_the_units_shipped_before_a_kill_are_billed(self):
 		_do, payload = self._payload(

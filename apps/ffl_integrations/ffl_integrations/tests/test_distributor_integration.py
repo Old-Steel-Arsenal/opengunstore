@@ -451,6 +451,12 @@ class TestOrderAlerts(_Base):
 		self._poll(do, hold="FDS Hold", freight=55)
 		self.assertEqual(self._sent(do)[0].count("Freight differs from the order"), 2)
 
+	def test_the_short_shipment_mail_says_cancelled(self):
+		self._poll(self._order(), killed=("DC-ACC", "DC-NO-ITEM"))
+		mail = next(c.kwargs for c in self.mail.call_args_list if "short-shipped" in c.kwargs["subject"])
+		self.assertIn("Cancelled", str(mail["message"]))
+		self.assertNotIn("Killed", str(mail["message"]))
+
 	def test_an_order_whose_poll_keeps_failing_is_mailed_about_once_per_cause(self):
 		from ffl_integrations.rsr.api_client import RSRError, RSROrderNotFound
 

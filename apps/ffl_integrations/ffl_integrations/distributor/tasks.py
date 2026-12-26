@@ -612,7 +612,8 @@ def _maybe_alert_short_ship(do) -> None:
 		return
 	rows = "\n".join(
 		f"  {s['sku']}: ordered {s['wish_qty']}, shipped {s['shipped_qty']} "
-		f"(confirmed {s['ack_qty']}, short {s['short_by']}, {s['line_status']})" for s in short)
+		f"(confirmed {s['ack_qty']}, short {s['short_by']}, "
+		f"{'Cancelled' if s['line_status'] == 'Killed' else s['line_status']})" for s in short)
 	notify_admins(
 		f"Distributor order short-shipped: {do.name}",
 		f"{do.name} ({do.distributor}) shipped less than ordered:\n\n{rows}\n\nRefund the customer for the "

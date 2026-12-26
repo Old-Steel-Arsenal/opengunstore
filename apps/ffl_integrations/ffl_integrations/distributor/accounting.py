@@ -43,7 +43,7 @@ from __future__ import annotations
 
 from ffl_core.utils import default_company  # noqa: F401 — public name; ss_provider / api import it from here
 from ffl_integrations.distributor import lanes
-from ffl_integrations.distributor.tasks import SETTLED_LINE_STATES
+from ffl_integrations.distributor.tasks import SHIPPED_LINE_STATES
 
 COGS_ACCOUNT = "Cost of Goods Sold"
 FREIGHT_ACCOUNT = "Freight and Forwarding Charges"
@@ -57,11 +57,17 @@ def account_name(base: str, abbr: str) -> str:
 
 
 def billed(line) -> tuple:
-	"""``(units, unit price)`` the house charges for one order line: what it shipped once
-	the line is settled, what it acknowledged until then; at its invoice price, else the
-	acknowledged one. Price 0 = unknown, never free. The Sales Report costs by it too."""
-	settled = (line.get("line_status") or "") in SETTLED_LINE_STATES
-	units = int(line.get("invoiced_qty" if settled else "ack_qty") or 0)
+	"""``(units, unit price)`` the house charges for one order line: what it acknowledged, what
+	it invoiced when that is more, and only what it invoiced once the rest is killed; at its
+	invoice price, else the acknowledged one. Price 0 = unknown, never free. The Sales Report
+	costs by it too. A Shipped line invoiced for less was closed at its first parcel by an
+	older version, and its bill is booked at the acknowledged quantity."""
+	units, invoiced = int(line.get("ack_qty") or 0), int(line.get("invoiced_qty") or 0)
+	status = line.get("line_status") or ""
+	if status == "Killed":
+		units = invoiced
+	elif status in SHIPPED_LINE_STATES:
+		units = max(units, invoiced)
 	return units, float(line.get("invoiced_unit_cost") or 0) or float(line.get("unit_cost") or 0)
 
 
@@ -96,7 +102,7 @@ def build_pi_payload(do, *, supplier, company, abbr, bill_no=None,
 	} for line in (do.lines or []) for units, price in [billed(line)] if units > 0 and price > 0]
 
 	freight = float(do.get("freight_cost") or 0)
-	if freight:
+	if freight and any(billed(line)[0] > 0 for line in (do.lines or [])):
 		items.append({
 			"item_name": "Distributor freight",
 			"qty": 1,

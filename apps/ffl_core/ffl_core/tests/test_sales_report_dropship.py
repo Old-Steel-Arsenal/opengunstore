@@ -457,12 +457,25 @@ class TestShipToStoreOrders(_ReportOnRealOrders, to_store.CounterToStoreFixtures
 		self._acknowledge(invoice, 2, 400)
 		self.assertEqual(self._rows(invoice)[0]["cost"], 800)
 		order = self._only_do(invoice)
-		order.lines[0].db_set({"invoiced_qty": 1, "serials": "TS-SHARE-1", "line_status": "Acked"})
+		order.lines[0].db_set({"invoiced_qty": 1, "serials": "TS-SHARE-1", "line_status": "Shipped"})
 		order.db_set("status", "Partially Shipped")
 		self._receive(order)
 		lines = self._rows(invoice, view="Product")
 		self.assertEqual(sorted(bool(r["serial_no"]) for r in lines), [False, True])
 		self.assertEqual([r["cost"] for r in lines], [400, 400])
+
+	def test_a_gun_that_never_came_costs_nothing(self):
+		"""Two ordered, one received, the other killed: the sale costs the one the house billed."""
+		invoice = self._counter([self._line(to_store.GUN), self._line(to_store.GUN)], ffl=DEST_FFL)["sales_invoice"]
+		self._acknowledge(invoice, 2, 400)
+		order = self._only_do(invoice)
+		order.lines[0].db_set({"invoiced_qty": 1, "serials": "TS-SHORT-1", "line_status": "Killed"})
+		order.db_set("status", "Partially Shipped")
+		self._receive(order)
+		lines = self._rows(invoice, view="Product")
+		self.assertEqual({bool(r["serial_no"]): (r["cost"], bool(r["missing_cost"])) for r in lines},
+			{True: (400, False), False: (0, False)})
+		self.assertEqual(self._rows(invoice)[0]["cost"], 400)
 
 	def _sold(self, qty):
 		invoice = self._counter([self._line(to_store.ACC, qty=qty, rate=100)], ship_to=SHIP_TO)["sales_invoice"]

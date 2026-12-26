@@ -158,7 +158,7 @@ def _execute_order_view(filters):
 	lines = _fetch_lines(headers)
 	item_meta = _fetch_item_meta(lines)
 	serial_cost, consignment, transfer_serials = _fetch_serial_facts(lines)
-	dropship_cost = _fetch_dropship_costs(headers, lines)
+	dropship_cost = _fetch_dropship_costs(headers, lines, item_meta)
 	# Tax rows only for the tickets that carry a trade-in credit: that is all trade_in_applied reads them for.
 	credit_headers = [h for h in headers if any(
 		l.get("item_code") == TRADE_IN_CREDIT_ITEM for l in lines.get(h["name"], []))]
@@ -1178,7 +1178,7 @@ def _line_house(line) -> str | None:
 	return line.get(_DROPSHIP_FIELD) or line.get(_TO_STORE_FIELD) or None
 
 
-def _fetch_dropship_costs(headers, lines_by_invoice):
+def _fetch_dropship_costs(headers, lines_by_invoice, item_meta=None):
 	"""{(invoice, item_code, distributor): what the distributor charges for it},
 	for drop-ship AND ship-to-store lines.
 
@@ -1230,7 +1230,7 @@ def _fetch_dropship_costs(headers, lines_by_invoice):
 
 	from ffl_integrations.distributor.accounting import billed
 
-	out = {}
+	out, charged = {}, {}
 	for l in frappe.get_all(
 		"Distributor Order Line",
 		filters={"parent": ["in", list(invoice_by_order)]},
@@ -1246,13 +1246,19 @@ def _fetch_dropship_costs(headers, lines_by_invoice):
 		if invoice and item_code and units > 0 and rate > 0:
 			key = (invoice, item_code, house)
 			out[key] = out.get(key, 0.0) + units * rate
+			charged[key] = charged.get(key, 0) + units
 
-	# Every unit the sale ordered from the house, a ship-to-store gun already in the shop included.
-	units = {}
+	# Every unit the sale ordered from the house. A ship-to-store gun already in the shop is costed from
+	# its own serial (_line_cost), so it leaves both the bill and the units that share it.
+	units, landed = {}, {}
 	for sale in sales:
 		for l in sold.get(sale["name"], ()):
-			key = (sale["name"], l.get("item_code"), _line_house(l))
-			units[key] = units.get(key, 0.0) + abs(flt(l.get("qty")))
+			key, qty = (sale["name"], l.get("item_code"), _line_house(l)), abs(flt(l.get("qty")))
+			arrived = _is_landed_gun(l, item_meta or {}) and not l.get(_DROPSHIP_FIELD)
+			into = landed if arrived else units
+			into[key] = into.get(key, 0.0) + qty
+	for key in set(landed) & set(out):
+		out[key] *= max(charged[key] - landed[key], 0) / charged[key]
 	for h in heads:
 		sale = sale_of.get(h["name"], h["name"])
 		for l in lines_by_invoice[h["name"]]:
@@ -1310,6 +1316,12 @@ _LINE_MARKS = ("cost_pending_delivery", "unledgered_cost", "double_sale")
 
 
 # ----------------------------------------------------------- row construction
+
+def _is_landed_gun(line, item_meta) -> bool:
+	"""A firearm line that names its gun: on a ship-to-store line, one that has arrived."""
+	return bool((item_meta.get(line.get("item_code")) or {}).get("is_firearm")
+		and split_serials(line.get("serial_no")))
+
 
 def _line_cost(line, item_meta, serial_cost, consignment=None, is_ffl_transfer=False,
 		transfer_serials=None, dropship_cost=None, as_of=None):
@@ -1380,8 +1392,7 @@ def _line_cost(line, item_meta, serial_cost, consignment=None, is_ffl_transfer=F
 	# accessory keeps the order-line figure for good, since its Bin average mixes
 	# in every other lot of that SKU.
 	house = _line_house(line)
-	is_landed_gun = bool(meta.get("is_firearm") and serials)
-	if house and (line.get(_DROPSHIP_FIELD) or not is_landed_gun):
+	if house and (line.get(_DROPSHIP_FIELD) or not _is_landed_gun(line, item_meta)):
 		# M5: the value is the distributor order's ACKNOWLEDGED total (ack_qty ×
 		# unit_cost), NOT a unit rate scaled by the SI's sold quantity — RSR can
 		# short-ship (ack < ordered), and the PI books the ack. Multiplying the sold
@@ -1971,7 +1982,7 @@ def _execute_product_view(filters, detail):
 	rows = _build_product_rows(headers, lines, item_meta, serial_cost, consignment,
 		iwt, taxes, acct_class, filters.get("product_type") or "", detail,
 		transfer_serials=transfer_serials,
-		dropship_cost=_fetch_dropship_costs(headers, lines),
+		dropship_cost=_fetch_dropship_costs(headers, lines, item_meta),
 		marketplace_exempt=_fetch_marketplace_exempt(headers),
 		as_of=_fetch_cost_as_of_sale(headers, lines, item_meta))
 	columns = _product_columns(detail)
