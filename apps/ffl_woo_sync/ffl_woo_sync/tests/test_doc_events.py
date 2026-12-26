@@ -506,6 +506,19 @@ class TestOnSerialNoUpdate(FrappeTestCase):
 # ---------------------------------------------------------------------------
 
 class TestOnSleHandlers(FrappeTestCase):
+	def setUp(self):
+		super().setUp()
+		frappe.flags.pop("woo_stock_refresh", None)
+		self.addCleanup(frappe.flags.pop, "woo_stock_refresh", None)
+
+	def _queued(self, mock_enqueue):
+		"""What the commit queues for the collected items (the runner itself never commits)."""
+		from ffl_woo_sync.woocommerce import distributor
+
+		mock_enqueue.assert_not_called()
+		distributor._stock_committed()
+		return mock_enqueue
+
 	def test_submit_skips_when_inbound_flag(self):
 		frappe.flags.woo_sync_inbound = True
 		try:
@@ -558,25 +571,42 @@ class TestOnSleHandlers(FrappeTestCase):
 		with patch("frappe.enqueue") as mock_enqueue, \
 			 _patch_item_row(is_firearm=0, woo_product_id="WC-1"):
 			on_sle_submit(_sle_doc())
-		mock_enqueue.assert_called_once_with(
-			"ffl_woo_sync.woocommerce.tasks.push_stock_task",
-			queue="long",
-			enqueue_after_commit=True,
-			item_code="ITEM-001",
-		)
+			self._queued(mock_enqueue).assert_called_once_with(
+				"ffl_woo_sync.woocommerce.tasks.push_stock_batch_task",
+				queue="long",
+				site="retail",
+				item_codes=["ITEM-001"],
+			)
+
+	def test_a_receipt_of_many_items_queues_one_job(self):
+		with patch("frappe.enqueue") as mock_enqueue, \
+			 _patch_item_row(is_firearm=0, woo_product_id="WC-1"):
+			for n in (1, 2, 3, 2):
+				on_sle_submit(frappe._dict(item_code=f"ITEM-{n}"))
+			self._queued(mock_enqueue).assert_called_once()
+		self.assertEqual(mock_enqueue.call_args.kwargs["item_codes"], ["ITEM-1", "ITEM-2", "ITEM-3"])
+
+	def test_a_movement_rolled_back_queues_nothing(self):
+		from ffl_woo_sync.woocommerce import distributor
+
+		with patch("frappe.enqueue") as mock_enqueue, \
+			 _patch_item_row(is_firearm=0, woo_product_id="WC-1"):
+			on_sle_submit(_sle_doc())
+			distributor._stock_rolled_back()
+			self._queued(mock_enqueue).assert_not_called()
 
 	def test_submit_enqueues_stock_push_for_uniform_firearm(self):
 		with patch("frappe.enqueue") as mock_enqueue, \
 			 _patch_item_row(is_firearm=1, uniform_sell_price=1, woo_product_id="WC-1"):
 			on_sle_submit(_sle_doc())
-		mock_enqueue.assert_called_once()
+			self._queued(mock_enqueue).assert_called_once()
 
 	def test_cancel_enqueues_stock_push(self):
 		"""Cancelled SLE also triggers a stock update — stock reversed."""
 		with patch("frappe.enqueue") as mock_enqueue, \
 			 _patch_item_row(is_firearm=0, woo_product_id="WC-1"):
 			on_sle_cancel(_sle_doc())
-		mock_enqueue.assert_called_once()
+			self._queued(mock_enqueue).assert_called_once()
 
 	def test_skips_when_no_item_code_on_sle(self):
 		with patch("frappe.enqueue") as mock_enqueue:
@@ -587,7 +617,7 @@ class TestOnSleHandlers(FrappeTestCase):
 		with patch("frappe.enqueue") as mock_enqueue, \
 			 _patch_item_row(is_firearm=0, woo_product_id="WC-1"):
 			on_sle_submit(_sle_doc())
-		_, kwargs = mock_enqueue.call_args
+			_, kwargs = self._queued(mock_enqueue).call_args
 		self.assertEqual(kwargs.get("queue"), "long")
 
 # ---------------------------------------------------------------------------

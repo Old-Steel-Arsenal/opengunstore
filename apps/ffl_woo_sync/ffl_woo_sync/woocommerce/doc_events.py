@@ -32,6 +32,7 @@ from __future__ import annotations
 import frappe
 
 from ffl_core.firearm import _is_firearm_row, is_firearm_item, is_per_serial_priced
+from ffl_woo_sync.woocommerce.distributor import queue_stock_refresh
 from ffl_woo_sync.woocommerce.mapping import COPY_ITEM_FIELDS, MAP_ITEM_FIELDS, listed_guns
 
 # ---------------------------------------------------------------------------
@@ -325,9 +326,9 @@ def _enqueue_item_stock(item_code: str, item_row: dict) -> None:
 	no per-serial listing, so a hold reaches the storefront as a changed count
 	(``mapping.stock_for_item`` subtracts the same holds).
 
-	``_maybe_push_stock_from_sle`` keeps its own copy on purpose: a stock
-	movement is a bulk path and rides the ``long`` queue, while a counter hold is
-	a cashier waiting on a storefront that still says "in stock".
+	A stock movement goes another way (``_maybe_push_stock_from_sle``): it is a bulk
+	path, batched on the ``long`` queue, while a counter hold is a cashier waiting on
+	a storefront that still says "in stock".
 	"""
 	if item_row.get("woo_product_id"):
 		frappe.enqueue(
@@ -656,9 +657,6 @@ def _maybe_push_stock_from_sle(sle) -> None:
 		return
 
 	if item_row.get("woo_product_id"):
-		frappe.enqueue(
-			"ffl_woo_sync.woocommerce.tasks.push_stock_task",
-			queue="long",
-			enqueue_after_commit=True,
-			item_code=item_code,
-		)
+		# Collected until the commit: a receipt or a count of 1,000 lines is one job of ten
+		# requests, not 1,000 jobs on the one long worker.
+		queue_stock_refresh(item_code)
