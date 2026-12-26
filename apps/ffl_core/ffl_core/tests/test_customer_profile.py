@@ -1045,6 +1045,20 @@ class MergeFillsTheKeptRecord(FrappeTestCase):
 			(tgt.customer_primary_contact, src.email_id, "5125550199"))
 		self.assertEqual(frappe.db.get_value("Contact", kept.customer_primary_contact, "email_id"), src.email_id)
 
+	def test_a_sales_manager_merges_into_a_record_with_an_address(self):
+		src, tgt = _customer(ffl_phone="5125550198"), self._web_customer()
+		manager = _user("profile-manager@example.com", "Sales Manager")
+		frappe.set_user(manager)
+		self.assertFalse(frappe.has_permission("Address", "write", tgt.customer_primary_address))
+		customer_profile.merge_customer(src.name, tgt.name)
+		self.assertEqual(frappe.session.user, manager)
+		frappe.set_user("Administrator")
+		self.assertFalse(frappe.db.exists("Customer", src.name))
+		kept = frappe.get_doc("Customer", tgt.name)
+		self.assertEqual((kept.customer_primary_address, kept.mobile_no), (tgt.customer_primary_address, tgt.mobile_no))
+		self.assertIn(f"by {manager}", " ".join(frappe.get_all("Comment", filters={"reference_doctype": "Customer",
+			"reference_name": kept.name, "comment_type": "Comment", "owner": manager}, pluck="content")))
+
 	def test_a_tax_exemption_is_noted_not_carried(self):
 		def notes(name):
 			return " ".join(frappe.get_all("Comment", filters={"reference_doctype": "Customer", "reference_name": name,

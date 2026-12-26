@@ -38,7 +38,7 @@ from ffl_core.customer_contact import fill_from
 from ffl_core.customer_name import refresh_customer_name_snapshots
 from ffl_core.feature_gate import customer_id_numbers_enabled
 from ffl_core.roles import CUSTOMER_MANAGER_ROLES
-from ffl_core.utils import set_file_privacy
+from ffl_core.utils import acting_as, set_file_privacy
 
 ACTIVE = "Active"
 BANNED = "Banned"
@@ -392,7 +392,10 @@ def merge_customer(source: str, target: str) -> dict:
 	# The copied ID rows point at files still attached to the source; rename_doc moves
 	# them only after this save, whose ID-attachment check accepts the target's own files only.
 	update_attachments("Customer", source, target)
-	tgt.save()
+	# ERPNext's save also writes the primary Address and Contact, with the session user's rights: a Sales Manager
+	# has none on Address. Who may merge is checked above; the timeline note below names them.
+	with acting_as("Administrator"):
+		tgt.save()
 
 	# Model-level rename for ignore_permissions (same reason as
 	# manual_order.rename_customer: Sales Manager has no Customer write).
