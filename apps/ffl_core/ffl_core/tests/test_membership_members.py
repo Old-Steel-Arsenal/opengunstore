@@ -97,6 +97,22 @@ class MemberBenefits(_Base):
 		with self.assertRaises(frappe.ValidationError):
 			ms.remove_member(self.membership, kid)
 
+	def test_a_banned_customer_has_no_benefits_and_the_others_keep_theirs(self):
+		kid = gw._customer().name
+		ms.add_member(self.membership, kid)
+		for banned, other in ((self.holder, kid), (kid, self.holder)):
+			with self.subTest(banned="holder" if banned == self.holder else "member"):
+				frappe.db.set_value("Customer", banned, "customer_status", "Banned")
+				self.assertFalse(ms.is_member(banned))
+				self.assertIsNone(mb.membership_badge(banned))
+				self.assertEqual(mb.member_price(banned, self.lane)["rate"], 40)
+				self.assertEqual(mb.member_price(other, self.lane)["rate"], 20)
+				# A manager may still let them buy for half an hour: at the regular price.
+				frappe.db.set_value("Customer", banned, "ban_override_until", add_days(nowdate(), 1))
+				self.assertEqual(flt(tmb._ticket(banned, (self.lane, 1)).items[0].rate), 40)
+				frappe.db.set_value("Customer", banned, "customer_status", "Active")
+				self.assertEqual(mb.member_price(banned, self.lane)["rate"], 20)
+
 	def test_members_stop_when_the_membership_stops(self):
 		kid = gw._customer().name
 		ms.add_member(self.membership, kid)

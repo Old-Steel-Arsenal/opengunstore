@@ -49,6 +49,11 @@ ALIAS_GB_ID = "GunBroker ID"
 WEB_STORE_CUSTOMER = "Web Store Customer"
 
 
+def is_banned(customer: str) -> bool:
+	"""Whether the store has banned them, a manager's 30-minute override or not (customer_flags.is_blocked)."""
+	return frappe.db.get_value("Customer", customer, "customer_status") == BANNED
+
+
 # ---------------------------------------------------------------- doc events
 
 

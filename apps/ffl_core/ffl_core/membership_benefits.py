@@ -73,6 +73,7 @@ import frappe
 from frappe import _
 from frappe.utils import cint, escape_html, flt, fmt_money, formatdate, getdate, nowdate
 
+from ffl_core.customer_profile import is_banned
 from ffl_core.setup.member_benefits import (BENEFICIARY_FIELD, BENEFIT_FIELD, GUEST_FIELD, MEMBER_RATE_FIELD,
 	MEMBERSHIP_FIELD, REASON_FIELD)
 
@@ -347,10 +348,10 @@ def summarize_benefits(plan_name: str) -> list[str]:
 
 def _live_memberships(customer: str, day) -> list:
 	"""The memberships that give *customer* benefits on *day*: Active, or Past Due within grace, that
-	they hold or share as a family or group member (``holder`` is who holds it)."""
+	they hold or share as a family or group member (``holder`` is who holds it). None for a Banned customer."""
 	from ffl_core.membership import ACTIVE, MEMBER_ROW, PAST_DUE, gives_benefits
 
-	if not customer:
+	if not customer or is_banned(customer):
 		return []
 	rows = frappe.db.sql(f"""select m.name, m.plan, m.status, m.grace_until, m.start_date, m.current_period_start,
 			m.current_period_end, coalesce(p.plan_name, m.plan) as plan_name, m.customer as holder,

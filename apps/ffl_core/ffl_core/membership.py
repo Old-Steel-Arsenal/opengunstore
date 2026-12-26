@@ -73,6 +73,7 @@ from frappe import _
 from frappe.utils import (add_days, add_months, add_to_date, cint, escape_html, flt, fmt_money, getdate,
 	now_datetime, nowdate, strip_html)
 
+from ffl_core.customer_profile import is_banned
 from ffl_core.price_approval import mark_system_priced
 from ffl_core.roles import COUNTER_ROLES, CUSTOMER_MANAGER_ROLES
 from ffl_core.setup.customer_profile import RELATIONSHIPS
@@ -983,7 +984,7 @@ def _shared_row(name: str, customer: str) -> dict | None:
 		return None
 	return {"name": m.name, "plan": m.plan, "status": m.status, "holder": m.customer,
 		"holder_name": m.customer_name or m.customer, "current_period_end": m.current_period_end,
-		"gives_benefits": gives_benefits(m.status, m.grace_until, getdate(nowdate()))}
+		"gives_benefits": gives_benefits(m.status, m.grace_until, getdate(nowdate())) and not is_banned(customer)}
 
 
 def _family(customer: str) -> list[dict]:
@@ -1973,8 +1974,8 @@ def invoice_renewal(membership: str) -> dict:
 def is_member(customer: str, plan: str | None = None) -> bool:
 	"""Whether *customer* has a membership's benefits today (of *plan*, or of any plan): Active, or
 	Past Due while its grace lasts, held or shared as a family or group member. Pending, Suspended,
-	Cancelled and Expired do not count."""
-	if not customer:
+	Cancelled and Expired do not count, nor does any for a Banned customer."""
+	if not customer or is_banned(customer):
 		return False
 	names = memberships_of(customer, (ACTIVE, PAST_DUE))
 	if not names:
