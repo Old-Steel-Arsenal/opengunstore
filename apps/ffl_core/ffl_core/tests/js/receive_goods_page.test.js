@@ -298,3 +298,40 @@ test('changes typed in a line are not lost to another line, a new item or a remo
 	assert.deepStrictEqual(p.app.lines.map((l) => [l.item_code, l.qty]), [['A', 5], ['B', 1], ['C', 1]]);
 	assert.strictEqual(p.desk.messages.filter((m) => /not saved/.test(m)).length, 3);
 });
+
+// The Receive button of a Distributor Order opens this page, which may have been loaded hours ago.
+const INCOMING = 'ffl_integrations.distributor.receive_bridge.list_incoming';
+const onTheWay = (name) => ({ groups: [{ label: 'Restock', orders: [{ do_name: name, distributor: 'RSR', outstanding: 1,
+	lines: [{ line_name: `${name}-L1`, item_code: 'GUN9', item_name: 'GUN9', is_firearm: 1, has_serial_no: 1, outstanding: 1,
+		unit_cost: 400, serials: ['S9'] }] }] }] });
+
+test('an order placed after the page opened is staged from a fresh list', async () => {
+	const p = await open();
+	delete p.desk.auto[INCOMING];
+	globalThis.frappe.route_options = { distributor_order: 'DO-NEW' };
+	p.app._stageFromRoute();
+	assert.deepStrictEqual(p.desk.messages, [], 'nothing is said before the list is in');
+	await p.desk.take(/list_incoming$/).reply(onTheWay('DO-NEW'));
+	assert.deepStrictEqual(p.onReceipt(), ['GUN9']);
+	assert.match(p.said(), /DO-NEW staged/);
+
+	globalThis.frappe.route_options = { distributor_order: 'DO-DONE' };
+	p.app._stageFromRoute();
+	await p.desk.take(/list_incoming$/).reply({ groups: [] });
+	assert.match(p.said(), /DO-DONE has no outstanding lines/);
+});
+
+test('a list that does not load is not an order with nothing to receive, and a later refresh stages nothing', async () => {
+	for (const silent of [false, true]) {
+		const p = await open();
+		delete p.desk.auto[INCOMING];
+		globalThis.frappe.route_options = { distributor_order: 'DO-NEW' };
+		p.app._stageFromRoute();
+		await p.desk.take(/list_incoming$/).fail(silent);
+		assert.doesNotMatch(p.said(), /no outstanding lines/);
+		if (!silent) assert.match(p.said(), /DO-NEW is not on the receipt/);
+		p.app._loadIncoming();
+		await p.desk.take(/list_incoming$/).reply(onTheWay('DO-NEW'));
+		assert.deepStrictEqual(p.onReceipt(), []);
+	}
+});

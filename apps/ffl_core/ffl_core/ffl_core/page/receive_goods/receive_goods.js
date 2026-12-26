@@ -1142,6 +1142,8 @@ class ReceiveGoodsApp {
 	}
 
 	_loadIncoming() {
+		const stage = this._stageOrderName;   // this answer stages the order, no later one does
+		this._stageOrderName = null;
 		frappe.call({
 			method: 'ffl_integrations.distributor.receive_bridge.list_incoming',
 			callback: (r) => {
@@ -1149,11 +1151,18 @@ class ReceiveGoodsApp {
 				this.incomingError = false;
 				this._incomingButton(this._incomingCount());
 				this._renderIncoming(this.incoming);
-				if (this._stageOrderName) this._stageOrder(this._stageOrderName);
+				if (stage) this._stageOrder(stage);
 			},
 			// Never let a failed load read as "Nothing on the way." — that is the
 			// answer that strands a customer's parcel as plain restock.
-			error: () => { this.incomingError = true; this._renderIncoming(this.incoming); },
+			error: () => {
+				this.incomingError = true;
+				this._renderIncoming(this.incoming);
+				if (stage) {
+					frappe.msgprint({ title: __('Incoming orders did not load'), indicator: 'orange',
+						message: __('{0} is not on the receipt. Open Incoming shipments and receive it from there.', [frappe.utils.escape_html(stage)]) });
+				}
+			},
 		});
 		this._loadShipments();
 	}
@@ -1254,18 +1263,17 @@ class ReceiveGoodsApp {
 		});
 	}
 
-	// A Distributor Order handed over by its form's Receive button: stage its
-	// lines (once the incoming list is in hand) so the clerk confirms each gun.
+	// A Distributor Order handed over by its form's Receive button: stage its lines so the clerk
+	// confirms each gun. Always from a fresh list: this page stays loaded, the order may be newer.
 	_stageFromRoute() {
 		const name = (frappe.route_options || {}).distributor_order;
 		if (!name) return;
 		delete frappe.route_options.distributor_order;
-		if (this.incoming) this._stageOrder(name);
-		else { this._stageOrderName = name; this._loadIncoming(); }
+		this._stageOrderName = name;
+		this._loadIncoming();
 	}
 
 	_stageOrder(name) {
-		this._stageOrderName = null;
 		const order = (this.incoming || []).flatMap((g) => g.orders || []).find((o) => o.do_name === name);
 		if (!order) {
 			frappe.msgprint({ title: __('Nothing to receive'), indicator: 'orange',
