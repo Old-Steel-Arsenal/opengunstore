@@ -1425,6 +1425,47 @@ class ReceiveOnAnEarlierDate(ReceiveGoodsFixtures):
 		with self.assertRaisesRegex(frappe.ValidationError, f"{serial} left the store"):
 			create_receive(self._payload(posting_date=add_days(nowdate(), -6), items=[self._gun(serial)]))
 
+	def test_goods_dated_before_their_last_count_are_refused_and_today_adds_them(self):
+		"""A count sets the balance: units dated before it would never reach the shelf's number."""
+		from ffl_core.api.item_admin import set_stock
+
+		ammo = f"RG-AMMO-{frappe.generate_hash(length=6)}"
+		_ensure_item(ammo, item_group="Ammunition", has_serial_no=0)
+
+		def receive(qty, days_ago):
+			return create_receive(self._payload(posting_date=add_days(nowdate(), -days_ago),
+				items=[{"item_code": ammo, "qty": qty, "rate": 10}]))
+
+		def on_hand():
+			return flt(frappe.db.get_value("Bin", {"item_code": ammo}, "actual_qty"))
+
+		receive(50, 6)
+		receive(5, 5)   # nothing counted since: an earlier date is fine
+		self.assertEqual(on_hand(), 55)
+		set_stock(ammo, 48)
+		with self.assertRaisesRegex(frappe.ValidationError, f"{ammo} was counted or adjusted on"):
+			receive(20, 3)
+		self.assertEqual(on_hand(), 48)
+		receive(20, 0)
+		self.assertEqual(on_hand(), 68)
+
+	def test_a_gun_dated_before_a_count_of_its_model_is_refused_in_the_same_words(self):
+		model = f"RG-GUN-{frappe.generate_hash(length=6)}"
+		_ensure_item(model, item_group="Rifle", has_serial_no=1)
+		frappe.db.set_value("Item", model, "is_firearm", 1)
+		first, second = f"{model}-1", f"{model}-2"
+		create_receive(self._payload(posting_date=add_days(nowdate(), -6), items=[self._gun(first, item_code=model)]))
+		warehouse = frappe.db.get_value("Serial No", first, "warehouse")
+		count = frappe.get_doc({"doctype": "Stock Reconciliation", "company": self.company,
+			"purpose": "Stock Reconciliation", "items": [{"item_code": model, "warehouse": warehouse, "qty": 1,
+				"valuation_rate": 320, "serial_no": first, "use_serial_batch_fields": 1}]})
+		count.flags.ignore_permissions = True
+		count.insert()
+		count.submit()
+		with self.assertRaisesRegex(frappe.ValidationError, f"{model} was counted or adjusted on"):
+			create_receive(self._payload(posting_date=add_days(nowdate(), -3),
+				items=[self._gun(second, item_code=model)]))
+
 
 class ZeroCostStampIsClearable(ReceiveGoodsFixtures):
 	"""The stamp must be undoable, and unprovable claims refused.

@@ -28,7 +28,7 @@ from typing import Any
 
 import frappe
 from frappe import _
-from frappe.utils import cint, flt, getdate, now_datetime, nowdate
+from frappe.utils import cint, flt, formatdate, getdate, now_datetime, nowdate, nowtime
 
 from ffl_core import cash_drawer, serials as gun_serials, storage
 from ffl_core.api._helpers import coerce_payload
@@ -553,6 +553,7 @@ def _create_receive(payload, before_push=None, no_serial_guns=()) -> dict:
 	# A slot that is taken, a disabled location or a slot for loose stock is refused
 	# NOW, before anything is written, with a message that says what to pick instead.
 	storage.validate_placements(placements, frappe.db.get_value("Warehouse", warehouse, "company"))
+	_refuse_goods_dated_before_a_count({r["item_code"] for r in pr_items}, warehouse, posting_date, posting_time)
 
 	# Persist confirmed firearm details onto each Item BEFORE the PR submits.
 	#
@@ -1178,6 +1179,24 @@ def _rsr_dealer_price(item_code: str) -> float:
 	except ImportError:
 		return 0.0
 	return rsr_dealer_price(item_code)
+
+
+def _refuse_goods_dated_before_a_count(item_codes, warehouse: str, posting_date, posting_time) -> None:
+	"""A count or Adjust Quantity sets the balance, so goods dated before it never reach the quantity
+	on hand and their cost ends up in Stock Adjustment. A receipt for today is always booked after it."""
+	from erpnext.stock.utils import get_combine_datetime
+
+	if getdate(posting_date) >= getdate(nowdate()):
+		return
+	counted = frappe.get_all("Stock Ledger Entry", fields=["item_code", "posting_date"], order_by="posting_datetime desc",
+		limit=1, filters={"item_code": ("in", list(item_codes)), "warehouse": warehouse, "is_cancelled": 0,
+			"voucher_type": "Stock Reconciliation", "is_adjustment_entry": 0,
+			"posting_datetime": (">=", get_combine_datetime(posting_date, posting_time or nowtime()))})
+	if counted:
+		frappe.throw(_("{0} was counted or adjusted on {1}. Enter a later date, or today. If that count already "
+			"included these goods, correct the quantity after you receive them.").format(
+				frappe.utils.escape_html(counted[0].item_code), formatdate(counted[0].posting_date)),
+			title=_("Counted since then"))
 
 
 def _default_warehouse() -> str:
