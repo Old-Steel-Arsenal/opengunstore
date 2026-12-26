@@ -674,10 +674,8 @@ class PayrocSetup(FrappeTestCase):
         ensure_mode_of_payment()
         self.assertTrue(frappe.db.exists("Mode of Payment", MODE_OF_PAYMENT_NAME))
 
-    def test_ensure_mode_of_payment_adds_to_pos_profile(self):
-        from ffl_integrations.payments.setup import ensure_mode_of_payment, MODE_OF_PAYMENT_NAME
+    def _profile_without_credit_card(self, profile_name="_PayrocSetupTest"):
         # Pick (or create) a disposable POS Profile without "Credit Card".
-        profile_name = "_PayrocSetupTest"
         if frappe.db.exists("POS Profile", profile_name):
             frappe.delete_doc("POS Profile", profile_name, force=1, ignore_permissions=True)
         # Prefer a company that already has a POS Profile to borrow the
@@ -707,13 +705,29 @@ class PayrocSetup(FrappeTestCase):
         })
         profile.flags.ignore_permissions = True
         profile.insert()
-        try:
-            ensure_mode_of_payment()
-            profile.reload()
-            modes = {row.mode_of_payment for row in profile.payments}
-            self.assertIn(MODE_OF_PAYMENT_NAME, modes)
-        finally:
-            frappe.delete_doc("POS Profile", profile_name, force=1, ignore_permissions=True)
+        self.addCleanup(frappe.delete_doc, "POS Profile", profile_name, force=1, ignore_permissions=True)
+        return profile
+
+    def test_ensure_mode_of_payment_adds_to_pos_profile(self):
+        from ffl_integrations.payments.setup import ensure_mode_of_payment, MODE_OF_PAYMENT_NAME
+        profile = self._profile_without_credit_card()
+        ensure_mode_of_payment()
+        profile.reload()
+        self.assertIn(MODE_OF_PAYMENT_NAME, {row.mode_of_payment for row in profile.payments})
+
+    def test_a_card_mode_with_no_account_does_not_stop_the_upgrade(self):
+        """ERPNext refuses to save the profile while "Credit Card" has no account for its company; the store upgrades
+        all the same, and the Error Log says which profile has no card button."""
+        from ffl_integrations.payments.setup import ensure_mode_of_payment, MODE_OF_PAYMENT_NAME
+        profile = self._profile_without_credit_card("_PayrocNoAccount")
+        account = {"parent": MODE_OF_PAYMENT_NAME, "company": profile.company}
+        frappe.db.savepoint("payroc_no_account")
+        self.addCleanup(frappe.db.rollback, save_point="payroc_no_account")
+        frappe.db.delete("Mode of Payment Account", account)
+        ensure_mode_of_payment()
+        profile.reload()
+        self.assertEqual([row.mode_of_payment for row in profile.payments], ["Cash"])
+        self.assertTrue(frappe.db.exists("Error Log", {"method": ("like", "%_PayrocNoAccount%")}))
 
 
 _RW_ITEM = "_Test Payroc Void Item"
