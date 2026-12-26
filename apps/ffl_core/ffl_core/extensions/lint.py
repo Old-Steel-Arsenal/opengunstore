@@ -515,7 +515,7 @@ def _rule_security(pkg: Path, trees: dict[Path, ast.Module], r: Report, root: Pa
 			elif isinstance(node, ast.Constant) and isinstance(node.value, str):
 				for s in FORBIDDEN_STRINGS:
 					if s in node.value:
-						r.add("security", "error", f"string mentions {s!r} — extensions never touch site config or pip", path, node.lineno, root=root)
+						r.add("security", "error", f"string mentions {s!r}. An extension never touches site config or pip", path, node.lineno, root=root)
 						break
 
 
@@ -643,7 +643,8 @@ def _rule_deps(root: Path, entries: list[Path], r: Report, taken: set[str]) -> N
 		except ValueError:                               # packaging.version.InvalidVersion
 			pass
 		found = f"{source} has {have}" if have is not None else "not in wheels/ or the core"
-		r.add("deps", "error", f"{where}: {spec} is not satisfied ({found}) — bundle a pure-Python wheel in wheels/ or use the core's version", path, root=root)
+		r.add("deps", "error", f"{where}: {spec} is not satisfied ({found}). Bundle a pure-Python wheel in wheels/ or use "
+			"the core's version", path, root=root)
 
 
 def _wheel_top_level(name: str) -> str:

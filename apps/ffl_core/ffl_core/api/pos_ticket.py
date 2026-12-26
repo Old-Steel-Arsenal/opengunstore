@@ -56,7 +56,7 @@ def _lines(items, *, trusted: bool = False, customer: str | None = None) -> list
 			frappe.throw(_("Line {0} is not an item.").format(i))
 		stray = set(raw) - _LINE_KEYS - {_MEMBER_KEY, _GUEST_KEY}
 		if stray:
-			frappe.throw(_("Line {0}: unknown field(s) {1}.").format(i, ", ".join(sorted(stray))))
+			frappe.throw(_("Line {0}: unknown fields: {1}.").format(i, ", ".join(sorted(stray))))
 		item_code = str(raw.get("item_code") or "").strip()
 		if not item_code or not frappe.db.exists("Item", item_code):
 			frappe.throw(_("Line {0}: item {1} was not found.").format(i, item_code or "?"))

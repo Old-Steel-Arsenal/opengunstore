@@ -209,14 +209,14 @@ def pin_problem(pin: str | None, confirm: str | None = None) -> str | None:
 def _check_pin(user: str, pin: str | None) -> None:
 	"""*user*'s counter PIN, or WrongPassword; the fifth wrong one turns it off until their password is used."""
 	if _pin_off(user) or user not in _users_with_pin([user]):
-		frappe.throw(_("Use the password: the PIN is off."), WrongPassword, title=_("PIN"))
+		frappe.throw(_("The PIN is off. Use the password."), WrongPassword, title=_("PIN"))
 	try:
 		check_password(user, pin or "", fieldname=PIN_FIELD, delete_tracker_cache=False)
 	except frappe.AuthenticationError:
 		key = _pin_fail_key(user)
 		frappe.cache.incrby(key, 1)
 		left = PIN_TRIES - cint(frappe.cache.get(key))
-		frappe.throw(_("That PIN is not right.") + " " + (_("Use the password now: the PIN is off.") if left <= 0
+		frappe.throw(_("That PIN is not right.") + " " + (_("The PIN is off now. Use the password.") if left <= 0
 			else _("{0} tries left.").format(left)), WrongPassword, title=_("PIN"))
 	frappe.cache.delete(_pin_fail_key(user))
 

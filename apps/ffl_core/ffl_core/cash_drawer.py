@@ -500,21 +500,23 @@ def _drawer_refusal(je: str, rec: frappe._dict) -> str | None:
 		if rec.status != "Posted":
 			return None
 		if rec.entry_type == "Trade-in Payout":
-			return _("{0} is the payout of register ticket {1}. Cancel that ticket instead (cancel its merged invoice first, "
-				"if it was merged): its payout goes with it.").format(je, rec.invoice)
+			return _("{0} is the payout of register ticket {1}. Cancel that ticket instead, and its payout "
+				"goes with it. If the ticket was merged, cancel its merged invoice first.").format(
+				je, rec.invoice)
 		if rec.entry_type in _PAYOUT_TYPES:
 			return _("{0} is the seller payment {1}. A System Manager changes or undoes it on the Cash Drawer page.").format(
 				je, rec.name)
 		if counted_since(rec.company, rec.creation):
-			return _("{0} was booked by the cash drawer ({1}), and a count was taken after it. Ask a manager to undo that "
-				"count on the Cash Drawer page first, or tell your accountant.").format(je, rec.name)
+			return _("{0} was booked by the cash drawer ({1}), and a count was taken after it. Ask a "
+				"manager to undo that count on the Cash Drawer page first, or tell your accountant.").format(
+				je, rec.name)
 		return _("{0} was booked by the cash drawer ({1}). Undo it on the Cash Drawer page instead.").format(je, rec.name)
 	if rec.status != "Closed":
 		return None
 	latest = last_close(rec.company)
 	if not cint(rec.is_counted) or (latest and latest.name != rec.name):
-		return _("{0} was booked by the cash drawer close {1}, which cannot be undone any more (only the latest counted day "
-			"can). Tell your accountant.").format(je, rec.name)
+		return _("{0} was booked by the cash drawer close {1}. Only the latest counted day can be undone, so "
+			"tell your accountant.").format(je, rec.name)
 	return _("{0} was booked by the cash drawer count {1}. Undo that count on the Cash Drawer page instead.").format(je, rec.name)
 
 
@@ -549,8 +551,8 @@ def refuse_drawer_je_copies(doc, method=None) -> None:
 			frappe.throw(refusal)
 	amended = doc.get("amended_from")
 	if amended and frappe.db.get_value("Journal Entry", amended, "ffl_cash_drawer_source"):
-		frappe.throw(_("{0} was booked by the cash drawer and taken back on purpose. Record it again on the Cash Drawer "
-			"page instead of amending it.").format(amended))
+		frappe.throw(_("{0} was booked by the cash drawer and then undone. Record it again on the Cash Drawer page "
+			"instead of amending it.").format(amended))
 
 
 def _ticket_cash(doc) -> float:
@@ -782,8 +784,8 @@ def close_day(company: str, counted, reason: str | None = None, expected_seen=No
 	cutoff = now_datetime()
 	exp = drawer_expected(company, cutoff, account=accounts.get("cash"))
 	if expected_seen not in (None, "") and abs(flt(expected_seen) - exp.expected) >= 0.005:
-		frappe.throw(_("The cash the drawer should hold changed while you were counting (now {0}). "
-			"Check the new figure on screen, then confirm again.").format(_fmt(exp.expected)))
+		frappe.throw(_("The expected cash changed to {0} while you were counting. Check the figure on the screen, "
+			"then confirm again.").format(_fmt(exp.expected)))
 
 	first = not active_closes(company, is_counted=1)
 	variance = flt(counted - exp.expected, 2)
@@ -895,10 +897,10 @@ def undo_close(name: str) -> dict:
 	if row.status != "Closed":
 		frappe.throw(_("That count was already undone."))
 	if not row.is_counted:
-		frappe.throw(_("That day was never counted, so there is nothing to undo."))
+		frappe.throw(_("That day was never counted. There is nothing to undo."))
 	latest = last_close(row.company)
 	if latest and latest.name != name:
-		frappe.throw(_("Only the latest close can be undone, and a later day has been closed since."))
+		frappe.throw(_("Only the latest close can be undone, and a later day has been closed."))
 	close = frappe.get_doc("Cash Drawer Close", name)
 	_cancel_je(close.variance_je)
 	_cancel_je(close.cutoff_je)
@@ -940,8 +942,8 @@ def _receipt_file(doc) -> str:
 			f.attached_to_doctype == "Cash Drawer Entry" and f.attached_to_name == doc.name)
 		if f.owner == frappe.session.user and free and get_datetime(f.creation) >= oldest:
 			return f.name
-	frappe.throw(_("Attach a photo of the receipt you are uploading now (taken today, by you, not used anywhere else), "
-		"or leave it empty."))
+	frappe.throw(_("Attach a photo of this receipt that you took today and did not use anywhere else, or leave it "
+		"empty."))
 
 
 def validate_entry(doc) -> None:
@@ -1008,7 +1010,8 @@ def check_payout_method(method: str | None, reference: str | None, who: str, ref
 	if method not in PAYOUT_METHODS:
 		frappe.throw(_("Say how the {0} was paid{1}: {2}.").format(who, method_field, ", ".join(PAYOUT_METHODS)))
 	if reference_required and method != "Cash" and not (reference or "").strip():
-		frappe.throw(_("A {0} payment needs its reference{1}: the check number, Zelle confirmation or ACH reference.").format(
+		frappe.throw(_("Enter the reference of the {0} payment{1}: the check number, Zelle confirmation or ACH "
+			"reference.").format(
 			method, reference_field))
 
 
@@ -1155,7 +1158,7 @@ def _validate_trade_in_payout(doc, cash: str) -> None:
 	if owed <= 0 or abs(flt(doc.amount) - owed) >= 0.005:
 		frappe.throw(_("{0} owes the customer {1}, not {2}.").format(doc.invoice, _fmt(max(owed, 0)), _fmt(doc.amount)))
 	if method != ticket.ffl_trade_in_payout_method or (doc.reference or "") != (ticket.ffl_trade_in_payout_reference or "").strip():
-		frappe.throw(_("{0} says the customer was paid by {1}{2}; record the payout the same way.").format(
+		frappe.throw(_("{0} says the customer was paid by {1}{2}. Record the payout the same way.").format(
 			doc.invoice, ticket.ffl_trade_in_payout_method or _("(nothing)"),
 			f" ({ticket.ffl_trade_in_payout_reference})" if ticket.ffl_trade_in_payout_reference else ""))
 
@@ -1203,8 +1206,8 @@ def void_entry(name: str) -> dict:
 	if row.entry_type in _PAYOUT_TYPES:
 		_require_system_manager()
 	elif counted_since(row.company, row.creation):
-		frappe.throw(_("A count was taken after that entry, so it cannot be undone any more. Ask a manager to undo the "
-			"count first, or tell your accountant."))
+		frappe.throw(_("A count was taken after that entry, so it cannot be undone. Ask a manager to undo the count "
+			"first, or tell your accountant."))
 	doc = frappe.get_doc("Cash Drawer Entry", name)
 	if row.entry_type == "Payout":
 		doc.net_before_undo = flt(sum(flt(r.amount) for r in _posted_payouts(row.acquisition)), 2)
@@ -1291,7 +1294,7 @@ def record_payout(acquisition: str, method: str, replace: bool = False) -> frapp
 		"FFL Acquisition", acquisition, ["name", "docstatus", "company", "cost", "serial", "source_type", "creation",
 			"purchase_receipt"], as_dict=True, for_update=True)
 	if not acq or acq.docstatus != 1:
-		frappe.throw(_("{0} is not a booked acquisition, so there is nothing to pay for yet.").format(acquisition))
+		frappe.throw(_("{0} is not a booked acquisition, so there is nothing to pay yet.").format(acquisition))
 	from ffl_core.acquisition import INDIVIDUAL_SOURCES
 
 	if acq.source_type not in INDIVIDUAL_SOURCES:
@@ -1300,7 +1303,8 @@ def record_payout(acquisition: str, method: str, replace: bool = False) -> frapp
 		frappe.throw(_("{0} has no cost, so there is nothing to pay.").format(acquisition))
 	spent_on = _credited_on(acq.name)
 	if spent_on:
-		frappe.throw(_("{0} was applied as a credit on {1}, so the seller was not paid out for it.").format(acquisition, spent_on))
+		frappe.throw(_("{0} was applied as a credit on {1}, so the seller was not paid for it.").format(
+			acquisition, spent_on))
 	company = acq.company or frappe.defaults.get_user_default("Company")
 	amount = flt(acq.cost, 2)
 	existing = frappe.db.get_value("Cash Drawer Entry", {"payout_key": acq.name, "status": "Posted"}, "name")
@@ -1321,8 +1325,8 @@ def record_payout(acquisition: str, method: str, replace: bool = False) -> frapp
 			had_own = frappe.db.exists("Cash Drawer Entry", {"acquisition": acq.name, "entry_type": "Payout"})
 			covering = _receipt_payment_covering(acq.purchase_receipt, acq.name)
 			if covering or not had_own:
-				frappe.throw(_("{0} came in on {1}, which pays its seller through the receipt's seller payment{2}. Record or "
-					"change that payment on the Cash Drawer page instead.").format(
+				frappe.throw(_("The seller of {0} is paid with receipt {1}{2}. Record or change that payment on the "
+					"Cash Drawer page instead.").format(
 						acquisition, acq.purchase_receipt, f" ({covering})" if covering else ""))
 		undone = frappe.db.get_value(
 			"Cash Drawer Entry", {"acquisition": acq.name, "entry_type": "Payout", "status": "Voided"},
@@ -1334,8 +1338,8 @@ def record_payout(acquisition: str, method: str, replace: bool = False) -> frapp
 			started = tracking_started()
 			if started and get_datetime(acq.creation) < started:
 				frappe.throw(_("This purchase is from before cash tracking started. Your accountant handles it in the books."))
-			frappe.throw(_("{0} has no seller payment recorded. A seller is paid with the gun's receipt now (the Trade-in "
-				"dialog or Receive Goods); tell your accountant how this one was paid.").format(acquisition))
+			frappe.throw(_("{0} has no seller payment recorded. A seller is now paid with the gun's receipt, so "
+				"tell your accountant how this one was paid.").format(acquisition))
 		amount = flt(undone, 2) or amount  # an undone payment comes back as it last stood, corrections included
 	return _new_entry(
 		entry_type="Payout", company=company, amount=amount, payment_method=method,
@@ -1383,8 +1387,8 @@ def _refuse_while_receipt_payment_undone(acquisition: str | None) -> None:
 	statuses = set(frappe.get_all("Cash Drawer Entry", filters={"entry_type": "Goods Payout",
 		"purchase_receipt": ["in", chain]}, pluck="status"))
 	if "Voided" in statuses and "Posted" not in statuses:
-		frappe.throw(_("The seller payment for receipt {0} was undone and not recorded again. Record it again on the Cash "
-			"Drawer page first, then correct this gun's cost.").format(receipt))
+		frappe.throw(_("The seller payment for receipt {0} was undone. Record it again on the Cash Drawer page "
+			"first, then correct this gun's cost.").format(receipt))
 
 
 # --------------------------------------------------------------------------- #
@@ -1425,7 +1429,7 @@ def _goods_receipt(name: str | None):
 	(``receipt_pays_seller``)."""
 	receipt = frappe.get_doc("Purchase Receipt", name) if name and frappe.db.exists("Purchase Receipt", name) else None
 	if not receipt or receipt.docstatus != 1 or cint(receipt.is_return) or not receipt_pays_seller(receipt):
-		frappe.throw(_("{0} is not a submitted purchase from a private seller, so no seller payment is recorded for it.").format(
+		frappe.throw(_("{0} is not a submitted purchase from a private seller, so it has no seller payment.").format(
 			name or _("That receipt")))
 	return receipt
 
@@ -1591,14 +1595,15 @@ def _refuse_goods_payout(doc, chain: list[str], method: str | None, reference: s
 	_reject_if_period_frozen(doc.company, nowdate(), what="a cash drawer entry")
 	due = goods_payout_due(doc)
 	if due.amount <= 0:
-		frappe.throw(_("{0} owes the seller nothing now (every gun on it was paid on its own), so no payment is recorded{1}.")
+		frappe.throw(_("{0} owes the seller nothing now, because every gun on it was paid on its own. No payment is "
+			"recorded{1}.")
 			.format(doc.name, _(" and {0} stays as it is").format(existing) if existing else ""))
 	if not existing:
 		left = payment_left_on_a_cancelled_receipt(doc.get("ffl_seller_customer"), due.amount, exclude=chain)
 		if left:
-			frappe.throw(_("{0} was already paid {1} for receipt {2}, which was cancelled; that payment ({3}) still stands. If "
-				"these are the same goods, amend {2} instead of receiving them again: the amendment takes the payment over. If "
-				"the seller gave the money back, undo {3} on the Cash Drawer page first.").format(
+			frappe.throw(_("{0} was already paid {1} for receipt {2}, which was cancelled, and that payment ({3}) "
+				"still stands. For the same goods, amend {2} instead of receiving them again. If the "
+				"seller gave the money back, undo {3} on the Cash Drawer page first.").format(
 					doc.get("ffl_seller_customer"), _fmt(left.amount), left.purchase_receipt, left.name))
 	return due
 
@@ -1721,8 +1726,9 @@ def take_over_goods_payout_on_amend(doc, method=None) -> None:
 	if not paid:
 		return
 	if (paid.customer or None) != (doc.get("ffl_seller_customer") or None) or paid.company != doc.company:
-		frappe.msgprint(_("The seller payment {0} ({1}) stays on the cancelled receipt {2}: it paid {3}, and this receipt's "
-			"seller is {4}. Undo {0} on the Cash Drawer page, then record this receipt's payment there.").format(
+		frappe.msgprint(_("The seller payment {0} ({1}) stays on the cancelled receipt {2}, because it paid {3} and "
+			"this receipt's seller is {4}. Undo {0} on the Cash Drawer page, then record this receipt's "
+			"payment there.").format(
 				paid.name, _fmt(paid.amount), doc.amended_from, paid.customer or _("nobody named"),
 				doc.get("ffl_seller_customer") or _("nobody named")), indicator="orange")
 		return
@@ -1731,8 +1737,8 @@ def take_over_goods_payout_on_amend(doc, method=None) -> None:
 	# upgrade path: none needed for new receipts -- record_payout makes no new own payouts -- so only older ones remain.
 	due = goods_payout_due(doc).amount if receipt_pays_seller(doc) else 0.0
 	if abs(due - flt(paid.amount)) >= 0.005:
-		frappe.msgprint(_("The seller payment {0} ({1}) stays on the cancelled receipt {2}: this receipt owes the seller {3}. "
-			"Undo {0} on the Cash Drawer page, then record this receipt's payment there.").format(
+		frappe.msgprint(_("The seller payment {0} ({1}) stays on the cancelled receipt {2}, because this receipt owes "
+			"the seller {3}. Undo {0} on the Cash Drawer page, then record this receipt's payment there.").format(
 				paid.name, _fmt(paid.amount), doc.amended_from, _fmt(due)), indicator="orange")
 		return
 	note = f"Moved from {doc.amended_from} to {doc.name} (dated {doc.posting_date}) when it was amended"
@@ -1892,9 +1898,9 @@ def note_goods_payout_on_cancel(doc, method=None) -> None:
 	paid = frappe.db.get_value(
 		"Cash Drawer Entry", {"purchase_receipt": doc.name, "entry_type": "Goods Payout", "status": "Posted"}, "name")
 	if paid:
-		frappe.msgprint(_("The seller payment {0} for this receipt stays recorded. Amend this receipt and the amendment takes "
-			"it over (when it owes the seller the same amount). If the seller gave the money back, undo it on the Cash Drawer "
-			"page. Receiving the same goods again on a new receipt is refused while it stands.").format(paid),
+		frappe.msgprint(_("The seller payment {0} for this receipt stays recorded. Amend this receipt to use the "
+			"payment again, and do not receive the same goods on a new one. If the seller gave the money "
+			"back, undo the payment on the Cash Drawer page.").format(paid),
 			indicator="orange")
 
 

@@ -136,8 +136,8 @@ def refuse_made_up_serials(typed: Iterable[str], confirmed: Iterable[str] = ()) 
 		and not frappe.db.exists("Serial No", s.strip())]
 	if odd:
 		frappe.throw(_("{0} looks typed in for a gun without a serial number. If the gun has none, leave the serial "
-			"blank and tick No serial number (no_serial). If it is stamped on the gun, confirm it "
-			"(confirmed_serials).").format(", ".join(odd)), title=_("Check the Serial Number"))
+			"blank and tick No serial number (no_serial). If it is stamped on the gun, confirm it (confirmed_serials).").format(
+			", ".join(odd)), title=_("Check the serial number"))
 
 
 def extend_bootinfo(bootinfo) -> None:
@@ -153,10 +153,10 @@ def mint_no_serial_keys(count: int, *, confirmed, year_made=None) -> list[str]:
 	if not frappe.utils.cint(confirmed):
 		frappe.throw(_("Confirm the gun was made without a serial number before 1968. A gun whose serial was "
 			"removed or altered, or a homemade gun, can't be received this way."),
-			title=_("No Serial Number"))
+			title=_("No serial number"))
 	if frappe.utils.cint(year_made) > _SERIALS_REQUIRED_AFTER:
 		frappe.throw(_("A gun made in {0} must have a serial number.").format(frappe.utils.cint(year_made)),
-			title=_("No Serial Number"))
+			title=_("No serial number"))
 	return [allocate_serial_key(NO_SERIAL_LEDGER) for _i in range(count)]
 
 
@@ -338,7 +338,7 @@ def listing_block_reason(serial_no: str | None) -> str | None:
 	listing back to the gun, so a longer one than the channels keep would lose it."""
 	if len(serial_no or "") <= LISTING_KEY_MAX or not is_tagged(serial_no):
 		return None
-	return _("{0} is over {1} characters, longer than the sales channels keep. Sell it at the counter.").format(
+	return _("{0} is longer than the {1} characters the sales channels keep. Sell it at the counter.").format(
 		serial_no, LISTING_KEY_MAX)
 
 

@@ -64,7 +64,7 @@ class GunsmithWorkOrder(Document):
 				frappe.throw(_("This work order is {0} and can no longer be changed.").format(_(before.status)))
 		if before.purchase_receipt:
 			if not self.log_in_bound_book:
-				frappe.throw(_("This gun is in the bound book; a logged work order stays logged."))
+				frappe.throw(_("This gun is in the bound book, so the work order stays logged."))
 			changed = [self.meta.get_label(f) for f in _FIREARM_FIELDS if (self.get(f) or "") != (before.get(f) or "")]
 			if changed:
 				frappe.throw(_("The gun is in the bound book as received, so {0} cannot change here.").format(
@@ -77,7 +77,7 @@ class GunsmithWorkOrder(Document):
 
 	def on_trash(self):
 		if self.purchase_receipt or self.deposit_invoice or self.pickup_invoice or self.intake_agreement:
-			frappe.throw(_("A work order with a bound-book entry, an invoice or a signed authorization is kept. "
+			frappe.throw(_("A work order with a bound book entry, an invoice or a signed authorization is kept. "
 				"Cancel it instead."), frappe.PermissionError)
 
 	def _labor_line(self, before):

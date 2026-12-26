@@ -335,8 +335,8 @@ def _confirmed(doc, confirm) -> templating.Stored:
 	"""*doc*'s content, after checking that *confirm* is the code of the campaign as it is now."""
 	content = content_of(doc)
 	if not isinstance(confirm, str) or not hmac.compare_digest(confirmation(doc, content), confirm.strip()):
-		frappe.throw(_("This confirmation code is not the code of the campaign as it is now. Preview it again: "
-			"the campaign or its template changed since the preview."), title=_("Preview again"))
+		frappe.throw(_("The campaign or its template changed after the preview. Preview it again."),
+			title=_("Preview again"))
 	return content
 
 

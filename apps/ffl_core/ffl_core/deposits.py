@@ -102,7 +102,7 @@ def line(kind: Kind, doc, amount: float, description: str) -> dict:
 	"""The locked line paying *amount* towards *doc* (negative: releasing it on the bill)."""
 	acct = account(kind, doc.company)
 	if not acct:
-		frappe.throw(_("{0} has no {1} account yet. Run bench migrate, or ask a manager.").format(
+		frappe.throw(_("{0} has no {1} account yet. Ask whoever runs the server to run bench migrate.").format(
 			doc.company, kind.account_title))
 	return {"item_code": kind.item, "qty": 1, "rate": amount, LOCKED_RATE_FIELD: amount, "price_list_rate": 0,
 		"income_account": acct, kind.link_field: doc.name, "description": description}

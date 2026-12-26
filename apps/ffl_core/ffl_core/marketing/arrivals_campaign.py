@@ -328,8 +328,8 @@ def problem(doc) -> str | None:
 	if doc.status in (campaigns.DONE, campaigns.CANCELLED):
 		return None
 	if doc.status == campaigns.DRAFT and doc.scheduled_at:
-		return _("A Featured products campaign is sent now, not at a later time: what it shows is checked with the "
-			"website as it is sent. Clear the send time.")
+		return _("A Featured products campaign is sent now, because it is checked with the website as it is "
+			"sent. Clear the send time.")
 	off = off_reason(automations.active_mode(KEY))
 	if off or doc.status != campaigns.DRAFT:
 		return off

@@ -19,7 +19,7 @@ class MarketingTemplate(Document):
 		if not tags.is_slug(self.template_name):
 			frappe.throw(_("A template's name is lowercase letters, digits and dashes, up to 60."))
 		if not self.is_new() and self.template_name != self.name:
-			frappe.throw(_("A template's name cannot change; save it under the new name as another template."))
+			frappe.throw(_("A template's name cannot change. Save it under the new name as another template."))
 		self.subject = plain_text(self.subject, 255)
 		self.preheader = plain_text(self.preheader, 255) or None
 		sample = templating.variables(self.sample)

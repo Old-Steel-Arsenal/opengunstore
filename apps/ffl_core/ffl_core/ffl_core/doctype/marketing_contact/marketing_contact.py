@@ -23,11 +23,11 @@ class MarketingContact(Document):
 				frappe.InvalidEmailAddressError)
 		self.email = address
 		if not self.is_new() and self.email != self.name:
-			frappe.throw(_("A marketing contact's email cannot change; add the new address as its own contact."))
+			frappe.throw(_("A marketing contact's email cannot change. Add the new address as its own contact."))
 		before = self.get_doc_before_save()
 		old = (before.status if before else None) or NOT_SUBSCRIBED
 		if (self.status or NOT_SUBSCRIBED) != old and not self.flags.via_set_status:
-			frappe.throw(_("Change a marketing contact's status with Unsubscribe or Resubscribe, not by editing it."),
+			frappe.throw(_("Use Unsubscribe or Resubscribe to change a marketing contact's status."),
 				title=_("Status not changed"))
 		if before and before.source and self.source != before.source:
 			self.source = before.source   # the first source is kept

@@ -53,20 +53,20 @@ class FFLDisposition(Document):
 		if not serial:
 			frappe.throw(
 				_("Serial number is required to submit a disposition."),
-				title=_("Serial Required"),
+				title=_("Serial required"),
 			)
 		sn_item = frappe.db.get_value("Serial No", serial, "item_code")
 		if not sn_item:
 			frappe.throw(
-				_("Serial No {0} does not exist. Pick from the in-stock list "
-					"or receive the firearm first.").format(serial),
-				title=_("Unknown Serial"),
+				_("Serial No {0} does not exist. Pick a gun in stock, or receive the firearm first.").format(
+					serial),
+				title=_("Unknown serial"),
 			)
 		if self.item and sn_item != self.item:
 			frappe.throw(
 				_("Serial No {0} belongs to Item {1}, not {2}.").format(
 					serial, sn_item, self.item),
-				title=_("Serial / Item Mismatch"),
+				title=_("Serial and item do not match"),
 			)
 
 	def _reject_unsupported_disposition_types(self) -> None:
@@ -79,8 +79,7 @@ class FFLDisposition(Document):
 		if (self.fastbound_id or "").strip():
 			return  # came in from FastBound — leave it alone
 		frappe.throw(
-			_("Disposition type {0} is not supported in this system. "
-				"If you need this kind of transfer, handle it directly in FastBound.")
+			_("Disposition type {0} is not supported here. Record this kind of transfer in FastBound.")
 				.format(self.disposition_type),
 			title=_("Disposition Type Not Supported"),
 		)
@@ -114,8 +113,8 @@ class FFLDisposition(Document):
 		if self.get("manual_override"):
 			return  # manager force-complete — audited via _validate_manual_override
 		frappe.throw(
-			_("Retail Sale dispositions are created by FastBound after 4473 + "
-				"NICS completion — do not create them manually."),
+			_("FastBound creates a Retail Sale disposition when the 4473 is completed and NICS says "
+				"Proceed. Do not create one by hand."),
 			title=_("4473 Handled by FastBound"),
 		)
 
@@ -131,13 +130,13 @@ class FFLDisposition(Document):
 			return
 		if self.disposition_type != "Retail Sale":
 			frappe.throw(
-				_("Manual override applies only to a Retail Sale disposition."),
-				title=_("Invalid Override"),
+				_("Manual override is only for a Retail Sale disposition."),
+				title=_("Invalid override"),
 			)
 		if not (self.override_reason or "").strip():
 			frappe.throw(
-				_("A manual-override disposition requires an Override Reason."),
-				title=_("Override Reason Required"),
+				_("Enter the Override Reason."),
+				title=_("Override reason required"),
 			)
 		# Role gate only when the record is first created — later (rare) system
 		# re-saves must not be blocked by the saving context's roles.
@@ -160,14 +159,12 @@ class FFLDisposition(Document):
 			if paper_4473_mode():
 				if not (roles & set(COUNTER_4473_ROLES)):
 					frappe.throw(
-						_("Recording a paper 4473 requires a counter role "
-							"(Sales User or above)."),
+						_("Only counter staff (Sales User or above) can record a paper 4473."),
 						frappe.PermissionError,
 					)
 			elif not (roles & {"Sales Manager", "System Manager"}):
 				frappe.throw(
-					_("Manual-override dispositions require the Sales Manager or "
-						"System Manager role."),
+					_("Only a Sales Manager or System Manager can use a manual override."),
 					frappe.PermissionError,
 				)
 
@@ -185,7 +182,7 @@ class FFLDisposition(Document):
 		if self.disposition_type in ("FFL Transfer", "Dealer Transfer", "Return") \
 				and not (self.destination_ffl or "").strip():
 			frappe.throw(
-				_("Destination FFL number is required for {0} disposition.").format(self.disposition_type),
+				_("Enter the destination FFL number for this {0} disposition.").format(self.disposition_type),
 				title=_("Destination FFL Required"),
 			)
 
@@ -207,9 +204,9 @@ class FFLDisposition(Document):
 		]
 		if missing:
 			frappe.throw(
-				_("{0} disposition requires both destruction witnesses ({1} missing).")
+				_("A {0} disposition needs both destruction witnesses ({1} missing).")
 					.format(self.disposition_type, ", ".join(missing)),
-				title=_("Destruction Witnesses Required"),
+				title=_("Destruction witnesses required"),
 			)
 
 	def _enforce_compliance_for_retail_sale(self) -> None:

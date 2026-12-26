@@ -402,7 +402,7 @@ def start_membership(customer: str, plan: str, auto_renew=None, term_months=None
 	renew = cint(p.auto_renew_default) if auto_renew in (None, "") else cint(auto_renew)
 	if is_committed(terms):
 		if auto_renew not in (None, "") and not renew:
-			frappe.throw(_("{0} is a {1}-month commitment billed {2}: it renews automatically. Sell it with "
+			frappe.throw(_("{0} is a {1}-month commitment billed {2}, and it renews automatically. Sell it with "
 				"auto-renew on and save the card on the terminal.").format(escape_html(p.name),
 				term, _(p.billing_period).lower()), title=_("Auto-renew"))
 		renew = 1
@@ -504,7 +504,8 @@ def _make_invoice(doc, plan, start, *, end=None, posting=None, renewal=False, un
 	company = doc.company or _default_company()
 	deferred, income = setup.accounts(company)
 	if not (deferred and income):
-		frappe.throw(_("{0} has no chart of accounts for memberships yet. Run a migrate, then try again.").format(
+		frappe.throw(_("{0} has no accounts for memberships yet. Ask whoever runs the server to run a migrate, then "
+			"try again.").format(
 			escape_html(company)))
 	end = getdate(end) if end else period_end(start, plan)
 	posting = getdate(posting) if posting else getdate(start)
@@ -742,12 +743,12 @@ def _activate(doc, row) -> None:
 		elif is_committed(terms_of(doc)):
 			# A commitment keeps renewing: with no card its next charge fails and the membership shows
 			# under Needs attention (Take payment at the counter), rather than lapsing unseen.
-			doc.last_charge_status = _("Paid {0} without saving a card for recurring charges: the next charge "
-				"cannot go through. Take it at the counter, or save a card.").format(row.sales_invoice)
+			doc.last_charge_status = _("{0} was paid without saving a card, so the next charge cannot go through. Take it at "
+				"the counter, or save a card.").format(row.sales_invoice)
 		else:
 			doc.auto_renew = 0
-			doc.last_charge_status = _("Paid {0} without saving a card for recurring charges: auto-renew is "
-				"off.").format(row.sales_invoice)
+			doc.last_charge_status = _("{0} was paid without saving a card, so auto-renew is off.").format(
+				row.sales_invoice)
 
 
 def _card_saved_by(sales_invoice: str, customer: str) -> str | None:
@@ -1063,7 +1064,7 @@ def add_member(membership: str, customer: str, relationship: str | None = None) 
 			escape_html(doc.plan), shared.name), title=_("Already a member"))
 	relationship = (relationship or "").strip() or None
 	if relationship and relationship not in RELATIONSHIPS:
-		frappe.throw(_("Relationship: pick one of {0}.").format(", ".join(RELATIONSHIPS)))
+		frappe.throw(_("Pick a relationship: {0}.").format(", ".join(RELATIONSHIPS)))
 	doc.append("members", {"customer": person.name, "customer_name": person.customer_name,
 		"relationship": relationship, "added_on": nowdate(),
 		"added_by": frappe.session.user})
@@ -1111,8 +1112,8 @@ def _locked(membership: str):
 
 def _check_card(doc, card: str) -> None:
 	if not _usable_card(card, doc.customer):
-		frappe.throw(_("{0} is not one of {1}'s active cards saved for recurring charges. A card is saved "
-			"for recurring charges when the customer pays for a membership with auto-renew on.").format(
+		frappe.throw(_("{0} is not one of {1}'s cards saved for recurring charges. A card is saved when the "
+			"customer pays for a membership with auto-renew on.").format(
 			escape_html(card or ""), escape_html(doc.customer_name or doc.customer)), title=_("Card"))
 
 
@@ -1135,16 +1136,17 @@ def set_auto_renew(membership: str, enabled) -> dict:
 		frappe.throw(_("{0} has ended.").format(doc.name))
 	on = cint(enabled)
 	if not on and is_committed(terms_of(doc)) and _mid_term(doc):
-		frappe.throw(_("{0} is committed until {1}: it renews automatically until then. A manager can cancel it "
-			"at the end of the term, or end it early.").format(doc.name, _fmt(doc.term_end)), title=_("Committed term"))
+		frappe.throw(_("{0} is committed until {1} and renews automatically until then. A manager can cancel it at "
+			"the end of the term, or end it early.").format(
+			doc.name, _fmt(doc.term_end)), title=_("Committed term"))
 	if on and cint(doc.cancel_at_period_end):
-		frappe.throw(_("{0} ends at the end of this period (cancelled by {1}). Sell a new membership "
-			"after it ends instead.").format(doc.name, escape_html(doc.cancelled_by or "")))
+		frappe.throw(_("{0} ends at the end of this period (cancelled by {1}). Sell a new membership after that.").format(
+			doc.name, escape_html(doc.cancelled_by or "")))
 	if on and doc.status != PENDING:
 		card = doc.saved_card if _usable_card(doc.saved_card, doc.customer) else _default_recurring_card(doc.customer)
 		if not card:
-			frappe.throw(_("{0} has no card saved for recurring charges. Turn auto-renew on when taking the "
-				"membership payment on the terminal, which saves the card.").format(
+			frappe.throw(_("{0} has no card saved for recurring charges. Turn auto-renew on when you take the "
+				"membership payment on the terminal.").format(
 				escape_html(doc.customer_name or doc.customer)), title=_("No saved card"))
 		doc.saved_card = card
 	doc.auto_renew = on
@@ -1226,12 +1228,13 @@ def cancel_membership(membership: str, reason: str, end_now=0, when: str | None 
 		frappe.throw(_("Say why the membership is cancelled."))
 	doc = _locked(membership)
 	if doc.status not in (ACTIVE, PAST_DUE, SUSPENDED):
-		frappe.throw(_("{0} is {1}: only a running membership can be cancelled.").format(doc.name, _(doc.status)))
+		frappe.throw(_("{0} is {1}. Only a running membership can be cancelled.").format(
+			doc.name, _(doc.status)))
 	when = END_NOW if cint(end_now) else (when or "").strip()
 	if when and when not in (END_AT_TERM, END_AT_PERIOD, END_NOW):
 		frappe.throw(_("When must be one of: {0}.").format(", ".join((END_AT_TERM, END_AT_PERIOD, END_NOW))))
 	if when == END_NOW and refund_amount in (None, ""):
-		frappe.throw(_("Ending it today: say how much is refunded (0 for nothing)."), title=_("Refund"))
+		frappe.throw(_("Say how much is refunded today (0 for nothing)."), title=_("Refund"))
 	refund = flt(refund_amount)
 	if refund < 0:
 		frappe.throw(_("The refund cannot be negative."))
@@ -1279,8 +1282,8 @@ def _void_open_renewals(doc, reason: str) -> None:
 		if si.docstatus != 1:
 			continue
 		if _touched(si):
-			frappe.throw(_("{0} has a payment or a card charge on it. Finish taking the payment, or resolve the "
-				"card charge, before cancelling the membership.").format(si.name))
+			frappe.throw(_("{0} has a payment or a card charge on it. Finish the payment or resolve the card charge "
+				"before you cancel the membership.").format(si.name))
 		row.credit_note = void_invoice(si, reason)
 		row.status = CANCELLED
 
@@ -1369,7 +1372,7 @@ def discard_membership(membership: str, reason: str) -> dict:
 		frappe.throw(_("Say why the membership is dropped."))
 	doc = _locked(membership)
 	if doc.status != PENDING:
-		frappe.throw(_("{0} is {1}: only a membership waiting for its first payment can be dropped. A manager "
+		frappe.throw(_("{0} is {1}. Only a membership waiting for its first payment can be dropped. A manager "
 			"cancels a running one.").format(doc.name, _(doc.status)))
 	for row in doc.get("invoices") or []:
 		if row.status != UNPAID:
@@ -1377,8 +1380,8 @@ def discard_membership(membership: str, reason: str) -> dict:
 		si = frappe.get_doc("Sales Invoice", row.sales_invoice)
 		if si.docstatus == 1:
 			if _touched(si):
-				frappe.throw(_("{0} has a payment or a card charge on it. Finish taking the payment, or have a "
-					"manager refund it, instead of dropping the membership.").format(si.name))
+				frappe.throw(_("{0} has a payment or a card charge on it. Finish the payment, or have a manager "
+					"refund it first.").format(si.name))
 			row.credit_note = void_invoice(si, reason)
 		row.status = CANCELLED
 	doc.update({"status": CANCELLED, "auto_renew": 0, "cancelled_on": getdate(nowdate()),
@@ -1470,8 +1473,8 @@ def refuse_invoice_cancel(doc, method=None) -> None:
 		return
 	parent = frappe.db.get_value(INVOICE_ROW, {"parenttype": DOCTYPE, "sales_invoice": doc.name}, "parent")
 	if parent:
-		frappe.throw(_("{0} is the invoice of membership {1}. To end the membership, cancel it from the customer's "
-			"Memberships panel; to give money back, make a credit note. The invoice itself stays.").format(
+		frappe.throw(_("{0} is the invoice of membership {1}, so it stays. To end the membership, cancel it on the "
+			"customer's Memberships panel. To give money back, make a credit note.").format(
 			doc.name, parent), title=_("Membership invoice"))
 
 
@@ -1750,8 +1753,8 @@ def _attempt(doc, plan, today, *, manual: bool = False) -> str:
 	taken = None if waiting or not row else _charge_off_the_books(row.sales_invoice)
 	if taken:
 		doc.last_charge_attempt = today
-		_fail(doc, plan, today, _("The card was already charged for {0} (reference {1}), but that payment was "
-			"cancelled. Record the payment again, or click Take payment if the charge was voided.").format(
+		_fail(doc, plan, today, _("The card was already charged for {0} (reference {1}), but that payment was cancelled. "
+			"Record the payment again, or click Take payment if the charge was voided.").format(
 			row.sales_invoice, taken))
 		_save(doc)
 		return NOT_STARTED
@@ -1787,8 +1790,8 @@ def _attempt(doc, plan, today, *, manual: bool = False) -> str:
 			return RENEWED
 		error = _("only part of the amount was approved")
 	if _charge_waiting(invoice):
-		doc.last_charge_status = _("The card charge for {0} was not confirmed by the gateway. It is not charged "
-			"again: look it up with Look up card charge (Customers → Memberships → Needs attention).").format(invoice)
+		doc.last_charge_status = _("The card charge for {0} was not confirmed, so it is not charged again. Look it up with Look "
+			"up card charge (Customers → Memberships → Needs attention).").format(invoice)
 		_save(doc)
 		return UNKNOWN
 	if not out and not waiting and _charge_rows(invoice) == before and _rollback_to("membership_renewal_charge"):
@@ -1892,8 +1895,8 @@ def _fail(doc, plan, today, message: str) -> None:
 
 def _check_overdue(doc, today) -> None:
 	if doc.status == SUSPENDED and ends_with_term(doc):
-		frappe.throw(_("{0} ends on {1}, and no full billing period fits before then. Have a manager cancel it, "
-			"then sell a new membership.").format(doc.name, _fmt(doc.term_end)), title=_("Membership ends"))
+		frappe.throw(_("{0} ends on {1}, before a full billing period fits. Have a manager cancel it, then sell a "
+			"new membership.").format(doc.name, _fmt(doc.term_end)), title=_("Membership ends"))
 	if doc.status not in (ACTIVE, PAST_DUE, SUSPENDED) or cint(doc.cancel_at_period_end) or ends_with_term(doc) \
 			or not doc.current_period_end or getdate(doc.current_period_end) >= today:
 		frappe.throw(_("{0} has no renewal due: it is {1}, paid until {2}.").format(doc.name, _(doc.status),
@@ -1921,8 +1924,8 @@ def retry_renewal(membership: str) -> dict:
 	start, _end = next_period(doc, plan, today)
 	row = _open_renewal(doc, start)
 	if not (row and _charge_waiting(row.sales_invoice)) and not _chargeable(doc):
-		frappe.throw(_("{0} has no card that can be charged for renewals. Change the card, or take the payment "
-			"at the counter (Take payment on the customer's Memberships panel).").format(
+		frappe.throw(_("{0} has no card that can be charged for renewals. Change the card, or use Take payment on "
+			"the customer's Memberships panel.").format(
 			escape_html(doc.customer_name or doc.customer)), title=_("No card"))
 	outcome = _attempt(doc, plan, today, manual=True)
 	doc.reload()
@@ -1954,8 +1957,8 @@ def invoice_renewal(membership: str) -> dict:
 			frappe.throw(why, title=_(NOT_VERIFIED_TITLE))
 		start, end = next_period(doc, plan, today)
 	if row and _charge_waiting(row.sales_invoice):
-		frappe.throw(_("A card charge on {0} is waiting for the gateway's answer. A manager looks it up first "
-			"(Look up card charge); taking another payment now could charge the customer twice.").format(row.sales_invoice),
+		frappe.throw(_("A card charge on {0} is not confirmed yet, and another payment now could charge the "
+			"customer twice. A manager uses Look up card charge first.").format(row.sales_invoice),
 			title=_("Charge not confirmed"))
 	if not row:
 		si = _make_invoice(doc, plan, start, end=end, posting=today, renewal=True)

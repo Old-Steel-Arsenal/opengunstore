@@ -103,7 +103,7 @@ def _normalize(config: dict | None) -> dict:
 	missing = [k for k in REQUIRED if not c.get(k)]
 	if missing:
 		frappe.throw(
-			_("store.env is missing {0} — refusing to fall back to another store's facts.").format(
+			_("store.env is missing {0}. Add it, then run the setup again.").format(
 				", ".join(missing)),
 			frappe.ValidationError,
 		)
@@ -128,7 +128,7 @@ def _preflight(c: dict) -> None:
 	"""Refuse early, before anything is written."""
 	company = c["COMPANY_NAME"]
 	if not frappe.db.exists("Company", company):
-		frappe.throw(_("Company {0} does not exist — run the setup wizard first.").format(company))
+		frappe.throw(_("Company {0} does not exist. Run the setup wizard first.").format(company))
 	abbr = frappe.db.get_value("Company", company, "abbr")
 	if abbr != c["COMPANY_ABBR"]:
 		frappe.throw(_("COMPANY_ABBR is {0} but Company {1} has abbr {2}.").format(
@@ -146,8 +146,8 @@ def _preflight(c: dict) -> None:
 		if not meta.has_field(f):
 			# Older image: the receipt reads these; silently skipping them
 			# is how a store ends up printing without a footer and nobody notices.
-			frappe.throw(_("FFL Settings has no field {0}: this image predates the multi-store "
-				"branding change — deploy a newer tag.").format(f))
+			frappe.throw(_("FFL Settings has no field {0}, so this image is too old. Deploy a newer tag.").format(
+				f))
 
 
 # --- 1. accounts -------------------------------------------------------------
@@ -516,8 +516,8 @@ def _email_account(c: dict) -> None:
 			log("email account exists, left alone", name)
 		return
 	if not (c["SMTP_SERVER"] and c["SMTP_LOGIN"] and c["SMTP_PASSWORD"]):
-		log("SMTP not configured — outgoing mail stays OFF "
-			"(need SMTP_SERVER + SMTP_LOGIN in store.env and SMTP_PASSWORD in the environment)")
+		log("SMTP not configured, so outgoing mail stays off (set SMTP_SERVER and SMTP_LOGIN in "
+			"store.env and SMTP_PASSWORD in the environment)")
 		return
 	frappe.get_doc({
 		"doctype": "Email Account", "email_account_name": name, "email_id": c["SMTP_SENDER"],

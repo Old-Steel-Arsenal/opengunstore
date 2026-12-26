@@ -145,13 +145,10 @@ def _log_heuristic_fallback(company: str, fallback: str) -> None:
 	frappe.log_error(
 		title="default_stock_warehouse: heuristic fallback used",
 		message=(
-			f"No Company.default_warehouse / POS Profile warehouse / "
-			f'a warehouse named "Stores" resolved for company {company} — '
-			f"falling back to the oldest non-group, non-consignment, "
-			f"non-disabled, non-Transit warehouse ({fallback}). Configure "
-			"the Company's Default Warehouse or a POS Profile warehouse "
-			"for this company to make this deterministic. (This log is "
-			"throttled to once an hour per company.)"
+			"""No Company.default_warehouse, POS Profile warehouse or warehouse named "Stores" was """
+			f"""found for company {company}, so the oldest stock warehouse is used ({fallback}). Set """
+			"""the Company's Default Warehouse or a POS Profile warehouse for this company. (This log """
+			"""is written at most once an hour per company.)"""
 		),
 	)
 

@@ -499,8 +499,9 @@ def enforce_price_approval(doc, method: str | None = None) -> None:
 			PriceApprovalRequired, title=_("Manager approval needed"))
 	left = _uncovered(found, approval)
 	if _any(left):
-		frappe.throw(_describe(doc, left, _("More back than the manager approved — ask again: {0}.") if left["refund"]
-			else _("Lower than the manager approved — ask again: {0}.")),
+		frappe.throw(_describe(doc, left,
+			_("This gives back more than the manager approved. Ask again: {0}.") if left["refund"]
+			else _("This is lower than the manager approved. Ask again: {0}.")),
 			PriceApprovalRequired, title=_("Manager approval needed"))
 	doc.flags[APPROVAL] = approval
 	doc.set(BY, approval["approver"])
@@ -680,7 +681,7 @@ def _order_doc(payload, sales_invoice: str | None = None):
 	payload = _coerce_payload(payload)
 	customer = (str(payload.get("customer") or "")).strip()
 	if not customer or not frappe.db.exists("Customer", customer):
-		frappe.throw(_("Pick the buyer (Customer) for this order."))
+		frappe.throw(_("Pick the buyer for this order."))
 	price_list = get_default_price_list(frappe.get_cached_doc("Customer", customer)) \
 		or frappe.db.get_single_value("Selling Settings", "selling_price_list")
 	doc = frappe._dict(doctype="Sales Invoice", customer=customer, selling_price_list=price_list,

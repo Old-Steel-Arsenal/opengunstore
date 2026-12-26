@@ -181,7 +181,7 @@ def plan(rows: list[dict], warehouse: str) -> list[dict]:
 			fail(problem)
 			continue
 		if qty <= 0:
-			fail(_("Quantity is {0}: nothing to bring in.").format(row.get("qty")), SKIPPED)
+			fail(_("Quantity is {0}, so there is nothing to bring in.").format(row.get("qty")), SKIPPED)
 			continue
 		if qty != int(qty):
 			fail(_("Quantity {0} is not a whole number.").format(row.get("qty")))
@@ -234,7 +234,7 @@ def plan(rows: list[dict], warehouse: str) -> list[dict]:
 					continue
 				r.update(outcome=NEW, item_code=code, item_group=group, message=_("New item"))
 		if price and cost >= price:
-			r["message"] += " · " + _("Unit Cost is not below Price; check the two columns.")
+			r["message"] += " · " + _("Unit Cost is not below Price. Check the two columns.")
 		seen.setdefault(r["item_code"], []).append(r)
 
 	for group in seen.values():

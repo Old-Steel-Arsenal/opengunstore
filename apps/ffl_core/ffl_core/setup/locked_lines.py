@@ -47,8 +47,8 @@ _ROW_FIELDS = {
 			"label": "Locked Rate",
 			"read_only": 1,
 			"no_copy": 0,
-			"description": "Amount this line is locked to (trade-in credit, deposit); "
-				"the invoice pins rate to it on every save.",
+			"description": "The amount this line is locked to (trade-in credit or deposit). The invoice sets the "
+				"rate to it on every save.",
 			"insert_after": "rate",
 		}
 	]

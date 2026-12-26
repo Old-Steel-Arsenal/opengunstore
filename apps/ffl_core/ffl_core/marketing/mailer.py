@@ -190,7 +190,7 @@ def sending_address() -> str:
 		frappe.throw(_("Email Account {0} does not send mail: enable Outgoing on it.").format(
 			frappe.utils.escape_html(name)), MarketingMailError)
 	if not company_brand(default_company()).get("address_line"):
-		frappe.throw(_("Add the store's address to Company {0}: every marketing email carries it.").format(
+		frappe.throw(_("Add the store's address to Company {0}. Every marketing email carries it.").format(
 			frappe.utils.escape_html(default_company())), MarketingMailError)
 	if not has_site_url():
 		frappe.throw(_("This site's web address is not set, so marketing mail cannot carry working links. "

@@ -410,9 +410,8 @@ def merge_customer(source: str, target: str) -> dict:
 	refresh_customer_name_snapshots(target, kept_name)
 	fill_from(src, target)
 
-	summary = _("Merged customer {0} into this record by {1}: {2} alert(s) and {3} ID "
-		"document(s) copied, {4} email / GunBroker id alias(es) recorded; invoices, orders, "
-		"4473s and family members moved.").format(
+	summary = _("Merged customer {0} into this record by {1}. Copied or recorded: alerts {2}, ID documents {3}, "
+		"emails and GunBroker IDs {4}. Invoices, orders, 4473s and family members moved.").format(
 		escape_html(source), escape_html(frappe.session.user), alerts, ids, aliases)
 	frappe.get_doc("Customer", target).add_comment(
 		"Comment", " ".join([summary, *notes]))
@@ -439,8 +438,8 @@ def _refuse_merge(src, tgt) -> None:
 	system = _system_customer_names()
 	for doc in (src, tgt):
 		if doc.name in system or doc.get("customer_name") in system:
-			frappe.throw(_("{0} is a system customer (the web-store aggregate or the walk-in "
-				"customer) and cannot be merged.").format(escape_html(doc.name)),
+			frappe.throw(_("{0} is a system customer (web store or walk-in) and cannot be merged.").format(
+				escape_html(doc.name)),
 				title=_("System customer"))
 	if src.get("is_ffl_dealer") and tgt.get("is_ffl_dealer") and \
 			normalize_ffl(src.get("ffl_number")) != normalize_ffl(tgt.get("ffl_number")):
@@ -448,8 +447,8 @@ def _refuse_merge(src, tgt) -> None:
 			"merged.").format(s, t, escape_html(src.get("ffl_number") or "—"),
 			escape_html(tgt.get("ffl_number") or "—")), title=_("Different dealers"))
 	if src.get("is_ffl_dealer") and not tgt.get("is_ffl_dealer"):
-		frappe.throw(_("{0} is an FFL dealer and {1} is not. Merge {1} into {0} instead, "
-			"so the licence stays on file.").format(s, t), title=_("Dealer record"))
+		frappe.throw(_("{0} is an FFL dealer and {1} is not. Merge {1} into {0} instead, so the license stays on "
+			"file.").format(s, t), title=_("Dealer record"))
 	for name in (src.name, tgt.name):
 		if frappe.db.exists("POS Profile", {"customer": name}):
 			frappe.throw(_("{0} is a register's default customer and cannot be merged.")
@@ -464,8 +463,8 @@ def _refuse_merge(src, tgt) -> None:
 		frappe.throw(_("{1} is a family member of {0}. Clear {1}'s Family Of first.")
 			.format(s, t), title=_("One family level"))
 	if tgt.get("primary_customer") and has_family_members(src.name):
-		frappe.throw(_("{0} has family members and {1} belongs to another family: families "
-			"are one level deep.").format(s, t), title=_("One family level"))
+		frappe.throw(_("{0} has family members and {1} belongs to another family. A family has only one level.").format(
+			s, t), title=_("One family level"))
 	refuse_membership_clash(src, old=src.name, new=tgt.name, merge=True)
 
 
@@ -562,8 +561,8 @@ def _carry_profile(src, tgt) -> list[str]:
 	head = src.get("primary_customer")
 	if head and head != tgt.name and not tgt.get("primary_customer"):
 		if has_family_members(tgt.name):
-			notes.append(_("{0} was a family member of {1}; not carried over because this "
-				"customer has family members of their own.").format(
+			notes.append(_("{0} was a family member of {1}. That was not carried over, because this customer has "
+				"family members of their own.").format(
 				escape_html(src.name), escape_html(head)))
 		else:
 			tgt.primary_customer = head

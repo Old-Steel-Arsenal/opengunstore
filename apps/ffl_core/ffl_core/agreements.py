@@ -547,9 +547,9 @@ def refuse_missing_required(doc, method=None) -> None:
 			escape_html(skip["reason"]) if skip["reason"] else _("none given"))
 		return
 	name = frappe.db.get_value("Customer", customer, "customer_name") or customer
-	frappe.throw(_("{0} must sign {1} before this sale. At the register, click Agreements under the "
-		"customer's name to send it to the tablet, show a QR code or email a link; or a manager records a "
-		"copy signed on paper, or skips it for this sale from Agreements.").format(
+	frappe.throw(_("{0} must sign {1} before this sale. On the register, click Agreements under the customer's name "
+		"to send it to the tablet, show a QR code or email a link. A manager can also record a paper "
+		"copy there, or skip it for this sale.").format(
 		frappe.bold(escape_html(name)), _missing_text(missing)),
 		AgreementRequired, title=_("Agreement needed"))
 
@@ -604,7 +604,7 @@ def skip_for_sale(customer: str, items: list | str | None = None, sale: str | No
 		agreement_status(customer, n["template"], serial_no=n["serial_no"], sale=sale))]
 	skipped = [[n["template"], n["serial_no"]] for n in unsigned if n["skippable"]]
 	if not skipped:
-		frappe.throw(_("Nothing this sale needs can be skipped: only an agreement the items ask for can be."))
+		frappe.throw(_("Only an agreement that this sale's items ask for can be skipped."))
 	if _is_manager():
 		approver = frappe.session.user
 	else:
