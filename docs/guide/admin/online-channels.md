@@ -79,7 +79,7 @@ Submitting or cancelling a counter invoice, a stock movement, or a change to a w
 
 Units sold on a web or counter order and waiting on the shelf to ship are held from the register. Ringing one is refused with "Held for a web order" or "Held for another order" unless a Sales Manager rings it, and then the invoice notes it.
 
-Ticking **Disabled** on a listed Item drafts its product at stock 0. Nothing puts it back until the Item is enabled again, which republishes it.
+Ticking **Disabled** on a listed Item drafts its product at stock 0. Nothing puts it back until the Item is enabled again, which republishes it. Guns listed one by one keep their pages, at stock 0.
 
 A sold gun's page stays published at stock 0 with the sold marking. The realized price is written only when the sale came through a web order, the one path that carries an exact line total.
 
