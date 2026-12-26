@@ -8,8 +8,8 @@ frappe.ui.form.on('Purchase Receipt', {
 		if (frm.doc.docstatus === 1 && frm.doc.ffl_seller_paid_outside
 				&& frappe.user.has_role(['Sales Manager', 'System Manager'])) {
 			frm.add_custom_button(__('Clear "paid outside the system"'), () => {
-				frappe.confirm(__('Take back the mark "{0}"? The purchase is listed again and its seller payment can be recorded.',
-					[frappe.utils.escape_html(frm.doc.ffl_seller_paid_outside)]), () => {
+				frappe.confirm(__('Clear "{0}" on {1} for {2}? The purchase is listed as unpaid again.',
+					[frappe.utils.escape_html(frm.doc.ffl_seller_paid_outside), frm.doc.name, format_currency(frm.doc.grand_total, frm.doc.currency)]), () => {
 					frappe.call({ method: 'ffl_core.api.cash_drawer.clear_paid_outside', args: { purchase_receipt: frm.doc.name },
 						freeze: true, callback: (r) => { if (r.message) frm.reload_doc(); } });
 				});
