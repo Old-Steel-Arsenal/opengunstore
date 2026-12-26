@@ -36,7 +36,11 @@ from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_to_date, now_datetime
 
 from ffl_integrations.gunbroker import listings, tasks
-from ffl_integrations.gunbroker.client import GunBrokerClient, GunBrokerConfig
+from ffl_integrations.gunbroker.client import (
+	GunBrokerClient,
+	GunBrokerConfig,
+	GunBrokerError,
+)
 from ffl_integrations.tests import gunbroker_fixtures as fx
 from ffl_integrations.tests.gb_model_fixtures import SINGLE, ModelUnitCase
 from ffl_integrations.tests.gb_model_listing_fixtures import LISTED, FakeGB
@@ -868,6 +872,44 @@ class TheSweepOnARealGun(_RealGunCase):
 			| {"isActive": True}))
 		self.sweep()
 		self.assertEqual(self.state().gb_end_pending, 1)
+		self.assertEqual(frappe.db.get_value("Serial No", self.gun, "modified"), before)
+
+	# ------------------------------------------------------------ the price
+
+	def reprices(self) -> list[str]:
+		return [kw["serial_no"] for method, kw in self.enqueued
+			if method.endswith("gb_reprice_serial_task")]
+
+	def test_a_gunbroker_price_that_never_went_out_is_sent_again(self):
+		"""$1,000 in POS and on GunBroker, $1,100 typed as the GunBroker Price, and the
+		PUT timed out. The gun would go on selling $100 low."""
+		self.mark(gb_list_price=1100, gb_price_dirty=1)
+		self.sweep()
+		self.assertEqual(self.reprices(), [self.gun])
+		listings.update_price(self.gun, client=self.gb)
+		self.assertEqual(self.gb.listings[LISTED]["price"], 1100.0)
+		self.assertEqual(self.state().gb_price_dirty, 0)
+
+	def test_a_gun_live_at_its_own_gunbroker_price_is_not_drift(self):
+		self.mark(gb_list_price=1100)
+		self.gb.listings[LISTED]["price"] = 1100.0
+		self.sweep()
+		self.assertEqual(self.reprices(), [])
+
+	def test_a_title_that_never_went_out_is_sent_again(self):
+		"""The price agrees, so only the flag says a change is still owed."""
+		self.mark(gb_price_dirty=1)
+		self.sweep()
+		self.assertEqual(self.reprices(), [self.gun])
+
+	def test_a_reprice_is_not_an_edit_of_the_gun(self):
+		"""The hourly job must not refuse a clerk's save on the open form."""
+		self.mark(gb_list_price=1100, gb_price_dirty=1)
+		before = frappe.db.get_value("Serial No", self.gun, "modified")
+		listings.update_price(self.gun, client=self.gb)
+		with patch.object(self.gb, "update_listing",
+				side_effect=GunBrokerError("slow", status_code=504)):
+			listings.update_price(self.gun, client=self.gb)
 		self.assertEqual(frappe.db.get_value("Serial No", self.gun, "modified"), before)
 
 

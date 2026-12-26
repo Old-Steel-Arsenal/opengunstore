@@ -1558,13 +1558,15 @@ def gb_bid_received_task(serial_no: str, bid_count: int = 1, current_bid: float 
 
 
 def _check_price_drift(serial_no: str, item: dict) -> None:
-	"""A live listing whose price is not ours gets marked dirty for the reprice
-	task. Cheap: the item detail is already in hand."""
+	"""A live listing whose price is not ours, or whose last price or title change
+	never landed, goes to the reprice task. Cheap: the item detail is already in hand."""
 	from ffl_core.firearm import effective_serial_price
 
+	row = frappe.db.get_value("Serial No", serial_no,
+		["gb_list_price", "gb_price_dirty"], as_dict=True) or {}
 	remote = flt(get_field(item, "fixedPrice", "FixedPrice") or 0)
-	local = flt(effective_serial_price(serial_no))
-	if local <= 0 or abs(remote - local) <= 0.005:
+	local = mapping.fixed_listing_price(row, effective_serial_price(serial_no))
+	if local <= 0 or (abs(remote - local) <= 0.005 and not row.get("gb_price_dirty")):
 		return
 	frappe.db.set_value("Serial No", serial_no, "gb_price_dirty", 1,
 		update_modified=False)

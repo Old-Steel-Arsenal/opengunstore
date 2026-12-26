@@ -207,7 +207,8 @@ def _clear_gone_tracking() -> dict:
 
 
 def _log_sync_error(serial_no: str, message: str) -> None:
-	frappe.db.set_value("Serial No", serial_no, "gb_sync_error", str(message)[:1000])
+	frappe.db.set_value("Serial No", serial_no, "gb_sync_error", str(message)[:1000],
+		update_modified=False)
 
 
 # ---------------------------------------------------------------------------
@@ -1427,7 +1428,7 @@ def update_price_for(doctype: str, name: str, *, subject: str, read_locked,
 		"gb_price_dirty": 0,
 		"gb_synced_at": now_datetime(),
 		"gb_sync_error": "",
-	})
+	}, update_modified=False)
 	commit()
 	return {"ok": True, "fixed_price": price, "verified": True}
 
