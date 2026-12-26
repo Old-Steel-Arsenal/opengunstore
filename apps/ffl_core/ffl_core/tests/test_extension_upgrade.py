@@ -516,6 +516,23 @@ class UpgradeVerdict(Installed):
 		(self.tmp / "apps" / APP).mkdir()                            # a real directory in apps/ = baked into the image
 		refused(v2, "built into")
 
+	def test_a_package_of_another_publisher_is_not_an_upgrade(self):
+		sha = self.upload_version("0.2.0")
+		for installed, allowed in (("acme", False), ("", True), (None, True), ("ext", True)):
+			with self.subTest(installed):
+				frappe.db.set_value(DOCTYPE, APP, "publisher_id", installed, update_modified=False)
+				up = sideload.inspect(sha)["upgrade"]
+				self.assertEqual(up["allowed"], allowed, up)
+				if not allowed:
+					self.assertIn("published by ext", up["reason"])
+					self.assertIn("acme's", up["reason"])
+		frappe.db.set_value(DOCTYPE, APP, "publisher_id", "ext", update_modified=False)
+		self.assertTrue(sideload.inspect(sha)["upgrade"]["allowed"])
+		frappe.db.set_value(DOCTYPE, APP, "publisher_id", "acme", update_modified=False)      # after the check, before the click
+		with patch.object(frappe, "enqueue") as enqueue, self.assertRaisesRegex(frappe.ValidationError, "not an update of it"):
+			api.install_upload(sha, APP)
+		enqueue.assert_not_called()
+
 	def test_install_upload_routes_an_allowed_upgrade_to_stage_upgrade(self):
 		sha = self.upload_version("0.2.0")
 		sideload.inspect(sha)

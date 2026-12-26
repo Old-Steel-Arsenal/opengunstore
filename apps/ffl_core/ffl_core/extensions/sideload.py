@@ -124,7 +124,7 @@ def inspect(sha256: str, source: dict | None = None) -> dict:
 			frappe.throw(_("{0} (encrypted, corrupt or unsafe archive)").format(str(e)[:200] or type(e).__name__), title=_("Cannot use this file"))
 		report = lint(root, packaged=True, known_ids=tuple(registry.manifest_file()))
 		out = report.as_dict()
-		out["upgrade"] = _upgrade(report.app_id, report.version, report.permissions, root / report.app_id)
+		out["upgrade"] = _upgrade(report.app_id, report.version, report.permissions, report.publisher_id, root / report.app_id)
 	out["sha256"] = sha256
 	out["size"] = zip_path.stat().st_size
 	out.update(_placement(report.app_id))
@@ -150,7 +150,8 @@ def inspected(sha256: str) -> dict:
 	# placement and the upgrade verdict can change between clicks; the notes cannot
 	notes = (out.get("upgrade") or {}).get("release_notes", "")
 	out.update(_placement(out.get("app_id") or ""))
-	out["upgrade"] = _upgrade(out.get("app_id") or "", out.get("version") or "", out.get("permissions") or [])
+	out["upgrade"] = _upgrade(out.get("app_id") or "", out.get("version") or "", out.get("permissions") or [],
+		out.get("publisher_id") or "")
 	if out["upgrade"]:
 		out["upgrade"]["release_notes"] = notes
 	return out
@@ -168,10 +169,11 @@ def _placement(app_id: str) -> dict:
 	}
 
 
-def _upgrade(app_id: str, version: str, permissions: list[str], pkg: Path | None = None) -> dict | None:
+def _upgrade(app_id: str, version: str, permissions: list[str], publisher_id: str, pkg: Path | None = None) -> dict | None:
 	"""None when ``app_id`` is not on this bench; else what replacing it with
 	``version`` means and whether that is allowed: the id came
-	from upload or git, its last upgrade finished (unfinished_upgrade), the new version
+	from upload or git, the package names the publisher of the one installed (when that one names
+	any), its last upgrade finished (unfinished_upgrade), the new version
 	is strictly newer, nothing holds the row, no earlier upgrade is half-way. ``from``
 	is the version of the tree on the volume (the manifest entry), the one that moves.
 	``pkg`` (the unpacked package) supplies the release notes."""
@@ -183,7 +185,7 @@ def _upgrade(app_id: str, version: str, permissions: list[str], pkg: Path | None
 	if not place["on_bench"]:
 		return None
 	entry = registry.manifest_file().get(app_id) or {}
-	row = frappe.db.get_value(DOCTYPE, app_id, ["version", "permissions", "job_state"], as_dict=True) or {}
+	row = frappe.db.get_value(DOCTYPE, app_id, ["version", "permissions", "job_state", "publisher_id"], as_dict=True) or {}
 	busy, interrupted = row.get("job_state") in BUSY_STATES, intent_path(app_id).exists()
 	unfinished = unfinished_upgrade(entry, settled=not busy and not interrupted)
 	old = str(entry.get("version") or "") or row.get("version") or ""
@@ -200,6 +202,9 @@ def _upgrade(app_id: str, version: str, permissions: list[str], pkg: Path | None
 		reason = _("{0} is built into this POS image; it is updated with the POS itself.").format(app_id)
 	elif source not in UPGRADE_SOURCES:
 		reason = _("{0} was not installed from an upload, git or the update service (source: {1}); upgrade it the way it was installed ({2}).").format(app_id, source, EXTENSIONS_DOC)
+	elif row.get("publisher_id") and publisher_id != row.get("publisher_id"):
+		reason = _("The package is published by {0}, but the {1} installed here is {2}'s, so it is not an update of it. "
+			"To change to it, uninstall {1} first.").format(publisher_id or "?", app_id, row.get("publisher_id"))
 	elif new is None:
 		reason = _("Cannot compare version {0} with the installed {1}.").format(version or "?", old or "?")
 	elif unfinished and "reused_rollback_point" in unfinished:
@@ -675,7 +680,7 @@ def stage_upgrade(sha256: str, app_id: str, user: str) -> None:
 			# unpacked on the apps-ext volume itself, so the swap below is two renames
 			(Path(tmp) / "pkg").mkdir()
 			root, report = _unpack_checked(zip_path, Path(tmp) / "pkg", app_id)
-			verdict = _upgrade(app_id, report.version, report.permissions)
+			verdict = _upgrade(app_id, report.version, report.permissions, report.publisher_id)
 			if not (verdict and verdict["allowed"]):
 				raise RuntimeError(verdict["reason"] if verdict else _("{0} is not on this server any more; install it instead.").format(app_id))
 			# The backup is the rollback point, so it is taken before this job writes anything —

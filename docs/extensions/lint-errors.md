@@ -62,6 +62,9 @@ Columns: level, rule, `path:line`, message. `WARN` findings are shown on the rev
 | Message | Fix |
 |---|---|
 | `hook '<name>' is not on the whitelist` | Remove it, or use an allowed hook ([Rules](rules.md#allowed-frappe-hooks), [Hooks](hooks.md)). `gunshop_extension_updates` lands here: it is core-integration only. A module-level helper variable in `hooks.py` triggers it too: prefix it with `_`. |
+| ``hooks.py may only hold `name = value` lines`` | Move imports, `if` blocks, functions and lines such as `x += …` out of `hooks.py`. An `app_version` taken from `__init__.py` by import: leave it out, the version comes from the manifest. |
+| `hook '<name>' must be a literal value (no names, calls or operators)` | Write the list or dict out in full. |
+| `hooks/ next to hooks.py: Python would import the folder instead of the file` | Rename the folder. |
 | `hook '<name>' is reserved for first-party extensions` | `override_whitelisted_methods`, `auth_hooks` and the drop-ship hooks are not available to third parties. |
 | `<hook>: <key> '<path>' must start with /ext/<id>/` | Move the route under `/ext/<id>/`. |
 | `add_to_apps_screen entries must carry a has_permission that returns False` | Add `"has_permission": "<id>.….hide"` returning `False`. |
@@ -79,7 +82,8 @@ Columns: level, rule, `path:line`, message. `WARN` findings are shown on the rev
 | Message | Fix |
 |---|---|
 | `import <module> is not allowed` / `from <module> import … is not allowed` | No `subprocess` or `pickle`. |
-| `<call>() is not allowed` | No `eval`, `exec`, `os.system`, `os.popen`, `frappe.utils.execute_in_shell`, `pickle.loads`. |
+| `<call>() is not allowed` | No `eval`, `exec`, `os.system`, `os.popen`, `os.exec*`, `os.spawn*`, `os.posix_spawn*`, `pty.spawn`, `asyncio.create_subprocess_*`, `frappe.utils.execute_in_shell`, `frappe.commands.popen`, `pickle.loads`: not under another name, not as a value, not as a string for `frappe.get_attr` or `frappe.enqueue`. |
+| `<call>() with a computed name: say in a comment what it loads` (warn) | Import by a fixed name where you can. |
 | `verify=False disables TLS checks` | Remove it; fix the certificate instead. |
 | `string mentions '<s>' — extensions never touch site config or pip` | No `site_config.json`, `common_site_config` or `pip install` in strings, docstrings included. |
 
@@ -89,7 +93,9 @@ Test modules (`tests/`, `test_*.py`) are not scanned for security or permissions
 
 | Message | Fix |
 |---|---|
-| `endpoint is not gated: <dotted> (first stmt: …) (first statement must be require_enabled/only_for)` | Make `require_enabled(APP, roles=…)` the first statement after the docstring. Without `roles=` it does not count. |
+| `endpoint is not gated: <dotted> (first stmt: …) (first statement must be require_enabled/only_for)` | Make `require_enabled(APP, roles=…)` the first statement after the docstring. Without `roles=` it does not count. The other forms that count are in [Rules](rules.md#on-off). |
+| `endpoint <name> must be a plain function at module level` | No `async def`; not inside an `if`, a `try` or another function. |
+| `<name> may only be used as the decorator @frappe.whitelist()` | Decorate the function; do not rename, call or pass on `frappe.whitelist`, and leave Frappe's endpoint registers alone. |
 | `endpoint <name> has no docstring (docs/api reads it)` (warn) | Add a summary, `Args:` and `Returns:` (the API-docs check fails without them). |
 
 ## release_notes

@@ -39,7 +39,7 @@ gunshop_extension = {
 | `requires_core` | yes | str | PEP 440 range against `ffl_core`'s version: write `>=<lowest core you tested>`. Only the lower bound counts: a `<` or `<=` clause is ignored, so a newer core never pauses an extension (an exact pin, `==`, `~=` or `===`, still holds: `~=2.0` is how to stop at the next major). A core before 2.0.0 requires an upper bound: to support one, add `,<2`, which 2.0.0 and later ignore. A beta core is compared by its base release (`1.1.0-beta.1` satisfies `>=1.1.0`). Below the range the extension is paused, not removed. | lint (parses, has a lower bound); registry (range) |
 | `permissions` | yes | list[str] | What the code does, shown as chips on the review card ([below](#permissions)). Must cover everything the lint derives from the code. | lint |
 | `publisher` | no | str | Shown on the card. | — |
-| `publisher_id` | no | str | Your vendor (`make ext-new` writes the id's vendor part). `osa` is the maintainers' (required for `first_party`). The update source offers updates only for extensions whose `publisher_id` matches it. | lint (`first_party`) |
+| `publisher_id` | no | str | Your vendor (`make ext-new` writes the id's vendor part). `osa` is the maintainers' (required for `first_party`). The update source offers updates only for extensions whose `publisher_id` matches it. Keep it from version to version: a package with another one, or with none, does not upgrade an extension that has one. | lint (`first_party`); upload |
 | `requires_extensions` | no | dict `{id: specifier}` | Recorded in the manifest snapshot; the core does not check it today. Put hard dependencies in `required_apps` too, which Frappe enforces at install. | — |
 | `license_required` | no | bool | `True` shows a **Paid** pill on the card. Nothing is enforced; paid licensing is not built. | — |
 | `homepage`, `support` | no | str | Kept on the extension's `POS Extension` record, which **History** on the card opens. The card itself does not show them. | — |
@@ -60,9 +60,16 @@ Also required in `hooks.py`: `app_name`, `app_title`, and `required_apps` as a l
 | `portal` | Website or portal routes | `website_route_rules`, `portal_menu_items`, `website_redirects`, a `www/` folder | listed |
 | `files` | Reads and writes `File` | — (declare it yourself) | listed |
 | `compliance_read` | Reads the bound book | `frappe.get_doc` / `get_all` / `get_list` / `frappe.db.*` with a literal `"FFL Acquisition"` / `"FFL Disposition"` first argument | **red** |
-| `public_endpoint` | Has `allow_guest=True` endpoints | `@frappe.whitelist(allow_guest=True)` | **red** |
+| `public_endpoint` | Has `allow_guest=True` endpoints | `@frappe.whitelist(allow_guest=…)` with anything but `False` | **red** |
 | `woo_product_meta` | Adds values to website listings | — (declare it with `gunshop_woo_product_meta`) | listed |
 | `first_party` | Maintainers only ([Rules](rules.md#first-party)) | — | **red** |
+
+The card adds two more by itself, both **red**. They follow from the hooks you register, so there is nothing to declare; writing them in `permissions` fails the lint.
+
+| Shown on the card | Means | Hooks |
+|---|---|---|
+| `customer_mail` | Gets the text of customer mail | `gunshop_crm_mail_screen`, `gunshop_crm_mail_route`, `gunshop_crm_reply_draft`, `gunshop_crm_reply_polish`, `gunshop_crm_memory_update` |
+| `card_payments` | Runs card payments and refunds | `gunshop_card_processors` |
 
 Anything else fails the lint as an unknown permission. A DocType name here may hold only letters, digits and spaces, a host only lowercase letters, digits, dots and hyphens.
 

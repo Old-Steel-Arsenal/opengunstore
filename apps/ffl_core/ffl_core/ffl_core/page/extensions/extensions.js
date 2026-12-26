@@ -396,6 +396,9 @@ gunstore.ExtensionsPage = class ExtensionsPage {
 			files: __('Reads and writes files'),
 			compliance_read: __('Reads bound-book and 4473 records'),
 			public_endpoint: __('Has endpoints that work without signing in'),
+			woo_product_meta: __('Adds its own data to website products'),
+			customer_mail: __('Gets the text of customer mail'),
+			card_payments: __('Runs card payments and refunds'),
 		};
 		return map[kind] || perm;
 	}
