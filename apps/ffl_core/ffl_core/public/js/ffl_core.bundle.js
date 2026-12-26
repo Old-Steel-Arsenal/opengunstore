@@ -4089,15 +4089,16 @@ frappe.provide('frappe.ui.form');
 	}
 
 	// Per-gun priced firearm lines that aren't sellable yet: serial unpicked
-	// (the serial sets the price) or rate still <= 0 (un-priced serial).
+	// (the serial sets the price) or rate still <= 0 (un-priced serial). A pickup ticket is $0.
 	async function unpricedPerGunLines(frm) {
 		const rows = (frm.doc.items || []).filter((r) => r.item_code);
+		const free = !!pickupTicket(frm.doc);
 		if (!rows.length || !(window.ffl && ffl.posPricingSummaries)) return [];
 		const summ = await ffl.posPricingSummaries([...new Set(rows.map((r) => r.item_code))]);
 		return rows.filter((r) => {
 			const s = summ[r.item_code];
 			return s && s.is_firearm && !s.uniform && s.n > 0
-				&& (!r.serial_no || flt(r.rate) <= 0);
+				&& (!r.serial_no || (!free && flt(r.rate) <= 0));
 		});
 	}
 

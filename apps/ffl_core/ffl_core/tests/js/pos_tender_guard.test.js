@@ -723,6 +723,9 @@ test('pickupTicketState: a ticket, whether this copy carries money, never a retu
 	assert.strictEqual(pickupTicketState({ ...free, grand_total: 670 }).carriesMoney, true);
 	assert.strictEqual(pickupTicketState({ ...free, is_return: 1 }), null);
 	assert.strictEqual(pickupTicketState({ ...free, ffl_counter_order: '' }), null);
+	const gb = { ...free, ffl_counter_order: undefined, gunbroker_order: 'GB-ORD-1' };
+	assert.deepStrictEqual(pickupTicketState(gb), { order: 'GB-ORD-1', carriesMoney: false });
+	assert.strictEqual(submitButtonState(gb, { hasFirearm: true, cleared: false }).key, 'held');
 	assert.strictEqual(pickupTicketState(null), null);
 });
 
