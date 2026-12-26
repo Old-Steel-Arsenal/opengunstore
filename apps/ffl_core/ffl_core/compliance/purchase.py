@@ -194,6 +194,11 @@ def create_acquisitions_for_firearm_lines(doc, method: str | None = None) -> Non
 			).format(doc.name, row.idx,
 				", ".join(serials_for_line(row)) or row.item_code, flt(row.rate, 2)))
 
+		# The receive API refuses this one too (_resolve_line_cost). A Desk or API receipt meets it here.
+		if is_consignment_acquisition_type(doc.get("ffl_acquisition_type")) and flt(row.rate) > 0:
+			frappe.throw(_("Line {0} ({1}): a gun on consignment costs the store $0. If the store bought it, "
+				"set Acquisition Type to Purchase.").format(row.idx, ", ".join(serials_for_line(row)) or row.item_code))
+
 		# Mirror the receive cost onto Item.dealer_price — this site's Property
 		# Setter relabels dealer_price as "Cost" in the Item form's Pricing
 		# section. Without this stamp, Cost reads 0 even though ERPNext's own
