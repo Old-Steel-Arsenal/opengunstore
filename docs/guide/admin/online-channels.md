@@ -131,7 +131,7 @@ A 403 answer from GunBroker moves **End listings via** to Manual Only, and listi
 |---|---|
 | Not sent to WooCommerce: this is a customer's gun held for an FFL transfer | Nothing to fix. A customer's gun cannot be listed. |
 | Some guns were not sent | The message lists each serial and its reason. Fix those and send again. |
-| Not sent to WooCommerce (channel_reserved) | Another channel already sold this gun. Check GunBroker. |
+| Not sent to WooCommerce: this gun is sold or has bids on GunBroker | Nothing to fix while the sale or the auction stands. |
 | A product shows in the wrong website category | Check **Follow the catalog category tree**, then preview **Categories** on Data Service Settings. |
 | No GunBroker category is configured for firearm type … | Add a row to the category map, or set the Item's **GunBroker Category ID**. |
 | No GunBroker antique category is configured for firearm type … | Add a row flagged Antique to the category map, or set the Item's **GunBroker Category ID**. |

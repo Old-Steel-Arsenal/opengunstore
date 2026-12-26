@@ -335,6 +335,15 @@ class UniformSkipMessageIsReadable(FrappeTestCase):
         specific = _skip_message(sync.UNIFORM_ITEM)
         self.assertNotEqual(specific, generic)
 
+    def test_no_refusal_reads_back_as_its_code(self):
+        from ffl_woo_sync.woocommerce import sync
+        from ffl_woo_sync.woocommerce.client_api import _skip_message
+
+        for code in ("delisted", sync.UNPRICED, sync.DISABLED_ITEM, sync.TRANSFER_CUSTODY, sync.CONSIGNED_OUT,
+                     sync.UNIFORM_ITEM, sync.CHANNEL_RESERVED, sync.TAGGED_SERIAL):
+            with self.subTest(code):
+                self.assertNotIn(f"({code})", _skip_message(code))
+
     def test_uniform_item_skip_message_points_at_the_item_level_route(self):
         from ffl_woo_sync.woocommerce import sync
         from ffl_woo_sync.woocommerce.client_api import _skip_message

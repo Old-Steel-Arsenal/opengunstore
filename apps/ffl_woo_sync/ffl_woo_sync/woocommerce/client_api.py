@@ -91,6 +91,14 @@ def _skip_message(reason: str) -> str:
 			"Not sent to WooCommerce: this gun is out on consignment at a "
 			"partner dealer. It can be listed again once it is back in the store."
 		),
+		"channel_reserved": _(
+			"Not sent to WooCommerce: this gun is sold or has bids on GunBroker. It can "
+			"be listed again if that sale falls through."
+		),
+		"tagged_serial": _(
+			"Not sent to WooCommerce: this gun's serial number is too long for the web "
+			"store. Sell it at the counter."
+		),
 		# No operator remedy on THIS record, deliberately: the fix is not to
 		# "send it again" but to list the whole Item once. A per-serial product
 		# for a uniform-priced firearm double-counts stock against the item-level
