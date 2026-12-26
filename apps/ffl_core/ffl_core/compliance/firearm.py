@@ -13,6 +13,7 @@ from ffl_core.firearm import (
 	is_firearm_item,
 	is_regulated_firearm_item,
 )
+from ffl_core.compliance.channel_invoice import CHANNEL_INVOICE_FIELDS
 from ffl_core.compliance.mode import paper_4473_mode
 from ffl_core.serials import serials_for_line
 from ffl_core.utils import split_serials
@@ -185,6 +186,15 @@ def require_one_firearm_per_line(doc, method: str | None = None) -> None:
 			)
 
 
+def drop_sales_invoice_fields(doc, method: str | None = None) -> None:
+	"""before_validate (POS Invoice): a ticket has none of these Sales Invoice fields, so a value on
+	one came with the request. Every check that steps aside for a merge, a shipment to an FFL or a
+	channel's invoice would believe it."""
+	for field in ("is_consolidated", "ffl_destination_ffl", *CHANNEL_INVOICE_FIELDS):
+		if doc.get(field) and not doc.meta.has_field(field):
+			doc.set(field, None)
+
+
 def _how_to_clear_4473() -> str:
 	"""The 'what do I do about it' half of the gate's refusal, in this store's terms.
 
@@ -279,8 +289,10 @@ def require_4473_and_nics_for_firearm_sale(doc, method: str | None = None) -> No
 			and not int(getattr(doc, "update_stock", 0) or 0):
 		return
 
-	form_status = (getattr(doc, "form_4473_status", None) or "").strip()
-	nics_status = (getattr(doc, "nics_status", None) or "").strip()
+	# Sales Invoice has neither field: a value on one came with the request and proves nothing.
+	proof = None if getattr(doc, "doctype", None) == "Sales Invoice" else doc
+	form_status = (getattr(proof, "form_4473_status", None) or "").strip()
+	nics_status = (getattr(proof, "nics_status", None) or "").strip()
 
 	if form_status != FORM_4473_REQUIRED:
 		frappe.throw(
