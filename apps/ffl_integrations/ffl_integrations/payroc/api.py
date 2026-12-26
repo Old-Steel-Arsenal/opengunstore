@@ -124,7 +124,7 @@ def discover_terminals() -> dict:
 	Returns:
 		The new endpoint's answer: the processor's terminal list, {"error": ...} or {"skip": True}.
 	"""
-	_check_manager(_("Terminal discovery requires manager role."))
+	_check_manager(_("Only a manager can list the card terminals."))
 	return api.list_terminals()
 
 
@@ -188,5 +188,5 @@ def confirm_out_of_band_refund(return_invoice_name: str, portal_reference: str,
 	Returns:
 		The new endpoint's answer.
 	"""
-	_check_manager(_("Confirming a portal refund requires manager role."))
+	_check_manager(_("Only a manager can confirm a portal refund."))
 	return api.confirm_out_of_band_refund(return_invoice_name, portal_reference, reason)

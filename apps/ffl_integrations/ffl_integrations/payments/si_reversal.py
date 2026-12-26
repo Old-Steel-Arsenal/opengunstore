@@ -146,8 +146,8 @@ def _check_live(row, si) -> None:
 	if si.docstatus == 0:
 		frappe.throw(_("{0} is not a submitted invoice.").format(si.name))
 	if row.reversal_lock:
-		frappe.throw(_("A void or refund on this charge was never confirmed by the card processor. Check "
-			"its portal, then use Resolve card reversal before anything else."), title=_("Unconfirmed"))
+		frappe.throw(_("A void or refund on this charge was never confirmed. Check the card processor's "
+			"portal, then use Resolve card reversal."), title=_("Unconfirmed"))
 	if row.status not in (CHARGED, REFUNDED) or _left(row, si) <= _EPS:
 		frappe.throw(_("This card charge has nothing left to give back."))
 
@@ -180,7 +180,8 @@ def _clearing_account(row, si) -> str:
 		from ffl_core.api.manual_order import _mode_of_payment_account
 		account = _mode_of_payment_account(MODE_OF_PAYMENT_NAME, si.company)
 	if not account:
-		frappe.throw(_("No account is set for {0} on company {1}.").format(MODE_OF_PAYMENT_NAME, si.company))
+		frappe.throw(_("No account is set for {0} in {1}. Add one under Mode of Payment.").format(
+			MODE_OF_PAYMENT_NAME, si.company))
 	return account
 
 
@@ -332,7 +333,8 @@ def _book_refund(row, si, amount: float, refund_type: str, reference: str, reaso
 		**({"credit_notes": credit_notes} if "credit_notes" in row else {}),
 		"status": REFUNDED if refunded + _EPS >= flt(row.amount) else CHARGED, "reversal_lock": None},
 		update_modified=False)
-	_note(si, _("{0} Refunded {1} of card charge {2} ({3}) — {4}: {5}. Gateway reference {6}. Booked: {7}{8}.").format(
+	_note(si, _("{0} Refunded {1} of card charge {2} ({3}). {4}: {5}. Refund reference: {6}. Booked: "
+		"{7}{8}.").format(
 		MARKER, _money(amount), row.unique_reference, row.card_summary or _("card"), _(refund_type), reason,
 		reference or "—", f"{_('Credit Note')} {cn_name}, " if cn_name else "", _named(entry_type, entry)))
 	return {"entry_type": entry_type, "entry": entry, "credit_note": cn_name}
@@ -460,14 +462,15 @@ def void_sales_invoice_charge(terminal_payment: str, reason: str) -> dict:
 	row, si = _row(terminal_payment)
 	_check_live(row, si)
 	if _left(row, si) + _EPS < flt(row.amount):
-		frappe.throw(_("Part of this charge was already refunded; refund the rest instead of voiding."))
+		frappe.throw(_("Part of this charge was already refunded, so it cannot be voided. Refund the rest "
+			"instead."))
 	if _deferred(si):
-		frappe.throw(_("{0} is a membership invoice: end the membership, then refund the charge (type Return) "
-			"so the credit note takes the revenue back.").format(si.name))
+		frappe.throw(_("{0} is a membership invoice. End the membership, then refund the charge as a "
+			"Return.").format(si.name))
 	p = _ready_processor(row)
 	_lock(row, VOID, amount=flt(row.amount))
 	res = _ask(p, row, lambda: p.void(row.unique_reference, reason=reason[:100]),
-		_("{0} did not void the charge — it may already be settled; refund it instead. {{0}}").format(p.label))
+		_("{0} did not void the charge. It may already be settled: refund it instead. {{0}}").format(p.label))
 	return _finish(VOID, row, si, p, res.unique_reference or row.unique_reference, reason)
 
 
@@ -522,8 +525,8 @@ def refund_sales_invoice_charge(terminal_payment: str, amount, refund_type: str,
 			frappe.throw(_("{0} cannot be refunded as a return from here because {1}. Use Cancel Order or a sales "
 				"return for it.").format(si.name, why))
 		if any(not i.service_stop_date for i in _deferred(si)):
-			frappe.throw(_("{0} is a membership invoice: end the membership first (Cancel → End it today), then "
-				"refund.").format(si.name))
+			frappe.throw(_("{0} is a membership invoice. End the membership first (Cancel → End it today), "
+				"then refund.").format(si.name))
 		note = _open_credit_note(si)
 		if not note:
 			cn_amt = _credit_note_total(si, amt, reason)
@@ -538,7 +541,7 @@ def refund_sales_invoice_charge(terminal_payment: str, amount, refund_type: str,
 			frappe.throw(_("Credit note {0} already gives this customer {1}. Refund {1} or less first, then any "
 				"more on its own.").format(note.name, _money(note.owes)))
 	elif _deferred(si) and amt > _overpaid(row) + _EPS:
-		frappe.throw(_("{0} is a membership invoice: refund it as a Return.").format(si.name))
+		frappe.throw(_("{0} is a membership invoice. Refund it as a Return.").format(si.name))
 	if portal_reference:
 		_check_portal_reference(portal_reference)
 		return _finish(REFUND, row, si, api._processor(row.processor), portal_reference,
@@ -548,7 +551,8 @@ def refund_sales_invoice_charge(terminal_payment: str, amount, refund_type: str,
 	_lock(row, REFUND, amount=amt, refund_type=refund_type)
 	res = _ask(p, row, lambda: p.refund(row.unique_reference, amount=amt, reason=reason[:100],
 		operator=frappe.session.user),
-		_("{0} refused the refund — nothing was refunded. {{0}}").format(p.label), whole=amt + _EPS >= flt(row.amount))
+		_("{0} refused the refund, so nothing was refunded. {{0}}").format(
+			p.label), whole=amt + _EPS >= flt(row.amount))
 	return _finish(REFUND, row, si, p, res.unique_reference, reason, amount=amt, refund_type=refund_type)
 
 
@@ -620,8 +624,8 @@ def resolve_card_reversal(terminal_payment: str, went_through, note: str, portal
 			MARKER, _(lock.get("action")), row.unique_reference, note))
 		return {"ok": True, "booked": False}
 	if si.docstatus != 1 and lock.get("refund_type") == RETURN:
-		frappe.throw(_("{0} is no longer a submitted invoice: book the {1} by hand with the back office.").format(
-			si.name, _(lock.get("action"))))
+		frappe.throw(_("{0} is no longer a submitted invoice, so the POS cannot book the {1}. Have your "
+			"bookkeeper record it by hand.").format(si.name, _(lock.get("action"))))
 	reference = (portal_reference or "").strip()
 	if not reference:
 		frappe.throw(_("Enter the portal's reference for the {0}.").format(_(lock.get("action"))))

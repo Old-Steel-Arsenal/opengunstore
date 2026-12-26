@@ -120,7 +120,7 @@ def _refusal(customer: str | None, p) -> str | None:
 	if p is None or not p.supports_card_on_file:
 		return _("{0} cannot save cards.").format(p.label if p else _("No card processor"))
 	if not _real_customer(customer):
-		return _("Pick the customer first — a card cannot be saved for the walk-in customer.")
+		return _("Pick the customer first. A card cannot be saved for the walk-in customer.")
 	return None
 
 
@@ -139,8 +139,8 @@ def save_request(customer: str | None, p, usage: str | None = None) -> dict:
 		frappe.throw(why, title=_("Card not saved"))
 	template = settings()[1]
 	if _authorization(customer, template)["state"] not in _SIGNED:
-		frappe.throw(_("{0} has not signed {1} yet — the card can only be saved after the "
-			"customer signs it.").format(escape_html(customer), escape_html(template)),
+		frappe.throw(_("{0} has not signed {1} yet. The card can be saved after the customer signs it.").format(
+			escape_html(customer), escape_html(template)),
 			title=_("Authorization needed"))
 	return {"reference": _mint_reference(customer), "usage": usage}
 
@@ -322,10 +322,9 @@ def card_chargeable(saved_card: str | None) -> bool:
 
 
 def _lock_message(label: str) -> str:
-	return _("{0} did not confirm the saved-card charge, so it may or may not have gone through. "
-		"Do not charge this card again and do not take another payment for this amount: click "
-		"Charge saved card again in a few minutes — it looks the charge up at the gateway and "
-		"records it.").format(label)
+	return _("{0} did not confirm the saved-card charge, so it may have gone through. Do not charge this "
+		"card again or take another payment for this amount. In a few minutes, click Charge saved card "
+		"again to look the charge up.").format(label)
 
 
 def run_saved_card_charge(sales_invoice: str, saved_card: str, amount=None,
@@ -343,7 +342,7 @@ def run_saved_card_charge(sales_invoice: str, saved_card: str, amount=None,
 
 	sales_invoice = (sales_invoice or "").strip()
 	if not sales_invoice or not frappe.db.exists("Sales Invoice", sales_invoice):
-		frappe.throw(_("Sales Invoice {0} not found.").format(sales_invoice))
+		frappe.throw(_("Invoice {0} not found.").format(sales_invoice))
 	card = frappe.db.get_value(SAVED_CARD, saved_card or "", ["name", "customer", "status",
 		"processor", "usage", "initial_reference", "card_summary"], as_dict=True)
 	if not card:
@@ -368,8 +367,8 @@ def run_saved_card_charge(sales_invoice: str, saved_card: str, amount=None,
 	if waiting:
 		row = waiting[0]
 		if not row.saved_card:
-			frappe.throw(_("A card charge is running on the terminal for {0} — finish or cancel it "
-				"first.").format(sales_invoice))
+			frappe.throw(_("A card charge is running on the terminal for {0}. Finish or cancel it first.").format(
+				sales_invoice))
 		return _resolve_waiting(api, row)
 
 	booked = api._record_unbooked_charge(sales_invoice)
@@ -404,8 +403,8 @@ def run_saved_card_charge(sales_invoice: str, saved_card: str, amount=None,
 		frappe.db.set_value(api.TERMINAL_PAYMENT, rec.name, {"status": "CANCELED",
 			"response": api._resp_json({"error": "saved card has no token"})}, update_modified=False)
 		_commit()
-		frappe.throw(_("{0} cannot be charged: its gateway token is missing.").format(
-			card.card_summary or card.name))
+		frappe.throw(_("{0} cannot be charged: its saved details are missing. Remove the card and save it "
+			"again.").format(card.card_summary or card.name))
 	try:
 		res = p.charge_stored(token=token, amount=amt, document=sales_invoice, attempt=attempt,
 			description=f"{sales_invoice} — {si.customer_name or ''}".strip(" —"),
@@ -417,7 +416,7 @@ def run_saved_card_charge(sales_invoice: str, saved_card: str, amount=None,
 			frappe.db.set_value(api.TERMINAL_PAYMENT, rec.name, {"status": "CANCELED",
 				"response": api._resp_json({"error": message})}, update_modified=False)
 			_commit()
-			frappe.throw(_("{0} refused the saved-card charge — nothing was charged. {1}").format(
+			frappe.throw(_("{0} refused the saved-card charge. Nothing was charged. {1}").format(
 				p.label, escape_html(message)))
 		frappe.db.set_value(api.TERMINAL_PAYMENT, rec.name, "response",
 			api._resp_json({"error": message, "outcome": "unknown"}), update_modified=False)
@@ -457,9 +456,9 @@ def _resolve_waiting(api, row) -> dict:
 		return {"ok": False, "status": "FOUND", "resolved": False, "terminal_payment": row.name,
 			"error": res.message}
 	return {"ok": False, "status": "UNCONFIRMED", "resolved": False, "terminal_payment": row.name,
-		"error": _("{0} still has no record of the earlier saved-card charge ({1}). Look it up in "
-			"the {0} portal: if it is there, click Charge saved card again later — it records the "
-			"charge once the gateway's search shows it; if it is not, release it as not charged.").format(p.label, row.instruction_id)}
+		"error": _("{0} still has no record of the earlier saved-card charge ({1}). Look for it in the {0} "
+			"portal. If it is there, click Charge saved card again later to record it. If it is not, "
+			"release it as not charged.").format(p.label, row.instruction_id)}
 
 
 def _past_grace(api, row) -> bool:
@@ -493,7 +492,7 @@ def release_saved_card_charge(terminal_payment: str, reason: str) -> dict:
 	row = frappe.db.get_value(api.TERMINAL_PAYMENT, terminal_payment or "", api._TP_FIELDS,
 		as_dict=True)
 	if not row or not row.saved_card or row.status != "IN_PROGRESS":
-		frappe.throw(_("{0} is not a saved-card charge waiting for its answer.").format(terminal_payment))
+		frappe.throw(_("{0} is not an unconfirmed saved-card charge.").format(terminal_payment))
 	p = api._processor(row.processor or "")
 	p.prepare()
 	res = p.find_stored_charge(row.instruction_id)
@@ -503,8 +502,8 @@ def release_saved_card_charge(terminal_payment: str, reason: str) -> dict:
 		return out
 	if res.gateway_status == "FOUND":
 		# The gateway holds a sale under this id: never close it as not charged from here.
-		frappe.throw(_("{0} Record it with the processor's portal and the store's manual card "
-			"steps; it cannot be released as not charged.").format(escape_html(res.message)),
+		frappe.throw(_("{0} It cannot be released as not charged. Record it by hand from the processor's "
+			"portal.").format(escape_html(res.message)),
 			title=_("Charge found at the gateway"))
 	if not _past_grace(api, row):
 		frappe.throw(_lock_message(p.label), title=_("Charge not confirmed"))
@@ -574,7 +573,7 @@ def remove_saved_card(saved_card: str, reason: str) -> dict:
 		p.prepare()
 		p.delete_stored(card.merchant_reference)
 	except Exception as e:  # noqa: BLE001 — the card stays saved; the manager sees why
-		frappe.throw(_("{0} could not remove {1} — it is still saved. {2}").format(
+		frappe.throw(_("{0} could not remove {1}, so it is still saved. {2}").format(
 			p.label, card.card_summary or card.name, escape_html(str(e)[-200:])))
 	frappe.db.set_value(SAVED_CARD, card.name, {"status": REMOVED, "is_default": 0,
 		"removed_by": frappe.session.user, "removed_on": now_datetime(), "removed_reason": reason})

@@ -27,6 +27,7 @@ import requests
 from frappe import _
 from frappe.utils import flt
 
+from ffl_core.utils import count
 from ffl_integrations import integration_gate
 from ffl_integrations.payments.base import (
 	APPROVED,
@@ -206,7 +207,7 @@ class PayrocProcessor(CardProcessor):
 			**({"serial_number": device} if device else {}))
 		iid = (created or {}).get("paymentInstructionId") or ""
 		if not iid:
-			frappe.throw(_("Payroc returned no paymentInstructionId."))
+			frappe.throw(_("Payroc did not return an ID for this charge. Check the terminal before you try again."))
 		return iid, (created or {}).get("status") or ""
 
 	def poll(self, handle: str) -> CardResult:
@@ -270,7 +271,7 @@ class PayrocProcessor(CardProcessor):
 
 	def start_keyed_charge(self, *, document, attempt, amount):
 		if flt(amount) <= 0:
-			frappe.throw(_("Amount must be > 0 (got {0}).").format(amount))
+			frappe.throw(_("Enter an amount above zero."))
 		return f"{_KEYED}{_order_id(document, attempt)}:{flt(amount):.2f}"
 
 	def is_keyed_handle(self, handle: str) -> bool:
@@ -370,8 +371,7 @@ class PayrocProcessor(CardProcessor):
 				unique_reference=sales[0].get("uniqueReference") or "", raw=_mask_credentials(sales[0]))
 		if sales:
 			return CardResult(status=UNKNOWN, gateway_status="FOUND", message=_(
-				"Payroc holds a sale under {0} that cannot be recorded automatically — check it in "
-				"the Payroc portal.").format(reference), raw=_mask_credentials({"data": rows}))
+				"Payroc holds a sale under {0} that the POS cannot record. Check it in the Payroc portal.").format(reference), raw=_mask_credentials({"data": rows}))
 		return CardResult(status=UNKNOWN, message=_("Payroc holds no answer for {0} yet.").format(reference),
 			raw=_mask_credentials({"data": rows}))
 
@@ -399,13 +399,11 @@ class PayrocProcessor(CardProcessor):
 		refusing, and a normal body proves auth end to end."""
 		if not self.enabled():
 			return [{"label": _("Switch"), "ok": None, "detail": _(
-				"Payroc is switched off — nothing was probed. The POS records "
-				"Credit Card as a plain tender; the swipe happens on the "
-				"standalone terminal.")}]
+				"Payroc is switched off. Run cards on the standalone terminal and record them as Credit Card.")}]
 		checks = [{"label": _("Switch"), "ok": True, "detail": _("enabled")}]
 		if not self.ready():
 			checks.append({"label": _("Credentials"), "ok": False, "detail": _(
-				"Merchant API Key is missing — open Credentials and set it.")})
+				"The Merchant API Key is missing. Open Credentials and set it.")})
 			return checks
 		resp = self.list_terminals() or {}
 		if resp.get("error"):
@@ -413,8 +411,8 @@ class PayrocProcessor(CardProcessor):
 				"detail": str(resp["error"])[:300]})
 			return checks
 		terminals = resp.get("allowedTerminals") or []
-		checks.append({"label": _("Gateway"), "ok": True, "detail": _(
-			"authenticated — {0} terminal(s) allowed on this key").format(len(terminals))})
+		checks.append({"label": _("Gateway"), "ok": True,
+			"detail": _("Connected, {0}").format(count(len(terminals), "terminal", "terminals"))})
 		default_terminal = frappe.db.get_single_value(SETTINGS_DOCTYPE, "default_terminal")
 		checks.append({"label": _("Default terminal"),
 			"ok": True if default_terminal else None,
@@ -427,20 +425,20 @@ class PayrocProcessor(CardProcessor):
 		Read-only and informational: an error reads as unknown, never as a failed probe."""
 		label = _("Saved cards")
 		if not terminal:
-			return {"label": label, "ok": None, "detail": _("unknown — no default terminal")}
+			return {"label": label, "ok": None, "detail": _("unknown: no default terminal")}
 		try:
 			features = (self.client.load_terminal(terminal) or {}).get("terminalFeatures") or {}
 			enabled = (features.get("secureCredentials") or {}).get("enable")
 		except Exception as e:  # noqa: BLE001 — the probe never fails on this line
 			return {"label": label, "ok": None,
-				"detail": _("unknown — could not read the terminal ({0})").format(str(e)[:150])}
+				"detail": _("unknown: could not read the terminal ({0})").format(str(e)[:150])}
 		if enabled is True:
 			return {"label": label, "ok": True, "detail": _("enabled on terminal {0}").format(terminal)}
 		if enabled is False:
 			return {"label": label, "ok": None, "detail": _(
-				"not enabled on terminal {0} — ask Payroc to turn on Secure Credentials before "
-				"switching card on file on").format(terminal)}
-		return {"label": label, "ok": None, "detail": _("unknown — the terminal does not say")}
+				"not enabled on terminal {0}. Ask Payroc to turn on Secure Credentials before you "
+				"switch on card on file.").format(terminal)}
+		return {"label": label, "ok": None, "detail": _("unknown: the terminal does not say")}
 
 	def note_charge(self) -> None:
 		try:

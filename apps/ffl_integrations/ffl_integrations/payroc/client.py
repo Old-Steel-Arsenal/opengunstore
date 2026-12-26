@@ -309,10 +309,10 @@ class PayrocClient:
             raise PayrocError(f"amount must be > 0, got {amount}")
         serial = serial_number or self.config.default_serial_number
         if not serial:
-            raise PayrocError("No device serialNumber configured (settings or argument).")
+            raise PayrocError("No device serial number is set in Payroc Settings.")
         term = terminal or self.config.default_terminal
         if not term:
-            raise PayrocError("No gateway terminal configured (settings or argument).")
+            raise PayrocError("No terminal is set in Payroc Settings.")
         order: dict[str, Any] = {
             "orderId": str(order_id)[:24],
             "currency": (currency or self.config.default_currency).upper(),
@@ -409,7 +409,7 @@ class PayrocClient:
             raise PayrocError(f"amount must be > 0, got {amount}")
         term = self.config.saved_card_terminal or self.config.default_terminal
         if not term:
-            raise PayrocError("No gateway terminal configured (settings or argument).")
+            raise PayrocError("No terminal is set in Payroc Settings.")
         standing: dict[str, Any] = {"sequence": "SUBSEQUENT", "processingModel": usage}
         if first_reference:
             standing["referenceDataOfFirstTxn"] = {"uniqueReference": first_reference}
@@ -440,7 +440,7 @@ class PayrocClient:
         it: the device sales run on the default terminal, so that is the owner."""
         term = self.config.default_terminal
         if not term:
-            raise PayrocError("No gateway terminal configured (settings or argument).")
+            raise PayrocError("No terminal is set in Payroc Settings.")
         self._request("DELETE", f"/api/v1/customer/credentials/{quote(merchant_reference, safe='')}?"
             + urlencode({"terminal": term}))
 
@@ -449,7 +449,7 @@ class PayrocClient:
         Payments page probe reads ``terminalFeatures.secureCredentials.enable``)."""
         term = terminal or self.config.default_terminal
         if not term:
-            raise PayrocError("No gateway terminal configured (settings or argument).")
+            raise PayrocError("No terminal is set in Payroc Settings.")
         return self._request("GET", f"/api/v1/account/terminals/{quote(term, safe='')}") or {}
 
     def find_transaction(self, *, order_id: str) -> dict:
@@ -504,7 +504,7 @@ class PayrocClient:
             raise PayrocError(f"amount must be > 0, got {amount}")
         term = self.config.default_terminal
         if not term:
-            raise PayrocError("No gateway terminal configured (settings or argument).")
+            raise PayrocError("No terminal is set in Payroc Settings.")
         secret = self.config.page_secret
         if not secret:
             raise PayrocConfigError("Payroc Settings: Payment Page Secret missing.")

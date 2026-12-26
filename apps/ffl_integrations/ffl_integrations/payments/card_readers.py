@@ -75,18 +75,18 @@ def resolve(processor, reader: str | None, *, keyed: bool = False) -> dict | Non
 	if not rows:
 		if reader:
 			# A page loaded while readers were set up; the table has since been emptied.
-			frappe.throw(_("Card reader {0} is no longer set up: charges go to the store's one card "
-				"device. Charge again without a card reader.").format(reader),
+			frappe.throw(_("Card reader {0} is no longer set up. Charge again without a card reader.").format(
+				reader),
 				CardReaderUnavailable, title=_("Card reader"))
 		return None
 	if not reader:
-		frappe.throw(_("This store has several card readers: charge again on one of them. "
-			"Available card readers: {0}.").format(_available(rows)), CardReaderRequired,
+		frappe.throw(_("Choose a card reader and charge again. Available: {0}.").format(
+			_available(rows)), CardReaderRequired,
 			title=_("Card reader"))
 	row = next((r for r in rows if (r.reader_name or "").strip().lower() == reader.lower()), None)
 	if not row or not row.enabled:
-		frappe.throw(_("Card reader {0} is not available: charge again on one of the others. "
-			"Available card readers: {1}.").format(reader, _available(rows)),
+		frappe.throw(_("Card reader {0} is not available. Choose another one and charge again. Available: "
+			"{1}.").format(reader, _available(rows)),
 			CardReaderUnavailable, title=_("Card reader"))
 	return {"name": row.reader_name, "serial": (row.serial_number or "").strip()}
 
