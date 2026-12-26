@@ -141,12 +141,12 @@ def create_sales_invoice_for_gb_order(order) -> dict:
 	# validate applies (si.gunbroker_order is always set on this path).
 	refuse_a_negative_liability_on_validate(si)
 	si.flags.ignore_permissions = True
-	frappe.db.savepoint("gb_invoice")
+	frappe.db.savepoint("invoice_submit")
 	try:
 		si.submit()
 	except Exception:
 		# The caller may carry on (raise_invoice): leave a Draft, never an invoice half on the ledger.
-		frappe.db.rollback(save_point="gb_invoice")
+		frappe.db.rollback(save_point="invoice_submit")
 		raise
 	_link_invoice(order, si)
 	_accrue_fees(order, si)

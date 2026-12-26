@@ -3036,15 +3036,16 @@ def confirm_out_of_band_refund(return_invoice_name: str, portal_reference: str,
             "{0} is switched on, so refund the card from here. There is no portal refund to confirm.").format(
             _return_label(return_invoice_name)))
     meta = frappe.db.get_value("POS Invoice", return_invoice_name,
-        ["is_return", "docstatus", "card_oob_refund_reference"], as_dict=True)
+        ["is_return", "docstatus", "card_oob_refund_reference", "amended_from"], as_dict=True)
     if not meta:
         frappe.throw(_("Order {0} not found.").format(return_invoice_name))
     if not int(meta.is_return or 0):
         frappe.throw(_("{0} is not a return. Confirm a portal refund on the return.").format(return_invoice_name))
     if int(meta.docstatus) == 2:
         frappe.throw(_("{0} is cancelled, so there is nothing to confirm.").format(return_invoice_name))
-    if (meta.card_oob_refund_reference or "").strip() \
-            and _refund_not_sent(frappe.get_doc("POS Invoice", return_invoice_name)) <= _MONEY_EPSILON:
+    # An amended return may only have inherited the reference, and owe money of its own.
+    if (meta.card_oob_refund_reference or "").strip() and (not meta.amended_from
+            or _refund_not_sent(frappe.get_doc("POS Invoice", return_invoice_name)) <= _MONEY_EPSILON):
         frappe.throw(_("{0} already has portal refund {1} confirmed.").format(
             return_invoice_name, meta.card_oob_refund_reference))
     reference = _original_gateway_charged(return_invoice_name)
