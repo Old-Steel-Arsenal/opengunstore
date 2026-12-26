@@ -14,6 +14,7 @@ from frappe.tests.utils import FrappeTestCase
 from ffl_core.tests.settings_sandbox import SettingsSandbox
 from ffl_integrations.fastbound.client import FastBoundClient
 from ffl_integrations.fastbound import webhook as fb_webhook
+from ffl_integrations.tests.site_fixtures import another_session
 
 
 WEBHOOK_SECRET = "test-webhook-secret"
@@ -305,6 +306,84 @@ class FBPosWebhook(SettingsSandbox, FrappeTestCase):
 			res = fb_webhook.fastbound_event()
 		self.assertTrue(res.get("ok"))
 		self.assertFalse(res.get("handled"))
+
+
+class FBWebhookLosesARow(FrappeTestCase):
+	"""FastBound gets a 200 whatever happens and never sends the event again, so one that loses a row to
+	somebody else (MariaDB 1020) has to be run again here. Commits on purpose (another session sees only
+	committed rows) and deletes what it made."""
+
+	def setUp(self):
+		super().setUp()
+		token = frappe.generate_hash(length=8)
+		self.order, self.serial, self.form = f"_T-RACE-{token}", f"RACE{token}", f"FORM-{token}"
+		self.disposition = f"FB-{token}"
+		for doc in ({"doctype": "POS Invoice", "name": self.order, "docstatus": 0, "nics_status": "N/A"},
+				{"doctype": "POS Invoice Item", "name": self.order, "parent": self.order, "parenttype": "POS Invoice",
+					"parentfield": "items", "serial_no": self.serial}):
+			frappe.get_doc(doc).db_insert()
+		frappe.db.commit()
+		flags = frappe.local.flags
+		self.addCleanup(self._clean_up, flags)
+
+	def _clean_up(self, flags):
+		frappe.db.rollback()
+		frappe.local.flags = flags
+		del frappe.local.request
+		frappe.db.delete("POS Invoice Item", {"parent": self.order})
+		frappe.db.delete("POS Invoice", {"name": self.order})
+		frappe.db.delete("Form 4473 Log", {"form4473_id": self.form})
+		frappe.db.commit()
+
+	def _denied(self, meanwhile) -> list:
+		"""The event of a Denied 4473. *meanwhile* runs in another session during each lookup at FastBound."""
+		body = json.dumps({"eventName": "form4473.completed", "data": {"id": self.form, "response": 3,
+			"disposition": {"id": self.disposition}, "items": [{"serial": self.serial}]}}).encode()
+		ts, sig = _signed_request(body)
+		lookups = []
+		is_enabled = fb_webhook.fastbound_enabled  # its read opens the snapshot, as in a real request
+
+		def lookup(_disposition_id):
+			lookups.append(1)
+			with another_session():
+				meanwhile(len(lookups))
+			return []
+
+		with patch.object(frappe, "get_request_header", return_value=f"t={ts},v1={sig}"), \
+				patch.object(fb_webhook, "fastbound_enabled", side_effect=lambda: is_enabled() or True), \
+				patch.object(fb_webhook, "_get_webhook_secret", return_value=WEBHOOK_SECRET), \
+				patch.object(fb_webhook, "_fetch_4473_disposition_items", side_effect=lookup), \
+				patch.object(fb_webhook, "_notify_staff_of_nics"), patch("frappe.enqueue"):
+			self.answer = fb_webhook.fastbound_event()
+		return lookups
+
+	def _filed(self) -> tuple:
+		return (frappe.db.get_value("POS Invoice", self.order, "nics_status"),
+			frappe.db.get_value("Form 4473 Log", {"form4473_id": self.form}, "nics_status"))
+
+	def test_the_register_saves_the_ticket_during_the_lookup(self):
+		def save_the_ticket(n):
+			if n == 1:
+				frappe.db.set_value("POS Invoice", self.order, "remarks", "saved at the register")
+
+		lookups = self._denied(save_the_ticket)
+		self.assertEqual((self.answer["ok"], len(lookups)), (True, 2))
+		self.assertEqual(self._filed(), ("Denied", "Denied"))
+		self.assertEqual(frappe.db.get_value("POS Invoice", self.order, "remarks"), "saved at the register")
+
+	def test_another_event_writes_the_record_of_the_form_during_the_lookup(self):
+		from ffl_core.ffl_core.doctype.form_4473_log.form_4473_log import record_4473
+
+		record_4473(form4473_id=self.form, nics_status="Delayed")
+		frappe.db.commit()
+
+		def write_the_record(n):
+			if n == 1:
+				record_4473(form4473_id=self.form, serials=["OTHER"])
+
+		self._denied(write_the_record)
+		self.assertTrue(self.answer["ok"])
+		self.assertEqual(self._filed(), ("Denied", "Denied"))
 
 
 class FBClientDisposition(FrappeTestCase):

@@ -73,6 +73,27 @@ def commit() -> None:
 	frappe.db.commit()
 
 
+# Tries for work that loses a database row to another writer.
+_ROW_RACE_ATTEMPTS = 3
+
+
+def retry_row_race(step) -> None:
+	"""Run *step*, which commits its own work. One that loses a row to another writer (a save at the
+	register, a job, a second webhook) is run again from a full rollback, which gives it a fresh snapshot;
+	a lock wait is tried once more only, since each can take most of a minute. The last failure is raised.
+	For the outermost call of a request or job: the rollback drops whatever the caller has not committed."""
+	attempt = 1
+	while True:
+		try:
+			step()
+			return
+		except (frappe.QueryDeadlockError, frappe.QueryTimeoutError, frappe.TimestampMismatchError) as exc:
+			if attempt >= (2 if isinstance(exc, frappe.QueryTimeoutError) else _ROW_RACE_ATTEMPTS):
+				raise
+			frappe.db.rollback()
+			attempt += 1
+
+
 def single_flag(doctype: str, fieldname: str, *, default: int = 0) -> bool:
 	"""Read a Check field off a Single doctype, honouring the docfield default on
 	a site that has never saved that field.

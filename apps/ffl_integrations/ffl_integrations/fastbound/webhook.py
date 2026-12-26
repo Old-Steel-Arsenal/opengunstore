@@ -26,7 +26,7 @@ from frappe.utils import now_datetime
 from ffl_core.alerts import safe_log_error
 from ffl_core.compliance.disposition_lock import book_disposition_once
 from ffl_core.serials import is_placeholder, resolve_serial, same_serial
-from ffl_core.utils import split_serials
+from ffl_core.utils import retry_row_race, split_serials
 from ffl_integrations.fastbound.client import (
 	FastBoundClient,
 	FastBoundConfigError,
@@ -810,6 +810,8 @@ def _cancel_booked_sales(disposition_id: str, form_id: str) -> list[str]:
 			disp = frappe.get_doc("FFL Disposition", row.name)
 			disp.flags.ignore_permissions = True  # the webhook runs as Guest
 			disp.cancel()
+		except frappe.QueryDeadlockError:
+			raise  # the database has undone the whole event, savepoint included: it is run again
 		except Exception:  # noqa: BLE001 — the verdict must still reach the order
 			frappe.db.rollback(save_point="cancel_booked_sale")
 			_log_error(title=f"FastBound 4473 voided: could not cancel {row.name}",
@@ -839,6 +841,8 @@ def _record_4473_log(data: dict, disposition_id: str, serials: list[str],
 			fastbound_disposition_id=disposition_id,
 			pdf_url=pdf_url or "",
 		)
+	except frappe.QueryDeadlockError:
+		raise  # the database has undone the whole event, savepoint included: it is run again
 	except Exception:  # noqa: BLE001 — see docstring
 		frappe.db.rollback(save_point="form_4473_log")
 		_log_error(title=f"Form 4473 Log: could not record the 4473 on disposition {disposition_id}",
@@ -1263,9 +1267,14 @@ def fastbound_event() -> dict:
 		)
 		return {"ok": True, "handled": False}
 
-	try:
+	def step():
 		handler(data)
 		frappe.db.commit()
+
+	try:
+		# FastBound never sends an event again after a 200. A save at the register during the
+		# lookups takes the order from under the handler: that run is repeated.
+		retry_row_race(step)
 	except Exception as exc:  # noqa: BLE001 — we MUST return 200 to FastBound
 		import traceback as _tb
 		frappe.db.rollback()
