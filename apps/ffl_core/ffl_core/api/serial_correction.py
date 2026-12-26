@@ -89,11 +89,10 @@ def correct_serial(serial: str, new_serial: str, reason: str) -> dict:
 	if new == old or new == old_ledger:
 		frappe.throw(_("The corrected serial is identical to the current one — nothing to change."))
 
-	sn = frappe.db.get_value(
-		"Serial No", old,
-		["status", "item_code", "fastbound_item_id", "woo_product_id", "fastbound_item_number"],
-		as_dict=True,
-	)
+	fields = ["status", "item_code", "fastbound_item_id", "fastbound_item_number"]
+	if frappe.db.has_column("Serial No", "woo_product_id"):   # ffl_woo_sync's own field
+		fields.append("woo_product_id")
+	sn = frappe.db.get_value("Serial No", old, fields, as_dict=True)
 	if (sn.status or "") != "Active":
 		frappe.throw(_(
 			"Serial No {0} is '{1}', not Active (in stock). Serial correction is only "
@@ -120,8 +119,12 @@ def correct_serial(serial: str, new_serial: str, reason: str) -> dict:
 	# Resolve the bound-book item BEFORE touching ERP: if FastBound is unreachable
 	# or the item can't be located, we must not rename locally and then fail to
 	# sync (that is the exact ERP/FastBound divergence this feature exists to avoid).
-	from ffl_integrations.fastbound.client import FastBoundClient, FastBoundConfigError
-	from ffl_integrations.integration_gate import fastbound_enabled
+	uses_fastbound = "ffl_integrations" in frappe.get_installed_apps()
+	if uses_fastbound:
+		from ffl_integrations.fastbound.client import FastBoundClient, FastBoundConfigError
+		from ffl_integrations.integration_gate import fastbound_enabled
+
+		uses_fastbound = fastbound_enabled()
 
 	# A store running WITHOUT FastBound has no bound-book item to keep in step, so
 	# there is nothing to desync and the local rename IS the whole correction. The
@@ -131,7 +134,7 @@ def correct_serial(serial: str, new_serial: str, reason: str) -> dict:
 	# number.
 	client = None
 	fb_item_id = ""
-	if fastbound_enabled():
+	if uses_fastbound:
 		try:
 			client = FastBoundClient.from_settings()
 		except FastBoundConfigError:
