@@ -580,12 +580,11 @@ _SERIAL_FIELDS = ("name", "item_code", "item_name", "description", "status",
 	"gb_condition", *(field for field, _key in PREMIUM_FEATURES.values()))
 _ITEM_FIELDS = ("item_name", "description", "is_used", "is_antique", "is_firearm",
 	"firearm_type", "year_made", "upc", "mpn", "uniform_sell_price", "standard_rate",
-	"gb_category_id", "image")
+	"gb_category_id", "image", "restricted_states")
 
 # The item-level listing reads the same Item row plus what only it needs: the
-# group that resolves its category, the state list that shapes ExcludeStates,
-# and the listing state it keeps on itself.
-_ITEM_LISTING_FIELDS = _ITEM_FIELDS + ("item_code", "item_group", "restricted_states",
+# group that resolves its category and the listing state it keeps on itself.
+_ITEM_LISTING_FIELDS = _ITEM_FIELDS + ("item_code", "item_group",
 	"gb_item_id", "gb_delisted", "gb_qty_pushed", "gb_ship_cost",
 	# What only a MODEL (uniform-price gun) listing reads: the price window the web
 	# store follows, and the paid promotions the Send dialog recorded on the Item.
@@ -791,8 +790,8 @@ def build_listing_payload(serial_no: str, *, settings=None, context: dict | None
 		"SKU": listing_sku(serial.get("item_code"), serial_no),
 		"SerialNumber": ledger_serial(serial_no),
 	}
-	if not payload["UseDefaultExcludeStates"] and settings.get("exclude_states"):
-		payload["ExcludeStates"] = settings.get("exclude_states")
+	if _apply_exclude_states(payload, item, settings):
+		warnings.append("states_from_item")
 	# Paid promotions go in only for the flags that are on, and the object is
 	# left out when none are: GunBroker bills per feature and a POST is the only
 	# moment they can be bought. A POS-side relist re-POSTs this payload, so it
@@ -808,6 +807,24 @@ def build_listing_payload(serial_no: str, *, settings=None, context: dict | None
 		warnings.append("no_upc")
 
 	return {"payload": payload, "warnings": warnings}
+
+
+def _apply_exclude_states(payload: dict, item: dict, settings) -> bool:
+	"""The states a listing is not offered in: the Item's own list, else the store's.
+	Returns whether the Item's was used.
+
+	The Item's list REPLACES the account default rather than adding to it, because
+	that is the only shape GunBroker accepts: ExcludeStates is read solely when
+	UseDefaultExcludeStates is false.
+	"""
+	states = ",".join(dict.fromkeys(
+		re.findall(r"[A-Z]+", str(item.get("restricted_states") or "").upper())))
+	if states:
+		payload["UseDefaultExcludeStates"] = False
+		payload["ExcludeStates"] = states
+	elif not payload["UseDefaultExcludeStates"] and settings.get("exclude_states"):
+		payload["ExcludeStates"] = settings.get("exclude_states")
+	return bool(states)
 
 
 def _add_product_codes(payload: dict, item: dict) -> bool:
@@ -986,15 +1003,7 @@ def _quantity_listing_payload(item_code: str, item: dict, settings, *, title: st
 		"UseDefaultExcludeStates": flags["use_default_exclude_states"],
 		"SKU": item_listing_sku(item_code),
 	}
-	states = (item.get("restricted_states") or "").strip()
-	if states:
-		# The Item's own list REPLACES the account default rather than adding to
-		# it, because that is the only shape GunBroker accepts: ExcludeStates is
-		# read solely when UseDefaultExcludeStates is false.
-		payload["UseDefaultExcludeStates"] = False
-		payload["ExcludeStates"] = states
-	elif not payload["UseDefaultExcludeStates"] and settings.get("exclude_states"):
-		payload["ExcludeStates"] = settings.get("exclude_states")
+	_apply_exclude_states(payload, item, settings)
 	return payload, _add_product_codes(payload, item)
 
 

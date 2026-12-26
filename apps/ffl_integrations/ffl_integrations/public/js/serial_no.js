@@ -529,6 +529,7 @@ function _gbShowWarnings(warnings, url) {
 		: __('open the listing on GunBroker');
 	const LABELS = {
 		no_upc: __('No UPC, so GunBroker could not fill Manufacturer, Model and Caliber. Add them by hand: {0}, then Edit.', [link]),
+		states_from_item: __('This Item\'s State Restrictions replaced the excluded states of your GunBroker account. Check that the list is complete.'),
 		title_truncated: __('The title was shortened to GunBroker\'s 75-character limit.'),
 		pictures_truncated: __('Some photos were left off — the listing hit the per-listing picture limit.'),
 		pictures_partial: __('The listing is live, but some of the extra photos failed to upload. Add them on GunBroker.'),

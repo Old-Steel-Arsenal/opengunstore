@@ -16,6 +16,7 @@ from frappe.tests.utils import FrappeTestCase
 
 from ffl_integrations.gunbroker import mapping
 from ffl_integrations.tests import gunbroker_fixtures as fx
+from ffl_integrations.tests.gb_model_fixtures import MODEL, SINGLE, ModelUnitCase
 
 
 def _category_map(rows):
@@ -865,3 +866,46 @@ class PictureParts(FrappeTestCase):
 		and it is applied by the caller, not here."""
 		result = self._parts([])
 		self.assertEqual(result["parts"], [])
+
+
+class ARealGunsPayload(ModelUnitCase):
+	"""Built from a real Item and a gun really received under it, so what ERPNext and
+	the field lists do on the way is part of the test."""
+
+	def setUp(self):
+		super().setUp()
+		self.settings = fx.settings_stub(category_map=_category_map([
+			{"item_group": "", "firearm_type": "Pistol", "is_cr_eligible": 0, "category_id": 3026}]))
+		self._start(patch.object(mapping, "listing_flags", return_value=fx.flags_stub()))
+		for item in (SINGLE, MODEL):
+			frappe.db.set_value("Item", item, {"firearm_type": "Pistol", "is_antique": 0,
+				"restricted_states": "", "description": item}, update_modified=False)
+
+	def item(self, name: str, **values) -> None:
+		frappe.db.set_value("Item", name, values, update_modified=False)
+
+	def build(self, serial: str) -> dict:
+		return mapping.build_listing_payload(serial, settings=self.settings)
+
+	def test_a_gun_is_not_offered_where_its_item_may_not_ship(self):
+		"""A seller cannot cancel a completed GunBroker sale, so a buyer in a state on
+		the list must never be able to press Buy."""
+		self.item(SINGLE, restricted_states="ca NY\nnj, CA")
+		built = self.build(self.stock("STATES", item=SINGLE, sell_price=900))
+		self.assertIs(built["payload"]["UseDefaultExcludeStates"], False)
+		self.assertEqual(built["payload"]["ExcludeStates"], "CA,NY,NJ")
+		self.assertIn("states_from_item", built["warnings"])
+
+	def test_a_gun_whose_item_names_no_state_keeps_the_account_default(self):
+		built = self.build(self.stock("DEFAULT", item=SINGLE, sell_price=900))
+		self.assertIs(built["payload"]["UseDefaultExcludeStates"], True)
+		self.assertNotIn("ExcludeStates", built["payload"])
+		self.assertNotIn("states_from_item", built["warnings"])
+
+	def test_a_model_and_a_gun_send_the_same_list(self):
+		for item in (SINGLE, MODEL):
+			self.item(item, restricted_states="CA, NY")
+		model = mapping.build_model_listing_payload(MODEL, quantity=1, settings=self.settings)
+		gun = self.build(self.stock("SAME", item=SINGLE, sell_price=900))
+		self.assertEqual(model["payload"]["ExcludeStates"], "CA,NY")
+		self.assertEqual(gun["payload"]["ExcludeStates"], "CA,NY")
