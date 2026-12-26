@@ -114,7 +114,7 @@ A relisted gun gets a new item number. When the end cannot be confirmed, the POS
 
 ## Auctions
 
-The form shows a "GunBroker auction" indicator with the bid count and the end time. It turns red once there are bids.
+To auction a gun, pick Auction under **Listing type** when you send it. The form then shows a "GunBroker auction" indicator with the bid count and the end time. It turns red once there are bids.
 
 The first bid promises the gun to the high bidder. **GunBroker Bid Lock** is ticked on the serial and the gun comes off the counter and the web store at once.
 
