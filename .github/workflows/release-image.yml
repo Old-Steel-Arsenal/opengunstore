@@ -8,6 +8,9 @@ name: Build & push production image
 # Flow: build (+ smoke on the built image) -> push to GHCR -> release (git tag v<x.y.z> and
 # image tags) -> dispatch to the deploy repo (scripts/ci/dispatch.sh). With DEPLOY_REPO unset
 # (a fork, a self-hoster) the dispatch steps are skipped and the run ends at the image.
+# The framework half of the image (frappe + erpnext + hrms + crm, built) is kept in GHCR as
+# framework-<hash of the pins and of its part of the Dockerfile>: only the first run after a pin
+# moves builds it, every other run builds our three apps on top (scripts/ci/build_image.py).
 #
 # Runner placement: every job that needs a runner of its own picks it from a repo variable,
 # unset = GitHub-hosted ubuntu-latest (the safe default for a public repo and for forks):
@@ -20,7 +23,9 @@ name: Build & push production image
 # self-hosted runners are down, jobs sit "Queued": clear the variables to run on hosted.
 #
 # Triggers:
-#   - PR to develop   -> light gate: api-docs + build only (image compiles, docs fresh; ~3 min).
+#   - PR to develop   -> light gate: api-docs + build only (docs fresh, image builds and passes
+#                        its smoke). A few minutes; about ten more on the run that builds a new
+#                        framework half, and on every PR from a fork (it cannot read GHCR).
 #                        Full tests on demand with the `ci:full` label. Draft PRs run nothing.
 #                        A PR that moves the framework pins (deploy/prod/frappe-refs.env or the
 #                        Dockerfile) runs tests + upgrade as if labelled ci:full + ci:upgrade
@@ -51,8 +56,9 @@ name: Build & push production image
 #                        refuses it. Version tags are made only here: pushing one by hand
 #                        starts no build. With DEPLOY_REPO set, send pos-release {tag} to the
 #                        deploy repo, which proposes the upgrade per store.
-#   - manual dispatch -> build + push the one tag you give (never v*, `latest`, main-*,
-#                        develop-*). Nothing deploys from here.
+#   - manual dispatch -> build + push the one tag you give (none that CI writes itself: v*,
+#                        `latest`, main-*, develop-*, candidate-*, tested-*, framework-*).
+#                        Nothing deploys from here.
 # The dispatch credential, DEPLOY_DISPATCH_TOKEN, is an environment secret of the
 # `deploy-dispatch` environment (branches main + develop).
 # NOTE: develop is the integration base (CONTRIBUTING.md). Its PRs keep the
@@ -70,7 +76,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Image tag to publish (not v*, latest, main-*, develop-*: version tags come only from the release job)"
+        description: "Image tag to publish (not v*, latest, main-*, develop-*, candidate-*, tested-*, framework-*: CI writes those)"
         required: true
       # Empty = the pinned refs in deploy/prod/frappe-refs.env; a literal default here
       # drifted (it still said v16.24.0 / v16.25.0 two bumps later).
@@ -201,6 +207,8 @@ jobs:
   # that run built, smoke-tested and tested; the release PR is tested on its merge with main,
   # so this holds whenever main did not move between that run and the merge. Any doubt (no
   # such tag, a registry error, a failed retag) leaves hit unset: the full build + tests run.
+  # --prefer-index=false (here and at every other retag): the default wraps a single image in a
+  # new index, so the new tag would not carry the digest that was tested.
   # `hit` is written last, only after main-<sha7> points at the tested image.
   reuse-image:
     if: github.event_name == 'push' && github.ref_name == 'main'
@@ -248,7 +256,7 @@ jobs:
         run: |
           set -euo pipefail
           TAG="main-${GITHUB_SHA:0:7}"
-          if docker buildx imagetools create -t "${IMG}:${TAG}" "${IMG}@${DIGEST}" \
+          if docker buildx imagetools create --prefer-index=false -t "${IMG}:${TAG}" "${IMG}@${DIGEST}" \
               && [ "$(scripts/ci/registry_digest.sh "${IMG}:${TAG}")" = "${DIGEST}" ]; then
             echo "${IMG}:${TAG} -> ${DIGEST} (built and tested by the release PR): build and tests skipped"
             { echo "hit=true"; echo "tag=${TAG}"; } >> "$GITHUB_OUTPUT"
@@ -310,9 +318,7 @@ jobs:
       && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     # CI_RUNS_ON_BUILD unset (public repo, fork) = GitHub-hosted ubuntu-latest.
     runs-on: ${{ fromJSON(((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNS_ON_BUILD) || '"ubuntu-latest"') }}
-    # Warm builds take ~2 min on the self-hosted box; a cold frappe+erpnext layer rebuild
-    # (CACHE_BUST bump, builder prune, any hosted run without a layer cache) is the slow path.
-    # Anything past an hour is hung.
+    # Building the framework half as well is the slow path; anything past an hour is hung.
     timeout-minutes: 60
     permissions:
       contents: read
@@ -325,50 +331,32 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # Hosted runners start with ~14 GB free; a cold frappe+erpnext build (builder stage with
-      # node_modules and assets, plus the copy loaded into the daemon) does not fit next to the
-      # preinstalled toolchains nobody here uses. Self-hosted boxes keep theirs.
-      - name: Free disk space (hosted runner)
+      # Building both halves takes about 25 GB. A hosted runner normally has several times that free
+      # and deleting takes a minute or more, so the preinstalled toolchains nobody here uses go
+      # only when it does not. Self-hosted boxes keep theirs.
+      - name: Free disk space (hosted runner short of it)
         if: runner.environment == 'github-hosted'
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           df -h /
+          [ "$(df --output=avail -BG / | tail -n 1 | tr -dc 0-9)" -ge 40 ] \
+            || sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
 
-      - name: Resolve build parameters
+      # develop-/main-<sha7>, candidate-<tree> for a PR, or a dispatch's own. Only the release job
+      # writes `latest`: it is the newest release, which the deploy repo and every human
+      # `docker pull` read.
+      - name: Image tag
         id: meta
-        # Dispatch inputs reach the script as env vars, never as ${{ }} text spliced into it.
+        # Dispatch inputs reach a script as env vars, never as ${{ }} text spliced into it.
         env:
           DISPATCH_TAG: ${{ inputs.tag }}
           EVENT: ${{ github.event_name }}
           REF_NAME: ${{ github.ref_name }}
           SHA: ${{ github.sha }}
-          DISPATCH_FRAPPE_REF: ${{ inputs.frappe_ref }}
-          DISPATCH_ERPNEXT_REF: ${{ inputs.erpnext_ref }}
         run: |
           set -euo pipefail
-          # shellcheck source=/dev/null
-          . deploy/prod/frappe-refs.env   # the production refs, shared with CI's benches
-          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
-            # an empty input keeps the pinned ref sourced above
-            FRAPPE_REF="${DISPATCH_FRAPPE_REF:-$FRAPPE_REF}"
-            ERPNEXT_REF="${DISPATCH_ERPNEXT_REF:-$ERPNEXT_REF}"
-            for v in "$FRAPPE_REF" "$ERPNEXT_REF"; do
-              [[ "$v" =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "::error::not a git ref: '$v'"; exit 1; }
-            done
-          fi
-          # The image tag (develop-/main-<sha7>, candidate-<tree> for a PR, or a dispatch's own;
-          # never v*, tested-* or `latest`) is decided in release_plan.py. Only the release job
-          # writes `latest`: it is the newest release, which the deploy repo and every human
-          # `docker pull` read.
           TREE=$(git rev-parse "HEAD^{tree}")
           TREE="$TREE" python3 scripts/ci/release_plan.py build-tag
-          {
-            echo "tree=${TREE}"
-            echo "frappe_ref=${FRAPPE_REF}"
-            echo "erpnext_ref=${ERPNEXT_REF}"
-            echo "hrms_ref=${HRMS_REF}"
-            echo "crm_ref=${CRM_REF}"
-          } >> "$GITHUB_OUTPUT"
+          echo "tree=${TREE}" >> "$GITHUB_OUTPUT"
 
       # Two build runners on one box run as the same user, and
       # docker keeps registry logins in that user's one config file:
@@ -381,83 +369,32 @@ jobs:
           mkdir -p "$RUNNER_TEMP/docker-config"
           echo "DOCKER_CONFIG=$RUNNER_TEMP/docker-config" >> "$GITHUB_ENV"
 
-      # Self-hosted: `driver: docker` builds straight against the local daemon, whose layer
-      # store persists on the box's disk — the frappe+erpnext layers survive across runs with
-      # no gha-cache upload/download. (The default docker-container driver would NOT see the
-      # daemon's layer cache.) Hosted: a fresh VM has no layer store, so the docker-container
-      # driver with the GitHub Actions cache stands in, and `load` puts the result in the
-      # daemon for the smoke and the push below.
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-        with:
-          driver: ${{ runner.environment == 'self-hosted' && 'docker' || 'docker-container' }}
-
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          file: deploy/prod/Dockerfile
-          # Never pushed from here: the image lands in this daemon's store (docker
-          # driver) tagged as above, the extension-layer smoke below runs on it, and
-          # only then does the push step publish it — so a tag (or `latest`) never
-          # points at an image that failed the smoke. PR builds stay local, except a
-          # release PR's (candidate-<tree>, see the push step).
-          push: false
-          load: ${{ runner.environment != 'self-hosted' }}
-          cache-from: ${{ runner.environment != 'self-hosted' && 'type=gha' || '' }}
-          # Hosted cache writes only on a push: a PR (a fork's included) only reads it.
-          cache-to: ${{ runner.environment != 'self-hosted' && github.event_name != 'pull_request' && 'type=gha,mode=max' || '' }}
-          tags: ${{ env.REGISTRY }}/${{ env.IMAGE }}:${{ steps.meta.outputs.tag }}
-          build-args: |
-            FRAPPE_BRANCH=version-16
-            FRAPPE_REF=${{ steps.meta.outputs.frappe_ref }}
-            ERPNEXT_REF=${{ steps.meta.outputs.erpnext_ref }}
-            HRMS_REF=${{ steps.meta.outputs.hrms_ref }}
-            CRM_REF=${{ steps.meta.outputs.crm_ref }}
-            # Stable across commits so frequent main builds reuse the cached
-            # frappe+erpnext layer (fast). To force-refresh erpnext, run
-            # `docker builder prune` on the build box or bump erpnext_ref via
-            # workflow_dispatch.
-            CACHE_BUST=${{ steps.meta.outputs.erpnext_ref }}
+      # Built by the daemon's own builder, so the image is in its store at once: the smoke below
+      # runs on it, and only then does the push step publish it (a tag never points at an image
+      # that failed the smoke). PR images stay on the runner, except a release PR's (push step).
+      # The framework half is written to GHCR by runs of this repository only, never a fork's.
+      # lazy: framework-* tags are never deleted (one per pin change; released images hold their
+      # own layers); add them to a scheduled package cleanup if the package grows.
+      - name: Build the image
+        env:
+          REF: ${{ env.REGISTRY }}/${{ env.IMAGE }}:${{ steps.meta.outputs.tag }}
+          PUBLISH_FRAMEWORK: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+          FRAPPE_REF: ${{ inputs.frappe_ref }}
+          ERPNEXT_REF: ${{ inputs.erpnext_ref }}
+        run: scripts/ci/build_image.py "$REF"
 
-      # Extension layer smoke: replay the fixture extension (deploy/prod/tests/ext_hello)
-      # through the image just built — no DB, no site, a few minutes. The image is in
-      # this daemon's store whether or not it was pushed (docker driver), so PR builds
-      # get it too. Guards the entrypoint every container start runs.
-      - name: Extension layer smoke (ext-replay.sh on the built image)
-        run: |
-          set -euo pipefail
-          IMG="${{ env.REGISTRY }}/${{ env.IMAGE }}:${{ steps.meta.outputs.tag }}"
-          docker run --rm --entrypoint test "$IMG" -x /usr/local/bin/ext-replay.sh
-          # The venv is built in frappe/build but runs in frappe/base: it must execute there,
-          # on an interpreter frappe's own requires-python accepts (>=3.14 for v16).
-          docker run --rm --entrypoint /home/frappe/frappe-bench/env/bin/python "$IMG" -c '
-          import sys
-          from importlib.metadata import metadata
-          from packaging.specifiers import SpecifierSet
-          import os
-          import frappe, erpnext, hrms, crm
-          need = metadata("frappe")["Requires-Python"]
-          have = sys.version.split()[0]
-          assert SpecifierSet(need).contains(have), f"image Python {have} does not satisfy frappe {need}"
-          # Frappe CRM ships built: its /crm page and front-end bundle are in the image.
-          root = os.path.dirname(crm.__file__)
-          for path in ("www/crm.html", "public/frontend/index.html"):
-              assert os.path.isfile(os.path.join(root, path)), f"Frappe CRM front end not built: crm/{path} missing"
-          print(f"image: Python {have} (frappe needs {need}), frappe {frappe.__version__}, erpnext {erpnext.__version__}, hrms {hrms.__version__}, crm {crm.__version__}")'
-          # baked: exercise the copies inside the image (this commit), not a bind-mount
-          EXT_TEST_BAKED=1 EXT_TEST_PLATFORM='' deploy/prod/tests/test_ext_replay.sh "$IMG"
-          EXT_TEST_PLATFORM='' deploy/prod/tests/test_frontend_template.sh "$IMG"
-          deploy/prod/tests/test_ext_agent.sh
-          deploy/prod/tests/test_mcp_deploy.sh
-          deploy/prod/tests/test_prune_images.sh
-          deploy/prod/tests/test_install_new_apps.sh
-          deploy/prod/tests/test_roll_backend.sh
-          deploy/prod/tests/test_extensions_loaded.sh
+      # The venv and the front ends are in the image, the extension layer replays (what every
+      # container start runs), the deploy scripts behave. No database, no site.
+      - name: Smoke test of the image
+        env:
+          REF: ${{ env.REGISTRY }}/${{ env.IMAGE }}:${{ steps.meta.outputs.tag }}
+        run: scripts/ci/image_smoke.sh "$REF"
 
       # A release PR's image (into main, from this repository; a fork's token cannot push) goes up
       # as candidate-<tree>: no deploy reads candidate-*, and it becomes tested-<tree> only
@@ -524,7 +461,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$TREE" =~ ^[0-9a-f]{40}$ && "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::bad tree '$TREE' or digest '$DIGEST'"; exit 1; }
-          docker buildx imagetools create -t "${IMG}:tested-${TREE}" "${IMG}@${DIGEST}"
+          docker buildx imagetools create --prefer-index=false -t "${IMG}:tested-${TREE}" "${IMG}@${DIGEST}"
           echo "${IMG}:tested-${TREE} -> $(docker buildx imagetools inspect "${IMG}:tested-${TREE}" --format '{{json .Manifest.Digest}}')"
 
       - name: Stamp failed
@@ -626,8 +563,8 @@ jobs:
           LATEST: ${{ steps.img.outputs.latest }}
         run: |
           set -euo pipefail
-          [ "$CREATE" != create ] || docker buildx imagetools create -t "${IMG}:${TAG}" "${IMG}:${BUILT}"
-          [ "$LATEST" != true ] || docker buildx imagetools create -t "${IMG}:latest" "${IMG}:${TAG}"
+          [ "$CREATE" != create ] || docker buildx imagetools create --prefer-index=false -t "${IMG}:${TAG}" "${IMG}:${BUILT}"
+          [ "$LATEST" != true ] || docker buildx imagetools create --prefer-index=false -t "${IMG}:latest" "${IMG}:${TAG}"
           scripts/ci/registry_digest.sh "${IMG}:${TAG}"
 
 

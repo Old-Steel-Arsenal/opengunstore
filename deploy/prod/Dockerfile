@@ -3,7 +3,7 @@
 #   framework  Frappe + ERPNext + HRMS + CRM with their front ends built. Depends on the pins below and on
 #              nothing else in this repository, so its layers stay the same until a pin moves.
 #   backend    our three apps on top (ffl_core, ffl_integrations, ffl_woo_sync): one small layer per commit.
-# CI (.github/workflows/release-image.yml) keeps `framework` in the registry, tagged by
+# CI (.github/workflows/release-image.yml, scripts/ci/build_image.py) keeps `framework` in the registry, tagged by
 # a hash of its part of this file and the pins, and passes it in as a build context. Without that context a plain
 # build makes both halves; no registry is needed.
 #
@@ -18,7 +18,7 @@
 # to it by scripts/ci/test_ci_scripts.py.
 ARG FRAPPE_IMAGE_TAG=v16.67.1
 
-# ---- framework: neither of its two stages may read the build context ----
+# ---- framework: neither of its two stages may read the build context (build_image.py refuses it) ----
 FROM frappe/build:${FRAPPE_IMAGE_TAG} AS framework-build
 
 ARG FRAPPE_PATH=https://github.com/frappe/frappe

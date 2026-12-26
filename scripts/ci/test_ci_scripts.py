@@ -173,6 +173,17 @@ class FrappeRefsAreOneSource(unittest.TestCase):
 			self.assertEqual(re.findall(rf"^ARG {key}=(.*)$", dockerfile, re.M), [value], key)
 
 
+class RetagKeepsTheDigest(unittest.TestCase):
+	def test_every_imagetools_create_has_prefer_index_false(self):
+		"""Without it a retag of a single image makes a new index with another digest, and reuse-image, which
+		compares digests, silently builds and tests every release a second time."""
+		root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+		with open(os.path.join(root, ".github/workflows/release-image.yml")) as f:
+			retags = [line.strip() for line in f if "imagetools create" in line and not line.lstrip().startswith("#")]
+		self.assertTrue(retags)
+		self.assertEqual([line for line in retags if "imagetools create --prefer-index=false " not in line], [])
+
+
 class ReleasePlan(unittest.TestCase):
 	def setUp(self):
 		import release_plan
@@ -296,7 +307,7 @@ class ReleasePlan(unittest.TestCase):
 			with self.assertRaises(SystemExit, msg=bad):
 				self.rp.build_tag("workflow_dispatch", "main", sha, bad)
 		tree = "f" * 40
-		for bad in ("candidate-" + tree, "tested-" + tree):   # only CI's own gate writes these
+		for bad in ("candidate-" + tree, "tested-" + tree, "framework-" + tree[:16]):   # only CI's own gate writes these
 			with self.assertRaises(SystemExit, msg=bad):
 				self.rp.build_tag("workflow_dispatch", "main", sha, bad)
 
