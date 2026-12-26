@@ -292,10 +292,11 @@ class FastBoundClient:
 				timeout=self.config.timeout,
 			)
 		except requests.RequestException as exc:
-			# Also the adapter giving up on 429 / 5xx. The exception's own text holds
-			# the URL, whose query can name a person: only its type goes on record.
+			# Also the adapter giving up on 429 / 5xx. Only the type: the text holds a URL that
+			# can name a person. requests' frames stay: the Error Log does not follow `from exc`.
 			raise FastBoundError(
-				f"{method} {path}: FastBound did not answer ({type(exc).__name__})") from exc
+				f"{method} {path}: FastBound did not answer ({type(exc).__name__})"
+			).with_traceback(exc.__traceback__) from exc
 		if response.status_code >= 400:
 			raise FastBoundError(
 				f"{method} {path} → {response.status_code}: {response.text[:500]}",
