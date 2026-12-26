@@ -1,6 +1,8 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
+const fs = require('node:fs');
+const vm = require('node:vm');
 const cf = require('../../public/js/customer_flags.js');
 
 const base = { name: 'C1', customer_name: 'Jane Roe', status: 'Active', banned: false, alerts: [], tags: [],
@@ -110,4 +112,46 @@ test('idRows: date of birth first, then each ID document that holds a number', (
 		{ label: 'Passport', value: 'P99', fieldtype: 'Data' }]);
 	assert.deepStrictEqual(cf.idRows({ customer_ids: [{ id_type: 'State ID' }] }), []);
 	assert.deepStrictEqual(cf.idRows(null), []);
+});
+
+// The register with a customer who has an alert: the file runs as on the desk, against a stand-in frappe.
+function register() {
+	const shown = [], events = {};
+	const box = { setTimeout, clearTimeout, setInterval, clearInterval, __: (s) => s, erpnext: {},
+		document: { readyState: 'complete', addEventListener() {} },
+		cur_pos: { frm: { doc: { name: 'new-pos-invoice-1', customer: 'C1', docstatus: 0 } } },
+		frappe: { provide() {}, get_route: () => ['point-of-sale'], model: { new_names: {} },
+			ui: { form: { on: (_doctype, h) => Object.assign(events, h) } },
+			call: async () => ({ message: { ...base, alerts: [{ message: 'Owes $40' }] } }),
+			msgprint: (m) => shown.push(m.title) } };
+	box.window = box.self = box;
+	vm.runInNewContext(fs.readFileSync(require.resolve('../../public/js/customer_flags.js'), 'utf8'), box);
+	const dialogPicks = (customer) => box.ffl.customerFlags.guardControl({ get_value: () => customer, set_value() {} });
+	return { box, shown, picks: () => events.customer(box.cur_pos.frm), dialogPicks };
+}
+
+test('an alert shows once per ticket: Trade-in and the work order on the register do not repeat it', async () => {
+	const { box, shown, picks, dialogPicks } = register();
+	await picks();
+	await dialogPicks('C1');
+	assert.strictEqual(shown.length, 1);
+	// Saved, the ticket has another name but is the same ticket.
+	box.frappe.model.new_names['new-pos-invoice-1'] = box.cur_pos.frm.doc.name = 'POS-1';
+	await dialogPicks('C1');
+	await picks();
+	assert.strictEqual(shown.length, 1);
+	// The next ticket shows it again, whichever comes first.
+	box.cur_pos.frm.doc = { name: 'new-pos-invoice-2', customer: 'C1', docstatus: 0 };
+	await dialogPicks('C1');
+	await picks();
+	assert.strictEqual(shown.length, 2);
+});
+
+test('an alert already shown on the register shows on another page', async () => {
+	const { box, shown, picks, dialogPicks } = register();
+	await picks();
+	box.frappe.get_route = () => ['create-order'];
+	await dialogPicks('C1');
+	await dialogPicks('C1');
+	assert.strictEqual(shown.length, 2);
 });

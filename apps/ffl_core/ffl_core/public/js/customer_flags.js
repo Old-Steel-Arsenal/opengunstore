@@ -9,7 +9,7 @@
 //     manager (Sales Manager) can "Override ban" with a reason — the server opens
 //     a 30-minute window (override_customer_ban) — and the answer becomes true.
 //     The server refuses the sale on its own too (refuse_banned_customer).
-//   • Active alerts: shown once per `key` (the POS uses the invoice + customer).
+//   • Active alerts: shown once per `key` (default: the ticket and customer on the register, else the customer).
 //   • Everything else (status, the member badge, family, tags, IDs about to expire, agreements
 //     shown on the panel): a one-line strip — ffl.customerFlags.strip(flags) —
 //     the register shows under the customer's name. An agreement still to sign
@@ -224,10 +224,19 @@
 		});
 	}
 
+	// What an alert is shown once for: the ticket on the register, its Trade-in and work order included; elsewhere the
+	// customer. A saved ticket goes by the name it had before.
+	function alertKey(customer, frm) {
+		if (!frm && frappe.get_route()[0] === 'point-of-sale') frm = window.cur_pos && cur_pos.frm;
+		if (!frm) return customer;
+		var saved = frappe.model.new_names, name = frm.doc.name;
+		return (Object.keys(saved).find(function (n) { return saved[n] === name; }) || name) + '|' + customer;
+	}
+
 	// Promise<boolean>: may the counter go on with this customer?
 	function check(customer, opts) {
 		if (!customer) return Promise.resolve(true);
-		var key = (opts && opts.key) || customer;
+		var key = (opts && opts.key) || alertKey(customer);
 		if (inflight[key]) return inflight[key];
 		var p = fetchFlags(customer).then(function (flags) {
 			if (!flags) return true;
@@ -548,7 +557,7 @@
 		customer: function (frm) {
 			var customer = frm.doc.customer;
 			if (!customer || frm.doc.is_return || frm.doc.docstatus !== 0) return;
-			return check(customer, { key: (frm.doc.name || '') + '|' + customer }).then(function (ok) {
+			return check(customer, { key: alertKey(customer, frm) }).then(function (ok) {
 				if (ok) return;
 				if (isRegister(frm)) {
 					cur_pos.cart.reset_customer_selector();
