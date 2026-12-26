@@ -522,7 +522,8 @@ def _sweep_round() -> None:
 def item_sweep_candidates(limit: int = SWEEP_BATCH) -> list[dict]:
 	"""The item-level listings this round looks at — ammunition, optics and parts,
 	and the MODEL listings of uniform-price guns (a gun priced one by one lists by
-	serial and is the other query's).
+	serial and is the other query's, unless the end of its model listing is still
+	unconfirmed).
 
 	The first three states are the per-gun query's, for the same reason:
 	something GunBroker may still be holding, or a local flag nothing else will
@@ -549,7 +550,8 @@ def item_sweep_candidates(limit: int = SWEEP_BATCH) -> list[dict]:
 		       gb_end_pending, gb_item_history, gb_qty_pushed, gb_delisted,
 		       is_firearm, uniform_sell_price
 		FROM `tabItem`
-		WHERE (COALESCE(is_firearm, 0) = 0 OR COALESCE(uniform_sell_price, 0) = 1)
+		WHERE (COALESCE(is_firearm, 0) = 0 OR COALESCE(uniform_sell_price, 0) = 1
+		       OR COALESCE(gb_end_pending, 0) = 1)
 		  AND (COALESCE(gb_item_id, '') != ''
 		       OR COALESCE(gb_push_pending, 0) = 1
 		       OR COALESCE(gb_end_pending, 0) = 1
@@ -652,15 +654,10 @@ def _sweep_one_item(rnd: _Round, row: dict) -> None:
 	live_id = _adopt_item_listing(rnd, item_code, sku, item_id, row)
 
 	if row.get("gb_end_pending"):
-		# The stock behind this listing has gone and the listing is still
-		# buyable. Retrying the end is the whole job; a quantity push on top
-		# would be telling GunBroker how many of something we are not selling.
-		#
-		# Retried even when the adopt above could not settle the number: the end
+		# Settled even when the adopt above could not name the number: the end
 		# confirms itself against the item it deletes and follows a relist from
 		# there, so it is safe on a number the scan could not vouch for.
-		item_listings.end_item_listing(
-			item_code, reason=_("swept: the end was never confirmed"))
+		_retry_item_end(rnd, item_code, row)
 		return
 
 	if live_id is None:
@@ -680,6 +677,30 @@ def _sweep_one_item(rnd: _Round, row: dict) -> None:
 	if remote_qty is None or remote_qty == local_qty:
 		return
 	item_listings.sync_item_quantity(item_code, client=rnd.client, force=True)
+
+
+def _retry_item_end(rnd: _Round, item_code: str, row: dict) -> None:
+	"""Finish an end GunBroker has not confirmed, or call it off.
+
+	An end a person asked for is sent again whatever the stock says. One a sell-out
+	asked for is void once there is stock: the live listing gets the count instead,
+	which clears the flag. A gun Item no longer priced as one product stays down.
+	"""
+	keep_down = item_listings.ending_by_hand(row) or bool(
+		row.get("is_firearm") and not item_listings.is_model(row))
+	if not keep_down:
+		try:
+			quantity = item_listings.listing_quantity(item_code, row)
+		except Exception:  # noqa: BLE001 — a channel that cannot answer: ask next round
+			safe_log_error(f"GunBroker end retry skipped for {item_code}",
+				frappe.get_traceback())
+			return
+		if quantity > 0:
+			item_listings.sync_item_quantity(item_code, client=rnd.client, force=True)
+			return
+	item_listings.end_item_listing(
+		item_code, client=rnd.client, delisted=keep_down,
+		reason=_("swept: the end was never confirmed"))
 
 
 def _check_model_drift(rnd: _Round, item_code: str, sku: str, live_id: str,

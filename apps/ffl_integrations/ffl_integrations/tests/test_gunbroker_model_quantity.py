@@ -34,6 +34,7 @@ import frappe
 from frappe.utils import add_to_date, now_datetime
 
 from ffl_integrations.gunbroker import item_listings, listings
+from ffl_integrations.gunbroker.client import GunBrokerError
 from ffl_integrations.tests.gb_model_fixtures import MODEL
 from ffl_integrations.tests.gb_model_listing_fixtures import (
 	LISTED,
@@ -406,6 +407,24 @@ class SellingOutAndComingBack(ModelListingCase):
 		self.assertEqual(self.gb.deletes, [LISTED])
 		item = self.item()
 		self.assertEqual((item.gb_item_id, item.gb_delisted), ("", 0))
+
+	def test_guns_arriving_before_the_end_is_confirmed_keep_the_listing(self):
+		"""GunBroker never answered the end, so the listing is still up with its old
+		count. The same number of guns again is not "unchanged": the end is still open."""
+		self.listed(basis=2)
+		self.gb = FakeGB(**{LISTED: {"quantity": 2}})
+		with patch.object(self.gb, "delete_listing",
+				side_effect=GunBrokerError("bad gateway", status_code=502)):
+			self.sync()
+		self.assertEqual((self.item().gb_end_pending, self.item().gb_delisted), (1, 0))
+		self.stock_n(2)
+
+		self.sync()
+
+		self.assertEqual(self.gb.puts, [(LISTED, {"Quantity": 2})])
+		item = self.item()
+		self.assertEqual((item.gb_item_id, item.gb_end_pending, item.gb_qty_pushed),
+			(LISTED, 0, 2))
 
 	def test_a_restock_after_the_cool_off_relists_with_no_paid_promotion(self):
 		self._ended()

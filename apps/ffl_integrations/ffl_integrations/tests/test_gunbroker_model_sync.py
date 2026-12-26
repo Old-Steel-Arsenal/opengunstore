@@ -441,6 +441,16 @@ class TheHourlySweepKnowsModels(ModelListingCase):
 			self._sweep(self._round(self._row()))
 		end.assert_called_once()
 
+	def test_a_model_switched_to_per_gun_pricing_still_has_its_end_finished(self):
+		"""The switch ends the model listing; when GunBroker does not confirm it, the
+		Item is no longer a model but its listing is still up."""
+		self.gb.listings[LISTED] = {"quantity": 3, "active": True, "relisted_as": 0, "price": 499.0}
+		frappe.db.set_value("Item", MODEL, {"uniform_sell_price": 0, "gb_end_pending": 1},
+			update_modified=False)
+		self._sweep(self._round(self._row()))
+		self.assertEqual((self.gb.deletes, self.gb.puts), ([LISTED], []))
+		self.assertEqual((self.item().gb_item_id, self.item().gb_delisted), ("", 1))
+
 
 class TheCounterAsksGunBroker(ModelListingCase):
 	"""``model_sale_verdict`` and the two places that use it: the hard gate on
