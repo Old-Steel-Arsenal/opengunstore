@@ -20,7 +20,7 @@ SITE="$(grep '^FRAPPE_SITE_NAME_HEADER=' "$ENV_FILE" | head -1 | cut -d= -f2-)"
 # until this script ends. No lock file: no agent has run on this host.
 #   LOCK      the agent's flock file, as in ext-agent.sh
 #   EXT_WAIT  seconds to wait for extension jobs in all (default 1800: an older job counts as dead)
-AGENT_LOCK="${LOCK:-/tmp/ext-agent.lock}"
+AGENT_LOCK="${LOCK:-$(echo ~)/.ext-agent-${COMPOSE_PROJECT_NAME:-gunstore}.lock}"
 if command -v flock >/dev/null 2>&1 && [ -r "$AGENT_LOCK" ]; then exec 9<"$AGENT_LOCK"; else AGENT_LOCK=""; fi
 agent_lock() { [ -z "$AGENT_LOCK" ] || flock "$@" 9; }
 EXT_WAIT_UNTIL=$((SECONDS + ${EXT_WAIT:-1800}))

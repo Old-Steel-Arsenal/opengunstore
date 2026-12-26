@@ -108,7 +108,7 @@ store() {   # store: a host whose stack runs v1, with one extension
 deploy() {   # deploy <tag>: the script's status in $rc, its output in $T/out, every call in $T/log
 	: > "$T/log"; rc=0
 	grep -q "^reg/pos:$1 " "$T/images" || echo "reg/pos:$1 sha256:${1#v}" >> "$T/images"
-	LOCK="$T/agent.lock" PATH="$T/bin:$PATH" bash "$T/prod/auto_deploy.sh" "$1" > "$T/out" 2>&1 </dev/null || rc=$?
+	env ${DEFAULT_LOCK:+-u LOCK} ${DEFAULT_LOCK:-LOCK="$T/agent.lock"} PATH="$T/bin:$PATH" bash "$T/prod/auto_deploy.sh" "$1" > "$T/out" 2>&1 </dev/null || rc=$?
 }
 line_of() { { grep -n -m1 -- "$1" "$T/log" || true; } | cut -d: -f1; }
 dumps() { cat "$T"/bench/sites/.deploy-backups/pos.example.com/*-database.sql.gz 2>/dev/null | tr '\n' '|'; }
@@ -181,6 +181,10 @@ store; sed "s/^CUSTOM_TAG=.*/CUSTOM_TAG=v2/" "$T/prod/.env" > "$T/env" && mv "$T
 echo "== the extension agent and a deploy never work at the same time"
 store; deploy v2
 [ "$rc" = 0 ] && grep -qx '(agent lock held)' "$T/log" && ! grep -qx '(agent lock free)' "$T/log" && ok "the deploy holds the agent's lock while it migrates" || bad "rc=$rc $(grep '(agent' "$T/log")"
+store; mkdir -p "$T/home"
+name="$(HOME="$T/home" bash -c 'set -eu; PROJECT="${COMPOSE_PROJECT_NAME:-gunstore}"; '"$(grep '^LOCK=' "$HERE/../ext-agent.sh")"'; echo "$LOCK"')"
+ln -s "$T/agent.lock" "$name"; DEFAULT_LOCK="HOME=$T/home" deploy v2
+[ "$rc" = 0 ] && grep -qx '(agent lock held)' "$T/log" && ! grep -qx '(agent lock free)' "$T/log" && ok "the file ext-agent.sh locks when nobody names one" || bad "rc=$rc $name: $(grep '(agent' "$T/log")"
 store; rm "$T/agent.lock"; deploy v2
 [ "$rc" = 0 ] && [ ! -e "$T/agent.lock" ] && ok "a host without the agent: deployed, no lock file made" || bad "rc=$rc: $(cat "$T/out")"
 store
