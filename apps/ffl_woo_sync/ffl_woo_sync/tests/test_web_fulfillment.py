@@ -963,9 +963,39 @@ class SkuWithoutAnItem(_ShelfOrder):
 				self.assertRaisesRegex(frappe.ValidationError, self.sku):
 			pickup._pickup(self._row(order))
 
-	def _set_item(self, order: str) -> None:
+	def test_a_gun_sold_under_an_old_sku_is_held_once_a_manager_sets_its_item(self):
+		from ffl_woo_sync.woocommerce import order_audit
+		from ffl_woo_sync.woocommerce.unit_assign import assign_web_unit_serial
+
+		for guns, qty in ((1, 1), (3, 2)):
+			with self.subTest(guns=guns, qty=qty):
+				named = self._guns(guns)[:qty]
+				body = self._body([(f"OLD-{self.web_gun}", qty, 500 * qty, 0)])
+				order = self._send(body)
+				self.assertEqual(mapping.stock_for_item(self.web_gun), guns)
+				self._set_item(order, 0, self.web_gun)
+				self.assertEqual(mapping.stock_for_item(self.web_gun), guns - qty)
+				card = self._card(order)
+				self.assertEqual((len(card["assign_units"]), card["note"]), (qty, ""))
+				self._send({**body, "status": "completed"})
+				with patch("frappe.enqueue"):
+					self.assertNotIn(order, order_audit._close_completed_orders())
+					for i, gun in enumerate(named):
+						assign_web_unit_serial(order, f"100:{i}", gun)
+				out = self._dispose(order)
+				self.assertEqual((self._dispositions(order), out["invoice_status"]), (sorted(named), "created"))
+				frappe.db.set_value("Serial No", {"item_code": self.web_gun}, "status", "Inactive")
+
+	def test_a_gun_line_with_no_unit_row_is_never_closed(self):
+		body = self._body([(f"OLD-{self.web_gun}", 1, 500, 0)])
+		order = self._send(body)
+		frappe.db.set_value("Woo Online Order Line", {"parent": order}, "item_code", self.web_gun)
+		self._send({**body, "status": "completed"})
+		self.assertEqual(self._row(order).order_status, "Pending Fulfillment")
+
+	def _set_item(self, order: str, line: int = 1, item: str | None = None) -> None:
 		doc = self._row(order)
-		doc.lines[1].item_code = self.acc
+		doc.lines[line].item_code = item or self.acc
 		with patch("frappe.enqueue"):
 			doc.save(ignore_permissions=True)
 

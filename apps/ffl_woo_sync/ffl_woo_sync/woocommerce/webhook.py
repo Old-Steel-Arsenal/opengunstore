@@ -2717,6 +2717,11 @@ def _auto_clear_non_firearm_if_completed(order_doc) -> bool:
 	# A line with no Item may be a gun, and its sale cannot be booked yet.
 	if any(not (line.get("item_code") or "").strip() for line in (order_doc.lines or [])):
 		return False
+	# A gun line with no unit row still owes its disposition.
+	with_units = {str(sr.woo_line_id) for sr in (order_doc.serials or [])}
+	if any(str(line.woo_line_id) not in with_units and is_regulated_firearm_item(line.item_code)
+			for line in (order_doc.lines or [])):
+		return False
 	# A gun refunded before it shipped stays in the store and owes nothing.
 	from ffl_woo_sync.woocommerce.refunds import has_unread_refund, refunded_units, release_units
 
