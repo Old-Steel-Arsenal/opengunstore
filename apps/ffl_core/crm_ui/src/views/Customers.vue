@@ -1,6 +1,6 @@
 <script setup>
 import { ref, watch } from 'vue'
-import { Avatar, Button, TextInput } from 'frappe-ui'
+import { Button, TextInput } from 'frappe-ui'
 import { app } from '../api.js'
 
 const q = ref('')
@@ -34,9 +34,8 @@ watch(q, () => { clearTimeout(timer); timer = setTimeout(load, 250) })
       <div v-else-if="!rows" class="mt-24 text-center text-ink-gray-5">Loading…</div>
       <div v-else-if="!rows.length" class="mt-24 text-center text-ink-gray-5">No matches</div>
       <router-link v-for="c in rows || []" :key="c.name" :to="'/customers/' + encodeURIComponent(c.name)" class="flex items-center gap-3 border-t border-outline-gray-1 px-3 py-3 hover:bg-surface-gray-1">
-        <Avatar :label="c.title" />
         <div class="min-w-0 flex-1"><div class="truncate text-base-medium">{{ c.title }}</div><div class="truncate text-base text-ink-gray-5">{{ [c.email !== c.title && c.email, c.phone].filter(Boolean).join(' · ') }}</div></div>
-        <div v-if="c.open" class="text-sm text-ink-blue-5">{{ c.open }} open</div>
+        <div v-if="c.open" class="shrink-0 text-sm text-ink-gray-5">{{ c.open }} open</div>
       </router-link>
       <div v-if="more" class="mt-4 text-center"><Button label="Load more" @click="load(rows.length)" /></div>
     </div>

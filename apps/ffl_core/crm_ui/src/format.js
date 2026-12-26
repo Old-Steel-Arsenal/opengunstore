@@ -23,6 +23,7 @@ export function waitingLabel(iso) {
 }
 export const waitingLong = (iso) => Date.now() - new Date(iso) > 3600000
 
+export const count = (n, one, many) => `${n} ${n === 1 ? one : many}`
 export const money = (n) => Number(n || 0).toLocaleString('en-US', { style: 'currency', currency: boot.currency || 'USD' })
 export const fileSize = (b) => (!b ? '' : b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB')
 export const isImage = (name) => /\.(jpe?g|png|gif|webp)$/i.test(name || '')
