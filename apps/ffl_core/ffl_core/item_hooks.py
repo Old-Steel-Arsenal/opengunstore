@@ -94,6 +94,12 @@ def sync_standard_selling_price(doc, method: str | None = None) -> None:
 		if uniform and flt(existing.price_list_rate) != target:
 			frappe.db.set_value("Item Price", existing.name, "price_list_rate", target)
 		return
+	if doc.flags.ignore_permissions:
+		# The caller checked its own role; add_price inserts as the session user, who may hold no right on Item Price.
+		from ffl_core.pricing import _sync_selling_item_price
+
+		_sync_selling_item_price(doc.name, rate)
+		return
 	doc.add_price(price_list)
 	if uniform and target != rate:
 		# add_price seeds from standard_rate; a sale already running at create

@@ -194,6 +194,19 @@ class TestPricing(FrappeTestCase):
 		self.assertEqual(frappe.db.get_value("Item", UNIFORM, "standard_rate"), 579)
 		self.assertEqual(_item_price(UNIFORM), 579)
 
+	def test_a_manager_sets_the_first_price_of_an_item(self):
+		plain = _item("_T-PRICING-FIRST")
+		uniform = _item("_T-PRICING-FIRST-GUN", is_stock_item=1, has_serial_no=1, is_firearm=1, uniform_sell_price=1)
+		frappe.set_user(MANAGER)
+		for code in (plain, uniform):
+			with self.subTest(item=code):
+				self.assertFalse(frappe.db.exists("Item Price", {"item_code": code}))
+				pricing.set_regular_price(code, 12.5)
+				self.assertEqual(frappe.db.get_value("Item", code, "standard_rate"), 12.5)
+				self.assertEqual(frappe.get_all("Item Price", filters={"item_code": code},
+					fields=["price_list", "price_list_rate", "uom", "currency"], as_list=True),
+					((_default_selling_price_list(), 12.5, "Nos", "USD"),))
+
 	def test_the_same_price_again_saves_nothing(self):
 		frappe.set_user(MANAGER)
 		pricing.set_regular_price(UNIFORM, 589)
