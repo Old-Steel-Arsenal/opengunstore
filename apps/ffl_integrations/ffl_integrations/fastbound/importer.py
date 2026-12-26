@@ -989,14 +989,8 @@ def _stamp_serial_attrs(serial: str, fb_item: dict) -> None:
 
 
 def _default_warehouse(company: str) -> str:
-	# Prefer the POS Profile warehouse if one is configured for this company.
-	pos = frappe.db.get_value("POS Profile", {"company": company}, "warehouse")
-	if pos:
-		return pos
-	# Fallback delegates to ffl_core.warehouses — must never hand back a
-	# per-dealer outbound-consignment warehouse.
 	from ffl_core.warehouses import default_stock_warehouse
-	warehouse = default_stock_warehouse(company)
+	warehouse = default_stock_warehouse(company, register_first=True)
 	if warehouse:
 		return warehouse
 	raise FastBoundError(f"No warehouse configured for company '{company}'")

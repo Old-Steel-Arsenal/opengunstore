@@ -554,13 +554,8 @@ def _company() -> str:
 
 
 def _default_warehouse(company: str) -> str:
-	pos = frappe.db.get_value("POS Profile", {"company": company}, "warehouse")
-	if pos:
-		return pos
-	# Fallback delegates to ffl_core.warehouses — must never hand back a
-	# per-dealer outbound-consignment warehouse.
 	from ffl_core.warehouses import default_stock_warehouse
-	warehouse = default_stock_warehouse(company)
+	warehouse = default_stock_warehouse(company, register_first=True)
 	if not warehouse:
 		frappe.throw(_("No warehouse configured for company {0}.").format(company))
 	return warehouse
