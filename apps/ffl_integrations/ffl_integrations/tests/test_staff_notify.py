@@ -71,8 +71,8 @@ class NicsVerdicts(_Base):
 		self._complete_4473(inv, 2)  # redelivered
 		self.assertRang("POS Invoice", inv, {SALES: 2})
 		self.assertEqual(_bell(SALES, "POS Invoice", inv), [
-			"NICS Delayed — Jane &lt;b&gt;Buyer&lt;/b&gt; (NTFY-INV-1)",
-			"Delayed NICS cleared: Proceed — Jane &lt;b&gt;Buyer&lt;/b&gt; (NTFY-INV-1)",
+			"NICS Delayed, Jane &lt;b&gt;Buyer&lt;/b&gt; (NTFY-INV-1)",
+			"Delayed NICS cleared: Proceed, Jane &lt;b&gt;Buyer&lt;/b&gt; (NTFY-INV-1)",
 		])
 
 	def test_a_delayed_check_that_ends_denied_is_never_called_cleared(self):
@@ -80,7 +80,7 @@ class NicsVerdicts(_Base):
 		self._complete_4473(inv, 1)  # Delayed
 		self._complete_4473(inv, 3)  # Denied
 		self.assertEqual(_bell(SALES, "POS Invoice", inv), [
-			"NICS Delayed — Buyer (NTFY-INV-DD)", "NICS Denied — Buyer (NTFY-INV-DD)"])
+			"NICS Delayed, Buyer (NTFY-INV-DD)", "NICS Denied, Buyer (NTFY-INV-DD)"])
 
 	def test_proceed_and_denied_ring_and_a_voided_4473_does_not(self):
 		for name, response, rings in (("NTFY-INV-P", 2, 1), ("NTFY-INV-D", 3, 1), ("NTFY-INV-V", 4, 0)):
@@ -94,7 +94,7 @@ class NicsVerdicts(_Base):
 		self._complete_4473(inv, 4)  # voided
 		self._complete_4473(inv, 4)  # redelivered
 		self.assertEqual(_bell(SALES, "POS Invoice", inv), [
-			"NICS Proceed — Buyer (NTFY-INV-PV)", "4473 voided after its Proceed — Buyer (NTFY-INV-PV)"])
+			"NICS Proceed, Buyer (NTFY-INV-PV)", "4473 voided after its Proceed, Buyer (NTFY-INV-PV)"])
 
 	def test_a_delayed_check_cleared_by_disposition_committed_rings(self):
 		from ffl_integrations.fastbound import webhook as fb
@@ -103,7 +103,7 @@ class NicsVerdicts(_Base):
 		with patch.object(fb, "_sync_fb_direct_disposal_stock"):
 			fb._handle_disposition_committed({"dispositionId": "FB-NTFY-C"})
 		self.assertEqual(frappe.db.get_value("POS Invoice", inv, "nics_status"), "Proceed")
-		self.assertEqual(_bell(SALES, "POS Invoice", inv), ["Delayed NICS cleared: Proceed — Buyer (NTFY-INV-C)"])
+		self.assertEqual(_bell(SALES, "POS Invoice", inv), ["Delayed NICS cleared: Proceed, Buyer (NTFY-INV-C)"])
 
 	def test_a_committed_disposition_never_announces_a_denied_buyer_as_cleared(self):
 		from ffl_integrations.fastbound import webhook as fb
@@ -146,14 +146,14 @@ class NewOrders(_Base):
 		doc = self._woo()
 		self.assertRang("Woo Online Order", doc.name, {SALES: 1, STOCK: 1})
 		self.assertEqual(_bell(SALES, "Woo Online Order", doc.name),
-			[f"New web order #{doc.woo_order_id} — Web Buyer · $1,299.00"])
+			[f"New web order #{doc.woo_order_id}, Web Buyer, $1,299.00"])
 		doc.save()  # later edits are not new orders
 		self.assertRang("Woo Online Order", doc.name, {SALES: 1, STOCK: 1})
 
 	def test_a_gunbroker_order_rings_but_a_backfilled_or_cancelled_one_does_not(self):
 		doc = self._gb()
 		self.assertEqual(_bell(STOCK, "GunBroker Order", doc.name),
-			[f"New GunBroker order #{doc.gb_order_id} — bidder1 · $450.00"])
+			[f"New GunBroker order #{doc.gb_order_id}, bidder1, $450.00"])
 		self.assertRang("GunBroker Order", doc.name, {SALES: 1, STOCK: 1})
 		for old in (self._gb(order_date=add_days(now_datetime(), -30)), self._gb(cancel_date=now_datetime())):
 			self.assertRang("GunBroker Order", old.name, {})
