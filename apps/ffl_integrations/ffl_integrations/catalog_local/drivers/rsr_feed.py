@@ -259,7 +259,7 @@ def iter_catalog(path, stats: dict | None = None, deleted=frozenset()):
 			"product_class": product_class(department, title, ffl),
 		}
 	if not stats.get("total"):
-		raise FeedFormatError("catalog file has no data lines — refusing it")
+		raise FeedFormatError("catalog file has no data lines, so it was refused")
 	if _too_many(stats, "skipped"):
 		raise FeedFormatError(f"catalog layout mismatch: {stats['skipped']}/{stats['total']} "
 			"lines unparseable")
@@ -320,7 +320,7 @@ def iter_restrictions(path, stats: dict | None = None):
 			yield sku, [_restriction_field(row[1]), _restriction_field(row[2]).upper()[:2],
 				_restriction_field(row[3]).upper(), _restriction_field(row[4]).upper()]
 	if not stats.get("total"):
-		raise FeedFormatError("restrictions file has no data lines — refusing it")
+		raise FeedFormatError("restrictions file has no data lines, so it was refused")
 	if _too_many(stats, "skipped"):
 		raise FeedFormatError(f"restrictions layout mismatch: {stats['skipped']}/"
 			f"{stats['total']} lines unparseable")

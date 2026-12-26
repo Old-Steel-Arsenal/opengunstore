@@ -603,7 +603,7 @@ def shipping_options_for(lines: list, settings, firearm_order: bool, *, has_ammo
 	default = ship_via_for(lines, settings, firearm_order, strict=False)
 	out = []
 	for code, label, rate in base:
-		out.append({"code": code, "label": f"{label} — ${rate:.2f}", "estimate": rate,
+		out.append({"code": code, "label": f"{label}, ${rate:.2f}", "estimate": rate,
 			"default": code == default})
 	if not any(o["default"] for o in out):
 		out[0]["default"] = True

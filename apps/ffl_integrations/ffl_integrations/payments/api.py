@@ -531,7 +531,7 @@ def _persist_money_fact(write_fn, *, action: str, invoice: str, facts: dict,
         # rollback while the non-transactional Redis throttle key survives
         # and suppresses the next hour's attempts.
         notify_admins(
-            f"Card {action}: money fact NOT recorded ({invoice})",
+            f"Card payment not recorded in the POS: {invoice}",
             _("{0} (reference {1}), but the POS could not save it. Do not repeat it. Check the {3} portal "
                 "and correct the record by hand. Details: {2}").format(
                 label, refs, _json.dumps(facts, default=str)[:1500], where),

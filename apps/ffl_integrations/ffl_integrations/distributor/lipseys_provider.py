@@ -523,7 +523,7 @@ def normalize_placement(env: dict, lines: list, *, consumer_order: bool) -> dict
 		line_errors = "; ".join(str(e) for e in (r.get("errors") or []) if str(e).strip())
 		if status or line_errors:
 			notes.append(f"{ln['sku']}: filled {filled} of {ln['wish_qty']}"
-				+ (f" — {line_errors}" if line_errors else ""))
+				+ (f": {line_errors}" if line_errors else ""))
 		subtotal += filled * cost
 		ack.append({"sku": ln["sku"], "ack_qty": filled, "unit_cost": cost,
 			"item_status": status, "fully_filled": "Y" if filled >= ln["wish_qty"] else "N"})
