@@ -438,7 +438,7 @@ class TestOrderAlerts(_Base):
 		tasks.poll_distributor_orders()
 		tasks.poll_distributor_orders()
 		subjects, quiet = self._sent(do)
-		self.assertEqual(subjects, ["Distributor Order stale >14d"])
+		self.assertEqual(subjects, ["Distributor order open for more than 14 days"])
 		self.assertGreater(quiet, 6)
 
 	def test_a_hold_and_a_freight_gap_are_not_mailed_about_at_every_poll(self):
@@ -446,7 +446,7 @@ class TestOrderAlerts(_Base):
 		self._poll(do, hold="FDS Hold", freight=40)
 		self._poll(do, hold="FDS Hold", freight=40)
 		subjects, quiet = self._sent(do)
-		self.assertEqual(sorted(subjects), ["FDS Hold escalation (day3)", "Freight differs from the order"])
+		self.assertEqual(sorted(subjects), ["Distributor order on hold (day3)", "Freight differs from the order"])
 		self.assertGreater(quiet, 6)
 		self._poll(do, hold="FDS Hold", freight=55)
 		self.assertEqual(self._sent(do)[0].count("Freight differs from the order"), 2)

@@ -1082,7 +1082,7 @@ class TestWatchdogOnlyForHousesWithAFeed(_Case):
 				mock.patch.object(tasks, "notify_admins") as notify:
 			self.assertFalse(tasks.is_feed_stale("RSR"))
 		notify.assert_called_once()
-		self.assertIn("Feed staleness check failed", notify.call_args[0][0])
+		self.assertIn("Distributor feed check failed", notify.call_args[0][0])
 
 
 class TestLocalFollowerCostAndDedupe(_LocalFollowFixtures):
