@@ -56,17 +56,10 @@
 		el('cart-label').textContent = branding.name || 'Item Cart';
 	}
 
-	function abbr(name) {
-		var parts = String(name || '').split(/\s+/).filter(Boolean);
-		var a = (parts[0] || '').charAt(0) + (parts.length > 1 ? parts[1].charAt(0) : '');
-		return (a || '?').toUpperCase();
-	}
-
 	function itemRow(it) {
-		var qtyText = it.qty + (it.uom ? (' ' + it.uom) : '');
-		var unit = (it.qty && it.qty !== 1) ? ('@ ' + fmt(it.rate)) : '';
+		var qtyText = it.qty + (it.uom && it.uom !== 'Nos' ? (' ' + it.uom) : '');
+		var unit = (it.qty && it.qty !== 1) ? (fmt(it.rate) + ' each') : '';
 		return '<div class="cart-item-wrapper">'
-			+ '<div class="item-image item-abbr">' + esc(abbr(it.name)) + '</div>'
 			+ '<div class="item-name-desc"><div class="item-name">' + esc(it.name) + '</div></div>'
 			+ '<div class="item-qty-rate">'
 			+ '<div class="item-qty"><span>' + esc(qtyText) + '</span></div>'
@@ -93,7 +86,6 @@
 		var paying = snap.stage === 'payment';
 		el('pay-block').hidden = !paying;
 		if (paying) {
-			el('p-due').textContent = fmt(snap.payment.due);
 			el('p-paid').textContent = fmt(snap.payment.paid);
 			el('p-change').textContent = fmt(snap.payment.change);
 		}
