@@ -94,7 +94,7 @@
 		var add = out && num(out.can_edit) && (out.plans || []).length
 			? '<button class="btn btn-xs btn-default" data-act="add">Add member price</button>' : '';
 		var table = rows.length ? '<table class="table table-sm" style="margin-bottom:6px">' + head + body + '</table>' : '';
-		return '<div class="ffl-member-prices">' + regular + table + add + '</div>';
+		return '<div class="ffl-member-prices" style="padding-bottom:16px">' + regular + table + add + '</div>';
 	}
 
 	// values: the dialog's; ctx: {doctype, name, row?}. → save_member_price's args.

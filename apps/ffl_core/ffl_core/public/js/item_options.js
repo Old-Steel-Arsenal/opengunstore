@@ -99,7 +99,7 @@ if (typeof frappe !== 'undefined' && frappe.ui && frappe.ui.form) (function () {
 	const num = (v) => (K.fold(v) === '' ? '' : Number(v));
 
 	const CSS = `
-.ffl-io { --io-gap: 8px; container-type: inline-size; }
+.ffl-io { --io-gap: 8px; container-type: inline-size; padding-bottom: 16px; }
 .ffl-io-toggle { display:flex; align-items:center; gap:8px; margin: 2px 0 12px; font-weight:500; }
 .ffl-io-toggle input { margin:0; }
 .ffl-io-option { display:grid; grid-template-columns: 180px 1fr 24px; gap: var(--io-gap); align-items:start; margin-bottom: var(--io-gap); }
