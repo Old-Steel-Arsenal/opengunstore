@@ -36,7 +36,7 @@ The license number's fourth group is `03`, as in `1-23-456-03-7C-89012`. The ATF
 
 **Cash drawer.** The page where the day's cash is counted and closed, and where every cash movement outside a sale is recorded. Terms on it:
 
-- **Expected** cash is what the drawer should hold according to the books.
+- **The drawer should hold** shows the cash the books say is there. The Dashboard calls it **Expected in drawer**.
 - **Close the day** is one count and one confirmation. A **count difference** above **Count difference that needs a reason** in Cash Drawer Settings ($20 by default) needs a reason.
 - **Deposit to bank** takes cash to the bank. **Add cash from bank** brings it back. A **Cash expense** pays for something out of the drawer.
 - **Undo** reverses an entry. Cash records are never deleted.
@@ -93,7 +93,7 @@ Ammunition and accessories are items with a quantity and no serials. Pricing, li
 
 **MAP.** Minimum Advertised Price. The lowest price a manufacturer or distributor lets you advertise a product at, which is not the lowest price you may sell it at. The counter price is never raised to MAP.
 
-**MCP connector.** The address an AI assistant connects to so it can read, or work, the POS, signed in with a person's own account. Each store has a read-only one and a full one, switched on in MCP Settings. See [The MCP server](../../ai/mcp.md).
+**MCP connector.** The address an AI assistant connects to so it can read, or work, the POS, signed in with a person's own account. Each store has a read-only one, a full one and one for its website, switched on in MCP Settings. See [The MCP server](../../ai/mcp.md).
 
 **MSRP.** Manufacturer's Suggested Retail Price. The list price from the manufacturer. It is a starting point for pricing, not a rule.
 
@@ -109,7 +109,7 @@ A firearm sale needs Proceed before it can complete. A Delayed answer starts the
 
 **Pickup ticket.** A $0 register ticket that hands over a gun somebody already bought on a counter order, or a web order collected at your counter. The money stays on the order.
 
-The ticket carries the gun and its serial, so the 4473 runs on the register and the gun leaves the bound book at **Complete Order**. In Recent Orders its label shows the order's money: **Paid**, **Deposit … · … due** or **Unpaid · … due**. See [Sell a gun](../counter/sell-a-gun.md#hand-over-a-gun-on-a-pickup-ticket).
+The ticket carries the gun and its serial, so the 4473 runs on the register and the gun leaves the bound book at **Complete Order**. In Recent Orders its label shows the order's money: **Paid**, **Deposit …, … due** or **Unpaid, … due**. See [Sell a gun](../counter/sell-a-gun.md#hand-over-a-gun-on-a-pickup-ticket).
 
 **Private seller.** A person, not a business, who sells you a gun. The seller is paid on Receive Goods or in the Trade-in dialog by Cash, Zelle, Check or ACH.
 
