@@ -48,6 +48,10 @@ _DETAIL = {"trade_in_payout": "payout", "goods_payout": "payout"}
 
 def _columns() -> list[dict]:
 	cols = [{"fieldname": "day", "label": _("Day"), "fieldtype": "Data", "width": 340},
+		# What the report is opened for, before the movements that explain it.
+		{"fieldname": "expected", "label": _("Expected"), "fieldtype": "Currency", "width": 110},
+		{"fieldname": "counted", "label": _("Counted"), "fieldtype": "Currency", "width": 110},
+		{"fieldname": "variance", "label": _("Difference"), "fieldtype": "Currency", "width": 110},
 		{"fieldname": "opening", "label": _("Opening (books)"), "fieldtype": "Currency", "width": 150}]
 	for field, label, _kinds in _MONEY:
 		cols.append({"fieldname": field, "label": _(label), "fieldtype": "Currency", "width": 35 + 8 * len(label)})
@@ -69,9 +73,6 @@ def _columns() -> list[dict]:
 				"fieldtype": "Data", "width": 400})
 	cols += [
 		{"fieldname": "closing_gl", "label": _("Closing (books)"), "fieldtype": "Currency", "width": 150},
-		{"fieldname": "expected", "label": _("Expected"), "fieldtype": "Currency", "width": 110},
-		{"fieldname": "counted", "label": _("Counted"), "fieldtype": "Currency", "width": 110},
-		{"fieldname": "variance", "label": _("Difference"), "fieldtype": "Currency", "width": 110},
 		{"fieldname": "variance_je", "label": _("Difference entry"), "fieldtype": "Link", "options": "Journal Entry", "width": 190},
 		{"fieldname": "reason", "label": _("Reason"), "fieldtype": "Data", "width": 400},
 		{"fieldname": "counted_flag", "label": _("Counted?"), "fieldtype": "Data", "width": 220},
