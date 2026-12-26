@@ -1184,6 +1184,8 @@ def _sync_fb_direct_disposal_stock(disposition_id: str, data: dict,
 				issue_serial(
 					t["item_code"], t["serial"], t["warehouse"],
 					remarks=f"FastBound disposition {disposition_id} (synced from FastBound)")
+			except (frappe.QueryDeadlockError, frappe.QueryTimeoutError):
+				raise  # the event's work is undone or half made: it is run again
 			except Exception:
 				_log_error(
 					title=f"FastBound disposal stock-sync failed for {t['serial']}",
