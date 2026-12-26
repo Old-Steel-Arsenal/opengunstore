@@ -123,10 +123,10 @@ def _summary(rows, filters) -> list[dict]:
 	gl = gl_balance(filters.company, filters.as_of_date)
 	diff = flt(held - gl, 2)
 	return [
-		{"label": _("Held"), "value": held, "datatype": "Currency", "indicator": "Blue"},
-		{"label": _("General ledger"), "value": gl, "datatype": "Currency", "indicator": "Blue"},
+		{"label": _("Held"), "value": held, "datatype": "Currency"},
+		{"label": _("General ledger"), "value": gl, "datatype": "Currency"},
 		{"label": _("Not posted yet"), "value": diff, "datatype": "Currency",
-			"indicator": "Green" if abs(diff) < 0.005 else "Orange"},
+			"indicator": "Orange" if abs(diff) >= 0.005 else ""},
 	]
 
 
@@ -134,16 +134,16 @@ def _columns() -> list[dict]:
 	return [
 		{"fieldname": "ref_doctype", "label": _("Type"), "fieldtype": "Data", "hidden": 1},
 		{"fieldname": "sales_order", "label": _("Pre-order"), "fieldtype": "Dynamic Link", "options": "ref_doctype",
-			"width": 140},
+			"width": 200},
 		{"fieldname": "channel", "label": _("Channel"), "fieldtype": "Data", "width": 90},
 		{"fieldname": "customer", "label": _("Customer"), "fieldtype": "Link", "options": "Customer", "width": 120},
-		{"fieldname": "customer_name", "label": _("Customer Name"), "fieldtype": "Data", "width": 160},
-		{"fieldname": "items", "label": _("Items"), "fieldtype": "Data", "width": 220},
-		{"fieldname": "first_payment", "label": _("First Payment"), "fieldtype": "Date", "width": 110},
+		{"fieldname": "customer_name", "label": _("Customer Name"), "fieldtype": "Data", "align": "left", "width": 160},
+		{"fieldname": "items", "label": _("Items"), "fieldtype": "Data", "align": "left", "width": 260},
+		{"fieldname": "first_payment", "label": _("First Payment"), "fieldtype": "Date", "width": 130},
 		{"fieldname": "collected", "label": _("Collected"), "fieldtype": "Currency", "width": 110},
 		{"fieldname": "refunded", "label": _("Refunded"), "fieldtype": "Currency", "width": 110},
 		{"fieldname": "applied", "label": _("Applied"), "fieldtype": "Currency", "width": 110},
 		{"fieldname": "balance", "label": _("Balance"), "fieldtype": "Currency", "width": 110},
 		{"fieldname": "status", "label": _("Status"), "fieldtype": "Data", "width": 100},
-		{"fieldname": "aging", "label": _("Age (days)"), "fieldtype": "Data", "width": 90},
+		{"fieldname": "aging", "label": _("Age (days)"), "fieldtype": "Data", "align": "left", "width": 110},
 	]
