@@ -85,6 +85,9 @@
 					description: __('At most what is left on the charge. A Return refunds the credit note total (a cent of rounding).') },
 				...(cancelled ? [] : [{ fieldtype: 'Select', fieldname: 'refund_type', label: __('Type'), reqd: 1, options: types,
 					default: over || (out.return_blocked && !out.membership) ? 'Collect again' : 'Return' }]),
+				{ fieldtype: 'Check', fieldname: 'in_portal', label: __('Already refunded in the portal') },
+				{ fieldtype: 'Data', fieldname: 'portal_reference', label: __('Portal reference'), depends_on: 'in_portal',
+					mandatory_depends_on: 'in_portal' },
 				...[overNote, note].filter(Boolean).map((t) => ({ fieldtype: 'HTML', options: `<p class="text-muted">${esc(t)}</p>` })),
 				{ fieldtype: 'Small Text', fieldname: 'reason', label: __('Reason'), reqd: 1 },
 			],
@@ -92,7 +95,9 @@
 			primary_action: (v) => {
 				d.hide();
 				run(frm, 'refund_sales_invoice_charge', { terminal_payment: v.charge, amount: v.amount,
-					refund_type: cancelled ? 'Collect again' : v.refund_type, reason: v.reason }, __('Refunding to the card…'));
+					refund_type: cancelled ? 'Collect again' : v.refund_type, reason: v.reason,
+					portal_reference: v.in_portal ? v.portal_reference : null },
+				v.in_portal ? __('Recording the refund…') : __('Refunding to the card…'));
 			},
 		});
 		d.fields_dict.charge.df.onchange = () => {

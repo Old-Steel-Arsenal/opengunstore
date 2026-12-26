@@ -1551,8 +1551,9 @@ def _validated_refund(si, amount: float, card: dict | None, refund_mode, refund_
 			frappe.throw(_("The card paid more than the new total. Save the new buyer without lowering the total. "
 				"Then ask a manager to open the new invoice and give back {0} with Card refund, type Collect again, "
 				"and lower the price after that.").format(back))
-		frappe.throw(_("The card has not been refunded. Ask a manager to open {0} and give back {1} with Card "
-			"refund, type Collect again. Then try again.").format(si.name, back))
+		frappe.throw(_("No refund of this card is on record. Ask a manager to open {0} and give back {1} with Card "
+			"refund, type Collect again, or to record it there if the portal already refunded it. Then try "
+			"again.").format(si.name, back))
 	# Cards refunded on the standalone terminal need their approval code
 	# here too. THIS is the path the store actually refunds through — it
 	# has never raised a POS return document — so a control that lived only

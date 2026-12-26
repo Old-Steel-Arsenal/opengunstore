@@ -167,6 +167,29 @@ class SalesInvoiceCardReversal(_CardOnFileBase):
 		self.assertEqual(self._row(row).status, "VOIDED")
 		self.assertAlmostEqual(self._outstanding(si), amt, 2)
 
+	def test_a_charge_voided_outside_the_pos_can_be_recorded(self, cc):
+		"""Voided on the terminal's own menu: the gateway refuses a second reversal and holds no money any more."""
+		client = cc.from_settings.return_value
+		client.reverse.side_effect = PayrocError("HTTP 409 already reversed", outcome_known=True)
+		client.refund.side_effect = PayrocError("HTTP 400 not refundable", outcome_known=True)
+		for status, give_back in (("VOIDED", lambda row, amt: rv.void_sales_invoice_charge(row, "sale called off")),
+				("REFUNDED", lambda row, amt: rv.refund_sales_invoice_charge(row, amt, rv.COLLECT_AGAIN, "sale called off"))):
+			with self.subTest(status=status):
+				si, row, amt = self._charged(client)
+				client.retrieve_payment.return_value = {"transactionResult": {"status": "COMPLETE"}}
+				with self.assertRaisesRegex(frappe.ValidationError, "refund it instead|nothing was refunded"):
+					give_back(row, amt)
+				self.assertEqual((self._row(row).status, self._row(row).reversal_lock), ("CHARGED", None))
+				client.retrieve_payment.return_value = {"transactionResult": {"status": "VOID"}}
+				if status == "REFUNDED":     # a part of it is not what the void gave back
+					with self.assertRaisesRegex(frappe.ValidationError, "nothing was refunded"):
+						rv.refund_sales_invoice_charge(row, amt / 2, rv.COLLECT_AGAIN, "half")
+				give_back(row, amt)
+				self.assertEqual(self._row(row).status, status)
+				self.assertAlmostEqual(self._outstanding(si), amt, 2)
+				self.assertIsNone(manual_order.cancel_order(si, "sale called off")["refund_entry"])
+				self.assertAlmostEqual(self._on_account(si), 0, 2)
+
 	# ---------------------------------------------------------------- refund
 
 	def test_partial_return_cent_gap_is_closed_not_doubled(self, cc):
@@ -516,6 +539,32 @@ class SalesInvoiceCardReversal(_CardOnFileBase):
 		out = manual_order.cancel_order(si, "changed their mind")
 		self.assertIsNone(out["refund_entry"])
 		self.assertEqual(self._row(row).status, "REFUNDED")
+		self.assertAlmostEqual(self._on_account(si), 0, 2)
+
+	def test_a_refund_made_in_the_portal_is_recorded_and_never_sent_again(self, cc):
+		client = cc.from_settings.return_value
+		si, row, amt = self._charged(client)
+		with self.assertRaisesRegex(frappe.ValidationError, "portal"):
+			manual_order.cancel_order(si, "changed their mind", refund_mode=api.MODE_OF_PAYMENT_NAME)
+
+		def record(amount, reference):
+			return rv.refund_sales_invoice_charge(row, amount, rv.COLLECT_AGAIN, "portal shows it", portal_reference=reference)
+		for amount, reference, refusal in ((40, "4111 1111 1111 1111", "card number"), (amt + 1, "PRT-1", "left to refund"),
+				(40, frappe.db.get_value(api.TERMINAL_PAYMENT, row, "unique_reference"), "already recorded")):
+			with self.assertRaisesRegex(frappe.ValidationError, refusal):
+				record(amount, reference)
+		with patch.object(frappe, "get_roles", return_value=["Sales User"]), self.assertRaises(frappe.PermissionError):
+			record(40, "PRT-1")
+		first = record(40, "PRT-1")
+		self.assertEqual(frappe.db.get_value("Journal Entry", first["entry"], "cheque_no"), "PRT-1")
+		with self.assertRaisesRegex(frappe.ValidationError, "already recorded"):
+			record(40, "PRT-1")
+		# The processor switched off changes nothing: the money is back already.
+		with patch("ffl_integrations.payments.api._integration_ready", return_value=False):
+			record(amt - 40, "PRT-2")
+		client.refund.assert_not_called()
+		self.assertEqual(self._row(row).status, "REFUNDED")
+		self.assertIsNone(manual_order.cancel_order(si, "changed their mind")["refund_entry"])
 		self.assertAlmostEqual(self._on_account(si), 0, 2)
 
 	def test_card_money_of_a_cancelled_invoice_can_still_go_back_to_the_card(self, cc):

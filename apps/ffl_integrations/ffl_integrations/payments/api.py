@@ -1801,6 +1801,15 @@ def list_terminals() -> dict:
     return p.list_terminals()
 
 
+def _given_back(p, reference: str) -> bool:
+    """Whether the processor says it no longer holds a capture: it was voided outside the POS, or by a void
+    whose answer was lost."""
+    try:
+        return p.still_held(reference) is False
+    except Exception:
+        return False
+
+
 def _void_at_gateway(p, reference: str, reason: str | None) -> CardResult:
     """The processor's void of one capture. When it fails or its answer is lost, the capture is read
     back: money the gateway no longer holds was given back, so that is an approved void. A full
@@ -1815,11 +1824,7 @@ def _void_at_gateway(p, reference: str, reason: str | None) -> CardResult:
         raise
     except Exception as e:
         problem, known = str(e)[-200:], _outcome_known(e)
-    try:
-        held = p.still_held(reference)
-    except Exception:
-        held = None
-    if held is False:
+    if _given_back(p, reference):
         return CardResult(status=APPROVED, unique_reference=reference,
             raw={"void": "read back as no longer held", "error": problem})
     if res is not None:

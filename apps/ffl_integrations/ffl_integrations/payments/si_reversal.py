@@ -42,7 +42,7 @@ from frappe.utils import cint, escape_html, flt, getdate, now_datetime, nowdate
 
 from ffl_core.utils import commit as _commit
 from ffl_integrations.payments import api
-from ffl_integrations.payments.base import APPROVED, CardProcessorError
+from ffl_integrations.payments.base import APPROVED, CardResult
 from ffl_integrations.payments.setup import MODE_OF_PAYMENT_NAME
 
 VOID, REFUND = "void", "refund"
@@ -150,8 +150,6 @@ def _check_live(row, si) -> None:
 			"its portal, then use Resolve card reversal before anything else."), title=_("Unconfirmed"))
 	if row.status not in (CHARGED, REFUNDED) or _left(row, si) <= _EPS:
 		frappe.throw(_("This card charge has nothing left to give back."))
-	if not row.unique_reference:
-		frappe.throw(_("This card charge has no gateway reference; handle it in the processor's portal."))
 
 
 def _deferred(si) -> list:
@@ -414,22 +412,25 @@ def _unlock(row) -> None:
 	_commit()
 
 
-def _ask(row, call, refused: str):
+def _ask(p, row, call, refused: str, whole: bool = True):
 	"""Run the processor *call*. Approved → its result. A definite no → unlock and throw *refused*.
-	An unknown outcome → leave the lock and throw the check-the-portal message."""
+	An unknown outcome → leave the lock and throw the check-the-portal message. When it was to give the
+	*whole* charge back and the processor no longer holds it, the money went back already: approved."""
+	res = error = None
 	try:
 		res = call()
 	except Exception as e:  # noqa: BLE001 — sorted by what the processor knows
-		if isinstance(e, CardProcessorError) and api._outcome_known(e):
-			_unlock(row)
-			frappe.throw(refused.format(escape_html(str(e)[-300:])))
+		error = e
+	if res and res.status == APPROVED:
+		return res
+	if whole and api._given_back(p, row.unique_reference):
+		return CardResult(status=APPROVED, unique_reference=row.unique_reference)
+	if error and not api._outcome_known(error):
 		frappe.throw(_("The card processor did not confirm it, so the money may or may not have moved. Do not "
 			"try again: check the processor's portal for {0}, then use Resolve card reversal on {1}.").format(
 			row.unique_reference, row.sales_invoice), title=_("Not confirmed"))
-	if res.status != APPROVED:
-		_unlock(row)
-		frappe.throw(refused.format(escape_html(res.message or _("declined"))))
-	return res
+	_unlock(row)
+	frappe.throw(refused.format(escape_html(str(error)[-300:] if error else res.message or _("declined"))))
 
 
 # ------------------------------------------------------------------ endpoints
@@ -464,13 +465,14 @@ def void_sales_invoice_charge(terminal_payment: str, reason: str) -> dict:
 			"so the credit note takes the revenue back.").format(si.name))
 	p = _ready_processor(row)
 	_lock(row, VOID, amount=flt(row.amount))
-	res = _ask(row, lambda: p.void(row.unique_reference, reason=reason[:100]),
+	res = _ask(p, row, lambda: p.void(row.unique_reference, reason=reason[:100]),
 		_("{0} did not void the charge — it may already be settled; refund it instead. {{0}}").format(p.label))
 	return _finish(VOID, row, si, p, res.unique_reference or row.unique_reference, reason)
 
 
 @frappe.whitelist(methods=["POST"])
-def refund_sales_invoice_charge(terminal_payment: str, amount, refund_type: str, reason: str) -> dict:
+def refund_sales_invoice_charge(terminal_payment: str, amount, refund_type: str, reason: str,
+		portal_reference: str | None = None) -> dict:
 	"""Refund part or all of a card charge on a counter Sales Invoice to the card it came from.
 
 	Return: a credit note takes the amount back from the sale, pro rata over its lines and tax, and
@@ -484,6 +486,8 @@ def refund_sales_invoice_charge(terminal_payment: str, amount, refund_type: str,
 	        note's total, which can differ from this by a cent of rounding.
 	    refund_type: "Return" or "Collect again".
 	    reason: Why (kept on the invoice timeline and the bookings).
+	    portal_reference: The reference of a refund already made in the processor's portal. It is
+	        recorded the same way, and nothing is sent to the card.
 
 	Returns:
 	    {ok, amount, gateway_reference, entry_type, entry, credit_note, outstanding}. entry_type and
@@ -498,6 +502,7 @@ def refund_sales_invoice_charge(terminal_payment: str, amount, refund_type: str,
 	amt = flt(amount, 2)
 	if amt <= 0:
 		frappe.throw(_("Amount must be more than zero."))
+	portal_reference = (portal_reference or "").strip()
 	row, si = _row(terminal_payment)
 	_check_live(row, si)
 	if refund_type == RETURN and not _booked(row):
@@ -533,12 +538,28 @@ def refund_sales_invoice_charge(terminal_payment: str, amount, refund_type: str,
 				"more on its own.").format(note.name, _money(note.owes)))
 	elif _deferred(si) and amt > _overpaid(row) + _EPS:
 		frappe.throw(_("{0} is a membership invoice: refund it as a Return.").format(si.name))
+	if portal_reference:
+		_check_portal_reference(portal_reference)
+		return _finish(REFUND, row, si, api._processor(row.processor), portal_reference,
+			_("{0} (already refunded in the portal, recorded by {1})").format(reason, frappe.session.user),
+			amount=amt, refund_type=refund_type)
 	p = _ready_processor(row)
 	_lock(row, REFUND, amount=amt, refund_type=refund_type)
-	res = _ask(row, lambda: p.refund(row.unique_reference, amount=amt, reason=reason[:100],
+	res = _ask(p, row, lambda: p.refund(row.unique_reference, amount=amt, reason=reason[:100],
 		operator=frappe.session.user),
-		_("{0} refused the refund — nothing was refunded. {{0}}").format(p.label))
+		_("{0} refused the refund — nothing was refunded. {{0}}").format(p.label), whole=amt + _EPS >= flt(row.amount))
 	return _finish(REFUND, row, si, p, res.unique_reference, reason, amount=amt, refund_type=refund_type)
+
+
+def _check_portal_reference(reference: str) -> None:
+	"""A refund made in the portal is recorded once, under its own reference."""
+	if api.looks_like_pan(reference):
+		frappe.throw(_("That looks like a full card number. Enter the refund's reference from the portal."))
+	booked = frappe.db.get_value("Payment Entry", {"reference_no": reference, "docstatus": 1}, "name") \
+		or frappe.db.get_value("Journal Entry", {"cheque_no": reference, "docstatus": 1}, "name")
+	if booked:
+		frappe.throw(_("{0} is already recorded on {1}. Enter the refund's own reference from the portal.").format(
+			reference, booked))
 
 
 def _finish(action: str, row, si, p, reference: str, reason: str, *, amount=None, refund_type=None) -> dict:
@@ -656,9 +677,12 @@ def _note(si, text: str) -> None:
 def _ready_processor(row):
 	"""The processor that took the charge, prepared — or a plain refusal before anything is locked."""
 	p = api._processor(row.processor)
+	if not row.unique_reference:
+		frappe.throw(_("The processor gave no reference for this charge, so the POS cannot send this. Refund it in "
+			"the portal, then record that with Refund."))
 	if not api._integration_ready(processor=p.code):
-		frappe.throw(_("{0} is switched off or not set up, so the POS cannot send this. Give the money back in "
-			"its portal.").format(p.label))
+		frappe.throw(_("{0} is switched off or not set up, so the POS cannot send this. Refund it in the portal, then "
+			"record that with Refund.").format(p.label))
 	try:
 		p.prepare()
 	except Exception as e:  # noqa: BLE001 — a setup problem, nothing was sent
