@@ -339,7 +339,7 @@ Extensions are not baked into the image. Their code lives on the `apps-ext` volu
     loginctl enable-linger $USER
     ```
 
-    Without it an upload stays Staged; a Refresh of the page after 30 minutes turns it Failed. After pulling a release that changes `ext-agent.service` / `ext-agent.timer`, copy them again and run `systemctl --user daemon-reload && systemctl --user restart ext-agent.timer`.
+    Without it an upload's card stays on **Loading…**; a Refresh of the page after 30 minutes turns it to **Last job failed**. After pulling a release that changes `ext-agent.service` / `ext-agent.timer`, copy them again and run `systemctl --user daemon-reload && systemctl --user restart ext-agent.timer`.
 - **One job at a time.** While any extension is installing, staged, upgrading or uninstalling, the page refuses new work.
 - **Auto-update** (a switch on the Extensions page, off by default): every hour the POS installs each newer version the update service offers that this core can run, one at a time and with any new permissions it asks for, and notifies the System Managers of each. A version that failed is not retried until a newer one appears. It goes through the same staging and agent as a manual upgrade, so it needs the agent too.
 - **Upgrades** take a database backup (`sites/.ext-backups/<site>/<id>/`) and keep the previous tree (`apps-ext/.previous/<id>`). A failed upgrade blocks further uploads of that id until it is rolled back by hand.

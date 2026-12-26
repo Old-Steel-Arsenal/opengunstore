@@ -101,7 +101,9 @@ ships M of N units. The order stays **Partially Shipped** while units RSR confir
 have not left. When RSR will send nothing more, open it and choose **Actions ›
 Nothing more coming**: it closes with what has shipped. The system **alerts
 automatically** (email "Distributor order short-shipped"; while the order stays open
-it comes again once a week, and at once when another line falls short).
+it comes again once a week, and at once when another line falls short). 14 days after
+it was placed, the POS stops checking an open order and the weekly email is
+"Distributor order open for more than 14 days" instead.
 
 The cost Purchase Invoice and the Sales Report both use **Confirmed**, the quantity
 RSR acknowledged when the order was placed. They are right when RSR acknowledged
