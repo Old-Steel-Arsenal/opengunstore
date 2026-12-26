@@ -261,6 +261,25 @@ class FBAcquisitionPush(FrappeTestCase):
 		self.assertIsNotNone(acq.fastbound_synced_at)
 		self.assertEqual(acq.fastbound_sync_error or "", "")
 
+	def test_a_cancel_during_the_push_queues_the_delete(self):
+		"""The cancel saw no FastBound id and queued no delete, so the push has to: the gun
+		is in the book now, and nothing else looks at a cancelled record without an error."""
+		acq_name = self._make_acquisition(self._testMethodName)
+
+		def post_while_cancelled(_doc):
+			frappe.get_doc("FFL Acquisition", acq_name).cancel()
+			return {"acquisitionId": "fb-late", "items": []}
+
+		with patch.object(FastBoundClient, "from_settings") as factory, patch("frappe.enqueue") as enqueue:
+			factory.return_value.post_acquisition.side_effect = post_while_cancelled
+			push_acquisition_to_fastbound(acq_name, _commit=False)
+		self.assertEqual(frappe.db.get_value("FFL Acquisition", acq_name, ["docstatus", "fastbound_id"]),
+			(2, "fb-late"))
+		deletes = [c.kwargs for c in enqueue.call_args_list
+			if c.args and str(c.args[0]).endswith("delete_acquisition_from_fastbound")]
+		self.assertEqual([(d["acquisition_name"], d["fastbound_id"], d["enqueue_after_commit"]) for d in deletes],
+			[(acq_name, "fb-late", True)])
+
 	def test_idempotent_when_already_synced(self):
 		acq_name = self._make_acquisition(self._testMethodName)
 		# Mark as already synced.

@@ -110,7 +110,17 @@ def push_acquisition_to_fastbound(
 			client = FastBoundClient.from_settings()
 			result = client.post_acquisition(doc)
 			_settle_adopted_entry(client, doc, result)
+			# As in push_disposition_to_fastbound: a cancel that landed while the push was
+			# in flight saw no id and queued no delete, so queue it here.
+			docstatus = frappe.db.get_value("FFL Acquisition", acquisition_name,
+				"docstatus", for_update=True)
 			_record_acquisition_push(acquisition_name, result)
+			if docstatus == 2:
+				frappe.enqueue(
+					"ffl_integrations.fastbound.tasks.delete_acquisition_from_fastbound",
+					queue="long", acquisition_name=acquisition_name,
+					fastbound_id=result["acquisitionId"], enqueue_after_commit=True,
+				)
 			if _commit:
 				frappe.db.commit()
 			return
