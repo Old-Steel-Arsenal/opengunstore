@@ -127,10 +127,9 @@ def guard_pos_exemption(doc, method: str | None = None) -> None:
 	if _ships_out_of_state(doc):
 		return
 	frappe.throw(
-		_("The '{0}' tax template only applies to orders shipped to an "
-			"out-of-state address. In-store pickups are taxed — switch the "
-			"template back, or set the out-of-state shipping address on the "
-			"order.").format(OUT_OF_STATE_TEMPLATE_TITLE),
+		_("The '{0}' tax template is for orders shipped out of state. For a pickup, switch the "
+			"template back. For a shipment, set the out-of-state address on the order.").format(
+			OUT_OF_STATE_TEMPLATE_TITLE),
 		title=_("Out-of-State Exemption Not Applicable"),
 	)
 

@@ -75,8 +75,8 @@ def require_ffl_supplier_for_firearm_lines(doc, method: str | None = None) -> No
 
 	if not supplier.get("is_ffl_dealer"):
 		frappe.throw(_(
-			"Cannot receive firearm from supplier '{0}' — not registered as FFL Dealer. "
-			"Open the Supplier form and use 'Search ATF' to populate FFL information."
+			"Supplier '{0}' is not registered as an FFL dealer. Open the supplier and use 'Search ATF', "
+			"then receive the firearm."
 		).format(supplier_name))
 
 	if not (supplier.get("ffl_number") or "").strip():
@@ -189,9 +189,8 @@ def create_acquisitions_for_firearm_lines(doc, method: str | None = None) -> Non
 		if row.get("ffl_zero_cost_confirmed") and row.rate is not None \
 				and float(row.rate) > 0:
 			frappe.throw(_(
-				"Receipt {0} line {1} ({2}) is marked as a confirmed free firearm but "
-				"carries a cost of {3}. A gun is either free or priced, never both — "
-				"clear the free marking or remove the cost before submitting."
+				"Line {1} of receipt {0} ({2}) is marked as a free firearm but has a cost of {3}. Clear "
+				"the free marking or remove the cost."
 			).format(doc.name, row.idx,
 				", ".join(serials_for_line(row)) or row.item_code, flt(row.rate, 2)))
 
@@ -485,9 +484,9 @@ def _note_parked_cost_left(serial: str, old, doc) -> None:
 	guns its predecessor took in."""
 	if not cint(old.pay_on_sale) or cint(old.pay_on_sale_settled) or flt(old.srbnb_cost) <= 0:
 		return
-	body = _("{0}: {1} — its pay-on-sale stamp from {2} was replaced by Purchase Receipt {3} while {4} of its "
-		"cost was still parked in Stock Received But Not Billed, unsettled. Nothing was booked: at month-end "
-		"close, check by hand whether {2} is owed it.").format(
+	body = _("{0}: {1}. Its pay-on-sale stamp from {2} was replaced by Purchase Receipt {3} while {4} of its "
+		"cost was still parked in Stock Received But Not Billed, unsettled. Nothing was booked. At "
+		"month-end close, check whether {2} is owed it.").format(
 			PARKED_COST_LEFT, serial, old.pay_on_sale_supplier or _("(no supplier)"), doc.name, flt(old.srbnb_cost, 2))
 	audit_trace("Serial No", serial, PARKED_COST_LEFT, body)
 
@@ -577,8 +576,8 @@ def _note_stamps_put_back(serial: str, doc, source: str | None, stamps: dict) ->
 			flt(stamps["consignment_commission_pct"], 2))
 	else:
 		owner = _("the store, as its own gun")
-	body = _("{0}: {1} — Purchase Receipt {2} was cancelled, so the gun answers again to {3}, from {4}. "
-		"This is a record only; nothing was booked.").format(STAMPS_PUT_BACK, serial, doc.name, owner,
+	body = _("{0}: {1}. Purchase Receipt {2} was cancelled, so the gun belongs again to {3}, from {4}. "
+		"Nothing was booked.").format(STAMPS_PUT_BACK, serial, doc.name, owner,
 			_("Purchase Receipt {0}").format(source) if source else _("no standing receipt"))
 	audit_trace("Serial No", serial, STAMPS_PUT_BACK, body)
 
@@ -637,8 +636,7 @@ def validate_zero_cost_confirmation(doc, method=None):
 		reason = (row.get("ffl_zero_cost_reason") or "").strip()
 		if not reason:
 			frappe.throw(_(
-				"{0} is marked as costing $0 but carries no reason \u2014 a later "
-				"stock-cost audit would have nothing to read."
+				"{0} is marked as costing $0 but has no reason. Choose one."
 			).format(label))
 		if reason not in ZERO_COST_REASONS:
 			frappe.throw(_("{0}: '{1}' is not a valid zero-cost reason.").format(label, reason))

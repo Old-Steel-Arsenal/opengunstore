@@ -179,10 +179,8 @@ def require_one_firearm_per_line(doc, method: str | None = None) -> None:
 		if qty > 1 or len(serials) > 1:
 			n = max(int(qty) if qty > 0 else 0, len(serials), 2)
 			frappe.throw(
-				_("Row #{0} ({1}) rings {2} firearms on one line. Each firearm must "
-					"be its own line with quantity 1 so it gets its own 4473 and "
-					"bound-book entry. Remove this line and add {2} separate lines, "
-					"one gun per line.").format(row.idx, row.item_code, n),
+				_("Row #{0} ({1}) has {2} firearms on one line. Remove it and add {2} lines, one gun "
+					"each, so that each gun gets its own 4473.").format(row.idx, row.item_code, n),
 				title=_("One Firearm Per Line"),
 			)
 
@@ -244,13 +242,11 @@ def _how_to_clear_4473() -> str:
 	"""
 	if paper_4473_mode():
 		return _(
-			"This store is in Paper 4473 Mode: complete the paper form, run the "
-			"background check, then click 'Record Paper 4473' on the payment screen.")
+			"Complete the paper form, run the background check, then click Record Paper 4473 on the "
+			"payment screen.")
 	return _(
-		"Click FastBound 4473, complete the form in FastBound, and wait for the webhook "
-		"to mark this order as Completed. If this store keeps PAPER 4473s instead, "
-		"switch on FFL Settings → Paper 4473 Mode and the counter gets a "
-		"'Record Paper 4473' button instead of this one.")
+		"Click FastBound 4473 and complete the form in FastBound. This order then updates by itself. A "
+		"store that keeps paper 4473s turns on Paper 4473 Mode in FFL Settings.")
 
 
 def require_4473_and_nics_for_firearm_sale(doc, method: str | None = None) -> None:
@@ -334,14 +330,14 @@ def require_4473_and_nics_for_firearm_sale(doc, method: str | None = None) -> No
 
 	if form_status != FORM_4473_REQUIRED:
 		frappe.throw(
-			_("Cannot submit firearm transfer: 4473 form status is '{0}', must be '{1}'. {2}")
+			_("The 4473 of this sale is '{0}'. It must be '{1}' before the firearm can leave. {2}")
 				.format(form_status or "(missing)", FORM_4473_REQUIRED, _how_to_clear_4473()),
 			title=_("4473 Required"),
 		)
 
 	if nics_status not in NICS_PROCEED_STATUSES:
 		frappe.throw(
-			_("Cannot submit firearm transfer: NICS status is '{0}', must be 'Proceed'. {1}")
+			_("The NICS result of this sale is '{0}'. It must be 'Proceed' before the firearm can leave. {1}")
 				.format(nics_status or "(missing)", _how_to_clear_4473()),
 			title=_("NICS Proceed Required"),
 		)
@@ -529,8 +525,8 @@ def _require_disposition_coverage(doc) -> None:
 	missing = sorted(needed - covered)
 	if missing:
 		frappe.throw(
-			_("Cannot submit: firearm serial(s) {0} have no completed 4473 with NICS "
-				"Proceed on this order. Each firearm must clear its own 4473 first.").format(
+			_("Serial {0} has no completed 4473 with NICS Proceed on this order. Complete a 4473 for "
+				"each firearm first.").format(
 				", ".join(missing)
 			),
 			title=_("4473 Coverage Required"),

@@ -88,9 +88,8 @@ def freeze_consignment_commission(doc, method: str | None = None) -> None:
 			resolved = effective_commission_pct(row, own)
 			if resolved <= 0 or resolved > 100:
 				frappe.throw(_(
-					"Consignment commission % for {0} (gun {1}) must be greater than 0 "
-					"and at most 100 (resolved to {2}). Set a commission rate on the "
-					"Serial No or the sale line — a 0% consignment sale is not supported."
+					"The consignment commission of {0} (gun {1}) is {2}. Set one above 0 and up to 100 "
+					"on the Serial No or the sale line."
 				).format(row.item_code, serial, resolved))
 		# consignment_commission_pct is a LINE-level field and
 		# effective_commission_pct gives the line's value priority over each
@@ -107,9 +106,8 @@ def freeze_consignment_commission(doc, method: str | None = None) -> None:
 		rates = {own for _, own in consigned if own > 0}
 		if len(rates) > 1:
 			frappe.throw(_(
-				"The guns on line {0} ({1}) carry different consignment commission rates "
-				"({2}). One line can only freeze one rate, and it would be applied to "
-				"every gun on the line — put each gun on its own line."
+				"The guns on line {0} ({1}) have different consignment commissions ({2}). Put each gun "
+				"on its own line."
 			).format(row.idx, ", ".join(serial for serial, _ in consigned),
 				", ".join(f"{rate:g}%" for rate in sorted(rates))))
 		# Every gun on the line resolved to the same in-range rate above (the
@@ -196,8 +194,7 @@ def validate_consignment_serial(doc, method: str | None = None) -> None:
 	consignor = getattr(doc, "consignor", None)
 	if not (consignor or "").strip():
 		frappe.throw(_(
-			"Select a Consignor for a consignment firearm — the sale proceeds "
-			"(net of commission) are owed to them."
+			"Select a Consignor for a consignment firearm. The store owes them the sale price less commission."
 		))
 	if not flt(getattr(doc, "consignment_commission_pct", None)):
 		from ffl_core.setup.consignment import default_commission_pct
@@ -315,9 +312,8 @@ def post_consignment_payable(doc, method: str | None = None) -> None:
 			cc = row.get("cost_center") or frappe.get_cached_value("Company", company, "cost_center")
 			if not cogs or not cc:
 				frappe.throw(_(
-					"Consignment sale {0}: cannot book the consignor payable for {1} — no "
-					"COGS account/cost center is configured. Set the company's default "
-					"expense account and cost center."
+					"Consignment sale {0}: what the store owes for {1} cannot be booked. Set the "
+					"company's default expense account and cost center."
 				).format(doc.name, row.item_code))
 			pairs.append((serial, info.consignor, cogs, cc, flt(share)))
 

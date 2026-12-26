@@ -63,9 +63,8 @@ def auto_enable_update_stock_for_dealer_shipment(doc, method: str | None = None)
 		return
 	doc.update_stock = 1
 	frappe.msgprint(
-		_("Update Stock was enabled automatically — a dealer firearm invoice "
-			"ships from this document. Uncheck it only if a Delivery Note will "
-			"ship the guns instead."),
+		_("Update Stock was turned on, because a dealer's firearm invoice ships the guns. Untick it "
+			"only if a Delivery Note will ship them."),
 		alert=True, indicator="blue",
 	)
 
@@ -93,7 +92,7 @@ def customer_ffl_shippable(info, *, posting_date=None) -> tuple[bool, str | None
 	expiry = info.get("ffl_expiry_date")
 	posting = getdate(posting_date or nowdate())
 	if not expiry or getdate(expiry) < posting:
-		return False, _("FFL expired {0}.").format(expiry or _("(no expiry on file)"))
+		return False, _("FFL expired {0}.").format(expiry) if expiry else _("The FFL has no expiration date on file.")
 	return True, None
 
 
@@ -118,21 +117,21 @@ def atf_record_block(atf_ffl_record: str | None, *, posting_date=None,
 	require_address posture."""
 	atf_ffl_record = (atf_ffl_record or "").strip()
 	if not atf_ffl_record:
-		return FFL_BLOCK_NOT_LINKED, _("No ATF FFL Record linked yet — run Verify FFL.")
+		return FFL_BLOCK_NOT_LINKED, _("No ATF FFL Record linked yet. Run Verify FFL.")
 	rec = frappe.db.get_value(
 		"ATF FFL Record", atf_ffl_record, ["expiry_date", "street", "state"], as_dict=True)
 	if not rec:
 		return FFL_BLOCK_NOT_ON_FILE, _(
-			"{0} is not on file — verify it first.").format(atf_ffl_record)
+			"{0} is not on file. Verify it first.").format(atf_ffl_record)
 	posting = getdate(posting_date or nowdate())
 	if not rec.expiry_date or getdate(rec.expiry_date) < posting:
-		return FFL_BLOCK_EXPIRED, _("FFL expired {0}.").format(
-			rec.expiry_date or _("(no expiry on file)"))
+		return FFL_BLOCK_EXPIRED, _("FFL expired {0}.").format(rec.expiry_date) if rec.expiry_date \
+			else _("The FFL has no expiration date on file.")
 	if require_address:
 		from ffl_core.compliance.interstate_tax import normalize_us_state
 		if not (rec.street or "").strip() or not normalize_us_state(rec.state):
 			return FFL_BLOCK_INCOMPLETE_ADDRESS, _(
-				"FFL is missing a complete address (street + a valid state).")
+				"The FFL has no complete address (street and a valid state).")
 	return None
 
 
@@ -398,6 +397,5 @@ def _resolve_destination_ffl(ffl_number: str) -> str:
 		frappe.log_error(title="dealer_transfer: FFL lookup failed",
 			message=frappe.get_traceback())
 	frappe.throw(_(
-		"Could not resolve FFL {0} to an ATF record — run Verify FFL on the "
-		"Customer or Supplier (or check the eZ Check connection) before shipping."
+		"FFL {0} was not found in the ATF records. Run Verify FFL on the customer or supplier before shipping."
 	).format(ffl_number), title=_("Destination FFL Unresolved"))
