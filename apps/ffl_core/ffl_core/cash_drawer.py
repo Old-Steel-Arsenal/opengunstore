@@ -43,6 +43,7 @@ every day in between.
 """
 from __future__ import annotations
 
+import json
 import re
 
 import frappe
@@ -540,16 +541,32 @@ def refuse_drawer_je_copies(doc, method=None) -> None:
 			"page instead of amending it.").format(amended))
 
 
+def _ticket_cash(doc) -> float:
+	"""The cash on a register ticket: its Cash rows less the change, the sum ``pending_pos_rows`` makes in SQL."""
+	cash = frappe.get_cached_value("Company", doc.company, "default_cash_account") or f"Cash - {_abbr(doc.company)}"
+	tendered = sum(flt(p.amount) for p in doc.payments if (p.account or (p.mode_of_payment == "Cash" and cash)) == cash)
+	change = flt(doc.change_amount) if (doc.account_for_change_amount or cash) == cash else 0
+	return flt(tendered - change, 2)
+
+
 def stamp_draft_payment(doc, method=None) -> None:
 	"""POS Invoice validate: Take Payment on a draft (a part payment, or the tender taken before the 4473 clears) sets
 	``ffl_cash_taken_at``, and from then on the drawer counts the draft's cash (``pending_pos_rows``). The browser only
 	asks for the stamp; the time is the server's. A screen loaded before the stamp never clears it.
+	``ffl_cash_taken_log`` keeps [when, the ticket's cash then] of every Take Payment, the last one at the stamp: cash
+	typed on the draft afterwards is not in the drawer. Both are the server's, whatever the caller sends.
 	lazy: a draft that already held cash before this stamp existed counts only after its next Take Payment or its
 	submit; stamp such drafts by hand (or with a patch) if one is found."""
-	if doc.docstatus != 0 or not doc.has_value_changed("ffl_cash_taken_at"):
-		return
+	if doc.flags.from_restore:
+		return  # the recycle bin puts the ticket back as it was
 	before = doc.get_doc_before_save()
-	doc.ffl_cash_taken_at = now_datetime() if doc.get("ffl_cash_taken_at") else (before and before.get("ffl_cash_taken_at"))
+	taken_at, log = (before.get("ffl_cash_taken_at"), before.get("ffl_cash_taken_log")) if before else (None, None)
+	if doc.docstatus == 0 and doc.get("ffl_cash_taken_at") and doc.has_value_changed("ffl_cash_taken_at"):
+		# A draft stamped before the log existed had all its cash counted at that stamp.
+		payments = json.loads(log) if log else [[str(taken_at), _ticket_cash(before)]] if taken_at else []
+		taken_at = now_datetime()
+		log = json.dumps([*payments, [str(taken_at), _ticket_cash(doc)]])
+	doc.ffl_cash_taken_at, doc.ffl_cash_taken_log = taken_at, log
 
 
 def stamp_cash_row(closing, *, expected: float, opening: float, counted: float | None, is_counted: bool) -> None:
@@ -2034,7 +2051,8 @@ def pending_pos_rows(company: str, account: str | None = None, created_after=Non
 	``cash_ledger_rows``. The one place that SQL lives: ``drawer_expected`` sums these. A return is a refund.
 	A draft counts once Take Payment stamped it (``stamp_draft_payment``: a part payment, or paid before the 4473
 	clears), dated by that stamp -- also once submitted and merged; ERPNext posts nothing for a draft, yet the cash is in
-	the drawer. Its submit keeps it here as a sale, so it is never counted twice.
+	the drawer. Its submit keeps it here as a sale, so it is never counted twice. A draft counts what Take Payment took
+	(``ffl_cash_taken_log``), or its Cash row when that was lowered since: the rest was handed back.
 
 	``merged_into`` (Sales Invoice names) instead lists the POS invoices already merged into those invoices, each with
 	``merged_into`` and ``cash_at`` (when the drawer started counting it: the Take Payment stamp, else its creation): the
@@ -2049,12 +2067,13 @@ def pending_pos_rows(company: str, account: str | None = None, created_after=Non
 	# lazy: a draft re-stamped by a later Take Payment lists all its cash at the new time; booking Take Payment cash as a
 	# Payment Entry (needs a CPA ruling) would date each part once.
 	stamped = frappe.db.has_column("POS Invoice", "ffl_cash_taken_at")
+	log = "i.ffl_cash_taken_log" if frappe.db.has_column("POS Invoice", "ffl_cash_taken_log") else "NULL"
 	taken = not merged_into and stamped
 	when = "IF(i.docstatus = 0, i.ffl_cash_taken_at, i.creation)" if taken else "i.creation"
 	day = "IFNULL(DATE(i.ffl_cash_taken_at), i.posting_date)" if stamped else "i.posting_date"
 	cash_at = "IFNULL(i.ffl_cash_taken_at, i.creation)" if stamped else "i.creation"
-	return frappe.db.sql(
-		"""SELECT {day} AS posting_date, {when} AS creation, {cash_at} AS cash_at, 'POS Invoice' AS voucher_type, i.name AS voucher_no,
+	rows = frappe.db.sql(
+		"""SELECT {log} AS cash_log, {day} AS posting_date, {when} AS creation, {cash_at} AS cash_at, 'POS Invoice' AS voucher_type, i.name AS voucher_no,
 			i.customer AS party, i.owner, i.consolidated_invoice AS merged_into,
 			IF(i.docstatus = 0, 'order_payment', IF(i.is_return, 'refund', 'sale_pos')) AS kind, NULL AS remark, NULL AS entry,
 			(IFNULL((SELECT SUM(p.amount) FROM `tabSales Invoice Payment` p WHERE p.parent = i.name
@@ -2065,11 +2084,16 @@ def pending_pos_rows(company: str, account: str | None = None, created_after=Non
 		WHERE i.company = %(c)s AND {status} AND {merged}
 			AND (%(after)s IS NULL OR {when} > %(after)s) AND (%(before)s IS NULL OR {when} <= %(before)s)
 		HAVING amount != 0 ORDER BY creation""".format(
-			day=day, when=when, cash_at=cash_at,
+			log=log, day=day, when=when, cash_at=cash_at,
 			status="(i.docstatus = 1 OR (i.docstatus = 0 AND i.ffl_cash_taken_at IS NOT NULL))" if taken else "i.docstatus = 1",
 			merged="i.consolidated_invoice IN %(into)s" if merged_into else "IFNULL(i.consolidated_invoice, '') = ''"),
 		{"a": account, "d": default_cash, "c": company, "after": created_after, "before": created_before,
 			"into": tuple(merged_into or ("",))}, as_dict=True)
+	for r in rows:
+		log = r.pop("cash_log")
+		if log and r.kind == "order_payment":
+			r.amount = min(flt(r.amount), flt(json.loads(log)[-1][1]))
+	return [r for r in rows if r.amount]
 
 
 def entry_detail(entry, seller: str | None = None) -> str:

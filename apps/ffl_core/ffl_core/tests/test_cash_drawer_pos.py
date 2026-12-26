@@ -92,6 +92,41 @@ class ShiftFixtures(CashFixtures):
 		finally:
 			frappe.set_user("Administrator")
 
+	def _park(self, rate, cash=0, taken=False) -> str:
+		"""A register ticket the cashier leaves as a draft; ``taken`` = Take Payment was pressed on it."""
+		frappe.set_user(self.cashier)
+		try:
+			inv = frappe.new_doc("POS Invoice")
+			inv.pos_profile = self.profile
+			inv.customer = "_Test CD Customer"
+			inv.append("items", {"item_code": "CD-SERVICE", "qty": 1, "rate": rate, "price_list_rate": rate})
+			inv.set_missing_values()
+			inv.items[0].rate = inv.items[0].price_list_rate = rate
+			inv.set("payments", [])
+			inv.append("payments", {"mode_of_payment": "Cash", "amount": cash})
+			if taken:
+				inv.ffl_cash_taken_at = now_datetime()
+			inv.flags.ignore_permissions = True
+			inv.save()
+			return inv.name
+		finally:
+			frappe.set_user("Administrator")
+
+	def _set_cash(self, ticket, cash, taken=False, submit=False):
+		"""The cashier opens a parked ticket and its Cash row now reads ``cash``."""
+		frappe.set_user(self.cashier)
+		try:
+			inv = frappe.get_doc("POS Invoice", ticket)
+			inv.payments[0].amount = cash
+			if taken:
+				inv.ffl_cash_taken_at = now_datetime()
+			inv.flags.ignore_permissions = True
+			inv.save()
+			if submit:
+				inv.submit()
+		finally:
+			frappe.set_user("Administrator")
+
 	def _receive_cash(self, amount):
 		pe = frappe.get_doc({
 			"doctype": "Payment Entry", "payment_type": "Receive", "company": self.company, "posting_date": nowdate(),
@@ -241,6 +276,51 @@ class ShiftCases:
 		finally:
 			frappe.set_user("Administrator")
 		self.assertEqual(self._expected(), flt(before + total, 2))  # the sale now, not the draft as well
+
+	def test_an_open_order_counts_only_the_cash_take_payment_took(self):
+		"""An order paid in part another way: cash typed at a later checkout and never received is not in the drawer."""
+		self._open_shift()
+		before = self._expected()
+		ticket = self._park(300, cash=0, taken=True)
+		self._set_cash(ticket, 200)  # the Cash tile filled in the balance, the customer left
+		self.assertEqual(self._expected(), before)
+		self._set_cash(ticket, 120, taken=True)
+		self._set_cash(ticket, 200)
+		self.assertEqual(self._expected(), before + 120)
+		self._set_cash(ticket, 50)  # 70 handed back
+		self.assertEqual(self._expected(), before + 50)
+		self._set_cash(ticket, 90, taken=True)
+		self.assertEqual(self._expected(), before + 90)
+		self._set_cash(ticket, 300, submit=True)
+		self.assertEqual(self._expected(), before + 300)
+
+	def test_the_cash_taken_on_a_draft_is_the_servers_figure(self):
+		self._open_shift()
+		before = self._expected()
+		ticket = self._park(300, cash=100, taken=True)
+		stale = frappe.get_doc("POS Invoice", ticket)
+		stale.payments[0].amount = 250
+		stale.ffl_cash_taken_log = None  # a screen loaded before Take Payment, or a script
+		stale.save(ignore_permissions=True)
+		self.assertEqual(self._expected(), before + 100)
+		# Deleted and put back from the recycle bin: still only what was taken.
+		data = frappe.get_doc("POS Invoice", ticket).as_json()
+		frappe.delete_doc("POS Invoice", ticket, force=1, ignore_permissions=True)
+		self.assertEqual(self._expected(), before)
+		restored = frappe.get_doc(frappe.parse_json(data))
+		restored.flags.from_restore = True
+		restored.insert(ignore_permissions=True, set_name=ticket)
+		self.assertEqual(self._expected(), before + 100)
+
+	def test_a_draft_stamped_before_the_cash_taken_was_kept_counts_its_cash_row(self):
+		self._open_shift()
+		before = self._expected()
+		ticket = self._park(300, cash=100, taken=True)
+		frappe.db.set_value("POS Invoice", ticket, "ffl_cash_taken_log", None)
+		self.assertEqual(self._expected(), before + 100)
+		self._set_cash(ticket, 180, taken=True)
+		self._set_cash(ticket, 300)
+		self.assertEqual(self._expected(), before + 180)
 
 	def test_cash_a_count_holds_is_not_listed_again_when_its_sale_merges(self):
 		"""Cash taken on a draft before a count, the sale completed and merged after it: already in the opening."""
