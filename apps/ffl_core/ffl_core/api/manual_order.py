@@ -970,6 +970,50 @@ def age_days(posting_date, today=None) -> int:
 	return max(0, (current - started).days)
 
 
+def _still_open(names: list[str], ss_enabled: bool) -> set[str]:
+	"""Which of these submitted invoices list_pending_dispositions' retention rule may still keep,
+	in one query, so that no finished order is loaded. One-sided: every condition is the rule's own
+	or wider, and what SQL cannot judge (a pickup, whose guns leave on a register ticket; a line with
+	several serials, or one kept in a bundle) stays in for the rule. Change the rule, change this too."""
+	from ffl_core.firearm import ALL_FIREARM_GROUPS, firearm_item_sql
+
+	if not names:
+		return set()
+	regulated = f"{firearm_item_sql('it')} AND COALESCE(it.is_antique, 0) = 0"
+	return set(frappe.db.sql_list(f"""
+		SELECT si.name FROM `tabSales Invoice` si
+		WHERE si.name IN %(names)s AND (
+			si.outstanding_amount > %(tolerance)s
+			OR COALESCE(si.ffl_pickup_in_store, 0) = 1
+			OR EXISTS (  -- a gun without its disposition, or not here yet
+				SELECT 1 FROM `tabSales Invoice Item` i INNER JOIN `tabItem` it ON it.name = i.item_code
+				WHERE i.parent = si.name AND (
+					(COALESCE(i.ffl_to_store_distributor, '') != '' AND COALESCE(i.serial_no, '') = ''
+						AND {firearm_item_sql('it')})
+					OR ({regulated} AND (i.delivered_by_supplier = 0 OR COALESCE(i.serial_no, '') != '')
+						AND NOT EXISTS (SELECT 1 FROM `tabFFL Disposition` d WHERE d.sales_invoice = si.name
+							AND d.docstatus = 1 AND BINARY d.serial = i.serial_no))))
+			OR si.name IN (  -- a distributor still working on it, or goods still on their way here
+				SELECT o.source_name FROM `tabDistributor Order` o
+				WHERE o.source_doctype = 'Sales Invoice' AND o.status != 'Cancelled'
+					AND IF(o.order_type = 'Procure To Store',
+						EXISTS (SELECT 1 FROM `tabDistributor Order Line` l
+							WHERE l.parent = o.name AND COALESCE(l.line_status, '') != 'Killed'
+								AND COALESCE(l.wish_qty, 0) > COALESCE(l.received_qty, 0) + COALESCE(l.substituted_qty, 0)),
+						o.status != 'Complete'))
+			OR (COALESCE(si.shipstation_order_id, '') = ''  -- never pushed nor marked shipped
+				AND COALESCE(si.shipstation_status, '') IN %(unpushed)s
+				AND ((%(shipstation)s AND EXISTS (SELECT 1 FROM `tabFFL Disposition` d
+						WHERE d.sales_invoice = si.name AND d.docstatus = 1))
+					OR (si.update_stock = 0 AND EXISTS (
+						SELECT 1 FROM `tabSales Invoice Item` i INNER JOIN `tabItem` it ON it.name = i.item_code
+						INNER JOIN `tabSales Order Item` so ON so.name = i.so_detail AND so.docstatus = 1
+						WHERE i.parent = si.name AND i.delivered_by_supplier = 0 AND it.is_stock_item = 1
+							AND NOT ({regulated}) AND so.delivered_qty < so.qty))))
+		)""", {"names": tuple(names), "tolerance": _PAID_TOLERANCE, "unpushed": _UNPUSHED_STATUSES,
+			"shipstation": 1 if ss_enabled else 0, "firearm_groups": tuple(ALL_FIREARM_GROUPS)}))
+
+
 @frappe.whitelist()
 def list_pending_dispositions(customer: str | None = None) -> list[dict]:
 	"""The Pending Order queue — every submitted counter order that still needs
@@ -1014,8 +1058,9 @@ def list_pending_dispositions(customer: str | None = None) -> list[dict]:
 		"outstanding_amount", "shipstation_status", "shipstation_order_id",
 		"ffl_staff_note", "shipping_address_name", "update_stock"]
 	# SQL prefilter — three arms, ORed across separate queries because
-	# get_all can't OR an AND-group; the arms only bound the get_doc loop,
-	# the retention rule below decides precisely.
+	# get_all can't OR an AND-group; then _still_open drops the orders of the
+	# last two that are finished. Both only bound the get_doc loop, the
+	# retention rule below decides precisely.
 	#   arm1: still owes money AND carries the create_order fingerprint (a
 	#         POS Profile) — a desk-made receivable is not a counter order
 	#         and must not gain this page's Cancel/Edit surface;
@@ -1040,11 +1085,14 @@ def list_pending_dispositions(customer: str | None = None) -> list[dict]:
 			"shipstation_order_id": ("is", "not set"),
 			"shipstation_status": ("in", _UNPUSHED_STATUSES)},
 	]
+	others = []
 	for arm in arm_filters:
 		for inv in frappe.get_all("Sales Invoice", filters=arm, fields=fields):
 			if inv.name not in seen:
 				seen.add(inv.name)
-				invoices.append(inv)
+				others.append(inv)
+	still_open = _still_open([inv.name for inv in others], ss_enabled)
+	invoices += [inv for inv in others if inv.name in still_open]
 	invoices.sort(key=lambda r: (r.posting_date, r.creation))
 	# Counter pickups' open 4473 tickets (api/counter_pickup), one query.
 	pickup_map = open_pickup_drafts_for_invoices([inv.name for inv in invoices])
