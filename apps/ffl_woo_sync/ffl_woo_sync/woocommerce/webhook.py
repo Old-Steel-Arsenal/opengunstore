@@ -57,13 +57,14 @@ from ffl_core.reservations import (
 	notify_channel_commitments_changed,
 )
 from ffl_core.serials import ledger_serials, match_typed_serial, same_serial
+from ffl_core.utils import retry_row_race
 from ffl_core.warehouses import custody_warehouse_names
 
 from ffl_woo_sync.woocommerce import preorder
 from ffl_woo_sync.woocommerce.cr_transfer import _clear_cr_verification
 
 from ffl_woo_sync.woocommerce.client import resolve_site, store_entry
-from ffl_woo_sync.woocommerce.revenue import intake_customer
+from ffl_woo_sync.woocommerce.revenue import alert_if_excise_unknown, intake_customer
 from ffl_woo_sync.woocommerce.sync import _f
 
 
@@ -1975,6 +1976,7 @@ def _handle_order_created(body: dict) -> None:
 		update_modified=False)
 
 	_hold_units(order, to_reserve, site=_site)
+	alert_if_excise_unknown(order)
 
 	if refunded:
 		_note_refunds(order)
@@ -3389,26 +3391,14 @@ _HANDLERS: dict[str, Any] = {
 # Webhook entry point
 # ---------------------------------------------------------------------------
 
-# Tries for an event that loses a database row to another writer.
-_ROW_RACE_ATTEMPTS = 3
-
-
 def run_handler(handler, body: dict, site: str) -> None:
-	"""Run *handler* on *body* for *site* and commit. One that loses a row to another writer (Dispose, a
-	job, a second webhook) is run again from a full rollback, which gives it a fresh snapshot; a lock wait
-	is tried once more only, since each can take most of a minute. The last failure is raised."""
-	attempt = 1
-	while True:
-		try:
-			with woo_site(site):
-				handler(body)
-				frappe.db.commit()
-			return
-		except (frappe.QueryDeadlockError, frappe.QueryTimeoutError, frappe.TimestampMismatchError) as exc:
-			if attempt >= (2 if isinstance(exc, frappe.QueryTimeoutError) else _ROW_RACE_ATTEMPTS):
-				raise
-			frappe.db.rollback()
-			attempt += 1
+	"""Run *handler* on *body* for *site* and commit; again when it loses a row to another writer."""
+	def step():
+		with woo_site(site):
+			handler(body)
+			frappe.db.commit()
+
+	retry_row_race(step)
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])

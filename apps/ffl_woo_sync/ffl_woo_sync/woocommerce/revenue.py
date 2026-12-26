@@ -254,6 +254,23 @@ def excise_split(order, company: str) -> tuple[float, str | None, str]:
 			_("rate {0} {1} {2}").format(t["id"], t["label"], f"{t['amount']:.2f}") for t in rates))
 
 
+def alert_if_excise_unknown(order) -> None:
+	"""Tell the system managers, who can fill in the setting, when an order comes in whose taxes cannot be told
+	apart (:func:`excise_split`): its pickup is refused and its invoice stays a draft. One open ToDo per store."""
+	from ffl_core.alerts import alert_assignees, alert_once
+
+	why = excise_split(order, _default_company())[2] if getattr(order, "tax_by_rate", None) else ""
+	if not why:
+		return
+	with guest_job_elevated():
+		alert_once(
+			"WooCommerce Settings", "WooCommerce Settings",
+			title="WooCommerce taxes cannot be told apart",
+			message=f"{why}\n\nUntil then web orders like it stay in draft and their pickup is refused.",
+			description=f"{why} Until then web orders like it stay in draft and their pickup is refused.",
+			assignees=alert_assignees(("System Manager",)))
+
+
 def collected_tax_rows(order, company: str, sales_account: str) -> list[dict]:
 	"""The tax WooCommerce collected, verbatim: an Actual row for sales tax, and one for excise."""
 	excise, excise_account, _why = excise_split(order, company)

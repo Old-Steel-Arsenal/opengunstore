@@ -1385,10 +1385,24 @@ class ExciseTaxOnline(_RefundFlow):
 		self.assertEqual((out["status"], self._taxes(si), si.grand_total),
 			("created", {self.sales_tax: 26.25, self.excise: 33}, 359.25))
 
+	def test_the_managers_hear_once_when_an_order_with_both_taxes_comes_in(self):
+		"""Before a buyer stands at the counter for a pickup the POS has to refuse."""
+		self.addCleanup(frappe.set_user, frappe.session.user)
+		told = {"reference_type": "WooCommerce Settings", "status": "Open",
+			"description": ("like", "%Excise tax rate IDs%")}
+		for ids, expected in (("21", 0), ("", 1), ("", 1)):
+			self._rates(ids)
+			frappe.set_user("Guest")
+			order = self._send(self._boxes())
+			frappe.set_user("Administrator")
+			self.assertTrue(order)
+			self.assertEqual(len(set(frappe.get_all("ToDo", filters=told, pluck="description"))), expected)
+
 	def test_one_rate_needs_no_setting(self):
 		self._rates("")
 		body = self._body([(self.acc, 1, 100, 8.75)], total_tax=8.75)
 		out, si = self._complete({**body, "tax_lines": _tax_lines(8.75, 0)})
+		self.assertFalse(frappe.db.exists("ToDo", {"reference_type": "WooCommerce Settings", "status": "Open"}))
 		self.assertEqual((out["status"], self._taxes(si)), ("created", {self.sales_tax: 8.75}))
 
 	def test_a_refund_takes_each_tax_back_from_its_account(self):
