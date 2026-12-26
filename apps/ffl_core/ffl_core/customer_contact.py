@@ -64,9 +64,13 @@ def _make_primary(contact: str, email: str | None, phone: str | None) -> None:
 
 def contact_changed(doc, method=None) -> None:
 	"""Contact on_update: its customers' copies follow it."""
-	frappe.db.set_value("Customer", {"customer_primary_contact": doc.name},
-		{"email_id": doc.email_id or "", "mobile_no": doc.mobile_no or "",
-		"ffl_email": doc.email_id or "", "ffl_phone": doc.mobile_no or ""}, update_modified=False)
+	# Read, then update by name: customer_primary_contact has no index, so an UPDATE filtered by it
+	# locks every customer until this transaction ends.
+	names = frappe.get_all("Customer", filters={"customer_primary_contact": doc.name}, pluck="name")
+	if names:
+		frappe.db.set_value("Customer", {"name": ("in", names)},
+			{"email_id": doc.email_id or "", "mobile_no": doc.mobile_no or "",
+			"ffl_email": doc.email_id or "", "ffl_phone": doc.mobile_no or ""}, update_modified=False)
 
 
 def backfill() -> None:

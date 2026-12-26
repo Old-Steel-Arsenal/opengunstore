@@ -99,3 +99,22 @@ class CustomerEmailPhone(FrappeTestCase):
 		frappe.db.set_value("Contact", doc.customer_primary_contact, "mobile_no", legacy)
 		frappe.db.set_value("Customer", doc.name, {"mobile_no": legacy, "ffl_phone": legacy})
 		_save(doc.name, customer_details="note")
+
+
+class ContactSaveLocks(FrappeTestCase):
+	def test_a_contact_that_is_nobodys_primary_locks_no_customer(self):
+		from frappe.database import get_db
+
+		contact = frappe.get_doc({"doctype": "Contact", "first_name": f"_Test Lock {frappe.generate_hash(length=6)}"})
+		contact.insert(ignore_permissions=True)
+		contact.add_email(_email(), is_primary=1)
+		contact.save(ignore_permissions=True)
+		conf = frappe.conf
+		other = get_db(socket=conf.db_socket, host=conf.db_host, port=conf.db_port, user=conf.db_user or conf.db_name,
+			password=conf.db_password, cur_db_name=conf.db_name)
+		self.addCleanup(other.close)
+		self.addCleanup(other.rollback)
+		committed = other.sql("select name from `tabCustomer` limit 1", pluck=True)
+		self.assertTrue(committed)
+		self.assertEqual(other.sql("select name from `tabCustomer` where name = %s for update nowait", committed, pluck=True),
+			committed)
