@@ -20,32 +20,18 @@ class DistributorHubApp {
 			<div class="dist-hub">
 				<style>
 					.dist-hub { max-width: 860px; margin: 0 auto; padding: 4px 16px 60px; }
-					.dist-hub .hub-card { background: var(--card-bg); border: 1px solid var(--border-color);
-						border-radius: 8px; padding: 14px 16px; margin-bottom: 12px; }
-					.dist-hub .hub-card.off { opacity: .62; }
-					.dist-hub .head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-					.dist-hub .prio { font-size: 11px; font-weight: 600; color: var(--text-muted);
-						border: 1px solid var(--border-color); border-radius: 10px; padding: 0 7px; }
-					.dist-hub .hname { font-size: 15px; font-weight: 600; }
-					.dist-hub .prov { font-size: 11px; font-weight: 600; text-transform: uppercase;
-						background: var(--bg-light-gray); border-radius: 4px; padding: 1px 6px; }
-					.dist-hub .prov.bad { color: var(--red-600, #c0392b); background: transparent;
-						border: 1px solid var(--red-300, #e8a49c); }
-					.dist-hub .supplier { font-size: 12px; color: var(--text-muted); }
-					.dist-hub .spacer { flex: 1; }
-					.dist-hub .move { display: inline-flex; gap: 2px; }
-					.dist-hub .move .btn { padding: 1px 7px; line-height: 1.4; }
-					.dist-hub .toggles { display: flex; gap: 14px; flex-wrap: wrap; margin: 10px 0 2px; }
-					.dist-hub .toggles label { display: inline-flex; align-items: center; gap: 5px;
-						font-size: 13px; margin: 0; cursor: pointer; }
-					.dist-hub .toggles label.ro { cursor: default; color: var(--text-muted); }
-					.dist-hub .meta { font-size: 12px; color: var(--text-muted); margin-top: 7px;
-						display: flex; gap: 16px; flex-wrap: wrap; }
-					.dist-hub .meta .warn { color: var(--red-600, #c0392b); }
-					.dist-hub .meta a { cursor: pointer; }
-					.dist-hub .attn { color: var(--red-600, #c0392b); font-weight: 600; }
-					.dist-hub .foot { display: flex; gap: 8px; margin-top: 11px; flex-wrap: wrap; }
-					.dist-hub .empty { text-align: center; color: var(--text-muted); padding: 46px 0 26px; }
+					.dist-hub .hub-card { border: 1px solid var(--border-color); border-radius: var(--border-radius-md);
+						padding: 16px; margin-bottom: 16px; }
+					.dist-hub .head, .dist-hub .foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+					.dist-hub h3 { margin: 0; font-size: 14px; font-weight: 600; }
+					.dist-hub .move { display: flex; gap: 4px; margin-left: auto; }
+					.dist-hub .toggles { display: flex; gap: 4px 24px; flex-wrap: wrap; margin: 12px 0; }
+					.dist-hub .toggles label { display: inline-flex; align-items: center; gap: 6px; margin: 0; }
+					.dist-hub .facts { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 4px 16px; margin: 0 0 16px; }
+					.dist-hub dt { font-weight: 400; color: var(--text-muted); }
+					.dist-hub dd { margin: 0; }
+					.dist-hub .warn { color: var(--orange-600); }
+					.dist-hub .bad { color: var(--red-600); }
 				</style>
 				<div class="cards"></div>
 			</div>`);
@@ -73,11 +59,10 @@ class DistributorHubApp {
 		}
 		const warning = (d.catalog_local || {}).warning;
 		if (warning) {
-			$('<div class="alert alert-warning" style="margin-bottom:12px"></div>')
-				.text(warning).appendTo($cards);
+			$('<p class="warn"></p>').text(warning).appendTo($cards);
 		}
 		if (!d.distributors.length) {
-			$cards.append(`<div class="empty">${__('No distributors configured yet.')}</div>`);
+			$cards.append(`<p class="text-muted">${__('No distributors.')}</p>`);
 		}
 		d.distributors.forEach((row, idx) => this.renderCard($cards, row, idx));
 
@@ -88,34 +73,30 @@ class DistributorHubApp {
 	renderCard($cards, row, idx) {
 		const esc = frappe.utils.escape_html;
 		const d = this.data;
-		const $card = $(`<div class="hub-card ${row.enabled ? '' : 'off'}"></div>`).appendTo($cards);
+		const $card = $('<div class="hub-card"></div>').appendTo($cards);
 
-		// ---- header: order, identity, provider, move/probe/jump buttons
+		// ---- header: place in the order, name, buttons to move it
 		const $head = $('<div class="head"></div>').appendTo($card);
-		$head.append(`<span class="prio">#${idx + 1}</span>`);
-		$head.append(`<span class="hname">${esc(row.distributor_name || row.name)}</span>`);
-		const provTag = row.provider_registered
-			? `<span class="prov">${esc(row.provider)}</span>`
-			: `<span class="prov bad">${esc(row.provider)} · ${__('not registered')}</span>`;
-		$head.append(provTag);
-		if (row.supplier) $head.append(`<span class="supplier">${esc(row.supplier)}</span>`);
-		$head.append('<span class="spacer"></span>');
+		$head.append(`<h3>${idx + 1}. ${esc(row.distributor_name || row.name)}</h3>`);
+		if (row.supplier) $head.append(`<span class="text-muted">${esc(row.supplier)}</span>`);
+		if (!row.provider_registered) {
+			$head.append(frappe.ui.badge.html({ label: __('{0} is not registered', [row.provider]), theme: 'red' }));
+		}
 		if (d.can_write && d.distributors.length > 1) {
-			const $move = $('<span class="move"></span>').appendTo($head);
-			$('<button class="btn btn-default btn-xs" title="Move up">↑</button>')
-				.prop('disabled', idx === 0)
-				.on('click', () => this.move(idx, -1)).appendTo($move);
-			$('<button class="btn btn-default btn-xs" title="Move down">↓</button>')
-				.prop('disabled', idx === d.distributors.length - 1)
-				.on('click', () => this.move(idx, +1)).appendTo($move);
+			const $move = $('<div class="move"></div>').appendTo($head);
+			[[-1, 'arrow-up', __('Move up'), 0], [1, 'arrow-down', __('Move down'), d.distributors.length - 1]]
+				.forEach(([step, icon, label, end]) => {
+					$(`<button class="btn btn-default btn-xs" title="${label}" aria-label="${label}">${frappe.utils.icon(icon, 'xs')}</button>`)
+						.prop('disabled', idx === end).on('click', () => this.move(idx, step)).appendTo($move);
+				});
 		}
 
 		// ---- routing flag toggles
 		const $tg = $('<div class="toggles"></div>').appendTo($card);
 		[['enabled', __('Enabled')], ['dropship_enabled', __('Drop-ship')],
-			['stocking_enabled', __('Stocking')], ['poll_enabled', __('Poll')]]
+			['stocking_enabled', __('Stocking')], ['poll_enabled', __('Order tracking')]]
 			.forEach(([flag, label]) => {
-				const $label = $(`<label class="${d.can_write ? '' : 'ro'}"></label>`).appendTo($tg);
+				const $label = $('<label></label>').appendTo($tg);
 				const $cb = $(`<input type="checkbox">`).prop('checked', !!row[flag])
 					.prop('disabled', !d.can_write).appendTo($label);
 				$label.append(document.createTextNode(label));
@@ -138,71 +119,41 @@ class DistributorHubApp {
 				});
 			});
 
-		// ---- read-only summary (Ordering / Ship to store): each item opens its tab
-		// on the provider's settings page — the URL hash picks the tab.
-		const $meta = $('<div class="meta"></div>').appendTo($card);
-		if ((row.summary || []).length) {
-			const $sum = $meta;
-			row.summary.forEach((item) => {
-				const text = `${esc(item.label)}: ${esc(item.value)}`;
-				if (!row.settings_doctype) {
-					$sum.append(`<span>${text}</span>`);
-					return;
-				}
-				$(`<a>${text}</a>`).on('click', () => {
-					frappe.route_hash = `#${item.tab}`;
-					frappe.set_route('Form', row.settings_doctype);
-				}).appendTo($sum);
-			});
+		// ---- what the page knows of it, one fact a row
+		const $facts = $('<dl class="facts"></dl>').appendTo($card);
+		const fact = (label, value) => $facts.append(`<dt>${esc(label)}</dt><dd>${value}</dd>`);
+		// Ordering / Ship to store open their tab (the hash) on the provider's settings page.
+		(row.summary || []).forEach((item) => fact(item.label, row.settings_doctype
+			? `<a href="/app/${frappe.router.slug(row.settings_doctype)}#${item.tab}">${esc(item.value)}</a>` : esc(item.value)));
+		const o = row.orders;
+		fact(__('Orders'), `<a href="/app/distributor-order?distributor=${encodeURIComponent(row.name)}">${[
+			o.draft && __('{0} draft', [o.draft]),
+			o.in_flight && __('{0} on order', [o.in_flight]),
+			o.attention && `<span class="warn">${ffl.count(o.attention, 'needs attention', 'need attention')}</span>`,
+		].filter(Boolean).join(', ') || __('None open')}</a>`);
+		if (row.poll_enabled) fact(__('Orders last checked'), this.when(row.last_poll_run_at));
+		if (row.markup_rules || row.default_markup_pct) {  // the drop-ship layer's columns
+			fact(__('Markup'), [ffl.count(row.markup_rules || 0, 'rule', 'rules'),
+				row.default_markup_pct && __('default {0}%', [row.default_markup_pct])].filter(Boolean).join(', '));
 		}
 
-		// ---- health
-		if (row.health.catalog_off) {
-			// A state, not a fault (the notice above says what to do).
-			$meta.append(`<span>${__('Catalog')}: ${__('off')}</span>`);
-		} else if (row.health.error) {
-			$meta.append(`<span class="warn">${esc(row.health.error)}</span>`);
-		} else {
-			$meta.append(`<span>${__('Quantity feed')}: ${this.when(row.health.feed_heartbeat)}</span>`);
-			$meta.append(`<span>${__('Catalog')}: ${this.when(row.health.catalog_heartbeat)}</span>`);
+		// ---- health. A catalog that is off is a state: the notice above says what to do.
+		if (row.health.error && row.provider_registered) {
+			fact(__('Catalog'), `<span class="bad">${esc(row.health.error)}</span>`);
+		} else if (!row.health.catalog_off && !row.health.error) {
+			fact(__('Quantity feed'), this.when(row.health.feed_heartbeat));
+			fact(__('Catalog'), this.when(row.health.catalog_heartbeat));
 		}
-		if (row.poll_enabled) {
-			$meta.append(`<span>${__('Last order poll')}: ${this.when(row.last_poll_run_at)}</span>`);
-		}
-
-		// ---- local catalog lane health
 		const cl = row.catalog_lanes;
 		if (cl) {
-			const $lanes = $('<div class="meta"></div>').appendTo($card);
-			$lanes.append(`<span>${__('Local catalog')}: ${__('{0} offers, {1} active', [cl.offers_total, cl.offers_active])}</span>`);
+			const n = (v) => format_number(v, null, 0);
+			fact(__('Local catalog'), __('{0} offers, {1} active', [n(cl.offers_total), n(cl.offers_active)]));
 			cl.lanes.forEach((ln) => {
 				const failed = ln.last_status === 'failed';
-				let text = `${esc(ln.lane)}: ${this.when(ln.last_success_at)}`;
-				if (ln.last_success_at) {
-					text += ` · ${__('{0} rows', [ln.rows])}`;
-				}
-				if (failed) {
-					text += ` · ${__('last run failed ({0})', [esc(ln.error_class)])}`;
-				}
-				$lanes.append(`<span${failed ? ' class="warn"' : ''}>${text}</span>`);
+				fact(__('Local {0}', [ln.lane]), `<span${failed ? ' class="bad"' : ''}>${[this.when(ln.last_success_at),
+					ln.last_success_at && __('{0} rows', [n(ln.rows)]),
+					failed && __('last run failed ({0})', [esc(ln.error_class)])].filter(Boolean).join(', ')}</span>`);
 			});
-		}
-
-		// ---- open-order + pricing summary
-		const o = row.orders;
-		const $line2 = $('<div class="meta"></div>').appendTo($card);
-		const orderBits = [
-			__('{0} draft', [o.draft]),
-			__('{0} in flight', [o.in_flight]),
-			o.attention ? `<span class="attn">${__('{0} need attention', [o.attention])}</span>`
-				: __('0 need attention'),
-		].join(' · ');
-		$(`<a>${orderBits}</a>`).on('click', () => {
-			frappe.set_route('List', 'Distributor Order', { distributor: row.name });
-		}).appendTo($line2);
-		if (row.markup_rules !== undefined) {  // the drop-ship layer's columns
-			$line2.append(`<span>${__('Markup rules')}: ${row.markup_rules}` +
-				(row.default_markup_pct ? ` · ${__('default')} ${row.default_markup_pct}%` : '') + `</span>`);
 		}
 
 		// ---- action buttons
@@ -234,7 +185,7 @@ class DistributorHubApp {
 	}
 
 	when(value) {
-		return value ? frappe.datetime.comment_when(value) : `<span>${__('never')}</span>`;
+		return value ? frappe.datetime.comment_when(value) : __('never');
 	}
 
 	move(idx, delta) {
@@ -256,11 +207,11 @@ class DistributorHubApp {
 			always: () => $btn.prop('disabled', false).text(__('Sync now')),
 			callback: (r) => {
 				const m = r.message || {};
-				const n = (m.enqueued || []).length + (m.deduplicated || []).length;
+				const feeds = ffl.count((m.enqueued || []).length + (m.deduplicated || []).length, 'catalog feed', 'catalog feeds');
 				frappe.show_alert({
 					message: m.worker_running === false
-						? __('{0} lanes queued, but the catalog worker is not running', [n])
-						: __('{0} lanes queued', [n]),
+						? __('{0} queued, but the catalog worker is not running.', [feeds])
+						: __('{0} queued.', [feeds]),
 					indicator: m.worker_running === false ? 'orange' : 'green',
 				});
 				this.refresh();
@@ -303,7 +254,7 @@ class DistributorHubApp {
 		const renderInfo = () => {
 			const p = providers.find((x) => x.code === dialog.get_value('provider'));
 			dialog.get_field('info').$wrapper.html(p && p.used_by.length
-				? `<div class="text-muted" style="font-size:12px">${__('Already used by')}: ${p.used_by.map(esc).join(', ')}</div>`
+				? `<p class="text-muted">${__('Already used by {0}', [p.used_by.map(esc).join(', ')])}</p>`
 				: '');
 		};
 		dialog.fields_dict.provider.df.onchange = renderInfo;
