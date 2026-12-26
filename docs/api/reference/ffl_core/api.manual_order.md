@@ -28,7 +28,7 @@ honours ignore_invoice for the order being edited.
 
 **Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.
 
-<sub>`apps/ffl_core/ffl_core/api/manual_order.py:4149`</sub>
+<sub>`apps/ffl_core/ffl_core/api/manual_order.py:4156`</sub>
 
 ## `cancel_order`
 
@@ -62,7 +62,7 @@ disposition are refused.
 
 **Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.
 
-<sub>`apps/ffl_core/ffl_core/api/manual_order.py:3333`</sub>
+<sub>`apps/ffl_core/ffl_core/api/manual_order.py:3340`</sub>
 
 ## `check_serials_available`
 
@@ -85,7 +85,7 @@ stock, so a gun may have sold in the meantime).
 
 **Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.
 
-<sub>`apps/ffl_core/ffl_core/api/manual_order.py:4012`</sub>
+<sub>`apps/ffl_core/ffl_core/api/manual_order.py:4019`</sub>
 
 ## `create_order`
 
@@ -105,11 +105,11 @@ failure anywhere rolls the whole order back.
 |---|---|---|---|---|
 | `payload` | — | yes | — | { buyer_type: "individual" \| "business", customer, destination_ffl?, mode_of_payment, payment_received: bool, paid_amount?, shipping_amount?, dispose_now: bool, items: [{item_code, qty, rate, serials: [...], storage_location?}] — storage_location: the in-store location a loose-stock line is taken from (an open location; the units leave it when the stock does, and nothing blocks if it holds less), recipient_name?, recipient_phone?, contact_email?, pickup_in_store?: bool — the customer collects here: no ship-to is stored; drop-ship lines and a destination FFL are refused, and a regulated firearm is allowed only as a ship-to-store line (it is handed over on a POS Invoice, with its 4473, once it arrives), ship_to?: {address_line1, address_line2, city, state, pincode}, notes?, pos_profile?, tax_exempt?, tax_certificate?, draft?, le_excise_exempt?, le_exempt_buyer?, le_exempt_certificate? — a peace officer's (or their agency's) sale: the excise tax comes off, sales tax stays; buyer and CDTFA-230-FET certificate required (compliance.le_excise_exempt), price_approval? — a manager's approval token for prices below list (price_approval.approve; needed while FFL Settings asks for one), crm_deal? — the CRM Deal this order came from: kept on the invoice, which writes back to it (crm.orders); one that no longer exists is dropped and the order goes on } — dict or JSON string. Agreements the buyer has not signed yet (FFL Settings › Used Item Agreement, an Item's required agreement) do not stop the order: each is emailed to the order's email (else the customer's) and Dispose waits for it; a dispose_now order is then held back on Pending Order (``ship_held_for_agreements``). A failed or impossible email never undoes the order — it is reported. |
 
-**Returns:** {ok, sales_order, sales_invoice, paid_amount, outstanding, disposed, ship_pushed, ship_error, email_to, agreements: [{template, serial_no, state: sent / link_open / failed, email, token_expires, error}], agreement_email_error, ship_held_for_agreements}.
+**Returns:** {ok, sales_order, sales_invoice, paid_amount, outstanding, disposed, complete, ship_pushed, ship_error, email_to, receipt_queued, agreements: [{template, serial_no, state: sent / link_open / failed, email, token_expires, error}], agreement_email_error, ship_held_for_agreements}. ``receipt_queued``: a receipt is on its way to email_to (an order that owes gets its receipt once it is paid off). ``complete``: paid, out of stock and no gun on it, so Pending Order never lists it.
 
 **Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.
 
-<sub>`apps/ffl_core/ffl_core/api/manual_order.py:260`</sub>
+<sub>`apps/ffl_core/ffl_core/api/manual_order.py:261`</sub>
 
 ## `delete_order_draft`
 
@@ -129,7 +129,7 @@ Also the consumed-draft cleanup create_order calls after success.
 
 **Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.
 
-<sub>`apps/ffl_core/ffl_core/api/manual_order.py:4128`</sub>
+<sub>`apps/ffl_core/ffl_core/api/manual_order.py:4135`</sub>
 
 ## `dispose_order`
 
@@ -158,7 +158,7 @@ sold copies then belong to this invoice.
 
 **Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.
 
-<sub>`apps/ffl_core/ffl_core/api/manual_order.py:1777`</sub>
+<sub>`apps/ffl_core/ffl_core/api/manual_order.py:1784`</sub>
 
 ## `find_serial_for_order`
 
@@ -184,7 +184,7 @@ dropdown uses, so both entry paths always quote identically.
 
 **Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.
 
-<sub>`apps/ffl_core/ffl_core/api/manual_order.py:3976`</sub>
+<sub>`apps/ffl_core/ffl_core/api/manual_order.py:3983`</sub>
 
 ## `fulfill_from_stock`
 
@@ -216,7 +216,7 @@ unit of the item, or for an accessory the shelf cannot cover.
 
 **Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.
 
-<sub>`apps/ffl_core/ffl_core/api/manual_order.py:2594`</sub>
+<sub>`apps/ffl_core/ffl_core/api/manual_order.py:2601`</sub>
 
 ## `get_customer_tax_status`
 
@@ -237,7 +237,7 @@ exemption.
 
 **Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.
 
-<sub>`apps/ffl_core/ffl_core/api/manual_order.py:5353`</sub>
+<sub>`apps/ffl_core/ffl_core/api/manual_order.py:5360`</sub>
 
 ## `get_order_draft`
 
@@ -255,7 +255,7 @@ Load one Create Order Draft for resume.
 
 **Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.
 
-<sub>`apps/ffl_core/ffl_core/api/manual_order.py:4109`</sub>
+<sub>`apps/ffl_core/ffl_core/api/manual_order.py:4116`</sub>
 
 ## `get_order_for_edit`
 
@@ -278,7 +278,7 @@ standing flag, so an edit can never silently re-toggle the exemption.
 
 **Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.
 
-<sub>`apps/ffl_core/ffl_core/api/manual_order.py:2826`</sub>
+<sub>`apps/ffl_core/ffl_core/api/manual_order.py:2833`</sub>
 
 ## `item_tax_rates`
 
@@ -306,7 +306,7 @@ server, no tax on or inside its shipping.
 
 **Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.
 
-<sub>`apps/ffl_core/ffl_core/api/manual_order.py:5302`</sub>
+<sub>`apps/ffl_core/ffl_core/api/manual_order.py:5309`</sub>
 
 ## `list_order_drafts`
 
@@ -320,7 +320,7 @@ Shared draft list, newest first — shown in the page's Drafts dialog.
 
 **Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.
 
-<sub>`apps/ffl_core/ffl_core/api/manual_order.py:4092`</sub>
+<sub>`apps/ffl_core/ffl_core/api/manual_order.py:4099`</sub>
 
 ## `list_pending_dispositions`
 
@@ -346,7 +346,7 @@ appears (already disposed) until its shipment is pushed.
 
 **Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.
 
-<sub>`apps/ffl_core/ffl_core/api/manual_order.py:1025`</sub>
+<sub>`apps/ffl_core/ffl_core/api/manual_order.py:1032`</sub>
 
 ## `mark_shipped_manually`
 
@@ -380,7 +380,7 @@ this path really moves the non-firearm goods.
 
 **Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.
 
-<sub>`apps/ffl_core/ffl_core/api/manual_order.py:2108`</sub>
+<sub>`apps/ffl_core/ffl_core/api/manual_order.py:2115`</sub>
 
 ## `order_agreements`
 
@@ -398,7 +398,7 @@ the Pending Order card's Agreements strip.
 
 **Returns:** {"email": where a link goes, "rows": [{template, serial_no, item_code, state (signed / expiring / expired / pending / missing), signed, token_expires, link_open, sent_by}]}.
 
-<sub>`apps/ffl_core/ffl_core/api/manual_order.py:1865`</sub>
+<sub>`apps/ffl_core/ffl_core/api/manual_order.py:1872`</sub>
 
 ## `order_line_costs`
 
@@ -424,7 +424,7 @@ without a serial, has no cost to show.
 
 **Returns:** One unit cost per line, in input order — a float, or None when it is not known (never 0).
 
-<sub>`apps/ffl_core/ffl_core/api/manual_order.py:4175`</sub>
+<sub>`apps/ffl_core/ffl_core/api/manual_order.py:4182`</sub>
 
 ## `pending_orders_digest`
 
@@ -445,7 +445,7 @@ elsewhere).
 
 **Permissions:** Inventory roles (the scheduler runs as Administrator, whom the gate exempts).
 
-<sub>`apps/ffl_core/ffl_core/api/manual_order.py:925`</sub>
+<sub>`apps/ffl_core/ffl_core/api/manual_order.py:932`</sub>
 
 ## `quick_create_individual`
 
@@ -465,7 +465,7 @@ The Contact carries the receipt email.
 
 **Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.
 
-<sub>`apps/ffl_core/ffl_core/api/manual_order.py:4301`</sub>
+<sub>`apps/ffl_core/ffl_core/api/manual_order.py:4308`</sub>
 
 ## `quote_config`
 
@@ -488,7 +488,7 @@ shipping address.
 
 **Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.
 
-<sub>`apps/ffl_core/ffl_core/api/manual_order.py:5261`</sub>
+<sub>`apps/ffl_core/ffl_core/api/manual_order.py:5268`</sub>
 
 ## `record_payment`
 
@@ -515,7 +515,7 @@ account, and returns the updated balance.
 
 **Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.
 
-<sub>`apps/ffl_core/ffl_core/api/manual_order.py:1584`</sub>
+<sub>`apps/ffl_core/ffl_core/api/manual_order.py:1591`</sub>
 
 ## `release_order_legs`
 
@@ -546,7 +546,7 @@ their own queue buttons.
 
 **Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.
 
-<sub>`apps/ffl_core/ffl_core/api/manual_order.py:1674`</sub>
+<sub>`apps/ffl_core/ffl_core/api/manual_order.py:1681`</sub>
 
 ## `rename_customer`
 
@@ -571,7 +571,7 @@ primary Contact is NOT renamed (out of scope).
 
 **Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.
 
-<sub>`apps/ffl_core/ffl_core/api/manual_order.py:4354`</sub>
+<sub>`apps/ffl_core/ffl_core/api/manual_order.py:4361`</sub>
 
 ## `resend_order_agreement`
 
@@ -590,7 +590,7 @@ Email a counter order's buyer a fresh signing link (the old one stops working).
 
 **Returns:** {"email", "token_expires"}.
 
-<sub>`apps/ffl_core/ffl_core/api/manual_order.py:1883`</sub>
+<sub>`apps/ffl_core/ffl_core/api/manual_order.py:1890`</sub>
 
 ## `resource_line`
 
@@ -617,7 +617,7 @@ and quotes the web reference.
 
 **Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.
 
-<sub>`apps/ffl_core/ffl_core/api/manual_order.py:2437`</sub>
+<sub>`apps/ffl_core/ffl_core/api/manual_order.py:2444`</sub>
 
 ## `save_cr_ffl`
 
@@ -647,7 +647,7 @@ all read it the way they read any other.
 
 **Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.
 
-<sub>`apps/ffl_core/ffl_core/api/manual_order.py:4250`</sub>
+<sub>`apps/ffl_core/ffl_core/api/manual_order.py:4257`</sub>
 
 ## `save_order_draft`
 
@@ -673,7 +673,7 @@ re-validated on resume.
 
 **Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.
 
-<sub>`apps/ffl_core/ffl_core/api/manual_order.py:4049`</sub>
+<sub>`apps/ffl_core/ffl_core/api/manual_order.py:4056`</sub>
 
 ## `set_customer_tax_exempt`
 
@@ -697,7 +697,7 @@ and reused.
 
 **Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.
 
-<sub>`apps/ffl_core/ffl_core/api/manual_order.py:5377`</sub>
+<sub>`apps/ffl_core/ffl_core/api/manual_order.py:5384`</sub>
 
 ## `update_order`
 
@@ -744,7 +744,7 @@ item to an order already placed buys just that item.
 
 **Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.
 
-<sub>`apps/ffl_core/ffl_core/api/manual_order.py:3521`</sub>
+<sub>`apps/ffl_core/ffl_core/api/manual_order.py:3528`</sub>
 
 ## `verify_ffl`
 
@@ -764,4 +764,4 @@ Delegates to the eZ Check integration (online verify + address).
 
 **Permissions:** Sales User / Sales Manager / Stock Manager / System Manager.
 
-<sub>`apps/ffl_core/ffl_core/api/manual_order.py:4229`</sub>
+<sub>`apps/ffl_core/ffl_core/api/manual_order.py:4236`</sub>
