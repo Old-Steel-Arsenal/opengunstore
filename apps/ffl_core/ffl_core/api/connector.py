@@ -97,9 +97,11 @@ def _redact(value):
 		return [_redact(v) for v in value]
 	if isinstance(value, str) and value[:1] in "{[":
 		try:
-			return json.dumps(_redact(json.loads(value)))
+			sent = json.loads(value)
 		except ValueError:
 			return _redact_text(value)
+		masked = _redact(sent)
+		return value if masked == sent else json.dumps(masked)
 	return value
 
 

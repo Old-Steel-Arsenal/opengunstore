@@ -119,3 +119,5 @@ ffl_core.patches.marketing_campaign_title
 ffl_core.patches.membership_registration_fee_to_fees
 # POS Invoice: the hidden copy of Sales Invoice's is_created_using_pos goes; ERPNext no longer needs it.
 ffl_core.patches.drop_pos_invoice_pos_flag
+# Connector Audit Log: ID numbers and birth dates in the arguments and errors of old rows are masked, as in new ones.
+ffl_core.patches.mask_connector_audit_log
