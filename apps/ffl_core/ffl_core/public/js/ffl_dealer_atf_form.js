@@ -128,7 +128,9 @@ async function verifyLive(frm, method, argName) {
 			const indicator = r.message.status === 'Verified' ? 'green'
 				: r.message.status === 'Expired' ? 'orange' : 'red';
 			frappe.show_alert({
-				message: __('FFL status: {0}', [r.message.status]),
+				message: r.message.error
+					? __('No answer from the ATF, so the license was not checked. Try again later.')
+					: __('FFL status: {0}', [r.message.status]),
 				indicator,
 			});
 			frm.reload_doc();

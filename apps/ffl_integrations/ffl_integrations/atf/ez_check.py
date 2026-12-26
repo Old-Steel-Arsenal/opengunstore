@@ -1,7 +1,7 @@
 """Pluggable ATF EZ Check provider with TTL-based caching to ATF FFL Record."""
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from typing import Protocol
 
@@ -10,6 +10,7 @@ from frappe.utils import getdate, now_datetime
 
 from ffl_core.compliance.ffl_number import is_cr_license
 from ffl_core.roles import COUNTER_ROLES, SYSTEM_ROLES
+from ffl_core.utils import commit
 
 
 class EZCheckUnavailable(RuntimeError):
@@ -36,6 +37,9 @@ class EZCheckResult:
 	zip: str | None = None
 	raw: dict | None = None
 	fetched_at: datetime = field(default_factory=now_datetime)
+	# Why the provider gave no answer. Set: the rest is only the library's copy,
+	# which proves nothing about the licence today.
+	outage: str | None = None
 
 
 class EZCheckProvider(Protocol):
@@ -60,7 +64,8 @@ def get_provider() -> EZCheckProvider:
 
 def verify(ffl_number: str, *, force_live: bool = False) -> EZCheckResult:
 	"""Cache-first lookup. force_live skips the cache hit check but still
-	caches the result. Falls back to the cached row when the provider fails."""
+	caches the result. Falls back to the cached row when the provider fails, with
+	the reason in ``outage``: a caller that stamps a verdict must read it."""
 	cache = _load_cache(ffl_number)
 	if not force_live and _is_fresh(cache):
 		return _result_from_cache(cache)
@@ -68,9 +73,9 @@ def verify(ffl_number: str, *, force_live: bool = False) -> EZCheckResult:
 	try:
 		provider = get_provider()
 		result = provider.verify(ffl_number)
-	except EZCheckUnavailable:
+	except EZCheckUnavailable as exc:
 		if cache:
-			return _result_from_cache(cache)
+			return replace(_result_from_cache(cache), outage=str(exc))
 		raise
 
 	if result.found:
@@ -98,7 +103,8 @@ def re_verify_all() -> dict:
 	Returns:
 	    {updated, not_found, failed, total, errors: ["<record>: <error>", ...]}.
 	    not_found counts rows EZ Check did not list (C&R records are left
-	    as entered; a dealer's expiry is voided).
+	    as entered; a dealer's expiry is voided); failed includes rows the
+	    provider gave no answer for.
 	"""
 	frappe.only_for(SYSTEM_ROLES)
 	codes = frappe.get_all("ATF FFL Record", pluck="name")
@@ -106,10 +112,13 @@ def re_verify_all() -> dict:
 	errors = []
 	for c in codes:
 		try:
-			found = verify(c, force_live=True).found
+			result = verify(c, force_live=True)
 			# Each row is its own live lookup; keep what is done if a later one fails.
-			frappe.db.commit()
-			if found:
+			commit()
+			if result.outage:
+				failed += 1
+				errors.append(f"{c}: {result.outage}")
+			elif result.found:
 				updated += 1
 			else:
 				not_found += 1
