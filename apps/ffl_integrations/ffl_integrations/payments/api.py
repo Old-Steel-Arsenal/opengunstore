@@ -2268,8 +2268,8 @@ def refund_pos_invoice(return_invoice_name: str, reason: str | None = None) -> d
         # over-refund). But then the rejection must say WHICH sibling and
         # that a manager can resolve it, or the operator dead-ends.
         locked = [p.name for p in prior if _is_refund_lock(p.card_refund_reference)]
-        hint = (_("These returns are locked and count as fully refunded: {0}. A manager must check them in "
-            "the {1} portal.").format(", ".join(locked), label) if locked else "")
+        hint = (_("These returns are locked and count as fully refunded: {0}. A manager looks in the {1} portal, "
+            "then uses Unlock Card Refund on them.").format(", ".join(locked), label) if locked else "")
         frappe.throw(_("{0} is more than the {1} left to refund on the card. Charged: {2}. Already "
             "refunded: {3}. {4}").format(_money(cc_amt), _money(remaining), _money(orig_cc), _money(prior_refunded), hint))
 
