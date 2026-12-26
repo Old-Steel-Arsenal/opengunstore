@@ -761,7 +761,7 @@ class Busy(Installed):
 		self.assertIn(APP, registry.reset_stale_jobs())
 		row = self.row()
 		self.assertEqual(row.job_state, "Failed")
-		self.assertIn(f"Backup: {self.entry()['backup']} — docs/self-hosting.md", row.job_message)
+		self.assertIn(f"Backup: {self.entry()['backup']} (see docs/self-hosting.md", row.job_message)
 		self.assertEqual(self.entry()["upgrade"]["state"], "failed", "recorded: rolled back before the id is uploaded again")
 		self.assertIsNone(sideload.pending_request())
 		self.assertFalse(sideload.last_done()["ok"])

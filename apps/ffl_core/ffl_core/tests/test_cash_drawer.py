@@ -1057,7 +1057,7 @@ class Cases:
 		self.assertEqual(frappe.db.get_value("Journal Entry", second["variance_je"], "ffl_cash_drawer_source"), second["close"])
 		with self.assertRaises(frappe.ValidationError) as ctx:
 			self._desk_cancel(first["cutoff_je"])
-		self.assertIn("only the latest count", str(ctx.exception))
+		self.assertIn("Only the latest counted day can be undone", str(ctx.exception))
 		frappe.db.set_value("Cash Drawer Close", first["close"], "status", "Undone", update_modified=False)
 		self._desk_cancel(first["cutoff_je"])  # a leftover of a count already taken back
 		self.assertEqual(frappe.db.get_value("Journal Entry", first["cutoff_je"], "docstatus"), 2)

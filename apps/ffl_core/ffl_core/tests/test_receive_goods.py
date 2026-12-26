@@ -573,7 +573,7 @@ class ReceiveGoodsCreate(ReceiveGoodsFixtures):
 				{"item_code": code, "qty": 1, "rate": 100, "serials": ["CONF-B"],
 					"is_antique": 1, **fa},
 			]))
-		self.assertIn("conflicting", str(ctx.exception).lower())
+		self.assertIn("marked antique on one line and not on another", str(ctx.exception).lower())
 
 	def test_per_sku_price_updates_existing_item_price(self):
 		"""Receiving a non-firearm with a Sell Price updates an EXISTING POS Item
@@ -797,7 +797,7 @@ class ReceiveGoodsCreate(ReceiveGoodsFixtures):
 	def test_individual_receive_requires_customer(self):
 		with self.assertRaises(frappe.ValidationError) as ctx:
 			create_receive(self._indiv_payload(self._testMethodName, seller_customer=""))
-		self.assertIn("ustomer", str(ctx.exception))
+		self.assertIn("Pick the seller", str(ctx.exception))
 
 
 class SellerPayment(ReceiveGoodsFixtures):

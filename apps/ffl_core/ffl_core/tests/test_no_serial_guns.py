@@ -192,7 +192,7 @@ class TradeInNoSerial(TradeInFixtures):
 
 	def test_refusals(self):
 		for over, message in (({"no_serial_confirmed": 0}, "Confirm the gun was made without"),
-				({"serial_no": "A1"}, "not both"), ({"no_serial": 0}, "Missing required"),
+				({"serial_no": "A1"}, "Do not do both"), ({"no_serial": 0}, "Missing required"),
 				({"no_serial": 0, "serial_no": "NSN"}, "tick No serial number"),
 				({"no_serial": 0, "serial_no": "NSN (POS 7777)"}, "tick No serial number")):
 			with self.subTest(over), self.assertRaisesRegex(frappe.ValidationError, message):

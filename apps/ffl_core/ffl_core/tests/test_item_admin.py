@@ -441,7 +441,7 @@ class ItemAdminAddStock(FrappeTestCase):
 		}).insert(ignore_permissions=True)
 		with self.assertRaises(frappe.ValidationError) as ctx:
 			set_stock("ADDSTOCK-SERIAL", 5, warehouse=self._ensure_warehouse())
-		self.assertIn("serial-tracked", str(ctx.exception).lower())
+		self.assertIn("has serial numbers", str(ctx.exception).lower())
 
 	def test_set_stock_negative_qty_throws(self):
 		frappe.get_doc({

@@ -231,7 +231,7 @@ class TestDirectOrderQueue(DirectOrderFixtures):
 		self._stock_acc(1, si.items[0].warehouse)
 		with self.assertRaises(frappe.ValidationError) as cm:
 			manual_order.mark_shipped_manually(si.name)
-		self.assertIn("outstanding", str(cm.exception).lower())
+		self.assertIn("is not paid in full", str(cm.exception).lower())
 
 	def test_desk_invoice_neither_queues_nor_marks(self):
 		"""A desk-made invoice (no SO, no POS Profile, no FFL) shares arm3's

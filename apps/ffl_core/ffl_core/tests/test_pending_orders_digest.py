@@ -52,7 +52,7 @@ class Digest(FrappeTestCase):
 			manual_order.pending_orders_digest()
 		message = mail.call_args.kwargs["message"]
 		self.assertEqual(message.count("<li>"), 2)
-		self.assertIn("<li>SI-1 · A · Unpaid · 2d</li>", message)
+		self.assertIn("<li>SI-1, A, 2 days: Unpaid</li>", message)
 		self.assertIn("Al &lt;b&gt;Bold&lt;/b&gt; &amp; Sons", message)
 		self.assertNotIn("<b>", message)
 

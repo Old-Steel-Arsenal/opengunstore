@@ -138,7 +138,7 @@ class AutoUpdate(Installed):
 		self.assertEqual(auto_update.record(APP)["state"], "done")
 		[(doctype, name, subject, roles)] = self.done
 		self.assertEqual((doctype, name, roles), (DOCTYPE, APP, ("System Manager",)))
-		self.assertEqual(subject, "Auto-update: Ext Uptest was updated 0.1.0 → 0.2.0. No new permissions.")
+		self.assertEqual(subject, "Auto-update: Ext Uptest was updated from 0.1.0 to 0.2.0. No new permissions.")
 		self.assertEqual(auto_update.settle(), [], "told once")
 
 	def test_new_permissions_are_accepted_and_listed_high_risk_marked(self):
@@ -198,7 +198,7 @@ class AutoUpdate(Installed):
 		[(args, kw)] = self.failed
 		self.assertEqual(args[:2], (DOCTYPE, APP))
 		self.assertTrue(kw["dedupe_on_title"])
-		self.assertIn("Auto-update: Ext Uptest could not be updated 0.1.0 → 0.2.0", kw["message"])
+		self.assertIn("Auto-update: Ext Uptest could not be updated from 0.1.0 to 0.2.0", kw["message"])
 		self.assertIn("It will not try 0.2.0 again", kw["message"])
 
 		started, enqueue = self.tick(src)                                 # next hour: the same version is left alone
@@ -220,7 +220,7 @@ class AutoUpdate(Installed):
 		self.assertEqual(rec["state"], "failed")
 		self.assertIn("migrate broke", rec["message"])
 		[(_args, kw)] = self.failed
-		self.assertIn("could not be updated 0.1.0 → 0.2.0", kw["message"])
+		self.assertIn("could not be updated from 0.1.0 to 0.2.0", kw["message"])
 		self.assertIn("No new permissions.", kw["message"])
 
 	def test_a_stage_refused_before_it_claimed_the_row_reports_the_refusal(self):

@@ -499,7 +499,7 @@ class TestJobsWithEverythingOff(_Case):
 		zero.assert_called_once_with("RSR", aged=True)    # the house's own zero-stock policy
 		notify.assert_called_once()
 		self.assertIn("no distributor catalog", notify.call_args[0][1])
-		self.assertIn("ON", notify.call_args[0][1])
+		self.assertIn("set to drop-ship", notify.call_args[0][1])
 		self.assertEqual(notify.call_args[1]["dedup_key"], "dist_feed_stale_RSR")
 
 	def test_an_unreadable_setting_skips_the_tick_and_cleans_nothing(self):
