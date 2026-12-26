@@ -2750,8 +2750,10 @@ def block_partial_submit(doc, method=None):
         # fallback applies only when money WAS captured with no card tender
         # row (backend-initiated charges, r1 F11).
         expected = flt(_card_total(doc), 2)
+        # Other tenders that already cover the total mean the customer paid twice: nothing was due on the card.
         if live > 0 and expected <= 0:
-            expected = flt(_card_target(doc), 2)
+            target = flt(_card_target(doc), 2)
+            expected = target if flt(sum(flt(p.amount) for p in doc.payments), 2) < target else 0.0
         if flt(live, 2) != expected:
             frappe.throw(_("The card amount actually charged ({0}) ≠ the card amount due ({1}) "
                 "— the order was changed after the charge, or some money went through outside "

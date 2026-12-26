@@ -1196,6 +1196,21 @@ class MultiCardR1Closures(FrappeTestCase):
         with self.assertRaises(frappe.ValidationError):
             block_partial_submit(doc)
 
+    @patch("ffl_integrations.payments.api._integration_ready", return_value=True)
+    @patch("ffl_integrations.payroc.adapter.PayrocClient")
+    @patch("ffl_integrations.payments.api._check_perm")
+    def test_submit_guard_refuses_a_captured_card_paid_again_in_cash(self, _p, cc, _r):
+        """The card went through after all and the whole total is then tendered in cash: the
+        customer paid twice. A captured card with no tender row at all still passes."""
+        inv = _pos_draft_invoice(rate=100)
+        self._charge_and_settle(cc, inv, ask=100, ref="REF-A")
+        doc = frappe.get_doc("POS Invoice", inv)
+        doc.payments[0].amount = 0
+        block_partial_submit(doc)   # no throw
+        doc.append("payments", {"mode_of_payment": "Cash", "amount": 100})
+        with self.assertRaises(frappe.ValidationError):
+            block_partial_submit(doc)
+
     def test_manual_settlement_requires_manager(self):
         """The override is a MANAGER path — the guard must invoke the
         role check, not trust the checkbox."""
