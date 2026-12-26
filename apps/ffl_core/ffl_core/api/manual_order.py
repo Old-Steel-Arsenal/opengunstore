@@ -2428,9 +2428,9 @@ def trouble_legs(dropship_legs: list) -> list[dict]:
 		if d.status in ("Cancelled", "Draft", "Queued"):
 			continue
 		lines = frappe.get_all("Distributor Order Line", filters={"parent": d.name},
-			fields=["sku", "wish_qty", "invoiced_qty", "line_status", "substituted_qty"])
+			fields=["sku", "wish_qty", "invoiced_qty", "received_qty", "line_status", "substituted_qty"])
 		killed = [l.sku for l in lines if l.line_status == "Killed"
-			and int(l.wish_qty or 0) > int(l.substituted_qty or 0)]
+			and int(l.wish_qty or 0) > int(l.received_qty or 0) + int(l.substituted_qty or 0)]
 		short = [l.sku for l in lines if l.line_status in ("Shipped", "Received")
 			and int(l.invoiced_qty or 0) < int(l.wish_qty or 0) - int(l.substituted_qty or 0)]
 		head = frappe.db.get_value("Distributor Order", d.name,

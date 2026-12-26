@@ -285,6 +285,28 @@ class TroubleAndResource(CounterToStoreFixtures):
 		self.assertEqual([int(l.wish_qty) for l in new.lines], [1])
 		self.assertEqual(manual_order._unreceived_to_store_orders(si_name), [new.name])
 
+	def test_a_killed_line_that_partly_arrived_is_settled_from_the_shelf(self):
+		from ffl_core.api.receive_goods import create_receive
+		from ffl_core.warehouses import default_stock_warehouse
+		from ffl_integrations.distributor import receive_bridge as rb
+
+		ship_to = {"address_line1": "5 Elm St", "city": "Springfield", "state": "TX", "pincode": "75024"}
+		si_name = self._counter([self._line(ACC, qty=2, rate=40)], ship_to=ship_to)["sales_invoice"]
+		row = frappe.get_doc("Sales Invoice", si_name).items[0].name
+		old = self._killed(si_name, ack_qty=2, invoiced_qty=1)
+		rb.receive_lines(old.name, [{"line_name": old.lines[0].name, "qty": 1}])
+		self.assertEqual([t["kind"] for t in self._queue_row(si_name)["legs"]["trouble"]], ["killed"],
+			"one unit is still missing")
+		create_receive({
+			"supplier": SUPPLIER, "source": "RSR", "acquisition_type": "Purchase",
+			"warehouse": default_stock_warehouse(self.company),
+			"items": [{"item_code": ACC, "qty": 2, "rate": 20, "serials": []}],   # that one, and one for the shelf
+		})
+		self.assertEqual(manual_order.fulfill_from_stock(si_name, row)["substituted_qty"], 1)
+		q = self._queue_row(si_name)
+		self.assertEqual(q["legs"]["trouble"], [])
+		self.assertTrue(q["can_mark_shipped"])
+
 	def test_stale_hold_shows_as_trouble_after_the_house_limit(self):
 		from frappe.utils import add_to_date, now_datetime
 		out = self._counter([self._line(GUN)], ffl=DEST_FFL)
