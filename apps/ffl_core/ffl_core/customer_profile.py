@@ -355,8 +355,9 @@ def merge_customer(source: str, target: str) -> dict:
 	the target and deletes the source; open sales documents get the target's
 	display name. Refused for the Woo web-store aggregate and the walk-in customer,
 	when both are FFL dealers with different licence numbers, when only the source
-	is a dealer, when either is a register's default customer, or when the merge
-	would nest one family inside another.
+	is a dealer, when either is a register's default customer, when the merge
+	would nest one family inside another, or when both are on a live membership
+	of the same plan (:func:`refuse_membership_clash`).
 
 	Args:
 	    source: Customer to merge away (deleted).
@@ -458,6 +459,28 @@ def _refuse_merge(src, tgt) -> None:
 	if tgt.get("primary_customer") and has_family_members(src.name):
 		frappe.throw(_("{0} has family members and {1} belongs to another family: families "
 			"are one level deep.").format(s, t), title=_("One family level"))
+	refuse_membership_clash(src, old=src.name, new=tgt.name, merge=True)
+
+
+def refuse_membership_clash(doc, method=None, old: str | None = None, new: str | None = None, merge: bool = False) -> None:
+	"""Customer before_rename (Desk's own Rename can merge too) and :func:`_refuse_merge`: a person is on
+	one live membership of a plan, as holder or member. With two, neither can be saved or renewed."""
+	if not merge:
+		return
+	from ffl_core.membership import DOCTYPE, LIVE, memberships_of
+
+	def plans(customer):
+		names = memberships_of(customer, LIVE)
+		return dict(frappe.get_all(DOCTYPE, filters={"name": ("in", names)}, fields=["plan", "name"], as_list=True)) if names else {}
+
+	first, second = plans(old), plans(new)
+	for plan in first.keys() & second.keys():
+		if first[plan] == second[plan]:
+			frappe.throw(_("{0} and {1} are both on {2} membership {3}. Remove one of them from its members, then merge.").format(
+				escape_html(old), escape_html(new), escape_html(plan), first[plan]), title=_("Already a member"))
+		frappe.throw(_("{0} and {1} each have a {2} membership: {3} and {4}. End one, or remove the person from its "
+			"members, then merge.").format(
+			escape_html(old), escape_html(new), escape_html(plan), first[plan], second[plan]), title=_("Already a member"))
 
 
 def _row_values(row) -> dict:

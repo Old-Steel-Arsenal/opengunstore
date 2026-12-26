@@ -309,6 +309,8 @@ doc_events = {
 		# Its customer memory loses the key (ffl_core.crm.memory).
 		"on_trash": ["ffl_core.customer_profile.refuse_delete_with_family", "ffl_core.marketing.customers.customer_trashed",
 			"ffl_core.crm.memory.customer_trashed"],
+		# No merge of two customers on live memberships of one plan (Desk's Rename merges too).
+		"before_rename": "ffl_core.customer_profile.refuse_membership_clash",
 		# A merge or rename: marketing contacts are linked again (marketing/customers.py); a merge leaves one
 		# customer memory (ffl_core.crm.memory). The customer's deals follow the new name (ffl_core.crm.customer).
 		"after_rename": ["ffl_core.marketing.customers.customer_renamed", "ffl_core.crm.memory.customer_renamed",

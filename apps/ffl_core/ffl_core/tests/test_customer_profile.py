@@ -104,6 +104,7 @@ class ProfileSetup(FrappeTestCase):
 		self.assertIn("ffl_core.customer_profile.validate_customer", events["validate"])
 		self.assertIn("ffl_core.customer_profile.privatize_id_attachments", events["on_update"])
 		self.assertIn("ffl_core.customer_profile.refuse_delete_with_family", events["on_trash"])
+		self.assertEqual(events["before_rename"], "ffl_core.customer_profile.refuse_membership_clash")
 
 	def test_an_existing_customer_without_a_status_becomes_active_and_nothing_else_moves(self):
 		doc = _customer()
