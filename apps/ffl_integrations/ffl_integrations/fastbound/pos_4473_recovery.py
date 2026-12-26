@@ -21,6 +21,7 @@ from __future__ import annotations
 import frappe
 from frappe import _
 
+from ffl_core.api.pending_4473 import stamp_4473_start
 from ffl_core.compliance.firearm import (
 	FORM_4473_REQUIRED,
 	covered_serials_for_invoice,
@@ -453,6 +454,7 @@ def manager_redo_4473(invoice_name: str, reason: str) -> dict:
 		"fastbound_4473_pdf_url": "",
 		"fastbound_url": "",
 	}, update_modified=False)
+	stamp_4473_start(invoice_name, None)
 	frappe.db.set_value("Form 4473 Log",
 		{"source": "Paper / override", "pos_invoice": invoice_name},
 		"nics_status", "Cancelled")

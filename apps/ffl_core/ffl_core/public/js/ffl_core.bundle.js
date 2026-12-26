@@ -5159,6 +5159,7 @@ frappe.provide('frappe.ui.form');
 				if (!m.ok) return;
 				frm.doc.form_4473_status = 'Pending';
 				frm.doc.nics_status = 'N/A';
+				frm.doc.ffl_4473_started_at = null;   // or the next save writes the old start back
 				refresh4473ButtonStyle();
 				frappe.show_alert({
 					message: __('4473 re-opened ({0} disposition(s) cancelled). Start a new 4473 when ready.', [m.n_cancelled]),

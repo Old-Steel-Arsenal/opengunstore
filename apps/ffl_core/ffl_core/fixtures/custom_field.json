@@ -5130,6 +5130,22 @@
  {
   "doctype": "Custom Field",
   "dt": "POS Invoice",
+  "fieldname": "ffl_4473_started_at",
+  "fieldtype": "Datetime",
+  "label": "4473 Started",
+  "insert_after": "custom_nics_cleared_notified",
+  "read_only": 1,
+  "no_copy": 1,
+  "print_hide": 1,
+  "hidden": 1,
+  "module": "FFL Core",
+  "name": "POS Invoice-ffl_4473_started_at",
+  "is_system_generated": 0,
+  "modified": "2026-12-26 12:00:00"
+ },
+ {
+  "doctype": "Custom Field",
+  "dt": "POS Invoice",
   "fieldname": "is_ffl_transfer",
   "fieldtype": "Check",
   "label": "FFL Transfer (4473)",
