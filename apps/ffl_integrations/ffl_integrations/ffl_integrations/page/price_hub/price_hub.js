@@ -171,7 +171,13 @@ class PriceHubApp {
 	// the only one, else the first.
 	search(open) {
 		const q = (this.$box.val() || '').trim();
-		if (this._catalogNotice()) return;
+		if (this._catalogNotice()) {
+			// The browser's copy may be old: someone can have set the catalog up since the desk was loaded.
+			ffl.capabilities.refresh().then(() => {
+				if (!ffl.capabilities.isOff('catalog')) this.search(open);
+			});
+			return;
+		}
 		const seq = this._searchSeq = (this._searchSeq || 0) + 1;
 		// Kept until a search comes back: the keystrokes before Enter leave a debounced
 		// search behind, and it is that one's answer which arrives.
