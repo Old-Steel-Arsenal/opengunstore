@@ -358,8 +358,9 @@ class CreateOrderApp {
 
 		this._buildFields();
 		this.fields.shipping.$input.attr('aria-label', __('Shipping'));   // its label is beside the control
-		// make_control does not apply df.default to a fresh Check — set it.
+		// make_control does not apply df.default: set it.
 		this.fields.charge_terminal.set_value(1);
+		this.fields.mode.set_value('Cash');
 		this._syncPaymentFields();
 		this._wireSegments();
 		this._wireKeyboard();
@@ -1426,9 +1427,9 @@ class CreateOrderApp {
 		// Same table _collectPayload serializes from — one field map.
 		for (const f of CreateOrderApp.DRAFT_SCALARS) {
 			if (f.field === 'amount') continue; // below, with the edited-flag
-			const v = p[f.key];
+			const v = f.dflt ? (p[f.key] || f.dflt) : p[f.key];
 			this.fields[f.field].set_value(
-				f.type === 'check' ? (v ? 1 : 0) : (v ?? f.dflt ?? ''));
+				f.type === 'check' ? (v ? 1 : 0) : (v ?? ''));
 		}
 		for (const [key, field] of CreateOrderApp.SHIP_TO_FIELDS) {
 			this.fields[field].set_value((p.ship_to || {})[key] || '');

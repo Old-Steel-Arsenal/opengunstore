@@ -52,6 +52,25 @@ test('an order under way is booked once, whatever answers meanwhile', async () =
 	assert.strictEqual(p.ready(), true, 'the next order can be sent');
 });
 
+test('a new order is paid in cash until the clerk picks another method, an old draft without one too', async () => {
+	const p = await open();
+	assert.strictEqual(p.app.fields.mode.get_value(), 'Cash');
+	p.app._addLine(line('ACC'));
+	await p.set('customer', 'ALICE');
+	p.submit();
+	await tick();
+	const call = p.desk.take(CREATE);
+	assert.strictEqual(JSON.parse(call.args.payload).mode_of_payment, 'Cash');
+	await call.reply(booked);
+
+	for (const [saved, shown] of [['', 'Cash'], ['Zelle', 'Zelle']]) {
+		p.app._loadDraft('DRAFT-1');
+		await p.desk.take(/get_order_draft$/).reply({ payload: { buyer_type: 'individual', customer: 'ALICE', items: [],
+			payment_received: 1, pay_later: 0, mode_of_payment: saved } });
+		assert.strictEqual(p.app.fields.mode.get_value(), shown);
+	}
+});
+
 test('the card on the terminal keeps the order from being sent again', async () => {
 	let approve;
 	const p = await open({ ffl: { chargeSalesInvoice: () => new Promise((resolve) => { approve = resolve; }) } });
