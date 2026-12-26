@@ -178,8 +178,10 @@ class TestWebRevenueBackstop(FrappeTestCase):
 			return f"SI-CANCELLED-{filters['woo_online_order']}" \
 				if filters["woo_online_order"] in cancelled else None
 
-		# The refund-breakdown sweep has its own tests (test_refunds).
+		# The refund-breakdown sweep has its own tests (test_refunds), the closing one too
+		# (test_web_fulfillment).
 		with patch.object(order_audit, "_sweep_pending_refund_breakdowns", return_value=([], [])), \
+			 patch.object(order_audit, "_close_completed_orders", return_value=[]), \
 			 patch.object(order_audit, "_transferred_without_invoice", return_value=list(unbooked)), \
 			 patch.object(order_audit, "_invoiced_without_delivery", return_value=list(undelivered)), \
 			 patch("ffl_woo_sync.woocommerce.revenue.book_web_order_completion",

@@ -15,8 +15,9 @@ from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_days, nowdate
 
 from ffl_core.tests.narrow_stubs import answer_only, doctype_is
-from ffl_core.tests.test_preorder_handover import _gun_in, _serial
+from ffl_core.tests.test_preorder_handover import _gun_in, _serial, _units_in
 from ffl_woo_sync.tests.test_preorder_web import _Web
+from ffl_woo_sync.woocommerce import revenue
 
 
 def _srow(item_code="GLOCK-19", confirmed_serial="", woo_line_id="7", unit_index=0):
@@ -669,3 +670,142 @@ class OneGunPerUnit(_ShelfOrder):
 			self._dispose(order)
 		self.assertEqual(self._dispositions(order), [])
 		self.assertEqual(self._row(order).order_status, "Pending Fulfillment")
+
+
+class RefundedGunsStay(_ShelfOrder):
+	"""A gun the buyer was refunded for on WooCommerce before it shipped stays in the store: off the
+	card, off the bound book, off the invoice, and back on sale."""
+
+	def _refund(self, body: dict, refund_id: int, total: float, *, line: int | None = None, qty: int = 1,
+			read: bool = True) -> str:
+		"""order.updated with a refund on it, then the job that reads its breakdown."""
+		lines = [] if line is None else [{"quantity": -qty, "total": f"-{total}", "total_tax": "0",
+			"meta_data": [{"key": "_refunded_item_id", "value": str(100 + line)}]}]
+		listed = self.client.list_order_refunds.return_value
+		listed = listed if isinstance(listed, list) else []
+		self.client.list_order_refunds.return_value = [*listed, {"id": refund_id, "line_items": lines}]
+		body.setdefault("refunds", []).append({"id": refund_id, "total": f"-{total}"})
+		order = self._send(body)
+		if read:
+			from ffl_woo_sync.woocommerce import refunds
+
+			with patch("frappe.enqueue"):
+				refunds._reconcile(order)
+		return order
+
+	def _two_guns(self):
+		one, two = self._guns(2)
+		body = self._body([(self.web_gun, 1, 500, 0), (self.web_gun, 1, 700, 0)])
+		self._typed(self._typed(body, [one], 0), [two], 1)
+		self._send(body)
+		return one, two, body
+
+	def test_a_refunded_gun_is_not_disposed_and_goes_back_on_sale(self):
+		one, two, body = self._two_guns()
+		order = self._refund(body, 71, 700, line=1)
+		card = self._card(order)
+		self.assertEqual(([s["serial"] for s in card["pending_serials"]], card["awaiting_serial"]), ([one], False))
+		self.assertIn("700.00", card["note"])
+		self.assertIn(two, card["note"])
+		out = self._dispose(order)
+		self.assertEqual(self._dispositions(order), [one])
+		self.assertEqual(frappe.db.get_value("Serial No", two, ["status", "woo_reserved", "woo_order"]),
+			("Active", 0, ""))
+		self.assertEqual(out["invoice_status"], "created", out)
+		invoice = frappe.get_doc("Sales Invoice", out["sales_invoice"])
+		self.assertEqual([(r.serial_no, r.rate) for r in invoice.items], [(one, 500)])
+		self.assertEqual((invoice.grand_total, invoice.outstanding_amount), (500, 0))
+
+	def test_a_refunded_unit_without_a_serial_does_not_hold_up_the_rest(self):
+		(one,) = self._guns(1)
+		body = self._body([(self.web_gun, 1, 500, 0), (self.web_gun, 1, 700, 0)])
+		self._send(self._typed(body, [one], 0))
+		order = self._refund(body, 72, 700, line=1)
+		self.assertFalse(self._card(order)["awaiting_serial"])
+		self._dispose(order)
+		self.assertEqual(self._dispositions(order), [one])
+
+	def test_part_of_a_line_waits_for_a_person_to_say_which_gun_stays(self):
+		from ffl_woo_sync.woocommerce.unit_assign import assign_web_unit_serial
+
+		one, two = self._guns(2)
+		body = self._body([(self.web_gun, 2, 2000, 0)])
+		self._send(self._typed(body, [one, two]))
+		order = self._refund(body, 73, 1000, line=0)
+		self.assertIn("Unassign the gun that stays", self._card(order)["note"])
+		with self.assertRaisesRegex(frappe.ValidationError, "Unassign the gun that stays"):
+			self._dispose(order)
+		self.assertEqual(self._dispositions(order), [])
+		with patch("frappe.enqueue"):
+			assign_web_unit_serial(order, "100:0", "")
+		self.assertEqual([u["serial"] for u in self._card(order)["assign_units"]], [two])
+		out = self._dispose(order)
+		self.assertEqual(self._dispositions(order), [two])
+		self.assertEqual(frappe.db.get_value("Sales Invoice", out["sales_invoice"], ["docstatus", "grand_total"]),
+			(1, 1000))
+		self.assertEqual(frappe.db.get_value("Serial No", one, ["status", "woo_reserved"]), ("Active", 0))
+
+	def test_money_back_with_no_item_named_asks_a_person_first(self):
+		one, two, body = self._two_guns()
+		order = self._refund(body, 74, 20)
+		self.assertTrue(self._card(order)["refund_unmatched"])
+		with self.assertRaisesRegex(frappe.ValidationError, "does not say which item"):
+			self._dispose(order)
+		out = self._dispose(order, refund_checked=1)
+		self.assertEqual(self._dispositions(order), sorted([one, two]))
+		self.assertEqual(frappe.db.get_value("Sales Invoice", out["sales_invoice"], "grand_total"), 1180)
+
+	def test_a_gun_s_whole_price_back_with_no_quantity_asks_a_person_first(self):
+		_one, _two, body = self._two_guns()
+		order = self._refund(body, 75, 700, line=1, qty=0)
+		with self.assertRaisesRegex(frappe.ValidationError, "does not say which item"):
+			self._dispose(order)
+
+	def test_a_refund_not_read_yet_is_read_before_anything_is_booked(self):
+		one, _two, body = self._two_guns()
+		order = self._refund(body, 76, 700, line=1, read=False)
+		self._dispose(order)
+		self.assertEqual(self._dispositions(order), [one])
+
+	def test_an_order_left_with_loose_goods_only_closes_like_any_other(self):
+		(gun,) = self._guns(1)
+		with patch("frappe.enqueue"):
+			_units_in(self.acc, 5)
+		body = self._body([(self.web_gun, 1, 500, 0), (self.acc, 1, 60, 0)])
+		self._send(self._typed(body, [gun]))
+		order = self._refund(body, 77, 500, line=0)
+		self.assertNotIn(order, [r["woo_online_order"] for r in self._queue()])
+		with self.assertRaisesRegex(frappe.ValidationError, "nothing to dispose"):
+			self._dispose(order)
+		self._send({**body, "status": "completed"})
+		self._closed_with_the_goods_only(order, gun)
+
+	def test_a_gun_refunded_after_the_order_completed_lets_it_close(self):
+		"""No further webhook comes: the 2-hourly sweep closes it."""
+		from ffl_woo_sync.woocommerce import order_audit
+
+		(gun,) = self._guns(1)
+		with patch("frappe.enqueue"):
+			_units_in(self.acc, 5)
+		body = self._body([(self.web_gun, 1, 500, 0), (self.acc, 1, 60, 0)])
+		self._send(self._typed(body, [gun]))
+		order = self._refund({**body, "status": "completed"}, 78, 500, line=0)
+		self.assertEqual(self._row(order).order_status, "Pending Fulfillment")
+		with patch("frappe.enqueue") as queued:
+			self.assertIn(order, order_audit._close_completed_orders())
+		self.assertIn(revenue.REVENUE_COMPLETION_JOB, [c.args[0] for c in queued.call_args_list if c.args])
+		self._closed_with_the_goods_only(order, gun)
+
+	def _queue(self) -> list[dict]:
+		from ffl_woo_sync.woocommerce.fulfillment import list_pending_web_orders
+
+		return list_pending_web_orders()
+
+	def _closed_with_the_goods_only(self, order: str, gun: str) -> None:
+		self.assertEqual(self._row(order).order_status, "Transferred")
+		self.assertEqual(frappe.db.get_value("Serial No", gun, ["status", "woo_reserved"]), ("Active", 0))
+		with patch("frappe.enqueue"):
+			out = revenue.create_sales_invoice_for_web_order(order)
+		invoice = frappe.get_doc("Sales Invoice", out["sales_invoice"])
+		self.assertEqual((out["status"], [r.item_code for r in invoice.items], invoice.grand_total),
+			("created", [self.acc], 60))

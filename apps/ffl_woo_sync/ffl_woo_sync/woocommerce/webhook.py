@@ -2099,6 +2099,22 @@ def _named_by_sibling_row(order_doc, this_row, serial: str) -> bool:
 	return False
 
 
+def _free_unit(order_doc, serial_row) -> list[str]:
+	"""Let go of the gun a unit names or holds: back on sale when it is this order's and no
+	other unit names it. Blanks the row (the caller saves it) and returns the guns."""
+	guns = []
+	for field in ("confirmed_serial", "stock_hold_serial"):
+		gun = (serial_row.get(field) or "").strip()
+		if not gun:
+			continue
+		if (frappe.db.get_value("Serial No", gun, "woo_order") == order_doc.name
+				and not _named_by_sibling_row(order_doc, serial_row, gun)):
+			_release_serial(gun, site=order_doc.site or "retail")
+		serial_row.set(field, "")
+		guns.append(gun)
+	return guns
+
+
 # What happens on WooCommerce's side after a refusal there. A refusal of a pick
 # on the POS card changes nothing and is re-applied by nothing, so the card
 # drops these (unit_assign._for_the_card).
@@ -2631,13 +2647,20 @@ def _auto_clear_non_firearm_if_completed(order_doc) -> bool:
 	# A pre-order whose goods are not all here has not shipped, whatever Woo says.
 	if not preorder.ready(order_doc):
 		return False
+	# A gun refunded before it shipped stays in the store and owes nothing.
+	from ffl_woo_sync.woocommerce.refunds import has_unread_refund, refunded_units, release_units
+
+	refunded, undecided = refunded_units(order_doc)
+	if undecided or (order_doc.serials and has_unread_refund(order_doc)):
+		return False
+	units = [sr for sr in (order_doc.serials or []) if sr not in refunded]
 	# Antique units are the one kind of serial row that owes no bound-book exit: a
 	# pre-1899 receiver is not a GCA firearm, so there is no disposition to book and
 	# no FFL to ship to. Every other row — local, to_store, drop-ship — still has to
 	# leave through its own path, so a SINGLE non-antique row keeps the order out of
 	# auto-clear exactly as before this test learned about antiques (an empty
 	# `serials` table still falls straight through, unchanged).
-	if any(not is_antique_item(sr.item_code) for sr in (order_doc.serials or [])):
+	if any(not is_antique_item(sr.item_code) for sr in units):
 		return False
 	# …and a LOCALLY HELD antique that never got a serial owes one before it may
 	# leave. Its stock-out (`antique._issue_antique_units`) skips a row that names
@@ -2662,7 +2685,7 @@ def _auto_clear_non_firearm_if_completed(order_doc) -> bool:
 	if any(
 		(sr.get("fulfillment") or LANE_LOCAL) in _LOCALLY_DISPOSED_LANES
 		and not (sr.get("confirmed_serial") or "").strip()
-		for sr in (order_doc.serials or [])
+		for sr in units
 	):
 		return False
 	# #3 — a drop-ship order is "completed" on WooCommerce the moment the shopper
@@ -2673,6 +2696,7 @@ def _auto_clear_non_firearm_if_completed(order_doc) -> bool:
 	# hold it up.
 	if (order_doc.get("dropship_status") or "").strip() in _UNSETTLED_DROPSHIP_STATUSES:
 		return False
+	release_units(order_doc, refunded)
 	order_doc.order_status = "Transferred"
 	return True
 

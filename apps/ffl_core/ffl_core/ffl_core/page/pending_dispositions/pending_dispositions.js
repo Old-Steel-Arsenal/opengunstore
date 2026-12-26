@@ -1765,6 +1765,10 @@ class PendingDispositionsApp {
 				...locFields.map((f) => ({ fieldtype: 'Select', fieldname: f.fieldname, label: f.label,
 					options: f.options, default: f.default })),
 				...(isCr ? this._crFields(row, ctx) : []),
+				...(row.refund_unmatched ? [{
+					fieldtype: 'HTML', fieldname: 'refund_warning',
+					options: `<div style="color:var(--orange-600)">${__('{0} was refunded on WooCommerce. Check there that every gun above still ships.', [format_currency(row.refunded_total)])}</div>`,
+				}] : []),
 				{
 					fieldtype: 'Check', fieldname: 'confirm',
 					label: isCr
@@ -1780,6 +1784,7 @@ class PendingDispositionsApp {
 				const method = DISPOSE_METHOD[kind];
 				const args = { [DISPOSE_ARG[kind]]: row[DISPOSE_ARG[kind]] };
 				if (isCr) args.cr_details = this._crDetails(d);
+				if (row.refund_unmatched) args.refund_checked = 1;
 				if (unsigned.length) {
 					args.override_agreement = 1;
 					args.reason = (d.get_value('agreement_reason') || '').trim();

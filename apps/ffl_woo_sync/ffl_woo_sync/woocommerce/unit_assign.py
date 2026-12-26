@@ -61,10 +61,10 @@ def is_assignable(row) -> bool:
 		and _is_uniform_price_item(row.get("item_code")))
 
 
-def assign_units(order, pool: SuggestionPool) -> tuple[list[dict], dict]:
+def assign_units(order, pool: SuggestionPool, refunded=()) -> tuple[list[dict], dict]:
 	"""(the card's unit rows, the pick list per Item) — the shape the GunBroker
-	card already renders."""
-	rows = [r for r in (order.serials or []) if is_assignable(r)]
+	card already renders. A *refunded* unit needs no gun and is left out."""
+	rows = [r for r in (order.serials or []) if is_assignable(r) and r not in refunded]
 	if not rows:
 		return [], {}
 	rows.sort(key=lambda r: ((r.woo_line_id or ""), cint(r.unit_index)))

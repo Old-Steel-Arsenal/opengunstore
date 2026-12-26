@@ -41,7 +41,7 @@ import json
 
 import frappe
 from frappe import _
-from frappe.utils import flt, now_datetime
+from frappe.utils import cint, flt, now_datetime
 
 # _TOTAL_TOLERANCE: the amended SI must also mirror the Woo net to the cent.
 from ffl_woo_sync.woocommerce.revenue import _TOTAL_TOLERANCE, _ensure_paid
@@ -123,6 +123,10 @@ def _lines_unread_ids(order_doc) -> set[str]:
 	recorded (``returned_lines`` never set): read once more, for the lines only."""
 	return {str(r.woo_refund_id) for r in (order_doc.refunds or [])
 		if r.get("breakdown_status") == _FETCHED and r.get("returned_lines") is None}
+
+
+def has_unread_refund(order_doc) -> bool:
+	return bool(_pending_ids(order_doc) or _lines_unread_ids(order_doc))
 
 
 def _refresh_breakdown_fields(order_doc) -> None:
@@ -315,6 +319,66 @@ def _returned_lines(order_doc) -> dict[str, dict]:
 			agg["total"] = round(agg["total"] + flt(line.get("total")), 2)
 			agg["refunds"].append(str(row.woo_refund_id))
 	return out
+
+
+def refunded_units(order) -> tuple[list, list[str]]:
+	"""The gun units WooCommerce refunded before they shipped: (their serial rows, the item codes where
+	a person must first say which gun stays). A line refunded in full gives all its units; one refunded
+	in part gives its units without a gun first."""
+	from ffl_woo_sync.woocommerce.fulfillment import _locally_disposed_rows
+
+	if not getattr(order, "refunds", None):
+		return [], []
+	units, undecided = [], []
+	for line_id, returned in _returned_lines(order).items():
+		rows = [sr for sr in _locally_disposed_rows(order.serials) if str(sr.woo_line_id) == line_id]
+		qty = cint(returned["qty"])
+		if not rows or qty <= 0:
+			continue
+		if qty < len(rows):
+			unnamed = [sr for sr in rows if not (sr.confirmed_serial or "").strip()]
+			if qty > len(unnamed):
+				undecided.append(rows[0].item_code)
+			rows = unnamed[-qty:]
+		units.extend(rows)
+	return units, undecided
+
+
+def refund_needs_a_person(order) -> bool:
+	"""Whether money went back that WooCommerce does not tie to a unit: a custom amount, a breakdown not
+	read, or a gun's whole price with no quantity. Only a person can say whether every gun still ships."""
+	for refund in getattr(order, "refunds", None) or []:
+		if flt(refund.refund_amount) <= _TOTAL_TOLERANCE:
+			continue
+		if refund.get("breakdown_status") != _FETCHED or refund.get("returned_lines") is None:
+			return True
+		goods = flt(refund.refund_amount) - flt(refund.get("tax_refunded")) - flt(refund.get("shipping_refunded"))
+		if goods > _TOTAL_TOLERANCE and not json.loads(refund.returned_lines):
+			return True
+	returned = _returned_lines(order)
+	guns = {str(sr.woo_line_id) for sr in (order.serials or [])} & set(returned)
+	for line in (order.lines or []):
+		back = returned[str(line.woo_line_id)] if str(line.woo_line_id) in guns else None
+		if back and back["qty"] <= 0 < back["total"] and (
+				back["total"] >= flt(line.line_total) / (flt(line.qty) or 1) - _CENT):
+			return True
+	return False
+
+
+def release_units(order, units) -> None:
+	"""Take refunded *units* off the order: their guns go back on sale and their rows name none, so
+	neither the bound book nor the invoice carries them. The order keeps a comment naming the guns."""
+	from ffl_woo_sync.woocommerce.webhook import _free_unit
+
+	guns = []
+	for sr in units:
+		freed = _free_unit(order, sr)
+		if freed:
+			frappe.db.set_value("Woo Online Order Serial", sr.name,
+				{"confirmed_serial": "", "stock_hold_serial": ""}, update_modified=False)
+			guns += freed
+	if guns:
+		order.add_comment("Comment", _("Refunded on WooCommerce, not shipped: {0}.").format(", ".join(guns)))
 
 
 def _refund_may_cover_serials(order, serials: set[str]) -> bool:

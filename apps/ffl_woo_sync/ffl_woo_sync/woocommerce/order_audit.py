@@ -278,6 +278,34 @@ def _alert_cancelled_invoice(order_name: str, cancelled: str) -> None:
 	)
 
 
+def _close_completed_orders() -> list[str]:
+	"""Close the orders WooCommerce completed that owe nothing here any more but got no webhook since
+	what held them was settled (a refund read later, a line put right). Same rule and same next job as
+	the webhook's (``webhook._auto_clear_non_firearm_if_completed``). Returns the orders closed."""
+	from ffl_woo_sync.woocommerce.webhook import (
+		_auto_clear_non_firearm_if_completed, _book_revenue_after_auto_clear, woo_site)
+
+	closed = []
+	for name in frappe.db.sql_list(
+			"""SELECT name FROM `tabWoo Online Order` WHERE order_status = 'Pending Fulfillment'
+			AND LOWER(COALESCE(woo_status, '')) = 'completed' AND modified >= %s ORDER BY modified""",
+			add_to_date(now_datetime(), days=-_BACKSTOP_LOOKBACK_DAYS)):
+		try:
+			order = frappe.get_doc("Woo Online Order", name)
+			with woo_site(order.site or "retail"):
+				if not _auto_clear_non_firearm_if_completed(order):
+					continue
+				order.flags.ignore_permissions = True
+				order.save()
+				_book_revenue_after_auto_clear(order)
+			safe_commit()
+			closed.append(name)
+		except Exception:
+			frappe.db.rollback()
+			frappe.log_error(title=f"Web order {name} could not be closed", message=frappe.get_traceback())
+	return closed
+
+
 def scheduled_web_revenue_backstop() -> dict:
 	"""Cron entry (rides the 2-hourly tick; no daily throttle — both queries are
 	cheap, every hit is an incident, and the alerts dedupe themselves).
@@ -287,6 +315,7 @@ def scheduled_web_revenue_backstop() -> dict:
 		book_web_order_completion, deliver_web_stock_lines)
 
 	booked, delivered, failed, held = [], [], [], []
+	_close_completed_orders()
 	for name in _transferred_without_invoice():
 		# A dangling DRAFT is retried (the booking re-verifies and submits it); a
 		# CANCELLED invoice with nothing live behind it is a decision, and gets a
@@ -459,7 +488,8 @@ def run_web_revenue_backstop_now() -> dict:
 	Same sweep the 2-hourly cron runs (``scheduled_web_revenue_backstop``):
 	books the revenue of Transferred web orders that never got an invoice and
 	issues the missing accessory stock legs, alerting instead of acting on
-	anything a person already touched.
+	anything a person already touched. First it closes orders WooCommerce completed
+	that owe nothing here any more.
 
 	Args:
 	    (none)
