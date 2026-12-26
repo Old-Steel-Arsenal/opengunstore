@@ -29,7 +29,7 @@ Cancelling a distributor order in the POS never reaches the house. The system ha
 
 The **Distributors** page shows one card per Distributor record. Anyone with a purchasing or stock role can read it. Changing a switch or the order needs System Manager or Purchase Manager.
 
-Across the top of a card sit the priority number, the house name and its provider code, and the linked Supplier when the record names one. A house whose provider code has no integration behind it is marked **not registered** in red, and its **Test Connection** button is disabled.
+Across the top of a card sit the priority number, the house name, and the linked Supplier when the record names one. A house whose provider code has no integration behind it is marked "_code_ is not registered" in red, and its **Test Connection** button is disabled.
 
 ### The switches
 
@@ -37,15 +37,15 @@ Across the top of a card sit the priority number, the house name and its provide
 |---|---|
 | **Enabled** | The house is in use. Off, it is not searched, quoted or ordered from |
 | **Stocking** | You may raise stocking and procure-to-store orders |
-| **Poll** | Every 30 minutes, status, tracking and serials are pulled for its live orders |
+| **Order tracking** | Every 30 minutes, status, tracking and serials are pulled for its live orders |
 
-A card with **Enabled** off is greyed. The switches save the moment you click them, and a failure puts the box back where it was.
+The switches save the moment you click them, and a failure puts the box back where it was.
 
-### The summary line
+### Ordering and Ship to store
 
-For RSR, Sports South and Lipsey's, a read-only line under the switches sums up the house's own settings page. Lipsey's shows only **Ordering**.
+Under the switches, the card lists one fact a row. For RSR, Sports South and Lipsey's, the first rows sum up the house's own settings page. Lipsey's shows only **Ordering**.
 
-| Item | Reads | Meaning |
+| Row | Reads | Meaning |
 |---|---|---|
 | **Ordering** | **live** | **Enabled** is ticked and **Allow live orders** is on |
 | **Ordering** | **off (disabled)** | **Enabled** is unticked on this card |
@@ -56,39 +56,38 @@ For RSR, Sports South and Lipsey's, a read-only line under the switches sums up 
 
 The **Ship to store** wording follows the house's rules. RSR reads **free** or **free over** an amount. Sports South gives one threshold for handguns and one for everything else.
 
-Click **Ordering** to open the settings page on its Account tab, or **Ship to store** to open it on the Freight tab. See [Integrations](integrations.md).
+Click what **Ordering** reads to open the settings page on its Account tab, or what **Ship to store** reads to open the Freight tab. See [Integrations](integrations.md).
 
-### The health line
+### Orders and feeds
 
-| Item | Tells you |
+| Row | Tells you |
 |---|---|
+| **Orders** | How many are draft, on order and need attention, or **None open**. Opens the Distributor Order list for this house |
+| **Orders last checked** | When this house's orders were last polled. Only while **Order tracking** is on |
 | **Quantity feed** | How long ago the live quantity heartbeat arrived |
 | **Catalog** | How long ago the catalog content heartbeat arrived |
-| **Last order poll** | When this house's orders were last polled. Only while **Poll** is on |
 
-Any of these can read "never". When the provider cannot be reached, the health line is replaced by the error in red, and the rest of the card still draws. **Catalog: off** means catalog reads are off for that house, which is a state and not a fault.
+On order covers Queued, Placed, Acknowledged and Partially Shipped. Need attention covers Hold and Error.
 
-When Data Service Settings has **Catalog source** set to **Local**, a further line shows **Local catalog** with the offers loaded and, for each feed, when it last succeeded, how many rows it read and whether the last run failed.
+The last three can read "never". When the provider cannot be reached, **Catalog** shows the error in red. With catalog reads off for a house, both feed rows are gone. With no catalog at all, a notice at the top of the page says so.
 
-### The order line
-
-A clickable summary reads **N draft**, **N in flight** and **N need attention**, and opens the Distributor Order list filtered to this house. In flight covers Queued, Placed, Acknowledged and Partially Shipped. Need attention covers Hold and Error, and turns red when it is not zero. Complete and Cancelled orders are not counted.
+When Data Service Settings has **Catalog source** set to **Local**, further rows show **Local catalog** with the offers loaded and, for each feed, when it last succeeded, how many rows it read and whether the last run failed.
 
 ### The buttons
 
 | Button | What it does |
 |---|---|
-| **Test Connection** | Runs the provider's live probe and shows each check with a green, red or grey dot. Read-only; places no order |
+| **Test Connection** | Runs the provider's live probe and marks each check **OK**, **Failed** or **Not checked**. Read-only; places no order |
 | **Sync now** | Queues every due feed of a house read from the local catalog. Local catalog mode only, System Manager only |
 | **Pricing & stock** | Opens the Distributor record |
 | **Account & shipping** | Opens the provider's own settings page: account, ordering and freight. Only when the provider has one |
-| **Add Distributor** | At the bottom of the page. Asks which provider, then opens a new Distributor form |
+| **Add Distributor** | At the top of the page. Asks which provider, then opens a new Distributor form |
 
 ## Priority
 
 Priority orders the cards, lowest number first, and that is the order the system prefers. It sets the column order in the fulfillment plan on Create Order and picks the default house when nothing else names one. On a cost tie in the plan, the higher-priority house wins.
 
-Change it with the small **↑** and **↓** buttons in a card's header; they appear once there is more than one house. Houses on the same number sort oldest first, so a never-ordered house at 0 sits at the top. Moving a card rewrites every house's priority as 1 through N.
+Change it with the arrow buttons, **Move up** and **Move down**, in a card's header; they appear once there is more than one house. Houses on the same number sort oldest first, so a never-ordered house at 0 sits at the top. Moving a card rewrites every house's priority as 1 through N.
 
 ## The Distributor record
 
@@ -115,23 +114,23 @@ The order record carries the house, the order type, the account, the lines, the 
 | **Shipping service** | The carrier service sent to the house, where it offers a choice |
 | **Delivery options chosen at the counter**, **Signature**, **Adult signature**, **Insurance** | Sports South only. The options picked on Create Order |
 | **Status**, **Hold / Cancel Reason** | Where the order is, and why it is held or was cancelled |
-| **Receive Status** | **Not Received**, **Partial** or **Received** |
+| **Receive Status** | **Not Received**, **Partial** or **Received**. Received also covers an order the house will send nothing more of |
 
-Each line carries the SKU, the quantities ordered, acknowledged, invoiced and received, the invoiced unit cost, and the invoice, tracking and serial numbers the house reported.
+Each line carries the SKU, the quantities (**Ordered**, **Confirmed**, **Invoiced Qty**, **Received Qty**), the invoiced unit cost, and the invoice, tracking and serial numbers the house reported.
 
-Placement runs in the background after **Confirm & Queue**. The placement worker is idempotent, so a retry cannot place the same order twice. An order in **Error** can be queued again once the cause is fixed.
+Placement runs in the background after **Confirm & Queue**. An order in **Error** has two ways on: **Place again** once the cause is fixed, or **Actions**, then **Already placed**, when the house has the order after all. Check with the house first. See [Order from a distributor](../stock/distributor-orders.md).
 
 ## Troubleshooting
 
 | You see | Fix |
 |---|---|
-| A card marked **not registered** | The provider code has no integration installed. Check the code on the Distributor record |
+| A card marked "_code_ is not registered" | The provider code has no integration installed. Check the code on the Distributor record |
 | Distributor _House_ has no Supplier set, so _DO-…_ cannot be received. … | Set **Supplier** on the Distributor record |
-| The health line shows an error in red | The provider cannot be reached. Run **Test Connection** and check the house's settings page |
+| **Catalog** on a card shows an error in red | The provider cannot be reached. Run **Test Connection** and check the house's settings page |
 | Email `Distributor feed stale: <name>` (heartbeat older than 90 minutes) | Read the **Quantity feed** and **Catalog** ages on the card and run **Test Connection**. With a Data Service catalog, test Data Service Settings too. Stale at the source is the house's problem; fresh at the source but stale here is this site's sync |
-| … has _N_ order(s) still on the way (on Receive Goods) | A house's supplier was picked by hand while it has open orders. Receive the parcel from **Incoming shipments** if it is one of them |
-| `Invoice <n> belongs to order <order> — receive it there.` | Receive it under that order in **Incoming shipments** |
+| … has _N_ orders on the way (on Receive Goods) | A house's supplier was picked by hand while it has open orders. Receive the parcel from **Incoming shipments** if it is one of them |
+| `Invoice <n> belongs to order <order>. Receive it there.` | Receive it under that order in **Incoming shipments** |
 | `Invoice <n> looks like the parcel for open order <order> …` | Receive that order instead, or finish or cancel the order first |
-| `Invoice <n> <SKU>: N unit(s) scanned but only M left to receive on it.` | Check the count against the packing slip |
-| No unit cost on _N_ line(s) of this order: … | Enter the cost on the order line from the house's invoice, then receive again |
+| `Invoice <n> <SKU>: N scanned, but only M left to receive on it.` | Check the count against the packing slip |
+| No unit cost on _N_ lines of this order: … | Enter **Unit Cost** on those lines from the house's invoice, then receive again |
 | Nothing new to receive. | Everything invoiced is already booked. Check **Receive Status** on the order |
