@@ -97,6 +97,12 @@ frappe.ui.form.on('POS Invoice', {
 		// evidence). Shown when the original carries gateway money facts and its
 		// processor is not the one switched on now (none on, or the store has moved
 		// to another processor); the server re-checks everything.
+		// While the processor is on, the server offers it for a refund the POS cannot send
+		// (payments.api.offer_portal_refund: a firearm return, a locked refund).
+		if (isManager && (frm.doc.__onload || {}).card_portal_refund) {
+			frm.add_custom_button(__('Confirm Portal Refund'), () => confirmPortalRefund(frm))
+				.removeClass('btn-default').addClass('btn-danger');
+		}
 		const active = frappe.boot && frappe.boot.ffl_card_processor;
 		if (window.ffl && window.ffl.switches && pcMath && pcMath.chargingProcessorOff
 				&& active && frm.doc.is_return && frm.doc.docstatus !== 2
@@ -280,7 +286,7 @@ function confirmPortalRefund(frm) {
 		fields: [
 			{
 				fieldtype: 'HTML', fieldname: 'warn',
-				options: `<p>${__('Refund the card in the processor\'s portal first. Recording it here moves no money.')}</p>`,
+				options: `<p>${__('The POS cannot send this refund. Refund the card in the processor\'s portal first. Recording it here moves no money.')}</p>`,
 			},
 			{
 				fieldtype: 'Data', fieldname: 'portal_reference', reqd: 1,

@@ -388,11 +388,12 @@ doc_events = {
 			# and the operator asked for it — sibling of ffl_core's Zelle
 			# Transaction Number gate, and gated at submit for the same reasons.
 			"ffl_integrations.payments.api.require_card_reference_on_manual_tender",
-			# A return of a gateway-charged sale needs the manager's portal-refund
-			# confirmation while its processor is off. The POS client meets this rule in
-			# refund_pos_invoice; a straight desk submit meets it here — submit is
-			# the one door everyone walks through.
+			# A return of a gateway-charged sale submits only once its card refund was sent,
+			# or a manager confirmed it in the processor's portal. The POS client meets
+			# this rule in refund_pos_invoice; a straight desk submit meets it here —
+			# submit is the one door everyone walks through.
 			"ffl_integrations.payments.api.block_unconfirmed_gateway_refund"],
+		"onload": "ffl_integrations.payments.api.offer_portal_refund",
 		"before_cancel": ["ffl_integrations.payments.api.restore_charge_rows",
 			"ffl_integrations.payments.api.protect_money_scalars"],
 		"before_update_after_submit": ["ffl_integrations.payments.api.restore_charge_rows",

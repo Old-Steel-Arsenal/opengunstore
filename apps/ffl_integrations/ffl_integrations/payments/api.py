@@ -2163,8 +2163,8 @@ def refund_pos_invoice(return_invoice_name: str, reason: str | None = None) -> d
 
     Returns:
         {ok: True, refund_reference, amount, original}; {"skip": True} when no
-        card processor is switched on and configured, or the original never
-        took gateway money.
+        card processor is switched on and configured, the original never
+        took gateway money, or a manager confirmed the refund in the portal.
 
     Raises:
         ValidationError: When the processor that charged the ORIGINAL on the
@@ -2187,6 +2187,8 @@ def refund_pos_invoice(return_invoice_name: str, reason: str | None = None) -> d
         _refuse_unconfirmed_gateway_refund(return_invoice_name)
         return {"skip": True}
     ret = frappe.get_doc("POS Invoice", return_invoice_name)
+    if (ret.get("card_oob_refund_reference") or "").strip():
+        return {"skip": True}   # a manager confirmed the refund was made in the processor's portal
 
     original = ret.get("return_against")
     if not original:
@@ -2861,12 +2863,11 @@ def block_unconfirmed_gateway_refund(doc, method=None):
     """doc_events validate on POS Invoice — the desk-submit side of the guard
     ``refund_pos_invoice`` enforces for the POS client.
 
-    A return of a gateway-charged sale, with the processor that charged it
-    switched off, must carry a
-    manager's portal-refund confirmation before it may submit. The POS client
-    path hits the same rule inside ``refund_pos_invoice``; without this hook a
-    desk user submitting the return directly would never pass through that
-    function at all, and the one enforcement point everyone meets is submit.
+    A return of a gateway-charged sale submits only once the card money is on
+    its way back: sent by ``refund_pos_invoice`` (processor on), or confirmed by
+    a manager as refunded in the processor's portal. The POS client meets the
+    rule inside ``refund_pos_invoice``; a desk user submitting the return never
+    passes through that function, and submit is the one point everyone meets.
 
     Args:
         doc: The POS Invoice being validated.
@@ -2879,15 +2880,69 @@ def block_unconfirmed_gateway_refund(doc, method=None):
     # The original from the document in hand, not the DB: a return being inserted
     # is not in the DB yet.
     original = getattr(doc, "return_against", None)
-    if _charging_processor_on(original):
-        return  # live gateway: refund_pos_invoice owns this path end to end
     if (getattr(doc, "card_oob_refund_reference", "") or "").strip():
         return
     reference = _gateway_reference(original)
     if not reference:
         return
+    if _charging_processor_on(original):
+        _require_card_refund_sent(doc, original)
+        return
     frappe.throw(_oob_refund_instruction(reference, _original_label(doc)),
         title=_("Card refund cannot be sent"))
+
+
+def _require_card_refund_sent(doc, original: str) -> None:
+    """The processor is on: the return's card tender must have gone back to the card. A PARTIAL lock
+    passes, because its messages have a manager finish the rest in the portal and submit here."""
+    tender = flt(_card_total(doc, absolute=True), 2)
+    sent = frappe.db.get_value("POS Invoice", doc.name, ["card_refund_reference",
+        "card_refunded_amount"], as_dict=True) or frappe._dict()
+    lock = sent.card_refund_reference or ""
+    if tender <= _MONEY_EPSILON or lock.startswith(REFUND_LOCK_PARTIAL_PREFIX) or (
+            lock != REFUND_LOCK_UNKNOWN and flt(sent.card_refunded_amount) + _MONEY_EPSILON >= tender):
+        return
+    label = _original_label(doc)
+    if lock == REFUND_LOCK_UNKNOWN:
+        message = _("The last card refund for this return was never confirmed. Look it up in the {0} portal. If "
+            "it is there, click Confirm Portal Refund. If not, click Unlock Card Refund and complete the return "
+            "at the register.").format(label)
+    elif _refund_is_manual(doc.name, original):
+        message = _("{0} has not been refunded to the card, and the POS cannot send this refund. Refund it in "
+            "the {1} portal, then click Confirm Portal Refund on this return.").format(
+            frappe.format_value(tender, {"fieldtype": "Currency"}), label)
+    else:
+        message = _("{0} has not been refunded to the card yet. Open this return at the register and complete "
+            "it there: that sends the refund.").format(frappe.format_value(tender, {"fieldtype": "Currency"}))
+    frappe.throw(message, title=_("Card not refunded"))
+
+
+def _refund_is_manual(return_invoice_name: str, original: str) -> bool:
+    """Whether the card refund of this return has to be made in the processor's portal although the
+    processor is on: refund_pos_invoice refuses it (a firearm, a lock, more than the cards still hold,
+    an amended single-charge sale)."""
+    if not frappe.db.exists("POS Invoice", return_invoice_name):
+        return False
+    ret = frappe.get_doc("POS Invoice", return_invoice_name)
+    if _is_refund_lock(ret.get("card_refund_reference")) or firearm_items_in(
+            [r.item_code for r in ret.items if r.item_code]):
+        return True
+    rows = [r for r in _charge_rows(original) if r.status == "CHARGED"]
+    if rows:
+        left = sum(flt(r.amount) - flt(r.refunded_amount) for r in rows)
+        return _card_total(ret, absolute=True) > left + _MONEY_EPSILON
+    sale = frappe.db.get_value("POS Invoice", original, ["card_unique_reference", "amended_from"], as_dict=True)
+    return sale.card_unique_reference == "MULTI" or bool(sale.amended_from)
+
+
+def offer_portal_refund(doc, method=None):
+    """doc_events onload on POS Invoice: has the desk form show Confirm Portal Refund on a return whose
+    card refund the POS cannot send while the processor is on (the server decides again on click)."""
+    if not cint(doc.is_return) or doc.docstatus == 2 or (doc.card_oob_refund_reference or "").strip():
+        return
+    if _gateway_reference(doc.return_against) and _charging_processor_on(doc.return_against) \
+            and _refund_is_manual(doc.name, doc.return_against):
+        doc.set_onload("card_portal_refund", 1)
 
 
 def _charging_processor_on(original: str | None) -> bool:
@@ -2907,7 +2962,9 @@ def confirm_out_of_band_refund(return_invoice_name: str, portal_reference: str,
         reason: str) -> dict:
     """Record that a gateway-charged sale's refund was issued in the card processor's portal.
 
-    The manager-level exit for the switched-off refund guard. Deliberately its
+    The manager-level exit for the refund guard while the processor is off, and
+    while it is on for a refund the POS cannot send (a firearm return, a locked
+    refund, more than the cards still hold). Deliberately its
     own field plus a timeline entry — never the tender row's ``reference_no``,
     which the standalone-terminal flow collects for a different purpose and
     which therefore cannot double as this guard's evidence (a guard whose
@@ -2923,7 +2980,7 @@ def confirm_out_of_band_refund(return_invoice_name: str, portal_reference: str,
 
     Raises:
         ValidationError: Missing reference/reason, a PAN-shaped reference, the
-            charging processor switched on (the live path owns refunds then), unknown or cancelled
+            charging processor switched on and able to take this refund, unknown or cancelled
             document, not a return, an original that never took gateway money, or
             a confirmation that already exists.
 
@@ -2939,8 +2996,9 @@ def confirm_out_of_band_refund(return_invoice_name: str, portal_reference: str,
     if looks_like_pan(portal_reference):
         frappe.throw(_(
             "That looks like a full card number. Enter the portal refund's reference instead."))
-    if _charging_processor_on(frappe.db.get_value("POS Invoice", return_invoice_name,
-            "return_against") if return_invoice_name else None):
+    original = frappe.db.get_value("POS Invoice", return_invoice_name,
+        "return_against") if return_invoice_name else None
+    if _charging_processor_on(original) and not _refund_is_manual(return_invoice_name, original):
         frappe.throw(_(
             "{0} is switched on, so refund the card from here. There is no portal refund to confirm.").format(
             _return_label(return_invoice_name)))

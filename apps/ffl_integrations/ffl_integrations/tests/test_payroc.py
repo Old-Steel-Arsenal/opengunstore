@@ -14,6 +14,7 @@ from unittest.mock import MagicMock, patch
 
 import frappe
 import requests
+from frappe.desk.form.load import run_onload
 from frappe.tests.utils import FrappeTestCase
 from ffl_core.tests.live_session import live_session as _live_session
 from frappe.utils import flt
@@ -29,6 +30,7 @@ from ffl_integrations.payments.api import (
     block_locked_return_trash,
     block_partial_submit,
     charge_pos_invoice,
+    confirm_out_of_band_refund,
     poll_pos_charge,
     cancel_pos_charge,
     refund_pos_invoice,
@@ -2387,6 +2389,81 @@ class LockedReturnTrashGuard(FrappeTestCase):
         self.assertFalse(frappe.db.exists("POS Invoice", clean))
 
 
+class CardReturnSubmitGuard(FrappeTestCase):
+    """The processor is on: a return of a terminal-charged sale submits from Desk only once its card
+    refund was sent, or a manager recorded the portal refund the POS cannot send itself."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.company = _ensure_pos_fixtures()
+
+    _charge_and_settle = MultiCardLifecycle._charge_and_settle
+
+    def _return(self, cc):
+        with patch("ffl_integrations.payments.api._check_perm"):
+            inv = _pos_draft_invoice(rate=100)
+            self._charge_and_settle(cc, inv, ask=100, ref=f"REF-{frappe.generate_hash(length=6)}")
+        doc = frappe.get_doc("POS Invoice", inv)
+        doc.flags.ignore_permissions = True
+        doc.submit()
+        return _cc_return_against(inv, -100)
+
+    @staticmethod
+    def _submit(name):
+        ret = frappe.get_doc("POS Invoice", name)
+        ret.submit()                                  # what Desk's Submit does
+        return ret.docstatus
+
+    @patch("ffl_integrations.payroc.adapter.PayrocClient")
+    def test_nothing_sent_refuses_then_the_refund_lets_it_submit(self, cc):
+        client = cc.from_settings.return_value
+        name = self._return(cc)
+        with self.assertRaisesRegex(frappe.ValidationError, "at the register"):
+            self._submit(name)
+        with self.assertRaisesRegex(frappe.ValidationError, "switched on"):      # the POS can send this one
+            confirm_out_of_band_refund(name, "PORTAL-1", "x")
+        client.refund.return_value = {"refundReference": "RF-1"}
+        refund_pos_invoice(name)
+        self.assertEqual(self._submit(name), 1)
+
+    @patch("ffl_integrations.payroc.adapter.PayrocClient")
+    def test_a_return_paid_back_in_cash_submits(self, cc):
+        name = self._return(cc)
+        ret = frappe.get_doc("POS Invoice", name)
+        ret.payments[0].update({"mode_of_payment": "Cash", "account": None})
+        ret.flags.ignore_permissions = True
+        ret.save()
+        self.assertEqual(self._submit(name), 1)
+
+    @patch("ffl_integrations.payroc.adapter.PayrocClient")
+    def test_locks(self, cc):
+        name = self._return(cc)
+        frappe.db.set_value("POS Invoice", name, "card_refund_reference", "UNKNOWN-OUTCOME", update_modified=False)
+        with self.assertRaisesRegex(frappe.ValidationError, "never confirmed"):
+            self._submit(name)
+        # Its messages have a manager finish a partial refund in the portal, then submit here.
+        frappe.db.set_value("POS Invoice", name, {"card_refund_reference": "PARTIAL:RF-1",
+            "card_refunded_amount": 40}, update_modified=False)
+        self.assertEqual(self._submit(name), 1)
+
+    @patch("ffl_integrations.payroc.adapter.PayrocClient")
+    def test_a_firearm_return_is_refunded_in_the_portal_and_recorded(self, cc):
+        client = cc.from_settings.return_value
+        name = self._return(cc)
+        with patch("ffl_integrations.payments.api.firearm_items_in", return_value=[_RW_ITEM]):
+            with self.assertRaisesRegex(frappe.ValidationError, "Confirm Portal Refund"):
+                self._submit(name)
+            doc = frappe.get_doc("POS Invoice", name)
+            run_onload(doc)
+            self.assertEqual(doc.get_onload("card_portal_refund"), 1)
+            self.assertTrue(confirm_out_of_band_refund(name, "PORTAL-9", "refunded in the portal")["ok"])
+            self.assertEqual(self._submit(name), 1)
+        # Recorded once: nothing sends the same refund again.
+        self.assertEqual(refund_pos_invoice(name), {"skip": True})
+        client.refund.assert_not_called()
+
+
 class ChargedTicketDelete(FrappeTestCase):
     """A draft ticket is the only tie to the card money it took, and its number is the order id the
     processor files that charge under."""
@@ -2566,6 +2643,8 @@ class ReturnNeverInheritsChargeRows(FrappeTestCase):
         orig.submit()
         ret_name = _cc_return_against(inv, -100)
         self.assertEqual(_charge_rows(ret_name), [])   # no phantom rows in DB
+        # The register sends the card refund before it submits the return.
+        frappe.db.set_value("POS Invoice", ret_name, "card_refunded_amount", 100, update_modified=False)
         ret = frappe.get_doc("POS Invoice", ret_name)
         ret.flags.ignore_permissions = True
         ret.submit()                                    # guard sees a clean return
