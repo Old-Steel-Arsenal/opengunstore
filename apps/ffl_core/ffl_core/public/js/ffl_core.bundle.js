@@ -5582,6 +5582,8 @@ frappe.provide('frappe.ui.form');
 				};
 				hideAdv(10);
 
+				// Frappe shows every Item in this one form: only the latest refresh may paint the table below.
+				const seq = frm._ffl_serials_seq = (frm._ffl_serials_seq || 0) + 1;
 				if (!frm.doc.is_firearm) return;
 				const $wrap = frm.fields_dict.firearm_serials_html
 					&& frm.fields_dict.firearm_serials_html.$wrapper;
@@ -5625,6 +5627,7 @@ frappe.provide('frappe.ui.form');
 					frappe.xcall('ffl_integrations.gunbroker.fulfillment.reserved_gb_serials',
 						{ item_code: frm.doc.name }).catch(() => ({})),
 				]).then(([rows, counter, web, gb]) => {
+					if (seq !== frm._ffl_serials_seq) return;
 					// One serial is held by at most one open order; on the rare
 					// collision the counter source wins, then GunBroker, then web —
 					// a GunBroker sale is the one that cannot be undone, so it
