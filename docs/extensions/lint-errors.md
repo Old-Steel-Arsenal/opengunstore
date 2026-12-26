@@ -19,6 +19,7 @@ Columns: level, rule, `path:line`, message. `WARN` findings are shown on the rev
 | `the package contains core app files (<app>); an extension never ships core code` | Remove the `frappe` / `erpnext` / `ffl_*` folder (or `apps/<core app>`). |
 | `<path> must not be in the package` | Remove `.git`, `.env*`, `node_modules`, `setup.py` or `__pycache__`. Package with `git archive`. |
 | `<path>: wheels are only allowed directly in wheels/ next to pyproject.toml` | Move the `.whl` into `wheels/` at the root. |
+| `<path> is not a regular file (pip would build a directory named .whl as a project)` | Something in `wheels/` is a folder named `*.whl`: replace it with the wheel file. |
 | `<path>: <suffix> files must not be in the package` | Remove `.pem`, `.key`, `.sql`, `.sql.gz`, `.so`, `.pyc`, `.env` files. |
 | `<path> is a symlink` | Replace the link with the file. |
 | `module package <id>/<module>/__init__.py is missing (frappe imports it for the module '<title>')` | Create the module package: the title lowercased, spaces as `_`, with an empty `__init__.py`. |
@@ -27,7 +28,7 @@ Columns: level, rule, `path:line`, message. `WARN` findings are shown on the rev
 
 | Message | Fix |
 |---|---|
-| `syntax error: <msg>` | Fix the file. Nothing else is checked until every module compiles. |
+| `syntax error: <msg>` | Fix the file. Until every module compiles, only the structure rules are checked. |
 | `not UTF-8` | Save the file as UTF-8. |
 
 ## identity and manifest
@@ -37,16 +38,16 @@ Columns: level, rule, `path:line`, message. `WARN` findings are shown on the rev
 | `id '<id>' must be <vendor>_<name>, lowercase, vendor 2–12 characters` | Rename the package (and every place the id appears) to match `^[a-z][a-z0-9]{1,11}_[a-z][a-z0-9_]*$`. |
 | `pyproject name '<x>' != app id '<id>'` | Set `[project].name` to the id. |
 | `hooks.app_name '<x>' != package '<id>'` | Set `app_name` to the folder name. |
-| `hooks.app_title missing or longer than 30 characters` | Shorten `app_title`. |
+| `hooks.app_title missing or longer than 30 characters` | Set `app_title`, at most 30 characters. |
 | `required_apps must be a list containing "ffl_core"` | `required_apps = ["ffl_core"]` (plus any you depend on). |
 | `hooks.py must define gunshop_extension as a dict literal` | No function calls, variables or comprehensions inside the manifest. |
 | `manifest id '<x>' != app id '<id>'` / `manifest title != app_title` | Make them equal. |
 | `__init__.py must contain __version__ = "x.y.z"` | Double quotes, at the start of a line. |
 | `manifest version '<x>' != __version__ '<y>'` | Bump both together. |
-| `requires_core is required (PEP 440 range against ffl_core)` | Add it: `">=1.0.0"`. |
+| `requires_core is required (PEP 440 range against ffl_core)` | Add it: `">=2.0.0"`. |
 | `requires_core '<x>' is not a PEP 440 range (e.g. ">=2.0.0")` | Write a comma-separated range: `">=2.0.0"`. |
 | `requires_core '<x>' has no lower bound (e.g. ">=2.0.0")` | Name the lowest core you tested: `">=2.0.0"`. An upper bound alone is ignored. |
-| `permissions must be a list` / `unknown permission '<x>'` | Use only the values in [Permissions](manifest.md#permissions); DocType names letters, digits and spaces; hosts lowercase. |
+| `permissions must be a list` / `unknown permission '<x>'` | Use only the values in [Permissions](manifest.md#permissions); DocType names letters, digits and spaces; hosts lowercase. `doc_events:*` is not valid: name each DocType in `doc_events`. |
 | `modules.txt must hold exactly one line equal to the title '<title>'` | One line, the exact `app_title`. |
 | `fixtures/custom_field.json is not valid JSON` | Fix the file (re-export it). |
 
@@ -80,7 +81,7 @@ Columns: level, rule, `path:line`, message. `WARN` findings are shown on the rev
 | `import <module> is not allowed` / `from <module> import … is not allowed` | No `subprocess` or `pickle`. |
 | `<call>() is not allowed` | No `eval`, `exec`, `os.system`, `os.popen`, `frappe.utils.execute_in_shell`, `pickle.loads`. |
 | `verify=False disables TLS checks` | Remove it; fix the certificate instead. |
-| `string mentions '<s>' — extensions never touch site config or pip` | No `site_config.json`, `common_site_config` or `pip install` in strings. |
+| `string mentions '<s>' — extensions never touch site config or pip` | No `site_config.json`, `common_site_config` or `pip install` in strings, docstrings included. |
 
 Test modules (`tests/`, `test_*.py`) are not scanned for security or permissions.
 
