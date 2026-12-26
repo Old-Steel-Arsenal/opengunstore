@@ -4520,21 +4520,21 @@ frappe.provide('frappe.ui.form');
 		controller.payment.__cardWrapped = true;
 	}
 
-	// Read the authoritative 4473 flags WITHOUT frm.reload_doc(): this runs on the
+	// Read the authoritative 4473 fields WITHOUT frm.reload_doc(): this runs on the
 	// payment screen, where a reload discards the tender split the cashier just
-	// typed (P2). Patch the two fields the badge and
-	// the submit gate actually read. The badge itself lives in the 4473 button's
-	// own IIFE below, which publishes a repaint hook on window.__ffl4473.
+	// typed (P2). The whole group the server writes: the next save sends this copy back,
+	// and must not put a voided form back on the order. The badge itself lives in the
+	// 4473 button's own IIFE below, which publishes a repaint hook on window.__ffl4473.
+	const STORED_4473 = ['form_4473_status', 'nics_status', 'fastbound_disposition_id', 'fastbound_4473_pdf_url',
+		'fastbound_url', 'ffl_4473_started_at'];
 	async function syncGateFlags(frm) {
 		if (!frm || !frm.doc || frm.doc.__islocal) return {};
 		const doc = frm.doc;
 		try {
-			const r = await frappe.db.get_value('POS Invoice', doc.name,
-				['form_4473_status', 'nics_status', 'modified']);
+			const r = await frappe.db.get_value('POS Invoice', doc.name, [...STORED_4473, 'modified']);
 			const v = (r && r.message) || {};
 			if (v.form_4473_status) {
-				doc.form_4473_status = v.form_4473_status;
-				doc.nics_status = v.nics_status;
+				STORED_4473.forEach((f) => { doc[f] = v[f]; });
 				try {
 					if (window.__ffl4473 && window.__ffl4473.refreshBadge) {
 						window.__ffl4473.refreshBadge();
@@ -5186,9 +5186,9 @@ frappe.provide('frappe.ui.form');
 				frappe.dom.unfreeze();
 				const m = (r && r.message) || {};
 				if (!m.ok) return;
-				frm.doc.form_4473_status = 'Pending';
-				frm.doc.nics_status = 'N/A';
-				frm.doc.ffl_4473_started_at = null;   // or the next save writes the old start back
+				// Everything the server cleared, or the next save writes the voided form back.
+				Object.assign(frm.doc, { form_4473_status: 'Pending', nics_status: 'N/A', fastbound_disposition_id: '',
+					fastbound_4473_pdf_url: '', fastbound_url: '', ffl_4473_started_at: null });
 				refresh4473ButtonStyle();
 				frappe.show_alert({
 					message: __('4473 re-opened ({0} disposition(s) cancelled). Start a new 4473 when ready.', [m.n_cancelled]),

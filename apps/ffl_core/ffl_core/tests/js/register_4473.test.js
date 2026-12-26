@@ -214,6 +214,37 @@ test('Redo 4473: a manager has it on paper too, where there is nothing to void i
 	assert.deepStrictEqual(await redo(['Sales Manager'], {}), [['voided', 'reason'], 0], 'FastBound: void it there first');
 });
 
+// What a completed electronic 4473 leaves on the order, and what is stored once a manager re-opened it.
+const SIGNED = { ...CLEARED, fastbound_disposition_id: 'DISP-1', fastbound_4473_pdf_url: 'PDF-1', fastbound_url: 'URL-1',
+	ffl_4473_started_at: '2026-01-02 03:04:05' };
+const REOPENED = { form_4473_status: 'Pending', nics_status: 'N/A', fastbound_disposition_id: '', fastbound_4473_pdf_url: '',
+	fastbound_url: '', ffl_4473_started_at: null };
+const formOn = (doc) => Object.fromEntries(Object.keys(REOPENED).map((f) => [f, doc[f]]));
+
+test('Redo 4473 on an order with tender typed: the next save does not bring the voided form back', async () => {
+	const r = register({ ...typed(), ...SIGNED });
+	Object.assign(r.sandbox.frappe, {
+		user_roles: ['Sales Manager'],
+		msgprint: (m) => { r.seen.msgprints.push(m); return { hide() {} }; },
+		prompt: (_fields, done) => done({ voided: 1, reason: 'wrong serial' }),
+	});
+	const call = r.sandbox.frappe.call;
+	r.sandbox.frappe.call = (o) => (/manager_redo_4473$/.test(o.method) ? Promise.resolve({ message: { ok: true, n_cancelled: 1 } }) : call(o));
+	r.clicks['.ffl-4473-btn']();
+	await tick(30);
+	r.seen.msgprints[0].primary_action.action();
+	await tick(10);
+	assert.deepStrictEqual(formOn(r.frm.doc), REOPENED);
+	assert.deepStrictEqual([r.frm.reloads, r.frm.is_dirty(), r.frm.doc.payments[1].amount], [0, true, 1000]);
+});
+
+test('a 4473 re-opened on another screen while tender is being typed: the voided form comes off this copy too', async () => {
+	const r = openOrder({ ...typed(), ...SIGNED }, order(REOPENED));
+	await r.update();
+	assert.deepStrictEqual(formOn(r.frm.doc), REOPENED);
+	assert.deepStrictEqual([r.frm.doc.payments[1].amount, r.frm.doc.modified, r.said()], [1000, 'T1', '']);
+});
+
 // ---- is there a firearm in the cart ----
 
 // The probe with every answer held back: replies[i](error) lets the i-th request answer.
