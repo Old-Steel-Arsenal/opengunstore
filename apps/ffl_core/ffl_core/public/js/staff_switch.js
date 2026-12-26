@@ -17,7 +17,7 @@
 //   their password is used (server side). A PIN switch is a real sign-in too
 //   (staff_switch.switch_with_pin). A Sales / System Manager can clear anyone's PIN.
 //
-// The pure half (idleMs, initials, pickAction, withMenuItem, authMode, pinProblem,
+// The pure half (idleMs, pickAction, withMenuItem, authMode, pinProblem,
 // serverMessage) is Node-tested.
 (function (root, factory) {
 	var api = factory();
@@ -39,13 +39,6 @@
 		if (!ms) return Infinity;
 		var since = lastActive > 0 && lastActive <= now ? now - lastActive : ms;
 		return Math.max(0, ms - since);
-	}
-
-	// "Jane Roe" → "JR" for a user without a picture.
-	function initials(name) {
-		var parts = String(name || '').trim().split(/\s+/).filter(Boolean);
-		if (!parts.length) return '?';
-		return ((parts[0][0] || '') + (parts.length > 1 ? parts[parts.length - 1][0] : '')).toUpperCase();
 	}
 
 	// What picking `user` does: 'close' (yourself, not locked), 'unlock' (yourself,
@@ -97,7 +90,7 @@
 		return null;
 	}
 
-	return { idleMs: idleMs, msUntilLock: msUntilLock, initials: initials, pickAction: pickAction, withMenuItem: withMenuItem,
+	return { idleMs: idleMs, msUntilLock: msUntilLock, pickAction: pickAction, withMenuItem: withMenuItem,
 		authMode: authMode, pinProblem: pinProblem, serverMessage: serverMessage };
 });
 
@@ -136,7 +129,7 @@
 
 	function login(user, password) {
 		return post('login', { usr: user, pwd: password }).then(function (body) {
-			if (body.verification || body.tmp_id) throw new Error(__('This user signs in with a second step; sign in from the login page.'));
+			if (body.verification || body.tmp_id) throw new Error(__('This user needs a second sign-in step. Sign in from the login page.'));
 			return body;
 		});
 	}
@@ -150,28 +143,29 @@
 			display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px',
 		}).appendTo(document.body);
 		var $card = $('<div></div>').css({
-			background: 'var(--card-bg, #fff)', borderRadius: '12px', padding: '20px', width: 'min(640px, 100%)',
+			background: 'var(--card-bg)', borderRadius: 'var(--border-radius-lg)', padding: '20px', width: 'min(640px, 100%)',
 			maxHeight: '90vh', overflowY: 'auto', boxShadow: '0 10px 40px rgba(0,0,0,.3)',
 		}).appendTo(overlay);
-		$card.append('<h3 style="margin:0 0 4px">' + (locked ? __('Screen locked') : __('Switch user')) + '</h3>'
-			+ '<p class="text-muted" style="margin:0 0 12px">' + (locked
-				? __('Pick yourself to carry on, or pick someone else to sign in as them.')
-				: __('Pick who is at the counter.')) + '</p>'
+		// The labels stay in sight while someone types: these boxes look alike.
+		var input = function (cls, label, attrs) {
+			return '<label class="control-label" for="' + cls + '" style="margin-top:8px">' + esc(label) + '</label>'
+				+ '<input type="password" id="' + cls + '" class="form-control ' + cls + '" ' + attrs + '>';
+		};
+		var PIN = 'inputmode="numeric" autocomplete="off" maxlength="6"';
+		$card.append('<h3 style="margin:0 0 12px">' + (locked ? __('Screen locked') : __('Switch user')) + '</h3>'
 			+ '<div class="ffl-staff-list" style="display:grid; grid-template-columns:repeat(auto-fill,minmax(130px,1fr)); gap:10px"></div>'
-			+ '<div class="ffl-staff-auth" style="margin-top:14px" hidden>'
-			+ '<div class="ffl-staff-who" style="font-weight:600; margin-bottom:6px"></div>'
-			+ '<input type="password" class="form-control ffl-staff-pwd" autocomplete="current-password" placeholder="' + esc(__('Password')) + '">'
-			+ '<div class="text-danger small ffl-staff-err" style="margin-top:6px"></div>'
+			+ '<div class="ffl-staff-auth" style="margin-top:8px" hidden>'
+			+ input('ffl-staff-pwd', __('Password'), 'autocomplete="current-password"')
+			+ '<div class="text-danger small ffl-staff-err" role="alert" style="margin-top:6px"></div>'
 			+ '<div style="display:flex; gap:8px; align-items:center; margin-top:10px"><button class="btn btn-primary ffl-staff-go">' + __('Continue') + '</button>'
-			+ '<a href="#" class="small ffl-staff-use-pwd" hidden>' + esc(__('Use password instead')) + '</a></div></div>'
-			+ (locked ? '' : '<div class="ffl-staff-pin-form" style="margin-top:14px" hidden>'
-				+ '<div style="font-weight:600; margin-bottom:6px">' + esc(__('Set my PIN')) + '</div>'
-				+ '<input type="password" class="form-control ffl-pin-pwd" autocomplete="current-password" placeholder="' + esc(__('Your password')) + '">'
-				+ '<input type="password" class="form-control ffl-pin-new" inputmode="numeric" autocomplete="off" maxlength="6" style="margin-top:6px" placeholder="' + esc(__('New PIN (4 to 6 digits)')) + '">'
-				+ '<input type="password" class="form-control ffl-pin-again" inputmode="numeric" autocomplete="off" maxlength="6" style="margin-top:6px" placeholder="' + esc(__('New PIN again')) + '">'
-				+ '<div class="text-danger small ffl-pin-err" style="margin-top:6px"></div>'
-				+ '<button class="btn btn-primary btn-sm ffl-pin-save" style="margin-top:6px">' + esc(__('Save PIN')) + '</button></div>'
-				+ '<div style="display:flex; justify-content:space-between; margin-top:14px"><button class="btn btn-default ffl-staff-set-pin">' + esc(__('Set my PIN')) + '</button>'
+			+ '<button type="button" class="btn btn-default ffl-staff-use-pwd" hidden>' + esc(__('Use password instead')) + '</button></div></div>'
+			+ (locked ? '' : '<div class="ffl-staff-pin-form" style="margin-top:8px" hidden>'
+				+ input('ffl-pin-pwd', __('Your password'), 'autocomplete="current-password"')
+				+ input('ffl-pin-new', __('New PIN (4 to 6 digits)'), PIN)
+				+ input('ffl-pin-again', __('New PIN again'), PIN)
+				+ '<div class="text-danger small ffl-pin-err" role="alert" style="margin-top:6px"></div>'
+				+ '<button class="btn btn-primary ffl-pin-save" style="margin-top:10px">' + esc(__('Save PIN')) + '</button></div>'
+				+ '<div style="display:flex; justify-content:space-between; margin-top:16px"><button class="btn btn-default ffl-staff-set-pin">' + esc(__('Set my PIN')) + '</button>'
 				+ '<button class="btn btn-default ffl-staff-cancel">' + __('Cancel') + '</button></div>'));
 		var picked = null;
 		var mode = 'password';
@@ -183,43 +177,48 @@
 
 		frappe.call({ method: M + 'counter_users' }).then(function (r) {
 			(r.message || []).forEach(function (u) {
-				var face = u.image
-					? '<img src="' + esc(u.image) + '" alt="" style="width:48px; height:48px; border-radius:50%; object-fit:cover">'
-					: '<div style="width:48px; height:48px; border-radius:50%; background:var(--gray-200,#e5e7eb); display:flex; align-items:center; justify-content:center; font-weight:600">' + esc(api.initials(u.full_name)) + '</div>';
+				var $cell = $('<div></div>').appendTo($list);
+				if (manager && !locked && u.has_pin) {
+					$('<button type="button" class="btn btn-link btn-xs ffl-staff-clear-pin" style="width:100%"></button>').text(__('Clear PIN')).appendTo($cell)
+						.on('click', function () {
+							if (!window.confirm(__('Clear the counter PIN of {0}? They sign in with their password until they set a new one.', [u.full_name]))) return;
+							post(M + 'clear_pin', { user: u.user }).then(function () { show(opts); }, function (err) { window.alert(err.message); });
+						});
+				}
 				$('<button type="button" class="btn btn-default ffl-staff-user"></button>')
-					.css({ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '6px', padding: '12px 8px', height: 'auto', whiteSpace: 'normal' })
-					.html(face + '<span>' + esc(u.full_name) + '</span>' + (u.current ? '<span class="small text-muted">' + __('signed in') + '</span>' : '')
-						+ (manager && !locked && u.has_pin ? '<span class="small ffl-staff-clear-pin" role="button" style="text-decoration:underline">' + esc(__('Clear PIN')) + '</span>' : ''))
-					.appendTo($list)
-					.on('click', function (e) {
-						if ($(e.target).closest('.ffl-staff-clear-pin').length) {
-							e.stopPropagation();
-							if (window.confirm(__('Clear the counter PIN of {0}? They sign in with their password until they set a new one.', [u.full_name]))) {
-								post(M + 'clear_pin', { user: u.user }).then(function () { show(opts); }, function (err) { $err.text(err.message); });
-							}
-							return;
-						}
+					.css({ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '4px', padding: '12px 8px', width: '100%', height: 'auto', minHeight: '68px', whiteSpace: 'normal' })
+					.html((u.image ? '<img src="' + esc(u.image) + '" alt="" style="width:48px; height:48px; border-radius:50%; object-fit:cover">' : '')
+						+ '<span>' + esc(u.full_name) + '</span>' + (u.current ? '<span class="small text-muted">' + __('signed in') + '</span>' : ''))
+					.prependTo($cell)
+					.on('click', function () {
 						picked = u;
 						var action = api.pickAction(u.user, frappe.session.user, locked);
 						if (action === 'close') { close(); return; }
 						$list.find('.ffl-staff-user').removeClass('btn-primary').addClass('btn-default');
 						$(this).removeClass('btn-default').addClass('btn-primary');
-						$card.find('.ffl-staff-who').text(u.full_name);
 						setMode(api.authMode(u, false));
-						$auth.prop('hidden', false);
+						panel($auth);
 						$pwd.trigger('focus');
 					});
 			});
 		});
 
+		// The password box of the picked person, or the Set my PIN form: one at a time.
+		function panel($open) {
+			$card.find('.ffl-staff-auth, .ffl-staff-pin-form').prop('hidden', true);
+			$open.prop('hidden', false);
+			$card.find('.ffl-staff-set-pin').css('visibility', $open.is($auth) ? '' : 'hidden');
+		}
+
 		function setMode(m) {
 			mode = m;
-			$pwd.val('').attr({ placeholder: m === 'pin' ? __('PIN') : __('Password'), inputmode: m === 'pin' ? 'numeric' : null,
+			$auth.find('.control-label').text(m === 'pin' ? __('PIN for {0}', [picked.full_name]) : __('Password for {0}', [picked.full_name]));
+			$pwd.val('').attr({ inputmode: m === 'pin' ? 'numeric' : null,
 				autocomplete: m === 'pin' ? 'off' : 'current-password' });
 			$card.find('.ffl-staff-use-pwd').prop('hidden', m !== 'pin');
 			$err.text('');
 		}
-		$card.on('click', '.ffl-staff-use-pwd', function (e) { e.preventDefault(); setMode('password'); $pwd.trigger('focus'); });
+		$card.on('click', '.ffl-staff-use-pwd', function () { setMode('password'); $pwd.trigger('focus'); });
 
 		var go = function () {
 			if (!picked) return;
@@ -239,7 +238,7 @@
 		};
 
 		$card.on('click', '.ffl-staff-set-pin', function () {
-			$card.find('.ffl-staff-pin-form').prop('hidden', false);
+			panel($card.find('.ffl-staff-pin-form'));
 			$card.find('.ffl-pin-pwd').trigger('focus');
 		});
 		$card.on('click', '.ffl-pin-save', function () {
