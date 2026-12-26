@@ -4529,29 +4529,27 @@ frappe.provide('frappe.ui.form');
 	// Returns true iff either no firearm in cart OR both 4473 signed + NICS Proceed.
 	// The 4473 IIFE below paints the primary button from the same two facts, so
 	// the firearm-subset probe is shared via window.__ffl4473 (one cache, one call).
-	let _firearmCheckCache = null;
-	let _firearmCheckCacheKey = null;
-	async function cartHasFirearm(frm) {
+	let _firearmCheck = { key: null };
+	function cartHasFirearm(frm) {
 		const codes = (frm.doc.items || []).map((r) => r.item_code).filter(Boolean);
-		// Cache the firearm subset for the current cart shape so re-clicks
-		// don't refetch.
-		const cacheKey = codes.slice().sort().join('|');
-		if (_firearmCheckCacheKey !== cacheKey) {
-			_firearmCheckCacheKey = cacheKey;
-			_firearmCheckCache = null;
-		}
-		if (_firearmCheckCache === null) {
-			if (!codes.length) {
-				_firearmCheckCache = [];
-			} else {
+		// The answer belongs to the cart it was asked about: every look at the same cart shares one request.
+		const key = codes.slice().sort().join('|');
+		if (_firearmCheck.key === key) return _firearmCheck.answer;
+		const check = _firearmCheck = { key };
+		check.answer = (async () => {
+			if (!codes.length) return false;
+			try {
 				const r = await frappe.call({
 					method: 'ffl_core.firearm.firearm_items_in',
 					args: { item_codes: codes },
 				});
-				_firearmCheckCache = (r && r.message) || [];
+				return ((r && r.message) || []).length > 0;
+			} catch (e) {
+				if (_firearmCheck === check) _firearmCheck = { key: null };   // ask again next time
+				throw e;
 			}
-		}
-		return _firearmCheckCache.length > 0;
+		})();
+		return check.answer;
 	}
 	window.__ffl4473 = window.__ffl4473 || {};
 	window.__ffl4473.cartHasFirearm = cartHasFirearm;

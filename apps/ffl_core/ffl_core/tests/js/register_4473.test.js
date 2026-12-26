@@ -200,3 +200,46 @@ test('Redo 4473: a manager has it on paper too, where there is nothing to void i
 	assert.deepStrictEqual(await redo(['Sales User'], paper), [[], 0]);
 	assert.deepStrictEqual(await redo(['Sales Manager'], {}), [['voided', 'reason'], 0], 'FastBound: void it there first');
 });
+
+// ---- is there a firearm in the cart ----
+
+// The probe with every answer held back: replies[i](error) lets the i-th request answer.
+function probe() {
+	const { sandbox } = register(cart([]));
+	const replies = [];
+	sandbox.frappe.call = ({ args }) => new Promise((resolve, reject) => replies.push((error) => (error ? reject(error)
+		: resolve({ message: args.item_codes.filter((c) => c === 'GUN') }))));
+	return { replies, ask: (...codes) => sandbox.__ffl4473.cartHasFirearm({ doc: { items: codes.map((item_code) => ({ item_code })) } }) };
+}
+
+test('a late answer for the cart before the gun does not say there is no firearm', async () => {
+	const p = probe();
+	const ammo = [p.ask('AMMO'), p.ask('AMMO'), p.ask('AMMO')];
+	const gun = p.ask('AMMO', 'GUN');
+	assert.strictEqual(p.replies.length, 2, 'one request per cart');
+	p.replies[1]();
+	assert.strictEqual(await gun, true);
+	p.replies[0]();
+	assert.deepStrictEqual(await Promise.all(ammo), [false, false, false]);
+	assert.strictEqual(await p.ask('GUN', 'AMMO'), true);
+	assert.strictEqual(p.replies.length, 2);
+});
+
+test('a firearm check that failed is asked again, and a late failure keeps the newer answer', async () => {
+	const p = probe();
+	const failed = p.ask('GUN');
+	p.replies[0](new Error('offline'));
+	await assert.rejects(failed);
+	const old = p.ask('GUN'), now = p.ask('GUN', 'GUN');
+	p.replies[2]();
+	assert.strictEqual(await now, true);
+	p.replies[1](new Error('offline'));
+	await assert.rejects(old);
+	assert.strictEqual(await p.ask('GUN', 'GUN'), true);
+	assert.strictEqual(p.replies.length, 3);
+});
+
+test('an empty cart holds no firearm, without asking', async () => {
+	const p = probe();
+	assert.deepStrictEqual([await p.ask(), p.replies.length], [false, 0]);
+});
