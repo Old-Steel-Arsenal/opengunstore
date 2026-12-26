@@ -158,7 +158,7 @@ class StorageZones(StorageFixtures):
 		self.assertEqual(api.create_zone(f"V{self.tag}", "Slots", 4, sides="2")["positions"], 4)  # form posts strings
 		res = storage.create_zone(self.company, f"T{self.tag}", "Slots", 4)
 		self.assertEqual(frappe.db.get_value("Storage Zone", res["zone"], ["slot_lines", "numbering"]), (0, "Odd / even"))
-		for bad, msg in (({"sides": 3}, "Only a Slots zone has sides"), ({"numbering": "odd-even"}, "Numbering is")):
+		for bad, msg in (({"sides": 3}, "so it has no sides"), ({"numbering": "odd-even"}, "Numbering is")):
 			with self.assertRaises(frappe.ValidationError) as ctx:
 				storage.create_zone(self.company, f"Rack {self.tag}", "Open", 1, **bad)
 			self.assertIn(msg, str(ctx.exception))
@@ -184,13 +184,13 @@ class StorageZones(StorageFixtures):
 		rack = storage.create_zone(self.company, f"Rack {self.tag}", "Open", 1)["zone"]
 		with self.assertRaises(frappe.ValidationError) as ctx:
 			storage.set_zone_layout(rack, 2, None)
-		self.assertIn("Only a Slots zone has sides", str(ctx.exception))
+		self.assertIn("so it has no sides", str(ctx.exception))
 
 	def test_an_open_zone_takes_no_more_positions(self):
 		res = storage.create_zone(self.company, f"Rack {self.tag}", "Open", 1)
 		with self.assertRaises(frappe.ValidationError) as ctx:
 			storage.add_positions(res["zone"], 2)
-		self.assertIn("Open zones are one location", str(ctx.exception))
+		self.assertIn("An Open zone is one location", str(ctx.exception))
 		self.assertEqual(len(self.zone_locations(res["zone"])), 1)
 
 	def test_a_name_already_used_by_a_zone_or_a_location_is_refused(self):
@@ -245,7 +245,7 @@ class StorageZones(StorageFixtures):
 		storage.assign_serial(gun, a)
 		with self.assertRaises(frappe.ValidationError) as ctx:
 			storage.set_disabled(None, a, 1)
-		self.assertIn("still holds something", str(ctx.exception))
+		self.assertIn("Not empty", str(ctx.exception))
 		storage.set_disabled(None, b, 1)
 		with self.assertRaises(frappe.ValidationError) as ctx:
 			storage.assign_serial(gun, b)
@@ -267,7 +267,7 @@ class StorageZones(StorageFixtures):
 		storage.assign_serial(gun, c)
 		with self.assertRaises(frappe.ValidationError) as ctx:
 			storage.remove_positions(zone, 2)    # C3 holds a gun
-		self.assertIn("still holds", str(ctx.exception))
+		self.assertIn("Not empty", str(ctx.exception))
 		self.assertTrue(frappe.db.exists("Storage Location", d))  # nothing deleted on a refusal
 		with self.assertRaises(frappe.ValidationError):
 			storage.remove_positions(zone, 4)    # a zone keeps one slot
@@ -382,7 +382,7 @@ class StorageSlotsAndOpen(StorageFixtures):
 		self.stock(ammo, 5)
 		with self.assertRaises(frappe.ValidationError) as ctx:
 			storage.put_qty(ammo, a, 1)
-		self.assertIn("single-firearm slot", str(ctx.exception))
+		self.assertIn("holds one firearm", str(ctx.exception))
 
 	def test_an_open_location_takes_guns_and_everything_else(self):
 		rack, = self.open_zone(1)

@@ -102,7 +102,7 @@ class ItemForm(tmb._Base):
 
 	def test_the_plans_checks_run(self):
 		taxed = tmb._item("TAXED", 30)
-		with self.assertRaisesRegex(frappe.ValidationError, "cannot be given for free"):
+		with self.assertRaisesRegex(frappe.ValidationError, "member price cannot be 0"):
 			imp.save_member_price("Item", taxed, self.basic.name, mb.FIXED, 0)
 		with self.assertRaisesRegex(frappe.ValidationError, "at most 100"):
 			imp.save_member_price("Item", self.item, self.basic.name, mb.PERCENT, 150)

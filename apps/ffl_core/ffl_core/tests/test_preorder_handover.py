@@ -323,7 +323,7 @@ class HandOver(_Handover):
 		ticket.items = [r for r in ticket.items if r.item_code != self.acc]
 		ticket.save(ignore_permissions=True)
 		_cover(ticket.name, serial)
-		with self.assertRaisesRegex(frappe.ValidationError, "Hand everything"):
+		with self.assertRaisesRegex(frappe.ValidationError, "Hand over everything"):
 			_checkout(ticket.name)
 		ticket.reload()
 		ticket.items = [r for r in ticket.items if r.item_code == PREORDER_ITEM]
@@ -384,7 +384,7 @@ class TaxAtHandOver(_Handover):
 		pay = _checkout(self._payment(so, 1082.5), mode=CARD)
 		serial = self._arrive_gun()
 		self._rate(7)
-		with self.assertRaisesRegex(frappe.ValidationError, "Cancel the pre-order"):
+		with self.assertRaisesRegex(frappe.ValidationError, "Cancel & refund"):
 			preorder.refund_preorder(so)
 		pos = self._hand_over(so, serial=serial)
 		self.assertEqual((flt(pos.total_taxes_and_charges), flt(pos.grand_total)), (70, 0))

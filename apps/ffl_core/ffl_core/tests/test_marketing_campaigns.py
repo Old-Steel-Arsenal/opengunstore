@@ -153,7 +153,7 @@ class TestAudienceAndPreview(CampaignTestCase):
 		self.set_single(SETTINGS, "track_opens", 0)
 		with self.assertRaises(frappe.ValidationError) as refused:   # everyone it was sent to "did not open" it
 			make_campaign(tag=tag, not_opened=earlier)
-		self.assertIn("were not recorded", str(refused.exception))
+		self.assertIn("Track opens was off", str(refused.exception))
 		self.set_single(SETTINGS, "track_opens", 1)   # recorded from now on: nobody has opened it yet
 		self.assertEqual(campaigns.pending(make_campaign(tag=tag, not_opened=earlier), 10), [email])
 		sent = make_campaign(tag=tag)   # a campaign of this POS keeps whether its own mail was tracked

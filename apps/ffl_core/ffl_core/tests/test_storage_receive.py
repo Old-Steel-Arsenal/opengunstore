@@ -70,7 +70,7 @@ class ReceiveAndStorage(ReceiveGoodsFixtures, StorageFixtures):
 		with self.assertRaises(frappe.ValidationError) as ctx:
 			create_receive(self._payload(items=[
 				{"item_code": "RG-AMMO", "qty": 2, "rate": 1, "storage_location": a}]))
-		self.assertIn("single-firearm slot", str(ctx.exception))
+		self.assertIn("holds one firearm", str(ctx.exception))
 		s1, s2 = self.serial(2)
 		with self.assertRaises(frappe.ValidationError) as ctx:
 			create_receive(self._payload(items=[self.gun_line(

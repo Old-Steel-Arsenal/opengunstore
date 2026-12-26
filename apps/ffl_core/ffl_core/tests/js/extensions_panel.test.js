@@ -62,8 +62,8 @@ test('restart banner: coming (install / upgrade), upgrading after the restart, s
 // The backup lives outside private/backups and every message names it as "Backup: <absolute path>",
 // followed only by a space or the end; the texts below are the backend's
 const BACKUP = '/home/frappe/frappe-bench/sites/.ext-backups/pos.example.com/ext_hello/20260913-101500-database.sql.gz';
-const HINT = `Backup: ${BACKUP} — docs/self-hosting.md#roll-back-an-upgrade.`;
-const NO_BACKUP = "No database backup was recorded — docs/self-hosting.md#roll-back-an-upgrade.";
+const HINT = `Backup: ${BACKUP} (see docs/self-hosting.md#roll-back-an-upgrade).`;
+const NO_BACKUP = "No database backup was recorded (see docs/self-hosting.md#roll-back-an-upgrade).";
 
 test('backup path (K3): "Backup: <absolute path>" in every message shape; anything else stays in the reason', () => {
 	assert.deepStrictEqual(
@@ -150,7 +150,7 @@ test('Failed note: "nothing was changed" only when no backup was taken and it wa
 	assert.match(install, /Nothing on this POS was changed\./);
 	assert.doesNotMatch(install, /xt-backup/);
 
-	const double = note(`Upgrade failed: ${'x'.repeat(250)} … ERROR: bad bundle. Putting the previous version back failed too — see Error Log. ${HINT}`);
+	const double = note(`Upgrade failed: ${'x'.repeat(250)} … ERROR: bad bundle. Putting the previous version back failed too. See the Error Log. ${HINT}`);
 	assert.doesNotMatch(double, /Nothing on this POS was changed/);
 	assert.match(double, /Putting the previous version back failed too/);                  // the key sentence is not cut at 160
 	assert.match(double, /give this path to your developer to roll back/);

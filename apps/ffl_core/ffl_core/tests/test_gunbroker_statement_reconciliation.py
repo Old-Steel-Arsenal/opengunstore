@@ -298,8 +298,8 @@ class TheOperatorSeesTheThreeCounts(FrappeTestCase):
 			 _pos(order="1002", item="55502", amount=40.0)],
 			from_date="2027-01-01", to_date="2027-01-31")
 		cards = {c["label"]: c["value"] for c in sr._summary(rows)}
-		self.assertEqual(cards["Amount differs"], "✓ Clean")
-		self.assertEqual(cards["Missing in POS"], "✓ Clean")
+		self.assertEqual(cards["Amount differs"], "Clean")
+		self.assertEqual(cards["Missing in POS"], "Clean")
 
 	def test_the_statement_and_pos_totals_are_both_on_the_strip(self):
 		# The first check anyone does is "does the bill total what we think".

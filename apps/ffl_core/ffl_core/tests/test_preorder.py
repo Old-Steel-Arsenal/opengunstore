@@ -355,7 +355,7 @@ class Money(_Base):
 			inv.flags.ignore_permissions = True
 			return inv
 
-		with self.subTest("from the item list"), self.assertRaisesRegex(frappe.ValidationError, "comes from its pre-order"):
+		with self.subTest("from the item list"), self.assertRaisesRegex(frappe.ValidationError, "added with Take payment"):
 			ticket(self.cust, {"item_code": PREORDER_ITEM, "qty": 1, "rate": 100}).insert()
 		with self.subTest("another customer"), self.assertRaisesRegex(frappe.ValidationError, "another customer"):
 			ticket(_customer(), dict(line)).insert()
@@ -558,7 +558,7 @@ class Review(_Base):
 		self.assertEqual(preorder.held(so), 60)
 		self.assertEqual(deposits.refundable_payments(deposits.PREORDER, so), [])
 		self.assertEqual(preorder.cancel_preorder(so, "No")["refunds"], [])
-		with self.assertRaisesRegex(frappe.ValidationError, "returned only once"):
+		with self.assertRaisesRegex(frappe.ValidationError, "return a line only once"):
 			preorder.refund_preorder(so)
 		self.assertEqual(preorder.held(so), 60)
 

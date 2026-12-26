@@ -501,8 +501,8 @@ class SwitchingIdNumbersOff(SettingsSandbox, FrappeTestCase):
 		self.assertIsNone(cached.date_of_birth)
 		self.assertFalse(cached.customer_ids[0].id_number)
 		note = self._erase_comments()[-1]
-		self.assertIn(f"erased {before['dates_of_birth']} date(s) of birth and "
-			f"{before['id_numbers']} ID number(s)", note)
+		self.assertIn(f"dates of birth {before['dates_of_birth']}, "
+			f"ID numbers {before['id_numbers']}.", note)
 
 	def test_zero_to_zero_changes_nothing(self):
 		mine = self._stored_customer()

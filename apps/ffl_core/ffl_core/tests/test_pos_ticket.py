@@ -239,7 +239,7 @@ class OpenTicketApproval(SettingsSandbox, _Priced):
 
 	def test_a_token_does_not_cover_a_lower_rate(self):
 		token = self._token([{"item_code": "_Test Ticket Disc 20", "qty": 1, "rate": 17}])
-		with self.assertRaisesRegex(pa.PriceApprovalRequired, "Lower than the manager approved"):
+		with self.assertRaisesRegex(pa.PriceApprovalRequired, "lower than the manager approved"):
 			self._as(tpa.CLERK, [{"item_code": "_Test Ticket Disc 20", "rate": 16}], approval_token=token)
 
 	def test_a_manager_approves_their_own_and_it_is_recorded(self):

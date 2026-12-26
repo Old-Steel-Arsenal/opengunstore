@@ -258,7 +258,7 @@ class Gate(_On):
 		token = _approve(so)["token"]
 		so.items[0].rate = 60
 		so.set(pa.TOKEN_FIELD, token)
-		with self.assertRaisesRegex(pa.PriceApprovalRequired, "Lower than the manager approved"):
+		with self.assertRaisesRegex(pa.PriceApprovalRequired, "lower than the manager approved"):
 			so.insert()
 
 	def test_the_token_is_single_use_and_only_for_who_asked(self):
@@ -521,7 +521,7 @@ class GunFloors(_On):
 			self.assertEqual([(l["serial"], l["rate"]) for l in out["lines"]], [(a, 500)])
 			si.items[1].rate = 500   # the same cut on gun B, same model Item
 			si.set(pa.TOKEN_FIELD, out["token"])
-			with self.assertRaisesRegex(pa.PriceApprovalRequired, "Lower than the manager approved"):
+			with self.assertRaisesRegex(pa.PriceApprovalRequired, "lower than the manager approved"):
 				pa.enforce_price_approval(si)
 			frappe.db.after_rollback.run()   # the refused save rolls back: the token comes back
 			si.items[1].rate = 900
@@ -678,7 +678,7 @@ class Returns(_On):
 		ret.items[0].qty = -2   # more going back than the manager saw
 		ret.run_method("calculate_taxes_and_totals")
 		ret.set(pa.TOKEN_FIELD, token)
-		with self.assertRaisesRegex(pa.PriceApprovalRequired, "More back than the manager approved"):
+		with self.assertRaisesRegex(pa.PriceApprovalRequired, "more than the manager approved"):
 			ret.insert()
 
 	def test_a_managers_own_return_is_recorded(self):

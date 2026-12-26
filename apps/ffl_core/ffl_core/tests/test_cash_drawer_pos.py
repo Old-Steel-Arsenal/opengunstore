@@ -837,10 +837,10 @@ class PayoutCases:
 		with self.assertRaises(frappe.PermissionError):
 			api.record_payout(acq, "Cash")
 		frappe.set_user(self.manager)
-		with self.assertRaisesRegex(frappe.ValidationError, "paid with the gun's receipt now"):
+		with self.assertRaisesRegex(frappe.ValidationError, "now paid with the gun's receipt"):
 			api.record_payout(acq, "Cash")
 		frappe.set_user("Administrator")
-		with self.assertRaisesRegex(frappe.ValidationError, "paid with the gun's receipt now"):
+		with self.assertRaisesRegex(frappe.ValidationError, "now paid with the gun's receipt"):
 			api.record_payout(acq, "Cash")
 		self.assertEqual(frappe.db.count("Cash Drawer Entry", {"acquisition": acq}), 0)
 		first = legacy_payout(acq, "Cash")
