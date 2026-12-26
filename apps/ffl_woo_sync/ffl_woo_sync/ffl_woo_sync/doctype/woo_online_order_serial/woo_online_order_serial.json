@@ -12,7 +12,7 @@
   "confirmed_serial",
   "stock_hold_serial",
   "reservation_error",
-  "stays_in_store",
+  "refunded_gun",
   "fulfillment",
   "woo_serial_seen",
   "woo_serial_unsynced"
@@ -63,11 +63,11 @@
    "read_only": 1
   },
   {
-   "default": "0",
-   "description": "Tick when WooCommerce refunded this gun and it never left the store.",
-   "fieldname": "stays_in_store",
-   "fieldtype": "Check",
-   "label": "Stays in Store"
+   "description": "Set after a refund on WooCommerce. A gun that has shipped goes to the buyer.",
+   "fieldname": "refunded_gun",
+   "fieldtype": "Select",
+   "label": "Refunded Gun",
+   "options": "\nStays in Store\nGoes to the Buyer"
   },
   {
    "default": "local",
@@ -93,7 +93,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-26 12:00:00.000000",
+ "modified": "2026-12-26 16:00:00.000000",
  "modified_by": "Administrator",
  "module": "FFL Woo Sync",
  "name": "Woo Online Order Serial",

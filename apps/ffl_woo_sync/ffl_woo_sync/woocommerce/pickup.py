@@ -143,8 +143,8 @@ def _refund_in_doubt(order) -> str:
 		return _("Everything on {0} was refunded on WooCommerce, so there is nothing to hand over.").format(order.name)
 	to_check = guns_to_check(order)
 	if to_check:
-		return _("WooCommerce refunded {0}. Do not hand it over until a manager has checked the refund. If the gun "
-			"stays, the manager ticks Stays in Store on {1}.").format(", ".join(to_check), order.name)
+		return _("WooCommerce refunded {0}. Do not hand it over until a manager has checked the refund and set "
+			"Refunded Gun on {1} to Stays in Store or Goes to the Buyer.").format(", ".join(to_check), order.name)
 	guns = [flt(ln.line_total) / (flt(ln.qty) or 1) for ln in (order.lines or [])
 		if is_regulated_firearm_item(ln.item_code)]
 	amount = unexplained_amount(order)

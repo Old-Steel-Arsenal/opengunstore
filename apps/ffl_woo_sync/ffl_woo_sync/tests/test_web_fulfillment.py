@@ -807,6 +807,37 @@ class RefundedGunsStay(_ShelfOrder):
 		self.assertEqual(frappe.db.get_value("Serial No", gun, ["status", "woo_reserved", "woo_order"]),
 			("Active", 0, ""))
 
+	def test_a_gun_that_ships_with_an_allowance_is_invoiced_less_the_allowance(self):
+		from ffl_woo_sync.woocommerce.refunds import _refund_may_cover_serials
+
+		(gun,) = self._guns(1)
+		body = self._typed(self._body([(self.web_gun, 1, 500, 0)], shipping=20), [gun])
+		self._send(body)
+		order = self._refund(body, 88, 50, line=0)
+		self._goes(order, gun)
+		card = self._card(order)
+		self.assertEqual(([s["serial"] for s in card["pending_serials"]], card["refund_unmatched"]), ([gun], False))
+		out = self._dispose(order)
+		self.assertEqual((self._dispositions(order), out["invoice_status"]), ([gun], "created"))
+		invoice = frappe.get_doc("Sales Invoice", out["sales_invoice"])
+		self.assertEqual((invoice.items[0].serial_no, invoice.discount_amount, invoice.grand_total), (gun, 50, 470))
+		self.assertTrue(_refund_may_cover_serials(self._row(order), {gun}), "a gun that comes back is still reviewed")
+
+	def test_each_gun_of_a_line_is_answered_for(self):
+		"""One unit of two refunded less a fee: that one goes to the buyer does not say that the other stays."""
+		one, two = self._guns(2)
+		body = self._body([(self.web_gun, 2, 2000, 0)])
+		self._send(self._typed(body, [one, two]))
+		order = self._refund(body, 89, 950, line=0)
+		self._goes(order, one)
+		self.assertIn(f"Check whether {two} ships", self._card(order)["note"])
+		with self.assertRaisesRegex(frappe.ValidationError, f"refunded {two}"):
+			self._dispose(order)
+		self._stays(order, two)
+		self._dispose(order)
+		self.assertEqual(self._dispositions(order), [one])
+		self.assertEqual(frappe.db.get_value("Serial No", two, ["status", "woo_reserved"]), ("Active", 0))
+
 	def test_a_refund_not_read_yet_is_read_before_anything_is_booked(self):
 		one, _two, body = self._two_guns()
 		order = self._refund(body, 76, 700, line=1, read=False)
@@ -885,12 +916,15 @@ class RefundedGunsStay(_ShelfOrder):
 			self.assertIn(order, order_audit._close_completed_orders())
 		self.assertIn(revenue.REVENUE_COMPLETION_JOB, [c.args[0] for c in queued.call_args_list if c.args])
 
-	def _stays(self, order: str, gun: str) -> None:
-		"""A manager ticks the gun's row on the order."""
+	def _stays(self, order: str, gun: str, answer: str = "Stays in Store") -> None:
+		"""A manager answers on the gun's row of the order."""
 		doc = self._row(order)
-		next(sr for sr in doc.serials if sr.confirmed_serial == gun).stays_in_store = 1
+		next(sr for sr in doc.serials if sr.confirmed_serial == gun).refunded_gun = answer
 		with patch("frappe.enqueue"):
 			doc.save()
+
+	def _goes(self, order: str, gun: str) -> None:
+		self._stays(order, gun, "Goes to the Buyer")
 
 	def _queue(self) -> list[dict]:
 		from ffl_woo_sync.woocommerce.fulfillment import list_pending_web_orders

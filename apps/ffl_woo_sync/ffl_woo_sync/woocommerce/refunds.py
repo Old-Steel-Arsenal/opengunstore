@@ -390,8 +390,13 @@ def _refund_lines(refund: dict) -> list[dict]:
 	return out
 
 
+# Woo Online Order Serial.refunded_gun: a manager's answer where WooCommerce cannot say (guns_to_check).
+STAYS, GOES = "Stays in Store", "Goes to the Buyer"
+
+
 def _returned_lines(order_doc) -> dict[str, dict]:
-	"""{woo_line_id: {qty, total, refunds}} summed over the accepted refunds."""
+	"""{woo_line_id: {qty, woo_qty, total, refunds}} summed over the accepted refunds. *qty* never counts a gun
+	that goes to the buyer all the same: its money is a price allowance, like money with quantity 0."""
 	out: dict[str, dict] = {}
 	for row in (order_doc.refunds or []):
 		if row.get("breakdown_status") != _FETCHED or not row.get("returned_lines"):
@@ -401,6 +406,12 @@ def _returned_lines(order_doc) -> dict[str, dict]:
 			agg["qty"] += flt(line.get("qty"))
 			agg["total"] = round(agg["total"] + flt(line.get("total")), 2)
 			agg["refunds"].append(str(row.woo_refund_id))
+	for line_id, agg in out.items():
+		rows = [sr for sr in (getattr(order_doc, "serials", None) or []) if str(sr.woo_line_id) == line_id]
+		going = sum(sr.get("refunded_gun") == GOES for sr in rows)
+		agg["woo_qty"] = agg["qty"]
+		if going:
+			agg["qty"] = min(agg["qty"], len(rows) - going)
 	return out
 
 
@@ -425,7 +436,8 @@ def _refunded_gun_rows(order) -> dict[str, tuple[list, int, bool]]:
 	"""{woo_line_id: (its serial rows, the units refunded, whether they may ship all the same)} for each gun
 	line with a quantity refunded. They may when less than their price went back: a fee kept on a gun that
 	stays and an allowance on one that ships look the same on WooCommerce. They may have shipped already
-	when the refund came after the order completed."""
+	when the refund came after the order completed. Once a manager answers for one gun of the line, only
+	the answers count."""
 	from ffl_woo_sync.woocommerce.fulfillment import _locally_disposed_rows
 
 	out = {}
@@ -437,17 +449,18 @@ def _refunded_gun_rows(order) -> dict[str, tuple[list, int, bool]]:
 		rows = [sr for sr in _locally_disposed_rows(order.serials) if str(sr.woo_line_id) == line_id]
 		if rows and cint(back["qty"]) > 0:
 			short = round(prices.get(line_id, 0.0) * back["qty"] - back["total"], 2) > _CENT
-			out[line_id] = (rows, cint(back["qty"]), short or not late.isdisjoint(back["refunds"]))
+			out[line_id] = (rows, cint(back["qty"]), short or not late.isdisjoint(back["refunds"])
+				or any(sr.get("refunded_gun") for sr in rows))
 	return out
 
 
 def guns_to_check(order) -> list[str]:
-	"""The refunded guns that may ship, or have shipped, all the same, until a manager ticks ``stays_in_store``
-	on as many as were refunded. They stay on the order meanwhile."""
+	"""The refunded guns that may ship, or have shipped, all the same, until a manager answers for them on
+	the order (``refunded_gun``). They stay on the order meanwhile."""
 	out = []
 	for rows, qty, may_ship in _refunded_gun_rows(order).values():
-		if may_ship and sum(cint(sr.get("stays_in_store")) for sr in rows) < min(qty, len(rows)):
-			out += [(sr.confirmed_serial or "").strip() or sr.item_code for sr in rows if not sr.get("stays_in_store")]
+		if may_ship and sum(sr.get("refunded_gun") == STAYS for sr in rows) < min(qty, len(rows)):
+			out += [(sr.confirmed_serial or "").strip() or sr.item_code for sr in rows if not sr.get("refunded_gun")]
 	return out
 
 
@@ -455,11 +468,11 @@ def refunded_units(order) -> tuple[list, list[str]]:
 	"""The gun units WooCommerce refunded before they shipped: (their serial rows, the item codes where
 	a person must first say which gun stays). A line refunded in full gives all its units; one refunded
 	in part gives its units without a gun first. Of the guns that may ship all the same
-	(:func:`guns_to_check`), only those a manager ticked."""
+	(:func:`guns_to_check`), only those a manager said stay."""
 	units, undecided = [], []
 	for rows, qty, may_ship in _refunded_gun_rows(order).values():
 		if may_ship:
-			units.extend(sr for sr in rows if cint(sr.get("stays_in_store")))
+			units.extend(sr for sr in rows if sr.get("refunded_gun") == STAYS)
 			continue
 		if qty < len(rows):
 			unnamed = [sr for sr in rows if not (sr.confirmed_serial or "").strip()]
@@ -529,7 +542,7 @@ def _refund_may_cover_serials(order, serials: set[str]) -> bool:
 	lines = _line_serials(order)
 	if not serials.issubset({s for units in lines.values() for s in units}):
 		return True
-	return any(refund["qty"] > 0 and serials.intersection(lines.get(line, ()))
+	return any(refund["woo_qty"] > 0 and serials.intersection(lines.get(line, ()))
 		for line, refund in _returned_lines(order).items())
 
 

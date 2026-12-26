@@ -964,11 +964,33 @@ class PickupOfARefundedOrder(_PickupOrder):
 		with self.assertRaisesRegex(frappe.ValidationError, "until a manager has checked"):
 			self._pickup(order)
 		doc = self._row(order)
-		doc.serials[0].stays_in_store = 1
+		doc.serials[0].refunded_gun = "Stays in Store"
 		with patch("frappe.enqueue"):
 			doc.save()
 			self.assertEqual(pickup._pickup(self._row(order))["mode"], "closed")
 		self.assertEqual(frappe.db.get_value("Serial No", self.gun_serial, ["status", "woo_reserved"]), ("Active", 0))
+
+	def test_a_gun_handed_over_with_an_allowance_is_a_manager_s_answer(self):
+		"""50 of its 700 back, entered with quantity 1, before or after the ticket was opened."""
+		for refund_id, opened in ((78, False), (79, True)):
+			with self.subTest(ticket_already_open=opened):
+				self.client.list_order_refunds.return_value = []
+				(self.gun_serial,) = self._guns(1)
+				body = self._paid()
+				order = self._send(body)
+				ticket = self._pickup(order) if opened else None
+				self._refund(body, refund_id, 50, **self._line(0, 50))
+				with self.assertRaisesRegex(frappe.ValidationError, "Goes to the Buyer"):
+					self._complete(ticket) if opened else self._pickup(order)
+				doc = self._row(order)
+				doc.serials[0].refunded_gun = "Goes to the Buyer"
+				with patch("frappe.enqueue"):
+					doc.save()
+				ticket = frappe.get_doc("POS Invoice", ticket.name) if opened else self._pickup(order)
+				self._complete(ticket)
+				self.assertEqual([(r.serial_no, r.rate) for r in ticket.items], [(self.gun_serial, 700)])
+				self.assertEqual(self._money(ticket), (650, [("WooCommerce", 650)], 0, 0))
+				self.assertEqual(self._row(order).order_status, "Transferred")
 
 	def test_an_accessory_refunded_for_part_of_its_price_asks_a_manager(self):
 		body = self._paid((self.acc, 1, 60, 0))
