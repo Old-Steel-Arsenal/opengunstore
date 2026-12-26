@@ -170,6 +170,16 @@ class TestDirectOrderQueue(DirectOrderFixtures):
 		self.assertEqual(si.update_stock, 1)
 		self.assertIsNone(_row(self._rows(enabled=True), si.name))
 
+	def test_create_order_says_when_nothing_is_left_for_the_queue(self):
+		self._stock_acc(2, frappe.db.get_value("POS Profile", self.pos_profile, "warehouse"))
+		customer = self._indiv("PD Complete Buyer")
+		for order, complete in (({"dispose_now": 1, "payment_received": 1}, True),
+				({"dispose_now": 1}, False), ({"payment_received": 1}, False)):
+			with self.subTest(order=order):
+				out = self._direct_order(customer=customer, **order)
+				self.assertEqual(out["complete"], complete)
+				self.assertEqual(_row(self._rows(enabled=True), out["sales_invoice"]) is None, complete)
+
 	def test_pickup_without_address_marks_picked_up(self):
 		"""No ship_to at all (a counter pickup): the row carries
 		has_ship_address=False for the UI, and Mark Shipped both issues the

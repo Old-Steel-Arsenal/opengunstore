@@ -2806,6 +2806,7 @@ class CreateOrderApp {
 					}
 					let ship = m.disposed
 						? __('The gun is out of stock and its transfer is going to FastBound.')
+						: m.complete ? __('The items were taken out of stock. The order does not go to Pending Order.')
 						: __('The order waits on {0}.', [`<a href="/app/pending-dispositions">${__('Pending Order')}</a>`]);
 					if (m.ship_pushed) {
 						ship += ' ' + __('Buy the label in ShipStation.');

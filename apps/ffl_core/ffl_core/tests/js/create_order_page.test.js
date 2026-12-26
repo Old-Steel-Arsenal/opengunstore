@@ -681,3 +681,11 @@ test('Order Created says a receipt was emailed only when one went out', async ()
 	assert.match(await created(p, { receipt_queued: true }), /Receipt emailed to alice@x\.test/);
 	assert.doesNotMatch(await created(p, { outstanding: 20, paid_amount: 0, receipt_queued: false }), /Receipt/);
 });
+
+test('Order Created sends the clerk to Pending Order only for an order that waits there', async () => {
+	const p = await open();
+	assert.match(await created(p, { complete: false }), /waits on .*Pending Order/);
+	const done = await created(p, { complete: true });
+	assert.match(done, /taken out of stock/);
+	assert.doesNotMatch(done, /waits/);
+});

@@ -303,11 +303,13 @@ def create_order(payload) -> dict:
 
 	Returns:
 	    {ok, sales_order, sales_invoice, paid_amount, outstanding,
-	    disposed, ship_pushed, ship_error, email_to, receipt_queued,
+	    disposed, complete, ship_pushed, ship_error, email_to, receipt_queued,
 	    agreements: [{template, serial_no, state: sent / link_open / failed,
 	    email, token_expires, error}], agreement_email_error,
 	    ship_held_for_agreements}. ``receipt_queued``: a receipt is on its way
 	    to email_to (an order that owes gets its receipt once it is paid off).
+	    ``complete``: paid, out of stock and no gun on it, so Pending Order
+	    never lists it.
 
 	Permissions:
 	    Sales User / Sales Manager / Stock Manager / System Manager.
@@ -775,6 +777,7 @@ def _create_order(payload, *, shipping_tax_inclusive: int | None = None,
 		"paid_amount": flt(si.grand_total) - flt(si.outstanding_amount),
 		"outstanding": flt(si.outstanding_amount),
 		"disposed": disposed,
+		"complete": bool(ship_now and not has_regulated and _is_paid(si.outstanding_amount)),
 		"ship_pushed": ship_pushed,
 		"ship_error": ship_error,
 		"email_to": _customer_email_hint(si),
