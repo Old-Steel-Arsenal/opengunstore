@@ -1118,6 +1118,48 @@ def _book_terminal_payment(row_name: str, sales_invoice: str, amount: float,
     return booked.get("pe")
 
 
+def _record_unbooked_charge(sales_invoice: str) -> dict | None:
+    """A captured charge on the invoice whose Payment Entry never booked: book it now. Called under
+    the invoice lock before any new charge, so the card is never charged again for it. Returns the
+    settled answer (already=True), or None when every capture is booked; throws when it still
+    cannot be booked."""
+    name = frappe.db.get_value(TERMINAL_PAYMENT, {"sales_invoice": sales_invoice, "status": "CHARGED",
+        "payment_entry": ["is", "not set"]}, "name", order_by="creation asc")
+    if not name:
+        return None
+    # Locking read: a second screen that waited on the invoice must see what the first one booked.
+    row = frappe.db.get_value(TERMINAL_PAYMENT, name, _TP_FIELDS, as_dict=True, for_update=True)
+    if not row.payment_entry:
+        _book_or_adopt(row)
+        row = frappe.db.get_value(TERMINAL_PAYMENT, name, _TP_FIELDS, as_dict=True)
+    return {**_terminal_payment_result(row), "already": True}
+
+
+def _book_or_adopt(row) -> None:
+    si = frappe.db.get_value("Sales Invoice", row.sales_invoice, ["customer", "outstanding_amount"],
+        as_dict=True)
+    # The failure alert asks the back office to record it by hand: that entry is this money.
+    by_hand = row.unique_reference and frappe.db.get_value("Payment Entry", {"docstatus": 1,
+        "payment_type": "Receive", "party_type": "Customer", "party": si.customer,
+        "reference_no": row.unique_reference}, "name")
+    if by_hand:
+        if not frappe.db.exists("Payment Entry Reference", {"parent": by_hand,
+                "reference_doctype": "Sales Invoice", "reference_name": row.sales_invoice}):
+            frappe.throw(_("Card charge {0} is recorded as {1}, but that payment is not applied to {2}. "
+                "Apply it to the invoice before you take another payment.").format(
+                row.unique_reference, by_hand, row.sales_invoice), title=_("Card already charged"))
+        frappe.db.set_value(TERMINAL_PAYMENT, row.name, "payment_entry", by_hand, update_modified=False)
+        return
+    reference = row.unique_reference or row.approval_code
+    if flt(si.outstanding_amount) <= 0.01:
+        frappe.throw(_("Card charge {0} for {1} went through, but {2} was paid another way and the charge "
+            "is not recorded. Ask the back office to check it.").format(reference or row.name,
+            frappe.format_value(row.amount, {"fieldtype": "Currency"}), row.sales_invoice),
+            title=_("Card already charged"))
+    _book_terminal_payment(row.name, row.sales_invoice, flt(row.amount), reference,
+        processor_label=registry.label_for(row.processor or LEGACY_PROCESSOR))
+
+
 def _invoice_card_usage(sales_invoice: str) -> str | None:
     from ffl_core.membership import saved_card_usage
     return saved_card_usage(sales_invoice)
@@ -1266,6 +1308,9 @@ def start_sales_invoice_charge(sales_invoice: str, *, amount=None, terminal: str
                     "status": "IN_PROGRESS", "amount": flt(foreign[0].amount),
                     **_keyed_url(gateway(foreign[0].processor), foreign[0].instruction_id, "Sales Invoice", sales_invoice, pay_link)}
 
+    booked = _record_unbooked_charge(sales_invoice)
+    if booked:
+        return booked
     amt = _charge_amount(sales_invoice, si.outstanding_amount, amount)
 
     # Same per-attempt numbering as the POS path — a counter order can take a

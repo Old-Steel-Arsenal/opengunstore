@@ -372,6 +372,9 @@ def run_saved_card_charge(sales_invoice: str, saved_card: str, amount=None,
 				"first.").format(sales_invoice))
 		return _resolve_waiting(api, row)
 
+	booked = api._record_unbooked_charge(sales_invoice)
+	if booked:
+		return {**booked, "resolved": True}
 	amt = api._charge_amount(sales_invoice, si.outstanding_amount, amount)
 
 	p.prepare()   # a configuration error surfaces before a record exists

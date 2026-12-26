@@ -463,6 +463,24 @@ class ChargingASavedCard(_CardOnFileBase):
 		self.assertEqual(flt(frappe.db.get_value("Sales Invoice", si, "outstanding_amount")), 0)
 		self._assert_no_token_anywhere(res)
 
+	def test_a_charge_that_failed_to_book_is_recorded_not_charged_again(self, cc):
+		"""What the daily renewal job does the next day: the same call, on the same open invoice."""
+		client = cc.from_settings.return_value
+		cust = self._customer()
+		si, outstanding = self._unpaid_order(cust)
+		card = self._saved_card(cust)
+		ref = f"REF-{frappe.generate_hash(length=10)}"
+		client.charge_stored_credential.return_value = _payment(ref, outstanding)
+		with patch("ffl_core.api.manual_order.record_payment", side_effect=RuntimeError("ledger down")), \
+				patch("ffl_integrations.payments.api.notify_admins"), \
+				self.assertRaises(frappe.ValidationError):
+			saved_cards.run_saved_card_charge(si, card)
+		out = saved_cards.run_saved_card_charge(si, card)
+		self.assertEqual(client.charge_stored_credential.call_count, 1)
+		self.assertTrue(out["ok"] and out["resolved"] and out["paid"])
+		self.assertEqual(out["unique_reference"], ref)
+		self.assertEqual([(r.status, r.payment_entry) for r in self._rows(si)], [("CHARGED", out["payment_entry"])])
+
 	def test_partial_amount_and_decline(self, cc):
 		client = cc.from_settings.return_value
 		cust = self._customer()

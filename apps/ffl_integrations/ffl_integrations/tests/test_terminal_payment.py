@@ -285,6 +285,65 @@ class TerminalPaymentTest(BuildOrderMixin, FrappeTestCase):
 		self.assertTrue(alert.called)
 		self.assertEqual(flt(frappe.db.get_value("Sales Invoice", si, "outstanding_amount")), outstanding)
 
+	def _unbooked_charge(self, client, amount=None):
+		"""An approval whose Payment Entry failed to book: the row is CHARGED with no payment_entry."""
+		si, outstanding = self._unpaid_order()
+		self._start(client, si, amount=amount)
+		ref = f"REF-{frappe.generate_hash(length=10)}"
+		_approved(client, amount=amount or outstanding, ref=ref)
+		with patch("ffl_core.api.manual_order.record_payment", side_effect=RuntimeError("ledger down")), \
+				patch("ffl_integrations.payments.api.notify_admins"), \
+				self.assertRaises(frappe.ValidationError):
+			api.poll_sales_invoice_charge(si, "PI-TP-1")
+		client.create_payment_instruction.reset_mock()
+		return si, outstanding, ref
+
+	def test_charging_again_after_a_failed_booking_books_it_and_charges_nothing(self, cc, _p, _r):
+		client = cc.from_settings.return_value
+		si, outstanding, ref = self._unbooked_charge(client)
+		res = api.charge_sales_invoice(si)
+		client.create_payment_instruction.assert_not_called()
+		self.assertTrue(res["ok"] and res["already"] and res["paid"])
+		self.assertEqual((res["unique_reference"], flt(res["amount"])), (ref, outstanding))
+		(rec,) = self._records(si)
+		self.assertEqual(res["payment_entry"], rec.payment_entry)
+		self.assertEqual(frappe.db.get_value("Payment Entry", rec.payment_entry,
+			["docstatus", "paid_amount", "reference_no"]), (1, outstanding, ref))
+		self.assertEqual(flt(frappe.db.get_value("Sales Invoice", si, "outstanding_amount")), 0)
+
+	def test_booking_that_fails_again_still_starts_no_second_charge(self, cc, _p, _r):
+		client = cc.from_settings.return_value
+		si, outstanding, _ref = self._unbooked_charge(client)
+		with patch("ffl_core.api.manual_order.record_payment", side_effect=RuntimeError("ledger down")), \
+				patch("ffl_integrations.payments.api.notify_admins"), \
+				self.assertRaises(frappe.ValidationError):
+			api.charge_sales_invoice(si)
+		client.create_payment_instruction.assert_not_called()
+		self.assertEqual(flt(frappe.db.get_value("Sales Invoice", si, "outstanding_amount")), outstanding)
+
+	def test_a_charge_the_back_office_recorded_by_hand_is_not_booked_twice(self, cc, _p, _r):
+		client = cc.from_settings.return_value
+		si, outstanding, ref = self._unbooked_charge(client, amount=40)
+		by_hand = manual_order.record_payment(si, api.MODE_OF_PAYMENT_NAME, amount=40,
+			transaction_number=ref)["payment_entry"]
+		res = api.charge_sales_invoice(si)
+		client.create_payment_instruction.assert_not_called()
+		self.assertTrue(res["already"])
+		self.assertEqual((res["payment_entry"], self._records(si)[0].payment_entry), (by_hand, by_hand))
+		self.assertAlmostEqual(flt(frappe.db.get_value(
+			"Sales Invoice", si, "outstanding_amount")), outstanding - 40, places=2)
+		# Settled: the balance can be charged now.
+		self.assertEqual(self._start(client, si, iid="PI-TP-2")["instruction_id"], "PI-TP-2")
+
+	def test_an_unbooked_charge_on_a_paid_invoice_is_named_not_booked(self, cc, _p, _r):
+		client = cc.from_settings.return_value
+		si, _outstanding, ref = self._unbooked_charge(client)
+		manual_order.record_payment(si, "Cash")
+		with self.assertRaisesRegex(frappe.ValidationError, ref):
+			api.charge_sales_invoice(si)
+		client.create_payment_instruction.assert_not_called()
+		self.assertIsNone(self._records(si)[0].payment_entry)
+
 	# --- cancel -----------------------------------------------------------
 
 	def test_cancel_marks_the_record_canceled(self, cc, _p, _r):
