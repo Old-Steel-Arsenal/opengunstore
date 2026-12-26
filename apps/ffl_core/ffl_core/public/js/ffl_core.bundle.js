@@ -2142,19 +2142,11 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 					callback: (r) => {
 						const out = r.message || {};
 						d.hide();
-						if (!out.ok && (out.errors || []).length) {
-							frappe.msgprint({
-								title: __('Delete completed with errors'),
-								message: `<pre style="white-space:pre-wrap;font-size:12px">${frappe.utils.escape_html((out.errors || []).join('\n'))}</pre>`,
-								indicator: 'orange',
-							});
-						} else {
-							frappe.show_alert({
-								message: __('Deleted {0} item(s); cancelled {1}; removed {2} draft(s).',
-									[(out.deleted || []).length, (out.cancelled || []).length, (out.deleted_drafts || []).length]),
-								indicator: 'green',
-							});
-						}
+						frappe.show_alert({
+							message: __('Deleted {0} item(s); cancelled {1}; removed {2} draft(s).',
+								[(out.deleted || []).length, (out.cancelled || []).length, (out.deleted_drafts || []).length]),
+							indicator: 'green',
+						});
 						if (window.cur_frm && window.cur_frm.doctype === 'Item' && (out.deleted || []).includes(window.cur_frm.doc.name)) {
 							frappe.set_route('List', 'Item');
 						} else if (window.cur_list && window.cur_list.refresh) {
