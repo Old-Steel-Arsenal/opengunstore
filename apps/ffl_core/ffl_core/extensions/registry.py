@@ -31,9 +31,6 @@ from ffl_core.extensions.jobs import BUSY_STATES
 
 CORE_APPS = frozenset({"frappe", "erpnext", "ffl_core", "ffl_integrations", "ffl_woo_sync"})
 MANIFEST_HOOK = "gunshop_extension"
-# What sites/extensions.json may tell us about an id; anything
-# else about the extension comes from its own hooks.
-_MANIFEST_FILE_KEYS = ("source", "installed_at", "installed_by")
 
 
 def core_version() -> str:

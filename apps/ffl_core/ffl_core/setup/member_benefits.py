@@ -16,7 +16,6 @@ MEMBER_RATE_FIELD = "ffl_member_rate"
 REASON_FIELD = "ffl_discount_reason"
 # The guest a line is for when a member's guest benefit prices it (the member is BENEFICIARY_FIELD).
 GUEST_FIELD = "ffl_benefit_guest"
-STAMP_FIELDS = (BENEFIT_FIELD, MEMBERSHIP_FIELD, BENEFICIARY_FIELD, MEMBER_RATE_FIELD, GUEST_FIELD)
 
 _FIELDS = [
 	{"fieldname": REASON_FIELD, "fieldtype": "Data", "label": "Discount Reason", "read_only": 1, "no_copy": 0,
