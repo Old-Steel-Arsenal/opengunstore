@@ -2549,7 +2549,13 @@ def block_locked_return_trash(doc, method=None):
     blinds both and re-opens a full re-refund). The lock cases additionally
     skip the unlock's portal-verification attestation. bench console
     (delete_doc ignore_on_trash / raw SQL) stays the documented last-resort
-    escape for a reconciled-and-documented case."""
+    escape for a reconciled-and-documented case.
+
+    A draft sale still holding a card charge is refused too (:func:`refuse_live_charge_delete`).
+    Server code that deletes with ignore_permissions answers for the charge itself: a ticket merge
+    moves it first, Clear Abandoned Order checks first."""
+    if not doc.flags.ignore_permissions:
+        refuse_live_charge_delete(doc)
     ref = doc.get("card_refund_reference")
     booked = flt(doc.get("card_refunded_amount"))
     if not ref and booked <= 0:
@@ -2572,6 +2578,43 @@ def block_locked_return_trash(doc, method=None):
         "refunded again. Submit or amend this invoice; a reconciled exception goes through the "
         "bench as a last resort.").format(
         doc.name, ref or "-", flt(booked)))
+
+
+def refuse_live_charge_delete(doc) -> None:
+    """A draft ticket whose card charge was not given back must not be deleted: its charge rows are the
+    only tie to money the processor holds. A settled charge cannot be voided any more, so a manager who
+    refunded it in the portal says so with Manual Card Settlement and its reason."""
+    if int(doc.docstatus or 0) != 0:
+        return
+    rows = _charge_rows(doc.name)
+    if any(r.status == "IN_PROGRESS" for r in rows):
+        frappe.throw(_("A card charge on {0} is still running. Finish or cancel it at the register, then delete "
+            "the order.").format(doc.name), title=_("Card charge in progress"))
+    held = flt(sum(flt(r.amount) - flt(r.refunded_amount) for r in rows if r.status == "CHARGED"), 2)
+    # A ticket from before charge rows has only the stamps. An amended copy inherits them; the charge
+    # itself stays on the document it amends.
+    stamped = not rows and doc.get("card_status") in ("CHARGED", "PARTIAL") and not doc.get("amended_from")
+    if held <= _MONEY_EPSILON and not stamped:
+        return
+    if cint(doc.get("card_manual_settlement")) and (doc.get("card_manual_settlement_reason") or "").strip() \
+            and set(frappe.get_roles()) & {"Sales Manager", "System Manager"}:
+        _money_logger().info(f"delete with a live charge {doc.name}: {held} by {frappe.session.user}: "
+            f"{doc.card_manual_settlement_reason[:500]}")
+        return
+    frappe.throw(_("{0} still holds a card charge of {1}. Have a manager click Void Card Charge, then delete "
+        "it. If the charge has settled, refund it in the {2} portal and record that refund under Manual Card "
+        "Settlement first.").format(doc.name,
+        frappe.format_value(held or doc.get("card_charged_amount"), {"fieldtype": "Currency"}),
+        registry.label_for(_charged_by(doc.name))), title=_("Card charge on this order"))
+
+
+def keep_charged_number(doc, method=None):
+    """doc_events after_delete on POS Invoice: a ticket that ever reached the card processor keeps its
+    number out of use. Frappe hands the last deleted number out again, and the processor files charges
+    under it: the next customer's ticket would find this one's sale."""
+    if cint(doc.get("card_attempt")) or doc.get("card_charges"):
+        from ffl_core.api.pos_recycle_bin import _ensure_series_counter
+        _ensure_series_counter(doc)
 
 
 def restore_charge_rows(doc, method=None):

@@ -596,6 +596,7 @@ def manager_abandon_4473(invoice_name: str, reason: str) -> dict:
 	    Sales Manager / System Manager (manager gate) + required reason.
 	"""
 	from ffl_integrations.notifications import safe_log_error
+	from ffl_integrations.payments.api import refuse_live_charge_delete
 
 	_check_manager_perm()
 
@@ -611,6 +612,8 @@ def manager_abandon_4473(invoice_name: str, reason: str) -> dict:
 			"cancelled. Nothing was changed.").format(invoice_name))
 
 	doc = frappe.get_doc("POS Invoice", invoice_name)
+	# Before FastBound is touched: the delete at the end refuses an order that holds a card charge.
+	refuse_live_charge_delete(doc)
 	serials = _firearm_serials(doc)
 
 	deleted: list[str] = []

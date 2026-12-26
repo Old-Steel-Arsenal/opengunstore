@@ -419,9 +419,11 @@ doc_events = {
 		"on_update": ["ffl_integrations.gunbroker.doc_events.on_invoice_draft_change"],
 		# A return carrying ANY refund money fact (lock, completed reference,
 		# or booked amount) is the record the refund gates count — deleting
-		# it re-arms a clean full-amount refund.
+		# it re-arms a clean full-amount refund. A draft sale still holding a card
+		# charge is refused there too.
 		"on_trash": ["ffl_integrations.payments.api.block_locked_return_trash",
 			"ffl_integrations.gunbroker.doc_events.on_invoice_draft_change"],
+		"after_delete": "ffl_integrations.payments.api.keep_charged_number",
 	},
 	# A uniform-price gun's MODEL listing follows its Item: a price or promotion
 	# edit reprices it, and an Item that stops being a uniform-price gun (or is
