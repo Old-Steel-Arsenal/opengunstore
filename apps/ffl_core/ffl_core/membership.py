@@ -1541,6 +1541,19 @@ def _charge_waiting(sales_invoice: str | None) -> bool:
 		"Card Terminal Payment", {"sales_invoice": sales_invoice, "status": "IN_PROGRESS"}))
 
 
+def _charge_off_the_books(sales_invoice: str) -> str | None:
+	"""The reference of a card charge taken on the invoice whose Payment Entry was cancelled and not entered
+	again: the customer may still be out that money. An amended entry keeps the reference."""
+	if not frappe.db.exists("DocType", "Card Terminal Payment"):
+		return None
+	found = frappe.db.sql("""select pe.reference_no from `tabCard Terminal Payment` t
+		join `tabPayment Entry` pe on pe.name = t.payment_entry and pe.docstatus = 2
+		where t.sales_invoice = %s and t.status = 'CHARGED' and not exists (select 1 from `tabPayment Entry` again
+			where again.docstatus = 1 and again.party = pe.party and again.reference_no = pe.reference_no)
+		limit 1""", sales_invoice, pluck=True)
+	return found[0] if found else None
+
+
 def _last_charge_status(sales_invoice: str) -> str | None:
 	if not frappe.db.exists("DocType", "Card Terminal Payment"):
 		return None
@@ -1726,6 +1739,14 @@ def _attempt(doc, plan, today, *, manual: bool = False) -> str:
 	waiting = bool(row) and _charge_waiting(row.sales_invoice)
 	if waiting and not manual:
 		return UNKNOWN
+	taken = None if waiting or not row else _charge_off_the_books(row.sales_invoice)
+	if taken:
+		doc.last_charge_attempt = today
+		_fail(doc, plan, today, _("The card was already charged for {0} (reference {1}), but that payment was "
+			"cancelled. Record the payment again, or click Take payment if the charge was voided.").format(
+			row.sales_invoice, taken))
+		_save(doc)
+		return NOT_STARTED
 	charge = _hook(CHARGE_HOOK)
 	if not charge or (not waiting and not _chargeable(doc)):
 		doc.last_charge_attempt = today

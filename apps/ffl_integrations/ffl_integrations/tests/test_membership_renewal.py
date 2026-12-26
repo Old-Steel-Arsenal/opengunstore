@@ -522,6 +522,57 @@ class MembershipRenewal(_CardOnFileBase):
 		doc = self._doc(m)
 		self.assertEqual((doc.status, doc.auto_renew, doc.saved_card), (ms.ACTIVE, 1, card))
 
+	# ---------------------------------------------------------------- a cancelled payment of a charge that stands
+
+	def _cancelled_payment(self, m, day):
+		"""Cancel the Payment Entry of the renewal's last charge; returns (charge, entry)."""
+		charge = frappe.get_last_doc(api.TERMINAL_PAYMENT, {"sales_invoice": self._renewals(m)[-1].sales_invoice})
+		pe = frappe.get_doc("Payment Entry", charge.payment_entry)
+		with _on(day):
+			pe.cancel()
+		return charge, pe
+
+	@staticmethod
+	def _amend(pe):
+		new = frappe.copy_doc(pe)
+		new.update({"docstatus": 0, "amended_from": pe.name})
+		new.insert()
+		new.submit()
+
+	def test_a_charge_whose_payment_was_cancelled_is_not_taken_again(self, cc):
+		client = cc.from_settings.return_value
+		self._approve_all(client)
+		m, _card = self._member(plan=self.grace_plan)
+		with _on("2026-12-15"):
+			ms.renew_memberships()
+		charge, pe = self._cancelled_payment(m, "2026-12-16")
+		self.assertEqual(self._doc(m).status, ms.PAST_DUE)
+		with _on("2026-12-17"):
+			self.assertEqual(ms.renew_memberships().get(ms.NOT_STARTED), 1)
+			self.assertEqual(ms.retry_renewal(m)["outcome"], ms.NOT_STARTED)
+			att = next(r for r in ms.needs_attention()["rows"] if r["membership"] == m)
+		self.assertEqual(client.charge_stored_credential.call_count, 1)
+		self.assertIn(charge.unique_reference, att["detail"])
+		self.assertEqual(len(self._open(m)), 1)
+		self._amend(pe)
+		doc = self._doc(m)
+		self.assertEqual((doc.status, getdate(doc.current_period_end)), (ms.ACTIVE, date(2027, 1, 14)))
+
+	def test_the_rest_of_a_part_approval_is_charged_once_its_payment_is_amended(self, cc):
+		client = cc.from_settings.return_value
+		client.charge_stored_credential.side_effect = [_payment("REF-PART", 20), _payment("REF-REST", 10)]
+		m, _card = self._member(plan=self.grace_plan)
+		with _on("2026-12-15"):
+			ms.renew_memberships()
+		_charge, pe = self._cancelled_payment(m, "2026-12-15")
+		with _on("2026-12-16"):
+			self.assertEqual(ms.renew_memberships().get(ms.NOT_STARTED), 1)
+		self._amend(pe)
+		with _on("2026-12-17"):
+			self.assertEqual(ms.renew_memberships().get(ms.RENEWED), 1)
+		self.assertEqual(client.charge_stored_credential.call_args.kwargs["amount"], 10)
+		self.assertEqual(client.charge_stored_credential.call_count, 2)
+
 	# ---------------------------------------------------------------- no card / not started
 
 	def test_no_chargeable_card_makes_no_invoice(self, cc):
