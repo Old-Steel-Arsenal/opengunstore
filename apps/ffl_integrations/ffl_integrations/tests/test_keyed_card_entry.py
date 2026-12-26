@@ -185,6 +185,22 @@ class KeyedSalesInvoice(BuildOrderMixin, FrappeTestCase):
 		self.assertEqual(frappe.db.get_value(api.TERMINAL_PAYMENT,
 			{"sales_invoice": si}, "status"), "CANCELED")
 
+	def test_a_page_nobody_submitted_does_not_hold_the_order_for_ever(self, cc, _p, _r):
+		client = cc.from_settings.return_value
+		client.find_transaction.return_value = {"data": []}
+		client.payment_page_url.return_value = PAGE
+		for change in (lambda si: manual_order.record_payment(si, "Cash", amount=60),
+				lambda si: manual_order.cancel_order(si, "changed their mind")):
+			si, _ = self._order()
+			api.charge_sales_invoice(si, keyed=1)
+			with self.assertRaisesRegex(frappe.ValidationError, "still running"):
+				change(si)
+			row = frappe.db.get_value(api.TERMINAL_PAYMENT, {"sales_invoice": si}, "name")
+			frappe.db.set_value(api.TERMINAL_PAYMENT, row, "creation",
+				frappe.utils.add_to_date(frappe.utils.now_datetime(), hours=-2), update_modified=False)
+			self.assertTrue(change(si)["ok"])
+			self.assertEqual(frappe.db.get_value(api.TERMINAL_PAYMENT, row, "status"), "CANCELED")
+
 	def _approve_at_payroc(self, client, si, amount, ref="RK2"):
 		client.find_transaction.return_value = {"data": [{"type": "SALE", "orderId": si,
 			"resultCode": "A", "uniqueReference": ref}]}

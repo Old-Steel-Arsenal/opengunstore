@@ -340,7 +340,7 @@ def _page_may_pay(payment_request: str) -> bool:
 
 	for row in frappe.get_all(api.TERMINAL_PAYMENT, filters={"payment_request": payment_request,
 			"status": ["in", ["IN_PROGRESS", "CANCELED"]]}, fields=["name"]):
-		if api._link_page_open(row):
+		if api._page_open(row):
 			return True
 	return bool(frappe.db.exists(api.TERMINAL_PAYMENT, {"payment_request": payment_request,
 		"status": "IN_PROGRESS"}))

@@ -1656,8 +1656,8 @@ def record_payment(sales_invoice: str, mode_of_payment: str, amount=None,
 	# the balance" still answer first). It only needs `si` for the lower bound.
 	posting_date = _received_on_posting_date(received_on, si)
 	if frappe.db.exists("DocType", "Card Terminal Payment"):   # ffl_integrations is installed
-		from ffl_integrations.payments.api import refuse_while_charging
-		refuse_while_charging(sales_invoice)
+		from ffl_integrations.payments.api import settle_before_payment
+		settle_before_payment(sales_invoice)
 
 	pe_name = _book_payment_entry(si, mode_of_payment, pay, transaction_number,
 		posting_date=posting_date)

@@ -439,6 +439,28 @@ class TerminalPaymentTest(BuildOrderMixin, FrappeTestCase):
 		ready.return_value = False
 		self.assertTrue(manual_order.record_payment(si, "Cash", amount=60)["ok"])
 
+	def test_a_payment_reads_the_charge_left_open_on_the_order_first(self, cc, _p, _r):
+		"""The screen was closed during the charge; the processor knows how it ended."""
+		client = cc.from_settings.return_value
+		si, outstanding = self._unpaid_order()
+		self._start(client, si)
+		client.poll_payment_instruction.side_effect = Exception("network down")
+		with self.assertRaisesRegex(frappe.ValidationError, "could not be checked"):
+			manual_order.record_payment(si, "Cash", amount=60)
+		client.poll_payment_instruction.side_effect = None
+		client.poll_payment_instruction.return_value = {"status": "CANCELED"}
+		client.create_payment_instruction.reset_mock()
+		self.assertTrue(manual_order.record_payment(si, "Cash", amount=60)["ok"])
+		client.create_payment_instruction.assert_not_called()
+		self.assertEqual(self._records(si)[0].status, "CANCELED")
+		# This one was approved: the money is recorded, and the clerk looks again before taking more.
+		self._start(client, si, amount=20, iid="PI-TP-2")
+		_approved(client, amount=20, ref="REF-LEFT-OPEN")
+		with self.assertRaisesRegex(frappe.ValidationError, "just recorded"):
+			manual_order.record_payment(si, "Cash", amount=20)
+		self.assertAlmostEqual(flt(frappe.db.get_value("Sales Invoice", si, "outstanding_amount")), outstanding - 80, 2)
+		self.assertTrue(manual_order.record_payment(si, "Cash")["paid"])
+
 	# --- the order changes while a charge is running ----------------------
 
 	def _change(self, how, si):

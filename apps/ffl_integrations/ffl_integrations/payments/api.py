@@ -1200,23 +1200,31 @@ def _report_overpaid_charge(sales_invoice: str, amount: float, over: float, refe
     frappe.msgprint(text, title=_("Charged more than was owed"), indicator="orange")
 
 
-def refuse_while_charging(sales_invoice: str) -> None:
-    """record_payment's check: a card charge still waiting for its answer may take the very money this
-    payment records. Skipped while the charge itself is booked, and when its processor is off (then
-    nothing can finish the charge)."""
-    if frappe.flags.ffl_booking_card_charge:
-        return
+def _can_answer(row) -> bool:
+    """Whether the charge's processor is on. When it is off, or its settings cannot be read, nothing can
+    finish the charge, so it holds nothing up."""
+    try:
+        return _integration_ready(processor=row.processor or LEGACY_PROCESSOR)
+    except Exception:
+        return False
+
+
+def _poll_open(p, row, doctype: str = TERMINAL_PAYMENT) -> CardResult:
+    """The processor's answer for a charge that has none yet. A keyed page nobody submitted in over an hour
+    is given up, as the sweep does with a payment link's."""
+    res = p.poll(row.instruction_id)
+    if res.status == PENDING and p.is_keyed_handle(row.instruction_id) and not _page_open(row, doctype):
+        return p.cancel(row.instruction_id)
+    return res
+
+
+def _refuse_while_charging(sales_invoice: str) -> None:
+    """A card charge still waiting for its answer may take the very money this change is about."""
     row = frappe.db.get_value(TERMINAL_PAYMENT, {"sales_invoice": sales_invoice, "status": "IN_PROGRESS"},
         ["name", "payment_request", "saved_card", "processor"], as_dict=True)
-    if not row:
+    if not row or not _can_answer(row):
         return
-    try:
-        live = _integration_ready(processor=row.processor or LEGACY_PROCESSOR)
-    except Exception:
-        live = False                         # unreadable settings never stop a clerk recording money
-    if not live:
-        return
-    if row.payment_request and _link_page_open(row):
+    if row.payment_request and _page_open(row):
         frappe.throw(_("The customer has the payment link of {0} open. Try again in about "
             "an hour.").format(row.payment_request), title=_("Card charge in progress"))
     if row.saved_card:
@@ -1233,11 +1241,19 @@ def settle_before_change(sales_invoice: str) -> None:
     _settle_charges(sales_invoice)
 
 
-def _settle_charges(sales_invoice: str) -> None:
+def settle_before_payment(sales_invoice: str) -> None:
+    """record_payment's check, before it writes anything. Skipped while a charge itself is booked."""
+    if not frappe.flags.ffl_booking_card_charge:
+        _lock_document("Sales Invoice", sales_invoice)
+        _settle_charges(sales_invoice, paying=True)
+
+
+def _settle_charges(sales_invoice: str, paying: bool = False) -> None:
     """Before an order is cancelled or edited: read every card charge on it that has no answer yet, and the
     keyed ones cancelled lately (the page may have been submitted after all). One still open, or that cannot
     be read, refuses the change. An approval is recorded and refuses it too, since the money on the order just
-    changed. A processor that is off holds nothing up: nothing can finish the charge."""
+    changed. Before another payment (*paying*) only the open ones are read: a charge whose booking failed may be
+    the very one the back office is recording."""
     from ffl_integrations.payments.pay_link import LATE_DAYS
 
     # Locking read: a charge another screen committed after this request began must be seen.
@@ -1245,11 +1261,11 @@ def _settle_charges(sales_invoice: str) -> None:
         and (status = 'IN_PROGRESS' or (status = 'CANCELED' and creation > %s)) for update""",
         (sales_invoice, frappe.utils.add_days(frappe.utils.now_datetime(), -LATE_DAYS)), pluck=True)
     rows = [frappe.db.get_value(TERMINAL_PAYMENT, name, _TP_FIELDS, as_dict=True, for_update=True) for name in names]
-    rows = [r for r in rows if not r.saved_card and _integration_ready(processor=r.processor or LEGACY_PROCESSOR)]
+    rows = [r for r in rows if not r.saved_card and _can_answer(r) and not (paying and r.status == "CANCELED")]
     gateway, recorded = _gateways(), False
     try:
         _reopen_late_keyed(rows, gateway, TERMINAL_PAYMENT)
-        answers = [(r, gateway(r.processor).poll(r.instruction_id)) for r in rows if r.status == "IN_PROGRESS"]
+        answers = [(r, _poll_open(gateway(r.processor), r)) for r in rows if r.status == "IN_PROGRESS"]
     except frappe.ValidationError:
         raise
     except Exception:
@@ -1259,12 +1275,12 @@ def _settle_charges(sales_invoice: str) -> None:
     for row, res in answers:
         if not _still_on_device(res):
             recorded = _settle_terminal_payment(gateway(row.processor), res, row).get("ok") or recorded
-    owed = flt(frappe.db.get_value("Sales Invoice", sales_invoice, "outstanding_amount")) > 0.01
+    owed = not paying and flt(frappe.db.get_value("Sales Invoice", sales_invoice, "outstanding_amount")) > 0.01
     if recorded or (owed and _record_unbooked_charge(sales_invoice)):
         _safe_commit()    # a charge only linked to its entry or closed as a twin would roll back with the refusal
         frappe.throw(_("A card payment on {0} was just recorded. Reload the page and try again.").format(
             sales_invoice), title=_("Card payment recorded"))
-    refuse_while_charging(sales_invoice)
+    _refuse_while_charging(sales_invoice)
 
 
 def settle_before_cancel(doc, method=None) -> None:
@@ -1405,13 +1421,12 @@ def charge_sales_invoice(sales_invoice: str, amount=None, terminal: str | None =
         save_card=save_card, keyed=keyed, chosen=chosen)
 
 
-def _link_page_open(row) -> bool:
-    """A payment link's charge started within the time the sweep leaves it open
-    (pay_link.OPEN_MINUTES, plus one sweep): the customer may be on the page. Older, it is a
-    charge the sweep could not close, and the counter treats it like any keyed charge."""
+def _page_open(row, doctype: str = TERMINAL_PAYMENT) -> bool:
+    """A payment page's charge started within the time the sweep leaves a payment link's open
+    (pay_link.OPEN_MINUTES, plus one sweep): someone may be on the page."""
     from ffl_integrations.payments.pay_link import OPEN_MINUTES
 
-    created = frappe.db.get_value(TERMINAL_PAYMENT, row.name, "creation")
+    created = frappe.db.get_value(doctype, row.name, "creation")
     return bool(created) and frappe.utils.time_diff_in_seconds(frappe.utils.now_datetime(),
         created) < (OPEN_MINUTES + 15) * 60
 
@@ -1455,7 +1470,7 @@ def start_sales_invoice_charge(sales_invoice: str, *, amount=None, terminal: str
         owner = gateway(row.processor)
         polled = owner.poll(row.instruction_id)
         if _still_on_device(polled):
-            if row.payment_request and not pay_link and _link_page_open(row):
+            if row.payment_request and not pay_link and _page_open(row):
                 frappe.throw(_("The customer has the payment link of {0} open. Try again in about "
                     "an hour.").format(row.payment_request))
             return {"ok": True, "instruction_id": row.instruction_id, "reader": row.card_reader,
