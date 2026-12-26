@@ -89,6 +89,8 @@ class PurchaseValidate(FrappeTestCase):
 		with self.assertRaises(frappe.ValidationError) as ctx:
 			require_ffl_supplier_for_firearm_lines(doc)
 		self.assertIn("FFL", str(ctx.exception))
+		# Search ATF shows only on a supplier saved with this ticked.
+		self.assertIn(frappe.get_meta("Supplier").get_label("is_ffl_dealer"), str(ctx.exception))
 
 	def test_firearm_line_with_failed_ez_check_supplier_throws(self):
 		doc = self._doc("FAILED-FFL", ("PR-NEW-FIREARM", 5))

@@ -345,6 +345,7 @@ class TestDirectOrderQueue(DirectOrderFixtures):
 			with self.assertRaises(frappe.ValidationError) as cm:
 				ss_api.push_shipment(out["sales_invoice"])
 		self.assertIn("no shipping address", str(cm.exception).lower())
+		self.assertIn("Mark Picked Up", str(cm.exception))   # what the card calls it without an address
 
 	def test_pickup_clears_customer_default_address(self):
 		"""A returning customer's default Shipping address must NOT make a

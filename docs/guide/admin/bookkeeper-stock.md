@@ -97,7 +97,7 @@ Firearms never go into the reconciliation: no disposition is created and FastBou
 
 | Message | Meaning |
 |---|---|
-| "no cost on file, so set the item's valuation rate, then adjust by hand" | An item counted above the books has no cost, so it cannot be adjusted |
+| "no cost on file, so use Actions > Add Stock on the item and enter the Unit Cost" | An item counted above the books has no cost, so it cannot be adjusted |
 | "Stock is frozen through {date}, so a stock count adjustment dated {date} cannot be posted." | The count is dated inside a frozen stock period |
 
 ## Storage locations never post

@@ -5522,7 +5522,7 @@ frappe.provide('frappe.ui.form');
 							: btn('ffl-woo-pill', r, 'data-woo-listed="0"', cint(r.woo_delisted) ? __('Relist') : __('List'));
 						const costCell = frappe.format(r.purchase_rate || 0, {fieldtype: 'Currency'});
 						const sellCell = uniform
-							? `<span title="${__('One price for every gun of this item: its Standard Selling Rate.')}">${frappe.format(uniformPrice, {fieldtype: 'Currency'})}</span>`
+							? `<span title="${__('One price for every gun of this item: its Selling Price.')}">${frappe.format(uniformPrice, {fieldtype: 'Currency'})}</span>`
 							: btn('ffl-sell-edit', r, `data-current="${r.sell_price || 0}" title="${__('Edit')}"`, format_currency(r.sell_price || 0));
 						const photo = r.image
 							? `<a href="${link}"><img src="${esc(r.image)}" alt="${__('Photo')}" style="width:36px;height:36px;object-fit:cover;border-radius:3px;border:1px solid var(--border-color)"></a>`

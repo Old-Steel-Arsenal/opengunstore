@@ -516,6 +516,7 @@ class ItemAdminAddStock(FrappeTestCase):
 		with self.assertRaises(frappe.ValidationError) as ctx:
 			set_stock("ADDSTOCK-CLEAN", 5, warehouse=warehouse)
 		self.assertIn("no cost on file", str(ctx.exception).lower())
+		self.assertIn("Unit Cost", str(ctx.exception))   # where it can be typed: Actions > Add Stock
 
 	def test_set_stock_allows_for_an_open_register_sale(self):
 		"""A submitted POS Invoice stays out of the stock ledger until the register

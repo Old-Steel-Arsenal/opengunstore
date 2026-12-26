@@ -889,6 +889,7 @@ class NoCostWriteUps(Fixtures):
 		v = ic.variance(count)
 		self.assertEqual([(s["item_code"], s["counted"]) for s in v["skipped"]], [("INVC-NOCOST", 3)])
 		self.assertIn("no cost on file", v["skipped"][0]["reason"])
+		self.assertIn("Unit Cost", v["skipped"][0]["reason"])
 		r = ic.finalize(count)
 		self.assertEqual(self._bin_qty(AMMO), 4)  # the rest still posts
 		self.assertEqual(self._bin_qty("INVC-NOCOST"), 0)

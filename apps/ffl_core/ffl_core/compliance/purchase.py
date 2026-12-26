@@ -75,8 +75,8 @@ def require_ffl_supplier_for_firearm_lines(doc, method: str | None = None) -> No
 
 	if not supplier.get("is_ffl_dealer"):
 		frappe.throw(_(
-			"Supplier '{0}' is not registered as an FFL dealer. Open the supplier and use 'Search ATF', "
-			"then receive the firearm."
+			"Supplier '{0}' is not registered as an FFL dealer. Tick Is FFL Dealer on the supplier and "
+			"save it, then run Search ATF and Verify FFL."
 		).format(supplier_name))
 
 	if not (supplier.get("ffl_number") or "").strip():

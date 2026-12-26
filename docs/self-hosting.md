@@ -168,7 +168,7 @@ Re-running is safe and is how you change a fact later: the file is the source of
 Before opening the store, prove the basics work: open a shift, sell something non-firearm for cash, close the shift. It needs no FastBound, distributor or WooCommerce account. Run it once the store configuration is done, in Desk or from the command line. To do both, run the command first: it refuses once the Desk steps have sold `TEST-ITEM`. The Desk steps are also the smoke test to repeat after an [upgrade](#upgrades).
 
 **In Desk**
-1. *Stock > Item > New*: Item Code `TEST-ITEM`, Item Group **Accessory**, "Maintain Stock" ticked, Standard Selling Rate 20. Save.
+1. *Stock > Item > New*: Item Code `TEST-ITEM`, Item Group **Accessory**, "Maintain Stock" ticked, Selling Price 20. Save.
 2. *Stock > Stock Entry > New*, type **Material Receipt**: item `TEST-ITEM`, quantity 5, target warehouse `Stores - <abbr>`, basic rate 10. Submit.
 3. Open **Point of Sale** (type it in the search bar). Choose your POS Profile and open the shift (opening cash 0 is fine; Submit).
 4. Click `TEST-ITEM`, **Checkout**, payment **Cash**, enter the full amount, **Complete Order**. The total is 20 plus your sales tax (8.25 % gives 21.65).

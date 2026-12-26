@@ -9,7 +9,7 @@ For anyone who meets a refusal or a message they do not understand. Find the sym
 
 ### A gun cannot be received
 
-The message says the supplier is not registered as an FFL dealer, has no FFL Number, or failed its last check. A firearm may only be acquired from a licensee. Open the supplier, run **Search ATF**, then **Verify FFL**. If the ATF did not answer, try again later. See [The FFL gate](../stock/receive-goods.md#the-ffl-gate).
+The message says the supplier is not registered as an FFL dealer, has no FFL Number, or failed its last check. A firearm may only be acquired from a licensee. Open the supplier, tick **Is FFL Dealer** and save. Run **Search ATF**, then **Verify FFL**. If the ATF did not answer, try again later. See [The FFL gate](../stock/receive-goods.md#the-ffl-gate).
 
 ### An order cannot ship to a dealer
 
@@ -112,7 +112,7 @@ Each page lists its own common messages. These are the rest.
 |---|---|
 | "{serial} was counted, but it should not be here: {reason}." | Check the reason on the firearm report |
 | "{item} is in {group}, which is not part of this count." | Count it in another count |
-| "no cost on file, so set the item's valuation rate, then adjust by hand" | Ask the bookkeeper to set the item's cost |
+| "no cost on file, so use Actions > Add Stock on the item and enter the Unit Cost" | Do that for the units counted above the books. The rest of the count posts |
 | "Stock is frozen through {date} …" | The books are closed for that date. Ask the bookkeeper |
 
 ### Fixing a mistake

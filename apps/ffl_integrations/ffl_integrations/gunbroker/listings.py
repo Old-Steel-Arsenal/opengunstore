@@ -965,8 +965,8 @@ def push_serial(serial_no: str, *, relist: bool = False,
 	#     whitelisted method, which the MCP tool and the import skill both call.
 	if state.get("gb_item_id"):
 		return skip(ALREADY_LISTED, _(
-			"Serial {0} is already listed on GunBroker (item {1}). Use Reprice to "
-			"change the price, or End the listing first if you want to re-list it."
+			"Serial {0} is already listed on GunBroker (item {1}). Use Reprice on GunBroker "
+			"to change the price. To list it again, use End GunBroker Listing first."
 		).format(serial_no, state.get("gb_item_id")), gb_item_id=state.get("gb_item_id"))
 
 	# 15. Possibly already sold there. Also local, and fail-closed: this flag is
@@ -1510,7 +1510,7 @@ def end_listing_for(doctype: str, name: str, row: dict, *, reason: str | None,
 	if strategy == "Manual Only":
 		return _mark_end_pending(doctype, name, item_id, subject=subject, reason=reason,
 			strategy="manual_only",
-			why=_("the End Listing Strategy setting is Manual Only"))
+			why=_("'End listings via' in GunBroker Settings is Manual Only"))
 
 	target = item_id
 	for _hop in range(RELIST_CHASE_LIMIT):
@@ -1618,7 +1618,7 @@ def _downgrade_end_strategy(subject: str, item_id: str) -> None:
 	frappe.db.set_single_value(SETTINGS_DOCTYPE, "end_strategy", "Manual Only")
 	notify_admins(
 		_("GunBroker no longer lets the POS end listings"),
-		_("GunBroker refused to end item {0} ({1}), so End Listing Strategy is now Manual Only. End "
+		_("GunBroker refused to end item {0} ({1}), so 'End listings via' is now Manual Only. End "
 		  "listings by hand on GunBroker until GunBroker allows it again. Until a listing is ended, it can "
 		  "still be bought.").format(item_id, subject),
 		dedup_key="gb_delete_unauthorized", window_minutes=1440)

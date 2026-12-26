@@ -324,7 +324,7 @@ def push_shipment(sales_invoice: str) -> dict:
 		# pickups, so what's left here really is operator-chosen.
 		frappe.throw(_(
 			"{0} has no destination FFL and no shipping address. Add a shipping address, or use Mark "
-			"Shipped for a counter pickup.").format(sales_invoice))
+			"Picked Up if the customer collects it.").format(sales_invoice))
 
 	# The stock/COGS leg (Delivery Notes for deferred non-firearm lines)
 	# BEFORE the external call. Ordering trade-offs, both deliberate: a DN

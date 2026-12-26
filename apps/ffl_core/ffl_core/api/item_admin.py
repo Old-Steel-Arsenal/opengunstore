@@ -278,7 +278,7 @@ def set_stock(item_code: str, new_qty, warehouse: str | None = None,
 	# otherwise). 0 = no cost on file: fine for a write-off, not for new units.
 	rate = _row_rate(item_code, warehouse, prev_qty)
 	if target > prev_qty and not rate:
-		frappe.throw(_("No cost on file for {0}. Set its valuation rate, or use + Add Stock with a rate.").format(
+		frappe.throw(_("No cost on file for {0}. Use Actions > Add Stock and enter the Unit Cost.").format(
 			item_code))
 
 	sr = frappe.get_doc({

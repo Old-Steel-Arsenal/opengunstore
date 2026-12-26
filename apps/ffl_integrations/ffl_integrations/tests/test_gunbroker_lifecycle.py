@@ -750,6 +750,7 @@ class EndingAListing(_LifecycleCase):
 		client, session = self._client([])
 		result = listings.end_listing("SN-001", client=client)
 		self.assertEqual(result["strategy"], "manual_only")
+		self.assertIn("End listings via", result["detail"])
 		self.assertEqual(len(session.calls), 0)
 		self.assertEqual(self.row["gb_end_pending"], 1)
 		self.assertIn("gb_end_Serial No:SN-001", self.alerts)
@@ -1154,3 +1155,27 @@ class TheEndByHandAlertOnARealGun(ModelUnitCase):
 		tasks.gb_sync_serial_listing_task(gun)
 		self.assertIn("can still be bought", self.mails[0])
 		self.assertIn("WOO-7", self.mails[0])
+
+
+class MessagesNameTheSettingAsTheFormDoes(FrappeTestCase):
+	"""A person told to look at a setting has to find it by that name on GunBroker Settings."""
+
+	def test_each_message(self):
+		from datetime import datetime, timezone
+
+		from ffl_integrations.gunbroker import orders
+		label = frappe.get_meta("GunBroker Settings").get_label
+		form = frappe.get_doc("GunBroker Settings")
+		form.update({"end_strategy": "Manual Only", "card_checkout_enabled": 0, "pay_amex": 1})
+		frappe.clear_messages()
+		form._warn_about_end_strategy()
+		form._enforce_card_switch()
+		end, cards = [m["message"] for m in frappe.get_message_log()]
+		self.assertIn(label("end_strategy"), end)
+		self.assertIn(label("card_checkout_enabled"), cards)
+		with patch.object(listings, "notify_admins") as alert, patch("frappe.db.set_single_value"):
+			listings._downgrade_end_strategy("SN-001", "1")
+		self.assertIn(label("end_strategy"), alert.call_args.args[1])
+		with patch.object(orders, "notify_admins") as alert:
+			orders._announce_backfill(datetime(2026, 1, 10, tzinfo=timezone.utc))
+		self.assertIn(label("orders_since_override"), alert.call_args.args[1])

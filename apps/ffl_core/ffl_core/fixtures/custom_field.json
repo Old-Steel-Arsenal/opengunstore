@@ -4499,7 +4499,7 @@
   "allow_on_submit": 0,
   "columns": 0,
   "default": "0",
-  "description": "Every gun sells at the Standard Selling Rate. Off: each gun is priced when it is received.",
+  "description": "Every gun sells at the Selling Price. Off: each gun is priced when it is received.",
   "docstatus": 0,
   "doctype": "Custom Field",
   "dt": "Item",

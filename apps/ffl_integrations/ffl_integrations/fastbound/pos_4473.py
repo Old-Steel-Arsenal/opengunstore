@@ -133,7 +133,7 @@ def start_4473_for_pos_invoice(
 		refuse_another_buyers_4473(doc, regulated_firearm_serials(doc.items))
 		_require_disposition_coverage(doc)
 		frappe.throw(
-			_("This order's 4473 is already complete. Click Refresh 4473 for its latest status. To redo it, "
+			_("This order's 4473 is already complete. Click Refresh for its latest status. To redo it, "
 				"void the disposition in FastBound, then have a manager click Redo 4473."),
 			title=_("4473 already complete"),
 		)
@@ -421,7 +421,7 @@ def attest_paper_4473(invoice_name: str) -> dict:
 			"POS Invoice", (invoice_name or "").strip(), "fastbound_url") or "").strip():
 		frappe.throw(_(
 			"This order's 4473 was started in FastBound, so a paper one cannot replace it. Click Refresh "
-			"4473 when the form is finished there. To redo it, have a manager click Redo 4473."),
+			"when the form is finished there. To redo it, have a manager click Redo 4473."),
 			title=_("4473 started in FastBound"))
 	user = frappe.session.user
 	return _book_hand_asserted_4473(

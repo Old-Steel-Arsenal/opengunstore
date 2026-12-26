@@ -183,7 +183,7 @@ class GunBrokerSettings(Document):
 		configuration teaches people to ignore warnings."""
 		if self.end_strategy == "Manual Only":
 			frappe.msgprint(
-				_("End Listing Strategy is on Manual Only. Every gun that leaves the store must be ended by "
+				_("'End listings via' is on Manual Only. Every gun that leaves the store must be ended by "
 				  "hand on GunBroker, and can still be bought until it is. This account is authorized to "
 				  "use 'Delete Endpoint'."),
 				indicator="orange")
@@ -216,7 +216,7 @@ class GunBrokerSettings(Document):
 			for f in card_fields:
 				self.set(f, 0)
 			frappe.msgprint(
-				_("Card payment methods were cleared, because Accept Card Checkout is off."),
+				_("Card payment methods were cleared, because 'Accept cards' is off."),
 				indicator="orange")
 
 	def _require_deposit_account(self):

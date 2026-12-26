@@ -510,7 +510,7 @@ function _gbEndResult(m) {
 		`<b>${__('This listing was not ended, so the gun can still be bought there.')}</b>`,
 		__('Open {0} and use End Item Early.', [link]),
 		m.detail ? __('Reason: {0}.', [esc(m.detail)]) : '',
-		m.downgraded ? __('GunBroker no longer lets the POS end listings. End Listing Strategy is now Manual Only: end every listing by hand.') : '',
+		m.downgraded ? __('GunBroker no longer lets the POS end listings. \'End listings via\' is now Manual Only: end every listing by hand.') : '',
 	];
 	frappe.msgprint({
 		title: __('End it on GunBroker by hand'),

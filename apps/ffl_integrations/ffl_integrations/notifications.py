@@ -49,7 +49,7 @@ def notify_admins(subject: str, message: str, *, dedup_key: str,
 		return False
 
 
-# A back-fill (GunBroker Settings > Orders Since Override) re-reads orders the shop
+# A back-fill (GunBroker Settings > Re-read orders since) re-reads orders the shop
 # handled long ago; those are not news.
 _NEW_ORDER_MAX_AGE_DAYS = 7
 

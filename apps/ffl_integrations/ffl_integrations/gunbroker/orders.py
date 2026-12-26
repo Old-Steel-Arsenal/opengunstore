@@ -321,8 +321,8 @@ def _announce_backfill(floor: datetime) -> None:
 	"""
 	notify_admins(
 		_("GunBroker is importing older orders"),
-		_("The POS is reading every GunBroker order changed since {0} (store time), because Orders Since "
-			"Override was set in GunBroker Settings. This happens once and may take a while.").format(
+		_("The POS is reading every GunBroker order changed since {0} (store time), because 'Re-read "
+			"orders since' was set in GunBroker Settings. This happens once and may take a while.").format(
 			floor.astimezone(_site_tz_for_message()).strftime(
 			"%Y-%m-%d %H:%M")),
 		dedup_key="gb_orders_backfill", window_minutes=60)

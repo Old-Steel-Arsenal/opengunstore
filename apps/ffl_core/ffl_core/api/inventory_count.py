@@ -871,7 +871,7 @@ def _variance_items(row, scope: frappe._dict, summary: frappe._dict, as_of=None)
 		rate = _row_rate(key[0], key[1], on_hand)
 		if target > on_hand and not rate:
 			skipped.append({"item_code": key[0], "item_name": item_name, "warehouse": key[1],
-				"counted": counted, "reason": _("no cost on file, so set the item's valuation rate, then adjust by hand")})
+				"counted": counted, "reason": _("no cost on file, so use Actions > Add Stock on the item and enter the Unit Cost")})
 			continue
 		out.append({"item_code": key[0], "item_name": item_name,
 			"warehouse": key[1], "expected": on_hand, "counted": counted,
