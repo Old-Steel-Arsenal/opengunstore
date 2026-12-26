@@ -81,7 +81,9 @@ The system does not work out the amount or charge a fee for leaving early. See [
 
 A membership invoice cannot be cancelled from the invoice ("… is the invoice of membership …"). Cancel it from the Memberships panel.
 
-A declined renewal's invoice is voided. An unconfirmed renewal invoice stays open and is never charged again automatically.
+- A declined renewal's invoice is voided. An unconfirmed renewal invoice stays open and is never charged again automatically.
+- Cancelling the Payment Entry of a membership takes back what it paid for: a sign-up returns to Pending, and a renewal to its last paid period. Recording the payment again restores it.
+- A credit note that brings an unpaid invoice to zero voids it. An unpaid sign-up ends, and a renewal's period is billed again.
 
 ## Card payments on a counter order
 
@@ -89,7 +91,9 @@ An approved terminal charge on a counter order (Create Order, Record Payment, or
 
 The Sales Invoice books first and the card second. A declined card, a customer who backs out, or a timed-out terminal leaves the invoice on account with nothing recorded.
 
-Two attempts never run at once on the same invoice. An approval interrupted before it was recorded is picked up and recorded on the next attempt, not charged twice.
+Two attempts never run at once on the same invoice. An approval interrupted before it was recorded is picked up and recorded within about 15 minutes or on the next attempt, not charged twice.
+
+When a card took more than the invoice owed, the whole amount books. The part over the balance stays unallocated on the Payment Entry, as the customer's credit, and the alert recipients get an email.
 
 Every attempt is a **Card Terminal Payment** record linked to the invoice: amount, status, card description, terminal reference and the Payment Entry it booked. The list is **Card payments** in the sidebar's Sales group, shown only while Payroc is on.
 
@@ -100,19 +104,22 @@ Every capture on a register sale is a row of the **Card Charges** table on the P
 | Column | Holds |
 |---|---|
 | Captured Amount, Status, Card | The capture as the clerk saw it |
-| Payroc Reference, Refunded Amount | The gateway reference and what has gone back |
+| Gateway Reference, Refunded Amount | The processor's reference and what has gone back |
 | Attempt, Instruction ID, Gateway Response | Diagnostics for support |
 
 ## Card refunds and voids
 
 | Action | What it books |
 |---|---|
-| **Card refund** → **Refund**, type "Return / price lowered" | A credit note takes the amount off the sale, sales tax included, in proportion to the lines. The refund is what the credit note comes to, which can be a cent off |
-| **Card refund** → **Refund**, type "Collect again" | The invoice owes the amount again. Sales and tax are unchanged |
-| Void on a counter order | The invoice owes the amount again |
+| **Card refund** → **Refund**, type "Return / price lowered" | A credit note takes the amount off the sale, sales tax included, in proportion to the lines, and a Payment Entry pays it out. The refund is what the credit note comes to, which can be a cent off |
+| **Card refund** → **Refund**, type "Collect again" | A Journal Entry puts the amount back on the invoice, which owes it again. Sales and tax are unchanged |
+| **Card refund** → **Void** on a counter order | The same Journal Entry, or the day's own Payment Entry is cancelled |
 | **Void Card Charge** on a register sale | Offered only on a Draft POS Invoice |
 
-A "Return / price lowered" refund is refused on an invoice that sells stock items, carries a serial number, has a delivery (Delivery Note) or has a bound book entry.
+- Every entry is dated the day the refund or void is recorded.
+- Money the card took beyond the balance goes back first, out of the customer's credit. On a cancelled invoice all of it is credit, so nothing is owed again.
+- A membership Return pays out the credit note that ending the membership made. More than that note still owes is refused.
+- A "Return / price lowered" refund is refused on an invoice that sells stock items, carries a serial number, has a delivery (Delivery Note) or has a bound book entry.
 
 A submitted register sale is not voided, because the books would then claim a payment that no longer exists. Refund a settled sale through a POS return.
 
@@ -120,11 +127,11 @@ A full list of every Payroc payment and refund for a date range, counter and web
 
 ## Correcting a charge the daily check flags
 
-When the daily card charge check flags a charge no longer captured at Payroc, correct the books one of three ways:
+When the daily card charge check flags a charge voided or refunded outside the POS, correct the books:
 
-- Collect again.
-- Record the cash or other tender that replaced the card.
-- Write it off.
+- On a counter order, a manager records it on the invoice: **Card refund**, then **Void**, or **Refund** with **Already refunded in the portal** ticked. It books the entries above and sends nothing to the card.
+- Then collect again, record the cash or other tender that replaced the card, or write it off.
+- On a completed register sale, book the correction by hand.
 
 The check never changes money itself. Which way to go is an accounting decision for a manager and the bookkeeper.
 
@@ -162,8 +169,9 @@ The **Order Note** (staff) is saved on the invoice and kept off the customer's p
 
 Saving an edit cancels the original Sales Invoice and creates a replacement.
 
-- Payments carry over to the replacement.
-- A lower total books a refund with the chosen **Refund Method** and **Refund Reference**.
+- Payments carry over to the replacement, and so does the record of a card charge, which can then be refunded there.
+- A lower total books a refund with the chosen **Refund Method** and **Refund Reference**, dated **Refund Date**.
+- A card the POS charged is not refunded this way: the edit is refused until a manager gives the difference back with **Card refund**, type "Collect again".
 - A higher total leaves a balance outstanding.
 - With **Carry payment to new buyer**, the existing payment is re-pointed to the new buyer's invoice, refunding only any difference, and the receipt notes who really paid.
 
@@ -171,19 +179,21 @@ A payment cannot move when it was taken in a closed period, is already matched t
 
 A placed distributor order is moved to the new invoice, not ordered again. A Draft or Queued distributor order is withdrawn and recreated.
 
-Editing is refused once there is a booked disposition, a ShipStation push or mark-shipped, a submitted Delivery Note, or a completed pickup ticket (POS Invoice).
+Editing is refused once there is a booked disposition, a ShipStation push or mark-shipped, a submitted Delivery Note, a completed pickup ticket (POS Invoice), or a credit note from a card Return.
 
 ## Cancel Order
 
 One call reverses the order:
 
-1. Returns the firearms to stock and to the FastBound book, undoing any disposition.
-2. Voids the ShipStation shipment.
-3. Records a refund for whatever was paid.
-4. Cancels the linked Sales Order.
-5. Cancels the Sales Invoice, which is kept as the audit trail.
+1. Cancels the credit notes a card Return made. Their refunds stay booked.
+2. Cancels the Sales Invoice and any disposition, which returns the firearms to stock and to the FastBound book.
+3. Cancels the linked Delivery Note and Sales Order.
+4. Records a refund for whatever was paid and not yet given back.
+5. Voids the ShipStation shipment.
 
-Nothing is deleted: the invoice, the dispositions and the refund all stay on the record.
+Sales, sales tax and the customer's balance end at zero. Nothing is deleted: the invoice, the dispositions and the refund all stay on the record.
+
+A card the POS charged goes back through **Card refund** first, type "Collect again". A card run outside the POS needs its refund reference, and **Refund Date** dates the entry.
 
 A counter pickup whose gun left on a completed pickup ticket cannot be cancelled. While the pickup ticket (a $0 POS Invoice draft) is open, delete it first.
 
@@ -198,23 +208,29 @@ A counter pickup whose gun left on a completed pickup ticket cannot be cancelled
 1. One FFL Transfer disposition per firearm serial into the bound book.
 2. Issues the stock, so the gun leaves inventory.
 3. Queues the FastBound push.
-4. Books the revenue as a Sales Invoice mirroring the WooCommerce amounts. That invoice does not move stock again, because the disposition already did.
+4. Books the revenue as a Sales Invoice mirroring the WooCommerce amounts, less anything already refunded. That invoice does not move stock again, because the disposition already did.
 5. Retires the listing on the store the order came from.
 6. Takes each loose-stock line out of the storage location picked.
 
 Revenue is dated by **Transferred At** on the web order. Order Total, Total Tax, Shipping Total and Discount Total, in the order's currency, are copied from WooCommerce and not recomputed by the POS.
 
+In a California store with an excise account, the tax is split onto the sales tax account and the excise account by the **Excise tax rate IDs** in [WooCommerce Settings](integrations.md#woocommerce-settings). When the two cannot be told apart, the invoice stays a draft and a task says so.
+
 The web order keeps a hidden fulfillment status (Pending Fulfillment, Transferred, Cancelled), managed automatically. Only a paid Pending Fulfillment order appears on the queue. Web store statuses `processing`, `completed` and `awaiting-stock` count as paid.
 
 ## WooCommerce refunds on a web order
 
-The web order's **WooCommerce Refunds** table has, per refund: refund id, amount, reason, when the POS recorded it, **Tax Refunded**, **Shipping Refunded** (before tax) and **Breakdown**.
+The web order's **Refunds** table has, per refund: refund id, amount, reason, when the POS recorded it, **Tax Refunded**, **Shipping Refunded** (before tax), **Manual Refund** and **Breakdown**.
 
 | Breakdown | How the refund books |
 |---|---|
-| Fetched | Refunded tax comes off the invoice's tax line and refunded shipping off its shipping line, so sales tax payable drops |
-| Pending | The whole refund books as a discount on the goods until the reconcile job reads the breakdown |
+| Fetched | Refunded sales tax, excise and shipping each come off their own line of the invoice. A line refunded in full leaves the invoice, and the rest is a discount on the goods |
+| Pending | The whole refund books as a discount on the goods until the POS reads the breakdown |
 | Not in Woo, Rejected | A discount on the goods, and an alert is raised for each |
+
+- **Refunded before it shipped.** The refunded units are left off the invoice, so sales, stock and cost follow what the buyer kept. When the refund does not show what shipped, the invoice stays a draft with a task: change the draft to what the buyer got and leave it. The POS submits it.
+- **Refunded after the invoice.** The invoice is cancelled and amended to the net on its own date. When that is not possible, a task on the invoice says why.
+- **Deleted on WooCommerce.** With **Manual Refund** ticked, no money went back, so the row is removed. Otherwise it still counts and a manager is asked to check the card processor.
 
 ## GunBroker payments and invoices
 
@@ -222,7 +238,9 @@ The web order's **WooCommerce Refunds** table has, per refund: refund id, amount
 
 The method, number, amount banked and deposit date recorded there are replayed onto a payment entry the moment the invoice is raised. Dispose raises the invoice, posts to the general ledger, writes the bound book disposition and pushes to FastBound.
 
-The payment entry goes to the account of the method recorded. GunBroker Check goes to the deposit account in GunBroker Settings. Credit Card, Zelle and ACH go to the store's own account for that method. The entry is dated with the invoice; its remarks carry the day the money was received.
+**Dates.** The invoice is dated the day the gun left the store, even when it is raised later, and so are its receipt and seller fee entry. When the books are closed for that day, all three are dated today and the alert recipients get an email: give the accountant that order. After a cancel and amend, the fee entry is dated today, like its reversal.
+
+The payment entry goes to the account of the method recorded. GunBroker Check goes to the deposit account in GunBroker Settings. Credit Card, Zelle and ACH go to the store's own account for that method. Its remarks carry the day the money was received.
 
 A card keyed in for a GunBroker order is linked to the invoice and its payment entry once the invoice is raised. Voids, refunds and the card reconciliation then treat it like any other card charge.
 

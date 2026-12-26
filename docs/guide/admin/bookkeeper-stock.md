@@ -5,7 +5,7 @@ What receiving, distributor invoices, consignment, counts, the correction tools 
 ## Distributor invoices and short shipments
 
 - The Invoices view of Track Orders is read-only. Nothing there posts to the books.
-- When a house short-ships, the cost invoice bills only what shipped.
+- When a house short-ships a drop-ship order, the draft cost invoice covers only what the house confirmed. Check it against the house's own invoice before you submit it.
 - **Supplier** on the Distributor record is the vendor on receipts and cost invoices for that house.
 
 ## What a receive books
@@ -36,6 +36,10 @@ Every receipt starts each serial as the store's own gun and then records this st
 
 A private-party purchase is booked against the placeholder supplier `Individual Seller`, created on first use. The real seller, ID and address live on the FFL Acquisition. FFL-dealer checks are skipped on that path.
 
+The receipt, its stock and the acquisitions all take the **Date** on Receive Goods, so a receipt entered late lands on the day the goods came in. A date before the gun last left the store, or before the item's last count, is refused.
+
+Submitting a purchase return of a gun books a `Return` disposition to the supplier's license, and cancelling the return cancels it. A gun bought from a private person is refused: it leaves on the register, with its 4473.
+
 Cancelling a receipt that paid a private seller leaves the seller payment recorded, and amending carries it over. A refund from the seller is undone on the Cash Drawer page.
 
 Receipts are listed on the Purchase Receipt list and the Inventory Receipts report.
@@ -48,9 +52,11 @@ When a sale holding a consigned gun is submitted, the system freezes the commiss
 |---|---|
 | Cost of goods sold, the consignor's share | **Consignment Payable**, against the consignor |
 
+A consigned gun is received at a cost of $0. It is not the store's stock, and its cost of goods sold is the consignor's share.
+
 The consignor is a Supplier record named after the consignor's customer name. The sale posts at full price, so the line's profit is the commission. A 100% commission books nothing owed.
 
-If the sale fails with `Consignment sale …: cannot book the consignor payable for … — no COGS account/cost center is configured.`, set the default expense account and cost center on the Company record, then submit again.
+If the sale fails with `Consignment sale …: what the store owes for … cannot be booked.`, set the default expense account and cost center on the Company record, then submit again.
 
 ### What the store owes each consignor
 
@@ -85,14 +91,14 @@ Check the consignor's outstanding balance first. If it is already zero for that 
 
 ## Inventory count adjustments
 
-Finishing an inventory count posts one **Stock Reconciliation** for the ticked non-serialized rows, dated the moment the count is finished. Each item is set to what was counted plus anything sold or received after it was scanned. The screen then reads "Stock Reconciliation {name} posted."
+Finishing an inventory count posts one **Stock Reconciliation** for the ticked non-serialized rows, dated the moment the count is finished. Each item is set to what was counted plus anything sold or received after it was scanned. The screen then reads "Stock adjustment {name} posted."
 
 Firearms never go into the reconciliation: no disposition is created and FastBound is not called.
 
 | Message | Meaning |
 |---|---|
-| "no cost on file — set the item's valuation rate, then adjust by hand" | An item counted above the books has no cost, so it cannot be adjusted |
-| "The stock period is frozen through {date}; a stock count adjustment dated {date} cannot be posted." | The count is dated inside a frozen stock period |
+| "no cost on file, so set the item's valuation rate, then adjust by hand" | An item counted above the books has no cost, so it cannot be adjusted |
+| "Stock is frozen through {date}, so a stock count adjustment dated {date} cannot be posted." | The count is dated inside a frozen stock period |
 
 ## Storage locations never post
 
@@ -113,14 +119,14 @@ If the gun was paid for and never booked, the bookkeeper posts a source-of-cost 
 - The serial's `purchase_rate` is updated. The Sales Report reads it for firearm cost of goods.
 - Comments with the old cost, new cost, reason and user go on the reconciliation and the gun.
 - FastBound's cost is not synced.
-- Refused for a sold gun ("an already-sold gun's cost is realised and needs a separate journal entry"), a consigned gun, a non-firearm and a frozen accounting period.
+- Refused for a sold gun ("For a sold gun, ask the bookkeeper for a journal entry"), a consigned gun, a customer's gun held for a transfer, a non-firearm and a frozen accounting period.
 
 ## The other correction tools
 
 | Tool | What it books |
 |---|---|
 | **Adjust Quantity** | A Stock Reconciliation setting the item to that quantity at that warehouse, the reason as a comment. Existing units keep their cost; added units take the same cost, or the item's cost when the warehouse held none |
-| **+ Add Stock** | A submitted Stock Entry of type Material Receipt with the remarks on it. No Serial No and no bound-book entry |
+| **Add Stock** | A submitted Stock Entry of type Material Receipt with the remarks on it. No Serial No and no bound-book entry |
 | **Reassign Item** | Two stock movements at the gun's book value, out of the old item and into the new, same Serial No. The gun keeps its recorded cost |
 | **Correct Serial** | Renames the Serial No in place. FastBound's item serial is edited in the same transaction |
 
@@ -134,7 +140,7 @@ If the gun was paid for and never booked, the bookkeeper posts a source-of-cost 
 2. Removes stock ledger entries, bins, Serial No records, batches and item prices.
 3. Removes the item's FFL Acquisition and FFL Disposition records, then the item.
 
-FastBound is untouched. Anyone without System Manager sees "Force-delete is restricted to System Manager."
+It is all or nothing: a document that cannot be cancelled or deleted stops it, the message names that document, and nothing is changed. FastBound is untouched. Anyone without System Manager sees "Force-delete is restricted to System Manager."
 
 
 ## Stock movements from the FastBound tools
