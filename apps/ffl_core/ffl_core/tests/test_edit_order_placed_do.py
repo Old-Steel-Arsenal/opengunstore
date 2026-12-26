@@ -248,6 +248,16 @@ class EditWithPlacedOrder(CounterToStoreFixtures):
 		self.assertEqual(self._queue_row(new_si)["legs"]["trouble"], [])
 		self.assertTrue(manual_order.mark_shipped_manually(new_si)["delivery_notes"])
 
+	def test_an_edit_does_not_order_again_what_shipped_before_the_kill(self):
+		si, do = self._killed_order()
+		frappe.db.set_value("Distributor Order Line", {"parent": do.name}, {"ack_qty": 2, "invoiced_qty": 1},
+			update_modified=False)
+		payload = self._payload(si)
+		payload["notes"] = "calls on Friday"
+		new_si = manual_order.update_order(si.name, payload)["sales_invoice"]
+		self.assertEqual([d["name"] for d in self._dos(new_si)], [do.name])
+		self.assertEqual(manual_order._unreceived_to_store_orders(new_si), [do.name])
+
 	def test_a_killed_line_the_edit_did_not_order_again_still_needs_a_person(self):
 		light = "TS-P2-LIGHT"
 		_ensure("Item", light, {"item_code": light, "item_name": light, "item_group": "All Item Groups",

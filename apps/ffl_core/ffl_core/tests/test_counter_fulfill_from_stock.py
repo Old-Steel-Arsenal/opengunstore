@@ -269,6 +269,22 @@ class TroubleAndResource(CounterToStoreFixtures):
 		self.assertEqual(sum(int(l.wish_qty or 0) for l in new.lines), 2, "only what never came")
 		self.assertIn(new.name, manual_order.ship_arrival_block(frappe.get_doc("Sales Invoice", si_name)))
 
+	def test_a_unit_shipped_before_the_kill_is_received_and_not_ordered_again(self):
+		from ffl_integrations.distributor import receive_bridge as rb
+
+		ship_to = {"address_line1": "5 Elm St", "city": "Springfield", "state": "TX", "pincode": "75024"}
+		si_name = self._counter([self._line(ACC, qty=2, rate=40)], ship_to=ship_to)["sales_invoice"]
+		row = frappe.get_doc("Sales Invoice", si_name).items[0].name
+		old = self._killed(si_name, ack_qty=2, invoiced_qty=1)
+		self.assertEqual(manual_order._unreceived_to_store_orders(si_name), [old.name], "one unit is on its way")
+		self.assertIn(si_name, manual_order._still_open([si_name], False))
+		with self.assertRaisesRegex(frappe.ValidationError, "shipped 1 x"):
+			manual_order.resource_line(si_name, row, self._second_house())
+		rb.receive_lines(old.name, [{"line_name": old.lines[0].name, "qty": 1}])
+		new = frappe.get_doc("Distributor Order", manual_order.resource_line(si_name, row, "TS-P2-DC2")["do_name"])
+		self.assertEqual([int(l.wish_qty) for l in new.lines], [1])
+		self.assertEqual(manual_order._unreceived_to_store_orders(si_name), [new.name])
+
 	def test_stale_hold_shows_as_trouble_after_the_house_limit(self):
 		from frappe.utils import add_to_date, now_datetime
 		out = self._counter([self._line(GUN)], ffl=DEST_FFL)

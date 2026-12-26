@@ -1010,7 +1010,8 @@ def _still_open(names: list[str], ss_enabled: bool) -> set[str]:
 				WHERE o.source_doctype = 'Sales Invoice' AND o.status != 'Cancelled'
 					AND IF(o.order_type = 'Procure To Store',
 						EXISTS (SELECT 1 FROM `tabDistributor Order Line` l
-							WHERE l.parent = o.name AND COALESCE(l.line_status, '') != 'Killed'
+							WHERE l.parent = o.name AND (COALESCE(l.line_status, '') != 'Killed'
+									OR COALESCE(l.invoiced_qty, 0) > COALESCE(l.received_qty, 0))
 								AND COALESCE(l.wish_qty, 0) > COALESCE(l.received_qty, 0) + COALESCE(l.substituted_qty, 0)),
 						o.status != 'Complete'))
 			OR (COALESCE(si.shipstation_order_id, '') = ''  -- never pushed nor marked shipped
@@ -2203,19 +2204,19 @@ def _committed_distributor_orders(sales_invoice: str) -> list[str]:
 	withdrawn by a cancel (see ffl_integrations.distributor.cancellation.classify).
 	An order every line of which is dead (killed by the house) or already covered
 	elsewhere (fulfilled from stock / re-sourced, ``substituted_qty``) no longer
-	binds the invoice: editing it re-orders nothing that is still coming. Empty
-	without the app."""
+	binds the invoice: editing it re-orders nothing that is still coming. A unit on its
+	way to the store since before the kill still binds it. Empty without the app."""
 	if not frappe.db.table_exists("Distributor Order"):
 		return []
 	names = frappe.get_all("Distributor Order",
 		filters={"source_doctype": "Sales Invoice", "source_name": sales_invoice,
 			"status": ("not in", ("Draft", "Queued", "Cancelled"))},
 		pluck="name")
-	live = []
+	live, coming = [], _unreceived_to_store_orders(sales_invoice)
 	for name in names:
 		lines = frappe.get_all("Distributor Order Line", filters={"parent": name},
 			fields=["wish_qty", "substituted_qty", "line_status"])
-		if any(l.line_status != "Killed" and int(l.wish_qty or 0) > int(l.substituted_qty or 0)
+		if name in coming or any(l.line_status != "Killed" and int(l.wish_qty or 0) > int(l.substituted_qty or 0)
 				for l in lines):
 			live.append(name)
 	return live
@@ -2482,6 +2483,10 @@ def resource_line(sales_invoice: str, row_name: str, distributor: str) -> dict:
 			row_name, sales_invoice))
 	if distributor == target["distributor"]:
 		frappe.throw(_("{0} is the house this line is already ordered from.").format(distributor))
+	if target["shipped_before_kill"]:
+		frappe.throw(_("{0} shipped {1} x {2} before it killed the rest. Receive that parcel first, "
+			"then re-source what is missing.").format(
+			target["distributor"], target["shipped_before_kill"], row.item_code))
 	# Only what the old house still owes: units it already delivered (a short
 	# ship) are on the shelf for this order and must not be bought again.
 	qty = min(int(row.qty), int(target["owed"]))
@@ -2508,7 +2513,7 @@ def _to_store_line_rows(sales_invoice: str) -> dict:
 	"""``{(distributor, item_code): [DO line dict…]}`` of this counter order's live
 	ship-to-store lines, each with ``uncovered`` = wish − received − substituted (the
 	units the order still needs) and ``owed``, the part of it that is still on its way:
-	the same, but 0 on a killed line."""
+	the same, but on a killed line only what the house had shipped before the kill."""
 	if not frappe.db.table_exists("Distributor Order"):
 		return {}
 	dos = {d.name: d.distributor for d in frappe.get_all("Distributor Order",
@@ -2519,12 +2524,14 @@ def _to_store_line_rows(sales_invoice: str) -> dict:
 	if not dos:
 		return out
 	for l in frappe.get_all("Distributor Order Line", filters={"parent": ("in", list(dos))},
-			fields=["name", "parent", "item_code", "wish_qty", "received_qty",
+			fields=["name", "parent", "item_code", "wish_qty", "invoiced_qty", "received_qty",
 				"substituted_qty", "line_status"]):
 		l["do_name"] = l.parent
 		l["uncovered"] = max(0,
 			int(l.wish_qty or 0) - int(l.received_qty or 0) - int(l.substituted_qty or 0))
-		l["owed"] = 0 if l.line_status == "Killed" else l["uncovered"]
+		l["owed"] = l["uncovered"]
+		if l.line_status == "Killed":
+			l["owed"] = min(l["uncovered"], max(0, int(l.invoiced_qty or 0) - int(l.received_qty or 0)))
 		out.setdefault((dos[l.parent], l.item_code), []).append(l)
 	return out
 
@@ -2559,7 +2566,8 @@ def substitutable_rows(si, line_rows: dict | None = None) -> list[dict]:
 		rows.append({"row_name": row.name, "item_code": row.item_code, "item_name": row.item_name,
 			"qty": int(row.qty), "is_firearm": is_firearm_item(row.item_code),
 			"distributor": house, "do_name": lines[0].do_name, "do_line": lines[0].name,
-			"owed": int(lines[0].uncovered), "killed": lines[0].line_status == "Killed"})
+			"owed": int(lines[0].uncovered), "killed": lines[0].line_status == "Killed",
+			"shipped_before_kill": int(lines[0].owed) if lines[0].line_status == "Killed" else 0})
 	return rows
 
 
