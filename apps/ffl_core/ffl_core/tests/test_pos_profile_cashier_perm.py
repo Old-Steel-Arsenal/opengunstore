@@ -288,7 +288,8 @@ class RoleGrantDoctypesDrift(FrappeTestCase):
 
 	def test_covers_pos_profile_and_the_bundle_and_our_grants_come_from_the_data(self):
 		self.assertEqual(pos_compat._DRIFT_DOCTYPES, ("POS Profile", "Serial and Batch Bundle", "POS Invoice",
-			"POS Opening Entry", "POS Closing Entry", "Sales Invoice", "Item Price"))
+			"POS Opening Entry", "POS Closing Entry", "Sales Invoice", "Item Price",
+			"Sales Taxes and Charges Template"))
 		counter = {"write", "create", "delete", "submit"}
 		entry = {"read", "write", "create", "submit"}
 		self.assertEqual(pos_compat._our_grants(), {
@@ -305,6 +306,7 @@ class RoleGrantDoctypesDrift(FrappeTestCase):
 			("Sales Invoice", "Sales User"): entry,
 			("Sales Invoice", "Sales Manager"): entry,
 			("Item Price", "Sales User"): {"read"},
+			("Sales Taxes and Charges Template", "Accounts User"): {"read"},
 		})
 
 	def test_our_own_grant_rows_are_no_drift(self):
@@ -344,3 +346,35 @@ class RoleGrantDoctypesDrift(FrappeTestCase):
 		[log] = self._logs("Serial and Batch Bundle")[:1]
 		self.assertIn("this site has Sales User, level 0: select, read, write, create, delete, submit; "
 			"ERPNext ships no such rule", log.error)
+
+
+class AccountsUserReadsTheSalesTaxAccounts(FrappeTestCase):
+	"""ROLE_GRANTS: a bookkeeper's sales tax roll-forward reads the default sales tax template for its accounts."""
+
+	TEMPLATE = "Sales Taxes and Charges Template"
+
+	def setUp(self):
+		super().setUp()
+		_isolate(self, (self.TEMPLATE,), (pos_compat._ROLE_GRANTS_KEY,))
+		self.user = _user("posperm-books@example.com", "Accounts User")
+		self.stock = {row[:3]: row[3] for row in pos_compat.perm_rows("DocPerm", self.TEMPLATE)}
+
+	def test_the_template_and_its_accounts_are_read_through_the_rest_api(self):
+		from frappe.api.v1 import read_doc
+
+		company = frappe.db.get_value("Company", {}, "name")
+		account = frappe.db.get_value("Account", {"company": company, "is_group": 0}, "name")
+		template = frappe.get_doc({"doctype": self.TEMPLATE, "title": "Posperm Sales Tax", "company": company,
+			"taxes": [{"charge_type": "On Net Total", "account_head": account, "description": "Tax", "rate": 8}],
+		}).insert(ignore_permissions=True)
+		pos_compat.ensure_role_grants()
+		frappe.set_user(self.user)
+		self.assertEqual([t.account_head for t in read_doc(self.TEMPLATE, template.name).taxes], [account])
+		for right in ("write", "create", "delete"):
+			self.assertFalse(frappe.has_permission(self.TEMPLATE, right), right)
+
+	def test_only_the_bookkeepers_row_changes(self):
+		pos_compat.ensure_role_grants()
+		site = {row[:3]: row[3] for row in pos_compat.perm_rows("Custom DocPerm", self.TEMPLATE)}
+		changed = {key for key in site.keys() | self.stock.keys() if site.get(key) != self.stock.get(key)}
+		self.assertEqual(changed, {("Accounts User", 0, 0)})

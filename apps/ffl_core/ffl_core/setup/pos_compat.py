@@ -125,6 +125,8 @@ _ROLE_GRANTS_KEY = "ffl_role_grants_done"  # "doctype|role" of every grant below
 #     has, short of cancel and delete. Sales User already has the rest the receipt checks (Item read, Account
 #     select) from stock ERPNext; Sales Manager is given nothing. (The new Item's selling price needs no grant: firearm_intake._create_item makes no
 #     Item Price, per-gun priced firearms carry none -- item_hooks.sync_standard_selling_price.)
+#   Sales Taxes and Charges Template read for Accounts User -- the default template names the sales tax
+#     accounts, which a bookkeeper's sales tax roll-forward adds up; stock ERPNext gives select only.
 # add_missing: what to make of a site with Custom DocPerm on the doctype but no level-0 row for the
 # role. False where the stock rules give the role a row (POS Invoice): someone removed it, leave it.
 # True where the stock row is new with this grant (FFL Acquisition): the custom copy predates it.
@@ -137,6 +139,7 @@ ROLE_GRANTS = (
 	("FFL Acquisition", "Sales User", ("read", "report"), True),
 	("FFL Acquisition", "Sales Manager", ("read", "report"), True),
 	("Serial and Batch Bundle", "Sales User", ("read", "write", "create", "submit"), False),
+	("Sales Taxes and Charges Template", "Accounts User", ("read",), False),
 )
 
 
@@ -238,9 +241,10 @@ def _apply_grants(grants: tuple, record_key: str) -> None:
 
 
 # The doctypes check_perm_drift compares: the ones this module turns into Custom DocPerm for a real need (the
-# counter's POS Profile select, the trade-in's stock bundle, the register's loop). FFL Acquisition grants predate it.
+# counter's POS Profile select, the trade-in's stock bundle, the register's loop, the sales tax template).
+# FFL Acquisition grants predate it.
 _DRIFT_DOCTYPES = ("POS Profile", "Serial and Batch Bundle", "POS Invoice", "POS Opening Entry",
-	"POS Closing Entry", "Sales Invoice", "Item Price")
+	"POS Closing Entry", "Sales Invoice", "Item Price", "Sales Taxes and Charges Template")
 
 
 def _our_grants() -> dict[tuple[str, str], set[str]]:
