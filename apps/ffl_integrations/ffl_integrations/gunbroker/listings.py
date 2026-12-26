@@ -1445,8 +1445,12 @@ def update_price_for(doctype: str, name: str, *, subject: str, read_locked,
 # ---------------------------------------------------------------------------
 
 def end_listing(serial_no: str, *, reason: str | None = None,
-		client: GunBrokerClient | None = None) -> dict:
+		client: GunBrokerClient | None = None, by_hand: bool = False) -> dict:
 	"""End this gun's GunBroker listing. See :func:`end_listing_for`.
+
+	``by_hand``: the listing is to come down whether or not the gun is for sale (a
+	person asked, or the listing itself is wrong). An end GunBroker does not confirm
+	keeps that as ``gb_delisted``, so the sweep finishes it for a gun in stock too.
 
 	Refused outright for an auction that has bids. Ending one from here would
 	mean either cancelling somebody's bid or selling to them early, and which
@@ -1462,7 +1466,7 @@ def end_listing(serial_no: str, *, reason: str | None = None,
 		).format(serial_no, row.get("gb_item_id") or "?")
 		_log_sync_error(serial_no, message)
 		return skip(AUCTION_HAS_BIDS, message)
-	return end_listing_for(
+	result = end_listing_for(
 		"Serial No", serial_no, row,
 		reason=reason, client=client,
 		subject=_("serial {0}").format(serial_no),
@@ -1474,6 +1478,9 @@ def end_listing(serial_no: str, *, reason: str | None = None,
 		# the history, and confirming from a stale row would drop it again.
 		confirm=lambda item_id: confirm_ended(
 			serial_no, item_id, serial_state(serial_no)))
+	if by_hand and result.get("pending_manual"):
+		frappe.db.set_value("Serial No", serial_no, "gb_delisted", 1, update_modified=False)
+	return result
 
 
 def end_listing_for(doctype: str, name: str, row: dict, *, reason: str | None,

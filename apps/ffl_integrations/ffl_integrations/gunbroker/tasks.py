@@ -269,7 +269,7 @@ def gb_end_listing_task(serial_no: str, reason: str = "") -> None:
 	that has gone wrong.
 	"""
 	try:
-		listings.end_listing(serial_no, reason=reason or "ended by POS")
+		listings.end_listing(serial_no, reason=reason or "ended by POS", by_hand=True)
 	except Exception:  # noqa: BLE001
 		safe_log_error(f"GunBroker end listing task failed: {serial_no}",
 			frappe.get_traceback())
@@ -1050,6 +1050,11 @@ def _sweep_one(rnd: _Round, row: dict) -> None:
 	state = serial_shelf_state(serial_no)
 	if state["sellable"] and not row.get("gb_end_pending"):
 		return
+	if state["sellable"] and not row.get("gb_delisted"):
+		# POS asked for this end while something held the gun. The gun is back, so
+		# the listing stands.
+		frappe.db.set_value("Serial No", serial_no, "gb_end_pending", 0, update_modified=False)
+		return
 	if _unsellable_because_of_gunbroker(state):
 		# The gun is unsellable BECAUSE GunBroker has a buyer for it. Ending the
 		# listing over that would be answering GunBroker with its own news — and
@@ -1057,8 +1062,8 @@ def _sweep_one(rnd: _Round, row: dict) -> None:
 		# the call fails, raises an end-pending flag and alerts somebody about a
 		# listing that is behaving exactly as it should.
 		return
-	# A gun still on the shelf gets here only when somebody asked for this end and
-	# GunBroker never confirmed it.
+	# A gun still on the shelf gets here only when a person asked for this end, or
+	# the listing itself is wrong, and GunBroker never confirmed it.
 	why = "the end was never confirmed" if state["sellable"] else _shelf_reason(state)
 	listings.end_listing(serial_no, client=rnd.client, reason=f"swept: {why}")
 

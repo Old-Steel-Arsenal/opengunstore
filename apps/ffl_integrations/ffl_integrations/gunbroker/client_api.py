@@ -222,7 +222,7 @@ def end_listing_now(serial_no: str, reason: str | None = None) -> dict:
 	    result.
 	"""
 	frappe.only_for(STOCK_ROLES)
-	return listings.end_listing(serial_no, reason=reason)
+	return listings.end_listing(serial_no, reason=reason, by_hand=True)
 
 
 @frappe.whitelist()
