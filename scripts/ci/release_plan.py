@@ -127,7 +127,7 @@ def image_plan(action: str, rc: int, stderr: str) -> str:
 	raise SystemExit(f"::error::no image to plan for action {action!r}")
 
 
-RESERVED = ("v", "latest", "main-", "develop-", "candidate-", "tested-")
+RESERVED = ("v", "latest", "main-", "develop-", "candidate-", "tested-", "framework-")
 TREE = re.compile(r"[0-9a-f]{40}")
 
 
@@ -142,7 +142,7 @@ def build_tag(event: str, ref_name: str, sha: str, dispatch_tag: str, tree: str 
 		if not re.fullmatch(r"[A-Za-z0-9._/-]+", dispatch_tag):
 			raise SystemExit(f"::error::not a valid image tag: {dispatch_tag!r}")
 		if dispatch_tag.startswith(RESERVED):
-			raise SystemExit(f"::error::{dispatch_tag!r} is reserved (v*, latest, main-*, develop-*, candidate-*, tested-*): version tags come only from the release job")
+			raise SystemExit(f"::error::{dispatch_tag!r} is reserved (v*, latest, main-*, develop-*, candidate-*, tested-*, framework-*): version tags come only from the release job")
 		return dispatch_tag
 	if event == "pull_request":
 		if not TREE.fullmatch(tree):

@@ -3,7 +3,7 @@
 #
 #   deploy/prod/tests/test_ext_replay.sh ghcr.io/old-steel-arsenal/gunstore-pos:<tag>
 #
-# Runs in CI (release-image.yml, build job) on the image just built, and locally
+# Runs in CI (scripts/ci/image_smoke.sh, build job) on the image just built, and locally
 # against any pulled tag. It always tests THIS checkout's ext-replay.sh and
 # entrypoint (bind-mounted over the image's copies), so it also works on an image
 # that predates the extension layer. Drives the fixture deploy/prod/tests/ext_hello
@@ -31,12 +31,17 @@ PLATFORM="${EXT_TEST_PLATFORM---platform linux/amd64}"
 # EXT_TEST_BAKED=1: test the scripts baked into the image instead of bind-mounting this
 # checkout's copies over them (CI does that — the image IS this commit).
 BAKED="${EXT_TEST_BAKED:-}"
+# EXT_TEST_PART=build|guards|deps|reload runs one part, on a volume of its own (CI runs the four side by side);
+# unset = all of them, one after the other. Steps inside a part build on each other.
+PART="${EXT_TEST_PART:-}"
+case "$PART" in ""|build|guards|deps|reload) ;; *) echo "EXT_TEST_PART: no part named $PART" >&2; exit 2 ;; esac
 TMP="$(mktemp -d)"
 
 pass=0; fail=0
 ok()   { pass=$((pass + 1)); echo "  ✔ $*"; }
 bad()  { fail=$((fail + 1)); echo "  ✘ $*"; }
 step() { echo; echo "== $*"; }
+part() { [ -z "$PART" ] || [ "$PART" = "$1" ]; }
 
 # in_image < script : run a bash script inside the image with the volume mounted. Every script
 # starts the way a container does — in the bench, with the baked assets linked into sites/
@@ -60,6 +65,15 @@ into_volume() {
 		docker run --rm -i $PLATFORM -v "$VOL:$BENCH/apps-ext" --entrypoint bash "$IMAGE" -c "mkdir -p $BENCH/apps-ext/$2 && cd $BENCH/apps-ext/$2 && $3 tar -x"
 }
 manifest() { printf '{"schema": 1, "extensions": {%s}}' "$1"; }
+# what the build part leaves on the volume for the parts after it: ext_hello 0.1.1, built
+seed() {
+	into_volume "$HERE/ext_hello" . ""
+	in_image <<EOF
+echo '$(manifest '"ext_hello": {"version": "0.1.1"}')' > sites/extensions.json
+sed -i 's/0.1.0/0.1.1/' apps-ext/ext_hello/ext_hello/__init__.py
+ext-replay.sh
+EOF
+}
 
 docker volume create "$VOL" >/dev/null
 trap 'docker volume rm -f "$VOL" >/dev/null 2>&1 || true; rm -rf "$TMP"' EXIT
@@ -77,6 +91,7 @@ if [ -z "$BAKED" ]; then
 	[ "${out%% *}" = "$(sha256 "$PROD/ext-replay.sh")" ] && ok "sha256 in the container = $PROD/ext-replay.sh" || bad "container runs another script: $out"
 fi
 
+if part build; then
 step "AC3 no manifest → idle no-op"
 out="$(in_image <<EOF
 cp sites/apps.txt /tmp/before; cp sites/assets/assets.json /tmp/assets.before
@@ -201,6 +216,10 @@ grep -qx NEW_CODE_1 <<<"$out" && grep -qx NEW_CODE_2 <<<"$out" && ok "assets.jso
 [ "$(v DIST2)" = "$(printf '%s\n' "$c1" "$c2" | sort | tr '\n' ' ')" ] && ok "after the next only those two: the oldest is gone" || bad "dist after rebuild 2: '$(v DIST2)' (want $c1 $c2)"
 grep -qx NO_LEFTOVERS <<<"$out" && ok "no .keep / marker left in apps-ext/.built" || bad "leftovers: $out"
 
+fi
+
+if part guards; then
+[ -z "$PART" ] || seed
 step "static (EXT_REPLAY_STATIC=1, the frontend): stamps current → sites/assets/<id> linked with the lock held elsewhere, no bench build; a stale stamp → the full replay, which waits for the lock"
 out="$(in_image <<EOF
 echo '$(manifest '"ext_hello": {"version": "0.1.1"}')' > sites/extensions.json
@@ -386,6 +405,10 @@ script="$PROD/ext-replay.sh"; [ -z "$BAKED" ] || { docker run --rm $PLATFORM --e
 pips="$(grep -E '^[^#]*-m pip install' "$script" || true)"
 [ -n "$pips" ] && ! grep -v -- '--no-index' <<<"$pips" >/dev/null && ok "$(wc -l <<<"$pips" | tr -d ' ') pip install line(s), all --no-index" || bad "pip lines: ${pips:-none}"
 
+fi
+
+if part deps; then
+[ -z "$PART" ] || seed
 # The 0.2.0 upgrade package (bundled wheel ext_hello_dep 1.0.0) and a 1.0.1 wheel, built here with zipfile.
 python3 "$HERE/make_ext_hello_upgrade.py" "$TMP/ext_hello-0.2.0.zip" >/dev/null
 python3 -m zipfile -e "$TMP/ext_hello-0.2.0.zip" "$TMP/upgrade/ext_hello"
@@ -568,6 +591,9 @@ EOF
 )" || true
 grep -q STALE_LINES=0 <<<"$out" && grep -q STALE_LINK_GONE <<<"$out" && ok "reconciled" || bad "stale entry survived: $out"
 
+fi
+
+if part reload; then
 step "in-place reload (ext-agent's hot path): a --preload gunicorn that imported 0.1.0 in its master serves 0.2.0 and its bundled wheel after ext-replay.sh + ext-reload.sh, without a failed request; a container whose PID 1 is not gunicorn is refused"
 out="$(in_image <<<'ext-reload.sh; echo RELOAD_EXIT=$?')" || true
 grep -qx 'RELOAD_EXIT=1' <<<"$out" && grep -q 'PID 1 is not gunicorn' <<<"$out" && ok "not gunicorn → exit 1 with a message" || bad "refusal: $out"
@@ -645,7 +671,8 @@ for _ in $(seq 1 30); do docker exec "$GC" test -f /tmp/load.out && break; sleep
 load="$(docker exec "$GC" cat /tmp/load.out 2>/dev/null || echo '? ?')"
 [ "${load#* }" = 0 ] && ok "requests during the reload: ${load% *} sent, none failed" || bad "requests during the reload (sent failed): $load"
 docker rm -f "$GC" >/dev/null 2>&1 || true
+fi
 
 echo
-echo "ext-replay smoke: $pass passed, $fail failed ($IMAGE)"
+echo "ext-replay smoke${PART:+ ($PART)}: $pass passed, $fail failed ($IMAGE)"
 [ "$fail" -eq 0 ]
