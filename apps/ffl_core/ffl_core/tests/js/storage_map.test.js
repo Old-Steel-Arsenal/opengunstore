@@ -131,8 +131,8 @@ test('the Not placed badge adds up everything that still needs a place or a word
 test('the New Zone preview shows real labels, an example while the name is empty, one name for Open', () => {
 	assert.strictEqual(stgZonePreviewText('A', 'Slots', 30), 'A1, A2, A3 … A30 (sides follow the shape on the map)');
 	assert.strictEqual(stgZonePreviewText('B', 'Slots', 2, 1), 'B1, B2');
-	assert.strictEqual(stgZonePreviewText('', 'Slots', 30), 'e.g. A + 30 → A1 … A30');
-	assert.strictEqual(stgZonePreviewText('  ', 'Slots', 5), 'e.g. A + 30 → A1 … A30');
+	assert.strictEqual(stgZonePreviewText('', 'Slots', 30), 'e.g. zone A with 30 slots: A1 to A30');
+	assert.strictEqual(stgZonePreviewText('  ', 'Slots', 5), 'e.g. zone A with 30 slots: A1 to A30');
 	assert.strictEqual(stgZonePreviewText('Rack 1', 'Open', 30), 'Rack 1');
 	assert.strictEqual(stgZonePreviewText('', 'Open'), 'e.g. Rack 1');
 	assert.strictEqual(stgZonePreviewText('A', 'Slots', 0), '');
