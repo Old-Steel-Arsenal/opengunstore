@@ -942,6 +942,21 @@ class PickupOfARefundedOrder(_PickupOrder):
 				with self.assertRaisesRegex(frappe.ValidationError, "does not say"):
 					self._pickup(order)
 
+	def test_a_gun_refunded_for_part_of_its_price_waits_for_a_manager(self):
+		from ffl_woo_sync.woocommerce import pickup
+
+		body = self._paid((self.acc, 1, 20, 0))
+		self._send(body)
+		order = self._refund(body, 76, 650, **self._line(0, 650))
+		with self.assertRaisesRegex(frappe.ValidationError, "until a manager has checked"):
+			self._pickup(order)
+		doc = self._row(order)
+		doc.serials[0].stays_in_store = 1
+		with patch("frappe.enqueue"):
+			doc.save()
+			self.assertEqual(pickup._pickup(self._row(order))["mode"], "closed")
+		self.assertEqual(frappe.db.get_value("Serial No", self.gun_serial, ["status", "woo_reserved"]), ("Active", 0))
+
 	def test_an_accessory_refunded_for_part_of_its_price_asks_a_manager(self):
 		body = self._paid((self.acc, 1, 60, 0))
 		self._send(body)

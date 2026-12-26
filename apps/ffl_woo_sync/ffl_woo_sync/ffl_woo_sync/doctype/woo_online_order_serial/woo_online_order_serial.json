@@ -12,6 +12,7 @@
   "confirmed_serial",
   "stock_hold_serial",
   "reservation_error",
+  "stays_in_store",
   "fulfillment",
   "woo_serial_seen",
   "woo_serial_unsynced"
@@ -62,6 +63,13 @@
    "read_only": 1
   },
   {
+   "default": "0",
+   "description": "Tick when WooCommerce refunded this gun and it never left the store.",
+   "fieldname": "stays_in_store",
+   "fieldtype": "Check",
+   "label": "Stays in Store"
+  },
+  {
    "default": "local",
    "description": "Only local, to_store and preorder units are disposed here; an fds serial just records the distributor's shipment.",
    "fieldname": "fulfillment",
@@ -85,7 +93,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-08 12:00:00.000000",
+ "modified": "2026-12-26 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "FFL Woo Sync",
  "name": "Woo Online Order Serial",

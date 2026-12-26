@@ -396,19 +396,43 @@ def _returned_lines(order_doc) -> dict[str, dict]:
 	return out
 
 
+def _refunded_gun_rows(order) -> dict[str, tuple[list, int, bool]]:
+	"""{woo_line_id: (its serial rows, the units refunded, whether they may ship all the same)} for each gun
+	line with a quantity refunded. They may when less than their price went back: a fee kept on a gun that
+	stays and an allowance on one that ships look the same on WooCommerce."""
+	from ffl_woo_sync.woocommerce.fulfillment import _locally_disposed_rows
+
+	out = {}
+	if not getattr(order, "refunds", None):
+		return out
+	prices = {str(ln.woo_line_id): flt(ln.line_total) / (flt(ln.qty) or 1) for ln in (order.lines or [])}
+	for line_id, back in _returned_lines(order).items():
+		rows = [sr for sr in _locally_disposed_rows(order.serials) if str(sr.woo_line_id) == line_id]
+		if rows and cint(back["qty"]) > 0:
+			short = round(prices.get(line_id, 0.0) * back["qty"] - back["total"], 2) > _CENT
+			out[line_id] = (rows, cint(back["qty"]), short)
+	return out
+
+
+def guns_to_check(order) -> list[str]:
+	"""The refunded guns that may ship all the same, until a manager ticks ``stays_in_store`` on as many as
+	were refunded. They stay on the order meanwhile."""
+	out = []
+	for rows, qty, may_ship in _refunded_gun_rows(order).values():
+		if may_ship and sum(cint(sr.get("stays_in_store")) for sr in rows) < min(qty, len(rows)):
+			out += [(sr.confirmed_serial or "").strip() or sr.item_code for sr in rows if not sr.get("stays_in_store")]
+	return out
+
+
 def refunded_units(order) -> tuple[list, list[str]]:
 	"""The gun units WooCommerce refunded before they shipped: (their serial rows, the item codes where
 	a person must first say which gun stays). A line refunded in full gives all its units; one refunded
-	in part gives its units without a gun first."""
-	from ffl_woo_sync.woocommerce.fulfillment import _locally_disposed_rows
-
-	if not getattr(order, "refunds", None):
-		return [], []
+	in part gives its units without a gun first. Of the guns that may ship all the same
+	(:func:`guns_to_check`), only those a manager ticked."""
 	units, undecided = [], []
-	for line_id, returned in _returned_lines(order).items():
-		rows = [sr for sr in _locally_disposed_rows(order.serials) if str(sr.woo_line_id) == line_id]
-		qty = cint(returned["qty"])
-		if not rows or qty <= 0:
+	for rows, qty, may_ship in _refunded_gun_rows(order).values():
+		if may_ship:
+			units.extend(sr for sr in rows if cint(sr.get("stays_in_store")))
 			continue
 		if qty < len(rows):
 			unnamed = [sr for sr in rows if not (sr.confirmed_serial or "").strip()]
@@ -421,7 +445,10 @@ def refunded_units(order) -> tuple[list, list[str]]:
 
 def refund_needs_a_person(order) -> bool:
 	"""Whether money went back that WooCommerce does not tie to a unit: a custom amount, a breakdown not
-	read, or a gun's whole price with no quantity. Only a person can say whether every gun still ships."""
+	read, a gun's whole price with no quantity, or a gun that may ship all the same
+	(:func:`guns_to_check`). Only a person can say whether every gun still ships."""
+	if guns_to_check(order):
+		return True
 	for refund in getattr(order, "refunds", None) or []:
 		if flt(refund.refund_amount) <= _TOTAL_TOLERANCE:
 			continue

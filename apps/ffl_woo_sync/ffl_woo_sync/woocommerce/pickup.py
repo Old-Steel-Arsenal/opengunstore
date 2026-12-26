@@ -128,7 +128,7 @@ def _refuse_unless_ready(order) -> None:
 
 def _refund_in_doubt(order) -> str:
 	"""Why the refunds on this order cannot be taken off its ticket, "" when they can."""
-	from ffl_woo_sync.woocommerce.refunds import target_net, unexplained_amount
+	from ffl_woo_sync.woocommerce.refunds import guns_to_check, target_net, unexplained_amount
 
 	if not order.refunds:
 		return ""
@@ -141,6 +141,10 @@ def _refund_in_doubt(order) -> str:
 				row.woo_refund_id, order.name)
 	if target_net(order) <= _TOTAL_TOLERANCE:
 		return _("Everything on {0} was refunded on WooCommerce, so there is nothing to hand over.").format(order.name)
+	to_check = guns_to_check(order)
+	if to_check:
+		return _("WooCommerce refunded {0}. Do not hand it over until a manager has checked the refund. If the gun "
+			"stays, the manager ticks Stays in Store on {1}.").format(", ".join(to_check), order.name)
 	guns = [flt(ln.line_total) / (flt(ln.qty) or 1) for ln in (order.lines or [])
 		if is_regulated_firearm_item(ln.item_code)]
 	amount = unexplained_amount(order)

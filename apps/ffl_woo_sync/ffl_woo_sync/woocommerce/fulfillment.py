@@ -246,7 +246,7 @@ def _to_store_receive_map(order_names) -> dict:
 
 def _refund_note(doc, refunded, undecided) -> str:
 	"""What the card says about money WooCommerce gave back on the order ("" when none)."""
-	from ffl_woo_sync.woocommerce.refunds import total_refunded
+	from ffl_woo_sync.woocommerce.refunds import guns_to_check, total_refunded
 
 	amount = total_refunded(doc)
 	if amount <= 0:
@@ -257,6 +257,10 @@ def _refund_note(doc, refunded, undecided) -> str:
 			(sr.confirmed_serial or "").strip() or sr.item_code for sr in refunded)))
 	if undecided:
 		note.append(_("Unassign the gun that stays in the store: {0}.").format(", ".join(undecided)))
+	to_check = guns_to_check(doc)
+	if to_check:
+		note.append(_("Check whether {0} ships. If it stays, ask a manager to tick Stays in Store on the order."
+			).format(", ".join(to_check)))
 	return " ".join(note)
 
 
@@ -957,6 +961,12 @@ def _leave_out_refunded_units(order, checked: int) -> list:
 			"A unit of {0} was refunded on WooCommerce. Unassign the gun that stays in the store, "
 			"then try again."
 		).format(", ".join(undecided)), title=_("Refunded Unit"))
+	to_check = [] if checked else refunds.guns_to_check(order)
+	if to_check:
+		frappe.throw(_(
+			"WooCommerce refunded {0}, but it may still ship. Reload the page and check the refund, then dispose. "
+			"If the gun stays, ask a manager to tick Stays in Store on {1}."
+		).format(", ".join(to_check), order.name), title=_("Check the Refund"))
 	if not checked and refunds.refund_needs_a_person(order):
 		frappe.throw(_(
 			"{0} was refunded on {1}, and WooCommerce does not say which item. Reload the page and "
