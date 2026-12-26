@@ -308,6 +308,7 @@ class Reconcile(_Variable):
 
 	def test_the_dangling_audit_asks_for_a_variation_under_its_parent(self):
 		gone = self._pid(self.v[("SP5", "Navy")])
+		del self.variations[gone]  # nor does the parent list it
 
 		def get_variation(parent, vid):
 			if str(parent) == str(self.P) and str(vid) == gone:
