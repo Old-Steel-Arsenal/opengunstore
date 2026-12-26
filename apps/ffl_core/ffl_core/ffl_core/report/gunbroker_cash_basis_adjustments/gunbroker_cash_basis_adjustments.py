@@ -667,7 +667,7 @@ def _build_item7(closing_orders, refunds, period_end, *, debit_account,
 		"label": _("Less: refunds paid on these orders by period end"),
 		"reference": _("Already on the ledger, not taken off the entry above"),
 		"amount": refunded,
-		"note": _("{0} of it comes off the revenue line above. The rest was paid above the order total "
+		"note": _("{0} of it comes off the revenue line above. Anything left was paid above the order total "
 			"(item 3's Difference column): GunBroker lowered the total, or the buyer overpaid."
 		).format(f"{refund_revenue:,.2f}")})
 	return rows
