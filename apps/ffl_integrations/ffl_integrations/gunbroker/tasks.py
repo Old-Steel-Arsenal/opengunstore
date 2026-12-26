@@ -40,6 +40,7 @@ from frappe.utils import (
 
 from ffl_core.firearm import item_current_price
 from ffl_core.reservations import serial_shelf_state, uniform_sellable_units
+from ffl_core.utils import commit
 from ffl_integrations.gunbroker import item_listings, listings, mapping
 from ffl_integrations.gunbroker.client import (
 	GunBrokerClient,
@@ -346,6 +347,9 @@ def sweep_candidates(limit: int = SWEEP_BATCH) -> list[dict]:
 	GunBroker does not relist a gun after a sale or after a delete, so there is
 	nothing left to watch for and re-selecting them would grow this set without
 	bound.
+
+	Unconfirmed ends and pushes go first, then whoever was looked at longest ago
+	(:func:`_mark_visited` moves a gun to the back).
 	"""
 	rows = frappe.db.sql(
 		"""
@@ -357,11 +361,30 @@ def sweep_candidates(limit: int = SWEEP_BATCH) -> list[dict]:
 		WHERE COALESCE(gb_item_id, '') != ''
 		   OR COALESCE(gb_push_pending, 0) = 1
 		   OR COALESCE(gb_end_pending, 0) = 1
-		ORDER BY COALESCE(gb_synced_at, creation) ASC
+		ORDER BY COALESCE(gb_end_pending, 0) DESC, COALESCE(gb_push_pending, 0) DESC,
+		         COALESCE(gb_synced_at, creation) ASC
 		LIMIT %(limit)s
 		""",
 		{"limit": int(limit)}, as_dict=True)
 	return rows
+
+
+def _mark_visited(doctype: str, name: str) -> None:
+	"""Move a listing this round looked at to the back of the queue.
+
+	Only while it holds an item number: on an ended one ``gb_synced_at`` says when it
+	ended, which the relist cool-off and the re-check window count from. Committed row
+	by row, or a long round would hold every gun it visited locked against the counter.
+	"""
+	try:
+		commit()
+		if frappe.db.get_value(doctype, name, "gb_item_id"):
+			frappe.db.set_value(doctype, name, "gb_synced_at", now_datetime(),
+				update_modified=False)
+			commit()
+	except Exception:  # noqa: BLE001 — the queue order must not end the round
+		safe_log_error(f"GunBroker sweep could not mark {name} as visited",
+			frappe.get_traceback())
 
 
 class _Round:
@@ -517,6 +540,7 @@ def _sweep_round() -> None:
 		except Exception:  # noqa: BLE001 — one bad gun must not end the round
 			safe_log_error(f"GunBroker sweep failed for {row.get('name')}",
 				frappe.get_traceback())
+		_mark_visited("Serial No", row["name"])
 
 
 def item_sweep_candidates(limit: int = SWEEP_BATCH) -> list[dict]:
@@ -558,6 +582,7 @@ def item_sweep_candidates(limit: int = SWEEP_BATCH) -> list[dict]:
 		       OR (COALESCE(gb_item_history, '') != ''
 		           AND gb_synced_at >= %(recheck_from)s))
 		ORDER BY COALESCE(gb_item_id, '') = '' DESC,
+		         COALESCE(gb_end_pending, 0) DESC, COALESCE(gb_push_pending, 0) DESC,
 		         COALESCE(gb_synced_at, creation) ASC
 		LIMIT %(limit)s
 		""",
@@ -601,6 +626,7 @@ def _sweep_items(rnd: _Round) -> None:
 			safe_log_error(
 				f"GunBroker item sweep failed for {row.get('item_code')}",
 				frappe.get_traceback())
+		_mark_visited("Item", row["item_code"])
 	_relist_ended_models()
 
 

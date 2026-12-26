@@ -1623,3 +1623,22 @@ class AmmunitionOnARealShelf(ModelUnitCase):
 		self.tasks._sweep_one_item(rnd, row)
 		self.assertEqual(self.gb.deletes, [LISTED], "the end is sent again instead")
 		self.assertEqual(self.flags(), (LISTED, 1, 0))
+
+	# ------------------------------------------------------- the round's order
+
+	def test_a_healthy_listing_goes_to_the_back_of_the_queue(self):
+		self.shelf(5)
+		looked = add_to_date(now_datetime(), hours=-48)
+		self.mark(gb_synced_at=looked)
+		with patch.object(self.tasks, "_relist_ended_models"):
+			self.tasks._sweep_items(self.round())
+		self.assertEqual(self.gb.puts, [])
+		self.assertGreater(self.item().gb_synced_at, looked)
+
+	def test_watching_an_ended_listing_does_not_restart_its_cool_off(self):
+		ended = add_to_date(now_datetime(), hours=-1).replace(microsecond=0)
+		self.mark(gb_item_id="", gb_item_history=LISTED, gb_synced_at=ended)
+		self.gb.listings = {}
+		with patch.object(self.tasks, "_relist_ended_models"):
+			self.tasks._sweep_items(self.round())
+		self.assertEqual(self.item().gb_synced_at, ended)

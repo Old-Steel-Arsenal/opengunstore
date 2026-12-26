@@ -811,7 +811,7 @@ class TheScheduledSyncSwitch(FrappeTestCase):
 		self.assertNotIn("auto_sync_enabled", mapping.LISTING_FLAG_DEFAULTS)
 
 
-class TheSweepOnARealGun(ModelUnitCase):
+class _RealGunCase(ModelUnitCase):
 	"""One real gun on the shelf, listed by serial, against a GunBroker that
 	remembers what it was told. Only the network is a stand-in."""
 
@@ -836,6 +836,8 @@ class TheSweepOnARealGun(ModelUnitCase):
 		row = next(r for r in tasks.sweep_candidates() if r["name"] == self.gun)
 		tasks._sweep_one(tasks._Round(self.gb), row)
 
+
+class TheSweepOnARealGun(_RealGunCase):
 	def test_an_end_gunbroker_never_confirmed_is_sent_again_for_a_gun_in_stock(self):
 		"""The End dialog promises the hourly retry. The gun being sellable is no
 		reason to skip it: a person wanted the listing down, not the gun sold."""
@@ -867,3 +869,51 @@ class TheSweepOnARealGun(ModelUnitCase):
 		self.sweep()
 		self.assertEqual(self.state().gb_end_pending, 1)
 		self.assertEqual(frappe.db.get_value("Serial No", self.gun, "modified"), before)
+
+
+class EveryListingGetsItsTurn(_RealGunCase):
+	"""A round holds a fixed number of guns, so whoever was just looked at goes to
+	the back. Here a round holds two and three guns are listed."""
+
+	def setUp(self):
+		super().setUp()
+		self.guns = [self.gun, *(self.stock(f"TURN{i}", item=SINGLE, sell_price=1000)
+			for i in (2, 3))]
+		self.numbers = ["16087001", "16087002", "16087003"]
+		self.gb.listings = {}
+		for age, gun, number in zip((3, 2, 1), self.guns, self.numbers):
+			self.gb.listings[number] = {"quantity": 1, "active": True, "relisted_as": 0,
+				"price": 1000.0}
+			frappe.db.set_value("Serial No", gun, {"gb_item_id": number,
+				"gb_synced_at": add_to_date(now_datetime(), days=-age)}, update_modified=False)
+		self._start(patch.object(GunBrokerClient, "from_settings", return_value=self.gb))
+		self._start(patch.object(tasks, "_sweep_items"))
+		candidates = tasks.sweep_candidates
+		self._start(patch.object(tasks, "sweep_candidates", side_effect=lambda: candidates(2)))
+		self.asked: list[str] = []
+		probe = self.gb.item_probe
+		self._start(patch.object(self.gb, "item_probe",
+			side_effect=lambda number: self.asked.append(number) or probe(number)))
+
+	def test_the_next_round_takes_the_guns_the_last_one_had_no_room_for(self):
+		tasks._run_sweep()
+		self.assertEqual(self.asked, self.numbers[:2])
+		tasks._run_sweep()
+		self.assertIn(self.numbers[2], self.asked)
+
+	def test_a_listing_that_cannot_be_read_does_not_hold_its_place(self):
+		self.gb.errors.update(self.numbers[:2])
+		tasks._run_sweep()
+		tasks._run_sweep()
+		self.assertIn(self.numbers[2], self.asked)
+
+	def test_an_unconfirmed_end_does_not_wait_its_turn(self):
+		frappe.db.set_value("Serial No", self.guns[2], "gb_end_pending", 1, update_modified=False)
+		self.assertEqual(tasks.sweep_candidates()[0]["name"], self.guns[2])
+
+	def test_the_time_a_listing_ended_is_never_moved(self):
+		"""The relist cool-off and the audit count from it."""
+		ended = add_to_date(now_datetime(), days=-1).replace(microsecond=0)
+		self.mark(gb_item_id="", gb_synced_at=ended)
+		tasks._mark_visited("Serial No", self.gun)
+		self.assertEqual(frappe.db.get_value("Serial No", self.gun, "gb_synced_at"), ended)
