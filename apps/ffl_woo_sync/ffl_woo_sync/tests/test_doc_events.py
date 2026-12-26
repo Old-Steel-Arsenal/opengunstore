@@ -834,7 +834,9 @@ class TestAModelSellsOneWay(StoreCase):
 		tasks.push_serial_task(ordered, relist=True)
 		self.assertEqual([self.shown(p) for p in pages], [("draft", 0)] * 3)
 
+		self.store.writes.clear()
 		self.save(model, uniform_sell_price=0)
+		self.assertEqual(self.store.writes[0][:2], ("PUT", f"products/{pid}"), "the model's product goes first")
 		self.assertEqual(self.shown(pid), ("draft", 0))
 		self.assertEqual([self.shown(p) for p in pages], [("publish", 1), ("publish", 1), ("draft", 0)])
 		self.assertEqual(frappe.db.get_value("Serial No", free, ["woo_delisted", "woo_channel_delisted"]), (0, 0))

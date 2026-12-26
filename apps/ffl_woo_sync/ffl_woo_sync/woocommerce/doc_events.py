@@ -181,19 +181,7 @@ def on_item_update(doc, method=None) -> None:
 	if _skip_push():
 		return
 
-	# A model whose guns are listed one by one: their pages go to stock 0 with it, and back.
-	# Pages taken down while it sold as one product return when Uniform Pricing goes off.
 	per_gun = is_per_serial_priced(doc) and not doc.get("has_variants")
-	split = per_gun and doc.has_value_changed("uniform_sell_price")
-	if per_gun and (split or doc.has_value_changed("disabled")) and listed_guns(doc.name):
-		frappe.enqueue(
-			"ffl_woo_sync.woocommerce.tasks.push_guns_task",
-			queue="long",
-			enqueue_after_commit=True,
-			item_code=doc.name,
-			relist=bool(split and not doc.get("disabled")),
-		)
-
 	# An Item switched off (or a variant: an unticked row of an item that comes in options),
 	# or a model now sold gun by gun: its product comes off sale, and no edit made meanwhile
 	# puts it back. A machine take-down, not a human delist: switching it on again, or
@@ -208,6 +196,18 @@ def on_item_update(doc, method=None) -> None:
 			)
 		if not per_gun:
 			return
+
+	# A model whose guns are listed one by one: their pages go to stock 0 with it, and back.
+	# Pages taken down while it sold as one product return when Uniform Pricing goes off.
+	split = per_gun and doc.has_value_changed("uniform_sell_price")
+	if per_gun and (split or doc.has_value_changed("disabled")) and listed_guns(doc.name):
+		frappe.enqueue(
+			"ffl_woo_sync.woocommerce.tasks.push_guns_task",
+			queue="long",
+			enqueue_after_commit=True,
+			item_code=doc.name,
+			relist=bool(split and not doc.get("disabled")),
+		)
 
 	gallery_chg = _gallery_changed(doc)
 	watched = _ITEM_WOO_FIELDS + _extension_push_fields("Item")
