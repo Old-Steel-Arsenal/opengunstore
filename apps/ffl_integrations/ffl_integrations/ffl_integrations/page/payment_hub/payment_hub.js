@@ -66,18 +66,19 @@ class PaymentHubApp {
 		if (!this.data.processors.some((p) => p.enabled)) $card.append(`<p>${__('The POS records card payments but does not charge the card.')}</p>`);
 		$cb.on('change', () => {
 			const value = $cb.prop('checked') ? 1 : 0;
+			const undo = () => $cb.prop('checked', !!row.enabled).prop('disabled', !row.can_write);
 			$cb.prop('disabled', true);
 			// frappe.call does not return a standard Promise (no .catch/.finally) —
 			// success and failure go through the callback/error options. The most common reason enabling fails is missing credentials
 			// (the server runs a real doc.save(), so the settings form's required-field rules apply unchanged).
-			frappe.call({
+			const save = () => frappe.call({
 				method: 'ffl_integrations.payments.hub.toggle',
 				args: { processor: row.code, value },
 				callback: () => this.refresh(),
-				error: () => {
-					$cb.prop('checked', !!row.enabled).prop('disabled', !row.can_write);
-				},
+				error: undo,
 			});
+			if (value) save();
+			else frappe.confirm(__('Turn off {0}? The register stops charging cards.', [esc(row.label)]), save, undo);
 		});
 
 		$card.append(`<div class="meta">${(row.health || []).map((h) => `<span>${esc(__(h.label))}</span><span>${this.when(h.at)}</span>`).join('')}
