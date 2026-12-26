@@ -245,7 +245,7 @@ def _create_receive(payload, before_push=None, no_serial_guns=()) -> dict:
 	if acquisition_source == "Individual":
 		seller_customer = (payload.get("seller_customer") or "").strip()
 		if not seller_customer:
-			frappe.throw(_("Seller (Customer) is required for an individual acquisition."))
+			frappe.throw(_("Pick the seller. A purchase from an individual needs one."))
 		if not frappe.db.exists("Customer", seller_customer):
 			frappe.throw(_("Customer '{0}' not found.").format(seller_customer))
 		# FastBound records an individual seller's first + last name separately, so
@@ -256,11 +256,11 @@ def _create_receive(payload, before_push=None, no_serial_guns=()) -> dict:
 		seller_last_name = (payload.get("seller_last_name") or "").strip()
 		seller_suffix = (payload.get("seller_suffix") or "").strip()
 		if not (seller_first_name and seller_last_name):
-			frappe.throw(_("Seller first and last name are required for an individual acquisition."))
+			frappe.throw(_("Enter the seller's first and last name."))
 		seller_id_type = (payload.get("id_type") or "").strip()
 		seller_id_number = (payload.get("id_number") or "").strip()
 		if not (seller_id_type and seller_id_number):
-			frappe.throw(_("Seller ID Type and ID Number are required for an individual acquisition."))
+			frappe.throw(_("Enter the seller's ID type and ID number."))
 		# §478.125(e): a non-licensee acquisition records name AND address.
 		# Same split-field rulebook as the POS trade-in dialog (2-letter
 		# state, real ZIP); a legacy API caller may send one seller_address
@@ -336,7 +336,7 @@ def _create_receive(payload, before_push=None, no_serial_guns=()) -> dict:
 
 	items_in = payload.get("items") or []
 	if not items_in:
-		frappe.throw(_("At least one item line is required."))
+		frappe.throw(_("Add at least one item."))
 
 	# Checked BEFORE the custody warehouse is resolved, because resolving it
 	# CREATES it: a rejected document must not leave a brand-new empty warehouse
@@ -363,7 +363,7 @@ def _create_receive(payload, before_push=None, no_serial_guns=()) -> dict:
 	for idx, line in enumerate(items_in, start=1):
 		item_code = (line.get("item_code") or "").strip()
 		if not item_code:
-			frappe.throw(_("Row #{0}: item_code is required.").format(idx))
+			frappe.throw(_("Row #{0}: pick an item.").format(idx))
 		# One cached Item read serves every per-row check below — existence, serial
 		# tracking, the firearm test, the antique flag, and per-SKU price routing.
 		meta = frappe.db.get_value(
@@ -378,7 +378,7 @@ def _create_receive(payload, before_push=None, no_serial_guns=()) -> dict:
 
 		qty = float(line.get("qty") or 0)
 		if qty <= 0:
-			frappe.throw(_("Row #{0}: qty must be > 0.").format(idx))
+			frappe.throw(_("Row #{0}: the quantity must be more than 0.").format(idx))
 
 		# Cost is a REQUIRED box on the Receive Goods card, which is why a
 		# transfer ever carried a number at all — staff had to type something to
@@ -399,7 +399,8 @@ def _create_receive(payload, before_push=None, no_serial_guns=()) -> dict:
 		no_serial_qty = cint(line.get("no_serial_qty"))
 		if no_serial_qty:
 			if not (is_fa and meta.has_serial_no) or no_serial_qty < 0 or len(serials) + no_serial_qty != qty:
-				frappe.throw(_("Row #{0}: {1} serial number(s) and {2} gun(s) without one do not make {3} firearm(s) of {4}.")
+				frappe.throw(_("Row #{0}: the quantity of {4} is {3}, but the guns entered do not match (serial "
+					"numbers: {1}, guns without one: {2}).")
 					.format(idx, len(serials), no_serial_qty, frappe.format(qty, "Float"), item_code))
 			minted = gun_serials.mint_no_serial_keys(no_serial_qty,
 				confirmed=line.get("no_serial_confirmed"), year_made=line.get("year_made"))
@@ -415,7 +416,7 @@ def _create_receive(payload, before_push=None, no_serial_guns=()) -> dict:
 		# count == qty. Validate up front for a friendlier error.
 		if meta.has_serial_no and len(serials) != int(qty):
 			frappe.throw(_(
-				"Row #{0}: item '{1}' requires {2} serial number(s), got {3}."
+				"Row #{0}: '{1}' needs one serial number per unit. Quantity: {2}, serial numbers: {3}."
 			).format(idx, item_code, int(qty), len(serials)))
 
 		# Firearms: re-confirm the FastBound-required detail fields server-side
@@ -425,7 +426,7 @@ def _create_receive(payload, before_push=None, no_serial_guns=()) -> dict:
 			missing = [f for f in ("manufacturer", "model_name", "firearm_type", "caliber") if not fa[f]]
 			if missing:
 				frappe.throw(_(
-					"Row #{0}: firearm '{1}' is missing required detail(s): {2}."
+					"Row #{0}: firearm '{1}' is missing: {2}."
 				).format(idx, item_code, ", ".join(missing)))
 			# Sell Price is OPTIONAL at receive — staff often don't know the
 			# tag price until later. Anything entered (incl. 0) flows through
@@ -546,8 +547,8 @@ def _create_receive(payload, before_push=None, no_serial_guns=()) -> dict:
 		if _av is None:
 			continue
 		if _code in _antique_by_item and _antique_by_item[_code] != _av:
-			frappe.throw(_("Item '{0}' appears on multiple lines with conflicting Antique "
-				"settings — receive it under one classification.").format(_code))
+			frappe.throw(_("Item '{0}' is marked Antique on one line and not on another. Set all its lines the same.").format(
+				_code))
 		_antique_by_item[_code] = _av
 
 	# A slot that is taken, a disabled location or a slot for loose stock is refused
@@ -591,7 +592,7 @@ def _create_receive(payload, before_push=None, no_serial_guns=()) -> dict:
 		if fa_is_antique and not frappe.db.get_value("Item", fa_item_code, "is_antique"):
 			log_antique_flip(
 				fa_item_code, source="Receive Goods", year_made=fa.get("year_made"),
-				extra=f"Serial(s): {', '.join(_serials) or '(none)'}",
+				extra=f"Serial: {', '.join(_serials) or '(none)'}",
 			)
 		# Antique provenance: seed the Item's year_made from the line when one was
 		# given, so a year the receiver DID know is durably on record (never
@@ -734,8 +735,8 @@ def _create_receive(payload, before_push=None, no_serial_guns=()) -> dict:
 		if pays_seller:
 			paid = cash_drawer.record_goods_payout(pr.name, payment_method, payment_reference)
 			if abs(flt(paid.amount) - flt(seller_decision.amount)) >= 0.005:
-				frappe.throw(_("The seller would be paid {0}, not the {1} shown when you clicked Submit. Nothing was saved; "
-					"check the lines and submit again.").format(
+				frappe.throw(_("The seller would be paid {0}, but the screen showed {1}. Nothing was saved. Check "
+					"the lines and submit again.").format(
 						frappe.format_value(paid.amount, {"fieldtype": "Currency"}),
 						frappe.format_value(seller_decision.amount, {"fieldtype": "Currency"})))
 			seller_payment = {
@@ -1090,7 +1091,7 @@ def _resolve_line_cost(line: dict, idx: int, item_code: str, *, serials_hint,
 		# A price and a "it was free" tick contradict each other; trust neither.
 		if confirmed:
 			frappe.throw(_(
-				"Row #{0}: {1} is marked as $0 but carries a cost of {2}."
+				"Row #{0}: {1} is marked as $0 but has a cost of {2}."
 			).format(idx, label, rate))
 		return rate, 0, None, None
 
@@ -1104,18 +1105,16 @@ def _resolve_line_cost(line: dict, idx: int, item_code: str, *, serials_hint,
 		).format(idx, label))
 	if not reason:
 		frappe.throw(_(
-			"Row #{0}: {1} is marked as costing $0 — a reason is required so a later "
-			"stock-cost audit does not have to ask."
+			"Row #{0}: {1} is marked as costing $0. Pick a reason."
 		).format(idx, label))
 	if reason not in ZERO_COST_REASONS:
-		frappe.throw(_("Row #{0}: {1} is not a valid zero-cost reason.").format(idx, reason))
+		frappe.throw(_("Row #{0}: {1} is not a valid reason for a $0 cost.").format(idx, reason))
 	# "Other" is the escape hatch for a case nobody foresaw. Without the written
 	# explanation it says no more to a later audit than an empty cost did — which
 	# is the ambiguity this whole guard exists to remove.
 	if reason == OTHER_REASON and not note:
 		frappe.throw(_(
-			"Row #{0}: {1} is marked as costing $0 for '{2}' — say in one "
-			"line what actually happened, so a later audit does not have to ask."
+			"Row #{0}: {1} is marked as costing $0 for '{2}'. Say in one line what happened."
 		).format(idx, label, OTHER_REASON))
 	return 0.0, 1, reason, note
 
@@ -1230,9 +1229,8 @@ def _assert_transfer_lines_are_firearms(items_in: list) -> None:
 			continue  # likewise
 		if not (_is_firearm_row(meta) and meta.has_serial_no):
 			frappe.throw(_(
-				"Row #{0}: '{1}' is not a serialized firearm, so it cannot be received "
-				"on an FFL Transfer. A transfer holds only the customer's firearm(s) — "
-				"purchased goods belong on a separate receive document."
+				"Row #{0}: '{1}' is not a serialized firearm, so it cannot be on an FFL Transfer. "
+				"Receive goods the store bought separately."
 			).format(idx, item_code))
 
 
@@ -1262,6 +1260,6 @@ def _custody_warehouse() -> str:
 		or frappe.db.get_single_value("Global Defaults", "default_company")
 	if not company:
 		frappe.throw(_(
-			"No default Company is configured, so the customer-custody warehouse "
-			"cannot be resolved. Set one before receiving a transfer."))
+			"No default company is set, so customers' guns have no warehouse. Set one before you receive "
+			"a transfer."))
 	return ensure_custody_warehouse(company)

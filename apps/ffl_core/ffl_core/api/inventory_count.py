@@ -28,6 +28,7 @@ from ffl_core.ffl_core.doctype.inventory_count_entry.inventory_count_entry impor
 from ffl_core.roles import COUNT_ROLES, STOCK_ROLES
 from ffl_core.serials import match_typed_serial
 from ffl_core.utils import commit
+from ffl_core.utils import count as count_of
 from ffl_core.warehouses import (
 	consignment_warehouse_names,
 	custody_warehouse_names,
@@ -427,8 +428,8 @@ def scan(count: str, code: str, warehouse: str | None = None) -> dict:
 		return _scan_item(row, scope, item_code, warehouse)
 	entry = _insert_entry(row.name, kind="unknown", method="scan", code=code)
 	return {"result": "unknown", "entry": entry.name, "code": code, "message": _(
-		"{0} is not a serial number or barcode the system knows. It is saved in the "
-		"report; if it is a product, add its barcode to the item.").format(code)}
+		"{0} is not a serial number or barcode the system knows. It is saved in the report. If it is a "
+		"product, add its barcode to the item.").format(code)}
 
 
 @frappe.whitelist()
@@ -775,10 +776,10 @@ def _register_message(open_sales: dict, rows) -> str | None:
 		return None
 	invoices = {s["invoice"]: s["posted"] for sales in hit.values() for s in sales}
 	names = sorted({r["item_name"] for r in rows if (r["item_code"], r["warehouse"]) in hit})
-	return _("{0} register sales from {1} are not closed yet (items: {2}). Close the register — "
-		"or wait for the nightly close at 11 PM — then finalize. Scanning is not affected.").format(
-			len(invoices), formatdate(min(invoices.values())), ", ".join(names[:8])
-			+ ("…" if len(names) > 8 else ""))
+	return _("{0} from {1} not closed yet (items: {2}). Close the register, or wait for the nightly close at "
+		"11 PM, then finalize. You can keep scanning.").format(
+			count_of(len(invoices), "register sale", "register sales"), formatdate(min(invoices.values())),
+			", ".join(names[:8]) + ("…" if len(names) > 8 else ""))
 
 
 def _skip_reason(i) -> str | None:
@@ -787,9 +788,9 @@ def _skip_reason(i) -> str | None:
 	if i.disabled:
 		return _("the item is disabled")
 	if i.has_serial_no:
-		return _("it is tracked by serial number — scan the serial on the item itself")
+		return _("it has serial numbers, so scan the serial on the item itself")
 	if i.has_batch_no:
-		return _("it is tracked by batch — set its quantity by hand with a Stock Reconciliation")
+		return _("it has batches, so set its quantity by hand with a Stock Reconciliation")
 	if not i.is_stock_item:
 		return _("it is not a stock item")
 	return None
@@ -870,8 +871,7 @@ def _variance_items(row, scope: frappe._dict, summary: frappe._dict, as_of=None)
 		rate = _row_rate(key[0], key[1], on_hand)
 		if target > on_hand and not rate:
 			skipped.append({"item_code": key[0], "item_name": item_name, "warehouse": key[1],
-				"counted": counted, "reason": _("no cost on file — set the item's valuation rate, "
-					"then adjust by hand")})
+				"counted": counted, "reason": _("no cost on file, so set the item's valuation rate, then adjust by hand")})
 			continue
 		out.append({"item_code": key[0], "item_name": item_name,
 			"warehouse": key[1], "expected": on_hand, "counted": counted,
@@ -1075,8 +1075,8 @@ def finalize(count: str, item_rows=None) -> dict:
 	summary = _entries_summary(row.name)
 	# The checks that need no writing come first, so a refusal leaves nothing behind.
 	if not summary.total:
-		frappe.throw(_("Nothing has been counted yet. Scan something first — finalizing an "
-			"empty count would write every item off to zero."))
+		frappe.throw(_("Nothing has been counted yet. Scan something first, because an empty count would write "
+			"every item off to zero."))
 	items, skipped = _variance_items(row, scope, summary, as_of)
 	if not summary.qty:
 		items = []  # firearms only: no quantity was counted, so nothing to adjust

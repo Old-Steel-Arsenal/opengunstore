@@ -156,9 +156,7 @@ def add_stock(item_code: str, qty, warehouse: str | None = None,
 		frappe.throw(_("Qty must be greater than zero."))
 
 	warehouse, company = _stock_target(item_code, warehouse, _(
-		"Item '{0}' requires serial numbers per unit. Use the Receive Goods "
-		"page so each unit gets a Serial No record and the FFL Acquisition "
-		"is created."))
+		"Item '{0}' needs a serial number for each unit. Use Receive Goods to add it."))
 
 	rate_f = None
 	if rate not in (None, "", 0):
@@ -174,8 +172,8 @@ def add_stock(item_code: str, qty, warehouse: str | None = None,
 	if rate_f is None:
 		rate_f = local_unit_cost(item_code)
 	if not rate_f:
-		frappe.throw(_("No cost on file for {0}: enter its unit cost. A service has no stock "
-			"to add — untick Maintain Stock on the item instead.").format(item_code))
+		frappe.throw(_("No cost on file for {0}. Enter its unit cost. For a service, untick Maintain Stock on the "
+			"item instead.").format(item_code))
 
 	se = frappe.get_doc({
 		"doctype": "Stock Entry",
@@ -249,9 +247,8 @@ def set_stock(item_code: str, new_qty, warehouse: str | None = None,
 		frappe.throw(_("Quantity cannot be negative."))
 
 	warehouse, company = _stock_target(item_code, warehouse, _(
-		"Item '{0}' is serial-tracked. Each unit is its own Serial No "
-		"record — adjusting bulk qty here would orphan serial entries. "
-		"Use Receive Goods to add or Stock Entry to remove specific units."))
+		"Item '{0}' has serial numbers, so its quantity cannot be set here. Use Receive Goods to add "
+		"units, or a Stock Entry to remove them."))
 
 	# A register sale stays in the Bin until the register closes (a return's
 	# negative qty: out of it), so the Bin must hold the shelf count plus those units.
@@ -264,25 +261,25 @@ def set_stock(item_code: str, new_qty, warehouse: str | None = None,
 		# An open return's units are on the shelf but not yet in the Bin; a count
 		# below them cannot be squared with the close that will post them.
 		returned = flt(-sum(s["qty"] for s in open_rows if s["qty"] < 0), 6)
-		frappe.throw(_("An open register return of {0} unit(s) of {1} is not closed yet. "
-			"Include the returned units in the count, or close the register first.")
-			.format(returned, item_code))
+		frappe.throw(_("A register return of {1} is not closed yet (quantity {0}). Include the returned units in "
+			"the count, or close the register first.")
+			.format(f"{returned:g}", item_code))
 
 	# Read current qty so we can short-circuit no-ops
 	prev_qty = float(frappe.db.get_value(
 		"Bin", {"item_code": item_code, "warehouse": warehouse}, "actual_qty"
 	) or 0)
 	if abs(prev_qty - target) < 1e-9:
-		frappe.throw(_("Stock is already {0} at {1}; nothing to adjust.")
-			.format(new_qty_f, warehouse))
+		frappe.throw(_("Stock is already {0} at {1}. There is nothing to adjust.")
+			.format(f"{new_qty_f:g}", warehouse))
 
 	# An explicit rate on a reconciliation row revalues everything already in
 	# the bin, so keep the bin's own rate when it holds stock (the item's cost
 	# otherwise). 0 = no cost on file: fine for a write-off, not for new units.
 	rate = _row_rate(item_code, warehouse, prev_qty)
 	if target > prev_qty and not rate:
-		frappe.throw(_("No cost on file for {0}: set its valuation rate, or use + Add Stock "
-			"with a rate.").format(item_code))
+		frappe.throw(_("No cost on file for {0}. Set its valuation rate, or use + Add Stock with a rate.").format(
+			item_code))
 
 	sr = frappe.get_doc({
 		"doctype": "Stock Reconciliation",

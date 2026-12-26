@@ -229,8 +229,7 @@ def complete_intake(acquisition: str) -> dict:
 		return {"ok": True, "booked": False}
 	if doc.docstatus == 2:
 		frappe.throw(_(
-			"Trade-in acquisition {0} is cancelled — remove the credit line or "
-			"re-run the Trade-in dialog."
+			"Trade-in {0} is cancelled. Remove the credit line, or do the trade-in again."
 		).format(acquisition))
 
 	import json as _json
@@ -307,7 +306,7 @@ def _validate_source(p: dict) -> None:
 	from ffl_core.acquisition import INDIVIDUAL_SOURCES
 	src = p.get("source_type", "")
 	if src == "FFL Dealer" and not _has(p, "source_ffl"):
-		frappe.throw(_("FFL Dealer source requires an FFL number."))
+		frappe.throw(_("Enter the FFL number of the FFL dealer."))
 	if src in INDIVIDUAL_SOURCES and not (_has(p, "source_id_type") and _has(p, "source_id_number")):
 		frappe.throw(_("Source type '{0}' requires ID type and ID number.").format(src))
 	if not _has(p, "source_name"):
@@ -531,7 +530,7 @@ def _create_stock_receipt(item_code: str, p: dict, *, company: str | None = None
 def _company() -> str:
 	row = frappe.defaults.get_user_default("Company") or _first("Company")
 	if not row:
-		frappe.throw(_("No Company configured. Run setup first."))
+		frappe.throw(_("No company is set up yet."))
 	return row
 
 
@@ -539,7 +538,7 @@ def _default_warehouse(company: str) -> str:
 	from ffl_core.warehouses import default_stock_warehouse
 	warehouse = default_stock_warehouse(company, register_first=True)
 	if not warehouse:
-		frappe.throw(_("No warehouse configured for company {0}.").format(company))
+		frappe.throw(_("Company {0} has no warehouse.").format(company))
 	return warehouse
 
 

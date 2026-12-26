@@ -249,9 +249,8 @@ def assert_antique_flag_allowed(item_code: str | None) -> None:
 	so the rule and wording can't drift."""
 	if item_has_boundbook_presence(item_code):
 		frappe.throw(
-			frappe._("Cannot mark Item {0} as Antique — it already has firearm(s) recorded in "
-				"the bound book. A gun in the bound book leaves only via a disposition, not by "
-				"flagging its Item antique. Antique is for items with no bound-book entries.")
+			frappe._("Item {0} cannot be marked Antique, because one of its firearms is in the bound book. A "
+				"gun leaves the bound book only with a disposition.")
 				.format(item_code),
 			title=frappe._("Already in Bound Book"),
 		)
@@ -304,11 +303,9 @@ def log_antique_flip(item_code: str, source: str, year_made=None, extra: str = "
 		f"Source: {source}\n"
 		f"Year of manufacture on record: {year_made or '(none given)'}\n"
 		f"{extra}\n\n"
-		"An antique (GCA-exempt, 27 CFR 478.11: made in or before 1898) is "
-		"tracked as serialized inventory but is NOT entered in the FastBound "
-		"bound book and takes no 4473/NICS at sale. Since 2026-07-24 the "
-		"checkbox alone decides — a year of manufacture is optional provenance, "
-		"not a precondition — so this record is the audit trail for that decision."
+		"An antique (GCA-exempt, 27 CFR 478.11: made in or before 1898) is tracked as serialized inventory. "
+		"It is not entered in the FastBound bound book and takes no 4473 or NICS check at sale. The Antique "
+		"checkbox alone decides this. The year of manufacture is optional."
 	)
 	audit_trace("Item", item_code, "Item flagged Antique (skips bound book + 4473)", body)
 
@@ -349,13 +346,8 @@ def log_zero_cost_confirmation(serial: str, reason: str, note: str = "",
 		f"Reason: {reason or '(none given)'}\n"
 		f"Explanation: {note or '(none given)'}\n"
 		f"Purchase Receipt: {purchase_receipt or '(none)'}\n\n"
-		"A confirmed zero cost is an ASSERTION, not a blank: it says the store "
-		"really paid nothing for this firearm (a gift, a promo, a warranty "
-		"replacement, a sample). It is what lets a later stock-cost audit skip "
-		"this gun instead of asking the owner about it again, and it is what "
-		"the stock ledger, the GL and the margin report all report as cost. "
-		"A cost nobody looked up is refused at receive instead — see "
-		"ffl_core.api.receive_goods._resolve_line_cost."
+		"A confirmed $0 cost says that the store paid nothing for this firearm (a gift, a promo, a warranty "
+		"replacement or a sample). Later stock-cost audits skip this gun, and the books report $0 as its cost."
 	)
 	audit_trace("Serial No", serial, "Firearm received at a confirmed $0 cost", body)
 
@@ -1172,25 +1164,24 @@ def validate_item_sale_price(doc, method: str | None = None) -> None:
 			and frappe.utils.getdate(doc.get("sale_to")) < frappe.utils.getdate(doc.get("sale_from")):
 		frappe.throw(
 			frappe._("Sale To cannot be before Sale From."),
-			title=frappe._("Invalid Sale Window"))
+			title=frappe._("Invalid sale dates"))
 	sale = flt(doc.get("sale_price"))
 	if sale <= 0:
 		return
 	if _is_firearm_row(doc) and not doc.get("uniform_sell_price"):
 		frappe.msgprint(
 			frappe._(
-				"This is a per-serial firearm: the Item-level sale price is ignored — "
-				"set the sale on each Serial No instead."),
+				"Each gun of this item has its own price, so a sale price here is ignored. Set the sale "
+				"on each Serial No."),
 			indicator="orange", alert=True)
 		return
 	rate = flt(doc.get("standard_rate"))
 	if not rate or sale >= rate:
 		frappe.throw(
 			frappe._(
-				"Sale Price {0} must be below the regular price {1} — WooCommerce "
-				"silently ignores a sale at or above the regular price."
+				"Sale Price {0} must be below the regular price {1}, or the website ignores it."
 			).format(frappe.utils.fmt_money(sale), frappe.utils.fmt_money(rate)),
-			title=frappe._("Invalid Sale Price"))
+			title=frappe._("Invalid sale price"))
 	# A drop-ship listing shows its own website price, not this tag
 	# (`distributor_web_price`, ffl_integrations): the sale must clear that too, or
 	# the store would take it and the website silently drop it.
@@ -1203,11 +1194,10 @@ def validate_item_sale_price(doc, method: str | None = None) -> None:
 	if web is not None and sale >= flt(web):
 		frappe.throw(
 			frappe._(
-				"Sale Price {0} must be below the website price {1} — this is a "
-				"drop-ship listing, priced online by the Drop-ship Center markup rules, "
-				"and WooCommerce ignores a sale at or above it."
+				"Sale Price {0} must be below the website price {1}, which the Drop-ship Center sets, or "
+				"the website ignores it."
 			).format(frappe.utils.fmt_money(sale), frappe.utils.fmt_money(web)),
-			title=frappe._("Invalid Sale Price"))
+			title=frappe._("Invalid sale price"))
 
 
 def validate_serial_sale_price(doc, method: str | None = None) -> None:
@@ -1219,25 +1209,24 @@ def validate_serial_sale_price(doc, method: str | None = None) -> None:
 			and frappe.utils.getdate(doc.get("sale_to")) < frappe.utils.getdate(doc.get("sale_from")):
 		frappe.throw(
 			frappe._("Sale To cannot be before Sale From."),
-			title=frappe._("Invalid Sale Window"))
+			title=frappe._("Invalid sale dates"))
 	sale = flt(doc.get("sale_sell_price"))
 	if sale <= 0:
 		return
 	if doc.get("item_code") and frappe.db.get_value("Item", doc.item_code, "uniform_sell_price"):
 		frappe.msgprint(
 			frappe._(
-				"The parent Item is uniform-priced, so this serial's sale price is "
-				"ignored — set the sale on the Item instead."),
+				"Every gun of this item has the same price, so a sale price here is ignored. Set the "
+				"sale on the Item."),
 			indicator="orange", alert=True)
 		return
 	rate = flt(doc.get("sell_price"))
 	if not rate or sale >= rate:
 		frappe.throw(
 			frappe._(
-				"Sale Price {0} must be below the serial's regular Sell Price {1} — "
-				"WooCommerce silently ignores a sale at or above the regular price."
+				"Sale Price {0} must be below this gun's Sell Price {1}, or the website ignores it."
 			).format(frappe.utils.fmt_money(sale), frappe.utils.fmt_money(rate)),
-			title=frappe._("Invalid Sale Price"))
+			title=frappe._("Invalid sale price"))
 
 
 def is_transfer_intake(acquisition_type, transfer_for_customer,
@@ -1404,10 +1393,9 @@ def assert_transfer_declaration_unambiguous(acquisition_type,
 	if is_ffl_transfer or is_transfer_acquisition_type(acquisition_type):
 		return
 	frappe.throw(frappe._(
-		"This receive names '{0}' as the customer picking the gun up, but is not "
-		"marked as a transfer. Tick <b>FFL Transfer</b> if this is a customer's "
-		"gun passing through (it will be received into custody at zero cost), or "
-		"clear the Transfer for Customer field if this is stock you bought."
+		"'{0}' is named as the customer picking up this gun, but the receipt is not marked as a "
+		"transfer. Tick <b>FFL Transfer</b> if this is a customer's gun, or clear Transfer for Customer "
+		"if the store bought it."
 	).format(transfer_for_customer))
 
 
@@ -1791,7 +1779,7 @@ def issue_serial(item_code: str, serial: str, warehouse: str, *, remarks: str | 
 	if not company:
 		frappe.throw(
 			frappe._("Cannot issue stock for {0}: warehouse {1} has no company.").format(serial, warehouse),
-			title=frappe._("Warehouse Misconfigured"))
+			title=frappe._("Warehouse has no company"))
 	from ffl_core.warehouses import custody_warehouse_names
 
 	se = frappe.get_doc({
@@ -1848,18 +1836,18 @@ def issue_stock_qty(item_code: str, qty: float, warehouse: str, *,
 	if qty <= 0:
 		frappe.throw(
 			frappe._("Cannot issue {0}: quantity must be positive.").format(item_code),
-			title=frappe._("Nothing To Issue"))
+			title=frappe._("Nothing to issue"))
 	if frappe.db.get_value("Item", item_code, "has_serial_no"):
 		frappe.throw(
-			frappe._("{0} is serialized — issue it by serial number, not by quantity."
+			frappe._("{0} has serial numbers. Take it out of stock by serial number."
 				).format(item_code),
-			title=frappe._("Serialized Item"))
+			title=frappe._("Serialized item"))
 	company = frappe.db.get_value("Warehouse", warehouse, "company") if warehouse else None
 	if not company:
 		frappe.throw(
 			frappe._("Cannot issue stock for {0}: warehouse {1} has no company."
 				).format(item_code, warehouse or "—"),
-			title=frappe._("Warehouse Misconfigured"))
+			title=frappe._("Warehouse has no company"))
 	se = frappe.get_doc({
 		"doctype": "Stock Entry",
 		"stock_entry_type": "Material Issue",
@@ -1903,9 +1891,9 @@ def issue_antique_serial(serial: str, *, remarks: str | None = None) -> str | No
 		return None
 	if not is_antique_item(sn.item_code):
 		frappe.throw(
-			frappe._("{0} is not an antique: a regulated firearm leaves stock through an "
-				"FFL Disposition, never through this path.").format(serial),
-			title=frappe._("Not an Antique"))
+			frappe._("{0} is not an antique. A regulated firearm leaves stock only with an FFL Disposition.").format(
+				serial),
+			title=frappe._("Not an antique"))
 	if sn.status != "Active" or not sn.warehouse:
 		return None
 	return issue_serial(sn.item_code, serial, sn.warehouse, remarks=remarks)
@@ -1930,7 +1918,7 @@ def transfer_serial(item_code: str, serial: str, from_warehouse: str, to_warehou
 		frappe.throw(
 			frappe._("Cannot transfer stock for {0}: warehouse {1} has no company.").format(
 				serial, from_warehouse),
-			title=frappe._("Warehouse Misconfigured"))
+			title=frappe._("Warehouse has no company"))
 	se = frappe.get_doc({
 		"doctype": "Stock Entry",
 		"stock_entry_type": "Material Transfer",

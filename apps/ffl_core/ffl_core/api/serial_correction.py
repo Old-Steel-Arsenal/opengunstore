@@ -78,16 +78,16 @@ def correct_serial(serial: str, new_serial: str, reason: str) -> dict:
 
 	# -------------------------------------------------- validation (pure DB first)
 	if not old:
-		frappe.throw(_("The current serial number is required."))
+		frappe.throw(_("Enter the current serial number."))
 	if not frappe.db.exists("Serial No", old):
 		frappe.throw(_("Serial No {0} not found.").format(old))
 	if not new:
-		frappe.throw(_("The corrected (new) serial number is required."))
+		frappe.throw(_("Enter the corrected serial number."))
 	if not reason:
-		frappe.throw(_("A correction reason is required — it is written to the audit trail."))
+		frappe.throw(_("Enter a reason for the correction."))
 	old_ledger = _serials.ledger_serial(old)
 	if new == old or new == old_ledger:
-		frappe.throw(_("The corrected serial is identical to the current one — nothing to change."))
+		frappe.throw(_("The corrected serial is the same as the current one."))
 
 	fields = ["status", "item_code", "fastbound_item_id", "fastbound_item_number"]
 	if frappe.db.has_column("Serial No", "woo_product_id"):   # ffl_woo_sync's own field
@@ -95,8 +95,7 @@ def correct_serial(serial: str, new_serial: str, reason: str) -> dict:
 	sn = frappe.db.get_value("Serial No", old, fields, as_dict=True)
 	if (sn.status or "") != "Active":
 		frappe.throw(_(
-			"Serial No {0} is '{1}', not Active (in stock). Serial correction is only "
-			"supported for in-stock, unsold firearms."
+			"Serial No {0} is '{1}', so it is not in stock. Only the serial of a gun in stock can be corrected."
 		).format(old, sn.status or "—"))
 
 	refusal = rename_refusal(old, sn.item_code)
@@ -139,16 +138,14 @@ def correct_serial(serial: str, new_serial: str, reason: str) -> dict:
 			client = FastBoundClient.from_settings()
 		except FastBoundConfigError:
 			frappe.throw(_(
-				"FastBound is not configured, so the correction cannot be synced to the "
-				"bound book. Configure FastBound Settings first, or switch the "
-				"integration off if this store does not use it."
+				"FastBound is not set up, so the bound book cannot be corrected. Set it up in FastBound "
+				"Settings, or switch the integration off if this store does not use it."
 			))
 		fb_item_id = (sn.fastbound_item_id or "").strip() or client.get_item_id_by_serial(old)
 		if not fb_item_id:
 			frappe.throw(_(
-				"This firearm has no FastBound bound-book item (serial {0} is not in "
-				"FastBound). Correcting the serial here would desync ERP from the bound "
-				"book — resolve the FastBound link first."
+				"Serial {0} is not in FastBound, so a correction here would not match the bound book. "
+				"Fix the FastBound link first."
 			).format(old))
 
 	# Every submitted A&D carrying the old serial (normally one). Data field, so the
@@ -159,7 +156,7 @@ def correct_serial(serial: str, new_serial: str, reason: str) -> dict:
 
 	user = frappe.session.user
 	stamp = now_datetime().strftime("%Y-%m-%d %H:%M")
-	audit_line = _("Serial corrected {0} → {1}: {2} ({3}, {4})").format(
+	audit_line = _("Serial corrected from {0} to {1}: {2} ({3}, {4})").format(
 		old_ledger, new, reason, user, stamp)
 	fb_note = f"Serial corrected {old_ledger}→{new}: {reason} ({user}, {stamp})"
 
@@ -191,9 +188,8 @@ def correct_serial(serial: str, new_serial: str, reason: str) -> dict:
 			# FastBound. This gun HAS a bound-book item — the integration is merely
 			# switched off — so the two records diverge from here, and the only thing
 			# that stops that being invisible is saying so on the record itself.
-			note = _("{0} — NOTE: FastBound is switched off; bound-book item {1} still "
-				"carries the OLD serial and must be corrected there before the "
-				"integration is re-enabled.").format(audit_line, sn.fastbound_item_id)
+			note = _("{0} FastBound is switched off, so bound book item {1} still has the old serial. Correct "
+				"it there before you switch the integration back on.").format(audit_line, sn.fastbound_item_id)
 		frappe.get_doc("Serial No", target).add_comment("Comment", note)
 
 		# 4) FastBound LAST: edit the bound-book item's serial in place with an audit
@@ -249,8 +245,7 @@ def rename_refusal(serial: str, item_code: str | None) -> str:
 	# rename would not cascade — out of scope, hard reject.
 	if frappe.db.exists("FFL Disposition", {"serial": serial, "docstatus": 1}):
 		return _(
-			"Serial No {0} has a committed FFL Disposition — it has been sold or "
-			"transferred. Correcting a disposed firearm's serial is out of scope."
+			"Serial No {0} was sold or transferred, so its serial cannot be corrected here."
 		).format(serial)
 
 	# A gun on an open counter order / parked POS sale or reserved by a sales channel is

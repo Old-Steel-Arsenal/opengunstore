@@ -284,7 +284,7 @@ def uninstall_from_site(extension: str, confirm_id: str):
 	held = sum(t["rows"] for t in records_held(doc.name) if not t["child"])
 	if held:
 		frappe.throw(
-			_("{0} holds {1} records on this site. Uninstalling would delete them; turn it off instead.")
+			_("{0} holds {1} records on this site, and uninstalling would delete them. Turn it off instead.")
 			.format(doc.title, held), title=_("Has records"))
 	_enqueue(doc, "ffl_core.extensions.jobs.uninstall_from_site", "Uninstalling")
 	clear_enabled_cache()
@@ -478,19 +478,21 @@ def fetch_offered_update(extension: str) -> dict:
 		frappe.throw(_("Could not download {0} {1}. Try again in a few minutes.").format(extension, row.latest_version),
 			title=_("Download failed"))
 	if not data or len(data) > MAX_ZIP_BYTES or hashlib.sha256(data).hexdigest() != row.latest_sha256:
-		frappe.throw(_("The download of {0} {1} is not the package the update service announced; nothing was changed. "
-			"Refresh the page and try again.").format(extension, row.latest_version), title=_("Download did not match"))
+		frappe.throw(_("The download of {0} {1} is not the package the update service announced. Nothing was "
+			"changed. Refresh the page and try again.").format(
+			extension, row.latest_version), title=_("Download did not match"))
 	out = inspect(save_upload(data), source={"type": updates.STORED_SOURCE_TYPE, "version": row.latest_version})
 	if out.get("app_id") != extension or not updates.same_version(out.get("version"), row.latest_version):
-		frappe.throw(_("The update service sent {0} {1} for {2} {3}; nothing was changed.").format(
+		frappe.throw(_("The update service sent {0} {1} for {2} {3}. Nothing was changed.").format(
 			out.get("app_id") or "?", out.get("version") or "?", extension, row.latest_version), title=_("Wrong package"))
 	ok, reason = check_compat(out.get("requires_core") or None)
 	if not ok:
-		frappe.throw(_("{0} {1} needs a newer POS ({2}); nothing was changed.").format(extension, row.latest_version, reason),
+		frappe.throw(_("{0} {1} needs a newer POS ({2}). Nothing was changed.").format(
+			extension, row.latest_version, reason),
 			title=_("Needs a newer POS"))
 	if (out.get("publisher_id") or "") != (row.publisher_id or ""):
-		frappe.throw(_("{0} {1} on the update service is published by {2}, but the {0} installed here is {3}'s; it is "
-			"not an update of it. Nothing was changed.").format(extension, row.latest_version, out.get("publisher_id") or "?",
+		frappe.throw(_("{0} {1} on the update service is published by {2}, but the {0} installed here is from {3}. "
+			"Nothing was changed.").format(extension, row.latest_version, out.get("publisher_id") or "?",
 			row.publisher_id or "?"), title=_("Different publisher"))
 	out["high_risk"] = _high_risk(out.get("permissions", []))
 	out["filename"] = f"{extension}-{row.latest_version}.zip"
@@ -529,7 +531,8 @@ def stage_inspected(sha256: str, confirm_id: str, *, user: str) -> dict:
 	info = inspected(sha256)
 	app_id = info.get("app_id") or ""
 	if not info.get("ok"):
-		frappe.throw(_("The package does not pass the checks ({0} errors); fix them and upload again.").format(info.get("errors")), title=_("Not installable"))
+		frappe.throw(_("The package does not pass the checks ({0} errors). Fix them and upload it again.").format(
+			info.get("errors")), title=_("Not installable"))
 	if (confirm_id or "").strip() != app_id:
 		frappe.throw(_("Type the extension id exactly ({0}) to confirm.").format(app_id), title=_("Not confirmed"))
 	upgrade = info.get("upgrade")

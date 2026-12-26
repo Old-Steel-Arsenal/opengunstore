@@ -525,28 +525,22 @@ def channel_hold_reason(serial_no: str, held: dict) -> str:
 	  conclusion for the web side; this is the counter's copy of it, because
 	  ffl_core cannot import that app.
 
-	A missing ref prints as no ref at all, not as a placeholder dash: the
-	sentence already contains an em dash, and "reserved by woo order — —" is
-	how that looked.
+	A missing ref prints as no ref at all, not as a placeholder dash.
 	"""
 	ref = (held.get("ref") or "").strip()
 	channel = held.get("channel") or ""
 	if held.get("field") == BID_LOCK_FIELD:
-		return _("Serial {0} has bids in a GunBroker auction{1} — it is promised "
-			"to the high bidder until the auction ends. Pick a different gun."
+		return _("Serial {0} has bids in a GunBroker auction{1}. It is promised to the high bidder until the "
+			"auction ends, so pick a different gun."
 			).format(serial_no, _(" (item {0})").format(ref) if ref else "")
 	if channel == CHANNEL_WOO:
 		if ref:
-			return _("Serial {0} is reserved by web order {1} — release it "
-				"there first.").format(serial_no, ref)
-		return _("Serial {0} is reserved by a web order — release it there "
-			"first.").format(serial_no)
+			return _("Serial {0} is reserved by web order {1}. Release it there first.").format(serial_no, ref)
+		return _("Serial {0} is reserved by a web order. Release it there first.").format(serial_no)
 	if ref:
-		return _("Serial {0} is reserved by {1} order {2} — that sale is "
-			"already made and cannot be released here. Pick a different gun."
+		return _("Serial {0} is reserved by {1} order {2}. That sale is already made, so pick a different gun."
 			).format(serial_no, channel, ref)
-	return _("Serial {0} is reserved by {1} — that sale is already made and "
-		"cannot be released here. Pick a different gun.").format(
+	return _("Serial {0} is reserved by {1}. That sale is already made, so pick a different gun.").format(
 			serial_no, channel)
 
 
@@ -1101,9 +1095,8 @@ def channel_claim_block_reason(item_code: str, *, selling: int = 1,
 	breakdown = ", ".join(
 		f"{_CHANNEL_LABELS.get(channel, channel)}: {n}" for channel, n in owed.items())
 	return _(
-		"{0} sold order(s) are already owed a {1} ({2}) and only {3} free one(s) "
-		"remain — selling this one leaves an order unfillable. Fulfil or cancel an "
-		"order first."
+		"{1}: {0} already sold ({2}) and {3} free. If you sell this one, an order cannot be filled. "
+		"Fulfill or cancel an order first."
 	).format(claims, item_code, breakdown, free)
 
 

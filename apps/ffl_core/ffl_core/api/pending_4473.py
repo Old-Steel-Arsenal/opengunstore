@@ -103,13 +103,9 @@ def alert_overdue_pending_4473() -> dict:
 	for row in rows:
 		invoice = row["pos_invoice"]
 		body = _(
-			"POS Invoice {0} has held {1} since {2} with its 4473 still Pending "
-			"— past {3}. The firearm is off the "
-			"storefront and out of every other channel for as long as this draft "
-			"lives. Finish the 4473, or clear the order with the manager cleanup "
-			"button on the Pending 4473 Orders report (it removes FastBound's "
-			"pending disposition and deletes the draft; the POS recycle bin keeps "
-			"it restorable)."
+			"POS Invoice {0} has held {1} since {2} with its 4473 still Pending, and {3} has passed. The "
+			"firearm cannot be sold anywhere until this is settled. Finish the 4473, or clear the order "
+			"from the Pending 4473 Orders report."
 		).format(invoice, row.get("serials") or "?", row.get("parked_on"), row["due_date"])
 		if alert_once(
 			"POS Invoice", invoice,

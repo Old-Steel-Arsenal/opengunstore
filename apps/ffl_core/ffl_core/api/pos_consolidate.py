@@ -317,9 +317,9 @@ def reconsolidate_stuck_pos_invoices(older_than_minutes: int | None = None,
 				if (_original_out_of_reach(out.get("waiting_on"))
 						and alerted < _SWEEP_MAX_ALERTS_PER_RUN
 						and _alert_stuck(name, reason=(
-							f"return is waiting on original {out.get('waiting_on')!r}, which this "
-							f"sweep can never consolidate (missing, cancelled, or older than "
-							f"{_SWEEP_LOOKBACK_DAYS} days) — consolidate or cancel it by hand"))):
+							f"return is waiting on original {out.get('waiting_on')!r}, which is missing, "
+							f"cancelled or older than {_SWEEP_LOOKBACK_DAYS} days. Consolidate or cancel "
+							"it by hand."))):
 					alerted += 1
 					frappe.db.commit()
 		except Exception:
@@ -563,10 +563,8 @@ def warn_owner_shift_mismatch(doc, method=None) -> None:
 		return
 	frappe.msgprint(
 		_(
-			"Register {0} is open under {1}, but this sale is rung up as {2}. "
-			"Tonight's POS close only merges the opener's own sales, so this one "
-			"posts its stock and ledger later through the 15-minute sweep. Open the "
-			"shift and ring sales under the same account."
+			"Register {0} was opened by {1}, but this sale is rung up as {2}, so it reaches the books "
+			"later than tonight's close. Open the shift and ring sales under the same account."
 		).format(doc.pos_profile, shift.user, clerk),
 		alert=True, indicator="orange",
 	)
@@ -587,11 +585,10 @@ def _alert_stuck(pos_invoice: str, reason: str | None = None) -> bool:
 		message=reason or frappe.get_traceback()
 			or f"consolidate_pos_invoice_now failed for {pos_invoice}",
 		description=(
-			f"POS Invoice {pos_invoice} {_STUCK_TODO_MARK} — its sale (and "
-			"any firearm stock-out) has not posted to the books. "
-			+ (f"Cause: {reason} " if reason else "Check the Error Log for the cause; ")
-			+ "it retries automatically every 15 min, or run "
-			"Reconsolidate Stuck POS Invoices once the cause is resolved."
+			f"POS Invoice {pos_invoice} {_STUCK_TODO_MARK}, so the sale is not in the books and its goods are "
+			"still in stock. "
+			+ (f"Cause: {reason} " if reason else "Check the Error Log for the cause. ")
+			+ "It retries every 15 minutes, or run Reconsolidate Stuck POS Invoices once the cause is fixed."
 		),
 	)
 

@@ -82,9 +82,8 @@ def _refuse_consignment(invoice: str, serial: str) -> None:
 	pct = sold["pct"].get((serial or "").upper())
 	consigned = sold_on_consignment(pct, sold["date"], stamped) if pct is not None else stamped
 	if consigned:
-		frappe.throw(_("{0} was sold on consignment on {1}. Return in Transit does not handle "
-			"consignment sales: receive it back manually and, if the buyer is refunded, cancel "
-			"the original invoice.").format(serial, invoice), title=_("Consignment Sale"))
+		frappe.throw(_("{0} was sold on consignment on {1}. Receive it back by hand. If the buyer is refunded, "
+			"cancel the invoice.").format(serial, invoice), title=_("Consignment sale"))
 
 
 @frappe.whitelist(methods=["POST"])
@@ -141,8 +140,7 @@ def return_in_transit(disposition: str) -> dict:
 	doc.flags.ignore_permissions = True
 	doc.cancel()
 	esc = frappe.utils.escape_html
-	doc.add_comment("Comment", _("Returned in transit by {0}: disposition cancelled, {1} "
-		"received back on {2} (reverses {3}).").format(
+	doc.add_comment("Comment", _("Returned in transit by {0}. Disposition cancelled, {1} received back on {2} (reverses {3}).").format(
 		esc(frappe.session.user), esc(doc.serial), esc(receipt), esc(issue.name)))
 
 	if order:
@@ -555,7 +553,7 @@ def _refund_plan(doc, link, order, original, **entered) -> dict:
 	cap = unit_net(original, doc)
 	if plan["goods"] > cap + 0.005:
 		frappe.throw(_("Goods of {0} exceed what serial {1} sold for ({2}).").format(
-			flt(plan["goods"], 2), doc.serial, cap), title=_("Credit Note Charges"))
+			flt(plan["goods"], 2), doc.serial, cap), title=_("Credit note charges"))
 	return plan
 
 
@@ -682,17 +680,17 @@ def _check_credit_charges(original, credits) -> None:
 	for account, amount in credited.items():
 		if account not in booked and abs(amount) > 0.005:
 			frappe.throw(_("The credit note books {0}, which invoice {1} does not carry. Remove that row.").format(
-				account, original.name), title=_("Credit Note Charges"))
+				account, original.name), title=_("Credit note charges"))
 		if amount < -0.005:
-			frappe.throw(_("The credit note adds {0} to {1}; a credit note may only take charges back.").format(
-				flt(-amount, 2), account), title=_("Credit Note Charges"))
+			frappe.throw(_("The credit note adds {0} to {1}. A credit note may only take charges back.").format(
+				flt(-amount, 2), account), title=_("Credit note charges"))
 		if amount > booked.get(account, 0.0) + 0.005:
 			frappe.throw(_("Credit notes against {0} take {1} off {2}, more than the invoice booked there ({3}). "
 				"Enter only what the buyer got back.").format(original.name, flt(amount, 2), account,
-				flt(booked.get(account), 2)), title=_("Credit Note Charges"))
+				flt(booked.get(account), 2)), title=_("Credit note charges"))
 	if sum(abs(flt(c.grand_total)) for c in credits) > flt(original.grand_total) + 0.005:
 		frappe.throw(_("Credit notes against {0} add up to more than the invoice.").format(original.name),
-			title=_("Credit Note Charges"))
+			title=_("Credit note charges"))
 
 
 def _serial_credit_exists(invoice: str, doc) -> bool:
@@ -717,10 +715,10 @@ def _check_returnable(doc):
 	if doc.disposition_type not in SHIPPED_TYPES:
 		frappe.throw(_("{0} is a {1} disposition. Return in transit is for a gun shipped "
 			"to another licensee (FFL Transfer, Dealer Transfer or Return).").format(
-			doc.name, doc.disposition_type), title=_("Not a Shipment"))
+			doc.name, doc.disposition_type), title=_("Not a shipment"))
 	se_name = (doc.get("stock_entry") or "").strip()
 	if not se_name:
-		frappe.throw(_no_issue_message(doc), title=_("Return the Sale Instead"))
+		frappe.throw(_no_issue_message(doc), title=_("Return the sale instead"))
 	issue = frappe.get_doc("Stock Entry", se_name)
 	if issue.docstatus != 1 or issue.stock_entry_type != "Material Issue":
 		frappe.throw(_("{0}'s stock entry {1} is not a submitted Material Issue, so there "
@@ -728,30 +726,27 @@ def _check_returnable(doc):
 
 	later = _later_book_entry(doc)
 	if later:
-		frappe.throw(_("{0} {1} records {2} after this disposition. The bound book has "
-			"moved on, so this shipment cannot be undone: a gun the dealer received and "
-			"sent back is a new acquisition from that dealer.").format(
-			_(later[0]), later[1], doc.serial), title=_("Later Bound-Book Entry"))
+		frappe.throw(_("{0} {1} has {2} in the bound book after this disposition, so this shipment cannot be "
+			"undone. A gun the dealer received and sent back is a new acquisition from that dealer.").format(
+			_(later[0]), later[1], doc.serial), title=_("Later bound book entry"))
 
 	sn = frappe.db.get_value("Serial No", doc.serial, ["status", "warehouse"], as_dict=True, for_update=True)
 	if sn and sn.status == "Active" and sn.warehouse:
 		frappe.throw(_("{0} is already back in stock ({1}). If a manual receipt brought it "
 			"back, cancel that receipt first, then run Return in transit again.").format(
-			doc.serial, sn.warehouse), title=_("Already in Stock"))
+			doc.serial, sn.warehouse), title=_("Already in stock"))
 	return issue
 
 
 def _no_issue_message(doc) -> str:
 	dn = (doc.get("delivery_note") or "").strip()
 	if dn:
-		return _("{0} left stock on Delivery Note {1}, not on a Material Issue of this "
-			"disposition. Book the return on {1} (a Delivery Note return) to bring the gun "
-			"back, then cancel this disposition.").format(doc.serial, dn)
+		return _("{0} left stock on Delivery Note {1}. Make a return of {1} to bring the gun back, then "
+			"cancel this disposition.").format(doc.serial, dn)
 	si = (doc.get("sales_invoice") or "").strip()
 	if si:
-		return _("{0} left stock on Sales Invoice {1}, not on a Material Issue of this "
-			"disposition. Bringing it back is a return of that sale: book a credit note "
-			"(Update Stock) on {1}, then cancel this disposition.").format(doc.serial, si)
+		return _("{0} left stock on Sales Invoice {1}. Book a credit note with Update Stock on {1}, then "
+			"cancel this disposition.").format(doc.serial, si)
 	return _("{0} did not take {1} out of stock itself, so there is no stock issue to "
 		"reverse.").format(doc.name, doc.serial)
 
@@ -831,8 +826,8 @@ def _reset_shipping(si: str) -> None:
 	esc = frappe.utils.escape_html
 	old = (cur.shipstation_order_id or "").strip()
 	frappe.get_doc("Sales Invoice", si).add_comment("Comment", _(
-		"Firearm returned in transit: shipping reset (was {0}{1}). Ship again for a new "
-		"shipment.").format(esc(cur.shipstation_status or ""),
+		"Firearm returned in transit. Shipping was reset (it was {0}{1}). Ship again for a new shipment.").format(
+			esc(cur.shipstation_status or ""),
 		_(", ShipStation shipment {0}").format(esc(old)) if old else ""))
 
 
@@ -842,5 +837,5 @@ def _sale_side(doc) -> tuple[dict | None, str | None]:
 		return None, None
 	_reset_shipping(si)
 	return {"doctype": "Sales Invoice", "name": si}, _(
-		"{0} is back on the Pending Order queue with {1}: Dispose to ship it again, or "
-		"Cancel Order to refund the buyer.").format(si, doc.serial)
+		"{0} is back on Pending Order with {1}. Dispose to ship it again, or Cancel Order to refund the "
+		"buyer.").format(si, doc.serial)

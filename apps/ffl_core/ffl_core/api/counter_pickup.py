@@ -103,8 +103,8 @@ def require_settled_counter_order(doc, method: str | None = None) -> None:
 	outstanding = flt(frappe.db.get_value("Sales Invoice", link, "outstanding_amount"))
 	if not _is_paid(outstanding):
 		frappe.throw(_(
-			"{0} still owes {1} — collect the balance on the order before handing "
-			"over the gun.").format(link, frappe.format_value(outstanding, {"fieldtype": "Currency"})))
+			"{0} still owes {1}. Collect the balance on the order before handing over the gun.").format(
+				link, frappe.format_value(outstanding, {"fieldtype": "Currency"})))
 
 
 def _ticket_target(si) -> tuple[str | None, list[dict], str | None]:
@@ -140,7 +140,7 @@ def open_pickup_invoice(sales_invoice: str) -> dict:
 	if existing:
 		return {"ok": True, "pos_invoice": existing, "already": True}
 	if block:
-		frappe.throw(block, title=_("Not Ready for Pickup"))
+		frappe.throw(block, title=_("Not ready for pickup"))
 	name = _open_ticket(si, pending, open_shift(si.company))
 	return {"ok": True, "pos_invoice": name, "already": False}
 
@@ -257,8 +257,7 @@ def _refuse_items_off_the_order(doc) -> None:
 		sold_serials.update(serials)
 
 	rows = [r for r in doc.items if r.item_code]
-	refuse = _("{0} is not on order {1}. A pickup ticket hands over what the order "
-		"sold; ring other items as a separate sale.")
+	refuse = _("{0} is not on order {1}. Ring other items as a separate sale.")
 	extra = sorted({r.item_code for r in rows if r.item_code not in sold_qty})
 	if extra:
 		frappe.throw(refuse.format(", ".join(extra), link), title=_("Not on the order"))
@@ -272,8 +271,8 @@ def _refuse_items_off_the_order(doc) -> None:
 	over = sorted(code for code, qty in rung.items() if qty > sold_qty[code] + 1e-9)
 	if over:
 		frappe.throw(_(
-			"{0}: more than order {1} sold. A pickup ticket hands over what the order "
-			"sold; ring other units as a separate sale.").format(", ".join(over), link),
+			"{0}: this is more than order {1} sold. Ring the extra units as a separate sale.").format(
+				", ".join(over), link),
 			title=_("Not on the order"))
 
 
@@ -286,8 +285,8 @@ def assert_ticket_free(doc, method: str | None = None) -> None:
 		"change_amount", "write_off_amount")]
 	if any(money) or any(flt(r.rate) for r in doc.items):
 		frappe.throw(_(
-			"Pickup ticket for {0} came out at {1} instead of 0 — the sale is "
-			"already on the order.").format(getattr(doc, LINK_FIELD), flt(doc.grand_total)))
+			"The pickup ticket for {0} comes to {1}, but it must be 0 because the sale is already on the "
+			"order.").format(getattr(doc, LINK_FIELD), flt(doc.grand_total)))
 
 
 def _zero_payment_row(doc) -> None:
@@ -308,9 +307,8 @@ def _zero_payment_row(doc) -> None:
 def ticket_remarks(sales_invoice: str) -> str:
 	"""The ticket's remark, naming the order it hands over — rewritten when an
 	edit moves the ticket to a rebuilt invoice (manual_order._carry_arrived_goods)."""
-	return _("Counter pickup for order {0}. Paid on that order — do not "
-		"collect payment. Run the 4473 here and Complete Order to hand the "
-		"firearm over.").format(sales_invoice)
+	return _("Counter pickup for order {0}. It is paid on that order, so do not collect payment. Run the 4473 "
+		"here, then Complete Order to hand the firearm over.").format(sales_invoice)
 
 
 def _open_ticket(si, pending: list[dict], shift) -> str:
@@ -353,8 +351,8 @@ def _open_ticket(si, pending: list[dict], shift) -> str:
 		frappe.db.rollback(save_point=savepoint)
 		raise
 	si.add_comment("Comment", _(
-		"Counter pickup ticket {0} opened for serial {1} — run the 4473 there and "
-		"Complete Order to hand the firearm over.").format(
+		"Counter pickup ticket {0} opened for serial {1}. Run the 4473 there, then Complete Order to "
+		"hand the firearm over.").format(
 		doc.name, ", ".join(p["serial"] for p in pending)))
 	return doc.name
 
@@ -396,7 +394,7 @@ def _clear_if_done(sales_invoice: str, pos_invoice: str) -> None:
 	if not res.get("ok") or res.get("already"):
 		return
 	notes = res.get("delivery_notes") or []
-	si.add_comment("Comment", _("Picked up — firearm handed over on {0}{1}.").format(
+	si.add_comment("Comment", _("Picked up. Firearm handed over on {0}{1}.").format(
 		pos_invoice, (", stock lines delivered on " + ", ".join(notes)) if notes else ""))
 
 
@@ -434,5 +432,5 @@ def reopen_counter_order_on_pos_cancel(doc, method: str | None = None) -> None:
 		update_modified=False)
 	si = frappe.get_doc("Sales Invoice", link)
 	si.add_comment("Comment", _(
-		"Pickup ticket {0} was cancelled — the order is back on the Pending Order "
-		"queue with its firearm still to be handed over.").format(doc.name))
+		"Pickup ticket {0} was cancelled. The order is back on Pending Order, and its firearm is still "
+		"to be handed over.").format(doc.name))

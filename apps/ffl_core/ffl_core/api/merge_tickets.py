@@ -212,7 +212,7 @@ def refusal(doc) -> str | None:
 			return _("{0} carries a trade-in credit.").format(doc.name)
 	status = doc.get("form_4473_status") or "N/A"
 	if status not in ("N/A", "Pending") or doc.get("fastbound_disposition_id"):
-		return _("{0}'s 4473 is complete; it cannot take another gun.").format(doc.name)
+		return _("The 4473 of {0} is complete, so it cannot take another gun.").format(doc.name)
 	if (doc.get("nics_status") or "N/A") != "N/A":
 		return _("{0} already has a NICS answer.").format(doc.name)
 	if (doc.get("card_status") or "") == "IN_PROGRESS" or any(
@@ -265,7 +265,7 @@ def _copy_lines(kept, other) -> None:
 		if bundle:
 			batches = _bundle_batches(bundle)
 			if len(batches) > 1:
-				frappe.throw(_("{0} line {1} draws on several batches; split it before merging.")
+				frappe.throw(_("{0} line {1} uses several batches. Split it before you merge.")
 					.format(other.name, row.idx), title=_("Cannot merge"))
 			values["use_serial_batch_fields"] = 1
 			if serials:
