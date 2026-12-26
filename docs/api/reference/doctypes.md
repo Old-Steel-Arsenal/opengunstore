@@ -467,7 +467,7 @@ app: `ffl_core` · module: FFL Core · submittable · roles: Stock Manager, Stoc
 | field | type | label | reqd | options |
 |---|---|---|---|---|
 | `disposition_date` | Datetime | Disposition Date | ✓ |  |
-| `disposition_type` | Select | Disposition Type | ✓ | Retail Sale, FFL Transfer, Return, Scrap, Destroyed, Gunsmithing, Dealer Transfer, NFA |
+| `disposition_type` | Select | Disposition Type | ✓ | , Retail Sale, FFL Transfer, Return, Scrap, Destroyed, Gunsmithing, Dealer Transfer, NFA |
 | `company` | Link | Company | ✓ | Company |
 | `customer` | Link | Customer |  | Customer |
 | `destination_ffl` | Link | Destination FFL |  | ATF FFL Record |
