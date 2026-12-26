@@ -22,6 +22,8 @@
 		window.ffl.installClassHook = api.installClassHook;
 		window.ffl.applyHeldTenderCheckoutGuard = api.applyHeldTenderCheckoutGuard;
 		window.ffl.hasEnteredTender = api.hasEnteredTender;
+		window.ffl.typedOnDefault = api.typedOnDefault;
+		window.ffl.prefillTender = api.prefillTender;
 		window.ffl.reopenKeepsTender = api.reopenKeepsTender;
 		window.ffl.isFullyTendered = api.isFullyTendered;
 		window.ffl.balanceDue = api.balanceDue;
@@ -184,14 +186,29 @@
 			|| doc.payments.some(function (r) { return r && flt(r.amount) !== 0 && trim(r.reference_no); });
 	}
 
-	// Checkout runs ERPNext set_default_payment: the whole total on the default row, the others zeroed. Switched off for
-	// an entered tender or a part typed on the default row, never for its own pre-fill, which must follow the total.
+	function defaultRow(doc) {
+		return (doc.payments || []).filter(function (r) { return r && parseInt(r.default, 10); })[0] || {};
+	}
+
+	// Somebody typed the amount on the default row: it is not what ERPNext's pre-fill left there last (prefillTender).
+	function typedOnDefault(frm) {
+		var amount = flt(defaultRow(frm.doc).amount);
+		return !!amount && Math.abs(amount - flt(frm.ffl_prefill)) > TOLERANCE;
+	}
+
+	// ERPNext's pre-fill (`fill`) runs on every cart recompute: the whole total on the default row, the others zeroed.
+	// Never over entered money; at the register, where every pre-fill is seen, nor over an amount typed on that row.
+	function prefillTender(frm, fill, atRegister) {
+		if (atRegister && typedOnDefault(frm)) frm.ffl_prefill = 0;   // still typed when the total passes through it
+		else if (!hasEnteredTender(frm.doc)) {
+			fill();
+			frm.ffl_prefill = flt(defaultRow(frm.doc).amount);
+		}
+	}
+
+	// Entering the payment screen switches the pre-fill off for an order with money entered or recorded on it.
 	function applyHeldTenderCheckoutGuard(frm) {
-		if (!frm || !hasLiveTender(frm.doc)) return false;
-		var doc = frm.doc;
-		var onDefault = (doc.payments || []).reduce(function (sum, r) { return sum + flt(r && r.amount); }, 0);
-		var due = (flt(doc.rounded_total) || flt(doc.grand_total)) - flt(doc.write_off_amount);
-		if (!hasEnteredTender(doc) && Math.abs(onDefault - due) <= TOLERANCE) return false;
+		if (!frm || !hasEnteredTender(frm.doc)) return false;
 		frm.set_default_payment = 0;
 		return true;
 	}
@@ -597,6 +614,8 @@
 		submitButtonState: submitButtonState,
 		hasLiveTender: hasLiveTender,
 		hasEnteredTender: hasEnteredTender,
+		typedOnDefault: typedOnDefault,
+		prefillTender: prefillTender,
 		reopenKeepsTender: reopenKeepsTender,
 		editOrderResumeSteps: editOrderResumeSteps,
 		installClassHook: installClassHook,

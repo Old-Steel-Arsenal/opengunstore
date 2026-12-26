@@ -401,8 +401,9 @@ test('applyHeldTenderCheckoutGuard leaves ERPNext\'s own pre-fill following the 
 	const guarded = (frm) => [applyHeldTenderCheckoutGuard(frm), frm.set_default_payment];
 	assert.deepStrictEqual(guarded(prefilled(100)), [false, 1]);
 	assert.deepStrictEqual(guarded(prefilled(99.6, { write_off_amount: 0.4 })), [false, 1]);
-	// Part of the total typed on the default row, or any money recorded on the order: kept as it is.
-	assert.deepStrictEqual(guarded(prefilled(60)), [true, 0]);
+	// Points redeemed: the pre-fill is less than the total. An amount typed on the default row is prefillTender's to keep.
+	assert.deepStrictEqual(guarded(prefilled(80, { loyalty_amount: 20 })), [false, 1]);
+	// Any money recorded on the order: kept as it is.
 	assert.deepStrictEqual(guarded(prefilled(100, { ffl_payment_held: 1 })), [true, 0]);
 	assert.deepStrictEqual(guarded(prefilled(100, { ffl_cash_taken_at: '2026-01-02 03:04:05' })), [true, 0]);
 	assert.deepStrictEqual(guarded(prefilled(100, { card_charged_amount: 100 })), [true, 0]);

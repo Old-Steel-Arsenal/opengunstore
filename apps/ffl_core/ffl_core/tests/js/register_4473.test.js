@@ -61,8 +61,9 @@ test('Transfer: what is in the cart is saved and goes on the transfer\'s ticket'
 
 test('Transfer: the pre-filled payment of the smaller total is not stored, money that was entered is', async () => {
 	const tender = (card, cash) => [{ mode_of_payment: 'Credit Card', default: 1, amount: card }, { mode_of_payment: 'Cash', amount: cash }];
-	for (const [payments, stored] of [[tender(50, 0), [0, 0]], [tender(30, 20), [30, 20]]]) {
+	for (const [payments, stored] of [[tender(50, 0), [0, 0]], [tender(30, 20), [30, 20]], [tender(30, 0), [30, 0]], [tender(60, 0), [60, 0]]]) {
 		const r = register({ name: 'POS-2', customer: 'A', items: AMMO, grand_total: 50, payments });
+		r.frm.ffl_prefill = 50;   // what ERPNext's pre-fill put on the card row
 		await transfer(r);
 		assert.deepStrictEqual(r.frm.doc.payments.map((p) => p.amount), stored);
 		assert.deepStrictEqual([r.frm.is_dirty(), r.seen.emptied], [false, 1]);

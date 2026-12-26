@@ -5227,7 +5227,7 @@ frappe.provide('frappe.ui.form');
 			return false;
 		}
 		// The ticket's total is about to grow: a tender nobody entered is only ERPNext's pre-fill of the old one.
-		if (!ffl.hasEnteredTender(frm.doc)) {
+		if (!ffl.hasEnteredTender(frm.doc) && !ffl.typedOnDefault(frm)) {
 			(frm.doc.payments || []).filter((p) => flt(p.amount)).forEach((p) => { p.amount = 0; frm.dirty(); });
 		}
 		return (!frm.doc.__islocal && !frm.is_dirty()) || ffl.saveDraft(frm);   // refused: the server said why
@@ -6717,18 +6717,21 @@ frappe.provide('frappe.ui.form');
 		}
 		P.prototype.__fflPaymentTenderPatched = true;
 	}
-	// ERPNext's default-MOP pre-fill runs on every cart recompute: never over money entered or recorded on a POS Invoice
-	// (pos_tender_guard.hasEnteredTender). Patched on the base class: the POS Invoice controller inherits the method.
+	// ERPNext's default-MOP pre-fill runs on every cart recompute: never over money entered on the sale
+	// (pos_tender_guard.prefillTender). Patched on the base class: the POS Invoice controller inherits the method.
 	function applyDefaultPaymentPatch(T) {
 		const proto = T && T.prototype;
 		if (!proto || proto.__fflWebTenderPatched || typeof proto.set_default_payment !== 'function') return;
 		const original = proto.set_default_payment;
 		proto.set_default_payment = function fflSetDefaultPayment() {
 			const kernel = window.ffl || {};
-			const doc = this.frm && this.frm.doc;
-			if (doc && kernel.isPaidOnlineTicket && (kernel.isPaidOnlineTicket(doc)
-				|| (doc.doctype === 'POS Invoice' && kernel.hasEnteredTender(doc)))) return;
-			return original.apply(this, arguments);
+			const frm = this.frm;
+			const fill = () => original.apply(this, arguments);
+			if (!frm || !frm.doc || !kernel.prefillTender) return fill();
+			if (kernel.isPaidOnlineTicket(frm.doc)) return;
+			const atRegister = !!(window.cur_pos && cur_pos.frm === frm);
+			if (!atRegister && frm.doc.doctype !== 'POS Invoice') return fill();
+			kernel.prefillTender(frm, fill, atRegister);
 		};
 		proto.__fflWebTenderPatched = true;
 	}
