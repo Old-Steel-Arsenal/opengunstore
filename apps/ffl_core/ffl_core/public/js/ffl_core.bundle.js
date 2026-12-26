@@ -6348,7 +6348,8 @@ frappe.provide('frappe.ui.form');
 		if (!win || win.closed) { stop(); return; }
 		var doc = (window.cur_pos && cur_pos.frm && cur_pos.frm.doc) || {};
 		var snap = window.FFLCustomerDisplay.buildSnapshot(doc);
-		var stage = window.FFLCustomerDisplay.deriveStage(prevStage, snap);
+		var screen = window.cur_pos && cur_pos.payment && cur_pos.payment.$component;
+		var stage = window.FFLCustomerDisplay.deriveStage(prevStage, snap, screen ? screen.is(':visible') : undefined);
 		var payload = {
 			type: 'snapshot', stage: stage,
 			items: snap.items, totals: snap.totals, payment: snap.payment,
