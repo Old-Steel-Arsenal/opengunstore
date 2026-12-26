@@ -19,7 +19,8 @@ ACCOUNT = "STUB"
 
 # What PUT /Items/{id} does not touch; every other field it omits becomes null.
 _READ_ONLY = {"id", "status", "deleted", "dispositionId", "dispositionType", "dispose_Date", "acquire_License",
-	"acquire_LicenseName", "acquire_FirstName", "acquire_LastName"}
+	"acquire_LicenseName", "acquire_FirstName", "acquire_LastName", "acquire_Address1", "acquire_City",
+	"acquire_State", "acquire_Postal"}
 
 
 def _alnum(value) -> str:
@@ -117,7 +118,9 @@ class FastBoundStub:
 	@staticmethod
 	def _bought_from(item: dict, contact: dict) -> None:
 		item.update({"acquire_License": contact.get("fflNumber"), "acquire_LicenseName": contact.get("licenseName"),
-			"acquire_FirstName": contact.get("firstName"), "acquire_LastName": contact.get("lastName")})
+			"acquire_FirstName": contact.get("firstName"), "acquire_LastName": contact.get("lastName"),
+			"acquire_Address1": contact.get("premiseAddress1"), "acquire_City": contact.get("premiseCity"),
+			"acquire_State": contact.get("premiseState"), "acquire_Postal": contact.get("premiseZipCode")})
 
 	# ------------------------------------------------------------ routes
 

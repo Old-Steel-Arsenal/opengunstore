@@ -257,6 +257,32 @@ class AdoptedEntryMatchesTheRecord(FrappeTestCase):
 			self.assertFalse(row.fastbound_sync_error)
 			self.assertEqual((comments, bells), ([], []))
 
+	def test_an_amended_address_that_the_book_keeps_is_told(self):
+		"""The seller's contact is shared by every gun bought from them, so it is not rewritten from here."""
+		with FastBoundStub() as fb:
+			acq = self._bought("ADOPT-ADDR-1", "Pat Sampleton", 100, "2026-12-01",
+				source_address="1 Wrong St, Springfield TX 75024")
+			self._push(acq.name)
+			self._cancel(acq)
+			acq = self._amend(acq, source_address="99 Right Ave, Plano TX 75025")
+			row, comments, bells = self._push(acq.name)
+			self.assertEqual(fb.sent("PUT", "Contacts"), [])
+			self.assertTrue(row.fastbound_id)
+			self.assertIn("address: 1 Wrong St, Springfield, TX, 75024 in FastBound, 99 Right Ave, Plano, TX, 75025 here",
+				comments[0])
+			self.assertEqual(bells, [f"A&D book: FastBound has a different address for {acq.name}"])
+
+			# Written another way, or not known here: no difference.
+			(contact,) = fb.contacts
+			contact.update(premiseAddress1="99 RIGHT AVE.", premiseCity="PLANO", premiseZipCode="75025-1234")
+			for address, state in (("99 Right Ave, Plano TX 75025", "TX"), ("", "NV")):
+				contact["premiseState"] = state
+				self._cancel(acq)
+				acq = self._amend(acq, source_address=address)
+				row, comments, bells = self._push(acq.name)
+				self.assertTrue(row.fastbound_id)
+				self.assertEqual((comments, bells), ([], []), address)
+
 	def test_a_gun_received_again_with_other_details_is_told_not_overwritten(self):
 		with FastBoundStub() as fb:
 			first = self._bought("ADOPT-AGAIN-1", "Wrong Person", 100, "2026-12-01")

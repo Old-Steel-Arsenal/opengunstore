@@ -596,8 +596,10 @@ class FastBoundClient:
 
 	def amend_acquired_item(self, item_id: str, acq) -> None:
 		"""Write an amended acquisition over the bound-book item its predecessor made:
-		the gun, the date, type and cost, then the seller. Repeating it is harmless, so
-		a push that failed halfway is run again whole."""
+		the gun, the date, type and cost, then who the seller is. A seller FastBound already
+		knows keeps the name and address on file there, because the contact is shared by every
+		gun bought from them: acquisition_differences tells about those. Repeating it is
+		harmless, so a push that failed halfway is run again whole."""
 		body = self._acquisition_payload(acq)
 		# A placeholder for a blank of ours never replaces what the book says.
 		fields = {k: v for k, v in body["items"][0].items() if k != "externalId" and v != "Unknown"}
@@ -611,8 +613,9 @@ class FastBoundClient:
 
 	def acquisition_differences(self, item_id: str, acq) -> dict[str, tuple[str, str]]:
 		"""Where a bound-book item disagrees with the acquisition linked to it, as
-		``{what: (FastBound's value, ours)}`` for seller, date, type and cost. A value
-		either side leaves blank, or only guessed at (our default type), is no difference."""
+		``{what: (FastBound's value, ours)}`` for seller, a private seller's address, date,
+		type and cost. A value either side leaves blank, or only guessed at (our default type,
+		our "Unknown" address), is no difference."""
 		item, ours = self.get_item(item_id) or {}, self._acquisition_payload(acq)
 		contact, out = ours["contact"], {}
 
@@ -628,6 +631,18 @@ class FastBoundClient:
 			else theirs.casefold() == mine.casefold()
 		if theirs and mine and not same:
 			out["seller"] = (theirs, mine)
+		there = [str(item.get(f"acquire_{f}") or "").strip() for f in ("Address1", "City", "State", "Postal")]
+		here = [str(contact.get(f"premise{f}") or "") for f in ("Address1", "City", "State", "ZipCode")]
+		here = ["" if part in _ADDRESS_PLACEHOLDER.values() else part for part in here]
+		if not here[1]:
+			here[2] = ""  # no city: the state is only the store's own (_placeholder_address)
+
+		def plain(part, of=None):
+			return "".join(ch for ch in part[:of] if ch.isalnum()).casefold()
+
+		if not ffl and any(t and m and plain(t, of) != plain(m, of)
+				for t, m, of in zip(there, here, (None, None, None, 5))):  # a ZIP may carry its last four
+			out["address"] = tuple(", ".join(filter(None, side)) for side in (there, here))
 		dates = str(item.get("acquire_Date") or "")[:10], str(ours["date"] or "")[:10]
 		if all(dates) and dates[0] != dates[1]:
 			out["date"] = dates
