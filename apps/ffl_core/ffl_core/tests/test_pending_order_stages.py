@@ -34,7 +34,7 @@ class Stages(unittest.TestCase):
 		row = _row(legs=_legs(trouble=[{"kind": "killed", "distributor": "RSR", "detail": "GLK"}],
 			releasable=True))
 		self.assertEqual(queue_stage(row), "blocked")
-		self.assertEqual(blocked_reason(row), "RSR killed GLK")
+		self.assertEqual(blocked_reason(row), "RSR cancelled GLK")
 
 	def test_expired_ffl_is_blocked(self):
 		self.assertEqual(queue_stage(_row(destination_ffl="1-23", ffl_expired=True)), "blocked")
@@ -120,14 +120,14 @@ class AgeDays(unittest.TestCase):
 
 class Digest(unittest.TestCase):
 	def test_blocked_and_overdue_rows_are_listed_once_each(self):
-		rows = [_row(stage="blocked", blocked_reason="RSR killed GLK", customer_name="A",
+		rows = [_row(stage="blocked", blocked_reason="RSR cancelled GLK", customer_name="A",
 				sales_invoice="SI-1", age_days=1),
 			_row(stage="waiting", customer_name="B", sales_invoice="SI-2", age_days=9),
 			_row(stage="ready_ship", customer_name="C", sales_invoice="SI-3", age_days=2)]
 		lines = digest_lines(rows, 7)
 		self.assertEqual(len(lines), 2)
 		self.assertIn("SI-1", lines[0])
-		self.assertIn("RSR killed GLK", lines[0])
+		self.assertIn("RSR cancelled GLK", lines[0])
 		self.assertIn("SI-2", lines[1])
 		self.assertIn("9", lines[1])
 

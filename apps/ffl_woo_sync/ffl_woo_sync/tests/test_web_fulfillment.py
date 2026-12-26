@@ -622,7 +622,7 @@ class ShippedToTheStoreShort(_ShelfOrder):
 		return order
 
 	def test_the_card_says_what_is_missing(self):
-		for status, invoiced, words in (("Shipped", 3, "short-shipped"), ("Killed", 3, "killed")):
+		for status, invoiced, words in (("Shipped", 3, "short-shipped"), ("Killed", 3, "cancelled")):
 			with self.subTest(status=status):
 				card = self._card(self._order(ack_qty=3, invoiced_qty=invoiced, received_qty=3, line_status=status))
 				self.assertEqual((card["stage"], card["blocked_reason"]), ("blocked", f"TEST-DC {words} SKU-1"))

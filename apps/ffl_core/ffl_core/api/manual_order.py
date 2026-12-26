@@ -824,7 +824,7 @@ def blocked_reason(row: dict) -> str:
 	trouble = legs.get("trouble") or []
 	if trouble:
 		t = trouble[0]
-		label = {"killed": "{0} killed {1}", "short": "{0} short-shipped {1}",
+		label = {"killed": "{0} cancelled {1}", "short": "{0} short-shipped {1}",
 			"hold": "{0} hold {1}", "error": "{0} placement failed {1}"}.get(
 			t.get("kind"), "{0} {1}")
 		return _(label).format(t.get("distributor", ""), t.get("detail", ""))
