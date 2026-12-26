@@ -12,8 +12,9 @@ manufacturers and the DB compares them case-/space-insensitively, so a bare
 serial match could remove the wrong gun. A firearm never pushed to FastBound
 (no `fastbound_item_id`) therefore can't be auto-removed — the safe direction.
 
-Safety: a partial/failed FastBound fetch raises and removes nothing, so the
-sync under-removes (a later run catches up) and never mass-removes. The real
+Safety: a gun is removed only when its own bound-book item, read by id, says
+disposed; a failed fetch raises and removes nothing, so the sync under-removes
+(a later run catches up) and never mass-removes. The real
 (non-dry) run removes only the FastBound item ids the operator approved from the
 dry-run preview, re-verified as still disposed and in stock.
 """
@@ -27,6 +28,9 @@ from ffl_core.firearm import issue_serial
 from ffl_core.roles import OVERVIEW_ROLES
 
 _ALLOWED_ROLES = {"Sales Manager", "Stock Manager", "System Manager"}
+
+# FastBound's ItemStatuses for a gun still on hand: Available, Pending Disposal.
+_ON_HAND_STATUSES = (1, 2)
 
 
 @frappe.whitelist()
@@ -46,8 +50,9 @@ def sync_in_stock_from_boundbook(dry_run: int | str = 0, item_ids=None) -> dict:
         Dry run: {dry_run: True, fb_disposed_count, would_remove,
         would_remove_count, consignment_held, consignment_held_count};
         real run: {dry_run: False, fb_disposed_count, removed,
-        removed_count, errors}. Guns held at a consignment dealer are
-        reported under consignment_held and are never removed by either
+        removed_count, errors}. fb_disposed_count counts OUR in-stock guns
+        FastBound no longer has on hand, not its whole history. Guns held at
+        a consignment dealer are reported under consignment_held and are never removed by either
         run — "disposed in FastBound, in stock here" is their correct
         steady state, not a discrepancy (see in_stock_targets).
 
@@ -66,7 +71,7 @@ def boundbook_mismatches() -> dict:
     reconcile with the dry-run switch hard-wired on, so it can never
     Material-Issue stock (there is no flag to turn writing on). Safe for
     read-only API consumers such as the nightly check. POST-only because it
-    pages the whole FastBound book on every call.
+    pages FastBound's stock on hand on every call.
 
     Returns:
         Same dict as `sync_in_stock_from_boundbook` with `dry_run=1`:
@@ -89,7 +94,8 @@ def _gate() -> None:
 
 def _sync_in_stock_body(dry: bool, item_ids=None) -> dict:
     """The reconcile itself (ungated — callers gate). `dry` False removes stock."""
-    disposed = _fb_disposed_items()  # {fb_id: serial}; raises on FastBound error -> nothing removed
+    approved = None if dry else _parse_item_ids(item_ids)
+    disposed = _fb_disposed_items(approved)  # {fb_id: serial}; raises on FastBound error -> nothing removed
     targets = in_stock_targets(disposed)
 
     if dry:
@@ -105,7 +111,6 @@ def _sync_in_stock_body(dry: bool, item_ids=None) -> dict:
             "consignment_held_count": len(consigned),
         }
 
-    approved = _parse_item_ids(item_ids)
     if approved is not None:
         targets = [t for t in targets if t["fb_id"] in approved]
 
@@ -142,44 +147,64 @@ def _parse_item_ids(item_ids) -> set[str] | None:
     return {str(x).strip() for x in (item_ids or []) if str(x).strip()}
 
 
-def _fb_disposed_items() -> dict[str, str]:
-    """Map FastBound item id -> serial for every item FastBound reports disposed,
-    excluding voided (`deleted`) records. Raises if FastBound is unreachable, so
-    the caller never removes stock on incomplete data.
+def _fb_disposed_items(approved: set[str] | None = None) -> dict[str, str]:
+    """Map FastBound item id -> serial for each firearm in stock here that FastBound
+    reports disposed, excluding voided (`deleted`) records. Raises if FastBound is
+    unreachable, so the caller never removes stock on incomplete data.
+
+    Reads what FastBound still has on hand (Available, Pending Disposal), not every
+    gun ever booked, then looks up by id each of our guns missing from it. A short
+    page therefore costs a lookup, never a wrong removal. `approved` (the confirmed
+    run) looks up those ids only.
 
     Matching keys off the FastBound item id (stable + unique), not the serial
     string: serials aren't unique across manufacturers and the DB compares them
     case-/space-insensitively, so a bare serial match could remove the wrong gun.
     """
+    from ffl_core.warehouses import consignment_warehouse_names, is_consigned_out
+
     from ffl_integrations.fastbound.client import FastBoundClient
 
     client = FastBoundClient.from_settings()
+    is_disposed = FastBoundClient._item_is_disposed
+    on_hand: set[str] = set()
+    if approved is None:
+        for status in _ON_HAND_STATUSES:
+            for page in client.iter_items(page_size=100, extra_params={"status": status}):
+                # Checked again here: FastBound ignores a filter it does not know.
+                on_hand.update((item.get("id") or "").strip() for item in page
+                    if not is_disposed(item) and not item.get("deleted"))
+    dealer_warehouses = consignment_warehouse_names()
     disposed: dict[str, str] = {}
-    for page in client.iter_items(page_size=100):
-        for item in page:
-            if not item.get("disposed") or item.get("deleted"):
-                continue
-            fb_id = (item.get("id") or "").strip()
-            if fb_id:
-                disposed[fb_id] = (item.get("serial") or "").strip()
+    for row in _in_stock_rows(approved):
+        if row.fb_id in on_hand:
+            continue
+        # Disposed there is right for a consigned gun, and it is only ever reported:
+        # not worth a request each on every preview.
+        if approved is None and is_consigned_out(
+                consigned_out=row.consigned_out, warehouse=row.warehouse, names=dealer_warehouses):
+            disposed[row.fb_id] = row.serial
+            continue
+        item = client.get_item(row.fb_id)
+        if item and is_disposed(item) and not item.get("deleted"):
+            disposed[row.fb_id] = row.serial
     return disposed
 
 
-def _disposed_in_stock_rows(disposed: dict[str, str]) -> list:
-    """Active firearm Serial No rows whose fastbound_item_id is in `disposed`.
-    The shared query behind in_stock_targets and consignment_held_targets; an
-    empty disposed set means no rows (and no query)."""
-    if not disposed:
+def _in_stock_rows(fb_ids=None) -> list:
+    """Active firearm Serial No rows linked to these FastBound item ids (an empty
+    collection: no rows, no query), or to any FastBound item (None)."""
+    if fb_ids is not None and not fb_ids:
         return []
     return frappe.db.sql(
-        """
+        f"""
         SELECT sn.name AS serial, sn.item_code, sn.warehouse,
                sn.fastbound_item_id AS fb_id, sn.consigned_out
         FROM `tabSerial No` sn
         INNER JOIN `tabItem` i ON i.name = sn.item_code AND i.is_firearm = 1
-        WHERE sn.status = 'Active' AND sn.fastbound_item_id IN %(ids)s
+        WHERE sn.status = 'Active' AND sn.fastbound_item_id {"!= ''" if fb_ids is None else "IN %(ids)s"}
         """,
-        {"ids": tuple(disposed)},
+        {"ids": tuple(fb_ids or ())},
         as_dict=True,
     )
 
@@ -194,7 +219,7 @@ def _split_consignment(disposed: dict[str, str]) -> tuple[list, list]:
 
     names = consignment_warehouse_names()
     safe, held = [], []
-    for r in _disposed_in_stock_rows(disposed):
+    for r in _in_stock_rows(disposed):
         target = held if is_consigned_out(
             consigned_out=r.consigned_out, warehouse=r.warehouse, names=names) else safe
         target.append(r)

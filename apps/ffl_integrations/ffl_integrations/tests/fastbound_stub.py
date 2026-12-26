@@ -210,9 +210,12 @@ class FastBoundStub:
 	def _items(self, params, _body):
 		rows = [i for i in self.items.values() if not params.get("serial")
 			or params["serial"].casefold() in str(i.get("serial")).casefold()]
-		if int(params.get("skip") or 0):
-			rows = []
-		return 200, {"items": rows, "records": len(rows)}
+		if params.get("status"):
+			rows = [i for i in rows if i["status"]["id"] == int(params["status"])]
+		take = min(int(params.get("take") or 100), 100)
+		start = int(params.get("skip") or 0) * take
+		return 200, {"records": len(rows), "items": [  # only the list says it with this flag
+			{**i, "disposed": i["status"]["name"] == "Disposed"} for i in rows[start:start + take]]}
 
 	def _item(self, _params, _body, item_id):
 		return (200, self.items[item_id]) if item_id in self.items else (404, None)
