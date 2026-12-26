@@ -395,7 +395,9 @@ def poll_order(do_name: str) -> None:
 		safe_commit()
 		notify_admins(
 			f"Distributor Order poll failed: {do_name}", str(exc),
-			dedup_key=f"dist_poll_fail_{do_name}")
+			dedup_key="dist_poll_fail_{0}_{1}_{2}".format(do_name, type(exc).__name__,
+				getattr(exc, "rsr_status", None) or ""),
+			window_minutes=_ORDER_ALERT_MINUTES)
 		return
 
 	do_line_dicts = [_line_to_dict(l) for l in do.lines]

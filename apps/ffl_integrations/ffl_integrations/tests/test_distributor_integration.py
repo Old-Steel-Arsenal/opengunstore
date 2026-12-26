@@ -451,6 +451,23 @@ class TestOrderAlerts(_Base):
 		self._poll(do, hold="FDS Hold", freight=55)
 		self.assertEqual(self._sent(do)[0].count("Freight differs from the order"), 2)
 
+	def test_an_order_whose_poll_keeps_failing_is_mailed_about_once_per_cause(self):
+		from ffl_integrations.rsr.api_client import RSRError, RSROrderNotFound
+
+		do = self._order()
+
+		def fail(exc):
+			with mock.patch.object(tasks, "_provider_for",
+					return_value=mock.Mock(get_order_status=mock.Mock(side_effect=exc))):
+				tasks.poll_order(do.name)
+			return len(self._sent(do)[0])
+
+		self.assertEqual(fail(RSRError("network error: connection 1 reset")), 1)
+		self.assertEqual(fail(RSRError("network error: connection 2 reset")), 1)
+		self.assertGreater(self._sent(do)[1], 6)
+		self.assertEqual(fail(RSRError("bad login", rsr_status="99")), 2)
+		self.assertEqual(fail(RSROrderNotFound("not found", rsr_status="98")), 3)
+
 	def test_a_second_short_line_is_mailed_about_at_once(self):
 		do = self._order()
 		self._poll(do, killed=("DC-ACC",))
