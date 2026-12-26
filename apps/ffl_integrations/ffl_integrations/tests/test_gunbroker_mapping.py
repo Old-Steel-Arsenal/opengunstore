@@ -887,6 +887,33 @@ class ARealGunsPayload(ModelUnitCase):
 	def build(self, serial: str) -> dict:
 		return mapping.build_listing_payload(serial, settings=self.settings)
 
+	def test_a_customers_private_file_is_not_sent_as_a_photo(self):
+		"""A scan of a customer's ID picked from the file library, beside the listing's own photo."""
+		token = frappe.generate_hash(length=8)
+		customer = frappe.get_doc({"doctype": "Customer", "customer_name": f"GB guard {token}",
+			"customer_type": "Individual"}).insert(ignore_permissions=True).name
+
+		def private(name, **attached):
+			return frappe.get_doc({"doctype": "File", "file_name": f"{name}-{token}.gif", "is_private": 1,
+				"content": f"{name} {token}".encode(), **attached}).insert(ignore_permissions=True).file_url
+
+		scan = private("license", attached_to_doctype="Customer", attached_to_name=customer)
+		for doctype, name, paths, parts in (
+				("Serial No", self.stock("SCAN", item=SINGLE), mapping.candidate_image_paths, mapping.picture_parts),
+				("Item", MODEL, mapping.item_candidate_image_paths, mapping.item_picture_parts)):
+			with self.subTest(doctype):
+				doc = frappe.get_doc(doctype, name)
+				doc.append("image_gallery", {"image": scan, "is_primary": 1})
+				doc.save(ignore_permissions=True)
+				self.assertEqual(paths(name, settings=self.settings), [])
+
+				photo = private("gun", attached_to_doctype=doctype, attached_to_name=name)
+				doc.append("image_gallery", {"image": photo})
+				doc.save(ignore_permissions=True)
+				built = parts(name, settings=self.settings)
+				self.assertEqual([p[0] for p in built["parts"]], [f"gun-{token}.gif"])
+				self.assertEqual(built["warnings"], ["image_private"])
+
 	def test_a_gun_is_not_offered_where_its_item_may_not_ship(self):
 		"""A seller cannot cancel a completed GunBroker sale, so a buyer in a state on
 		the list must never be able to press Buy."""

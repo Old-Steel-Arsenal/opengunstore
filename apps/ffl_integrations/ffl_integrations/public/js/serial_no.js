@@ -536,6 +536,7 @@ function _gbShowWarnings(warnings, url) {
 		condition_antique_used: __('An antique is always listed as Used, so the condition you picked was not used.'),
 		image_format_skipped: __('A photo was skipped: GunBroker takes JPG, PNG and GIF only.'),
 		image_unreadable: __('A photo could not be read and was left off the listing.'),
+		image_private: __('A photo belongs to another record and was left off. Upload it again on this gun.'),
 		insecure_image_removed: __('An image in the description pointed at a local address no buyer could reach, and was removed.'),
 		upgraded_to_https: __('Links in the description were switched to https so buyers\' browsers do not block them.'),
 		plain_http_in_text: __('The description mentions an http:// address in its text. Buyers can read it, but it will not be clickable as an asset.'),

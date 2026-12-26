@@ -30,7 +30,7 @@ import frappe
 from ffl_core.firearm import PISTOL, REVOLVER, current_price, effective_serial_price
 from ffl_core.images import ordered_gallery_paths
 from ffl_core.serials import ledger_serial
-from ffl_core.utils import serial_description_html, single_flags
+from ffl_core.utils import is_another_records_file, serial_description_html, single_flags
 
 SETTINGS_DOCTYPE = "GunBroker Settings"
 
@@ -1222,14 +1222,19 @@ def _resolve_gallery(serial_no: str, *, settings=None,
 
 def _usable_gallery(paths: list[str], settings, warnings: list[str]
 		) -> tuple[list[str], list[str]]:
-	"""Drop what GunBroker will not take, then cap at the configured limit.
+	"""Drop what GunBroker will not take and a private file of another record (a
+	customer's ID scan), then cap at the configured limit.
 
 	Shared by both gallery resolvers so a per-gun and an item-level listing
 	cannot disagree about which photos count or how many of them go up.
 	"""
-	usable = [p for p in paths if _image_content_type(p)]
-	if len(usable) < len(paths):
+	accepted = [p for p in paths if _image_content_type(p)]
+	if len(accepted) < len(paths):
 		warnings.append("image_format_skipped")
+	usable = [p for p in accepted
+		if not (p.startswith("/private/files/") and is_another_records_file(p))]
+	if len(usable) < len(accepted):
+		warnings.append("image_private")
 
 	limit = frappe.utils.cint(settings.get("max_pictures") or 16)
 	if len(usable) > limit:
