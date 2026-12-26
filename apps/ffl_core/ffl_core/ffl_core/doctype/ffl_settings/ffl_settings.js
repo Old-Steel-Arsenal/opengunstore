@@ -31,15 +31,14 @@ frappe.ui.form.on('FFL Settings', {
 		frm.__fflIdsSaved = !!frm.doc.store_customer_id_numbers;
 		frm.__fflEraseOk = false;
 		if (!frappe.boot.versions || !frappe.boot.versions.ffl_integrations) return;
-		const $btn = frm.add_custom_button(__('Verify Our FFL'), () => verifyOwnFFL(frm));
-		$btn.removeClass('btn-default').addClass('btn-primary');
+		frm.add_custom_button(__('Verify Our FFL'), () => verifyOwnFFL(frm));
 	},
 });
 
 // before_save handlers are awaited, so the count is fetched fresh here (never
 // stale, never "not back yet"). Nothing stored = nothing to confirm. A failed
 // count request fails the save: no erase without a number to show.
-// No (or closing the dialog) puts the tick back; Yes marks it confirmed and saves again.
+// Keep them (or closing the dialog) puts the tick back; Erase marks it confirmed and saves again.
 function fflEraseGate(frm) {
 	if (!frm.__fflIdsSaved || frm.doc.store_customer_id_numbers || frm.__fflEraseOk) return;
 	return frappe.call({method: 'ffl_core.customer_profile.get_stored_id_counts'}).then((r) => {
@@ -47,12 +46,13 @@ function fflEraseGate(frm) {
 		if (!total) return;
 		frappe.validated = false;
 		frappe.confirm(
-			__('Turning this off erases {0} stored ID number(s) and date(s) of birth. Attached ID copies, change history and deleted records are kept. Continue?', [total]),
+			__('Turning this off erases all stored ID numbers and dates of birth ({0}). Attached ID copies, change history and deleted records are kept.', [total]),
 			() => {
 				frm.__fflEraseOk = true;
 				frm.save();
 			},
 			() => frm.set_value('store_customer_id_numbers', 1),
+			__('Erase'), __('Keep them'),
 		);
 	});
 }
@@ -67,7 +67,7 @@ function verifyOwnFFL(frm) {
 			const m = r.message || {};
 			if (m.ok) {
 				frappe.show_alert({
-					message: __('FFL verified: {0} (expires {1})', [m.licensee_name || frm.doc.own_ffl_license, m.expiry_date || '—']),
+					message: __('FFL verified: {0} (expires {1})', [m.licensee_name || frm.doc.own_ffl_license, m.expiry_date || __('unknown')]),
 					indicator: 'green',
 				});
 			} else {

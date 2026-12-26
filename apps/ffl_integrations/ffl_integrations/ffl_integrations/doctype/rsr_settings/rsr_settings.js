@@ -3,7 +3,7 @@
 
 frappe.ui.form.on('RSR Settings', {
 	refresh(frm) {
-		const $test = frm.add_custom_button(__('Test Connection'), function () {
+		frm.add_custom_button(__('Test Connection'), function () {
 			frappe.call({
 				method: 'ffl_integrations.ffl_integrations.doctype.rsr_settings.rsr_settings.test_connection',
 				freeze: true,
@@ -13,6 +13,5 @@ frappe.ui.form.on('RSR Settings', {
 				},
 			});
 		});
-		$test.removeClass('btn-default').addClass('btn-primary');
 	},
 });

@@ -13,8 +13,7 @@ frappe.ui.form.on('FastBound Settings', {
 		// offer nothing rather than three ways to be told the same thing. The
 		// server refuses regardless — this is the UI half.
 		if (!frm.doc.enabled) return;
-		const $test = frm.add_custom_button(__('Test Connection'), () => testConnection(frm));
-		$test.removeClass('btn-default').addClass('btn-primary');
+		frm.add_custom_button(__('Test Connection'), () => testConnection(frm));
 		frm.add_custom_button(__('Sync FastBound Lists'), () => syncSmartLists(frm), __('FastBound'));
 		frm.add_custom_button(__('Import Bound Book'), () => promptImport(frm), __('FastBound'));
 	},
@@ -40,12 +39,13 @@ function syncSmartLists(frm) {
 	frappe.call({
 		method: 'ffl_integrations.fastbound.client_api.sync_smart_lists',
 		freeze: true,
-		freeze_message: __('Fetching acquisition + disposition types from FastBound...'),
+		freeze_message: __('Reading the lists from FastBound...'),
 		callback(r) {
 			if (r.message && r.message.ok) {
 				frappe.show_alert({
-					message: __('Synced {0} acquisition + {1} disposition type(s) from FastBound.',
-						[r.message.acquire_count, r.message.dispose_count]),
+					message: __('FastBound lists synced: {0}, {1}.', [
+						ffl.count(r.message.acquire_count, 'acquisition type', 'acquisition types'),
+						ffl.count(r.message.dispose_count, 'disposition type', 'disposition types')]),
 					indicator: 'green',
 				});
 				frm.reload_doc();
@@ -65,7 +65,7 @@ function promptImport(frm) {
 		fields: [
 			{
 				fieldtype: 'HTML',
-				options: `<p>${__('Brings every gun in stock in your FastBound bound book into the POS as an item, an acquisition and opening stock. Guns already imported are updated from FastBound. It runs in the background.')}</p>`,
+				options: `<p>${__('Adds every gun in stock in FastBound to the POS, with its opening stock. Guns already imported are updated.')}</p>`,
 			},
 			{
 				label: __('Aggregate By'),
@@ -73,7 +73,7 @@ function promptImport(frm) {
 				fieldtype: 'Select',
 				options: 'auto\nmodel',
 				default: 'auto',
-				description: __('Auto groups by SKU, UPC or part number first; pick model when distributor SKUs are noisy.'),
+				description: __('Auto groups by SKU, UPC or part number. Choose model if the same gun has several SKUs.'),
 			},
 			{
 				label: __('Cut-over Date'),
@@ -169,7 +169,7 @@ function showResultDialog(stats) {
 	const table = (rows) => `<table class="table table-bordered table-sm">${
 		rows.map((r) => `<tr>${r.map((c, i) => (i ? `<td>${c}</td>` : `<th>${c}</th>`)).join('')}</tr>`).join('')}</table>`;
 	const section = (title, rows) => (rows.length ? `<h5 style="margin-top:16px">${esc(title)}</h5>${table(rows)}` : '');
-	const gun = (g) => esc([g.serial, g.manufacturer, g.model].filter(Boolean).join(' · '));
+	const gun = (g) => esc([g.serial, g.manufacturer, g.model].filter(Boolean).join(', '));
 
 	const html = table(summaryRows.map(([k, v]) => [esc(k), v]))
 		+ section(__('Errors'), (stats.errors || []).map((e) => [esc(e.serial || e.fastbound_id || '?'), esc(e.error)]))

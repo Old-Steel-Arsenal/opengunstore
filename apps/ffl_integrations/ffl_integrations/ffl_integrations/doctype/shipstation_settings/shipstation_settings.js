@@ -6,7 +6,7 @@
 
 frappe.ui.form.on('ShipStation Settings', {
 	refresh(frm) {
-		frm.add_custom_button(__('Test Connection'), () => testConnection(frm), __('ShipStation'));
+		frm.add_custom_button(__('Test Connection'), () => testConnection(frm));
 	},
 });
 
@@ -17,20 +17,20 @@ function testConnection(frm) {
 		freeze_message: __('Calling ShipStation...'),
 		callback(r) {
 			if (r.message && r.message.ok) {
+				const carriers = ffl.count(r.message.carrier_count, 'carrier', 'carriers');
 				frappe.show_alert({
-					message: r.message.sandbox
-						? __('ShipStation connection OK (sandbox) — {0} carrier(s).', [r.message.carrier_count])
-						: __('ShipStation connection OK — {0} carrier(s).', [r.message.carrier_count]),
+					message: (r.message.sandbox ? __('ShipStation connection OK (sandbox): {0}.', [carriers])
+						: __('ShipStation connection OK: {0}.', [carriers])),
 					indicator: 'green',
 				});
 				const whs = r.message.warehouses || [];
 				if (whs.length && !frm.doc.ship_from_warehouse_id) {
 					// create-shipment requires a ship-from — hand the ids over.
 					const rows = whs.map((w) => `<tr><td><code>${frappe.utils.escape_html(w.warehouse_id || '')}</code></td>`
-						+ `<td>${frappe.utils.escape_html(w.name || '')}${w.is_default ? ' <b>(default)</b>' : ''}</td></tr>`).join('');
+						+ `<td>${frappe.utils.escape_html(w.name || '')}${w.is_default ? ` (${__('default')})` : ''}</td></tr>`).join('');
 					frappe.msgprint({
 						title: __('Pick a Ship-From Warehouse'),
-						message: `<p>${__('Ship-From Warehouse ID is empty. Copy one of these into the field and Save:')}</p>`
+						message: `<p>${__('Copy one of these into Ship-From Warehouse ID, then save.')}</p>`
 							+ `<table class="table table-bordered">${rows}</table>`,
 					});
 				}
