@@ -1067,6 +1067,7 @@ def _ensure_paid(si, order) -> None:
 		# best-effort and logs rather than raises, and once payment_entry was
 		# set nothing came back for it, so the bank reconciliation stayed out by
 		# the difference for ever.
+		_put_receipts_back(si, order)
 		_top_up_overpayment(si, order)
 		return
 	si.reload()
@@ -1098,16 +1099,51 @@ def _ensure_paid(si, order) -> None:
 	frappe.db.set_value(ORDER_DOCTYPE, order.name, "payment_entry", name,
 		update_modified=False)
 	order.payment_entry = name
-	# A card the store charged for this order before it had an invoice: tie the charge
-	# to the invoice and its receipt, so void / refund / reconcile find it.
-	from ffl_integrations.payments.api import link_gb_card_charges
-	from ffl_integrations.payments.setup import MODE_OF_PAYMENT_NAME
-	if mode == MODE_OF_PAYMENT_NAME:
-		link_gb_card_charges(order.name, si.name, name)
+	_link_card_charges(si, order)
 
 	overpaid = flt(banked - allocated, 2)
 	if overpaid >= 0.01:
 		_book_overpayment(si, order, overpaid, posting_date)
+
+
+def _link_card_charges(si, order) -> None:
+	"""A card the store charged for this order before it had this invoice: tie the charge
+	to the invoice and its receipt, so void / refund / reconcile find it."""
+	from ffl_integrations.payments.api import link_gb_card_charges
+	from ffl_integrations.payments.setup import MODE_OF_PAYMENT_NAME
+
+	if (order.payment_mode_used or "").strip() == MODE_OF_PAYMENT_NAME:
+		link_gb_card_charges(order.name, si.name, order.payment_entry)
+
+
+def _put_receipts_back(si, order) -> None:
+	"""Pay a replacement invoice from the receipts its cancelled original let go of.
+
+	Allocates what is still unallocated on them, up to what the invoice is owed, and
+	posts nothing new: the rest stays the customer's credit until it is refunded."""
+	from ffl_core.api.manual_order import _allocate_advances
+
+	si.reload()
+	owed = flt(si.outstanding_amount)
+	names = [n for n in (order.payment_entry, order.gb_overpayment_pe) if n]
+	if owed <= 0.01 or not names:
+		return
+	linked = frappe.get_all("Payment Entry Reference",
+		filters={"parent": ("in", names), "reference_name": si.name}, pluck="parent")
+	rows = frappe.get_all("Payment Entry",
+		filters={"name": ("in", names), "docstatus": 1, "party": si.customer,
+			"unallocated_amount": (">", 0.01)},
+		fields=["name", "unallocated_amount"])
+	sources = []
+	for row in sorted(rows, key=lambda row: names.index(row.name)):
+		take = min(flt(row.unallocated_amount), owed)
+		if row.name in linked or take <= 0.01:
+			continue
+		sources.append(frappe._dict(name=row.name, allocated=take))
+		owed = flt(owed - take, 2)
+	if sources:
+		_allocate_advances(si, sources)
+		_link_card_charges(si, order)
 
 
 def _live_entry(name: str | None) -> bool:

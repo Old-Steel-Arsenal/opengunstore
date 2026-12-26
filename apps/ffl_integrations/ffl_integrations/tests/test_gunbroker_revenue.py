@@ -1521,3 +1521,66 @@ class TestTheInvoiceIsDatedTheDayTheGunLeft(_BookedCase):
 		frappe.get_doc("Sales Invoice", order.sales_invoice).cancel()
 		revenue.create_gb_invoice_now(order.name)
 		self.assertEqual(self.dates(order)[::2], [self.left_on, frappe.utils.nowdate()])
+
+
+class TestAnAmendedInvoiceKeepsItsReceipt(_BookedCase):
+	"""Cancelling the invoice unlinks the receipt but the money is still in the bank, so
+	the invoice that replaces it is paid from the same entry."""
+
+	def setUp(self):
+		super().setUp()
+		gun = self.stock("GBR-AMEND", item=SINGLE)
+		self.order = self.paid_order(qty=1, sku=f"{SINGLE}::{gun}")
+		self.dispose(self.order)
+		self.order.reload()
+		self.receipt = self.order.payment_entry
+		self.first = frappe.get_doc("Sales Invoice", self.order.sales_invoice)
+		self.assertEqual((self.first.grand_total, self.first.outstanding_amount), (629.0, 0.0))
+
+	def unallocated(self, entry):
+		return frappe.utils.flt(frappe.db.get_value("Payment Entry", entry, "unallocated_amount"))
+
+	def amend(self, change):
+		self.first.cancel()
+		si = frappe.copy_doc(self.first)
+		si.amended_from = self.first.name
+		si.docstatus = 0
+		si.items[0].rate = si.items[0].price_list_rate = 499.0 + change
+		si.insert(ignore_permissions=True)
+		si.submit()
+		self.order.reload()
+		self.assertEqual(self.order.sales_invoice, si.name)
+		return si
+
+	def outstanding(self, si):
+		return frappe.utils.flt(frappe.db.get_value("Sales Invoice", si.name, "outstanding_amount"))
+
+	def test_a_lower_total_is_paid_and_the_rest_stays_credit(self):
+		si = self.amend(-100.0)
+		self.assertEqual(self.outstanding(si), 0.0)
+		self.assertEqual(self.unallocated(self.receipt), 100.0)
+		self.assertEqual(self.order.payment_entry, self.receipt)
+		self.assertFalse(self.order.gb_overpayment_pe)
+		revenue.create_gb_invoice_now(self.order.name)
+		self.assertEqual((self.outstanding(si), self.unallocated(self.receipt)), (0.0, 100.0))
+
+	def test_a_higher_total_takes_what_there_is_and_stays_owed_the_rest(self):
+		si = self.amend(50.0)
+		self.assertEqual((self.outstanding(si), self.unallocated(self.receipt)), (50.0, 0.0))
+
+	def test_an_overpayment_covers_a_higher_total(self):
+		frappe.db.set_value("GunBroker Order", self.order.name, "payment_amount", 659.0)
+		revenue.create_gb_invoice_now(self.order.name)
+		self.order.reload()
+		extra = self.order.gb_overpayment_pe
+		self.assertEqual(self.unallocated(extra), 30.0)
+		si = self.amend(20.0)
+		self.assertEqual((self.outstanding(si), self.unallocated(extra)), (0.0, 10.0))
+
+	def test_create_invoice_pays_an_amendment_left_unpaid(self):
+		"""An amendment submitted before this ran is put right by Create Invoice."""
+		with patch.object(revenue, "_ensure_paid"):
+			si = self.amend(-100.0)
+		self.assertEqual(self.outstanding(si), 529.0)
+		revenue.create_gb_invoice_now(self.order.name)
+		self.assertEqual((self.outstanding(si), self.unallocated(self.receipt)), (0.0, 100.0))
