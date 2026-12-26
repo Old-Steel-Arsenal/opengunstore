@@ -782,6 +782,8 @@ class CreateOrderApp {
 		});
 		// Typed in since the card opened (values the page fills in fire no event).
 		this.$body.find('#pending-area').on('input change', () => { this._cardTouched = true; });
+		// The same for the whole form (_unsaved); an event fired by code has no originalEvent.
+		this.$body.on('input change awesomplete-selectcomplete', (e) => { if (e.originalEvent) this._typed = true; });
 		this.$body.find('#btn-submit').on('click', () => this._submit());
 		this.$body.find('#btn-plan').on('click', (e) => { e.preventDefault(); this._openPlanner(); });
 		this.$body.find('#target-total').on('change', (e) => {
@@ -1442,6 +1444,7 @@ class CreateOrderApp {
 			callback: (r) => {
 				if (!r.message?.name) return;
 				this._draftName = r.message.name;
+				this._markSaved();
 				frappe.show_alert({
 					message: __('Draft saved — {0}. Safe to leave; resume from the Drafts button.', [r.message.title]),
 					indicator: 'green',
@@ -1485,8 +1488,7 @@ class CreateOrderApp {
 		d.$wrapper.find('.dr-load').on('click', (e) => {
 			const row = drafts[$(e.currentTarget).data('i')];
 			d.hide();
-			const dirty = this.lines.length || this.fields.customer.get_value() || this.fields.biz_ffl.get_value();
-			if (dirty) {
+			if (this._unsaved()) {
 				frappe.confirm(__('Loading a draft replaces everything on this page. Continue?'),
 					() => this._loadDraft(row.name));
 			} else {
@@ -1499,7 +1501,7 @@ class CreateOrderApp {
 				method: 'ffl_core.api.manual_order.delete_order_draft',
 				args: { name: row.name },
 				callback: () => {
-					if (this._draftName === row.name) this._draftName = null;
+					if (this._draftName === row.name) this._draftName = this._savedOrder = null;
 					frappe.show_alert({ message: __('Draft deleted.'), indicator: 'orange' }, 4);
 					d.hide();
 					this._refreshDraftCount();
@@ -1592,6 +1594,7 @@ class CreateOrderApp {
 		if (p.buyer_type !== 'business' && p.destination_ffl) {
 			this.fields.dest_ffl.set_value(p.destination_ffl);
 		}
+		this._markSaved();
 		if (dropped.length) {
 			frappe.msgprint({
 				title: __('Some firearms are no longer available'),
@@ -1990,7 +1993,7 @@ class CreateOrderApp {
 				frappe.call({
 					method: 'ffl_core.api.manual_order.verify_ffl', args: { ffl_number: v.ffl },
 					freeze: true, freeze_message: __('Looking up…'),
-					callback: (r) => { if (r.message?.name) { d.hide(); ctrl.set_value(r.message.name); cb && cb(); } },
+					callback: (r) => { if (r.message?.name) { d.hide(); this._typed = true; ctrl.set_value(r.message.name); cb && cb(); } },
 				});
 			},
 		});
@@ -2584,18 +2587,42 @@ class CreateOrderApp {
 		const r = frappe.get_route(); // ['create-order'] | ['create-order','edit',SI] | ['create-order','draft',name]
 		// A draft opened by address (Open order on a CRM deal): loaded once per address.
 		const draft = r[1] === 'draft' ? r[2] : null;
-		if (draft !== this._routedDraft) {
-			this._routedDraft = draft;
-			if (draft) {
-				if (this._editing) this._exitEditMode();
-				this._loadDraft(draft);
-				return;
-			}
-		}
-		if (draft) return;
+		if (draft && draft === this._routedDraft) return;
 		const si = r[1] === 'edit' ? r[2] : null;
-		if (si && this._editing?.si !== si) this._enterEditMode(si);
-		else if (!si && this._editing) this._exitEditMode();
+		const here = this._editing?.si || null;
+		if (!draft && si === here) { this._routedDraft = null; return; }
+		const go = () => {
+			this._routedDraft = draft;
+			if (here && !si) this._exitEditMode();
+			if (draft) this._loadDraft(draft);
+			else if (si) this._enterEditMode(si);
+		};
+		if (!this._unsaved()) { go(); return; }
+		const asked = frappe.get_route_str();
+		frappe.confirm(here ? __('The changes to {0} are not saved. Discard them?', [frappe.utils.escape_html(here)])
+			: __('The order on this page is not saved. Discard it?'), go, () => {
+			// Kept: back to its address, unless the question closed because the clerk went elsewhere.
+			if (frappe.get_route_str() === asked) frappe.set_route('create-order', ...(here ? ['edit', here] : []));
+		}, __('Discard'), __('Keep'));
+	}
+
+	// What another order on this page would wipe: anything entered, or, on a draft or an edit, what
+	// changed since it was loaded or saved.
+	_unsaved() {
+		if (this._savedOrder) return this._typed || this._orderKey() !== this._savedOrder;
+		return !!(this.lines.length || this.fields.customer.get_value() || this.fields.biz_ffl.get_value())
+			|| this._cardOpen();
+	}
+
+	// Only what staff change themselves: the page fills in costs, locations and contacts later.
+	_orderKey() {
+		return JSON.stringify([this.deliveryOptions,
+			this.lines.map((l) => [l.item_code, l.serial, l.qty, l.rate, l.channel, l.distributor])]);
+	}
+
+	_markSaved() {
+		this._typed = false;
+		this._savedOrder = this._orderKey();
 	}
 
 	_enterEditMode(si) {
@@ -2657,6 +2684,7 @@ class CreateOrderApp {
 			</div>`);
 		this.$body.find('#edit-exit').on('click', (e) => {
 			e.preventDefault();
+			this._exitEditMode();
 			frappe.set_route('create-order');
 		});
 		// Payments were already recorded on the original invoice — they carry
@@ -3082,7 +3110,7 @@ class CreateOrderApp {
 		this.lines = []; this.pending = null; this.destinationFfl = null; this._businessCustomer = null;
 		this.deliveryOptions = {};
 		this.buyerType = 'individual'; this.disposeNow = false; this._amountEdited = false;
-		this._draftName = null;
+		this._draftName = this._savedOrder = null;
 		this._crmDeal = null;
 		this._buyer = null;
 		this._quoting = null;

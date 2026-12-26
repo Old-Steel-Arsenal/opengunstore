@@ -31,7 +31,7 @@ function node() {
 		// A press on a disabled button does nothing, as in the browser.
 		trigger(event) {
 			if (event === 'click' && props.disabled) return n;
-			const e = { currentTarget: n, target: n, preventDefault() {}, stopPropagation() {} };
+			const e = { currentTarget: n, target: n, originalEvent: {}, preventDefault() {}, stopPropagation() {} };
 			(handlers[event] || []).slice().forEach((fn) => fn(e));
 			return n;
 		},

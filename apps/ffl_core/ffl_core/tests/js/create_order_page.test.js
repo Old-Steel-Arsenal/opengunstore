@@ -449,3 +449,136 @@ test('the peace officer box is not on a pre-order: it is ticked at the register'
 	p.app._addLine(line('ACC'));
 	assert.strictEqual(shown, true);
 });
+
+// Pending Order's Edit, the sidebar's Create Order link and a CRM deal's draft all change this page's address.
+const SAVED = { buyer_type: 'individual', customer: 'CAROL', items: [{ item_code: 'OLD', qty: 1, rate: 20 }] };
+
+async function routed() {
+	const p = await open();
+	let route = ['create-order'];
+	p.asked = [];
+	p.at = () => route.join('/');
+	p.go = (...to) => { route = to; if (to[0] === 'create-order') p.app._syncEditRoute(); };
+	Object.assign(globalThis.frappe, { get_route: () => route, get_route_str: p.at, set_route: p.go,
+		confirm: (message, yes, no) => p.asked.push({ message, yes, no }) });
+	p.items = () => p.app.lines.map((l) => l.item_code);
+	p.editing = () => (p.app._editing ? p.app._editing.si : null);
+	p.edit = async (si) => {
+		await p.desk.take(/get_order_for_edit$/).reply({ payload: SAVED, edit_ctx: { sales_invoice: si, customer: 'CAROL', paid_total: 0 } });
+	};
+	p.draft = () => p.desk.take(/get_order_draft$/).reply({ payload: SAVED });
+	p.phoneOrder = async () => { p.app._addLine(line('ACC')); await p.set('customer', 'ALICE'); };
+	return p;
+}
+const typeInForm = (p) => p.app.$body.trigger('input');
+
+test('Edit on a pending order asks before it replaces an order being entered', async () => {
+	const p = await routed();
+	await p.phoneOrder();
+	p.go('create-order', 'edit', 'SI-1');
+	assert.strictEqual(p.asked.length, 1);
+	assert.strictEqual(p.desk.count(/get_order_for_edit$/), 0);
+	p.asked.pop().no();
+	assert.strictEqual(p.at(), 'create-order');
+	assert.strictEqual(p.asked.length, 0);
+	assert.deepStrictEqual(p.items(), ['ACC']);
+
+	p.go('create-order', 'edit', 'SI-1');
+	p.asked.pop().yes();
+	await p.edit('SI-1');
+	assert.deepStrictEqual([p.editing(), p.items()], ['SI-1', ['OLD']]);
+});
+
+test('an item card left open is asked about too, and an empty page is not', async () => {
+	const p = await routed();
+	p.desk.picker.onSelect(item('ONE'));
+	await tick();
+	p.go('create-order', 'edit', 'SI-1');
+	assert.strictEqual(p.asked.length, 1);
+	const blank = await routed();
+	blank.go('create-order', 'edit', 'SI-1');
+	assert.strictEqual(blank.asked.length, 0);
+	await blank.edit('SI-1');
+	assert.strictEqual(blank.editing(), 'SI-1');
+});
+
+test('leaving an edit asks only when it was changed, and keeps it when the clerk stays', async () => {
+	const changes = { typed: typeInForm, line: (p) => p.app._addLine(line('NEW')) };
+	for (const change of [null, changes.typed, changes.line]) {
+		const p = await routed();
+		p.go('create-order', 'edit', 'SI-1');
+		await p.edit('SI-1');
+		if (change) change(p);
+		const had = p.items();
+		for (const to of [[], ['edit', 'SI-2'], ['draft', 'D-1']]) {
+			if (!change) break;
+			p.go('create-order', ...to);
+			assert.strictEqual(p.asked.length, 1, to.join('/'));
+			p.asked.pop().no();
+			assert.strictEqual(p.at(), 'create-order/edit/SI-1');
+			assert.deepStrictEqual([p.editing(), p.items()], ['SI-1', had]);
+		}
+		p.go('create-order');
+		if (change) p.asked.pop().yes();
+		assert.strictEqual(p.asked.length, 0);
+		assert.deepStrictEqual([p.editing(), p.items()], [null, []]);
+	}
+});
+
+test('a saved edit and Exit without saving ask nothing', async () => {
+	const p = await routed();
+	p.go('create-order', 'edit', 'SI-1');
+	await p.edit('SI-1');
+	typeInForm(p);
+	p.app.$body.find('#edit-exit').click();
+	assert.deepStrictEqual([p.at(), p.editing(), p.asked.length], ['create-order', null, 0]);
+	await tick();
+
+	p.go('create-order', 'edit', 'SI-1');
+	await p.edit('SI-1');
+	typeInForm(p);
+	p.app._submitEdit();
+	await tick();
+	await p.desk.take(/update_order$/).reply({ ok: true, replaced: 'SI-1', sales_invoice: 'SI-3' });
+	p.go('create-order');
+	assert.deepStrictEqual([p.editing(), p.asked.length], [null, 0]);
+});
+
+test('a draft opened by address waits for the answer, and still loads after a no', async () => {
+	const p = await routed();
+	await p.phoneOrder();
+	p.go('create-order', 'draft', 'D-1');
+	p.asked.pop().no();
+	assert.deepStrictEqual([p.at(), p.items()], ['create-order', ['ACC']]);
+	p.go('create-order', 'draft', 'D-1');
+	p.asked.pop().yes();
+	await p.draft();
+	assert.deepStrictEqual(p.items(), ['OLD']);
+	p.go('create-order', 'draft', 'D-1');
+	assert.strictEqual(p.desk.count(/get_order_draft$/), 0, 'loaded once per address');
+});
+
+test('an order saved as a draft can be left without a question until it is changed again', async () => {
+	const p = await routed();
+	await p.phoneOrder();
+	typeInForm(p);
+	p.app._saveDraft();
+	await p.desk.take(/save_order_draft$/).reply({ name: 'D-1', title: 'Alice' });
+	assert.strictEqual(p.app._unsaved(), false);
+	typeInForm(p);
+	assert.strictEqual(p.app._unsaved(), true);
+	p.app._saveDraft();
+	await p.desk.take(/save_order_draft$/).reply({ name: 'D-1', title: 'Alice' });
+	p.app._addLine(line('NEW'));
+	assert.strictEqual(p.app._unsaved(), true);
+});
+
+test('a question the clerk walks away from does not pull them back', async () => {
+	const p = await routed();
+	await p.phoneOrder();
+	p.go('create-order', 'edit', 'SI-1');
+	p.go('pending-dispositions');   // Back: Frappe closes the open question
+	p.asked.pop().no();
+	assert.strictEqual(p.at(), 'pending-dispositions');
+	assert.deepStrictEqual(p.items(), ['ACC']);
+});
