@@ -592,6 +592,22 @@ class ReceiveGoodsCreate(ReceiveGoodsFixtures):
 		self.assertEqual(float(frappe.db.get_value("Item Price",
 			{"item_code": code, "price_list": pl, "selling": 1}, "price_list_rate")), 12.50)
 
+	def test_the_search_box_never_asks_the_distributor_catalog(self):
+		"""It answers on every typing pause: a never-bought row has no cost there, and the lookup of
+		the one item picked asks the catalog for it."""
+		from ffl_core.api.receive_goods import lookup_item, search_items
+
+		for code in ("RG-SEARCH-NEW-1", "RG-SEARCH-NEW-2", "RG-SEARCH-BOUGHT"):
+			_ensure_item(code, item_group="Ammunition", has_serial_no=0)
+		frappe.db.set_value("Item", "RG-SEARCH-BOUGHT", "last_purchase_rate", 12)
+		with patch("ffl_integrations.rsr.promote.rsr_dealer_price", return_value=99.0) as catalog:
+			rows = {r["item_code"]: r["last_rate"] for r in search_items("RG-SEARCH-")}
+			self.assertEqual(rows, {"RG-SEARCH-NEW-1": 0, "RG-SEARCH-NEW-2": 0, "RG-SEARCH-BOUGHT": 12})
+			catalog.assert_not_called()
+			self.assertEqual(lookup_item("RG-SEARCH-NEW-1")["last_rate"], 99)
+			self.assertEqual(lookup_item("RG-SEARCH-BOUGHT")["last_rate"], 12)
+			catalog.assert_called_once_with("RG-SEARCH-NEW-1")
+
 	def test_in_stock_firearm_serials_excludes_antiques(self):
 		"""The customer-transfer picker offers regulated firearms but NOT antiques
 		(antiques need no transfer/4473)."""

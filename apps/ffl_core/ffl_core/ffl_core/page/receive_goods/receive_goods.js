@@ -93,6 +93,15 @@ function rgOpeningCost(item, cand, acquisitionType) {
 	return (cand && cand.unit_cost) || item.last_rate || 0;
 }
 
+// What the distributor catalog asks for an item picked from the list that the store never bought: the list
+// carries only the item's own last cost, so the lookup a scan uses is asked once. 0 without an answer.
+async function rgCatalogCost(item, xcall) {
+	if (item._source !== 'local' || item.last_rate) return 0;
+	const found = await xcall('ffl_core.api.receive_goods.lookup_item', { scan: item.item_code }).catch(() => null);
+	// An item code can also be another item's barcode.
+	return (found && found.item_code === item.item_code && found.last_rate) || 0;
+}
+
 // The date to show: one someone picked stays, the one the page filled in itself moves on to today.
 function rgFreshDate(value, filled, today) {
 	return !value || value === filled ? today : value;
@@ -1772,6 +1781,15 @@ class ReceiveGoodsApp {
 				}
 			},
 		});
+		const lacksCost = () => this.pending === pending && pending.zeroCost.isAsked()
+			&& !pending.zeroCost.read().zero_cost_confirmed;
+		if (lacksCost()) {
+			rgCatalogCost(item, frappe.xcall).then((cost) => {
+				if (!cost) return;
+				item.last_rate = cost;   // the next card of this pick ("change") opens with it
+				if (lacksCost()) pending.rateCtrl.set_value(cost);
+			});
+		}
 		this._suggestLocation(isGun).then((name) => {
 			if (name && this.pending === pending && !pending.storage_location) pending.storageCtrl.set_value(name);
 		});
@@ -2590,6 +2608,7 @@ if (typeof module !== 'undefined' && module.exports) {
 		rgIsConsignmentAcquisitionType,
 		rgLineCostGap,
 		rgOpeningCost,
+		rgCatalogCost,
 		rgFreshDate,
 		rgBucketKey,
 		rgBucketOf,

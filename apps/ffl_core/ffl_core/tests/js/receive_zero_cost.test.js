@@ -15,6 +15,7 @@ const {
 	rgIsConsignmentAcquisitionType,
 	rgLineCostGap,
 	rgOpeningCost,
+	rgCatalogCost,
 } = require('../../ffl_core/page/receive_goods/receive_goods.js');
 
 const PURCHASE = { is_transfer: false, acquisition_type: 'Purchase' };
@@ -183,4 +184,23 @@ test('an unreadable cost falls to the confirm-or-enter arm, not through it', () 
 test('a transfer line is never blocked by a stale confirmation', () => {
 	assert.strictEqual(
 		rgLineCostGap({ rate: 500, zero_cost_confirmed: 1 }, TRANSFER), '');
+});
+
+// ---- the cost of a never-bought item picked from the list ----
+
+test('a picked item the store never bought asks the catalog once; nothing else does', async () => {
+	const asked = [];
+	const xcall = (answer) => (method, args) => { asked.push([method, args.scan]); return answer; };
+	const found = (code) => Promise.resolve({ found: true, item_code: code, last_rate: 380 });
+	const picked = { item_code: 'G19', _source: 'local', last_rate: 0 };
+	assert.strictEqual(await rgCatalogCost(picked, xcall(found('G19'))), 380);
+	assert.deepStrictEqual(asked, [['ffl_core.api.receive_goods.lookup_item', 'G19']]);
+	// Its code is another item's barcode, or the lookup failed: no cost, never another item's.
+	assert.strictEqual(await rgCatalogCost(picked, xcall(found('OTHER'))), 0);
+	assert.strictEqual(await rgCatalogCost(picked, xcall(Promise.reject(new Error('down')))), 0);
+	asked.length = 0;
+	// Bought before, or a scan / a promoted catalog row, whose answer already asked.
+	assert.strictEqual(await rgCatalogCost({ ...picked, last_rate: 400 }, xcall(found('G19'))), 0);
+	assert.strictEqual(await rgCatalogCost({ item_code: 'G19', last_rate: 0, found: true }, xcall(found('G19'))), 0);
+	assert.deepStrictEqual(asked, []);
 });

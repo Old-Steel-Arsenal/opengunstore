@@ -849,7 +849,8 @@ def search_items(query: str, limit: int = 10) -> list[dict]:
 	Returns:
 	    Up to `limit` rows with the same shape as `lookup_item`'s
 	    successful response (minus the `found` flag), so the JS can hand a
-	    picked row directly to the pending-card builder.
+	    picked row directly to the pending-card builder. `last_rate` is 0 for an
+	    item never purchased; `lookup_item` also asks the distributor catalog.
 	"""
 	frappe.only_for(COUNTER_ROLES)
 	q = (query or "").strip()
@@ -914,8 +915,9 @@ def search_items(query: str, limit: int = 10) -> list[dict]:
 			# every used / antique gun, exactly the ones without a barcode).
 			"year_made": sane_year_made(r.get("year_made")),
 			"antique_locked": r["item_code"] in booked,
-			# Cost prefill: history → RSR dealer price → 0. Never standard_rate.
-			"last_rate": float(r.get("last_purchase_rate") or _rsr_dealer_price(r["item_code"]) or 0),
+			# The item's own last cost only: no distributor call here, this answers on every
+			# typing pause. lookup_item asks the catalog for the one item picked.
+			"last_rate": float(r.get("last_purchase_rate") or 0),
 			"stock_uom": r.get("stock_uom"),
 			"uniform_sell_price": bool(r.get("uniform_sell_price")),
 			"standard_rate": float(r.get("standard_rate") or 0),
