@@ -48,11 +48,7 @@ _SUPPLIER_FIELDS = {
             "fieldtype": "Check",
             "label": "Pay on Sale (settle at sale)",
             "insert_after": "supplier_type",
-            "description": (
-                "Guns from this supplier are received as owned inventory with cost "
-                "parked in Stock Received But Not Billed, and the payable is booked "
-                "automatically when the gun sells."
-            ),
+            "description": "The store owes this supplier for a gun only once the gun sells.",
             "read_only": 0,
         }
     ]

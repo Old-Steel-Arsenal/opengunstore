@@ -91,7 +91,7 @@ def verify_supplier_ffl(supplier_name: str) -> dict:
 
 @frappe.whitelist()
 def verify_own_ffl() -> dict:
-	"""Live-verify the store's own FFL (FFL Settings → Our FFL Licence Number).
+	"""Live-verify the store's own FFL (FFL Settings → Our FFL License Number).
 
 	The Test Connection of the FFL Settings form: exercises the configured
 	provider end to end without stamping anything. Provider outages come
