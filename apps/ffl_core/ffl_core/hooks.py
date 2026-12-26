@@ -1063,7 +1063,6 @@ after_install = [
 	"ffl_core.setup.desktop_icons.ensure_gun_shop_desktop_tile",
 	"ffl_core.setup.item_groups.ensure",
 	"ffl_core.setup.tax.ensure",
-	"ffl_core.setup.pos_compat.ensure_pos_invoice_compat_fields",
 	"ffl_core.setup.pos_compat.ensure_pos_invoice_mode",
 	# ERPNext ≥ 16.50 gates the register on POS Profile select-or-read (pos_compat).
 	"ffl_core.setup.pos_compat.ensure_cashier_pos_profile_select",
@@ -1127,7 +1126,6 @@ after_migrate = [
 	"ffl_core.setup.desktop_icons.ensure_gun_shop_desktop_tile",
 	"ffl_core.setup.item_groups.ensure",
 	"ffl_core.setup.tax.ensure",
-	"ffl_core.setup.pos_compat.ensure_pos_invoice_compat_fields",
 	"ffl_core.setup.pos_compat.ensure_pos_invoice_mode",
 	"ffl_core.setup.pos_compat.ensure_cashier_pos_profile_select",
 	# Permissions granted by user decision (pos_compat.ROLE_GRANTS): the counter's 4473 / pickup reports.
