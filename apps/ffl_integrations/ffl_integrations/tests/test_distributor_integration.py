@@ -373,6 +373,28 @@ class TestPollOrderWorker(_Base):
 			dist_api.close_short_order(do.name)
 
 
+class TestPollGate(_Base):
+	def setUp(self):
+		super().setUp()
+		p = mock.patch.object(tasks, "enqueue_distributor")
+		p.start()
+		self.addCleanup(p.stop)
+
+	def test_the_run_is_recorded_on_each_polled_house(self):
+		def poll(enabled):
+			frappe.db.set_value("Distributor", "TEST-DC", {"poll_enabled": enabled,
+				"last_poll_run_at": None}, update_modified=False)
+			tasks.poll_distributor_orders()
+			return frappe.db.get_value("Distributor", "TEST-DC", ["last_poll_run_at", "modified"])
+
+		modified = frappe.db.get_value("Distributor", "TEST-DC", "modified")
+		self.assertEqual(poll(0), (None, modified))
+		ran, after = poll(1)
+		self.assertIsNotNone(ran)
+		self.assertLess(abs(frappe.utils.time_diff_in_seconds(frappe.utils.now_datetime(), ran)), 60)
+		self.assertEqual(after, modified)
+
+
 class TestOrderAlerts(_Base):
 	"""An alert about an order repeats weekly, not at every poll; a new cause is a new alert."""
 

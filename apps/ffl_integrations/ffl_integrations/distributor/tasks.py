@@ -355,6 +355,9 @@ def poll_distributor_orders() -> None:
 	if not distributors:
 		return
 	now = now_datetime()
+	# The hub shows it. The house's modified stays: it breaks ties in the hub's order.
+	frappe.db.set_value("Distributor", {"name": ("in", distributors)}, "last_poll_run_at", now,
+		update_modified=False)
 	due = frappe.get_all(
 		"Distributor Order",
 		filters={
