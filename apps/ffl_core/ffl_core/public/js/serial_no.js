@@ -1,13 +1,5 @@
-// Serial No image preview — show this gun's Photo + every Photo Gallery image.
-//
-// Reuses the shared renderers (window.gunstore.*, in ffl_core.bundle.js) so the
-// Serial No form gets the same visual treatment as the Item form: a hero strip
-// at the top (big current image + clickable thumbs) plus inline thumbnails in
-// the Photo Gallery grid. Without this the Media fields render only as file
-// paths, so the photos aren't visible.
-//
-// (The FastBound-sync confirm lives in ffl_integrations' own Serial No script;
-// both register on 'Serial No' and load together.)
+// Serial No form: this gun's photos (the Item form's photo manager), Correct Serial, Correct Cost and
+// the CRM deal it is held for. Reassign Item and Sync with FastBound are in ffl_integrations.
 
 frappe.ui.form.on('Serial No', {
 	refresh(frm) {
@@ -17,21 +9,11 @@ frappe.ui.form.on('Serial No', {
 		_showDealHold(frm);
 	},
 
-	// Re-render the strip live when the Photo is changed/cleared.
-	image(frm) {
-		_renderImages(frm);
-	},
-
-	// A photo added/removed in the gallery grid should reflect in the strip.
-	image_gallery(frm) {
-		_renderImages(frm);
-	},
+	image: _renderImages,
+	image_gallery: _renderImages,
 });
 
-// Manager-only "Correct Serial" button → the shared correction dialog (defined in
-// ffl_core.bundle.js, the same one the Item form's Serial Numbers tab uses). Only
-// offered for an in-stock (Active) gun; the server hard-rejects the rest, but
-// there's no point tempting the operator with a button that can't succeed.
+// Managers, for a gun in stock. The dialogs are in ffl_core.bundle.js; the server checks again.
 function _addCorrectSerialButton(frm) {
 	const g = window.gunstore;
 	if (!g || !g.correctSerialDialog || !g.canCorrectSerial) return;
@@ -39,14 +21,9 @@ function _addCorrectSerialButton(frm) {
 	if ((frm.doc.status || '') !== 'Active') return;
 	frm.add_custom_button(__('Correct Serial'), () => {
 		g.correctSerialDialog(frm.doc.name, { onDone: () => frm.reload_doc() });
-	});
+	}, __('Actions'));
 }
 
-// Manager-only "Correct Cost" button → the SAME dialog and the SAME
-// server method the Item page uses (window.gunstore.correctCostDialog), just
-// pinned to this one gun. Offered only for an in-stock gun the store owns; the
-// server re-checks all of it, and the dialog explains itself if the gun turns
-// out not to be eligible.
 function _addCorrectCostButton(frm) {
 	const g = window.gunstore;
 	if (!g || !g.correctCostDialog || !g.canCorrectSerial) return;
@@ -59,14 +36,13 @@ function _addCorrectCostButton(frm) {
 			serial: frm.doc.name,
 			onDone: () => frm.reload_doc(),
 		});
-	});
+	}, __('Actions'));
 }
 
 function _renderImages(frm) {
 	const g = window.gunstore;
 	if (!g) return;
 	if (g.customizeImageGalleryGrid) g.customizeImageGalleryGrid(frm);
-	// Same photo manager as the Item form; this gun's own shots live here.
 	if (g.renderPhotoManager) g.renderPhotoManager(frm, { sectionField: 'ffl_media_section' });
 }
 
