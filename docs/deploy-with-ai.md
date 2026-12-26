@@ -21,7 +21,7 @@ Collect these before touching the server. Write the answers down in the conversa
 |---|---|
 | Which machine will run it, and how do you reach it (SSH host and user, whether `sudo` works)? | You run everything there. Confirm you are on the target server before each destructive-looking command. |
 | The public host name (for example `pos.example.com`), who controls its DNS, and the server's static IP. | The site name must equal the public host; Caddy needs DNS and ports 80/443 to get a certificate. |
-| Published image or build on the server? If published: the image name, the tag, and whether the registry needs a login. | Decides `CUSTOM_IMAGE`, `CUSTOM_TAG`, `PULL_POLICY`. |
+| Which release tag, and does the image come from a registry of theirs or is it built on the server? (This project publishes no image to pull.) From a registry: the image name, the tag, and whether it needs a login. | Decides `CUSTOM_IMAGE`, `CUSTOM_TAG`, `PULL_POLICY`. |
 | The Desk `Administrator` password. | The user chooses it. Do not make one up and say it in chat. |
 | Is Caddy already on the server, and is there a shared Caddyfile with other sites? | The proxy step edits a shared file. |
 | Is anything already installed here (an existing site, other Docker stacks)? | A second stack needs its own Compose project name and port (`export COMPOSE_PROJECT_NAME=...` in the shell before every `up.sh` call; `.env` does not set it) and its own `HTTP_PUBLISH_PORT`; an existing site changes what is safe to run. |
@@ -49,7 +49,7 @@ Run these on the server. Each must pass, or stop and tell the user why.
 
 Work in the repository root on the server. Steps 1 to 6 build the stack, 7 puts it on the internet, 8 to 12 make it a store, 13 protects it.
 
-**Step 1. Get the code.** Do: [Get the code](self-hosting.md#get-the-code). Expect: the repository is cloned and `deploy/frappe_docker/compose.yaml` exists. Check: `test -f deploy/frappe_docker/compose.yaml && git rev-parse --short HEAD`. If it fails: a network or path problem; show the error and stop. Clone into the server user's home directory (the extension agent expects `~/gunstore-pos`), unless the user says otherwise.
+**Step 1. Get the code.** Do: [Get the code](self-hosting.md#get-the-code). Expect: the repository is cloned, the release tag is checked out (a fresh clone is on `develop`) and `deploy/frappe_docker/compose.yaml` exists. Check: `test -f deploy/frappe_docker/compose.yaml && git describe --tags --exact-match` prints the tag. If it fails: a network or path problem; show the error and stop. Clone into the server user's home directory (the extension agent expects `~/gunstore-pos`), unless the user says otherwise.
 
 **Step 2. Get an image.** Do: published image, or build it: see [Before you start](self-hosting.md#before-you-start) (the `docker build --platform linux/amd64 ...` recipe, and `docker login` for a private registry). Expect: the image is on the machine. Check: `docker image inspect <image>:<tag> --format '{{.Os}}/{{.Architecture}}'` prints `linux/amd64` (after a pull, or `docker pull` for a published image). If it fails: "pull access denied" means the registry needs a login or the name is wrong (ask the user; never put their token in a command you display); an `arm64` result means it was built without `--platform linux/amd64`, so rebuild.
 
@@ -69,10 +69,10 @@ Work in the repository root on the server. Steps 1 to 6 build the stack, 7 puts 
 
 **Step 10. The 4473 decision.** **STOP: this is the user's compliance decision.** Explain the two options from [Selling firearms: FastBound or paper 4473](self-hosting.md#selling-firearms-fastbound-or-paper-4473) in plain words and ask which they use. Then:
 - *Paper*: set `FORM_4473_MODE=paper` in `store.env` and re-run `scripts/store_setup.sh`. Remind them the paper form and the background check are still required.
-- *FastBound*: set `FORM_4473_MODE=fastbound` (or leave it blank), and tell the user to enter the FastBound account number, API key, webhook secret and audit user in Desk (**FastBound Settings**) and register the webhook ([FastBound webhook](self-hosting.md#fastbound-webhook)). **Enabling FastBound is a STOP**: you do not have their credentials and must not ask for them in chat.
+- *FastBound*: set `FORM_4473_MODE=fastbound` (or leave it blank), and tell the user to enter the FastBound account number, API key, base URL, audit user and webhook secret in Desk (**FastBound Settings**) and register the webhook ([FastBound webhook](self-hosting.md#fastbound-webhook)). **Enabling FastBound is a STOP**: you do not have their credentials and must not ask for them in chat.
 - *Undecided*: leave it blank and say clearly that firearm sales stay blocked until they choose. That is the safe default.
 
-Check: `... execute frappe.db.get_single_value --args "['FFL Settings','paper_4473_mode']"` prints `1` for paper and `0` otherwise. Tell the user open tills must be reloaded after a change.
+Check: `... execute frappe.db.get_single_value --args "['FFL Settings','paper_4473_mode']"` prints `1` for paper and nothing otherwise (`bench execute` prints no line for 0). Tell the user open tills must be reloaded after a change.
 
 **Step 11. Staff.** The user adds a User in Desk for each person, with the roles in [Set up your store](self-hosting.md#2-the-store-configuration) ("Staff"), and adds cashiers to the POS Profile. Do not create accounts or passwords for them. Check: ask the user to confirm one cashier can open the register.
 
@@ -86,9 +86,9 @@ Check: `... execute frappe.db.get_single_value --args "['FFL Settings','paper_44
 
 | Step | Safe to repeat? |
 |---|---|
-| 1 Get the code | `git clone` fails if the directory exists; use `git pull --ff-only` and re-check `deploy/frappe_docker`. |
+| 1 Get the code | `git clone` fails if the directory exists; use `git fetch --tags && git checkout <tag>` and re-check `deploy/frappe_docker`. |
 | 3 `.env` | **Do not** `cp` over an existing one. Edit the lines that changed. Never change `DB_PASSWORD`. |
-| 4 `up.sh up -d` | Yes. It only changes what changed. |
+| 4 `up.sh up -d` | Yes, until an extension is installed. After that a bare `up -d` unloads the extensions ([Upgrades](self-hosting.md#upgrades)): name the service and add `--no-deps`. |
 | 5 `prod_bootstrap.sh` | Yes. An existing site is kept; missing apps are installed. |
 | 7 Caddy | **Not idempotent**: appending the block twice duplicates the site. Check first: `grep -c '<site>' /etc/caddy/Caddyfile`. If it is already there, only reload. |
 | 8 Wizard | Once. `frappe.is_setup_complete` says whether it has run. |
