@@ -1,43 +1,27 @@
-// Inventory Receipts — client side. The server (inventory_receipts.py) owns every
+// Inventory Receipts, client side. The server (inventory_receipts.py) owns every
 // number and every classification; this file owns the period preset, the tree
 // behaviour of the Receipts view (voucher → lines → serial units, with unit
-// lists starting collapsed), the Type pills / flag symbols, and the legend.
+// lists starting collapsed), the flags' colours, and the legend.
 
 (function () {
 	if (typeof frappe === "undefined") return;
 
-	// Receipt class → indicator-pill colour. Muted for the two internal /
-	// not-our-inventory classes so they never read as purchases.
-	const CLASS_PILL = {
-		Purchase: "blue",
-		"Trade-in": "orange",
-		Consignment: "purple",
-		Intake: "cyan",
-		Return: "yellow",
-		Adjustment: "gray",
-		Revaluation: "gray",
-		Transfer: "gray",
-		Custody: "gray",
-		Other: "gray",
-	};
-
-	// Flag label (as the server writes it into the Flags column) → symbol,
-	// colour, explanation. The CSV keeps the words; the screen shows the symbol.
+	// Flag label (as the server writes it into the Flags column) → colour, explanation.
 	const FLAGS = {
-		"No cost": ["⚠", "--orange-600", __("No cost recorded on this unit — inventory value and its future COGS are understated.")],
-		"No A&D": ["✖", "--red-600", __("A firearm entered stock with no submitted FFL Acquisition — check the bound book.")],
+		"No cost": ["--orange-600", __("No cost is recorded, so stock value and later profit are wrong.")],
+		"No A&D": ["--red-600", __("This gun came in with no acquisition record. Check the bound book.")],
 	};
 
 	const CLASS_HELP = [
-		["Purchase", __("Purchase Receipt from a supplier or a private seller (Receive Goods).")],
-		["Trade-in", __("Gun taken in against a sale — Intake with source Trade-in, or a Receive Goods source containing “trade”.")],
-		["Consignment", __("Consignor's gun received for sale on their behalf — $0 cost, no payable.")],
-		["Intake", __("Stock Entry · Material Receipt: the used-gun Intake page, a FastBound backfill, or a manual Add Stock.")],
-		["Return", __("Customer return — a Sales / POS Invoice (or Delivery Note) that put units back.")],
-		["Adjustment", __("Stock Reconciliation count gain — units found that were not on the books.")],
-		["Revaluation", __("Stock Reconciliation that only changed a unit's cost (e.g. a firearm's cost correction). 0 units; Cost is the difference, so Cost Received still moves with Stock In Hand.")],
-		["Transfer", __("Internal move INTO a warehouse (e.g. back from a consignment dealer) — not new inventory. Hidden unless “Include transfers”.")],
-		["Custody", __("Into a customer-custody warehouse: an FFL transfer for a customer — their property, cost 0. Hidden unless “Include custody”.")],
+		["Purchase", __("Bought from a supplier or a private seller.")],
+		["Trade-in", __("Gun taken in against a sale.")],
+		["Consignment", __("Gun received to sell for its owner. Its cost is 0.")],
+		["Intake", __("Used-gun intake, a gun brought over from FastBound, or stock added by hand.")],
+		["Return", __("Put back in stock by a customer return.")],
+		["Adjustment", __("Found in a stock count and added.")],
+		["Revaluation", __("Only the cost changed. 0 units, and Cost is the difference.")],
+		["Transfer", __("Moved in from another warehouse. Shown with Include transfers.")],
+		["Custody", __("A customer's gun held for a transfer. Its cost is 0. Shown with Include custody.")],
 	];
 
 	// ---- period preset ----------------------------------------------------
@@ -92,24 +76,16 @@
 	}
 
 	// ---- cell renderers ---------------------------------------------------
-	function ir_pill(cls) {
-		if (!cls) return "";
-		const colour = CLASS_PILL[cls] || "gray";
-		return `<span class="indicator-pill ${colour} ellipsis" style="font-weight:500">${frappe.utils.escape_html(__(cls))}</span>`;
-	}
-
 	function ir_flags(value) {
-		if (!value) return "";
-		return String(value)
+		return String(value || "")
 			.split(";")
 			.map((s) => s.trim())
 			.filter(Boolean)
 			.map((label) => {
-				const f = FLAGS[label];
-				if (!f) return frappe.utils.escape_html(label);
-				return `<span title="${frappe.utils.escape_html(f[2])}" style="color:var(${f[1]});font-size:1.05em;margin-right:4px;cursor:help">${f[0]}</span>`;
+				const [colour, tip] = FLAGS[label] || ["--text-color", ""];
+				return `<span title="${frappe.utils.escape_html(tip)}" style="color:var(${colour})">${frappe.utils.escape_html(__(label))}</span>`;
 			})
-			.join("");
+			.join(", ");
 	}
 
 	function ir_bold(html) {
@@ -117,38 +93,19 @@
 	}
 
 	function ir_open_legend() {
-		const classes = CLASS_HELP.map(
-			([cls, desc]) =>
-				`<tr><td style="white-space:nowrap">${ir_pill(cls)}</td><td class="text-muted">${frappe.utils.escape_html(desc)}</td></tr>`
-		).join("");
-		const flags = Object.entries(FLAGS)
-			.map(
-				([label, [icon, colour, desc]]) =>
-					`<tr><td style="text-align:center;font-size:1.15em;color:var(${colour})">${icon}</td>
-					<td style="white-space:nowrap"><b>${frappe.utils.escape_html(__(label))}</b></td>
-					<td class="text-muted">${frappe.utils.escape_html(desc)}</td></tr>`
-			)
-			.join("");
-		const d = new frappe.ui.Dialog({
-			title: __("Receipt types & flags"),
-			size: "large",
+		const table = (rows) => `<table class="table table-sm">${rows.map(([name, tip]) =>
+			`<tr><td style="white-space:nowrap">${__(name)}</td><td>${frappe.utils.escape_html(tip)}</td></tr>`).join("")}</table>`;
+		new frappe.ui.Dialog({
+			title: __("Receipt types and flags"),
 			fields: [
 				{
 					fieldtype: "HTML",
-					options: `
-						<p class="text-muted small" style="margin-bottom:6px">${__(
-							"Before handing this to the accountant, the two flag cards should read Clean."
-						)}</p>
-						<h6 style="margin-top:10px">${__("Receipt type")}</h6>
-						<table class="table table-sm">${classes}</table>
-						<h6 style="margin-top:10px">${__("Flags")}</h6>
-						<table class="table table-sm">${flags}</table>`,
+					options: `<p>${__(
+						"Before this goes to the accountant, No-cost units, Missing A&D and Seller not settled must read Clean."
+					)}</p>${table(Object.entries(FLAGS).map(([label, [, tip]]) => [label, tip]))}${table(CLASS_HELP)}`,
 				},
 			],
-			primary_action_label: __("Close"),
-			primary_action: () => d.hide(),
-		});
-		d.show();
+		}).show();
 	}
 
 	frappe.query_reports["Inventory Receipts"] = {
@@ -190,9 +147,9 @@
 				fieldtype: "Select",
 				// Stored VALUES are the Python dispatch keys; labels are the friendly part.
 				options: [
-					{ value: "Receipts", label: __("Receipts (tree)") },
-					{ value: "Summary", label: __("Summary by category") },
-					{ value: "Units", label: __("Units (flat · CSV)") },
+					{ value: "Receipts", label: __("Receipts") },
+					{ value: "Summary", label: __("Summary") },
+					{ value: "Units", label: __("Units") },
 				],
 				default: "Receipts",
 			},
@@ -256,28 +213,18 @@
 				}
 				return "";
 			}
-			if (f === "receipt_class") return ir_pill(value);
-			if (f === "group") {
-				if (data.row_kind === "class") return ir_pill(value);
-				return ir_bold(frappe.utils.escape_html(__(value || "")));
-			}
+			if (f === "group" && data.row_kind !== "class") return ir_bold(frappe.utils.escape_html(__(value || "")));
 			if (f === "flags") return ir_flags(value);
 			if (f === "item_name" && value && data.item_code) {
 				// Description is the human name; it links to the Item so the code
 				// column can stay hidden by default.
 				return `<a href="/app/item/${encodeURIComponent(data.item_code)}" data-doctype="Item" data-name="${frappe.utils.escape_html(data.item_code)}">${frappe.utils.escape_html(value)}</a>`;
 			}
-			if (f === "category" && value === "Mixed") {
-				return `<span class="text-muted">${frappe.utils.escape_html(__(value))}</span>`;
-			}
 			let html = default_formatter(value, row, column, data);
 			// Receipt rows (indent 0 in the tree) carry their totals in bold so the
 			// eye lands on one row per document; lines and units stay regular.
 			if (data.row_kind === "voucher" && (f === "voucher_no" || f === "source" || f === "cost" || f === "qty")) {
 				html = ir_bold(html);
-			}
-			if (data.row_kind === "unit" && f === "serial_no" && data.indent) {
-				html = `<span class="text-muted" style="margin-right:4px">↳</span>${html}`;
 			}
 			return html;
 		},
