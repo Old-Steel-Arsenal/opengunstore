@@ -643,8 +643,8 @@ def sync_serial_listing_task(serial_no: str, site: str = "retail") -> None:
             # A serial that has become sellable again — returned, undisposed,
             # reserve cancelled, counter hold released — is a deliberate state
             # transition back onto the shelf, so it may clear a machine delist.
-            # (An owner-hidden gun sitting still never reaches here: this task
-            # only runs off a stock movement or a counter-hold change.)
+            # Never a person's: push_serial refuses a machine relist of a page
+            # without the machine's mark ({site}_channel_delisted).
             # pos_fields_only: a stock-movement trigger is a machine push — the
             # relist works lean because status/stock are POS-owned keys.
             sync.push_serial(serial_no, site=site, _relist=True, pos_fields_only=True)

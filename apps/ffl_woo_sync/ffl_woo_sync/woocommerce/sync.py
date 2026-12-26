@@ -724,6 +724,8 @@ def mark_woo_delisted(doctype: str, name: str, *, site: str) -> None:
     }
     if doctype == "Item":
         writeback[_f(site, "listed")] = 0
+    else:
+        writeback[_f(site, "channel_delisted")] = 0  # a person's: no machine undoes it
     frappe.db.set_value(doctype, name, writeback)
 
 
@@ -1454,7 +1456,8 @@ def push_serial(
     _pid_field = _f(site, "product_id")
     _sn = frappe.db.get_value(
         "Serial No", serial_no,
-        [_pid_field, "item_code", "consigned_out", "warehouse", _f(site, "delisted")],
+        [_pid_field, "item_code", "consigned_out", "warehouse", _f(site, "delisted"),
+         _f(site, "channel_delisted")],
         as_dict=True,
     ) or {}
     # Out on consignment — see CONSIGNED_OUT. Down-only: a machine update of an
@@ -1480,6 +1483,11 @@ def push_serial(
     # Fail closed: refuse by default, and make the callers that genuinely mean
     # "relist" say so.  Checked BEFORE the client is built so a refused push
     # costs no HTTP and no config read.
+    #
+    # A machine's relist (a gun returned, a hold released) undoes a machine's delist
+    # only: without its mark, a person hid the page.
+    if pos_fields_only and not _sn.get(_f(site, "channel_delisted")):
+        _relist = False
     if not _relist and frappe.db.get_value("Serial No", serial_no, _f(site, "delisted")):
         return {"skipped": "delisted", "serial_no": serial_no, "site": site}
 
@@ -1514,11 +1522,8 @@ def push_serial(
         if _item.get("disabled") and not lean and not is_sold_state(
                 state.get("status"), state.get(_f(site, "sold_archived"))):
             return {"skipped": DISABLED_ITEM, "serial_no": serial_no, "site": site}
-        # Marked as a machine take-down, so Uniform Pricing off brings the page back.
         if sells_as_one_product(_item, site) and int(payload.get("stock_quantity") or 0) > 0:
             delist_serial(serial_no, client=wc, _retries=_retries, site=site)
-            if not _sn.get(_f(site, "delisted")):
-                frappe.db.set_value("Serial No", serial_no, _f(site, "channel_delisted"), 1)
             return {"skipped": UNIFORM_ITEM, "serial_no": serial_no, "site": site}
         if lean:
             payload = _pos_owned_payload(payload, serial=True)
@@ -1816,8 +1821,8 @@ def delist_item(
     (a machine take-down through ``distributor.distributor_listing_push``). If
     that raised the sentinel, the same pipeline listing the product again would
     enqueue ``push_item_task`` → ``push_item`` with no ``_relist`` → refused, and
-    the take-down would silently become one-way.  Serials have no equivalent trap: their automated
-    return path (``sync_serial_listing_task``) already passes ``_relist=True``.
+    the take-down would silently become one-way.  Serials have no equivalent trap: a machine's
+    delist of a gun carries its own mark (``{site}_channel_delisted``), which its return undoes.
     """
     wc = _client(client, site)
     woo_id = frappe.db.get_value("Item", item_code, _f(site, "product_id")) or ""
@@ -1852,7 +1857,9 @@ def delist_serial(
     """Set the serial WC product to ``status=draft`` and ``stock_quantity=0``.
 
     Write-back on success:
-        ``{site}_synced_at``, ``{site}_delisted=1``
+        ``{site}_synced_at``, ``{site}_delisted=1``; and ``{site}_channel_delisted=1``
+        when the page was not hidden already — a machine hid it, so the gun's return
+        puts it back (:func:`push_serial`). The form's own button clears that mark.
 
     Raises :class:`ValueError` if the site product_id field is blank.
     """
@@ -1862,11 +1869,15 @@ def delist_serial(
         raise ValueError(
             f"Serial No {serial_no!r} has no {_f(site, 'product_id')} — nothing to delist."
         )
+    hidden = frappe.db.get_value("Serial No", serial_no, _f(site, "delisted"))
     result = _update(wc, woo_id, dict(OFF_SALE_PAYLOAD), retries=_retries)
-    frappe.db.set_value("Serial No", serial_no, {
+    writeback = {
         _f(site, "synced_at"): _now(),
         _f(site, "delisted"): 1,  # sentinel: Pass 3 skips this serial on subsequent reconciles
-    })
+    }
+    if not hidden:
+        writeback[_f(site, "channel_delisted")] = 1
+    frappe.db.set_value("Serial No", serial_no, writeback)
     return result
 
 
@@ -1927,6 +1938,7 @@ def archive_serial_sold(
         _f(site, "synced_at"): _now(),
         _f(site, "sold_archived"): 1,  # sentinel: reconcile's archive arm skips it hereafter
         _f(site, "delisted"): 0,
+        _f(site, "channel_delisted"): 0,
     })
     return result
 
