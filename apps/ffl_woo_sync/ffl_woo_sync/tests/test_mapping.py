@@ -973,6 +973,18 @@ class TestSerialToProductPayload(FrappeTestCase):
         self.assertIn("<br>", desc)                     # newline → HTML line break
         self.assertIn("&amp;", desc)                    # '&' HTML-escaped, not raw
 
+    def test_an_items_html_copied_onto_the_serial_is_sent_as_html(self):
+        """ERPNext copies the Item's description onto every serial it receives."""
+        serial = self._mock_serial(name="SN-HTML", item_code="GLOCK-19",
+                                   sell_price=700.0, woo_reserved=0,
+                                   description="<div><p>Colt Python, <b>1978</b></p></div>")
+        item = self._mock_item(item_code="GLOCK-19", is_used=1,
+                               uniform_sell_price=0, standard_rate=0.0,
+                               description="<p>Colt Python, <b>1978</b></p>")
+        with answer_only("frappe.get_doc", doctype_is("File", "Item", "Serial No"), side_effect=[serial, item]):
+            payload = serial_to_product_payload("SN-HTML")
+        self.assertEqual(payload["description"], "<div><p>Colt Python, <b>1978</b></p></div>")
+
     def test_description_falls_back_to_item_when_serial_blank(self):
         """When the serial has no description, fall back to the item's."""
         serial = self._mock_serial(name="SN-NODESC", item_code="GLOCK-19",

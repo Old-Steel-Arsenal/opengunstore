@@ -909,3 +909,27 @@ class ARealGunsPayload(ModelUnitCase):
 		gun = self.build(self.stock("SAME", item=SINGLE, sell_price=900))
 		self.assertEqual(model["payload"]["ExcludeStates"], "CA,NY")
 		self.assertEqual(gun["payload"]["ExcludeStates"], "CA,NY")
+
+	def body(self, serial: str) -> str:
+		return self.build(serial)["payload"]["Description"]
+
+	def test_the_items_html_copied_onto_a_received_gun_is_not_shown_as_tags(self):
+		"""ERPNext copies the Item's description onto every serial it receives, HTML and
+		all. Nobody typed anything on this gun."""
+		self.item(SINGLE, description='<div class="ql-editor read-mode"><p>Colt Python, <b>1978</b></p></div>')
+		gun = self.stock("COPIED", item=SINGLE, sell_price=900)
+		self.assertIn("<p>", frappe.db.get_value("Serial No", gun, "description"))
+		self.assertIn("<p>Colt Python, <b>1978</b></p>", self.body(gun))
+		self.assertNotIn("&lt;", self.body(gun))
+
+	def test_what_a_clerk_typed_on_the_gun_is_still_text(self):
+		self.item(SINGLE, description="<p>The model.</p>")
+		gun = self.stock("TYPED", item=SINGLE, sell_price=900,
+			description="Bore < bright.\n<matching numbers>")
+		self.assertEqual(self.body(gun), "Bore &lt; bright.<br>\n&lt;matching numbers&gt;")
+
+	def test_a_guns_own_html_is_kept_without_its_scripts(self):
+		gun = self.stock("OWNHTML", item=SINGLE, sell_price=900,
+			description="<p>Import <b>marked</b></p><script>alert(1)</script>")
+		self.assertIn("<p>Import <b>marked</b></p>", self.body(gun))
+		self.assertNotIn("script", self.body(gun))

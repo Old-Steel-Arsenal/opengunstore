@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import random
+import re
 import string
 from contextlib import contextmanager
 
@@ -480,3 +481,24 @@ def html_to_plain_text(html: str | None) -> str:
 		if line or (cleaned and cleaned[-1]):
 			cleaned.append(line)
 	return "\n".join(cleaned).strip()
+
+
+# Known tags only: a clerk's "<not a tag>" or "barrel < 16" is text.
+_MARKUP_RE = re.compile(
+	r"</?(?:p|div|span|br|b|strong|i|em|u|ul|ol|li|h[1-6]|table|tr|td|a|img|hr|blockquote)\b[^>]*>",
+	re.IGNORECASE)
+
+
+def serial_description_html(serial_description: str | None, item_description: str | None) -> str:
+	"""One gun's sales text as HTML: its own, else its Item's (already HTML).
+
+	Text a person typed on the gun is plain, so it is escaped and its lines kept.
+	Text with tags is HTML and passes through sanitized: ERPNext copies the Item's
+	HTML onto every serial it receives.
+	"""
+	text = (serial_description or "").strip()
+	if not text:
+		return item_description or ""
+	if _MARKUP_RE.search(text):
+		return frappe.utils.sanitize_html(text, always_sanitize=True)
+	return "<br>\n".join(frappe.utils.escape_html(line) for line in text.splitlines())

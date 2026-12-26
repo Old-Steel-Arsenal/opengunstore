@@ -60,7 +60,7 @@ from ffl_core.reservations import (
 from ffl_core.setup.preorder import AVAILABLE_FIELD as PREORDER_AVAILABLE_FIELD
 from ffl_core.setup.preorder import ETA_FIELD as PREORDER_ETA_FIELD
 from ffl_core.serials import ledger_serial
-from ffl_core.utils import set_file_privacy
+from ffl_core.utils import serial_description_html, set_file_privacy
 
 # All item_group values that classify an item as ammunition.
 _AMMO_GROUPS: frozenset[str] = frozenset({AMMUNITION, *AMMO_LEAVES})
@@ -2307,16 +2307,8 @@ def serial_to_product_payload(
 
     # Description: per-serial first, fall back to the parent item's.  Mirrors the
     # serial-wins-with-item-fallback rule used above for caliber / manufacturer /
-    # model.  Serial No.description is a plain-text Text field, so render its
-    # newlines → <br> and HTML-escape it for the storefront; the item's
-    # description is already HTML and passes through untouched.
-    serial_desc = (serial.get("description") or "").strip()
-    if serial_desc:
-        description = "<br>\n".join(
-            frappe.utils.escape_html(line) for line in serial_desc.splitlines()
-        )
-    else:
-        description = item.description or ""
+    # model.
+    description = serial_description_html(serial.get("description"), item.description)
 
     # SOLD lifecycle.  Imported lazily: sync imports this module at
     # module scope, so a top-level import back into sync would be circular.

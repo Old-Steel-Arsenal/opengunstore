@@ -30,7 +30,7 @@ import frappe
 from ffl_core.firearm import PISTOL, REVOLVER, current_price, effective_serial_price
 from ffl_core.images import ordered_gallery_paths
 from ffl_core.serials import ledger_serial
-from ffl_core.utils import single_flags
+from ffl_core.utils import serial_description_html, single_flags
 
 SETTINGS_DOCTYPE = "GunBroker Settings"
 
@@ -503,9 +503,8 @@ def gb_description(*, serial_description: str, item_description: str,
 		footer: str = "") -> tuple[str, list[str]]:
 	"""The listing body, plus the store's boilerplate.
 
-	A per-gun description is plain text typed by staff, so its newlines become
-	``<br>`` and its content is HTML-escaped. An Item description is already HTML
-	and passes through. The footer is appended either way.
+	The body is the gun's own text or its Item's
+	(:func:`ffl_core.utils.serial_description_html`). The footer is appended either way.
 
 	Every ``http://`` asset is then dealt with, because GunBroker serves listings
 	over https and a browser silently blocks mixed content — the seller sees a
@@ -523,12 +522,7 @@ def gb_description(*, serial_description: str, item_description: str,
 	    ``(html, warnings)``.
 	"""
 	warnings: list[str] = []
-	text = (serial_description or "").strip()
-	if text:
-		body = "<br>\n".join(frappe.utils.escape_html(line) for line in text.splitlines())
-	else:
-		body = item_description or ""
-
+	body = serial_description_html(serial_description, item_description)
 	if footer:
 		body = f"{body}\n{footer}" if body else footer
 
