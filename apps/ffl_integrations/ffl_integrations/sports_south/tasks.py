@@ -38,6 +38,8 @@ def apply_credit(do_lines: list, credit: dict) -> list:
 		before = int(l.get("invoiced_qty") or 0)
 		after = max(0, before - qty)
 		l["invoiced_qty"] = after
+		# The credited units are neither charged nor coming (accounting.billed, receive_bridge.expected_qty).
+		l["ack_qty"] = min(int(l.get("ack_qty") or 0), after)
 		l["item_status"] = "CANCELLED" if after == 0 else "SHORT"
 		l["line_status"] = "Killed" if after == 0 else l.get("line_status") or "Shipped"
 		changes.append({"sku": l["sku"], "before": before, "after": after,
@@ -120,15 +122,14 @@ def _apply_to_do(do_name: str, credit: dict) -> bool:
 	# lazy: a DO still in POLLABLE_STATES will have these lines re-read from
 	# GetDetail by the next poll; the comment + alert carry the credit. Upgrade
 	# path: feed credited qty into get_order_status so compute_do_updates sees it.
-	rows = [{"sku": l.sku, "invoiced_qty": l.invoiced_qty, "item_status": l.item_status,
-		"line_status": l.line_status} for l in do.lines]
+	fields = ("ack_qty", "invoiced_qty", "item_status", "line_status")
+	rows = [{"sku": l.sku, **{f: l.get(f) for f in fields}} for l in do.lines]
 	changes = apply_credit(rows, credit)
 	by_sku = {r["sku"]: r for r in rows}
 	for l in do.lines:
 		r = by_sku.get(l.sku)
 		if r:
-			l.invoiced_qty, l.item_status, l.line_status = (
-				r["invoiced_qty"], r["item_status"], r["line_status"])
+			l.update({f: r[f] for f in fields})
 	marks.add(mark)
 	do.notes_posted = ",".join(sorted(marks))
 	do.flags.ignore_validate_update_after_submit = True

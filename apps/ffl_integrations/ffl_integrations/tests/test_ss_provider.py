@@ -213,6 +213,14 @@ class TestCredits(unittest.TestCase):
 			(0, "CANCELLED", "Killed"))
 		self.assertEqual(ch[2]["item_status"], "unknown line")
 
+	def test_the_credited_units_are_no_longer_charged(self):
+		from ffl_integrations.distributor.accounting import billed
+
+		rows = [{"sku": "1", "ack_qty": 3, "invoiced_qty": 3, "unit_cost": 5, "line_status": "Shipped"}]
+		self.assertEqual(billed(rows[0])[0], 3)
+		ss_tasks.apply_credit(rows, {"lines": [{"sku": "1", "qty": -1}]})
+		self.assertEqual(billed(rows[0])[0], 2)
+
 	def test_dates_to_poll(self):
 		today = date(2026, 9, 8)
 		self.assertEqual(ss_tasks.dates_to_poll(None, today), ["20260907"])
