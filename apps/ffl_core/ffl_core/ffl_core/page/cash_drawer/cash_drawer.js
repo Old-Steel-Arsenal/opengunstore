@@ -1,4 +1,4 @@
-// Cash Drawer — what the drawer should hold, the four things staff do with it, and the log.
+// Cash Drawer: what the drawer should hold, the four things staff do with it, and the log.
 //
 //   Close the day   count the drawer, one confirmation (a reason only when it is far off)
 //   Deposit         cash taken to the bank
@@ -115,14 +115,11 @@ function cdrwVoucherUrl(doctype, name) {
 // What the Close dialog shows under the counted field.
 function cdrwPreviewHtml(p) {
 	if (!p) return '';
-	const rows = [
-		`<div>The books say the drawer should hold <b>${cdrwMoney(p.expected)}</b>.</div>`,
-		`<div>You counted <b>${cdrwMoney(p.counted)}</b>: <b>${cdrwEsc(cdrwDifferenceText(p.variance))}</b>.</div>`,
-	];
+	const rows = [`<div>The drawer should hold ${cdrwMoney(p.expected)}. <b>${cdrwEsc(cdrwDifferenceText(p.variance))}</b></div>`];
 	if (p.first_count) {
-		rows.push('<div class="text-muted">This is the first count: the books are set to what you counted, your accountant gets a note, and nothing is booked as a loss.</div>');
+		rows.push('<div class="text-muted">This first count sets the books to the cash you counted. Nothing is booked as a loss.</div>');
 	} else if (cdrwNeedsReason(p.variance, p.threshold, p.first_count)) {
-		rows.push(`<div class="text-danger">That is ${cdrwMoney(p.threshold)} or more off: write a short reason below.</div>`);
+		rows.push(`<div class="text-danger">${cdrwMoney(p.threshold)} or more off: write a short reason.</div>`);
 	}
 	return rows.join('');
 }
@@ -152,34 +149,41 @@ class CashDrawerApp {
 		this.$body = $(`
 			<div class="cdrw">
 				<style>
-					.cdrw { max-width: 900px; margin: 0 auto; padding: 4px 0 80px; }
-					.cdrw .card-box { background: var(--card-bg); border: 1px solid var(--border-color);
-						border-radius: 8px; padding: 14px 16px; margin-bottom: 12px; }
-					.cdrw .cdrw-expected { font-size: 34px; font-weight: 700; line-height: 1.1; }
-					.cdrw .cdrw-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
-					.cdrw .cdrw-actions .btn { min-height: 44px; padding: 8px 18px; font-size: 14px; }
+					.cdrw { padding: 4px 16px 64px; }
+					.cdrw .card-box { border: 1px solid var(--border-color); border-radius: var(--border-radius-md); margin-top: 16px; }
+					.cdrw .cdrw-title { font-weight: 600; padding: 12px 16px 4px; }
+					.cdrw .cdrw-note { padding: 12px 16px; color: var(--text-muted); }
+					.cdrw .cdrw-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px 16px; padding: 12px 16px; }
+					.cdrw .cdrw-summary > div { font-variant-numeric: tabular-nums; }
+					.cdrw .cdrw-figure { font-size: 22px; line-height: 1.4; font-weight: 600; color: var(--heading-color); }
+					.cdrw .cdrw-actions, .cdrw .cdrw-log-filters { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+					.cdrw .cdrw-log-filters { align-items: flex-end; }
+					.cdrw .cdrw-log-filters .frappe-control { width: 160px; }
+					.cdrw .cdrw-log-filters .frappe-control, .cdrw .cdrw-log-filters .form-group { margin: 0; }
+					.cdrw table { width: 100%; }
+					.cdrw th, .cdrw td { padding: 8px 16px; vertical-align: top; text-align: left; }
+					.cdrw th { font-weight: 400; color: var(--text-muted); }
+					.cdrw tr + tr, .cdrw tbody tr { border-top: 1px solid var(--border-color); }
+					.cdrw td.num, .cdrw th.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+					.cdrw td.cdrw-when, .cdrw td a { white-space: nowrap; }
+					.cdrw td.cdrw-do { width: 1%; padding: 5px 16px 5px 0; text-align: right; white-space: nowrap; }
 					@media (max-width: 767px) {
-						.cdrw { padding-inline: 15px; }
-						.cdrw .cdrw-actions { display: grid; grid-template-columns: 1fr 1fr; }
+						.cdrw .cdrw-lines thead { display: none; }
+						.cdrw .cdrw-lines tr { display: grid; grid-template: "what amount" "details do" "when do" / 1fr auto; gap: 2px 12px; padding: 8px 16px; }
+						.cdrw .cdrw-lines td { width: auto; padding: 0; }
+						.cdrw .cdrw-lines td:nth-child(1) { grid-area: when; } .cdrw .cdrw-lines td:nth-child(2) { grid-area: what; }
+						.cdrw .cdrw-lines td:nth-child(3) { grid-area: details; } .cdrw .cdrw-lines td:nth-child(4) { grid-area: amount; }
+						.cdrw .cdrw-lines td:nth-child(5) { grid-area: do; }
 					}
-					.cdrw table { width: 100%; border-collapse: collapse; }
-					.cdrw th, .cdrw td { padding: 7px 8px; border-bottom: 1px solid var(--border-color);
-						font-size: 13px; vertical-align: middle; text-align: left; }
-					.cdrw td.num, .cdrw th.num { text-align: right; white-space: nowrap; }
-					.cdrw .in { color: var(--green-600); } .cdrw .out { color: var(--red-600); }
-					.cdrw .undo { cursor: pointer; margin-left: 10px; }
 				</style>
-				<div class="btn-group cdrw-tabs" style="margin-bottom:12px">
-					<button class="btn btn-default btn-sm" data-tab="today">${__('Today')}</button>
-					<button class="btn btn-default btn-sm" data-tab="log">${__('Log')}</button>
-				</div>
+				<div class="cdrw-tabs"></div>
 				<div class="cdrw-today">
-					<div class="cdrw-summary"></div>
+					<div class="card-box cdrw-summary"></div>
 					<div class="cdrw-actions"></div>
 					<div class="cdrw-lines"></div>
 				</div>
 				<div class="cdrw-log" style="display:none">
-					<div class="card-box cdrw-log-filters" style="display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end"></div>
+					<div class="cdrw-log-filters"></div>
 					<div class="cdrw-log-body"></div>
 				</div>
 			</div>`).appendTo(this.page.main);
@@ -188,15 +192,16 @@ class CashDrawerApp {
 		this.$lines = this.$body.find('.cdrw-lines');
 		this.$logBody = this.$body.find('.cdrw-log-body');
 		this.tab = 'today';
-		this.$body.find('.cdrw-tabs .btn').on('click', (e) => this.showTab($(e.currentTarget).data('tab')));
+		const tabs = new frappe.ui.TabButtons({ label: __('Show'), value: this.tab, on_change: (tab) => this.showTab(tab),
+			options: [{ label: __('Today'), value: 'today' }, { label: __('Log'), value: 'log' }] });
+		tabs.pills.forEach((p) => { p.el.dataset.tab = p.option.value; });
+		tabs.$el.appendTo(this.$body.find('.cdrw-tabs'));
 		this.makeLogFilters();
 		this.showTab('today');
 	}
 
 	showTab(tab) {
 		this.tab = tab;
-		this.$body.find('.cdrw-tabs .btn').each((_i, b) => $(b).toggleClass('btn-primary', $(b).data('tab') === tab)
-			.toggleClass('btn-default', $(b).data('tab') !== tab));
 		this.$body.find('.cdrw-today').toggle(tab === 'today');
 		this.$body.find('.cdrw-log').toggle(tab === 'log');
 		return tab === 'log' ? this.loadLog() : this.refresh();
@@ -205,15 +210,14 @@ class CashDrawerApp {
 	makeLogFilters() {
 		const $f = this.$body.find('.cdrw-log-filters');
 		const field = (fieldname, label, value) => {
-			const $w = $('<div style="min-width:160px"></div>').appendTo($f);
-			const c = frappe.ui.form.make_control({ parent: $w, render_input: true,
+			const c = frappe.ui.form.make_control({ parent: $f, render_input: true,
 				df: { fieldtype: 'Date', fieldname, label, change: () => this.loadLog() } });
 			c.set_value(value);
 			return c;
 		};
 		this.logFrom = field('from_date', __('From'), frappe.datetime.add_days(frappe.datetime.get_today(), -6));
 		this.logTo = field('to_date', __('To'), frappe.datetime.get_today());
-		$(`<button class="btn btn-default btn-sm" style="margin-bottom:10px">${__('Export CSV')}</button>`).appendTo($f)
+		$(`<button class="btn btn-default btn-sm">${__('Export CSV')}</button>`).appendTo($f)
 			.on('click', () => this.exportLog());
 	}
 
@@ -223,9 +227,9 @@ class CashDrawerApp {
 		if (!args.from_date || !args.to_date) return Promise.resolve();
 		const seq = (this.logSeq = (this.logSeq || 0) + 1);
 		this.log = null; // nothing to export until THIS range has loaded
-		this.$logBody.html(`<div class="card-box text-muted">${__('Loading…')}</div>`);
+		this.$logBody.html(`<div class="card-box cdrw-note">${__('Loading…')}</div>`);
 		const failed = () => {
-			if (seq === this.logSeq) this.$logBody.html(`<div class="card-box text-muted">${__('The log could not be loaded. Check the dates and try again.')}</div>`);
+			if (seq === this.logSeq) this.$logBody.html(`<div class="card-box cdrw-note">${__('The log could not be loaded. Check the dates and try again.')}</div>`);
 		};
 		return this.call('get_log', args, { error: failed }).then((r) => {
 			if (seq !== this.logSeq) return; // a newer request owns the table
@@ -240,12 +244,12 @@ class CashDrawerApp {
 		const rows = cdrwLogRows(log.lines);
 		const body = rows.map((r) => `
 			<tr>
-				<td style="white-space:nowrap">${cdrwEsc(r.date)} ${cdrwEsc(r.time)}</td>
+				<td class="cdrw-when">${cdrwEsc(frappe.datetime.str_to_user(r.date))} ${cdrwEsc(r.time)}</td>
 				<td>${cdrwEsc(r.label)}</td>
 				<td>${cdrwEsc(r.detail)} <a href="${cdrwVoucherUrl(r.voucherType, r.voucherNo)}" class="text-muted">${cdrwEsc(r.voucherNo)}</a></td>
-				<td class="text-muted">${cdrwEsc(r.by)}</td>
-				<td class="num in">${r.amount > 0 ? cdrwMoney(r.amount) : ''}</td>
-				<td class="num out">${r.amount < 0 ? cdrwMoney(-r.amount) : ''}</td>
+				<td>${cdrwEsc(frappe.user.full_name(r.by))}</td>
+				<td class="num">${r.amount > 0 ? cdrwMoney(r.amount) : ''}</td>
+				<td class="num">${r.amount < 0 ? cdrwMoney(-r.amount) : ''}</td>
 				<td class="num">${cdrwMoney(r.balance)}</td>
 			</tr>`).join('');
 		const empty = rows.length ? '' : `<tr><td colspan="7" class="text-muted">${__('No cash moved in these dates.')}</td></tr>`;
@@ -253,13 +257,11 @@ class CashDrawerApp {
 			<thead><tr><th>${__('When')}</th><th>${__('What')}</th><th>${__('Details')}</th><th>${__('By')}</th>
 				<th class="num">${__('In')}</th><th class="num">${__('Out')}</th><th class="num">${__('Balance')}</th></tr></thead>
 			<tbody>
-				<tr><td colspan="6" class="text-muted">${__('Opening balance (books)')}</td><td class="num">${cdrwMoney(log.opening)}</td></tr>
+				<tr><td colspan="6" class="text-muted">${__('Opening balance')}</td><td class="num">${cdrwMoney(log.opening)}</td></tr>
 				${body}${empty}
-				<tr><td colspan="4"><b>${__('Totals')}</b></td><td class="num in">${cdrwMoney(log.cash_in)}</td>
-					<td class="num out">${cdrwMoney(log.cash_out)}</td><td class="num"><b>${cdrwMoney(log.closing)}</b></td></tr>
-			</tbody></table>
-			<div class="text-muted small" style="margin-top:6px">${__('Count differences and the first count change the balance but are not counted as cash in or out.')}</div>
-			</div>`);
+				<tr><td colspan="4"><b>${__('Totals, without count differences')}</b></td><td class="num">${cdrwMoney(log.cash_in)}</td>
+					<td class="num">${cdrwMoney(log.cash_out)}</td><td class="num"><b>${cdrwMoney(log.closing)}</b></td></tr>
+			</tbody></table></div>`);
 	}
 
 	exportLog() {
@@ -287,25 +289,14 @@ class CashDrawerApp {
 	render() {
 		const d = this.data;
 		const counted = d.closed_today;
+		const cell = (label, value, cls) => `<div><div class="text-muted">${label}</div><div class="${cls || ''}">${value}</div></div>`;
 		const status = counted
-			? `<span class="indicator-pill green">${__('Counted at {0}', [cdrwTime(counted.counted_at)])}: `
-				+ `${cdrwMoney(counted.counted)} · ${counted.is_cutoff ? __('first count, books set to it')
-					: cdrwEsc(cdrwDifferenceText(counted.variance))}</span>`
-			: `<span class="indicator-pill orange">${__('Not counted yet today')}</span>`;
-		const shifts = d.open_shifts
-			? ` <span class="text-muted">${__('{0} register shift(s) still open; closing the day closes them.', [d.open_shifts])}</span>` : '';
-		const pending = d.pending
-			? `<div class="text-muted small">${__('Includes {0} from register sales still being posted.', [cdrwMoney(d.pending)])}</div>` : '';
-		this.$summary.html(`
-			<div class="card-box">
-				<div class="text-muted">${__('The drawer should hold')}</div>
-				<div class="cdrw-expected">${cdrwMoney(d.expected)}</div>
-				${pending}
-				<div class="text-muted small" style="margin-top:6px">
-					${__('Opening {0} · in {1} · out {2} since the last close', [cdrwMoney(d.opening), cdrwMoney(d.cash_in), cdrwMoney(d.cash_out)])}
-				</div>
-				<div style="margin-top:8px">${status}${shifts}</div>
-			</div>`);
+			? cell(__('Counted at {0}', [cdrwTime(counted.counted_at)]), `${cdrwMoney(counted.counted)}, ${
+				counted.is_cutoff ? __('first count') : cdrwEsc(cdrwDifferenceText(counted.variance))}`)
+			: `<div>${frappe.ui.badge.html({ label: __('Not counted today'), theme: 'amber' })}</div>`;
+		this.$summary.html(cell(__('The drawer should hold'), cdrwMoney(d.expected), 'cdrw-figure')
+			+ cell(__('Opening'), cdrwMoney(d.opening)) + cell(__('Cash in'), cdrwMoney(d.cash_in))
+			+ cell(__('Paid out'), cdrwMoney(d.cash_out)) + status);
 		this.renderActions();
 		this.renderLines();
 	}
@@ -320,69 +311,59 @@ class CashDrawerApp {
 		add(__('Deposit to bank'), 'btn-default', () => this.depositDialog());
 		add(__('Add cash from bank'), 'btn-default', () => this.fromBankDialog());
 		add(__('Cash expense'), 'btn-default', () => this.expenseDialog());
-		if (d.can_undo_close) {
-			$(`<a class="undo text-muted" style="align-self:center">${__('Undo the last count')}</a>`)
-				.appendTo(this.$actions).on('click', () => this.undoClose());
-		}
+		if (d.can_undo_close) add(__('Undo the last count'), 'btn-default', () => this.undoClose());
 	}
 
 	renderLines() {
 		const d = this.data;
 		const rows = cdrwRows(d.lines, d.is_manager);
+		const button = (attr, id, label) => `<button class="btn btn-default btn-xs" data-${attr}="${cdrwEsc(id)}">${label}</button> `;
+		const link = (type, no) => `<a href="${cdrwVoucherUrl(type, no)}" class="text-muted">${cdrwEsc(no)}</a>`;
+		// One layout for the three lists: when, what, details, amount, buttons.
+		const line = (when, what, details, amount, buttons) => `<tr><td class="cdrw-when">${when}</td><td>${what}</td><td>${details}</td>
+			<td class="num">${cdrwMoney(amount)}</td><td class="cdrw-do">${buttons || ''}</td></tr>`;
+		const card = (title, head, body) => `<div class="card-box">${title ? `<div class="cdrw-title">${title}</div>` : ''}<table>
+			<thead><tr><th>${head[0]}</th><th>${head[1]}</th><th>${head[2]}</th><th class="num">${__('Amount')}</th><th></th></tr></thead>
+			<tbody>${body}</tbody></table></div>`;
 		let html = '';
 		if (!rows.length && !d.other && !d.older_lines) {
-			html = `<div class="card-box text-muted">${__('No cash has moved since the last close.')}</div>`;
+			html = `<div class="card-box cdrw-note">${__('No cash has moved since the last close.')}</div>`;
 		} else {
-			const body = rows.map((r) => `
-				<tr>
-					<td>${cdrwEsc(r.time)}</td>
-					<td>${cdrwEsc(r.label)}</td>
-					<td>${cdrwEsc(r.detail)} <a href="${cdrwVoucherUrl(r.voucherType, r.voucherNo)}" class="text-muted">${cdrwEsc(r.voucherNo)}</a></td>
-					<td class="num ${r.amount < 0 ? 'out' : 'in'}">${cdrwMoney(r.amount)}${
-	r.undo ? `<a class="undo text-muted" data-entry="${cdrwEsc(r.undo)}">${__('Undo')}</a>` : ''}${
-	r.fix ? `<a class="undo text-muted" data-fix="${cdrwEsc(r.fix)}">${__('Change method')}</a>` : ''}${
-	r.fixReceipt ? `<a class="undo text-muted" data-fix-receipt="${cdrwEsc(r.fixReceipt)}">${__('Change method')}</a>` : ''}</td>
-				</tr>`).join('');
-			const older = d.older_lines ? `<tr><td></td><td colspan="2" class="text-muted">${
-				__('+{0} older lines (before today), net', [d.older_lines])}</td><td class="num">${cdrwMoney(d.older_net)}</td></tr>` : '';
-			const other = d.other ? `<tr><td></td><td colspan="2" class="text-muted">${__('Other changes the list does not show')}</td>
-				<td class="num">${cdrwMoney(d.other)}</td></tr>` : '';
-			html = `<div class="card-box"><table>
-				<thead><tr><th>${__('Time')}</th><th>${__('What')}</th><th>${__('Details')}</th><th class="num">${__('Amount')}</th></tr></thead>
-				<tbody>${older}${body}${other}</tbody></table></div>`;
+			html = card('', [__('Time'), __('What'), __('Details')],
+				(d.older_lines ? line('', ffl.count(d.older_lines, 'line before today', 'lines before today'), '', d.older_net) : '')
+				+ rows.map((r) => line(cdrwEsc(r.time), cdrwEsc(r.label), `${cdrwEsc(r.detail)} ${link(r.voucherType, r.voucherNo)}`, r.amount,
+					(r.fix ? button('fix', r.fix, __('Change method')) : '')
+					+ (r.fixReceipt ? button('fix-receipt', r.fixReceipt, __('Change method')) : '')
+					+ (r.undo ? button('entry', r.undo, __('Undo')) : ''))).join('')
+				+ (d.other ? line('', __('Other changes, not listed'), '', d.other) : ''));
 		}
 		// Corrections to the days before the first count: in the books, never in the drawer, left out of the figure above.
 		if (Math.abs(Number(d.history) || 0) >= 0.005) {
-			html += `<div class="card-box text-muted small">${__('Corrections to days before the first count, not in the drawer: {0}. The next count books them to the first count.',
+			html += `<div class="card-box cdrw-note">${__('Corrections from before the first count, not in the drawer: {0}',
 				[cdrwMoney(d.history)])}</div>`;
 		}
 		// Seller payments that went to a bank account: not in the drawer, listed so they can be undone or their method changed.
 		if ((d.bank_payouts || []).length) {
-			const bank = d.bank_payouts.map((b) => `
-				<tr><td>${cdrwEsc(b.method)}</td><td>${cdrwEsc(b.detail)}</td><td class="num">${cdrwMoney(b.amount)}${
-	!b.can_fix ? '' : b.purchase_receipt
-		? `<a class="undo text-muted" data-fix-receipt="${cdrwEsc(b.purchase_receipt)}">${__('Change method')}</a>`
-		: `<a class="undo text-muted" data-fix="${cdrwEsc(b.acquisition)}">${__('Change method')}</a>`}${
-	b.can_undo ? `<a class="undo text-muted" data-entry="${cdrwEsc(b.entry)}">${__('Undo')}</a>` : ''}</td></tr>`).join('');
-			html += `<div class="card-box"><div class="text-muted small" style="margin-bottom:6px">${__('Seller payments by bank today (not in the drawer)')}</div>
-				<table><tbody>${bank}</tbody></table></div>`;
+			html += card(__('Sellers paid from the bank today'), [__('Paid by'), __('Details'), ''], d.bank_payouts.map((b) => line(cdrwEsc(b.method),
+				cdrwEsc(b.detail), '', b.amount,
+				(!b.can_fix ? '' : b.purchase_receipt ? button('fix-receipt', b.purchase_receipt, __('Change method'))
+					: button('fix', b.acquisition, __('Change method')))
+				+ (b.can_undo ? button('entry', b.entry, __('Undo')) : ''))).join(''));
 		}
 		// Receive Goods purchases from private sellers with no seller payment standing (never recorded, or undone):
 		// a manager records it from here.
 		if ((d.unpaid_goods_receipts || []).length) {
-			const unpaid = d.unpaid_goods_receipts.map((u) => `
-				<tr><td>${cdrwEsc(u.purchase_receipt)}</td><td>${cdrwEsc(u.posting_date)}</td><td>${cdrwEsc(u.customer || '')}${
-	u.method ? ` (${__('was')} ${cdrwEsc(u.method)})` : ''}</td><td class="num">${cdrwMoney(u.amount)}${
-	u.can_fix ? `<a class="undo text-muted" data-fix-receipt="${cdrwEsc(u.purchase_receipt)}">${u.method ? __('Record again') : __('Record payment')}</a>${
-		''}<a class="undo text-muted" data-paid-outside="${cdrwEsc(u.purchase_receipt)}">${__('Paid outside the system')}</a>` : ''}</td></tr>`).join('');
-			html += `<div class="card-box"><div class="text-muted small" style="margin-bottom:6px">${__('Purchases from private sellers with no seller payment recorded')}</div>
-				<table><tbody>${unpaid}</tbody></table></div>`;
+			html += card(__('Private sellers with no payment recorded'), [__('Received'), __('Receipt'), __('Seller')], d.unpaid_goods_receipts.map((u) => line(
+				cdrwEsc(frappe.datetime.str_to_user(u.posting_date)), link('Purchase Receipt', u.purchase_receipt),
+				cdrwEsc(u.customer || '') + (u.method ? `, ${__('{0} payment undone', [cdrwEsc(u.method)])}` : ''), u.amount,
+				u.can_fix ? button('fix-receipt', u.purchase_receipt, u.method ? __('Record again') : __('Record payment'))
+					+ button('paid-outside', u.purchase_receipt, __('Paid outside the system')) : '')).join(''));
 		}
 		this.$lines.html(html);
-		this.$lines.find('a.undo[data-entry]').on('click', (e) => this.undoEntry($(e.currentTarget).data('entry')));
-		this.$lines.find('a.undo[data-fix]').on('click', (e) => this.payoutDialog($(e.currentTarget).data('fix')));
-		this.$lines.find('a.undo[data-fix-receipt]').on('click', (e) => this.goodsPayoutDialog($(e.currentTarget).data('fix-receipt')));
-		this.$lines.find('a.undo[data-paid-outside]').on('click', (e) => this.paidOutsideDialog($(e.currentTarget).data('paid-outside')));
+		this.$lines.find('[data-entry]').on('click', (e) => this.undoEntry($(e.currentTarget).data('entry')));
+		this.$lines.find('[data-fix]').on('click', (e) => this.payoutDialog($(e.currentTarget).data('fix')));
+		this.$lines.find('[data-fix-receipt]').on('click', (e) => this.goodsPayoutDialog($(e.currentTarget).data('fix-receipt')));
+		this.$lines.find('[data-paid-outside]').on('click', (e) => this.paidOutsideDialog($(e.currentTarget).data('paid-outside')));
 	}
 
 	done(message) {
@@ -399,8 +380,7 @@ class CashDrawerApp {
 			title: __('Deposit to the bank'),
 			fields: [
 				{ fieldtype: 'Currency', fieldname: 'amount', label: __('Amount'), reqd: 1 },
-				{ fieldtype: 'Data', fieldname: 'reference', label: __('Deposit slip or reference (optional)') },
-				{ fieldtype: 'HTML', options: `<div class="text-muted small">${__('Goes to {0}.', [cdrwEsc(d.bank_account)])}</div>` },
+				{ fieldtype: 'Data', fieldname: 'reference', label: __('Deposit slip or reference') },
 			],
 			primary_action_label: __('Record deposit'),
 			primary_action: (v) => {
@@ -419,9 +399,7 @@ class CashDrawerApp {
 			title: __('Add cash from the bank'),
 			fields: [
 				{ fieldtype: 'Currency', fieldname: 'amount', label: __('Amount put in the drawer'), reqd: 1 },
-				{ fieldtype: 'Data', fieldname: 'reference', label: __('Withdrawal slip or reference (optional)') },
-				{ fieldtype: 'HTML', options: `<div class="text-muted small">${d.bank_account
-					? __('Taken from {0}.', [cdrwEsc(d.bank_account)]) : __("Taken from the store's bank account.")}</div>` },
+				{ fieldtype: 'Data', fieldname: 'reference', label: __('Withdrawal slip or reference') },
 			],
 			primary_action_label: __('Record'),
 			primary_action: (v) => {
@@ -439,14 +417,14 @@ class CashDrawerApp {
 		const dialog = new frappe.ui.Dialog({
 			title: __('Cash expense'),
 			fields: [
-				{ fieldtype: 'Currency', fieldname: 'amount', label: __('Amount paid (tax included)'), reqd: 1,
-					description: __('Up to {0} each.', [cdrwMoney(d.expense_cap)]) },
+				{ fieldtype: 'Currency', fieldname: 'amount', reqd: 1,
+					label: __('Amount with tax, up to {0}', [cdrwMoney(d.expense_cap)]) },
 				{ fieldtype: 'Column Break' },
 				{ fieldtype: 'Select', fieldname: 'account', label: __('What it was for'), reqd: 1,
 					options: [{ value: '', label: '' }, ...d.expense_accounts.map((a) => ({ value: a.name, label: a.label }))] },
 				{ fieldtype: 'Section Break' },
 				{ fieldtype: 'Small Text', fieldname: 'memo', label: __('What was bought'), reqd: 1 },
-				{ fieldtype: 'Attach', fieldname: 'receipt', label: __('Photo of the receipt (optional)') },
+				{ fieldtype: 'Attach', fieldname: 'receipt', label: __('Photo of the receipt') },
 			],
 			primary_action_label: __('Record expense'),
 			primary_action: (v) => {
@@ -474,6 +452,8 @@ class CashDrawerApp {
 					onchange: () => schedule() },
 				{ fieldtype: 'HTML', fieldname: 'preview' },
 				{ fieldtype: 'Small Text', fieldname: 'reason', label: __('Why is it off?'), hidden: 1 },
+				{ fieldtype: 'HTML', hidden: d.open_shifts ? 0 : 1, options: `<div class="text-muted">${
+					__('This also closes {0}.', [ffl.count(d.open_shifts, 'open register shift', 'open register shifts')])}</div>` },
 			],
 			primary_action_label: __('Close the day'),
 			primary_action: (v) => {
@@ -533,7 +513,7 @@ class CashDrawerApp {
 			title: __('How was the seller paid?'),
 			fields: [
 				{ fieldtype: 'Select', fieldname: 'method', label: __('Paid by'), reqd: 1, options: this.data.payout_methods.join('\n'), default: 'Cash' },
-				{ fieldtype: 'HTML', options: `<div class="text-muted small">${__('Replaces the payment recorded for {0}.', [cdrwEsc(acquisition)])}</div>` },
+				{ fieldtype: 'HTML', options: `<div class="text-muted">${__('Replaces the payment recorded for {0}.', [cdrwEsc(acquisition)])}</div>` },
 			],
 			primary_action_label: __('Record'),
 			primary_action: (v) => {
@@ -549,12 +529,11 @@ class CashDrawerApp {
 	goodsPayoutDialog(receipt) {
 		const methods = this.data.payout_methods;
 		const dialog = new frappe.ui.Dialog({
-			title: __('How was the seller paid?'),
+			title: __('Seller payment for {0}', [receipt]),
 			fields: [
 				{ fieldtype: 'Select', fieldname: 'method', label: __('Paid by'), reqd: 1, options: methods.join('\n'), default: 'Cash' },
 				{ fieldtype: 'Data', fieldname: 'reference', label: __('Check number, Zelle confirmation or ACH reference'),
 					depends_on: "eval:doc.method !== 'Cash'", mandatory_depends_on: "eval:doc.method !== 'Cash'" },
-				{ fieldtype: 'HTML', options: `<div class="text-muted small">${__('The seller payment for {0}.', [cdrwEsc(receipt)])}</div>` },
 			],
 			primary_action_label: __('Record'),
 			primary_action: (v) => {
@@ -580,8 +559,8 @@ class CashDrawerApp {
 		const dialog = new frappe.ui.Dialog({
 			title: __('Paid outside the system'),
 			fields: [
-				{ fieldtype: 'HTML', options: `<div class="text-muted small">${__('Nothing is booked. {0} leaves this list and no seller payment can be recorded for it until the mark is cleared.', [cdrwEsc(receipt)])}</div>` },
-				{ fieldtype: 'Small Text', fieldname: 'note', label: __('How was the seller paid? (journal entry, check number)'), reqd: 1 },
+				{ fieldtype: 'HTML', options: `<p>${__('Nothing is booked, and {0} cannot be paid here after this.', [cdrwEsc(receipt)])}</p>` },
+				{ fieldtype: 'Small Text', fieldname: 'note', label: __('How was the seller paid?'), reqd: 1 },
 			],
 			primary_action_label: __('Mark as paid outside'),
 			primary_action: (v) => {
@@ -594,14 +573,16 @@ class CashDrawerApp {
 	}
 
 	undoEntry(entry) {
-		frappe.confirm(__('Undo this entry? The cash goes back into the drawer total.'), () => {
+		const l = this.data.lines.concat(this.data.bank_payouts || []).find((x) => String(x.entry) === String(entry)) || {};
+		frappe.confirm(__('Undo this entry? {0}, {1}', [cdrwEsc(l.label || __('Seller paid by {0}', [l.method])), cdrwMoney(Math.abs(l.amount))]), () => {
 			this.call('undo_entry', { entry }, { freeze: true }).then((r) => { if (r.message) this.done(__('Entry undone')); });
 		});
 	}
 
 	undoClose() {
 		const last = this.data.last_close;
-		frappe.confirm(__('Undo the last count? The day reads as not counted again; closed register shifts stay closed.'), () => {
+		frappe.confirm(__('Undo the {0} count of {1}? That day has to be counted again. Register shifts stay closed.',
+			[frappe.datetime.str_to_user(last.business_date), cdrwMoney(last.counted)]), () => {
 			this.call('undo_close', { close: last.name }, { freeze: true }).then((r) => { if (r.message) this.done(__('Count undone')); });
 		});
 	}
