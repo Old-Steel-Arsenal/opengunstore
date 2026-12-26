@@ -8,9 +8,9 @@ Every person gets their own login: an email address and a password that a manage
 
 The shared **Administrator** login never receives the bell's notices, which is one more reason to give everyone their own.
 
-On a shared counter screen, **Switch user** in the sidebar's foot lists everyone with a counter role. Pick yourself and type your password, or your counter PIN once you have one (**Set my PIN** in the same dialog).
+On a shared counter screen, **Switch user** in the sidebar's foot lists everyone with a counter role. Pick your name and type your password, or your counter PIN once you have one (**Set my PIN** in the same dialog).
 
-After a few idle minutes the screen shows **Screen locked**. The person signed in picks themselves to carry on, and anyone else signs in as themselves. The wait is **Lock Idle Screen After (minutes)** in [FFL Settings](../admin/ffl-settings.md): 5 by default, 0 for never.
+After a few idle minutes the screen shows **Screen locked**. The person signed in picks their name to carry on, and anyone else signs in with theirs. The wait is **Lock Idle Screen After (minutes)** in [FFL Settings](../admin/ffl-settings.md): 5 by default, 0 for never.
 
 ## The roles at a glance
 
@@ -39,7 +39,7 @@ After a few idle minutes the screen shows **Screen locked**. The person signed i
 | Upload Photos by Serial | Stock User, Stock Manager, Item Manager, System Manager |
 | Inventory Count | Stock User, Stock Manager, System Manager |
 | Storage Locations | Sales User, Sales Manager, Stock User, Stock Manager, System Manager |
-| Distributors, Distributor Orders | Purchase User, Purchase Manager, Stock Manager, System Manager |
+| Distributors, Distributor Orders, Price Hub | Purchase User, Purchase Manager, Stock Manager, System Manager |
 | Payments hub, Extensions | System Manager |
 
 The register (Point of Sale) has its own role list, without Stock Manager or System Manager. Anyone who works the register needs **Sales User** or **Sales Manager** on top of their other roles. A **Sales Manager** also needs **Sales User** to ring sales and take trade-ins; the standard role profiles always pair them.
@@ -49,7 +49,7 @@ The register (Point of Sale) has its own role list, without Stock Manager or Sys
 A login with **Sales User** (or Sales Manager with Sales User) runs the register start to finish without any Accounts role:
 
 - open the shift, sell, take payment, print the receipt, return a sale and close the shift;
-- delete a draft order with **Delete Order**. Deleting a cancelled invoice is for a Sales Manager or System Manager.
+- delete a draft order with **Delete Order**. A draft that still holds a card charge cannot be deleted until a manager gives the money back. Deleting a cancelled invoice is for a Sales Manager or System Manager.
 
 A clerk cannot cancel or amend a completed sale or a closing, delete a posted sale, or record payments or journal lines in the accounts. Undoing a completed sale is a return, not a cancellation.
 
@@ -61,7 +61,7 @@ A clerk cannot cancel or amend a completed sale or a closing, delete a posted sa
 | Pending 4473 Orders | Sales User, Stock User, Stock Manager, Accounts User, System Manager |
 | Pending Transfer Pickups | Sales User, Stock User, Stock Manager, System Manager |
 | Form 4473 Records (**4473 records**) | Sales User, Sales Manager, System Manager |
-| Sales Report | Sales Manager, Accounts Manager, System Manager |
+| Sales Report, Sales Summary, Pre-order Deposits | Sales Manager, Accounts Manager, System Manager |
 | Cash Drawer Weekly | Sales Manager, Accounts User, Accounts Manager, System Manager |
 | Inventory Receipts | Stock Manager, Purchase Manager, Accounts User, Accounts Manager, System Manager |
 | Hand-Asserted 4473 Dispositions | Sales Manager, System Manager |
@@ -93,7 +93,7 @@ These buttons check for **Sales Manager** or **System Manager** when you click t
 - **Manager Override 4473** on a parked firearm order, and **Redo 4473** on an order whose 4473 is complete. See [Form 4473 and NICS](../compliance/4473.md).
 - On the [Cash drawer](../counter/cash-drawer.md) page: **Undo** on a cash entry, **Undo the last count**, **Change method** on a seller payment, and **Record payment** or **Paid outside the system** for a private seller nobody has paid yet. Changing the payment on a gun bought the old way is **System Manager** only.
 - **Merge into…** on a customer. See [Customers](../counter/customers.md).
-- Ringing up accessories that a paid web order is waiting on. A clerk is refused; a manager can ring the sale and the invoice notes it. See [Sell accessories](../counter/sell-accessories.md).
+- Ringing up accessories that a web order or a counter order is waiting on. A clerk is refused; a manager can ring the sale and the invoice notes it. See [Sell accessories](../counter/sell-accessories.md).
 - Approving a lower price or a return, while FFL Settings asks for it. A manager picks themselves in the **Manager approval needed** dialog and types their counter PIN (or password) and a reason. A manager signed in is never asked. See [Sell accessories](../counter/sell-accessories.md#lower-a-price).
 
 Closing an open register shift by hand, outside the register, is **Sales Manager**, **Stock Manager** or **System Manager**. See [A day at the counter](day-at-the-counter.md).

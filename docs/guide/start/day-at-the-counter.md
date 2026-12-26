@@ -6,10 +6,10 @@ For counter staff and shift leads: one working day from opening the register to 
 
 Start on the [Dashboard](dashboard.md). It takes five minutes.
 
-1. **Cash drawer** card: yesterday should read counted. If it still reads **Not counted**, count the drawer now on the [Cash drawer](../counter/cash-drawer.md) page.
+1. **Cash drawer** card: before anyone opens the register there should be no **Open register shifts** line. If there is one, last night's close missed a shift. See [What happens overnight](#what-happens-overnight).
 2. **Open 4473s**: ring the Delayed customers whose Brady date has passed, and clear anything denied. See [Daily checks](../compliance/daily-checks.md).
-3. **Waiting on pickup**: ring whoever's gun has sat longest. See [Customer transfers](../counter/transfers.md).
-4. **A&D**: **Not logged** should read 0. Work anything that needs a person. See [FastBound](../admin/fastbound.md#failed-pushes).
+3. **Transfers waiting on pickup**: ring whoever's gun has sat longest. See [Customer transfers](../counter/transfers.md).
+4. **A&D**: there should be no **Not logged, needs a person** line. Work it if there is one. See [FastBound](../admin/fastbound.md#failed-pushes).
 5. The bell: NICS results, new web and GunBroker orders, distributor shipments, bound-book refusals, and any to-do about a sale that could not post.
 
 ## 2. Open the register
@@ -60,7 +60,7 @@ The count is the only record of the cash in the drawer. Nothing else in the syst
 
 ## What happens overnight
 
-- At 23:00 store time, any shift still open is closed and its sales are posted. This close never counts the cash, so the drawer reads **Not counted** until someone counts it. The next real count covers every day since the last one.
+- At 23:00 store time, any shift still open is closed and its sales are posted. This close never counts the cash, so that day stays uncounted. The next real count covers every day since the last one. Managers see which days were counted on **Cash drawer weekly**, under **All records** on the Dashboard.
 - A shift opened in the last hour before 23:00 is left for the next night.
 - Firearm sales do not wait: a gun leaves stock the moment its sale completes.
 - Every fifteen minutes the system re-posts any sale that missed its close. If one keeps failing, managers get a to-do naming it, and the to-do closes itself once the sale posts.
@@ -74,7 +74,7 @@ Closing a stale shift by hand, outside the register, is for a **Sales Manager**,
 <figcaption>Every shift the register has run, newest first. Yesterday's should all read Closed.</figcaption>
 </figure>
 
-If a shift from yesterday is still Open on the **POS Opening Entry** list (under **All records** on the Dashboard), last night's close missed it. Close the day on the Cash drawer page.
+If a shift from yesterday is still Open on the **POS Opening Entry** list (**POS opening entries** under **All records** on the Dashboard), last night's close missed it. Close the day on the Cash drawer page.
 
 ## Troubleshooting
 
