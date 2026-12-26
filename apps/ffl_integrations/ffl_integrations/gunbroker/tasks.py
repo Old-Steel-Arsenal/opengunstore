@@ -518,8 +518,7 @@ def _run_sweep() -> None:
 		safe_log_error("GunBroker listing sweep failed", frappe.get_traceback())
 		notify_admins(
 			_("GunBroker listing sweep failed"),
-			_("The hourly GunBroker listing reconcile did not complete. Listings "
-			  "were not checked this round; it runs again in an hour. The Error "
+			_("The hourly check of GunBroker listings did not finish. It runs again in an hour. The Error "
 			  "Log has the details."),
 			# The registered TASK-LEVEL key: `gb_sweep_circuit_break`
 			# is the business branch — GunBroker answered badly five times running —
@@ -546,11 +545,9 @@ def _sweep_round() -> None:
 	for row in sweep_candidates():
 		if rnd.errors >= ERROR_CIRCUIT_BREAK:
 			notify_admins(
-				_("GunBroker sweep stopped early"),
-				_("The GunBroker listing sweep gave up after {0} consecutive "
-				  "unreadable answers. Listings were not reconciled this round; it "
-				  "runs again in an hour."
-				  ).format(ERROR_CIRCUIT_BREAK),
+				_("GunBroker listing check stopped early"),
+				_("GunBroker gave {0} unreadable answers in a row, so its listings were not checked. The "
+				  "check runs again in an hour.").format(ERROR_CIRCUIT_BREAK),
 				dedup_key="gb_sweep_circuit_break", window_minutes=60)
 			return
 		try:
@@ -760,7 +757,7 @@ def _retry_item_end(rnd: _Round, item_code: str, sku: str, item_id: str,
 			return
 	item_listings.end_item_listing(
 		item_code, client=rnd.client, delisted=keep_down,
-		reason=_("swept: the end was never confirmed"))
+		reason=_("the end was never confirmed"))
 
 
 def _check_model_drift(rnd: _Round, item_code: str, sku: str, live_id: str,
@@ -942,8 +939,7 @@ def _recheck_item_after_end(rnd: _Round, item_code: str, sku: str,
 	# person took down must stay down.
 	item_listings.end_item_listing(
 		item_code, client=rnd.client, delisted=bool(row.get("gb_delisted")),
-		reason=_("swept: a GunBroker listing appeared under this SKU after the "
-			"last one was ended"))
+		reason=_("a GunBroker listing appeared under this SKU after the last one was ended"))
 
 
 def _remote_quantity(rnd: _Round, sku: str, item_id: str) -> int | None:
@@ -984,11 +980,9 @@ def _resolve_stale_item_push(rnd: _Round, item_code: str, sku: str) -> None:
 		return
 	if state == "unknown":
 		notify_admins(
-			_("GunBroker listing scan unusable"),
-			_("The GunBroker scan for item {0} came back with rows carrying "
-			  "neither a SKU nor an item number, so it cannot say whether the "
-			  "listing exists. Nothing was changed."
-			  ).format(item_code),
+			_("GunBroker listings could not be checked"),
+			_("GunBroker's answer had no SKUs or item numbers, so the POS cannot tell whether item {0} is "
+			  "listed. Nothing was changed.").format(item_code),
 			dedup_key=f"gb_scan_unusable_{item_code}", window_minutes=1440)
 		return
 	# A miss, from a scan that could answer: nothing was created. Clearing the
@@ -1127,11 +1121,9 @@ def _resolve_stale_push(rnd: _Round, serial_no: str, sku: str) -> None:
 		return
 	if state == "unknown":
 		notify_admins(
-			_("GunBroker listing scan unusable"),
-			_("The GunBroker scan for serial {0} came back with rows carrying "
-			  "neither a SKU nor an item number, so it cannot say whether the "
-			  "listing exists. Nothing was changed."
-			  ).format(serial_no),
+			_("GunBroker listings could not be checked"),
+			_("GunBroker's answer had no SKUs or item numbers, so the POS cannot tell whether serial {0} is "
+			  "listed. Nothing was changed.").format(serial_no),
 			dedup_key=f"gb_scan_unusable_{serial_no}", window_minutes=1440)
 		return
 	if found.get("sold"):
@@ -1262,8 +1254,8 @@ def _handle_gone(rnd: _Round, serial_no: str, sku: str, item_id: str,
 	_age_out(serial_no, item_id, row,
 		min_hours=GONE_MIN_HOURS,
 		alert_key=f"gb_ended_externally_{serial_no}",
-		why=_("GunBroker has stopped serving item {0} and the SKU is in neither "
-			"the selling nor the sold list.").format(item_id))
+		why=_("GunBroker no longer shows item {0}, and its SKU is in neither the selling nor the sold list.").format(
+			item_id))
 
 
 # ---------------------------------------------------------------------------
@@ -1355,8 +1347,8 @@ def _handle_ok(rnd: _Round, serial_no: str, sku: str, item_id: str, row: dict,
 	_age_out(serial_no, item_id, row,
 		min_hours=ENDED_MIN_HOURS,
 		alert_key=f"gb_ended_externally_{serial_no}",
-		why=_("GunBroker shows item {0} as no longer active, with no sale and no "
-			"relisted listing under the same SKU.").format(item_id))
+		why=_("GunBroker shows item {0} as no longer active, with no sale and no new listing under the same "
+			"SKU.").format(item_id))
 
 
 def _handle_sold(serial_no: str, item_id: str, row: dict) -> None:
@@ -1660,11 +1652,9 @@ def _adopt_live_listing(rnd: _Round, serial_no: str, sku: str,
 
 def _alert_unusable_scan(serial_no: str) -> None:
 	notify_admins(
-		_("GunBroker listing scan unusable"),
-		_("A GunBroker scan came back with rows carrying neither a SKU nor an "
-		  "item number, so nothing could be concluded about serial {0}. No fields "
-		  "were changed."
-		  ).format(serial_no),
+		_("GunBroker listings could not be checked"),
+		_("GunBroker's answer had no SKUs or item numbers, so the POS cannot tell whether serial {0} is "
+		  "listed. Nothing was changed.").format(serial_no),
 		dedup_key=f"gb_scan_unusable_{serial_no}", window_minutes=1440)
 
 
@@ -1700,10 +1690,8 @@ def _age_out(serial_no: str, item_id: str, row: dict, *, min_hours: int,
 	if alert_key:
 		notify_admins(
 			_("GunBroker listing for {0} has ended").format(serial_no),
-			_("{0} POS has marked it ENDED and will NOT relist it automatically — "
-			  "somebody has to press Send to GunBroker if it should go back up. "
-			  "Check GunBroker to see what happened."
-			  ).format(why),
+			_("{0} The POS will not relist it. Check GunBroker to see what happened, then click Send to "
+			  "GunBroker if it should go back up.").format(why),
 			dedup_key=alert_key, window_minutes=1440)
 
 
@@ -1766,11 +1754,9 @@ def _mark_sold_unknown(serial_no: str, item_id: str, *, reason: str) -> None:
 	_enqueue_order_sync()
 	notify_admins(
 		_("Serial {0} may have sold on GunBroker").format(serial_no),
-		_("{0} POS has taken it off the shelf and off the other storefronts, and "
-		  "the counter will refuse to sell it. Check GunBroker: if there is an "
-		  "order it will be picked up by the next poll; if there is not, clear the "
-		  "flag on the Serial No."
-		  ).format(reason.capitalize() + "."),
+		_("{0} The POS took it off the shelf and off the other stores, and the counter will not sell it. "
+		  "Check GunBroker. An order there comes in by itself. If there is none, clear the flag on the "
+		  "Serial No.").format(reason.capitalize() + "."),
 		dedup_key=f"gb_sold_unmatched_{serial_no}", window_minutes=1440)
 
 
@@ -1792,9 +1778,8 @@ def _alert_duplicate(doctype: str, name: str, ids: list) -> None:
 	subject = f"{doctype} {name}"
 	notify_admins(
 		_("Duplicate GunBroker listings for {0}").format(name),
-		_("GunBroker has more than one live listing for {0} (items {1}). "
-		  "End the extra one there; POS will not choose between them."
-		  ).format(subject, joined),
+		_("GunBroker has more than one live listing for {0} (items {1}). End the extra one there.").format(
+		  subject, joined),
 		# Shared with the button's own duplicate guard: one situation, one key.
 		dedup_key=listings.dup_listing_key(doctype, name), window_minutes=1440)
 

@@ -482,11 +482,9 @@ def _mark_pending(order, detail: str, warnings: list[str] | None = None) -> None
 	notify_admins(
 		_("GunBroker order {0}: the buyer has no tracking number").format(
 			order.gb_order_id),
-		_("{0} ({1}) shipped, but GunBroker did not take the tracking number: "
-			"{2}\n\nPOS keeps retrying every ten minutes. If it does not clear, "
-			"enter the number on the GunBroker order by hand — the buyer is "
-			"waiting on it."
-		).format(order.name, order.gb_order_id, detail),
+		_("{0} ({1}) shipped, but GunBroker did not take the tracking number: {2}\n\nThe POS tries again "
+			"every ten minutes. If this does not clear, enter the number on the GunBroker order by hand.").format(
+			order.name, order.gb_order_id, detail),
 		dedup_key=f"gb_ship_writeback_{order.gb_order_id}", window_minutes=1440)
 
 

@@ -349,8 +349,7 @@ class GunBrokerConfig(RedactedRepr):
 
 		if not gunbroker_enabled():
 			raise GunBrokerConfigError(
-				"GunBroker integration is switched off (GunBroker Settings → Enable "
-				"GunBroker Integration).")
+				"GunBroker is switched off (GunBroker Settings → Enable GunBroker Integration).")
 
 		settings = frappe.get_single(SETTINGS_DOCTYPE)
 		sandbox = sandbox_mode()
@@ -358,9 +357,8 @@ class GunBrokerConfig(RedactedRepr):
 		key = dev_key(sandbox)
 		if not key:
 			raise GunBrokerConfigError(
-				f"The {'sandbox' if sandbox else 'production'} GunBroker DevKey is not "
-				f"configured (site config `{DEV_KEY_CONF[sandbox]}`). It is not "
-				f"substituted with the other environment's key.")
+				f"The {'sandbox' if sandbox else 'production'} GunBroker DevKey is not set (site config "
+				f"`{DEV_KEY_CONF[sandbox]}`).")
 
 		username = (settings.username or "").strip()
 		password = settings.get_password("password", raise_exception=False) or ""
@@ -951,8 +949,8 @@ class GunBrokerClient:
 		unknown = [k for k in flags if k not in self._SETTABLE_FLAGS]
 		if unknown:
 			raise GunBrokerError(
-				f"refusing to send GunBroker order flag(s) {', '.join(sorted(unknown))}: "
-				f"only {', '.join(self._SETTABLE_FLAGS)} may be set from POS",
+				f"refusing to send GunBroker order flags {', '.join(sorted(unknown))}: only "
+				f"{', '.join(self._SETTABLE_FLAGS)} may be set from the POS",
 				terminal=True)
 		body = {key: bool(value) for key, value in flags.items()}
 		if not body:

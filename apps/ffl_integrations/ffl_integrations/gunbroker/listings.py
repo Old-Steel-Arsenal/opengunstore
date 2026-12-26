@@ -293,7 +293,7 @@ def check_push_guards(serial_no: str, *, relist: bool = False,
 	gap = _config_gap(settings)
 	if gap:
 		return skip(NOT_CONFIGURED, _(
-			"GunBroker is not configured yet — missing: {0}.").format(gap))
+			"GunBroker is not set up yet. Missing: {0}.").format(gap))
 
 	ctx = context or mapping.listing_context(serial_no)
 	serial, item = ctx["serial"], ctx["item"]
@@ -303,17 +303,16 @@ def check_push_guards(serial_no: str, *, relist: bool = False,
 	# 3. Not in stock.
 	if (serial.get("status") or "") != "Active":
 		return skip(NOT_ACTIVE, _(
-			"Serial {0} is {1}, not Active — only a gun on the shelf can be listed."
-		).format(serial_no, serial.get("status") or _("unknown")))
+			"Serial {0} is {1}, not Active. Only a gun on the shelf can be listed.").format(
+			serial_no, serial.get("status") or _("unknown")))
 
 	# 4. Not ours to sell. Checked early and unconditionally: a customer's
 	#    transfer gun is excluded by a different KIND of reason than the rest,
 	#    and no operator override can make it the store's property.
 	if is_custody_serial(serial_no):
 		return skip(TRANSFER_CUSTODY, _(
-			"Serial {0} is a customer's firearm held for an FFL transfer, not store "
-			"inventory. It cannot be listed for sale."
-		).format(serial_no))
+			"Serial {0} is a customer's gun held for a transfer, so it cannot be listed for sale.").format(
+			serial_no))
 
 	firearm_type = str(mapping.serial_attr(serial, item, "firearm_type") or "").strip()
 
@@ -334,10 +333,8 @@ def check_push_guards(serial_no: str, *, relist: bool = False,
 			["is_consignment", "consignor"], as_dict=True) or {}
 		if consigned.get("is_consignment") and not consigned.get("consignor"):
 			return skip(CONSIGNOR_MISSING, _(
-				"Serial {0} came in on consignment but has no consignor recorded, so "
-				"a GunBroker sale would owe nobody. Set the Consignor on the Serial "
-				"No first."
-			).format(serial_no))
+				"Serial {0} came in on consignment but has no consignor. Set the Consignor on the Serial No "
+				"first.").format(serial_no))
 
 	# 6. Uniform-priced model: sold as one shared product, not per gun. Lists as a
 	#    MODEL from the Item form instead. `relist` does not lift this, unlike the
@@ -346,9 +343,8 @@ def check_push_guards(serial_no: str, *, relist: bool = False,
 	#    that gun is already part of.
 	if item.get("is_firearm") and item.get("uniform_sell_price"):
 		return skip(UNIFORM_ITEM, _(
-			"{0} is priced per model, not per gun, so it is not listed by serial "
-			"number. List the model from its Item form."
-		).format(serial.get("item_code")))
+			"{0} is priced per model, so it is not listed by serial number. List the model from its Item "
+			"form.").format(serial.get("item_code")))
 
 	state = serial_state(serial_no)
 
@@ -356,8 +352,8 @@ def check_push_guards(serial_no: str, *, relist: bool = False,
 	#    a person does, by pressing the button again.
 	if state.get("gb_delisted") and not relist:
 		return skip(DELISTED, _(
-			"This listing was ended by hand. Press Send to GunBroker again to list it "
-			"afresh — GunBroker will issue a new item number."))
+			"This listing was ended by hand. Press Send to GunBroker again to list it. It gets a new item "
+			"number."))
 
 	# 8. No price. A listing at $0 is a real offer at $0. An auction is priced
 	#    by its starting bid, which 8a checks with the rest of its terms.
@@ -365,9 +361,7 @@ def check_push_guards(serial_no: str, *, relist: bool = False,
 	if listing_type == mapping.LISTING_FIXED and mapping.fixed_listing_price(
 			serial, effective_serial_price(serial_no)) <= 0:
 		return skip(UNPRICED, _(
-			"Serial {0} has no sell price — GunBroker would list it at $0. Price it "
-			"first, then send it again."
-		).format(serial_no))
+			"Serial {0} has no sell price. Price it first, then send it again.").format(serial_no))
 
 	# 8a. Auction terms GunBroker would refuse, or that were never set. The
 	#     dialog checks these as they are typed; this is the copy the push
@@ -394,11 +388,9 @@ def check_push_guards(serial_no: str, *, relist: bool = False,
 	if category_id <= 0:
 		if is_antique:
 			return skip(NO_CATEGORY, _(
-				"No GunBroker antique category is configured for firearm type {0!r}. "
-				"An antique never takes the modern category: set a GunBroker Category "
-				"ID on the Item, or add a row flagged Antique to the category map in "
-				"GunBroker Settings."
-			).format(firearm_type or _("(blank)")))
+				"No GunBroker antique category is configured for firearm type {0!r}. Set a GunBroker "
+				"Category ID on the Item, or add a row flagged Antique to the category map in GunBroker "
+				"Settings.").format(firearm_type or _("(blank)")))
 		return skip(NO_CATEGORY, _(
 			"No GunBroker category is configured for firearm type {0!r}. Set a "
 			"GunBroker Category ID on the Item, or add a row to the category map in "
@@ -446,8 +438,8 @@ def _shelf_message(serial_no: str, shelf: dict) -> str:
 	reason = shelf.get("reason")
 	detail = shelf.get("detail") or {}
 	if reason == "channel_reserved":
-		return _("Serial {0} is reserved by {1} order {2} — release it there first."
-			).format(serial_no, detail.get("channel") or "?", detail.get("ref") or "?")
+		return _("Serial {0} is reserved by {1} order {2}: release it there first.").format(
+			serial_no, detail.get("channel") or "?", detail.get("ref") or "?")
 	if reason == "counter_hold":
 		return _("Serial {0} is on an open counter order ({1})."
 			).format(serial_no, detail.get("ref") or "?")
@@ -982,9 +974,8 @@ def push_serial(serial_no: str, *, relist: bool = False,
 	#     showed the same SKU.
 	if state.get("gb_sold_unknown"):
 		return skip(SOLD_UNKNOWN, _(
-			"GunBroker cannot find this listing but shows the same SKU as sold — it "
-			"may already have been bought. Check on GunBroker, and if it was not "
-			"sold, use Clear \"Sold Unknown\" first."))
+			"GunBroker cannot find this listing but shows the same SKU as sold. Check GunBroker. If the gun "
+			"was not sold, use Clear \"Sold Unknown\" first."))
 
 	# --- transaction 0: everything that can fail BEFORE anything leaves this
 	#     machine. Bad credentials, an unbuildable client and unreadable photos
@@ -1112,20 +1103,17 @@ def _resolve_pending_push(serial_no: str, state: dict, *,
 
 	if found["state"] == "unknown":
 		message = _(
-			"GunBroker's listing scan came back without SKUs, so it cannot say "
-			"whether serial {0} is listed. Nothing was changed."
-		).format(serial_no)
+			"GunBroker's answer had no SKUs, so the POS cannot tell whether serial {0} is listed. Nothing "
+			"was changed.").format(serial_no)
 		_log_sync_error(serial_no, "listing scan returned no comparable keys")
 		notify_admins(
-			_("GunBroker listing scan unusable"), message,
+			_("GunBroker listings could not be checked"), message,
 			dedup_key=f"gb_scan_unusable_{serial_no}", window_minutes=1440)
 		return skip(PUSH_IN_FLIGHT, message)
 
 	return skip(PUSH_IN_FLIGHT, _(
-		"The result of the last listing attempt for serial {0} has not been "
-		"confirmed yet. The system re-checks within the hour; if it turns out "
-		"nothing was listed, send it again after that."
-	).format(serial_no))
+		"The last listing attempt for serial {0} has not been confirmed yet. The POS checks again within "
+		"the hour. If nothing was listed, send it again then.").format(serial_no))
 
 
 def _post_listing(serial_no: str, payload: dict, pictures: list, *,
@@ -1190,10 +1178,8 @@ def post_listing(doctype: str, name: str, payload: dict, pictures: list, *,
 		# Anything else: we do NOT know whether a listing was created.
 		log_error(str(exc))
 		return skip(PUSH_FAILED, _(
-			"GunBroker did not confirm the listing for {0}. It may or may not "
-			"have been created — the system will check and, if nothing was listed, "
-			"you can send it again."
-		).format(subject))
+			"GunBroker did not confirm the listing for {0}, so it may or may not exist. The POS will check. "
+			"If nothing was listed, you can send it again.").format(subject))
 	except Exception as exc:  # noqa: BLE001 — see the docstring: never re-raise
 		safe_log_error("GunBroker listing push failed", frappe.get_traceback())
 		log_error(str(exc))
@@ -1207,9 +1193,8 @@ def post_listing(doctype: str, name: str, payload: dict, pictures: list, *,
 		# certainly created the listing. Keep the flag; the scan will find it.
 		log_error(f"no itemID in response: {str(body)[:900]}")
 		return skip(PUSH_FAILED, _(
-			"GunBroker accepted the listing for {0} but did not return an item "
-			"number. The system will find it and link it up shortly."
-		).format(subject))
+			"GunBroker accepted the listing for {0} but did not return an item number. The POS will find it "
+			"and link it shortly.").format(subject))
 
 	updates: dict[str, Any] = {
 		"gb_item_id": item_id,
@@ -1315,7 +1300,7 @@ def replace_pictures(doctype: str, name: str, *, client: GunBrokerClient | None 
 		return skip(UNLISTED, _("{0} is not listed on GunBroker.").format(name))
 	if row.get("gb_bid_count") or row.get("gb_bid_locked"):
 		return skip(AUCTION_HAS_BIDS, _(
-			"{0} is an auction with bids; its photos are left as the bidders saw them.").format(name))
+			"{0} is an auction with bids, so its photos cannot be changed.").format(name))
 	built = mapping.picture_parts(name) if is_serial else mapping.item_picture_parts(name)
 	if not built["parts"]:
 		return skip(NO_IMAGES, _("{0} has no photos to send.").format(name))
@@ -1424,10 +1409,9 @@ def update_price_for(doctype: str, name: str, *, subject: str, read_locked,
 	if str(current.get("gb_item_id") or "") != item_id:
 		commit()
 		message = _(
-			"The GunBroker listing for {0} changed while the price was "
-			"being sent (was {1}, now {2}). The new price will be sent again on "
-			"the next sweep."
-		).format(subject, item_id, current.get("gb_item_id") or _("none"))
+			"The GunBroker listing for {0} changed while the price was being sent (was {1}, now {2}). The "
+			"new price will be sent again within the hour.").format(
+			subject, item_id, current.get("gb_item_id") or _("none"))
 		log_error(message)
 		return skip(REPRICE_UNCONFIRMED, message, verified=False)
 
@@ -1460,10 +1444,9 @@ def end_listing(serial_no: str, *, reason: str | None = None,
 	row = serial_state(serial_no)
 	if row.get("gb_bid_locked"):
 		message = _(
-			"Serial {0} is an auction with bids on GunBroker (item {1}). POS will "
-			"not end it: cancelling bids or selling to the high bidder early is a "
-			"decision to make on GunBroker itself."
-		).format(serial_no, row.get("gb_item_id") or "?")
+			"Serial {0} is an auction with bids on GunBroker (item {1}), so the POS will not end it. Cancel "
+			"the bids or sell to the high bidder on GunBroker itself.").format(
+			serial_no, row.get("gb_item_id") or "?")
 		_log_sync_error(serial_no, message)
 		return skip(AUCTION_HAS_BIDS, message)
 	result = end_listing_for(
@@ -1552,17 +1535,17 @@ def end_listing_for(doctype: str, name: str, row: dict, *, reason: str | None,
 				# than discovering it later on the Settings form.
 				return _mark_end_pending(doctype, name, target, subject=subject,
 					reason=reason, strategy="manual_only", downgraded=True,
-					why=_("GunBroker refused the end-listing call (not authorised)"))
+					why=_("GunBroker refused to end it (not authorized)"))
 			log_error(str(exc))
 			return _mark_end_pending(doctype, name, target, subject=subject,
 				reason=reason,
-				why=_("GunBroker did not confirm the end-listing call"))
+				why=_("GunBroker did not confirm that it ended"))
 		except Exception as exc:  # noqa: BLE001
 			safe_log_error("GunBroker end listing failed", frappe.get_traceback())
 			log_error(str(exc))
 			return _mark_end_pending(doctype, name, target, subject=subject,
 				reason=reason,
-				why=_("the end-listing call could not be completed"))
+				why=_("the request could not be completed"))
 
 		try:
 			remote = client.get_item(target)
@@ -1575,7 +1558,7 @@ def end_listing_for(doctype: str, name: str, row: dict, *, reason: str | None,
 			log_error(str(exc))
 			return _mark_end_pending(doctype, name, target, subject=subject,
 				reason=reason,
-				why=_("the listing could not be re-read to confirm it ended"))
+				why=_("the listing could not be read again to confirm it ended"))
 
 		if get_field(remote, "isActive", "IsActive") is not False:
 			return _mark_end_pending(doctype, name, target, subject=subject,
@@ -1634,12 +1617,10 @@ def _downgrade_end_strategy(subject: str, item_id: str) -> None:
 	"""Put the setting back to Manual Only after a 403, and say so once."""
 	frappe.db.set_single_value(SETTINGS_DOCTYPE, "end_strategy", "Manual Only")
 	notify_admins(
-		_("GunBroker end-listing is no longer authorised"),
-		_("GunBroker refused DELETE /Items for item {0} ({1}) with 403. The "
-		  "End Listing Strategy has been set back to Manual Only, so listings must "
-		  "now be ended by hand on GunBroker until the authorisation is restored — "
-		  "until each one is, it can still be bought."
-		  ).format(item_id, subject),
+		_("GunBroker no longer lets the POS end listings"),
+		_("GunBroker refused to end item {0} ({1}), so End Listing Strategy is now Manual Only. End "
+		  "listings by hand on GunBroker until GunBroker allows it again. Until a listing is ended, it can "
+		  "still be bought.").format(item_id, subject),
 		dedup_key="gb_delete_unauthorized", window_minutes=1440)
 
 
@@ -1806,14 +1787,9 @@ def explain_unapproved(message: str, user_agent: str = "") -> str:
 	if UNAPPROVED_CALLER not in message:
 		return message
 	hint = _(
-		"GunBroker refused the caller, not the request. Production insists that "
-		"the User-Agent header carry the application name this DevKey was "
-		"registered under — verbatim, case-sensitive — and answers everything "
-		"else, the login included, with exactly this message; it says nothing "
-		"about the key. The header is built in GunBroker's Software/Seller/"
-		"Version/Application format and its Seller segment (site config "
-		"gunbroker_seller_name) has to change with the DevKey. The sandbox does not "
-		"check it, so a configuration that worked there proves nothing here.")
+		"GunBroker refused the application name, not the key. In production the User-Agent header must "
+		"carry the exact name this DevKey is registered under (site config gunbroker_seller_name). The "
+		"sandbox does not check it.")
 	if user_agent:
 		hint += "\n" + _("This store sent: {0}").format(user_agent)
 	return "{0}\n\n{1}".format(message, hint)
@@ -1850,12 +1826,12 @@ def test_connection() -> dict:
 	# reading the warnings.
 	if card_on and not gateway:
 		result["warnings"].append(_(
-			"Card checkout is switched on here, but the GunBroker account has no "
-			"payment gateway connected — buyers still cannot pay by card."))
+			"Card checkout is switched on here, but the GunBroker account has no payment gateway connected, "
+			"so buyers cannot pay by card."))
 	elif gateway and not card_on:
 		result["warnings"].append(_(
-			"The GunBroker account has a payment gateway connected, but this store "
-			"is set to take cheques and money orders only."))
+			"The GunBroker account has a payment gateway connected, but this store is set to take checks "
+			"and money orders only."))
 
 	result["ok"] = True
 	return result

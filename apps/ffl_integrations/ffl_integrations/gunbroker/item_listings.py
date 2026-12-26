@@ -241,7 +241,7 @@ def check_item_push_guards(item_code: str, *, relist: bool = False,
 	gap = listings._config_gap(settings)
 	if gap:
 		return skip(listings.NOT_CONFIGURED, _(
-			"GunBroker is not configured yet — missing: {0}.").format(gap))
+			"GunBroker is not set up yet. Missing: {0}.").format(gap))
 
 	row = state if state is not None else item_state(item_code)
 	if not row:
@@ -258,9 +258,7 @@ def check_item_push_guards(item_code: str, *, relist: bool = False,
 			return check_model_push_guards(
 				item_code, relist=relist, settings=settings, state=row, context=context)
 		return skip(IS_FIREARM, _(
-			"{0} is a firearm priced gun by gun. Guns are listed one at a time from "
-			"the Serial No form; only a model priced as one product lists by model."
-		).format(item_code))
+			"{0} is a firearm priced gun by gun. List each gun from its Serial No form.").format(item_code))
 
 	if row.get("disabled"):
 		return skip(NOT_SELLABLE, _("{0} is disabled.").format(item_code))
@@ -301,9 +299,7 @@ def check_item_push_guards(item_code: str, *, relist: bool = False,
 
 	if sellable_qty(item_code) <= 0:
 		return skip(NOT_SELLABLE, _(
-			"{0} has nothing in stock. GunBroker rejects a listing of zero, so "
-			"there is nothing to send until some arrives."
-		).format(item_code))
+			"{0} has nothing in stock, so there is nothing to list.").format(item_code))
 
 	ctx = context or mapping.item_listing_context(item_code)
 	if mapping.listing_ship_cost(
@@ -330,9 +326,7 @@ def check_item_push_guards(item_code: str, *, relist: bool = False,
 
 	if not mapping.item_candidate_image_paths(item_code, settings=settings, context=ctx):
 		return skip(NO_IMAGES, _(
-			"{0} has no usable photo. GunBroker will take the listing without one, "
-			"but nobody buys from an empty picture box."
-		).format(item_code))
+			"{0} has no usable photo. Add one before you list it.").format(item_code))
 
 	return None
 
@@ -369,7 +363,7 @@ def check_model_push_guards(item_code: str, *, relist: bool = False, settings=No
 	gap = listings._config_gap(settings)
 	if gap:
 		return skip(listings.NOT_CONFIGURED, _(
-			"GunBroker is not configured yet — missing: {0}.").format(gap))
+			"GunBroker is not set up yet. Missing: {0}.").format(gap))
 
 	row = state if state is not None else item_state(item_code)
 	if not row:
@@ -391,10 +385,7 @@ def check_model_push_guards(item_code: str, *, relist: bool = False, settings=No
 	#    that is not the supply behind it.
 	if _dropship_priced(item_code):
 		return skip(DROPSHIP_PRICED, _(
-			"{0} is priced by the drop-ship markup rules, so it cannot be listed as a "
-			"model — GunBroker would show a price and a quantity that are not the "
-			"drop-ship offer's."
-		).format(item_code))
+			"{0} is priced by the drop-ship markup rules, so it cannot be listed as a model.").format(item_code))
 
 	# 3. Somebody ended this listing by hand. A machine never puts it back.
 	if row.get("gb_delisted") and not relist:
@@ -421,10 +412,8 @@ def check_model_push_guards(item_code: str, *, relist: bool = False, settings=No
 	live = _live_serial_listing(item_code)
 	if live:
 		return skip(PER_SERIAL_LIVE, _(
-			"Serial {0} of {1} is already listed (or being listed or ended) on GunBroker "
-			"on its own. End that listing first — one gun cannot be sold by serial and "
-			"by model at once."
-		).format(live, item_code))
+			"Serial {0} of {1} is already listed on GunBroker on its own (or is being listed or ended). End "
+			"that listing first.").format(live, item_code))
 
 	ctx = context or mapping.item_listing_context(item_code)
 	item = ctx["item"]
@@ -443,9 +432,8 @@ def check_model_push_guards(item_code: str, *, relist: bool = False, settings=No
 		).format(item_code))
 	if sellable <= 0:
 		return skip(NOT_SELLABLE, _(
-			"{0} has no gun free to sell — in stock, not held and not already sold "
-			"on a channel. GunBroker rejects a listing of zero."
-		).format(item_code))
+			"{0} has no gun free to sell. Every one is out of stock, held or already sold on a channel.").format(
+			item_code))
 
 	if mapping.model_ship_cost(item, settings) <= 0:
 		return skip(NO_SHIP_COST, _(
@@ -462,10 +450,8 @@ def check_model_push_guards(item_code: str, *, relist: bool = False, settings=No
 		).format(str(item.get("firearm_type") or "") or _("(blank)")))
 	if mapping.model_category_ambiguous(item, settings):
 		return skip(CATEGORY_AMBIGUOUS, _(
-			"{0} is a type the category map files by the gun's age (Curios & Relics), "
-			"and the Item has no year made. Fill in the year, or set a GunBroker "
-			"Category ID on the Item, so it is not filed in the wrong category."
-		).format(item_code))
+			"{0} may be a curio or relic, and the Item has no year made. Enter the year, or set a GunBroker "
+			"Category ID on the Item.").format(item_code))
 
 	blocked = listings._title_guard(item.get("item_name") or item_code, settings,
 		_("Rename the Item and try again."))
@@ -474,14 +460,11 @@ def check_model_push_guards(item_code: str, *, relist: bool = False, settings=No
 
 	if not mapping.item_candidate_image_paths(item_code, settings=settings, context=ctx):
 		return skip(NO_IMAGES, _(
-			"{0} has no usable photo. GunBroker will take the listing without one, "
-			"but nobody buys from an empty picture box."
-		).format(item_code))
+			"{0} has no usable photo. Add one before you list it.").format(item_code))
 
 	if listing_type != mapping.LISTING_FIXED:
 		return skip(BAD_LISTING_TERMS, _(
-			"A model lists at a fixed price. An auction has one winner, and a model "
-			"is sold to as many buyers as there are guns."))
+			"A model lists at a fixed price. It cannot be an auction."))
 	return None
 
 
@@ -774,7 +757,7 @@ def sync_item_quantity(item_code: str, *, client: GunBrokerClient | None = None,
 	quantity = sellable_qty(item_code)
 	if quantity <= 0:
 		result = end_item_listing(
-			item_code, reason=_("sold out — GunBroker does not accept a quantity of zero"),
+			item_code, reason=_("sold out"),
 			client=client, delisted=ending_by_hand(row))
 		result["quantity"] = 0
 		return result
@@ -818,9 +801,8 @@ def sync_item_quantity(item_code: str, *, client: GunBrokerClient | None = None,
 				job_id=f"gb-qty:{item_code}:{moved_to}", deduplicate=True,
 				item_code=item_code)
 		return skip(listings.REPRICE_UNCONFIRMED, _(
-			"The GunBroker listing for item {0} is no longer the live one, so the "
-			"count was not recorded against it."
-		).format(item_code), verified=False, quantity=quantity)
+			"The GunBroker listing for item {0} is no longer the live one, so the quantity was not "
+			"recorded.").format(item_code), verified=False, quantity=quantity)
 
 	# Re-read before recording: the listing may have been ended or relisted
 	# under a new number while the call was in flight, and recording the count
@@ -923,7 +905,7 @@ def sync_model_quantity(item_code: str, *, client: GunBrokerClient | None = None
 		).format(item_code))
 	if target <= 0:
 		result = end_item_listing(
-			item_code, reason=_("sold out — GunBroker does not accept a quantity of zero"),
+			item_code, reason=_("sold out"),
 			client=client, delisted=ending_by_hand(row))
 		result["quantity"] = 0
 		return result
@@ -1004,9 +986,8 @@ def sync_model_quantity(item_code: str, *, client: GunBrokerClient | None = None
 			claim_item_listing(item_code, moved_to, previous=live_id)
 			enqueue_quantity_sync(item_code, f":{moved_to}")
 		return skip(listings.REPRICE_UNCONFIRMED, _(
-			"The GunBroker listing for item {0} is no longer the live one, so the "
-			"count was not recorded against it."
-		).format(item_code), verified=False, quantity=push)
+			"The GunBroker listing for item {0} is no longer the live one, so the quantity was not "
+			"recorded.").format(item_code), verified=False, quantity=push)
 
 	current = item_state(item_code)
 	if str(current.get("gb_item_id") or "") != live_id:
@@ -1051,9 +1032,8 @@ def _model_listing_over(item_code: str, row: dict, listing: dict, *, unseen: int
 	"""
 	if unseen or not baseline:
 		return skip(listings.REPRICE_UNCONFIRMED, _(
-			"The GunBroker listing for item {0} has ended and its sales are not all "
-			"in yet. The quantity was not sent; the sweep will look for what replaced it."
-		).format(item_code), verified=False)
+			"The GunBroker listing for item {0} has ended and its sales are not all in yet, so the quantity "
+			"was not sent. The POS checks again within the hour.").format(item_code), verified=False)
 	row = item_state(item_code)
 	confirm_item_ended(item_code, str(row.get("gb_item_id") or ""), row, delisted=False)
 	frappe.enqueue(

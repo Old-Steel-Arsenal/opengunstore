@@ -128,15 +128,10 @@ def _sold_predicate():
 		from ffl_integrations.gunbroker.doc_events import gb_item_sold
 	except ImportError:
 		notify_admins(
-			_("GunBroker end-pending confirmation is not running"),
-			_("The fifteen-minute job that confirms listings we asked GunBroker "
-				"to end cannot start: ffl_integrations.gunbroker.doc_events is "
-				"not installed on this site, and it owns the single test for "
-				"whether a listing has a buyer.\n\nWhile this is missing, a gun "
-				"whose listing we could not confirm ended stays buyable on "
-				"GunBroker with nothing chasing it — and it is normally a gun "
-				"that has already left the shelf. End those listings by hand on "
-				"the GunBroker website until the deployment is complete."),
+			_("Ended GunBroker listings are not being confirmed"),
+			_("The job that confirms ended listings cannot start: ffl_integrations.gunbroker.doc_events is "
+				"not installed on this site. Until it is, a gun that already left the store can still be "
+				"bought on GunBroker. End those listings by hand on GunBroker."),
 			dedup_key="gb_end_pending_dependency_missing", window_minutes=1440)
 		return None
 	return gb_item_sold

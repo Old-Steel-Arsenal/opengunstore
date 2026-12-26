@@ -320,14 +320,10 @@ def _announce_backfill(floor: datetime) -> None:
 	blank and starts the whole re-read again.
 	"""
 	notify_admins(
-		_("GunBroker order back-fill has started"),
-		_("The GunBroker order poll has taken Orders Since Override and is "
-			"reading everything modified since {0} (store time). This is a "
-			"one-off: the watermark has been moved back to that moment and the "
-			"override field has been emptied, so the next poll carries on "
-			"normally from wherever this run reaches.\n\nThe first round may "
-			"take a while — every order it finds is fetched in full."
-		).format(floor.astimezone(_site_tz_for_message()).strftime(
+		_("GunBroker is importing older orders"),
+		_("The POS is reading every GunBroker order changed since {0} (store time), because Orders Since "
+			"Override was set in GunBroker Settings. This happens once and may take a while.").format(
+			floor.astimezone(_site_tz_for_message()).strftime(
 			"%Y-%m-%d %H:%M")),
 		dedup_key="gb_orders_backfill", window_minutes=60)
 
@@ -388,10 +384,8 @@ def _record_batch_failure(exc: Exception) -> None:
 	safe_log_error("GunBroker order sync failed", frappe.get_traceback())
 	notify_admins(
 		_("GunBroker order sync failed"),
-		_("The GunBroker order poll could not read /OrdersSold: {0}. The "
-			"watermark was not advanced, so nothing has been skipped — but no "
-			"new GunBroker sale will reach POS until this clears."
-		).format(message[:500]),
+		_("The POS could not read GunBroker orders: {0}. Nothing was skipped, but no new GunBroker sale "
+			"comes in until this clears.").format(message[:500]),
 		dedup_key="gb_order_sync", window_minutes=60)
 
 
@@ -474,10 +468,8 @@ def _record_order_failure(order_id: str, exc: Exception) -> str:
 		return "failed"
 	notify_admins(
 		_("GunBroker order {0} keeps failing to sync").format(order_id),
-		_("{0} ({1}) has failed to sync {2} times running: {3}\n\nIt is now being "
-			"stepped over so it stops holding back every later order. It will keep "
-			"being retried, but nothing will improve on its own — open it."
-		).format(name, order_id, fails, message),
+		_("{0} ({1}) has failed to sync {2} times in a row: {3}\n\nThe POS now skips it so later orders "
+			"keep coming in. Open the order and fix it.").format(name, order_id, fails, message),
 		dedup_key=f"gb_order_stuck_{order_id}", window_minutes=1440)
 	return "abandoned"
 
@@ -1017,16 +1009,10 @@ def _warn_on_gateway_payment(order) -> None:
 	if not source.startswith("Gateway"):
 		return
 	notify_admins(
-		_("GunBroker order {0} looks like a gateway payment").format(
-			order.gb_order_id),
-		_("{0} ({1}) has payment_source '{2}'.\n\nThis phase has no payment "
-			"gateway connected to the GunBroker account: the listings take "
-			"certified funds and money orders only. Card money against one of "
-			"them needs a human to find out what actually happened before the "
-			"gun ships — POS will not open the dispose gate on GunBroker's own "
-			"payment flag, so the order will sit there until somebody records "
-			"what was really banked with Record Payment."
-		).format(order.name, order.gb_order_id, source),
+		_("GunBroker order {0} looks like a card payment").format(order.gb_order_id),
+		_("{0} ({1}) says it was paid by '{2}', but this GunBroker account takes checks and money orders "
+			"only. Find out what was paid before the gun ships, then use Record Payment.").format(
+			order.name, order.gb_order_id, source),
 		dedup_key="gb_gateway_payment_unexpected", window_minutes=1440)
 
 
@@ -1275,11 +1261,10 @@ def _alert_if_oversold(order) -> None:
 			continue
 		notify_admins(
 			_("GunBroker order {0}: {1} is oversold").format(order.gb_order_id, item_code),
-			_("{0} ({1}) sold a unit of {2}, but only {3} free gun(s) remain against "
-				"{4} unit(s) owed across all channels. The order was recorded anyway. "
-				"Restock, or refund the buyer on GunBroker and mark the unit "
-				"'refunded on GunBroker' on the Pending Order card."
-			).format(order.name, order.gb_order_id, item_code, free, owed),
+			_("{0} ({1}) sold a unit of {2}, but {4} are owed across all channels and only {3} are free. "
+				"The order was recorded anyway. Restock, or refund the buyer on GunBroker and mark the unit "
+				"'refunded on GunBroker' on the Pending Order card.").format(
+				order.name, order.gb_order_id, item_code, free, owed),
 			dedup_key=f"gb_oversold_{order.gb_order_id}_{item_code}", window_minutes=1440)
 
 
@@ -1359,9 +1344,9 @@ def _match_serial(line, claimed: dict[str, str]) -> tuple[str | None, str]:
 				"order (item {1}).").format(reported, claimed[reported])
 		return reported, ""
 	return None, _(
-		"Unmatched GunBroker item {0}: neither the SKU ({1}) nor the reported "
-		"serial ({2}) names a Serial No in POS. Match it by hand before disposing."
-	).format(line.gb_item_id or "?", line.sku or "—", typed or "—")
+		"Unmatched GunBroker item {0}: neither the SKU ({1}) nor the reported serial ({2}) is a serial "
+		"number in the POS. Match it by hand before you dispose the order.").format(
+		line.gb_item_id or "?", line.sku or "—", typed or "—")
 
 
 def _serial_item(serial: str) -> str:
@@ -1452,20 +1437,16 @@ def _shelf_conflict(serial: str, state: dict) -> str:
 	detail = state.get("detail") or {}
 	reason = state.get("reason") or "unavailable"
 	if reason == "channel_reserved":
-		return _("Held by {0} {1} — GunBroker has a buyer for serial {2} as well. "
-			"Release the other channel or refund one of them."
-		).format(detail.get("channel") or "another channel",
+		return _("Held by {0} {1}, and GunBroker has a buyer for serial {2} as well. Release the other "
+			"order or refund one buyer.").format(detail.get("channel") or "another channel",
 			detail.get("ref") or "", serial)
 	if reason == "counter_hold" and detail.get("kind") == "crm_deal":
-		return _("Serial {0} is held for deal {1} — GunBroker has a buyer for it too. "
-			"A deal holds it: a manager can release the hold."
-		).format(serial, detail.get("ref") or "?")
+		return _("Serial {0} is held for deal {1}, and GunBroker has a buyer for it too. Only a manager can "
+			"release the hold.").format(serial, detail.get("ref") or "?")
 	if reason == "counter_hold":
-		return _("Serial {0} is on counter order {1} — GunBroker has a buyer for "
-			"it too."
-		).format(serial, detail.get("ref") or "?")
-	return _("Serial {0} is not sellable ({1}) — GunBroker has a buyer for it.").format(
-		serial, reason)
+		return _("Serial {0} is on counter order {1}, and GunBroker has a buyer for it too.").format(
+			serial, detail.get("ref") or "?")
+	return _("Serial {0} is not sellable ({1}), and GunBroker has a buyer for it.").format(serial, reason)
 
 
 def _announce_exit(serial: str) -> None:
@@ -1476,9 +1457,7 @@ def _announce_exit(serial: str) -> None:
 def _alert_unmatched(order, line, why: str) -> None:
 	notify_admins(
 		_("GunBroker order {0}: a line matched no gun").format(order.gb_order_id),
-		_("{0} ({1})\n\n{2}\n\nThe order was recorded anyway — losing a sale is "
-			"worse than recording one that needs a human."
-		).format(order.name, order.gb_order_id, why),
+		_("{0} ({1})\n\n{2}\n\nThe order was recorded anyway.").format(order.name, order.gb_order_id, why),
 		dedup_key=f"gb_unmatched_{order.gb_order_id}", window_minutes=1440)
 
 
@@ -1486,10 +1465,8 @@ def _alert_conflict(order, serial: str, why: str) -> None:
 	notify_admins(
 		_("GunBroker order {0}: serial {1} is spoken for").format(
 			order.gb_order_id, serial),
-		_("{0} ({1})\n\n{2}\n\nGunBroker sales cannot be cancelled from our side, "
-			"so somebody has to decide which buyer gets the gun — now, not at "
-			"packing time."
-		).format(order.name, order.gb_order_id, why),
+		_("{0} ({1})\n\n{2}\n\nThe POS cannot cancel a GunBroker sale. Decide now which buyer gets the gun.").format(
+			order.name, order.gb_order_id, why),
 		dedup_key=f"gb_conflict_{order.gb_order_id}", window_minutes=60)
 
 
@@ -1508,11 +1485,8 @@ def _warn_on_layaway(order) -> None:
 		return
 	notify_admins(
 		_("GunBroker order {0} is on layaway").format(order.gb_order_id),
-		_("{0} ({1}) came back from GunBroker with status 10 (On Layaway). "
-			"Instalments are a customer deposit, not a sale, so POS will not let "
-			"this order be disposed and no invoice will be raised for it. Check "
-			"the listing's payment terms on GunBroker."
-		).format(order.name, order.gb_order_id),
+		_("{0} ({1}) is on layaway on GunBroker. The POS will not dispose or invoice it until it is paid in "
+			"full. Check the listing's payment terms on GunBroker.").format(order.name, order.gb_order_id),
 		dedup_key=f"gb_layaway_{order.gb_order_id}", window_minutes=1440)
 
 
@@ -1537,11 +1511,10 @@ def _detect_unwound(order) -> None:
 		notify_admins(
 			_("GunBroker order {0} was {1} after invoicing").format(
 				order.gb_order_id, order.gb_status_label or status),
-			_("{0} ({1}) is now '{2}' on GunBroker, but Sales Invoice {3} is "
-				"already posted. Nothing has been reversed automatically; which "
-				"entries are right depends on whether the gun came back. Book the "
-				"refund following your GunBroker refund procedure. {4}"
-			).format(order.name, order.gb_order_id, order.gb_status_label or status,
+			_("{0} ({1}) is now '{2}' on GunBroker, but Sales Invoice {3} is already posted. Nothing has "
+				"been reversed, because it depends on whether the gun came back. Book the refund following "
+				"your GunBroker refund procedure. {4}").format(
+				order.name, order.gb_order_id, order.gb_status_label or status,
 				order.sales_invoice, refund_remarks_rule(order.gb_order_id)) + still_open,
 			dedup_key=f"gb_refund_{order.gb_order_id}", window_minutes=1440)
 		return
@@ -1551,10 +1524,9 @@ def _detect_unwound(order) -> None:
 		notify_admins(
 			_("GunBroker order {0} was {1} after shipping").format(
 				order.gb_order_id, order.gb_status_label or status),
-			_("{0} ({1}) is now '{2}' on GunBroker and the gun has already left "
-				"under a booked disposition. Nothing has been reversed. Book the "
-				"refund following your GunBroker refund procedure. {3}"
-			).format(order.name, order.gb_order_id, order.gb_status_label or status,
+			_("{0} ({1}) is now '{2}' on GunBroker, and the gun has already left. Nothing has been "
+				"reversed. Book the refund following your GunBroker refund procedure. {3}").format(
+				order.name, order.gb_order_id, order.gb_status_label or status,
 				refund_remarks_rule(order.gb_order_id)) + still_open,
 			dedup_key=f"gb_refund_{order.gb_order_id}", window_minutes=1440)
 		return
@@ -1623,26 +1595,21 @@ def _announce_cancellation(order, shipment: str = "") -> None:
 	"""
 	banked = (order.payment_mode_used or "").strip()
 	if banked:
-		subject = _("GunBroker order {0} was cancelled after payment was banked "
-			"— refund due").format(order.gb_order_id)
+		subject = _("GunBroker order {0} was cancelled after payment was banked: refund due").format(
+			order.gb_order_id)
 		body = _(
-			"{0} ({1}) is cancelled on GunBroker and the gun is back on the "
-			"shelf. The money is not: {2} was banked on {3} against cheque {4} "
-			"({5}), and there is no invoice and no receipt for it — so nothing "
-			"on the ledger reflects either the sale or the refund.\n\nIt is an "
-			"unreferenced Receive entry reversed by a Pay entry, not an invoice "
-			"credit, because no invoice was ever raised. Book the refund "
-			"following your GunBroker refund procedure. {6}"
-		).format(order.name, order.gb_order_id, order.payment_amount,
+			"{0} ({1}) is cancelled on GunBroker and the gun is back on the shelf. {2} was banked on {3} "
+			"(check {4}, {5}), and neither that payment nor a refund is on the books.\n\nBook a Receive "
+			"entry and a Pay entry, neither against an invoice, following your GunBroker refund procedure. "
+			"{6}").format(
+			order.name, order.gb_order_id, order.payment_amount,
 			order.payment_received_on or "—", order.payment_reference_no or "—",
 			banked, refund_remarks_rule(order.gb_order_id, receive_too=True))
 	else:
 		subject = _("GunBroker order {0} was cancelled").format(order.gb_order_id)
 		body = _(
-			"{0} ({1}) is cancelled on GunBroker before it was invoiced. Nothing "
-			"was booked and nothing is owed; the gun has been released and is "
-			"back on sale on the other channels."
-		).format(order.name, order.gb_order_id)
+			"{0} ({1}) was cancelled on GunBroker before it was invoiced. Nothing was booked and nothing is "
+			"owed. The gun is back on sale on the other channels.").format(order.name, order.gb_order_id)
 	if shipment:
 		body += "\n\n" + _("Do not ship it. Shipment {0} was already in ShipStation and is "
 			"being voided.").format(shipment)
@@ -1723,12 +1690,10 @@ def _acknowledge(client: GunBrokerClient, order) -> None:
 		if exc.status_code == 403:
 			frappe.db.set_single_value(SETTINGS_DOCTYPE, "auto_acknowledge", 0)
 			notify_admins(
-				_("GunBroker will not let us acknowledge orders"),
-				_("PUT /Orders/{0}/Flags came back 403. Automatic acknowledgement "
-					"has been switched off in GunBroker Settings so it stops "
-					"retrying; acknowledge orders on the website, or ask GunBroker "
-					"to authorise the DevKey for order flags."
-				).format(order.gb_order_id),
+				_("GunBroker will not let the POS acknowledge orders"),
+				_("GunBroker refused to acknowledge order {0}, so automatic acknowledgement is now off in "
+					"GunBroker Settings. Acknowledge orders on the website, or ask GunBroker to authorize "
+					"the DevKey for order flags.").format(order.gb_order_id),
 				dedup_key="gb_ack_unauthorized", window_minutes=1440)
 			return
 		safe_log_error(f"GunBroker acknowledge failed for {order.gb_order_id}",
