@@ -547,9 +547,8 @@ def refuse_missing_required(doc, method=None) -> None:
 			escape_html(skip["reason"]) if skip["reason"] else _("none given"))
 		return
 	name = frappe.db.get_value("Customer", customer, "customer_name") or customer
-	frappe.throw(_("{0} must sign {1} before this sale. On the register, click Agreements under the customer's name "
-		"to send it to the tablet, show a QR code or email a link. A manager can also record a paper "
-		"copy there, or skip it for this sale.").format(
+	frappe.throw(_("{0} must sign {1} before this sale. On the register, use Agreements under the customer's name. "
+		"A manager can also record a paper copy there, or skip it for this sale.").format(
 		frappe.bold(escape_html(name)), _missing_text(missing)),
 		AgreementRequired, title=_("Agreement needed"))
 

@@ -918,7 +918,8 @@ def _check_git_address(url: str, ref: str) -> str:
 		ip = ipaddress.ip_address(address)
 		ip = getattr(ip, "ipv4_mapped", None) or ip
 		if not ip.is_global or ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
-			frappe.throw(_("{0} is not a public server; only public repositories can be installed from git.").format(m.group(1)),
+			frappe.throw(_("{0} is not a public server. Only public repositories can be installed from git.").format(
+				m.group(1)),
 				title=_("Not a public server"))
 		vetted.append(f"[{ip}]" if ip.version == 6 else str(ip))
 	return f"{m.group(1)}:443:{','.join(dict.fromkeys(vetted))}"
@@ -948,8 +949,8 @@ def _clone(url: str, ref: str, dest: Path, pin: str) -> str:
 	except (OSError, subprocess.CalledProcessError) as e:
 		frappe.throw(_("git could not run on this server ({0}). Download the repository as a zip and upload it instead.").format(str(e)[:200]))
 	last = next((line for line in reversed(proc.stderr.strip().splitlines()) if line.strip()), "") or f"exit {proc.returncode}"
-	frappe.throw(_("Could not clone {0} at {1}: {2}. Only public repositories can be installed from git; "
-		"for a private one, download the zip and upload it.").format(url, ref, last[:300]), title=_("Clone failed"))
+	frappe.throw(_("Could not clone {0} at {1}: {2}. Only public repositories can be installed from git. For a "
+		"private one, download the zip and upload it.").format(url, ref, last[:300]), title=_("Clone failed"))
 
 
 def _zip_tree(root: Path) -> bytes:

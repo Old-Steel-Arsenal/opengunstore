@@ -330,8 +330,8 @@ def _check_counter_item(item_code: str | None) -> None:
 		frappe.throw(_("Item {0} does not exist. Pick an existing used firearm item, or leave Item blank and "
 			"one is made for this gun.").format(item_code), frappe.PermissionError)
 	if row.disabled or not row.has_serial_no or not is_per_serial_priced(row):
-		frappe.throw(_("Item {0} is not a used firearm item, so a trade-in cannot be filed under it from the "
-			"counter. Pick a used firearm item, or leave Item blank and one is made for this gun.").format(item_code),
+		frappe.throw(_("Item {0} is not a used firearm item. Pick a used firearm item, or leave Item blank and one "
+			"is made for this gun.").format(item_code),
 			frappe.PermissionError)
 
 
@@ -363,8 +363,8 @@ def _accessory_lines(raw) -> list[dict]:
 		if not item or item.disabled:
 			frappe.throw(_("Accessory row #{0}: item {1} does not exist.").format(idx, item_code))
 		if _is_firearm_row(item) or item.has_serial_no or not item.is_stock_item:
-			frappe.throw(_("Accessory row #{0}: {1} is not an accessory or ammo item. A firearm goes in the Firearm "
-				"section; serialized items are received on Receive Goods.").format(idx, item_code))
+			frappe.throw(_("Accessory row #{0}: {1} is not an accessory or ammo item. Put a firearm in the Firearm "
+				"section, and receive serialized items on Receive Goods.").format(idx, item_code))
 		if qty <= 0 or rate <= 0:
 			frappe.throw(_("Accessory row #{0}: enter the quantity and what the store gives for each.").format(idx))
 		lines.append({"item_code": item_code, "qty": qty, "rate": rate})

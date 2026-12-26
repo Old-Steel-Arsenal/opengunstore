@@ -394,8 +394,8 @@ def start_membership(customer: str, plan: str, auto_renew=None, term_months=None
 	term = cint(p.term_months)
 	if term_months not in (None, "") and cint(term_months) != term:
 		if p.billing_period == WHOLE_TERM:
-			frappe.throw(_("{0} is billed for the whole {1}-month term at its price: sell another plan for "
-				"another term.").format(escape_html(p.name), term), title=_("Term"))
+			frappe.throw(_("{0} is billed for the whole {1}-month term at its price. Sell another plan for another "
+				"term.").format(escape_html(p.name), term), title=_("Term"))
 		term = check_term(p.billing_period, term_months)
 	terms = frappe._dict(billing_period=p.billing_period, term_months=term)
 	check_eligible(customer, p.name, nowdate())

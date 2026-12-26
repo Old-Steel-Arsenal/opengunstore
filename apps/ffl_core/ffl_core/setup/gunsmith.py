@@ -65,8 +65,7 @@ def ensure() -> dict:
 		out["items"] += _ensure_item(LABOR_ITEM, "Gunsmithing Labor",
 			"Gunsmith labor on a work order. Whether it is taxed follows this item's Item Tax Template.")
 		out["items"] += _ensure_item(DEPOSIT_ITEM, "Gunsmithing Deposit",
-			"Deposit held for a customer against a gunsmith work order (a liability, not a sale). Locked to its "
-			"work order; added only from the work order.")
+			"Deposit held for a customer until the work order is picked up. Added only from the work order.")
 		out["defaults"] = _ensure_deposit_defaults()
 		_ensure_agreement_template()
 		_ensure_settings()

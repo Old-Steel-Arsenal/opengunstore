@@ -281,7 +281,7 @@ def switch_with_pin(user: str, pin: str) -> dict:
 	from frappe.twofactor import should_run_2fa
 
 	if should_run_2fa(user):
-		frappe.throw(_("This user signs in with a second step; sign in from the login page."), WrongPassword)
+		frappe.throw(_("This user signs in with a second step. Sign in from the login page."), WrongPassword)
 	_check_pin(user, pin)
 	old_sid = frappe.session.sid
 	frappe.local.login_manager.login_as(user)

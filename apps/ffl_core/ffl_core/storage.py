@@ -303,7 +303,7 @@ def _add_qty(location: str, company: str, item_code: str, delta: float) -> float
 			# lock on it and add to what is there.
 			current = frappe.db.get_value(_QTY_DT, name, "qty", for_update=True)
 			return _add_qty(location, company, item_code, delta) if current is not None else \
-				frappe.throw(_("Could not update {0}, please try again.").format(location))
+				frappe.throw(_("{0} could not be updated. Try again.").format(location))
 		return flt(delta, _PRECISION)
 	new = flt(flt(current) + delta, _PRECISION)
 	if new < 0:
