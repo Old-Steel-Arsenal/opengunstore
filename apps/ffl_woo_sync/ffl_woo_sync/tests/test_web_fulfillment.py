@@ -703,6 +703,95 @@ class OneGunPerUnit(_ShelfOrder):
 		self.assertEqual(self._row(order).order_status, "Pending Fulfillment")
 
 
+class WhatDisposeWaitsFor(_ShelfOrder):
+	"""Dispose refuses an order with no dealer to ship to, and one whose gun WooCommerce wants changed for a
+	gun the POS refused. The card says which, so nobody presses a button that only fails."""
+
+	def _set_ffl(self, order: str, number: str = "", record: str = "") -> None:
+		frappe.db.set_value("Woo Online Order", order, {"ffl_license": number, "atf_ffl_record": record})
+
+	def test_a_gun_with_no_receiving_ffl(self):
+		from ffl_woo_sync.woocommerce.fulfillment import dispose_web_order
+
+		(gun,) = self._guns(1)
+		order = self._send(self._typed(self._body([(self.web_gun, 1, 500, 0)]), [gun]))
+		self.assertFalse(self._card(order)["ffl_missing"])
+		self._set_ffl(order)
+		card = self._card(order)
+		self.assertEqual((card["ffl_missing"], card["stage"]), (True, "blocked"))
+		self.assertIn("receiving FFL", card["blocked_reason"])
+		with self.assertRaisesRegex(frappe.ValidationError, "no receiving FFL"):
+			dispose_web_order(order)
+		self.assertEqual(self._dispositions(order), [])
+		self._set_ffl(order, record=_DEALER)
+		card = self._card(order)
+		self.assertEqual((card["ffl_missing"], card["stage"]), (False, "ready_ship"))
+		self.assertEqual(self._dispose(order)["disposed_count"], 1)
+
+	def test_an_antique_needs_no_ffl(self):
+		frappe.db.set_value("Item", self.web_gun, "is_antique", 1)
+		self._guns(1)
+		order = self._send(self._body([(self.web_gun, 1, 500, 0)]))
+		self._set_ffl(order)
+		self.assertFalse(self._card(order)["ffl_missing"])
+
+	def test_the_gun_on_the_unit_waits_while_woocommerce_names_one_that_was_refused(self):
+		from ffl_woo_sync.woocommerce.unit_assign import assign_web_unit_serial
+
+		def back_on_woocommerce(order, body, gun):
+			self._send(self._typed(body, [gun]))
+
+		def named_again_on_the_card(order, body, gun):
+			with patch("frappe.enqueue"):
+				assign_web_unit_serial(order, "100:0", gun)
+
+		for settle in (back_on_woocommerce, named_again_on_the_card):
+			with self.subTest(settle.__name__):
+				(gun,) = self._guns(1)
+				body = self._body([(self.web_gun, 1, 500, 0)])
+				order = self._send(self._typed(body, [gun]))
+				self._send(self._typed(body, ["NOT-OURS-7"]))
+				self.assertEqual(self._named(order), [gun], "a refusal takes nothing off the order")
+				card = self._card(order)
+				self.assertEqual([s["serial"] for s in card["pending_serials"]], [gun])
+				self.assertRegex(card["serial_errors"][0]["error"], f"NOT-OURS-7.* If {gun} ships, save that serial")
+				self.assertEqual((card["stage"], card["blocked_reason"]), ("blocked", card["serial_errors"][0]["error"]))
+				with self.assertRaisesRegex(frappe.ValidationError, "NOT-OURS-7"):
+					self._dispose(order)
+				self.assertEqual(self._dispositions(order), [])
+
+				settle(order, body, gun)
+				self.assertEqual(self._card(order)["serial_errors"], [])
+				self.assertEqual(self._dispose(order)["disposed_count"], 1)
+				self.assertEqual(self._dispositions(order), [gun])
+
+	def test_a_revived_order_whose_gun_another_order_took(self):
+		(gun,) = self._guns(1)
+		body = self._typed(self._body([(self.web_gun, 1, 500, 0)]), [gun])
+		order = self._send(body)
+		self._send({**body, "status": "cancelled"})
+		self._send(self._typed(self._body([(self.web_gun, 1, 500, 0)]), [gun]))
+		self._send(body)
+		self.assertEqual(self._named(order), [gun])
+		self.assertEqual(self._card(order)["stage"], "blocked")
+		with self.assertRaisesRegex(frappe.ValidationError, "another web order"):
+			self._dispose(order)
+		self.assertEqual(self._dispositions(order), [])
+
+	def test_the_gun_a_distributor_sent_settles_a_serial_typed_before_it_came(self):
+		from ffl_woo_sync.woocommerce.fulfillment import assign_procured_serials
+
+		body = self._body([(self.web_gun, 1, 500, 0)])
+		order = self._send(body)
+		frappe.db.set_value("Woo Online Order Serial", {"parent": order}, "fulfillment", "to_store")
+		self._send(self._typed(body, ["ON-ITS-WAY"]))
+		self.assertIn("ON-ITS-WAY", self._card(order)["serial_errors"][0]["error"])
+		(gun,) = self._guns(1)
+		assign_procured_serials(order, {self.web_gun: [gun]})
+		self.assertEqual(self._card(order)["serial_errors"], [])
+		self.assertEqual(self._dispose(order)["disposed_count"], 1)
+
+
 class RefundedGunsStay(_ShelfOrder):
 	"""A gun the buyer was refunded for on WooCommerce before it shipped stays in the store: off the
 	card, off the bound book, off the invoice, and back on sale."""

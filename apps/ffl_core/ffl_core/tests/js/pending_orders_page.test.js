@@ -65,11 +65,27 @@ test('a store without the GunBroker or web app has no such list, not a failed on
 	assert.match(p.page(), /No open orders/);
 });
 
-// A web order's card: what it says above the facts.
+// A web order's card: the buttons that can be pressed and what the card says above the facts.
 const webOrder = { source: 'woo', woo_online_order: 'WOO-1', woo_order_id: '1001', customer: 'BO', customer_name: 'Bo', stage: 'blocked',
 	paid: true, needs_disposition: true, pending_serials: [{ item_code: 'GUN', serial: 'SN1' }], destination_ffl: '1-23',
 	posting_date: '2026-01-02' };
+const dispose = (p) => (/<button class="[^"]*btn-dispose"[^>]*>/.exec(p.page()) || [''])[0];
 const why = (p) => /<div class="why">([\s\S]*?)<div class="meta facts">/.exec(p.page())[1].replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+
+test('Dispose waits for a receiving FFL and for a refused serial, and the card says which', async () => {
+	const p = await open({ [WEB]: [{ ...webOrder, stage: 'ready_ship' }] });
+	assert.doesNotMatch(dispose(p), /disabled/);
+
+	const noFfl = 'Add the receiving FFL on the WooCommerce order';
+	await p.reload({ [WEB]: [{ ...webOrder, destination_ffl: null, ffl_missing: true, blocked_reason: noFfl }] });
+	assert.match(dispose(p), /disabled/);
+	assert.strictEqual(why(p), noFfl);
+
+	const refused = 'Entered serial SN9 is not in the POS. If SN1 ships, save that serial on the WooCommerce order.';
+	await p.reload({ [WEB]: [{ ...webOrder, serial_errors: [{ error: refused }], blocked_reason: refused }] });
+	assert.match(dispose(p), /disabled/);
+	assert.strictEqual(why(p), refused);
+});
 
 test('a serial problem is told once, in the server\'s words', async () => {
 	const waiting = { ...webOrder, needs_disposition: false, awaiting_serial: true, awaiting_serial_lanes: ['local'], pending_serials: [] };
@@ -85,4 +101,12 @@ test('a serial problem is told once, in the server\'s words', async () => {
 
 	await p.reload({ [WEB]: [waiting] });
 	assert.strictEqual(why(p), 'Awaiting serial from WooCommerce.');
+});
+
+test('Dispose on a GunBroker order with a line that matched no gun stays: it looks for the gun again', async () => {
+	const p = await open({ [GUNBROKER]: [{ source: 'gunbroker', gunbroker_order: 'GB-1', gb_order_id: '7', customer_name: 'Cy',
+		stage: 'blocked', paid: true, needs_disposition: true, destination_ffl: '1-23', posting_date: '2026-01-02',
+		serial_errors: [{ error: 'No gun here matches SKU X.' }] }] });
+	assert.doesNotMatch(dispose(p), /disabled/);
+	assert.strictEqual(why(p), 'No gun here matches SKU X. Clear the serial problem, then dispose.');
 });

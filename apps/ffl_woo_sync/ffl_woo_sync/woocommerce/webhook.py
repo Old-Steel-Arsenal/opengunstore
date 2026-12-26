@@ -2371,7 +2371,11 @@ def _apply_dealer_serial(order_doc, serial_row, dealer_serial: str, *, exact: bo
 
 	# Idempotent: already pinned + reserved for this very order.
 	if current == dealer_serial and sn.get("woo_reserved") and sn.get("woo_order") == order_doc.name:
-		return False
+		# Typed again after another gun was refused: that refusal is settled.
+		settled = bool((serial_row.get("reservation_error") or "").strip())
+		if settled:
+			serial_row.reservation_error = ""
+		return settled
 
 	_reserve_serial(dealer_serial, order_doc.name)
 	# Release the placeholder / prior confirmed only if different from the new one

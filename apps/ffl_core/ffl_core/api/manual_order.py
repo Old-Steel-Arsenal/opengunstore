@@ -828,6 +828,8 @@ def blocked_reason(row: dict) -> str:
 	if row.get("serial_errors"):
 		# In the channel's words: some only say that a serial is still to come.
 		return row["serial_errors"][0].get("error") or _("Serial rejected")
+	if row.get("ffl_missing") and not row.get("to_place"):
+		return _("Add the receiving FFL on the WooCommerce order")
 	# Only a KNOWN-expired licence blocks. A web order has no resolved ATF FFL
 	# Record at listing time (Woo sends the licence number + an ATF date code
 	# like "9B"; the dispose step resolves and gates it for real), so an

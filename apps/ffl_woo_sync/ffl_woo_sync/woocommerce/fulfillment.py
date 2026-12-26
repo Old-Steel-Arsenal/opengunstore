@@ -187,6 +187,7 @@ def assign_procured_serials(woo_online_order, procured_by_item) -> dict:
 	# reserve failure leaves a filled row (recoverable), never the reverse.
 	for row, serial in assignments:
 		row.confirmed_serial = serial
+		row.reservation_error = ""  # about a serial typed before this gun came
 	order.flags.ignore_permissions = True
 	order.save()
 	for _row, serial in assignments:
@@ -521,11 +522,11 @@ def list_pending_web_orders() -> list[dict]:
 			else:
 				awaiting = True
 				awaiting_lanes.add(sr.get("fulfillment") or "local")
-				# A serial DID arrive from WooCommerce but was rejected — surface
-				# why, or the row reads as "Woo never sent it" and stalls silently.
-				err = (sr.reservation_error or "").strip()
-				if err:
-					serial_errors.append({"item_code": sr.item_code, "error": err})
+			# WooCommerce's serial was refused: say why, also when the unit keeps the gun it had
+			# (dispose_web_order refuses until the two agree).
+			err = _refused_serial(sr)
+			if err:
+				serial_errors.append({"item_code": sr.item_code, "error": err})
 		# An antique stays out of `pending` — it books no disposition, so listing it
 		# under "serials to dispose" would be a lie — but one that names NO gun is
 		# still shown as awaiting, and says why. Both exits refuse the order while
@@ -580,6 +581,8 @@ def list_pending_web_orders() -> list[dict]:
 			"destination_ffl_name": o.ffl_business_name or o.atf_ffl_record or o.ffl_license,
 			"ffl_expiry_date": expiry,
 			"ffl_expired": expired,
+			# A gun to transfer and nobody to transfer it to: Dispose refuses.
+			"ffl_missing": bool(actionable_rows) and not (o.atf_ffl_record or o.ffl_license),
 			# An order with no gun to transfer goes to the buyer: the card names the
 			# town, and the row sections as a shipment rather than a pickup. Never
 			# for a firearm still waiting on its FFL — that one ships nowhere yet.
@@ -806,6 +809,12 @@ def dispose_web_order(woo_online_order: str, cr_details=None, locations=None, re
 			"A gun on {0} is still awaiting a serial from WooCommerce. Every gun needs "
 			"its serial before the order ships."
 		).format(woo_online_order), title=_("Awaiting Serial"))
+	# The POS refused the gun WooCommerce names for a unit. The one still on the unit may not be the one in
+	# the box, so it does not go into the bound book.
+	refused = [reason for reason in map(_refused_serial, serial_rows) if reason]
+	if refused:
+		frappe.throw(_("{0} cannot be disposed yet. {1}").format(woo_online_order, " ".join(refused)),
+			title=_("Serial Rejected"))
 	# The SAME rule for antiques, which `serial_rows` deliberately excludes. An
 	# antique owes no bound-book exit, but it is still one rifle on the shelf, and
 	# `antique._issue_antique_units` skips a row that names no gun — so disposing
@@ -927,6 +936,16 @@ def dispose_web_order(woo_online_order: str, cr_details=None, locations=None, re
 
 
 # ------------------------------------------------------------------ internals
+
+
+def _refused_serial(sr) -> str:
+	"""Why the serial WooCommerce names for this unit was refused ("" when none was), and what settles it
+	when the unit still has the gun it had before."""
+	reason = (sr.reservation_error or "").strip()
+	gun = (sr.confirmed_serial or "").strip()
+	if not (reason and gun):
+		return reason
+	return _("{0} If {1} ships, save that serial on the WooCommerce order.").format(reason, gun)
 
 
 def refuse_if_items_changed(order) -> None:

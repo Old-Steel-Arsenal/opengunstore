@@ -480,8 +480,7 @@ class PendingDispositionsApp {
 			// A web order with no transfer FFL: accessories to the buyer have none to
 			// badge; a gun still waiting on one says so.
 			const webNoFfl = isWeb && !row.destination_ffl;
-			const webOwesFfl = webNoFfl && ((row.pending_serials || []).length > 0 || row.awaiting_serial
-				|| (row.assign_units || []).length > 0);
+			const webOwesFfl = isWeb && row.ffl_missing === true;
 			const needsFfl = !isDirect && (!webNoFfl || webOwesFfl);
 			const noFfl = needsFfl && (webOwesFfl || (isGb && !row.destination_ffl));
 			const paid = row.paid;
@@ -514,7 +513,9 @@ class PendingDispositionsApp {
 			// _require_ready_to_dispose refuses it, same stage as shipDisabled below).
 			// A web pre-order ships whole, once all of it has arrived (the server refuses earlier).
 			const awaitingPreorder = !isCounter && !!row.awaiting_preorder;
+			// GunBroker's Dispose looks again for a gun its line did not match, so there an error does not stop it.
 			const disposeDisabled = row.ffl_expired || blockShipUnpaid || awaiting || openUnits > 0
+				|| webOwesFfl || (isWeb && serialErrors.length > 0)
 				|| awaitingPreorder || (isGb && row.channel_stage === 'awaiting_payment');
 			// No `local` lane: the distributor names the serial, and one typed on WooCommerce would reserve our
 			// own gun. A to_store unit that arrived without its serial is the exception.
