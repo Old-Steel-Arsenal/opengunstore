@@ -23,7 +23,8 @@ is what it was.
 * **Active only once paid** — a Payment Entry against the invoice that leaves nothing
   outstanding activates the membership (:func:`activate_paid_memberships`) and links the card
   the charge saved. Paid without a saved card, auto-renew is switched off: a renewal with no
-  card would only fail.
+  card would only fail. A payment cancelled later (a bounced check) takes it back
+  (:func:`reopen_unpaid_memberships`).
 * **Cancel** (managers): at period end by default — no further renewal, the status turns
   Cancelled the day after the period ends (:func:`close_ended_memberships`); "end now" sets
   ``service_stop_date`` on the current invoice's deferred lines, so ERPNext moves what is left
@@ -568,18 +569,83 @@ def activate_paid_memberships(doc, method=None) -> None:
 	"""Payment Entry on_submit: a membership waiting for this invoice's payment turns Active once
 	the invoice owes nothing. Never blocks the payment (a card may already be charged): a failure
 	is logged and the Memberships panel activates it on its next look (:func:`get_memberships`)."""
-	invoices = [r.reference_name for r in doc.get("references") or []
-		if r.reference_doctype == "Sales Invoice" and r.reference_name]
-	if not invoices:
-		return
-	for name in set(frappe.get_all(INVOICE_ROW, filters={"parenttype": DOCTYPE,
-			"sales_invoice": ("in", invoices), "status": UNPAID}, pluck="parent")):
+	for name in _memberships_paid_by(doc, UNPAID):
 		try:
 			frappe.db.savepoint("membership_activation")
 			settle(name)
 		except Exception:
 			frappe.db.rollback(save_point="membership_activation")
 			frappe.log_error(title=f"Membership {name} not activated on payment", message=frappe.get_traceback())
+
+
+def reopen_unpaid_memberships(doc, method=None) -> None:
+	"""Payment Entry on_cancel: a membership whose invoice owes money again loses what that payment
+	gave it (:func:`_take_back`). Never blocks the cancel: a failure is logged."""
+	for name in _memberships_paid_by(doc, PAID):
+		try:
+			frappe.db.savepoint("membership_reopen")
+			_take_back(name)
+		except Exception:
+			frappe.db.rollback(save_point="membership_reopen")
+			frappe.log_error(title=f"Membership {name} not updated on a cancelled payment",
+				message=frappe.get_traceback())
+
+
+def _memberships_paid_by(payment, row_status: str) -> set[str]:
+	"""The memberships with an invoice in *row_status* among those *payment* (a Payment Entry) pays."""
+	invoices = [r.reference_name for r in payment.get("references") or []
+		if r.reference_doctype == "Sales Invoice" and r.reference_name]
+	if not invoices:
+		return set()
+	return set(frappe.get_all(INVOICE_ROW, filters={"parenttype": DOCTYPE, "sales_invoice": ("in", invoices),
+		"status": row_status}, pluck="parent"))
+
+
+def _take_back(membership: str) -> bool:
+	"""Undo :func:`settle` for the invoices that owe money again: their rows turn Unpaid. When one of
+	them paid for the current period, the membership goes back to the last period still paid (Past
+	Due within the plan's grace, else Suspended), or to Pending when none is. True when this call
+	changed anything."""
+	if not frappe.db.get_value(DOCTYPE, membership, "name", for_update=True):
+		return False
+	doc = frappe.get_doc(DOCTYPE, membership)
+	reopened = []
+	for row in doc.get("invoices") or []:
+		if row.status != PAID:
+			continue
+		si = frappe.db.get_value("Sales Invoice", row.sales_invoice, ["docstatus", "outstanding_amount"], as_dict=True)
+		if si and si.docstatus == 1 and flt(si.outstanding_amount) > 0.01:
+			row.status = UNPAID
+			reopened.append(row)
+	if not reopened:
+		return False
+	current = next((r for r in reopened if doc.current_period_end
+		and getdate(r.period_end) == getdate(doc.current_period_end)), None)
+	if current and doc.status in (ACTIVE, PAST_DUE, SUSPENDED):
+		_back_to_last_paid(doc, _("The payment for {0} was cancelled, so it is unpaid again.").format(current.sales_invoice))
+	_save(doc)
+	return True
+
+
+def _back_to_last_paid(doc, message: str) -> None:
+	"""Put *doc* on the last period still paid, its status by the plan's grace from there; Pending with none."""
+	paid = sorted((r for r in doc.invoices if r.status == PAID), key=lambda r: getdate(r.period_start))
+	doc.grace_until = None
+	if not paid:
+		doc.update({"status": PENDING, "start_date": None, "current_period_start": None, "current_period_end": None,
+			"last_charge_status": message})
+	else:
+		doc.update({"current_period_start": paid[-1].period_start, "current_period_end": paid[-1].period_end})
+		if getdate(doc.start_date) > getdate(doc.current_period_start):
+			# It was a rejoin: renewals count again from the start of the unbroken run before it.
+			first = len(paid) - 1
+			while first and getdate(paid[first].period_start) == getdate(add_days(paid[first - 1].period_end, 1)):
+				first -= 1
+			doc.start_date = paid[first].period_start
+		if doc.status == PAST_DUE:
+			doc.status = ACTIVE                      # its grace is counted again, from the restored period
+		_fail(doc, frappe.get_cached_doc(PLAN, doc.plan), getdate(nowdate()), message)
+	_set_term(doc)
 
 
 def settle(membership: str) -> bool:
@@ -660,7 +726,8 @@ def _activate(doc, row) -> None:
 	doc.update({"status": ACTIVE, "start_date": row.period_start, "current_period_start": row.period_start,
 		"current_period_end": row.period_end, "last_charge_status": _("Paid {0}").format(row.sales_invoice)})
 	if cint(doc.auto_renew):
-		card = _card_saved_by(row.sales_invoice, doc.customer)
+		card = _card_saved_by(row.sales_invoice, doc.customer) \
+			or (doc.saved_card if _usable_card(doc.saved_card, doc.customer) else None)
 		if card:
 			doc.saved_card = card
 		elif is_committed(terms_of(doc)):
@@ -1193,9 +1260,11 @@ def cancel_membership(membership: str, reason: str, end_now=0, when: str | None 
 
 def _void_open_renewals(doc, reason: str) -> None:
 	"""Cancelling a membership with a renewal invoice nobody paid: that invoice goes too (voided
-	like a declined one). Refused while money or a card charge touched it."""
+	like a declined one). Refused while money or a card charge touched it. An unpaid invoice of a
+	period already given (its payment was cancelled) stays: it is still owed."""
 	for row in doc.get("invoices") or []:
-		if row.status != UNPAID:
+		if row.status != UNPAID or (row.period_end and doc.current_period_end
+				and getdate(row.period_end) <= getdate(doc.current_period_end)):
 			continue
 		si = frappe.get_doc("Sales Invoice", row.sales_invoice)
 		if si.docstatus != 1:
@@ -1403,16 +1472,23 @@ def refuse_invoice_cancel(doc, method=None) -> None:
 def next_period(doc, plan, today=None):
 	"""The period an overdue renewal bills: the one right after the current period (from the
 	original due date, never shifted — paying within grace), except for a Suspended membership,
-	whose grace is over: it starts again today, so the months it was suspended are not billed."""
+	whose grace is over: it starts again today, so the months it was suspended are not billed. A
+	Suspended one whose payment was cancelled is billed the same period again while that period lasts."""
 	if doc.status == SUSPENDED:
+		start = getdate(today or nowdate())
 		for row in doc.get("invoices") or []:           # one open rejoin invoice at a time (C4)
 			if row.status == UNPAID and doc.current_period_end and row.period_start \
-					and getdate(row.period_start) > getdate(add_days(doc.current_period_end, 1)) \
+					and (getdate(row.period_start) > getdate(add_days(doc.current_period_end, 1))
+						or (getdate(row.period_end) >= start and _payment_cancelled(row.sales_invoice))) \
 					and frappe.db.get_value("Sales Invoice", row.sales_invoice, "docstatus") == 1:
 				return getdate(row.period_start), getdate(row.period_end)
-		start = getdate(today or nowdate())
 		return start, period_end(start, plan)
 	return renewal_period(doc, plan)
+
+
+def _payment_cancelled(sales_invoice: str) -> bool:
+	return bool(frappe.db.exists("Payment Entry Reference", {"reference_doctype": "Sales Invoice",
+		"reference_name": sales_invoice, "docstatus": 2}))
 
 
 def renewal_period(doc, plan):

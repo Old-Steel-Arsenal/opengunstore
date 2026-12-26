@@ -604,7 +604,9 @@ doc_events = {
 	# The payment that settles a membership's invoice makes the membership Active (membership.py).
 	"Payment Entry": {"on_submit": ["ffl_core.membership.activate_paid_memberships",
 		# The receipt of an order that owed at submit goes out once it is paid off (receipts.py).
-		"ffl_core.receipts.send_when_paid"]},
+		"ffl_core.receipts.send_when_paid"],
+		# A cancelled payment (a bounced check) takes back the membership period it paid for.
+		"on_cancel": "ffl_core.membership.reopen_unpaid_memberships"},
 	"Sales Order": {
 		# The timeline comment of a price approval the save recorded (price_approval.py).
 		"on_update": "ffl_core.price_approval.post_approval_comment",
