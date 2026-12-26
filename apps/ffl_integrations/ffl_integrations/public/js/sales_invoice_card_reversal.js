@@ -1,5 +1,5 @@
 // Give card money back on a counter Sales Invoice (ffl_integrations/payments/si_reversal.py):
-//   "Card refund" button group for managers on a submitted invoice with a card charge left —
+//   "Card refund" button group for managers on a submitted or cancelled invoice with a card charge left —
 //   Void (whole charge, before it settles) / Refund (any part: Return or Collect again), and
 //   "Resolve card reversal" on a charge whose void/refund the processor never confirmed.
 // Every rule is server-side; this only lists the charges and asks.
@@ -13,7 +13,7 @@
 
 	function refresh(frm) {
 		const doc = frm.doc;
-		if (doc.docstatus !== 1 || doc.is_return || !frappe.user.has_role(MANAGER_ROLES)) return;
+		if (!doc.docstatus || doc.is_return || !frappe.user.has_role(MANAGER_ROLES)) return;
 		const name = doc.name;
 		frappe.call({ method: M + 'card_charges', args: { sales_invoice: name } }).then((r) => {
 			const out = (r && r.message) || { charges: [] };
@@ -38,6 +38,7 @@
 				if (m.ok) {
 					frappe.show_alert({ indicator: 'green', message: m.booked === false
 						? __('Unlocked — nothing was booked.')
+						: frm.doc.docstatus === 2 ? __('Done: {0} back to the card.', [format_currency(m.amount)])
 						: __('Done: {0} back to the card. {1} now owes {2}.', [format_currency(m.amount),
 							frm.doc.name, format_currency(m.outstanding)]) }, 8);
 				}
@@ -50,7 +51,7 @@
 		const d = new frappe.ui.Dialog({
 			title: __('Void card charge — {0}', [frm.doc.name]),
 			fields: [
-				{ fieldtype: 'HTML', options: `<p class="text-muted">${esc(__('Gives back the whole charge before the processor settles it; the invoice owes the amount again.'))}</p>` },
+				...(frm.doc.docstatus === 2 ? [] : [{ fieldtype: 'HTML', options: `<p class="text-muted">${esc(__('Gives back the whole charge before the processor settles it; the invoice owes the amount again.'))}</p>` }]),
 				pickField(charges),
 				{ fieldtype: 'Small Text', fieldname: 'reason', label: __('Reason'), reqd: 1 },
 			],
@@ -66,10 +67,12 @@
 	function refundDialog(frm, charges, out) {
 		const charge = (n) => charges.find((c) => c.name === n) || charges[0];
 		// What a charge took beyond the invoice's balance is what there is to give back.
-		const over = charges.find((c) => c.overpaid > 0.005);
+		// A cancelled invoice has no sale left to choose about: the money only goes back.
+		const cancelled = frm.doc.docstatus === 2;
+		const over = !cancelled && charges.find((c) => c.overpaid > 0.005);
 		const types = [{ value: 'Return', label: __('Return / price lowered — credit note takes it off the sale') },
 			{ value: 'Collect again', label: __('Collect again — the sale stands, the invoice owes it again') }];
-		const note = out.membership
+		const note = cancelled ? '' : out.membership
 			? __('Membership invoice: end the membership first (Cancel → End it today), then refund as a Return.')
 			: (out.return_blocked ? __('A Return is not possible here because {0} — use Cancel Order or a sales return.', [out.return_blocked]) : '');
 		const overNote = over ? __('{0} took {1} more than the invoice owed. Collect again gives that part back first.',
@@ -80,8 +83,8 @@
 				{ ...pickField(charges), default: (over || charges[0]).name },
 				{ fieldtype: 'Currency', fieldname: 'amount', label: __('Amount'), reqd: 1, default: over ? over.overpaid : charges[0].left,
 					description: __('At most what is left on the charge. A Return refunds the credit note total (a cent of rounding).') },
-				{ fieldtype: 'Select', fieldname: 'refund_type', label: __('Type'), reqd: 1, options: types,
-					default: over || (out.return_blocked && !out.membership) ? 'Collect again' : 'Return' },
+				...(cancelled ? [] : [{ fieldtype: 'Select', fieldname: 'refund_type', label: __('Type'), reqd: 1, options: types,
+					default: over || (out.return_blocked && !out.membership) ? 'Collect again' : 'Return' }]),
 				...[overNote, note].filter(Boolean).map((t) => ({ fieldtype: 'HTML', options: `<p class="text-muted">${esc(t)}</p>` })),
 				{ fieldtype: 'Small Text', fieldname: 'reason', label: __('Reason'), reqd: 1 },
 			],
@@ -89,7 +92,7 @@
 			primary_action: (v) => {
 				d.hide();
 				run(frm, 'refund_sales_invoice_charge', { terminal_payment: v.charge, amount: v.amount,
-					refund_type: v.refund_type, reason: v.reason }, __('Refunding to the card…'));
+					refund_type: cancelled ? 'Collect again' : v.refund_type, reason: v.reason }, __('Refunding to the card…'));
 			},
 		});
 		d.fields_dict.charge.df.onchange = () => {

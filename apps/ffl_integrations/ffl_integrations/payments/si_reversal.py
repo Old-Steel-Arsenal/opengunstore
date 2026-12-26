@@ -21,7 +21,8 @@ processor that took it and books what happened (cpa ruling, 2026-10-29):
 
 A charge can have taken more than the invoice owed (``api._book_overpaid_charge``): the rest is the
 customer's credit, unapplied on the charge's Payment Entry. A void or a Collect again gives that
-credit back first and never puts it on the invoice.
+credit back first and never puts it on the invoice. On a cancelled invoice all of it is such credit
+until it goes back: to the card from here, or another way (:func:`take_refund_from_cards`).
 
 The charge row is locked BEFORE the processor is asked (``reversal_lock``, committed): if the
 answer never comes back — or the request dies after money moved — the row stays locked and nothing
@@ -63,17 +64,60 @@ def _row(terminal_payment: str):
 	return row, frappe.get_doc("Sales Invoice", si_name)
 
 
-def _left(row) -> float:
-	return flt(flt(row.amount) - flt(row.refunded_amount), 2)
+def _left(row, si) -> float:
+	"""What the charge can still give back: less what went back to the card and what Cancel Order or an
+	edit refunded another way. On a cancelled invoice, only what is still the customer's credit."""
+	refs = frappe.get_all("Payment Entry Reference", filters={"parent": row.payment_entry, "docstatus": 1},
+		fields=["reference_doctype", "reference_name", "allocated_amount"]) if row.payment_entry else []
+	matched = {r.reference_name: flt(r.allocated_amount) for r in refs if r.reference_doctype == "Payment Entry"}
+	left = flt(row.amount) - flt(row.refunded_amount) - sum(matched.values())
+	if si.docstatus == 2:
+		# A refund recorded before refunds were matched to their receipt names its invoice in the remarks only.
+		orders = {si.name} | {r.reference_name for r in refs if r.reference_doctype == "Sales Invoice"}
+		left = min(left, _overpaid(row) - sum(flt(p.paid_amount) for o in orders for p in frappe.get_all(
+			"Payment Entry", filters={"payment_type": "Pay", "docstatus": 1, "name": ["not in", [*matched, ""]],
+				"remarks": ["like", f"Refund for cancelled {o}.%"]}, fields=["paid_amount"])))
+	return flt(left, 2)
+
+
+def left_on_cards(sales_invoice: str) -> dict | None:
+	"""What the invoice's card charges can still give back, for Cancel Order and Edit: {left, credit, live},
+	or None. credit: the part the invoice did not owe, which Card refund gives back first. live: their
+	processor is on, so the money goes back through Card refund and nowhere else."""
+	total, credit, live = 0.0, 0.0, False
+	for row in frappe.get_all(api.TERMINAL_PAYMENT, filters={"sales_invoice": sales_invoice,
+			"status": ("in", (CHARGED, REFUNDED))}, fields=["amount", "refunded_amount", "payment_entry", "processor"]):
+		left = _left(row, frappe._dict(name=sales_invoice, docstatus=1))
+		if left <= _EPS:
+			continue
+		total += left
+		credit += min(left, _overpaid(row))
+		try:
+			live = live or api._integration_ready(processor=row.processor or api.LEGACY_PROCESSOR)
+		except Exception:
+			pass                             # unreadable settings: the portal is the only way
+	return {"left": flt(total, 2), "credit": flt(credit, 2), "live": live} if total else None
+
+
+def take_refund_from_cards(receipts: list, si, refund_entry: str) -> None:
+	"""A refund booked by Cancel Order or an edit (cash, a check, the portal) comes out of the credit on the
+	card receipts among *receipts*, so Card refund cannot give the same money back again."""
+	left = flt(frappe.db.get_value("Payment Entry", refund_entry, "paid_amount"))
+	for name in frappe.get_all(api.TERMINAL_PAYMENT, filters={"payment_entry": ["in", [*receipts, ""]],
+			"status": ["in", (CHARGED, REFUNDED)]}, pluck="payment_entry"):
+		take = min(left, _overpaid(frappe._dict(payment_entry=name)))
+		if take > _EPS:
+			_match_credit(name, si, refund_entry, take, doctype="Payment Entry")
+			left = flt(left - take, 2)
 
 
 def _check_live(row, si) -> None:
-	if si.docstatus != 1:
+	if si.docstatus == 0:
 		frappe.throw(_("{0} is not a submitted invoice.").format(si.name))
 	if row.reversal_lock:
 		frappe.throw(_("A void or refund on this charge was never confirmed by the card processor. Check "
 			"its portal, then use Resolve card reversal before anything else."), title=_("Unconfirmed"))
-	if row.status not in (CHARGED, REFUNDED) or _left(row) <= _EPS:
+	if row.status not in (CHARGED, REFUNDED) or _left(row, si) <= _EPS:
 		frappe.throw(_("This card charge has nothing left to give back."))
 	if not row.unique_reference:
 		frappe.throw(_("This card charge has no gateway reference; handle it in the processor's portal."))
@@ -125,7 +169,7 @@ def _back_on_invoice(row, si, amount: float, reference: str, remark: str) -> str
 	comes out of the credit on its Payment Entry, matched so it cannot be spent as well."""
 	credit = min(amount, _overpaid(row))
 	owed_again, applied = flt(amount - credit, 2), _applied(row, si)
-	if applied or credit:
+	if applied or credit or si.docstatus == 2:
 		# lazy: a credit already spent on another invoice, given back in several parts, can put more than
 		# this on the invoice; read the earlier entries when that turns up.
 		owed_again = min(owed_again, applied)
@@ -152,15 +196,15 @@ def _applied(row, si) -> float:
 		"docstatus": 1, "reference_doctype": "Sales Invoice", "reference_name": si.name}, pluck="allocated_amount")), 2)
 
 
-def _match_credit(payment_entry: str, si, journal_entry: str, amount: float) -> None:
-	"""Apply the Payment Entry's credit to the Journal Entry that gave it back (what Payment
-	Reconciliation does), so the entry no longer shows it as available."""
+def _match_credit(payment_entry: str, si, gave_back: str, amount: float, doctype: str = "Journal Entry") -> None:
+	"""Apply the Payment Entry's credit to the entry that gave it back (what Payment Reconciliation
+	does), so the Payment Entry no longer shows it as available."""
 	from erpnext.accounts.utils import reconcile_against_document
 
 	unallocated = flt(frappe.db.get_value("Payment Entry", payment_entry, "unallocated_amount"))
 	try:
 		reconcile_against_document([frappe._dict(voucher_type="Payment Entry", voucher_no=payment_entry,
-			voucher_detail_no=None, against_voucher_type="Journal Entry", against_voucher=journal_entry,
+			voucher_detail_no=None, against_voucher_type=doctype, against_voucher=gave_back,
 			account=si.debit_to, party_type="Customer", party=si.customer, is_advance="Yes",
 			dr_or_cr="credit_in_account_currency", unadjusted_amount=unallocated, unreconciled_amount=unallocated,
 			allocated_amount=amount, exchange_rate=1, difference_amount=0, grand_total=amount,
@@ -372,7 +416,7 @@ def void_sales_invoice_charge(terminal_payment: str, reason: str) -> dict:
 		frappe.throw(_("Say why the charge is voided."))
 	row, si = _row(terminal_payment)
 	_check_live(row, si)
-	if flt(row.refunded_amount) > _EPS:
+	if _left(row, si) + _EPS < flt(row.amount):
 		frappe.throw(_("Part of this charge was already refunded; refund the rest instead of voiding."))
 	if _deferred(si):
 		frappe.throw(_("{0} is a membership invoice: end the membership, then refund the charge (type Return) "
@@ -414,9 +458,11 @@ def refund_sales_invoice_charge(terminal_payment: str, amount, refund_type: str,
 		frappe.throw(_("Amount must be more than zero."))
 	row, si = _row(terminal_payment)
 	_check_live(row, si)
-	left = _left(row)
+	left = _left(row, si)
 	if amt > left + _EPS:
 		frappe.throw(_("Only {0} is left to refund on this charge.").format(_money(left)))
+	if refund_type == RETURN and si.docstatus == 2:
+		frappe.throw(_("{0} is cancelled, so there is no sale to take this off. Pick Collect again.").format(si.name))
 	if refund_type == RETURN:
 		why = _stock_or_book(si)
 		if why:
@@ -502,7 +548,7 @@ def resolve_card_reversal(terminal_payment: str, went_through, note: str, portal
 		_note(si, _("{0} The {1} of card charge {2} did not happen (checked: {3}).").format(
 			MARKER, _(lock.get("action")), row.unique_reference, note))
 		return {"ok": True, "booked": False}
-	if si.docstatus != 1:
+	if si.docstatus != 1 and lock.get("refund_type") == RETURN:
 		frappe.throw(_("{0} is no longer a submitted invoice: book the {1} by hand with the back office.").format(
 			si.name, _(lock.get("action"))))
 	reference = (portal_reference or "").strip()
@@ -528,7 +574,8 @@ def card_charges(sales_invoice: str) -> dict:
 	Returns:
 	    {charges: [{name, amount, refunded_amount, left, overpaid, status, unique_reference,
 	    card_summary, locked, lock, can_void}], membership, return_blocked}. overpaid: what the
-	    charge took beyond the invoice's balance and is still the customer's credit.
+	    charge took beyond the invoice's balance and is still the customer's credit (all that is left
+	    of it on a cancelled invoice).
 	"""
 	api._check_refund_perm()
 	si = frappe.get_doc("Sales Invoice", sales_invoice)
@@ -538,14 +585,14 @@ def card_charges(sales_invoice: str) -> dict:
 	deferred = bool(_deferred(si))
 	charges = []
 	for r in rows:
-		left = _left(r)
+		left = _left(r, si)
 		if left <= _EPS and not r.reversal_lock:
 			continue
 		charges.append({"name": r.name, "amount": flt(r.amount), "refunded_amount": flt(r.refunded_amount),
 			"left": left, "overpaid": min(left, _overpaid(r)), "status": r.status, "unique_reference": r.unique_reference,
 			"card_summary": r.card_summary, "locked": bool(r.reversal_lock),
 			"lock": _json.loads(r.reversal_lock) if r.reversal_lock else None,
-			"can_void": not deferred and flt(r.refunded_amount) <= _EPS})
+			"can_void": not deferred and left + _EPS >= flt(r.amount)})
 	return {"charges": charges, "membership": deferred, "return_blocked": _stock_or_book(si)}
 
 

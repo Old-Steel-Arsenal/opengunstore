@@ -2114,14 +2114,18 @@ class PendingDispositionsApp {
 				default: row.last_payment_mode || 'Cash', reqd: 1,
 			});
 			// Same modes the server's cancel_order demands a reference for — the
-			// Zelle/ACH confirmation, or the number of the check written back.
-			const needsRef = 'eval:' + JSON.stringify(window.ffl && window.ffl.tenderReference
-				? window.ffl.tenderReference.modes() : ['Zelle', 'ACH', 'Check/Money Order'])
-				+ '.includes(doc.refund_mode)';
+			// Zelle/ACH confirmation, or the number of the check written back. A card
+			// can take one too (refunded in the portal); the server says when it must.
+			const refModes = window.ffl && window.ffl.tenderReference
+				? window.ffl.tenderReference.modes() : ['Zelle', 'ACH', 'Check/Money Order'];
+			const modeIn = (modes) => `eval:${JSON.stringify(modes)}.includes(doc.refund_mode)`;
 			fields.push({
 				fieldtype: 'Data', fieldname: 'refund_reference', label: __('Refund Reference'),
 				description: __('The confirmation, check or approval number for the refund method.'),
-				depends_on: needsRef, mandatory_depends_on: needsRef,
+				depends_on: modeIn([...refModes, 'Credit Card']), mandatory_depends_on: modeIn(refModes),
+			}, {
+				fieldtype: 'Date', fieldname: 'refunded_on', label: __('Refund Date'),
+				default: frappe.datetime.get_today(), depends_on: modeIn(['Credit Card']),
 			});
 		}
 		let $primary = null;
@@ -2145,6 +2149,7 @@ class PendingDispositionsApp {
 						reason: v.reason,
 						refund_mode: v.refund_mode || '',
 						refund_reference: v.refund_reference || '',
+						refunded_on: v.refund_mode === 'Credit Card' ? v.refunded_on || '' : '',
 					},
 					freeze: true, freeze_message: __('Cancelling…'),
 					callback: (r) => {

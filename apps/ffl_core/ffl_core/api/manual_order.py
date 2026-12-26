@@ -68,7 +68,7 @@ from ffl_core.api._helpers import coerce_payload as _coerce_payload
 from ffl_core.roles import COUNTER_ROLES
 from ffl_core.serials import match_typed_serial, serial_label
 from ffl_core.compliance.shipping_charge import shipping_tax_inclusive_setting
-from ffl_core.utils import set_missing_values_keeping_taxes
+from ffl_core.utils import commit, set_missing_values_keeping_taxes
 
 _ROLES = COUNTER_ROLES  # canonical tuple moved to ffl_core.roles (endpoint-gates)
 # Zelle (a manual bank transfer with no gateway) must carry its app/bank
@@ -1476,11 +1476,39 @@ def _reject_pan_reference(reference: str) -> None:
 			"confirmation code — never the card number."))
 
 
-def _validated_refund(refund_mode, refund_reference) -> tuple[str, str]:
+def _card_left(sales_invoice: str) -> dict | None:
+	"""What the card charges the POS took on this invoice can still give back
+	(si_reversal.left_on_cards), or None. Read before the invoice changes."""
+	if not frappe.db.exists("DocType", "Card Terminal Payment"):   # ffl_integrations is installed
+		return None
+	from ffl_integrations.payments.si_reversal import left_on_cards
+	return left_on_cards(sales_invoice)
+
+
+def _take_refund_from_cards(receipts, si, refund_entry: str) -> None:
+	if frappe.db.exists("DocType", "Card Terminal Payment"):
+		from ffl_integrations.payments.si_reversal import take_refund_from_cards
+		take_refund_from_cards(receipts, si, refund_entry)
+
+
+def _refund_day(refunded_on, si) -> str:
+	"""The day the refund was made (blank = today), never before the sale or in the future."""
+	if not refunded_on:
+		return nowdate()
+	day = getdate(refunded_on)
+	if not getdate(si.posting_date) <= day <= getdate(nowdate()):
+		frappe.throw(_("Enter the day the refund was made, from {0} to today.").format(
+			frappe.format_value(si.posting_date, {"fieldtype": "Date"})))
+	return str(day)
+
+
+def _validated_refund(si, amount: float, card: dict | None, refund_mode, refund_reference,
+		carry: bool = False) -> tuple[str, str]:
 	"""The refund tender gate shared by cancel_order and update_order: a valid
-	mode, a reference for the bank tenders, a terminal approval code for a card
-	refund when one is required, and never a card number. Returns the stripped
-	(refund_mode, refund_reference)."""
+	mode, a reference for the bank tenders and for a card refunded outside the
+	POS, and never a card number. A charge the POS took (`card`, _card_left) goes
+	back through Card refund only: an entry booked here sends nothing. Returns
+	the stripped (refund_mode, refund_reference)."""
 	refund_mode = (str(refund_mode or "")).strip()
 	if refund_mode not in _MODES_OF_PAYMENT:
 		frappe.throw(_("Pick a valid refund method."))
@@ -1488,16 +1516,24 @@ def _validated_refund(refund_mode, refund_reference) -> tuple[str, str]:
 	if refund_mode in _REFERENCED_BANK_MODES and not refund_reference:
 		frappe.throw(_("Enter the {0} for the refund.").format(
 			_reference_name(refund_mode)))
+	charged = card and refund_mode == "Credit Card"
+	if charged and card["live"]:
+		back = frappe.format_value(min(amount + card["credit"], card["left"]), {"fieldtype": "Currency"})
+		if carry:
+			frappe.throw(_("The card paid more than the new total. Save the new buyer without lowering the total. "
+				"Then ask a manager to open the new invoice and give back {0} with Card refund, type Collect again, "
+				"and lower the price after that.").format(back))
+		frappe.throw(_("The card has not been refunded. Ask a manager to open {0} and give back {1} with Card "
+			"refund, type Collect again. Then try again.").format(si.name, back))
 	# Cards refunded on the standalone terminal need their approval code
 	# here too. THIS is the path the store actually refunds through — it
 	# has never raised a POS return document — so a control that lived only
 	# on returns was a control over nothing.
-	if not refund_reference and _card_reference_required_for(refund_mode):
+	if not refund_reference and (charged
+			or _card_reference_required_for(refund_mode, off_terminal=True)):
 		frappe.throw(_(
-			"Enter the approval code from the terminal for the {0} refund. The "
-			"card is refunded on a standalone terminal, so this is the only "
-			"record that the money actually went back."
-		).format(refund_mode))
+			"Refund the card on the terminal or in the card processor's portal first. "
+			"Then enter its approval code or reference here."))
 	_reject_pan_reference(refund_reference)
 	return refund_mode, refund_reference
 
@@ -2996,17 +3032,45 @@ def _inline_tender_gl(si) -> list[frappe._dict]:
 	return out
 
 
+def _put_back_on(si_name: str) -> list[frappe._dict]:
+	"""Journal Entry rows that put money back on this invoice (Card refund: a
+	void, or Collect again). Snapshot BEFORE cancelling the invoice — the
+	cancel unlinks them."""
+	return frappe.get_all("Journal Entry Account", filters={"reference_type": "Sales Invoice",
+		"reference_name": si_name, "docstatus": 1, "debit_in_account_currency": (">", 0)},
+		fields=["name", "parent", "debit_in_account_currency as amount"])
+
+
+def _carry_put_back(new_si, rows) -> float:
+	"""Point those rows at the rebuilt invoice, so it owes again what the old one
+	did and a receipt whose card was refunded is not carried in full. Returns
+	their total; refreshes new_si's balance."""
+	from erpnext.accounts.utils import reconcile_against_document
+
+	if rows:
+		reconcile_against_document([frappe._dict({
+			"voucher_type": "Journal Entry", "voucher_no": row.parent, "voucher_detail_no": row.name,
+			"against_voucher_type": "Sales Invoice", "against_voucher": new_si.name,
+			"account": new_si.debit_to, "party_type": "Customer", "party": new_si.customer,
+			"dr_or_cr": "debit_in_account_currency", "unadjusted_amount": flt(row.amount),
+			"unreconciled_amount": flt(row.amount), "allocated_amount": flt(row.amount),
+			"exchange_rate": 1, "difference_amount": 0,
+		}) for row in rows])
+		new_si.reload()
+	return sum(flt(row.amount) for row in rows)
+
+
 def _allocate_advances(new_si, sources) -> float:
 	"""Re-point the order's surviving Receive PEs — unallocated customer
 	advances since the old invoice's cancel unlinked them — at the rebuilt
-	invoice, oldest first, capped at its grand total. Goes through ERPNext's
+	invoice, oldest first, capped at what it owes. Goes through ERPNext's
 	own reconciliation engine (the Payment Reconciliation tool's path), which
 	also refreshes the invoice outstanding. Never cancels a PE: the money
 	really arrived. Returns the total allocated; any excess stays on the PE
 	as an advance for the over-payment refund to net out."""
 	from erpnext.accounts.utils import reconcile_against_document
 
-	remaining = flt(new_si.grand_total)
+	remaining = flt(new_si.outstanding_amount)
 	args, allocated = [], 0.0
 	for src in sources:
 		take = min(flt(src.allocated), remaining)
@@ -3216,7 +3280,7 @@ def _try_void_shipment(sales_invoice: str) -> tuple[bool, str]:
 
 @frappe.whitelist()
 def cancel_order(sales_invoice: str, reason: str, refund_mode: str | None = None,
-		refund_reference: str | None = None) -> dict:
+		refund_reference: str | None = None, refunded_on: str | None = None) -> dict:
 	"""Cancel a counter order: cascade documents, refund what was paid.
 
 	The Pending Order page's Cancel Order action. The POS document work
@@ -3234,9 +3298,12 @@ def cancel_order(sales_invoice: str, reason: str, refund_mode: str | None = None
 	    sales_invoice: Submitted counter-order Sales Invoice name.
 	    reason: Required free-text cancellation reason.
 	    refund_mode: Payment mode for the refund entry (required when
-	        anything was paid).
+	        anything was paid). Refused for a card the POS charged: give that
+	        money back with Card refund on the invoice first.
 	    refund_reference: Processor reference (required for Zelle, ACH and
-	        Check/Money Order refunds).
+	        Check/Money Order refunds, and for a card refunded outside the POS).
+	    refunded_on: The day the refund was made (blank = today); it dates the
+	        refund entry.
 
 	Returns:
 	    {ok, dispositions_cancelled, delivery_notes_cancelled,
@@ -3271,8 +3338,11 @@ def cancel_order(sales_invoice: str, reason: str, refund_mode: str | None = None
 
 	# Snapshots BEFORE cancel mutates them.
 	paid_total = flt(si.grand_total) - flt(si.outstanding_amount)
+	receipts = [p.name for p in _receive_payment_entries(si.name)]
 	if paid_total > _PAID_TOLERANCE:
-		refund_mode, refund_reference = _validated_refund(refund_mode, refund_reference)
+		refund_mode, refund_reference = _validated_refund(si, paid_total, _card_left(si.name),
+			refund_mode, refund_reference)
+		refunded_on = _refund_day(refunded_on, si)
 	# The is_pos inline tender (payment rows + change) is reversed by
 	# si.cancel() itself, account by account. Snapshot exactly what the
 	# invoice posted to those accounts so it can be restored after the cancel;
@@ -3349,7 +3419,8 @@ def cancel_order(sales_invoice: str, reason: str, refund_mode: str | None = None
 	refund_entry = None
 	if paid_total > _PAID_TOLERANCE:
 		refund_entry = _refund_payment_entry(
-			si, paid_total, refund_mode, refund_reference, reason)
+			si, paid_total, refund_mode, refund_reference, reason, posting_date=refunded_on)
+		_take_refund_from_cards(receipts, si, refund_entry)
 
 	si.add_comment("Comment", _(
 		"Order cancelled by {0}. Reason: {1}").format(frappe.session.user, reason))
@@ -3357,7 +3428,7 @@ def cancel_order(sales_invoice: str, reason: str, refund_mode: str | None = None
 	# The POS unit of work is complete — commit it so the external void can
 	# never be voided-then-rolled-back (the inverse divergence of the warning
 	# path) and no row locks are held across an outbound HTTP call.
-	frappe.db.commit()
+	commit()
 
 	# 4) Best-effort ShipStation void — LAST: nothing DB-critical follows, so
 	# a void can neither poison the transaction nor fire before the cancel is
@@ -3385,7 +3456,7 @@ def cancel_order(sales_invoice: str, reason: str, refund_mode: str | None = None
 
 @frappe.whitelist()
 def update_order(sales_invoice: str, payload, refund_mode: str | None = None,
-		refund_reference: str | None = None, carry_payment=0) -> dict:
+		refund_reference: str | None = None, carry_payment=0, refunded_on: str | None = None) -> dict:
 	"""Edit a pending counter order — the Pending Order page's Edit action.
 	Cancels the submitted invoice (+ its Sales Orders) and rebuilds it through
 	create_order with the edited payload, in ONE transaction: editing is gated
@@ -3416,8 +3487,10 @@ def update_order(sales_invoice: str, payload, refund_mode: str | None = None,
 	        applies).
 	    payload: Edited create_order-shaped payload (dict or JSON string).
 	    refund_mode: Refund payment mode when the edit produces an overpay.
+	        Refused for a card the POS charged, as in cancel_order.
 	    refund_reference: Processor reference (required for Zelle, ACH and
-	        Check/Money Order refunds).
+	        Check/Money Order refunds, and for a card refunded outside the POS).
+	    refunded_on: The day the refund was made (blank = today).
 	    carry_payment: 1 when the buyer changed and what was paid should settle
 	        the rebuilt order under the new buyer instead of being refunded to
 	        the old one. Ignored when the buyer is unchanged.
@@ -3442,8 +3515,10 @@ def update_order(sales_invoice: str, payload, refund_mode: str | None = None,
 	# cancel below reverses exactly this, so it is what gets re-booked. The gross
 	# payment rows would carry the change handed back as a phantom advance.
 	inline_gl = _inline_tender_gl(si)
+	card = _card_left(si.name)
 	new_customer = (str(payload.get("customer") or "")).strip()
 	customer_changed = bool(new_customer) and new_customer != si.customer
+	put_back = [] if customer_changed else _put_back_on(si.name)
 	old_contact_email = (str(si.contact_email or "")).strip()
 	carry = customer_changed and paid_total > _PAID_TOLERANCE and bool(cint(carry_payment))
 
@@ -3455,7 +3530,9 @@ def update_order(sales_invoice: str, payload, refund_mode: str | None = None,
 				"The payment on {0} cannot move to the new buyer: {1}. Leave the order "
 				"as it is and ask the bookkeeper to move the payment.").format(si.name, block))
 	elif customer_changed and paid_total > _PAID_TOLERANCE:
-		refund_mode, refund_reference = _validated_refund(refund_mode, refund_reference)
+		refund_mode, refund_reference = _validated_refund(si, paid_total, card,
+			refund_mode, refund_reference)
+		refunded_on = _refund_day(refunded_on, si)
 	# Goods already in hand ride the edit (_carry_arrived_goods); read once here.
 	arrived = _arrived_to_store_serials(si)
 	draft_ticket = open_pickup_drafts_for_invoices([si.name]).get(si.name)
@@ -3560,7 +3637,7 @@ def update_order(sales_invoice: str, payload, refund_mode: str | None = None,
 
 	# 4) Money follows the order.
 	carried, refund_entry, refunded = 0.0, None, 0.0
-	if paid_total > _PAID_TOLERANCE:
+	if paid_total > _PAID_TOLERANCE or put_back:
 		if customer_changed and not carry:
 			# Same restore cancel_order does before its full refund.
 			for g in inline_gl:
@@ -3571,7 +3648,8 @@ def update_order(sales_invoice: str, payload, refund_mode: str | None = None,
 						_("change given at the counter"), account=g.account)
 			refund_entry = _refund_payment_entry(
 				si, paid_total, refund_mode, refund_reference,
-				_("order edited — buyer changed to {0}").format(new_customer))
+				_("order edited — buyer changed to {0}").format(new_customer), posting_date=refunded_on)
+			_take_refund_from_cards([p.name for p in pes], si, refund_entry)
 			refunded = paid_total
 		else:
 			moved = []
@@ -3585,6 +3663,7 @@ def update_order(sales_invoice: str, payload, refund_mode: str | None = None,
 					carried += take
 					remaining -= take
 			else:
+				carried -= _carry_put_back(new_si, put_back)
 				carried += _allocate_advances(new_si, pes)
 			# A carry re-books on the sale's own day, booked to the new buyer.
 			carry_kw = {"posting_date": si.posting_date} if carry else {}
@@ -3613,7 +3692,7 @@ def update_order(sales_invoice: str, payload, refund_mode: str | None = None,
 					si.customer, si.name, ", ".join(moved)))
 			if over > 0.01:
 				refund_mode, refund_reference = _validated_refund(
-					refund_mode, refund_reference)
+					si, over, card, refund_mode, refund_reference, carry=carry)
 				if carry:
 					# Never pay a third party's money back to someone else or another way.
 					paid_by = {p.mode_of_payment for p in pes} | {
@@ -3627,8 +3706,9 @@ def update_order(sales_invoice: str, payload, refund_mode: str | None = None,
 						"{3} {4}; received on {5}").format(new_si.name, si.customer_name,
 						si.customer, refund_mode, refund_reference or "", ", ".join(moved))
 				new_si.reload()
-				refund_entry = _refund_payment_entry(
-					new_si, over, refund_mode, refund_reference, reason)
+				refund_entry = _refund_payment_entry(new_si, over, refund_mode, refund_reference,
+					reason, posting_date=_refund_day(refunded_on, si))
+				_take_refund_from_cards(moved if carry else [p.name for p in pes], new_si, refund_entry)
 				refunded = over
 
 	si.add_comment("Comment", _(

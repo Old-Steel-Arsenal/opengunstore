@@ -13,6 +13,7 @@ import requests
 from frappe.utils import add_days, flt, nowdate
 
 from ffl_core import membership as ms
+from ffl_core.api import manual_order
 from ffl_core.setup import membership as membership_setup
 from ffl_core.tests.test_membership import _sell
 from ffl_integrations.payments import api, saved_cards, si_reversal as rv
@@ -282,8 +283,6 @@ class SalesInvoiceCardReversal(_CardOnFileBase):
 
 	def _overcharged(self, client, cash=60):
 		"""An order whose card took the whole total while *cash* was booked on it → (invoice, charge row, total)."""
-		from ffl_core.api import manual_order
-
 		cust = self._customer()
 		si, owed = self._unpaid_order(cust, rate=100)
 
@@ -422,3 +421,131 @@ class SalesInvoiceCardReversal(_CardOnFileBase):
 		since = frappe.utils.get_datetime(add_days(nowdate(), -1))
 		got = {c.ref: c for c in reconcile._captured_charges(since)}
 		self.assertAlmostEqual(flt(got[ref].refunded_amount), 10, 2)
+
+	# ---------------------------------------------------------------- Cancel Order and Edit on a card-paid order
+
+	def _edit(self, si, rate=None, **kw):
+		payload = manual_order.get_order_for_edit(si)["payload"]
+		if rate is not None:
+			payload["items"][0]["rate"] = rate
+		return manual_order.update_order(si, payload, **kw)
+
+	def test_cancel_order_never_records_a_card_refund_nobody_sent(self, cc):
+		client = cc.from_settings.return_value
+		si, row, amt = self._charged(client)
+		with self.assertRaisesRegex(frappe.ValidationError, "Card refund"):
+			manual_order.cancel_order(si, "changed their mind", refund_mode=api.MODE_OF_PAYMENT_NAME,
+				refund_reference="TYPED-1")
+		self.assertEqual(frappe.db.get_value("Sales Invoice", si, "docstatus"), 1)
+		client.refund.return_value = {"refundReference": "RF-CO"}
+		rv.refund_sales_invoice_charge(row, amt, rv.COLLECT_AGAIN, "order cancelled")
+		out = manual_order.cancel_order(si, "changed their mind")
+		self.assertIsNone(out["refund_entry"])
+		self.assertEqual(self._row(row).status, "REFUNDED")
+		self.assertAlmostEqual(self._on_account(si), 0, 2)
+
+	def test_card_money_of_a_cancelled_invoice_can_still_go_back_to_the_card(self, cc):
+		client = cc.from_settings.return_value
+		client.refund.return_value = {"refundReference": "RF-LATE"}
+		si, row, amt = self._charged(client)
+		frappe.get_doc("Sales Invoice", si).cancel()
+		self.assertAlmostEqual(self._on_account(si), -amt, 2)
+		out = rv.card_charges(si)
+		self.assertEqual([(c["name"], c["left"]) for c in out["charges"]], [(row, amt)])
+		with self.assertRaisesRegex(frappe.ValidationError, "cancelled"):
+			rv.refund_sales_invoice_charge(row, 40, rv.RETURN, "customer called")
+		rv.refund_sales_invoice_charge(row, 40, rv.COLLECT_AGAIN, "customer called")
+		self.assertAlmostEqual(self._on_account(si), 40 - amt, 2)
+		self.assertAlmostEqual(rv.card_charges(si)["charges"][0]["left"], amt - 40, 2)
+		rv.refund_sales_invoice_charge(row, amt - 40, rv.COLLECT_AGAIN, "customer called")
+		self.assertAlmostEqual(self._on_account(si), 0, 2)
+		self.assertEqual((self._row(row).status, rv.card_charges(si)["charges"]), ("REFUNDED", []))
+
+	def test_cancelling_an_overcharged_order_names_all_the_card_has_to_get_back(self, cc):
+		client = cc.from_settings.return_value
+		client.refund.return_value = {"refundReference": "RF-OV"}
+		si, row, owed = self._overcharged(client)
+		with self.assertRaisesRegex(frappe.ValidationError, f"{owed:.2f}"):
+			manual_order.cancel_order(si, "x", refund_mode=api.MODE_OF_PAYMENT_NAME)
+		rv.refund_sales_invoice_charge(row, owed, rv.COLLECT_AGAIN, "order cancelled")
+		out = manual_order.cancel_order(si, "x", refund_mode="Cash")
+		self.assertAlmostEqual(out["refunded_amount"], 60, 2)
+		self.assertAlmostEqual(self._on_account(si), 0, 2)
+
+	def test_card_order_refunded_in_cash_leaves_nothing_for_the_card(self, cc):
+		client = cc.from_settings.return_value
+		si, row, amt = self._charged(client)
+		out = manual_order.cancel_order(si, "changed their mind", refund_mode="Cash")
+		self.assertAlmostEqual(out["refunded_amount"], amt, 2)
+		self.assertAlmostEqual(self._on_account(si), 0, 2)
+		self.assertAlmostEqual(self._credit(row), 0, 2)
+		open_items = frappe.db.sql("""select against_voucher_no, sum(amount) from `tabPayment Ledger Entry`
+			where delinked = 0 and party = %s group by against_voucher_no having abs(sum(amount)) > 0.005""",
+			frappe.db.get_value("Sales Invoice", si, "customer"))
+		self.assertEqual(open_items, ())
+		self.assertEqual(rv.card_charges(si)["charges"], [])
+		with self.assertRaisesRegex(frappe.ValidationError, "nothing left"):
+			rv.refund_sales_invoice_charge(row, amt, rv.COLLECT_AGAIN, "again")
+		client.refund.assert_not_called()
+
+	def test_a_refund_recorded_before_receipts_were_matched_is_not_given_again(self, cc):
+		client = cc.from_settings.return_value
+		si, row, amt = self._charged(client)
+		doc = frappe.get_doc("Sales Invoice", si)
+		doc.cancel()
+		manual_order._refund_payment_entry(doc, amt, "Cash", None, "before matching")
+		self.assertAlmostEqual(self._credit(row), amt, 2)
+		self.assertEqual(rv.card_charges(si)["charges"], [])
+
+	def test_a_card_refund_made_outside_the_pos_needs_its_reference_and_day(self, cc):
+		cust = self._customer()
+		yesterday = add_days(nowdate(), -1)
+		for taken_here in (False, True):
+			with self.subTest(taken_here=taken_here):
+				if taken_here:   # its processor was switched off since: the portal is the only way
+					si, _row, _amt = self._charged(cc.from_settings.return_value)
+				else:            # a Virtual Terminal payment: no charge of ours on it
+					si, _owed = self._unpaid_order(cust)
+					manual_order.record_payment(si, api.MODE_OF_PAYMENT_NAME, transaction_number="VT-1")
+				frappe.db.set_value("Sales Invoice", si, "posting_date", add_days(nowdate(), -3))
+				with patch("ffl_integrations.payments.api._integration_ready", return_value=False):
+					with self.assertRaisesRegex(frappe.ValidationError, "approval code"):
+						manual_order.cancel_order(si, "x", refund_mode=api.MODE_OF_PAYMENT_NAME)
+					for day in (add_days(nowdate(), 1), add_days(nowdate(), -4)):
+						with self.assertRaisesRegex(frappe.ValidationError, "day the refund was made"):
+							manual_order.cancel_order(si, "x", refund_mode=api.MODE_OF_PAYMENT_NAME,
+								refund_reference="PORTAL-RF", refunded_on=day)
+					out = manual_order.cancel_order(si, "x", refund_mode=api.MODE_OF_PAYMENT_NAME,
+						refund_reference="PORTAL-RF", refunded_on=yesterday)
+				self.assertEqual(frappe.db.get_value("Payment Entry", out["refund_entry"],
+					["reference_no", "posting_date"]), ("PORTAL-RF", frappe.utils.getdate(yesterday)))
+				self.assertAlmostEqual(self._on_account(si), 0, 2)
+				self.assertEqual(rv.card_charges(si)["charges"], [])
+
+	def test_edit_carries_what_is_left_after_a_collect_again(self, cc):
+		client = cc.from_settings.return_value
+		client.refund.return_value = {"refundReference": "RF-CARRY"}
+		si, row, amt = self._charged(client)
+		rv.refund_sales_invoice_charge(row, 20, rv.COLLECT_AGAIN, "paying 20 in cash")
+		out = self._edit(si)
+		self.assertAlmostEqual(out["carried_amount"], amt - 20, 2)
+		self.assertAlmostEqual(out["outstanding"], 20, 2)
+		self.assertIsNone(out["refund_entry"])
+		self.assertAlmostEqual(self._on_account(si), 20, 2)
+		self.assertAlmostEqual(self._credit(row), 0, 2)
+
+	def test_a_lower_total_on_a_card_order_goes_through_card_refund(self, cc):
+		client = cc.from_settings.return_value
+		client.refund.return_value = {"refundReference": "RF-LOWER"}
+		si, row, amt = self._charged(client)
+		frappe.db.savepoint("lower_total")
+		with self.assertRaisesRegex(frappe.ValidationError, f"{si}.*Card refund"):
+			self._edit(si, rate=60, refund_mode=api.MODE_OF_PAYMENT_NAME, refund_reference="TYPED-2")
+		frappe.db.rollback(save_point="lower_total")
+		back = flt(amt * 0.4, 2)
+		rv.refund_sales_invoice_charge(row, back, rv.COLLECT_AGAIN, "price lowered")
+		out = self._edit(si, rate=60)
+		self.assertAlmostEqual(out["outstanding"], 0, 2)
+		self.assertAlmostEqual(out["carried_amount"], amt - back, 2)
+		self.assertIsNone(out["refund_entry"])
+		self.assertAlmostEqual(self._on_account(si), 0, 2)

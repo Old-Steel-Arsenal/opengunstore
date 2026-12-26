@@ -2648,6 +2648,10 @@ class CreateOrderApp {
 			fieldname: 'refund_reference', change: () => this._reflectReadiness(),
 			description: __('The confirmation, check or approval number for the refund method.'),
 		});
+		this._refundDateCtl = this._f('#edit-refund-controls', {
+			label: __('Refund Date'), fieldtype: 'Date', fieldname: 'refunded_on',
+		});
+		this._refundDateCtl.set_value(frappe.datetime.get_today());
 		// Surface the staff Order Note (normally in the edit-hidden Fulfillment
 		// section) right under the money summary, so an edit can read and change
 		// it. Move the LIVE control — its value is already prefilled by
@@ -2714,8 +2718,11 @@ class CreateOrderApp {
 		this.$body.find('#edit-paid-choice').toggle(choosing);
 		this.$body.find('#edit-paid-carries').toggle(!choosing);
 		this.$body.find('#edit-refund-controls').toggle(refund > 0.01);
+		// A card can take a reference too (refunded in the portal); the server says when it must.
+		const byCard = this._refundModeCtl?.get_value() === 'Credit Card';
 		this._refundRefCtl?.$wrapper.toggle(
-			refund > 0.01 && this._refundNeedsReference());
+			refund > 0.01 && (byCard || this._refundNeedsReference()));
+		this._refundDateCtl?.$wrapper.toggle(refund > 0.01 && byCard);
 	}
 
 	// Mirrors update_order's refund gate: Zelle / ACH / Check/Money Order always,
@@ -2737,6 +2744,7 @@ class CreateOrderApp {
 		if (refund > 0.01) {
 			args.refund_mode = this._refundModeCtl.get_value();
 			args.refund_reference = (this._refundRefCtl.get_value() || '').trim();
+			if (args.refund_mode === 'Credit Card') args.refunded_on = this._refundDateCtl.get_value() || '';
 			if (this._refundNeedsReference() && !args.refund_reference) {
 				frappe.msgprint(__('Enter the {0} reference for the refund.', [args.refund_mode]));
 				return;
