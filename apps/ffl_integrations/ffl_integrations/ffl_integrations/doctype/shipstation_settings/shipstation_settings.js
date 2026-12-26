@@ -4,7 +4,7 @@
 
 frappe.ui.form.on('ShipStation Settings', {
 	refresh(frm) {
-		frm.add_custom_button(__('Test Connection'), () => testConnection(frm));
+		frm.add_custom_button(__('Test Connection'), () => testConnection(frm)).removeClass('btn-default').addClass('btn-primary');
 	},
 });
 
