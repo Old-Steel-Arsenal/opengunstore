@@ -809,6 +809,36 @@ class StorageDeferredDeparture(StorageFixtures):
 		self.assertEqual(self.where(g), a)
 		self.assertEqual([m.reason for m in self.moves(serial_no=g)], ["move"])
 
+	def test_a_cost_correction_keeps_the_location(self):
+		"""A reconciliation posts the gun out and back in: only what it really removed leaves its slot."""
+		from ffl_core.api.cost_correction import correct_serial_cost
+
+		a, = self.slots(1)
+		g = self.gun()
+		storage.assign_serial(g, a)
+		sr = frappe.get_doc("Stock Reconciliation", correct_serial_cost(g, 450, "real cost")["stock_reconciliation"])
+		self.assertEqual(self.where(g), a)
+		sr.cancel()
+		self.assertEqual(self.where(g), a)
+		self.assertEqual([m.reason for m in self.moves(serial_no=g)], ["move"])
+
+	def test_a_reconciliation_that_removes_the_gun_clears_the_location(self):
+		a, b = self.slots(2)
+		g = self.gun()
+		item = frappe.db.get_value("Serial No", g, "item_code")
+		stays = self.gun(item=item)
+		storage.assign_serial(g, a)
+		storage.assign_serial(stays, b)
+		sr = frappe.get_doc({"doctype": "Stock Reconciliation", "company": self.company, "purpose": "Stock Reconciliation",
+			"items": [{"item_code": item, "warehouse": self.warehouse, "qty": 1, "valuation_rate": 400,
+				"use_serial_batch_fields": 1, "serial_no": stays, "reconcile_all_serial_batch": 1}]})
+		sr.flags.ignore_permissions = True
+		sr.insert()
+		sr.submit()
+		self.assertNotEqual(frappe.db.get_value("Serial No", g, "status"), "Active")
+		self.assertIsNone(self.where(g))
+		self.assertEqual(self.where(stays), b)
+
 	def test_cancelling_the_transfer_keeps_it_too_and_a_real_departure_still_clears(self):
 		a, = self.slots(1)
 		g = self.gun()
