@@ -188,14 +188,19 @@ def require_one_firearm_per_line(doc, method: str | None = None) -> None:
 
 
 def gun_owner(item_code: str, serial: str) -> str | None:
-	"""The customer a gun in the store was received for (a transfer in), else None."""
+	"""Whose gun this is while it is in the store: the customer a transfer in was received for, or
+	the one who left it for repair (gunsmith.ACQUISITION_TYPE). Any other source_customer is a seller."""
 	acquisition = open_acquisition(item_code, serial)
-	return acquisition and frappe.db.get_value("FFL Acquisition", acquisition, "transfer_for_customer") or None
+	if not acquisition:
+		return None
+	received_for, source, kind = frappe.db.get_value("FFL Acquisition", acquisition,
+		["transfer_for_customer", "source_customer", "transaction_type"])
+	return received_for or (source if kind == "Gunsmithing" else None)
 
 
 def refuse_another_customers_gun(doc, method: str | None = None) -> None:
-	"""validate (POS Invoice): on a transfer ticket, a gun received for one customer goes home with
-	another only when a manager saves it so. Only what this save changes is asked: a clerk may
+	"""validate (POS Invoice): on a transfer ticket, one customer's gun goes home with another
+	only when a manager saves it so. Only what this save changes is asked: a clerk may
 	finish a ticket a manager started."""
 	from ffl_core.customer_flags import is_manager
 
@@ -209,7 +214,7 @@ def refuse_another_customers_gun(doc, method: str | None = None) -> None:
 			owner = None if serial in settled else gun_owner(row.item_code, serial)
 			if owner and owner != doc.customer:
 				frappe.throw(
-					_("{0} was received for {1}. Pick {1} as the customer, or ask a manager.").format(
+					_("{0} belongs to {1}. Check the gun and the customer, or ask a manager.").format(
 						serial, frappe.db.get_value("Customer", owner, "customer_name") or owner),
 					title=_("Another customer's gun"))
 

@@ -286,3 +286,23 @@ class AGunReceivedForSomebodyElse(_CustodyTicketFixture):
 			self._saved_as(ticket, CUSTOMER)
 		self.assertIn(self.OWNER, str(ctx.exception))
 		self._saved_as(ticket, CUSTOMER)
+
+	def _left_by(self, customer: str, transaction_type: str) -> None:
+		from ffl_core.acquisition import record_firearm_acquisition
+		frappe.db.delete("FFL Acquisition", {"serial": self.CUSTODY_SERIAL})
+		record_firearm_acquisition(item_code=self.ITEM, serial=self.CUSTODY_SERIAL, source_type="Individual",
+			source_name=customer, source_customer=customer, source_id_type="Driver License", source_id_number="D1",
+			cost=0, company=self.company, transaction_type=transaction_type)
+
+	def test_a_gun_left_for_repair_is_its_owners(self):
+		self._left_by(self.OWNER, "Gunsmithing")
+		with self._as_clerk(), self.assertRaises(frappe.ValidationError) as ctx:
+			self._start(self.CUSTODY_SERIAL)
+		self.assertIn(self.OWNER, str(ctx.exception))
+		self._start(self.CUSTODY_SERIAL)
+
+	def test_a_gun_brought_in_to_be_transferred_goes_to_its_buyer(self):
+		"""A private sale through the store: the seller brought the gun, the buyer collects it."""
+		self._left_by(self.OWNER, "Transfer")
+		with self._as_clerk():
+			self.assertTrue(self._gun_row(self._start(self.CUSTODY_SERIAL), self.CUSTODY_SERIAL))

@@ -880,6 +880,22 @@ class BoundBook(_Base):
 		self.assertEqual((disp.docstatus, disp.disposition_type, disp.customer), (1, "Gunsmithing", self.cust.name))
 		self.assertNotEqual(frappe.db.get_value("Serial No", job.serial_number, "status"), "Active")
 
+	def test_a_gun_already_transferred_out_leaves_the_book_once(self):
+		"""The owner sold it while it was here and a manager put it on the buyer's 4473."""
+		job = _job(self.cust, log_in_bound_book=1, id_type="Driver License", id_number="D1234568")
+		buyer = _customer().name
+		frappe.get_doc({"doctype": "FFL Disposition", "disposition_date": frappe.utils.now_datetime(),
+			"disposition_type": "Retail Sale", "company": COMPANY, "customer": buyer,
+			"item": frappe.db.get_value("Serial No", job.serial_number, "item_code"), "serial": job.serial_number,
+			"form_4473_status": "Completed", "nics_status": "Proceed", "manual_override": 1,
+			"override_reason": "sold to the buyer"}).insert(ignore_permissions=True).submit()
+		_ready(job)
+		self.assertTrue(gunsmith.open_pickup(job.name)["picked_up"])
+		job.reload()
+		self.assertEqual(job.status, "Picked Up")
+		self.assertEqual(frappe.get_all("FFL Disposition", {"serial": job.serial_number, "docstatus": 1},
+			pluck="customer"), [buyer])
+
 	def test_the_bound_book_takes_the_address_on_the_job(self):
 		job = _job(self.cust, log_in_bound_book=1, id_type="Driver License", id_number="D8642097",
 			address_line1="9 Range Rd", city="Austin", state="TX", zip="78701")
