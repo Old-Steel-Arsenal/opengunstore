@@ -92,5 +92,7 @@ def notify_new_order(doc, method=None) -> None:
 		notify_staff(doc.doctype, doc.name,
 			f"New {channel} order #{ref}, {buyer or 'no name'}, ${flt(doc.order_total):,.2f}",
 			COUNTER_ROLES, match=match)
+	except frappe.QueryDeadlockError:
+		raise   # the database dropped the save too
 	except Exception:
 		safe_log_error(f"New-order notification failed: {doc.name}", frappe.get_traceback())

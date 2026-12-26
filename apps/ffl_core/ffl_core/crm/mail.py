@@ -946,6 +946,8 @@ def skip_unwanted(doc, method=None):
 		return
 	try:
 		decision = decide(doc)
+	except frappe.QueryDeadlockError:
+		raise   # the database dropped the save too
 	except Exception:
 		frappe.log_error(title=f"[{TITLE}] Incoming mail rules failed", message=frappe.get_traceback())
 		return
@@ -1640,6 +1642,8 @@ def send_crm_mail_now(doc, method=None):
 		# connected_app (imported here) reads the site's config as it loads. The job then fails before it starts.
 		enqueue("ffl_core.crm.mail.send_queued_crm_mail", "short", enqueue_after_commit=True, job_id=f"send_crm_mail|{doc.name}",
 			deduplicate=True, name=doc.name)
+	except frappe.QueryDeadlockError:
+		raise   # the database dropped the save too
 	except Exception:
 		frappe.log_error(title=f"[{TITLE}] CRM mail not queued for sending: {doc.get('name')}", message=frappe.get_traceback())
 

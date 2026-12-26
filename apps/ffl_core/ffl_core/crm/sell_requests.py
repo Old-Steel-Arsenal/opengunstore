@@ -428,6 +428,8 @@ def acquisition_submitted(doc, method=None) -> None:
 			return
 		for deal in frappe.get_all(DEAL, filters={ACQUISITION: doc.name}, pluck="name"):
 			frappe.enqueue(WIN_JOB, queue="short", enqueue_after_commit=True, deal=deal)
+	except frappe.QueryDeadlockError:
+		raise   # the database dropped the save too
 	except Exception:  # noqa: BLE001
 		frappe.log_error(title=f"[{TITLE}] Sell request not won: {doc.name}", message=frappe.get_traceback())
 

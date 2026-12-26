@@ -180,6 +180,8 @@ def privatize_id_attachments(doc, method=None) -> None:
 			continue
 		try:
 			private_url = set_file_privacy(url, private=True, verify_attached_field=True)
+		except frappe.QueryDeadlockError:
+			raise   # the database dropped the save too
 		except Exception:
 			frappe.log_error(title="customer_profile: ID attachment not made private",
 				message=frappe.get_traceback())

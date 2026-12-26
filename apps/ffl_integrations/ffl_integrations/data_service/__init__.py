@@ -196,7 +196,7 @@ def on_settings_change(doc=None, method=None) -> None:
 	clear_capabilities()
 	try:
 		frappe.db.after_commit.add(_drop_cached_answers)
-	except Exception:  # noqa: BLE001 — no transaction: drop now
+	except (AttributeError, RuntimeError):   # no database here: drop now
 		_drop_cached_answers()
 
 

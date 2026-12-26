@@ -135,6 +135,8 @@ def on_price_list_update(doc, method: str | None = None) -> None:
 		return
 	try:
 		ensure_price_tombstones()
+	except frappe.QueryDeadlockError:
+		raise   # the database dropped the save too
 	except Exception:
 		frappe.log_error(title="locked_lines: tombstones for a new price list failed",
 			message=frappe.get_traceback())
