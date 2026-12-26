@@ -25,7 +25,7 @@ _ROW_FIELDS = (
 	"description", "requires_core", "homepage", "support", "permissions", "manifest",
 	"job_state", "job_message", "last_synced", "modified", "latest_version", "latest_requires_core",
 )
-HIGH_RISK_PREFIXES = ("network:", "compliance_read", "public_endpoint", "first_party")
+HIGH_RISK_PREFIXES = ("network:", "compliance_read", "public_endpoint", "first_party", "customer_mail", "card_payments")
 
 
 def _rows() -> list[dict]:
