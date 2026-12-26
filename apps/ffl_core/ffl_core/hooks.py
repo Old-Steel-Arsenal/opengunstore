@@ -515,6 +515,9 @@ doc_events = {
 			# A gun a web or GunBroker order holds goes out on that order's own documents only
 			# (reservations.refuse_channel_reserved_serials; returns, merges and the channels' invoices pass).
 			"ffl_core.reservations.refuse_channel_reserved_serials",
+			# A gun sold on an open counter order goes out on that order only
+			# (reservations.refuse_counter_order_serials; its pickup ticket, returns, merges and mirrors pass).
+			"ffl_core.reservations.refuse_counter_order_serials",
 			"ffl_core.compliance.firearm.require_serial_for_firearm",
 			"ffl_core.compliance.firearm.require_4473_and_nics_for_firearm_sale",
 			"ffl_core.compliance.dealer_transfer.require_shippable_ffl_dealer",
@@ -752,6 +755,9 @@ doc_events = {
 			# A gun a web or GunBroker order holds goes out on that order's own documents only
 			# (reservations.refuse_channel_reserved_serials; returns, merges and the channels' invoices pass).
 			"ffl_core.reservations.refuse_channel_reserved_serials",
+			# A gun sold on an open counter order goes out on that order only
+			# (reservations.refuse_counter_order_serials; its pickup ticket, returns, merges and mirrors pass).
+			"ffl_core.reservations.refuse_counter_order_serials",
 			"ffl_core.compliance.firearm.require_serial_for_firearm",
 			# One gun per line — fires on EVERY validate (Draft too) so a qty>1 /
 			# multi-serial firearm line never persists to break the 4473 match

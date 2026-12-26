@@ -1,8 +1,12 @@
 """A gun a sales channel holds (a web order, a GunBroker order or auction bid) is not the counter's to
 sell: ``reservations.refuse_channel_reserved_serials`` on POS Invoice / Sales Invoice / Delivery Note.
+Nor is one sold on an open counter order: ``reservations.refuse_counter_order_serials`` on POS Invoice /
+Sales Invoice.
 Real register tickets on the pre-order hand-over fixtures (a register, an open shift, a gun of the
 test's own, FastBound off); the channels' own fulfilment is proved in their apps' tests."""
 from __future__ import annotations
+
+import threading
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
@@ -12,6 +16,7 @@ from ffl_core.tests.test_preorder import COMPANY, _checkout, _customer
 from ffl_core.tests.test_preorder_handover import SHELF, _cover, _gun_in, _Handover, _serial
 
 GATE = "ffl_core.reservations.refuse_channel_reserved_serials"
+ORDER_GATE = "ffl_core.reservations.refuse_counter_order_serials"
 
 
 def hold(serial: str, **fields) -> None:
@@ -88,8 +93,92 @@ class CounterSale(_Handover):
 		hold(serial, woo_reserved=0, woo_order="")
 		reservations.refuse_channel_reserved_serials(ticket)
 
+	# ------------------------------------------------ guns sold on a counter order
+
+	def _counter_order(self, serial: str, **over) -> str:
+		"""A paid order for *serial*, waiting on Pending Order to ship to an FFL."""
+		from ffl_core.api import manual_order
+		from ffl_core.tests.test_build_order import DEST_FFL
+
+		if not frappe.db.exists("ATF FFL Record", DEST_FFL):
+			frappe.get_doc({"doctype": "ATF FFL Record", "ffl_number": DEST_FFL, "licensee_name": "Test FFL"}
+				).insert(ignore_permissions=True)
+		frappe.db.set_value("ATF FFL Record", DEST_FFL, {"street": "100 Test Pkwy", "city": "Springfield",
+			"state": "TX", "zip": "75024", "expiry_date": frappe.utils.add_days(frappe.utils.nowdate(), 365)},
+			update_modified=False)
+		return manual_order.create_order({"buyer_type": "individual", "customer": _customer(),
+			"pos_profile": self.profile, "destination_ffl": DEST_FFL, "dispose_now": 0, "payment_received": 1,
+			"mode_of_payment": "Cash", "items": [{"item_code": self.gun, "qty": 1, "rate": 900,
+				"serials": [serial]}], **over})["sales_invoice"]
+
+	def test_a_gun_sold_on_an_open_counter_order_is_refused_and_the_order_named(self):
+		from ffl_core.api import pos_ticket
+
+		serial = self._gun()
+		order = self._counter_order(serial)
+		with self.assertRaisesRegex(frappe.ValidationError, f"{serial} is sold on order {order}"):
+			self._ticket(serial).insert()
+		with self.assertRaisesRegex(frappe.ValidationError, order):
+			pos_ticket.open_ticket(_customer(), [{"item_code": self.gun, "serial_no": serial, "rate": 900}],
+				company=COMPANY)
+		self.assertEqual(frappe.db.get_value("Serial No", serial, "status"), "Active", "still on the shelf")
+
+	def test_a_gun_sold_on_a_counter_order_after_the_ticket_was_parked_is_refused_at_checkout(self):
+		serial = self._gun()
+		other = self._gun()
+		ticket = self._ticket(other).insert().name
+		order = self._counter_order(serial)
+		row = frappe.db.get_value("POS Invoice Item", {"parent": ticket}, "name")
+		frappe.db.set_value("POS Invoice Item", row, "serial_no", serial)   # parked before the order took it
+		_cover(ticket, serial)
+		with self.assertRaisesRegex(frappe.ValidationError, f"{serial} is sold on order {order}"):
+			_checkout(ticket)
+
+	def test_the_gun_sells_again_once_its_order_is_cancelled(self):
+		from ffl_core.api import manual_order
+
+		serial = self._gun()
+		order = self._counter_order(serial)
+		manual_order.cancel_order(order, "changed their mind", refund_mode="Cash")
+		self.assertEqual(self._sell(serial).docstatus, 1)
+
+	def test_a_gun_back_in_stock_after_its_order_shipped_sells(self):
+		from ffl_core.api import manual_order
+
+		serial = self._gun()
+		manual_order.dispose_order(self._counter_order(serial))
+		self.assertNotEqual(frappe.db.get_value("Serial No", serial, "status"), "Active")
+		_gun_in(self.gun, serial)
+		self.assertEqual(self._sell(serial).docstatus, 1)
+
+	def test_what_the_counter_order_gate_lets_pass(self):
+		"""The order itself, its own pickup ticket, a return, a merged invoice and a channel's invoice."""
+		serial = self._gun()
+		order = self._counter_order(serial)
+		reservations.refuse_counter_order_serials(frappe.get_doc("Sales Invoice", order))
+		ticket = self._ticket(serial)
+		for flag in ({"ffl_counter_order": order}, {"is_return": 1}, {"is_consolidated": 1},
+				{"woo_online_order": "WEB-ORDER-A"}, {"gunbroker_order": "GB-ORDER-A"}):
+			probe = frappe.copy_doc(ticket)
+			probe.update(flag)
+			reservations.refuse_counter_order_serials(probe)
+		invoice = frappe.new_doc("Sales Invoice")
+		invoice.update({"company": COMPANY, "customer": _customer()})
+		invoice.append("items", {"item_code": self.gun, "qty": 1, "rate": 900, "serial_no": serial, "warehouse": SHELF})
+		with self.assertRaisesRegex(frappe.ValidationError, order):
+			reservations.refuse_counter_order_serials(invoice)
+
 
 class Hooks(FrappeTestCase):
+
+	def test_the_counter_order_gate_is_wired_after_the_serials_are_canonical(self):
+		events = frappe.get_hooks("doc_events")
+		for doctype in ("POS Invoice", "Sales Invoice"):
+			validate = events[doctype]["validate"]
+			self.assertIn(ORDER_GATE, validate, doctype)
+			self.assertLess(validate.index("ffl_core.compliance.firearm.canonicalize_row_serials"),
+				validate.index(ORDER_GATE), doctype)
+		self.assertNotIn(ORDER_GATE, events["Delivery Note"]["validate"], "an order's own delivery is not a sale")
 
 	def test_wired_after_the_serials_are_canonical(self):
 		events = frappe.get_hooks("doc_events")
@@ -98,3 +187,41 @@ class Hooks(FrappeTestCase):
 			self.assertIn(GATE, validate, doctype)
 			self.assertLess(validate.index("ffl_core.compliance.firearm.canonicalize_row_serials"),
 				validate.index(GATE), doctype)
+
+
+class OneGunTwoRegisters(FrappeTestCase):
+	"""Two sales of one gun submitted at the same moment: neither sees the other's rows, so each writes
+	the gun's own row as it submits and the later one is refused."""
+
+	def test_the_second_submit_is_refused(self):
+		serial, site, sites = f"_T-CLAIM-{frappe.generate_hash(length=8)}", frappe.local.site, frappe.local.sites_path
+		frappe.db.sql("INSERT INTO `tabSerial No` (name, serial_no, modified) VALUES (%s, %s, '2026-01-01')",
+			(serial, serial))
+		frappe.db.commit()   # the other session must see the gun (deleted in the finally below)
+		errors = []
+
+		def other_register():
+			frappe.init(site=site, sites_path=sites)
+			frappe.connect()
+			try:
+				reservations.claim_serials([serial])
+				frappe.db.commit()
+			except Exception as e:
+				errors.append(e)
+			finally:
+				frappe.destroy()
+
+		try:
+			frappe.db.get_value("Serial No", serial, "modified")   # this register's snapshot
+			thread = threading.Thread(target=other_register)
+			thread.start()
+			thread.join(timeout=60)
+			self.assertEqual(errors, [])
+			with self.assertRaisesRegex(frappe.ValidationError, f"{serial} was just changed at another counter"):
+				reservations.claim_serials([serial])
+			frappe.db.rollback()
+			reservations.claim_serials([serial])   # tried again, it goes through
+		finally:
+			frappe.db.rollback()
+			frappe.db.sql("DELETE FROM `tabSerial No` WHERE name = %s", (serial,))
+			frappe.db.commit()   # removes the row committed above

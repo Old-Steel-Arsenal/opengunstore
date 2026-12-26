@@ -520,6 +520,16 @@ def _from_channel_invoice(doc) -> bool:
 		any(frappe.db.get_value("Sales Invoice", name, fields) or ()) for name in invoices)
 
 
+def _serials_by_item(doc) -> dict[str, list[str]]:
+	"""{item_code: the serials on this document's lines}."""
+	rows = doc.get("items") or []
+	out: dict[str, list[str]] = {}
+	for row, serials in zip(rows, serials_for_lines(rows)):
+		if row.get("item_code") and serials:
+			out.setdefault(row.item_code, []).extend(serials)
+	return out
+
+
 def refuse_channel_reserved_serials(doc, method=None) -> None:
 	"""POS Invoice / Sales Invoice / Delivery Note validate: a gun a sales channel holds (a web order,
 	a GunBroker order, an auction with bids) is not sold on any other document. The counter's
@@ -531,17 +541,12 @@ def refuse_channel_reserved_serials(doc, method=None) -> None:
 	from frappe.utils import escape_html
 
 	from ffl_core.compliance.channel_invoice import is_channel_mirrored_invoice
-	from ffl_core.serials import serials_for_lines
 
 	if doc.get("is_return") or doc.get("is_consolidated") or is_channel_mirrored_invoice(doc):
 		return
 	if frappe.flags.in_import or frappe.flags.in_patch or frappe.flags.in_migrate:
 		return
-	rows = doc.get("items") or []
-	selling: dict[str, list[str]] = {}
-	for row, serials in zip(rows, serials_for_lines(rows)):
-		if row.get("item_code") and serials:
-			selling.setdefault(row.item_code, []).extend(serials)
+	selling = _serials_by_item(doc)
 	if not selling or _from_channel_invoice(doc):
 		return
 	# lazy: a hold committed between this read and the sale's commit is not seen (the gate takes no
@@ -553,6 +558,42 @@ def refuse_channel_reserved_serials(doc, method=None) -> None:
 			if serial in held:
 				frappe.throw(escape_html(channel_hold_reason(serial, held[serial])),
 					title=_("Reserved by another order"))
+
+
+def refuse_counter_order_serials(doc, method=None) -> None:
+	"""POS Invoice / Sales Invoice validate: a gun sold on an open counter order goes out on that
+	order only — disposed from Pending Order, or handed over on the pickup ticket that names it
+	(``ffl_counter_order``). Returns, merges and the channels' own invoices pass. No manager override:
+	the gun is another customer's until their order is cancelled or edited."""
+	from frappe.utils import escape_html
+
+	from ffl_core.compliance.channel_invoice import is_channel_mirrored_invoice
+
+	if doc.get("is_return") or doc.get("is_consolidated") or is_channel_mirrored_invoice(doc):
+		return
+	if frappe.flags.in_import or frappe.flags.in_patch or frappe.flags.in_migrate:
+		return
+	selling = _serials_by_item(doc)
+	own = {doc.get("name"), doc.get("ffl_counter_order")}
+	for item_code in sorted(selling):
+		sold = counter_order_serials(item_code)
+		for serial in selling[item_code]:
+			if sold.get(serial) and sold[serial] not in own:
+				frappe.throw(_("Serial {0} is sold on order {1}. Pick a different gun, or cancel that order "
+					"first.").format(escape_html(serial), sold[serial]), title=_("Already sold"))
+	if doc.get("docstatus") == 1 and selling:
+		claim_serials([s for serials in selling.values() for s in serials])
+
+
+def claim_serials(serials: list[str]) -> None:
+	"""One gun, two registers, the same moment: every sale writes the gun's row as it submits, so
+	the second waits for the first and is then refused (MariaDB 1020: the row changed since it began)."""
+	try:
+		frappe.db.sql("UPDATE `tabSerial No` SET modified = %s WHERE name IN %s",
+			(frappe.utils.now(), tuple(sorted(serials))))
+	except (frappe.QueryDeadlockError, frappe.QueryTimeoutError):
+		frappe.throw(_("Serial {0} was just changed at another counter. Check the gun, then try again.").format(
+			", ".join(sorted(serials))), title=_("Try again"))
 
 
 def shelf_state_columns() -> list[str]:
