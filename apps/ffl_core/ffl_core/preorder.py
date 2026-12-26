@@ -1037,6 +1037,14 @@ def before_invoice_cancel(doc, method=None) -> None:
 				"one first.").format(name), title=_("Payment already used"))
 
 
+def refuse_amendment(doc, method=None) -> None:
+	"""Sales Order before_insert: a cancelled pre-order is never amended. The Desk copies its mark, but
+	the copy takes no pre-order slots, and cancelling it would give back slots it never took."""
+	if is_preorder(doc.get("amended_from")):
+		frappe.throw(_("{0} was a pre-order and cannot be amended. Take a new pre-order in Create Order.").format(
+			doc.amended_from), title=_("Pre-order"))
+
+
 def before_order_cancel(doc, method=None) -> None:
 	"""Sales Order before_cancel: a pre-order holding money is cancelled with its refunds (Cancel &
 	refund on Pending Order), never on its own."""

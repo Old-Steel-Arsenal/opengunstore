@@ -456,6 +456,29 @@ class Money(_Base):
 		_checkout(row["drafts"]["refunds"][0])
 		self.assertFalse([r for r in preorder.list_preorders(customer=self.cust) if r["sales_order"] == so])
 
+	def test_a_cancelled_preorder_cannot_be_amended(self):
+		"""The Desk's Amend copies every field, the pre-order mark too, and takes no slots: the amended
+		order would be promised units the count still offers, and give back units it never took."""
+		so = self._preorder(qty=2, item=ACC, rate=50, available=5)
+		doc = frappe.get_doc("Sales Order", so)
+		doc.cancel()
+		amended = frappe.copy_doc(doc, ignore_no_copy=True)
+		amended.update({"amended_from": so, "docstatus": 0, preorder.FLAG_FIELD: 1})
+		with self.assertRaisesRegex(frappe.ValidationError, "Take a new pre-order in Create Order"):
+			amended.insert()
+		self.assertEqual(frappe.db.get_value("Item", ACC, AVAILABLE_FIELD), 5)
+
+	def test_an_ordinary_sales_order_still_amends(self):
+		so = frappe.get_doc({"doctype": "Sales Order", "company": COMPANY, "customer": self.cust,
+			"delivery_date": add_days(nowdate(), 7), "items": [{"item_code": SVC, "qty": 1, "rate": 20}]})
+		so.insert()
+		so.submit()
+		so.cancel()
+		amended = frappe.copy_doc(so)
+		amended.update({"amended_from": so.name, "docstatus": 0})
+		amended.insert()
+		self.assertEqual(amended.amended_from, so.name)
+
 	def test_a_cancelled_order_without_money_gives_back_from_the_form(self):
 		so = self._preorder(available=2)
 		doc = frappe.get_doc("Sales Order", so)

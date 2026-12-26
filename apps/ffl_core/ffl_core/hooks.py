@@ -617,8 +617,12 @@ doc_events = {
 		"on_update": "ffl_core.price_approval.post_approval_comment",
 		# A service with no price keeps none after a sale (open_price.py).
 		"before_validate": "ffl_core.open_price.hold_open_prices",
-		# A new order's freight tax basis from FFL Settings.
-		"before_insert": "ffl_core.compliance.shipping_charge.stamp_shipping_tax_basis",
+		"before_insert": [
+			# A cancelled pre-order is taken again in Create Order, never amended (preorder.py).
+			"ffl_core.preorder.refuse_amendment",
+			# A new order's freight tax basis from FFL Settings.
+			"ffl_core.compliance.shipping_charge.stamp_shipping_tax_basis",
+		],
 		"validate": [
 			# No counter sale to a Banned customer without a manager's open override
 			# (customer_flags.refuse_banned_customer; returns and channel mirrors pass).
