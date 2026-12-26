@@ -92,7 +92,7 @@ function _choose_shipping(frm, opts) {
 			fieldtype: 'Select', fieldname: 'service', label: __('Shipping service'), reqd: 1,
 			options: opts.map((o) => o.label).join('\n'),
 			default: current.label,
-			description: __('Estimate before signature / insurance fees; the invoice amount replaces it.'),
+			description: __('Estimates, before signature and insurance fees.'),
 		}],
 		(v) => {
 			const pick = opts.find((o) => o.label === v.service);
@@ -119,7 +119,7 @@ function _update_ffl(frm) {
 				method: 'ffl_integrations.distributor.router.update_order_ffl',
 				args: { do_name: frm.doc.name, ffl_license: v.ffl_license },
 				freeze: true,
-				freeze_message: __('Validating and updating the transfer FFL…'),
+				freeze_message: __('Checking the FFL…'),
 				callback: () => {
 					frappe.show_alert({ message: __('Transfer FFL updated.'), indicator: 'green' });
 					frm.reload_doc();
@@ -130,7 +130,8 @@ function _update_ffl(frm) {
 }
 
 function _confirm(frm) {
-	frappe.confirm(__('Confirm and queue {0} for placement?', [frm.doc.name]), () => {
+	const total = frm.doc.total_cost ? ` ${__('{0} before freight.', [format_currency(frm.doc.total_cost)])}` : '';
+	frappe.confirm(__('Place {0} with {1}?', [frm.doc.name, frm.doc.distributor]) + total, () => {
 		frappe.call({
 			method: 'ffl_integrations.distributor.api.confirm_order',
 			args: { do_name: frm.doc.name },
@@ -195,8 +196,8 @@ function _cancel(frm) {
 		fields.push({
 			fieldtype: 'Check', fieldname: 'confirmed',
 			label: __('{0} has confirmed the cancellation (phone / email)', [frm.doc.distributor]),
-			description: __('This order is live at {0} (ref {1}); left unticked, ops are alerted to arrange the cancellation.',
-				[frm.doc.distributor, frm.doc.web_ref || '—']),
+			description: `${frm.doc.web_ref ? __('{0} still has it, order number {1}.', [frm.doc.distributor, frm.doc.web_ref])
+				: __('{0} still has it.', [frm.doc.distributor])} ${__('If you leave this unticked, the managers are told to cancel it there.')}`,
 		});
 	}
 	frappe.prompt(fields, (v) => {
@@ -251,17 +252,17 @@ function _one_click_receive(frm) {
 			const d = new frappe.ui.Dialog({
 				title: __('Receive from {0}', [frm.doc.name]),
 				fields: [{ fieldtype: 'HTML', fieldname: 'preview' }],
-				primary_action_label: __('Submit Receive Goods'),
+				primary_action_label: __('Submit & Receive'),
 				primary_action: () => {
 					d.hide();
 					frappe.call({
 						method: 'ffl_integrations.distributor.receive_bridge.receive_from_do',
 						args: { do_name: frm.doc.name },
 						freeze: true,
-						freeze_message: __('Booking stock + A&D acquisition…'),
+						freeze_message: __('Receiving…'),
 						callback: (res) => {
 							frappe.show_alert({
-								message: __('Received — {0}', [(res.message || {}).name || '']),
+								message: __('Received on {0}', [(res.message || {}).name || '']),
 								indicator: 'green',
 							});
 							frm.reload_doc();
@@ -270,8 +271,7 @@ function _one_click_receive(frm) {
 				},
 			});
 			d.fields_dict.preview.$wrapper.html(`
-				<p class="text-muted">${__('Review the pre-filled receive. Submitting books stock and the A&D acquisition — a staff action.')}</p>
-				<table class="table table-bordered"><thead><tr>
+				<table class="table"><thead><tr>
 					<th>${__('Item')}</th><th class="text-right">${__('Qty')}</th><th>${__('Serials')}</th>
 				</tr></thead><tbody>${rows}</tbody></table>`);
 			d.show();
