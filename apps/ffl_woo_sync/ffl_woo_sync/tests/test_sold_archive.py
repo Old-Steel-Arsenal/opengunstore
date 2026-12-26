@@ -1304,6 +1304,18 @@ class TestAWebOrdersGunKeepsItsPageUntilItIsSold(StoreCase):
         tasks.sync_serial_listing_task(self.gun)
         self.assertEqual(self.shown(self.page), ("draft", 0))
 
+    def test_one_staff_hid_in_wp_admin_stays_hidden(self):
+        from ffl_woo_sync.woocommerce import tasks
+
+        self.store.products[self.page]["status"] = "draft"
+        tasks.sync_serial_listing_task(self.gun)  # the pickup ticket was saved
+        self.assertEqual(self.shown(self.page)[0], "draft")
+
+        frappe.db.set_value("Serial No", self.gun, {"status": "Delivered", "warehouse": "",
+            "woo_reserved": 0, "woo_order": ""})
+        tasks.sync_serial_listing_task(self.gun)
+        self.assertEqual(self.shown(self.page)[0], "draft")
+
     def test_one_staff_hid_stays_hidden(self):
         from ffl_woo_sync.woocommerce import tasks
         from ffl_woo_sync.woocommerce.client_api import delist_serial_now

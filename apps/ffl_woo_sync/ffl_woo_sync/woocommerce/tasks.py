@@ -44,6 +44,7 @@ import inspect
 import traceback
 
 import frappe
+import requests
 from frappe.utils import add_to_date, get_datetime, now_datetime, time_diff_in_seconds
 from rq.timeouts import JobTimeoutException
 
@@ -58,7 +59,7 @@ from ffl_core.reservations import (
 )
 from ffl_core.utils import commit as safe_commit  # no-op inside the test transaction
 
-from ffl_woo_sync.woocommerce.client import resolve_site
+from ffl_woo_sync.woocommerce.client import WooCommerceError, resolve_site
 
 _DISABLED = "Disabled"
 _WOO_SETTINGS = "WooCommerce Settings"
@@ -336,9 +337,11 @@ def push_stock_batch_task(item_codes: list[str], site: str = "retail") -> None:
     serial ``long`` worker, so it cannot be overtaken into a stale write.
 
     A failure is logged and reported for EVERY item it touched through the path
-    :func:`push_stock_task` uses (Error Log + ``distributor_listing_push_failed``),
-    so the listing records it and its own sync retries; nothing is re-queued here
-    and the task does not raise.
+    :func:`push_stock_task` uses (Error Log + ``distributor_listing_push_failed``).
+    A drop-ship listing records it and its own sync retries. The store's own item has
+    no such second chance, so when the store never answered it gets a
+    :func:`push_stock_task` of its own: that one re-sends a 0, and one product that
+    crashes the store no longer holds back the rest. The task does not raise.
     """
     from ffl_woo_sync.woocommerce import sync
 
@@ -357,7 +360,18 @@ def push_stock_batch_task(item_codes: list[str], site: str = "retail") -> None:
                 report_stock_push_failure(
                     code, site, outcome,
                     message or "".join(traceback.format_exception(outcome)))
+                if _never_answered(outcome) and not sync._dropship_distributor(code):
+                    frappe.enqueue("ffl_woo_sync.woocommerce.tasks.push_stock_task", queue="long",
+                        enqueue_after_commit=True, item_code=code, site=site)
         safe_commit()  # the failure records written above
+
+
+def _never_answered(exc: Exception) -> bool:
+    """The store timed out, dropped the connection or crashed. Not a refusal (4xx, rate limits
+    included), which more requests would only repeat."""
+    if isinstance(exc, WooCommerceError):
+        return exc.status_code is None or exc.status_code >= 500
+    return isinstance(exc, requests.RequestException)
 
 
 def report_stock_push_failure(item_code: str, site: str, exc: Exception, message: str) -> None:
@@ -642,6 +656,12 @@ def sync_serial_listing_task(serial_no: str, site: str = "retail") -> None:
         if (state["reason"] == "counter_hold" and kind in ("pos", DEAL_HOLD)) or (
                 state["reason"] == "channel_reserved"
                 and _drift_repair(frappe._dict(row, name=serial_no)) == REPAIR_PUSH):
+            # ...and so does one they hid in wp-admin, which the POS learns only by looking.
+            page = frappe.db.get_value("Serial No", serial_no, sync._f(site, "product_id"))
+            if state["reason"] == "channel_reserved" and page \
+                    and sync.is_hidden_on_woo(sync._client(None, site).get_product(page)):
+                sync.mark_woo_delisted("Serial No", serial_no, site=site)
+                return
             sync.push_serial(serial_no, site=site, pos_fields_only=True)
             return
         sellable = state["sellable"]
@@ -709,7 +729,6 @@ def _archive_if_still_live(serial_no: str, *, site: str) -> None:
     live despite ``{site}_delisted=1``. A hidden (or missing) page is left
     exactly as EXIT_SKIP intends."""
     from ffl_woo_sync.woocommerce import sync
-    from ffl_woo_sync.woocommerce.client import WooCommerceError
 
     woo_id = frappe.db.get_value("Serial No", serial_no, sync._f(site, "product_id"))
     if not woo_id:
