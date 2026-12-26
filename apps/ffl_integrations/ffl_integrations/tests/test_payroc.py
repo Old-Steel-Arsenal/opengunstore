@@ -2514,11 +2514,42 @@ class CardReturnSubmitGuard(FrappeTestCase):
         with patch("ffl_integrations.payments.api._charging_processor_on", return_value=False):
             self.assertEqual(self._submit(amended), 1)
 
-    def _amended(self, name):
+    @patch("ffl_integrations.payroc.adapter.PayrocClient")
+    def test_a_half_refunded_draft_cannot_be_discarded(self, cc):
+        """Discard reads like a submitted-then-cancelled return, with nobody having answered for the rest."""
+        name = self._return(cc)
+        frappe.db.set_value("POS Invoice", name, {"card_refund_reference": "PARTIAL:RF-1",
+            "card_refunded_amount": 40}, update_modified=False)
+        with self.assertRaisesRegex(frappe.ValidationError, "Part of the card refund"):
+            frappe.get_doc("POS Invoice", name).discard()
+
+    @patch("ffl_integrations.payroc.adapter.PayrocClient")
+    def test_a_raised_amount_is_owed_whatever_the_amended_return_inherited(self, cc):
+        for facts in ({"card_oob_refund_reference": "PORTAL-100"},
+                {"card_refund_reference": "PARTIAL:RF-1", "card_refunded_amount": 40}):
+            with self.subTest(facts):
+                name = self._partial_return(cc, -100, -1)
+                frappe.db.set_value("POS Invoice", name, facts, update_modified=False)
+                self._submit(name)
+                same = self._amended(name)
+                self.assertFalse(self._offers_portal_refund(same.name))
+                self._submit(same.name)
+                more = self._amended(same.name, qty=-2, amount=-200)
+                self.assertTrue(self._offers_portal_refund(more.name))
+                with patch("ffl_integrations.payments.api.is_manager", return_value=False), \
+                        self.assertRaisesRegex(frappe.ValidationError, "100.00 .*Confirm Portal Refund"):
+                    self._submit(more.name)
+                confirm_out_of_band_refund(more.name, "PORTAL-200", "the other unit")
+                self.assertEqual(self._submit(more.name), 1)
+
+    def _amended(self, name, qty=None, amount=None):
         doc = frappe.get_doc("POS Invoice", name)
         doc.cancel()
         amended = frappe.copy_doc(doc)
         amended.update({"amended_from": doc.name, "docstatus": 0})
+        if qty:
+            amended.items[0].qty = qty
+            amended.payments[0].amount = amended.paid_amount = amended.base_paid_amount = amount
         return amended.insert(ignore_permissions=True)
 
     @patch("ffl_integrations.payroc.adapter.PayrocClient")

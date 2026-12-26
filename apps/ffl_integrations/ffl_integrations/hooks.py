@@ -429,6 +429,8 @@ doc_events = {
 		# or booked amount) is the record the refund gates count — deleting
 		# it re-arms a clean full-amount refund. A draft sale still holding a card
 		# charge is refused there too.
+		# Discard cancels a draft without its ever being submitted: the record is lost the same way.
+		"before_discard": "ffl_integrations.payments.api.block_locked_return_trash",
 		"on_trash": ["ffl_integrations.payments.api.block_locked_return_trash",
 			"ffl_integrations.gunbroker.doc_events.on_invoice_draft_change"],
 		"after_delete": "ffl_integrations.payments.api.keep_charged_number",
