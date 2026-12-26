@@ -31,9 +31,9 @@ ffl.count = (n, one, many) => `${n} ${__(Number(n) === 1 ? one : many)}`;
 // shows the server's message instead of a raw JSON error page.
 ffl.open4473Pdf = async (log) => {
 	const tab = window.open('', '_blank');
-	const fail = (message) => {
+	const fail = (message, title) => {
 		if (tab) tab.close();
-		frappe.msgprint({ title: __('4473 PDF'), indicator: 'red', message });
+		frappe.msgprint({ title: title || __('4473 PDF'), indicator: 'red', message });
 	};
 	try {
 		const res = await fetch('/api/method/ffl_integrations.fastbound.pos_4473.view_4473_pdf?log='
@@ -55,9 +55,11 @@ ffl.open4473Pdf = async (log) => {
 		const body = await res.json().catch(() => ({}));
 		let messages = [];
 		try {
-			messages = JSON.parse(body._server_messages || '[]').map((m) => JSON.parse(m).message);
+			messages = JSON.parse(body._server_messages || '[]').map((m) => JSON.parse(m));
 		} catch (e) { /* fall through to the generic text */ }
-		fail(messages.join('<br>') || __('The 4473 PDF could not be opened.'));
+		// "Message" is Frappe's title for a message the server gave none.
+		fail(messages.map((m) => m.message).join('<br>') || __('The 4473 PDF could not be opened.'),
+			messages.map((m) => m.title).find((t) => t && t !== __('Message')));
 	} catch (e) {
 		fail(__('Could not reach the server. Check the connection and try again.'));
 	}
