@@ -2428,6 +2428,45 @@ class ChargedTicketDelete(FrappeTestCase):
         self._delete(inv)
         self.assertFalse(frappe.db.exists("POS Invoice", inv))
 
+    def _charge_left_open(self, client):
+        inv = _pos_draft_invoice(rate=100)
+        client.create_payment_instruction.return_value = {"paymentInstructionId": "PI-LEFT", "status": "IN_PROGRESS"}
+        charge_pos_invoice(inv, amount=60)
+        client.create_payment_instruction.reset_mock()
+        return inv
+
+    @patch("ffl_integrations.payroc.adapter.PayrocClient")
+    def test_a_ticket_whose_charge_ended_after_the_register_closed_can_be_deleted(self, cc):
+        client = cc.from_settings.return_value
+        inv = self._charge_left_open(client)
+        client.poll_payment_instruction.side_effect = Exception("network down")
+        with self.assertRaisesRegex(frappe.ValidationError, "could not be checked"):
+            self._delete(inv)
+        client.poll_payment_instruction.side_effect = None
+        client.poll_payment_instruction.return_value = {"status": "CANCELED"}
+        self._delete(inv)
+        self.assertFalse(frappe.db.exists("POS Invoice", inv))
+        client.create_payment_instruction.assert_not_called()
+        # The card was approved after all: the money is recorded on the ticket, which stays.
+        inv = self._charge_left_open(client)
+        client.poll_payment_instruction.return_value = {"status": "COMPLETED"}
+        client.payment_link.return_value = "https://x/payments/REF-LEFT"
+        client.retrieve_payment.return_value = _approved_payment("REF-LEFT", 60)
+        with self.assertRaisesRegex(frappe.ValidationError, "Void Card Charge"):
+            self._delete(inv)
+        self.assertEqual([(r.status, r.unique_reference) for r in _charge_rows(inv)], [("CHARGED", "REF-LEFT")])
+
+    @patch("ffl_integrations.payroc.adapter.PayrocClient")
+    def test_an_open_charge_of_a_processor_switched_off_does_not_hold_the_ticket(self, cc):
+        client = cc.from_settings.return_value
+        inv = self._charge_left_open(client)
+        with patch("ffl_integrations.payments.api._integration_ready", return_value=False), \
+                patch("ffl_integrations.payments.api._money_logger") as log:
+            self._delete(inv)
+        self.assertFalse(frappe.db.exists("POS Invoice", inv))
+        self.assertIn("PI-LEFT", str(log.return_value.info.call_args))    # its last trace in the POS
+        client.poll_payment_instruction.assert_not_called()
+
     @patch("ffl_integrations.payroc.adapter.PayrocClient")
     def test_a_charge_refunded_in_the_portal_is_released_by_a_manager(self, cc):
         inv = _pos_draft_invoice(rate=100)

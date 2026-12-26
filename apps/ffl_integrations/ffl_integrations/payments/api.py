@@ -1218,6 +1218,12 @@ def _poll_open(p, row, doctype: str = TERMINAL_PAYMENT) -> CardResult:
     return res
 
 
+def _refuse_unread(name: str) -> None:
+    safe_log_error(f"Card charge on {name} could not be read", frappe.get_traceback())
+    frappe.throw(_("The card charge on {0} could not be checked. Nothing was changed. Try again in a "
+        "minute.").format(name), title=_("Card charge in progress"))
+
+
 def _refuse_while_charging(sales_invoice: str) -> None:
     """A card charge still waiting for its answer may take the very money this change is about."""
     row = frappe.db.get_value(TERMINAL_PAYMENT, {"sales_invoice": sales_invoice, "status": "IN_PROGRESS"},
@@ -1269,9 +1275,7 @@ def _settle_charges(sales_invoice: str, paying: bool = False) -> None:
     except frappe.ValidationError:
         raise
     except Exception:
-        safe_log_error(f"Card charge on {sales_invoice} could not be read", frappe.get_traceback())
-        frappe.throw(_("The card charge on {0} could not be checked. Nothing was changed. Try again in a "
-            "minute.").format(sales_invoice), title=_("Card charge in progress"))
+        _refuse_unread(sales_invoice)
     for row, res in answers:
         if not _still_on_device(res):
             recorded = _settle_terminal_payment(gateway(row.processor), res, row).get("ok") or recorded
@@ -2683,13 +2687,29 @@ def block_locked_return_trash(doc, method=None):
 def refuse_live_charge_delete(doc) -> None:
     """A draft ticket whose card charge was not given back must not be deleted: its charge rows are the
     only tie to money the processor holds. A settled charge cannot be voided any more, so a manager who
-    refunded it in the portal says so with Manual Card Settlement and its reason."""
+    refunded it in the portal says so with Manual Card Settlement and its reason. A charge left open is read
+    at its processor first; recording an approval commits, so this runs before anything is written."""
     if int(doc.docstatus or 0) != 0:
         return
+    gateway = _gateways()
+    for row in _charge_rows(doc.name):
+        if row.status != "IN_PROGRESS":
+            continue
+        if not _can_answer(row):
+            _money_logger().info(f"delete with an unfinished charge {doc.name}: {row.instruction_id} "
+                f"by {frappe.session.user}, processor off")
+            continue
+        try:
+            res = _poll_open(gateway(row.processor), row, "Card Charge")
+        except frappe.ValidationError:
+            raise
+        except Exception:
+            _refuse_unread(doc.name)
+        if _still_on_device(res):
+            frappe.throw(_("A card charge on {0} is still running. Finish or cancel it at the register, then delete "
+                "the order.").format(doc.name), title=_("Card charge in progress"))
+        _settle_instruction_row(gateway(row.processor), res, doc.name, row)
     rows = _charge_rows(doc.name)
-    if any(r.status == "IN_PROGRESS" for r in rows):
-        frappe.throw(_("A card charge on {0} is still running. Finish or cancel it at the register, then delete "
-            "the order.").format(doc.name), title=_("Card charge in progress"))
     held = flt(sum(flt(r.amount) - flt(r.refunded_amount) for r in rows if r.status == "CHARGED"), 2)
     # A ticket from before charge rows has only the stamps. An amended copy inherits them; the charge
     # itself stays on the document it amends.
