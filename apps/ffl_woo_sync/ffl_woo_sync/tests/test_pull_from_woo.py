@@ -243,7 +243,7 @@ class TestPullItem(_PullBase):
             "AMMO-9MM", images=(["/files/only-3-of-12.jpg"], ["budget hit"], True))
         self.assertEqual([r.image for r in doc.image_gallery], ["/files/old.jpg"])
         self.assertNotIn("images", result["updated"])
-        self.assertTrue(any("gallery left unchanged" in e for e in result["image_errors"]))
+        self.assertTrue(any("Photos left as they were" in e for e in result["image_errors"]))
 
     def test_save_runs_under_inbound_guard_and_restores_it(self):
         frappe.flags.woo_sync_inbound = None
@@ -382,7 +382,7 @@ class TestImportImages(FrappeTestCase):
                 "Item", "AMMO-9MM")
         mock_get.assert_not_called()
         self.assertEqual(saved, [])
-        self.assertTrue(any("time budget" in e for e in errors))
+        self.assertTrue(any("took longer than" in e for e in errors))
         self.assertTrue(truncated)
 
 

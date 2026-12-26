@@ -1756,7 +1756,7 @@ class TestPublicizeFile(FrappeTestCase):
         file_doc.save.assert_not_called()
         msg = str(cm.exception)
         self.assertIn("Serial No S1 image", msg)
-        self.assertIn("disagree", msg)
+        self.assertIn("still stored as private", msg)
 
     def test_site_policy_error_wrapped_with_where(self):
         """only_allow_system_managers_to_upload_public_files=1 → Frappe's bare

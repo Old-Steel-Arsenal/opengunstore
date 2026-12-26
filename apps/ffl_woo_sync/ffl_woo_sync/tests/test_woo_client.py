@@ -140,7 +140,7 @@ class TestWooCommerceConfigFromSettings(FrappeTestCase):
 		with patch("frappe.get_single", return_value=s):
 			with self.assertRaises(WooCommerceConfigError) as cm:
 				WooCommerceConfig.from_settings()
-		self.assertIn("HTTPS", str(cm.exception))
+		self.assertIn("https://", str(cm.exception))
 
 	def test_http_localhost_accepted(self):
 		"""http://localhost is allowed for local development."""

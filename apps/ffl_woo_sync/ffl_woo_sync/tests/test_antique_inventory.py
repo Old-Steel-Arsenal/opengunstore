@@ -454,7 +454,7 @@ class TestDisposeRefusesAntiques(FrappeTestCase):
 				_srow(item_code=MODERN, confirmed_serial="SN-9", woo_line_id="8"),
 			])
 		except Exception as exc:  # noqa: BLE001 — any later failure is fine here
-			self.assertNotIn("antique unit", str(exc).lower())
+			self.assertNotIn("antique with no serial", str(exc).lower())
 
 	def test_a_regulated_order_is_not_refused_by_the_antique_guard(self):
 		"""Regression: the guard must not swallow ordinary orders. This one gets past

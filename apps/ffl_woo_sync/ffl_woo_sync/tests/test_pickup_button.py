@@ -380,7 +380,7 @@ class TestFinishNonFirearmPickup(FrappeTestCase):
 			 patch("frappe.db.set_value"), \
 			 self.assertRaises(frappe.ValidationError) as caught:
 			pickup._finish_non_firearm_pickup(order)
-		self.assertNotIn("antique unit with no serial", str(caught.exception))
+		self.assertNotIn("antique with no serial", str(caught.exception))
 
 	def test_a_dropship_row_with_no_serial_does_not_block(self):
 		"""Blank/blank is a drop-ship row's designed state."""

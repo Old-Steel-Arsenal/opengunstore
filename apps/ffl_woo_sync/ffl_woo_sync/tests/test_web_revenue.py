@@ -660,7 +660,7 @@ class TestStockLegCancelBlockers(FrappeTestCase):
 		out = self._blockers([{"parent": "DN-D", "docstatus": 0}],
 			{"DN-D": frappe._dict(is_return=0, docstatus=0)})
 		self.assertEqual(len(out), 1)
-		self.assertIn("DRAFT", out[0])
+		self.assertIn("draft", out[0])
 
 	def test_a_return_dn_blocks(self):
 		out = self._blockers([{"parent": "DN-R", "docstatus": 1}],
@@ -801,7 +801,7 @@ class TestInvoicePostingDate(FrappeTestCase):
 		self.assertEqual(stub.posting_date, nowdate())
 		# The provenance line matters most exactly here — an invoice dated later
 		# than the shipment, with no stamp to explain it.
-		self.assertIn("no Transferred timestamp", stub.remarks)
+		self.assertIn("was not recorded", stub.remarks)
 
 
 class TestCreateInvoiceStockLeg(FrappeTestCase):
