@@ -81,7 +81,7 @@ Columns: level, rule, `path:line`, message. `WARN` findings are shown on the rev
 | `import <module> is not allowed` / `from <module> import … is not allowed` | No `subprocess` or `pickle`. |
 | `<call>() is not allowed` | No `eval`, `exec`, `os.system`, `os.popen`, `frappe.utils.execute_in_shell`, `pickle.loads`. |
 | `verify=False disables TLS checks` | Remove it; fix the certificate instead. |
-| `string mentions '<s>' — extensions never touch site config or pip` | No `site_config.json`, `common_site_config` or `pip install` in strings, docstrings included. |
+| `string mentions '<s>'. An extension never touches site config or pip` | No `site_config.json`, `common_site_config` or `pip install` in strings, docstrings included. |
 
 Test modules (`tests/`, `test_*.py`) are not scanned for security or permissions.
 
@@ -116,7 +116,7 @@ Test modules (`tests/`, `test_*.py`) are not scanned for security or permissions
 | `<wheel> installs a top-level '<name>': the core, this extension or another extension on this server already owns that name` | Drop the wheel or vendor it under your own package. |
 | `<wheel>: <member> must not be in the package (<suffix> files)` | The wheel contains compiled code, keys or dumps: find a pure one. |
 | `the package and its wheels unpack to more than 200 MB` | Trim the package. |
-| `<where>: <spec> is not satisfied (<found>) — bundle a pure-Python wheel in wheels/ or use the core's version` | Bundle a matching wheel, or relax the requirement to the core's version. |
+| `<where>: <spec> is not satisfied (<found>). Bundle a pure-Python wheel in wheels/ or use the core's version` | Bundle a matching wheel, or relax the requirement to the core's version. |
 | `<where>: '<spec>' is not a valid requirement (…)` / `its marker cannot be evaluated (…)` | Fix the requirement string. |
 
 ## package (zips only)
