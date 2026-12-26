@@ -505,6 +505,22 @@ class TestPlaceAgainAtRSR(unittest.TestCase):
 		with self.assertRaises(RSRError) as caught:
 			self._place({"PONum": "DO-2607-0009", "Items": [{"PartNum": "ZZZ"}]})
 		self.assertIn("ZZZ", str(caught.exception))
+		self.assertNotIn("create it again", str(caught.exception))   # RSR may ship this one too
+
+	def test_an_order_rsr_merged_with_another_of_ours_is_adopted(self):
+		"""check-combined-order lists the goods of both orders."""
+		result, sent = self._place({"CombinedOrders": "DO-2607-0009,DO-2607-0010", "WebRef": "W-7",
+			"Items": [{"PartNum": "A"}, {"PartNum": "B"}]})
+		self.assertEqual((result["web_ref"], sent), ("W-7", []))
+
+	def test_an_order_that_shares_only_some_of_our_goods_is_refused(self):
+		from ffl_integrations.rsr.api_client import RSRError
+
+		client = self._client({"PONum": "DO-2607-0009", "Items": [{"PartNum": "A"}, {"PartNum": "ZZZ"}]})
+		do = _FakeDO("DO-2607-0009", lines=[_FakeLine(sku="A", wish_qty=2), _FakeLine(sku="B", wish_qty=1)],
+			error="read timeout")
+		with self.assertRaises(RSRError):
+			RSRProvider()._place(do, client)
 
 
 class TestNormalizeResponses(unittest.TestCase):

@@ -142,10 +142,11 @@ class RSRProvider(RemoteCatalogMixin, DistributorProvider):
 		if existing is not None:
 			result = normalize_place_response(existing)
 			ours = {ln.get("sku") for ln in do.lines}
-			strangers = [ln["sku"] for ln in result["ack_lines"] if ln["sku"] not in ours]
-			if strangers:
-				raise RSRError(f"RSR has another order under {do.name} ({', '.join(strangers)}). "
-					"Cancel this order and create it again.", terminal=True)
+			found = {ln["sku"] for ln in result["ack_lines"]}
+			# With all of ours in it, it is ours merged with another (check-combined-order).
+			if found - ours and ours - found:
+				raise RSRError(f"RSR has other goods under {do.name} ({', '.join(sorted(found - ours))}). "
+					"Ask RSR about this order before you cancel it.", terminal=True)
 			return result
 		payload = build_place_order_payload(do, email)
 		resp = client.place_order_idempotent(do.name, payload, do.account)
