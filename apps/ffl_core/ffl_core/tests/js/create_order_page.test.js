@@ -665,3 +665,19 @@ test('Verify FFL says verified only when the ATF answered', async () => {
 	assert.strictEqual(await verify({ ok: true, status: 'Verified', error: null }), 'alert: FFL verified.');
 	assert.match(await verify({ ok: true, status: 'Failed', error: 'down' }), /^alert: No answer from the ATF/);
 });
+
+// Books an order the server answers with `answer`: what the Order Created dialog says.
+async function created(p, answer) {
+	p.app._addLine(line('ACC'));
+	await p.set('customer', 'ALICE');
+	p.submit();
+	await tick();
+	await p.desk.take(CREATE).reply({ ...booked, email_to: 'alice@x.test', ...answer });
+	return p.desk.dialogs.at(-1).$body.html();
+}
+
+test('Order Created says a receipt was emailed only when one went out', async () => {
+	const p = await open();
+	assert.match(await created(p, { receipt_queued: true }), /Receipt emailed to alice@x\.test/);
+	assert.doesNotMatch(await created(p, { outstanding: 20, paid_amount: 0, receipt_queued: false }), /Receipt/);
+});

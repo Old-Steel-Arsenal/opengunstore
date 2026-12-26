@@ -2832,7 +2832,7 @@ class CreateOrderApp {
 						<p>${__('Sales Invoice')}: <a href="/app/sales-invoice/${si}">${si}</a></p>
 						<p class="pay-line">${pay}</p>
 						<p>${ship}</p>
-						${m.email_to ? `<p>${__('Receipt emailed to {0}.', [frappe.utils.escape_html(m.email_to)])}</p>` : ''}
+						${m.receipt_queued ? `<p>${__('Receipt emailed to {0}.', [frappe.utils.escape_html(m.email_to)])}</p>` : ''}
 						${this._agreementNote(m)}`);
 					resultDialog.show();
 					// The consumed draft (if any) was deleted server-side.

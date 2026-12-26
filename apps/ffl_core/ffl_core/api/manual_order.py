@@ -65,6 +65,7 @@ from ffl_core.setup.payments import CHECK_MONEY_ORDER, ZELLE
 from ffl_core import agreements, price_approval, storage
 # _coerce_payload kept under this name: price_approval imports it from here.
 from ffl_core.api._helpers import coerce_payload as _coerce_payload
+from ffl_core.receipts import receipt_queued
 from ffl_core.roles import COUNTER_ROLES
 from ffl_core.serials import match_typed_serial, serial_label
 from ffl_core.compliance.shipping_charge import shipping_tax_inclusive_setting
@@ -302,9 +303,11 @@ def create_order(payload) -> dict:
 
 	Returns:
 	    {ok, sales_order, sales_invoice, paid_amount, outstanding,
-	    disposed, ship_pushed, ship_error, email_to, agreements: [{template,
-	    serial_no, state: sent / link_open / failed, email, token_expires,
-	    error}], agreement_email_error, ship_held_for_agreements}.
+	    disposed, ship_pushed, ship_error, email_to, receipt_queued,
+	    agreements: [{template, serial_no, state: sent / link_open / failed,
+	    email, token_expires, error}], agreement_email_error,
+	    ship_held_for_agreements}. ``receipt_queued``: a receipt is on its way
+	    to email_to (an order that owes gets its receipt once it is paid off).
 
 	Permissions:
 	    Sales User / Sales Manager / Stock Manager / System Manager.
@@ -775,6 +778,7 @@ def _create_order(payload, *, shipping_tax_inclusive: int | None = None,
 		"ship_pushed": ship_pushed,
 		"ship_error": ship_error,
 		"email_to": _customer_email_hint(si),
+		"receipt_queued": receipt_queued(si),
 		# Unsigned agreements: what was emailed (agreements.email_sale_agreements) and
 		# whether a Dispose & Ship Now was held back for them.
 		"agreements": sent,
