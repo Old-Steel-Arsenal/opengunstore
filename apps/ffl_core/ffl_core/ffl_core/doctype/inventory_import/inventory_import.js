@@ -9,7 +9,11 @@ frappe.ui.form.on('Inventory Import', {
 	refresh(frm) {
 		frm.disable_save();
 		const wh = frm.doc.__onload && frm.doc.__onload.default_warehouse;
-		if (!frm.doc.warehouse && wh) frm.set_value('warehouse', wh);
+		// Shown, not saved: set_value would run the handler below, and the server falls back to the same warehouse.
+		if (!frm.doc.warehouse && wh) {
+			frm.doc.warehouse = wh;
+			frm.refresh_field('warehouse');
+		}
 		frm.add_custom_button(__('Download Template'), () => window.open(II_TEMPLATE));
 		if (frm.doc.csv_file) {
 			frm.add_custom_button(__('Preview'), () => iiStart(frm, 'preview'));
@@ -26,7 +30,7 @@ frappe.ui.form.on('Inventory Import', {
 		const ready = (c.matched || 0) + (c.catalog || 0) + (c.new || 0);
 		if (current && ready) {
 			frm.add_custom_button(__('Import {0}', [ffl.count(ready, 'row', 'rows')]), () => frappe.confirm(
-				__('Bring in {0} worth {1} as opening stock in {2}, as of {3}?',
+				__('Import {0} worth {1} into {2} as opening stock of {3}?',
 					[ffl.count(last.summary.units, 'unit', 'units'), format_currency(last.summary.value), last.warehouse,
 						frappe.datetime.str_to_user(last.posting_date)]),
 				() => iiStart(frm, 'import'))).removeClass('btn-default').addClass('btn-primary');
