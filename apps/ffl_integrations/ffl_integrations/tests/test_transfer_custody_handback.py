@@ -250,6 +250,17 @@ class AGunReceivedForSomebodyElse(_CustodyTicketFixture):
 		with self._as_clerk():
 			self.assertTrue(self._gun_row(self._start(self.CUSTODY_SERIAL), self.CUSTODY_SERIAL))
 
+	def test_a_store_gun_leaves_at_zero_only_with_a_manager(self):
+		with self._as_clerk(), self.assertRaises(frappe.ValidationError) as ctx:
+			self._start(self.SELLABLE_SERIAL)
+		self.assertIn("store gun", str(ctx.exception))
+		self.assertTrue(self._gun_row(self._start(self.SELLABLE_SERIAL), self.SELLABLE_SERIAL))
+
+	def test_a_custody_gun_nobody_was_named_for_goes_out_with_a_clerk(self):
+		frappe.db.delete("FFL Acquisition", {"serial": self.CUSTODY_SERIAL})
+		with self._as_clerk():
+			self.assertTrue(self._gun_row(self._start(self.CUSTODY_SERIAL), self.CUSTODY_SERIAL))
+
 	def test_a_gun_that_left_and_came_back_is_judged_by_its_new_stay(self):
 		"""The customer it was received for the first time collected it; now it is somebody else's."""
 		frappe.get_doc({"doctype": "FFL Disposition", "disposition_date": frappe.utils.now_datetime(),

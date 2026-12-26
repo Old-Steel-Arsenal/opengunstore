@@ -18,10 +18,13 @@ from ffl_core.utils import commit, split_serials
 from ffl_core.compliance.disposition_lock import book_disposition_once
 from ffl_core.compliance.firearm import (
 	_require_disposition_coverage,
+	gun_owner,
 	refuse_another_buyers_4473,
 	regulated_firearm_serials,
 )
 from ffl_core.compliance.mode import paper_4473_mode
+from ffl_core.custody import is_custody_serial
+from ffl_core.customer_flags import is_manager
 from ffl_core.ffl_core.doctype.form_4473_log.form_4473_log import record_4473
 from ffl_core.roles import COUNTER_4473_ROLES
 from ffl_integrations.fastbound.client import FastBoundClient, FastBoundConfigError, FastBoundError
@@ -433,6 +436,16 @@ def attest_paper_4473(invoice_name: str) -> dict:
 	)
 
 
+def _refuse_a_store_gun(serial: str, item_code: str) -> None:
+	"""One of the store's own guns leaves at $0 only when a manager starts the transfer. A
+	customer's gun is checked on save (compliance.firearm.refuse_another_customers_gun)."""
+	if is_manager() or is_custody_serial(serial) or gun_owner(item_code, serial):
+		return
+	frappe.throw(
+		_("{0} is a store gun. Sell it on the register, or ask a manager to start this transfer.").format(serial),
+		title=_("Store gun"))
+
+
 @frappe.whitelist()
 def start_transfer_for_pos_invoice(
 	serials: list[str] | str,
@@ -466,7 +479,7 @@ def start_transfer_for_pos_invoice(
 	    The 4473 kickoff result from start_4473_for_pos_invoice.
 
 	Permissions:
-	    POS 4473 roles (_check_perm). Another customer's gun needs a manager
+	    POS 4473 roles (_check_perm). A store gun, or another customer's gun, needs a manager
 	    (compliance.firearm.refuse_another_customers_gun, on save).
 	"""
 	_check_perm()
@@ -545,6 +558,7 @@ def start_transfer_for_pos_invoice(
 	for ser, item_code in serial_item.items():
 		if ser in existing_serials:
 			continue  # already a line on this invoice
+		_refuse_a_store_gun(ser, item_code)
 		row = {
 			"item_code": item_code, "qty": 1, "rate": 0, "price_list_rate": 0,
 			"is_free_item": 1, "serial_no": ser,
