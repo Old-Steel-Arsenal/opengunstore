@@ -31,7 +31,7 @@ Open it from **Settings**, the last row of the sidebar.
 | Card | Links |
 |---|---|
 | **FFL & Compliance** | FFL Settings, MCP Settings, ATF FFL Record |
-| **POS & Sales** | ShipStation Settings, Cash Drawer Settings, Membership Settings, Lead Mail Settings, POS Profile, Mode of Payment, Selling Settings |
+| **POS & Sales** | ShipStation Settings, Cash Drawer Settings, Membership Settings, Lead Mail Settings, Marketing Settings, POS Profile, Mode of Payment, Selling Settings |
 | **Catalog Reference** | Item Group, Brand, Caliber, Warehouse, Stock Settings, Inventory Import |
 
 Several of these are also under **Setup** in **All records** on the [Dashboard](../start/dashboard.md).
@@ -42,9 +42,9 @@ The logo at the top of the screen is the **Application Logo** in **Navbar Settin
 
 ## The Payments hub
 
-The Payments hub has one card per card processor. Each card shows whether it is enabled and ready, the mode of payment it uses, and when it last took money. **Test Connection** checks it, and **Credentials** opens its settings page.
+On a processor's card, **Test Connection** checks it and **Credentials** opens its settings page.
 
-Below them, the **Card on file** card turns on [saving a card to charge later](../counter/payments.md). Tick **Offer "Save this card"**, pick the **Authorization the customer signs first**, and click **Save**.
+The **Card on file** card turns on [saving a card to charge later](../counter/payments.md). Tick **Offer "Save this card"**, pick the **Authorization the customer signs first**, and click **Save**.
 
 <figure markdown>
 ![The Payments hub](../screenshots/page-payment-hub.webp){ .screenshot }
@@ -62,6 +62,7 @@ Below them, the **Card on file** card turns on [saving a card to charge later](.
 | Cash Drawer Settings | **POS & Sales** card | The drawer's limits (below) |
 | Membership Settings | **POS & Sales** card | Automatic renewal charges and the yearly reminder. See [Memberships](../memberships/renewals.md#renewal-settings) |
 | Lead Mail Settings | **POS & Sales** card | Which customer mail goes into CRM: the store's team addresses, how other mail is sorted, and the spam folder. The switch that links deals to POS orders. See [Lead Mail Settings](#lead-mail-settings) below |
+| Marketing Settings | **POS & Sales** card | Marketing email. See [Marketing contacts](marketing-contacts.md) |
 | POS Profile | **POS & Sales** card | Each register's warehouse, price list and payment methods |
 | Mode of Payment | **POS & Sales** card | The tender types and the account each posts to |
 | Selling Settings | **POS & Sales** card | Store-wide selling defaults, such as customer naming |
