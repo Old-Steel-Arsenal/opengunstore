@@ -202,6 +202,7 @@ class PushRacesACancelInAnotherSession(FrappeTestCase):
 			frappe.db.delete("Comment", {"reference_doctype": doctype, "reference_name": name})
 			frappe.db.delete(doctype, {"name": name})
 			frappe.db.delete("Serial No", {"name": serial})
+			frappe.delete_doc("Item", TRANSFER_ITEM, force=True, ignore_permissions=True)
 			frappe.db.commit()
 
 		def cancelled_meanwhile(_doc):
