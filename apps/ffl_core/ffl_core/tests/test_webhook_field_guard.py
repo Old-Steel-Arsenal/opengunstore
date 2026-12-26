@@ -111,11 +111,14 @@ class WebhookFieldGuard(FrappeTestCase):
 			"stale save must not blank the 4473 PDF url")
 
 	def test_a_register_that_missed_a_redo_does_not_bring_the_voided_form_back(self):
+		from ffl_core.ffl_core.doctype.form_4473_log.form_4473_log import record_4473
 		from ffl_integrations.fastbound.pos_4473_recovery import manager_redo_4473
 
 		name = self._completed_draft("WFG-S5")
 		frappe.db.set_value("POS Invoice", name, {"fastbound_url": "https://fb.test/list",
 			"ffl_4473_started_at": "2026-01-02 03:04:05"}, update_modified=False)
+		record_4473(form4473_id="WFG-FORM", pos_invoices=["ANOTHER-ORDER", name], nics_status="Proceed",
+			fastbound_disposition_id=DISP_ID)   # as the webhook logs a form that covers two orders
 		register = frappe.get_doc("POS Invoice", name)
 		manager_redo_4473(name, "wrong serial on the form")
 		register.remarks = "calls on Friday"
