@@ -186,13 +186,20 @@ def ship_arrival_block(si) -> str | None:
 	one parcel to one destination, so while a ship-to-store Distributor Order is
 	unreceived, shipping would send it out short — and the Delivery Note leg would
 	issue someone else's shelf stock in place of the goods still on their way.
-	Returns the throwable message, or None."""
-	waiting = _unreceived_to_store_orders(si.name)
-	if not waiting:
-		return None
-	return _(
-		"{0} is still waiting for ship-to-store goods — receive {1} first."
-	).format(si.name, ", ".join(waiting))
+	A line the distributor killed is not on its way: someone has to choose for it
+	before the rest ships. Returns the throwable message, or None."""
+	line_rows = _to_store_line_rows(si.name)
+	waiting = _unreceived_to_store_orders(si.name, line_rows)
+	if waiting:
+		return _(
+			"{0} is still waiting for ship-to-store goods — receive {1} first."
+		).format(si.name, ", ".join(waiting))
+	killed = [r for r in substitutable_rows(si, line_rows) if r["killed"]] if line_rows else []
+	if killed:
+		return _(
+			"{0} killed {1}. Re-source it, fulfill it from local stock or cancel the line first."
+		).format(killed[0]["distributor"], ", ".join(r["item_code"] for r in killed))
+	return None
 
 
 def ship_payment_block(si) -> str | None:
@@ -2361,8 +2368,9 @@ def resource_line(sales_invoice: str, row_name: str, distributor: str) -> dict:
 
 def _to_store_line_rows(sales_invoice: str) -> dict:
 	"""``{(distributor, item_code): [DO line dict…]}`` of this counter order's live
-	ship-to-store lines, each with ``owed`` = wish − received − substituted (the
-	units the order still needs from that parcel) — 0 on a killed line."""
+	ship-to-store lines, each with ``uncovered`` = wish − received − substituted (the
+	units the order still needs) and ``owed``, the part of it that is still on its way:
+	the same, but 0 on a killed line."""
 	if not frappe.db.table_exists("Distributor Order"):
 		return {}
 	dos = {d.name: d.distributor for d in frappe.get_all("Distributor Order",
@@ -2376,8 +2384,9 @@ def _to_store_line_rows(sales_invoice: str) -> dict:
 			fields=["name", "parent", "item_code", "wish_qty", "received_qty",
 				"substituted_qty", "line_status"]):
 		l["do_name"] = l.parent
-		l["owed"] = 0 if l.line_status == "Killed" else max(0,
+		l["uncovered"] = max(0,
 			int(l.wish_qty or 0) - int(l.received_qty or 0) - int(l.substituted_qty or 0))
+		l["owed"] = 0 if l.line_status == "Killed" else l["uncovered"]
 		out.setdefault((dos[l.parent], l.item_code), []).append(l)
 	return out
 
@@ -2394,8 +2403,9 @@ def _unreceived_to_store_orders(sales_invoice: str, line_rows: dict | None = Non
 
 
 def substitutable_rows(si, line_rows: dict | None = None) -> list[dict]:
-	"""The order's ship-to-store lines that have not arrived and could be served
-	from the shelf instead — what the queue's Fulfill from stock button offers.
+	"""The order's ship-to-store lines that have not arrived, killed ones included, and
+	could be served from the shelf or ordered elsewhere instead — what the queue's
+	Fulfill from stock, Re-source and Cancel line buttons offer.
 	``line_rows`` is a :func:`_to_store_line_rows` result already read for it."""
 	rows = []
 	by_key = _to_store_line_rows(si.name) if line_rows is None else line_rows
@@ -2403,13 +2413,15 @@ def substitutable_rows(si, line_rows: dict | None = None) -> list[dict]:
 		house = (row.ffl_to_store_distributor or "").strip()
 		if not house or (row.serial_no or "").strip() or int(row.delivered_by_supplier or 0):
 			continue
-		lines = [l for l in by_key.get((house, row.item_code), []) if l.owed > 0]
+		# Two order lines of one item at one house: the killed one needs the person first.
+		lines = sorted((l for l in by_key.get((house, row.item_code), []) if l.uncovered > 0),
+			key=lambda l: l.line_status != "Killed")
 		if not lines:
 			continue
 		rows.append({"row_name": row.name, "item_code": row.item_code, "item_name": row.item_name,
 			"qty": int(row.qty), "is_firearm": is_firearm_item(row.item_code),
 			"distributor": house, "do_name": lines[0].do_name, "do_line": lines[0].name,
-			"owed": int(lines[0].owed)})
+			"owed": int(lines[0].uncovered), "killed": lines[0].line_status == "Killed"})
 	return rows
 
 

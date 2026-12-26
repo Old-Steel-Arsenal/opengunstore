@@ -219,6 +219,55 @@ class TroubleAndResource(CounterToStoreFixtures):
 		self.assertEqual(t[0]["do_name"], do.name)
 		self.assertEqual(t[0]["web_ref"], "77")
 
+	def _second_house(self) -> str:
+		from ffl_core.tests.test_counter_to_store import _ensure
+		_ensure("Distributor", "TS-P2-DC2", {
+			"code": "TS-P2-DC2", "distributor_name": "P2 Second House",
+			"provider": "rsr", "enabled": 1, "dropship_enabled": 1, "stocking_enabled": 1,
+			"supplier": SUPPLIER, "safety_buffer": 0, "display_cap": 0})
+		frappe.db.set_value("Distributor", "TS-P2-DC2", {"enabled": 1, "stocking_enabled": 1},
+			update_modified=False)
+		return "TS-P2-DC2"
+
+	def _killed(self, si_name, **line):
+		do = self._only_do(si_name)
+		frappe.db.set_value("Distributor Order", do.name, "status", "Placed", update_modified=False)
+		frappe.db.set_value("Distributor Order Line", do.lines[0].name, {"line_status": "Killed", **line},
+			update_modified=False)
+		return do
+
+	def test_a_killed_gun_can_be_ordered_from_another_house(self):
+		si = frappe.get_doc("Sales Invoice", self._counter([self._line(GUN)], ffl=DEST_FFL)["sales_invoice"])
+		old = self._killed(si.name)
+		subs = self._queue_row(si.name)["legs"]["substitutable"]
+		self.assertEqual([(s["row_name"], s["owed"]) for s in subs], [(si.items[0].name, 1)])
+		self.assertEqual(manual_order._unreceived_to_store_orders(si.name), [], "nothing is on its way")
+		res = manual_order.resource_line(si.name, si.items[0].name, self._second_house())
+		self.assertEqual(manual_order._unreceived_to_store_orders(si.name), [res["do_name"]])
+		self.assertEqual(frappe.db.get_value("Distributor Order Line", old.lines[0].name, "substituted_qty"), 1)
+		self.assertEqual(self._queue_row(si.name)["legs"]["trouble"], [], "the killed line is covered")
+
+	def test_a_killed_gun_can_be_served_from_the_shelf(self):
+		shelf = FulfillFromStock._shelf_gun(self, "TS-KILL-SHELF")
+		si = frappe.get_doc("Sales Invoice", self._counter([self._line(GUN)], ffl=DEST_FFL)["sales_invoice"])
+		self._killed(si.name)
+		manual_order.fulfill_from_stock(si.name, si.items[0].name, serial_no=shelf)
+		self.assertEqual([p["serial"] for p in self._queue_row(si.name)["pending_serials"]], [shelf])
+
+	def test_a_killed_accessory_is_not_shipped_from_the_shelf_unasked(self):
+		ship_to = {"address_line1": "5 Elm St", "city": "Springfield", "state": "TX", "pincode": "75024"}
+		si_name = self._counter([self._line(ACC, qty=3, rate=40)], ship_to=ship_to)["sales_invoice"]
+		si = frappe.get_doc("Sales Invoice", si_name)
+		self._killed(si_name, received_qty=1)
+		self.assertIn(ACC, manual_order.ship_arrival_block(si))
+		self.assertFalse(self._queue_row(si_name)["can_mark_shipped"])
+		with self.assertRaisesRegex(frappe.ValidationError, f"{DISTRIBUTOR} killed {ACC}"):
+			manual_order.mark_shipped_manually(si_name)
+		res = manual_order.resource_line(si_name, si.items[0].name, self._second_house())
+		new = frappe.get_doc("Distributor Order", res["do_name"])
+		self.assertEqual(sum(int(l.wish_qty or 0) for l in new.lines), 2, "only what never came")
+		self.assertIn(new.name, manual_order.ship_arrival_block(frappe.get_doc("Sales Invoice", si_name)))
+
 	def test_stale_hold_shows_as_trouble_after_the_house_limit(self):
 		from frappe.utils import add_to_date, now_datetime
 		out = self._counter([self._line(GUN)], ffl=DEST_FFL)
