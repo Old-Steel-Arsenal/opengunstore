@@ -132,3 +132,80 @@ test('a private seller is asked about and paid once per receive', async () => {
 	await tick();
 	assert.strictEqual(p.desk.count(/seller_payment_preview$/), 1, 'the retry asks how the seller is paid again');
 });
+
+const SELLERS = {
+	Smith: { source_first_name: 'John', source_middle_name: 'Q', source_last_name: 'Smith', source_suffix: 'Jr',
+		source_address_line1: '1 First St', source_city: 'Austin', source_state: 'TX', source_zip: '78701' },
+	Smyth: { source_first_name: 'John', source_last_name: 'Smyth', source_address_line1: '9 Ninth Ave', source_city: 'Reno',
+		source_state: 'NV', source_zip: '89501' },
+	Bare: { source_first_name: 'Bo', source_last_name: 'Bare' },
+};
+
+async function privateSeller() {
+	const p = await open();
+	await p.app.fields.acquisition_source.set_value('Individual');
+	return Object.assign(p, {
+		async set(field, value) { p.app.fields[field].set_value(value); await tick(); },
+		answer: (name) => p.desk.take(/seller_defaults$/).reply(SELLERS[name]),
+		// What the receipt would say of the seller: the filled-in fields only.
+		seller() {
+			const out = p.app._stockPayload([]);
+			return Object.fromEntries(Object.entries(out).filter(([k, v]) => /^(seller|id)_/.test(k) && v));
+		},
+	});
+}
+
+test('another seller picked: nothing entered for the one before stays, ID and scan included', async () => {
+	const p = await privateSeller();
+	await p.set('seller_customer', 'Smith');
+	await p.answer('Smith');
+	await p.set('seller_id_type', 'Driver License');
+	await p.set('seller_id_number', 'SMITH-DL');
+	await p.set('seller_id_document', '/private/files/smith.jpg');
+	await p.set('seller_address_line1', '1 First St Apt 4');   // corrected from Smith's ID
+	await p.set('seller_customer', 'Smyth');
+	assert.deepStrictEqual(p.seller(), { seller_customer: 'Smyth' }, 'before Smyth\'s own details arrive');
+	assert.match(p.readiness(), /Seller \+ ID/);
+	await p.answer('Smyth');
+	assert.deepStrictEqual(p.seller(), { seller_customer: 'Smyth', seller_first_name: 'John', seller_last_name: 'Smyth',
+		seller_address_line1: '9 Ninth Ave', seller_city: 'Reno', seller_state: 'NV', seller_zip: '89501' });
+
+	await p.set('seller_customer', 'Bare');
+	await p.answer('Bare');
+	assert.deepStrictEqual(p.seller(), { seller_customer: 'Bare', seller_first_name: 'Bo', seller_last_name: 'Bare' },
+		'a record without an address leaves it to be typed');
+});
+
+test('a slow answer for the seller picked first does not fill in the one picked after', async () => {
+	const p = await privateSeller();
+	await p.set('seller_customer', 'Smith');
+	const slow = p.desk.take(/seller_defaults$/);
+	await p.set('seller_customer', 'Smyth');
+	await p.answer('Smyth');
+	await slow.reply(SELLERS.Smith);
+	assert.strictEqual(p.seller().seller_last_name, 'Smyth');
+	assert.strictEqual(p.seller().seller_city, 'Reno');
+});
+
+test('details typed before any seller was picked stay, and so does everything when the same one is picked again', async () => {
+	const p = await privateSeller();
+	await p.set('seller_first_name', 'Jon');
+	await p.set('seller_last_name', 'Smyth');
+	await p.set('seller_id_number', 'NV-1');
+	await p.set('seller_customer', 'Smyth');
+	assert.strictEqual(p.desk.count(/seller_defaults$/), 0);
+	await p.set('seller_customer', 'Smyth');   // a Link reports one pick more than once
+	assert.deepStrictEqual(p.seller(), { seller_customer: 'Smyth', seller_first_name: 'Jon', seller_last_name: 'Smyth',
+		id_number: 'NV-1' });
+});
+
+test('the seller picked first after a receive starts from a clean form', async () => {
+	const p = await privateSeller();
+	await p.set('seller_customer', 'Smith');
+	await p.answer('Smith');
+	p.app._resetForNext();
+	await tick();
+	await p.set('seller_first_name', 'Bo');
+	await p.set('seller_customer', 'Bare');
+	assert.deepStrictEqual(p.seller(), { seller_customer: 'Bare', seller_first_name: 'Bo' });
+});

@@ -1149,6 +1149,7 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 				args: { customer: cust },
 				callback: (r) => {
 					const d = r.message || {};
+					if (dialog.get_value('source_name') !== cust) return;
 					['source_first_name', 'source_middle_name', 'source_last_name',
 						'source_suffix', 'source_address_line1', 'source_city',
 						'source_zip'].forEach((f) => {
@@ -1158,6 +1159,17 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 				},
 			});
 		};
+		// Name, address and ID in the dialog are the seller's before: another one starts blank.
+		let seller = posCustomer;
+		const clearOtherSeller = async () => {
+			const before = seller;
+			seller = dialog.get_value('source_name') || '';
+			if (!before || before === seller) return;
+			await Promise.all(['source_first_name', 'source_middle_name', 'source_last_name', 'source_suffix',
+				'source_address_line1', 'source_city', 'source_state', 'source_zip', 'id_number']
+				.map((f) => dialog.set_value(f, '')));
+			await dialog.set_value('id_type', 'Driver License');
+		};
 
 		const dialog = new frappe.ui.Dialog({
 			title: __('Trade-in (Individual)'),
@@ -1166,7 +1178,8 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 				{
 					label: __('Customer'), fieldname: 'source_name', fieldtype: 'Link',
 					options: 'Customer', reqd: 1, default: posCustomer,
-					change: () => {
+					change: async () => {
+						await clearOtherSeller();
 						// Banned box / alerts first (customer_flags.js): a Banned seller is
 						// cleared and nothing of theirs is filled in.
 						const cf = window.ffl && ffl.customerFlags;

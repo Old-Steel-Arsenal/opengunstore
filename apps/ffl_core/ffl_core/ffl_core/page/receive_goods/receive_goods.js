@@ -653,7 +653,7 @@ class ReceiveGoodsApp {
 			}),
 			seller_customer: f('#f-seller_customer', {
 				label: __('Seller (Customer)'), fieldtype: 'Link', options: 'Customer', fieldname: 'seller_customer',
-				change: () => { this._guardCustomer('seller_customer').then((ok) => ok && this._prefillSellerName()); this._reflectReadiness(); },
+				change: () => this._onSellerChange(),
 			}),
 			seller_id_type: f('#f-seller_id_type', {
 				label: __('Seller ID Type'), fieldtype: 'Select', fieldname: 'seller_id_type',
@@ -856,6 +856,20 @@ class ReceiveGoodsApp {
 		return cf.guardControl(this.fields[field]).then((ok) => { this._reflectReadiness(); return ok; });
 	}
 
+	async _onSellerChange() {
+		const before = this._seller;
+		const seller = this._seller = this.fields.seller_customer.get_value() || '';
+		this._reflectReadiness();
+		// Name, address and ID on the form are the seller's before: none of it goes
+		// into the bound book under another one.
+		if (before && before !== seller) {
+			await Promise.all(Object.keys(this.fields)
+				.filter((f) => f.startsWith('seller_') && f !== 'seller_customer')
+				.map((f) => this.fields[f].set_value('')));
+		}
+		if (await this._guardCustomer('seller_customer')) this._prefillSellerName();
+	}
+
 	_prefillSellerName() {
 		// Best-effort head start via the shared server-side splitter
 		// (ffl_core.api.trade_in.seller_defaults) — one home for the
@@ -870,6 +884,7 @@ class ReceiveGoodsApp {
 			args: { customer: cust },
 			callback: (r) => {
 				const d = r.message || {};
+				if (this.fields.seller_customer.get_value() !== cust) return;
 				if (!d.source_first_name && !d.source_last_name) return;
 				this.fields.seller_first_name.set_value(d.source_first_name || '');
 				this.fields.seller_middle_name.set_value(d.source_middle_name || '');
@@ -2587,6 +2602,7 @@ class ReceiveGoodsApp {
 		// the next private purchase would be booked (and pushed to the bound book)
 		// under the previous seller's name, ID and address. Supplier, source and
 		// acquisition type stay, so batch distributor receiving still works.
+		this._seller = '';
 		['seller_customer', 'seller_first_name', 'seller_middle_name', 'seller_last_name',
 			'seller_suffix', 'seller_id_type', 'seller_id_number', 'seller_id_document',
 			'seller_address_line1', 'seller_city', 'seller_state', 'seller_zip',
