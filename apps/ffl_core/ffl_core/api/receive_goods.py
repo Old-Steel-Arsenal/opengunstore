@@ -28,7 +28,7 @@ from typing import Any
 
 import frappe
 from frappe import _
-from frappe.utils import cint, flt, now_datetime
+from frappe.utils import cint, flt, getdate, now_datetime, nowdate
 
 from ffl_core import cash_drawer, serials as gun_serials, storage
 from ffl_core.api._helpers import coerce_payload
@@ -141,8 +141,8 @@ def create_receive(payload, before_push=None) -> dict:
 			"supplier": "ACME-FFL",
 			"source": "RSR",                       # required — internal procurement channel
 			"acquisition_type": "Purchase",        # optional — FastBound bound-book acquisition type
-			"posting_date": "2026-05-05",          # optional, defaults to today
-			"posting_time": "14:30:00",            # optional, defaults to now
+			"posting_date": "2026-05-05",          # optional: when the goods came in, defaults to today
+			"posting_time": "14:30:00",            # optional, read only with an earlier posting_date
 			"warehouse": "Main - GS",              # optional, defaults to company default
 			"notes": "...",                        # optional
 			"items": [
@@ -627,6 +627,8 @@ def _create_receive(payload, before_push=None, no_serial_guns=()) -> dict:
 		"ffl_seller_id_document": seller_id_document,
 		"posting_date": posting_date,
 		"posting_time": posting_time,
+		# Without this ERPNext books the receipt now, whatever its date.
+		"set_posting_time": 1 if getdate(posting_date) != getdate(nowdate()) else 0,
 		"set_warehouse": warehouse,
 		"items": pr_items,
 		"remarks": (payload.get("notes") or "").strip() or None,

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import frappe
 from frappe import _
-from frappe.utils import cint, flt
+from frappe.utils import cint, flt, formatdate, getdate, nowdate
 
 from ffl_core.acquisition import TRADE_IN_SOURCE, is_trade_in_source, record_firearm_acquisition
 from ffl_core.compliance.pay_on_sale import booked_since
@@ -89,9 +89,32 @@ def require_ffl_supplier_for_firearm_lines(doc, method: str | None = None) -> No
 		).format(supplier_name, status))
 
 
+def _received_at(doc):
+	"""When the goods of a receipt dated before today came in; None for one made today (booked as now)."""
+	from erpnext.stock.utils import get_combine_datetime
+
+	if not cint(doc.get("set_posting_time")) or getdate(doc.posting_date) >= getdate(nowdate()):
+		return None
+	return get_combine_datetime(doc.posting_date, doc.posting_time)
+
+
+def refuse_receipt_before_the_gun_left(doc, method: str | None = None) -> None:
+	"""validate: a gun cannot come in on a date before its last disposition. The new stay
+	would read as closed by that disposition (acquisition._existing)."""
+	received = None if cint(doc.get("is_return")) else _received_at(doc)
+	serials = [s for row in doc.items or [] for s in serials_for_line(row)] if received else []
+	left = serials and frappe.get_all("FFL Disposition", fields=["serial", "disposition_date"],
+		filters={"serial": ("in", serials), "docstatus": 1, "disposition_date": (">=", received)},
+		order_by="disposition_date desc", limit=1)
+	if left:
+		frappe.throw(_("{0} left the store on {1}. Enter a later date for this receipt.").format(
+			left[0].serial, formatdate(left[0].disposition_date)))
+
+
 def create_acquisitions_for_firearm_lines(doc, method: str | None = None) -> None:
 	"""For each firearm line on the submitted PR, create one FFL Acquisition
-	per physical unit — keyed by the per-line Serial No(s)."""
+	per physical unit — keyed by the per-line Serial No(s), dated when the goods came in."""
+	received = _received_at(doc)
 	# Receipt-level, so it is resolved once rather than per row: a transfer is a
 	# property of the shipment, not of a line.
 	#
@@ -210,6 +233,7 @@ def create_acquisitions_for_firearm_lines(doc, method: str | None = None) -> Non
 					receive_source=doc.get("ffl_source"),
 					transaction_type=doc.get("ffl_acquisition_type"),
 					transfer_for_customer=doc.get("ffl_transfer_for_customer"),
+					acquisition_date=received,
 					**source_kwargs,
 				)
 

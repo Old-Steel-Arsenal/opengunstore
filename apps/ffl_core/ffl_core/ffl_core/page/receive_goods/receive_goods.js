@@ -93,6 +93,11 @@ function rgOpeningCost(item, cand, acquisitionType) {
 	return (cand && cand.unit_cost) || item.last_rate || 0;
 }
 
+// The date to show: one someone picked stays, the one the page filled in itself moves on to today.
+function rgFreshDate(value, filled, today) {
+	return !value || value === filled ? today : value;
+}
+
 // Parcels an extension receives itself (gunstore.extensions `incomingShipments`), listed in
 // the Incoming panel beside the distributor ones. One group per switched-on extension; one that
 // cannot answer keeps its last known rows and says so (`failed`).
@@ -291,6 +296,7 @@ if (typeof frappe !== 'undefined') {
 	// route_options.distributor_order; the page stays loaded between visits, so
 	// the hand-over is read on every show, not only on load.
 	frappe.pages['receive-goods'].on_page_show = function (wrapper) {
+		wrapper.receive_goods_app?._freshenDate();
 		wrapper.receive_goods_app?._stageFromRoute();
 		// Back from an extension's own receive page: what was received there is off the list.
 		if (wrapper.receive_goods_app?.shipmentGroups) wrapper.receive_goods_app._loadShipments();
@@ -697,8 +703,18 @@ class ReceiveGoodsApp {
 				label: '', fieldtype: 'Small Text', fieldname: 'notes',
 			}),
 		};
-		this.fields.posting_date.set_value(frappe.datetime.now_date());
+		this._freshenDate();
 		this.fields.acquisition_source.set_value('FFL Dealer');
+	}
+
+	// A tab left open overnight must not date today's goods yesterday.
+	_freshenDate() {
+		if (this.lines.length) return;
+		const field = this.fields.posting_date;
+		const today = frappe.datetime.now_date();
+		const date = rgFreshDate(field.get_value(), this._filledDate || today, today);
+		if (date !== field.get_value()) field.set_value(date);
+		this._filledDate = today;
 	}
 
 	_onAcquisitionSourceChange() {
@@ -1468,6 +1484,7 @@ class ReceiveGoodsApp {
 	// `cand` = the open-order candidate this unit is held for (match_incoming
 	// shape), or null for plain stock.
 	_showPending(item, cand = null) {
+		this._freshenDate();
 		this.pending = {
 			item_code: item.item_code,
 			item_name: item.item_name,
@@ -2355,12 +2372,13 @@ class ReceiveGoodsApp {
 			const bucket = lines[0].bucket;
 			const isInvoice = bucket.kind === 'invoice';
 			const items = lines.map(rgBucketItem);
+			const posting_date = this.fields.posting_date.get_value();
 			frappe.call({
 				method: isInvoice
 					? 'ffl_integrations.distributor.receive_bridge.receive_invoice_lines'
 					: 'ffl_integrations.distributor.receive_bridge.receive_lines',
-				args: isInvoice ? { invoice_name: bucket.name, items: JSON.stringify(items) }
-					: { do_name: bucket.name, items: JSON.stringify(items) },
+				args: isInvoice ? { invoice_name: bucket.name, items: JSON.stringify(items), posting_date }
+					: { do_name: bucket.name, items: JSON.stringify(items), posting_date },
 				callback: (r) => {
 					results.push({ bucket: key, name: (r.message || {}).name, lines });
 					this.lines = this.lines.filter((l) => rgBucketOf(l) !== key);
@@ -2538,6 +2556,8 @@ class ReceiveGoodsApp {
 		this.session = { choices: {} };
 		this.fields.scan.set_value('');
 		this.fields.notes.set_value('');
+		this._filledDate = frappe.datetime.now_date();
+		this.fields.posting_date.set_value(this._filledDate);
 		// The seller's identity and the transfer box belong to THIS receive: kept,
 		// the next private purchase would be booked (and pushed to the bound book)
 		// under the previous seller's name, ID and address. Supplier, source and
@@ -2570,6 +2590,7 @@ if (typeof module !== 'undefined' && module.exports) {
 		rgIsConsignmentAcquisitionType,
 		rgLineCostGap,
 		rgOpeningCost,
+		rgFreshDate,
 		rgBucketKey,
 		rgBucketOf,
 		rgGroupByBucket,

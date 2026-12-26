@@ -16,7 +16,7 @@ from unittest.mock import patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
-from frappe.utils import flt
+from frappe.utils import add_days, flt, getdate, now_datetime, nowdate
 
 from ffl_core.api.receive_goods import create_receive
 from ffl_core.firearm import toggle_serial_service_need
@@ -1365,6 +1365,49 @@ class ZeroCostGuard(ReceiveGoodsFixtures):
 
 if __name__ == "__main__":
 	unittest.main()
+
+
+class ReceiveOnAnEarlierDate(ReceiveGoodsFixtures):
+	"""The Date on Receive Goods is when the goods came in: stock, books and bound book all carry it."""
+
+	def _gun(self, serial, **over):
+		return {"item_code": "RG-FIREARM", "qty": 1, "rate": 300, "serials": [serial], "manufacturer": "Colt",
+			"model_name": "1911", "firearm_type": "Pistol", "caliber": ".45 ACP", **over}
+
+	def _dates(self, res, serial):
+		"""(receipt, stock ledger, bound book) dates of one receive."""
+		return (str(frappe.db.get_value("Purchase Receipt", res["name"], "posting_date")),
+			str(frappe.db.get_value("Stock Ledger Entry", {"voucher_no": res["name"]}, "posting_date")),
+			str(getdate(frappe.db.get_value("FFL Acquisition",
+				{"purchase_receipt": res["name"], "serial": serial, "docstatus": 1}, "acquisition_date"))))
+
+	def test_the_date_entered_reaches_the_receipt_the_stock_and_the_bound_book(self):
+		friday = add_days(nowdate(), -3)
+		res = create_receive(self._payload(posting_date=friday, items=[self._gun("RG-DATED-1")]))
+		self.assertEqual(self._dates(res, "RG-DATED-1"), (friday,) * 3)
+
+	def test_today_or_no_date_is_booked_now(self):
+		before = now_datetime()
+		for serial, extra in (("RG-DATED-2", {}), ("RG-DATED-3", {"posting_date": nowdate()})):
+			res = create_receive(self._payload(items=[self._gun(serial)], **extra))
+			self.assertEqual(self._dates(res, serial), (nowdate(),) * 3)
+			self.assertGreaterEqual(frappe.db.get_value("FFL Acquisition", {"serial": serial, "docstatus": 1},
+				"acquisition_date"), before.replace(microsecond=0))
+
+	def test_a_gun_cannot_come_back_before_it_left(self):
+		"""Dated before the gun's last sale, the new stay would read as closed by that sale."""
+		serial = "RG-DATED-BACK"
+		first = create_receive(self._payload(posting_date=add_days(nowdate(), -9), items=[self._gun(serial)]))
+		frappe.db.delete("Stock Ledger Entry", {"voucher_no": first["name"]})
+		sold = frappe.get_doc({"doctype": "FFL Disposition", "disposition_date": add_days(now_datetime(), -4),
+			"disposition_type": "Retail Sale", "customer": self._ensure_customer("_Test First Seller"),
+			"company": self.company, "item": "RG-FIREARM", "serial": serial, "form_4473_status": "Completed",
+			"nics_status": "Proceed", "fastbound_id": f"FB-{serial}"})
+		sold.insert(ignore_permissions=True)
+		sold.submit()
+		frappe.db.set_value("Serial No", serial, {"status": "Delivered", "warehouse": None})
+		with self.assertRaisesRegex(frappe.ValidationError, f"{serial} left the store"):
+			create_receive(self._payload(posting_date=add_days(nowdate(), -6), items=[self._gun(serial)]))
 
 
 class ZeroCostStampIsClearable(ReceiveGoodsFixtures):
