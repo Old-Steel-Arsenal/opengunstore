@@ -177,8 +177,14 @@
 			return w.slice(0, 3).charAt(0).toUpperCase() + w.slice(1, 3).toLowerCase();
 		});
 	}
+	// A dialog in Frappe blanks a required 0 (a free price) when it redraws the field, and for any depends_on: so
+	// the label is set on its own, and the uses field shows the period.
 	function valueLabel(d) {
-		d.set_df_property('value', 'label', VALUE_LABELS[d.get_value('benefit_type')] || __('Value'));
+		d.fields_dict.value.set_label(VALUE_LABELS[d.get_value('benefit_type')] || __('Value'));
+	}
+
+	function showPeriod(d) {
+		d.set_df_property('uses_period', 'hidden', d.get_value('uses_per_day') > 0 ? 0 : 1);
 	}
 
 	function act(what, frm, out, row) {
@@ -200,10 +206,10 @@
 				{ fieldname: 'value', fieldtype: 'Float', label: VALUE_LABELS[row ? row.benefit_type : 'Percent off'], reqd: 1,
 					default: row ? row.value : undefined },
 				{ fieldname: 'uses_per_day', fieldtype: 'Int', label: __('Uses per member'),
-					default: row && Number(row.uses_per_day) ? row.uses_per_day : undefined },
+					default: row && Number(row.uses_per_day) ? row.uses_per_day : undefined,
+					onchange: function () { showPeriod(d); } },
 				{ fieldname: 'uses_period', fieldtype: 'Select', label: __('Uses counted per'),
-					options: ['Day', 'Week', 'Month', 'Membership period'], default: row ? (row.uses_period || 'Day') : 'Day',
-					depends_on: 'eval:doc.uses_per_day>0' },
+					options: ['Day', 'Week', 'Month', 'Membership period'], default: row ? (row.uses_period || 'Day') : 'Day' },
 				{ fieldname: 'for_guests', fieldtype: 'Check', label: __("For the member's guests"),
 					default: row ? row.for_guests : 0 },
 				{ fieldname: 'days', fieldtype: 'MultiCheck', label: __('Only on days'), columns: 7, sort_options: false,
@@ -215,6 +221,7 @@
 				write('save_member_price', api.args(values, ctx), frm).then(function () { d.hide(); });
 			},
 		});
+		showPeriod(d);   // not `hidden` on the field: Frappe never fills a Select that is first drawn hidden
 		d.show();
 	}
 
