@@ -13,7 +13,7 @@ Run these once, in order, from the repository root:
 | 1 | `make dev-up` | MariaDB, two Redis containers and a `frappe/bench` container are running. |
 | 2 | `make dev-bench-init` | `frappe-bench/` holds Frappe and ERPNext on the `version-16` branch head (`FRAPPE_BRANCH`). It then runs `make dev-site-create`: site `dev.localhost` with ERPNext, HRMS and Frappe CRM, `allow_tests` set, Administrator password `admin`. |
 | 3 | `make dev-install-our-apps` | `ffl_core`, `ffl_integrations`, `ffl_woo_sync` linked into the bench and installed on the site. |
-| 4 | `make dev-pin` | Frappe, ERPNext, HRMS and Frappe CRM moved to the tags in `deploy/prod/frappe-refs.env`, the site migrated, the CRM pages built. |
+| 4 | `make dev-pin` | Frappe, ERPNext, HRMS and Frappe CRM moved to the tags in `deploy/prod/frappe-refs.env`, the site migrated, the front ends built. |
 | 5 | `make dev-serve` | `bench start` in the foreground. |
 
 Open <http://dev.localhost:8000> and sign in as `Administrator` / `admin`. A new site opens on ERPNext's setup wizard; `make test` completes the setup programmatically (`ffl_core.setup.test_bootstrap.run`) if you only need the test masters.

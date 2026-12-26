@@ -298,7 +298,7 @@ dev-upgrade: ## Move this checkout's bench to the latest Frappe + ERPNext + HRMS
 		bench version | grep -E "^(frappe|erpnext|hrms|crm) " \
 	'
 
-dev-pin: ## Move this checkout's bench to the Frappe + ERPNext + HRMS + CRM tags deploy/prod/frappe-refs.env pins, migrate, build CRM (make test refuses a bench off the pins)
+dev-pin: ## Move this checkout's bench to the Frappe + ERPNext + HRMS + CRM tags deploy/prod/frappe-refs.env pins, migrate, build the front ends (make test refuses a bench off the pins)
 	$(COMPOSE) exec -T frappe bash /workspace/scripts/dev_pin.sh $(SITE_NAME)
 
 ci-upgrade-test: ## Simulate a Frappe + ERPNext stable upgrade and re-run tests (run in CI)
