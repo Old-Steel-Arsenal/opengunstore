@@ -283,6 +283,36 @@ class AdoptedEntryMatchesTheRecord(FrappeTestCase):
 				self.assertTrue(row.fastbound_id)
 				self.assertEqual((comments, bells), ([], []), address)
 
+	def test_an_amendment_keeps_the_types_a_person_set_in_fastbound(self):
+		"""The POS does not know either type here. What FastBound got was a guess, corrected there by hand."""
+		with FastBoundStub() as fb:
+			acq = self._bought("ADOPT-TYPES-1", "Pat Sampleton", 100, "2026-12-01")
+			self._push(acq.name)
+			(item,) = fb.items.values()
+			self.assertEqual((item["acquisitionType"], item["type"]), ("Individual", "Other Firearm"))
+			item.update(acquisitionType="Trade", type="Rifle")
+			self._cancel(acq)
+			acq = self._amend(acq, cost=350)
+			self._push(acq.name)
+			self.assertEqual((item["acquisitionType"], item["type"], float(item["cost"])), ("Trade", "Rifle", 350))
+
+	def test_an_amendment_corrects_a_type_that_came_from_the_pos(self):
+		dealer = {"source_type": "FFL Dealer", "source_name": "EXAMPLE SUPPLY LLC", "source_customer": None,
+			"source_ffl": "1-12-345-07-8K-99999"}
+		for n, (picked, change, expected) in enumerate((
+			(None, dealer, "FFL"),  # the default for a private seller, who was a dealer
+			("Trade", {"transaction_type": None}, "Individual"),  # picked by mistake and cleared
+			(None, {"transaction_type": "Trade"}, "Trade"),
+		)):
+			with FastBoundStub() as fb:
+				acq = self._bought(f"ADOPT-TYPES-2{n}", "Pat Sampleton", 100, "2026-12-01", transaction_type=picked)
+				self._push(acq.name)
+				self._cancel(acq)
+				acq = self._amend(acq, **change)
+				self._push(acq.name)
+				(item,) = fb.items.values()
+				self.assertEqual(item["acquisitionType"], expected)
+
 	def test_a_gun_received_again_with_other_details_is_told_not_overwritten(self):
 		with FastBoundStub() as fb:
 			first = self._bought("ADOPT-AGAIN-1", "Wrong Person", 100, "2026-12-01")

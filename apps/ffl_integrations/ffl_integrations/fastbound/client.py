@@ -601,9 +601,20 @@ class FastBoundClient:
 		gun bought from them: acquisition_differences tells about those. Repeating it is
 		harmless, so a push that failed halfway is run again whole."""
 		body = self._acquisition_payload(acq)
+		current = self.get_item(item_id)
+		book = current or {}
 		# A placeholder for a blank of ours never replaces what the book says.
 		fields = {k: v for k, v in body["items"][0].items() if k != "externalId" and v != "Unknown"}
-		self.update_item(item_id, {**fields, "acquire_Date": body["date"], "acquisitionType": body["type"]})
+		if book.get("type") and not (frappe.db.get_value("Serial No", acq.serial, "firearm_type")
+				or frappe.db.get_value("Item", acq.item, "firearm_type")):
+			del fields["type"]
+		# Our default acquisition type replaces one we may have sent, never another a person set there.
+		before = frappe.db.get_value("FFL Acquisition", acq.amended_from,
+			["transaction_type", "source_type"], as_dict=True)
+		sent = {"", _acquire_type(before), *_DEFAULT_ACQUIRE_TYPES.values()}
+		if acq.transaction_type or (book.get("acquisitionType") or "") in sent:
+			fields["acquisitionType"] = body["type"]
+		self.update_item(item_id, {**fields, "acquire_Date": body["date"]}, current=current)
 		contact_id = self._resolve_existing_contact_id(acq) or (
 			self._request("POST", "Contacts", json_body=body["contact"]) or {}).get("id")
 		if not contact_id:
@@ -1439,15 +1450,6 @@ class FastBoundClient:
 		Our richer source_types (Trade-in / Estate / Pawn) collapse
 		to Individual with the original tag preserved in `note`.
 		"""
-		fb_type_map = {
-			"FFL Dealer": "FFL",
-			"Individual": "Individual",
-			"Trade-in": "Individual",
-			"Estate": "Individual",
-			"Pawn": "Individual",
-			"Manufacturer": "Manufacturer",
-			"Importer": "Importer",
-		}
 		date_iso = (
 			acq.acquisition_date.isoformat()
 			if hasattr(acq.acquisition_date, "isoformat") else acq.acquisition_date
@@ -1541,14 +1543,10 @@ class FastBoundClient:
 			part for part in (amend_tag, base_note, f"Source: {src}" if src else None) if part
 		)
 
-		# Acquisition type: the user-selected FastBound AcquireType when set
-		# (synced from FastBound's SmartList), else the source-type mapping.
-		acq_type = (acq.get("transaction_type") or "").strip() or fb_type_map.get(acq.source_type, "Individual")
-
 		body = {
 			"externalId": acq.name,
 			"date": date_iso,
-			"type": acq_type,
+			"type": _acquire_type(acq),
 			"note": note,
 			"contact": contact,
 			"items": [acquired_item],
@@ -1584,6 +1582,24 @@ def _normalize_ffl(value: str | None) -> str:
 	if not value:
 		return ""
 	return "".join(ch for ch in str(value) if ch.isalnum()).upper()
+
+
+_DEFAULT_ACQUIRE_TYPES = {
+	"FFL Dealer": "FFL",
+	"Individual": "Individual",
+	"Trade-in": "Individual",
+	"Estate": "Individual",
+	"Pawn": "Individual",
+	"Manufacturer": "Manufacturer",
+	"Importer": "Importer",
+}
+
+
+def _acquire_type(acq) -> str:
+	"""The bound book's acquisition type: the FastBound AcquireType picked on the record
+	(synced from FastBound's SmartList), else the default for its source type."""
+	return (acq.get("transaction_type") or "").strip() or _DEFAULT_ACQUIRE_TYPES.get(
+		acq.get("source_type"), "Individual")
 
 
 def _individual_name(acq) -> tuple[str, str, str]:
