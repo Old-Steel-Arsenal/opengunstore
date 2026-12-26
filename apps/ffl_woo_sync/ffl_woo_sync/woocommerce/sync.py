@@ -773,14 +773,14 @@ def _update(wc: WooCommerceClient, woo_id, payload: dict, parent: str = "", *,
     product. Every update of one product goes through here (a create through
     :func:`_create`), so a variant's variation id is never sent to ``products/{id}``.
 
-    An unanswered update is sent again, unless it carries photos: the store would
-    download every one of them a second time."""
+    An unanswered update is sent again, unless it offers stock (sold meanwhile, the goods
+    would go back on sale) or carries photos (the store would download them a second time)."""
     def put():
         if parent:
             return wc.update_variation(parent, woo_id, payload)
         return wc.update_product(woo_id, payload)
-    return _push_with_retry(put, retries=retries,
-                            resend=not (payload.get("images") or payload.get("image")))
+    return _push_with_retry(put, retries=retries, resend=not (
+        int(payload.get("stock_quantity") or 0) > 0 or payload.get("images") or payload.get("image")))
 
 
 def _create(wc: WooCommerceClient, payload: dict, parent: str = "") -> dict:

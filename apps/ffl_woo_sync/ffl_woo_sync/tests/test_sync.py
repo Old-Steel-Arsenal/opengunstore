@@ -25,7 +25,7 @@ import requests
 from frappe.tests.utils import FrappeTestCase
 
 from ffl_woo_sync.tests.fake_store import StoreCase
-from ffl_woo_sync.woocommerce import sync, tasks
+from ffl_woo_sync.woocommerce import channel, sync, tasks
 from ffl_woo_sync.woocommerce.client import WooCommerceConfigError, WooCommerceError
 from ffl_woo_sync.woocommerce.client_api import push_serial_now
 
@@ -945,6 +945,22 @@ class TestAnUnansweredUpdate(StoreCase):
         tasks.sync_serial_listing_task(serial)
         self.assertEqual(self.shown(pid), ("publish", 0))
         self.assertEqual(frappe.db.get_value("Serial No", serial, "woo_sold_archived"), 1)
+
+    def test_a_gun_sold_elsewhere_meanwhile_is_not_put_back_on_sale(self):
+        serial = self.make_gun(self.make_item("RIFLE", "Rifle"))
+        pid = self.list_gun(serial)
+
+        def on_request(method, path, params, body):
+            if method == "PUT":
+                self.store.on_request = None
+                channel.serial_channel_exit(serial, channel="gunbroker", reason="sold")
+                self.run_jobs()
+                raise requests.ReadTimeout("read timed out")
+
+        self.store.on_request = on_request
+        tasks.push_serial_task(serial)
+        self.assertEqual(self.shown(pid), ("draft", 0))
+        self.assertIn("timed out", frappe.db.get_value("Serial No", serial, "woo_sync_error"))
 
     def test_an_update_with_photos_is_not_sent_twice(self):
         """The store would download every photo again."""
