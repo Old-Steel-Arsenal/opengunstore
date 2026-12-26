@@ -395,7 +395,7 @@ class Money(_Base):
 		with self.assertRaisesRegex(frappe.ValidationError, "can still be pre-ordered"):
 			preorder.create_preorder({"customer": self.cust, "items": [{"item_code": GUN, "qty": 1, "rate": 1000}]})
 		self.assertEqual(frappe.db.get_value("Item", GUN, AVAILABLE_FIELD), 0)
-		with self.assertRaisesRegex(frappe.ValidationError, "one unit per line"):
+		with self.assertRaisesRegex(frappe.ValidationError, "on its own line, quantity 1"):
 			self._preorder(qty=2, available=5)
 		with self.assertRaises(frappe.ValidationError):
 			self._preorder(item=PREORDER_ITEM, available=5)
@@ -423,7 +423,7 @@ class Money(_Base):
 			inv.insert()
 			_checkout(inv.name)
 		from ffl_core.api.manual_order import _validate_items
-		with self.assertRaisesRegex(frappe.ValidationError, "exactly one serial"):
+		with self.assertRaisesRegex(frappe.ValidationError, "with one serial"):
 			_validate_items([{"item_code": GUN, "qty": 1, "rate": 1000}], customer=self.cust)
 
 	def test_the_total_is_taxed_here_whatever_address_the_customer_has(self):

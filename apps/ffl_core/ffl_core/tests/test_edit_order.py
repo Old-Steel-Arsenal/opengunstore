@@ -859,7 +859,7 @@ class TestEditCarryPayment(EditOrderFixtures):
 		pe = frappe.get_doc("Payment Entry", {"party": new_customer, "docstatus": 1,
 			"payment_type": "Receive", "reference_no": si.name})
 		self.assertEqual(pe.posting_date, si.posting_date)
-		self.assertIn("inline counter tender", pe.remarks)
+		self.assertIn("taken on", pe.remarks)
 		self.assertIn(old_customer, pe.remarks)
 
 	def test_a_carried_order_edits_again_like_any_other(self):

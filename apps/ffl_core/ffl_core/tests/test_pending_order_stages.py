@@ -68,7 +68,7 @@ class Stages(unittest.TestCase):
 			row = _row(paid=False, legs=_legs(releasable=False,
 				distributor_orders=[{"status": "Draft", "order_type": "Dropship Accessory"}]), **extra)
 			self.assertEqual(queue_stage(row), "blocked")
-			self.assertIn("settle the balance", blocked_reason(row))
+			self.assertIn("Settle the balance", blocked_reason(row))
 
 	def test_unpaid_ship_to_store_leg_is_to_place(self):
 		"""Goods ordered to the store may be placed on a
@@ -91,7 +91,7 @@ class Stages(unittest.TestCase):
 	def test_shipped_on_account_with_nothing_to_dispose_is_blocked_on_payment(self):
 		row = _row(paid=False, is_business=True, ship_pushed=True, needs_disposition=False)
 		self.assertEqual(queue_stage(row), "blocked")
-		self.assertIn("record payment", blocked_reason(row))
+		self.assertIn("Record payment", blocked_reason(row))
 
 	def test_all_here_with_address_is_ready_ship(self):
 		self.assertEqual(queue_stage(_row(needs_disposition=True)), "ready_ship")
