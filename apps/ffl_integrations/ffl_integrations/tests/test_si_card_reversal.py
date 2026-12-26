@@ -15,6 +15,7 @@ from frappe.utils import add_days, flt, nowdate
 from ffl_core import membership as ms
 from ffl_core.api import manual_order
 from ffl_core.setup import membership as membership_setup
+from ffl_core.tests.narrow_stubs import before_migrate
 from ffl_core.tests.test_membership import _sell
 from ffl_integrations.payments import api, saved_cards, si_reversal as rv
 from ffl_integrations.payroc.client import PayrocError
@@ -804,6 +805,27 @@ class SalesInvoiceCardReversal(_CardOnFileBase):
 		out = manual_order.cancel_order(new, "changed their mind", refund_mode="Cash")
 		self.assertAlmostEqual(out["refunded_amount"], amt - 100, 2)
 		self._assert_undone(new, [note])
+
+	def test_a_card_return_made_while_the_upgrade_runs_is_booked(self, cc):
+		"""The new code serves until `bench migrate` adds the charge record's new columns."""
+		from ffl_integrations.patches import record_credit_notes_of_card_refunds as patch_module
+		from ffl_integrations.payroc import ledger
+
+		client = cc.from_settings.return_value
+		client.refund.return_value = {"refundReference": "RF-UPGRADE"}
+		si, row, amt = self._charged(client, rate=200)
+		with before_migrate("credit_notes", "origin_invoice"):
+			note = rv.refund_sales_invoice_charge(row, 100, rv.RETURN, "price lowered")["credit_note"]
+			self.assertIsInstance(manual_order.list_pending_dispositions(), list)
+			for change in (lambda: manual_order.cancel_order(si, "x", refund_mode="Cash"),
+					lambda: manual_order.get_order_for_edit(si)):
+				with self.assertRaisesRegex(frappe.ValidationError, "being updated"):
+					change()
+			self.assertEqual(ledger._pos_by_order(f"{si}-A2").name, si)
+		self.assertEqual((flt(self._row(row).refunded_amount), self._row(row).reversal_lock), (100, None))
+		patch_module.execute()
+		self.assertAlmostEqual(manual_order.cancel_order(si, "x", refund_mode="Cash")["refunded_amount"], amt - 100, 2)
+		self._assert_undone(si, [note])
 
 	def test_a_lower_total_on_a_card_order_goes_through_card_refund(self, cc):
 		client = cc.from_settings.return_value

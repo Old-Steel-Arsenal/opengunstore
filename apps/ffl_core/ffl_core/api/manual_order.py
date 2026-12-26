@@ -1108,7 +1108,7 @@ def list_pending_dispositions(customer: str | None = None) -> list[dict]:
 	invoices.sort(key=lambda r: (r.posting_date, r.creation))
 	# Counter pickups' open 4473 tickets (api/counter_pickup), one query.
 	pickup_map = open_pickup_drafts_for_invoices([inv.name for inv in invoices])
-	returned = _card_returns([inv.name for inv in invoices])
+	returned = _card_returns([inv.name for inv in invoices], changing=False)
 	out = []
 	for inv in invoices:
 		si = frappe.get_doc("Sales Invoice", inv.name)
@@ -1496,10 +1496,16 @@ def _card_left(sales_invoice: str) -> dict | None:
 	return left_on_cards(sales_invoice)
 
 
-def _card_returns(sales_invoices: list) -> dict:
+def _card_returns(sales_invoices: list, changing: bool = True) -> dict:
 	"""What Card refund already gave back on these invoices with a credit note of
 	its own (si_reversal.card_returns), which paid_total does not show."""
 	if not frappe.db.exists("DocType", "Card Terminal Payment"):
+		return {}
+	# Column-guarded: the app code is live before `bench migrate` adds it. Without it
+	# a cancel or an edit could give the same money back twice.
+	if not frappe.db.has_column("Card Terminal Payment", "credit_notes"):
+		if changing:
+			frappe.throw(_("The POS is being updated. Try again in a few minutes."))
 		return {}
 	from ffl_integrations.payments.si_reversal import card_returns
 	return card_returns(sales_invoices)

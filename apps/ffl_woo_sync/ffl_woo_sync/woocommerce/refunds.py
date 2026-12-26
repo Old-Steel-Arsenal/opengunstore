@@ -166,6 +166,11 @@ _BREAKDOWN_FIELDS = ("breakdown_status", "tax_refunded", "shipping_refunded", "r
 	"tax_by_rate")
 
 
+def _breakdown_columns() -> list[str]:
+	"""Column-guarded: the app code is live before `bench migrate` adds the newest of them."""
+	return [f for f in _BREAKDOWN_FIELDS if frappe.db.has_column("Woo Online Order Refund", f)]
+
+
 def has_pending_breakdown(order_doc) -> bool:
 	return any(r.get("breakdown_status") == _PENDING for r in (order_doc.refunds or []))
 
@@ -194,11 +199,12 @@ def _refresh_breakdown_fields(order_doc) -> None:
 	names = [r.name for r in (order_doc.refunds or []) if r.get("name")]
 	if not names:
 		return
+	columns = _breakdown_columns()
 	current = {d.name: d for d in frappe.get_all("Woo Online Order Refund",
-		filters={"name": ("in", names)}, fields=["name", *_BREAKDOWN_FIELDS])}
+		filters={"name": ("in", names)}, fields=["name", *columns])}
 	for row in order_doc.refunds:
 		if row.get("name") in current:
-			for field in _BREAKDOWN_FIELDS:
+			for field in columns:
 				setattr(row, field, current[row.name].get(field))
 
 
@@ -214,7 +220,9 @@ def _settle_row(row, status: str, tax: float = 0.0, shipping: float = 0.0,
 		values["tax_by_rate"] = json.dumps(by_rate)
 	for field, value in values.items():
 		setattr(row, field, value)
-	frappe.db.set_value("Woo Online Order Refund", row.name, values, update_modified=False)
+	columns = _breakdown_columns()
+	frappe.db.set_value("Woo Online Order Refund", row.name, {f: v for f, v in values.items() if f in columns},
+		update_modified=False)
 
 
 # _fetch_woo_refunds outcomes

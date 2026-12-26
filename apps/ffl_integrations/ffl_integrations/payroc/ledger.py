@@ -142,7 +142,8 @@ def _pos_by_order(order_id: str) -> frappe._dict | None:
 		return None
 	doc = ATTEMPT_SUFFIX.sub("", order_id)
 	# A counter order edited since the charge: its record moved to the replacing invoice, stamped.
-	doc = frappe.db.get_value("Card Terminal Payment", {"origin_invoice": doc}, "sales_invoice") or doc
+	if frappe.db.has_column("Card Terminal Payment", "origin_invoice"):   # not until `bench migrate` ends
+		doc = frappe.db.get_value("Card Terminal Payment", {"origin_invoice": doc}, "sales_invoice") or doc
 	for doctype in ("POS Invoice", "Sales Invoice"):
 		docstatus = frappe.db.get_value(doctype, doc, "docstatus")
 		if docstatus is not None:

@@ -14,6 +14,7 @@ every other call to the real function.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 from pkgutil import resolve_name
 from unittest.mock import MagicMock, patch
 
@@ -71,3 +72,22 @@ def doctype_is(*doctypes: str):
 def query_on(table: str):
 	"""An `applies` for `frappe.db.sql`: the query names this table (e.g. ``"tabGunBroker Order"``)."""
 	return lambda query, *args, **kwargs: f"`{table}`" in str(query)
+
+
+@contextmanager
+def before_migrate(*columns: str):
+	"""The new code on the old schema, as in a deploy until its `bench migrate` ends: *columns* are not there
+	yet, so a query that names one fails the way the database would fail it."""
+	import frappe
+
+	sql, has_column = frappe.db.sql, frappe.db.has_column
+
+	def old_sql(query, *args, **kwargs):
+		missing = next((c for c in columns if c in str(query)), None)
+		if missing:
+			raise frappe.db.OperationalError(1054, f"Unknown column '{missing}'")
+		return sql(query, *args, **kwargs)
+
+	with patch("frappe.db.sql", old_sql), \
+			patch("frappe.db.has_column", lambda doctype, column: column not in columns and has_column(doctype, column)):
+		yield

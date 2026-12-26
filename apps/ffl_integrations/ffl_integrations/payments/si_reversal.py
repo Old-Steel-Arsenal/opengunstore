@@ -311,7 +311,7 @@ def _refund_payment(si, cn_name: str, amount: float, account: str, reference: st
 
 def _book_refund(row, si, amount: float, refund_type: str, reference: str, reason: str) -> dict:
 	cn_name = entry_type = entry = None
-	credit_notes = row.credit_notes
+	credit_notes = row.get("credit_notes")
 	if refund_type == RETURN:
 		# The refund already left: a credit note for exactly what went back, the open one if it covers it.
 		note = _open_credit_note(si)
@@ -328,7 +328,8 @@ def _book_refund(row, si, amount: float, refund_type: str, reference: str, reaso
 		entry_type, entry = "Journal Entry", _back_on_invoice(row, si, amount, reference,
 			_("Card refund {0} on {1} (collect again): {2}").format(reference, si.name, reason))
 	refunded = flt(flt(row.refunded_amount) + amount, 2)
-	frappe.db.set_value(api.TERMINAL_PAYMENT, row.name, {"refunded_amount": refunded, "credit_notes": credit_notes,
+	frappe.db.set_value(api.TERMINAL_PAYMENT, row.name, {"refunded_amount": refunded,
+		**({"credit_notes": credit_notes} if "credit_notes" in row else {}),
 		"status": REFUNDED if refunded + _EPS >= flt(row.amount) else CHARGED, "reversal_lock": None},
 		update_modified=False)
 	_note(si, _("{0} Refunded {1} of card charge {2} ({3}) — {4}: {5}. Gateway reference {6}. Booked: {7}{8}.").format(
@@ -567,9 +568,11 @@ def _finish(action: str, row, si, p, reference: str, reason: str, *, amount=None
 	out: dict = {}
 
 	def write():
+		# Column-guarded: the app code is live before `bench migrate` adds it, and its patch fills it in then.
+		notes = ["credit_notes"] if frappe.db.has_column(api.TERMINAL_PAYMENT, "credit_notes") else []
 		fresh = frappe.db.get_value(api.TERMINAL_PAYMENT, row.name,
 			["name", "amount", "unique_reference", "card_summary", "payment_entry", "refunded_amount", "status",
-				"credit_notes"], as_dict=True)
+				*notes], as_dict=True)
 		out.update(_book_void(fresh, si, reference, reason) if action == VOID
 			else _book_refund(fresh, si, amount, refund_type, reference, reason))
 

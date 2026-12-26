@@ -25,7 +25,7 @@ from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_days, flt, getdate, nowdate
 
 from ffl_woo_sync.woocommerce import refunds
-from ffl_core.tests.narrow_stubs import answer_only, doctype_is
+from ffl_core.tests.narrow_stubs import answer_only, before_migrate, doctype_is
 from ffl_core.tests.test_preorder_handover import SHELF, _units_in
 from ffl_woo_sync.tests.test_web_fulfillment import _DEALER, _ShelfOrder
 
@@ -1567,6 +1567,18 @@ class RefundDeletedOnWooCommerce(_RefundFlow):
 		self._refund(body, 9102, 4.5, refunded_payment=False)
 		out, si = self._complete(body)
 		self.assertEqual((out["status"], si.grand_total), ("created", 55.5))
+
+	def test_a_refund_is_read_while_the_upgrade_runs(self):
+		"""The new code serves until `bench migrate` adds the refund row's new columns."""
+		body = self._body([(self.acc, 1, 60, 0)])
+		order = self._send(body)
+		self._refund(body, 9120, 10)
+		doc = self._row(order)
+		with before_migrate("manual_refund", "tax_by_rate"):
+			refunds._settle_row(doc.refunds[0], "Fetched", tax=1, manual=True, by_rate={"7": 1})
+			doc.refunds[0].tax_refunded = 0
+			refunds._refresh_breakdown_fields(doc)
+		self.assertEqual((doc.refunds[0].breakdown_status, doc.refunds[0].tax_refunded), ("Fetched", 1))
 
 	def test_money_the_gateway_sent_back_still_counts(self):
 		for refund_id, reported in ((9103, {"refunded_payment": True}), (9104, {})):
