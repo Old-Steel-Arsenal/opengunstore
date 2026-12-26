@@ -952,7 +952,7 @@ def _evictable_hold(serial_no: str, item_code: str,
 	Reading only the Serial No, the cross-order guard could not tell them apart,
 	so a staff pick lost to a neighbouring order's guess — and since a
 	placeholder is released only when its OWN order gets a serial, the refusals
-	chained: three prod orders (2026-08-13) deadlocked three
+	chained: three orders deadlocked three
 	rifles that were all sitting on the shelf. The distinction was never missing
 	from the domain; ``fulfillment.reserved_web_serials`` has called these
 	``woo_assigned`` and ``woo_held`` all along. This is the guard finally asking.

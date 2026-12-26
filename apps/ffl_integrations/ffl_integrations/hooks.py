@@ -343,7 +343,7 @@ channel_commitments_changed = [
 
 # An abandoned 4473 wizard leaves an UNCOMMITTED disposition holding the item in
 # FastBound: the bound book still reads available, nothing on the POS side
-# objects, and the gun's next real disposition 400s against it (DISP-2026-02000).
+# objects, and the gun's next real disposition 400s against it.
 # ffl_core's Pending 4473 Orders report asks the question; this answers it.
 # READ ONLY, never raises — it decorates a report.
 #

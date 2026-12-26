@@ -11,7 +11,7 @@ Parked On is the day the draft was first saved. Brady counts from the first NICS
 answer on file for the order's 4473 (Form 4473 Log); with none on file, from the
 draft's last save (its posting date), never from the day it was opened.
 
-The "Pending in FastBound" column is the other half of DISP-2026-02000: an
+The "Pending in FastBound" column is the other half of it: an
 abandoned 4473 leaves an UNCOMMITTED disposition holding the item inside
 FastBound, invisible from here, and the next real disposition for that gun 400s
 against it. It is behind a filter because filling it costs one FastBound round

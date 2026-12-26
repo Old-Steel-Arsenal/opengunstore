@@ -241,7 +241,7 @@ _DROPSHIP_FIELD = "dropship_distributor"
 # send the goods HERE. Deliberately a different field from the drop-ship one — the
 # goods do enter our stock — but until they arrive the line has neither a Serial
 # No nor a Bin figure to cost from, so it is priced from the same Distributor
-# Order line the drop-ship branch reads (2026-09-16: two prod orders read cost 0).
+# Order line the drop-ship branch reads (they used to read cost 0).
 _TO_STORE_FIELD = "ffl_to_store_distributor"
 _HOUSE_FIELDS = (_DROPSHIP_FIELD, _TO_STORE_FIELD)
 # Stamped on a line by _fetch_dropship_costs: its share of the order's cost for its SKU.
@@ -1374,7 +1374,7 @@ def _line_cost(line, item_meta, serial_cost, consignment=None, is_ffl_transfer=F
 	#
 	# A ship-to-store line (P2) reads the same order line while its goods are on
 	# the way: the SKU has no Serial No yet and no Bin history to average, so both
-	# branches below would price it at 0 — the two prod orders of 2026-09-16. Once
+	# branches below would price it at 0. Once
 	# a gun has ARRIVED it carries a serial and the firearm branch prices it from
 	# the Purchase Receipt, which booked the same order-line cost; an
 	# accessory keeps the order-line figure for good, since its Bin average mixes

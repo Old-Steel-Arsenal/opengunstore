@@ -311,7 +311,7 @@ doc_events = {
     },
     "POS Invoice": {
         # A parked POS sale holds its gun from the first DRAFT save — days
-        # before submit. Nothing used to tell the storefront (DISP-2026-02000).
+        # before submit. Nothing used to tell the storefront.
         "on_update": "ffl_woo_sync.woocommerce.doc_events.on_pos_draft_change",
         # ...and deleting the draft (the POS recycle bin / the manager cleanup
         # button) is what releases it again.

@@ -576,8 +576,7 @@ def sync_serial_listing_task(serial_no: str, site: str = "retail") -> None:
     This is the THIRD routing call site, and the one that
     matters most for counter sales: without it a gun sold at the register drafts
     to a 404 and only bounces back to a SOLD page on the next 2-hourly sweep —
-    the worst possible window for a page that has accrued rankings. It is also
-    how SP000279 was drafted in the first place.
+    the worst possible window for a page that has accrued rankings.
 
     No ``sold_price`` is passed: the rule reserves the realized figure for web
     fulfillment, the one path carrying an exact order line.
@@ -666,7 +665,7 @@ def sync_serial_listing_task(serial_no: str, site: str = "retail") -> None:
             # page and its 301 alone. Not even a redundant delist PUT.
             #
             # ...PROVIDED the store agrees. `{site}_delisted` is a POS-side
-            # sentinel, and it can lie: serial 7008 (2026-09-03) carried
+            # sentinel, and it can lie: one sold gun carried
             # delisted=1 while its page was publish + stock 1, because the
             # relist push that should have cleared the flag had already PUT to
             # WC when its POS write-back hit a 1020. Trusting the flag there
@@ -679,7 +678,7 @@ def sync_serial_listing_task(serial_no: str, site: str = "retail") -> None:
     except (frappe.QueryDeadlockError, frappe.QueryTimeoutError):
         # 1020 "Record has changed since last read" / 1205 lock wait timeout:
         # ERPNext's own Serial No status flip landed between this job's read
-        # and its write-back — the counter-sale race that stranded 7008. The WC
+        # and its write-back — the counter-sale race that stranded it. The WC
         # PUT (if any) has gone out; the row READ is what is stale, and so is
         # the decision built on it. So unlike push_stock's handler (sync.py,
         # which rolls back and re-stamps because only its bookkeeping lost the
@@ -1709,8 +1708,7 @@ def _report_shipped_undisposed(rows: list) -> None:
     A shipped firearm with no `FFL Disposition` is a missing A&D bound-book
     entry, and the gap is silent: POS believes the rifle is still on the shelf
     (`status=Active`, in `Stores - <ABBR>`) and may even keep it reserved for that
-    order. Seven Mosin orders sat like that through 2026-08-14 and were found by
-    hand, while investigating something else.
+    order.
 
     Throttled to once a day through the cache, and committed BEFORE the gate is
     shut, for the reasons :func:`_report_aged_out` documents at length: the
@@ -1746,8 +1744,7 @@ def _report_shipped_undisposed(rows: list) -> None:
 def alert_shipped_undisposed_orders() -> dict:
     """Report web orders WooCommerce says shipped while POS still holds them open.
 
-    A shipped firearm with no disposition is a missing A&D entry, and nothing
-    surfaced it before — the seven such orders on 2026-08-14 were found by hand.
+    A shipped firearm with no disposition is a missing A&D entry.
 
     Reports only; it never disposes anything. Which rifle went in the box is
     exactly what POS does not know in this state, and guessing it is the mistake
@@ -1785,8 +1782,6 @@ def retry_stuck_serial_reservations() -> dict:
     has gone ``completed`` sends no further webhook. The row then sat in the
     Pending Order queue indefinitely, quoting a reason that had stopped being
     true, and staff had no way to clear it but to re-save the serial on Woo.
-    (2026-08-07: WOO-ORD-01488 was refused C2322, which WOO-ORD-01491 released
-    eight minutes later; only an unrelated update two hours on unstuck it.)
 
     Whitelisted so staff can run it on demand rather than waiting out the cron —
     which also gives the aged-out orders below a manual way back in.

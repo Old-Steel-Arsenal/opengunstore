@@ -14,7 +14,7 @@ Clear an abandoned counter order: drop FastBound's pending disposition
 
 for every gun on it, then delete the draft that has been holding them.
 
-The counter half of the DISP-2026-02000 fix, and deliberately a BUTTON. The
+The counter half of the abandoned-4473 fix, and deliberately a BUTTON. The
 daily watch (``ffl_core.api.pending_4473.alert_overdue_pending_4473``) only
 ever raises a ToDo: deleting a bound-book record is an ATF-visible act and
 an unattended job may not decide to perform one.

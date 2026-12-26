@@ -2,9 +2,8 @@
 
 A Draft POS Invoice holds its firearm from the moment it is saved — off the
 storefront, off the picker, out of every other channel — and nothing ages it
-out. DISP-2026-02000 sat that way for eleven days: the 4473 was started at the
-counter on 2026-08-29, abandoned, and the gun stayed spoken for until a web
-order tripped over it.
+out. One sat that way for eleven days: the 4473 was started at the counter,
+abandoned, and the gun stayed spoken for until a web order tripped over it.
 
 The Pending 4473 Orders report is already the queue the operator works every
 morning; this is the same rows, pushed rather than pulled, for the ones nobody

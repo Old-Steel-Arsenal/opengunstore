@@ -49,7 +49,7 @@ PUSHABLE_DISPOSITION_TYPES = TRANSFER_DISPOSITION_TYPES | DESTRUCTION_DISPOSITIO
 # FastBound's wording when an UNCOMMITTED disposition is sitting on the item:
 # "Item 00843 has already been added to another disposition." Matched (lowercased,
 # fragment only — the item number and punctuation vary) so that only this 400 is
-# rewritten into the abandoned-4473 advice. DISP-2026-02000.
+# rewritten into the abandoned-4473 advice.
 #
 # Matched against FastBoundError.body — the WHOLE response — and not against the
 # message, which carries only the first 500 characters: a body that puts this
@@ -994,8 +994,7 @@ class FastBoundClient:
 		again. Here it has not: an UNCOMMITTED disposition — nearly always an
 		abandoned 4473 wizard — is holding the item, the bound book still shows
 		it available, and the moment somebody finishes or deletes that
-		disposition this push succeeds unchanged. DISP-2026-02000 is that story
-		end to end, including the self-heal.
+		disposition this push succeeds unchanged.
 
 		Which is why the caller must NOT mark the resulting error terminal, and
 		why this exists at all: the raw 400 names an item number and no owner, so
@@ -1213,8 +1212,8 @@ class FastBoundClient:
 				# Not disposed, but something else in FastBound is holding the
 				# item: "Item 00843 has already been added to another
 				# disposition." The raw 400 names the item and not the owner, so
-				# the operator has nowhere to go — DISP-2026-02000 took a manual
-				# FastBound hunt to find an abandoned 4473 wizard.
+				# the operator has nowhere to go: finding the abandoned 4473
+				# wizard took a manual hunt in FastBound.
 				#
 				# Deliberately NOT terminal. The hold is temporary by nature:
 				# finish or delete that disposition and this same push succeeds,

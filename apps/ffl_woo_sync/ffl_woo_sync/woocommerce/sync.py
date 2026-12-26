@@ -252,7 +252,7 @@ def route_serial_exit(serial_no: str, *, status: object = None, site: str = RETA
        means one thing everywhere: *do not auto-republish*.  The backfill
        is the single, owner-gated exception — which is why this guard lives here
        and NOT in :func:`archive_serial_sold` (a sink-level check would refuse
-       exactly the serials the backfill exists to rescue, SP000279 among them).
+       exactly the serials the backfill exists to rescue).
     3. Sold and still live → :data:`EXIT_ARCHIVE`.  Includes a consigned-out gun
        that sold at the partner store, which is why the sold check runs BEFORE any
        ``consigned_out`` reasoning.
@@ -1886,8 +1886,8 @@ def archive_serial_sold(
 
     The two sentinels are kept mutually exclusive: an archived product is
     PUBLISHED, so leaving ``delisted=1`` behind would be a lie — and that exact
-    contradiction (delisted=1 on a live page) is what made reconcile skip the
-    SP000279 zombie forever.
+    contradiction (delisted=1 on a live page) is what made reconcile skip
+    such a gun forever.
 
     Only the three lifecycle keys are sent — an archive is a state flip, not a
     re-push, so it must not overwrite curated title/price/description content.

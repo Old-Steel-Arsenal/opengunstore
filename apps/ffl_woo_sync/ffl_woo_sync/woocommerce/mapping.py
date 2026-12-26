@@ -1121,8 +1121,8 @@ def build_serial_product_payload(
     sale awaiting its 4473, a submitted Create Order, a draft consignment
     (``ffl_core.reservations.counter_holds``).  Such a gun is still ``Active``
     in a warehouse and reserved by nobody, so without this key every field here
-    reads "sellable": that is how the gun on DISP-2026-02000 stayed buyable
-    online for the eleven days its 4473 sat pending.  It rides the SAME lane as
+    reads "sellable": that is how one gun stayed buyable online for the
+    eleven days its 4473 sat pending.  It rides the SAME lane as
     ``woo_reserved`` — stock 0, page stays ``publish`` — because it is our own
     store holding it: the page is not a lie, the gun is simply spoken for, and
     it comes back the moment the counter order is cancelled.
@@ -1142,7 +1142,7 @@ def build_serial_product_payload(
         meta is deliberately NOT emitted: WooCommerce ``meta_data`` is an UPSERT,
         so keys absent from the payload keep their stored values — that is what
         makes a post-sale gallery edit re-push safely instead of wiping the
-        storefront's "Sold for $X" (the SP000279 zombie fix).  Stock 0 is also
+        storefront's "Sold for $X".  Stock 0 is also
         guaranteed by ``is_active`` today; pinning it here keeps a future change
         to that derivation from handing the storefront a buyable sold gun.
 
@@ -2208,9 +2208,9 @@ def serial_stock_inputs(serial, site: str = "retail", *, item=None) -> dict:
         ) is not None,
         # An open COUNTER order. `stock_for_item`'s uniform-price branch has
         # subtracted these since then; this per-serial path — the OTHER half of
-        # the same registry — never did, which is the direct trigger of
-        # DISP-2026-02000: a gun parked on a Draft POS Invoice with a pending
-        # 4473 kept publishing stock 1 for eleven days and sold online.
+        # the same registry — never did, so a gun parked on a Draft POS
+        # Invoice with a pending 4473 kept publishing stock 1 for eleven days
+        # and sold online.
         #
         # `counter_holds`, NOT the whitelisted `reserved_counter_serials`: this
         # runs inside the Guest webhook request too, and the gated wrapper
