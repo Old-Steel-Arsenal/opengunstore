@@ -380,7 +380,7 @@ class TestUnhandledAmounts(_RevenueCase):
 		order = self._order_with_lines(
 			fx.order_detail(sales_tax_total=100.0, compliance_fee=0))
 		reason = revenue.unhandled_amounts(order)
-		self.assertIn("complianceFee", reason)
+		self.assertIn("no service fee", reason)
 
 	def test_a_no_tax_state_still_carries_the_buyers_service_fee(self):
 		# Oregon, Montana, New Hampshire, Delaware, Alaska — or a tax-exempt
@@ -404,7 +404,7 @@ class TestUnhandledAmounts(_RevenueCase):
 		# empty-taxes-table injection and to the negative row below.
 		order = self._order_with_lines(
 			fx.order_detail(sales_tax_total=0, compliance_fee=0))
-		self.assertIn("complianceFee", revenue.unhandled_amounts(order))
+		self.assertIn("no service fee", revenue.unhandled_amounts(order))
 
 	def test_the_refusal_warns_against_submitting_the_draft_it_produces(self):
 		# Since _tax_rows stopped throwing, the Draft this case
@@ -414,7 +414,7 @@ class TestUnhandledAmounts(_RevenueCase):
 		order = self._order_with_lines(
 			fx.order_detail(sales_tax_total=5.00, compliance_fee=11.00))
 		reason = revenue.unhandled_amounts(order)
-		self.assertIn("Do NOT submit", reason)
+		self.assertIn("Do not submit", reason)
 		self.assertIn("marketplace sales tax", reason)
 
 	def test_a_fee_larger_than_the_tax_figure_stops_the_invoice(self):
@@ -496,7 +496,7 @@ class TestTaxRows(_RevenueCase):
 		order = self._order_with_lines(
 			fx.order_detail(sales_tax_total=0, compliance_fee=0))
 		self.assertEqual(revenue._tax_rows(order, "TSA"), [])
-		self.assertIn("complianceFee", revenue.unhandled_amounts(order))
+		self.assertIn("no service fee", revenue.unhandled_amounts(order))
 
 	def test_every_row_carries_the_order_number_for_the_reconciliation(self):
 		order = self._order_with_lines()
@@ -612,7 +612,7 @@ class TestTheRealEntryPoint(_RevenueCase):
 		self.assertEqual(out["status"], "draft_unhandled_amounts")
 		self.assertEqual(self.si["docstatus"], 0)
 		self.assertIn("gb_invoice_draft_998877", self.alerts)
-		self.assertIn("below complianceFee", self.logged_reason())
+		self.assertIn("less than the service fee", self.logged_reason())
 
 	def test_the_reason_is_written_onto_the_invoice_itself(self):
 		# The Error Log and the email both name it, but the person who
@@ -623,7 +623,7 @@ class TestTheRealEntryPoint(_RevenueCase):
 			fx.order_detail(sales_tax_total=100.99, compliance_fee=0))
 		self._book(order)
 		self.assertTrue(self.si.comments)
-		self.assertIn("complianceFee", self.si.comments[0])
+		self.assertIn("no service fee", self.si.comments[0])
 
 	def test_a_missing_fee_leaves_a_draft_and_says_so(self):
 		order = self._order_with_lines(
@@ -781,7 +781,7 @@ class TestAnAmendmentThatLostItsLink(_RevenueCase):
 				self._order_pointing_at_a_cancelled_invoice())
 		message = str(caught.exception)
 		self.assertIn("ACC-SINV-00001-1", message)
-		self.assertIn("SECOND invoice", message)
+		self.assertIn("second invoice", message)
 		build.assert_not_called()
 
 	def test_a_cancellation_with_no_amendment_behind_it_is_rebuilt(self):

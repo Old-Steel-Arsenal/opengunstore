@@ -199,7 +199,7 @@ class TestCancellationBeforeInvoicing(_OrderCase):
 		subject, body = sent[0]
 		self.assertIn("refund due", subject)
 		self.assertIn("4471", body)
-		self.assertIn("unreferenced Receive entry reversed by a Pay entry", body)
+		self.assertIn("a Receive entry and a Pay entry, neither against an invoice", body)
 		self.assertIn("following your GunBroker refund procedure", body)
 		# The marker carries the real GunBroker order id, which is what the
 		# cash-basis report matches on, never the POS record name or a placeholder.

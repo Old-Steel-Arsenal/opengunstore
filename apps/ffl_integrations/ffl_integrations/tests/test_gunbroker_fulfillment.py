@@ -415,7 +415,7 @@ class TestDisposeGate(_FulfillmentCase):
 		order.ffl_received = 0
 		with self.assertRaises(Exception) as caught:
 			fulfillment._require_ready_to_dispose(order)
-		self.assertIn("licence", str(caught.exception).lower())
+		self.assertIn("license", str(caught.exception).lower())
 
 	def test_an_order_with_no_ffl_required_line_skips_the_licence_gate(self):
 		detail = fx.order_detail(ffl_received=False)
@@ -656,7 +656,7 @@ class TestMarkPaymentReceived(_FulfillmentCase):
 		with patch.object(fulfillment, "_card_checkout_enabled", return_value=False), \
 				self.assertRaises(Exception) as caught:
 			self._call(reference_no="")
-		self.assertIn("cheque", str(caught.exception).lower())
+		self.assertIn("check", str(caught.exception).lower())
 
 	def test_a_card_payment_is_refused_while_no_gateway_is_connected(self):
 		# There is no card money to record. If one really did arrive, that is
