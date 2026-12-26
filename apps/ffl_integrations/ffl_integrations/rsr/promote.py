@@ -337,7 +337,7 @@ def _promote_to_item(payload) -> dict:
 	# firearms); the title / class rules only when the master has no answer.
 	from ffl_integrations.catalog_master import classify
 	dept = (rsr.get("department_number") or "").strip()
-	filed = classify(rsr, "rsr")
+	filed = classify(rsr, "rsr", firearm_type=_firearm_type_from_dept(dept))
 	item_group = (payload.get("item_group") or filed.item_group or "").strip()
 	firearm_type = _firearm_type_from_dept(dept, rsr) if filed.is_firearm else None
 
@@ -695,7 +695,7 @@ def lookup_for_item_form(scan: str) -> dict:
 
 	dept = (rsr.get("department_number") or "").strip()
 	from ffl_integrations.catalog_master import classify
-	filed = classify(rsr, "rsr")
+	filed = classify(rsr, "rsr", firearm_type=_firearm_type_from_dept(dept))
 	mfg_name = (rsr.get("manufacturer") or "").strip() or None
 	brand = _ensure_brand(mfg_name) if mfg_name else None
 	firearm_type = _firearm_type_from_dept(dept, rsr) if filed.is_firearm else None
