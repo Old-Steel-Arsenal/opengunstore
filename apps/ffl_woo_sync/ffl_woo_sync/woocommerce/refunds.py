@@ -419,6 +419,28 @@ def _in_transit_refund_blocker(order) -> str:
 	return ""
 
 
+def short_lines(order_doc) -> dict[str, tuple]:
+	"""{woo_line_id: (units, money) the buyer kept} for each line refunded in part, where the money is
+	those units' share of the line and the guns that ship are named. Any other part is a person's
+	call (:func:`_line_plan` holds it)."""
+	from ffl_woo_sync.woocommerce.revenue import _line_serials
+
+	returned = _returned_lines(order_doc)
+	if not returned:
+		return {}
+	guns, out = _line_serials(order_doc), {}
+	for line in (order_doc.lines or []):
+		line_id, qty, net = str(line.woo_line_id), flt(line.qty), flt(line.line_total)
+		back = returned.get(line_id)
+		if not back or not 0 < back["qty"] < qty:
+			continue
+		kept = qty - back["qty"]
+		if (round(abs(net * back["qty"] / qty - back["total"]), 2) <= _CENT
+				and len(guns.get(line_id, ())) <= kept):
+			out[line_id] = (kept, round(net - back["total"], 2))
+	return out
+
+
 def _line_rows(si_items, taken: set, item_code: str, serials: set, qty: float, net: float) -> list[int]:
 	"""Where an order line stands on the invoice: its row, or the two a cent apart it was split into
 	(``revenue.cent_rates``). Empty when it is not there."""
@@ -438,10 +460,11 @@ def _line_rows(si_items, taken: set, item_code: str, serials: set, qty: float, n
 
 
 def _line_plan(si_items, order_doc) -> tuple[list, float, float, list[str]]:
-	"""(rows to take off the invoice, value of every line refunded in full, the part
+	"""(rows to take off the invoice, value of the goods refunded, the part
 	of that value already off this invoice, reasons to hold) for the order lines
 	WooCommerce refunded. A fully refunded line no longer on the invoice was taken
 	off by an earlier amend: settled, but its value still stays out of the discount.
+	So is a line refunded in part whose invoice was built with the units kept only.
 
 	A line refunded in FULL (its whole quantity, at least its net) is goods the
 	buyer never kept: it leaves the invoice with its serial, so revenue and the
@@ -449,7 +472,7 @@ def _line_plan(si_items, order_doc) -> tuple[list, float, float, list[str]]:
 	discount. Quantity 0 is a price allowance — the line stays, the money is a
 	discount. Anything a person must judge is held, never guessed: quantity back
 	but less money than the line (a restocking fee, or a mistyped quantity), part
-	of a multi-unit line, a serial this order already dispositioned (shipped and
+	of a line invoiced whole, a serial this order already dispositioned (shipped and
 	came back — a return), or a refund that would leave no goods on the invoice."""
 	from ffl_woo_sync.woocommerce.revenue import _line_serials
 
@@ -457,7 +480,7 @@ def _line_plan(si_items, order_doc) -> tuple[list, float, float, list[str]]:
 	if not returned:
 		return [], 0.0, 0.0, []
 	lines = {str(l.woo_line_id): l for l in (order_doc.lines or [])}
-	serials_by_line = _line_serials(order_doc)
+	serials_by_line, short = _line_serials(order_doc), short_lines(order_doc)
 	remove, value, absent, held, taken = [], 0.0, 0.0, [], set()
 	for line_id, ret in returned.items():
 		line = lines.get(line_id)
@@ -466,7 +489,15 @@ def _line_plan(si_items, order_doc) -> tuple[list, float, float, list[str]]:
 		line_qty, line_net = flt(line.qty) or 1, flt(line.line_total)
 		label = f"{line.item_code} (Woo refund {', '.join(ret['refunds'])})"
 		if ret["qty"] < line_qty:
-			# lazy: part of a multi-unit line is held; reduce qty when that shows up for real
+			at = line_id in short and _line_rows(si_items, taken, line.item_code,
+				set(serials_by_line.get(line_id) or []), *short[line_id])
+			if at:
+				taken.update(at)
+				value += ret["total"]
+				absent += ret["total"]
+				continue
+			# lazy: units refunded once their line is invoiced whole are a person's to settle; reduce
+			# the quantity here when no Delivery Note has issued them.
 			held.append(f"{label}: {ret['qty']:g} of {line_qty:g} units refunded")
 			continue
 		if ret["total"] < line_net - _CENT:
@@ -548,9 +579,25 @@ def target_net(order_doc) -> float:
 	return flt(flt(order_doc.order_total) - total_refunded(order_doc))
 
 
+def held_lines(si, order_doc) -> list[str]:
+	"""Why a person must look at this invoice before it is submitted: the refunded lines that
+	:func:`apply_refund_discount` could only put under the discount."""
+	return _line_plan(list(si.items), order_doc)[3]
+
+
+def alert_held(si_name: str, order_doc, held: list[str], what: str, todo: str) -> None:
+	from ffl_core.alerts import alert_once
+
+	alert_once("Sales Invoice", si_name, title=f"Web refund held for {order_doc.name}",
+		message=(f"Woo order {order_doc.woo_order_id} was refunded {total_refunded(order_doc):.2f} "
+			f"{what}:\n\n- " + "\n- ".join(held)),
+		description=f"Web order {order_doc.name}: {todo}")
+
+
 def apply_refund_discount(si, order_doc) -> None:
 	"""Reduce a (draft) web SI to the net — the grand total lands at
-	``target_net`` WITHOUT touching qty (no phantom -1 firearm).
+	``target_net`` WITHOUT touching qty (no phantom -1 firearm; units that never
+	shipped are already left out by ``revenue.build_invoice_items``).
 
 	Where the refunds' breakdown was read (:func:`refund_split`), the tax Woo gave
 	back comes off the Woo tax row and the shipping off ``ffl_shipping_amount``
@@ -568,9 +615,10 @@ def apply_refund_discount(si, order_doc) -> None:
 	if _returned_lines(order_doc):
 		remove, value, _absent, _held = _line_plan(list(si.items), order_doc)
 	for row in remove:
-		si.remarks = (si.remarks or "") + _(
-			" Refunded on WooCommerce, taken off this invoice: {0}{1}.").format(
+		note = _(" Refunded on WooCommerce, taken off this invoice: {0}{1}.").format(
 			row.item_code, f" ({ledger_serial_text(row.serial_no)})" if row.serial_no else "")
+		if note not in (si.remarks or ""):
+			si.remarks = (si.remarks or "") + note
 		si.remove(row)
 	if remove:
 		for idx, row in enumerate(si.items, start=1):
@@ -696,7 +744,6 @@ def _reconcile(order) -> dict:
 	# discovered halfway rolls the whole job back and the refund goes unrecorded
 	# (SI + Woo Clearing left at gross, TX tax base overstated) with nothing but
 	# an Error Log to show for it.
-	from ffl_core.alerts import alert_once
 	from ffl_woo_sync.woocommerce.revenue import stock_leg_cancel_blockers
 
 	held = stock_leg_cancel_blockers(existing.get("name")) + line_held
@@ -723,18 +770,10 @@ def _reconcile(order) -> dict:
 			f"Invoice {existing.get('name')} does not mirror WooCommerce: at the net "
 			f"it would come to {projected:.2f} against a Woo net of {target:.2f}.")
 	if held:
-		alert_once(
-			"Sales Invoice", existing.get("name"),
-			title=f"Web refund held for {order.name}",
-			message=(
-				f"Woo order {order.woo_order_id} was refunded {total_refunded(order):.2f} "
-				f"but its invoice was NOT amended — nothing was changed:\n\n- "
-				+ "\n- ".join(held)),
-			description=(
-				f"Web order {order.name}: a WooCommerce refund could not be booked "
-				"automatically. Resolve the reason(s) in the Error Log, then run "
-				"reconcile_web_order_refund."),
-		)
+		alert_held(existing.get("name"), order, held,
+			"but its invoice was NOT amended — nothing was changed",
+			"a WooCommerce refund could not be booked automatically. Resolve the reason(s) in "
+			"the Error Log, then run reconcile_web_order_refund.")
 		return {"status": "held", "sales_invoice": existing.get("name"), "reasons": held}
 	amended = _amend_si_to_net(existing.get("name"), order, target)
 	return {"status": "adjusted", "sales_invoice": amended}

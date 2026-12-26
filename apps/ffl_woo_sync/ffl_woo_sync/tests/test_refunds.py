@@ -26,6 +26,8 @@ from frappe.utils import add_days, flt, getdate, nowdate
 
 from ffl_woo_sync.woocommerce import refunds
 from ffl_core.tests.narrow_stubs import answer_only, doctype_is
+from ffl_core.tests.test_preorder_handover import SHELF, _units_in
+from ffl_woo_sync.tests.test_web_fulfillment import _ShelfOrder
 
 
 # --------------------------------------------------------------------- doubles
@@ -1131,6 +1133,119 @@ class TestLineRefundReal(_RealWebOrder, FrappeTestCase):
 		self.assertEqual((remove, value), ([], 0.0))
 		self.assertIn("SN-A was transferred on this order", held[0])
 		self.assertEqual(plan(False), ([items[1]], 599.0, 0.0, []))
+
+
+class PartOfALineRefunded(_ShelfOrder):
+	"""Units of a line refunded before the order shipped: the invoice sells, and the shelf gives up,
+	what the buyer got."""
+
+	def setUp(self):
+		super().setUp()
+		with patch("frappe.enqueue"):
+			_units_in(self.acc, 40)
+		self.shelf = self._shelf()
+		self.client.list_order_refunds.return_value = []
+
+	def _shelf(self) -> float:
+		return flt(frappe.db.get_value("Bin", {"item_code": self.acc, "warehouse": SHELF}, "actual_qty"))
+
+	def _refund(self, body, refund_id, total, *, qty=0, line=None) -> dict:
+		"""Woo's order.updated with one more refund on it, then the job that reads it."""
+		lines = [] if line is None else [{"quantity": -qty, "total": f"-{total}", "total_tax": "0",
+			"meta_data": [{"key": "_refunded_item_id", "value": str(100 + line)}]}]
+		self.client.list_order_refunds.return_value.append({"id": refund_id, "line_items": lines})
+		body.setdefault("refunds", []).append({"id": refund_id, "total": f"-{total}"})
+		order = self._send(body)
+		with patch("frappe.enqueue"), patch.object(frappe, "in_test", False):
+			return refunds._reconcile(order)
+
+	def _complete(self, body) -> tuple[dict, object]:
+		body["status"] = "completed"
+		return self._book(self._send(body))
+
+	def _book(self, order) -> tuple[dict, object]:
+		from ffl_woo_sync.woocommerce import revenue
+
+		with patch("frappe.enqueue"):
+			out = revenue.create_sales_invoice_for_web_order(order)
+		return out, frappe.get_doc("Sales Invoice", out["sales_invoice"])
+
+	def _todos(self, si) -> int:
+		return len(set(frappe.get_all("ToDo", filters={"reference_type": "Sales Invoice", "reference_name": si.name,
+			"status": "Open"}, pluck="description")))
+
+	def test_a_box_refunded_before_shipping_is_neither_sold_nor_issued(self):
+		body = self._body([(self.acc, 3, 60, 0)])
+		self._send(body)
+		self.assertEqual(self._refund(body, 81, 20, qty=1, line=0)["status"], "no_invoice")
+		out, si = self._complete(body)
+		self.assertEqual((out["status"], [(r.qty, r.rate) for r in si.items]), ("created", [(2, 20)]))
+		self.assertEqual((si.discount_amount, si.grand_total, si.outstanding_amount), (0, 40, 0))
+		self.assertEqual(self.shelf - self._shelf(), 2)
+		self.assertEqual(self._todos(si), 0)
+		self.assertEqual(refunds.reconcile_web_order_refund(si.woo_online_order)["status"], "already_net")
+
+	def test_units_of_a_split_line(self):
+		body = self._body([(self.acc, 20, 203.83, 0)])
+		self._send(body)
+		self._refund(body, 82, 50.96, qty=5, line=0)
+		out, si = self._complete(body)
+		self.assertEqual((out["status"], sum(r.qty for r in si.items), si.discount_amount, si.grand_total),
+			("created", 15, 0, 152.87))
+		self.assertEqual(self.shelf - self._shelf(), 15)
+		self.assertEqual(refunds.reconcile_web_order_refund(si.woo_online_order)["status"], "already_net")
+
+	def test_a_later_refund_keeps_the_units_already_left_out(self):
+		body = self._body([(self.acc, 3, 60, 0)])
+		self._send(body)
+		self._refund(body, 83, 20, qty=1, line=0)
+		_out, si = self._complete(body)
+		result = self._refund(body, 84, 5)
+		self.assertEqual(result["status"], "adjusted", result)
+		amended = frappe.get_doc("Sales Invoice", result["sales_invoice"])
+		self.assertEqual(([(r.qty, r.rate) for r in amended.items], amended.discount_amount, amended.grand_total),
+			([(2, 20)], 5, 35))
+		self.assertEqual(self.shelf - self._shelf(), 2)
+
+	def test_money_that_is_not_the_units_share_waits_for_a_person(self):
+		"""One of three boxes back for 15 of its 20: what shipped is a person's call. Nothing is sold or
+		issued on a guess, however often the sweep comes by."""
+		body = self._body([(self.acc, 3, 60, 0)])
+		self._send(body)
+		self._refund(body, 85, 15, qty=1, line=0)
+		out, si = self._complete(body)
+		self.assertEqual((out["status"], si.docstatus, self._todos(si)), ("draft_refund_held", 0, 1))
+		for _ in range(2):
+			out, si = self._book(si.woo_online_order)
+			self.assertEqual((out["status"], si.docstatus, self._todos(si)), ("draft_refund_held", 0, 1))
+		self.assertEqual(self.shelf, self._shelf())
+		# The person says two shipped, one of them at a better price, and submits.
+		si.items[0].qty, si.items[0].rate, si.discount_amount = 2, 22.5, 0
+		si.save(ignore_permissions=True)
+		si.submit()
+		out, si = self._book(si.woo_online_order)
+		self.assertEqual((out["status"], si.grand_total, si.outstanding_amount), ("exists", 45, 0))
+		self.assertEqual(self.shelf - self._shelf(), 2)
+
+	def test_a_draft_from_before_the_refund_was_read_is_built_again(self):
+		from ffl_woo_sync.woocommerce import revenue
+
+		body = self._body([(self.acc, 3, 60, 0)])
+		order = self._send(body)
+		draft = revenue._build_invoice(self._row(order), revenue._default_company())
+		self._refund(body, 86, 20, qty=1, line=0)
+		out, si = self._complete(body)
+		self.assertEqual((out["status"], si.name, [(r.qty, r.rate) for r in si.items], si.grand_total),
+			("created", draft.name, [(2, 20)], 40))
+
+	def test_a_box_refunded_after_it_shipped_is_a_return(self):
+		body = self._body([(self.acc, 3, 60, 0)])
+		self._send(body)
+		_out, si = self._complete(body)
+		result = self._refund(body, 87, 20, qty=1, line=0)
+		self.assertEqual((result["status"], result["sales_invoice"]), ("held", si.name))
+		self.assertIn("1 of 3 units refunded", " ".join(result["reasons"]))
+		self.assertEqual(self.shelf - self._shelf(), 3)
 
 
 class TestRefundReadConcurrency(_RealWebOrder, FrappeTestCase):

@@ -325,14 +325,17 @@ def build_invoice_items(order) -> list[dict]:
 	``dropship_distributor`` is stamped so the Sales Report can price the line
 	from the distributor order rather than from a valuation we never recorded.
 	"""
+	from ffl_woo_sync.woocommerce.refunds import short_lines
 	from ffl_woo_sync.woocommerce.sync import _dropship_distributor
 	from ffl_woo_sync.woocommerce.webhook import _fulfillment_lane
 
 	by_line = _line_serials(order)
 	lanes = _recorded_lanes(order)
+	short = short_lines(order)
 	items: list[dict] = []
 	for line in (order.lines or []):
-		qty = flt(line.qty) or 1
+		# Units refunded before they shipped are neither sold nor issued.
+		qty, total = short.get(str(line.woo_line_id)) or (flt(line.qty) or 1, line.line_total)
 		row = {"item_code": line.item_code}
 		# The lane and source recorded on the line at checkout win; a line taken
 		# before they were recorded falls back to its serial rows, then (an
@@ -347,14 +350,14 @@ def build_invoice_items(order) -> list[dict]:
 				or _dropship_distributor(line.item_code))
 			if distributor:
 				row["dropship_distributor"] = distributor
-			items += _priced_rows(row, line.line_total, qty, [])
+			items += _priced_rows(row, total, qty, [])
 			continue
 		serials = by_line.get(str(line.woo_line_id)) or []
 		if not serials and line.get("storage_location"):
 			# Where staff took these loose units from when the order shipped: rides the
 			# invoice row, then the Delivery Note, which takes it out of that location.
 			row["ffl_storage_location"] = line.storage_location
-		items += _priced_rows(row, line.line_total, qty, serials)
+		items += _priced_rows(row, total, qty, serials)
 	return items
 
 
@@ -491,6 +494,9 @@ def create_sales_invoice_for_web_order(order) -> dict:
 		return {"sales_invoice": si.name, "status": "exists",
 			"delivery_notes": deliver_web_stock_lines(si)}
 
+	from ffl_woo_sync.woocommerce import refunds
+
+	held: list[str] = []
 	if existing:
 		si = frappe.get_doc("Sales Invoice", existing.name)
 		# A dangling draft may predate a refund's breakdown (or the refund itself):
@@ -499,12 +505,14 @@ def create_sales_invoice_for_web_order(order) -> dict:
 		# (modified == creation: every save, by staff or by this re-split, moves
 		# `modified`). A draft staff have edited — typically after the
 		# draft_total_mismatch alert — is theirs; it is verified as it stands.
-		from ffl_woo_sync.woocommerce.refunds import apply_refund_discount, total_refunded
-		if (total_refunded(order) > _TOTAL_TOLERANCE
+		if (refunds.total_refunded(order) > _TOTAL_TOLERANCE
 				and get_datetime(si.modified) == get_datetime(si.creation)):
-			apply_refund_discount(si, order)
-			si.flags.ignore_permissions = True
-			si.save()
+			si.set("items", build_invoice_items(order))
+			refunds.apply_refund_discount(si, order)
+			held = refunds.held_lines(si, order)
+			if not held:  # a save would make the draft look like a person's
+				si.flags.ignore_permissions = True
+				si.save()
 	else:
 		# A firearm in-store pickup is booked on its submitted POS Invoice; the
 		# Sales Invoice only appears when that ticket consolidates (async, and it
@@ -532,11 +540,17 @@ def create_sales_invoice_for_web_order(order) -> dict:
 					"create_web_invoice_now to book the sale."))
 			return {"sales_invoice": None, "status": "line_without_item"}
 		si = _build_invoice(order, company)
+		held = refunds.held_lines(si, order)
+
+	if held:
+		refunds.alert_held(si.name, order, held,
+			f"before its sale was booked, and the POS cannot tell what shipped. {si.name} stays a draft",
+			f"put on draft invoice {si.name} what the buyer got and submit it, then run create_web_invoice_now.")
+		return {"sales_invoice": si.name, "status": "draft_refund_held"}
 
 	# Mirror against the NET Woo owes us (gross order_total minus any recorded
 	# partial refunds), not the gross — a refunded order is booked net (D1).
-	from ffl_woo_sync.woocommerce.refunds import target_net
-	net = target_net(order)
+	net = refunds.target_net(order)
 	diff = abs(flt(si.grand_total) - net)
 	if diff > _TOTAL_TOLERANCE:
 		# alert_once, not a bare log: the draft stays a backstop candidate, so a
