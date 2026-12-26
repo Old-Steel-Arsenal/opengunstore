@@ -2724,11 +2724,12 @@ def _auto_clear_non_firearm_if_completed(order_doc) -> bool:
 	if any(str(line.woo_line_id) not in with_units and is_regulated_firearm_item(line.item_code)
 			for line in (order_doc.lines or [])):
 		return False
-	# A gun refunded before it shipped stays in the store and owes nothing.
-	from ffl_woo_sync.woocommerce.refunds import has_unread_refund, refunded_units, release_units
+	# A gun refunded before it shipped stays in the store and owes nothing. One that may have shipped waits for a
+	# manager's answer: an antique has no Dispose to ask it.
+	from ffl_woo_sync.woocommerce.refunds import guns_to_check, has_unread_refund, refunded_units, release_units
 
 	refunded, undecided = refunded_units(order_doc)
-	if undecided or (order_doc.serials and has_unread_refund(order_doc)):
+	if undecided or guns_to_check(order_doc) or (order_doc.serials and has_unread_refund(order_doc)):
 		return False
 	units = [sr for sr in (order_doc.serials or []) if sr not in refunded]
 	# Antique units are the one kind of serial row that owes no bound-book exit: a

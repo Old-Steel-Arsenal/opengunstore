@@ -902,6 +902,37 @@ class RefundedGunsStay(_ShelfOrder):
 		self._swept(order)
 		self._closed_with_the_goods_only(order, gun)
 
+	def test_a_refunded_antique_waits_for_an_answer_before_its_order_closes(self):
+		"""No Dispose asks about an antique, so the card does: less a fee before the order completed, or its
+		whole price once it had."""
+		frappe.db.set_value("Item", self.web_gun, "is_antique", 1)
+		for refund_id, total, answer, left in ((90, 450, "Stays in Store", ("Active", False)),
+				(91, 50, "Goes to the Buyer", ("Consumed", True)), (92, 500, "Goes to the Buyer", ("Consumed", True))):
+			with self.subTest(refunded=total, answer=answer):
+				(gun,) = self._guns(1)
+				body = self._typed(self._body([(self.web_gun, 1, 500, 0)], shipping=20), [gun])
+				if total == 500:
+					body["status"] = "completed"
+				else:
+					self._send(body)
+				order = self._refund(body, refund_id, total, line=0)
+				self._send({**body, "status": "completed"})
+				self.assertEqual(self._row(order).order_status, "Pending Fulfillment")
+				self.assertIn(f"Check whether {gun} ships", self._card(order)["note"])
+				self._stays(order, gun, answer)
+				self._closed(order)
+				self.assertEqual((frappe.db.get_value("Serial No", gun, "status"),
+					frappe.db.get_value("Sales Invoice", {"woo_online_order": order, "docstatus": 1}, "grand_total")
+						== 520 - total), left)
+
+	def _closed(self, order: str) -> None:
+		"""The 2-hourly sweep closes the order, then the job it queues."""
+		from ffl_woo_sync.woocommerce import order_audit
+
+		with patch("frappe.enqueue"):
+			self.assertIn(order, order_audit._close_completed_orders())
+			revenue.book_web_order_completion(order)
+
 	def _gun_and_box(self) -> tuple[str, dict, str]:
 		(gun,) = self._guns(1)
 		with patch("frappe.enqueue"):
