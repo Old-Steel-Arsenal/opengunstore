@@ -11,7 +11,7 @@ Photos live in two places: on the Item, for shots of the model, and on each Seri
 
 ## Before you start
 
-- Save the form first. The photo buttons are greyed out while a form is new or has unsaved edits, and the hint under the drop zone says which.
+- Save the form first. The photo buttons are greyed out while a form is new or has unsaved edits.
 - JPG, PNG, WEBP and GIF are accepted, up to 10 MB each and 50 files per upload.
 - **Upload Photos by Serial** opens for **Stock User**, **Stock Manager**, **Item Manager** and **System Manager**.
 
@@ -25,7 +25,7 @@ Use **Upload Photos by Serial** when a batch of used guns has come in and each n
 1. Pick the **Item**. Only serial-tracked items are offered.
 2. Leave **In stock only** ticked to hide sold and inactive guns.
 3. To narrow a long list, type in **Serial contains**.
-4. Find the gun's card. It shows status, warehouse, photo count and thumbnails.
+4. Find the gun's card. It shows the serial, the warehouse and the photos so far.
 5. Drop this gun's photos on its card, or click the drop zone to choose files.
 
 A green message confirms each batch, and the thumbnails refresh. Order, captions and removal are done on the Serial No form.
@@ -36,13 +36,13 @@ The photo strip sits at the top of the Item form and the Serial No form. Its hea
 
 | Control | What it does |
 |---|---|
-| **＋ Add photos** | Opens the file picker. You can also drop files on the drop zone |
-| **☆** | Makes that photo the featured one |
-| **✎** | Sets the **Caption (also the alt text)**, up to 140 characters |
-| **×** | Removes the photo from this gallery |
-| **⠿** | Drag to reorder |
+| **Drop photos here, or click to choose** | Takes the files you drop on it, or opens the file picker |
+| **Make featured** (star) | Puts that photo first |
+| **Caption** (pencil) | Sets the **Caption (also the alt text)**, up to 140 characters |
+| **Remove** (cross) | Removes the photo from this gallery |
+| **Drag to reorder** (dots) | Moves the photo |
 
-The featured photo is marked **★ Featured** and always sits first. To feature another one, click its **☆**.
+The name of a button shows when you point at it. The featured photo is marked **Featured** and always sits first.
 
 Removing asks "Remove this photo? The file is deleted if nothing else uses it." The same photo can sit on an Item and on one of its guns; the file goes only when nothing points at it any more.
 
@@ -61,10 +61,10 @@ Put the best full-side shot first and let condition close-ups follow. Changing t
 
 | You see | Fix |
 |---|---|
-| "Save first, then add photos." or "Save the form first — photo actions write to the document directly." | Save the form, then upload. |
+| "Save first, then add photos." or "Save the form first." | Save the form, then upload. |
 | "<file> is not a photo (allowed: .jpg, .jpeg, .png, .webp, .gif)." | Convert it, or pick another file. |
 | "At most 50 photos per upload." | Split the batch. |
 | "No serials match." | Clear **Serial contains**, or untick **In stock only**. |
-| **Woo Sync Error** on the item or gun names an image under `/private/files/` | The photo was attached another way and is private. Remove it and add it again through the photo strip. |
+| **Woo Sync Error** on the item or gun names a photo | Remove that photo and add it again through the photo strip. If WooCommerce could not download it, press **Send to WooCommerce** again. |
 
-A photo attached outside the photo strip can be private, and the web store cannot fetch a private picture. The push tries to make that one picture public, and only the picture: a 4473 or ID scan attached to the record stays private. If two pushes ran at once and one reports the file missing, push once more before looking further.
+A photo attached outside the photo strip can be private, and the web store cannot fetch a private picture. The push tries to make that one picture public, and only the picture: a 4473 or ID scan attached to the record stays private. A picture first uploaded to another record, such as a customer, is refused. Upload it here instead.
