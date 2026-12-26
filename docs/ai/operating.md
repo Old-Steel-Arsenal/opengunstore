@@ -107,7 +107,7 @@ If you are asked what needs doing, start here.
 
 **Receive Goods → Incoming shipments** at `/app/receive-goods` lists distributor parcels on their way to the store, including parcels ordered outside the POS.
 
-**The [cash drawer](../guide/counter/cash-drawer.md)** at `/app/cash-drawer` lists **Purchases from private sellers with no seller payment recorded**.
+**The [cash drawer](../guide/counter/cash-drawer.md)** at `/app/cash-drawer` lists **Private sellers with no payment recorded**.
 
 ## Doing
 

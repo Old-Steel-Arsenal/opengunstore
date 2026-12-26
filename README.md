@@ -162,7 +162,7 @@ Production runs as one immutable container image containing Frappe, ERPNext, Fra
 
 - **Compose files and helpers:** [`deploy/prod/`](deploy/prod/), with a reverse-proxy example (`Caddyfile.example`) alongside.
 - **Pinned upstream versions:** [`deploy/prod/frappe-refs.env`](deploy/prod/frappe-refs.env) is the single source for the image build and for CI's test benches, so tests run on exactly what ships.
-- **Upgrades:** `deploy/prod/auto_deploy.sh <image-tag>` pulls the image, swaps the containers (about a second of downtime), runs `bench migrate` and clears the cache.
+- **Upgrades:** `deploy/prod/auto_deploy.sh <image-tag>` pulls the image, dumps the database, swaps the containers (about a second of downtime), runs `bench migrate` and clears the cache.
 - **Install, backups and restore, upgrades, extensions and rollback:** the [self-hosting guide](docs/self-hosting.md). Integration credentials live in Desk settings in the database; they are never committed.
 - **What needs the Data Service and what does not** (distributor catalog, offers, national FFL search, update feed), and the experimental local-catalog option: [`docs/data-service.md`](docs/data-service.md).
 - **First-time install, start to finish:** the self-hosting guide covers the x86-64 image (build your own with `docker build --platform linux/amd64`), the setup wizard, `scripts/store_setup.sh` with [`deploy/prod/store.env.example`](deploy/prod/store.env.example), a first-sale check that needs no accounts, and FastBound versus paper 4473.

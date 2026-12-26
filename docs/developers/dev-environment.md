@@ -44,4 +44,5 @@ Test rules and traps: [Testing the core](../testing.md). Several checkouts side 
 - A whitelisted endpoint has a docstring with a one-line summary, `Args:` and `Returns:`. The [API reference](../api/index.html) is generated from it; the permission line is derived from the code, so do not write role lists in a docstring.
 - Commit through `ffl_core.utils.commit`, not `frappe.db.commit()`: it does nothing inside a test, so the test's rollback still works.
 - Add the test before you change compliance logic (Form 4473, the bound book, validation hooks).
+- Text and styles on our screens follow [How our screens read and look](ui-style.md). `python3 scripts/ci/ui_text.py` finds what a pattern can find.
 - Never change Frappe or ERPNext core.
