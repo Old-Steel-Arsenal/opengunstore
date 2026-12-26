@@ -178,11 +178,12 @@
 		return (doc.payments || []).some(function (r) { return r && flt(r.amount) !== 0 && !parseInt(r.default, 10); });
 	}
 
-	// Whether a draft opened again keeps its payment rows. The default row alone, with nothing to say it was taken, is the
-	// pre-fill of the total at the last save. A merge may have raised that total since, so Checkout has to fill it in again.
+	// Whether a draft opened again keeps its payment rows. The default row alone, not said to be taken, is the pre-fill of
+	// the total at the register's last edit, so Checkout fills it in again. It is a part somebody typed when that edit left
+	// a balance: only the register and a merge write a draft's outstanding_amount.
 	function reopenKeepsTender(doc) {
 		if (!hasLiveTender(doc)) return false;
-		return !!parseInt(doc.is_return, 10) || hasEnteredTender(doc)
+		return !!parseInt(doc.is_return, 10) || hasEnteredTender(doc) || flt(doc.outstanding_amount) > TOLERANCE
 			|| doc.payments.some(function (r) { return r && flt(r.amount) !== 0 && trim(r.reference_no); });
 	}
 

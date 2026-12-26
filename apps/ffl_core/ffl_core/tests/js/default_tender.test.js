@@ -168,6 +168,16 @@ for (const [how, reopen] of Object.entries(REOPEN)) {
 		assert.deepStrictEqual(pos.tender(), [150, 0]);
 	});
 
+	test(`${how}: a part typed on the default row stays a part payment`, async () => {
+		// The register's own figure from its last edit, 40 still owed. The server has added a fee since.
+		const doc = grown({ grand_total: 110, paid_amount: 60, outstanding_amount: 40 });
+		doc.payments[0].amount = 60;
+		await reopen(doc);
+		const pos = register(doc);
+		pos.checkout();
+		assert.deepStrictEqual(pos.tender(), [60, 0]);
+	});
+
 	test(`${how}: money entered or recorded on the draft stays`, async () => {
 		for (const kept of [{ ffl_cash_taken_at: '2026-01-02 03:04:05' }, { card_charged_amount: 100 }, { ffl_payment_held: 1 }, { is_return: 1 }]) {
 			const doc = grown(kept);
