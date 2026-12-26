@@ -37,7 +37,6 @@ class FastBoundStub:
 		self.calls: list[tuple] = []  # (method, path, params, body)
 		self.fail: dict[str, int] = {}  # "METHOD path-prefix" -> status answered instead (0: hang up)
 		self.fail_after_acquiring: dict[str, int] = {}  # joins `fail` once a gun is accepted
-		self._n = 0
 
 	def __enter__(self):
 		stub = self
@@ -95,9 +94,10 @@ class FastBoundStub:
 
 	# ------------------------------------------------------------ the account
 
-	def new_id(self, kind: str) -> str:
-		self._n += 1
-		return f"{kind}-{self._n}"
+	@staticmethod
+	def new_id(kind: str) -> str:
+		# Never repeated: a Serial No of an earlier test may still carry the last one.
+		return f"{kind}-{frappe.generate_hash(length=10)}"
 
 	def add_contact(self, **fields) -> dict:
 		contact = {"id": self.new_id("contact"), **fields}

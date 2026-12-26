@@ -109,6 +109,7 @@ def push_acquisition_to_fastbound(
 		try:
 			client = FastBoundClient.from_settings()
 			result = client.post_acquisition(doc)
+			_settle_adopted_entry(client, doc, result)
 			_record_acquisition_push(acquisition_name, result)
 			if _commit:
 				frappe.db.commit()
@@ -127,6 +128,41 @@ def push_acquisition_to_fastbound(
 		_notify_terminal("FFL Acquisition", acquisition_name, last_error or "")
 	if _commit:
 		frappe.db.commit()
+
+
+def _settle_adopted_entry(client, doc, result: dict) -> None:
+	"""FastBound already had this gun, so the push linked its entry instead of making one
+	(``adopted``): the entry may not say what `doc` says.
+
+	An amendment exists to correct the entry we made, so its details are written over it.
+	A failure there fails the push: the record stays unsynced and is retried daily until
+	the book is right. Any other entry may be somebody's own work in FastBound and is left
+	alone. Whatever still differs then is told to the managers."""
+	item_id = next((it.get("fbItemId") for it in result.get("items") or []), None)
+	if not result.get("adopted") or not item_id:
+		return
+	if doc.amended_from and frappe.db.get_value("Serial No", doc.serial, "fastbound_item_id") == item_id:
+		try:
+			client.amend_acquired_item(item_id, doc)
+		except FastBoundError as exc:
+			raise FastBoundError(f"FastBound still shows this gun as it was before the amendment. {exc}",
+				status_code=exc.status_code, terminal=exc.terminal) from exc
+	try:
+		differences = client.acquisition_differences(item_id, doc)
+	except FastBoundError as exc:
+		doc.add_comment("Comment", _("FastBound already had this gun. Its entry was linked but could not "
+			"be compared with this record: {0}").format(frappe.utils.escape_html(str(exc))))
+		return
+	if not differences:
+		return
+	from ffl_core.alerts import ALERT_ROLES, notify_staff
+
+	doc.add_comment("Comment", _("FastBound already had this gun, and its entry says something else. "
+		"Correct the one that is wrong.") + "<br>" + "<br>".join(
+			frappe.utils.escape_html(f"{what}: {theirs} in FastBound, {mine} here")
+			for what, (theirs, mine) in differences.items()))
+	notify_staff("FFL Acquisition", doc.name,
+		f"A&D book: FastBound has a different {', '.join(differences)} for {doc.name}", ALERT_ROLES)
 
 
 def _record_acquisition_push(acquisition_name: str, result: dict) -> None:
@@ -243,6 +279,7 @@ def push_receipt_acquisitions_sync(purchase_receipt: str) -> None:
 		doc = frappe.get_doc("FFL Acquisition", name)
 		try:
 			result = _post_acquisition_with_retry(client, doc)
+			_settle_adopted_entry(client, doc, result)
 		except FastBoundError as exc:
 			msg = _("FastBound rejected this firearm, so nothing was received — fix "
 				"the issue and receive again.\n\n{0}").format(exc)
@@ -362,7 +399,8 @@ def enqueue_delete_on_cancel(doc, method: str | None = None) -> None:
 	FastBound's UI. Amend flows stay safe: the cancel's DELETE is enqueued
 	before the amendment's push, and _delete_amended_predecessor remains as
 	belt-and-braces; if the record still survives, the push's adopt path
-	links the existing item rather than failing.
+	links the existing item and writes the amendment over it
+	(_settle_adopted_entry) rather than failing.
 
 	Stock is deliberately NOT auto-reversed — cancelling the A&D entry can
 	mean "full unwind" (also cancel the Material Receipt) or "amending the

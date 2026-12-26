@@ -23,6 +23,7 @@ from urllib.parse import quote, urljoin
 
 import frappe
 from frappe import _
+from frappe.utils import flt
 from ffl_core.credentials import RedactedBasicAuth, RedactedRepr
 import requests
 from requests.adapters import HTTPAdapter
@@ -591,6 +592,51 @@ class FastBoundClient:
 			if it.get("id")
 		]
 		return {"acquisitionId": fb_id, "items": items}
+
+	def amend_acquired_item(self, item_id: str, acq) -> None:
+		"""Write an amended acquisition over the bound-book item its predecessor made:
+		the gun, the date, type and cost, then the seller. Repeating it is harmless, so
+		a push that failed halfway is run again whole."""
+		body = self._acquisition_payload(acq)
+		# A placeholder for a blank of ours never replaces what the book says.
+		fields = {k: v for k, v in body["items"][0].items() if k != "externalId" and v != "Unknown"}
+		self.update_item(item_id, {**fields, "acquire_Date": body["date"], "acquisitionType": body["type"]})
+		contact_id = self._resolve_existing_contact_id(acq) or (
+			self._request("POST", "Contacts", json_body=body["contact"]) or {}).get("id")
+		if not contact_id:
+			raise FastBoundError("POST Contacts returned no id")
+		self._request("PUT",
+			f"Items/{quote(item_id, safe='')}/AcquisitionContact/{quote(contact_id, safe='')}")
+
+	def acquisition_differences(self, item_id: str, acq) -> dict[str, tuple[str, str]]:
+		"""Where a bound-book item disagrees with the acquisition linked to it, as
+		``{what: (FastBound's value, ours)}`` for seller, date, type and cost. A value
+		either side leaves blank, or only guessed at (our default type), is no difference."""
+		item, ours = self.get_item(item_id) or {}, self._acquisition_payload(acq)
+		contact, out = ours["contact"], {}
+
+		def person(first, last):
+			return " ".join(p for p in (str(first or "").strip(), str(last or "").strip()) if p)
+
+		licence, ffl = _normalize_ffl(item.get("acquire_License")), _normalize_ffl(contact.get("fflNumber"))
+		theirs = person(item.get("acquire_FirstName"), item.get("acquire_LastName")) \
+			or item.get("acquire_LicenseName") or item.get("acquire_Organization") or licence
+		mine = person(contact.get("firstName"), contact.get("lastName")) or contact.get("licenseName") or ffl
+		# A renewed licence changes only its 9th and 10th characters: still the same dealer.
+		same = licence[:8] + licence[10:] == ffl[:8] + ffl[10:] if (licence or ffl) \
+			else theirs.casefold() == mine.casefold()
+		if theirs and mine and not same:
+			out["seller"] = (theirs, mine)
+		dates = str(item.get("acquire_Date") or "")[:10], str(ours["date"] or "")[:10]
+		if all(dates) and dates[0] != dates[1]:
+			out["date"] = dates
+		types = str(item.get("acquisitionType") or "").strip(), (acq.get("transaction_type") or "").strip()
+		if all(types) and types[0].casefold() != types[1].casefold():
+			out["type"] = types
+		costs = flt(item.get("cost"), 2), flt(acq.get("cost"), 2)
+		if all(costs) and costs[0] != costs[1]:
+			out["cost"] = tuple(f"{c:.2f}" for c in costs)
+		return out
 
 	def delete_acquisition(self, fastbound_id: str) -> None:
 		"""DELETE /api/Acquisitions/{id}. 404 is a no-op — and it does NOT mean the
