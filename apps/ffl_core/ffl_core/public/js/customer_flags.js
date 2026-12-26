@@ -50,7 +50,7 @@
 		if (f.status === 'Banned') {
 			chips.push(f.banned
 				? { label: L('Banned'), tone: 'red' }
-				: { label: L('Banned — override until {0}', [String(f.override_until || '').slice(11, 16)]), tone: 'red' });
+				: { label: L('Banned, override until {0}', [String(f.override_until || '').slice(11, 16)]), tone: 'red' });
 		}
 		// The member badge (membership_benefits.membership_badge): one chip per membership, with its end and uses.
 		var held = (f.membership && f.membership.memberships || []).filter(function (m) { return m.text; });
@@ -106,7 +106,7 @@
 		});
 		if (s.alerts.length) {
 			pills.push('<span class="indicator-pill red" style="margin:2px 4px 0 0" title="'
-				+ escText(s.alerts.join('\n')) + '">' + escText((L || id)('{0} alert(s)', [s.alerts.length])) + '</span>');
+				+ escText(s.alerts.join('\n')) + '">' + escText(s.alerts.length === 1 ? (L || id)('1 alert') : (L || id)('{0} alerts', [s.alerts.length])) + '</span>');
 		}
 		return '<div class="ffl-customer-flags" style="display:flex; flex-wrap:wrap; padding:4px 0">' + pills.join('') + '</div>';
 	}
@@ -192,12 +192,10 @@
 				indicator: 'red',
 				fields: [
 					{ fieldtype: 'HTML', fieldname: 'why', options:
-						'<div class="alert alert-danger" style="margin:0">'
-						+ '<p><b>' + api.escText(flags.customer_name) + '</b> ' + __('is Banned. Do not serve this customer.') + '</p>'
+						'<p class="text-danger">' + __('{0} is banned. Do not serve this customer.', ['<b>' + api.escText(flags.customer_name) + '</b>']) + '</p>'
 						+ (flags.status_reason ? '<p>' + __('Reason') + ': ' + api.escText(flags.status_reason) + '</p>' : '')
-						+ (flags.can_override ? '' : '<p>' + __('Only a manager can override.') + '</p>')
-						+ '</div>' },
-					{ fieldtype: 'Small Text', fieldname: 'reason', label: __('Override reason'),
+						+ (flags.can_override ? '' : '<p>' + __('Only a manager can override.') + '</p>') },
+					{ fieldtype: 'Small Text', fieldname: 'reason', label: __('Override reason'), max_height: '72px',
 						hidden: flags.can_override ? 0 : 1 },
 				],
 				primary_action_label: flags.can_override ? __('Override ban (30 min)') : __('Close'),
@@ -267,7 +265,7 @@
 				setTimeout(function () { delete alerted['banned|' + key]; }, 2000);
 				frappe.msgprint({
 					title: __('Banned customer'), indicator: 'red',
-					message: __('{0} is Banned. The gun is still received into custody for them; a manager decides at pickup.',
+					message: __('{0} is banned. The gun can still be received. A manager decides at pickup.',
 						['<b>' + api.escText(flags.customer_name) + '</b>'])
 						+ (flags.status_reason ? '<p>' + __('Reason') + ': ' + api.escText(flags.status_reason) + '</p>' : ''),
 				});
@@ -386,7 +384,7 @@
 			var resolve = function (name) { settle(name ? { name: name, parsed: scanned } : null); };
 			var d = new frappe.ui.Dialog({
 				title: known ? __('Scan ID') : __('Find customer by ID'),
-				fields: [{ fieldtype: 'Small Text', fieldname: 'scan', label: __('Scan the barcode on the back of the licence') }],
+				fields: [{ fieldtype: 'Small Text', fieldname: 'scan', label: __('Scan the barcode on the back of the license'), max_height: '72px' }],
 			});
 			var lookup = function (raw) {
 				var parsed = window.ffl && ffl.aamva && ffl.aamva.parse(raw, { ids: true });
@@ -397,7 +395,7 @@
 					if ((raw || '').trim()) unreadable = setTimeout(function () {
 						d.set_value('scan', '');
 						frappe.show_alert({ indicator: 'orange', message: parsed
-							? __('This ID has no licence number the POS can read.')
+							? __('This ID has no license number the POS can read.')
 							: __('Could not read the ID. Scan again.') });
 					}, 2500);
 					return;
@@ -417,7 +415,7 @@
 						if (rows.length === 1) { result = rows[0].name; d.hide(); return; }
 						if (!rows.length) {
 							d.hide();
-							frappe.msgprint(__('No customer has ID {0}. Add one with "Create a new Customer" and scan the licence there.',
+							frappe.msgprint(__('No customer has ID {0}. Add one with "Create a new Customer" and scan the license there.',
 								[api.maskId(numbers[0])]));
 							return;
 						}
@@ -480,18 +478,19 @@
 				var paint = function () {
 					var html = c && cache[c] ? api.stripHtml(cache[c], __) : '';
 					var $details = cart.$customer_section.find('.customer-details').first();
-					cart.$customer_section.find('.ffl-customer-flags, .ffl-agreements-btn, .ffl-scan-update').remove();
+					cart.$customer_section.find('.ffl-customer-flags, .ffl-customer-actions').remove();
 					if (html) $details.append(html);
+					var $actions = $('<div class="ffl-customer-actions" style="display:flex; gap:8px; margin-top:4px"></div>').appendTo($details);
 					// Agreements for this customer and cart (agreement_actions.js).
 					if (c && window.ffl && ffl.agreements && ffl.agreements.forSale) {
-						$('<button class="btn btn-xs btn-default ffl-agreements-btn" style="margin-top:4px">' + __('Agreements') + '</button>')
-							.appendTo($details)
+						$('<button type="button" class="btn btn-sm btn-default ffl-agreements-btn">' + __('Agreements') + '</button>')
+							.appendTo($actions)
 							.on('click', function (e) { e.stopPropagation(); ffl.agreements.forSale(cart.events.get_frm()); });
 					}
 					// A renewed or replaced ID: scan it onto the customer already picked.
 					if (c && idsOn()) {
-						$('<button class="btn btn-xs btn-default ffl-scan-update" style="margin-top:4px">' + __('Scan ID') + '</button>')
-							.appendTo($details)
+						$('<button type="button" class="btn btn-sm btn-default ffl-scan-update">' + __('Scan ID') + '</button>')
+							.appendTo($actions)
 							.on('click', function (e) {
 								e.stopPropagation();
 								scanDialog(c).then(function (r) {
@@ -532,7 +531,7 @@
 			try {
 				var cart = this;
 				if (idsOn() && !cart.$customer_section.find('.ffl-scan-id').length) {
-					$('<button class="btn btn-xs btn-default ffl-scan-id" style="margin-top:4px">' + __('Scan ID') + '</button>')
+					$('<button type="button" class="btn btn-sm btn-default ffl-scan-id" style="margin-top:8px; align-self:flex-start">' + __('Scan ID') + '</button>')
 						.appendTo(cart.$customer_section)
 						.on('click', function () {
 							scanForCustomer().then(function (name) {
