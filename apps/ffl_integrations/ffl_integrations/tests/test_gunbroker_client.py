@@ -274,6 +274,35 @@ class TokenHandling(FrappeTestCase):
 			client.get_item("16087230")
 		store.assert_called_once_with("tok")
 
+	def test_changed_credentials_never_reuse_the_old_accounts_token(self):
+		"""The real cache: the order poll keeps the old entry alive for as long as it
+		runs, so nothing but the key can keep the two accounts apart."""
+		first, _s = self._signed_out(username="gb-token-owner")
+		first._store_token("owner-token")
+		self.assertEqual(first.cached_token(), "owner-token")
+		for change in ({"username": "gb-token-business"},
+				{"username": "gb-token-owner", "password": "mistyped"}):
+			with self.subTest(**change):
+				client, session = self._signed_out(**change)
+				self.assertEqual(client.cached_token(), "")
+				client.get_item("16087230")
+				self.assertEqual(session.count("POST", "/Users/AccessToken"), 1)
+		self.assertEqual(first.cached_token(), "owner-token")
+
+	def test_the_cache_key_carries_neither_the_name_nor_the_password(self):
+		client, _s = self._signed_out(username="gb-token-owner", password="hunter2")
+		self.assertNotIn("owner", client._token_cache_key)
+		self.assertNotIn("hunter2", client._token_cache_key)
+
+	def _signed_out(self, **over):
+		session = fx.RecordingSession([
+			(("POST", "/Users/AccessToken"), fx.make_response(fx.LOGIN_OK)),
+			(("GET", "/Items/16087230"), fx.make_response(fx.item_detail())),
+		])
+		client = GunBrokerClient(_config(**over), session=session)
+		self.addCleanup(client._clear_token)
+		return client, session
+
 
 class EnvironmentSelection(FrappeTestCase):
 	def test_sandbox_and_production_have_separate_bases(self):

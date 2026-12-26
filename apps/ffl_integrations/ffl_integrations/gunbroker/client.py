@@ -50,6 +50,7 @@ travels in a login body and the DevKey in a header. Failures carry the first
 """
 from __future__ import annotations
 
+import hmac
 import random
 import re
 import time
@@ -458,7 +459,11 @@ class GunBrokerClient:
 
 	@property
 	def _token_cache_key(self) -> str:
-		return f"gunbroker:access_token:{'sandbox' if self.config.sandbox else 'prod'}"
+		"""One entry per sign-in, so changed credentials never reuse the old account's
+		token. Keyed with the DevKey: the cache must not hold a plain hash of a password."""
+		who = hmac.new(self.config.dev_key.encode(),
+			f"{self.config.username}\0{self.config.password}".encode(), "sha256").hexdigest()[:16]
+		return f"gunbroker:access_token:{'sandbox' if self.config.sandbox else 'prod'}:{who}"
 
 	def cached_token(self) -> str:
 		"""The access token currently in the shared cache, or "" — no login."""
