@@ -24,9 +24,9 @@ CJK = re.compile(r"[一-鿿　-〿＀-￯]")
 ORIGINAL_ZH = {
 	"Refunds require manager permission (Sales Manager).":
 		"退款需经理权限(Sales Manager)。",
-	"Return invoice {0} has already been refunded ({1}) and cannot be refunded twice.":
+	"Return {0} has already been refunded ({1}).":
 		"退货单 {0} 已退过款({1}),不能重复退。",
-	"Refund refused by the gateway ({0}).":
+	"The card refund was refused ({0}).":
 		"退款被网关拒绝({0})。",
 }
 

@@ -154,10 +154,10 @@ class TestPayrocLedger(FrappeTestCase):
 			out = ledger.payroc_transactions("2026-09-01", "2026-09-30")
 		only = {r["reference"]: r["flags"] for r in out["pos_only"]}
 		self.assertEqual(only, {"EDGEOK0001": [],
-			"VOIDED0001": ["POS shows charged, gateway status VOID"],
+			"VOIDED0001": ["POS shows charged, the Payroc status is VOID"],
 			"GONE000001": ["not found at the gateway"],
 			# An outage is not evidence the capture is missing.
-			"DOWN000001": ["gateway read failed — status unknown"]})
+			"DOWN000001": ["gateway read failed: status unknown"]})
 		log.assert_called_once()
 
 	def test_capture_the_pos_never_recorded_is_flagged(self):

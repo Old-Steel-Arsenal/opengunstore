@@ -124,5 +124,5 @@ class PaymentHubProbe(SettingsSandbox, FrappeTestCase):
 			checks = hub.test_connection("payroc")["checks"]
 		gateway = checks[1]
 		self.assertTrue(gateway["ok"])
-		self.assertIn("2 terminal(s)", gateway["detail"])
+		self.assertIn("2 terminals", gateway["detail"])
 		self.assertEqual(checks[2]["label"], "Default terminal")

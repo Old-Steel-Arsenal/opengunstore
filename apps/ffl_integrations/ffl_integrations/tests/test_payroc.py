@@ -1672,7 +1672,7 @@ class VoidWithNoClearAnswer(FrappeTestCase):
         inv = self._charged_invoice(cc)
         cc.from_settings.return_value.reverse.side_effect = PayrocError("Payroc PATCH 409: settled")
         self._gateway_shows(cc, "COMPLETE")
-        with self.assertRaisesRegex(frappe.ValidationError, "refused it"):
+        with self.assertRaisesRegex(frappe.ValidationError, "refused the void"):
             void_pos_invoice(inv, reason="t")
         self.assertEqual(_charge_rows(inv)[0].status, "CHARGED")
 
@@ -2135,7 +2135,7 @@ class RefundGuardLockBranches(FrappeTestCase):
         with self.assertRaises(frappe.ValidationError) as ctx:
             refund_pos_invoice("RET-G")
         msg = str(ctx.exception)
-        self.assertIn("by hand in the Payroc back office", msg)
+        self.assertIn("Refund the rest in the Payroc portal", msg)
         self.assertIn("cannot be released", msg)
         self.assertNotIn("Unlock Card Refund", msg)   # never send PARTIAL to unlock
         cc.from_settings.return_value.refund.assert_not_called()
@@ -2210,7 +2210,7 @@ class LegacyPrearmLock(FrappeTestCase):
         ]
         with self.assertRaises(frappe.ValidationError) as ctx:
             refund_pos_invoice(ret)
-        self.assertIn("you can simply retry", str(ctx.exception))
+        self.assertIn("Fix the problem, then try again", str(ctx.exception))
         self.assertFalse(frappe.db.get_value(
             "POS Invoice", ret, "card_refund_reference"))   # disarmed
         out = refund_pos_invoice(ret)                          # retry sails through
@@ -2367,13 +2367,13 @@ class LockedReturnTrashGuard(FrappeTestCase):
         par = _marked_return_draft("PARTIAL:RF-1")
         with self.assertRaises(frappe.ValidationError) as ctx2:
             frappe.delete_doc("POS Invoice", par)
-        self.assertIn("back office", str(ctx2.exception))
+        self.assertIn("Refund the rest in the", str(ctx2.exception))
         self.assertTrue(frappe.db.exists("POS Invoice", par))
 
         done = _marked_return_draft("RF-REAL-123", booked=50)   # completed refund
         with self.assertRaises(frappe.ValidationError) as ctx3:
             frappe.delete_doc("POS Invoice", done)
-        self.assertIn("refunded again", str(ctx3.exception))
+        self.assertIn("Submit or amend it instead", str(ctx3.exception))
         self.assertTrue(frappe.db.exists("POS Invoice", done))
 
         booked_only = _marked_return_draft(None, booked=25)     # fact without ref
@@ -2730,7 +2730,7 @@ class AmendedOriginalRefunds(FrappeTestCase):
         ret = _cc_return_against(amended.name, -100)
         with self.assertRaises(frappe.ValidationError) as ctx:
             refund_pos_invoice(ret)
-        self.assertIn("amended copy", str(ctx.exception))
+        self.assertIn("replaced an earlier order", str(ctx.exception))
         cc.from_settings.return_value.refund.assert_not_called()
 
 
