@@ -6,9 +6,12 @@
 		never silently overwrite a serial.
 
 	create_intake(payload)  (not an endpoint; the POS Trade-in calls it)
-		Atomic ingest: Item (Used Firearm group) + FFL Acquisition (submitted) +
-		Stock Entry (Material Receipt, +1). Wrapped in a savepoint so a failure
-		anywhere unwinds the whole thing.
+		A gun taken as a credit on a sale: Item (Used Firearm group) + DRAFT FFL
+		Acquisition, in a savepoint so a failure unwinds both.
+
+	complete_intake(acquisition)  (not an endpoint; the checkout calls it)
+		Books it: submits the acquisition and receives the gun (Stock Entry,
+		Material Receipt, +1).
 
 All hard validation (required fields, source-type → ID-required matrix) lives
 here on the server. The UI's required-* asterisks are decoration; the server
@@ -137,11 +140,14 @@ def _check_serial_free(p: dict) -> None:
 		frappe.throw(_("Serial '{0}' is already on file (acquisition {1}).").format(serial, acq))
 
 
-def create_intake(payload, defer_booking: bool = False) -> dict:
-	"""Atomically intake a used firearm: Item + FFL Acquisition + stock receipt.
+def create_intake(payload) -> dict:
+	"""Take in a used firearm as a credit on a sale: Item + DRAFT FFL Acquisition.
 
-	Atomic create — a failure anywhere unwinds the whole transaction. A
-	duplicate serial (lookup_serial hit) is refused outright.
+	No bound-book entry, FastBound push, Material Receipt or Serial No yet: the
+	gun must not enter the book while the sale can still be abandoned. The
+	per-unit stamp data is parked on the acquisition and complete_intake()
+	finishes the booking when the POS checkout submits. A failure anywhere
+	unwinds the whole transaction. A serial still on file is refused outright.
 
 	Args:
 	    payload: Intake fields — required: serial, manufacturer, model_name,
@@ -150,13 +156,6 @@ def create_intake(payload, defer_booking: bool = False) -> dict:
 	        JSON string (frappe.call sends a string).
 	        Optional ``storage_location``: the Storage Location the gun is put in
 	        (a slot must be free; refused up front otherwise).
-	    defer_booking: True (the POS trade-in-with-credit path) creates the
-	        Item and a DRAFT FFL Acquisition only — no bound-book entry, no
-	        FastBound push, no Material Receipt / Serial No — and parks the
-	        per-unit stamp data on the acquisition. complete_intake()
-	        finishes the booking when the POS checkout actually submits
-	        (the traded-in gun must not enter
-	        the book while the sale can still be abandoned).
 
 	Returns:
 	    {"ok": True, "item_code": ..., "acquisition": ...}.
@@ -168,17 +167,15 @@ def create_intake(payload, defer_booking: bool = False) -> dict:
 	Permissions:
 	    None of its own: not an endpoint. Its one caller, the POS Trade-in
 	    (api/trade_in.create_trade_in_intake, a counter job), gates the door. A
-	    booked private-seller purchase made here would have no way to record its
-	    seller payment (a pay-now buy is a receipt paid with it,
-	    api/trade_in._buy_now). Every write below runs with ignore_permissions.
+	    pay-now buy is a receipt paid with it (api/trade_in._buy_now), never an
+	    intake. Every write below runs with ignore_permissions.
 	"""
-	import json as _json
 	payload = coerce_payload(payload)
 
 	_validate_required(payload)
 	_validate_source(payload)
-	# Refuse a taken slot now, before anything is written (re-checked, softly, when a
-	# deferred trade-in books at checkout).
+	# Refuse a taken slot now, before anything is written (re-checked, softly, when the
+	# trade-in books at checkout).
 	storage.validate_placements(_placements(payload), _company())
 
 	# Idempotency at the serial level — same serial twice means human error.
@@ -188,17 +185,7 @@ def create_intake(payload, defer_booking: bool = False) -> dict:
 	frappe.db.savepoint(savepoint)
 	try:
 		item_code = _resolve_item(payload)
-		if frappe.utils.cint(defer_booking):
-			acq_name = _create_acquisition(
-				item_code, payload, submit_now=False,
-				pending_intake_payload=_json.dumps(_parked_stamp_payload(payload)),
-			)
-		else:
-			acq_name = _create_acquisition(item_code, payload)
-			_register_no_serial(payload, item_code, _company())
-			_create_stock_receipt(item_code, payload)
-			_stamp_serial(payload)
-			storage.apply_placements(_placements(payload))
+		acq_name = _create_acquisition(item_code, payload)
 	except Exception:
 		frappe.db.rollback(save_point=savepoint)
 		raise
@@ -492,8 +479,8 @@ def _describe(p: dict) -> str:
 	return " | ".join(parts)
 
 
-def _create_acquisition(item_code: str, p: dict, *, submit_now: bool = True,
-		pending_intake_payload: str | None = None) -> str:
+def _create_acquisition(item_code: str, p: dict) -> str:
+	import json as _json
 	from ffl_core.acquisition import INDIVIDUAL_SOURCES, record_firearm_acquisition
 
 	src = p["source_type"]
@@ -515,8 +502,8 @@ def _create_acquisition(item_code: str, p: dict, *, submit_now: bool = True,
 		cost=p.get("acquisition_cost") or 0,
 		company=_company(),
 		notes=(p.get("notes") or "").strip(),
-		submit_now=submit_now,
-		pending_intake_payload=pending_intake_payload,
+		submit_now=False,
+		pending_intake_payload=_json.dumps(_parked_stamp_payload(p)),
 	)
 
 

@@ -744,8 +744,8 @@ class TradeInCreditGate(FrappeTestCase):
 		frappe.defaults.set_user_default("Company", company)
 		# One real submitted Trade-in acquisition all gate tests share, booked with nothing paid to its seller (the gate
 		# tests spend it as a credit).
-		from ffl_core.api.firearm_intake import create_intake
-		cls.acq = create_intake({
+		from ffl_core.tests.test_firearm_intake import book_intake
+		cls.acq = book_intake({
 			"source_type": "Trade-in", "serial": "TIC-GATE-1",
 			"manufacturer": "Glock", "model_name": "19", "caliber": "9mm",
 			"firearm_type": "Pistol", "condition_grade": "Good",

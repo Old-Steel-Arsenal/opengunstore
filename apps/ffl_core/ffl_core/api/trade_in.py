@@ -5,15 +5,15 @@ private party is a Form 4473-style record). Trade-ins from FFL or
 distributors go through Receive Goods, not this endpoint.
 
 A trade-in applied as credit wraps `ffl_core.api.firearm_intake.create_intake`
-with source_type="Trade-in" and defer_booking (Item + DRAFT FFL Acquisition +
-masters; the stock receipt waits for checkout), or refreshes an earlier draft
+with source_type="Trade-in" (Item + DRAFT FFL Acquisition + masters; the
+stock receipt waits for checkout), or refreshes an earlier draft
 for the same serial (_refresh_pending_draft). A pay-now buy is received like
 any purchase from a private seller, on a Purchase Receipt paid with it
 (_buy_now -> receive_goods._create_receive).
 
 Booking timing: with apply_credit the gun is
 part of a sale that hasn't completed yet — the intake parks a DRAFT
-acquisition (defer_booking) and the bound-book entry / stock receipt /
+acquisition and the bound-book entry / stock receipt /
 FastBound push all happen at POS Invoice submit
 (compliance/trade_in_credit.book_trade_ins_on_submit). A pay-now buy (no
 credit) books immediately: the store paid and took the gun.
@@ -273,9 +273,9 @@ def create_trade_in_intake(payload) -> dict:
 			_take_over_pending(intake_payload["serial"], antique=False, kinds=("Stock Entry",))
 			result.update(
 				_refresh_pending_draft(intake_payload)
-				# Deferred booking: draft acquisition only — the gun enters the
-				# bound book when the POS Invoice carrying the credit row submits.
-				or create_intake(intake_payload, defer_booking=True)
+				# A draft acquisition: the gun enters the bound book when the POS Invoice
+				# carrying the credit row submits.
+				or create_intake(intake_payload)
 			)
 		# Hand the POS dialog a locked credit payload to inject into the live
 		# cart (POS's own add-item path). The row can't be parked server-side:

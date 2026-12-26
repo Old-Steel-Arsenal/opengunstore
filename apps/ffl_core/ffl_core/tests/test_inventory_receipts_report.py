@@ -15,11 +15,11 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_days, flt, today
 
-from ffl_core.api import firearm_intake
 from ffl_core.api.item_admin import add_stock
 from ffl_core.api.receive_goods import create_receive
 from ffl_core.ffl_core.report.inventory_receipts import inventory_receipts as rpt
 from ffl_core.firearm import serialized_receipt_row
+from ffl_core.tests.test_firearm_intake import book_intake
 from ffl_core.tests.test_receive_goods import _ensure_item, _ensure_supplier, _ensure_supplier_group
 from ffl_core.warehouses import default_stock_warehouse
 from ffl_integrations.fastbound.client import FastBoundClient, FastBoundConfigError
@@ -123,7 +123,7 @@ class InventoryReceiptsReport(FrappeTestCase):
 		return se.name
 
 	def _intake(self, source_type, serial):
-		res = firearm_intake.create_intake({
+		book_intake({
 			"serial": serial, "source_type": source_type, "source_name": "Jane Intake",
 			"source_id_type": "Driver License", "source_id_number": f"DL-{serial}",
 			"manufacturer": "Smith & Wesson", "model_name": "Model 19", "caliber": ".357 Magnum",
