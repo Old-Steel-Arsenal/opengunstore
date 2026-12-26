@@ -894,6 +894,34 @@ class PickupOfARefundedOrder(_PickupOrder):
 			ticket.submit()
 		self.assertEqual(self._money(ticket), (740, [("WooCommerce", 740)], 0, 0))
 
+	def test_one_of_two_guns_of_a_model_refunded_leaves_the_other_on_the_ticket(self):
+		"""Two lines of one Item at one price. The register fills the refunded line's empty row with a gun off
+		the shelf, so only the gun the order still names tells the rows apart."""
+		for refund_id, (line, box) in enumerate(((0, False), (1, False), (0, True), (1, True)), 90):
+			with self.subTest(refunded_line=line, accessory=box):
+				self.client.list_order_refunds.return_value = []
+				guns = self._guns(2)
+				lines = [(self.web_gun, 1, 700, 0), (self.web_gun, 1, 700, 0)] + [(self.acc, 1, 20, 0)] * box
+				body = self._typed(self._typed(self._body(lines), [guns[0]], 0), [guns[1]], 1)
+				self._send(body)
+				order = self._refund(body, refund_id, 700, **self._line(line, 700))
+				kept = guns[1 - line]
+				ticket = self._complete(self._pickup(order), [kept])
+				self.assertEqual([r.serial_no for r in ticket.items if r.item_code == self.web_gun], [kept])
+				self.assertEqual(self._money(ticket), (700 + 20 * box, [("WooCommerce", 700 + 20 * box)], 0, 0))
+
+	def test_the_gun_left_of_a_line_is_kept_apart_from_a_line_refunded_in_full(self):
+		"""Line one gives back its only gun, line two one of its two: the ticket keeps the gun line two names."""
+		one, two = self._guns(2)
+		body = self._typed(self._body([(self.web_gun, 1, 700, 0), (self.web_gun, 2, 1400, 0), (self.acc, 1, 20, 0)]),
+			[one], 0)
+		self._send(self._typed(body, [two, ""], 1))
+		self._refund(body, 94, 700, **self._line(0, 700))
+		order = self._refund(body, 95, 700, **self._line(1, 700))
+		ticket = self._complete(self._pickup(order), [two])
+		self.assertEqual([r.serial_no for r in ticket.items if r.item_code == self.web_gun], [two])
+		self.assertEqual(self._money(ticket), (720, [("WooCommerce", 720)], 0, 0))
+
 	def test_a_refund_not_read_yet_is_read_when_pickup_is_pressed(self):
 		body = self._paid(shipping=15)
 		self._send(body)

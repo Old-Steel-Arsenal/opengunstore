@@ -642,6 +642,19 @@ def _line_plan(si_items, order_doc) -> tuple[list, float, float, list[str]]:
 	lines = {str(l.woo_line_id): l for l in (order_doc.lines or [])}
 	serials_by_line, short = invoiced_serials(order_doc), short_lines(order_doc)
 	remove, value, absent, held, taken = [], 0.0, 0.0, [], set()
+
+	def rows_of(line_id, qty, net) -> list[int]:
+		at = _line_rows(si_items, taken, lines[line_id].item_code, set(serials_by_line.get(line_id) or []), qty, net)
+		taken.update(at)
+		return at
+
+	# On a register ticket a refunded gun's row may carry any gun of the Item: what the buyer keeps claims its
+	# rows first, the guns the order names before the others.
+	kept = {i: short.get(i) or (flt(l.qty) or 1, flt(l.line_total)) for i, l in lines.items()
+		if si_items and si_items[0].get("doctype") == "POS Invoice Item"
+		and (i in short or i not in returned or returned[i]["qty"] <= 0)}
+	for line_id in sorted(kept, key=lambda i: not serials_by_line.get(i)):
+		kept[line_id] = rows_of(line_id, *kept[line_id])
 	for line_id, ret in returned.items():
 		line = lines.get(line_id)
 		if not line or ret["qty"] <= 0:
@@ -649,10 +662,7 @@ def _line_plan(si_items, order_doc) -> tuple[list, float, float, list[str]]:
 		line_qty, line_net = flt(line.qty) or 1, flt(line.line_total)
 		label = f"{line.item_code} (Woo refund {', '.join(ret['refunds'])})"
 		if ret["qty"] < line_qty:
-			at = line_id in short and _line_rows(si_items, taken, line.item_code,
-				set(serials_by_line.get(line_id) or []), *short[line_id])
-			if at:
-				taken.update(at)
+			if line_id in short and (kept[line_id] if line_id in kept else rows_of(line_id, *short[line_id])):
 				value += ret["total"]
 				absent += ret["total"]
 				continue
@@ -671,11 +681,10 @@ def _line_plan(si_items, order_doc) -> tuple[list, float, float, list[str]]:
 				"a return, book a credit note")
 			continue
 		value += line_net
-		at = _line_rows(si_items, taken, line.item_code, expected, line_qty, line_net)
+		at = rows_of(line_id, line_qty, line_net)
 		if not at:
 			absent += line_net
 			continue
-		taken.update(at)
 		remove += [si_items[i] for i in at]
 	if remove and len(remove) >= len(si_items):
 		return [], 0.0, 0.0, held + ["the refund would leave no goods on the invoice"]
