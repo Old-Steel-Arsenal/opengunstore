@@ -787,6 +787,24 @@ class SalesInvoiceCardReversal(_CardOnFileBase):
 		with self.assertRaisesRegex(frappe.ValidationError, note):
 			manual_order.get_order_for_edit(si)
 
+	def test_the_patches_find_the_card_return_of_an_order_edited_before_the_upgrade(self, cc):
+		"""The charge moves to the replacing invoice; its credit note still names the first one."""
+		from ffl_integrations.patches import move_card_payments_to_the_replacing_invoice as move_module
+		from ffl_integrations.patches import record_credit_notes_of_card_refunds as notes_module
+
+		si, row, amt, note = self._part_returned(cc.from_settings.return_value)
+		frappe.db.set_value(api.TERMINAL_PAYMENT, row, "credit_notes", None)
+		with patch.object(manual_order, "_card_returns", return_value={}):     # no such refusal before the upgrade
+			new = self._edit(si)["sales_invoice"]
+		frappe.db.set_value(api.TERMINAL_PAYMENT, row, {"sales_invoice": si, "origin_invoice": None})
+		move_module.execute()
+		notes_module.execute()
+		self.assertEqual(frappe.db.get_value(api.TERMINAL_PAYMENT, row, ["sales_invoice", "origin_invoice", "credit_notes"]),
+			(new, si, note))
+		out = manual_order.cancel_order(new, "changed their mind", refund_mode="Cash")
+		self.assertAlmostEqual(out["refunded_amount"], amt - 100, 2)
+		self._assert_undone(new, [note])
+
 	def test_a_lower_total_on_a_card_order_goes_through_card_refund(self, cc):
 		client = cc.from_settings.return_value
 		client.refund.return_value = {"refundReference": "RF-LOWER"}
