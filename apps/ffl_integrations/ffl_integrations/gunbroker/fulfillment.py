@@ -1279,11 +1279,9 @@ def _refuse_what_must_never_be_booked(order) -> None:
 	"""
 	if is_own_license(order.ffl_number or ""):
 		frappe.throw(_(
-			"{0} names this store as the receiving dealer. Nothing ships and "
-			"there is no far-end dealer to transfer to — booking it here would "
-			"put a disposition to ourselves in the bound book while the sale that "
-			"really happens (a 4473 at the counter) went unrecorded. Run the 4473 "
-			"when the buyer collects."
+			"{0} names this store as the receiving dealer, so nothing ships. The buyer "
+			"needs a Form 4473 at the counter, and POS cannot open one for a GunBroker "
+			"order yet. Keep the gun aside and ask a manager."
 		).format(order.name), title=_("In-Store Pickup"))
 
 
