@@ -15,14 +15,15 @@
 //   Verify (any counter role), Revoke (managers). A plan that asks for one opens Verify before
 //   the sale when the customer has none current; a row waiting on one shows Verify first.
 //   The actions take a context {customer, customer_name, refresh} instead of the form, and are
-//   window.ffl.memberships — the Memberships page (page/memberships) sells and settles through
+//   window.ffl.memberships: the Memberships page (page/memberships) sells and settles through
 //   the same code. Loaded on every desk page (hooks app_include_js) for that reason.
 (function () {
 	const M = 'ffl_core.membership.';
 	const READ_ROLES = ['Sales User', 'Sales Manager', 'Stock Manager', 'System Manager', 'Accounts User', 'Accounts Manager'];
 	const esc = (s) => frappe.utils.escape_html(s == null ? '' : String(s));
 	const date = (d) => (d ? frappe.datetime.str_to_user(d) : '');
-	const STATUS_COLOR = { Pending: 'orange', Active: 'green', 'Past Due': 'orange', Suspended: 'red', Cancelled: 'gray', Expired: 'gray' };
+	const THEME = { Pending: 'amber', Active: 'green', 'Past Due': 'amber', Suspended: 'red' };
+	const badge = (status) => frappe.ui.badge.html({ label: __(status), theme: THEME[status] || 'gray' });
 	const cardMop = () => window.ffl.switches.cardMop();
 	const terminalLive = () => {
 		const card = frappe.boot && frappe.boot.ffl_card_processor;
@@ -51,11 +52,11 @@
 				&& !(out.shared || []).length)) return;
 			const $block = $(`<div class="ffl-memberships" style="margin-top:12px">
 				<div class="text-muted small" style="margin-bottom:4px">${esc(__('Memberships'))}</div>
-				<table class="table table-sm"><tbody></tbody></table>
+				<div class="ffl-membership-rows" style="margin-bottom:12px"></div>
 				${(out.plans || []).length ? `<button class="btn btn-xs btn-default" data-act="sell">${esc(__('Sell membership'))}</button>` : ''}
 			</div>`);
-			(out.memberships || []).forEach((m) => $block.find('tbody').append(rowHtml(m, out) + membersHtml(m)));
-			(out.shared || []).forEach((m) => $block.find('tbody').append(sharedHtml(m)));
+			(out.memberships || []).forEach((m) => $block.find('.ffl-membership-rows').append(rowHtml(m, out) + membersHtml(m)));
+			(out.shared || []).forEach((m) => $block.find('.ffl-membership-rows').append(sharedHtml(m)));
 			$anchor.siblings('.ffl-memberships').remove();
 			$anchor.after($block);
 			const ctx = { customer, customer_name: frm.doc.customer_name, refresh: () => render(frm) };
@@ -82,11 +83,12 @@
 			frm.toggle_display('section_customer_verifications', true);
 			const ctx = { customer, customer_name: frm.doc.customer_name, refresh: () => render(frm) };
 			const rows = (out.rows || []).map((v) => {
-				const state = v.revoked ? `<span class="indicator-pill gray">${esc(__('Revoked'))}</span>`
-					: v.valid ? `<span class="indicator-pill green">${esc(__('Until {0}', [date(v.valid_until)]))}</span>`
-						: `<span class="indicator-pill gray">${esc(__('Expired {0}', [date(v.valid_until)]))}</span>`;
-				const detail = [__(v.method), date(v.verified_on), v.verified_by_name || v.verified_by,
-					v.revoked ? `${date(v.revoked_on)} · ${v.revoked_by_name || ''} · ${v.revoke_reason || ''}` : ''].filter(Boolean).map(esc).join(' · ');
+				const state = frappe.ui.badge.html(v.revoked ? { label: __('Revoked') }
+					: v.valid ? { label: __('Until {0}', [date(v.valid_until)]), theme: 'green' }
+						: { label: __('Expired {0}', [date(v.valid_until)]) });
+				const text = (parts) => parts.filter(Boolean).map(esc).join(', ');
+				const detail = text([__(v.method), date(v.verified_on), v.verified_by_name || v.verified_by])
+					+ (v.revoked ? `<div>${text([date(v.revoked_on), v.revoked_by_name, v.revoke_reason])}</div>` : '');
 				const file = v.attachment ? ` <a href="${encodeURI(v.attachment)}" target="_blank" rel="noopener">${esc(__('File'))}</a>` : '';
 				const revoke = out.can_revoke && !v.revoked ? `<button class="btn btn-xs btn-default" data-revoke="${esc(v.name)}">${esc(__('Revoke'))}</button>` : '';
 				return `<tr><td>${esc(v.category)} ${state}</td><td class="text-muted">${detail}${file}</td><td class="text-right">${revoke}</td></tr>`;
@@ -106,7 +108,7 @@
 		return new Promise((resolve) => {
 			let saved = false;
 			const d = new frappe.ui.Dialog({
-				title: __('Verify {0}', [ctx.customer_name || ctx.customer]),
+				title: __('Verify {0}', [esc(ctx.customer_name || ctx.customer)]),
 				fields: [
 					{ fieldtype: 'Select', fieldname: 'category', label: __('Category'), reqd: 1, options: categories, default: categories[0] },
 					{ fieldtype: 'Select', fieldname: 'method', label: __('Method'), reqd: 1, default: 'In person',
@@ -137,7 +139,7 @@
 
 	function revoke(ctx, v) {
 		const d = new frappe.ui.Dialog({
-			title: __('Revoke {0} verification', [v.category]),
+			title: __('Revoke {0} verification', [esc(v.category)]),
 			fields: [{ fieldtype: 'Small Text', fieldname: 'reason', label: __('Reason'), reqd: 1 }],
 			primary_action_label: __('Revoke'),
 			primary_action: async (values) => {
@@ -149,8 +151,12 @@
 		d.show();
 	}
 
+	// One line of the panel: what, details, buttons; it wraps on a narrow screen.
+	const line = (what, detail, buttons, cls) => `<div class="${cls || ''}" style="display:flex;flex-wrap:wrap;gap:4px 16px;padding:8px 0;border-top:1px solid var(--border-color)">
+		<div style="flex:0 1 160px">${what}</div><div style="flex:1 1 240px">${detail}</div><div>${buttons || ''}</div></div>`;
+
 	function rowHtml(m, out) {
-		const btn = (act, label) => `<button class="btn btn-xs btn-default" style="margin-left:4px" data-act="${act}" data-name="${esc(m.name)}">${esc(label)}</button>`;
+		const btn = (act, label) => ` <button class="btn btn-xs btn-default" data-act="${act}" data-name="${esc(m.name)}">${esc(label)}</button>`;
 		const needsVerify = (m.needs_verification || []).length > 0;
 		let detail = '';
 		let buttons = '';
@@ -161,10 +167,10 @@
 			buttons = (needsVerify ? btn('verify', __('Verify')) : needsTerms ? btn('terms', __('Get terms signed')) : btn('collect', __('Collect payment')))
 				+ btn('drop', __('Drop'));
 		} else {
-			const period = m.current_period_start ? `${date(m.current_period_start)} – ${date(m.current_period_end)}` : '';
+			const period = m.current_period_start ? __('{0} to {1}', [date(m.current_period_start), date(m.current_period_end)]) : '';
 			const renew = m.cancel_at_period_end ? __('Ends {0}', [date(m.current_period_end)])
 				: m.cancel_at_term_end && m.term_end ? __('Ends {0}', [date(m.term_end)])
-				: m.next_charge_date ? __('Next charge {0}', [date(m.next_charge_date)]) + (m.card_summary ? ` · ${esc(m.card_summary)}` : '')
+				: m.next_charge_date ? __('Next charge {0}', [date(m.next_charge_date)]) + (m.card_summary ? `, ${esc(m.card_summary)}` : '')
 					: m.auto_renew ? '' : __('Auto-renew off');
 			const owed = m.unpaid_invoice ? __('Invoice {0}: {1} to pay', [esc(m.unpaid_invoice), format_currency(m.outstanding)]) : '';
 			const grace = m.status === 'Past Due' && m.grace_until ? __('Grace until {0}', [date(m.grace_until)]) : '';
@@ -172,8 +178,8 @@
 			// The counter chose another term than the plan's when selling it.
 			const ownTerm = m.term_months !== m.plan_term_months
 				? (m.term_months ? __('{0}-month term', [m.term_months]) : __('No term')) : '';
-			const card = m.needs_card ? `<span class="text-warning">${esc(__('No saved card'))}</span>` : '';
-			detail = [period, ownTerm, term, renew, grace, card, owed].filter(Boolean).join(' · ');
+			const card = m.needs_card ? `<span style="color:var(--orange-600)">${esc(__('No saved card'))}</span>` : '';
+			detail = [period, ownTerm, term, renew, grace, card, owed].filter(Boolean).map((t) => `<div>${t}</div>`).join('');
 			if (m.overdue && !m.cancel_at_period_end && needsVerify) {
 				buttons += btn('verify', __('Verify'));
 			} else if (m.overdue && !m.cancel_at_period_end) {
@@ -188,30 +194,25 @@
 				if (out.can_cancel) buttons += btn('cancel', __('Cancel'));
 			}
 		}
-		return `<tr>
-			<td>${esc(m.plan)} <span class="indicator-pill ${STATUS_COLOR[m.status] || 'gray'}">${esc(__(m.status))}</span></td>
-			<td class="text-muted">${detail}</td>
-			<td class="text-right" style="white-space:nowrap">${buttons}</td></tr>`;
+		return line(`${esc(m.plan)} ${badge(m.status)}`, detail, buttons);
 	}
 
 	// Members of a family or group membership, under its row: each linked, with Remove, then Add member.
 	function membersHtml(m) {
 		if (!(m.max_members > 1) || !['Pending', 'Active', 'Past Due', 'Suspended'].includes(m.status)) return '';
-		const people = (m.members || []).map((p) => `<span style="margin-right:12px;white-space:nowrap">`
+		const people = (m.members || []).map((p) => `<span style="display:inline-block;margin:0 12px 4px 0">`
 			+ `<a href="/app/customer/${encodeURIComponent(p.customer)}">${esc(p.customer_name)}</a>`
 			+ `${p.relationship ? ` <span class="text-muted">(${esc(__(p.relationship))})</span>` : ''}`
 			+ ` <button class="btn btn-xs btn-default" data-act="remove-member" data-name="${esc(m.name)}" data-member="${esc(p.customer)}"`
 			+ ` aria-label="${esc(__('Remove {0}', [p.customer_name]))}">${esc(__('Remove'))}</button></span>`).join('');
 		const add = m.can_add_member ? `<button class="btn btn-xs btn-default" data-act="add-member" data-name="${esc(m.name)}">${esc(__('Add member'))}</button>` : '';
-		return `<tr class="ffl-membership-members"><td class="text-muted small">${esc(__('{0}/{1} people', [m.people, m.max_members]))}</td>
-			<td colspan="2">${people}${add}</td></tr>`;
+		return line(esc(__('{0} of {1} people', [m.people, m.max_members])), people + add, '', 'ffl-membership-members');
 	}
 
 	function sharedHtml(m) {
 		const link = `<a href="/app/customer/${encodeURIComponent(m.holder)}">${esc(m.holder_name)}</a>`;
-		const until = m.current_period_end ? ` · ${esc(__('to {0}', [date(m.current_period_end)]))}` : '';
-		return `<tr><td>${esc(m.plan)} <span class="indicator-pill ${m.gives_benefits ? 'green' : STATUS_COLOR[m.status] || 'gray'}">${esc(__(m.status))}</span></td>
-			<td class="text-muted">${__('Member via {0}', [link])}${until}</td><td></td></tr>`;
+		const until = m.current_period_end ? ` ${esc(__('to {0}', [date(m.current_period_end)]))}` : '';
+		return line(`${esc(m.plan)} ${badge(m.status)}`, __('Member via {0}', [link]) + until);
 	}
 
 	// what: sell | verify | terms | collect | pay | retry | renew-off | renew-on | card | cancel | drop | add-member | remove-member.
@@ -262,15 +263,15 @@
 	function sell(ctx, plans) {
 		plans = plans || [];
 		// The list names each plan and its price; the picked plan's fees and who may hold it show under it.
-		const label = (p) => `${p.name} · ${[`${format_currency(p.price)} ${perPeriod(p)}`, termNote(p)].filter(Boolean).join(', ')}`;
+		const label = (p) => [p.name, `${format_currency(p.price)} ${perPeriod(p)}`, termNote(p)].filter(Boolean).join(', ');
 		const byName = {};
 		plans.forEach((p) => { byName[p.name] = p; });
 		const feesHtml = (p) => {
 			const lines = ((p && p.fees) || []).map((f) => feeText(f, p));
 			if (p && (p.eligibility || []).length) lines.push(p.eligibility.join(' / '));
-			return lines.length ? `<div class="text-muted small" style="margin-bottom:12px">${lines.map((t) => `<div>${esc(t)}</div>`).join('')}</div>` : '';
+			return lines.length ? `<div class="text-muted" style="margin-bottom:12px">${lines.map((t) => `<div>${esc(t)}</div>`).join('')}</div>` : '';
 		};
-		const RENEW_NOTE = __('Charges the card on the terminal and saves it for the renewals. Untick to take cash or another tender.');
+		const RENEW_NOTE = __('Saves the card for renewals. Untick to take cash or another payment.');
 		// A term longer than one billing period commits the member: auto-renew is then required.
 		const syncRenew = () => {
 			const p = byName[d.get_value('plan')];
@@ -346,7 +347,7 @@
 	function tender(ctx, si, owed) {
 		const tr = window.ffl && window.ffl.tenderReference;
 		const d = new frappe.ui.Dialog({
-			title: __('Membership payment — {0}', [si]),
+			title: __('Membership payment {0}', [si]),
 			fields: [
 				{ fieldtype: 'HTML', fieldname: 'note', options: `<p>${__('Amount due: <b>{0}</b>', [format_currency(owed)])}</p>` },
 				{ fieldtype: 'Select', fieldname: 'mode', label: __('Payment Method'), reqd: 1,
@@ -379,13 +380,13 @@
 		if (!offer && m.committed) {
 			// A commitment cannot drop auto-renew: take this payment; the next charge shows under
 			// Needs attention until a card is saved or it is paid at the counter.
-			frappe.confirm(__('This store cannot save the card on the terminal right now. Take this payment without saving the card?'),
+			frappe.confirm(__('The terminal cannot save a card right now. Take {0} without saving it?', [format_currency(owed)]),
 				() => tender(ctx, si, owed), ctx.refresh);
 			return;
 		}
 		if (!offer) {
 			// The Pending row has no auto-renew switch: offer to drop auto-renew here and take payment.
-			frappe.confirm(__('This store cannot save the card on the terminal right now, so auto-renew cannot be set up. Take this payment without auto-renew?'),
+			frappe.confirm(__('The terminal cannot save a card right now. Take {0} with auto-renew off?', [format_currency(owed)]),
 				async () => {
 					try {
 						await call('set_auto_renew', { membership: m.name, enabled: 0 });
@@ -424,12 +425,12 @@
 			{ value: 'now', label: __('Today') },
 		];
 		const d = new frappe.ui.Dialog({
-			title: __('Cancel membership {0}', [m.name]),
+			title: __('Cancel {0} membership: {1}', [esc(m.plan), esc(ctx.customer_name || ctx.customer)]),
 			fields: [
 				{ fieldtype: 'Small Text', fieldname: 'reason', label: __('Reason'), reqd: 1 },
 				committed ? { fieldtype: 'Select', fieldname: 'when', label: __('Ends'), reqd: 1, options: whenOptions, default: 'term_end' }
 					: { fieldtype: 'Check', fieldname: 'end_now', label: __('End it today'),
-						description: __('Off: it runs to {0} and is not renewed. On: it ends today.', [date(m.current_period_end)]) },
+						description: __('Unticked: it runs to {0} and is not renewed.', [date(m.current_period_end)]) },
 				// Ending today: the refund is decided now (0 = none); a credit note dated today holds it.
 				{ fieldtype: 'Currency', fieldname: 'refund_amount', label: __('Refund'),
 					depends_on: committed ? "eval:doc.when=='now'" : 'eval:doc.end_now',
@@ -455,7 +456,7 @@
 		const taken = new Set((m.members || []).map((p) => p.customer));
 		const quick = (family || []).filter((f) => !taken.has(f.name));
 		const d = new frappe.ui.Dialog({
-			title: __('Add member to {0}', [m.plan]),
+			title: __('Add member to {0}', [esc(m.plan)]),
 			fields: [
 				...(quick.length ? [{ fieldtype: 'HTML', fieldname: 'family', options: `<div style="margin-bottom:8px">${quick.map((f) =>
 					`<button class="btn btn-xs btn-default" style="margin:0 4px 4px 0" data-customer="${esc(f.name)}" data-relationship="${esc(f.relationship || '')}">${esc(f.customer_name)}${f.relationship ? ` (${esc(__(f.relationship))})` : ''}</button>`).join('')}</div>` }] : []),
@@ -491,7 +492,7 @@
 		d.set_value('scan', '');
 		const p = window.ffl && ffl.aamva && ffl.aamva.parse(raw, { ids: true });
 		if (!p || !p.first || !p.last) {
-			frappe.show_alert({ indicator: 'red', message: __("That didn't read as a licence. Scan it again.") });
+			frappe.show_alert({ indicator: 'red', message: __('No license could be read. Scan it again.') });
 			return;
 		}
 		const idsStored = !!frappe.boot.ffl_store_customer_id_numbers;
@@ -510,7 +511,7 @@
 		const pick = new frappe.ui.Dialog({
 			title: __('Who is this?'),
 			fields: [{ fieldtype: 'Select', fieldname: 'customer', label: __('Customer'), reqd: 1,
-				options: rows.map((x) => ({ value: x.name, label: x.customer_name + (x.address ? ' — ' + x.address : '') })) }],
+				options: rows.map((x) => ({ value: x.name, label: x.customer_name + (x.address ? ', ' + x.address : '') })) }],
 			primary_action_label: __('Use'),
 			primary_action: (v) => { pick.hide(); d.set_value('customer', v.customer); },
 		});
@@ -519,9 +520,9 @@
 
 	function drop(ctx, m) {
 		const d = new frappe.ui.Dialog({
-			title: __('Drop membership {0}', [m.name]),
+			title: __('Drop {0} membership: {1}', [esc(m.plan), esc(ctx.customer_name || ctx.customer)]),
 			fields: [{ fieldtype: 'Small Text', fieldname: 'reason', label: __('Reason'), reqd: 1,
-				description: __('Only for a membership nobody paid for: its unpaid invoice is cancelled.') }],
+				description: __('Its unpaid invoice is cancelled.') }],
 			primary_action_label: __('Drop'),
 			primary_action: async (v) => {
 				d.hide();
@@ -533,6 +534,6 @@
 	}
 
 	window.ffl = window.ffl || {};
-	window.ffl.memberships = { act, feeText, STATUS_COLOR };
+	window.ffl.memberships = { act, feeText, perPeriod, termNote, badge };
 	frappe.ui.form.on('Customer', { refresh: render });
 })();
