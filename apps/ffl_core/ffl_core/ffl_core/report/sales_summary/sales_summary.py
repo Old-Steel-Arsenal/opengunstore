@@ -301,7 +301,8 @@ def _non_taxable(d, h, lines, x, bd, tax_rows, acct_class, exempt_customers, oos
 		reason = _("Tax-exempt customer")
 	accounts = [t.get("account_head") for t in tax_rows
 		if acct_class.get(t.get("account_head")) == sr._SALES_TAX and t.get("charge_type") == "On Net Total"]
-	if not reason and not accounts and d.net:
+	# A web order's tax is a fixed amount from Woo, not a rate on the net: it is taxed all the same.
+	if not reason and not accounts and d.net and not flt(bd["sales_tax_charged"], 2):
 		reason = _("No sales tax on the ticket")
 	if reason:
 		d.non_taxable[reason] = d.net

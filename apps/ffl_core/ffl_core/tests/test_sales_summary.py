@@ -314,6 +314,28 @@ class Cases:
 			[200.0, 0, 50.0, 150.0])
 		self._checks_clear(s)
 
+	def _web_order(self, tax):
+		"""A web order's invoice, the way revenue books it: the tax Woo collected, as a fixed amount."""
+		si = self._si([(GOODS, 1000)], submit=False)
+		account = si.taxes[0].account_head
+		si.taxes_and_charges = None
+		si.set("taxes", [{"charge_type": "Actual", "account_head": account, "tax_amount": tax,
+			"description": "Sales tax collected by WooCommerce"}] if tax else [])
+		si.save(ignore_permissions=True)
+		si.submit()
+		frappe.db.set_value("Sales Invoice", si.name, "woo_online_order", "_TEST-WOO", update_modified=False)
+
+	def test_a_taxed_web_order_is_not_a_non_taxable_sale(self):
+		self._web_order(82.5)
+		s = _summary(self.company)
+		self.assertEqual(_amount(s, "Sales tax"), 82.5)
+		self.assertNotIn("No sales tax on the ticket", s)
+		self._checks_clear(s)
+
+	def test_a_web_order_with_no_tax_is(self):
+		self._web_order(0)
+		self.assertEqual(_amount(_summary(self.company), "No sales tax on the ticket"), 1000.0)
+
 	def test_credit_notes_against_their_invoice_and_refunded(self):
 		"""A credit note set off against its unpaid invoice, and one refunded by a Pay entry: both are Returns,
 		and the payments side still ties."""
