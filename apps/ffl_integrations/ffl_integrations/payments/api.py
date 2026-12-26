@@ -1227,6 +1227,13 @@ def refuse_while_charging(sales_invoice: str) -> None:
 
 
 def settle_before_change(sales_invoice: str) -> None:
+    """Cancel Order's and an edit's check, before they write anything: the lock commits. The invoice is locked
+    before its charges, as every charge path does."""
+    _lock_document("Sales Invoice", sales_invoice)
+    _settle_charges(sales_invoice)
+
+
+def _settle_charges(sales_invoice: str) -> None:
     """Before an order is cancelled or edited: read every card charge on it that has no answer yet, and the
     keyed ones cancelled lately (the page may have been submitted after all). One still open, or that cannot
     be read, refuses the change. An approval is recorded and refuses it too, since the money on the order just
@@ -1261,8 +1268,9 @@ def settle_before_change(sales_invoice: str) -> None:
 
 
 def settle_before_cancel(doc, method=None) -> None:
-    """Sales Invoice before_cancel: the same check for a cancel that did not come through Cancel Order or an edit."""
-    settle_before_change(doc.name)
+    """Sales Invoice before_cancel: the same check for a cancel that did not come through Cancel Order or an edit.
+    Frappe has locked the invoice by now."""
+    _settle_charges(doc.name)
 
 
 def _record_unbooked_charge(sales_invoice: str) -> dict | None:

@@ -1505,12 +1505,14 @@ def _card_returns(sales_invoices: list) -> dict:
 	return card_returns(sales_invoices)
 
 
-def _settle_card_charges(sales_invoice: str) -> None:
+def _settle_card_charges(si) -> None:
 	"""Cancel Order's and an edit's check, before anything is read off the order: no
-	card charge on it may still be running, or be approved and not recorded yet."""
+	card charge on it may still be running, or be approved and not recorded yet.
+	Locks the order, then reads it again: a charge it waited for may have paid it."""
 	if frappe.db.exists("DocType", "Card Terminal Payment"):
 		from ffl_integrations.payments.api import settle_before_change
-		settle_before_change(sales_invoice)
+		settle_before_change(si.name)
+		si.reload()
 
 
 def _take_refund_from_cards(receipts, si, refund_entry: str) -> None:
@@ -3389,7 +3391,7 @@ def cancel_order(sales_invoice: str, reason: str, refund_mode: str | None = None
 			"{0} has a 4473 disposition — counter-pickup sales cannot be "
 			"cancelled from the Pending Order page.").format(sales_invoice))
 	_refuse_with_pickup_ticket(si)
-	_settle_card_charges(si.name)
+	_settle_card_charges(si)
 
 	# Snapshots BEFORE cancel mutates them.
 	paid_total = flt(si.grand_total) - flt(si.outstanding_amount)
@@ -3575,7 +3577,7 @@ def update_order(sales_invoice: str, payload, refund_mode: str | None = None,
 	payload = _coerce_payload(payload)
 	si = frappe.get_doc("Sales Invoice", sales_invoice)
 	_editable_or_throw(si)
-	_settle_card_charges(si.name)
+	_settle_card_charges(si)
 
 	paid_total = flt(si.grand_total) - flt(si.outstanding_amount)
 	pes = _receive_payment_entries(si.name)

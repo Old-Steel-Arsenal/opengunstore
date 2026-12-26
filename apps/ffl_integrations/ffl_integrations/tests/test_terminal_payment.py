@@ -468,6 +468,35 @@ class TerminalPaymentTest(BuildOrderMixin, FrappeTestCase):
 				self._change(how, si)
 				self.assertEqual(frappe.db.get_value("Sales Invoice", si, "docstatus"), 2)
 
+	def test_an_order_is_locked_before_its_charges_when_it_is_changed(self, cc, _p, _r):
+		"""Every charge path locks the invoice first: a cancel that locked the charges first deadlocked with it.
+		The lock is its transaction's first read, or the charge it waited for would not be seen."""
+		client = cc.from_settings.return_value
+		events, get_value, sql = [], frappe.db.get_value, frappe.db.sql
+
+		def value(*args, **kwargs):
+			events.append("invoice" if kwargs.get("for_update") else "read")
+			return get_value(*args, **kwargs)
+
+		def query(*args, **kwargs):
+			events.append("charges")
+			return sql(*args, **kwargs)
+		for how in ("cancel", "edit"):
+			with self.subTest(how=how):
+				si, _ = self._unpaid_order()
+				self._start(client, si)
+				client.poll_payment_instruction.return_value = {"status": "IN_PROGRESS"}
+				events.clear()
+				with patch.object(api, "_safe_commit", side_effect=lambda: events.append("commit")), \
+						answer_only("frappe.db.get_value", doctype_is("Sales Invoice"), side_effect=value), \
+						answer_only("frappe.db.sql", lambda q, *a, **k: "tabCard Terminal Payment" in str(q)
+							and "for update" in str(q).lower(), side_effect=query), \
+						self.assertRaisesRegex(frappe.ValidationError, "still running"):
+					self._change(how, si)
+				first = events.index("invoice")
+				self.assertEqual(events[first - 1], "commit")
+				self.assertLess(first, events.index("charges"))
+
 	def test_an_approval_found_while_changing_the_order_is_recorded_first(self, cc, _p, _r):
 		client = cc.from_settings.return_value
 		for how in ("cancel", "edit", "desk"):
