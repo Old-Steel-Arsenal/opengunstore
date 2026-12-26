@@ -408,6 +408,13 @@ def money(value, what: str, *, allow_zero: bool = False) -> float:
 	return amount
 
 
+def _refuse_busy() -> None:
+	"""The refusal for a drawer row somebody else holds or has just changed. frappe.db.sql raises QueryTimeoutError for
+	MariaDB's lock-wait timeout (1205), and QueryDeadlockError for a deadlock (1213) or a row changed after this
+	request's snapshot (1020); is_timedout() only recognises the raw driver error."""
+	frappe.throw(_("The cash drawer is busy (a count or another cash entry is being saved). Try again in a moment."))
+
+
 def lock_drawer(company: str, wait: int | None = None) -> None:
 	"""The cash drawer's lock: one close or cash entry at a time per company (a locking read on the Company row; the
 	rest wait). ``wait`` bounds the wait in seconds (MariaDB ``FOR UPDATE WAIT n``) and turns a drawer that stays busy
@@ -423,9 +430,7 @@ def lock_drawer(company: str, wait: int | None = None) -> None:
 	try:
 		frappe.db.sql(f"SELECT name FROM `tabCompany` WHERE name = %s FOR UPDATE WAIT {cint(wait)}", (company,))
 	except (frappe.QueryTimeoutError, frappe.QueryDeadlockError):
-		# frappe.db.sql wraps MariaDB's lock-wait timeout (1205) and deadlock (1213) in these; is_timedout() only
-		# recognises the raw driver error, never the wrapped one.
-		frappe.throw(_("The cash drawer is busy (a count or another cash entry is being saved). Try again in a moment."))
+		_refuse_busy()
 
 
 def _post_je(company: str, lines: list[tuple], remark: str, posting_date: str | None = None,
@@ -1210,14 +1215,27 @@ def void_entry(name: str) -> dict:
 
 
 def relied_on(count, creation) -> bool:
-	"""Whether that count (a Cash Drawer Close) relied on something made at ``creation``: it was made before the count.
-	The one rule behind every "refused once a count was taken after it"."""
-	return bool(count and count.closed_at and get_datetime(creation) <= get_datetime(count.closed_at))
+	"""Whether that count (a Cash Drawer Close) relied on something made at ``creation``: it was made before the drawer
+	was counted (one made while the day was still closing is not in the count). The one rule behind every "refused once a
+	count was taken after it"."""
+	taken_at = count and (count.counted_at or count.closed_at)
+	return bool(taken_at and get_datetime(creation) <= get_datetime(taken_at))
 
 
 def counted_since(company: str, creation) -> bool:
-	"""Whether a drawer count was taken after ``creation`` (the latest count, ``relied_on``)."""
-	return relied_on(next(iter(active_closes(company, is_counted=1)), None), creation)
+	"""Whether a drawer count was taken after ``creation`` (the latest count, ``relied_on``), or is closing the day now.
+
+	Today's row is read with a lock: a count that finished while this request waited is not in its snapshot."""
+	try:
+		today = frappe.db.get_value("Cash Drawer Close", {"active_key": f"{company}|{nowdate()}"},
+			["status", "is_counted", "counted_at", "closed_at", "modified"], as_dict=True, for_update=True)
+	except (frappe.QueryTimeoutError, frappe.QueryDeadlockError):
+		_refuse_busy()
+	counts = active_closes(company, is_counted=1)[:1]
+	if today and (today.is_counted if today.status == "Closed" else
+			get_datetime(today.modified) > add_to_date(now_datetime(), minutes=-_CLAIM_MINUTES)):
+		counts.append(today)
+	return any(relied_on(c, creation) for c in counts)
 
 
 # --------------------------------------------------------------------------- #

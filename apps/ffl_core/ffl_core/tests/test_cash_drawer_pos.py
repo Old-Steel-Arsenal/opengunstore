@@ -632,6 +632,48 @@ class ShiftCases:
 		self.assertEqual(r["close"], other.name)
 		self.assertEqual(frappe.db.get_value("Cash Drawer Close", other.name, ["status", "is_counted"]), ("Closed", 1))
 
+	def test_an_entry_the_running_count_relied_on_cannot_be_undone(self):
+		"""Merging the shift releases the drawer before the count is written: undoing what the count saw waits for it."""
+		self._first_count(books=1000, counted=1000)
+		self._next_day()
+		self._open_shift()
+		mistake = cd.record_deposit(self.company, 200)  # never left the drawer
+		in_desk = frappe.get_doc("Journal Entry", mistake.journal_entry)
+		in_desk.flags.ignore_permissions = True
+		merge, made = cd.close_open_shifts, []
+
+		def another_register(*args, **kwargs):
+			out = merge(*args, **kwargs)
+			made.append(cd.record_deposit(self.company, 50))
+			for undo in (lambda: api.undo_entry(mistake.entry), in_desk.cancel):
+				with self.assertRaises(frappe.ValidationError) as ctx:
+					undo()
+				self.assertIn("a count was taken after", str(ctx.exception).lower())
+			return out
+
+		frappe.set_user(self.manager)
+		with patch.object(cd, "close_open_shifts", another_register):
+			r = api.close_day(self.company, 1000, reason="a deposit typed by mistake")
+		frappe.set_user("Administrator")
+		self.assertEqual((r["variance"], self._gl_cash()), (200, 950))
+		cd.void_entry(made[0].entry)  # made while the day was closing: not in the count
+		self.assertEqual(self._gl_cash(), 1000)
+		with self.assertRaises(frappe.ValidationError):
+			cd.void_entry(mistake.entry)
+
+	def test_a_count_that_never_finished_does_not_hold_an_entry_for_long(self):
+		self._first_count(books=1000, counted=1000)
+		self._next_day()
+		deposit = cd.record_deposit(self.company, 200)
+		claim = frappe.get_doc({"doctype": "Cash Drawer Close", "company": self.company, "business_date": nowdate(),
+			"status": "Closing", "counted_by": self.cashier, "counted_at": now_datetime()}).insert(ignore_permissions=True)
+		with self.assertRaises(frappe.ValidationError):
+			cd.void_entry(deposit.entry)
+		frappe.db.set_value("Cash Drawer Close", claim.name, "modified",
+			add_to_date(now_datetime(), minutes=-cd._CLAIM_MINUTES - 1), update_modified=False)
+		cd.void_entry(deposit.entry)
+		self.assertEqual(self._gl_cash(), 1000)
+
 	def test_a_failure_after_the_merge_leaves_no_closing_claiming_a_count(self):
 		opening = self._setup_for_a_close_attempt()
 		self._sale(100)  # expected 220, count 200: a variance entry has to be booked after the merge
