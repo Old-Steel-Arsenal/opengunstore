@@ -1254,6 +1254,7 @@ def settle_before_change(sales_invoice: str) -> None:
             recorded = _settle_terminal_payment(gateway(row.processor), res, row).get("ok") or recorded
     owed = flt(frappe.db.get_value("Sales Invoice", sales_invoice, "outstanding_amount")) > 0.01
     if recorded or (owed and _record_unbooked_charge(sales_invoice)):
+        _safe_commit()    # a charge only linked to its entry or closed as a twin would roll back with the refusal
         frappe.throw(_("A card payment on {0} was just recorded. Reload the page and try again.").format(
             sales_invoice), title=_("Card payment recorded"))
     refuse_while_charging(sales_invoice)

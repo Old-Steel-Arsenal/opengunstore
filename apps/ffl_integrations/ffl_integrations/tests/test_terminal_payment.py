@@ -480,6 +480,21 @@ class TerminalPaymentTest(BuildOrderMixin, FrappeTestCase):
 				self.assertEqual(frappe.db.get_value("Sales Invoice", si, ["docstatus", "outstanding_amount"]), (1, 0))
 				self.assertTrue(self._records(si)[0].payment_entry)
 
+	def test_a_charge_linked_to_its_entry_stays_linked_when_the_change_is_refused(self, cc, _p, _r):
+		"""The refusal rolls the request back: what was linked has to be committed before it, or every retry
+		is refused the same way."""
+		client = cc.from_settings.return_value
+		si, outstanding, ref = self._unbooked_charge(client, amount=40)
+		by_hand = manual_order.record_payment(si, api.MODE_OF_PAYMENT_NAME, amount=40,
+			transaction_number=ref)["payment_entry"]
+		committed = []
+		with patch.object(api, "_safe_commit", side_effect=lambda: committed.append(self._records(si)[0].payment_entry)), \
+				self.assertRaisesRegex(frappe.ValidationError, "just recorded"):
+			self._change("cancel", si)
+		self.assertEqual(committed[-1:], [by_hand])
+		out = manual_order.cancel_order(si, "changed their mind", refund_mode="Cash")
+		self.assertAlmostEqual(out["refunded_amount"], 40, places=2)
+
 	def test_a_declined_charge_does_not_hold_the_order(self, cc, _p, _r):
 		client = cc.from_settings.return_value
 		si, _ = self._unpaid_order()
