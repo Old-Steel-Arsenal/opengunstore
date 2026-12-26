@@ -2392,6 +2392,17 @@ def _carry_arrived_goods(old_invoice: str, new_invoice: str, arrived: dict,
 			old_invoice, new_invoice))
 
 
+def _retire_reordered_lines(old_invoice: str, locks: dict) -> None:
+	"""A line the house killed is settled by the edit (ordered again, served another way or dropped),
+	unless that house and item were carried over as they were (*locks*). Left open it would block the
+	new order's shipping and free the units ordered again for other buyers."""
+	for key, lines in _to_store_line_rows(old_invoice).items():
+		for line in lines:
+			if key not in locks and line.line_status == "Killed" and line.uncovered:
+				frappe.db.set_value("Distributor Order Line", line.name, "substituted_qty",
+					int(line.substituted_qty or 0) + line.uncovered)
+
+
 def _hold_days_limit(distributor: str) -> int:
 	"""Days a house may hold an order before the queue flags it (that house's
 	Settings → hold_escalate_days; 3 when the house has no Settings)."""
@@ -3682,6 +3693,7 @@ def update_order(sales_invoice: str, payload, refund_mode: str | None = None,
 
 		carry_due(si.name, new_si.name)
 
+	_retire_reordered_lines(si.name, locks)
 	# 3) The purchases follow the order: every distributor order that survived the
 	# cancel now belongs to the rebuilt invoice (the same re-point an amend does).
 	# Unconditional — the cancel above let EVERY live order through, so anything
