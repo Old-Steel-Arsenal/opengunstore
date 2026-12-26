@@ -27,7 +27,7 @@ from frappe import _
 from frappe.utils import cint, flt, fmt_money, get_datetime, getdate, now_datetime, nowdate
 
 from ffl_core.api.manual_order import _ROLES, _has_ship_role  # canonical "may ship firearms" roles
-from ffl_core.api.manual_order import overdue_limit_days, stamp_stage
+from ffl_core.api.manual_order import overdue_limit_days, stamp_stage, trouble_legs
 from ffl_core.compliance.ffl_number import is_cr_license
 from ffl_core.compliance.dealer_transfer import book_disposition
 # Aliased: tests patch fulfillment._serial_company.
@@ -641,6 +641,9 @@ def list_pending_web_orders() -> list[dict]:
 			"awaiting_preorder": preorder_waiting,
 			"failed_distributor_orders": failed,
 			"distributor_orders": do_map.get(o.name, []),
+			# A settled order to the store that sent less than the buyer paid for: needs a person.
+			"legs": {"trouble": trouble_legs([frappe._dict(d) for d in do_map.get(o.name, [])
+				if d["order_type"] == "Procure To Store" and d["status"] == "Complete"])},
 		})
 		# Section / reason / age: the one rulebook in ffl_core.
 		stamp_stage(out[-1], o.creation, limit_days, today)

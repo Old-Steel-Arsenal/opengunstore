@@ -603,6 +603,35 @@ class _ShelfOrder(_Web):
 		return next(r for r in list_pending_web_orders() if r["woo_online_order"] == order)
 
 
+class ShippedToTheStoreShort(_ShelfOrder):
+	"""A line a distributor ships to the store arrives with less than the buyer paid for."""
+
+	def _order(self, **line) -> str:
+		from ffl_integrations.tests.test_distributor_integration import (
+			_ensure_distributor, _ensure_supplier, _ensure_supplier_group)
+
+		_ensure_supplier_group("Distributor")
+		_ensure_supplier("DC-TEST-SUPPLIER")
+		_ensure_distributor("DC-TEST-SUPPLIER")
+		order = self._send(self._body([(self.acc, 5, 100, 0)]))
+		frappe.db.set_value("Woo Online Order Line", {"parent": order}, "lane", "to_store")
+		do = frappe.get_doc({"doctype": "Distributor Order", "distributor": "TEST-DC", "account": "dealer",
+			"order_type": "Procure To Store", "source_doctype": "Woo Online Order", "source_name": order,
+			"lines": [{"sku": "SKU-1", "item_code": self.acc, "wish_qty": 5, **line}]}).insert(ignore_permissions=True)
+		frappe.db.set_value("Distributor Order", do.name, {"status": "Complete", "receive_status": "Received"})
+		return order
+
+	def test_the_card_says_what_is_missing(self):
+		for status, invoiced, words in (("Shipped", 3, "short-shipped"), ("Killed", 3, "killed")):
+			with self.subTest(status=status):
+				card = self._card(self._order(ack_qty=3, invoiced_qty=invoiced, received_qty=3, line_status=status))
+				self.assertEqual((card["stage"], card["blocked_reason"]), ("blocked", f"TEST-DC {words} SKU-1"))
+
+	def test_a_line_that_came_whole_is_ready_to_ship(self):
+		card = self._card(self._order(ack_qty=5, invoiced_qty=5, received_qty=5, line_status="Shipped"))
+		self.assertEqual((card["stage"], card["blocked_reason"], card["arrived"]), ("ready_ship", "", True))
+
+
 class OneGunPerUnit(_ShelfOrder):
 	"""``firearm_serials`` is one slot per unit, blanks included: a gun is written to its own unit, and
 	never to two units of one order."""
