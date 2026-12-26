@@ -192,8 +192,11 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 			const open = this.$dropdown.is(':visible') && this.results.length;
 			if (e.key === 'Enter') {
 				e.preventDefault();
-				if (open && this.active >= 0) this._pick(this.results[this.active]);
-				else if (open && this.results.length === 1) this._pick(this.results[0]);
+				// A scan types its code and Enter before the list catches up: only a list that answers
+				// what the box says now is picked from.
+				const current = open && this._shownFor === this._q();
+				if (current && this.active >= 0) this._pick(this.results[this.active]);
+				else if (current && this.results.length === 1) this._pick(this.results[0]);
 				else this._scan();
 				return;
 			}
@@ -313,6 +316,7 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 		const serialRow = (this._serialHit && this._serialHit.q === this.lastQuery)
 			? [this._serialHit.row] : [];
 		this.results = [...serialRow, ...(this._lastLocal || []), ...(this._lastRsr || [])];
+		this._shownFor = this.lastQuery;
 		this.active = this.results.length ? 0 : -1;
 		this._render(this.results);
 	}

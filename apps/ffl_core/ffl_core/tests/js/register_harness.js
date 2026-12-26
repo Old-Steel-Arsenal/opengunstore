@@ -92,7 +92,7 @@ function makeDesk(opts = {}) {
 		enable_primary_action() { this.primaryOff = false; }
 	}
 	const sandbox = {
-		flt, cint: (v) => parseInt(v, 10) || 0, console, setTimeout: (fn, ms) => setTimeout(fn, Math.min(ms || 0, 5)),
+		flt, cint: (v) => parseInt(v, 10) || 0, console, clearTimeout, setTimeout: (fn, ms) => setTimeout(fn, Math.min(ms || 0, 5)),
 		__: (s, args) => (args ? s.replace(/\{(\d+)\}/g, (_m, i) => args[+i]) : s),
 		format_currency: (v) => `$${Number(v).toFixed(2)}`,
 		document: { readyState: opts.document || 'complete', addEventListener() {} },
@@ -132,10 +132,10 @@ function makeDesk(opts = {}) {
 	return { sandbox, seen, said: () => seen.msgprints.map((m) => `${m.title || ''}: ${m.message || m}`).join('\n') };
 }
 
-function runBlock(marker, sandbox) {
+function runBlock(marker, sandbox, end = '\n})();') {
 	const start = BUNDLE.indexOf(marker);
 	assert.ok(start > 0, `${marker} not found in the bundle`);
-	vm.runInNewContext(BUNDLE.slice(start, BUNDLE.indexOf('\n})();', start) + '\n})();'.length), sandbox);
+	vm.runInNewContext(BUNDLE.slice(start, BUNDLE.indexOf(end, start) + end.length), sandbox);
 }
 
 // The register with one sale open on the payment screen: Complete Order runs setupCardPosHook's wrapper.
