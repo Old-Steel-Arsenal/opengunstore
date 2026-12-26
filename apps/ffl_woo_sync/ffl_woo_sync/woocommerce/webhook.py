@@ -450,7 +450,8 @@ def _extract_line_serials(line_items: list) -> dict[str, list[str]]:
 
 	The meta value arrives either as a list (WC REST), a JSON-encoded string
 	(some webhook payloads), or a bare string (single serial). Lines without the
-	key — or whose serials are all blank — are omitted.
+	key — or whose serials are all blank — are omitted. The list is one slot per
+	unit, so a blank slot before a named one stays in place.
 	"""
 	out: dict[str, list[str]] = {}
 	for line in line_items or []:
@@ -477,7 +478,9 @@ def _extract_line_serials(line_items: list) -> dict[str, list[str]]:
 				raw = [text] if text else []
 		if not isinstance(raw, (list, tuple)):
 			raw = [raw]
-		serials = [str(s).strip() for s in raw if str(s).strip()]
+		serials = ["" if s is None else str(s).strip() for s in raw]
+		while serials and not serials[-1]:
+			serials.pop()
 		if serials:
 			out[line_id] = serials
 	return out
@@ -1185,6 +1188,11 @@ def _several_guns_reason(typed: str, names: list[str]) -> str:
 		"Pick the gun on the order in the POS.")
 
 
+def _on_another_unit_reason(serial_no: str) -> str:
+	return (f"Serial {serial_no!r} is already on another unit of this order. "
+		"Enter the serial of the gun that fills this unit.")
+
+
 def _serial_unavailable_reason(serial_no: str, item_code: str) -> str:
 	"""Return '' when ``serial_no`` is an Active, item-matching Serial No that is
 	free to reserve, else a human-readable reason. Thin wrapper over
@@ -1439,6 +1447,7 @@ def _process_lines(order_doc, line_items: list) -> list[str]:
 	"""
 	to_reserve: list[str] = []
 	line_serials = _extract_line_serials(line_items)
+	typed = {s for slots in line_serials.values() for s in slots if s}
 	has_dropship = False
 	skipped_line_ids: list[str] = []
 	# Units this order has already spent, per Item — claimed OR named. The order is
@@ -1574,8 +1583,12 @@ def _process_lines(order_doc, line_items: list) -> list[str]:
 				if field_serial != serial_from_sku:
 					match, several = match_typed_serial(field_serial, item_code)
 					field_serial = match or field_serial
-				reason, blocked_by = (_several_guns_reason(field_serial, several), "") if several \
-					else _serial_availability(field_serial, item_code)
+				if field_serial in to_reserve:
+					reason, blocked_by = _on_another_unit_reason(field_serial), ""
+				elif several:
+					reason, blocked_by = _several_guns_reason(field_serial, several), ""
+				else:
+					reason, blocked_by = _serial_availability(field_serial, item_code)
 				# Staff typed this serial before the webhook landed, so it is the
 				# same physical fact the order.updated path honours: if the ONLY
 				# thing in the way is another order's PLACEHOLDER, move it —
@@ -1682,7 +1695,7 @@ def _process_lines(order_doc, line_items: list) -> list[str]:
 					# it also puts this unit back on the ordinary reserved-serial path,
 					# which carries its own lock, its own stock push and its own
 					# release on cancel.
-					placeholder = _pick_oldest_unreserved_serial(item_code)
+					placeholder = _pick_oldest_unreserved_serial(item_code, exclude=typed.union(to_reserve))
 					if placeholder:
 						row["stock_hold_serial"] = placeholder
 						to_reserve.append(placeholder)
@@ -1711,7 +1724,7 @@ def _process_lines(order_doc, line_items: list) -> list[str]:
 			else:
 				# Per-serial listing reaching here means a per-gun SKU carried
 				# qty>1 (a WC data error the comment above calls out). Unchanged.
-				placeholder = _pick_oldest_unreserved_serial(item_code)
+				placeholder = _pick_oldest_unreserved_serial(item_code, exclude=typed.union(to_reserve))
 				if placeholder:
 					row["stock_hold_serial"] = placeholder
 					to_reserve.append(placeholder)
@@ -2365,6 +2378,7 @@ def _apply_serials_from_woo(order, line_items: list | None = None, *,
 			)
 			return False
 	changed = False
+	reads = []
 	for row in rows:
 		provided = line_serials.get(str(row.woo_line_id)) or []
 		idx = int(row.unit_index or 0)
@@ -2374,13 +2388,29 @@ def _apply_serials_from_woo(order, line_items: list | None = None, *,
 		# news, and must not undo a gun picked (or a unit unassigned) on the POS
 		# since (unit_assign). Only a refused one is offered again — the retry.
 		refused = bool((row.reservation_error or "").strip())
-		if value and (value != seen or refused) \
-				and _apply_dealer_serial(order, row, value):
+		reads.append((row, value, seen, bool(value) and (value != seen or refused)))
+	for at, (row, value, seen, apply) in enumerate(reads):
+		# The units already done in this pass, and those it leaves alone, keep their
+		# guns. A unit still to be read may be giving its gun up: two units can swap.
+		kept = [other for i, (other, _v, _s, later) in enumerate(reads) if i < at or (i > at and not later)]
+		if apply and _names_a_gun_on(kept, value) and not _names_a_gun_on([row], value):
+			reason = _on_another_unit_reason(value)
+			if _reject_serial_row(order, row, reason, title=f"Woo webhook: serial {value!r} is on two units"):
+				changed = True
+		elif apply and _apply_dealer_serial(order, row, value):
 			changed = True
 		if value != seen:
 			row.woo_serial_seen = value
 			changed = True
 	return changed
+
+
+def _names_a_gun_on(rows, typed: str) -> bool:
+	"""True when *typed* (a Serial No name or a bound-book serial) is the gun already
+	confirmed on one of *rows*."""
+	guns = {(row.get("confirmed_serial") or "").strip() for row in rows} - {""}
+	return bool(guns) and any(same_serial(typed, name) or same_serial(typed, ledger)
+		for name, ledger in ledger_serials(guns).items())
 
 
 def _recapture_ffl_if_empty(order, body: dict) -> bool:

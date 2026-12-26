@@ -12,7 +12,11 @@ from unittest.mock import MagicMock, patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
+from frappe.utils import add_days, nowdate
+
 from ffl_core.tests.narrow_stubs import answer_only, doctype_is
+from ffl_core.tests.test_preorder_handover import _gun_in, _serial
+from ffl_woo_sync.tests.test_preorder_web import _Web
 
 
 def _srow(item_code="GLOCK-19", confirmed_serial="", woo_line_id="7", unit_index=0):
@@ -546,3 +550,122 @@ class TestDisposeWebOrder(FrappeTestCase):
 			 answer_only("frappe.get_doc", doctype_is("FFL Disposition", "Woo Online Order"), return_value=order):
 			with self.assertRaises(frappe.ValidationError):
 				dispose_web_order("WOO-ORD-00001")
+
+
+_DEALER = "1-99-888-01-2D-09999"
+
+
+class _ShelfOrder(_Web):
+	"""Paid orders for guns and goods on our own shelf: the real webhook handler, the real Dispose, the
+	real invoice. Only WooCommerce's HTTP side and the queue are doubles."""
+
+	def setUp(self):
+		super().setUp()
+		if not frappe.db.exists("ATF FFL Record", _DEALER):
+			frappe.get_doc({"doctype": "ATF FFL Record", "ffl_number": _DEALER,
+				"licensee_name": "Test Web Dispose Dealer LLC", "street": "1 Test Way", "city": "Austin",
+				"state": "TX", "zip": "78701", "expiry_date": add_days(nowdate(), 365)}
+				).insert(ignore_permissions=True)
+
+	def _guns(self, n: int, item: str | None = None) -> list[str]:
+		guns = [_serial() for _ in range(n)]
+		with patch("frappe.enqueue"):
+			for gun in guns:
+				_gun_in(item or self.web_gun, gun)
+		return guns
+
+	@staticmethod
+	def _typed(body: dict, serials: list[str], line: int = 0) -> dict:
+		"""The body with *serials* saved on the line, one slot per unit, as the storefront plugin does."""
+		body["line_items"][line]["meta_data"] = [{"key": "firearm_serials", "value": serials}]
+		return body
+
+	def _named(self, order: str) -> list[str]:
+		return [(r.confirmed_serial or "") for r in self._row(order).serials]
+
+	def _dispose(self, order: str, **kwargs) -> dict:
+		from ffl_woo_sync.woocommerce.fulfillment import dispose_web_order
+
+		frappe.db.set_value("Woo Online Order", order, "atf_ffl_record", _DEALER)
+		with patch("frappe.enqueue"):
+			return dispose_web_order(order, **kwargs)
+
+	def _dispositions(self, order: str) -> list[str]:
+		return sorted(frappe.get_all("FFL Disposition", filters={"woo_online_order": order, "docstatus": 1},
+			pluck="serial"))
+
+	def _card(self, order: str) -> dict:
+		from ffl_woo_sync.woocommerce.fulfillment import list_pending_web_orders
+
+		return next(r for r in list_pending_web_orders() if r["woo_online_order"] == order)
+
+
+class OneGunPerUnit(_ShelfOrder):
+	"""``firearm_serials`` is one slot per unit, blanks included: a gun is written to its own unit, and
+	never to two units of one order."""
+
+	def test_a_gun_typed_for_the_second_unit_stays_off_the_first(self):
+		one, two = self._guns(2)
+		body = self._body([(self.web_gun, 2, 2000, 0)])
+		order = self._send(body)
+		self._send(self._typed(body, ["", two]))
+		self.assertEqual(self._named(order), ["", two])
+		with self.assertRaisesRegex(frappe.ValidationError, "awaiting a serial"):
+			self._dispose(order)
+		self._send(self._typed(body, [one, two]))
+		self.assertEqual(self._dispose(order)["disposed_count"], 2)
+		self.assertEqual(self._dispositions(order), sorted([one, two]))
+
+	def test_a_unit_cleared_on_woocommerce_does_not_take_its_neighbour_s_gun(self):
+		one, two = self._guns(2)
+		body = self._body([(self.web_gun, 2, 2000, 0)])
+		order = self._send(self._typed(body, [one, two]))
+		self._send(self._typed(body, ["", two]))
+		self.assertEqual(self._named(order), [one, two])
+
+	def test_two_units_can_swap_their_guns(self):
+		one, two = self._guns(2)
+		body = self._body([(self.web_gun, 2, 2000, 0)])
+		order = self._send(self._typed(body, [one, two]))
+		self._send(self._typed(body, [two, one]))
+		self.assertEqual(self._named(order), [two, one])
+		for gun in (one, two):
+			self.assertEqual(frappe.db.get_value("Serial No", gun, "woo_order"), order)
+
+	def test_one_serial_typed_for_two_units_fills_only_the_first(self):
+		for first_seen in (True, False):
+			with self.subTest(order_already_on_file=not first_seen):
+				one, _two = self._guns(2)
+				body = self._body([(self.web_gun, 2, 2000, 0)])
+				if not first_seen:
+					self._send(body)
+				order = self._send(self._typed(body, [one, one]))
+				self.assertEqual(self._named(order), [one, ""])
+				self.assertIn("another unit", self._row(order).serials[1].reservation_error)
+
+	def test_a_gun_picked_on_the_pos_is_not_typed_onto_another_unit(self):
+		from ffl_woo_sync.woocommerce.unit_assign import assign_web_unit_serial
+
+		one, _two = self._guns(2)
+		body = self._body([(self.web_gun, 2, 2000, 0)])
+		order = self._send(body)
+		with patch("frappe.enqueue"):
+			assign_web_unit_serial(order, "100:0", one)
+		self._send(self._typed(body, ["", one]))
+		self.assertEqual(self._named(order), [one, ""])
+
+	def test_the_last_gun_goes_to_the_unit_it_was_typed_for(self):
+		(only,) = self._guns(1)
+		order = self._send(self._typed(self._body([(self.web_gun, 2, 2000, 0)]), ["", only]))
+		first, second = self._row(order).serials
+		self.assertEqual((first.confirmed_serial or "", first.stock_hold_serial or "", second.confirmed_serial),
+			("", "", only))
+
+	def test_an_order_that_names_one_gun_twice_is_not_disposed(self):
+		one, _two = self._guns(2)
+		order = self._send(self._typed(self._body([(self.web_gun, 2, 2000, 0)]), [one, ""]))
+		frappe.db.set_value("Woo Online Order Serial", {"parent": order, "unit_index": 1}, "confirmed_serial", one)
+		with self.assertRaisesRegex(frappe.ValidationError, f"{one} is on two units"):
+			self._dispose(order)
+		self.assertEqual(self._dispositions(order), [])
+		self.assertEqual(self._row(order).order_status, "Pending Fulfillment")

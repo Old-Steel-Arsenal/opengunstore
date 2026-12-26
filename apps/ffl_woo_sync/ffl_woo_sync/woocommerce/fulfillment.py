@@ -783,6 +783,13 @@ def dispose_web_order(woo_online_order: str, cr_details=None, locations=None) ->
 			"disposition, but its serial is still what takes the rifle out of stock "
 			"and off the storefront — enter it on the WooCommerce order first."
 		).format(woo_online_order), title=_("Awaiting Serial"))
+	# One gun fills one unit. Checked over every local unit, antiques included.
+	named = [sr.confirmed_serial.strip() for sr in local_rows]
+	twice = sorted({s for s in named if named.count(s) > 1})
+	if twice:
+		frappe.throw(_(
+			"{0} is on two units of {1}. Put the right gun on each unit, then dispose."
+		).format(", ".join(twice), woo_online_order), title=_("Same Gun Twice"))
 	firearm_serials = [(sr.item_code, sr.confirmed_serial.strip()) for sr in serial_rows]
 
 	# Where the loose-stock lines came from -- checked now, before anything is booked, so

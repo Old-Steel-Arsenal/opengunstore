@@ -477,7 +477,7 @@ class TestLastUnitIsStillNamed(FrappeTestCase):
 		self.assertEqual(order.serials[0]["stock_hold_serial"], "SN-LAST")
 		self.assertEqual(order.serials[0]["reservation_error"], "")
 		self.assertEqual(to_reserve, ["SN-LAST"])
-		pick.assert_called_once_with(UNIFORM)
+		pick.assert_called_once_with(UNIFORM, exclude=set())
 
 	def test_two_free_units_are_still_left_unnamed(self):
 		order, to_reserve, pick = self._run(stock=2)
