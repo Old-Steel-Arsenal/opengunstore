@@ -682,7 +682,10 @@ doc_events = {
 	# A line saved by itself, never with its sale: the price gate could not judge it (price_approval.py).
 	"POS Invoice Item": {"validate": "ffl_core.price_approval.refuse_lone_line"},
 	"Sales Invoice Item": {"validate": "ffl_core.price_approval.refuse_lone_line"},
-	"Sales Order Item": {"validate": "ffl_core.price_approval.refuse_lone_line"},
+	"Sales Order Item": {
+		"validate": ["ffl_core.price_approval.refuse_lone_line", "ffl_core.price_approval.judge_updated_line"],
+		"before_update_after_submit": "ffl_core.price_approval.judge_updated_line",
+	},
 	"POS Closing Entry": {
 		# Every closing carries a Cash row built from the cash ledger (cash drawer).
 		"before_insert": "ffl_core.cash_drawer.stamp_closing_entry",

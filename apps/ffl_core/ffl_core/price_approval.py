@@ -27,7 +27,9 @@ when they have none) with a reason — ``staff_switch``'s PIN and its lockouts.
   endpoint opts in (:func:`attach`: Create Order and its edit, whose line prices a clerk
   types). Every other save — a builder's ticket, a sync, a hook saving another document — is
   our code's own pricing and is not asked, with or without :func:`mark_system_priced`.
-  One line saved by itself has no sale to judge it on: refused (:func:`refuse_lone_line`).
+  One line saved by itself has no sale to judge it on: refused (:func:`refuse_lone_line`);
+  ERPNext's Update Items on a submitted order saves such lines, and only a manager lowers one there
+  (:func:`judge_updated_line`).
   Approved by: an approval token, the approval our endpoint took (``doc.flags``), or the
   signed-in manager. **Returns** (owner decision 2026-10-28): a return a person sends that gives
   more back than it did as saved asks the same way — the dialog lists the returned lines and the
@@ -84,6 +86,7 @@ _CLIENT_SAVES = frozenset((_BULK_EDIT + "submit_cancel_or_update_docs",
 	"frappe.client.insert_many", "frappe.client.set_value", "frappe.client.submit", "frappe.client.bulk_update"))
 _REST_DOCUMENTS = ("/api/resource/", "/api/v2/document/")
 _RPC = ("/api/method/", "/api/v2/method/")
+_UPDATE_ITEMS = "erpnext.controllers.accounts_controller.update_child_qty_rate"
 _COMMENT = "ffl_price_approval_comment"
 _EPS = 1e-9
 
@@ -176,12 +179,17 @@ def _client_save(doc) -> bool:
 		if path.startswith(prefix):
 			return (getattr(request, "method", "") or "").upper() in ("POST", "PUT", "PATCH") \
 				and unquote(path[len(prefix):].split("/")[0]) == doc.doctype
-	form = frappe.local.form_dict or {}
-	cmd = form.get("cmd") or next((path[len(p):] for p in _RPC if path.startswith(p)), "")
-	if cmd.strip("/") not in _CLIENT_SAVES:
+	if _called_method() not in _CLIENT_SAVES:
 		return False
-	sent = _sent_doctypes(form)
+	sent = _sent_doctypes(frappe.local.form_dict or {})
 	return not sent or doc.doctype in sent
+
+
+def _called_method() -> str:
+	"""The whitelisted method this request calls, or ""."""
+	path = getattr(getattr(frappe.local, "request", None), "path", "") or ""
+	cmd = (frappe.local.form_dict or {}).get("cmd")
+	return (cmd or next((path[len(p):] for p in _RPC if path.startswith(p)), "")).strip("/")
 
 
 def _sent_doctypes(form) -> set[str]:
@@ -505,10 +513,37 @@ def enforce_price_approval(doc, method: str | None = None) -> None:
 def refuse_lone_line(row, method: str | None = None) -> None:
 	"""POS Invoice Item / Sales Invoice Item / Sales Order Item validate, which runs only when a line
 	is saved by itself (REST, frappe.client.save): its price would be stored before its sale is judged.
-	ERPNext's own code saving a line (Update Items) and a manager pass."""
+	ERPNext's own code saving a line (Update Items: :func:`judge_updated_line`) and a manager pass."""
 	if enabled() and _client_save(row) and not is_approver():
 		frappe.throw(_("This line was not saved. Open {0} and change it there.").format(row.parent),
 			PriceApprovalRequired, title=_("Change the line on its sale"))
+
+
+def judge_updated_line(row, method: str | None = None) -> None:
+	"""Sales Order Item validate (a line added) and before_update_after_submit (one changed): a line ERPNext's
+	Update Items saves, judged on its order as stored. That dialog takes no approval, so only a manager lowers
+	a price there; the order keeps who did."""
+	if not enabled() or not getattr(frappe.local, "request", None) or _called_method() != _UPDATE_ITEMS:
+		return
+	before = frappe.get_doc(row.parenttype, row.parent)
+	if _exempt(before, before):
+		return
+	order = frappe.get_doc(row.parenttype, row.parent)
+	stored = next((r for r in order.items if r.name == row.name), None)
+	if stored:
+		stored.update(row.as_dict())
+	else:
+		order.append("items", row.as_dict())
+	found = {"lines": [l for l in reductions(order, before)["lines"] if l["row"] == row.name], "discount": None}
+	if not found["lines"]:
+		return
+	approval = own_approval(order)
+	if not approval:
+		frappe.throw(_describe(order, found, _("Only a manager can lower a price here: {0}. Ask a manager to make this "
+			"change.")), PriceApprovalRequired, title=_("Manager approval needed"))
+	frappe.db.set_value(order.doctype, order.name,
+		{BY: approval["approver"], REASON: approval["reason"], ON: now_datetime()}, update_modified=False)
+	order.add_comment("Comment", _comment_text(order, approval, found))
 
 
 def post_approval_comment(doc, method: str | None = None) -> None:

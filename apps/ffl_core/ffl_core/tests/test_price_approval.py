@@ -846,6 +846,51 @@ class OtherDoors(_On):
 		update_child_qty_rate(**form)
 		self.assertEqual(frappe.db.get_value(self.LINE, self.row, "qty"), 2)
 
+	def _update_items(self, *lines, path=None):
+		"""Update Items on the submitted order, its own line unless one says otherwise."""
+		from erpnext.controllers.accounts_controller import update_child_qty_rate
+
+		if not frappe.db.get_value("Sales Order", self.so.name, "docstatus"):
+			self.so.submit()
+		rows = [{"docname": self.row, "name": self.row, "item_code": ITEM, "qty": 1, "rate": PRICE, **line}
+			for line in lines]
+		form = {"parent_doctype": "Sales Order", "parent_doctype_name": self.so.name, "trans_items": json.dumps(rows)}
+		_request(self, "erpnext.controllers.accounts_controller.update_child_qty_rate", path=path, **form)
+		update_child_qty_rate(**form)
+
+	def test_update_items_does_not_lower_a_price_or_add_a_cheap_line(self):
+		cheap = _priced_item("_Test PA Second", 50)
+		method = "erpnext.controllers.accounts_controller.update_child_qty_rate"
+		for lines in ([{"rate": 10}], [{}, {"docname": None, "name": None, "item_code": cheap, "rate": 5}]):
+			for path in (None, f"/api/v2/method/{method}"):
+				with self.subTest(lines=lines, path=path), \
+						self.assertRaisesRegex(pa.PriceApprovalRequired, "Ask a manager to make this change"):
+					self._update_items(*lines, path=path)
+		self.assertEqual(self._rate(), PRICE)
+
+	def test_update_items_raises_a_price_and_adds_a_line_at_list(self):
+		self._update_items({"rate": 120}, {"docname": None, "name": None, "item_code": _priced_item("_Test PA Second", 50),
+			"rate": 50})
+		self.assertEqual(self._rate(), 120)
+		self.assertEqual(flt(frappe.db.get_value("Sales Order", self.so.name, "grand_total")), 170)
+		self.assertFalse(frappe.db.get_value("Sales Order", self.so.name, pa.BY))
+
+	def test_a_manager_lowers_one_there_and_the_order_says_who(self):
+		self.so.submit()
+		frappe.set_user(MANAGER)
+		self._update_items({"rate": 90})
+		self.assertEqual(self._rate(), 90)
+		self.assertEqual(frappe.db.get_value("Sales Order", self.so.name, pa.BY), MANAGER)
+		self.assertTrue(any("90.00" in c for c in _comments(self.so)))
+		frappe.set_user(CLERK)
+		self._update_items({"rate": 90, "qty": 3})   # keeping the approved price asks nothing
+		self.assertEqual(frappe.db.get_value(self.LINE, self.row, "qty"), 3)
+
+	def test_a_store_that_does_not_ask_leaves_update_items_alone(self):
+		self.set_single("FFL Settings", pa.SETTING, 0)
+		self._update_items({"rate": 10})
+		self.assertEqual(self._rate(), 10)
+
 
 # ------------------------------------------------------------------ builders, end to end
 
