@@ -115,9 +115,8 @@
 				d.fields_dict.secret.set_label(m === 'pin' ? __('PIN') : __('Password'));
 				var u = byUser[d.get_value('approver')];
 				d.fields_dict.switch.$wrapper.html(u && u.has_pin && !u.pin_off
-					? '<a href="#" class="small ffl-dh-switch">' + esc(usePassword ? __('Use PIN instead') : __('Use password instead')) + '</a>' : '');
-				d.fields_dict.switch.$wrapper.find('.ffl-dh-switch').on('click', function (e) {
-					e.preventDefault();
+					? '<button type="button" class="btn btn-default btn-xs mb-3 ffl-dh-switch">' + esc(usePassword ? __('Use PIN instead') : __('Use password instead')) + '</button>' : '');
+				d.fields_dict.switch.$wrapper.find('.ffl-dh-switch').on('click', function () {
 					usePassword = !usePassword;
 					d.set_value('secret', '');
 					mode();
