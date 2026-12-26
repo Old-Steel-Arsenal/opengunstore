@@ -14,9 +14,9 @@ An assistant works best with the same things a new coworker would need.
 
 ## When it wants to change something
 
-Before a sale, a payment, a stock or bound-book entry, a listing or a deletion, the assistant has to get your yes. Some assistants show a form headed "Confirm on <your POS address>" with the serial, the amount and the reason. Others ask in the chat.
+Before a sale, a payment, a stock or bound-book entry, a listing or a deletion, the assistant has to get your yes. Some assistants show a form headed `Confirm on <your POS address>` that names the step and the record. Others ask in the chat.
 
-1. Read the gun, the serial, the customer and the amount it names. With more than one store connected, check the address too.
+1. Read the gun, the serial, the customer and the amount. The form often gives only a record number, so have the assistant state the rest in the chat first. With more than one store connected, check the address too.
 2. If anything is wrong, decline and correct it: "No, the serial is BX4471, not BX4417."
 3. If it is right, send the form with **Confirm** ticked, or say yes in the chat. It then does the step and tells you the result.
 4. Check the result on screen the first few times.

@@ -39,7 +39,7 @@ Every completed Form 4473 gets a permanent record, with a private copy of the si
 | `Draft` | The order is still held. |
 | `Cancelled` | The order was cancelled after it completed. |
 | `Deleted` | The order is gone, such as a denied buyer's draft or a cleared abandoned order. |
-| `Redone` | A manager ran **Redo 4473** and a new form covers the order. |
+| `Redone` | A manager ran **Redo 4473** after this FastBound form. |
 | `No POS order` | FastBound reported a completed 4473 that matched no order here. |
 
 ## Open the signed PDF
@@ -76,8 +76,8 @@ The PDF comes from the POS's own copy when there is one. Otherwise the POS fetch
 
 | You see | Fix |
 |---|---|
-| **No 4473 PDF** | For a paper form, use the filed paper copy. Otherwise open the 4473 in FastBound. |
-| **FastBound unavailable**: "FastBound is not set up on this site…" | FastBound is off here. A manager checks [FastBound](../admin/fastbound.md). |
-| **FastBound unavailable**: "FastBound did not answer…" or "FastBound did not return the 4473 PDF…" | Try again, or open the 4473 in FastBound. |
-| **4473 not found** | FastBound has no such form in the store's account. Check in FastBound. |
+| No **View PDF** on the row | A paper 4473 or an override. Use the filed paper copy, or open the 4473 in FastBound. |
+| `FastBound is not set up on this site, …` | FastBound is off here. A manager checks [FastBound](../admin/fastbound.md). |
+| `FastBound did not answer. …` or `FastBound did not return the 4473 PDF. …` | Try again, or open the 4473 in FastBound. |
+| `FastBound could not find this 4473 in the store's account.` | Look the form up in FastBound. |
 | `F4473-<number> is a 4473 record, so it cannot be deleted.` | Nothing to fix. Records are kept for good. |

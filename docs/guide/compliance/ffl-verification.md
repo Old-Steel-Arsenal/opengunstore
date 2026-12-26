@@ -62,7 +62,7 @@ Use it when you know the dealer's name but not their number.
 
 Picking fills in the license number, type, licensee name, licensed premises address and expiry, and sets the status to `Pending`. Run **Verify FFL** next.
 
-When the store uses the Data Service for lookups, the search also asks the national listing and shows matches before you pick one. If the service cannot be reached, the local library answers alone.
+When the store is connected to the Data Service, the search also asks the national listing and shows matches before you pick one. If the service cannot be reached, the local library answers alone.
 
 ### Verify FFL
 

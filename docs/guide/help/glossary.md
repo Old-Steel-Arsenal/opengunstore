@@ -26,7 +26,7 @@ A record booked for an antique by mistake can be marked by a manager as not in t
 
 **Brady date.** The third business day after a background check was started. If NICS is still Delayed past that date, federal law permits the dealer to transfer at their own discretion.
 
-The **Pending 4473 Orders** report prints it as **Brady Day 3** and highlights a Delayed row once it has passed. See [Daily checks](../compliance/daily-checks.md).
+The **Pending 4473 Orders** report prints it as **Brady Day 3** and turns the date orange once it has passed on a Delayed order. See [Daily checks](../compliance/daily-checks.md).
 
 **C&R, Type 03.** A Curio and Relic collector's license. A Type 03 holder is a licensee, so a collectible firearm may ship straight to their licensed address with no dealer at the far end.
 
@@ -37,7 +37,7 @@ The license number's fourth group is `03`, as in `1-23-456-03-7C-89012`. The ATF
 **Cash drawer.** The page where the day's cash is counted and closed, and where every cash movement outside a sale is recorded. Terms on it:
 
 - **The drawer should hold** shows the cash the books say is there. The Dashboard calls it **Expected in drawer**.
-- **Close the day** is one count and one confirmation. A **count difference** above **Count difference that needs a reason** in Cash Drawer Settings ($20 by default) needs a reason.
+- **Close the day** is one count and one confirmation. A **count difference** as large as **Count difference that needs a reason** in Cash Drawer Settings ($20 by default), or larger, needs a reason.
 - **Deposit to bank** takes cash to the bank. **Add cash from bank** brings it back. A **Cash expense** pays for something out of the drawer.
 - **Undo** reverses an entry. Cash records are never deleted.
 

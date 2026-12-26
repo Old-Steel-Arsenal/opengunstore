@@ -8,13 +8,13 @@ Signing in lands you on the [Dashboard](../start/dashboard.md). Three blocks are
 
 | Block | What it shows |
 |---|---|
-| **Open 4473s** | Checks started, gun not yet handed over. Tabs **Ready**, **Delayed**, **In progress** and **All** (the only tab with Denied and Cancelled). |
+| **Open 4473s** | Held firearm orders, gun not yet handed over. Tabs **Ready**, **Delayed**, **In progress** and **All** (the only tab with Denied and Cancelled). |
 | **Transfers waiting on pickup** | Customers' transfer guns, oldest first. Orange after 21 days in the store. |
-| **A&D** | **Acquired today** and **Disposed today**. **Not logged** counts records FastBound does not have 15 minutes after they were made. |
+| **A&D** | **Acquired today** and **Disposed today**. **Not logged, will retry** and **Not logged, needs a person** count records FastBound does not have 15 minutes after they were made. |
 
 On **A&D**, click **Review N not logged**. A **Will retry** row is pushed again by the daily retry. A **Needs a person** row will not clear itself: follow [Failed pushes](../admin/fastbound.md#failed-pushes). With FastBound switched off, the block reads **FastBound off**.
 
-Check the bell too. It holds each NICS result and any record FastBound refused for good.
+Check the bell too. It holds each NICS Proceed, Delayed or Denied and any record FastBound refused for good.
 
 ## The routine
 
@@ -46,7 +46,7 @@ Every held order carrying a regulated firearm, oldest first. It is not in the si
 
 Work it in three passes. Use the **NICS Status** filter to take one outcome at a time; `N/A` finds orders where no check has started.
 
-1. **Denied.** The sale cannot go ahead. A manager refunds the card or returns the cash, then deletes the draft.
+1. **Denied.** The sale cannot go ahead. A manager [voids the card charge](../manager/card-refunds.md) or returns the cash, then deletes the draft.
 2. **Delayed with an orange Brady Day 3.** Federal law lets the dealer transfer at their discretion from today. Decide, and call the customer either way. The rules are on [Form 4473 and NICS](4473.md#delayed-checks-and-the-brady-date).
 3. **4473 still Pending.** Nobody finished the form. Call the customer, or chase whoever left it open.
 
@@ -95,7 +95,7 @@ The same forms appear in [Find a 4473](4473-records.md) with Source `Paper / ove
 
 1. **Does the reason make sense?** "FastBound down, form completed on the terminal" is a reason. A one-word reason is not.
 2. **Is the pattern normal?** One override in a month is an incident. Several a week from one person is a habit worth a conversation.
-3. **Did FastBound catch up?** An empty **FastBound ID** means FastBound still does not carry this disposition. In paper mode it stays empty. With FastBound running, an empty one means somebody needs to reconcile.
+3. **Does FastBound agree?** The POS never sends an asserted disposition to FastBound, so **FastBound ID** stays empty. For an override, look the gun up in FastBound and check it is disposed to the same buyer.
 
 !!! danger "This is the whole control"
     An asserted disposition satisfies the sale gate exactly like a real one. Reading this report back is what makes an override an audited exception. If nobody reads it, the override is a hole in the record.
@@ -138,7 +138,7 @@ The trade-in reminder follows the next-business-day rule in 27 CFR 478.125(e). I
 
 GunBroker sends its own daily audit emails, one per kind of problem. They are listed on [GunBroker orders](../orders/gunbroker-orders.md#daily-alerts).
 
-Some conditions raise an assigned to-do for Stock Manager, Sales Manager and System Manager instead, one per document. A serial mismatch between a 4473 and its order is also posted as a comment on the order.
+Some conditions raise a to-do instead, one per document. It goes to the **Alert Assignees** in FFL Settings, or to every Stock Manager, Sales Manager and System Manager when that is blank. A serial mismatch between a 4473 and its order is also posted as a comment on the order.
 
 !!! note
     Set **Alert Recipients** to a real, monitored address. Left blank, these alerts go to every System Manager, which is often nobody's inbox.

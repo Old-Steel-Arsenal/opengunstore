@@ -45,14 +45,14 @@ Who the gun came from. The fields shown depend on the source type.
 
 | Field | Shown for |
 |---|---|
-| **Source Name**, **Source Address** | Always. The name is required. |
-| **Source First Name**, **Source Middle Name**, **Source Last Name**, **Source Suffix** | Individual, Trade-in, Estate, Pawn. FastBound records a private seller's name in parts. |
+| **Source Name**, **Source Suffix**, **Source Address** | Always. The name is required. |
+| **Source First Name**, **Source Middle Name**, **Source Last Name** | Individual, Trade-in, Estate, Pawn. FastBound records a private seller's name in parts. |
 | **Source FFL Number** | FFL Dealer only, and required there. Format `1-XX-XXX-XX-XX-XXXXX`. |
 | **ID Type**, **ID Number**, **ID Document** | Individual, Trade-in, Estate, Pawn. The document is stored privately. |
 | **Seller (Customer)** | Individual, Trade-in, Estate, Pawn. Links to the customer record. |
 | **Transfer For (Customer)** | Always. Set when the gun is a customer transfer-in. Feeds Pending Transfer Pickups. |
 
-A dealer source with no license number is refused under **FFL Required**: "Source FFL number is required when source type is 'FFL Dealer'." A private source with no identification is refused under **ID Required**: "ID type and number are required for source type '<type>'."
+A dealer source with no license number is refused under **FFL Required**: "Source FFL number is required when source type is 'FFL Dealer'." A private source with no identification is refused under **ID Required**: `ID type and number are required for source type '<type>'.`
 
 ### Item and FastBound
 
@@ -114,9 +114,9 @@ Creating an override disposition needs Sales Manager or System Manager. With **P
 
 ### A carrier brings a shipment back
 
-On the submitted **FFL Disposition**, a manager can use **Return in Transit** when the carrier brought the firearm back before the receiving dealer took it into their inventory. For a WooCommerce or GunBroker order, the returned serial stays reserved for that order.
+On the submitted **FFL Disposition**, a manager can use **Return in Transit** when the carrier brought the firearm back before the receiving dealer took it into their inventory. The disposition is cancelled and the gun is received back.
 
-Open the cancelled disposition to choose what happens next.
+For a WooCommerce or GunBroker order, the returned serial stays reserved for that order. Open the cancelled disposition to choose what happens next.
 
 - **Re-ship Returned Unit** records a replacement disposition for that serial. Enter the new tracking number, then update the buyer's tracking on the marketplace.
 - **Resolve Refund** books the credit note and releases the serial. Refund a web order in WooCommerce first. On a GunBroker order, check the amounts and correct them if needed.
