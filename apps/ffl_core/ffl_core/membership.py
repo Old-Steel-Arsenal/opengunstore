@@ -654,8 +654,9 @@ def settle(membership: str) -> bool:
 	Paid. A Pending membership turns Active on its first invoice; a renewal invoice moves the
 	period to the one it paid for (from the original due date — never shifted), turns the
 	membership Active again and clears its grace, and its receipt goes out (the renewal invoice
-	sent none on submit). An invoice a credit note cleared without any payment is not a paid one:
-	its row turns Cancelled, a renewal moves nothing and a sign-up ends there (cpa: the sale never
+	sent none on submit). A suspended membership, or a sign-up whose payment was cancelled, that pays
+	only after the invoice's period is over ends up Suspended: the months since are not billed.
+	An invoice a credit note cleared without any payment is not a paid one: its row turns Cancelled, a renewal moves nothing and a sign-up ends there (cpa: the sale never
 	was). Idempotent; True when this call changed anything."""
 	if not frappe.db.get_value(DOCTYPE, membership, "name", for_update=True):
 		return False
@@ -680,6 +681,9 @@ def settle(membership: str) -> bool:
 						row.sales_invoice, note[0].name)})
 			continue
 		row.status = PAID
+		# lazy: a sign-up first paid after its period still turns Active; drop the cancelled-payment test to stop that.
+		late = getdate(row.period_end) < getdate(nowdate()) and (doc.status == SUSPENDED
+			or (doc.status == PENDING and _payment_cancelled(row.sales_invoice)))
 		if doc.status == PENDING:
 			_activate(doc, row)
 		elif doc.status in (ACTIVE, PAST_DUE, SUSPENDED) and (not doc.current_period_end
@@ -691,6 +695,9 @@ def settle(membership: str) -> bool:
 			if cint(doc.auto_renew) and not _usable_card(doc.saved_card, doc.customer):
 				doc.saved_card = _card_saved_by(row.sales_invoice, doc.customer) or doc.saved_card
 			receipts.append(row.sales_invoice)
+		if late:
+			doc.update({"status": SUSPENDED, "last_charge_status": _("{0} is paid, but its period ended {1}. Click "
+				"Take payment to start a new period.").format(row.sales_invoice, _fmt(row.period_end))})
 	if not changed:
 		return False
 	_set_term(doc)

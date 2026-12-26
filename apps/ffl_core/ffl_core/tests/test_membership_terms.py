@@ -226,7 +226,7 @@ class Committed(_Base):
 	def _take_payment(self, m, day):
 		with _on(day):
 			si = ms.invoice_renewal(m)["sales_invoice"]
-		_pay(si)
+			_pay(si)
 		doc = frappe.get_doc(ms.DOCTYPE, m)
 		self.assertEqual((doc.status, getdate(doc.term_start), getdate(doc.term_end), doc.cancel_at_term_end),
 			(ms.ACTIVE, date(2026, 11, 15), date(2027, 11, 14), 1), day)

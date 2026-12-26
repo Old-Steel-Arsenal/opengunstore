@@ -518,7 +518,8 @@ class MembershipRenewal(_CardOnFileBase):
 		with _on("2026-11-20"):
 			frappe.get_doc("Payment Entry", {"docstatus": 1, "party": self._doc(m).customer}).cancel()
 		self.assertEqual(self._doc(m).status, ms.PENDING)
-		_pay(si)
+		with _on("2026-11-21"):
+			_pay(si)
 		doc = self._doc(m)
 		self.assertEqual((doc.status, doc.auto_renew, doc.saved_card), (ms.ACTIVE, 1, card))
 

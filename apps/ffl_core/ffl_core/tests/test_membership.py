@@ -539,8 +539,12 @@ class PaymentReversed(_Base):
 	def _renew(self, m, day):
 		with patch("ffl_core.membership.nowdate", return_value=day):
 			si = ms.invoice_renewal(m)["sales_invoice"]
-		_pay(si)
+		self._pay_on(si, day)
 		return si
+
+	def _pay_on(self, si, day):
+		with patch("ffl_core.membership.nowdate", return_value=day):
+			_pay(si)
 
 	def _doc(self, m):
 		return frappe.get_doc(ms.DOCTYPE, m)
@@ -561,7 +565,7 @@ class PaymentReversed(_Base):
 		row = next(r for r in ms.get_memberships(self.customer)["memberships"] if r["name"] == m)
 		self.assertEqual((row["unpaid_invoice"], row["outstanding"]), (si, 750))
 		self.assertEqual(ms.invoice_membership(m)["sales_invoice"], si)          # collected on the same invoice
-		_pay(si)
+		self._pay_on(si, "2026-11-21")
 		self.assertEqual(self._period(m), (ms.ACTIVE, date(2026, 11, 15), date(2027, 11, 14)))
 		self.assertEqual(getdate(self._doc(m).term_end), date(2027, 11, 14))
 		self._bounce(si, "2026-11-22")
@@ -600,6 +604,31 @@ class PaymentReversed(_Base):
 		self._bounce(renewal, "2027-01-05")
 		self.assertEqual(self._period(m), (ms.SUSPENDED, date(2026, 11, 15), date(2026, 12, 14)))
 		self.assertNotEqual(self._renew(m, "2027-02-10"), renewal)       # its period is over: a new one from today
+
+	def test_a_bounced_renewal_paid_after_its_period_starts_nothing(self):
+		m, si = _sell(self.customer, self.grace.name)
+		_pay(si)
+		renewal = self._renew(m, "2026-12-15")
+		self._bounce(renewal, "2027-01-05")
+		self._pay_on(renewal, "2027-03-20")
+		self.assertEqual(self._period(m), (ms.SUSPENDED, date(2026, 12, 15), date(2027, 1, 14)))
+		self.assertEqual([r.status for r in self._doc(m).invoices], [ms.PAID, ms.PAID])
+		self.assertIn(renewal, self._doc(m).last_charge_status)
+		self.assertFalse(ms.is_member(self.customer))
+		self.assertNotEqual(self._renew(m, "2027-03-20"), renewal)
+		self.assertEqual(self._period(m), (ms.ACTIVE, date(2027, 3, 20), date(2027, 4, 19)))
+
+	def test_a_bounced_sign_up_paid_after_its_period_starts_nothing(self):
+		plan = _plan(fee=100)
+		m, si = _sell(self.customer, plan.name)
+		_pay(si)
+		self._bounce(si, "2026-11-20")
+		self._pay_on(si, "2027-01-10")
+		self.assertEqual(self._period(m), (ms.SUSPENDED, date(2026, 11, 15), date(2026, 12, 14)))
+		self.assertFalse(ms.is_member(self.customer))
+		renewal = self._renew(m, "2027-01-10")
+		self.assertEqual(flt(frappe.db.get_value("Sales Invoice", renewal, "grand_total")), 30)   # no second sign-up fee
+		self.assertEqual(self._period(m), (ms.ACTIVE, date(2027, 1, 10), date(2027, 2, 9)))
 
 	def test_a_rejoin_that_goes_back_restores_the_start_date(self):
 		m, si = _sell(self.customer, self.simple.name)
