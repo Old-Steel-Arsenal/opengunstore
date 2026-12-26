@@ -234,6 +234,17 @@ class CounterDropshipIntegration(CounterDropshipFixtures):
 		self.assertEqual(do["ship_address_state"], "TX")     # the buyer address, not the FFL
 		self.assertEqual(do["fill_or_kill"], 1)              # counter FillOrKill=Y
 
+	def test_the_order_names_the_buyer_and_their_phone_in_both_lanes(self):
+		"""Every house needs the buyer's name and phone, a gun going to a dealer included."""
+		customer = self._indiv("Dana Dropship")
+		frappe.db.set_value("Customer", customer, "mobile_no", "512-555-0142")
+		for item, dest in ((ACC_ITEM, {"ship_to": self._ACC_SHIP_TO}), (GUN_ITEM, {"ffl": DEST_FFL})):
+			out = self._counter(
+				items=[{"item_code": item, "qty": 1, "rate": 500, "source": "dropship"}],
+				buyer=customer, **dest)
+			do = frappe.get_doc("Distributor Order", self._orders_for(out["sales_invoice"])[0]["name"])
+			self.assertEqual((do.consumer_name, do.contact_num), ("Dana Dropship", "512-555-0142"), item)
+
 	def test_dropship_firearm_ships_to_the_transfer_ffl_and_pins_no_local_serial(self):
 		out = self._counter(
 			items=[{"item_code": GUN_ITEM, "qty": 1, "rate": 500, "source": "dropship"}],
