@@ -377,31 +377,6 @@ def preview_returned_unit_refund(disposition: str, goods=None, shipping=None, ta
 	}
 
 
-@frappe.whitelist(methods=["GET"])
-def returned_unit_invoice(disposition: str) -> dict:
-	"""Find the current revenue invoice to credit for a returned marketplace unit.
-
-	Args:
-	    disposition: Cancelled FFL Disposition that received the returned serial.
-
-	Returns:
-	    {"sales_invoice": the channel order's submitted revenue invoice or None}.
-
-	Permissions:
-	    Managers only.
-	"""
-	frappe.only_for(RETURN_IN_TRANSIT_ROLES)
-	doc = frappe.get_doc("FFL Disposition", disposition)
-	link = _channel_link(doc)
-	order = doc.get(link) if link else None
-	_require_channel_return(doc, order)
-	doc.check_permission("read")
-	invoice = _revenue_invoice(link, order)
-	if invoice:
-		frappe.has_permission("Sales Invoice", "read", doc=invoice, throw=True)
-	return {"sales_invoice": invoice}
-
-
 def _channel_link(doc) -> str | None:
 	links = [field for field in _CHANNELS if doc.get(field)]
 	if len(links) > 1:

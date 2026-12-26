@@ -35,7 +35,6 @@ import json
 import frappe
 from frappe.utils import cint, now_datetime
 
-from ffl_core import catalog_tree
 from ffl_core.catalog_tree import (
 	DOCTYPE, ROOT_GROUP, _is_group_node, apply_item, category_of, group_for, group_for_product,
 	is_firearm_group, legal_issue, nodes, plan_item,
@@ -451,7 +450,7 @@ def scheduled() -> None:
 	do (mode Off, or neither half set up) enqueues nothing."""
 	if capability(CATEGORY_TREE) == OFF:   # confirmed off: never on an unread setting
 		clear_stale_mirror_state()
-	if not any(_halves()) or catalog_tree.legacy_job_queued(TICK_JOB):
+	if not any(_halves()):
 		return
 	frappe.enqueue("ffl_integrations.catalog_master.tick", queue="long", timeout=1800,
 		job_id=TICK_JOB, deduplicate=True, now=frappe.flags.in_test)
@@ -486,9 +485,8 @@ def run_category_mirror(full: int = 0) -> dict:
 	"""
 	frappe.only_for("System Manager")
 	require(CATEGORY_TREE)
-	if not catalog_tree.legacy_job_queued(MIRROR_JOB):
-		frappe.enqueue("ffl_integrations.catalog_master.run_mirror", queue="long", timeout=1800,
-			job_id=MIRROR_JOB, deduplicate=True, full=bool(cint(full)), now=frappe.flags.in_test)
+	frappe.enqueue("ffl_integrations.catalog_master.run_mirror", queue="long", timeout=1800,
+		job_id=MIRROR_JOB, deduplicate=True, full=bool(cint(full)), now=frappe.flags.in_test)
 	return {"queued": True}
 
 

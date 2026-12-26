@@ -103,7 +103,6 @@ apps/ffl_integrations/ffl_integrations/tests/test_parts_classes.py  4
 apps/ffl_integrations/ffl_integrations/tests/test_payment_hub.py  1
 apps/ffl_integrations/ffl_integrations/tests/test_payroc_ledger.py  1
 apps/ffl_integrations/ffl_integrations/tests/test_payroc_reconcile.py  23
-apps/ffl_integrations/ffl_integrations/tests/test_rsr_restricted_states_cut.py  2
 apps/ffl_integrations/ffl_integrations/tests/test_shipstation_push.py  7
 apps/ffl_integrations/ffl_integrations/tests/test_shipstation_void.py  1
 apps/ffl_integrations/ffl_integrations/tests/test_ss_ffl_email.py  8

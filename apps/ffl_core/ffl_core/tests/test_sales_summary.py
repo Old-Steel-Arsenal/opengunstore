@@ -461,8 +461,3 @@ class ExciseStoreSalesSummary(ExciseStoreFixtures):
 		self._si((GUN, 500))
 		_c, rows, *_ = _run(self.company)
 		self.assertIn("Excise (CFET)", [r["line"] for r in rows])
-
-	def test_the_gl_memo_matches_on_sales_invoices(self):
-		self._si((GUN, 500))
-		memo = ss.gl_sales_tax_memo({"company": self.company, "from_date": nowdate(), "to_date": nowdate()})
-		self.assertEqual((memo["gl"], memo["report"], memo["difference"]), (43.75, 43.75, 0))

@@ -163,17 +163,6 @@ def kv_key(value: Any, default: Any = None) -> Any:
 	return value
 
 
-def kv_value(value: Any, default: str = "") -> str:
-	"""The LABEL out of a GunBroker enum field (see :func:`kv_key`)."""
-	if isinstance(value, dict):
-		for v in value.values():
-			return str(v)
-		return default
-	if value is None:
-		return default
-	return str(value)
-
-
 def parse_gb_datetime(value: Any) -> datetime | None:
 	"""One GunBroker timestamp as an aware UTC datetime, or None.
 
@@ -768,20 +757,6 @@ class GunBrokerClient:
 		DevKey's authorisation for the operation has been withdrawn.
 		"""
 		return self._request("DELETE", f"/Items/{item_id}")
-
-	def delete_listings(self, item_ids: list[str]) -> Any:
-		"""``DELETE /Items/?itemIds=a,b`` — end several listings in one call.
-
-		ONLY the ids echoed back under ``successfullyEndedItems`` may be treated
-		as ended. The shape of the failure half of that response has never been
-		observed, so nothing may parse it speculatively — anything not listed as
-		succeeded goes back through :meth:`delete_listing` one at a time.
-
-		The batch ceiling the callers use (50) is an assumption, not a measured
-		limit: the only batch ever sent held two ids.
-		"""
-		return self._request("DELETE", "/Items/",
-			params={"itemIds": ",".join(str(i) for i in item_ids)})
 
 	def get_item(self, item_id: str) -> dict:
 		"""``GET /Items/{itemID}`` — full detail for one listing.

@@ -635,10 +635,6 @@ class CreateOrderApp {
 		return null;
 	}
 
-	_needsZelleTxn() {
-		return !!this._tenderReference();
-	}
-
 	// Card + processor live: the card is charged on the terminal right after the order
 	// books (never money without an invoice), so the server sees an on-account
 	// order and the page runs the terminal against the new Sales Invoice. The

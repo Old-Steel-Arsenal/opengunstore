@@ -27,7 +27,6 @@ from ffl_integrations.gunbroker.client import (
 	gb_datetime,
 	get_field,
 	kv_key,
-	kv_value,
 	parse_gb_datetime,
 	parse_item_id,
 )
@@ -341,15 +340,11 @@ class ResponseFieldHelpers(FrappeTestCase):
 	def test_enums_read_back_as_one_entry_objects(self):
 		item = fx.item_detail()
 		self.assertEqual(kv_key(item["condition"]), "3")
-		self.assertEqual(kv_value(item["condition"]), "Used")
 		self.assertEqual(kv_key(item["shippingClassesSupported"]), "8")
-		self.assertEqual(kv_value(item["inspectionPeriod"]),
-			"AS IS - No refund or exchange")
 
 	def test_enum_helpers_accept_the_plain_value_too(self):
 		"""So a caller never has to know which end of the round trip it holds."""
 		self.assertEqual(kv_key(3), 3)
-		self.assertEqual(kv_value("Used"), "Used")
 		self.assertIsNone(kv_key(None))
 
 
@@ -482,18 +477,6 @@ class DeleteListing(FrappeTestCase):
 		with self.assertRaises(GunBrokerError) as caught:
 			client.delete_listing("1")
 		self.assertEqual(caught.exception.status_code, 403)
-
-	def test_a_batch_delete_reports_only_what_succeeded(self):
-		client, session = _client([
-			(("DELETE", "/Items/"), fx.make_response(fx.BATCH_DELETE_OK)),
-		])
-		self.addCleanup(client._stop_token_patch)
-		body = client.delete_listings(["16087238", "16087237"])
-		self.assertEqual(
-			[row["itemID"] for row in body["successfullyEndedItems"]],
-			[16087238, 16087237])
-		self.assertEqual(session.calls[0]["params"]["itemIds"], "16087238,16087237")
-
 
 class TheDevKeyLivesInSiteConfig(FrappeTestCase):
 	"""The DevKey identifies the software, not the store, so it is read from

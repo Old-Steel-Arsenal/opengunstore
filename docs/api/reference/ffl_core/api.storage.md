@@ -21,7 +21,7 @@ is one location, so this is refused for it.
 
 **Returns:** {zone, positions, added}.
 
-<sub>`apps/ffl_core/ffl_core/api/storage.py:496`</sub>
+<sub>`apps/ffl_core/ffl_core/api/storage.py:488`</sub>
 
 ## `confirm_taken`
 
@@ -42,7 +42,7 @@ came from. They leave that location; stock and the books are untouched.
 
 **Returns:** {ok: True, move, over}, where ``over`` is how many are still to confirm.
 
-<sub>`apps/ffl_core/ffl_core/api/storage.py:419`</sub>
+<sub>`apps/ffl_core/ffl_core/api/storage.py:411`</sub>
 
 ## `create_floor_plan`
 
@@ -61,7 +61,7 @@ Start an empty floor plan for one room or floor of the store.
 
 **Returns:** {plan, modified}.
 
-<sub>`apps/ffl_core/ffl_core/api/storage.py:565`</sub>
+<sub>`apps/ffl_core/ffl_core/api/storage.py:557`</sub>
 
 ## `create_zone`
 
@@ -85,7 +85,7 @@ firearms and everything else); create one zone per rack, case or safe.
 
 **Returns:** {zone, positions}.
 
-<sub>`apps/ffl_core/ffl_core/api/storage.py:452`</sub>
+<sub>`apps/ffl_core/ffl_core/api/storage.py:444`</sub>
 
 ## `delete_floor_plan`
 
@@ -102,7 +102,7 @@ Delete a floor plan. Its zones stay as they are, just on no plan.
 
 **Returns:** {plan}.
 
-<sub>`apps/ffl_core/ffl_core/api/storage.py:611`</sub>
+<sub>`apps/ffl_core/ffl_core/api/storage.py:603`</sub>
 
 ## `delete_zone`
 
@@ -121,7 +121,7 @@ it must be moved out first.
 
 **Returns:** {zone, removed}.
 
-<sub>`apps/ffl_core/ffl_core/api/storage.py:528`</sub>
+<sub>`apps/ffl_core/ffl_core/api/storage.py:520`</sub>
 
 ## `get_location`
 
@@ -137,7 +137,7 @@ What is in one location.
 
 **Returns:** {location: {name, label, zone, kind, disabled}, guns: [{serial, item_code, item_name, manufacturer, model_name, caliber}], items: [{item_code, item_name, qty}]}.
 
-<sub>`apps/ffl_core/ffl_core/api/storage.py:213`</sub>
+<sub>`apps/ffl_core/ffl_core/api/storage.py:205`</sub>
 
 ## `get_map`
 
@@ -153,7 +153,7 @@ The store map: every zone with each position's contents.
 
 **Returns:** {company, zones: [{name, zone_name, kind, disabled, slot_lines, numbering, positions, used, locations: [{name, label, position, disabled, guns: [{serial, item_name}], qty, items}]}], plans: [{name, plan_name, width, height, modified, layout: {shapes: [{type, zone?, text?, x, y, w, h, r, rows?}]}}], unassigned: {guns, items, to_confirm}}. ``used`` counts positions holding a gun (Slots) or anything (Open, which has one). ``plans`` are the floor plans (one per room, in feet; x/y is a shape's centre, r its rotation in degrees); every zone shape names a zone in ``zones``.
 
-<sub>`apps/ffl_core/ffl_core/api/storage.py:157`</sub>
+<sub>`apps/ffl_core/ffl_core/api/storage.py:149`</sub>
 
 ## `get_options`
 
@@ -171,7 +171,7 @@ whether the user may create or disable them.
 
 **Returns:** {company, can_manage, zones: [{name, zone_name, kind, disabled, positions}]}.
 
-<sub>`apps/ffl_core/ffl_core/api/storage.py:42`</sub>
+<sub>`apps/ffl_core/ffl_core/api/storage.py:34`</sub>
 
 ## `get_unassigned`
 
@@ -187,7 +187,7 @@ Everything not in a location yet, and everything the locations over-claim.
 
 **Returns:** {guns: [{serial, item_code, item_name, ...}], items: [{item_code, item_name, stock, located, unassigned}], to_confirm: [{item_code, item_name, stock, located, over}]}. ``to_confirm`` lists items sold or shipped without saying which location they came from.
 
-<sub>`apps/ffl_core/ffl_core/api/storage.py:259`</sub>
+<sub>`apps/ffl_core/ffl_core/api/storage.py:251`</sub>
 
 ## `list_locations`
 
@@ -204,7 +204,7 @@ Every location, for pickers and the label printer.
 
 **Returns:** [{name, label, zone, kind, position, disabled, free}] in zone and position order. ``free`` is true for a Slots position with no firearm in it (always true for an Open position).
 
-<sub>`apps/ffl_core/ffl_core/api/storage.py:62`</sub>
+<sub>`apps/ffl_core/ffl_core/api/storage.py:54`</sub>
 
 ## `location_query`
 
@@ -227,7 +227,7 @@ best match first, with a Slots position already holding a gun marked as taken.
 
 **Returns:** [(name, description)] for the dropdown.
 
-<sub>`apps/ffl_core/ffl_core/api/storage.py:95`</sub>
+<sub>`apps/ffl_core/ffl_core/api/storage.py:87`</sub>
 
 ## `plan_slots`
 
@@ -245,7 +245,7 @@ guns never offers the same slot twice.
 
 **Returns:** {key: [location names]}; an empty list for an Open location or a taken start slot.
 
-<sub>`apps/ffl_core/ffl_core/api/storage.py:137`</sub>
+<sub>`apps/ffl_core/ffl_core/api/storage.py:129`</sub>
 
 ## `remove_positions`
 
@@ -264,7 +264,7 @@ zone keeps at least one -- delete the zone to remove them all.
 
 **Returns:** {zone, positions, removed}.
 
-<sub>`apps/ffl_core/ffl_core/api/storage.py:512`</sub>
+<sub>`apps/ffl_core/ffl_core/api/storage.py:504`</sub>
 
 ## `save_floor_plan`
 
@@ -288,7 +288,7 @@ shape on it. Refused if someone else saved the plan after ``modified``.
 
 **Returns:** {plan, modified, shapes, dropped}. ``dropped`` lists zones left out because they were deleted meanwhile.
 
-<sub>`apps/ffl_core/ffl_core/api/storage.py:583`</sub>
+<sub>`apps/ffl_core/ffl_core/api/storage.py:575`</sub>
 
 ## `scan_move`
 
@@ -313,7 +313,7 @@ from several, nothing moves and ``options`` lists them so the page can ask.
 
 **Returns:** {result: serial | item | already | choose | error, message, serial, item_code, item_name, qty, to_location, from_location, move (the log row, for Undo), options: [{location, label, qty}] (for choose)}. error means nothing moved; the message says why and what to do.
 
-<sub>`apps/ffl_core/ffl_core/api/storage.py:292`</sub>
+<sub>`apps/ffl_core/ffl_core/api/storage.py:284`</sub>
 
 ## `set_disabled`
 
@@ -333,7 +333,7 @@ disabled place takes nothing new. Disabling needs it to be empty.
 
 **Returns:** {disabled, locations}.
 
-<sub>`apps/ffl_core/ffl_core/api/storage.py:544`</sub>
+<sub>`apps/ffl_core/ffl_core/api/storage.py:536`</sub>
 
 ## `set_zone_layout`
 
@@ -353,7 +353,7 @@ its name and what is in it.
 
 **Returns:** {zone, sides, numbering}.
 
-<sub>`apps/ffl_core/ffl_core/api/storage.py:477`</sub>
+<sub>`apps/ffl_core/ffl_core/api/storage.py:469`</sub>
 
 ## `stock_locations`
 
@@ -372,7 +372,7 @@ line can say which location it came from.
 
 **Returns:** {item_code: {locations: [{location, label, zone, qty}], unassigned, total, sole}}. ``unassigned`` is the stock that is in no location; ``sole`` is the one location it can only have come from (exactly one holds it and none is unassigned), else null.
 
-<sub>`apps/ffl_core/ffl_core/api/storage.py:238`</sub>
+<sub>`apps/ffl_core/ffl_core/api/storage.py:230`</sub>
 
 ## `undo_move`
 
@@ -391,4 +391,4 @@ where that move left them.
 
 **Returns:** {ok: True, message} or {ok: False, message} when it can no longer be undone.
 
-<sub>`apps/ffl_core/ffl_core/api/storage.py:375`</sub>
+<sub>`apps/ffl_core/ffl_core/api/storage.py:367`</sub>

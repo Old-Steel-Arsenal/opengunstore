@@ -7226,7 +7226,7 @@
           "ffl_core"
         ],
         "summary": "Every active agreement and where this customer stands, for the register's Agreements button.",
-        "description": "**Auth (derived from code):** Requires read permission on Customer (Frappe DocType permission check).\n\nSource: `apps/ffl_core/ffl_core/agreements.py:467`",
+        "description": "**Auth (derived from code):** Requires read permission on Customer (Frappe DocType permission check).\n\nSource: `apps/ffl_core/ffl_core/agreements.py:458`",
         "operationId": "ffl_core.agreements.agreements_for_sale",
         "responses": {
           "200": {
@@ -7284,7 +7284,7 @@
           "ffl_core"
         ],
         "summary": "The Agreements section of the Customer form.",
-        "description": "**Auth (derived from code):** Requires read permission on Customer (Frappe DocType permission check).\n\nSource: `apps/ffl_core/ffl_core/agreements.py:1016`",
+        "description": "**Auth (derived from code):** Requires read permission on Customer (Frappe DocType permission check).\n\nSource: `apps/ffl_core/ffl_core/agreements.py:1007`",
         "operationId": "ffl_core.agreements.get_customer_agreements",
         "responses": {
           "200": {
@@ -7332,7 +7332,7 @@
           "webhooks"
         ],
         "summary": "What the signing page shows for a one-time link (Guest).",
-        "description": "Only the customer's name, the agreement's title and text, and the store's\nname — nothing else about the customer. Every invalid, used, void or\nexpired link gets the same error. 30 calls an hour per link and 600 per IP\naddress. A copy sent before its template's text changed is shown (and from\nthen on carries) the current text.\n\n**Auth (derived from code):** Guest — no session; the endpoint verifies the caller itself (HMAC signature, HTTP Basic credentials or a one-time token).\n\nSource: `apps/ffl_core/ffl_core/agreements.py:1111`",
+        "description": "Only the customer's name, the agreement's title and text, and the store's\nname — nothing else about the customer. Every invalid, used, void or\nexpired link gets the same error. 30 calls an hour per link and 600 per IP\naddress. A copy sent before its template's text changed is shown (and from\nthen on carries) the current text.\n\n**Auth (derived from code):** Guest — no session; the endpoint verifies the caller itself (HMAC signature, HTTP Basic credentials or a one-time token).\n\nSource: `apps/ffl_core/ffl_core/agreements.py:1102`",
         "operationId": "ffl_core.agreements.load_for_signing",
         "responses": {
           "200": {
@@ -7381,7 +7381,7 @@
           "ffl_core"
         ],
         "summary": "Manager records a copy the customer signed on paper.",
-        "description": "The scan must already be attached to this Customer Agreement; it is made\nprivate and becomes the signed copy. The copy turns Signed via Paper, its\nexpiry counts from the date on the paper, and who recorded it, when, and the\nfile go on the timeline. A missing signature can never be waived: without a\nsigned scan there is nothing to record.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/agreements.py:953`",
+        "description": "The scan must already be attached to this Customer Agreement; it is made\nprivate and becomes the signed copy. The copy turns Signed via Paper, its\nexpiry counts from the date on the paper, and who recorded it, when, and the\nfile go on the timeline. A missing signature can never be waived: without a\nsigned scan there is nothing to record.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/agreements.py:944`",
         "operationId": "ffl_core.agreements.record_paper_agreement",
         "responses": {
           "200": {
@@ -7454,7 +7454,7 @@
           "ffl_core"
         ],
         "summary": "Build a signed copy's PDF again (when the background job failed).",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/agreements.py:1041`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/agreements.py:1032`",
         "operationId": "ffl_core.agreements.regenerate_signed_pdf",
         "responses": {
           "200": {
@@ -7502,7 +7502,7 @@
           "ffl_core"
         ],
         "summary": "Send a customer an agreement to sign.",
-        "description": "Creates the customer's Pending copy of the template, or re-issues the one\nalready pending (its old link stops working and its text is rendered again).\nWhile that copy still has a working link — the customer may be signing on the\ntablet right now — nothing changes unless ``replace`` is 1: the answer is\n``{\"name\", \"link_open\": True, \"token_expires\"}`` so the counter can ask first.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/agreements.py:763`",
+        "description": "Creates the customer's Pending copy of the template, or re-issues the one\nalready pending (its old link stops working and its text is rendered again).\nWhile that copy still has a working link — the customer may be signing on the\ntablet right now — nothing changes unless ``replace`` is 1: the answer is\n``{\"name\", \"link_open\": True, \"token_expires\"}`` so the counter can ask first.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/agreements.py:754`",
         "operationId": "ffl_core.agreements.request_agreement",
         "responses": {
           "200": {
@@ -7603,7 +7603,7 @@
           "ffl_core"
         ],
         "summary": "Who can approve :func:`skip_for_sale` for this user.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/agreements.py:629`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/agreements.py:620`",
         "operationId": "ffl_core.agreements.skip_approvers",
         "responses": {
           "200": {
@@ -7633,7 +7633,7 @@
           "ffl_core"
         ],
         "summary": "A manager lets the next sale to *customer* from this screen go without the agreements its cart needs.",
-        "description": "Only what the cart's Items ask for (a Required by item template, the used-gun one say) can be\nskipped — never one every sale needs or one an extension asks for. The approval covers the\nagreements unsigned for this cart now: a sale that turns out to need anything else is refused\nas usual and does not use it up. A Sales / System Manager signed in approves their own; anyone\nelse names a manager, who types their counter PIN (or password) — the price approval's list\nand checks, lockouts included. Good for :data:`SKIP_MINUTES` minutes, once, for the user who\nasked and this customer: the sale gate (:func:`refuse_missing_required`) takes it, and on\nsubmit what was unsigned, who approved and why go on the sale's timeline.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/agreements.py:580`",
+        "description": "Only what the cart's Items ask for (a Required by item template, the used-gun one say) can be\nskipped — never one every sale needs or one an extension asks for. The approval covers the\nagreements unsigned for this cart now: a sale that turns out to need anything else is refused\nas usual and does not use it up. A Sales / System Manager signed in approves their own; anyone\nelse names a manager, who types their counter PIN (or password) — the price approval's list\nand checks, lockouts included. Good for :data:`SKIP_MINUTES` minutes, once, for the user who\nasked and this customer: the sale gate (:func:`refuse_missing_required`) takes it, and on\nsubmit what was unsigned, who approved and why go on the sale's timeline.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/agreements.py:571`",
         "operationId": "ffl_core.agreements.skip_for_sale",
         "responses": {
           "200": {
@@ -7719,7 +7719,7 @@
           "webhooks"
         ],
         "summary": "Sign an agreement through a one-time link (Guest).",
-        "description": "Checked before anything is written: the \"I agree\" tick, the typed name, the\ntoken (same error for every invalid one), the signature (a PNG of at most\n500 KB and 2000 px with ink on it) and the age rule. A link opened as a QR\ncode at the counter, or on a paired signing tablet (its device key sent as\n``terminal_secret``; the copy records which tablet), is recorded as signed on\na Tablet, an emailed one as Remote. The link is used up; the signed PDF is built and emailed afterwards.\nWhen the template's text changed after the page was opened, nothing is signed\nand the signer is asked to reload and read the new text. 10 calls an hour per\nlink and 300 per IP address.\n\n**Auth (derived from code):** Guest — no session; the endpoint verifies the caller itself (HMAC signature, HTTP Basic credentials or a one-time token).\n\nSource: `apps/ffl_core/ffl_core/agreements.py:1194`",
+        "description": "Checked before anything is written: the \"I agree\" tick, the typed name, the\ntoken (same error for every invalid one), the signature (a PNG of at most\n500 KB and 2000 px with ink on it) and the age rule. A link opened as a QR\ncode at the counter, or on a paired signing tablet (its device key sent as\n``terminal_secret``; the copy records which tablet), is recorded as signed on\na Tablet, an emailed one as Remote. The link is used up; the signed PDF is built and emailed afterwards.\nWhen the template's text changed after the page was opened, nothing is signed\nand the signer is asked to reload and read the new text. 10 calls an hour per\nlink and 300 per IP address.\n\n**Auth (derived from code):** Guest — no session; the endpoint verifies the caller itself (HMAC signature, HTTP Basic credentials or a one-time token).\n\nSource: `apps/ffl_core/ffl_core/agreements.py:1185`",
         "operationId": "ffl_core.agreements.submit_signature",
         "responses": {
           "200": {
@@ -7800,7 +7800,7 @@
           "ffl_core"
         ],
         "summary": "Manager voids a copy (sent by mistake, signed by the wrong person).",
-        "description": "A Pending copy's link stops working. The copy is kept, marked Void, and the\nreason goes on its timeline.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/agreements.py:925`",
+        "description": "A Pending copy's link stops working. The copy is kept, marked Void, and the\nreason goes on its timeline.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/agreements.py:916`",
         "operationId": "ffl_core.agreements.void_agreement",
         "responses": {
           "200": {
@@ -19275,47 +19275,6 @@
         }
       }
     },
-    "/api/method/ffl_core.api.return_in_transit.returned_unit_invoice": {
-      "get": {
-        "tags": [
-          "ffl_core"
-        ],
-        "summary": "Find the current revenue invoice to credit for a returned marketplace unit.",
-        "description": "**Auth (derived from code):** Roles: Sales Manager / Stock Manager / System Manager\n\n**Permissions:** Managers only.\n\nSource: `apps/ffl_core/ffl_core/api/return_in_transit.py:381`",
-        "operationId": "ffl_core.api.return_in_transit.returned_unit_invoice",
-        "responses": {
-          "200": {
-            "description": "{\"sales_invoice\": the channel order's submitted revenue invoice or None}.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "message": {
-                      "type": "object"
-                    }
-                  }
-                }
-              }
-            }
-          },
-          "default": {
-            "$ref": "#/components/responses/FrappeError"
-          }
-        },
-        "parameters": [
-          {
-            "name": "disposition",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string"
-            },
-            "description": "Cancelled FFL Disposition that received the returned serial."
-          }
-        ]
-      }
-    },
     "/api/method/ffl_core.api.serial_correction.correct_serial": {
       "post": {
         "tags": [
@@ -19380,7 +19339,7 @@
           "ffl_core"
         ],
         "summary": "Add slots to the end of a Slots zone (existing ones are never renumbered). An Open zone",
-        "description": "is one location, so this is refused for it.\n\n**Auth (derived from code):** Roles: Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:496`",
+        "description": "is one location, so this is refused for it.\n\n**Auth (derived from code):** Roles: Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:488`",
         "operationId": "ffl_core.api.storage.add_positions",
         "responses": {
           "200": {
@@ -19433,7 +19392,7 @@
           "ffl_core"
         ],
         "summary": "Resolve a \"to confirm\" item: say which location sold or shipped units really",
-        "description": "came from. They leave that location; stock and the books are untouched.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock User / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:419`",
+        "description": "came from. They leave that location; stock and the books are untouched.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock User / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:411`",
         "operationId": "ffl_core.api.storage.confirm_taken",
         "responses": {
           "200": {
@@ -19498,7 +19457,7 @@
           "ffl_core"
         ],
         "summary": "Start an empty floor plan for one room or floor of the store.",
-        "description": "**Auth (derived from code):** Roles: Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:565`",
+        "description": "**Auth (derived from code):** Roles: Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:557`",
         "operationId": "ffl_core.api.storage.create_floor_plan",
         "responses": {
           "200": {
@@ -19563,7 +19522,7 @@
           "ffl_core"
         ],
         "summary": "Create a zone and its positions. A Slots zone names them A1, A2, ... (one firearm",
-        "description": "each). An Open zone is ONE location named like the zone (Rack 1: no limit, holds\nfirearms and everything else); create one zone per rack, case or safe.\n\n**Auth (derived from code):** Roles: Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:452`",
+        "description": "each). An Open zone is ONE location named like the zone (Rack 1: no limit, holds\nfirearms and everything else); create one zone per rack, case or safe.\n\n**Auth (derived from code):** Roles: Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:444`",
         "operationId": "ffl_core.api.storage.create_zone",
         "responses": {
           "200": {
@@ -19640,7 +19599,7 @@
           "ffl_core"
         ],
         "summary": "Delete a floor plan. Its zones stay as they are, just on no plan.",
-        "description": "**Auth (derived from code):** Roles: Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:611`",
+        "description": "**Auth (derived from code):** Roles: Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:603`",
         "operationId": "ffl_core.api.storage.delete_floor_plan",
         "responses": {
           "200": {
@@ -19695,7 +19654,7 @@
           "ffl_core"
         ],
         "summary": "Delete a zone and all its positions, and take it off its floor plan. Everything in",
-        "description": "it must be moved out first.\n\n**Auth (derived from code):** Roles: Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:528`",
+        "description": "it must be moved out first.\n\n**Auth (derived from code):** Roles: Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:520`",
         "operationId": "ffl_core.api.storage.delete_zone",
         "responses": {
           "200": {
@@ -19750,7 +19709,7 @@
           "ffl_core"
         ],
         "summary": "What is in one location.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock User / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:213`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock User / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:205`",
         "operationId": "ffl_core.api.storage.get_location",
         "responses": {
           "200": {
@@ -19798,7 +19757,7 @@
           "ffl_core"
         ],
         "summary": "The store map: every zone with each position's contents.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock User / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:157`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock User / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:149`",
         "operationId": "ffl_core.api.storage.get_map",
         "responses": {
           "200": {
@@ -19846,7 +19805,7 @@
           "ffl_core"
         ],
         "summary": "What the Storage Locations page needs to start: the company, its zones and",
-        "description": "whether the user may create or disable them.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock User / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:42`",
+        "description": "whether the user may create or disable them.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock User / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:34`",
         "operationId": "ffl_core.api.storage.get_options",
         "responses": {
           "200": {
@@ -19894,7 +19853,7 @@
           "ffl_core"
         ],
         "summary": "Everything not in a location yet, and everything the locations over-claim.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock User / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:259`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock User / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:251`",
         "operationId": "ffl_core.api.storage.get_unassigned",
         "responses": {
           "200": {
@@ -19942,7 +19901,7 @@
           "ffl_core"
         ],
         "summary": "Every location, for pickers and the label printer.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock User / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:62`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock User / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:54`",
         "operationId": "ffl_core.api.storage.list_locations",
         "responses": {
           "200": {
@@ -19995,7 +19954,7 @@
           "ffl_core"
         ],
         "summary": "Link-field search for Storage Location: enabled locations of the user's company,",
-        "description": "best match first, with a Slots position already holding a gun marked as taken.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock User / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:95`",
+        "description": "best match first, with a Slots position already holding a gun marked as taken.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock User / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:87`",
         "operationId": "ffl_core.api.storage.location_query",
         "responses": {
           "200": {
@@ -20050,7 +20009,7 @@
           "ffl_core"
         ],
         "summary": "Which slots each pending receive row will fill, in one call, so a receipt of many",
-        "description": "guns never offers the same slot twice.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock User / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:137`",
+        "description": "guns never offers the same slot twice.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock User / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:129`",
         "operationId": "ffl_core.api.storage.plan_slots",
         "responses": {
           "200": {
@@ -20097,7 +20056,7 @@
           "ffl_core"
         ],
         "summary": "Delete the last slots of a Slots zone (A30, A29, ...). They must be empty, and the",
-        "description": "zone keeps at least one -- delete the zone to remove them all.\n\n**Auth (derived from code):** Roles: Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:512`",
+        "description": "zone keeps at least one -- delete the zone to remove them all.\n\n**Auth (derived from code):** Roles: Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:504`",
         "operationId": "ffl_core.api.storage.remove_positions",
         "responses": {
           "200": {
@@ -20150,7 +20109,7 @@
           "ffl_core"
         ],
         "summary": "Save a floor plan drawn on the Storage Locations page: its name, size and every",
-        "description": "shape on it. Refused if someone else saved the plan after ``modified``.\n\n**Auth (derived from code):** Roles: Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:583`",
+        "description": "shape on it. Refused if someone else saved the plan after ``modified``.\n\n**Auth (derived from code):** Roles: Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:575`",
         "operationId": "ffl_core.api.storage.save_floor_plan",
         "responses": {
           "200": {
@@ -20229,7 +20188,7 @@
           "ffl_core"
         ],
         "summary": "Put what was scanned into a location: a firearm by serial number, or units of",
-        "description": "a non-serialized item by barcode. Nothing here touches stock or the books.\n\nA quantity comes from ``from_location`` if given, else from the units that are in\nno location, else from the one other location that holds it. When it could come\nfrom several, nothing moves and ``options`` lists them so the page can ask.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock User / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:292`",
+        "description": "a non-serialized item by barcode. Nothing here touches stock or the books.\n\nA quantity comes from ``from_location`` if given, else from the units that are in\nno location, else from the one other location that holds it. When it could come\nfrom several, nothing moves and ``options`` lists them so the page can ask.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock User / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:284`",
         "operationId": "ffl_core.api.storage.scan_move",
         "responses": {
           "200": {
@@ -20294,7 +20253,7 @@
           "ffl_core"
         ],
         "summary": "Disable (or re-enable) a zone with all its positions, or one position. A",
-        "description": "disabled place takes nothing new. Disabling needs it to be empty.\n\n**Auth (derived from code):** Roles: Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:544`",
+        "description": "disabled place takes nothing new. Disabling needs it to be empty.\n\n**Auth (derived from code):** Roles: Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:536`",
         "operationId": "ffl_core.api.storage.set_disabled",
         "responses": {
           "200": {
@@ -20356,7 +20315,7 @@
           "ffl_core"
         ],
         "summary": "Change how a Slots zone is drawn on the floor plan. Nothing moves: every slot keeps",
-        "description": "its name and what is in it.\n\n**Auth (derived from code):** Roles: Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:477`",
+        "description": "its name and what is in it.\n\n**Auth (derived from code):** Roles: Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:469`",
         "operationId": "ffl_core.api.storage.set_zone_layout",
         "responses": {
           "200": {
@@ -20416,7 +20375,7 @@
           "ffl_core"
         ],
         "summary": "For the pickers on the counter: where each non-serialized item is, so a sale",
-        "description": "line can say which location it came from.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock User / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:238`",
+        "description": "line can say which location it came from.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock User / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:230`",
         "operationId": "ffl_core.api.storage.stock_locations",
         "responses": {
           "200": {
@@ -20470,7 +20429,7 @@
           "ffl_core"
         ],
         "summary": "Take back a move made on the page: the firearm or units go back where they were.",
-        "description": "Only a hand move can be undone, only once, and only while the things are still\nwhere that move left them.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock User / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:375`",
+        "description": "Only a hand move can be undone, only once, and only while the things are still\nwhere that move left them.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock User / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/api/storage.py:367`",
         "operationId": "ffl_core.api.storage.undo_move",
         "responses": {
           "200": {
@@ -25718,7 +25677,7 @@
           "ffl_integrations"
         ],
         "summary": "Move the Items already on file onto the catalog master's categories (SPEC M3b).",
-        "description": "Every enabled catalog Item that is not serialized is filed under its master\ncategory (``Catalog Category``) and, where the tree names a group it may use,\nthat category's Item Group; its store products are re-categorised (category\nonly). Serialized Items, firearms and firearm groups are never moved; a legal\ndifference is listed, never applied. ``dry_run`` (default) changes nothing and\nalso lists what the category mirror would do on each store.\n\n**Auth (derived from code):** Roles: System Manager\n\n**Permissions:** System Manager.\n\nSource: `apps/ffl_integrations/ffl_integrations/catalog_master.py:715`",
+        "description": "Every enabled catalog Item that is not serialized is filed under its master\ncategory (``Catalog Category``) and, where the tree names a group it may use,\nthat category's Item Group; its store products are re-categorised (category\nonly). Serialized Items, firearms and firearm groups are never moved; a legal\ndifference is listed, never applied. ``dry_run`` (default) changes nothing and\nalso lists what the category mirror would do on each store.\n\n**Auth (derived from code):** Roles: System Manager\n\n**Permissions:** System Manager.\n\nSource: `apps/ffl_integrations/ffl_integrations/catalog_master.py:713`",
         "operationId": "ffl_integrations.catalog_master.m3_resync",
         "responses": {
           "200": {
@@ -25771,7 +25730,7 @@
           "ffl_integrations"
         ],
         "summary": "Settings button: run the category mirror now, in its current mode.",
-        "description": "**Auth (derived from code):** Roles: System Manager\n\n**Permissions:** System Manager.\n\nSource: `apps/ffl_integrations/ffl_integrations/catalog_master.py:474`",
+        "description": "**Auth (derived from code):** Roles: System Manager\n\n**Permissions:** System Manager.\n\nSource: `apps/ffl_integrations/ffl_integrations/catalog_master.py:473`",
         "operationId": "ffl_integrations.catalog_master.run_category_mirror",
         "responses": {
           "200": {
@@ -33262,7 +33221,7 @@
           "ffl_woo_sync"
         ],
         "summary": "Put the products on the store(s) in their tree category: the products whose",
-        "description": "tree categories are not their node's term — e.g. filed under a parent before\ntheir category was created on the store, or every product on a store's first\nApply (linking a term moves nothing by itself). Categories outside the tree\n(Clearance, Open Box …) are kept. Per-serial guns count as products and are\ncounted apart (``by_doctype``).\n\nLimit: a product's full push (and the catalog feed's re-categorise) still\nwrites its tree category alone, dropping Clearance / Open Box — only this\ncatch-up keeps them.\n\n**Auth (derived from code):** Roles: System Manager\n\n**Permissions:** System Manager.\n\nSource: `apps/ffl_woo_sync/ffl_woo_sync/woocommerce/categories.py:673`",
+        "description": "tree categories are not their node's term — e.g. filed under a parent before\ntheir category was created on the store, or every product on a store's first\nApply (linking a term moves nothing by itself). Categories outside the tree\n(Clearance, Open Box …) are kept. Per-serial guns count as products and are\ncounted apart (``by_doctype``).\n\nLimit: a product's full push (and the catalog feed's re-categorise) still\nwrites its tree category alone, dropping Clearance / Open Box — only this\ncatch-up keeps them.\n\n**Auth (derived from code):** Roles: System Manager\n\n**Permissions:** System Manager.\n\nSource: `apps/ffl_woo_sync/ffl_woo_sync/woocommerce/categories.py:669`",
         "operationId": "ffl_woo_sync.woocommerce.categories.recategorize_store",
         "responses": {
           "200": {

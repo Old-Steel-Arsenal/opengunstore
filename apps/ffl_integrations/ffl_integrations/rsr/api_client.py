@@ -63,8 +63,6 @@ EP_CHECK_ORDER = "check-order"
 EP_CHECK_COMBINED_ORDER = "check-combined-order"
 EP_GET_ITEMS = "get-items"
 EP_GET_ITEM_ATTRIBUTES = "get-item-attributes"
-EP_GET_DELETED_ITEMS = "get-deleted-items"
-EP_GET_TRANSFER_DEALERS = "get-transfer-dealers"
 EP_DEALER_ACCEPT_TRANSFERS = "dealer-accept-transfers"
 EP_UPDATE_ORDER_FFL = "update-order-ffl"
 EP_GET_SHIPMENTS = "get-shipments"
@@ -481,20 +479,6 @@ class RSRClient:
 		data = self._post(EP_GET_ITEM_ATTRIBUTES,
 			{"LookupBy": "S", "PartNum": str(sku)}, account)
 		return _extract_list(data, "Attributes", "Items", "Data")
-
-	def get_deleted_items(self, account: Account) -> list[dict]:
-		"""SKUs RSR has discontinued/removed. Response rows are LOWERCASE
-		({"sku", "deleted_date"}, live-verified) and page at 9,999."""
-		data = self._post(EP_GET_DELETED_ITEMS, {}, account)
-		return _extract_list(data, "Items", "Deleted", "Data")
-
-	def get_transfer_dealers(self, account: Account = "fulfillment") -> list[dict]:
-		"""The COMPLETE transfer-dealer list (~15k rows of {Name, Street, City,
-		State, Zip, FFL}). The endpoint has no server-side filter — a SearchZip
-		param is silently ignored (live-verified) — so callers filter locally.
-		Per-FFL verification is dealer_accept_transfers, not this list."""
-		data = self._post(EP_GET_TRANSFER_DEALERS, {}, account)
-		return _extract_list(data, "Dealers", "Data")
 
 	def dealer_accept_transfers(self, ffl: str, account: Account = "fulfillment") -> dict:
 		"""Per-FFL FDS pre-check: does RSR have this FFL on file, and does the

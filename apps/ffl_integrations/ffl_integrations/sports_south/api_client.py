@@ -379,20 +379,6 @@ class SSOrdersClient:
 		_, inner = self._post(ORDERS, "FFLAcceptsTransfer", {"FFL": ffl})
 		return (inner or "").strip()
 
-	def transfer_documents_required(self, ffl: str) -> str:
-		"""``Y`` documentation required / ``N`` do not ship / other per WSDL."""
-		self.assert_auth()
-		_, inner = self._post(ORDERS, "TransferDocumentsRequired", {"FFL": ffl})
-		return (inner or "").strip()
-
-	def ship_check(self, zip_code: str, sku: str) -> list[dict]:
-		"""Rules blocking this item to this ZIP; [] = compliant. Silent on bad
-		auth, hence the loud probe first."""
-		self.assert_auth()
-		_, inner = self._post(ORDERS, "ShipCheck", {
-			"ZipCode": re.sub(r"\D", "", zip_code or "")[:5], "ItemNumber": int(sku)})
-		return parse_records(inner)
-
 	# ---- invoices.asmx -----------------------------------------------------
 
 	def get_invoices_by_po(self, po: str) -> list[dict]:
