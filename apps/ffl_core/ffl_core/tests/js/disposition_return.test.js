@@ -59,6 +59,7 @@ test('the type list offers what the server accepts, less what a person never pic
 	form.requests.forEach(request => request.callback?.({message: ['Sale', 'Return', 'Theft', 'Our Own Type']}));
 	assert.deepEqual(df.options.split('\n'), accepted.filter(type => type !== 'Retail Sale'));
 	assert.ok(df.options.split('\n').includes('Destroyed'));
+	assert.equal(df.options.split('\n')[0], '', 'nothing is picked for the person');
 });
 
 test('only managers can resolve an unresolved channel return', () => {

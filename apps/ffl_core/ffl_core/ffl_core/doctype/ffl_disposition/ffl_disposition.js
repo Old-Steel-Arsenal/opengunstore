@@ -33,9 +33,9 @@ function _filterDispositionTypes(types, frm) {
 
 frappe.ui.form.on('FFL Disposition', {
 	refresh(frm) {
-		const staticOptions = (frm.fields_dict.disposition_type?.df?.options || '')
-			.split('\n').filter(Boolean);
-		if (staticOptions.length) {
+		// The blank first option stays: without it Frappe picks the first type for the person.
+		const staticOptions = (frm.fields_dict.disposition_type?.df?.options || '').split('\n');
+		if (staticOptions.length > 1) {
 			const filteredStatic = _filterDispositionTypes(staticOptions, frm);
 			frm.set_df_property('disposition_type', 'options', filteredStatic.join('\n'));
 			frm.refresh_field('disposition_type');

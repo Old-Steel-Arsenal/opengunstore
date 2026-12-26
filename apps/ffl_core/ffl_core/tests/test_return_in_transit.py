@@ -408,6 +408,12 @@ class TestRefusals(ReturnInTransitFixtures):
 		self.assertTrue(frappe.db.get_value("FFL Disposition", disp.name, "stock_entry"))
 		self.assertNotEqual(frappe.db.get_value("Serial No", serial, "status"), "Active")
 
+	def test_a_new_disposition_has_no_type_until_one_is_picked(self):
+		doc = frappe.new_doc("FFL Disposition")
+		self.assertFalse(doc.disposition_type)
+		doc.update({"disposition_date": frappe.utils.now_datetime(), "company": self.company, "item": "BO-GUN"})
+		self.assertRaises(frappe.MandatoryError, doc.insert)
+
 	def test_stock_that_left_on_the_invoice_needs_a_credit_note(self):
 		"""Ship-now order: the invoice moved the gun, the disposition issued
 		nothing — bringing it back is a return of the sale, not ours to book."""
