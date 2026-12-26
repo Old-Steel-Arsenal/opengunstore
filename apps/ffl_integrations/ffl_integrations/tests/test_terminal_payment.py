@@ -412,6 +412,85 @@ class TerminalPaymentTest(BuildOrderMixin, FrappeTestCase):
 		ready.return_value = False
 		self.assertTrue(manual_order.record_payment(si, "Cash", amount=60)["ok"])
 
+	# --- the order changes while a charge is running ----------------------
+
+	def _change(self, how, si):
+		if how == "cancel":
+			return manual_order.cancel_order(si, "changed their mind")
+		if how == "edit":
+			return manual_order.update_order(si, manual_order.get_order_for_edit(si)["payload"])
+		return frappe.get_doc("Sales Invoice", si).cancel()
+
+	def test_an_order_is_not_changed_while_its_card_charge_is_running(self, cc, _p, ready):
+		client = cc.from_settings.return_value
+		for how in ("cancel", "edit", "desk"):
+			with self.subTest(how=how):
+				ready.return_value = True
+				si, _ = self._unpaid_order()
+				self._start(client, si)
+				client.poll_payment_instruction.return_value = {"status": "IN_PROGRESS"}
+				with self.assertRaisesRegex(frappe.ValidationError, "still running"):
+					self._change(how, si)
+				client.poll_payment_instruction.side_effect = Exception("network down")
+				with self.assertRaisesRegex(frappe.ValidationError, "could not be checked"):
+					self._change(how, si)
+				client.poll_payment_instruction.side_effect = None
+				self.assertEqual(frappe.db.get_value("Sales Invoice", si, "docstatus"), 1)
+				# Its processor was switched off: nothing can answer for the charge any more.
+				ready.return_value = False
+				self._change(how, si)
+				self.assertEqual(frappe.db.get_value("Sales Invoice", si, "docstatus"), 2)
+
+	def test_an_approval_found_while_changing_the_order_is_recorded_first(self, cc, _p, _r):
+		client = cc.from_settings.return_value
+		for how in ("cancel", "edit", "desk"):
+			with self.subTest(how=how):
+				si, outstanding = self._unpaid_order()
+				self._start(client, si)
+				_approved(client, amount=outstanding, ref=f"REF-LATE-{how}")
+				with self.assertRaisesRegex(frappe.ValidationError, "just recorded"):
+					self._change(how, si)
+				self.assertEqual(frappe.db.get_value("Sales Invoice", si, ["docstatus", "outstanding_amount"]), (1, 0))
+				self.assertTrue(self._records(si)[0].payment_entry)
+
+	def test_a_declined_charge_does_not_hold_the_order(self, cc, _p, _r):
+		client = cc.from_settings.return_value
+		si, _ = self._unpaid_order()
+		self._start(client, si)
+		_declined(client)
+		self.assertTrue(self._change("cancel", si)["ok"])
+		self.assertEqual(self._records(si)[0].status, "DECLINED")
+
+	def test_a_saved_card_charge_without_an_answer_holds_the_order(self, cc, _p, _r):
+		client = cc.from_settings.return_value
+		si, _ = self._unpaid_order()
+		self._start(client, si)
+		frappe.db.set_value(api.TERMINAL_PAYMENT, self._records(si)[0].name, "saved_card", "SC-1")
+		with self.assertRaisesRegex(frappe.ValidationError, "Charge saved card"):
+			self._change("cancel", si)
+		client.poll_payment_instruction.assert_not_called()
+
+	def test_the_sweep_records_a_counter_charge_whose_screen_was_closed(self, cc, _p, _r):
+		from ffl_integrations.payments import pay_link
+
+		client = cc.from_settings.return_value
+		orders = {}
+		for case, minutes in (("fresh", 1), ("answered", 10), ("saved card", 10), ("given up", 3 * 24 * 60)):
+			si, outstanding = self._unpaid_order()
+			self._start(client, si, iid=f"PI-{case}")
+			row = self._records(si)[0].name
+			frappe.db.set_value(api.TERMINAL_PAYMENT, row, {"creation":
+				frappe.utils.add_to_date(frappe.utils.now_datetime(), minutes=-minutes),
+				"saved_card": "SC-1" if case == "saved card" else None}, update_modified=False)
+			orders[case] = si
+		_approved(client, amount=outstanding, ref="REF-SWEPT")
+		client.poll_payment_instruction.reset_mock()
+		pay_link.sweep()
+		status = {case: self._records(si)[0].status for case, si in orders.items()}
+		self.assertEqual(status, {"fresh": "IN_PROGRESS", "answered": "CHARGED", "saved card": "IN_PROGRESS",
+			"given up": "IN_PROGRESS"})
+		self.assertAlmostEqual(flt(frappe.db.get_value("Sales Invoice", orders["answered"], "outstanding_amount")), 0)
+
 	# --- cancel -----------------------------------------------------------
 
 	def test_cancel_marks_the_record_canceled(self, cc, _p, _r):

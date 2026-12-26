@@ -1220,9 +1220,47 @@ def refuse_while_charging(sales_invoice: str) -> None:
             "an hour.").format(row.payment_request), title=_("Card charge in progress"))
     if row.saved_card:
         frappe.throw(_("A saved card charge on {0} is not confirmed yet. Click Charge saved card to look it "
-            "up before you record a payment.").format(sales_invoice), title=_("Card charge in progress"))
+            "up, then try again.").format(sales_invoice), title=_("Card charge in progress"))
     frappe.throw(_("A card charge on {0} is still running. Charge the card again to finish or cancel it, "
-        "then record the payment.").format(sales_invoice), title=_("Card charge in progress"))
+        "then try again.").format(sales_invoice), title=_("Card charge in progress"))
+
+
+def settle_before_change(sales_invoice: str) -> None:
+    """Before an order is cancelled or edited: read every card charge on it that has no answer yet, and the
+    keyed ones cancelled lately (the page may have been submitted after all). One still open, or that cannot
+    be read, refuses the change. An approval is recorded and refuses it too, since the money on the order just
+    changed. A processor that is off holds nothing up: nothing can finish the charge."""
+    from ffl_integrations.payments.pay_link import LATE_DAYS
+
+    # Locking read: a charge another screen committed after this request began must be seen.
+    names = frappe.db.sql("""select name from `tabCard Terminal Payment` where sales_invoice = %s
+        and (status = 'IN_PROGRESS' or (status = 'CANCELED' and creation > %s)) for update""",
+        (sales_invoice, frappe.utils.add_days(frappe.utils.now_datetime(), -LATE_DAYS)), pluck=True)
+    rows = [frappe.db.get_value(TERMINAL_PAYMENT, name, _TP_FIELDS, as_dict=True, for_update=True) for name in names]
+    rows = [r for r in rows if not r.saved_card and _integration_ready(processor=r.processor or LEGACY_PROCESSOR)]
+    gateway, recorded = _gateways(), False
+    try:
+        _reopen_late_keyed(rows, gateway, TERMINAL_PAYMENT)
+        answers = [(r, gateway(r.processor).poll(r.instruction_id)) for r in rows if r.status == "IN_PROGRESS"]
+    except frappe.ValidationError:
+        raise
+    except Exception:
+        safe_log_error(f"Card charge on {sales_invoice} could not be read", frappe.get_traceback())
+        frappe.throw(_("The card charge on {0} could not be checked. Nothing was changed. Try again in a "
+            "minute.").format(sales_invoice), title=_("Card charge in progress"))
+    for row, res in answers:
+        if not _still_on_device(res):
+            recorded = _settle_terminal_payment(gateway(row.processor), res, row).get("ok") or recorded
+    owed = flt(frappe.db.get_value("Sales Invoice", sales_invoice, "outstanding_amount")) > 0.01
+    if recorded or (owed and _record_unbooked_charge(sales_invoice)):
+        frappe.throw(_("A card payment on {0} was just recorded. Reload the page and try again.").format(
+            sales_invoice), title=_("Card payment recorded"))
+    refuse_while_charging(sales_invoice)
+
+
+def settle_before_cancel(doc, method=None) -> None:
+    """Sales Invoice before_cancel: the same check for a cancel that did not come through Cancel Order or an edit."""
+    settle_before_change(doc.name)
 
 
 def _record_unbooked_charge(sales_invoice: str) -> dict | None:

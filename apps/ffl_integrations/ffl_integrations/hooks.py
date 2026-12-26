@@ -541,6 +541,8 @@ doc_events = {
 			"ffl_integrations.gunbroker.revenue.rebook_on_amended_submit",
 		],
 		"before_cancel": ["ffl_integrations.distributor.counter.guard_sales_invoice_cancel",
+			# A card charge still running would be approved on a cancelled invoice.
+			"ffl_integrations.payments.api.settle_before_cancel",
 			# Its payment links go with it (they would block the cancel as linked documents).
 			"ffl_integrations.payments.pay_link.cancel_with_invoice"],
 		"on_cancel": [
