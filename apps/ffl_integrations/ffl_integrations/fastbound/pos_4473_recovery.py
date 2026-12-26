@@ -24,6 +24,7 @@ from frappe import _
 from ffl_core.compliance.firearm import (
 	FORM_4473_REQUIRED,
 	covered_serials_for_invoice,
+	refuse_another_buyers_4473,
 	regulated_firearm_serials,
 )
 from ffl_core import serials as _serials
@@ -128,7 +129,7 @@ def _notify_pos(invoice_name: str) -> None:
 	)
 
 
-def _ledger_rows(invoice_name: str, serials: list[str]) -> list:
+def _ledger_rows(invoice_name: str, serials: list[str], customer: str) -> list:
 	"""The committed Retail Sale dispositions backing these serials — the same
 	criteria covered_serials_for_invoice applies, plus the fields we report."""
 	if not serials:
@@ -137,6 +138,7 @@ def _ledger_rows(invoice_name: str, serials: list[str]) -> list:
 		"FFL Disposition",
 		filters={
 			"linked_pos_invoice": invoice_name,
+			"customer": customer,
 			"serial": ("in", serials),
 			"disposition_type": "Retail Sale",
 			"form_4473_status": FORM_4473_REQUIRED,
@@ -291,6 +293,9 @@ def refresh_4473_status(invoice_name: str) -> dict:
 	but got no Retail Sale record. Doc-level flags alone never count as
 	"completed" — the submit gate reads per-gun coverage, so this does too.
 
+	A 4473 completed for a customer who is no longer on the order is refused by name, as
+	at submit (refuse_another_buyers_4473).
+
 	Never writes NICS from a FastBound probe: the API does not carry the outcome,
 	so inferring Proceed from "the gun left the bound book" would fabricate a
 	compliance fact.
@@ -322,12 +327,15 @@ def refresh_4473_status(invoice_name: str) -> dict:
 		# started the 4473 yet.
 		return _result(STATE_NO_SERIALS, invoice_name)
 
-	covered = covered_serials_for_invoice(invoice_name, serials)
+	covered = covered_serials_for_invoice(invoice_name, serials, customer=doc.customer)
 	missing = [s for s in serials if s not in covered]
 	backfilled_from = _backfill_from_4473_log(doc, missing)
 	if backfilled_from:
-		covered = covered_serials_for_invoice(invoice_name, serials)
+		covered = covered_serials_for_invoice(invoice_name, serials, customer=doc.customer)
 		missing = [s for s in serials if s not in covered]
+
+	if missing and int(doc.docstatus or 0) == 0:
+		refuse_another_buyers_4473(doc, missing)
 
 	flags = _flags(invoice_name)
 	if (not missing and not backfilled_from
@@ -336,7 +344,7 @@ def refresh_4473_status(invoice_name: str) -> dict:
 		return _result(STATE_COMPLETED, invoice_name, covered=serials)
 
 	if not missing and int(doc.docstatus or 0) == 0:
-		rows = _ledger_rows(invoice_name, serials)
+		rows = _ledger_rows(invoice_name, serials, doc.customer)
 		if ((flags.get("form_4473_status") or "") == FORM_4473_REQUIRED
 				and (flags.get("nics_status") or "") == NICS_PROCEED):
 			# Only the backfill above was missing; the flags were already right.

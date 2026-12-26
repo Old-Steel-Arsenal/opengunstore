@@ -1126,3 +1126,80 @@ class Pos4473Recovery(FrappeTestCase):
 		finally:
 			frappe.db.set_value("POS Invoice", inv, "docstatus", 0, update_modified=False)
 			self._cleanup(inv, ser)
+
+
+from ffl_core.tests.settings_sandbox import SettingsSandbox  # noqa: E402
+from ffl_core.tests.test_gunsmith_work_order import COMPANY, PROFILE, _customer, _pay  # noqa: E402
+from ffl_core.tests.test_gunsmith_work_order import _Base as _CounterBase  # noqa: E402
+
+
+class TheBuyerOnThe4473(SettingsSandbox, _CounterBase):
+	"""A 4473 clears the gun for the person who filled it in. A ticket whose customer changed
+	afterwards does not submit, and every button the counter has says whose 4473 it is."""
+
+	def setUp(self):
+		super().setUp()
+		_ensure_recovery_item()
+		self.set_single("FFL Settings", "paper_4473_mode", 1)
+
+	def _attested_ticket(self) -> str:
+		"""A register draft for self.cust whose paper 4473 is recorded."""
+		from ffl_core.firearm import serialized_receipt_row
+		from ffl_integrations.fastbound.pos_4473 import attest_paper_4473
+		serial = "RCV-BUYER-" + frappe.generate_hash(length=8).upper()
+		se = frappe.get_doc({"doctype": "Stock Entry", "stock_entry_type": "Material Receipt", "company": COMPANY,
+			"items": [serialized_receipt_row(item_code=RECOVERY_ITEM, qty=1, warehouse="Stores - FT", basic_rate=300,
+				serial=serial)]})
+		se.flags.ignore_permissions = True
+		se.insert()
+		se.submit()
+		inv = frappe.get_doc({"doctype": "POS Invoice", "company": COMPANY, "pos_profile": PROFILE,
+			"customer": self.cust.name, "items": [{"item_code": RECOVERY_ITEM, "qty": 1, "rate": 600,
+				"price_list_rate": 600, "serial_no": serial, "use_serial_batch_fields": 1}]})
+		inv.set_missing_values()
+		inv.flags.ignore_permissions = True
+		inv.insert()
+		attest_paper_4473(inv.name)
+		return inv.name
+
+	def _hand_to(self, name: str, customer: str) -> None:
+		"""The cart's x, then another customer: the page saves the draft."""
+		inv = frappe.get_doc("POS Invoice", name)
+		inv.update({"customer": customer, "customer_name": None, "customer_address": None,
+			"contact_person": None, "contact_display": None})
+		inv.set_missing_values()
+		inv.flags.ignore_permissions = True
+		inv.save()
+
+	def test_another_customers_4473_does_not_clear_the_ticket(self):
+		name = self._attested_ticket()
+		self._hand_to(name, _customer().name)
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			_pay(name)
+		self.assertIn(self.cust.customer_name, str(ctx.exception))
+		self.assertEqual(frappe.db.get_value("POS Invoice", name, "docstatus"), 0)
+		self._hand_to(name, self.cust.name)
+		self.assertEqual(_pay(name).docstatus, 1)
+
+	def test_a_redo_clears_the_ticket_for_the_new_customer(self):
+		from ffl_integrations.fastbound.pos_4473 import attest_paper_4473
+		from ffl_integrations.fastbound.pos_4473_recovery import manager_redo_4473
+		name, buyer = self._attested_ticket(), _customer().name
+		self._hand_to(name, buyer)
+		manager_redo_4473(name, "rung under the wrong customer")
+		self.assertEqual(len(attest_paper_4473(name)["dispositions"]), 1)
+		self.assertEqual(_pay(name).customer, buyer)
+		self.assertEqual(frappe.get_all("FFL Disposition", {"linked_pos_invoice": name, "docstatus": 1},
+			pluck="customer"), [buyer])
+
+	def test_refresh_and_override_name_the_customer_too(self):
+		"""Neither may answer Completed on a ticket the submit gate refuses."""
+		from ffl_integrations.fastbound import pos_4473, pos_4473_recovery as recovery
+		name = self._attested_ticket()
+		self._hand_to(name, _customer().name)
+		for call in (lambda: recovery.refresh_4473_status(name),
+				lambda: pos_4473.manager_override_4473(name, "stuck"),
+				lambda: pos_4473.attest_paper_4473(name)):
+			with self.assertRaises(frappe.ValidationError) as ctx:
+				call()
+			self.assertIn(self.cust.customer_name, str(ctx.exception))

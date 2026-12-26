@@ -15,6 +15,7 @@ from frappe.utils import flt
 
 from ffl_core.utils import commit, split_serials
 from ffl_core.compliance.disposition_lock import book_disposition_once
+from ffl_core.compliance.firearm import refuse_another_buyers_4473
 from ffl_core.compliance.mode import paper_4473_mode
 from ffl_core.ffl_core.doctype.form_4473_log.form_4473_log import record_4473
 from ffl_core.roles import COUNTER_4473_ROLES
@@ -287,6 +288,7 @@ def _book_hand_asserted_4473(invoice_name: str, *, reason: str, note_prefix: str
 	if missing:
 		frappe.throw(_("Enter a serial on every firearm row before {0} (row {1}).").format(
 			verb, ", ".join(missing)))
+	refuse_another_buyers_4473(doc, [s for row in firearm_rows for s in split_serials(row.serial_no)])
 
 	user = frappe.session.user
 	now = frappe.utils.now_datetime()
