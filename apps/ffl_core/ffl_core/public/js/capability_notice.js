@@ -20,7 +20,7 @@
 	const NOTICES = {
 		catalog: 'Distributor catalog is not set up',
 		category_tree: 'The category tree is not set up',
-		ffl_national_search: "National FFL search is not set up — showing this store's FFL records only",
+		ffl_national_search: "National FFL search is not set up. Only this store's FFL records are shown",
 		extension_updates: 'Update service not configured',
 		ai: 'The AI assistant is not connected',
 	};
@@ -51,12 +51,12 @@
 			: `<a class="ffl-cap-link" href="${SETUP_ROUTE}">${escape(t('Set it up'))}</a>`;
 		const cls = o.inline ? 'ffl-cap-notice ffl-cap-inline' : 'ffl-cap-notice';
 		return `<div class="${cls}" role="status" data-capability="${escape(name)}">`
-			+ `<span class="ffl-cap-text">${escape(text)}</span> · ${action}</div>`;
+			+ `<span class="ffl-cap-text">${escape(text)}.</span> ${action}</div>`;
 	}
 
 	const CSS = `
-		.ffl-cap-notice { padding:8px 12px; border-radius:6px; font-size:12px; line-height:1.4;
-			background:var(--bg-orange, #fff7ed); color:var(--text-on-orange, #9a3412); }
+		.ffl-cap-notice { padding:8px 12px; border-radius:var(--border-radius); font-size:var(--text-sm); line-height:1.4;
+			background:var(--bg-orange); color:var(--text-on-orange); }
 		.ffl-cap-notice a.ffl-cap-link { color:inherit; text-decoration:underline; font-weight:600; }
 		.ffl-cap-notice.ffl-cap-inline { border-radius:0; text-align:center; }
 	`;

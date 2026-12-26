@@ -55,7 +55,7 @@ function renderResults(dialog, frm, rows) {
 	const notice = (window.ffl && ffl.capabilities && ffl.capabilities.isOff('ffl_national_search'))
 		? ffl.capabilities.notice('ffl_national_search') : '';
 	if (!rows.length) {
-		$area.html(notice || `<p style="color:var(--text-muted)">${__('No matches.')}</p>`);
+		$area.html(notice || `<p class="text-muted">${__('No matches.')}</p>`);
 		return;
 	}
 	const html = `
@@ -68,11 +68,11 @@ function renderResults(dialog, frm, rows) {
 				${rows.map((r, i) => `
 					<tr>
 						<td>${frappe.utils.escape_html(r.ffl_number)}</td>
-						<td>${frappe.utils.escape_html(r.licensee_name || '')}<br>
-							<span style="color:var(--text-muted)">${frappe.utils.escape_html(r.licensee_dba || '')}</span></td>
-						<td>${frappe.utils.escape_html((r.city || '') + ', ' + (r.state || ''))}</td>
-						<td>${r.expiry_date || ''}</td>
-						<td><button class="btn btn-xs btn-primary" data-idx="${i}">${__('Pick')}</button></td>
+						<td>${frappe.utils.escape_html(r.licensee_name || '')}${r.licensee_dba && r.licensee_dba !== r.licensee_name
+							? `<div class="text-muted">${frappe.utils.escape_html(r.licensee_dba)}</div>` : ''}</td>
+						<td>${frappe.utils.escape_html([r.city, r.state].filter(Boolean).join(', '))}</td>
+						<td style="white-space:nowrap">${r.expiry_date ? frappe.datetime.str_to_user(r.expiry_date) : ''}</td>
+						<td class="text-right"><button class="btn btn-xs btn-default" data-idx="${i}">${__('Pick')}</button></td>
 					</tr>`).join('')}
 			</tbody>
 		</table>`;
@@ -105,7 +105,7 @@ function applyRow(frm, r) {
 	frm.set_value('ez_check_status', 'Pending');
 	// Don't update ez_check_last_run — that field tracks live ATF calls, not local cache fills.
 	frappe.show_alert({
-		message: __('Filled from ATF FFL Record. Click Verify FFL to confirm against the live ATF.'),
+		message: __('Filled in. Press Verify FFL to check the license with the ATF.'),
 		indicator: 'orange',
 	});
 }
@@ -122,14 +122,14 @@ async function verifyLive(frm, method, argName) {
 		method,
 		args: {[argName]: frm.doc.name},
 		freeze: true,
-		freeze_message: __('Calling ATF...'),
+		freeze_message: __('Checking with the ATF…'),
 		callback(r) {
 			if (!r.message) return;
 			const indicator = r.message.status === 'Verified' ? 'green'
 				: r.message.status === 'Expired' ? 'orange' : 'red';
 			frappe.show_alert({
 				message: r.message.error
-					? __('No answer from the ATF, so the license was not checked. Try again later.')
+					? __('The ATF did not answer, so the license was not checked. Try again later.')
 					: __('FFL status: {0}', [r.message.status]),
 				indicator,
 			});
