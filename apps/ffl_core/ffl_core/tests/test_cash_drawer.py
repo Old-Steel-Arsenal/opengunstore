@@ -765,7 +765,7 @@ class Cases:
 		self.assertEqual((self._history(), self._expected()), (-40, 120))
 		self.assertEqual((self._page()["other"], self._page()["lines"]), (0, []))
 		_cols, rows = self._report(days=1)
-		self.assertTrue(any(x.get("day") == "History changed after the first count, not yet booked" and x["closing_gl"] == -40
+		self.assertTrue(any(x.get("day") == "History changed, not yet booked" and x["closing_gl"] == -40
 			for x in rows))
 		self.assertEqual([x["closing_gl"] for x in rows if x.get("day") == "Difference"], [0.0, 0.0])
 		self._next_day()

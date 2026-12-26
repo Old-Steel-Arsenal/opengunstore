@@ -532,7 +532,7 @@ class TheColumnSet(FrappeTestCase):
 		# Nobody has exported a real statement. An operator whose file parses
 		# oddly needs to know that before they conclude the accruals are wrong.
 		text = sr._preamble("Fee Statement")
-		self.assertIn("not yet been sampled", text)
+		self.assertIn("not yet been tried", text)
 
 	def test_the_preamble_names_the_statement_being_reconciled(self):
 		self.assertIn("Fee Statement", sr._preamble("Fee Statement"))
