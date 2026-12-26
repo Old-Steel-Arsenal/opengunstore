@@ -88,3 +88,38 @@ test('a preview that could not read who is on file lets go of the page and says 
 	assert.deepStrictEqual(page.messages, ['The list was not checked. Click Preview again.']);
 	assert.ok(page.buttons.Preview);
 });
+
+test('a long list is imported in parts, each address once, and then the file is let go', async () => {
+	const emails = addresses(1200);
+	const page = open([...emails, emails[0], emails[1199]], server);
+	await page.press('Preview');
+	page.calls.length = 0;
+	page.freezes = 0;
+	const [label] = Object.keys(page.buttons).filter((b) => b.startsWith('Import'));
+	await page.press(label);
+	const parts = page.calls.filter((c) => c.method === IMPORT).map((c) => c.args.contacts.map((row) => row.email));
+	assert.deepStrictEqual(parts.map((p) => p.length), [500, 500, 200]);
+	assert.deepStrictEqual(JSON.parse(JSON.stringify(parts.flat())), emails);
+	assert.ok(page.calls.every((c) => !c.args || c.args.dry_run === 0));
+	assert.match(page.calls.at(-1).method, /forget_file$/);
+	assert.deepStrictEqual([page.frozen, page.freezes], [0, 1]);
+	assert.strictEqual(page.alerts[0].message, '1200 imported');
+});
+
+test('an import that stops part way keeps the list, says how far it got and can be run again', async () => {
+	let imports = 0;
+	const page = open(addresses(1200), (opts) => {
+		if (opts.method === IMPORT && opts.args.dry_run === 0 && (imports += 1) === 2) return { status: 504 };
+		return server(opts);
+	});
+	await page.press('Preview');
+	await page.press('Import 1200 contacts');
+	assert.strictEqual(imports, 2);
+	assert.strictEqual(page.frozen, 0);
+	assert.strictEqual(page.route, null);
+	assert.ok(!page.calls.some((c) => /forget_file$/.test(c.method)));
+	assert.deepStrictEqual(page.messages, ['500 of 1200 imported. Import again to add the rest.']);
+	await page.press('Import 1200 contacts');
+	assert.strictEqual(imports, 5);
+	assert.match(page.calls.at(-1).method, /forget_file$/);
+});
