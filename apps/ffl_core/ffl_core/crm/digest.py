@@ -249,8 +249,9 @@ def tasks_due(user: str) -> list[dict]:
 	end = get_datetime(f"{nowdate()} 23:59:59")
 	start = get_datetime(nowdate())
 	out = []
-	for t in frappe.get_all(TASK, filters={"assigned_to": user, "status": ["in", OPEN_TASK_STATUSES],
-			"due_date": ["<=", end]}, fields=["title", "due_date", "reference_doctype", "reference_docname"],
+	# "is set" too: Frappe reads an empty date as 0001-01-01 for "<=".
+	for t in frappe.get_all(TASK, filters=[["assigned_to", "=", user], ["status", "in", OPEN_TASK_STATUSES],
+			["due_date", "is", "set"], ["due_date", "<=", end]], fields=["title", "due_date", "reference_doctype", "reference_docname"],
 			order_by="due_date asc"):
 		linked = t.reference_doctype in PATH and t.reference_docname
 		out.append({"title": sensitive.redact(t.title or ""), "due": get_datetime(t.due_date),
