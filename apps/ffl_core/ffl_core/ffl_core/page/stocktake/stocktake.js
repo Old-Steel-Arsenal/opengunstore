@@ -168,6 +168,7 @@ class StocktakeApp {
 		this.filters = { uncountedOnly: false, text: '' };
 		this._chain = Promise.resolve();
 		this._failures = 0; // queued requests that failed since the last full refresh
+		this.unsaved = {}; // typed quantities the server did not take, by item and warehouse
 		this.frozen = false; // true while the Finalize dialog is open: no scans, no edits
 		this._poll = null;
 		this.canFinalize = frappe.user.has_role('Stock Manager') || frappe.user.has_role('System Manager');
@@ -318,6 +319,7 @@ class StocktakeApp {
 		this.state = null;
 		this.tab = 'guns';
 		this.filters = { uncountedOnly: false, text: '' };
+		this.unsaved = {};
 		this.page.clear_primary_action();
 		this.page.set_title(`${__('Inventory Count')} ${name}`);
 		this.frozen = false;
@@ -417,7 +419,8 @@ class StocktakeApp {
 				<button class="btn btn-sm btn-default add-item-btn">${__('Add item')}</button>
 			</div>
 			<div class="tab-body"></div>`);
-		this.$view.find('.tab-body').on('click', '.undo', (ev) => this.undo($(ev.currentTarget).attr('data-entry')));
+		this.$view.find('.tab-body').on('click', '.undo', (ev) => this.undo($(ev.currentTarget).attr('data-entry')))
+			.on('click', '.save-qty', (ev) => $(ev.currentTarget).closest('tr').find('.qty-input').trigger('change'));
 		this.tabs = new frappe.ui.TabButtons({ label: __('Show'), value: this.tab,
 			options: [{ label: __('Firearms'), value: 'guns' }, { label: __('Items'), value: 'items' }],
 			on_change: (tab) => { this.tab = tab; this.renderBody(); this.focusScan(); } });
@@ -549,10 +552,10 @@ class StocktakeApp {
 		const head = `<thead><tr><th>${__('Item')}</th><th class="hidden-xs">${__('UPC')}</th><th class="num">${__('System')}</th>
 			<th class="num">${__('Counted')}</th><th></th></tr></thead>`;
 		const body = rows.map((r) => {
-			const counted = stkcTouched(r) ? r.counted : '';
+			const counted = this.isUnsaved(r) ? this.unsaved[stkcKey(r.item_code, r.warehouse)] : stkcTouched(r) ? r.counted : '';
 			// Every row takes a typed quantity (a case of 50, a damaged label); scanning still adds 1.
 			const typed = this.editable ? `<input type="number" min="0" step="any" class="form-control input-xs qty-input"
-				aria-label="${__('Counted')}" value="${counted}">` : counted;
+				aria-label="${__('Counted')}" value="${this.e(counted)}">` : counted;
 			return `<tr data-item="${this.e(r.item_code)}" data-wh="${this.e(r.warehouse)}">
 				<td>${this.e(r.item_name)}<div class="muted small">${this.e(r.item_code)}</div></td>
 				<td class="hidden-xs">${this.e(r.upc)}</td><td class="num">${r.expected}</td><td class="num">${typed}</td>
@@ -571,14 +574,22 @@ class StocktakeApp {
 			.on('blur', (ev) => { if (!$(ev.currentTarget).attr('data-saving')) $(ev.currentTarget).removeAttr('data-dirty'); });
 	}
 
+	isUnsaved(r) {
+		return this.editable && stkcKey(r.item_code, r.warehouse) in this.unsaved;
+	}
+
 	itemState(r) {
+		if (this.isUnsaved(r)) {
+			return `<span class="state">${frappe.ui.badge.html({ label: __('Not saved'), theme: 'red' })}</span>
+				<button class="btn btn-xs btn-default save-qty">${__('Try again')}</button>`;
+		}
 		const badge = { match: { label: __('OK'), theme: 'green' }, short: { label: __('Short'), theme: 'red' }, over: { label: __('Over'), theme: 'amber' } }[stkcItemStatus(r)];
 		const undo = r.last_entry && this.editable
 			? `<button class="btn btn-xs btn-default undo" data-entry="${this.e(r.last_entry)}">${__('Undo last')} (${r.last_delta > 0 ? '+' : ''}${r.last_delta})</button>` : '';
 		return `${badge ? `<span class="state">${frappe.ui.badge.html(badge)}</span>` : ''} ${undo}`;
 	}
 
-	// A quantity was saved. While another one is being typed only this row changes: a redraw would drop the typing.
+	// A quantity was saved or refused. While another one is being typed only this row changes: a redraw would drop the typing.
 	afterQty(item_code, warehouse) {
 		const $row = this.$view.find(`tr[data-item="${CSS.escape(item_code)}"][data-wh="${CSS.escape(warehouse)}"]`);
 		$row.find('.qty-input').removeAttr('data-dirty data-saving');
@@ -652,13 +663,26 @@ class StocktakeApp {
 
 	setQty(item_code, warehouse, qty) {
 		const count = this.count;
-		if (String(qty).trim() === '') return;
+		const key = stkcKey(item_code, warehouse);
+		if (String(qty).trim() === '') {
+			delete this.unsaved[key];
+			return this.afterQty(item_code, warehouse);
+		}
 		return this.enqueue(() => this.api('set_qty', { count, item_code, warehouse, qty }, { freeze: false, no_spinner: true })
 			.then((r) => {
+				if (key in this.unsaved) this.say('ok', __('Saved.'));
+				delete this.unsaved[key];
 				if (r.entry) this.state.counted = stkcPatchCounted(this.state.counted, { item_code, warehouse,
 					counted: r.counted, last_entry: r.last_entry, last_delta: r.last_delta });
 				return this.fillMissing().then(() => this.afterQty(item_code, warehouse));
-			}, () => this.refresh()));
+			}, () => {
+				if (this.count !== count) return;
+				if (!this.state.items.some((r) => stkcKey(r.item_code, r.warehouse) === key)) {
+					return this.say('err', __('{0} was not saved. Add it again.', [this.e(item_code)]));
+				}
+				this.unsaved[key] = qty;
+				this.afterQty(item_code, warehouse);
+			}));
 	}
 
 	undo(entry) {
@@ -693,6 +717,14 @@ class StocktakeApp {
 			if (this._failures) {
 				this.say('err', __('A scan did not save. Check the reloaded list, then press Finalize Count again.'));
 				return this.unfreeze(true);
+			}
+			const unsaved = this.state.items.filter((r) => stkcKey(r.item_code, r.warehouse) in this.unsaved);
+			if (unsaved.length) {
+				this.tab = 'items';
+				this.unfreeze();
+				const many = this.state.warehouses.length > 1;
+				return this.say('err', __('Not saved: {0}. Press Try again, then Finalize Count again.',
+					[this.e(unsaved.map((r) => (many ? `${r.item_name} (${r.warehouse})` : r.item_name)).join(', '))]));
 			}
 			return this.api('variance', { count: this.count }).then((v) => this.finalizeDialog(v), () => this.unfreeze());
 		});
@@ -831,5 +863,6 @@ if (typeof module !== 'undefined' && module.exports) {
 		stkcDefaultTicked,
 		stkcSelectedRows,
 		stkcNeverScanned,
+		StocktakeApp,
 	};
 }

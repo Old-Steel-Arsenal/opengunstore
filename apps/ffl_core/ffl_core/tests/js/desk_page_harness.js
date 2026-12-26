@@ -41,7 +41,7 @@ function node(markup) {
 	};
 	n[0] = n;
 	['addClass', 'removeClass', 'toggleClass', 'css', 'attr', 'data', 'val', 'show', 'hide', 'toggle', 'after', 'prepend',
-		'remove', 'parent', 'each', 'filter', 'first'].forEach((f) => { n[f] = () => n; });
+		'remove', 'removeAttr', 'parent', 'each', 'filter', 'first'].forEach((f) => { n[f] = () => n; });
 	return n;
 }
 
