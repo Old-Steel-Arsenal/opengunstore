@@ -310,8 +310,9 @@ doc_events = {
 		"on_trash": ["ffl_core.customer_profile.refuse_delete_with_family", "ffl_core.marketing.customers.customer_trashed",
 			"ffl_core.crm.memory.customer_trashed"],
 		# A merge or rename: marketing contacts are linked again (marketing/customers.py); a merge leaves one
-		# customer memory (ffl_core.crm.memory).
-		"after_rename": ["ffl_core.marketing.customers.customer_renamed", "ffl_core.crm.memory.customer_renamed"],
+		# customer memory (ffl_core.crm.memory). The customer's deals follow the new name (ffl_core.crm.customer).
+		"after_rename": ["ffl_core.marketing.customers.customer_renamed", "ffl_core.crm.memory.customer_renamed",
+			"ffl_core.crm.customer.customer_renamed"],
 	},
 	"Supplier": {
 		"validate": "ffl_core.atf_link.sync_party_atf_link",
@@ -679,6 +680,8 @@ doc_events = {
 			# not sell — first, so the hooks below and ERPNext's validate (pricing,
 			# totals, change amount) all see $0. Closed by assert_ticket_free.
 			"ffl_core.api.counter_pickup.keep_ticket_free",
+			# Fields of a Sales Invoice sent on a ticket (is_consolidated, ...): off before the hooks below read them.
+			"ffl_core.compliance.firearm.drop_sales_invoice_fields",
 			# A service with no price keeps none after a sale (open_price.py).
 			"ffl_core.open_price.hold_open_prices",
 			# The register puts every line on its own warehouse at each save: a customer's
@@ -743,6 +746,8 @@ doc_events = {
 			# assumes the invariant this enforces.
 			"ffl_core.compliance.firearm.require_one_firearm_per_line",
 			"ffl_core.compliance.firearm.require_4473_and_nics_for_firearm_sale",
+			# A dealer needs no 4473 but a license that can receive the gun: refused here, or the merge would refuse.
+			"ffl_core.compliance.dealer_transfer.require_shippable_ffl_dealer",
 			# Trade-in tax floor again on ERPNext's final amounts, before anything reads the total.
 			"ffl_core.compliance.negative_trade_in.floor_trade_in_tax",
 			"ffl_core.compliance.trade_in_credit.validate_trade_in_credit_rows",
@@ -862,6 +867,7 @@ doc_events = {
 	"Purchase Receipt": {
 		"validate": [
 			"ffl_core.compliance.purchase.require_ffl_supplier_for_firearm_lines",
+			"ffl_core.compliance.purchase.refuse_receipt_before_the_gun_left",
 			# A row claiming a $0 acquisition must carry a readable reason. Narrow
 			# by design: only rows already ticked are constrained, so no other
 			# receive path needs an exemption (see the docstring).
@@ -912,6 +918,11 @@ doc_events = {
 			"ffl_core.storage.stock_entry_posted",
 			"ffl_core.storage.stock_document_cancelled",
 		],
+	},
+	# Judged like a Stock Entry: a new cost posts the gun out and back in.
+	"Stock Reconciliation": {
+		"on_submit": "ffl_core.storage.stock_entry_posted",
+		"on_cancel": "ffl_core.storage.stock_entry_posted",
 	},
 	"Stock Ledger Entry": {
 		# Mirror Bin.actual_qty into the Item.actual_qty custom field so the
@@ -1391,6 +1402,8 @@ scheduler_events = {
 		"ffl_core.extensions.updates.check",
 		# Signed agreements past their expiry date → Expired (agreements.py).
 		"ffl_core.agreements.expire_agreements",
+		# An alert when the server's own database backups have stopped (backup_watch.py).
+		"ffl_core.backup_watch.alert_if_stale",
 		# CRM Product prices back to the register's: prices also change where no Item hook runs
 		# (Receive Goods, the daily sale refresh, the drop-ship sync) (ffl_core.crm.item).
 		"ffl_core.crm.item.refresh_product_prices",

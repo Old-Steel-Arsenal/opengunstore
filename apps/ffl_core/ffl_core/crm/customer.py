@@ -25,7 +25,7 @@ from frappe import _
 from frappe.utils import cint, escape_html, flt, fmt_money, formatdate, getdate, nowdate
 
 from ffl_core import customer_flags, pricing
-from ffl_core.crm import TITLE, pos_link_on
+from ffl_core.crm import TITLE, installed, pos_link_on
 from ffl_core.crm.deal import SERIAL_FIELD
 from ffl_core.crm.holds import card_lines
 from ffl_core.crm.deals import customer_of
@@ -43,10 +43,25 @@ _FLAG_KEYS = ("status", "status_reason", "banned", "override_until", "alerts", "
 
 
 def linked_customer(deal) -> str | None:
-	"""The deal's Customer. A name that no longer exists (a merge or a rename does not reach this
-	Data field) reads as none, and the deal is matched again."""
+	"""The deal's Customer. A name that no longer exists (a customer deleted since) reads as none, and the
+	deal is matched again."""
 	customer = deal.get("erpnext_customer")
 	return customer if customer and frappe.db.exists("Customer", customer) else None
+
+
+def customer_renamed(doc, method=None, old: str | None = None, new: str | None = None, merge: bool = False) -> None:
+	"""Customer after_rename, a merge included: the deals of *old* are *new*'s. The link is a Data field, which
+	Frappe's rename leaves. Never fails the rename: a failure is rolled back and logged."""
+	if not old or not new or not installed() or not frappe.db.has_column("CRM Deal", "erpnext_customer"):
+		return
+	frappe.db.savepoint("ffl_deal_customer_renamed")
+	try:
+		# By name: the field has no index, and an UPDATE on it would lock every deal.
+		for deal in frappe.get_all("CRM Deal", filters={"erpnext_customer": old}, pluck="name"):
+			frappe.db.set_value("CRM Deal", deal, "erpnext_customer", new, update_modified=False)
+	except Exception:
+		frappe.db.rollback(save_point="ffl_deal_customer_renamed")
+		frappe.log_error(title=f"[{TITLE}] Deals not moved to the renamed customer: {new}", message=frappe.get_traceback())
 
 
 def _primary_contact(deal) -> str | None:
