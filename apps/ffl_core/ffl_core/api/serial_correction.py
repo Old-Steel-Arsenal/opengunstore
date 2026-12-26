@@ -185,6 +185,7 @@ def correct_serial(serial: str, new_serial: str, reason: str) -> dict:
 		#    Serial No sets allow_rename=0. show_alert=False: the desk shows its own.
 		if target != old:
 			frappe.rename_doc("Serial No", old, target, force=True, show_alert=False)
+			_serials.repoint_serial_text(old, target)
 		frappe.db.set_value("Serial No", target, {
 			"ledger_serial": new, "no_serial": 1 if _serials.is_placeholder(new) else 0,
 		}, update_modified=False)

@@ -501,6 +501,7 @@ def _resync_existing(fb_item: dict[str, Any], *, aggregate_by: str,
 		target = _key_after_serial_edit(cur_serial, new_ledger, fb_item, force_tag=force_tag)
 		if target != cur_serial:
 			frappe.rename_doc("Serial No", cur_serial, target, force=True)
+			_serials.repoint_serial_text(cur_serial, target)
 			for acq in frappe.get_all("FFL Acquisition", filters={"serial": cur_serial}, pluck="name"):
 				frappe.db.set_value("FFL Acquisition", acq, "serial", target, update_modified=False)
 			if stats is not None:

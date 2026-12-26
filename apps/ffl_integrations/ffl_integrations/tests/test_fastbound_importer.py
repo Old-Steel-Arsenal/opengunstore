@@ -604,6 +604,7 @@ class FastBoundImporter(FrappeTestCase):
 		self.assertEqual(frappe.db.get_value("Serial No", new_serial, "status"), "Active")
 		self.assertEqual(
 			frappe.db.get_value("FFL Acquisition", {"fastbound_id": gun["id"]}, "serial"), new_serial)
+		self.assertTrue(frappe.db.exists("Stock Entry Detail", {"serial_no": new_serial}))
 		self.assertTrue(any(c["change"] == "renamed" for c in result["corrected"]))
 
 	def test_import_partial_failure_does_not_poison_batch(self):
