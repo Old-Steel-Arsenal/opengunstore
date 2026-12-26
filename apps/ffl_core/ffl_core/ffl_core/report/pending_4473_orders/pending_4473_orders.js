@@ -1,5 +1,5 @@
 // Pending 4473 Orders: filter bar, the NICS state of each row, and the
-// manager cleanup for an order nobody ever came back for (DISP-2026-02000).
+// manager cleanup for an order nobody ever came back for.
 frappe.query_reports["Pending 4473 Orders"] = {
 	filters: [
 		{

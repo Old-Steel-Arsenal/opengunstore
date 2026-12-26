@@ -519,9 +519,8 @@ def on_pos_draft_change(doc, method=None) -> None:
 	(``ffl_core.reservations._draft_pos_serials``), which is hours or days
 	before the invoice is submitted. Until this hook existed, nothing told
 	WooCommerce: the only POS Invoice events wired here were submit and cancel,
-	and a draft fires neither. That is the eleven-day half of DISP-2026-02000 —
-	a gun parked behind a pending 4473 on 8/29, still buyable online, sold on
-	the web on 9/9.
+	and a draft fires neither. One gun parked behind a pending 4473 stayed
+	buyable online for eleven days, and sold there.
 
 	Delegates to :func:`on_invoice_change`, which already knows how to reconcile
 	both listing shapes off an invoice's rows; the only thing added here is

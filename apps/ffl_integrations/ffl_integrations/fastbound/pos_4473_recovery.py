@@ -512,7 +512,7 @@ def pending_disposition_probe(serials) -> dict:
 	item is NOT disposed — the bound book still shows it available, so nothing
 	on the POS side objects — yet it carries a ``dispositionId``, and the next
 	real disposition for that gun is refused with ``has already been added to
-	another disposition``. That is DISP-2026-02000 exactly.
+	another disposition``.
 
 	READ ONLY, and never raises: it decorates a report, and FastBound being
 	unreachable must cost the operator a blank column rather than the queue.
@@ -578,7 +578,7 @@ def manager_abandon_4473(invoice_name: str, reason: str) -> dict:
 	"""Clear an abandoned counter order: drop FastBound's pending disposition
 	for every gun on it, then delete the draft that has been holding them.
 
-	The counter half of the DISP-2026-02000 fix, and deliberately a BUTTON. The
+	The counter half of the abandoned-4473 fix, and deliberately a BUTTON. The
 	daily watch (``ffl_core.api.pending_4473.alert_overdue_pending_4473``) only
 	ever raises a ToDo: deleting a bound-book record is an ATF-visible act and
 	an unattended job may not decide to perform one.

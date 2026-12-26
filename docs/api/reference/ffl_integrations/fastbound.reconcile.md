@@ -152,7 +152,7 @@ Re-run the FastBound push for a submitted FFL Disposition that failed.
 there was no way to re-run one. A push that failed sat in
 ``fastbound_sync_error`` until the next daily ``reconcile_failed_pushes``,
 which is up to 24 hours with a firearm out of the building and no bound-book
-entry for it. DISP-2026-02000 spent a day in exactly that state while the
+entry for it. One spent a day in exactly that state while the
 obstacle that caused the 400 had already been cleared by hand.
 
 A thin wrapper on purpose: it re-checks who may press it and what may be

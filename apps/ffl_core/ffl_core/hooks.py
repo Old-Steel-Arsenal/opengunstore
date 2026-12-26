@@ -1424,7 +1424,7 @@ scheduler_events = {
 		# so the uniform-item Item Price hard-sync must be re-run daily.
 		"ffl_core.item_hooks.refresh_sale_item_prices",
 		# A Draft POS Invoice holds its firearm off every sales channel and
-		# ages out of nobody's view; DISP-2026-02000 sat that way for eleven
+		# ages out of nobody's view; one sat that way for eleven
 		# days. ALERTS ONLY — clearing one deletes a draft and touches the
 		# bound book, which stays a manager's decision behind a button.
 		"ffl_core.api.pending_4473.alert_overdue_pending_4473",

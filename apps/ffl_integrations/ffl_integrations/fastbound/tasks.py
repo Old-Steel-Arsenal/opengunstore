@@ -26,7 +26,7 @@ _TERMINAL_PREFIX = "[TERMINAL] "
 
 # NOT_IN_BOOK_PREFIX (imported above; defined in ffl_core so its bound-book guards read it
 # too) marks a record a person checked and found not to belong in the bound book (an antique
-# booked by mistake, DISP-2026-02131). Stamped by reconcile.mark_not_in_bound_book: nothing
+# booked by mistake). Stamped by reconcile.mark_not_in_bound_book: nothing
 # pushes or retries it, and neither the stuck digest nor the Dashboard lists it as waiting.
 
 
@@ -763,7 +763,7 @@ def delete_disposition_from_fastbound(
 def _ensure_undisposed(client, disposition_name: str, fastbound_id: str) -> str | None:
 	"""FastBound's DELETE /Dispositions/{id} removes the disposition record but
 	can leave its item status=Disposed with a dangling dispositionId (observed
-	2026-07-07: DISP-2026-00986). Verify the item landed back in inventory and
+	live). Verify the item landed back in inventory and
 	undispose it if not. Raises FastBoundError on API failure so the caller's
 	retry loop + 'DELETE failed:' marker (reconcile_failed_deletes) cover this
 	leg exactly like the DELETE itself. Returns a review message, without
