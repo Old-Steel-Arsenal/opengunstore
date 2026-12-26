@@ -847,14 +847,17 @@ def _sale_hand_overs(sales, ledger) -> dict:
 		or_filters=[[field, "in", list(values)] for field, values in links],
 		fields=["name", "serial", "stock_entry"] + [field for field, _values in links]) if (
 		links and _has_column("FFL Disposition", "stock_entry")) else []
+	by_serial: dict[str, list] = {}
+	for d in dispositions:
+		by_serial.setdefault((d.serial or "").strip().upper(), []).append(d)
 	out = {}
 	for key in sales:
 		doctype, inv, sn, _customer, web = key
 		names = {inv} | deliveries.get(inv, set()) | ({merged[inv]} if inv in merged else set())
 		mine = issued.get(sn, {})
 		tied = {v for v in names if v in mine}
-		for d in dispositions:
-			if (d.serial or "").strip().upper() != sn or not (
+		for d in by_serial.get(sn, ()):
+			if not (
 					(doctype == _SI and d.get("sales_invoice") == inv)
 					or (doctype == _POS and (d.get("linked_pos_invoice") == inv
 						or (inv in merged and d.get("sales_invoice") == merged[inv])))
