@@ -20,26 +20,15 @@ class PaymentHubApp {
 		this.$body = $(`
 			<div class="pay-hub">
 				<style>
-					.pay-hub { max-width: 860px; margin: 0 auto; padding: 4px 16px 60px; }
-					.pay-hub .hub-card { background: var(--card-bg); border: 1px solid var(--border-color);
-						border-radius: 8px; padding: 14px 16px; margin-bottom: 12px; }
-					.pay-hub .hub-card.off { opacity: .62; }
-					.pay-hub .head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-					.pay-hub .hname { font-size: 15px; font-weight: 600; }
-					.pay-hub .kind { font-size: 11px; font-weight: 600; text-transform: uppercase;
-						background: var(--bg-light-gray); border-radius: 4px; padding: 1px 6px; }
-					.pay-hub .state { font-size: 11px; font-weight: 600; border-radius: 4px; padding: 1px 6px; }
-					.pay-hub .state.ok { color: var(--green-600, #1f7a35); border: 1px solid var(--green-300, #9ad2a9); }
-					.pay-hub .state.warn { color: var(--red-600, #c0392b); border: 1px solid var(--red-300, #e8a49c); }
-					.pay-hub .state.idle { color: var(--text-muted); border: 1px solid var(--border-color); }
-					.pay-hub .spacer { flex: 1; }
-					.pay-hub .toggles { display: flex; gap: 14px; flex-wrap: wrap; margin: 10px 0 2px; }
-					.pay-hub .toggles label { display: inline-flex; align-items: center; gap: 5px;
-						font-size: 13px; margin: 0; cursor: pointer; }
-					.pay-hub .toggles label.ro { cursor: default; color: var(--text-muted); }
-					.pay-hub .meta { font-size: 12px; color: var(--text-muted); margin-top: 7px;
-						display: flex; gap: 16px; flex-wrap: wrap; }
-					.pay-hub .foot { display: flex; gap: 8px; margin-top: 11px; flex-wrap: wrap; }
+					.pay-hub { max-width: 640px; padding: 4px 16px 60px; }
+					.pay-hub .hub-card { border: 1px solid var(--border-color); border-radius: var(--border-radius-md);
+						padding: 12px 16px; margin-bottom: 16px; }
+					.pay-hub .head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+					.pay-hub .hname { font-size: 14px; font-weight: 600; color: var(--heading-color); }
+					.pay-hub .hub-switch { display: inline-flex; align-items: center; gap: 6px; margin: 0 0 8px; }
+					.pay-hub .meta { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; }
+					.pay-hub .meta > :nth-child(odd) { color: var(--text-muted); }
+					.pay-hub .foot { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
 				</style>
 				<div class="cards"></div>
 			</div>`);
@@ -60,30 +49,21 @@ class PaymentHubApp {
 		if (this.data.card_on_file) this.renderCardOnFile($cards, this.data.card_on_file);
 	}
 
+	card($cards, title, badge, field, label) {
+		const esc = frappe.utils.escape_html;
+		const $card = $(`<div class="hub-card">
+			<div class="head"><span class="hname">${esc(title)}</span>${badge ? frappe.ui.badge.html(badge) : ''}</div>
+			<label class="hub-switch"><input type="checkbox" ${field.enabled ? 'checked' : ''} ${field.can_write ? '' : 'disabled'}> ${esc(label)}</label>
+		</div>`).appendTo($cards);
+		return [$card, $card.find('input')];
+	}
+
 	renderCard($cards, row) {
 		const esc = frappe.utils.escape_html;
-		const $card = $(`<div class="hub-card ${row.enabled ? '' : 'off'}"></div>`).appendTo($cards);
-
-		// ---- header: identity + live state
-		const $head = $('<div class="head"></div>').appendTo($card);
-		$head.append(`<span class="hname">${esc(row.label)}</span>`);
-		$head.append(`<span class="kind">${esc(row.kind)}</span>`);
-		// Three states, not two: the switch can be ON while the key is missing,
-		// and painting that "ready" is how a store finds out at the counter.
-		const state = !row.enabled
-			? `<span class="state idle">${__('switched off — cards record as plain tender')}</span>`
-			: (row.ready
-				? `<span class="state ok">${__('ready — terminal flow armed')}</span>`
-				: `<span class="state warn">${__('enabled but NOT ready — credentials missing')}</span>`);
-		$head.append(state);
-		$head.append('<span class="spacer"></span>');
-
-		// ---- enable switch
-		const $tg = $('<div class="toggles"></div>').appendTo($card);
-		const $label = $(`<label class="${row.can_write ? '' : 'ro'}"></label>`).appendTo($tg);
-		const $cb = $(`<input type="checkbox">`).prop('checked', !!row.enabled)
-			.prop('disabled', !row.can_write).appendTo($label);
-		$label.append(document.createTextNode(__('Enabled')));
+		// On without its key is its own state: painted ready, the store finds out at the counter.
+		const [$card, $cb] = this.card($cards, row.label, !row.enabled ? null : row.ready
+			? { label: __('Ready'), theme: 'green' } : { label: __('Credentials missing'), theme: 'red' }, row, __('Enabled'));
+		if (!this.data.processors.some((p) => p.enabled)) $card.append(`<p>${__('The POS records card payments but does not charge the card.')}</p>`);
 		$cb.on('change', () => {
 			const value = $cb.prop('checked') ? 1 : 0;
 			$cb.prop('disabled', true);
@@ -100,12 +80,8 @@ class PaymentHubApp {
 			});
 		});
 
-		// ---- health + tender line
-		const $meta = $('<div class="meta"></div>').appendTo($card);
-		(row.health || []).forEach((h) => {
-			$meta.append(`<span>${esc(__(h.label))}: ${this.when(h.at)}</span>`);
-		});
-		$meta.append(`<span>${__('Mode of Payment')}: ${esc(row.mode_of_payment)}</span>`);
+		$card.append(`<div class="meta">${(row.health || []).map((h) => `<span>${esc(__(h.label))}</span><span>${this.when(h.at)}</span>`).join('')}
+			<span>${__('Mode of Payment')}</span><span>${esc(row.mode_of_payment)}</span></div>`);
 
 		// ---- action buttons
 		const $foot = $('<div class="foot"></div>').appendTo($card);
@@ -118,21 +94,10 @@ class PaymentHubApp {
 	// Card on file (payments/saved_cards.py): "Save this card" at the terminal, after the
 	// customer signs the authorization picked here. Saved through the Single's own rules.
 	renderCardOnFile($cards, cof) {
-		const esc = frappe.utils.escape_html;
 		const supported = this.data.processors.some((p) => p.enabled && p.ready && p.supports_card_on_file);
-		const $card = $(`<div class="hub-card ${cof.enabled ? '' : 'off'}"></div>`).appendTo($cards);
-		const $head = $('<div class="head"></div>').appendTo($card);
-		$head.append(`<span class="hname">${esc(__('Card on file'))}</span>`);
-		$head.append(cof.enabled
-			? (supported ? `<span class="state ok">${esc(__('on — "Save this card" is offered at the terminal'))}</span>`
-				: `<span class="state warn">${esc(__('on, but the active processor cannot save cards'))}</span>`)
-			: `<span class="state idle">${esc(__('off'))}</span>`);
-		const $tg = $('<div class="toggles"></div>').appendTo($card);
-		const $label = $(`<label class="${cof.can_write ? '' : 'ro'}"></label>`).appendTo($tg);
-		const $cb = $('<input type="checkbox">').prop('checked', !!cof.enabled)
-			.prop('disabled', !cof.can_write).appendTo($label);
-		$label.append(document.createTextNode(__('Offer "Save this card"')));
-		const $form = $('<div style="margin-top:8px; max-width:420px"></div>').appendTo($card);
+		const [$card, $cb] = this.card($cards, __('Card on file'), cof.enabled && !supported
+			? { label: __('The active processor cannot save cards'), theme: 'amber' } : null, cof, __('Offer "Save this card"'));
+		const $form = $('<div></div>').appendTo($card);
 		const control = frappe.ui.form.make_control({
 			parent: $form, render_input: true,
 			df: { fieldtype: 'Link', fieldname: 'card_on_file_template', options: 'Agreement Template',
@@ -141,7 +106,6 @@ class PaymentHubApp {
 		});
 		control.set_value(cof.template || '');
 		control.$input.prop('disabled', !cof.can_write);
-		$card.append(`<div class="meta"><span>${esc(__('A saved card can be charged later for an order\'s balance.'))}</span></div>`);
 		const $foot = $('<div class="foot"></div>').appendTo($card);
 		$('<button class="btn btn-default btn-sm"></button>').text(__('Save'))
 			.prop('disabled', !cof.can_write).appendTo($foot)
