@@ -23,9 +23,11 @@ stack_images() {
 	"$UP" config --images
 	env -u COMPOSE_PROJECT_NAME docker compose -f "$HERE/mcp/compose.yaml" --env-file "$HERE/mcp/.env" config --images 2>/dev/null || true
 }
-# What the stacks run before this deploy: prune_images (at the end) keeps it, so rolling back to the
-# release this one replaces needs no download.
-KEEP_IMAGES="$(stack_images 2>/dev/null || true)"
+# What prune_images (at the end) keeps, so a rollback needs no download: what .env names now and what the
+# last deploy that went through ran. The two differ after a failed one. No record yet: what runs now.
+LAST_GOOD="$HERE/.last-good-images"
+[ -s "$LAST_GOOD" ] || docker ps --format '{{.Image}}' > "$LAST_GOOD" || true
+KEEP_IMAGES="$(stack_images 2>/dev/null || true; cat "$LAST_GOOD" || true)"
 sed -i "s|^CUSTOM_TAG=.*|CUSTOM_TAG=${TAG}|" "$ENV_FILE"
 
 # Only the POS image: `pull` with no service also pulls the floating mariadb / redis / ofelia tags,
@@ -338,10 +340,12 @@ deploy_mcp() {
 }
 deploy_mcp || echo "::warning title=MCP servers not healthy on $SITE::The POS deployed, but the remote MCP servers did not come up healthy — check 'docker compose -f ~/gunstore-pos/deploy/prod/mcp/compose.yaml ps' on the host."
 
+stack_images > "$LAST_GOOD" || true
+
 # Every release pulls a new ~4 GB image and nothing removed the old ones, so a store's disk filled
 # up after a few dozen releases and the next pull failed. After a deploy that went through, remove
-# the images of this host's stacks that no container uses, except the ones the stacks ran before
-# this deploy. Other images on the host are not touched. An image whose tag moved to a newer pull
+# the images of this host's stacks that no container uses, except the ones in KEEP_IMAGES. Other
+# images on the host are not touched. An image whose tag moved to a newer pull
 # is listed as <repo>:<none>, which is not a reference: it goes by its ID.
 prune_images() {
 	local used old

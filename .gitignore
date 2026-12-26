@@ -70,6 +70,8 @@ deploy/prod/.env
 # website connector credentials (deploy/prod/mcp/web.env.example)
 deploy/prod/mcp/web.env
 deploy/prod/backups/
+# the images of the last deploy that went through (deploy/prod/auto_deploy.sh)
+deploy/prod/.last-good-images
 # Old demo-kit inventory exports held real serial numbers: never commit them, even though the kit is gone
 deploy/demo/demo-data/
 deploy/demo/*.json

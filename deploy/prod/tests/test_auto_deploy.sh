@@ -129,5 +129,18 @@ store; FAKE_FAILS='exec -T backend cp *' deploy v2
 store; deploy v2
 [ "$rc" = 0 ] && [ "$(apps_txt)" = "$all" ] && [ -z "$(leftover)" ] && ok "a deploy that goes through leaves the new image's apps.txt and no copy" || bad "rc=$rc apps.txt: $(apps_txt) left: $(leftover)"
 
+echo "== the image of the last release that went through stays for a rollback, whatever failed since"
+pos_images() { sed -n 's/^reg\/pos:\([^ ]*\) .*/\1/p' "$T/images" | tr '\n' ' '; }
+store; deploy v2; deploy v3
+[ "$rc" = 0 ] && [ "$(pos_images)" = "v2 v3 " ] && ok "no failure: the release this one replaced" || bad "rc=$rc images: $(pos_images)"
+store; FAKE_FAILS='*bench*migrate' deploy v2; deploy v2
+[ "$rc" = 0 ] && [ "$(pos_images)" = "v1 v2 " ] && ok "v2 fails at its migrate and is deployed again: v1 stays" || bad "rc=$rc images: $(pos_images)"
+deploy v3
+[ "$rc" = 0 ] && [ "$(pos_images)" = "v2 v3 " ] && ok "and goes with the next release that goes through" || bad "rc=$rc images: $(pos_images)"
+store; FAKE_FAILS='pull backend' deploy v2; deploy v3
+[ "$rc" = 0 ] && grep -qx 'reg/pos:v1 .*' "$T/images" && ok "v2 fails before the swap, then v3 is deployed: v1 stays" || bad "rc=$rc images: $(pos_images)"
+store; sed "s/^CUSTOM_TAG=.*/CUSTOM_TAG=v2/" "$T/prod/.env" > "$T/env" && mv "$T/env" "$T/prod/.env"; deploy v3
+[ "$rc" = 0 ] && grep -qx 'reg/pos:v1 .*' "$T/images" && ok "the first deploy with this record, .env already ahead of the containers: what runs stays" || bad "rc=$rc images: $(pos_images)"
+
 echo; echo "auto-deploy: $pass passed, $fail failed"
 [ "$fail" = 0 ]
