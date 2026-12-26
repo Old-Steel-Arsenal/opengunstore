@@ -319,6 +319,13 @@ class AGunReceivedForSomebodyElse(_CustodyTicketFixture):
 			cost=0, company=self.company, transaction_type="Consignment")
 		with self._as_clerk():
 			self.assertTrue(self._gun_row(self._start(self.SELLABLE_SERIAL), self.SELLABLE_SERIAL))
+		# One bought by mistake on paper and ticked Consignment on its Serial No afterwards.
+		frappe.db.set_value("FFL Acquisition", {"serial": self.SELLABLE_SERIAL}, "transaction_type", "Purchase")
+		with self._as_clerk(), self.assertRaises(frappe.ValidationError):
+			self._start(self.SELLABLE_SERIAL)
+		frappe.db.set_value("Serial No", self.SELLABLE_SERIAL, {"is_consignment": 1, "consignment_commission_pct": 20})
+		with self._as_clerk():
+			self._start(self.SELLABLE_SERIAL)
 		frappe.db.set_value("FFL Acquisition", {"serial": self.SELLABLE_SERIAL}, "source_customer", self.OWNER)
 		with self._as_clerk(), self.assertRaises(frappe.ValidationError) as ctx:
 			self._start(self.SELLABLE_SERIAL)
