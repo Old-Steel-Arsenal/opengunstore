@@ -12,7 +12,7 @@ One person pays. This person is called the **holder**. Everyone else on the memb
 ## Add a person
 
 1. Open the holder's customer page and click the **Profile** tab.
-2. Under **Memberships**, next to the people count, such as **2/4 people**, click **Add member**.
+2. Under **Memberships**, next to the people count, such as **2 of 4 people**, click **Add member**.
 3. If their name is at the top of the box, tap it and you are done. These are the holder's saved family members.
 4. Otherwise, click in **Scan ID** and scan the back of their driver license. You can also type their name in **Customer**.
 5. Choose the **Relationship**: Spouse, Child, Parent, Sibling, Guest or Other.

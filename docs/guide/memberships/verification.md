@@ -37,7 +37,7 @@ If a payment was held back, click **Verify**, check the new proof, then use **Ta
 For managers.
 
 1. [Make the plan](plans.md) with its special price.
-2. Click the plan's card, open **More options** and click **Edit fees and member prices**.
+2. Click **Edit** next to the plan, open **More options** and click **Edit fees and member prices**.
 3. Under **Eligibility**, click **Verified Categories** and type a name, such as Military.
 4. If it is not in the list, choose **Create a new Verification Category**. On the page that opens, set **Valid for (days)**, for example 365 to check once a year. Click **Save**, and you are back on the plan.
 5. Add more categories if you want. A customer needs only one of them.

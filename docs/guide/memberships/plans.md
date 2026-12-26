@@ -14,7 +14,7 @@ For managers, when you want to sell a new kind of membership or change one you a
 2. Click **New plan**.
 3. Type the **Plan name**. Customers see it on their receipt.
 4. Choose **Billed**: **Monthly**, **Yearly** or **Whole term**.
-5. Type the **Term (months)** if members agree to stay for a set time. Leave it at 0 if they can stop at any time.
+5. Type the **Term (months)** if members agree to stay for a set time. Leave it empty if they can stop at any time.
 6. Type the **Price per period**. This is one payment, not the total.
 7. For a family or group plan, set **People per membership**. Count the person who pays.
 8. Open **More options** if you need a sign-up fee, grace days or an agreement.
@@ -25,7 +25,7 @@ For managers, when you want to sell a new kind of membership or change one you a
 <figcaption>A family plan for four people, paid monthly.</figcaption>
 </figure>
 
-The plan appears as a card on the Memberships page, and staff can sell it.
+The plan appears under **Plans** on the Memberships page, and staff can sell it.
 
 ### More options
 
@@ -46,7 +46,7 @@ Without a grace period, a declined card suspends the membership the same day.
 
 | What you want to sell | Billed | Term (months) | Price per period |
 |---|---|---|---|
-| $40 a month, stop at any time | Monthly | 0 | 40 |
+| $40 a month, stop at any time | Monthly | Empty | 40 |
 | $400 a year | Yearly | 12 | 400 |
 | One year, paid $35 each month | Monthly | 12 | 35 |
 | Three years, $1,000 paid at once | Whole term | 36 | 1000 |
@@ -59,7 +59,7 @@ A yearly plan with a term needs whole years: 12, 24 or 36 months.
 
 A sign-up fee fits in **More options**. For any other fee:
 
-1. Click the plan's card, open **More options** and click **Edit fees and member prices**.
+1. Click **Edit** next to the plan, open **More options** and click **Edit fees and member prices**.
 2. Under **Fees**, click **Add row**.
 3. Type a **Label**, such as "Locker" or "Yearly range safety fee".
 4. Choose when it is **Charged**.
@@ -85,7 +85,7 @@ Make one plan for each level, such as Silver, Gold and Platinum. Give each its o
 
 ## Change a plan
 
-Click the plan's card, make the change and click **Save**.
+Click **Edit** next to the plan, make the change and click **Save**.
 
 - **Price per period**: current members pay the new price at their next renewal.
 - **On sale**: untick it to stop new sign-ups. Current members stay as they are.
@@ -96,7 +96,7 @@ Click the plan's card, make the change and click **Save**.
 
 | You see | Fix |
 |---|---|
-| A plan is missing when you sell | Click its card and tick **On sale** |
+| A plan is missing when you sell | Click **Edit** next to it and tick **On sale** |
 | **Billed** cannot be changed | The plan has members. Make a new plan |
 | The plan asks for a term | **Whole term** needs a number in **Term (months)** |
 | Sales tax is wrong on the membership | Ask your bookkeeper to check the tax on the plan's **Billed Item** |

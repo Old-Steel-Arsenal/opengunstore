@@ -31,7 +31,7 @@ The table then shows each plan's price for this product. To give a price on a wh
 ## Set benefits from the plan
 
 1. In the sidebar, open **Customers**, then **Memberships**.
-2. Click the plan's card, open **More options** and click **Edit fees and member prices**.
+2. Click **Edit** next to the plan, open **More options** and click **Edit fees and member prices**.
 3. Under **Benefits**, click **Add row**, then the pencil at the end of the row.
 4. In **Applies To**, choose **Item**, **Item Group** or **Price List**, then pick which one.
 5. Choose the **Benefit** and type the number in **Percent, Amount or Price**.
@@ -61,10 +61,10 @@ For lane time, choose the product that your [range service](../range/setup.md#3-
 
 | What members get | Benefit | Number | Uses per member | Uses counted per |
 |---|---|---|---|---|
-| 10% off all targets | Percent off | 10 | 0 | Day |
+| 10% off all targets | Percent off | 10 | 0 | |
 | One free lane visit a day | Fixed price | 0 | 1 | Day |
 | Four free visits a month | Fixed price | 0 | 4 | Month |
-| $15 lane time, any time | Fixed price | 15 | 0 | Day |
+| $15 lane time, any time | Fixed price | 15 | 0 | |
 
 A free price is refused on a product that you charge sales tax on. Ask your bookkeeper about the tax before you set one.
 
@@ -83,7 +83,7 @@ Guest passes work at [range checkout](../range/check-out.md), when the member ma
 
 ## What happens next
 
-- The plan's card on the Memberships page lists its benefits.
+- The Memberships page lists each plan's benefits.
 - Members see the new price on their next sale. Sales already paid do not change.
 - See [Member prices at the register](at-the-register.md) for what staff see.
 
