@@ -55,7 +55,9 @@ RUN cd /home/frappe/frappe-bench && \
 # The built assets live in assets/, outside sites/ (a volume in production): sites/assets is the same link the
 # entrypoint makes at every start, so `bench build --app` works on top of this stage as it does in a container.
 # --force: never the prebuilt assets a Frappe release may carry. FRAPPE_DOCKER_BUILD: no Redis here to tell.
-# The CRM front end's node modules are only needed to rebuild it, which a running container never does.
+# A front end's own node modules are only needed to rebuild it, which a running container never does (ext-replay.sh
+# builds extensions only); they are more than a third of the bench. What those extension builds and Studio's app
+# builds do use stays: the apps' top-level node_modules, frappe's island-toolchain and studio/frontend.
 RUN cd /home/frappe/frappe-bench && \
   FRAPPE_DOCKER_BUILD=1 bench build --force && \
   test -f apps/crm/crm/www/crm.html && \
@@ -64,7 +66,10 @@ RUN cd /home/frappe/frappe-bench && \
   ln -s /home/frappe/frappe-bench/assets sites/assets && \
   mkdir -p apps-ext && \
   find apps -mindepth 1 -path "*/.git" -prune -exec rm -rf {} + && \
-  rm -rf apps/crm/node_modules apps/crm/frontend/node_modules
+  rm -rf apps/crm/node_modules apps/crm/frontend/node_modules \
+    apps/erpnext/banking/node_modules apps/erpnext/islands/node_modules \
+    apps/hrms/frontend/node_modules apps/hrms/roster/node_modules apps/hrms/islands/node_modules \
+    apps/frappe/flow/node_modules
 
 FROM frappe/base:${FRAPPE_IMAGE_TAG} AS framework
 
