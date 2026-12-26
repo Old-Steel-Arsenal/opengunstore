@@ -52,7 +52,7 @@ function _addCorrectCostButton(frm) {
 	if (!g || !g.correctCostDialog || !g.canCorrectSerial) return;
 	if (frm.is_new() || !g.canCorrectSerial()) return;
 	if ((frm.doc.status || '') !== 'Active') return;
-	if (frm.doc.is_consignment) return;  // consigned TO us — never ours to revalue
+	if (frm.doc.is_consignment || frm.doc.is_transfer_gun) return;  // someone else's gun, never ours to revalue
 	frm.add_custom_button(__('Correct Cost'), () => {
 		g.correctCostDialog({
 			item_code: frm.doc.item_code,

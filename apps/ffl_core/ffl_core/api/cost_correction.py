@@ -39,8 +39,8 @@ Accounting rules:
     depends on how the cost was originally (mis)booked, which only a human knows.
   * ``posting_date`` is forced to the server's current day; a frozen
     Accounts/Stock period is rejected cleanly with zero writes.
-  * A gun consigned TO us (``Serial No.is_consignment``) is refused
-    server-side, not just hidden in the UI. A gun of ours OUT on
+  * A gun consigned TO us (``Serial No.is_consignment``) or held for a customer
+    (``custody.is_custody_serial``) is refused server-side, not just hidden in the UI. A gun of ours OUT on
     consignment at a dealer is NOT refused — it is still our asset and its
     valuation drives the settlement COGS.
   * The reason is required and stored as a Comment on the reconciliation (the
@@ -71,7 +71,9 @@ import frappe
 from frappe import _
 from frappe.utils import cint, flt, getdate, nowdate, nowtime
 
+from ffl_core.custody import is_custody_serial
 from ffl_core.firearm import is_firearm_item
+from ffl_core.warehouses import custody_warehouse_names
 
 _ROLES = ("Stock Manager", "System Manager")
 _SAVEPOINT = "ffl_correct_serial_cost"
@@ -170,6 +172,11 @@ def correct_serial_cost(serial: str, new_cost, reason: str, payout_was_different
         frappe.throw(_(
             "Serial No {0} is a consignment firearm — it is not store inventory and its cost "
             "cannot be corrected here."
+        ).format(serial))
+    if is_custody_serial(serial):
+        frappe.throw(_(
+            "{0} belongs to a customer, so it has no cost to correct. If the store bought it, cancel "
+            "its receipt and receive it again as a purchase."
         ).format(serial))
 
     company = frappe.db.get_value("Warehouse", sn.warehouse, "company")
@@ -337,8 +344,8 @@ def correct_serial_cost(serial: str, new_cost, reason: str, payout_was_different
 def list_item_serials_for_cost(item_code: str) -> dict:
     """In-stock, owned serials of a firearm Item, for the correction dialog.
 
-    Read-only. Excludes sold/inactive serials and guns consigned TO us
-    (``is_consignment=1``) — mirrored on the picker. Guns of OURS that are out
+    Read-only. Excludes sold/inactive serials, guns consigned TO us
+    (``is_consignment=1``) and customers' guns held in custody. Guns of OURS that are out
     on consignment at a dealer ARE listed: they stay correctable, and a
     picker that hid them would rebuild the dead end the server guard just
     dropped.
@@ -366,17 +373,17 @@ def list_item_serials_for_cost(item_code: str) -> dict:
 
     rows = frappe.get_all(
         "Serial No",
-        filters={"item_code": item_code, "status": "Active", "is_consignment": 0},
+        filters={"item_code": item_code, "status": "Active", "is_consignment": 0, "is_transfer_gun": 0},
         fields=["name", "warehouse", "purchase_rate"],
         order_by="creation asc",
     )
+    custody = custody_warehouse_names()
+    rows = [r for r in rows if r.warehouse and r.warehouse not in custody]
     wh_company: dict[str, str | None] = {}
     # How each gun's seller was paid, for the whole SKU in a constant number of queries.
-    paid = cd.seller_payments_by_serial([r.name for r in rows if r.warehouse])
+    paid = cd.seller_payments_by_serial([r.name for r in rows])
     serials = []
     for r in rows:
-        if not r.warehouse:
-            continue
         if r.warehouse not in wh_company:
             wh_company[r.warehouse] = frappe.db.get_value("Warehouse", r.warehouse, "company")
         serials.append({
