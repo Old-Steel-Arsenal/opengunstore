@@ -12,6 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import parallel_tests as pt  # noqa: E402
 import parallel_worker as pw  # noqa: E402
+import upgrade_seed as seed  # noqa: E402
 
 
 class Discover(unittest.TestCase):
@@ -95,6 +96,28 @@ class History(unittest.TestCase):
 		modules = pt.discover(apps, ["ffl_core", "ffl_integrations", "ffl_woo_sync"])
 		known = pt.read_json(pt.BASE_TIMINGS, {})
 		self.assertGreater(len([m for m in modules if m in known]) / len(modules), 0.8)
+
+
+class UpgradeSeed(unittest.TestCase):
+	"""upgrade_seed.py: which modules fill the old site, and when that counts as nothing."""
+
+	def test_comments_and_modules_the_old_release_lacks_are_left_out(self):
+		listed = seed.listed("# why\na.tests.test_x   # returns\n\na.tests.test_new\n")
+		self.assertEqual(listed, ["a.tests.test_x", "a.tests.test_new"])
+		with tempfile.TemporaryDirectory() as apps:
+			old = Path(apps, "a", "a", "tests", "test_x.py")
+			old.parent.mkdir(parents=True)
+			old.write_text("")
+			self.assertEqual(seed.in_release(listed, apps), ["a.tests.test_x"])
+
+	def test_a_document_type_that_got_no_row_is_named(self):
+		before, after = {"tabSale": 0, "tabGun": 4}, {"tabSale": 2, "tabGun": 4}
+		self.assertEqual(seed.missing(before, after, ("Sale", "Gun", "Return")), ["Gun", "Return"])
+
+	def test_the_list_names_modules_of_this_tree(self):
+		apps = Path(__file__).resolve().parents[2] / "apps"
+		listed = seed.listed(seed.LIST.read_text())
+		self.assertEqual([m for m in listed if m not in pt.discover(apps, ["ffl_core", "ffl_integrations", "ffl_woo_sync"])], [])
 
 
 class Shards(unittest.TestCase):

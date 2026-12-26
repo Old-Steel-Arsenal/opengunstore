@@ -1,0 +1,23 @@
+# The test modules that fill the old site of an upgrade run (upgrade_seed.py): the ones whose commits
+# leave documents behind. Every other module rolls back whole, or leaves only comments and logs.
+# To refresh: a full run prints "modules commit writes"; keep those that leave more than that.
+ffl_core.tests.test_cancel_order
+ffl_core.tests.test_check_money_order
+ffl_core.tests.test_edit_order
+ffl_core.tests.test_item_admin
+ffl_core.tests.test_migrate_condition_grade
+ffl_core.tests.test_pending_direct_orders
+ffl_core.tests.test_pos_close
+ffl_core.tests.test_preorder
+ffl_core.tests.test_preorder_handover
+ffl_integrations.tests.test_atf_loader
+ffl_integrations.tests.test_catalog_local_e2e
+ffl_integrations.tests.test_counter_ensure_item
+ffl_integrations.tests.test_distributor_hub
+ffl_integrations.tests.test_ez_check_provider
+ffl_integrations.tests.test_fastbound_pos_4473
+ffl_integrations.tests.test_fulfillment_matrix
+ffl_integrations.tests.test_pos_4473_recovery
+ffl_integrations.tests.test_rsr_promote
+ffl_woo_sync.tests.test_web_unit_assignment
+ffl_woo_sync.tests.test_woo_dealer_serial_precedence

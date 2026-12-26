@@ -99,7 +99,8 @@ def main():
 	seconds = defaultdict(float)
 	clock = {"mark": None}
 
-	# Real commits with writes pending, by the module at hand. A module without one leaves nothing in the database.
+	# Real commits with writes pending, by the module at hand. Without one a module leaves nothing but the
+	# rows of tables that ignore a rollback (MyISAM: Error Log).
 	from frappe.database.database import Database
 
 	commits = defaultdict(int)

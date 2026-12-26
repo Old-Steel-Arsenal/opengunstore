@@ -58,7 +58,7 @@ on:
         type: string
         default: ""
       seed_with_old_tests:
-        # So the migrate meets real documents, not bare masters. Slow (serial); its failures are warnings.
+        # So the migrate meets real documents, not bare masters: the tests that commit (upgrade_seed.py).
         description: "Fill the old site by running the old release's tests first"
         type: boolean
         default: false
@@ -601,12 +601,7 @@ jobs:
 
       - name: Seed the old site with the old release's tests
         if: ${{ inputs.upgrade_from != '' && inputs.seed_with_old_tests && matrix.leg.suite == 'core' }}
-        working-directory: frappe-bench
-        run: |
-          for app in ffl_core ffl_integrations ffl_woo_sync; do
-            bench --site ci.localhost run-tests --app "$app" \
-              || echo "::warning::the old release's $app tests failed; they only seed data here"
-          done
+        run: python3 gunstore/scripts/ci/upgrade_seed.py --bench frappe-bench
 
       - name: Move the bench to the refs under test
         if: ${{ inputs.upgrade_from != '' && (steps.refs.outputs.frappe != steps.refs.outputs.frappe_target || steps.refs.outputs.erpnext != steps.refs.outputs.erpnext_target || steps.refs.outputs.hrms != steps.refs.outputs.hrms_target || steps.refs.outputs.crm != steps.refs.outputs.crm_target) }}

@@ -31,7 +31,7 @@ jobs:
       use_cache: true
       runner: ${{ (!inputs.hosted && vars.CI_RUNS_ON_TEST) || '"ubuntu-latest"' }}
       workers: 8
-      # One job: every shard would repeat the seeding, which is the longest part.
+      # One job: every shard would repeat the old site, the seeding and the migrate.
       upgrade_from: main
       seed_with_old_tests: true
-      timeout_minutes: ${{ (!inputs.hosted && vars.CI_RUNS_ON_TEST) && 60 || 150 }}
+      timeout_minutes: ${{ (!inputs.hosted && vars.CI_RUNS_ON_TEST) && 60 || 90 }}
