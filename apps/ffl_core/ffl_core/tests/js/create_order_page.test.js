@@ -582,3 +582,15 @@ test('a question the clerk walks away from does not pull them back', async () =>
 	assert.strictEqual(p.at(), 'pending-dispositions');
 	assert.deepStrictEqual(p.items(), ['ACC']);
 });
+
+test('Verify FFL says verified only when the ATF answered', async () => {
+	const p = await open();
+	const verify = async (message) => {
+		p.desk.messages.length = 0;
+		p.app._verify({ get_value: () => '1-99-888-01-XX-65432' });
+		await p.desk.take(/verify_ffl$/).reply(message);
+		return p.said();
+	};
+	assert.strictEqual(await verify({ ok: true, status: 'Verified', error: null }), 'alert: FFL verified.');
+	assert.match(await verify({ ok: true, status: 'Failed', error: 'down' }), /^alert: No answer from the ATF/);
+});

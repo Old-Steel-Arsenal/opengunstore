@@ -355,6 +355,7 @@ class CacheLayer(FrappeTestCase):
 			out = ez_check.lookup_and_create("1-99-888-01-XX-12345")
 		self.assertTrue(out["ok"])
 		self.assertEqual(out["status"], "Verified")
+		self.assertIsNone(out["error"])
 		self.assertEqual(out["name"], "1-99-888-01-XX-12345")
 		self.assertEqual(out["licensee_name"], "SMITH JOHN")
 		self.assertEqual(out["expiry_date"], "2028-12-31")
@@ -579,6 +580,15 @@ class VerifyDuringAnOutage(FrappeTestCase):
 		"""The ATF directory lists no Type 03, so a miss is no news about the licence."""
 		_out, row = self._verify(self._customer(self.COLLECTOR), **self.NOT_LISTED)
 		self.assertEqual((row.ez_check_status, row.ffl_expiry_date), ("Failed", date(2029, 1, 31)))
+
+	def test_a_lookup_by_number_says_that_nobody_answered(self):
+		"""The New Supplier dialog stamps this status on the supplier; name and address still fill in."""
+		frappe.db.set_value("ATF FFL Record", self.DEALER, "expiry_date", None)  # delisted by an earlier check
+		with patch("ffl_integrations.atf.scraper.requests.post", **self.DOWN):
+			out = ez_check.lookup_and_create(self.DEALER)
+		self.assertEqual((out["ok"], out["status"], out["name"], out["licensee_name"], out["city"]),
+			(True, "Failed", self.DEALER, "KEEP ME", "AUSTIN"))
+		self.assertIn("down", out["error"])
 
 	def test_the_stores_own_licence_check_reports_the_outage(self):
 		from ffl_integrations.atf.ez_check_api import verify_own_ffl

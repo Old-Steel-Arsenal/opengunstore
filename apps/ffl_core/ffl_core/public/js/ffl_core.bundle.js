@@ -2960,6 +2960,10 @@ frappe.provide('frappe.ui.form');
 					const m = r.message || {};
 					if (!m.ok) return;
 					applyFflToSupplierQE(qe, m);
+					if (m.error) {
+						$status.text(__('No answer from the ATF, so the license was not checked. Try again later.')).css('color', 'var(--orange-600)');
+						return;
+					}
 					$status.html(`<b style="color:var(--green-700)">✓ ${frappe.utils.escape_html(m.licensee_name || m.name)}</b> · ${frappe.utils.escape_html(m.status)} · ${m.expiry_date || ''}`);
 					frappe.show_alert({
 						message: __('Filled from ATF · {0}', [m.name]),
@@ -3000,7 +3004,7 @@ frappe.provide('frappe.ui.form');
 		setIf('licensee_name', m.licensee_name);
 		setIf('licensee_address', m.address);
 		setIf('ffl_expiry_date', m.expiry_date);
-		// We just verified live (lookup_and_create calls force_live=True).
+		// We just asked the ATF live (lookup_and_create); a check it did not answer comes back as Failed.
 		// Stamp the audit fields directly so the saved Supplier shows green
 		// without forcing the user to click "Verify FFL" again.
 		setIf('ez_check_status', m.status === 'Verified' ? 'Verified'

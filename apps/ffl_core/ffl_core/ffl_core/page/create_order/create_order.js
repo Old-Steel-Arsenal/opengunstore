@@ -1980,7 +1980,13 @@ class CreateOrderApp {
 		frappe.call({
 			method: 'ffl_core.api.manual_order.verify_ffl', args: { ffl_number: ffl },
 			freeze: true, freeze_message: __('Verifying FFL…'),
-			callback: (r) => { if (r.message?.ok) { frappe.show_alert({ message: __('FFL verified.'), indicator: 'green' }); cb && cb(); } },
+			callback: (r) => {
+				if (!r.message?.ok) return;
+				frappe.show_alert(r.message.error
+					? { message: __('No answer from the ATF, so the license was not checked. Try again later.'), indicator: 'orange' }
+					: { message: __('FFL verified.'), indicator: 'green' });
+				cb && cb();
+			},
 		});
 	}
 

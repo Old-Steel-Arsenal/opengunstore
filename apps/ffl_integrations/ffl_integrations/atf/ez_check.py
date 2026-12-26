@@ -171,9 +171,10 @@ def lookup_and_create(ffl_number: str) -> dict:
 	    ffl_number: FFL number (separators tolerated; loose format check).
 
 	Returns:
-	    {ok, found, status, name, licensee_name, licensee_dba,
+	    {ok, found, status, error, name, licensee_name, licensee_dba,
 	    license_type, expiry_date, address, street, street2, city, state,
-	    zip}.
+	    zip}. ``error`` is why the ATF could not be asked, else None: status is
+	    then "Failed" and the rest is the library's copy.
 
 	Raises:
 	    ValidationError: The number is missing, malformed, or the provider
@@ -221,7 +222,8 @@ def _lookup_and_create(ffl_number: str) -> dict:
 	return {
 		"ok": True,
 		"found": True,
-		"status": result.status,
+		"status": "Failed" if result.outage else result.status,
+		"error": result.outage,
 		"name": result.ffl_number,
 		"licensee_name": result.licensee_name,
 		"licensee_dba": result.licensee_dba,
