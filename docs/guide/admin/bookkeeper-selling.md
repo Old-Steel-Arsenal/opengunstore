@@ -82,7 +82,7 @@ The system does not work out the amount or charge a fee for leaving early. See [
 A membership invoice cannot be cancelled from the invoice ("… is the invoice of membership …"). Cancel it from the Memberships panel.
 
 - A declined renewal's invoice is voided. An unconfirmed renewal invoice stays open and is never charged again automatically.
-- Cancelling the Payment Entry of a membership takes back what it paid for: a sign-up returns to Pending, and a renewal to its last paid period. Recording the payment again restores it.
+- Cancelling the Payment Entry of a membership takes back what it paid for: a sign-up returns to Pending, and a renewal to its last paid period. Recording the payment again restores it while that period lasts.
 - A credit note that brings an unpaid invoice to zero voids it. An unpaid sign-up ends, and a renewal's period is billed again.
 
 ## Card payments on a counter order
