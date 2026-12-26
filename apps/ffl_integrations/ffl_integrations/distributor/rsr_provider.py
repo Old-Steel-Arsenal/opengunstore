@@ -48,6 +48,7 @@ class RSRProvider(RemoteCatalogMixin, DistributorProvider):
 	display_name = "RSR"
 	settings_doctype = "RSR Settings"
 	max_order_lines = MAX_ORDER_SKUS
+	finds_sent_orders = True
 
 	def __init__(self, client=None):
 		# Injectable so tests never build a real RSRClient (which reads settings).
@@ -126,7 +127,7 @@ class RSRProvider(RemoteCatalogMixin, DistributorProvider):
 		return self._place(do, self._get_client())
 
 	def _place(self, do, client) -> dict:
-		from ffl_integrations.rsr.api_client import RSRConfigError
+		from ffl_integrations.rsr.api_client import RSRConfigError, RSRError
 
 		# place-order's Email is REQUIRED (StatusCode 88) — fail closed before
 		# the wire, as a config fault (self-heals once RSR Settings is filled).
@@ -135,6 +136,17 @@ class RSRProvider(RemoteCatalogMixin, DistributorProvider):
 			raise RSRConfigError(
 				"RSR Settings: order_email is not configured — place-order "
 				"requires the shop's email (manual: StatusCode 88).")
+		# An error on file = it was sent before, and may have landed all the same.
+		existing = client.find_existing_order(do.name, do.account) \
+			if getattr(do, "error", None) else None
+		if existing is not None:
+			result = normalize_place_response(existing)
+			ours = {ln.get("sku") for ln in do.lines}
+			strangers = [ln["sku"] for ln in result["ack_lines"] if ln["sku"] not in ours]
+			if strangers:
+				raise RSRError(f"RSR has another order under {do.name} ({', '.join(strangers)}). "
+					"Cancel this order and create it again.", terminal=True)
+			return result
 		payload = build_place_order_payload(do, email)
 		resp = client.place_order_idempotent(do.name, payload, do.account)
 		return normalize_place_response(resp)

@@ -1179,7 +1179,7 @@ def list_pending_dispositions(customer: str | None = None) -> list[dict]:
 				# leg (goods come to us — placeable on a deposit; see
 				# _leg_needs_full_payment).
 				"releasable": any(
-					d.status == "Draft" and (paid or not _leg_needs_full_payment(d.order_type))
+					d.status in ("Draft", "Error") and (paid or not _leg_needs_full_payment(d.order_type))
 					for d in dropship_legs),
 				# A drop-ship leg the house is still working on (placed / acked /
 				# held / partly shipped): nothing to do here but watch it.
@@ -1548,7 +1548,7 @@ def release_order_legs(sales_invoice: str | None = None,
 	"""Release the Draft distributor legs of a counter or web order.
 
 	P1 — one-click release: confirms every Draft
-	Distributor Order sourced from the order. The payment rule is the
+	Distributor Order sourced from the order, and one that failed to place (Error) again. The payment rule is the
 	leg's (ffl_integrations.distributor.api.placement_payment_block, applied
 	by confirm_order): a counter drop-ship leg needs the invoice settled, a
 	ship-to-store leg may go out on a deposit or unpaid, and a web order's
@@ -1586,7 +1586,7 @@ def release_order_legs(sales_invoice: str | None = None,
 	released, failed = [], []
 	draft_dos = frappe.get_all("Distributor Order",
 		filters={"source_doctype": source[0],
-			"source_name": source[1], "status": "Draft"},
+			"source_name": source[1], "status": ("in", ("Draft", "Error"))},
 		pluck="name")
 	for idx, do_name in enumerate(draft_dos):
 		savepoint = f"release_leg_{idx}"

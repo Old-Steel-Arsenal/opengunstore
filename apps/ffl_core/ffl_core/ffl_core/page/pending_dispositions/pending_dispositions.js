@@ -227,12 +227,12 @@ function pdSections(rows, filter, query) {
 	})).filter((s) => s.rows.length);
 }
 
-// Place order: the Draft distributor orders it confirms. A counter row carries
+// Place order: the distributor orders it confirms, in Draft or failed to place (Error). A counter row carries
 // them under `legs` (and the server's `releasable` verdict); a web row carries
 // them on the row and offers the button only while it sits in To place.
 function pdDraftLegs(row) {
 	const dos = (row && KIND[row.source] === 'woo') ? row.distributor_orders : ((row && row.legs) || {}).distributor_orders;
-	return (dos || []).filter((d) => d && d.status === 'Draft');
+	return (dos || []).filter((d) => d && ['Draft', 'Error'].includes(d.status));
 }
 
 function pdCanPlace(row) {
@@ -1344,7 +1344,7 @@ class PendingDispositionsApp {
 					frappe.msgprint({
 						title: __('Some distributor orders were not placed'), indicator: 'orange',
 						message: m.failed.map((f) => `${frappe.utils.escape_html(f.name)} — ${frappe.utils.escape_html(f.error)}`).join('<br>')
-							+ `<p>${__('They stay in Draft — fix and place again.')}</p>`,
+							+ `<p>${__('Fix the cause, then place again.')}</p>`,
 					});
 				}
 				this._load();

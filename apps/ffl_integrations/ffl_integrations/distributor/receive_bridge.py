@@ -602,6 +602,9 @@ def receive_lines(do_name: str, items, warehouse: str | None = None) -> dict:
 	do = frappe.get_doc("Distributor Order", do_name)
 	if not lanes.stocks_goods(do.order_type):
 		frappe.throw(frappe._("{0} is a drop-ship order: nothing arrives at the store.").format(do.name))
+	if do.status == "Error":
+		frappe.throw(frappe._("{0} is in Error. If {1} has the order, open it and choose Actions, "
+			"Already placed. Then receive it.").format(do.name, do.distributor))
 	if do.status in _INCOMING_DEAD_STATES:
 		frappe.throw(frappe._("{0} is {1} — nothing is expected from it.").format(do.name, do.status))
 	distributor = _receiving_distributor(do)

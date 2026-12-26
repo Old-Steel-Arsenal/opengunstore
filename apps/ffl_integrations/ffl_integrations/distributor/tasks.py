@@ -508,6 +508,7 @@ def place_order_job(do_name: str) -> None:
 		new_status = order_state.HOLD if do.hold_status else order_state.PLACED
 		if order_state.can_transition(do.status, new_status):
 			do.status = new_status
+		do.error = ""
 		do.placed_at = now_datetime()
 		do.next_poll_at = _compute_next_poll_at(do, do.placed_at)
 		if result.get("queued"):

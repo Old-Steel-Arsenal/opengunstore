@@ -411,7 +411,7 @@ class RSRClient:
 				exc.status_code is None or exc.status_code >= 500)
 			if not ambiguous:
 				raise
-			existing = self._find_existing_order(po_num, account)
+			existing = self.find_existing_order(po_num, account)
 			if existing is not None:
 				return existing
 			raise RSRError(
@@ -419,7 +419,7 @@ class RSRClient:
 				f"not resubmitting.",
 				status_code=exc.status_code, terminal=False) from exc
 
-	def _find_existing_order(self, po_num: str, account: Account) -> dict | None:
+	def find_existing_order(self, po_num: str, account: Account) -> dict | None:
 		"""The RSR order for this PONum if it exists (direct or combined), else None."""
 		try:
 			status = self.check_order(po_num, account)

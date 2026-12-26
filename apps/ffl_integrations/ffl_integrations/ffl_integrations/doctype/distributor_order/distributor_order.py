@@ -27,6 +27,10 @@ class DistributorOrder(Document):
 				self.shipping_service = default["code"]
 				self.shipping_service_label = default["label"]
 
+	def onload(self):
+		from ffl_integrations.distributor.api import resend_needs_check
+		self.set_onload("resend_needs_check", resend_needs_check(self))
+
 	def validate(self):
 		self._enforce_status_machine()
 		self._roll_up_total_cost()

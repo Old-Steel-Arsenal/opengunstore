@@ -90,6 +90,9 @@ class DistributorProvider(ABC):
 	max_order_lines: int = 0
 	# Shown to staff, and named in a planning refusal.
 	display_name: str = ""
+	# Does ``place_order`` first look for an order it already sent? Without that, an order
+	# in Error is only sent again once a person has checked with the house.
+	finds_sent_orders: bool = False
 
 	@abstractmethod
 	def capabilities(self) -> set:

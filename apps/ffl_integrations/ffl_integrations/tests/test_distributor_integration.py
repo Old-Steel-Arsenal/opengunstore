@@ -436,6 +436,86 @@ class TestPlaceOrderWorker(_Base):
 		self.assertEqual(called, [])  # double-guard: not Queued → no placement
 
 
+class TestOrderInError(_Base):
+	"""The two ways out of Error besides Cancel: send it again, or record that the house has it."""
+
+	def _error(self, **line):
+		do = self._do([{"sku": "DC-ACC", "item_code": "DC-ACC", "wish_qty": 2, "unit_cost": 1.0,
+			**line}], status="Error")
+		do.db_set("error", "read timeout")
+		return do
+
+	def _house(self, **kw):
+		house = mock.Mock(finds_sent_orders=True, **kw)
+		p = mock.patch.object(dist_api, "get_providers", return_value={"rsr": house})
+		p.start()
+		self.addCleanup(p.stop)
+		return house
+
+	def test_placed_again_the_error_clears_once_the_house_has_it(self):
+		self._house(place_order=lambda _n: {"web_ref": "W-2", "ack_lines": [
+			{"sku": "DC-ACC", "ack_qty": 2, "unit_cost": 1.0}]})
+		do = self._error()
+		dist_api.confirm_order(do.name)
+		do.reload()
+		# The provider reads the kept error as "sent before": look for it first.
+		self.assertEqual((do.status, do.error), ("Queued", "read timeout"))
+		tasks.place_order_job(do.name)
+		do.reload()
+		self.assertEqual((do.status, do.error or "", do.web_ref), ("Placed", "", "W-2"))
+
+	def test_a_house_that_cannot_look_an_order_up_needs_a_person_to_check(self):
+		self._house().finds_sent_orders = False
+		do = self._error()
+		with self.assertRaises(frappe.ValidationError):
+			dist_api.confirm_order(do.name)
+		self.assertEqual(frappe.db.get_value("Distributor Order", do.name, "status"), "Error")
+		do.onload()   # what the form asks the person by
+		self.assertTrue(do.get_onload("resend_needs_check"))
+		dist_api.confirm_order(do.name, not_at_house=1)
+		self.assertEqual(frappe.db.get_value("Distributor Order", do.name, "status"), "Queued")
+
+	def test_a_draft_never_asks_for_the_check(self):
+		self._house().finds_sent_orders = False
+		do = self._do([{"sku": "DC-ACC", "item_code": "DC-ACC", "wish_qty": 1}])
+		do.onload()
+		self.assertFalse(do.get_onload("resend_needs_check"))
+		dist_api.confirm_order(do.name)
+		self.assertEqual(frappe.db.get_value("Distributor Order", do.name, "status"), "Queued")
+
+	def test_only_the_houses_that_look_an_order_up_say_so(self):
+		from ffl_integrations.distributor.lipseys_provider import LipseysProvider
+		from ffl_integrations.distributor.rsr_provider import RSRProvider
+		from ffl_integrations.distributor.ss_provider import SSProvider
+
+		self.assertEqual([p.finds_sent_orders for p in (RSRProvider, SSProvider, LipseysProvider)],
+			[True, True, False])
+
+	def test_recorded_as_placed_it_is_tracked_and_received(self):
+		do = self._error()
+		dist_api.record_placed_order(do.name, " 7000001 ")
+		do.reload()
+		self.assertEqual((do.status, do.web_ref, do.error or ""), ("Placed", "7000001", ""))
+		self.assertTrue(do.placed_at and do.next_poll_at)
+		# The house said nothing per line, so the lines count as taken in full.
+		self.assertEqual(rb.outstanding_qty(do.lines[0].as_dict()), 2)
+		self.assertIn(do.name, [c["do_name"] for c in rb.match_incoming("DC-ACC")["candidates"]])
+
+	def test_only_an_order_in_error_is_recorded_and_only_with_a_number(self):
+		do = self._error()
+		with self.assertRaises(frappe.ValidationError):
+			dist_api.record_placed_order(do.name, "  ")
+		draft = self._do([{"sku": "DC-ACC", "item_code": "DC-ACC", "wish_qty": 1}])
+		with self.assertRaises(frappe.ValidationError):
+			dist_api.record_placed_order(draft.name, "7000001")
+
+	def test_receiving_one_says_how_to_go_on(self):
+		do = self._error()
+		with self.assertRaises(frappe.ValidationError) as caught:
+			rb.receive_lines(do.name, [{"line_name": do.lines[0].name, "qty": 1}])
+		self.assertIn("Already placed", str(caught.exception))
+
+
 class TestReceiveFromDO(_Base):
 	def setUp(self):
 		super().setUp()
