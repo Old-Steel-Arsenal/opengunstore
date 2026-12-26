@@ -937,9 +937,9 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 			// UPGRADE-SAFE tender guard: only reset
 			// payments to the POS Profile default on a genuinely unpaid draft. A held,
 			// already-charged firearm order must keep its recorded card/Zelle split;
-			// resetting it silently drops the tender. hasLiveTender is the pure,
+			// resetting it silently drops the tender. reopenKeepsTender is the pure,
 			// unit-tested predicate in pos_tender_guard.js (window.ffl).
-			const _preserveTender = window.ffl && ffl.hasLiveTender && ffl.hasLiveTender(pos.frm.doc);
+			const _preserveTender = window.ffl && ffl.reopenKeepsTender && ffl.reopenKeepsTender(pos.frm.doc);
 			if (!_preserveTender) {
 				try { await pos.frm.call('reset_mode_of_payments'); } catch (e) { /* cosmetic */ }
 			}
@@ -5495,10 +5495,12 @@ frappe.provide('frappe.ui.form');
 	async function onOrderUpdate(frm) {
 		const doc = frm.doc;
 		const before = doc.modified;
+		const prefilled = !ffl.hasEnteredTender(doc) && ffl.isFullyTendered(doc);
 		if (!frm.is_dirty()) {
 			await frm.reload_doc();   // also needed because Frappe's own listener drops a clean doc from its cache
 			const pos = window.cur_pos;
 			if (curFrm() === frm && frm.doc.modified !== before && !cint(frm.doc.docstatus) && pos.cart) {
+				if (prefilled) frm.cscript.calculate_outstanding_amount();   // ERPNext's pre-fill of the old total follows the new one
 				pos.cart.load_invoice();
 				if (pos.payment.$component.is(':visible')) pos.payment.render_payment_section();
 			}
@@ -6615,7 +6617,7 @@ frappe.provide('frappe.ui.form');
 // drops the recorded card/Zelle split (the saved
 // 855.17+584.55 split was replaced by a profile-default 1,439.72 card row,
 // tripping the false "Charged amount mismatch"). We re-decorate events.edit_order
-// to skip the reset when hasLiveTender(frm.doc) is true.
+// to skip the reset when reopenKeepsTender(frm.doc) is true.
 //
 // UPGRADE-SAFE: same Controller-prototype monkey-patch style as the card
 // init_payments wrap and the on_cart_update rate-seed wrap above. edit_order is

@@ -4,7 +4,7 @@
 // block over stand-ins for ERPNext v16's Payment.checkout and taxes_and_totals.set_default_payment.
 const test = require('node:test');
 const assert = require('node:assert');
-const { makeDesk, runBlock } = require('./register_harness.js');
+const { kernel, makeDesk, makeFrm, runBlock } = require('./register_harness.js');
 
 function register(doc) {
 	const { sandbox } = makeDesk();
@@ -82,3 +82,58 @@ test('a web order\'s pickup ticket keeps its row, and a Desk Sales Invoice keeps
 	form.ring(100);
 	assert.deepStrictEqual(form.tender(), [100, 0]);
 });
+
+// ---- a saved draft opened again after its total grew on the server (two tickets merged into one) ----
+
+// A default row filled for the 100 the ticket came to, on a ticket that comes to 150 now.
+const grown = (extra) => {
+	const doc = sale({ name: 'POS-9', customer: 'A', items: [], grand_total: 150, paid_amount: 100, ...extra });
+	doc.payments[0].amount = 100;
+	return doc;
+};
+// ERPNext's reset_mode_of_payments: the profile's rows, all at zero.
+const resetRows = (doc) => async (method) => {
+	assert.strictEqual(method, 'reset_mode_of_payments');
+	doc.payments.forEach((p) => { p.amount = 0; });
+};
+const REOPEN = {
+	async 'Recent Orders, Edit'(doc) {
+		const done = async () => {};
+		const pos = { make_invoice_frm: done, sync_draft_invoice_to_frm: done, toggle_components: done,
+			cart: { load_invoice() {} }, frm: { doc, refresh: done, call: resetRows(doc) } };
+		for (const step of kernel.editOrderResumeSteps(pos, 'POS Invoice', doc.name)) await step();
+	},
+	async 'a draft loaded into the cart'(doc) {
+		const { sandbox } = makeDesk({ document: 'loading' });
+		const frm = Object.assign(makeFrm(doc), { refresh: async () => {}, call: resetRows(doc) });
+		sandbox.cur_pos = { frm, cart: { load_invoice() {} }, sync_draft_invoice_to_frm: async () => {}, toggle_components() {} };
+		runBlock("(function () {\n\t'use strict';\n\n\t// --- 1. Default-landing", sandbox);
+		assert.strictEqual(await sandbox.ffl.gunsmithRegister.complete({ name: 'GWO-1', drafts: { pickup: doc.name } }), true);
+	},
+};
+
+for (const [how, reopen] of Object.entries(REOPEN)) {
+	test(`${how}: the pre-fill of the old total is not kept as a part payment`, async () => {
+		const doc = grown();
+		await reopen(doc);
+		const pos = register(doc);
+		pos.checkout();
+		assert.deepStrictEqual(pos.tender(), [150, 0]);
+	});
+
+	test(`${how}: money entered or recorded on the draft stays`, async () => {
+		for (const kept of [{ ffl_cash_taken_at: '2026-01-02 03:04:05' }, { card_charged_amount: 100 }, { ffl_payment_held: 1 }, { is_return: 1 }]) {
+			const doc = grown(kept);
+			await reopen(doc);
+			assert.strictEqual(doc.payments[0].amount, 100, JSON.stringify(kept));
+		}
+		const referenced = grown();
+		referenced.payments[0].reference_no = 'APPROVAL-1';
+		await reopen(referenced);
+		assert.strictEqual(referenced.payments[0].amount, 100);
+		const split = grown();
+		split.payments[1].amount = 50;
+		await reopen(split);
+		assert.deepStrictEqual(split.payments.map((p) => p.amount), [100, 50]);
+	});
+}

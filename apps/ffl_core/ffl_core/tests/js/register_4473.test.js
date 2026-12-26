@@ -176,6 +176,18 @@ test('nothing typed: the order is read again, and repainted when it changed on a
 	}
 });
 
+test('an open order merged on another screen: the pre-fill follows the new total, a part typed on it stays', async () => {
+	for (const [row, after] of [[1000, 1300], [400, 400]]) {
+		const saved = (extra) => order({ grand_total: 1000, paid_amount: row,
+			payments: [{ mode_of_payment: 'Credit Card', default: 1, amount: row }], ...extra });
+		const r = openOrder(saved(), saved({ modified: 'T2', grand_total: 1300 }));
+		// ERPNext's set_default_payment, which this runs.
+		r.frm.cscript.calculate_outstanding_amount = () => { r.frm.doc.payments[0].amount = r.frm.doc.grand_total; };
+		await r.update();
+		assert.strictEqual(r.frm.doc.payments[0].amount, after);
+	}
+});
+
 // ---- a completed 4473 is re-opened by a manager ----
 
 test('Redo 4473: a manager has it on paper too, where there is nothing to void in FastBound', async () => {

@@ -19,7 +19,7 @@ const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
 // 500 ('stuck'). The button it was given is handed back every time.
 function makeFrm(doc, save = 'stored') {
 	const frm = {
-		doc, save_answer: save, saves: 0, reloads: 0, on_reload: null,
+		doc, save_answer: save, saves: 0, reloads: 0, on_reload: null, cscript: { calculate_outstanding_amount() {} },
 		is_new: () => !!frm.doc.__islocal,
 		is_dirty: () => !!frm.doc.__unsaved,
 		dirty() { frm.doc.__unsaved = 1; },

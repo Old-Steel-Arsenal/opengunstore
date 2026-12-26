@@ -22,6 +22,7 @@
 		window.ffl.installClassHook = api.installClassHook;
 		window.ffl.applyHeldTenderCheckoutGuard = api.applyHeldTenderCheckoutGuard;
 		window.ffl.hasEnteredTender = api.hasEnteredTender;
+		window.ffl.reopenKeepsTender = api.reopenKeepsTender;
 		window.ffl.isFullyTendered = api.isFullyTendered;
 		window.ffl.balanceDue = api.balanceDue;
 		window.ffl.hasHeldPayment = api.hasHeldPayment;
@@ -64,10 +65,8 @@
 	//   2. any `payments` row with a non-zero amount — a recorded Cash/Zelle split
 	//      (reset_mode_of_payments would replace these rows with zeroed defaults).
 	// Signal 2 is intentionally broad (the store's stated rule: "any non-zero payment
-	// row → don't reset"). If a POS flow ever seeds the default mode-of-payment with
-	// the grand total on an UNPAID held draft, that draft is preserved rather than
-	// re-defaulted — harmless (the saved amount matches the saved cart, and on_cart_update
-	// recomputes on edit), and erring toward preserve is the safe direction here.
+	// row → don't reset"). It includes ERPNext's own pre-fill of the default row:
+	// reopenKeepsTender below tells the two apart.
 	// A web order's in-store pickup ticket (POS Invoice.woo_online_order): the buyer
 	// paid on WooCommerce and the ticket's WooCommerce row records it. That row is
 	// not the profile's default mode, so ERPNext's set_default_payment zeroes it on
@@ -98,7 +97,7 @@
 	// browser-only and can't be unit-tested). Mirrors ERPNext pos_controller.js
 	// edit_order for the pinned v16: make_invoice_frm(doctype) →
 	// sync_draft_invoice_to_frm(doctype, name) → frm.refresh(name) →
-	// [reset_mode_of_payments UNLESS the held order carries a live tender] →
+	// [reset_mode_of_payments UNLESS reopenKeepsTender] →
 	// cart.load_invoice() → toggle_components(true). Re-verify the step list against
 	// ERPNext's edit_order on any ERPNext version bump.
 	function editOrderResumeSteps(controller, doctype, name) {
@@ -107,7 +106,7 @@
 			function () { return controller.sync_draft_invoice_to_frm(doctype, name); },
 			function () { return controller.frm.refresh(name); },
 			function () {
-				return hasLiveTender(controller.frm.doc)
+				return reopenKeepsTender(controller.frm.doc)
 					? Promise.resolve()                              // keep the held tender
 					: controller.frm.call('reset_mode_of_payments'); // vanilla: re-default
 			},
@@ -175,6 +174,14 @@
 		doc = doc || {};
 		if (isPaidOnlineTicket(doc) || flt(doc.card_charged_amount) > 0 || hasHeldPayment(doc) || doc.ffl_cash_taken_at) return true;
 		return (doc.payments || []).some(function (r) { return r && flt(r.amount) !== 0 && !parseInt(r.default, 10); });
+	}
+
+	// Whether a draft opened again keeps its payment rows. The default row alone, with nothing to say it was taken, is the
+	// pre-fill of the total at the last save. A merge may have raised that total since, so Checkout has to fill it in again.
+	function reopenKeepsTender(doc) {
+		if (!hasLiveTender(doc)) return false;
+		return !!parseInt(doc.is_return, 10) || hasEnteredTender(doc)
+			|| doc.payments.some(function (r) { return r && flt(r.amount) !== 0 && trim(r.reference_no); });
 	}
 
 	// Checkout runs ERPNext set_default_payment: the whole total on the default row, the others zeroed. Switched off for
@@ -590,6 +597,7 @@
 		submitButtonState: submitButtonState,
 		hasLiveTender: hasLiveTender,
 		hasEnteredTender: hasEnteredTender,
+		reopenKeepsTender: reopenKeepsTender,
 		editOrderResumeSteps: editOrderResumeSteps,
 		installClassHook: installClassHook,
 		applyHeldTenderCheckoutGuard: applyHeldTenderCheckoutGuard,
