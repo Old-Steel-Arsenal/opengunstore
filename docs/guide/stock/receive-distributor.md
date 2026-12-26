@@ -35,14 +35,14 @@ Pick one of these ways. They all end on the same table.
 ### Scan first
 
 1. Scan the product's UPC in the scanner box.
-2. When an order is waiting for that item, the page asks **Hold it for this order?** Press <kbd>Enter</kbd> for **Yes, hold for this order**, or choose **No, store stock**. When several orders wait for it, pick the right one under **Order** first. The answer holds for that item for the rest of the session, so ten magazines ask once.
+2. When an order is waiting for that item, the page asks **Hold it for this order?** Press <kbd>Enter</kbd> for **Yes, hold for this order**, or choose **No, store stock**. When several orders wait for it, pick the right one under **Order** first. The answer holds for that item until you submit or that order has all its units, so ten magazines ask once.
 3. For a gun, scan or type the serial off the firearm. The page checks it against the serials the distributor said it shipped, and moves the line to the right order when the serial belongs to another one.
 
 ### Stage the whole order
 
 1. In **Incoming shipments**, click **Receive this parcel** or **Receive whole order**.
 2. Accessories are staged at the quantity due. Guns are staged one row per unit, with the distributor's serial filled in where it reported one.
-3. Scan each item, check its card and click **Add to Receipt**. Its row reads **Not checked yet** until you do. **Submit & Receive** does not wait for this, so look down the list first.
+3. Scan each item, check its card and click **Add to Receipt**. The card opens at a **Qty** of 1 and replaces the staged count, so for several of one accessory type how many came. The row reads **Not checked yet** until you do. **Submit & Receive** does not wait for this, so look down the list first.
 
 ### A parcel ordered outside the POS
 

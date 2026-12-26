@@ -114,6 +114,6 @@ This changes who the sale pays. It does not change the bound book or the gun's c
 |---|---|
 | `Consignor name required to book a consignment payable.` | Receive again with **Acquisition Source** set to **Individual** and the seller block filled in. |
 | `Select a Consignor for a consignment firearm. …` | Pick the **Consignor** on the gun. |
-| `The consignment commission of … is 0. …` | Set a rate on the gun or on the invoice line. |
+| `The consignment commission of … (gun …) is 0.0. …` | Set a rate on the gun or on the invoice line. |
 | `The guns on line … have different consignment commissions …` | Put each gun on its own line. |
 | `Consignment sales cannot be returned (invoice …, gun …). Cancel the original sale instead.` | Ask a manager to cancel the original sale. |

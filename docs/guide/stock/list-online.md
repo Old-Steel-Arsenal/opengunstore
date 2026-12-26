@@ -34,7 +34,7 @@ Open an Item from **Items** under **Inventory** in the sidebar, and a gun from *
 1. Open the Item or the Serial No.
 2. Click **Send to WooCommerce**.
 
-On a per-gun firearm Item, **Send to WooCommerce** sends every Active gun at once and reports how many went. **Some guns were not sent** names each one left out and why. The Serial No buttons show only for a per-gun firearm whose status is Active.
+On a per-gun firearm Item, **Send to WooCommerce** sends every Active gun at once and reports how many went. **Some guns were not sent** names each one left out and why. On a Serial No the button shows only for a per-gun firearm whose status is Active.
 
 To take a record off the store:
 

@@ -135,7 +135,7 @@ Under the grid, one line per distributor order shows the house, how it ships, th
 - A Lipsey's order to the store is not estimated. A Sports South order to the store uses its store shipping rule.
 - A Sports South order shows **Signature**, **Adult signature** and **Insurance** checkboxes, starting from its settings. Changing one updates the estimate and goes to Sports South with the order.
 
-After **Apply plan**, each planned line reads "Ship to store from _House_". **Fulfillment** then lists the shipments with **Estimated distributor freight**.
+After **Apply plan**, each planned line reads "Ship to store from _House_" or "Dropship from _House_". **Fulfillment** then lists the shipments with **Estimated distributor freight**.
 
 When you edit an order whose distributor order is placed, those lines show one greyed cell, "Already ordered on _DO-…_". They cannot be planned again.
 

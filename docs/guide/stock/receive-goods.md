@@ -45,7 +45,7 @@ The steps below are the same for every receive. Some sources add their own steps
 2. With no barcode, type part of the SKU or item name. Use the arrow keys and <kbd>Enter</kbd> to pick.
 3. Pick a result. A card opens for that line.
 
-The list also searches the distributor catalogs. A barcode no item carries opens the Create Item dialog, filled in from the catalog when it is found there: the product's name as the **Item Name**, and the barcode as the **Item Code** unless you change it.
+The list also searches the distributor catalogs. A barcode no item carries opens the Create Item dialog when a catalog has it: the product's name as the **Item Name**, and the barcode as the **Item Code** unless you change it. When no catalog has it, pick **Create new item** in the list.
 
 ### 3. Fill in the line card
 
@@ -121,8 +121,9 @@ A firearm cannot be received from a supplier who is not a verified FFL dealer. T
 
 1. In the sidebar, open **Purchasing**, then **Suppliers**, and open the supplier.
 2. Tick **Is FFL Dealer**.
-3. Under **FFL**, click **Search ATF** to fill in the license from the ATF directory.
-4. Under **FFL**, click **Verify FFL** to confirm it against the live check.
+3. Pick the license in **ATF FFL Record**. It fills in the number, name and address. If it is not in the list, [look it up](../compliance/ffl-verification.md#look-up-a-license-by-number) first.
+4. Save. The **FFL** menu shows on the form.
+5. Under **FFL**, click **Verify FFL** to confirm the license against the live check.
 
 A status of `Pending` is accepted, so the first receipt from a new supplier is not blocked. `Failed` and `Expired` are refused. A check the ATF did not answer also reads `Failed`, so click **Verify FFL** again later. See [Verify an FFL](../compliance/ffl-verification.md).
 
