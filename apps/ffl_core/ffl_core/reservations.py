@@ -666,8 +666,8 @@ def claim_serials(serials: list[str]) -> None:
 		frappe.db.sql("UPDATE `tabSerial No` SET modified = %s WHERE name IN %s",
 			(frappe.utils.now(), tuple(sorted(serials))))
 	except (frappe.QueryDeadlockError, frappe.QueryTimeoutError):
-		frappe.throw(_("Serial {0} was just changed at another counter. Check the gun, then try again.").format(
-			", ".join(sorted(serials))), title=_("Try again"))
+		frappe.throw(_("Serial {0} was updated a moment ago by another sale or a website sync. Check the gun, then "
+			"try again.").format(", ".join(sorted(serials))), title=_("Try again"))
 
 
 def shelf_state_columns() -> list[str]:

@@ -259,7 +259,7 @@ class OneGunTwoRegisters(FrappeTestCase):
 			thread.start()
 			thread.join(timeout=60)
 			self.assertEqual(errors, [])
-			with self.assertRaisesRegex(frappe.ValidationError, f"{serial} was just changed at another counter"):
+			with self.assertRaisesRegex(frappe.ValidationError, f"{serial} was updated a moment ago by another sale"):
 				reservations.claim_serials([serial])
 			frappe.db.rollback()
 			reservations.claim_serials([serial])   # tried again, it goes through
