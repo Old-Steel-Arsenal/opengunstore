@@ -5,7 +5,8 @@ In ERPNext, sales fan out across documents: counter POS sales are POS Invoices
 direct Sales Invoices. To count each sale exactly once — and still see
 today's not-yet-consolidated POS sales — the source is the union of:
 
-  - POS Invoice (docstatus=1)                         → channel "POS"
+  - POS Invoice (docstatus=1)                         → channel "POS", or "Web"
+                                                        for a web order picked up
   - Sales Invoice (docstatus=1, is_consolidated=0)    → channel "Order"
 
 The consolidated Sales Invoices (is_consolidated=1) are excluded: they are
@@ -276,21 +277,20 @@ def _fetch_headers(filters, extended=False):
 	}
 	fields = ["name", "posting_date", "customer", "company", "base_net_total", "grand_total",
 		"rounded_total", "is_return"]
-	pos_opt = [f for f in _OPTIONAL_HEADER_FIELDS if _has_column(_POS, f)]
+	# A web order picked up at the counter is sold on the register ticket alone.
+	pos_opt = [f for f in (*_OPTIONAL_HEADER_FIELDS, "woo_online_order") if _has_column(_POS, f)]
 	# A counter pickup's 4473 ticket is not a sale (see the module docstring).
 	pos_base = ({**base, "ffl_counter_order": ("is", "not set")}
 		if _has_column(_POS, "ffl_counter_order") else base)
 	pos = frappe.get_all(_POS, filters=pos_base, fields=fields + pos_opt)
 	for p in pos:
 		p["voucher_type"], p["channel"] = _POS, "POS"
-		# Neither channel marker exists on POS Invoice; both read falsy, so every
-		# POS row lands on the POS channel.
-		p["woo_online_order"] = None
+		p.setdefault("woo_online_order", None)
 		p["gunbroker_order"] = None
 		if extended:
 			p["exempt_from_sales_tax"] = 0
-	# woo_online_order / exempt_from_sales_tax are custom fields on Sales Invoice
-	# only. woo_online_order is ALWAYS fetched — it drives the 3-way channel filter
+	# exempt_from_sales_tax is a custom field on Sales Invoice only.
+	# woo_online_order is ALWAYS fetched — it drives the 3-way channel filter
 	# (POS/Web/Manual) in every view, including Order; exempt is only fetched
 	# when a product view needs to display it.
 	si_opt = [f for f in _OPTIONAL_HEADER_FIELDS if _has_column(_SI, f)]
@@ -1849,13 +1849,14 @@ def _is_freight_tax_row(tax_row) -> bool:
 
 
 def _channel(voucher_type, woo_online_order, gunbroker_order=None):
-	"""POS (counter) / Web / GunBroker / Manual (a direct SI, no marker).
+	"""POS (counter) / Web (a web order, picked up at the counter included) / GunBroker /
+	Manual (a direct SI, no marker).
 
 	`gunbroker_order` defaults to None so a caller on a site whose Sales Invoice
 	has no such column — this report runs with ffl_integrations absent — reads
 	exactly as it did before."""
 	if voucher_type == _POS:
-		return "POS"
+		return "Web" if woo_online_order else "POS"
 	if gunbroker_order:
 		return "GunBroker"
 	return "Web" if woo_online_order else "Manual"

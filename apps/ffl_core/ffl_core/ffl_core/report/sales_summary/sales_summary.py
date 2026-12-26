@@ -48,7 +48,8 @@ UNCATEGORIZED = "Uncategorized"
 # Channels whose whole-ticket discount is a refund rather than a price cut. The Woo refund flow
 # (ffl_woo_sync refunds.apply_refund_discount) books what Woo refunded as a Net Total discount on
 # the amended invoice. A GunBroker partial refund is a person's cancel + amend with a lower price,
-# so it stays a recorded discount until the store says otherwise.
+# so it stays a recorded discount until the store says otherwise. On a register ticket (a web order
+# picked up) the discount is the cashier's own.
 # lazy: by channel, not by document; add "GunBroker" here if the store books its partial refunds as
 # refunds.
 REFUND_DISCOUNT_CHANNELS = frozenset({"Web"})
@@ -166,7 +167,7 @@ def _collect(filters) -> frappe._dict:
 			plr, sold = flt(line.get("base_price_list_rate")), flt(line.get("base_rate"))
 			line_disc = max(0.0, plr - sold) * flt(line.get("qty")) if plr > 0 else 0.0
 			shared = flt(line.get("distributed_discount_amount")) * rate
-			if channel in REFUND_DISCOUNT_CHANNELS:
+			if channel in REFUND_DISCOUNT_CHANNELS and h["voucher_type"] == sr._SI:
 				d.web_refund += shared
 				row[2] += shared
 				shared = 0.0

@@ -336,6 +336,17 @@ class Cases:
 		self._web_order(0)
 		self.assertEqual(_amount(_summary(self.company), "No sales tax on the ticket"), 1000.0)
 
+	def test_a_web_order_picked_up_at_the_register_is_a_web_sale(self):
+		"""Its only sales document is the register ticket. A price cut the cashier gives on it stays a discount."""
+		inv = self._sale([(GOODS, 200)], [("Cash", 194.85)], discount=21.65)
+		frappe.db.set_value("POS Invoice", inv.name, {"woo_online_order": "_TEST-WOO", "po_no": "2135"},
+			update_modified=False)
+		for channel, listed in (("Web", True), ("POS", False), ("", True)):
+			rows = sr.execute({"from_date": nowdate(), "to_date": nowdate(), "channel": channel})[1]
+			self.assertEqual(inv.name in {r["invoice"] for r in rows}, listed, channel)
+		s = _summary(self.company)
+		self.assertEqual((_amount(s, "Recorded discounts"), _amount(s, "Returns")), (20.0, 0))
+
 	def test_credit_notes_against_their_invoice_and_refunded(self):
 		"""A credit note set off against its unpaid invoice, and one refunded by a Pay entry: both are Returns,
 		and the payments side still ties."""
