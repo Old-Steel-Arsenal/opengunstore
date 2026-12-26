@@ -17,8 +17,8 @@ catalog. It enqueues one ``run_lane`` job per due lane of every configured house
 the dedicated ``catalog`` queue — explicit timeout, ``job_id`` + ``deduplicate`` —
 and at most ONE heavy lane in flight across all houses: a heavy job still queued
 or running holds the slot, so a long snapshot never has a second one queued
-behind it ahead of the 15-minute quantity lanes. Which house gets a free slot is
-``_fair_order`` (the oldest heavy attempt first). A lane that ``follows`` another
+behind it ahead of the 15-minute quantity lanes. Which lane gets a free slot is
+``_next_heavy`` (the oldest attempt first). A lane that ``follows`` another
 runs in that lane's job, straight after it.
 """
 from __future__ import annotations
@@ -174,7 +174,7 @@ def record_run(source: str, status: str, started: datetime, *, rows_total: int =
 
 def mark_attempt(code: str, lane: str) -> None:
 	"""Stamp the lane's latest attempt (success or not) in ``dc_meta.lane_attempts``
-	— the tick orders houses by it, so a failing heavy lane goes to the back."""
+	— the tick gives the heavy slot by it, so a failing heavy lane goes to the back."""
 	frappe.db.sql("INSERT IGNORE INTO dc_meta (distributor) VALUES (%s)", (code,))
 	frappe.db.sql("""UPDATE dc_meta SET lane_attempts = JSON_SET(
 			COALESCE(NULLIF(lane_attempts, ''), '{}'), CONCAT('$."', %s, '"'), %s)
@@ -396,10 +396,7 @@ def tick() -> dict:
 			window_minutes=360)
 	now = store.utc_now()
 	enqueued, deduplicated, yielded = [], [], []
-	# A heavy job still queued or running holds the slot: no other house's heavy
-	# lane starts beside it. Who gets a free slot is _fair_order's call.
-	busy = _heavy_in_flight()
-	heavy_taken = bool(busy)
+	due = []
 	for code in _fair_order():
 		driver = DRIVERS[code]
 		try:
@@ -410,41 +407,40 @@ def tick() -> dict:
 			continue
 		run = Run(driver, Tick(now=now), now)
 		for ln in driver.lanes():
-			leader = run.source(ln.follows) if ln.follows else ""
-			if leader and (leader in busy or leader in enqueued or leader in deduplicated):
-				continue  # it rides its leader's job
 			try:
-				if not ln.gate(run):
-					continue
+				if ln.gate(run):
+					due.append((run, ln))
 			except Exception:  # noqa: BLE001 — a broken gate skips its lane, not the tick
 				_log().exception("catalog gate %s raised; lane skipped", run.source(ln.name))
-				continue
-			if ln.heavy and run.source(ln.name) in busy:
-				deduplicated.append(run.source(ln.name))
-				continue
-			if ln.heavy and heavy_taken:
-				yielded.append(run.source(ln.name))
-				continue
-			try:
-				job = frappe.enqueue("ffl_integrations.catalog_local.sync.run_lane", queue=QUEUE,
-					timeout=ln.timeout, job_id=job_id(code, ln.name), deduplicate=True,
-					code=code, lane=ln.name)
-			except Exception as exc:  # noqa: BLE001 — queue undeclared / Redis down
-				from ffl_integrations.notifications import safe_log_error
+	# A heavy job still queued or running holds the slot: no other heavy lane
+	# starts beside it.
+	busy = _heavy_in_flight()
+	heavy = None if busy else _next_heavy(due)
+	for run, ln in due:
+		source = run.source(ln.name)
+		leader = run.source(ln.follows) if ln.follows else ""
+		if leader and (leader in busy or leader in enqueued or leader in deduplicated):
+			continue  # it rides its leader's job
+		if source in busy:
+			deduplicated.append(source)
+			continue
+		if ln.heavy and source != heavy:
+			yielded.append(source)
+			continue
+		try:
+			job = frappe.enqueue("ffl_integrations.catalog_local.sync.run_lane", queue=QUEUE,
+				timeout=ln.timeout, job_id=job_id(run.driver.code, ln.name), deduplicate=True,
+				code=run.driver.code, lane=ln.name)
+		except Exception as exc:  # noqa: BLE001 — queue undeclared / Redis down
+			from ffl_integrations.notifications import safe_log_error
 
-				safe_log_error("Catalog lane could not be queued",
-					f"{run.source(ln.name)}: {type(exc).__name__}: {exc}. Run `bench migrate` "
-					"(it declares the 'catalog' queue) and check Redis.")
-				return {"enqueued": enqueued, "deduplicated": deduplicated, "yielded": yielded,
-					"error": type(exc).__name__}
-			if job is None:
-				# Already queued or running (it went in since _heavy_in_flight
-				# looked): nothing new, but a heavy one still holds the slot.
-				deduplicated.append(run.source(ln.name))
-				heavy_taken = heavy_taken or ln.heavy
-				continue
-			enqueued.append(run.source(ln.name))
-			heavy_taken = heavy_taken or ln.heavy
+			safe_log_error("Catalog lane could not be queued",
+				f"{source}: {type(exc).__name__}: {exc}. Run `bench migrate` "
+				"(it declares the 'catalog' queue) and check Redis.")
+			return {"enqueued": enqueued, "deduplicated": deduplicated, "yielded": yielded,
+				"error": type(exc).__name__}
+		# None: already queued or running (it went in since _heavy_in_flight looked).
+		(deduplicated if job is None else enqueued).append(source)
 	if yielded:
 		_log().info("catalog heavy lanes yielding to the next tick: %s", ", ".join(yielded))
 	return {"enqueued": enqueued, "deduplicated": deduplicated, "yielded": yielded}
@@ -466,10 +462,21 @@ def _heavy_in_flight() -> set:
 	return busy
 
 
+def _next_heavy(due: list) -> str | None:
+	"""The due heavy lane attempted longest ago (or never) gets the slot. Per lane, not
+	per house: one that keeps failing then goes behind every other, its own house's too."""
+	attempts = lane_attempts()
+	heavy = [(run, ln) for run, ln in due if ln.heavy]
+	if not heavy:
+		return None
+	run, ln = min(heavy, key=lambda pair:
+		attempts.get(pair[0].driver.code, {}).get(pair[1].name) or datetime.min)
+	return run.source(ln.name)
+
+
 def _fair_order() -> list:
 	"""House codes, the one whose heavy lane was attempted longest ago (or never)
-	first — so a house whose heavy lane keeps failing cannot hold the one heavy
-	slot every tick."""
+	first: the order lanes are queued in, and the tie-break of ``_next_heavy``."""
 	attempts = lane_attempts()
 
 	def oldest_heavy(code):
