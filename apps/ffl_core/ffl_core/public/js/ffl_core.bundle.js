@@ -3308,16 +3308,46 @@ frappe.provide('frappe.ui.form');
 	}
 
 	// What the screen says when it gives up on a charge (lost contact / timed out). A keyed
-	// charge's cancel can be refused (Payroc already answered), so it never claims "cancelled".
-	function gaveUpMessage(keyed, timedOut) {
+	// charge's cancel can be refused (Payroc already answered), so it never claims "cancelled",
+	// nor does a terminal charge whose cancel failed (stuck).
+	function gaveUpMessage(keyed, timedOut, stuck) {
 		if (keyed) {
 			return timedOut
 				? { title: __('Payment page not finished'), message: __('The payment page was closed. If the card was approved there, charging this order again records it instead of charging twice.') }
 				: { title: __('Lost contact'), message: __('Lost contact while waiting for the payment page. Charge this order again: an approval is recorded instead of charging twice.') };
 		}
+		if (stuck) {
+			return { title: __('Charge not cancelled'), message: __('The charge may still be on the terminal. Charge again: a charge still there is picked up, and an approval is recorded instead of charging twice.') };
+		}
 		return timedOut
 			? { title: __('Terminal timed out'), message: __('No response from the terminal. The charge was cancelled — please retry.') }
 			: { title: __('Terminal error'), message: __('Lost contact while waiting for the terminal. The charge was cancelled — please retry.') };
+	}
+
+	// Why a finished charge did not pay what was asked.
+	function notPaidMessage(m, amount) {
+		return m.partial
+			? __('Partial approval ${0} of ${1} — get a manager to reverse and re-tender.',
+				[(m.authorized_amount || 0).toFixed(2), amount.toFixed(2)])
+			: (m.error || __('Card declined. Try another card or payment method.'));
+	}
+
+	// This screen gave a charge up (how: 'cancel' by the clerk, 'lost' contact, 'timeout'); m is the answer to its cancel.
+	// Says what became of it, all but an approval that won the race, which the caller keeps. Returns afterSwitch's word.
+	function sayGaveUp(m, how, keyed, amount) {
+		const next = window.ffl.cardReader.afterSwitch(m);
+		if (next === 'settled') {
+			frappe.msgprint({ title: __('Payment not completed'), indicator: 'red', message: notPaidMessage(m, amount) });
+		} else if (next === 'stuck' || (next === 'restart' && how !== 'cancel')) {
+			frappe.msgprint(Object.assign({ indicator: how === 'lost' ? 'red' : 'orange' },
+				gaveUpMessage(keyed, how !== 'lost', next === 'stuck')));
+		}
+		return next;
+	}
+
+	function sayApproved(m) {
+		frappe.show_alert({ indicator: 'green', message: __('Approved · auth {0}', [m.approval_code || m.unique_reference || 'OK']) });
+		window.ffl.cardOnFile.report(m);
 	}
 
 	function hideDialog(dlg) {
@@ -3648,24 +3678,37 @@ frappe.provide('frappe.ui.form');
 		}
 		if (!instructionId) return { skip: false, ok: false };
 
-		// 2. Poll loop (overall timeout). Cancel sets the flag + cancels the instruction.
-		let cancelled = false;
-		let switching = null;   // the charge moved to another card reader: its outcome
+		// 2. Poll loop (overall timeout) until the charge ends, or this screen gives it up.
+		let ending = null;   // given up (Cancel, another reader, lost contact, timeout): the charge's outcome
 		const page = keyedWindow(keyedUrl);
-		const giveUp = async () => { page.close(); return cancelInstruction(frm, instructionId); };
-		const dlg = showWaitingDialog(amount, async () => {
-			cancelled = true;
+		const cancelIt = () => { page.close(); return cancelInstruction(frm, instructionId); };
+		const giveUp = (how) => {
+			ending = ending || (async () => {
+				const m = await cancelIt();
+				const next = sayGaveUp(m, how, !!keyedUrl, amount);
+				if (next === 'charged' || next === 'settled') await frm.reload_doc();   // the captured money, as the server has it
+				if (next !== 'charged') return { skip: false, ok: false };
+				if (how !== 'cancel') { sayApproved(m); return { skip: false, ok: true }; }
+				// The clerk stopped this sale, so it is not completed for them.
+				frappe.msgprint({ title: __('Card already charged'), indicator: 'orange',
+					message: __('The card was approved for {0} before the cancel. Press Complete Order to finish, or have a manager void the charge.',
+						[format_currency(m.amount)]) });
+				window.ffl.cardOnFile.report(m);
+				return { skip: false, ok: false };
+			})();
+			return ending;
+		};
+		const dlg = showWaitingDialog(amount, () => {
 			hideDialog(dlg);   // free the UI now, don't wait out the in-flight poll
-			await giveUp();
+			giveUp('cancel');
 		}, keyedUrl, page.open, onReader, () => {
 			// The card is on the wrong reader: cancel here (an approval that won the race is
 			// recorded, never charged twice), choose another, charge the same amount there —
 			// only after a plain cancel (card_reader.js afterSwitch).
-			if (cancelled) return;
-			cancelled = true;
+			if (ending) return;
 			hideDialog(dlg);
-			switching = (async () => {
-				const m = await giveUp();
+			ending = (async () => {
+				const m = await cancelIt();
 				const next = window.ffl.cardReader.afterSwitch(m);
 				if (next === 'charged') { await frm.reload_doc(); return { skip: false, ok: true }; }
 				if (next !== 'restart') {
@@ -3679,7 +3722,7 @@ frappe.provide('frappe.ui.form');
 		});
 		const deadline = Date.now() + (keyedUrl ? KEYED_TIMEOUT_MS : POLL_TIMEOUT_MS);
 		try {
-			while (Date.now() < deadline && !cancelled) {
+			while (Date.now() < deadline && !ending) {
 				let p;
 				try {
 					p = await frappe.call({
@@ -3691,17 +3734,11 @@ frappe.provide('frappe.ui.form');
 					// charge may still be live on the terminal — cancel it (the server
 					// reconciles a raced approval) rather than leaving it stranded
 					// and letting the rejection escape submit_invoice unhandled.
-					if (!cancelled) {
-						await giveUp();
-						frappe.msgprint(Object.assign({ indicator: 'red' }, gaveUpMessage(!!keyedUrl, false)));
-					}
-					return switching || { skip: false, ok: false };
+					return await giveUp('lost');
 				}
 				const m = (p && p.message) || {};
-				// Cancel may have fired during the await — respect it. If the charge
-				// raced to approval, cancel_pos_charge has reconciled+stamped it, so
-				// it is recorded (voidable), not stranded; we just don't auto-submit.
-				if (cancelled) { hideDialog(dlg); return switching || { skip: false, ok: false }; }
+				// Given up during the await: the cancel's answer decides, not this poll's.
+				if (ending) return await ending;
 				if (m.status === 'IN_PROGRESS') {
 					// Pace the loop — the terminal takes seconds to prompt/read; a
 					// zero-delay re-poll hammers the gateway (each poll is a full
@@ -3715,11 +3752,7 @@ frappe.provide('frappe.ui.form');
 					// Backend stamped card_unique_reference — reload so
 					// savesubmit doesn't write the stale doc back.
 					await frm.reload_doc();
-					frappe.show_alert({
-						message: __('Approved · auth {0}', [m.approval_code || m.unique_reference || 'OK']),
-						indicator: 'green',
-					});
-					window.ffl.cardOnFile.report(m);
+					sayApproved(m);
 					return { skip: false, ok: true };
 				}
 				if (m.partial) {
@@ -3728,22 +3761,14 @@ frappe.provide('frappe.ui.form');
 					// reading a stale, unstamped local doc.
 					await frm.reload_doc();
 				}
-				const why = m.partial
-					? __('Partial approval ${0} of ${1} — get a manager to reverse and re-tender.',
-						[(m.authorized_amount || 0).toFixed(2), amount.toFixed(2)])
-					: (m.error || __('Card declined. Try another card or payment method.'));
-				frappe.msgprint({ title: __('Payment not completed'), indicator: 'red', message: why });
+				frappe.msgprint({ title: __('Payment not completed'), indicator: 'red', message: notPaidMessage(m, amount) });
 				return { skip: false, ok: false };
 			}
 		} finally {
 			hideDialog(dlg);
 		}
-		// Timed out without a response (and not cancelled) → cancel to avoid a hang.
-		if (!cancelled) {
-			await giveUp();
-			frappe.msgprint(Object.assign({ indicator: 'orange' }, gaveUpMessage(!!keyedUrl, true)));
-		}
-		return switching || { skip: false, ok: false };
+		// Given up already, or timed out without a response → cancel to avoid a hang.
+		return giveUp('timeout');
 	}
 
 	// Terminal charge for a document that is NOT a POS Invoice — a counter Sales
@@ -3752,8 +3777,9 @@ frappe.provide('frappe.ui.form');
 	// the POS flow; the endpoints and their args are the caller's (poll/cancel get
 	// instruction_id merged in). Resolves {skip:true} when the integration is
 	// off, {ok:true, ...server result} on approval (the server has already booked
-	// the Payment Entry), {ok:false} on decline / cancel / timeout — the caller
-	// decides what an on-account order does next. Never throws.
+	// the Payment Entry), one that beat a cancel or timeout included; {ok:false} on
+	// decline / cancel / timeout — the caller decides what an on-account order does
+	// next. Never throws.
 	// lazy: runSingleCharge above keeps its own copy of this loop — its partial-
 	// approval and frm.reload_doc semantics are POS-specific; fold it onto this
 	// helper once the multi-card flow is expressed in terms of it.
@@ -3895,19 +3921,32 @@ frappe.provide('frappe.ui.form');
 				return (r && r.message) || {};
 			} catch (e) { return {}; /* best-effort */ }
 		};
-		let cancelled = false;
-		let switching = null;   // the charge moved to another card reader: its outcome
-		const dlg = showWaitingDialog(flt(created.amount || amount), async () => {
-			cancelled = true;
+		let ending = null;   // given up (Cancel, another reader, lost contact, timeout): the charge's outcome
+		const giveUp = (how) => {
+			ending = ending || (async () => {
+				const m = await cancelIt();
+				if (sayGaveUp(m, how, !!keyedUrl, amount) !== 'charged') return Object.assign({ skip: false }, m, { ok: false });
+				if (how === 'cancel') {
+					frappe.show_alert({ indicator: 'orange',
+						message: __('The card was approved for {0} before the cancel.', [format_currency(m.amount)]) }, 10);
+					window.ffl.cardOnFile.report(m);
+				}
+				// Not booked yet: it stays unpaid here, and the server's own message says what to do.
+				if (!m.payment_entry && !m.paid) return { skip: false, ok: false };
+				if (how !== 'cancel') sayApproved(m);
+				return Object.assign({ skip: false }, m);
+			})();
+			return ending;
+		};
+		const dlg = showWaitingDialog(flt(created.amount || amount), () => {
 			hideDialog(dlg);
-			await cancelIt();
+			giveUp('cancel');
 		}, keyedUrl, page.open, onReader, () => {
 			// Wrong reader: cancel (an approval that won the race is recorded, never charged
 			// twice), choose another, start again there — only after a plain cancel.
-			if (cancelled) return;
-			cancelled = true;
+			if (ending) return;
 			hideDialog(dlg);
-			switching = (async () => {
+			ending = (async () => {
 				const m = await cancelIt();
 				const next = window.ffl.cardReader.afterSwitch(m);
 				if (next === 'charged') return Object.assign({ skip: false }, m);
@@ -3921,19 +3960,15 @@ frappe.provide('frappe.ui.form');
 		});
 		const deadline = Date.now() + (keyedUrl ? KEYED_TIMEOUT_MS : POLL_TIMEOUT_MS);
 		try {
-			while (Date.now() < deadline && !cancelled) {
+			while (Date.now() < deadline && !ending) {
 				let p;
 				try {
 					p = await call(poll, { instruction_id: instructionId });
 				} catch (err) {
-					if (!cancelled) {
-						await cancelIt();
-						frappe.msgprint(Object.assign({ indicator: 'red' }, gaveUpMessage(!!keyedUrl, false)));
-					}
-					return switching || { skip: false, ok: false };
+					return await giveUp('lost');
 				}
 				const m = (p && p.message) || {};
-				if (cancelled) return switching || { skip: false, ok: false };
+				if (ending) return await ending;
 				if (m.status === 'IN_PROGRESS') {
 					await new Promise((r) => setTimeout(r, keyedUrl ? 3000 : 1500));
 					continue;
@@ -3941,9 +3976,7 @@ frappe.provide('frappe.ui.form');
 				hideDialog(dlg);
 				page.close();
 				if (m.ok) {
-					frappe.show_alert({ indicator: 'green',
-						message: __('Approved · auth {0}', [m.approval_code || m.unique_reference || 'OK']) });
-					window.ffl.cardOnFile.report(m);
+					sayApproved(m);
 					return Object.assign({ skip: false }, m);
 				}
 				frappe.msgprint({ title: __('Payment not completed'), indicator: 'red',
@@ -3953,11 +3986,7 @@ frappe.provide('frappe.ui.form');
 		} finally {
 			hideDialog(dlg);
 		}
-		if (!cancelled) {
-			await cancelIt();
-			frappe.msgprint(Object.assign({ indicator: 'orange' }, gaveUpMessage(!!keyedUrl, true)));
-		}
-		return switching || { skip: false, ok: false };
+		return giveUp('timeout');
 	};
 
 	// Terminal charge against a Sales Invoice (counter order, membership dues).
@@ -4879,8 +4908,7 @@ frappe.provide('frappe.ui.form');
 		// A past incident). Reuse the existing server read.
 		await refresh4473FromServer(frm, { silent: true });
 		if ((frm.doc.form_4473_status || 'N/A') === 'Completed') {
-			frappe.show_alert({
-				message: __('The paper 4473 is already recorded on this order.'), indicator: 'blue' });
+			show4473Complete(frm, __('The paper 4473 is already recorded on this order.'));
 			return;
 		}
 		const dlg = new frappe.ui.Dialog({
@@ -4924,6 +4952,20 @@ frappe.provide('frappe.ui.form');
 		dlg.show();
 	}
 
+	// Nothing to start on a completed 4473. A manager gets the way to re-open it.
+	function show4473Complete(frm, message) {
+		const isManager = (frappe.user_roles || []).some(
+			(r) => r === 'Sales Manager' || r === 'System Manager');
+		const d = frappe.msgprint({
+			title: __('4473 already complete'),
+			message,
+			primary_action: isManager ? {
+				label: __('Redo 4473'),
+				action() { d.hide(); promptRedo4473(frm); },
+			} : undefined,
+		});
+	}
+
 	async function open4473Dialog() {
 		const frm = curFrm();
 		if (!frm) {
@@ -4936,16 +4978,7 @@ frappe.provide('frappe.ui.form');
 		// outright, so this also keeps the cashier from hitting that error).
 		await refresh4473FromServer(frm, { silent: true });
 		if ((frm.doc.form_4473_status || 'N/A') === 'Completed') {
-			const isManager = (frappe.user_roles || []).some(
-				(r) => r === 'Sales Manager' || r === 'System Manager');
-			const d = frappe.msgprint({
-				title: __('4473 already complete'),
-				message: __('This order already has a completed 4473. To redo it, void the FastBound disposition first.'),
-				primary_action: isManager ? {
-					label: __('Redo 4473'),
-					action() { d.hide(); promptRedo4473(frm); },
-				} : undefined,
-			});
+			show4473Complete(frm, __('This order already has a completed 4473. To redo it, void the FastBound disposition first.'));
 			return;
 		}
 		const itemCodes = (frm.doc.items || []).map((r) => r.item_code).filter(Boolean);
@@ -5098,16 +5131,16 @@ frappe.provide('frappe.ui.form');
 	// Refresh button can't resurrect the old status afterwards.
 	function promptRedo4473(frm) {
 		frappe.prompt([
-			{
+			...(!fastboundLive() ? [] : [{
 				fieldtype: 'Check', fieldname: 'voided', default: 0,
 				label: __('I have already voided this disposition in FastBound'),
-			},
+			}]),
 			{
 				fieldtype: 'Small Text', fieldname: 'reason', reqd: 1,
 				label: __('Reason (recorded on the order)'),
 			},
 		], (values) => {
-			if (!values.voided) {
+			if (fastboundLive() && !values.voided) {
 				frappe.show_alert({
 					message: __('Void the disposition in FastBound first, then redo the 4473.'),
 					indicator: 'orange',
