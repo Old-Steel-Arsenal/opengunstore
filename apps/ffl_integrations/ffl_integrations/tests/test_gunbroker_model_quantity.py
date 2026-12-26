@@ -267,6 +267,18 @@ class WhenTheRemoteCannotBeRead(ModelListingCase):
 		self.assertEqual(self.gb.deletes, [])
 		self.assertEqual(result["skipped"], listings.QUANTITY_UNREADABLE)
 
+	def test_gunbroker_switched_off_is_a_refusal_not_a_crash(self):
+		"""The stock job of a gun still listed when GunBroker was switched off."""
+		self.stock_n(3)
+		self.listed(basis=2)
+		was = frappe.db.get_single_value("GunBroker Settings", "enabled")
+		self.addCleanup(frappe.db.set_single_value, "GunBroker Settings", "enabled", was)
+		frappe.db.set_single_value("GunBroker Settings", "enabled", 0)
+
+		result = item_listings.sync_item_quantity(MODEL)
+		self.assertEqual(result["skipped"], listings.QUANTITY_UNREADABLE)
+		self.assertIn("switched off", self.item().gb_sync_error)
+
 	def test_a_chain_longer_than_the_limit_is_unreadable_not_guessed(self):
 		self.stock_n(3)
 		self.listed(basis=3)

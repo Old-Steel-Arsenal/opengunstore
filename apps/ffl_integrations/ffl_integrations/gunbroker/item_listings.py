@@ -933,7 +933,7 @@ def sync_model_quantity(item_code: str, *, client: GunBrokerClient | None = None
 
 	try:
 		client = client or GunBrokerClient.from_settings()
-	except (GunBrokerConfigError, GunBrokerError) as exc:
+	except GunBrokerConfigError as exc:
 		log_sync_error(item_code, f"quantity not sent: {exc}")
 		return skip(QUANTITY_UNREADABLE, str(exc))
 
