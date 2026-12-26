@@ -526,6 +526,7 @@ def _make_invoice(doc, plan, start, *, end=None, posting=None, renewal=False, un
 	si.due_date = posting
 	si.flags.ignore_permissions = True
 	si.flags.ffl_defer_agreements = unattended
+	si.flags.ffl_no_destination = True  # served in the store, so taxed here (interstate_tax)
 	# The plan's own price: never a lowered one for the manager price approval to ask about.
 	mark_system_priced(si)
 	si.insert()
@@ -536,6 +537,7 @@ def _make_invoice(doc, plan, start, *, end=None, posting=None, renewal=False, un
 		si.submit()
 	finally:
 		frappe.flags.ffl_suppress_sale_receipt = suppressed
+	si.db_set("shipping_address_name", None, update_modified=False)  # ERPNext's auto-fill
 	return si
 
 

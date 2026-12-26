@@ -242,6 +242,25 @@ class SignUp(_Base):
 		# Asking again hands back the same unpaid invoice.
 		self.assertEqual(ms.invoice_membership(m)["sales_invoice"], si.name)
 
+	def test_dues_are_taxed_here_whatever_address_the_member_has(self):
+		"""The club is served in the store: an out-of-state Shipping address on file does not take
+		the sales tax off the dues."""
+		from ffl_core.compliance.interstate_tax import _default_template
+		from ffl_core.setup import tax
+
+		tax.ensure()   # the 0% out-of-state template
+		frappe.get_doc({"doctype": "Address", "address_title": self.customer, "address_type": "Shipping",
+			"address_line1": "1 Strip Blvd", "city": "Las Vegas", "state": "NV", "pincode": "89101",
+			"country": "United States", "is_shipping_address": 1,
+			"links": [{"link_doctype": "Customer", "link_name": self.customer}]}).insert(ignore_permissions=True)
+		# Service items may be exempt altogether: a plan billed on a taxed item shows the difference.
+		plan = _plan(fee=0, item=_item("TAXED", group="Products"))
+		_m, si_name = _sell(self.customer, plan.name)
+		si = frappe.get_doc("Sales Invoice", si_name)
+		self.assertEqual(si.taxes_and_charges, _default_template(COMPANY))
+		self.assertGreater(flt(si.total_taxes_and_charges), 0)
+		self.assertFalse(si.shipping_address_name)
+
 	def test_unpaid_stays_pending_paid_turns_active(self):
 		m, si = _sell(self.customer, self.plan.name)
 		_pay(si, amount=50)
