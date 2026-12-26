@@ -12,6 +12,7 @@ from ffl_core.api.item_admin import (
 	add_stock,
 	set_stock,
 	get_item_stock,
+	get_shelf_qty,
 	on_stock_ledger_entry_change,
 	recompute_item_actual_qty,
 )
@@ -540,6 +541,12 @@ class ItemAdminAddStock(FrappeTestCase):
 		self.addCleanup(lambda: (frappe.db.delete("POS Invoice Item", {"parent": inv.name}),
 			frappe.db.delete("POS Invoice", {"name": inv.name}), frappe.db.commit()))
 
+		# What Adjust Quantity prefills: saved as it stands, it changes nothing.
+		self.assertEqual(get_shelf_qty("ADDSTOCK-CLEAN", warehouse), 9.0)
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			set_stock("ADDSTOCK-CLEAN", 9, warehouse=warehouse)
+		self.assertIn("nothing to adjust", str(ctx.exception).lower())
+
 		out = set_stock("ADDSTOCK-CLEAN", 8, warehouse=warehouse, reason="Shelf count")
 		self.assertEqual(out["new_qty"], 8.0)
 		self.assertEqual(out["open_register_qty"], 1.0)
@@ -567,6 +574,15 @@ class ItemAdminAddStock(FrappeTestCase):
 		with self.assertRaises(frappe.ValidationError) as ctx:
 			set_stock("ADDSTOCK-CLEAN", 8, warehouse=warehouse)
 		self.assertIn("nothing to adjust", str(ctx.exception).lower())
+
+	def test_shelf_qty_is_the_count_of_one_warehouse(self):
+		warehouse = self._clean_item()
+		company = frappe.db.get_value("Warehouse", warehouse, "company")
+		other = frappe.db.get_value("Warehouse",
+			{"company": company, "is_group": 0, "disabled": 0, "name": ("!=", warehouse)})
+		add_stock("ADDSTOCK-CLEAN", 7, warehouse=warehouse, rate=5)
+		self.assertEqual(get_shelf_qty("ADDSTOCK-CLEAN", warehouse), 7.0)
+		self.assertEqual(get_shelf_qty("ADDSTOCK-CLEAN", other), 0.0)
 
 	def test_set_stock_refuses_a_count_below_an_open_register_return(self):
 		"""An open register return's units are back on the shelf but not yet in the

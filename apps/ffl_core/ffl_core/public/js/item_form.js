@@ -136,6 +136,21 @@ function openAddStockDialog(frm) {
 // --- "Adjust Quantity" dialog (Stock Reconciliation) ---------------------
 
 function openAdjustQtyDialog(frm) {
+	let typed = false;
+	// The count of the chosen warehouse, until the clerk types one.
+	const prefillQty = () => {
+		if (typed) return;
+		const warehouse = d.get_value('warehouse');
+		d.set_value('new_qty', null);
+		if (!warehouse) return;
+		frappe.call({
+			method: 'ffl_core.api.item_admin.get_shelf_qty',
+			args: { item_code: frm.doc.name, warehouse },
+			callback: (r) => {
+				if (!typed && d.get_value('warehouse') === warehouse) d.set_value('new_qty', r.message);
+			},
+		});
+	};
 	const d = new frappe.ui.Dialog({
 		title: __('Adjust Quantity: {0}', [frm.doc.item_name || frm.doc.name]),
 		size: 'small',
@@ -144,10 +159,11 @@ function openAdjustQtyDialog(frm) {
 				label: __('Warehouse'), fieldname: 'warehouse', fieldtype: 'Link',
 				options: 'Warehouse', reqd: 1,
 				get_query: () => ({ filters: { is_group: 0, disabled: 0 } }),
+				onchange: prefillQty,
 			},
 			{
 				label: __('Set Quantity To'), fieldname: 'new_qty', fieldtype: 'Float',
-				reqd: 1, default: frm.doc.actual_qty || 0,
+				reqd: 1,
 				description: __('The number in this warehouse now. Register sales are already allowed for, so do not add them back.'),
 			},
 			{
@@ -182,6 +198,7 @@ function openAdjustQtyDialog(frm) {
 		},
 	});
 
+	d.fields_dict.new_qty.$input.on('input', (e) => { typed = !!e.target.value.trim(); });
 	prefillPosWarehouse(d);
 
 	d.show();

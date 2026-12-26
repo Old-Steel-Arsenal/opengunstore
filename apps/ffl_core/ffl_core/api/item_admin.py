@@ -319,6 +319,29 @@ def set_stock(item_code: str, new_qty, warehouse: str | None = None,
 	}
 
 
+@frappe.whitelist()
+def get_shelf_qty(item_code: str, warehouse: str) -> float:
+	"""Units on the shelf in one warehouse: what set_stock takes, so entering this
+	number changes nothing. The Bin less the register sales not closed yet.
+
+	Args:
+	    item_code: Item name.
+	    warehouse: Warehouse name.
+
+	Returns:
+	    The quantity, 0 where the item has never been.
+
+	Permissions:
+	    Item read (a read, as get_item_stock); set_stock has its own gate.
+	"""
+	frappe.has_permission("Item", "read", throw=True)
+	from ffl_core.api.inventory_count import _open_register_sales
+	key = (item_code, warehouse)
+	open_qty = sum(s["qty"] for s in _open_register_sales({key}, now_datetime()).get(key, []))
+	on_hand = frappe.db.get_value("Bin", {"item_code": item_code, "warehouse": warehouse}, "actual_qty")
+	return flt(flt(on_hand) - open_qty, 6)
+
+
 def recompute_item_actual_qty(item_code: str) -> float:
 	"""Sum tabBin.actual_qty for an Item across warehouses and write back
 	to Item.actual_qty (custom field, surfaced in the list view).
