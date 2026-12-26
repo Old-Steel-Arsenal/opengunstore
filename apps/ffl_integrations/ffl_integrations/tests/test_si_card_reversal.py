@@ -534,6 +534,64 @@ class SalesInvoiceCardReversal(_CardOnFileBase):
 		self.assertAlmostEqual(self._on_account(si), 20, 2)
 		self.assertAlmostEqual(self._credit(row), 0, 2)
 
+	def test_the_charge_follows_an_edit_and_can_still_go_back(self, cc):
+		from ffl_integrations.payroc import ledger, reconcile
+
+		client = cc.from_settings.return_value
+		client.reverse.return_value = {}
+		si, row, amt = self._charged(client)
+		first = self._edit(si)["sales_invoice"]
+		second = self._edit(first)["sales_invoice"]
+		self.assertEqual(rv.card_charges(si)["charges"], [])
+		self.assertEqual([(c["name"], c["left"], c["can_void"]) for c in rv.card_charges(second)["charges"]],
+			[(row, amt, True)])
+		# The gateway's orderId names the first invoice for good.
+		self.assertEqual(ledger._pos_by_order(f"{si}-A2").name, second)
+		since = frappe.utils.get_datetime(add_days(nowdate(), -1))
+		self.assertIn(second, [c.name for c in reconcile._captured_charges(since)])
+		rv.void_sales_invoice_charge(row, "changed their mind")
+		self.assertAlmostEqual(self._outstanding(second), amt, 2)
+		self.assertEqual(frappe.db.get_value(api.TERMINAL_PAYMENT, row, "sales_invoice"), second)
+		third = self._edit(second)
+		self.assertAlmostEqual(third["outstanding"], amt, 2)
+		self.assertEqual(frappe.db.get_value(api.TERMINAL_PAYMENT, row, "sales_invoice"), third["sales_invoice"])
+
+	def test_an_edit_refunded_in_cash_leaves_the_card_only_the_new_total(self, cc):
+		client = cc.from_settings.return_value
+		client.refund.return_value = {"refundReference": "RF-REST"}
+		si, row, _amt = self._charged(client)
+		out = self._edit(si, rate=60, refund_mode="Cash")
+		new = self._edit(out["sales_invoice"])["sales_invoice"]
+		charge = rv.card_charges(new)["charges"][0]
+		self.assertAlmostEqual(charge["left"], out["grand_total"], 2)
+		self.assertEqual((charge["overpaid"], charge["can_void"]), (0, False))
+		with self.assertRaisesRegex(frappe.ValidationError, "left to refund"):
+			rv.refund_sales_invoice_charge(row, out["grand_total"] + 1, rv.COLLECT_AGAIN, "x")
+		rv.refund_sales_invoice_charge(row, out["grand_total"], rv.COLLECT_AGAIN, "x")
+		self.assertAlmostEqual(self._on_account(new), out["grand_total"], 2)
+		self.assertAlmostEqual(self._outstanding(new), out["grand_total"], 2)
+
+	def test_patch_moves_charges_stranded_by_earlier_edits(self, cc):
+		from ffl_integrations.patches import move_card_payments_to_the_replacing_invoice as patch_module
+
+		client = cc.from_settings.return_value
+		rows = {}
+		for case, kw in (("same total", {}), ("part refunded", {"rate": 60, "refund_mode": "Cash"})):
+			si, row, _amt = self._charged(client)
+			rows[case] = (row, si, self._edit(si, **kw)["sales_invoice"])
+			frappe.db.set_value(api.TERMINAL_PAYMENT, row, {"sales_invoice": si, "origin_invoice": None})
+		cancelled, stays, _amt = self._charged(client)
+		frappe.get_doc("Sales Invoice", cancelled).cancel()
+		live, live_row, _amt = self._charged(client)
+		patch_module.execute()
+		patch_module.execute()
+		at = lambda row: frappe.db.get_value(api.TERMINAL_PAYMENT, row, ["sales_invoice", "origin_invoice"])  # noqa: E731
+		row, old, new = rows["same total"]
+		self.assertEqual(at(row), (new, old))
+		row, old, _new = rows["part refunded"]
+		self.assertEqual(at(row), (old, None))
+		self.assertEqual((at(stays)[0], at(live_row)[0]), (cancelled, live))
+
 	def test_a_lower_total_on_a_card_order_goes_through_card_refund(self, cc):
 		client = cc.from_settings.return_value
 		client.refund.return_value = {"refundReference": "RF-LOWER"}

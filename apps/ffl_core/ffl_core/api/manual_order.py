@@ -3251,15 +3251,23 @@ def _carry_receipt(name: str, old_si, new_si, take: float) -> str:
 	pe.flags.ignore_permissions = True
 	pe.insert()
 	pe.submit()
-	if frappe.db.exists("DocType", "Card Terminal Payment"):
-		for card in frappe.get_all("Card Terminal Payment", filters={"payment_entry": old.name},
-				pluck="name"):
-			frappe.db.set_value("Card Terminal Payment", card, {"payment_entry": pe.name,
-				"sales_invoice": new_si.name}, update_modified=False)
-			frappe.get_doc("Card Terminal Payment", card).add_comment("Comment", _(
-				"Moved from {0} to {1} with its payment {2} (was {3}): buyer changed.").format(
-				old_si.name, new_si.name, pe.name, old.name))
+	_move_card_charges({"payment_entry": old.name}, new_si.name, _(
+		"Moved from {0} to {1} with its payment {2} (was {3}): buyer changed.").format(
+		old_si.name, new_si.name, pe.name, old.name), payment_entry=pe.name)
 	return pe.name
+
+
+def _move_card_charges(filters: dict, new_invoice: str, note: str, **values) -> None:
+	"""The card charge records follow their money to the rebuilt invoice, where
+	Card refund looks for them. origin_invoice keeps the invoice each was taken
+	on: the processor's order number names that one for good."""
+	if not frappe.db.exists("DocType", "Card Terminal Payment"):
+		return
+	for card in frappe.get_all("Card Terminal Payment", filters=filters,
+			fields=["name", "sales_invoice", "origin_invoice"]):
+		frappe.db.set_value("Card Terminal Payment", card.name, {**values, "sales_invoice": new_invoice,
+			"origin_invoice": card.origin_invoice or card.sales_invoice}, update_modified=False)
+		frappe.get_doc("Card Terminal Payment", card.name).add_comment("Comment", note)
 
 
 def _try_void_shipment(sales_invoice: str) -> tuple[bool, str]:
@@ -3710,6 +3718,9 @@ def update_order(sales_invoice: str, payload, refund_mode: str | None = None,
 					reason, posting_date=_refund_day(refunded_on, si))
 				_take_refund_from_cards(moved if carry else [p.name for p in pes], new_si, refund_entry)
 				refunded = over
+	if not customer_changed:
+		_move_card_charges({"sales_invoice": si.name, "status": ("in", ["CHARGED", "REFUNDED", "VOIDED"])},
+			new_si.name, _("Moved from {0} to {1}: order edited.").format(si.name, new_si.name))
 
 	si.add_comment("Comment", _(
 		"Order edited by {0} — replaced by {1}.").format(
