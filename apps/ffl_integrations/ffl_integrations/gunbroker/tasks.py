@@ -631,24 +631,25 @@ def _sweep_items(rnd: _Round) -> None:
 
 
 def _relist_ended_models() -> None:
-	"""Put back a MODEL that sold out and has stock again, once its cool-off is over.
+	"""Put back an Item that sold out and has stock again, once its cool-off is over.
 
 	The stock event that normally does this (`doc_events.sync_item_level_listing`)
 	is refused inside the cool-off — a morning's sell-out and an afternoon delivery
 	are one listing, not two — and nothing would ask again until the next movement,
-	which for a model can be days. So the hourly round asks. Only models that have
-	been listed before, were not taken down by hand and are not mid-push;
-	`relist_on_restock` re-checks all of that and the stock, and never buys the paid
-	promotions (a machine does not spend the operator's money).
-	# lazy: bounded by SWEEP_BATCH models; a catalogue of more would need paging.
+	which can be days. So the hourly round asks, for ammunition and parts as for
+	models. Only Items that have been listed before, were not taken down by hand and
+	are not mid-push; `relist_on_restock` re-checks all of that and the stock, and
+	never buys the paid promotions (a machine does not spend the operator's money).
+	# lazy: bounded by SWEEP_BATCH Items in stock; more than that would need paging.
 	"""
 	rows = frappe.db.sql(
 		"""
 		SELECT name FROM `tabItem`
-		WHERE COALESCE(is_firearm, 0) = 1 AND COALESCE(uniform_sell_price, 0) = 1
+		WHERE (COALESCE(is_firearm, 0) = 0 OR COALESCE(uniform_sell_price, 0) = 1)
 		  AND COALESCE(gb_item_id, '') = '' AND COALESCE(gb_item_history, '') != ''
 		  AND COALESCE(gb_delisted, 0) = 0 AND COALESCE(gb_push_pending, 0) = 0
-		  AND COALESCE(disabled, 0) = 0
+		  AND COALESCE(disabled, 0) = 0 AND COALESCE(actual_qty, 0) > 0
+		ORDER BY gb_synced_at
 		LIMIT %(limit)s
 		""", {"limit": SWEEP_BATCH})
 	for (item_code,) in rows:

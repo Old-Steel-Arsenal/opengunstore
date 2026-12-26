@@ -22,7 +22,7 @@ from frappe.utils import add_to_date, now_datetime
 from ffl_integrations.gunbroker import item_listings, listings, mapping
 from ffl_integrations.gunbroker.client import GunBrokerError
 from ffl_integrations.tests import gunbroker_fixtures as fx
-from ffl_integrations.tests.gb_model_fixtures import AMMO, ModelUnitCase
+from ffl_integrations.tests.gb_model_fixtures import AMMO, SINGLE, ModelUnitCase
 from ffl_integrations.tests.gb_model_listing_fixtures import LISTED, REPLACEMENT, FakeGB
 
 ITEM = "AMMO-9MM-115"
@@ -1642,3 +1642,31 @@ class AmmunitionOnARealShelf(ModelUnitCase):
 		with patch.object(self.tasks, "_relist_ended_models"):
 			self.tasks._sweep_items(self.round())
 		self.assertEqual(self.item().gb_synced_at, ended)
+
+	# ------------------------------------------------ coming back after a sell-out
+
+	def _asked_to_relist(self) -> list[str]:
+		with patch.object(item_listings, "relist_on_restock") as relist:
+			self.tasks._relist_ended_models()
+		return [c.args[0] for c in relist.call_args_list]
+
+	def test_the_hourly_round_asks_for_ammunition_restocked_inside_its_cool_off(self):
+		"""Sold out at eleven, delivered at two: the stock event was refused as cooling
+		off, and the next movement of this box may be two weeks away."""
+		self.mark(gb_item_id="", gb_item_history=LISTED,
+			gb_synced_at=add_to_date(now_datetime(), hours=-3))
+		self.shelf(3)
+		self.assertEqual(item_listings.relist_on_restock(AMMO, client=self.gb)["skipped"],
+			"cooling_off")
+		self.assertIn(AMMO, self._asked_to_relist())
+
+	def test_the_hourly_round_does_not_ask_for_what_is_still_sold_out(self):
+		self.mark(gb_item_id="", gb_item_history=LISTED)
+		self.shelf(0)
+		self.assertNotIn(AMMO, self._asked_to_relist())
+
+	def test_the_hourly_round_never_asks_for_a_gun_priced_one_by_one(self):
+		self.stock("PERGUN", item=SINGLE)
+		frappe.db.set_value("Item", SINGLE, {"gb_item_id": "", "gb_item_history": LISTED,
+			"gb_delisted": 0}, update_modified=False)
+		self.assertNotIn(SINGLE, self._asked_to_relist())
