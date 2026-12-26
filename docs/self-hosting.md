@@ -25,7 +25,7 @@ Contents: [Before you start](#before-you-start) · [Docker](#docker) · [Get the
     docker build --platform linux/amd64 -f deploy/prod/Dockerfile -t <image>:<tag> .
     ```
     `--platform linux/amd64` is required on an ARM machine and harmless on x86-64. If you build on the server, keep the image there and set `PULL_POLICY=never` (below). If you build elsewhere, `docker push` it to a registry and use it as a published image.
-- **Caddy**, or another reverse proxy, installed on the server. The stack does not include one. For Ubuntu and Debian, follow [caddyserver.com/docs/install](https://caddyserver.com/docs/install); the Caddy section below assumes the package install (a `caddy` systemd service reading `/etc/caddy/Caddyfile`). Any other proxy works if it terminates HTTPS and forwards to `127.0.0.1:8080` with the original `Host` header.
+- **Caddy**, or another reverse proxy, installed on the server. The stack does not include one. For Ubuntu and Debian, follow [caddyserver.com/docs/install](https://caddyserver.com/docs/install); the Caddy section below assumes the package install (a `caddy` systemd service reading `/etc/caddy/Caddyfile`). Any other proxy works if it terminates HTTPS and forwards to `127.0.0.1:8080` with the original `Host` header, `X-Forwarded-Proto` and `X-Forwarded-For` (Caddy sends the last two by itself).
 - **Your store's facts** for [Set up your store](#set-up-your-store): company name and abbreviation, address, FFL number, sales-tax rate, owner e-mail. Have them before you start; the setup refuses to guess.
 
 The release process tags product versions `vX.Y.Z` (the same image also carries a `main-<sha7>` tag). Deploy a release tag, not a branch build.
@@ -58,7 +58,7 @@ cp deploy/prod/.env.example deploy/prod/.env
 #   PULL_POLICY=never                    # ONLY for an image built on this machine; leave `always` for a published image
 #   DB_PASSWORD=<strong random>          # e.g. openssl rand -hex 18
 #   FRAPPE_SITE_NAME_HEADER=pos.example.com
-#   HTTP_PUBLISH_PORT=127.0.0.1:8080     # already the default; the frontend binds to localhost only and the proxy forwards to it
+#   HTTP_PUBLISH_PORT=127.0.0.1:8080     # already the default; the proxy forwards to it. Another port is fine, but keep 127.0.0.1 (see "Reverse proxy")
 ```
 `deploy/prod/.env` is in `.gitignore` and must **never be committed**.
 
@@ -76,7 +76,7 @@ chmod +x deploy/prod/up.sh scripts/prod_bootstrap.sh scripts/store_setup.sh
 ./deploy/prod/up.sh up -d
 ./deploy/prod/up.sh ps      # wait for db (healthy) and frontend mapped to 127.0.0.1:8080
 
-ADMIN_PASSWORD='<Desk administrator password>' ./scripts/prod_bootstrap.sh
+read -rsp 'Desk Administrator password: ' ADMIN_PASSWORD && export ADMIN_PASSWORD && ./scripts/prod_bootstrap.sh
 ```
 The script creates the site `pos.example.com`, installs erpnext, crm (Frappe CRM, which ffl_core requires), ffl_core, ffl_integrations and ffl_woo_sync, runs `set-config host_name https://<site name>`, migrates, and enables the scheduler. It is safe to run again: an existing site is kept and the apps are installed only where missing. A site created here is empty: it has no company, tax rules or POS Profile yet. [Set up your store](#set-up-your-store) adds them.
 
@@ -103,6 +103,8 @@ sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 sudo systemctl reload caddy
 ```
 The vhost redirects the **exact path `/` to `/login`** and forwards everything else to `127.0.0.1:8080` (the `HTTP_PUBLISH_PORT` default; change the `reverse_proxy` line if you changed that); Caddy obtains a Let's Encrypt certificate within a few seconds. The redirect is scoped to GET on purpose: Frappe's legacy form-post endpoint lives at `/` (report Excel/CSV export posts there), and redirecting a POST would silently break every report export.
+
+The frontend takes the visitor's address from the proxy's `X-Forwarded-For` and believes whoever connects to it. Leave it published on `127.0.0.1`: on a public address, a visitor could choose the address Frappe records for them.
 
 Verify:
 ```bash
@@ -155,9 +157,9 @@ VERIFY {"Pistol": {"template": "...", "net": 1000.0, "sales_tax": 82.5, ...}, "S
 
 Read the `VERIFY` line: it prices a $1000 pistol, $100 of ammunition, a $500 optic, a $70 service and a $50 accessory with your tax rules. Your rate should show on firearms, ammunition, optics and accessories, and zero on the service. If the numbers are wrong, the rate or the tax names in `store.env` are wrong; edit and run it again.
 
-What it sets up: the sales-tax, card-clearing and bank accounts; the cash drawer's accounts (Cash Over/Short, Meals); the tax template and the item tax template on the Firearm and Ammunition groups (ERPNext's generic "US ST" seed is removed); payment methods mapped to accounts; a Walk-in Customer; the store's letter head, address and receipt branding; the POS Profile (named after your abbreviation); Stock Settings "Activate Serial / Batch No for Item", which a firearm Item needs (written both in Stock Settings and as the global default the Desk reads, and repaired if only one was set; it is the only Stock Settings value a new site lacks, because the other serial and batch settings the POS relies on are ERPNext's own defaults); and, if you set `FORM_4473_MODE`, the 4473 switches. No `bench migrate` is needed afterwards.
+What it sets up: the sales-tax, card-clearing and bank accounts; the cash drawer's accounts (Cash Over/Short, Meals); the tax template and the item tax template on the Firearm and Ammunition groups (ERPNext's generic "US ST" seed is removed); payment methods mapped to accounts; a Walk-in Customer; the store's letter head, address and receipt branding; the POS Profile (named after your abbreviation); Stock Settings "Activate Serial / Batch No for Item", which a firearm Item needs (written both in Stock Settings and as the global default the Desk reads, and repaired if only one was set; the other serial and batch settings the POS relies on are ERPNext's own defaults); Stock Settings "Auto insert Item Price if missing" switched off, on the first setup only, so that the first sale of an unpriced gun does not price its whole model; and, if you set `FORM_4473_MODE`, the 4473 switches. No `bench migrate` is needed afterwards.
 
-Re-running is safe and is how you change a fact later: the file is the source of truth, and what you edited by hand in Desk for the things it manages (letter head, tax rows, POS Profile tax template and print format) is put back. Things it creates once and then leaves alone: the company address, the walk-in customer, POS Profile payment methods and users, the e-mail account, and accounts.
+Re-running is safe and is how you change a fact later: the file is the source of truth, and what you edited by hand in Desk for the things it manages (letter head, tax rows, POS Profile tax template and print format) is put back. Things it creates once and then leaves alone: the company address, the walk-in customer, POS Profile payment methods and users, the e-mail account, accounts, and the "Auto insert Item Price if missing" switch.
 
 **Staff.** In Desk, add a User for each person at the counter (User list > New). Give cashiers the role **Sales User** (rings sales, runs 4473s, takes trade-ins, records cash and counts the drawer); add **Sales Manager** for someone who also approves lowered prices, undoes cash entries and counts, and runs overrides; add **Stock Manager** for whoever receives inventory. Then open the POS Profile (named after your abbreviation) and add each cashier under *Applicable for Users*, or they cannot open the register.
 
@@ -197,7 +199,7 @@ A firearm cannot leave the store until its 4473 and background check are recorde
 | Bound book (A&D) | Recorded in FastBound, and here | Kept here only; the disposition is stamped with who confirmed the paper form, and when |
 | Settings | FastBound Settings > Enable FastBound ticked, with credentials ([Integration credentials](#integration-credentials)); FFL Settings > Paper 4473 Mode off | FFL Settings > Paper 4473 Mode ticked; FastBound Settings > Enable FastBound off |
 
-A new site is in the FastBound column with no credentials, so **a firearm sale is blocked until you do one of the two**: the submit error says so ("If this store keeps PAPER 4473s instead, switch on FFL Settings > Paper 4473 Mode"). Nothing is switched off silently.
+A new site is in the FastBound column with no credentials, so **a firearm sale is blocked until you do one of the two**: the submit error says so ("A store that keeps paper 4473s turns on Paper 4473 Mode in FFL Settings."). Nothing is switched off silently.
 
 To choose, either put `FORM_4473_MODE=paper` (or `fastbound`) in `store.env` and re-run `./scripts/store_setup.sh`, or change the two checkboxes in Desk. Leave `FORM_4473_MODE` blank to change nothing. The change applies on the next POS page load, so reload every open till. You can switch back and forth; the 4473s already recorded stay as they are.
 
@@ -208,7 +210,7 @@ Paper mode does not change what the law requires. The paper 4473 must still be c
 Enter these in Desk. They live in Settings documents in the database (and travel with its backups); they are never committed:
 1. **FastBound Settings**: Account number, API key, Base URL (`https://cloud.fastbound.com`; it has no default, and FastBound stays off while it is blank), Audit user, Webhook secret. Skip this if you use [paper 4473s](#selling-firearms-fastbound-or-paper-4473).
 2. **Distributor settings** (RSR Settings, Sports South Settings, Lipseys Settings): account credentials and ordering options. The distributor catalog comes from the Data Service or the optional local catalog; see [data-service.md](data-service.md).
-3. **WooCommerce Settings**: store URL, consumer key and secret, webhook secret, then **Enable sync** (off by default).
+3. **WooCommerce Settings**: store URL, consumer key and secret, webhook secret, then **Enable sync** (off by default). A store that collects an excise tax also fills **Excise tax rate IDs**: without it, the invoice of a web order with two or more tax rates stays a draft.
 4. **Data Service Settings** (optional): endpoint, client id and secret, if you use a Data Service; see [data-service.md](data-service.md).
 
 ## FastBound webhook
@@ -225,7 +227,7 @@ The secret must equal **Webhook secret** in FastBound Settings (above).
 These need real accounts. The account-free check is [Verify a first sale](#verify-a-first-sale).
 
 - Sell a firearm in the POS and walk the FastBound 4473 flow (hold, complete, webhook unlock), or, in paper mode, the **Record Paper 4473** flow.
-- Distributor catalog or stock sync from the distributor's settings page (manual sync button).
+- **Test Connection** on each distributor's card on the Distributors page.
 - WooCommerce push and the `Firearms In Stock` report (Gun Shop workspace).
 - Scheduled jobs: `./deploy/prod/up.sh logs -f scheduler`.
 
@@ -239,6 +241,7 @@ Back up the whole machine on a schedule the hosting provider offers (a daily ful
   ```bash
   ./deploy/prod/up.sh exec backend ls -lh sites/pos.example.com/private/backups/
   ```
+- **An alert when they stop:** once a day the POS looks at the newest dump in that folder. When it is 26 hours old or more, or there is none, the managers get a task and the Error Log says `No recent database backup`; `./deploy/prod/up.sh logs cron` shows why. A store that runs without the backup container gets the same alert.
 
 ### Restore A: whole machine / disaster recovery (from a snapshot)
 1. In your provider's console, create a new instance from a snapshot (same plan or larger).
@@ -253,6 +256,7 @@ Back up the whole machine on a schedule the hosting provider offers (a daily ful
 ### Restore B: accidental deletion / roll back one database (from a local bench backup)
 ```bash
 ./deploy/prod/up.sh exec backend ls -lh sites/pos.example.com/private/backups/   # pick a point in time
+./deploy/prod/up.sh exec backend ls -lh sites/.deploy-backups/pos.example.com/   # or the dump a deploy took before it changed the database; use that folder in the restore below
 # Overwrites the whole current database with that point. Stop and check first.
 # bench asks for the MariaDB root password (DB_PASSWORD in .env); feed it on stdin so the command works
 # in a script and the password is never echoed, held in a shell variable, or put on a command line:
@@ -262,6 +266,8 @@ grep -E '^DB_PASSWORD=' deploy/prod/.env | cut -d= -f2- | \
 ./deploy/prod/up.sh exec -T backend bench --site pos.example.com migrate
 ```
 `-T` (no terminal) is what lets bench read the password from the pipe. bench prints a harmless "Password input may be echoed" warning; the password is not shown.
+
+The `migrate` runs the code that is deployed now. To undo a release, restore the dump from before it, leave out the `migrate` line and run `auto_deploy.sh` with the old tag, which migrates with the old code. Do not deploy the old tag first: a deploy that goes through can delete that dump ([Upgrades](#upgrades)).
 > A bench backup is an application-consistent logical export, a cleaner complement to the crash-consistent machine snapshot.
 
 ## Upgrades
@@ -276,10 +282,14 @@ git fetch --tags && git checkout v<x.y.z>
 CUSTOM_TAG=v<x.y.z> ./deploy/prod/up.sh pull backend   # the POS image only; a tag with no image stops here, .env untouched
 #    Built by you (PULL_POLICY=never): build it from this checkout instead, tagged v<x.y.z> (see "Before you start")
 # 3) Roll it out:
-./deploy/prod/auto_deploy.sh v<x.y.z>                  # rewrites CUSTOM_TAG, swaps the containers, migrates
+./deploy/prod/auto_deploy.sh v<x.y.z>                  # rewrites CUSTOM_TAG, dumps the database, swaps the containers, migrates
 # 4) Smoke test (POS open shift -> take cash -> close shift): see "Verify a first sale"; on a store that is open use the Desk steps
 ```
-`auto_deploy.sh` runs on Linux (it uses GNU `sed -i`). `auto_deploy.sh <tag>` is the script a deploy pipeline calls: it pulls the POS image (only that one: the database, redis and cron images are updated on purpose, in a window of their own, with `up.sh pull db redis-cache redis-queue cron && up.sh up -d --no-deps db redis-cache redis-queue cron`), prepares the extension layer with the new image, recreates the workers, swaps the backend next to the running one, recreates the frontend, refreshes the asset map with an in-place gunicorn reload, checks that every declared extension is loaded, migrates and asserts the extension switches. A code-only release is down for about a second; [Release downtime](zero-downtime-deploys.md) has the measurements and what is left. It ends by removing the images of the POS and MCP stacks that no container uses, except the ones the stacks ran before this deploy, so the disk does not fill up with old releases and rolling back one release needs no download. Whatever deploys your store should call it (or do the same steps) rather than only `up -d`.
+`auto_deploy.sh` runs on Linux (it uses GNU `sed -i`). `auto_deploy.sh <tag>` is the script a deploy pipeline calls: it waits for an extension install or upgrade to finish (30 minutes at most, then it warns and deploys anyway), pulls the POS image (only that one: the database, redis and cron images are updated on purpose, in a window of their own, with `up.sh pull db redis-cache redis-queue cron && up.sh up -d --no-deps db redis-cache redis-queue cron`), prepares the extension layer with the new image, dumps the database, recreates the workers, swaps the backend next to the running one, recreates the frontend, refreshes the asset map with an in-place gunicorn reload, checks that every declared extension is loaded, migrates and asserts the extension switches. A code-only release is down for about a second; [Release downtime](zero-downtime-deploys.md) has the measurements and what is left.
+
+The dump goes to `sites/.deploy-backups/<site>/`. If it fails, the deploy stops there and the old release keeps serving. A deploy that goes through deletes the dumps from before the previous one that did, so after a failed migrate and a retry the dump from before the failure is still there.
+
+The script ends by removing the images of the POS and MCP stacks that no container uses, so the disk does not fill up with old releases. It keeps the ones `.env` named before this deploy and those of the last deploy that went through (`deploy/prod/.last-good-images`), so rolling back one release needs no download. Whatever deploys your store should call it (or do the same steps) rather than only `up -d`.
 
 On a store with extensions, do not run a bare `up.sh up -d` against the running stack. It starts the one-shot `configurator` again, which rewrites `sites/apps.txt` with the image's own apps only, and the extensions stop loading. Name the services and add `--no-deps`, as above. To repair it, run `auto_deploy.sh` with the tag the store already runs: it replays the missing extensions.
 
@@ -294,7 +304,6 @@ The image and CI's test benches both use the release tags in `deploy/prod/frappe
 | `make_closing_entry_from_opening` | `ffl_core/api/pos_close.py` | In `bench --site <site> console`, `from erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry import make_closing_entry_from_opening` works |
 | `cur_pos` / `load_new_invoice_on_pos` / `make_new_invoice` | `ffl_core/public/js/ffl_core.bundle.js` (hold order) | In the POS, click FastBound 4473: the order is put on hold and a new one opens automatically |
 | `serial_no_control.set_value` / `events.form_updated(current_item,"serial_no",...)` / `$component` / `current_item` | `ffl_core.bundle.js` (serial number dropdown) | The serial dropdown in the Item Details panel lists, selects and writes back |
-| `is_created_using_pos` compatibility patch | `ffl_core/setup/pos_compat.py` | Confirm ERPNext still does **not** add the field natively (grep `pos_invoice.json` finds nothing); if it does, remove this patch to avoid a duplicate field |
 
 **POS smoke test (run it on a dev bench on the new versions, `make dev-pin`, before you upgrade the store):**
 1. Add a firearm: the serial dropdown lists in-stock serials and lets you pick one.
@@ -335,7 +344,7 @@ Extensions are not baked into the image. Their code lives on the `apps-ext` volu
 - **Auto-update** (a switch on the Extensions page, off by default): every hour the POS installs each newer version the update service offers that this core can run, one at a time and with any new permissions it asks for, and notifies the System Managers of each. A version that failed is not retried until a newer one appears. It goes through the same staging and agent as a manual upgrade, so it needs the agent too.
 - **Upgrades** take a database backup (`sites/.ext-backups/<site>/<id>/`) and keep the previous tree (`apps-ext/.previous/<id>`). A failed upgrade blocks further uploads of that id until it is rolled back by hand.
 - **Replay failures stop the container** (a restart loop, `ERROR` lines under `ext-replay` in `up.sh logs backend`). Recovery is to put the files back, never to delete the manifest entry alone.
-- **Deploys:** `auto_deploy.sh` prepares the extension layer with the new image before it replaces anything, swaps the backend without stopping the site, migrates and asserts that no extension switch changed ([release downtime](zero-downtime-deploys.md)).
+- **Deploys:** `auto_deploy.sh` waits while an extension is being installed, upgraded or removed and keeps the agent out until it ends. It prepares the extension layer with the new image before it replaces anything, swaps the backend without stopping the site, migrates and asserts that no extension switch changed ([release downtime](zero-downtime-deploys.md)).
 
 Everything else (the files on the volume, the agent's stages, manual install and uninstall, troubleshooting, the smoke test) is in the [Extensions runbook](extensions-runbook.md).
 
