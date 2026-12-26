@@ -458,9 +458,9 @@ def _flag_rebucket_failure(
     try:
         frappe.db.set_value(
             "Woo Online Order Serial", serial_row_name, "reservation_error",
-            f"POS could not move serial {serial_no!r} into {target_item!r}. "
-            f"Reassign the Serial No by hand, or pick another gun — see the "
-            f"Error Log for why.")
+            f"The POS could not move serial {serial_no} to Item {target_item}. "
+            "Press Reassign Item on its Serial No, or pick another gun. "
+            "The Error Log says why.")
         safe_commit()
     except Exception:  # noqa: BLE001 — never mask the original failure
         pass

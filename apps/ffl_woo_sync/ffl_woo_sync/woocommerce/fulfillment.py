@@ -543,18 +543,10 @@ def list_pending_web_orders() -> list[dict]:
 			# `_apply_serials_from_woo`'s lane filter accepts `to_store`, so POS would
 			# reserve one of OUR rifles against a unit the distributor is sending.
 			if (sr.get("fulfillment") or "local") == _TO_STORE_LANE:
-				msg = _(
-					"Antique unit is awaiting the serial of the rifle being procured "
-					"to the store. It books no disposition, but the serial is what "
-					"takes the rifle out of stock and off the storefront — it arrives "
-					"with the distributor receive, not from WooCommerce."
-				)
+				msg = _("This antique is awaiting its serial. Receive the distributor's order to get it, and "
+					"do not enter one on WooCommerce.")
 			else:
-				msg = _(
-					"Antique unit is awaiting its serial from WooCommerce. It books no "
-					"disposition, but the serial is what takes the rifle out of stock "
-					"and off the storefront."
-				)
+				msg = _("This antique is awaiting its serial. Enter it on the WooCommerce order.")
 			serial_errors.append({"item_code": sr.item_code, "error": msg})
 		expiry, expired = _ffl_status(o)
 		is_cr = is_cr_license(o.ffl_license or "")
@@ -624,7 +616,7 @@ def list_pending_web_orders() -> list[dict]:
 			"refund_unmatched": refund_needs_a_person(doc),
 			"refunded_total": flt(total_refunded(doc)),
 			"note": " ".join(filter(None, [
-				_("Changed on WooCommerce: {0}.").format(doc.items_changed) if doc.get("items_changed") else "",
+				_("The items changed on WooCommerce. {0}.").format(doc.items_changed) if doc.get("items_changed") else "",
 				*lines_without_item(doc), _refund_note(doc, refunded, undecided)])),
 			# Uniform-price units named on the card ({row, item_code, unit_label,
 			# serial, suggested, suggested_label, error, unsynced}) and the free guns
@@ -756,11 +748,8 @@ def dispose_web_order(woo_online_order: str, cr_details=None, locations=None, re
 	# counter owns this sale; POS only stops the wrong one being written here.
 	if is_own_license(order.ffl_license or ""):
 		frappe.throw(_(
-			"{0} is an in-store pickup: the buyer chose this store as the receiving "
-			"dealer, so nothing ships and there is no far-end dealer to transfer to. "
-			"Run the 4473 at the counter when they collect — that records the sale "
-			"to them and takes the gun off the book. Booking it here would put a "
-			"disposition to ourselves in the bound book."
+			"{0} is an in-store pickup, so there is no transfer to another dealer. Press "
+			"Pickup when the buyer comes in, and run the 4473 at the counter."
 		).format(woo_online_order), title=_("In-Store Pickup"))
 	if order.order_status != "Pending Fulfillment":
 		frappe.throw(_(
@@ -768,8 +757,8 @@ def dispose_web_order(woo_online_order: str, cr_details=None, locations=None, re
 		).format(woo_online_order, order.order_status))
 	if not _is_paid_woo_status(order.woo_status):
 		frappe.throw(_(
-			"{0} has not been paid on WooCommerce (status: {1}); an unpaid order "
-			"cannot be shipped."
+			"{0} has not been paid on WooCommerce (status: {1}). Take payment there "
+			"before it ships."
 		).format(woo_online_order, order.woo_status or "—"))
 	refuse_if_items_changed(order)
 	refunded = _leave_out_refunded_units(order, cint(refund_checked))
@@ -796,29 +785,26 @@ def dispose_web_order(woo_online_order: str, cr_details=None, locations=None, re
 			# locally-held units, so "every unit ships from the distributor" would be
 			# a plainly false explanation for staff staring at a gun on the shelf.
 			frappe.throw(_(
-				"{0} carries only antique firearm(s), which are not GCA firearms — "
-				"there is no disposition to book and no FFL to ship to. It retires "
-				"itself (stock, listing and invoice) once WooCommerce marks the order "
-				"completed AND every locally-held unit names its serial — until then "
-				"the rifle would never leave stock."
-			).format(woo_online_order), title=_("Antique — No Disposition"))
+				"{0} has only antiques, which need no disposition and no FFL. It closes by "
+				"itself once every antique has its serial and WooCommerce marks the order completed."
+			).format(woo_online_order), title=_("Nothing to Dispose"))
 		if order.serials:
 			# Every unit on the order ships from a distributor. There is no
 			# bound-book exit to book — completion runs off the distributor order's
 			# own poll, not this button.
 			frappe.throw(_(
-				"{0} has no locally-held firearm to dispose — every unit ships from "
-				"the distributor. It completes when the distributor order does."
+				"Every gun on {0} ships from the distributor, so there is nothing to dispose. "
+				"The order closes when the distributor order does."
 			).format(woo_online_order), title=_("Distributor Fulfilled"))
 		frappe.throw(_(
-			"{0} has no firearm line to dispose."
+			"{0} has no firearm to dispose."
 		).format(woo_online_order), title=_("Nothing to Dispose"))
 	# Refuse to partially dispose: if ANY unit still lacks its serial we must not
 	# ship the rest and mark the whole order Transferred (a bound-book gap).
 	if any(not (sr.confirmed_serial or "").strip() for sr in serial_rows):
 		frappe.throw(_(
-			"{0} still has firearm unit(s) awaiting a serial from WooCommerce — "
-			"all serials must be entered before shipping."
+			"A gun on {0} is still awaiting a serial from WooCommerce. Every gun needs "
+			"its serial before the order ships."
 		).format(woo_online_order), title=_("Awaiting Serial"))
 	# The SAME rule for antiques, which `serial_rows` deliberately excludes. An
 	# antique owes no bound-book exit, but it is still one rifle on the shelf, and
@@ -836,9 +822,8 @@ def dispose_web_order(woo_online_order: str, cr_details=None, locations=None, re
 	# row — blank by design — cannot false-positive it.
 	if any(not (sr.confirmed_serial or "").strip() for sr in antique_rows):
 		frappe.throw(_(
-			"{0} still has antique unit(s) with no serial. An antique books no "
-			"disposition, but its serial is still what takes the rifle out of stock "
-			"and off the storefront — enter it on the WooCommerce order first."
+			"{0} has an antique with no serial. Enter it on the WooCommerce order first: "
+			"the serial is what takes the gun out of stock."
 		).format(woo_online_order), title=_("Awaiting Serial"))
 	# One gun fills one unit. Checked over every local unit, antiques included.
 	named = [sr.confirmed_serial.strip() for sr in local_rows]
@@ -1088,7 +1073,7 @@ def _resolve_and_validate_ffl(order) -> str:
 		license_no = (order.ffl_license or "").strip()
 		if not license_no:
 			frappe.throw(_(
-				"Order {0} has no receiving FFL on file — add it before shipping."
+				"Order {0} has no receiving FFL. Add it before shipping."
 			).format(order.name), title=_("No Destination FFL"))
 		if is_cr_license(license_no):
 			# A Type 03 collector is NOT in the ATF directory, so the eZ Check
@@ -1099,9 +1084,8 @@ def _resolve_and_validate_ffl(order) -> str:
 			# written the record and set atf_ffl_record, so an empty one here
 			# means dispose was invoked without it.
 			frappe.throw(_(
-				"C&R order {0} has not been verified — click Dispose and complete "
-				"the C&R form (license number, expiration, collector name, "
-				"licensed premises)."
+				"The C&R license on order {0} has not been verified. Press Dispose and "
+				"fill in the C&R form."
 			).format(order.name), title=_("C&R Verification Required"))
 		dest = _resolve_destination_ffl(license_no)  # throws if unresolved
 	_require_valid_ffl(dest)  # expiry + complete-address gate; throws if invalid

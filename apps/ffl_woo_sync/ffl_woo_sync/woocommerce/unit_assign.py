@@ -114,7 +114,7 @@ def _locked_order_and_unit(woo_online_order: str, row_name: str):
 	key = (row_name or "").strip()
 	unit = next((r for r in (order.serials or []) if unit_key(r) == key), None)
 	if not unit:
-		frappe.throw(_("{0} has no unit '{1}'. Reload the page.").format(order.name, key))
+		frappe.throw(_("{0} has changed. Reload the page.").format(order.name))
 	if not is_assignable(unit):
 		frappe.throw(_("This unit's gun is not picked on the POS."))
 	return order, unit
@@ -210,7 +210,7 @@ def _for_the_card(reason: str) -> str:
 	"""A webhook refusal without what would follow on WooCommerce's side."""
 	from ffl_woo_sync.woocommerce.webhook import WOO_CORRECT_TAIL, WOO_REAPPLY_TAIL
 
-	return reason.replace(WOO_REAPPLY_TAIL, "").replace(WOO_CORRECT_TAIL, ".")
+	return reason.replace(WOO_REAPPLY_TAIL, "").replace(WOO_CORRECT_TAIL, "")
 
 
 def _user_name() -> str:

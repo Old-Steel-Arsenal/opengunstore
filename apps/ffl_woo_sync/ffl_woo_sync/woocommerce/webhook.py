@@ -86,6 +86,10 @@ _SERIAL_META_KEY = "firearm_serials"
 _NO_STOCK_REASON = "No Active unreserved serial available"
 
 
+def _no_stock(item_code: str) -> str:
+	return f"{_NO_STOCK_REASON} for {item_code}. Check stock, then correct the order on WooCommerce."
+
+
 # ---------------------------------------------------------------------------
 # Inbound flags
 # ---------------------------------------------------------------------------
@@ -1076,9 +1080,8 @@ def _evict_placeholder_hold(serial_no: str, item_code: str, holder_order: str, *
 		# exists on Woo for this order to re-apply. Worded any other way the row
 		# becomes a REST call every two hours, forever.
 		note = (
-			f"{_NO_STOCK_REASON} for {held_item!r} — serial {serial_no} went to the "
-			"order whose serial was entered in WooCommerce, and no other unit is "
-			"free to hold for this one. Staff action required."
+			f"{_NO_STOCK_REASON} for {held_item}. Serial {serial_no} went to the order "
+			"that names it on WooCommerce. Check stock, then correct this order on WooCommerce."
 		)
 		if not hold.get("reservation_error"):
 			fields["reservation_error"] = note
@@ -1191,33 +1194,32 @@ def _serial_identity_problem(serial_no: str, sn: dict | None, item_code: str, *,
 	"""
 	if not sn:
 		return "unknown", (
-			f"{label} {serial_no!r} is not in POS — no Serial No by that name. "
-			f"Check the stamp, or receive the gun into stock first."
+			f"{label} {serial_no} is not in the POS. "
+			"Check the stamp, or receive the gun into stock first."
 		)
 	status = (sn.get("status") or "").strip()
 	if status != "Active":
 		return "inactive", (
-			f"{label} {serial_no!r} is no longer in stock (status "
-			f"{status or 'unknown'}) — staff must pick another."
+			f"{label} {serial_no} is no longer in stock (status "
+			f"{status or 'unknown'}). Pick another gun."
 		)
 	found = (sn.get("item_code") or "").strip()
 	if found != item_code:
 		return "wrong_item", (
-			f"{label} {serial_no!r} is in stock but filed under Item {found!r}, "
-			f"not {item_code!r}. If it is the right gun, open the Serial No and "
-			f"use Reassign Item to move it to {item_code!r} — POS then applies "
-			f"the serial on its own."
+			f"{label} {serial_no} is in stock, but filed under Item {found} and not "
+			f"{item_code}. If it is the right gun, press Reassign Item on its Serial No. "
+			"The POS then applies the serial by itself."
 		)
 	return "", ""
 
 
 def _several_guns_reason(typed: str, names: list[str]) -> str:
-	return (f"{len(names)} in-stock guns carry serial {typed!r} ({', '.join(names)}). "
+	return (f"{len(names)} guns in stock carry serial {typed} ({', '.join(names)}). "
 		"Pick the gun on the order in the POS.")
 
 
 def _on_another_unit_reason(serial_no: str) -> str:
-	return (f"Serial {serial_no!r} is already on another unit of this order. "
+	return (f"Serial {serial_no} is already on another unit of this order. "
 		"Enter the serial of the gun that fills this unit.")
 
 
@@ -1236,15 +1238,15 @@ def _not_ours_reason(serial_no: str, row: dict) -> str:
 	if row.get("is_transfer_gun") or (
 			row.get("warehouse") and row["warehouse"] in custody_warehouse_names()):
 		return (
-			f"Serial {serial_no!r} is a customer's firearm held for an FFL transfer "
-			"— it is not the store's to sell; staff must pick another"
+			f"Serial {serial_no} is a customer's gun held for an FFL transfer. "
+			"Pick another gun."
 		)
 	# The flag alone, as _pick_oldest_unreserved_serial reads it: it is the
 	# first write ship_consignment_out makes.
 	if row.get("consigned_out"):
 		return (
-			f"Serial {serial_no!r} is consigned out to a partner dealer "
-			"— it is not on the store's shelf; staff must pick another"
+			f"Serial {serial_no} is consigned out to a partner dealer. "
+			"Pick another gun."
 		)
 	return ""
 
@@ -1302,8 +1304,7 @@ def _serial_availability(serial_no: str, item_code: str) -> tuple[str, str]:
 	if held:
 		held_by = f"{held['channel']} {held['ref']}".strip() if held["ref"] else held["channel"]
 		return (
-			f"Serial {serial_no!r} is already reserved ({held_by}) "
-			"— staff must pick another"
+			f"Serial {serial_no} is already reserved ({held_by}). Pick another gun."
 		), (locked.get("woo_order") or "")
 	return "", ""
 
@@ -1530,7 +1531,7 @@ def _process_lines(order_doc, line_items: list) -> list[str]:
 		if item_code not in sources:
 			# Filed without an Item (the link would fail the whole order): the line keeps
 			# its money, and the invoice waits until a person sets the Item.
-			reason = (f"WooCommerce sold SKU {sku!r}, which is not an Item here. "
+			reason = (f"WooCommerce sold SKU {sku}, which is not an Item here. "
 				"Ask a manager to set the Item on the order line.")
 			order_doc.append("lines", {
 				"item_code": "",
@@ -1732,10 +1733,7 @@ def _process_lines(order_doc, line_items: list) -> list[str]:
 				if free <= 0:
 					# Nothing left to promise — say so before anything else, or an
 					# oversold shelf reads as an ordinary claim.
-					row["reservation_error"] = (
-						f"{_NO_STOCK_REASON} for {item_code!r} to "
-						"hold stock — staff action required"
-					)
+					row["reservation_error"] = _no_stock(item_code)
 					spent_units[item_code] += 1
 					_log_error(
 						title=f"Woo webhook: no available unit for {item_code}",
@@ -1767,10 +1765,7 @@ def _process_lines(order_doc, line_items: list) -> list[str]:
 						# the unit is gone, most likely to the webhook that just won
 						# the row lock. Falling back to a claim here would promise a
 						# rifle that does not exist; say so instead.
-						row["reservation_error"] = (
-							f"{_NO_STOCK_REASON} for {item_code!r} to "
-							"hold stock — staff action required"
-						)
+						row["reservation_error"] = _no_stock(item_code)
 						spent_units[item_code] += 1
 						_log_error(
 							title=f"Woo webhook: last unit of {item_code} was taken first",
@@ -1789,10 +1784,7 @@ def _process_lines(order_doc, line_items: list) -> list[str]:
 					row["stock_hold_serial"] = placeholder
 					to_reserve.append(placeholder)
 				else:
-					row["reservation_error"] = (
-						f"{_NO_STOCK_REASON} for {item_code!r} to "
-						"hold stock — staff action required"
-					)
+					row["reservation_error"] = _no_stock(item_code)
 					_log_error(
 						title=f"Woo webhook: no available serial for {item_code}",
 						message=f"woo_line_id={woo_line_id}, unit={unit_index}",
@@ -2137,9 +2129,9 @@ def _queue_rebucket(order_doc, serial_row, serial_no: str, from_item: str,
 	the order or re-posting the WooCommerce note.
 	"""
 	note = (
-		f"Serial {serial_no!r} is filed under Item {from_item!r}, which sells "
-		f"through {to_item!r} — POS is moving the gun into {to_item!r} and will "
-		f"apply the serial automatically. No action needed."
+		f"Serial {serial_no} is filed under Item {from_item}, which sells through "
+		f"{to_item}. The POS is moving the gun to {to_item} and then applies the "
+		"serial. No action needed."
 	)
 	frappe.enqueue(
 		"ffl_woo_sync.woocommerce.tasks.rebucket_and_apply_serial_task",
@@ -2195,10 +2187,8 @@ def _free_unit(order_doc, serial_row) -> list[str]:
 # What happens on WooCommerce's side after a refusal there. A refusal of a pick
 # on the POS card changes nothing and is re-applied by nothing, so the card
 # drops these (unit_assign._for_the_card).
-WOO_REAPPLY_TAIL = (" Once that order lets the gun go, POS re-applies this serial on its "
-	"own — no need to re-enter it here.")
-WOO_CORRECT_TAIL = (" — if that is the gun, correct the serial on the WooCommerce order "
-	"and it will re-sync automatically.")
+WOO_REAPPLY_TAIL = " Once that order lets the gun go, the POS applies this serial by itself."
+WOO_CORRECT_TAIL = " If that is the gun, correct the serial on the WooCommerce order."
 
 
 def _held_elsewhere_reason(serial_no: str, held: dict) -> str:
@@ -2214,14 +2204,13 @@ def _held_elsewhere_reason(serial_no: str, held: dict) -> str:
 	ref = held.get("ref") or "(unknown)"
 	if held.get("channel") == "woo":
 		return (
-			f"Serial {serial_no!r} is already reserved for another web order "
-			f"({ref}) — release it there or pick another."
+			f"Serial {serial_no} is already reserved for another web order "
+			f"({ref}): release it there or pick another."
 			+ WOO_REAPPLY_TAIL
 		)
 	return (
-		f"Serial {serial_no!r} has already been sold on {held.get('channel')} "
-		f"(order {ref}) and is no longer available — pick a different gun for "
-		f"this order. That sale cannot be cancelled from our side."
+		f"Serial {serial_no} is already sold on {held.get('channel')} (order {ref}). "
+		"That sale cannot be cancelled here: pick a different gun for this order."
 	)
 
 
@@ -2304,7 +2293,7 @@ def _apply_dealer_serial(order_doc, serial_row, dealer_serial: str, *, exact: bo
 		held["channel"] == "woo"
 		and ((held["ref"] or "") == order_doc.name or not held["ref"]))
 	kind, identity = _serial_identity_problem(
-		dealer_serial, sn, item_code, label="Dealer-entered serial")
+		dealer_serial, sn, item_code, label="Entered serial")
 	# Declared cross-Item pick: this per-gun-priced pool feeds the listing the
 	# order was placed against, so the mismatch is the store's ordinary picking
 	# flow. Anything else that lands under `wrong_item` is a typo that happened to
@@ -2333,7 +2322,7 @@ def _apply_dealer_serial(order_doc, serial_row, dealer_serial: str, *, exact: bo
 			suggestion = _suggest_instock_serial(dealer_serial, item_code, order_doc.name)
 			if suggestion:
 				reason += (
-					f" An in-stock serial with matching digits exists: {suggestion!r}"
+					f" Serial {suggestion} is in stock and has the same digits."
 					+ WOO_CORRECT_TAIL
 				)
 		return _reject_serial_row(
@@ -2621,10 +2610,9 @@ def _apply_authoritative_ffl_change(order, body: dict) -> bool:
 	# went, so refuse the rewrite and make it visible. The revision is still
 	# absorbed, or every later webhook re-raises the same alarm.
 	if order.order_status != "Pending Fulfillment":
-		msg = (f"WooCommerce changed the receiving FFL on order {woo_id} after "
-			f"fulfilment (order status: {order.order_status}). The POS record and "
-			f"the bound book were NOT changed — reconcile in FastBound by hand if "
-			f"the firearm really went elsewhere.")
+		msg = (f"WooCommerce changed the receiving FFL on order {woo_id}, which is "
+			f"already {order.order_status}. The POS and the bound book keep the old "
+			"FFL. If the gun went to the new one, correct it in FastBound.")
 		order.add_comment("Comment", msg)
 		frappe.log_error(title=f"Woo order {woo_id}: FFL changed after fulfilment", message=msg)
 		order.woo_ffl_rev = signal["rev"]
@@ -2698,8 +2686,8 @@ def _apply_authoritative_ffl_change(order, body: dict) -> bool:
 	# Record the truth here, but the distributor order needs a human.
 	if (order.get("dropship_status") or "").strip() in _UNSETTLED_DROPSHIP_STATUSES:
 		msg = (f"The receiving FFL changed on WooCommerce order {woo_id} after the "
-			f"distributor leg was already placed to the previous FFL. Check the "
-			f"distributor order and redirect or cancel it.")
+			"distributor order was placed to the previous FFL. Redirect or cancel "
+			"the distributor order.")
 		order.add_comment("Comment", msg)
 		frappe.log_error(
 			title=f"Woo order {woo_id}: FFL changed after the distributor leg was placed",

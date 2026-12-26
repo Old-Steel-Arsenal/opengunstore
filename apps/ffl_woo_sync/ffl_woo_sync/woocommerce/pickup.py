@@ -106,9 +106,8 @@ def _refuse_unless_ready(order) -> None:
 		).format(order.name, order.woo_status or "—"))
 	if (order.get("dropship_status") or "").strip() in _UNSETTLED_DROPSHIP_STATUSES:
 		frappe.throw(_(
-			"{0} still has an outstanding distributor order. Ringing it now would "
-			"book the sale before anything shipped."
-		).format(order.name), title=_("Distributor Leg Outstanding"))
+			"{0} is still waiting on a distributor order, so it cannot be rung up yet."
+		).format(order.name), title=_("Distributor Order Outstanding"))
 	doubt = _refund_in_doubt(order)
 	if doubt:
 		frappe.throw(doubt, title=_("Refunded Order"))
@@ -121,8 +120,7 @@ def _refuse_unless_ready(order) -> None:
 	legs = _to_store_receive_map([order.name]).get(order.name)
 	if legs and not to_store_ready(legs):
 		frappe.throw(_(
-			"{0} is waiting on a gun being procured to the store — it has not "
-			"arrived yet. Receive it first."
+			"The goods for {0} have not arrived from the distributor yet. Receive them first."
 		).format(order.name), title=_("Not Arrived"))
 
 
@@ -253,7 +251,7 @@ def _open_counter_invoice(order) -> str:
 		# therefore does not depend on the answer.
 		"taxes_and_charges": "",
 		"remarks": _("In-store pickup for web order {0} (Woo #{1}). Paid on "
-			"WooCommerce — do not collect payment.").format(
+			"WooCommerce. Do not collect payment.").format(
 			order.name, order.woo_order_id),
 	}
 	payload.update(_profile_defaults(shift.pos_profile))
@@ -327,10 +325,9 @@ def _attach_payment(doc, order) -> None:
 	expected = target_net(order)
 	if abs(total - expected) > _TOTAL_TOLERANCE:
 		frappe.throw(_(
-			"Counter total {0} does not match what WooCommerce charged ({1}) for "
-			"{2}. Ringing it would take the difference out of the till. Check the "
+			"The ticket for {2} comes to {0}, but WooCommerce charged {1}. Check the "
 			"order's lines, shipping and tax."
-		).format(frappe.bold(total), frappe.bold(expected), order.name),
+		).format(frappe.bold(f"{total:.2f}"), frappe.bold(f"{expected:.2f}"), order.name),
 			title=_("Total Mismatch"))
 	doc.set("payments", [{
 		"mode_of_payment": _ensure_mode_of_payment(doc.company),
@@ -397,15 +394,13 @@ def _finish_non_firearm_pickup(order, refunded=()) -> dict:
 	unresolved = _unresolved_local_unit(order, refunded)
 	if unresolved and unresolved[0] == "regulated":
 		frappe.throw(_(
-			"{0} carries a serialised non-antique unit ({1}) that owes its own "
-			"bound-book exit — it cannot be closed from here."
+			"{0} has a gun that needs its own disposition ({1}), so it cannot be closed "
+			"as a plain pickup. Ask a manager."
 		).format(order.name, unresolved[1]), title=_("Not a Plain Pickup"))
 	if unresolved:
 		frappe.throw(_(
-			"{0} has an antique unit with no serial yet. Enter the serial on the "
-			"WooCommerce order first — without it the rifle never leaves stock, and "
-			"closing the order here would book the sale with the gun still on the "
-			"shelf."
+			"{0} has an antique with no serial. Enter it on the WooCommerce order first: "
+			"the serial is what takes the gun out of stock."
 		).format(order.name), title=_("Serial Required"))
 
 	order.transferred_at = mark_transferred(order.name)
@@ -431,7 +426,7 @@ def _pickup(order) -> dict:
 	"""
 	if not is_own_license(order.ffl_license or ""):
 		frappe.throw(_(
-			"{0} is not an in-store pickup — it ships to {1}. Use Dispose."
+			"{0} ships to {1}, so it is not an in-store pickup. Use Dispose."
 		).format(order.name, order.ffl_business_name or order.ffl_license or "?"),
 			title=_("Not a Pickup"))
 	if order.order_status != _PENDING:
@@ -595,13 +590,12 @@ def require_web_tender_on_submit(doc, method: str | None = None) -> None:
 			and abs(flt(doc.grand_total) - charged) <= _TOTAL_TOLERANCE):
 		return
 	frappe.throw(_(
-		"{0} is web order {1}, already paid on WooCommerce ({2}). It can only be "
-		"completed with the WooCommerce payment for exactly that amount — this "
-		"ticket has WooCommerce {3}, total {4}{5}. Take no payment at the counter; "
-		"ring any extra items on a separate ticket, and ask a manager to fix this one."
-	).format(doc.name, link, frappe.bold(charged), frappe.bold(web),
-		frappe.bold(flt(doc.grand_total)),
-		_(", and counter payment by {0}").format(", ".join(counter)) if counter else ""),
+		"{0} is web order {1}, already paid online: {2}. This ticket comes to {4}, with "
+		"WooCommerce {3}{5}. Take no payment here. Ring extra items on a separate ticket, "
+		"and ask a manager to fix this one."
+	).format(doc.name, link, frappe.bold(f"{charged:.2f}"), frappe.bold(f"{web:.2f}"),
+		frappe.bold(f"{flt(doc.grand_total):.2f}"),
+		_(" and counter payment by {0}").format(", ".join(counter)) if counter else ""),
 		title=_("Already Paid Online"))
 
 

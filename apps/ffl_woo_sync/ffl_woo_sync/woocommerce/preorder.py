@@ -132,7 +132,7 @@ def take_order_slots(order) -> None:
 			take_slots({item_code: wanted[item_code]})
 		except frappe.ValidationError as exc:
 			frappe.clear_last_message()
-			reason = _("Pre-order oversold: {0} Staff action required.").format(str(exc))
+			reason = _("Pre-order oversold: {0} Ask a manager.").format(str(exc))
 			for l in mine:
 				l.reservation_error = reason
 			_log_error(title=f"Woo webhook: pre-order oversold for {item_code}",
@@ -295,7 +295,7 @@ def _deposit_account(company: str) -> str:
 		setup.ensure()
 		account = setup.preorder_account(company)
 	if not account:
-		frappe.throw(_("{0} has no {1} account yet. Run bench migrate, or ask a manager.").format(
+		frappe.throw(_("{0} has no {1} account yet. Ask support to run bench migrate.").format(
 			company, setup.ACCOUNT_TITLE))
 	return account
 
