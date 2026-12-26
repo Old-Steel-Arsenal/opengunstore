@@ -56,28 +56,27 @@ if (typeof frappe !== 'undefined') {
 			.narr.narr-head { padding-bottom: 0; margin: 4px 0 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
 			.narr-dropship { margin: 0; font-weight: normal; white-space: nowrap; }
 			.narr-search { max-width: 420px; }
-			.narr-bar { border-radius: 8px; padding: 9px 12px; margin-bottom: 12px; background: var(--bg-orange); color: var(--text-on-orange); }
+			.narr-bar { border-radius: var(--border-radius-md); padding: 9px 12px; margin-bottom: 12px; background: var(--bg-orange); color: var(--text-on-orange); }
 			.narr-cols { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; }
 			.narr-main { flex: 999 1 380px; min-width: 0; }
 			.narr-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; }
-			.narr-card { position: relative; margin: 0; padding: 10px; border: 1px solid var(--border-color); border-radius: 10px; font-weight: normal; cursor: pointer; background: var(--card-bg); }
+			.narr-card { position: relative; margin: 0; padding: 10px; border: 1px solid var(--border-color); border-radius: var(--border-radius-md); font-weight: normal; cursor: pointer; }
 			.narr-card.is-picked { border-color: var(--text-color); }
 			.narr-card input { position: absolute; top: 18px; left: 18px; margin: 0; z-index: 1; }
 			.narr-card:focus-within { outline: 2px solid var(--primary); outline-offset: 2px; }
-			.narr-photo { aspect-ratio: 4 / 3; border-radius: 6px; background: var(--subtle-fg) center / cover no-repeat; }
+			.narr-photo { aspect-ratio: 4 / 3; border-radius: var(--border-radius); background: var(--subtle-fg) center / cover no-repeat; }
 			.narr-name { font-weight: 500; margin-top: 8px; overflow-wrap: anywhere; }
 			.narr-line { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 8px; color: var(--text-muted); }
 			.narr-line span + span { white-space: nowrap; margin-left: auto; }
 			.narr-more { display: block; margin: 16px auto 0; }
-			.narr-side { flex: 1 1 260px; max-width: 320px; min-width: 0; overflow-wrap: break-word; display: flex; flex-direction: column; gap: 16px; padding: 14px 16px; border: 1px solid var(--border-color); border-radius: 10px; }
-			.narr-picked b { font-size: 22px; font-weight: 600; }
+			.narr-side { flex: 1 1 260px; max-width: 320px; min-width: 0; overflow-wrap: break-word; display: flex; flex-direction: column; gap: 16px; padding: 12px 16px; border: 1px solid var(--border-color); border-radius: var(--border-radius-md); }
 			.narr-chosen { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-			.narr-chosen li { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
-			.narr-chosen button { border: 0; background: none; padding: 0 2px; color: var(--text-muted); line-height: 1; }
+			.narr-chosen li { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 			.narr-row { display: flex; justify-content: space-between; gap: 12px; }
-			.narr-side label { font-size: 12px; color: var(--text-muted); margin-bottom: 4px; }
+			.narr-people { text-decoration: underline; }
+			.narr-side label { color: var(--text-muted); margin-bottom: 4px; }
 			.narr-side table { width: 100%; }
-			.narr-side th { font-weight: normal; color: var(--text-muted); font-size: 12px; padding-bottom: 4px; }
+			.narr-side th { font-weight: normal; color: var(--text-muted); padding-bottom: 4px; }
 			.narr-side td:last-child, .narr-side th:last-child { text-align: right; white-space: nowrap; padding-left: 8px; }
 			.narr-error { color: var(--text-on-red); margin-top: 4px; }
 			.narr-empty { padding: 64px 0; text-align: center; color: var(--text-muted); }
@@ -176,21 +175,21 @@ if (typeof frappe !== 'undefined') {
 			const typing = focused && { id: focused.id, at: focused.selectionStart };
 			const people = state.people;
 			const models = people && people.models.length ? `
-				<div><label>${narrEsc(__('Model alert version'))}</label>
+				<div><b>${narrEsc(__('Model alert version'))}</b>
 				<table><thead><tr><th>${narrEsc(__('Watching'))}</th><th>${narrEsc(__('People'))}</th></tr></thead><tbody>
 				${people.models.map((m) => `<tr><td>${narrEsc(m.label)}</td><td>${m.people}</td></tr>`).join('')}
 				</tbody></table></div>` : '';
 			$side.html(`
-				<div class="narr-picked"><b>${state.picked.length}</b> ${narrEsc(__('selected · {0} at most', [v.max]))}</div>
+				<b>${narrEsc(__('{0} of {1} selected', [state.picked.length, v.max]))}</b>
 				${state.picked.length ? `<ul class="narr-chosen">${state.picked.map((p) => `<li><span>${narrEsc(p.name)}</span>
-					<button type="button" class="narr-drop" data-id="${p.id}" aria-label="${narrEsc(__('Remove {0}', [p.name]))}">&times;</button></li>`).join('')}</ul>` : ''}
+					<button type="button" class="btn btn-default btn-xs narr-drop" data-id="${p.id}" title="${narrEsc(__('Remove'))}" aria-label="${narrEsc(__('Remove {0}', [p.name]))}">${frappe.utils.icon('x', 'xs')}</button></li>`).join('')}</ul>` : ''}
 				<div class="narr-row"><span>${narrEsc(__('Recipients'))}</span>
 					<a class="narr-people" href="#">${people ? people.recipients : ''}</a></div>
 				<div><label for="narr-coupon">${narrEsc(__('Coupon'))}</label>
 					<input id="narr-coupon" class="form-control narr-coupon" type="text" autocomplete="off" value="${narrEsc(state.coupon)}"
 						${v.coupon_error ? 'aria-invalid="true" aria-describedby="narr-coupon-error"' : ''}>
 					${v.coupon_error ? `<div class="narr-error" id="narr-coupon-error">${narrEsc(v.coupon_error)}</div>` : ''}
-					${v.coupon ? `<div class="text-muted">${narrEsc([v.coupon.label, v.coupon.expires && __('Expires {0}', [v.coupon.expires])].filter(Boolean).join(' · '))}</div>` : ''}</div>
+					${v.coupon ? `<div class="text-muted">${narrEsc([v.coupon.label, v.coupon.expires && __('Expires {0}', [v.coupon.expires])].filter(Boolean).join(', '))}</div>` : ''}</div>
 				${['title', 'subject', 'headline'].map((field) => `<div><label for="narr-${field}">${narrEsc(__(NARR_TEXTS[field]))}</label>
 					<input id="narr-${field}" class="form-control narr-text" data-field="${field}" type="text" autocomplete="off"
 						value="${narrEsc(state[field])}" placeholder="${narrEsc(people && people.defaults ? people.defaults[field] : '')}"></div>`).join('')}
