@@ -947,6 +947,26 @@ class ReceiveGoodsApp {
 		});
 
 		this.$body.find('#btn-submit').on('click', () => this._submitBuckets());
+		// Typed in since the card / the line editor opened (values the page fills in fire no event).
+		this.$body.find('#pending-area').on('input change', () => { this._cardTouched = true; });
+		this.$body.find('#lines-tbody').on('input change', () => { this._lineTouched = true; });
+	}
+
+	// Would another item's card take the place of one somebody has filled in?
+	_cardInUse() {
+		if (!this.pending || !this._cardTouched) return false;
+		frappe.msgprint(__('{0} is not on the receipt yet. Add it or cancel it first.',
+			[frappe.utils.escape_html(this.pending.item_name)]));
+		return true;
+	}
+
+	_lineOpen() { return Object.keys(this._editing || {}).length > 0; }
+
+	// Would the lines be drawn again over an editor with changes in it?
+	_lineInUse() {
+		if (!this._lineTouched || !this._lineOpen()) return false;
+		frappe.msgprint(__('The changes to the open line are not saved. Save or cancel them first.'));
+		return true;
 	}
 
 	// ------------------------------------------------ scan-first
@@ -955,6 +975,7 @@ class ReceiveGoodsApp {
 	// to. One candidate → "hold it for this order?" (Enter = yes); several → pick;
 	// none → plain stock. The answer for an item is remembered for the session.
 	_matchThenShow(item, opts = {}) {
+		if (this._cardInUse()) return;
 		if (this._isTransfer() || this.fields.acquisition_source.get_value() === 'Individual') {
 			// A customer's gun / a private seller is never a distributor parcel.
 			this._showPending(item);
@@ -1508,6 +1529,8 @@ class ReceiveGoodsApp {
 	// `cand` = the open-order candidate this unit is held for (match_incoming
 	// shape), or null for plain stock.
 	_showPending(item, cand = null) {
+		if (this._cardInUse()) return;
+		this._cardTouched = false;
 		this._freshenDate();
 		this.pending = {
 			item_code: item.item_code,
@@ -1817,6 +1840,7 @@ class ReceiveGoodsApp {
 			this._cancelPending();
 			this._matchThenShow(item, { skipInvoice: true });
 		});
+		this._reflectReadiness();
 	}
 
 	// The location offered for the next item: the one just used (open locations), or the
@@ -1852,12 +1876,13 @@ class ReceiveGoodsApp {
 	_cancelPending() {
 		this.pending = null;
 		this.$body.find('#pending-area').empty();
+		this._reflectReadiness();
 		this.fields.scan.set_focus?.();
 	}
 
 	async _addPending() {
 		const p = this.pending;
-		if (!p) return;
+		if (!p || this._lineInUse()) return;
 		if (!(p.qty > 0)) { frappe.msgprint(__('Qty must be > 0.')); return; }
 		// Cost was the one box on this card marked required (reqd=1) and then
 		// never checked here — a red star, and nothing behind it. That is how
@@ -1968,6 +1993,10 @@ class ReceiveGoodsApp {
 	}
 
 	_renderLines() {
+		if (this._lineTouched && this._lineOpen()) {
+			frappe.show_alert({ message: __('The open line was closed. Its changes were not saved.'), indicator: 'orange' }, 8);
+		}
+		this._editing = {};
 		const $tbody = this.$body.find('#lines-tbody');
 		const $area = this.$body.find('#lines-area');
 		if (!this.lines.length) { $area.hide(); return; }
@@ -2046,6 +2075,7 @@ class ReceiveGoodsApp {
 			`);
 		});
 		$tbody.find('.btn-remove').on('click', (e) => {
+			if (this._lineInUse()) return;
 			const idx = parseInt(e.currentTarget.dataset.idx, 10);
 			this.lines.splice(idx, 1);
 			this._renderLines();
@@ -2072,7 +2102,7 @@ class ReceiveGoodsApp {
 
 	_expandLineEdit(idx) {
 		const line = this.lines[idx];
-		if (!line) return;
+		if (!line || this._lineInUse()) return;
 		const showConsignment = line.is_firearm && this._isConsignmentIntake();
 		const $tbody = this.$body.find('#lines-tbody');
 		// Collapse any other open editor first.
@@ -2112,7 +2142,8 @@ class ReceiveGoodsApp {
 		$editRow.find('[data-edit-is_antique]').empty();
 		$editRow.find('[data-edit-year_made]').empty();
 
-		this._editing = this._editing || {};
+		this._lineTouched = false;
+		this._editing = {};
 		this._editing[idx] = {
 			qty: fp('[data-edit-qty]', {
 				label: __('Qty'), fieldtype: 'Float', fieldname: 'qty', reqd: 1,
@@ -2228,6 +2259,7 @@ class ReceiveGoodsApp {
 				this._editing[idx].is_antique.$input && this._editing[idx].is_antique.$input.prop('disabled', true);
 			}
 		}
+		this._reflectReadiness();
 	}
 
 	async _saveLineEdit(idx) {
@@ -2298,7 +2330,7 @@ class ReceiveGoodsApp {
 			qty, rate, zero: zc, sell_price, consignment_commission_pct, serials, no_serial_qty, confirmed_serials, fa,
 			service_need: ctrls.service.get_value() ? 1 : 0,
 		});
-		delete this._editing[idx];
+		this._editing = {};
 		this._renderLines();
 		this._reflectReadiness();
 	}
@@ -2308,6 +2340,7 @@ class ReceiveGoodsApp {
 		$tbody.find(`.line-edit-row[data-idx="${idx}"]`).hide();
 		$tbody.find(`.line-summary[data-idx="${idx}"]`).removeClass('editing');
 		if (this._editing) delete this._editing[idx];
+		this._reflectReadiness();
 	}
 
 	_updateTotals() {
@@ -2342,6 +2375,8 @@ class ReceiveGoodsApp {
 		if (!sellerOk) missing.push(__('Seller + ID'));
 		if (!sourceOk) missing.push(__('Source'));
 		if (!linesOk) missing.push(__('At least one line'));
+		if (this.pending) missing.push(__('Add or cancel the open item'));
+		if (this._lineOpen()) missing.push(__('Save or cancel the open line'));
 		// The per-line readiness gate the "no blanket cost > 0 rule" decision left
 		// behind, now asking the same kernel _addPending asks. A line is
 		// added valid, but a HEADER change can invalidate it afterwards —

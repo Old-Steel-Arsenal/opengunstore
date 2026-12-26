@@ -317,3 +317,75 @@ test('fixing the spelling of the buyer\'s name keeps the email typed for them', 
 	assert.strictEqual(p.app.fields.customer.get_value(), 'ALICE');
 	assert.strictEqual(contact(p)[0], 'typed@x.test');
 });
+
+const item = (code) => ({ item_code: code, item_name: code, standard_rate: 99 });
+const typeInCard = (p) => p.app.$body.find('#pending-area').trigger('input');
+const cardOpen = (p) => p.app.$body.find('#pending-area').children().length > 0;
+
+test('Create Order waits for the open item card, a distributor\'s included', async () => {
+	const p = await open();
+	p.app._addLine(line('ACC'));
+	await p.set('customer', 'ALICE');
+	assert.strictEqual(p.ready(), true);
+	p.desk.picker.onSelect(item('SECOND'));
+	await tick();
+	assert.strictEqual(p.ready(), false);
+	assert.match(p.readiness(), /Add or cancel the open item/);
+	p.app._addPending();
+	assert.strictEqual(p.ready(), true);
+	assert.deepStrictEqual(p.app.lines.map((l) => l.item_code), ['ACC', 'SECOND']);
+
+	p.desk.picker.onRemoteSelect({ sku: 'SKU-1', distributor: 'RSR' });
+	await tick();
+	assert.strictEqual(p.ready(), false, 'while the distributor is asked');
+	await p.desk.take(/distributor\.api\.quote$/).reply({ found: true, sku: 'SKU-1', model: 'X', distributor: 'RSR' });
+	assert.ok(cardOpen(p));
+	assert.strictEqual(p.ready(), false);
+	p.app._closeCard();
+	assert.strictEqual(p.ready(), true);
+
+	for (const silent of [false, true]) {
+		p.desk.picker.onRemoteSelect({ sku: 'SKU-2', distributor: 'RSR' });
+		await tick();
+		await p.desk.take(/distributor\.api\.quote$/).fail(silent);
+		assert.strictEqual(p.ready(), true, 'a failed quote does not hold the order');
+	}
+});
+
+test('a scan does not replace a card that is filled in, and does replace an untouched one', async () => {
+	const p = await open();
+	p.desk.picker.onSelect(item('ONE'));
+	await tick();
+	p.desk.picker.onSelect(item('TWO'));
+	await tick();
+	assert.strictEqual(p.app.pending.item.item_code, 'TWO');
+	typeInCard(p);
+	p.desk.picker.onSelect(item('THREE'));
+	p.desk.picker.onRemoteSelect({ sku: 'SKU-1', distributor: 'RSR' });
+	await tick();
+	assert.strictEqual(p.app.pending.item.item_code, 'TWO');
+	assert.strictEqual(p.desk.count(/quote$/), 0);
+	assert.strictEqual(p.desk.messages.filter((m) => /not on the order yet/.test(m)).length, 2);
+
+	p.app._closeCard();
+	p.desk.picker.onSelect({ ...item('GUN'), is_firearm: true });
+	await p.desk.take(/available_serials$/).reply({ GUN: [{ serial: 'SN1', sell_price: 5 }] });
+	assert.strictEqual(p.app.pending.serial, 'SN1');
+	p.desk.picker.onSelect(item('FOUR'));
+	assert.strictEqual(p.app.pending.item.item_code, 'GUN', 'the gun whose serial is picked stays');
+});
+
+test('a quote that answers after another item was opened does not take its card', async () => {
+	const p = await open();
+	for (const answer of [(c) => c.reply({ found: true, sku: 'SKU-1', distributor: 'RSR' }), (c) => c.reply({ found: false }), (c) => c.fail()]) {
+		p.desk.picker.onRemoteSelect({ sku: 'SKU-1', distributor: 'RSR' });
+		await tick();
+		const quote = p.desk.take(/distributor\.api\.quote$/);
+		p.desk.picker.onSelect(item('LOCAL'));
+		await tick();
+		await answer(quote);
+		assert.strictEqual(p.app.pending && p.app.pending.item.item_code, 'LOCAL');
+		assert.ok(cardOpen(p));
+		p.app._closeCard();
+	}
+});

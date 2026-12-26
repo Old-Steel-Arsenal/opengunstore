@@ -209,3 +209,92 @@ test('the seller picked first after a receive starts from a clean form', async (
 	await p.set('seller_customer', 'Bare');
 	assert.deepStrictEqual(p.seller(), { seller_customer: 'Bare', seller_first_name: 'Bo' });
 });
+
+// Someone types in the open card, or in the open line: the event reaches the area around it, as in the browser.
+const typeInCard = (p) => p.app.$body.find('#pending-area').trigger('input');
+const typeInLine = (p) => p.app.$body.find('#lines-tbody').trigger('input');
+
+test('Submit waits for the open item card: added or cancelled, never dropped', async () => {
+	const p = await open();
+	await p.add(gun('GUN1'), 'S1');
+	assert.strictEqual(p.ready(), true);
+	await p.card(gun('GUN2'), 'S2');
+	assert.strictEqual(p.ready(), false);
+	assert.match(p.readiness(), /Add or cancel the open item/);
+	p.app.$body.find('#pending-area').find('#btn-cancel-pending').click();
+	assert.strictEqual(p.ready(), true);
+	await p.card(gun('GUN2'), 'S2');
+	await p.app._addPending();
+	assert.strictEqual(p.ready(), true);
+	p.submit();
+	await tick();
+	assert.deepStrictEqual(p.sent(p.desk.take(RECEIVE)), ['GUN1', 'GUN2']);
+});
+
+test('a scan does not replace a card someone has typed in, and does replace an untouched one', async () => {
+	const p = await open();
+	await p.card(gun('GUN1'));
+	p.desk.picker.onSelect(gun('GUN2'));
+	await tick();
+	await p.desk.take(/match_incoming$/).reply({ candidates: [] });
+	assert.strictEqual(p.app.pending.item_code, 'GUN2');
+
+	typeInCard(p);
+	p.desk.picker.onSelect(gun('GUN3'));
+	await tick();
+	assert.strictEqual(p.desk.count(/match_incoming$/), 0);
+	assert.strictEqual(p.app.pending.item_code, 'GUN2');
+	assert.match(p.said(), /not on the receipt yet/);
+
+	p.app._cancelPending();
+	p.app._showPending(gun('GUN3'));
+	assert.strictEqual(p.app.pending.item_code, 'GUN3');
+	typeInCard(p);
+	p.app._showPending(gun('GUN4'));   // an order lookup that answers after the card was filled in
+	assert.strictEqual(p.app.pending.item_code, 'GUN3');
+});
+
+test('Submit waits for the open line, and one editor is open at a time', async () => {
+	const p = await open();
+	await p.add(ammo('A'));
+	await p.add(ammo('B'));
+	p.app._expandLineEdit(0);
+	assert.strictEqual(p.ready(), false);
+	assert.match(p.readiness(), /Save or cancel the open line/);
+	p.app._expandLineEdit(1);
+	await p.app._editing[1].qty.set_value(3);
+	await p.app._editing[1].rate.set_value(2);
+	await p.app._saveLineEdit(1);
+	assert.strictEqual(p.app.lines[1].qty, 3);
+	assert.strictEqual(p.ready(), true, 'the first editor closed when the second opened');
+	p.app._expandLineEdit(0);
+	p.app._collapseLineEdit(0);
+	assert.strictEqual(p.ready(), true);
+});
+
+test('changes typed in a line are not lost to another line, a new item or a removal', async () => {
+	const p = await open();
+	await p.add(ammo('A'));
+	await p.add(ammo('B'));
+	p.app._expandLineEdit(0);
+	const editor = p.app._editing[0];
+	typeInLine(p);
+	const kept = () => assert.strictEqual(p.app._editing[0], editor);
+	p.app._expandLineEdit(1);
+	kept();
+	const $remove = p.app.$body.find('#lines-tbody').find('.btn-remove');
+	$remove.dataset = { idx: '1' };
+	$remove.click();
+	kept();
+	await p.add(ammo('C'));
+	kept();
+	assert.deepStrictEqual(p.onReceipt(), ['A', 'B']);
+	assert.strictEqual(p.desk.messages.filter((m) => /not saved/.test(m)).length, 3);
+
+	await editor.qty.set_value(5);
+	await editor.rate.set_value(2);
+	await p.app._saveLineEdit(0);
+	await p.app._addPending();
+	assert.deepStrictEqual(p.app.lines.map((l) => [l.item_code, l.qty]), [['A', 5], ['B', 1], ['C', 1]]);
+	assert.strictEqual(p.desk.messages.filter((m) => /not saved/.test(m)).length, 3);
+});

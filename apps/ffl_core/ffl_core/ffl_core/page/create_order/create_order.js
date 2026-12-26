@@ -780,6 +780,8 @@ class CreateOrderApp {
 			}),
 			onRemoteSelect: (row) => this._booking() || this._showRemotePending(row),
 		});
+		// Typed in since the card opened (values the page fills in fire no event).
+		this.$body.find('#pending-area').on('input change', () => { this._cardTouched = true; });
 		this.$body.find('#btn-submit').on('click', () => this._submit());
 		this.$body.find('#btn-plan').on('click', (e) => { e.preventDefault(); this._openPlanner(); });
 		this.$body.find('#target-total').on('change', (e) => {
@@ -800,9 +802,30 @@ class CreateOrderApp {
 	// channel_confirmed=false; the Fulfillment planner (matrix dialog) confirms
 	// channels, runs ensure_dropship_item, and only then can the order submit.
 
-	_showRemotePending(row) {
+	// The item card's area, emptied for another card; null while the open one is filled in.
+	_newCard() {
+		if (this._cardOpen() && (this._cardTouched || this.pending?.serial)) {
+			frappe.show_alert({ message: __('The open item is not on the order yet. Add it or cancel it first.'), indicator: 'orange' }, 8);
+			return null;
+		}
 		this.pending = null;
-		const $area = this.$body.find('#pending-area').empty();
+		this._cardTouched = false;
+		this._quoting = null;
+		return this.$body.find('#pending-area').empty();
+	}
+
+	_cardOpen() { return this.$body.find('#pending-area').children().length > 0; }
+
+	_closeCard() {
+		this.pending = null;
+		this._quoting = null;
+		this.$body.find('#pending-area').empty();
+		this._reflectReadiness();
+	}
+
+	_showRemotePending(row) {
+		const $area = this._newCard();
+		if (!$area) return;
 		if (!row.distributor) {
 			// An "API" pick: one product, N possible houses. No quote here — the
 			// house (and with it cost / mode) is chosen in the Fulfillment planner.
@@ -810,12 +833,13 @@ class CreateOrderApp {
 			return;
 		}
 		$area.html(`<div class="pending">${__('Quoting {0}…', [frappe.utils.escape_html(row.sku)])}</div>`);
+		this._reflectReadiness();
+		const asked = this._quoting = {};   // another card opened meanwhile keeps its place
 		frappe.call({
 			method: 'ffl_integrations.distributor.api.quote',
 			args: { sku: row.sku, distributor: row.distributor || undefined },
-			callback: (r) => this._renderRemotePending(r.message || {}, row),
-			error: () => $area.empty(),
-		});
+		}).then((r) => { if (this._quoting === asked) this._renderRemotePending(r.message || {}, row); },
+			() => { if (this._quoting === asked) this._closeCard(); });
 	}
 
 	_renderApiPending(row) {
@@ -838,7 +862,7 @@ class CreateOrderApp {
 
 	_renderRemotePending(q, row) {
 		if (!q.found) {
-			this.$body.find('#pending-area').empty();
+			this._closeCard();
 			frappe.show_alert({ message: __('This distributor item is not currently orderable.'), indicator: 'orange' });
 			this.fields.scan.set_focus?.();
 			return;
@@ -868,7 +892,8 @@ class CreateOrderApp {
 	// The pending drop-ship card both lookups share. `facts` is HTML the caller
 	// already escaped; `line` carries the caller's own line fields.
 	_renderDropshipPending({ mark, name, facts, price, isFirearm, line }) {
-		const $area = this.$body.find('#pending-area').empty();
+		const $area = this._newCard();
+		if (!$area) return;
 		const esc = frappe.utils.escape_html;
 		const $card = $(`
 			<div class="pending">
@@ -886,7 +911,7 @@ class CreateOrderApp {
 					<button class="btn btn-primary btn-sm" id="rp-add">${__('Add to order')}</button>
 				</div>
 			</div>`).appendTo($area);
-		$card.find('#rp-cancel').on('click', () => { $area.empty(); this.fields.scan.set_focus?.(); });
+		$card.find('#rp-cancel').on('click', () => { this._closeCard(); this.fields.scan.set_focus?.(); });
 		$card.find('#rp-add').on('click', () => {
 			const qty = isFirearm ? 1 : Math.max(1, cint($card.find('#rp-qty').val()));
 			const rate = Math.max(0, flt($card.find('#rp-rate').val()));
@@ -897,10 +922,11 @@ class CreateOrderApp {
 				channel: 'dropship', channel_confirmed: false,
 				...line,
 			})) return;
-			$area.empty();
+			this._closeCard();
 			this.fields.scan.set_value('');
 			this.fields.scan.set_focus?.();
 		});
+		this._reflectReadiness();
 	}
 
 	// ----------------------------------------------- fulfillment planner (P1)
@@ -1980,11 +2006,12 @@ class CreateOrderApp {
 	_hasStockRegulated() { return this.lines.some((l) => l.is_firearm && !l.is_antique && !!l.serial); }
 
 	_showPending(item) {
+		const $area = this._newCard();
+		if (!$area) return;
 		// Prefill the SELLING price (Item.standard_rate). `uniform_sell_price` is a
 		// bool flag and `last_rate` is the purchase cost — neither is the sale price.
 		// For per-gun firearms standard_rate is 0; the serial pick fills the real price.
 		this.pending = { item, qty: 1, rate: flt(item.standard_rate || 0), serial: null };
-		const $area = this.$body.find('#pending-area').empty();
 		const isFirearm = !!item.is_firearm;
 		const $card = $(`
 			<div class="pending">
@@ -2053,9 +2080,10 @@ class CreateOrderApp {
 		}
 		rateCtrl.$input?.on('change', () => { this.pending.rate = flt(rateCtrl.get_value()) || 0; });
 
-		$card.find('#p-cancel').on('click', () => { this.pending = null; $area.empty(); this.fields.scan.set_value(''); });
+		$card.find('#p-cancel').on('click', () => { this._closeCard(); this.fields.scan.set_value(''); });
 		$card.find('#p-add').on('click', () => this._addPending());
 		$card.find('#p-preorder').on('click', () => this._addPreorderLine());
+		this._reflectReadiness();
 	}
 
 	// A pre-order line: no serial (the gun is not here yet), one unit per gun.
@@ -2075,8 +2103,7 @@ class CreateOrderApp {
 			qty, rate: flt(p.rateCtrl.get_value()) || 0, serial: null,
 			channel: 'preorder', channel_confirmed: true, eta: p.preorder.eta || null,
 		})) return;
-		this.pending = null;
-		this.$body.find('#pending-area').empty();
+		this._closeCard();
 		this.fields.scan.set_value('');
 		this._itemPicker?.close?.();
 	}
@@ -2138,8 +2165,7 @@ class CreateOrderApp {
 			qty: isFirearm ? 1 : p.qty, rate: flt(p.rateCtrl.get_value()) || 0,
 			serial: isFirearm ? p.serial : null,
 		})) return;
-		this.pending = null;
-		this.$body.find('#pending-area').empty();
+		this._closeCard();
 		this.fields.scan.set_value('');
 		this._itemPicker?.close?.();
 		this.fields.scan.set_focus?.();
@@ -2490,6 +2516,7 @@ class CreateOrderApp {
 		this.fields.email.set_description(this.fields.email.get_value() ? '' : __(
 			'Without an email no receipt is sent.'));
 		if (!this.lines.length) missing.push(__('At least one item'));
+		if (this._cardOpen()) missing.push(__('Add or cancel the open item'));
 		const preorder = this._isPreorder();
 		if (this._mixesPreorder()) missing.push(__('Pre-order lines on an order of their own'));
 		if (!preorder && this._hasRegulated() && !this.destinationFfl && !this._isPickup()) {
@@ -3056,6 +3083,7 @@ class CreateOrderApp {
 		this._draftName = null;
 		this._crmDeal = null;
 		this._buyer = null;
+		this._quoting = null;
 		this._unpicked = [];
 		// Clearing amount to '' matches _lastAutoAmount ('' → 0), so the async change
 		// handler won't mistake the reset for a user edit and re-pin _amountEdited.
