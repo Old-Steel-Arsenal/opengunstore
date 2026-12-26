@@ -34,6 +34,7 @@ import frappe
 from frappe import _
 from frappe.utils import getdate, now_datetime, nowdate
 
+from ffl_core.compliance.channel_invoice import is_channel_mirrored_invoice
 from ffl_core.compliance.firearm import covered_serials_for_invoice
 from ffl_core.firearm import is_firearm_item, is_own_license, is_regulated_firearm_item
 from ffl_core.serials import serials_for_line
@@ -47,8 +48,8 @@ def auto_enable_update_stock_for_dealer_shipment(doc, method: str | None = None)
 	unchecking afterwards is respected (the SO→DN→SI path stays available)."""
 	if int(getattr(doc, "is_return", 0) or 0) or int(getattr(doc, "is_consolidated", 0) or 0):
 		return
-	if int(getattr(doc, "update_stock", 0) or 0):
-		return
+	if int(getattr(doc, "update_stock", 0) or 0) or is_channel_mirrored_invoice(doc):
+		return   # a web or GunBroker invoice books only the money: the gun leaves on the channel's own record
 	customer = getattr(doc, "customer", None)
 	if not customer or not frappe.db.get_value("Customer", customer, "is_ffl_dealer"):
 		return

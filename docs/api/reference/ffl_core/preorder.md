@@ -22,7 +22,7 @@ back on the shelf), or a first one when none has arrived for it.
 
 **Returns:** {"serial": the gun now put by, "was": the one it had or None}.
 
-<sub>`apps/ffl_core/ffl_core/preorder.py:675`</sub>
+<sub>`apps/ffl_core/ffl_core/preorder.py:677`</sub>
 
 ## `cancel_preorder`
 
@@ -42,7 +42,7 @@ way it was paid. The register checks the returns out.
 
 **Returns:** {"cancelled": True, "refunds": [{"pos_invoice", "amount"}]}.
 
-<sub>`apps/ffl_core/ffl_core/preorder.py:840`</sub>
+<sub>`apps/ffl_core/ffl_core/preorder.py:842`</sub>
 
 ## `create_preorder`
 
@@ -80,7 +80,7 @@ pay back (``blocked``).
 
 **Returns:** [{"source": "preorder", "sales_order", "customer", "customer_name", "posting_date", "grand_total", "held", "outstanding_amount", "paid", "cancelled", "handed_over", "ready", "eta", "items": [{"row", "item_code", "item_name", "qty", "serial", "reserved", "kind", "ready"}], "drafts": {"payment", "pickup", "refunds": [...]}, "stage", "blocked_reason", "age_days", "overdue"}].
 
-<sub>`apps/ffl_core/ffl_core/preorder.py:913`</sub>
+<sub>`apps/ffl_core/ffl_core/preorder.py:915`</sub>
 
 ## `open_payment`
 
@@ -118,7 +118,7 @@ register takes the rest and the gun's 4473; the ticket's submit hands the order 
 
 **Returns:** {"pos_invoice", "already": bool (the ticket was open already)}.
 
-<sub>`apps/ffl_core/ffl_core/preorder.py:721`</sub>
+<sub>`apps/ffl_core/ffl_core/preorder.py:723`</sub>
 
 ## `preorder_options`
 
@@ -155,7 +155,7 @@ for less than was paid — the open ones, or new ones for every payment not retu
 
 **Returns:** {"refunds": [{"pos_invoice", "amount"}]}.
 
-<sub>`apps/ffl_core/ffl_core/preorder.py:872`</sub>
+<sub>`apps/ffl_core/ffl_core/preorder.py:874`</sub>
 
 ## `serial_choices`
 
@@ -173,4 +173,4 @@ and every other of the same item on our shelf that nothing holds.
 
 **Returns:** {"lines": [{"row", "item_code", "item_name", "serial", "choices": [serial, ...]}]}.
 
-<sub>`apps/ffl_core/ffl_core/preorder.py:645`</sub>
+<sub>`apps/ffl_core/ffl_core/preorder.py:647`</sub>

@@ -23,7 +23,7 @@ from ffl_core.firearm import is_own_license
 from ffl_core.pos_draft import open_drafts_by, open_shift
 from ffl_core.serials import serials_for_line
 from ffl_integrations.gunbroker import fulfillment
-from ffl_integrations.gunbroker.orders import ORDER_DOCTYPE
+from ffl_integrations.gunbroker.orders import ORDER_DOCTYPE, UNWOUND_STATUSES
 
 # POS Invoice → the GunBroker Order whose gun it hands over.
 LINK_FIELD = "gunbroker_order"
@@ -100,7 +100,8 @@ def check_ticket(doc, method: str | None = None) -> None:
 	if not order:
 		return
 	if not is_pickup(order) or (order.order_status or "") != "Pending Fulfillment":
-		frappe.throw(_("GunBroker order {0} is not waiting for a pickup (status: {1}). Delete this ticket.").format(
+		frappe.throw(_("GunBroker order {0} is not waiting for a pickup (status: {1}). Delete this ticket. If its 4473 is "
+			"already done, have a manager run Redo 4473 first.").format(
 			order.name, order.order_status or "—"), title=_("Not a Pickup"))
 	regulated = fulfillment._units_by_kind(order)[0]
 	guns, codes = {row.confirmed_serial.strip() for row in regulated}, {row.item_code for row in regulated}
@@ -167,14 +168,17 @@ def tell_gunbroker(gunbroker_order: str) -> None:
 
 def reopen_order_on_cancel(doc, method: str | None = None) -> None:
 	"""POS Invoice on_cancel: the gun is back on the shelf and still the buyer's. The order returns to
-	Pending Order and holds the gun again. Its invoice stays: the money is not what was undone."""
+	Pending Order and holds the gun again, unless GunBroker has undone the sale: then the gun is free.
+	The invoice stays either way: the money is not what was undone here."""
 	order = _order_of(doc)
 	if not order or not order.picked_up_at:
 		return
-	for row in fulfillment._units_by_kind(order)[0]:
+	undone = cint(order.gb_status) in UNWOUND_STATUSES
+	for row in [] if undone else fulfillment._units_by_kind(order)[0]:
 		frappe.db.set_value("Serial No", row.confirmed_serial.strip(), {"gb_reserved": 1, "gb_order": order.name},
 			update_modified=False)
-	frappe.db.set_value(ORDER_DOCTYPE, order.name, {"order_status": "Pending Fulfillment", "picked_up_at": None},
-		update_modified=False)
-	order.add_comment("Comment", _("Pickup ticket {0} was cancelled. The order is back on Pending Order, and its "
-		"firearm is still to be handed over.").format(doc.name))
+	frappe.db.set_value(ORDER_DOCTYPE, order.name, {"picked_up_at": None,
+		"order_status": "Cancelled" if undone else "Pending Fulfillment"}, update_modified=False)
+	order.add_comment("Comment", (_("Pickup ticket {0} was cancelled. GunBroker had already undone the sale, so the "
+		"firearm is free to sell.") if undone else _("Pickup ticket {0} was cancelled. The order is back on Pending "
+		"Order, and its firearm is still to be handed over.")).format(doc.name))

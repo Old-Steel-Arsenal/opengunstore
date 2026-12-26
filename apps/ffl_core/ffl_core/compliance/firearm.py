@@ -328,7 +328,7 @@ def require_4473_and_nics_for_firearm_sale(doc, method: str | None = None) -> No
 	# its own to satisfy the check below. Read the proof where that 4473 records
 	# it instead: a committed Retail Sale disposition per serial on this order.
 	if getattr(doc, "doctype", None) == "Sales Invoice" and (
-			_web_retail_4473_covers(doc) or _gunbroker_pickup_4473_covers(doc)):
+			_web_retail_4473_covers(doc) or _gunbroker_pickup_covers(doc) or _is_gunbroker_credit_note(doc)):
 		return
 
 	# Counter pickup with a gun ordered to the store (api/counter_pickup): this
@@ -467,6 +467,17 @@ def covered_serials_for_invoice(invoice_name: str, serials, customer: str | None
 	return _covered_serials(link, serials)
 
 
+def let_go_of_voided_dispositions(doc, method: str | None = None) -> None:
+	"""POS Invoice on_trash: the voided bound-book entries of a draft (Redo 4473) do not keep it alive, or the
+	sale that fell through would hold its gun for good. The entry stays, with the ticket's number on its
+	timeline. One that still stands refuses the delete, as a linked record does."""
+	if doc.docstatus:
+		return
+	for name in frappe.get_all("FFL Disposition", filters={"linked_pos_invoice": doc.name, "docstatus": 2}, pluck="name"):
+		frappe.get_doc("FFL Disposition", name).add_comment("Comment", _("Its ticket {0} was deleted.").format(doc.name))
+		frappe.db.set_value("FFL Disposition", name, "linked_pos_invoice", None, update_modified=False)
+
+
 def refuse_another_buyers_4473(doc, serials) -> None:
 	"""Stop when a gun on this ticket was cleared for a customer who is no longer on it, and
 	name them: the ticket still reads Completed, so staff cannot see why it is refused."""
@@ -524,12 +535,23 @@ def _web_retail_4473_covers(doc) -> bool:
 	return not (needed - covered_serials_for_web_order(order, needed))
 
 
-def _gunbroker_pickup_4473_covers(doc) -> bool:
-	"""The same proof for a GunBroker order picked up here: its gun left on the $0 ticket's 4473,
-	and that disposition names the order (ffl_integrations.gunbroker.pickup)."""
+def _gunbroker_pickup_covers(doc) -> bool:
+	"""A GunBroker order picked up here: every gun left on the order's $0 ticket, which passed this same
+	gate, by its 4473 or as a dealer's (ffl_integrations.gunbroker.pickup)."""
 	order = (getattr(doc, "gunbroker_order", None) or "").strip()
 	needed = set(regulated_firearm_serials(getattr(doc, "items", None))) if order else set()
-	return bool(needed) and not (needed - _covered_serials({"gunbroker_order": order}, needed))
+	if not needed:
+		return False
+	tickets = frappe.get_all("POS Invoice", filters={"gunbroker_order": order, "docstatus": 1, "is_return": 0}, pluck="name")
+	return not needed - {serial for ticket in tickets
+		for serial in regulated_firearm_serials(frappe.get_doc("POS Invoice", ticket).items)}
+
+
+def _is_gunbroker_credit_note(doc) -> bool:
+	"""A credit note on a GunBroker invoice. That invoice books money only, so no gun moves on either."""
+	return bool(getattr(doc, "is_return", 0) and not int(getattr(doc, "update_stock", 0) or 0)
+		and frappe.db.has_column("Sales Invoice", "gunbroker_order")
+		and frappe.db.get_value("Sales Invoice", getattr(doc, "return_against", None) or "", "gunbroker_order"))
 
 
 def _require_disposition_coverage(doc) -> None:

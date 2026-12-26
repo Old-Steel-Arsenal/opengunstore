@@ -338,6 +338,14 @@ check('a GunBroker buyer who picked this store gets Pickup, and never Dispose or
 	const unpaid = render({ gb: [Object.assign({}, row, { paid: false, channel_stage: 'awaiting_payment',
 		pickup_block: 'Record the payment first.' })] }).cards[0];
 	assert(/btn-pickup" disabled/.test(unpaid) && /Record the payment first/.test(unpaid), 'Pickup before payment');
+	const blocked = render({ gb: [Object.assign({}, row, { serial_errors: [{ item_code: 'RIFLE', error: 'On another ticket' }] })] }).cards[0];
+	assert(/btn-pickup" >/.test(blocked) && /then click Pickup/.test(blocked) && !/then dispose/.test(blocked),
+		'Pickup looks at the gun again, so it stays on');
+	const unbooked = render({ gb: [Object.assign({}, row, { disposed: true, needs_disposition: false,
+		sales_invoice: 'ACC-SINV-9', sales_invoice_posted: false })] }).cards[0];
+	assert(/btn-gb-invoice/.test(unbooked) && !/btn-pickup/.test(unbooked) && !/ship from here/.test(unbooked),
+		'the buyer has the gun: only the invoice is left');
+	assert(vm.runInContext('PD_PRIMARY', sandbox).ready_pickup.includes('.btn-gb-invoice'), 'Create Invoice is the next step there');
 });
 
 check('a GunBroker card offers Ship once it has been disposed', () => {

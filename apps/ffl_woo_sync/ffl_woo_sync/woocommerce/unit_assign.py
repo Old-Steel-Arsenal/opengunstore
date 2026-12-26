@@ -28,6 +28,7 @@ import frappe
 from frappe import _
 from frappe.utils import cint
 
+from ffl_core.api.counter_pickup import refuse_gun_on_ticket
 from ffl_core.api.manual_order import _ROLES
 from ffl_core.reservations import SuggestionPool
 from ffl_core.utils import commit as safe_commit
@@ -125,6 +126,7 @@ def _refuse_if_already_booked(order, serial: str) -> None:
 			"serial": serial, "woo_online_order": order.name, "docstatus": ("<", 2)}):
 		frappe.throw(_("{0} is already on the bound book for {1}; it cannot be changed "
 			"here.").format(serial, order.name))
+	refuse_gun_on_ticket("woo_online_order", order.name, serial)
 
 
 @frappe.whitelist()

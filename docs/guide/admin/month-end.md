@@ -115,5 +115,5 @@ The POS has no refund button for a GunBroker sale. GunBroker files the sales tax
     The Cash Basis Adjustments report recognizes a refund only by that mark. Without it the order stays on the paid-but-not-disposed list and the year's gross receipts are overstated. Put two order numbers in one remark and both orders are counted at full value, and both are understated.
 
 - Cancel the invoice only. Cancelling a Sales Invoice unlinks its payment entry rather than voiding it, so leave the payment alone. The one exception is a bounced or forged check, where the money never arrived: start by cancelling the payment entry.
-- A whole-gun return also needs a bound book acquisition from the receiving FFL at the original purchase cost. Without it the book says the gun is still with someone else.
+- A whole-gun return also needs a bound book acquisition from the receiving FFL, or from the buyer if they picked it up here, at the original purchase cost. Without it the book says the gun is still with someone else.
 - **A chargeback** is booked as a loss against the clearing account. Then fill in **Chargeback Handled At** on the GunBroker Order, or the daily audit reports it again every day.

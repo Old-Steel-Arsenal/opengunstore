@@ -1517,6 +1517,8 @@ def _detect_unwound(order) -> None:
 				order.name, order.gb_order_id, order.gb_status_label or status,
 				order.sales_invoice, refund_remarks_rule(order.gb_order_id)) + still_open,
 			dedup_key=f"gb_refund_{order.gb_order_id}", window_minutes=1440)
+		if (order.order_status or "") == "Pending Fulfillment":   # its pickup ticket was cancelled: the gun is here
+			release_order_serials(order, order_status="Cancelled")
 		return
 	if (order.order_status or "") == "Transferred":
 		# Shipped but not yet invoiced. The A&D exit stands; only the money is

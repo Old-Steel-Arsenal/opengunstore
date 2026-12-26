@@ -148,7 +148,7 @@ const PD_PRIMARY = {
 	to_place: '.btn-release',
 	waiting: '.btn-preorder-pay',
 	ready_ship: '.btn-ship, .btn-mark-shipped, .btn-dispose, .btn-gb-invoice',
-	ready_pickup: '.btn-pickup, .btn-pickup-open, .btn-preorder-pickup, .btn-mark-shipped, .btn-dispose',
+	ready_pickup: '.btn-pickup, .btn-pickup-open, .btn-preorder-pickup, .btn-mark-shipped, .btn-dispose, .btn-gb-invoice',
 	disposing: '.btn-dispose',
 };
 
@@ -534,7 +534,8 @@ class PendingDispositionsApp {
 					? __('Arrived. Assign the received serial on the WooCommerce order.')
 					: __('The serial comes with the distributor order.'))
 				: (openUnits ? __('Assign a gun to every unit first.')
-				: (isGb && serialErrors.length ? __('Clear the serial problem, then dispose.')
+				: (isGb && serialErrors.length ? (isPickup ? __('Clear the serial problem, then click Pickup.')
+					: __('Clear the serial problem, then dispose.'))
 				: (serialTold ? '' : (serialErrors.length ? __('Serial rejected. Correct it on the WooCommerce order.')
 					: (awaiting ? __('Awaiting serial from WooCommerce.')
 						: (blockShipUnpaid ? (noAddress ? __('Record payment before it is picked up.')
@@ -652,7 +653,8 @@ class PendingDispositionsApp {
 							${disposeHint ? `<div class="meta">${disposeHint}</div>` : ''}
 							${!disposeHint && !trouble.length && row.blocked_reason && !serialErrors.some((e) => e.error === row.blocked_reason) ? `<div class="meta">${esc(row.blocked_reason)}</div>` : ''}
 							${!disposeHint && !row.blocked_reason && pickupBlock ? `<div class="meta">${esc(pickupBlock)}</div>` : ''}
-							${needsGbInvoice ? `<div class="meta">${__('Disposed, but the invoice did not post. Create it, then ship from here so the tracking reaches GunBroker.')}</div>` : ''}
+							${needsGbInvoice ? `<div class="meta">${isPickup ? __('Picked up, but the invoice did not post. Create it.')
+								: __('Disposed, but the invoice did not post. Create it, then ship from here so the tracking reaches GunBroker.')}</div>` : ''}
 							${row.sync_error ? `<div class="pd-warn">${__('Not updated from GunBroker ({0}). It may be out of date.', [ffl.count(row.sync_fail_count || 1, 'failed try', 'failed tries')])}</div>` : ''}
 						</div>
 						<div class="meta facts">${facts}</div>
@@ -668,7 +670,7 @@ class PendingDispositionsApp {
 						${(can.recordPayment && !paid) ? `<button class="btn btn-default btn-sm btn-pay">${__('Record Payment')}</button>` : ''}
 						${can.markPaymentReceived && row.channel_stage === 'awaiting_payment' ? `<button class="btn btn-primary btn-sm btn-gb-paid">${__('Record Payment')}</button>` : ''}
 						${showDispose ? `<button class="btn btn-primary btn-sm btn-dispose" ${disposeDisabled ? 'disabled' : ''}>${__('Dispose')}</button>` : ''}
-						${isPickup && !pickupInvoice ? `<button class="btn btn-primary btn-sm btn-pickup" ${pickupBlock ? 'disabled' : ''}>${__('Pickup')}</button>` : ''}
+						${isPickup && !pickupInvoice && !(isGb && row.disposed) ? `<button class="btn btn-primary btn-sm btn-pickup" ${pickupBlock ? 'disabled' : ''}>${__('Pickup')}</button>` : ''}
 						${pickupInvoice ? `<a class="btn btn-default btn-sm btn-pickup-open" href="/app/pos-invoice/${encodeURIComponent(pickupInvoice)}">${__('Open counter order')}</a>` : ''}
 						${needsGbInvoice ? `<button class="btn btn-primary btn-sm btn-gb-invoice">${__('Create Invoice')}</button>` : ''}
 						${(isGb && row.disposed && !needsGbInvoice) ? `<button class="btn btn-default btn-sm btn-gb-tracking">${__('Enter tracking')}</button>` : ''}

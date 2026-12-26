@@ -17,6 +17,7 @@ import frappe
 from frappe import _
 from frappe.utils import cint, flt, getdate, now_datetime, nowdate
 
+from ffl_core.api.counter_pickup import refuse_gun_on_ticket
 from ffl_core.api.manual_order import (
 	_ROLES,
 	_require_valid_ffl,
@@ -199,8 +200,10 @@ def _pending_row(order, *, ss_enabled: bool, limit_days: int = 7, today=None,
 	if stage == STAGE_SHIPPED and order.tracking_pushed_at:
 		return None  # finished: the buyer has a tracking number on GunBroker
 	invoice = _invoice_row(order.sales_invoice)
-	if order.get("picked_up_at") and cint(invoice.get("docstatus")) == 1:
-		return None  # finished: the buyer has the gun, and the sale is booked
+	booked = cint(invoice.get("docstatus"))
+	if order.get("picked_up_at") and (booked == 1
+			or booked == 2 and cint(order.gb_status) in gb_orders.UNWOUND_STATUSES):
+		return None  # finished: the buyer has the gun, and the sale is booked, or refunded and taken off the books
 	pending, disposed_serials, serial_errors = _serial_lists(order)
 	# Item-level lines have no serial to list, so the card names them by
 	# quantity instead. Only while the order is still open: once it is
@@ -275,7 +278,7 @@ def _pending_row(order, *, ss_enabled: bool, limit_days: int = 7, today=None,
 		# The buyer named this store as the dealer: Pickup instead of Dispose and Ship (pickup.py).
 		"store_pickup": store_pickup,
 		"pickup_invoice": pickup_ticket if store_pickup else None,
-		"pickup_block": _pickup_block(stage, assign_units, serial_errors) if store_pickup else "",
+		"pickup_block": _pickup_block(stage, assign_units) if store_pickup else "",
 		"ships_direct": direct,
 		"destination_ffl": "" if direct else (order.atf_ffl_record or order.ffl_number or ""),
 		# The dealer's name as GunBroker spelled it stands in until the ATF
@@ -324,13 +327,14 @@ def _pending_row(order, *, ss_enabled: bool, limit_days: int = 7, today=None,
 	return stamp_stage(row, order.order_date or order.creation, limit_days, today)
 
 
-def _pickup_block(stage: str, assign_units: list, serial_errors: list) -> str:
-	"""Why the Pickup button cannot be pressed yet, "" when it can."""
+def _pickup_block(stage: str, assign_units: list) -> str:
+	"""Why the Pickup button cannot be pressed yet, "" when it can. Not for a gun that was not free
+	when the order was read: Pickup, like Dispose, looks again."""
 	if stage == STAGE_AWAITING_PAYMENT:
 		return _("Record the payment first.")
 	if any(not u["refunded"] and (not u["serial"] or u["error"]) for u in assign_units):
 		return _("Assign a gun to every unit first.")
-	return _("Clear the serial problem first.") if serial_errors else ""
+	return ""
 
 
 def order_stage(order) -> str:
@@ -939,6 +943,7 @@ def _refuse_if_already_booked(order, serial: str) -> None:
 			"serial": serial, "gunbroker_order": order.name, "docstatus": ("<", 2)}):
 		frappe.throw(_("{0} is already on the bound book for {1}; it cannot be changed "
 			"here.").format(serial, order.name))
+	refuse_gun_on_ticket("gunbroker_order", order.name, serial)
 
 
 def _set_unit(unit, **values) -> None:
@@ -1257,6 +1262,8 @@ def raise_invoice(order) -> dict:
 
 	try:
 		return revenue.create_sales_invoice_for_gb_order(order)
+	except frappe.QueryDeadlockError:
+		raise   # the database dropped the caller's work too: there is no exit left to protect
 	except Exception:  # noqa: BLE001 — a booked bound-book exit is never rolled back
 		safe_log_error(f"GunBroker order {order.name}: revenue invoice failed",
 			frappe.get_traceback())
@@ -1785,7 +1792,8 @@ def push_gb_shipment(gunbroker_order: str) -> dict:
 	from ffl_integrations.shipstation import api as ss_api
 
 	order = frappe.get_doc(ORDER_DOCTYPE, gunbroker_order)
-	if order.sales_invoice:
+	# Not the invoice of a pickup that was undone: it names no dealer.
+	if order.sales_invoice and order.order_status == "Transferred":
 		return ss_api.push_shipment(order.sales_invoice)
 	if not _shipstation_enabled():
 		frappe.throw(_(

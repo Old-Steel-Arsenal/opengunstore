@@ -57,6 +57,16 @@ def ticket_links() -> list[str]:
 	return [f for f in TICKET_LINKS if frappe.db.has_column("POS Invoice", f)]
 
 
+def refuse_gun_on_ticket(link_field: str, order: str, serial: str) -> None:
+	"""A gun whose 4473 is done on the order's pickup ticket stays on the order. Its bound-book entry
+	names the ticket now, and the order only once the ticket is submitted."""
+	tickets = serial and frappe.get_all("POS Invoice", filters={link_field: order, "docstatus": 0}, pluck="name")
+	if tickets and frappe.db.exists("FFL Disposition", {"serial": serial, "linked_pos_invoice": ("in", tickets),
+			"docstatus": ("<", 2)}):
+		frappe.throw(_("The 4473 for {0} is already done on ticket {1}. Have a manager run Redo 4473 before you "
+			"change the gun.").format(serial, ", ".join(tickets)), title=_("4473 already done"))
+
+
 def sales_only() -> dict:
 	"""POS Invoice filters that leave the $0 tickets out: they are not sales."""
 	return {f: ("is", "not set") for f in ticket_links()}
@@ -408,6 +418,8 @@ def close_counter_order_on_pos_submit(doc, method: str | None = None) -> None:
 		return
 	try:
 		_clear_if_done(link, doc.name)
+	except frappe.QueryDeadlockError:
+		raise   # the database dropped the sale too
 	except Exception:  # noqa: BLE001 — the sale is real; the queue can be cleared by hand
 		frappe.log_error(title=f"counter pickup: clearing {link} after {doc.name} failed")
 

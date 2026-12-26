@@ -10,7 +10,7 @@ The order appears on [Pending Orders](pending-orders.md) as "GunBroker #…". Op
 
 Almost every field on the record is copied from GunBroker and read-only. **Status** is the store's own state: Pending Fulfillment, Transferred (the bound book exit is booked) or Cancelled.
 
-The buyer is matched to an existing customer by GunBroker account, then by email. A customer flagged as an FFL dealer is never reused for a GunBroker purchase. See [Customers](../counter/customers.md).
+The buyer is matched to an existing customer by GunBroker account, then by email. A customer flagged as an FFL dealer is reused only when this GunBroker account is saved on it. See [Customers](../counter/customers.md).
 
 ## Work the order
 
@@ -47,6 +47,10 @@ Completing the ticket takes the gun out of stock and the bound book, posts the G
 
 If the background check is denied, delete the ticket. Nothing was booked. The gun stays held for the order until GunBroker cancels it.
 
+If GunBroker cancels the order after the 4473 is done but before **Complete Order**, the ticket no longer saves. A manager runs [Redo 4473](../compliance/4473.md#redo-4473), then you delete the ticket and the gun is free to sell.
+
+The gun on the order cannot be changed once its 4473 is done. Redo the 4473 first.
+
 Nothing else can go on this ticket. Ring anything the buyer adds as a separate sale.
 
 ## Antiques and accessories
@@ -72,7 +76,7 @@ When the POS sees a cancellation, refund or return on GunBroker, it raises an al
 
 - **The gun has not shipped.** Do not ship it. The gun goes back on the shelf and its shipment is voided by itself. When the alert says the shipment is still open, void it and its label in ShipStation.
 - **Money was already banked.** The bookkeeper makes the correction (see [Month-end close](../admin/month-end.md)). Then fill in **Refund Handled At** on the GunBroker Order, or the order keeps appearing in the morning alert.
-- **The gun shipped and comes back whole.** It must be acquired back into the bound book. Until then the book says somebody else has it, which is a federal recordkeeping problem. See [Receive goods](../stock/receive-goods.md), or [A carrier brings a shipment back](../compliance/bound-book.md#a-carrier-brings-a-shipment-back) when the dealer never took it in.
+- **The gun left, shipped or picked up here, and comes back whole.** It must be acquired back into the bound book. Until then the book says somebody else has it, which is a federal recordkeeping problem. See [Receive goods](../stock/receive-goods.md), or [A carrier brings a shipment back](../compliance/bound-book.md#a-carrier-brings-a-shipment-back) when the dealer never took it in.
 
 ## Daily alerts
 

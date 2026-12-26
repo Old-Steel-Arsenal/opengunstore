@@ -56,6 +56,7 @@ from ffl_core.customer_profile import (
 	find_customer_by_gb_id,
 	new_retail_customer,
 )
+from ffl_core.utils import acting_as
 from ffl_core.utils import default_company as _default_company
 from ffl_integrations.gunbroker import setup as gb_setup
 from ffl_integrations.notifications import notify_admins, safe_log_error
@@ -101,6 +102,7 @@ def create_sales_invoice_for_gb_order(order) -> dict:
 	if existing and existing.docstatus == 1:
 		si = frappe.get_doc("Sales Invoice", existing.name)
 		_link_invoice(order, si)
+		_send_to_the_dealer(order, si)
 		_accrue_fees(order, si)
 		_ensure_paid(si, order)
 		return {"sales_invoice": si.name, "status": "exists"}
@@ -137,11 +139,32 @@ def create_sales_invoice_for_gb_order(order) -> dict:
 	# validate applies (si.gunbroker_order is always set on this path).
 	refuse_a_negative_liability_on_validate(si)
 	si.flags.ignore_permissions = True
-	si.submit()
+	frappe.db.savepoint("gb_invoice")
+	try:
+		si.submit()
+	except frappe.QueryDeadlockError:
+		raise   # the savepoint is gone with the rest
+	except Exception:
+		# The caller may carry on (raise_invoice): leave a Draft, never an invoice half on the ledger.
+		frappe.db.rollback(save_point="gb_invoice")
+		raise
 	_link_invoice(order, si)
 	_accrue_fees(order, si)
 	_ensure_paid(si, order)
 	return {"sales_invoice": si.name, "status": "created"}
+
+
+def _send_to_the_dealer(order, si) -> None:
+	"""The invoice of a pickup that was undone and shipped instead names no dealer: give it the order's,
+	and the shipment made before Dispose, where the label and the tracking write-back read them."""
+	dealer = (order.atf_ffl_record or "").strip()
+	if order.get("picked_up_at") or not dealer or (si.ffl_destination_ffl or "").strip():
+		return
+	values = {"ffl_destination_ffl": dealer}
+	if (order.get("shipstation_order_id") or "").strip():
+		values.update(shipstation_order_id=order.shipstation_order_id,
+			shipstation_status=order.shipstation_status or "Pending")
+	si.db_set(values)
 
 
 def _refuse_to_rewrite_an_amendment(order, existing) -> None:
@@ -795,6 +818,8 @@ def _accrue_fees(order, si) -> None:
 		je.flags.ignore_permissions = True
 		je.insert()
 		je.submit()
+	except frappe.QueryDeadlockError:
+		raise   # the database dropped the sale too
 	except Exception:  # noqa: BLE001 — the sale is booked; the accrual can be retried
 		safe_log_error(f"GunBroker fee accrual failed for {order.name}",
 			frappe.get_traceback())
@@ -916,6 +941,8 @@ def reverse_fee_accrual_on_cancel(doc, method=None) -> None:
 		return
 	try:
 		_reverse_journal(je)
+	except frappe.QueryDeadlockError:
+		raise   # the database dropped the cancel too
 	except Exception:  # noqa: BLE001 — never block a cancel
 		safe_log_error(
 			f"GunBroker fee accrual not reversed for {order_name}",
@@ -1049,9 +1076,12 @@ def _ensure_paid(si, order) -> None:
 		"GunBroker Order #{0}, received on {1} via {2} ref {3}").format(
 		order.gb_order_id, order.payment_received_on or "?", mode,
 		order.payment_reference_no or "—")
-	name = _book_payment_entry(si, mode, allocated,
-		transaction_number=order.payment_reference_no or None,
-		posting_date=posting_date, remarks=remarks)
+	# ERPNext asks for the right to make a Payment Entry, which a counter clerk does not have; the money was
+	# recorded behind Record Payment's own check.
+	with acting_as("Administrator"):
+		name = _book_payment_entry(si, mode, allocated,
+			transaction_number=order.payment_reference_no or None,
+			posting_date=posting_date, remarks=remarks)
 	frappe.db.set_value(ORDER_DOCTYPE, order.name, "payment_entry", name,
 		update_modified=False)
 	order.payment_entry = name
@@ -1118,6 +1148,8 @@ def _live_entry(name: str | None) -> bool:
 def _ensure_modes(company: str) -> None:
 	try:
 		gb_setup.ensure_modes_of_payment(company)
+	except frappe.QueryDeadlockError:
+		raise   # the database dropped the booking too
 	except Exception:  # noqa: BLE001 — a repair attempt must not break the booking
 		safe_log_error("GunBroker modes of payment could not be refreshed",
 			frappe.get_traceback())
@@ -1231,6 +1263,8 @@ def _book_overpayment(si, order, amount: float, posting_date: str) -> None:
 		pe.flags.ignore_permissions = True
 		pe.insert()
 		pe.submit()
+	except frappe.QueryDeadlockError:
+		raise   # the database dropped the receipt too
 	except Exception:  # noqa: BLE001 — the allocated receipt already posted
 		safe_log_error(f"GunBroker overpayment entry failed for {order.name}",
 			frappe.get_traceback())
