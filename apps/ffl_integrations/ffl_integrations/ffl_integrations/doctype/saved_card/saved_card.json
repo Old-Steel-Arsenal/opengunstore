@@ -79,7 +79,7 @@
    "label": "Usage",
    "options": "UNSCHEDULED\nRECURRING",
    "default": "UNSCHEDULED",
-   "description": "What the customer agreed to: charges when something is due (UNSCHEDULED) or on a fixed schedule (RECURRING).",
+   "description": "What the customer agreed to: UNSCHEDULED is charged when something is due, RECURRING on a fixed schedule.",
    "read_only": 1
   },
   {
@@ -177,7 +177,7 @@
  "in_create": 1,
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-10-27 12:00:00.000000",
+ "modified": "2026-12-26 18:00:00",
  "modified_by": "Administrator",
  "module": "FFL Integrations",
  "name": "Saved Card",

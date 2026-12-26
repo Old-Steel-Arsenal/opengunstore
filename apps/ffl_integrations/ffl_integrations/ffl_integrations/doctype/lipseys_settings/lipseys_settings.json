@@ -54,7 +54,7 @@
    "fieldtype": "Check",
    "label": "Allow live orders",
    "default": "0",
-   "description": "Off: nothing is sent to Lipsey's API; the catalog still syncs through Data Service."
+   "description": "The catalog syncs even when this is off."
   },
   {
    "fieldname": "column_connection",
@@ -64,13 +64,13 @@
    "fieldname": "customer_number",
    "fieldtype": "Data",
    "label": "Customer number",
-   "description": "Optional: the dealer account's customer number; when set, a dealer login that answers for another account is refused."
+   "description": "Optional: refuses a login that belongs to another account."
   },
   {
    "fieldname": "section_dealer",
    "fieldtype": "Section Break",
    "label": "Dealer login",
-   "description": "Store orders are placed with this login and ship to the address on its Lipsey's account."
+   "description": "Store orders ship to the address on this Lipsey's account."
   },
   {
    "fieldname": "dealer_email",
@@ -93,7 +93,7 @@
    "fieldname": "section_dropship",
    "fieldtype": "Section Break",
    "label": "Drop-ship login",
-   "description": "Optional: Lipsey's separate drop-ship account; drop-ship orders stay unavailable until it is filled in."
+   "description": "Lipsey's separate drop-ship account, needed only for drop-ship orders."
   },
   {
    "fieldname": "dropship_email",
@@ -158,7 +158,7 @@
    "fieldname": "section_freight",
    "fieldtype": "Section Break",
    "label": "Freight estimates",
-   "description": "Drop-ship flat rates per order, used to estimate freight; Lipsey's invoiced freight always wins."
+   "description": "Flat rates per order, replaced by the freight Lipsey's invoices."
   },
   {
    "fieldname": "rate_dropship_firearm",
@@ -211,8 +211,7 @@
   },
   {
    "fieldname": "section_error",
-   "fieldtype": "Section Break",
-   "label": "Last error"
+   "fieldtype": "Section Break"
   },
   {
    "fieldname": "last_error",
@@ -223,7 +222,7 @@
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-10-28 12:00:00.000000",
+ "modified": "2026-12-26 18:00:00",
  "modified_by": "Administrator",
  "module": "FFL Integrations",
  "name": "Lipseys Settings",

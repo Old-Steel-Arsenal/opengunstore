@@ -42,12 +42,11 @@
   },
   {
    "fieldname": "section_creds",
-   "fieldtype": "Section Break",
-   "label": "Connection"
+   "fieldtype": "Section Break"
   },
   {
    "default": "1",
-   "description": "Off: A&D records are kept locally only, and firearm sales need FFL Settings → Paper 4473 Mode (reload open tills).",
+   "description": "Off: A&D records stay here, and gun sales need Paper 4473 Mode in FFL Settings. Reload open registers.",
    "fieldname": "enabled",
    "fieldtype": "Check",
    "label": "Enable FastBound"
@@ -69,14 +68,14 @@
    "fieldtype": "Column Break"
   },
   {
-   "description": "Production is https://cloud.fastbound.com (test sites must use the test account's URL, or they write to the real bound book); blank stops the integration.",
+   "description": "https://cloud.fastbound.com. A test site must use its test account's URL, or it writes to the real bound book.",
    "fieldname": "base_url",
    "fieldtype": "Data",
    "label": "Base URL"
   },
   {
    "default": "import@gunshop.local",
-   "description": "Shown in FastBound's audit trail for every change made from POS.",
+   "description": "Shown in FastBound's audit trail.",
    "fieldname": "default_audit_user",
    "fieldtype": "Data",
    "label": "Audit user"
@@ -109,8 +108,7 @@
   },
   {
    "fieldname": "section_status",
-   "fieldtype": "Section Break",
-   "label": "Last import"
+   "fieldtype": "Section Break"
   },
   {
    "fieldname": "last_import_at",
@@ -175,12 +173,11 @@
   },
   {
    "fieldname": "section_advanced",
-   "fieldtype": "Section Break",
-   "label": "Advanced"
+   "fieldtype": "Section Break"
   },
   {
    "default": "1",
-   "description": "Off only when a test account's FFL numbers are unknown to FastBound's lookup.",
+   "description": "Turn off only for a test account whose FFL numbers are made up.",
    "fieldname": "lookup_ffl_on_push",
    "fieldtype": "Check",
    "label": "Look up FFL on push"
@@ -198,7 +195,7 @@
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-11-20 13:00:00.000000",
+ "modified": "2026-12-26 18:00:00",
  "modified_by": "Administrator",
  "module": "FFL Integrations",
  "name": "FastBound Settings",

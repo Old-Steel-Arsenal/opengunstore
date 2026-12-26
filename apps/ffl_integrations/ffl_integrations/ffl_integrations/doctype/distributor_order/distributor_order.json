@@ -147,8 +147,7 @@
   },
   {
    "fieldname": "section_lines",
-   "fieldtype": "Section Break",
-   "label": "Lines"
+   "fieldtype": "Section Break"
   },
   {
    "fieldname": "lines",
@@ -191,7 +190,7 @@
    "label": "Delivery options chosen at the counter",
    "default": "0",
    "read_only": 1,
-   "description": "Ticked: the options below were picked in Create Order and go to the distributor as they are; clear: the distributor's settings decide."
+   "description": "Off: the distributor's settings decide."
   },
   {
    "fieldname": "delivery_signature",
@@ -416,7 +415,7 @@
   }
  ],
  "links": [],
- "modified": "2026-10-30 12:30:00",
+ "modified": "2026-12-26 18:00:00",
  "modified_by": "Administrator",
  "module": "FFL Integrations",
  "name": "Distributor Order",

@@ -96,14 +96,14 @@
    "fieldtype": "Check",
    "label": "Allow live orders",
    "default": "0",
-   "description": "Off: nothing is sent to Sports South's ordering API; the catalog still syncs through Data Service."
+   "description": "The catalog syncs even when this is off."
   },
   {
    "fieldname": "sandbox_mode",
    "fieldtype": "Check",
    "label": "Sandbox mode",
    "default": "0",
-   "description": "On: orders go to Sports South's test environment."
+   "description": "Orders go to Sports South's test system."
   },
   {
    "fieldname": "customer_number",
@@ -154,7 +154,7 @@
    "fieldtype": "Check",
    "label": "Email the transfer FFL automatically",
    "default": "1",
-   "description": "After a firearm order is submitted, email the transfer dealer's FFL copy to Sports South (required within 3 business days)."
+   "description": "Sports South needs the transfer dealer's FFL copy within 3 business days."
   },
   {
    "fieldname": "fulfillment_email",
@@ -177,7 +177,7 @@
    "fieldname": "sales_message",
    "fieldtype": "Data",
    "label": "Sales message on every order",
-   "description": "Optional note to your Sports South sales representative."
+   "description": "Read by your Sports South sales representative."
   },
   {
    "fieldname": "section_ship_codes",
@@ -188,7 +188,7 @@
    "fieldname": "ship_via_ground",
    "fieldtype": "Data",
    "label": "Ground ship code",
-   "description": "ShipVIA for long guns, ammunition and accessories: G = Ground Premium (trackable, claims and intercepts allowed).",
+   "description": "For long guns, ammunition and accessories; G is Ground Premium.",
    "default": "G"
   },
   {
@@ -199,7 +199,7 @@
    "fieldname": "ship_via_2day",
    "fieldtype": "Data",
    "label": "2-Day Air ship code",
-   "description": "ShipVIA for any order with a handgun (handguns ship air only); N = Next-Day Air.",
+   "description": "For any order with a handgun; N is Next-Day Air.",
    "default": "2"
   },
   {
@@ -207,12 +207,12 @@
    "fieldtype": "Check",
    "label": "Accessory / ammunition orders ship Ground Economy",
    "default": "0",
-   "description": "On: non-firearm orders ship Ground Economy ($7.95, empty ShipVIA) by discount carriers with no claims, traces, address changes or intercepts."
+   "description": "$7.95, with no claims, tracing, address changes or intercepts."
   },
   {
    "fieldname": "section_firearm_flags",
    "fieldtype": "Section Break",
-   "label": "Firearm orders \u2014 delivery options"
+   "label": "Delivery options for firearm orders"
   },
   {
    "fieldname": "firearm_signature",
@@ -242,7 +242,7 @@
   {
    "fieldname": "section_other_flags",
    "fieldtype": "Section Break",
-   "label": "Accessory / ammunition orders \u2014 delivery options"
+   "label": "Delivery options for accessory and ammunition orders"
   },
   {
    "fieldname": "other_signature",
@@ -275,8 +275,7 @@
    "fieldname": "price_drift_alert_pct",
    "fieldtype": "Percent",
    "label": "Alert when the filled price exceeds the quote by",
-   "default": "2",
-   "description": "Sports South charges its current price, not the price on the order; an alert is sent when the difference is above this."
+   "default": "2"
   },
   {
    "fieldname": "column_price",
@@ -287,13 +286,13 @@
    "fieldtype": "Int",
    "label": "Flag a hold after (days)",
    "default": "3",
-   "description": "A Distributor Order held this long shows as trouble on the Pending Order queue."
+   "description": "Flagged on the Pending Order page."
   },
   {
    "fieldname": "section_store",
    "fieldtype": "Section Break",
    "label": "Ship-to address override",
-   "description": "Stocking and procure-to-store orders ship here; leave blank to use the company address."
+   "description": "For orders shipped to the store; leave blank to use the company address."
   },
   {
    "fieldname": "store_ship_name",
@@ -348,7 +347,7 @@
   {
    "fieldname": "section_rates",
    "fieldtype": "Section Break",
-   "label": "Flat-rate shipping (estimate; the invoice amount replaces it)"
+   "label": "Flat-rate shipping estimates"
   },
   {
    "fieldname": "rate_handgun_2day",
@@ -460,8 +459,7 @@
    "fieldname": "freight_variance_alert",
    "fieldtype": "Currency",
    "label": "Alert when invoiced freight differs by more than",
-   "default": "5",
-   "description": "Compared with the freight figure booked when the order was placed."
+   "default": "5"
   },
   {
    "fieldname": "tab_status",
@@ -491,8 +489,7 @@
   },
   {
    "fieldname": "section_error",
-   "fieldtype": "Section Break",
-   "label": "Last error"
+   "fieldtype": "Section Break"
   },
   {
    "fieldname": "last_error",
@@ -503,7 +500,7 @@
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-10-30 12:00:00.000000",
+ "modified": "2026-12-26 18:00:00",
  "modified_by": "Administrator",
  "module": "FFL Integrations",
  "name": "Sports South Settings",

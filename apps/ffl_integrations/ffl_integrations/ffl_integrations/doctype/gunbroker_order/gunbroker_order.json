@@ -170,7 +170,7 @@
    "read_only": 1
   },
   {
-   "description": "Empty = GunBroker is still waiting for us to accept the order.",
+   "description": "Blank: GunBroker is still waiting for the store to accept the order.",
    "fieldname": "acknowledged_at",
    "fieldtype": "Datetime",
    "label": "Acknowledged At",
@@ -228,8 +228,7 @@
   },
   {
    "fieldname": "section_lines",
-   "fieldtype": "Section Break",
-   "label": "Lines"
+   "fieldtype": "Section Break"
   },
   {
    "fieldname": "lines",
@@ -239,8 +238,7 @@
   },
   {
    "fieldname": "section_serials",
-   "fieldtype": "Section Break",
-   "label": "Serials"
+   "fieldtype": "Section Break"
   },
   {
    "fieldname": "serials",
@@ -378,7 +376,7 @@
   {
    "fieldname": "cr_premise_street",
    "fieldtype": "Data",
-   "label": "Licensed Premises — Address 1"
+   "label": "Licensed Premises Address"
   },
   {
    "fieldname": "cr_premise_street2",
@@ -461,7 +459,7 @@
   {
    "fieldname": "payment_reference_no",
    "fieldtype": "Data",
-   "label": "Payment Reference / Cheque No",
+   "label": "Payment Reference / Check No",
    "read_only": 1
   },
   {
@@ -577,7 +575,7 @@
    "read_only": 1
   },
   {
-   "description": "GunBroker's 1% buyer fee (GunBroker keeps it).",
+   "description": "GunBroker's 1% buyer fee. GunBroker keeps it.",
    "fieldname": "compliance_fee",
    "fieldtype": "Currency",
    "label": "Marketplace Service Fee",
@@ -685,10 +683,10 @@
    "read_only": 1
   },
   {
-   "description": "Tracking has not reached GunBroker yet; it retries on its own.",
+   "description": "Sent again automatically.",
    "fieldname": "gb_ship_writeback_pending",
    "fieldtype": "Check",
-   "label": "Ship Write-back Pending",
+   "label": "Tracking Not Sent Yet",
    "read_only": 1
   },
   {
@@ -767,7 +765,7 @@
   }
  ],
  "links": [],
- "modified": "2026-11-04 12:00:00.000000",
+ "modified": "2026-12-26 18:00:00",
  "modified_by": "Administrator",
  "module": "FFL Integrations",
  "name": "GunBroker Order",

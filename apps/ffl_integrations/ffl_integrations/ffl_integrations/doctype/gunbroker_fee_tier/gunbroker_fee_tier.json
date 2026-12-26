@@ -13,7 +13,7 @@
   {
    "columns": 4,
    "default": "0",
-   "description": "The tier covers the price up to this amount; 0 means no limit and belongs on the last row only.",
+   "description": "0 means no limit. Use it only on the last row.",
    "fieldname": "upper_bound",
    "fieldtype": "Currency",
    "in_list_view": 1,
@@ -29,7 +29,7 @@
   }
  ],
  "links": [],
- "modified": "2026-08-26 10:00:00",
+ "modified": "2026-12-26 18:00:00",
  "modified_by": "Administrator",
  "module": "FFL Integrations",
  "name": "GunBroker Fee Tier",

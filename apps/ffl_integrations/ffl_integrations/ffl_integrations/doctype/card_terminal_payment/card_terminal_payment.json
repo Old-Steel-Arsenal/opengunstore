@@ -51,7 +51,7 @@
    "in_standard_filter": 1,
    "label": "GunBroker Order",
    "options": "GunBroker Order",
-   "description": "A card charged for a GunBroker order before its invoice exists. The invoice is filled in when the order is disposed and invoiced.",
+   "description": "The Sales Invoice is filled in when the order is invoiced.",
    "read_only": 1
   },
   {
@@ -145,7 +145,7 @@
    "read_only": 1
   },
   {
-   "description": "A manager must check the processor's portal and resolve it; no other card action is allowed on this charge until then.",
+   "description": "A manager checks the processor's portal and resolves it before any other card action.",
    "fieldname": "reversal_lock",
    "fieldtype": "Small Text",
    "label": "Unconfirmed Void / Refund",
@@ -222,7 +222,7 @@
  "index_web_pages_for_search": 0,
  "istable": 0,
  "links": [],
- "modified": "2026-12-26 15:00:00.000000",
+ "modified": "2026-12-26 18:00:00",
  "modified_by": "Administrator",
  "module": "FFL Integrations",
  "name": "Card Terminal Payment",
