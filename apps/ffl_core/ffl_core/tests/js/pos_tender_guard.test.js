@@ -393,6 +393,24 @@ test('applyHeldTenderCheckoutGuard leaves an unpaid order untouched (vanilla def
 	assert.strictEqual(frm.set_default_payment, 1, 'an unpaid order keeps ERPNext default-payment behaviour');
 });
 
+// ERPNext fills the profile's default row with the whole total by itself. That is not a tender: the row has to
+// follow the total when the cart is edited after the first Checkout.
+test('applyHeldTenderCheckoutGuard leaves ERPNext\'s own pre-fill following the total', () => {
+	const prefilled = (amount, extra) => ({ set_default_payment: 1, doc: { grand_total: 100.4, rounded_total: 100,
+		payments: [{ mode_of_payment: 'Credit Card', default: 1, amount }, { mode_of_payment: 'Cash', amount: 0 }], ...extra } });
+	const guarded = (frm) => [applyHeldTenderCheckoutGuard(frm), frm.set_default_payment];
+	assert.deepStrictEqual(guarded(prefilled(100)), [false, 1]);
+	assert.deepStrictEqual(guarded(prefilled(99.6, { write_off_amount: 0.4 })), [false, 1]);
+	// Part of the total typed on the default row, or any money recorded on the order: kept as it is.
+	assert.deepStrictEqual(guarded(prefilled(60)), [true, 0]);
+	assert.deepStrictEqual(guarded(prefilled(100, { ffl_payment_held: 1 })), [true, 0]);
+	assert.deepStrictEqual(guarded(prefilled(100, { ffl_cash_taken_at: '2026-01-02 03:04:05' })), [true, 0]);
+	assert.deepStrictEqual(guarded(prefilled(100, { card_charged_amount: 100 })), [true, 0]);
+	const split = prefilled(60);
+	split.doc.payments[1].amount = 40;
+	assert.deepStrictEqual(guarded(split), [true, 0]);
+});
+
 test('applyHeldTenderCheckoutGuard tolerates a missing frm/doc', () => {
 	assert.strictEqual(applyHeldTenderCheckoutGuard(null), false);
 	assert.strictEqual(applyHeldTenderCheckoutGuard({}), false);

@@ -21,6 +21,7 @@
 		window.ffl.editOrderResumeSteps = api.editOrderResumeSteps;
 		window.ffl.installClassHook = api.installClassHook;
 		window.ffl.applyHeldTenderCheckoutGuard = api.applyHeldTenderCheckoutGuard;
+		window.ffl.hasEnteredTender = api.hasEnteredTender;
 		window.ffl.isFullyTendered = api.isFullyTendered;
 		window.ffl.balanceDue = api.balanceDue;
 		window.ffl.hasHeldPayment = api.hasHeldPayment;
@@ -168,16 +169,24 @@
 		}
 	}
 
-	// Entering the payment screen runs ERPNext set_default_payment
-	// (taxes_and_totals.js:1071), which zeroes every non-default payment row when the
-	// POS Profile's set_grand_total_to_default_mop is on. A held/paid order's preserved
-	// split has no default (Cash) row, so ALL rows get zeroed and paid_amount -> 0.
-	// Disabling frm.set_default_payment for a live-tender order makes that guard skip,
-	// so the recorded split survives to the payment screen (semantically correct: a
-	// held order with an entered split must not auto-fill the default MOP with the
-	// grand total). Returns whether it acted.
+	// Money a person entered or that is recorded on the order: a row other than the profile's default, or the default
+	// row once a stamp says it was taken. Without one, the default row alone is ERPNext's pre-fill of the whole total.
+	function hasEnteredTender(doc) {
+		doc = doc || {};
+		if (isPaidOnlineTicket(doc) || flt(doc.card_charged_amount) > 0 || hasHeldPayment(doc) || doc.ffl_cash_taken_at) return true;
+		return (doc.payments || []).some(function (r) { return r && flt(r.amount) !== 0 && !parseInt(r.default, 10); });
+	}
+
+	// Entering the payment screen runs ERPNext set_default_payment (taxes_and_totals.js), which puts the whole total on
+	// the profile's default row and zeroes the others when set_grand_total_to_default_mop is on. An entered tender, or
+	// part of the total typed on the default row, must survive that, so frm.set_default_payment goes off. ERPNext's own
+	// pre-fill must keep following the total, so it stays on. Returns whether it acted.
 	function applyHeldTenderCheckoutGuard(frm) {
 		if (!frm || !hasLiveTender(frm.doc)) return false;
+		var doc = frm.doc;
+		var onDefault = (doc.payments || []).reduce(function (sum, r) { return sum + flt(r && r.amount); }, 0);
+		var due = (flt(doc.rounded_total) || flt(doc.grand_total)) - flt(doc.write_off_amount);
+		if (!hasEnteredTender(doc) && Math.abs(onDefault - due) <= TOLERANCE) return false;
 		frm.set_default_payment = 0;
 		return true;
 	}
@@ -582,6 +591,7 @@
 		hasHeldPayment: hasHeldPayment,
 		submitButtonState: submitButtonState,
 		hasLiveTender: hasLiveTender,
+		hasEnteredTender: hasEnteredTender,
 		editOrderResumeSteps: editOrderResumeSteps,
 		installClassHook: installClassHook,
 		applyHeldTenderCheckoutGuard: applyHeldTenderCheckoutGuard,

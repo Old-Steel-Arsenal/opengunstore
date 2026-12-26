@@ -6622,19 +6622,19 @@ frappe.provide('frappe.ui.form');
 		}
 		P.prototype.__fflPaymentTenderPatched = true;
 	}
-	// A web pickup ticket's WooCommerce row is not the profile's default mode, so
-	// ERPNext's set_default_payment zeroed it on the cart's first recompute — long
-	// before checkout, and after the onload that re-arms frm.set_default_payment.
-	// Skip it for that ticket only (pos_tender_guard.isPaidOnlineTicket); every
-	// other sale keeps ERPNext's default-MOP pre-fill. Patched on the base class:
-	// the POS Invoice controller inherits the method and does not override it.
+	// ERPNext's set_default_payment runs on every cart recompute, before checkout too, and onload re-arms it on a
+	// reopened draft. Money entered or recorded on a POS Invoice (pos_tender_guard.hasEnteredTender) is never
+	// re-defaulted: a web pickup ticket's WooCommerce row, a part payment, a typed split. Every other sale keeps the
+	// default-MOP pre-fill. Patched on the base class: the POS Invoice controller does not override the method.
 	function applyDefaultPaymentPatch(T) {
 		const proto = T && T.prototype;
 		if (!proto || proto.__fflWebTenderPatched || typeof proto.set_default_payment !== 'function') return;
 		const original = proto.set_default_payment;
 		proto.set_default_payment = function fflSetDefaultPayment() {
-			const paidOnline = window.ffl && ffl.isPaidOnlineTicket;
-			if (paidOnline && this.frm && paidOnline(this.frm.doc)) return;
+			const kernel = window.ffl || {};
+			const doc = this.frm && this.frm.doc;
+			if (doc && kernel.isPaidOnlineTicket && (kernel.isPaidOnlineTicket(doc)
+				|| (doc.doctype === 'POS Invoice' && kernel.hasEnteredTender(doc)))) return;
 			return original.apply(this, arguments);
 		};
 		proto.__fflWebTenderPatched = true;
