@@ -35,6 +35,7 @@ class DistributorOrder(Document):
 		self._enforce_status_machine()
 		self._roll_up_total_cost()
 		self._refresh_shipping_label()
+		self._finish_receiving()
 
 	def _enforce_status_machine(self):
 		before = self.get_doc_before_save()
@@ -62,6 +63,18 @@ class DistributorOrder(Document):
 		match = next((o for o in _shipping_options_for(self) if (o.get("code") or "") == code), None)
 		if match:
 			self.shipping_service_label = match["label"]
+
+	def _finish_receiving(self):
+		# A line is done when all of it was booked or covered from the shelf, or when the
+		# house settled it and nothing it shipped is still on its way.
+		if self.receive_status != "Partial":
+			return
+		from ffl_integrations.distributor.receive_bridge import outstanding_qty
+		from ffl_integrations.distributor.tasks import SETTLED_LINE_STATES
+		if all((line.received_qty or 0) + (line.substituted_qty or 0) >= (line.wish_qty or 0)
+				or (line.line_status in SETTLED_LINE_STATES and not outstanding_qty(line))
+				for line in self.lines):
+			self.receive_status = "Received"
 
 	def _roll_up_total_cost(self):
 		self.total_cost = sum(

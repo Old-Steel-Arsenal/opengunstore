@@ -1238,15 +1238,7 @@ def _bump_received(do, receivable: list) -> None:
 		delta = deltas.get(line.name)
 		if delta:
 			line.received_qty = (line.received_qty or 0) + delta
-	# Received when every line is fully booked, covered from shelf stock
-	# (substituted_qty — that parcel books as plain restock, never against the DO)
-	# OR Killed with nothing shipped still on its way — such a line will never be
-	# booked here, so it must not pin receive_status at Partial forever.
-	fully = all(
-		(line.received_qty or 0) + (line.substituted_qty or 0) >= (line.wish_qty or 0)
-		or (line.line_status == "Killed" and not outstanding_qty(line))
-		for line in do.lines)
-	do.receive_status = "Received" if fully else "Partial"
+	do.receive_status = "Partial"  # the controller makes it Received when nothing is left to book
 	do.save(ignore_permissions=True)
 	safe_commit()
 
