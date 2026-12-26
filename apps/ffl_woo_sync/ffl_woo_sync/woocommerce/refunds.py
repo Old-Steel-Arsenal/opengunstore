@@ -419,6 +419,24 @@ def _in_transit_refund_blocker(order) -> str:
 	return ""
 
 
+def _line_rows(si_items, taken: set, item_code: str, serials: set, qty: float, net: float) -> list[int]:
+	"""Where an order line stands on the invoice: its row, or the two a cent apart it was split into
+	(``revenue.cent_rates``). Empty when it is not there."""
+	from ffl_woo_sync.woocommerce.revenue import cent_rates
+
+	split = cent_rates(net, qty)
+	for size in sorted({1, len(split)}):
+		for first in range(len(si_items) - size + 1):
+			at = list(range(first, first + size))
+			rows = [si_items[i] for i in at]
+			if (taken.isdisjoint(at) and all(r.get("item_code") == item_code for r in rows)
+					and {s for r in rows for s in split_serials(r.get("serial_no"))} == serials
+					and round(abs(sum(flt(r.get("rate")) * flt(r.get("qty")) for r in rows) - net), 2) <= _CENT
+					and (size == 1 or [flt(r.get("qty")) for r in rows] == [units for units, _rate in split])):
+				return at
+	return []
+
+
 def _line_plan(si_items, order_doc) -> tuple[list, float, float, list[str]]:
 	"""(rows to take off the invoice, value of every line refunded in full, the part
 	of that value already off this invoice, reasons to hold) for the order lines
@@ -462,15 +480,12 @@ def _line_plan(si_items, order_doc) -> tuple[list, float, float, list[str]]:
 				"a return, book a credit note")
 			continue
 		value += line_net
-		row = next((r for i, r in enumerate(si_items) if i not in taken
-			and r.get("item_code") == line.item_code
-			and set(split_serials(r.get("serial_no"))) == expected
-			and abs(flt(r.get("rate")) * flt(r.get("qty")) - line_net) <= _CENT), None)
-		if row is None:
+		at = _line_rows(si_items, taken, line.item_code, expected, line_qty, line_net)
+		if not at:
 			absent += line_net
 			continue
-		taken.add(next(i for i, r in enumerate(si_items) if r is row))
-		remove.append(row)
+		taken.update(at)
+		remove += [si_items[i] for i in at]
 	if remove and len(remove) >= len(si_items):
 		return [], 0.0, 0.0, held + ["the refund would leave no goods on the invoice"]
 	return remove, round(value, 2), round(absent, 2), held

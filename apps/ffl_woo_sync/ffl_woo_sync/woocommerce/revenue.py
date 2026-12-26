@@ -283,8 +283,35 @@ def local_stock_lines(order) -> list:
 	return out
 
 
+def cent_rates(total: float, qty: float) -> list[tuple]:
+	"""[(units, rate)] that multiply back to a line's *total* to the cent. ERPNext rounds a rate to
+	cents, so a total that does not divide evenly needs two rates, a cent apart."""
+	rate = flt(total) / qty
+	if abs(round(rate, 2) * qty - flt(total)) < 0.005:
+		return [(qty, rate)]
+	cents, over = divmod(round(flt(total) * 100), int(qty))
+	rates = [(int(qty) - over, cents / 100), (over, (cents + 1) / 100)]
+	return rates if over else rates[:1]
+
+
+def _priced_rows(row: dict, total: float, qty: float, serials: list[str]) -> list[dict]:
+	"""*row* once per rate of :func:`cent_rates`, each with its own guns."""
+	rows, rates = [], cent_rates(total, qty)
+	for units, rate in rates:
+		priced = {**row, "qty": units, "rate": rate}
+		if not rate:
+			priced["price_list_rate"] = 0  # left blank, ERPNext would charge the list price
+		mine = serials if len(rows) == len(rates) - 1 else serials[:units]
+		serials = serials[len(mine):]
+		if mine:
+			priced["serial_no"] = "\n".join(mine)
+		rows.append(priced)
+	return rows
+
+
 def build_invoice_items(order) -> list[dict]:
-	"""SI item rows mirroring the Woo lines: rate = post-discount line_total/qty,
+	"""SI item rows mirroring the Woo lines: rate = post-discount line_total/qty
+	(two rows when that is not whole cents, :func:`cent_rates`),
 	real serials joined on firearm lines (the serial gate wants them; the
 	accessory lines just carry price).
 
@@ -306,11 +333,7 @@ def build_invoice_items(order) -> list[dict]:
 	items: list[dict] = []
 	for line in (order.lines or []):
 		qty = flt(line.qty) or 1
-		row = {
-			"item_code": line.item_code,
-			"qty": qty,
-			"rate": flt(line.line_total) / qty,
-		}
+		row = {"item_code": line.item_code}
 		# The lane and source recorded on the line at checkout win; a line taken
 		# before they were recorded falls back to its serial rows, then (an
 		# accessory) to resolving it the way the webhook would have.
@@ -324,16 +347,14 @@ def build_invoice_items(order) -> list[dict]:
 				or _dropship_distributor(line.item_code))
 			if distributor:
 				row["dropship_distributor"] = distributor
-			items.append(row)
+			items += _priced_rows(row, line.line_total, qty, [])
 			continue
-		serials = by_line.get(str(line.woo_line_id))
-		if serials:
-			row["serial_no"] = "\n".join(serials)
-		elif line.get("storage_location"):
+		serials = by_line.get(str(line.woo_line_id)) or []
+		if not serials and line.get("storage_location"):
 			# Where staff took these loose units from when the order shipped: rides the
 			# invoice row, then the Delivery Note, which takes it out of that location.
 			row["ffl_storage_location"] = line.storage_location
-		items.append(row)
+		items += _priced_rows(row, line.line_total, qty, serials)
 	return items
 
 

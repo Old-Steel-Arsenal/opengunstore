@@ -15,6 +15,8 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import flt, get_datetime, now_datetime
 from ffl_core.tests.narrow_stubs import answer_only, doctype_is
+from ffl_core.tests.test_preorder_handover import SHELF, _units_in
+from ffl_woo_sync.tests.test_web_fulfillment import _ShelfOrder
 
 
 def _line(item_code="GLOCK-19", qty=1, line_total=639.0, woo_line_id="7",
@@ -1100,3 +1102,81 @@ class TestTransferredAtStamp(FrappeTestCase):
 		order.order_status = "Pending Fulfillment"
 		order.save(ignore_permissions=True)
 		self.assertFalse(order.transferred_at)
+
+
+class LineTotalThatDoesNotDivide(_ShelfOrder):
+	"""A coupon leaves a line total no single rate in cents can carry. The invoice still comes to what
+	WooCommerce charged, to the cent, so the sale is booked."""
+
+	def _book(self, body: dict) -> tuple[dict, object]:
+		from ffl_woo_sync.woocommerce import revenue
+
+		order = self._send({**body, "status": "completed"})
+		self.assertEqual(self._row(order).order_status, "Transferred")
+		with patch("frappe.enqueue"):
+			out = revenue.create_sales_invoice_for_web_order(order)
+		return out, frappe.get_doc("Sales Invoice", out["sales_invoice"])
+
+	def _shelf(self) -> float:
+		return flt(frappe.db.get_value("Bin", {"item_code": self.acc, "warehouse": SHELF}, "actual_qty"))
+
+	def test_twenty_boxes_with_a_coupon_are_booked(self):
+		"""20 x 11.99 less 15% is 203.83: 10.19 each comes to 203.80, so three units carry one more cent."""
+		with patch("frappe.enqueue"):
+			_units_in(self.acc, 30)
+		before = self._shelf()
+		out, si = self._book(self._body([(self.acc, 20, 203.83, 16.82)], total_tax=16.82))
+		self.assertEqual((out["status"], si.docstatus), ("created", 1))
+		self.assertEqual([(r.qty, r.rate) for r in si.items], [(17, 10.19), (3, 10.20)])
+		self.assertEqual((si.net_total, si.grand_total, si.outstanding_amount), (203.83, 220.65, 0))
+		self.assertEqual(before - self._shelf(), 20)
+
+	def test_a_rate_under_a_cent_is_not_filled_in_from_the_price_list(self):
+		"""1000 units for 6.00: 600 at a cent, 400 at nothing. ERPNext fills a zero rate from the price list."""
+		if not frappe.db.exists("Item Price", {"item_code": self.acc, "price_list": "Standard Selling"}):
+			frappe.get_doc({"doctype": "Item Price", "item_code": self.acc, "price_list": "Standard Selling",
+				"price_list_rate": 9}).insert(ignore_permissions=True)
+		with patch("frappe.enqueue"):
+			_units_in(self.acc, 1000)
+		out, si = self._book(self._body([(self.acc, 1000, 6.00, 0)]))
+		self.assertEqual([(r.qty, r.rate) for r in si.items], [(400, 0), (600, 0.01)])
+		self.assertEqual((out["status"], si.grand_total), ("created", 6.0))
+		si.reload()
+		si.save(ignore_permissions=True)
+		self.assertEqual([r.rate for r in si.items], [0, 0.01])
+
+	def test_each_gun_of_a_split_line_stays_on_one_row(self):
+		from ffl_woo_sync.woocommerce import revenue
+
+		guns = self._guns(3)
+		order = self._send(self._typed(self._body([(self.web_gun, 3, 1000, 0)]), guns))
+		self.assertEqual([(r["qty"], r["rate"], r["serial_no"]) for r in revenue.build_invoice_items(self._row(order))],
+			[(2, 333.33, "\n".join(guns[:2])), (1, 333.34, guns[2])])
+
+	def test_a_pickup_ticket_carries_the_split_line(self):
+		from ffl_woo_sync.woocommerce import pickup
+
+		(gun,) = self._guns(1)
+		with patch("frappe.enqueue"):
+			_units_in(self.acc, 30)
+		order = self._send(self._typed(self._body([(self.web_gun, 1, 500, 0), (self.acc, 20, 203.83, 0)]), [gun]))
+		with patch.object(pickup, "is_own_license", return_value=True), patch("frappe.enqueue"):
+			ticket = frappe.get_doc("POS Invoice", pickup._pickup(self._row(order))["pos_invoice"])
+		self.assertEqual((ticket.grand_total, ticket.payments[0].amount), (703.83, 703.83))
+
+	def test_a_refund_of_the_split_line_takes_both_rows_off(self):
+		from ffl_woo_sync.woocommerce import refunds
+
+		with patch("frappe.enqueue"):
+			_units_in(self.acc, 30)
+		body = self._body([(self.acc, 20, 203.83, 0), (self.acc, 1, 60, 0)])
+		_out, si = self._book(body)
+		self.client.list_order_refunds.return_value = [{"id": 31, "line_items": [{"quantity": -20,
+			"total": "-203.83", "total_tax": "0", "meta_data": [{"key": "_refunded_item_id", "value": "100"}]}]}]
+		order = self._send({**body, "status": "completed", "refunds": [{"id": 31, "total": "-203.83"}]})
+		with patch("frappe.enqueue"), patch.object(frappe, "in_test", False):
+			result = refunds._reconcile(order)
+		self.assertEqual(result["status"], "adjusted", result)
+		amended = frappe.get_doc("Sales Invoice", result["sales_invoice"])
+		self.assertEqual(([(r.qty, r.rate) for r in amended.items], amended.discount_amount, amended.grand_total),
+			([(1, 60)], 0, 60))
