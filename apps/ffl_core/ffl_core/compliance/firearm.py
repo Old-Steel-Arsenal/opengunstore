@@ -8,6 +8,7 @@ import frappe
 from frappe import _
 from frappe.utils import flt
 
+from ffl_core.acquisition import _existing as open_acquisition
 from ffl_core.firearm import (
 	ALL_FIREARM_GROUPS as FIREARM_ITEM_GROUPS,  # noqa: F401  re-exported for legacy callers
 	is_firearm_item,
@@ -184,6 +185,33 @@ def require_one_firearm_per_line(doc, method: str | None = None) -> None:
 					"one gun per line.").format(row.idx, row.item_code, n),
 				title=_("One Firearm Per Line"),
 			)
+
+
+def gun_owner(item_code: str, serial: str) -> str | None:
+	"""The customer a gun in the store was received for (a transfer in), else None."""
+	acquisition = open_acquisition(item_code, serial)
+	return acquisition and frappe.db.get_value("FFL Acquisition", acquisition, "transfer_for_customer") or None
+
+
+def refuse_another_customers_gun(doc, method: str | None = None) -> None:
+	"""validate (POS Invoice): on a transfer ticket, a gun received for one customer goes home with
+	another only when a manager saves it so. Only what this save changes is asked: a clerk may
+	finish a ticket a manager started."""
+	from ffl_core.customer_flags import is_manager
+
+	if doc.get("is_return") or not doc.get("is_ffl_transfer") or is_manager():
+		return
+	before = None if doc.is_new() else doc.get_doc_before_save()
+	settled = regulated_firearm_serials(before.items) \
+		if before and before.is_ffl_transfer and before.customer == doc.customer else ()
+	for row in doc.items:
+		for serial in regulated_firearm_serials([row]):
+			owner = None if serial in settled else gun_owner(row.item_code, serial)
+			if owner and owner != doc.customer:
+				frappe.throw(
+					_("{0} was received for {1}. Pick {1} as the customer, or ask a manager.").format(
+						serial, frappe.db.get_value("Customer", owner, "customer_name") or owner),
+					title=_("Another customer's gun"))
 
 
 def drop_sales_invoice_fields(doc, method: str | None = None) -> None:

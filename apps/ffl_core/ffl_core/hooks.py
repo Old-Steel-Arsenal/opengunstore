@@ -757,6 +757,8 @@ doc_events = {
 			# A gun held for a CRM deal goes to that deal's customer only (crm/holds.py; returns,
 			# merges and web / GunBroker mirrors pass). A manager's override ends the hold first.
 			"ffl_core.crm.holds.refuse_deal_held_serials",
+			# A customer's gun leaves on somebody else's transfer ticket only with a manager.
+			"ffl_core.compliance.firearm.refuse_another_customers_gun",
 			# A gun put by for a pre-order goes out on that pre-order's pickup ticket only, and a pre-order
 			# is billed only there (preorder.py).
 			"ffl_core.preorder.refuse_held_serials",
