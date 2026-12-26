@@ -1389,10 +1389,16 @@ class ReceiveGoodsApp {
 		return trio;
 	}
 
+	// The staged row of this order line that a scan confirms next.
+	_stagedLine(lineName) {
+		return this.lines.find((l) => l.staged && !l.ticked && l.do_line === lineName);
+	}
+
 	// `cand` = the open-order candidate this unit is held for (match_incoming
 	// shape), or null for plain stock.
 	_showPending(item, cand = null) {
 		if (this._cardInUse()) return;
+		const staged = cand && this._stagedLine(cand.line_name);
 		this._cardTouched = false;
 		this._freshenDate();
 		this.pending = {
@@ -1400,7 +1406,7 @@ class ReceiveGoodsApp {
 			item_name: item.item_name,
 			is_firearm: item.is_firearm,
 			has_serial_no: item.has_serial_no,
-			qty: item.has_serial_no ? 1 : 1,
+			qty: staged ? staged.qty : 1,   // adding the card replaces the row's quantity
 			rate: rgOpeningCost(item, cand, this.fields.acquisition_type.get_value()),
 			bucket: cand ? rgCandBucket(cand) : 'stock',
 			do_line: cand ? cand.line_name : null,
@@ -1748,7 +1754,7 @@ class ReceiveGoodsApp {
 		if (!confirmed || this.pending !== p) return;
 		// A row staged from the Incoming panel for this order line is what the
 		// scan confirms — tick it with what the receiver saw, don't add a twin.
-		const staged = this.lines.find((l) => l.staged && !l.ticked && l.do_line === p.do_line);
+		const staged = this._stagedLine(p.do_line);
 		if (staged) {
 			Object.assign(staged, {
 				qty: p.qty, rate: p.rate, serials: p.serials.slice(), confirmed_serials: confirmed, ticked: true,

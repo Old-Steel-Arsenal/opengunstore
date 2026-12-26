@@ -366,3 +366,26 @@ test('the date box itself moves on when the page is shown again with goods still
 	await tick();
 	assert.strictEqual(p.app.fields.posting_date.get_value(), '2026-01-03');
 });
+
+// Receive whole order: an accessory is one staged row with every unit due, a gun one row per unit.
+const parcel = (...lines) => ({ do_name: 'DO-1', distributor: 'RSR', lines: lines.map((l, i) => ({ line_name: `L${i}`, unit_cost: 2, serials: [], ...l })) });
+const pmags = { item_code: 'PMAG', item_name: 'PMAG', is_firearm: 0, has_serial_no: 0, outstanding: 10 };
+const glocks = { item_code: 'GUN1', item_name: 'GUN1', is_firearm: 1, has_serial_no: 1, outstanding: 2, serials: ['S1', 'S2'] };
+const heldFor = (p, i) => p.app.lines[i].do_meta;
+
+test('the card of a staged accessory opens with the units on its line', async () => {
+	const p = await open();
+	const order = parcel(pmags);
+	p.app._loadOrderLines(order, order.lines);
+	p.app._showPending(ammo('PMAG'), heldFor(p, 0));
+	await tick();
+	assert.strictEqual(p.app.pending.qtyCtrl.get_value(), 10);
+	await p.app._addPending();
+	assert.deepStrictEqual(p.app.lines.map((l) => [l.item_code, l.qty, l.ticked]), [['PMAG', 10, true]]);
+
+	p.app._showPending(ammo('PMAG'), heldFor(p, 0));
+	assert.strictEqual(p.app.pending.qty, 1, 'nothing left on the line to check: one more unit');
+	p.app._cancelPending();
+	p.app._showPending(ammo('AMMO'));
+	assert.strictEqual(p.app.pending.qty, 1);
+});

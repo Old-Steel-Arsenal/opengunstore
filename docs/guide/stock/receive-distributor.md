@@ -42,7 +42,7 @@ Pick one of these ways. They all end on the same table.
 
 1. In **Incoming shipments**, click **Receive this parcel** or **Receive whole order**.
 2. Accessories are staged at the quantity due. Guns are staged one row per unit, with the distributor's serial filled in where it reported one.
-3. Scan each item, check its card and click **Add to Receipt**. The card opens at a **Qty** of 1 and replaces the staged count, so for several of one accessory type how many came. The row reads **Not checked yet** until you do. **Submit & Receive** does not wait for this, so look down the list first.
+3. Scan each item, check its card and click **Add to Receipt**. The card opens with the row's **Qty**. For several of one accessory, count them and correct it if fewer came. The row reads **Not checked yet** until you do. **Submit & Receive** does not wait for this, so look down the list first.
 
 ### A parcel ordered outside the POS
 
