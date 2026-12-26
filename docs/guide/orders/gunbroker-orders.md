@@ -43,10 +43,10 @@ An ammunition or accessory order has no serials, and Dispose takes the goods out
 
 ## A gun sold on GunBroker is scanned at the counter
 
-When somebody scans a gun at the counter, the POS asks GunBroker once whether it already has a buyer.
+Before a counter sale of a gun listed on GunBroker goes through, the POS asks GunBroker whether it already has a buyer. Create Order also asks when you scan the gun, and warns you.
 
 - **GunBroker says it is sold.** The counter cannot sell it. The GunBroker buyer paid first. Explain that the gun sold online and offer something else.
-- **GunBroker does not answer in time.** The counter sells as normal. If a real double sale results, treat it as a refund case with your accountant.
+- **GunBroker does not answer in time.** The sale goes through with a warning. Check GunBroker before you hand the gun over. If a real double sale results, treat it as a refund case with your accountant.
 
 Between two fifteen-minute reads, a gun can be sold on GunBroker and still look available on the shelf. That gap is what this counter check covers.
 

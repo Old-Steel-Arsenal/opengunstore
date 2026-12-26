@@ -36,7 +36,7 @@ What happens at Dispose:
 
 - Each gun is in the [bound book](../compliance/bound-book.md) as a transfer and goes to [FastBound](../admin/fastbound.md), and the goods leave stock.
 - The sale is recorded with the WooCommerce amounts.
-- The listing comes off the store the order came from.
+- A gun with its own listing keeps its page on the store, marked sold. A listing for several guns stays up with what is left.
 
 ### The serial is refused
 

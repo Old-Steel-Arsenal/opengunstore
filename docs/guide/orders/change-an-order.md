@@ -8,7 +8,7 @@ An order built on **Create Order** can be edited until something is booked again
 
 - **Edit** is offered on counter orders only, while nothing has been booked: no disposition and no ShipStation push.
 - Editing cancels the original invoice and creates a replacement. The cancelled one is kept.
-- Editing is refused once the order has a gun disposed, is in ShipStation or marked shipped, has been delivered, handed its gun over on a completed pickup ticket, or has a card refund of type **Return / price lowered**. Use **Cancel Order** instead.
+- Editing is refused once the order has a gun disposed, is in ShipStation or marked shipped, has been delivered, handed its gun over on a completed pickup ticket, or has a card refund of type **Return / price lowered**. Use **Cancel Order** instead, except after a hand-over: that order cannot be cancelled either.
 
 ## Edit an order
 

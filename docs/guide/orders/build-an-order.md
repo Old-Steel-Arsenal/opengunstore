@@ -102,7 +102,7 @@ An order with a distributor line always waits on [Pending Orders](pending-orders
 |---|---|
 | **Payment Method** | Cash, Credit Card, Zelle, ACH, or Check/Money Order |
 | **Amount** | The full total. Type less for a deposit |
-| **Zelle Transaction Number**, **ACH Transaction Number**, **Check / money order number**, **Card Approval Code** | Required for that method |
+| **Zelle Transaction Number**, **ACH Transaction Number**, **Check / money order number**, **Card Approval Code** | Required when the box shows |
 | **Send payment link** | Emails the customer a page to pay by card. Needs a **Receipt Email** |
 
 Less than the total is a deposit, and the balance due shows below. **Pay later** takes nothing now; collect it from Pending Orders.
@@ -134,7 +134,7 @@ A card already run on the Virtual Terminal: untick **Charge via Terminal** and t
 
 - The receipt is emailed to **Receipt Email** once the order is paid in full.
 - The **Order Created** dialog links the **Sales Order** and **Sales Invoice** and says what was paid, what is still due, and where the order waits. **Print Invoice** prints it.
-- With ShipStation, the shipment is sent there so you can buy the label. A missing agreement signature emails the signing link; the gun then waits on Pending Orders until it is signed (use **Resend link** there if the email failed).
+- With ShipStation, **Dispose & ship now** also sends the shipment there so you can buy the label. A missing agreement signature emails the signing link; the gun then waits on Pending Orders until it is signed (use **Resend link** there if the email failed).
 
 ## Save Draft and Drafts
 

@@ -66,7 +66,7 @@ When an agreement on the order is unsigned, Dispose opens with a red warning. Bo
 2. Check the serials and tick the box as usual.
 3. Click **Dispose without signature**.
 
-Once the customer signs, Dispose works as usual and the signed copy is attached.
+Once the customer signs, Dispose works as usual.
 
 ## Ship with ShipStation
 
@@ -111,7 +111,9 @@ For an order with a distributor order not placed yet, or one the distributor did
 2. Read the confirmation. It names each distributor order, and what the customer still owes at pickup.
 3. Confirm.
 
-An order can be placed on a deposit or before anything is paid; the gun is not handed over until the order is settled. A placed order cannot be cancelled from here. What could not be sent is listed under **Some distributor orders were not placed** with its reason. When it says the distributor may already have the order, call them first.
+A distributor order to the store can be placed on a deposit or before anything is paid; the gun is not handed over until the order is settled. A placed order cannot be cancelled from here.
+
+What could not be sent is listed under **Some distributor orders were not placed** with its reason. When it says the distributor may already have the order, call them first.
 
 ## Serve a line from the shelf
 

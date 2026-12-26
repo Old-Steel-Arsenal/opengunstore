@@ -24,7 +24,9 @@ The buyer fills in their Form 4473 at the receiving dealer, not at your counter.
 9. Under **Fulfillment**, leave **Dispose later**, or pick **Dispose & ship now** if the gun is going in the box today.
 10. Click **Create Order**.
 
-**Destination FFL** appears only once the order has a firearm, and not on a pickup order. The order cannot be created without one. A license that is expired, not on file, or missing a street or a valid state is refused, because the state decides sales tax. The store's own license is refused too: there is nothing to ship.
+**Destination FFL** appears only once the order has a firearm, and not on a pickup order. An order with a gun cannot be created without one, unless the gun is an antique.
+
+A license that is expired, not on file, or missing a street or a valid state is refused, because the state decides sales tax. The store's own license is refused too: there is nothing to ship.
 
 ## A dealer buying on its own license
 
@@ -76,7 +78,7 @@ If you picked **Dispose later**, the order waits on [Pending Orders](pending-ord
 
 - The disposition is booked to the receiving license and sent to [FastBound](../admin/fastbound.md).
 - The gun leaves stock.
-- With ShipStation, the shipment appears there so you can buy the label.
+- With ShipStation, **Dispose & ship now** sends the shipment there so you can buy the label. From Pending Orders, click **Ship** to send it.
 
 ## Troubleshooting
 

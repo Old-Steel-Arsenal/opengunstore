@@ -22,7 +22,8 @@ No license is involved, so there is no destination FFL. What matters is the ship
 8. Type the carrier charge in **Shipping**.
 9. Check the sales tax and the **Total**.
 10. Take the payment under **Payment**.
-11. Click **Create Order**.
+11. Under **Fulfillment**, leave **Dispose later**. **Dispose & ship now** keeps an order without a gun off Pending Orders.
+12. Click **Create Order**.
 
 The order waits on [Pending Orders](pending-orders.md) until you ship it. See [Ship or hand over an order](ship-or-hand-over.md). A line you took from a shelf location leaves that location when the order ships.
 
@@ -73,7 +74,7 @@ This is not the **Tax Exempt** box for resale buyers (see [Ship a firearm to ano
 
 - The receipt is emailed to **Receipt Email** once the order is paid in full.
 - The order appears on [Pending Orders](pending-orders.md), ready to ship.
-- With ShipStation, the shipment is sent there so you can buy the label.
+- With ShipStation, click **Ship** on Pending Orders to send the shipment there, then buy the label.
 
 ## Troubleshooting
 

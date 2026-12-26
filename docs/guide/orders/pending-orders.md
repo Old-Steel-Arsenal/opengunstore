@@ -20,7 +20,7 @@ Open it from **Orders** under **Sales** in the sidebar. The page is titled **Pen
 
 | Row | Comes from | How to tell |
 |---|---|---|
-| Counter order | [Create Order](build-an-order.md) | Starts with the invoice number |
+| Counter order | [Create Order](build-an-order.md) | The invoice number |
 | Web order | A paid WooCommerce order | "Web order #…" |
 | GunBroker order | A sale won on GunBroker | "GunBroker #…" |
 | Pre-order | A **Pre-order** line on Create Order | The order number, then "Pre-order" |
@@ -32,7 +32,7 @@ What a card can do depends on which kind it is. See [Web orders](web-orders.md) 
 1. Pick a filter above the list: **All** (the default), **Counter**, **Web** or **GunBroker**.
 2. Type in the search box ("Customer, order, serial…"). It matches the customer, the order number, the serials and the distributor's reference.
 
-Each card shows the order date and how many days it has waited. Past the limit in **Pending Order overdue after (days)** on [FFL Settings](../admin/ffl-settings.md) (7 unless changed) the count turns red. Every morning managers get an email listing the counter orders that are blocked or overdue, and nothing is sent when nothing is stuck.
+Each card shows the order date and how many days it has waited. At the limit in **Pending Order overdue after (days)** on [FFL Settings](../admin/ffl-settings.md) (7 unless changed) the count turns red, except on a pre-order. Once a day an email to the **Alert Recipients** there lists the counter orders that are blocked or overdue.
 
 ## The sections
 
@@ -45,7 +45,7 @@ Rows are grouped by the next thing somebody has to do, oldest first. The number 
 | **Awaiting arrival** | Goods on their way, or a web order still waiting for its serial. |
 | **Ready to ship** | Everything is in hand and paid where it must be. |
 | **Ready for pickup** | The customer collects here, and the goods are in hand. |
-| **Shipped, not disposed** | The parcel left and a gun still has to be booked out of the bound book. |
+| **Shipped, not disposed** | Sent to ShipStation or marked shipped, and a gun still has to be booked out of the bound book. |
 
 Why a row is in **Needs attention**:
 
