@@ -210,6 +210,10 @@ class Base(_Automations):
 		row = next(row for row in automations.summary() if row["key"] == reviews.KEY)
 		self.assertEqual((row["mode"], row["template"]), (automations.LIVE, "review-invite"))
 
+	def test_the_events_of_one_email_are_read_by_an_index(self):
+		"""The settings page counts each email's events, in a log a year of campaigns fills with millions of rows."""
+		self.assertTrue(frappe.db.get_column_index(f"tab{EVENT}", "mail"))
+
 	def test_seeding_never_overwrites_the_stores_template(self):
 		frappe.db.set_value("Marketing Template", "review-invite", "subject", "Our own words")
 		automations.seed_templates()
