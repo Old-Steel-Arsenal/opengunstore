@@ -12,6 +12,7 @@ from __future__ import annotations
 import unittest
 from unittest.mock import MagicMock, patch
 
+import frappe
 from frappe.tests.utils import FrappeTestCase
 
 from ffl_integrations.fastbound import tasks
@@ -20,6 +21,7 @@ from ffl_integrations.fastbound.client import (
 	FastBoundConfig,
 	FastBoundError,
 )
+from ffl_integrations.tests.fastbound_stub import FastBoundStub
 
 
 def _client() -> FastBoundClient:
@@ -156,6 +158,87 @@ class PushRacesCancel(FrappeTestCase):
 
 	def test_still_submitted_records_the_id_only(self):
 		self._push(1).assert_not_called()
+
+
+class DeleteDuringAnOutage(FrappeTestCase):
+	"""FastBound down, timing out or rate limiting while a transfer is cancelled: the
+	DELETE must leave its marker, or the daily retry and the stuck digest never see it.
+	Real records and the real client against a FastBound stub on 127.0.0.1."""
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		from ffl_core.setup import test_bootstrap
+		test_bootstrap.run()
+		cls.company = frappe.db.get_value("Company", {"company_name": "FFL Test"}, "name")
+
+	def _cancelled_transfer(self, serial: str, fb_id: str = "fb-disp", item_id: str = "", **values) -> str:
+		"""A dealer transfer FastBound has, cancelled in the POS."""
+		code = "FB-OUTAGE-ITEM"
+		if not frappe.db.exists("Item", code):
+			frappe.get_doc({"doctype": "Item", "item_code": code, "item_name": code, "item_group": "Rifle",
+				"stock_uom": "Nos", "is_stock_item": 1, "has_serial_no": 1, "is_firearm": 1}).insert(
+				ignore_permissions=True)
+		frappe.get_doc({"doctype": "Serial No", "serial_no": serial, "item_code": code,
+			"fastbound_item_id": item_id}).insert(ignore_permissions=True)
+		dest = "1-12-345-67-8K-99999"
+		if not frappe.db.exists("ATF FFL Record", dest):
+			frappe.get_doc({"doctype": "ATF FFL Record", "ffl_number": dest, "loaded_from": "test"}).insert(
+				ignore_permissions=True)
+		disp = frappe.get_doc({"doctype": "FFL Disposition", "disposition_date": frappe.utils.now_datetime(),
+			"disposition_type": "Dealer Transfer", "destination_ffl": dest, "company": self.company,
+			"item": code, "serial": serial}).insert(ignore_permissions=True)
+		disp.submit()
+		frappe.db.set_value("FFL Disposition", disp.name, "fastbound_id", fb_id, update_modified=False)
+		disp.reload()
+		disp.cancel()
+		if values:
+			frappe.db.set_value("FFL Disposition", disp.name, values, update_modified=False)
+		return disp.name
+
+	def _error(self, name: str) -> str:
+		return frappe.db.get_value("FFL Disposition", name, "fastbound_sync_error") or ""
+
+	def _retried(self) -> list[str]:
+		with patch("frappe.enqueue") as enqueue:
+			tasks.reconcile_failed_deletes()
+		return [c.kwargs.get("disposition_name") for c in enqueue.call_args_list]
+
+	def test_a_delete_that_meets_an_outage_is_marked_and_retried_daily(self):
+		with FastBoundStub() as fb:
+			fb.fail["DELETE"] = 503
+			answering = self._cancelled_transfer("FB-OUT-1")
+			tasks.delete_disposition_from_fastbound(answering, "fb-disp", _commit=False)
+			fb.stop()
+			unreachable = self._cancelled_transfer("FB-OUT-2")
+			tasks.delete_disposition_from_fastbound(unreachable, "fb-disp", _commit=False)
+		retried = self._retried()
+		for name in (answering, unreachable):
+			self.assertTrue(self._error(name).startswith("DELETE failed:"), self._error(name))
+			self.assertIn(name, retried)
+
+	def test_a_delete_whose_job_died_without_a_word_is_picked_up(self):
+		"""Rows an outage already lost: cancelled, still linked, no error stored."""
+		two_hours_ago = frappe.utils.add_to_date(frappe.utils.now_datetime(), hours=-2)
+		lost = self._cancelled_transfer("FB-OUT-3", modified=two_hours_ago)
+		just_cancelled = self._cancelled_transfer("FB-OUT-4")
+		# A Retail Sale's fastbound_id is the buyer's 4473: never ours to delete.
+		retail = self._cancelled_transfer("FB-OUT-5", modified=two_hours_ago, disposition_type="Retail Sale")
+		retried = self._retried()
+		self.assertIn(lost, retried)
+		self.assertNotIn(just_cancelled, retried)
+		self.assertNotIn(retail, retried)
+
+	def test_the_retry_reverses_the_bound_book_once_fastbound_answers(self):
+		with FastBoundStub() as fb:
+			item = fb.add_item(serial="FB-OUT-6", status={"id": 3, "name": "Disposed"}, dispositionId="fb-disp")
+			fb.dispositions.add("fb-disp")
+			name = self._cancelled_transfer("FB-OUT-6", item_id=item["id"])
+			tasks.delete_disposition_from_fastbound(name, "fb-disp", _commit=False)
+			self.assertEqual(item["status"]["name"], "Available")
+		self.assertFalse(frappe.db.get_value("FFL Disposition", name, "fastbound_id"))
+		self.assertEqual(self._error(name), "")
+
 
 class UndisposeItemClient(FrappeTestCase):
 	def test_puts_undispose_with_note(self):

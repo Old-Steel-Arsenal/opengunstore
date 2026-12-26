@@ -5,7 +5,7 @@ import time
 
 import frappe
 from frappe import _
-from frappe.utils import now_datetime
+from frappe.utils import add_to_date, now_datetime
 
 from ffl_core import serials as _serials
 from ffl_core.firearm import NOT_IN_BOOK_PREFIX  # reconcile imports it from here
@@ -194,14 +194,14 @@ def _delete_amended_predecessor(doc, *, _commit: bool) -> None:
 
 
 def _post_acquisition_with_retry(client, doc, *, _retries: int = 3):
-	"""post_acquisition with bounded backoff, retrying only TRANSIENT failures
-	(network / 5xx). A 4xx rejection (e.g. a bad contact) fails fast — retrying a
-	deterministic error would just keep the operator waiting."""
+	"""post_acquisition with bounded backoff, retrying only a 5xx answer. A 4xx
+	rejection (e.g. a bad contact) fails fast, and so does no answer at all: the
+	session's adapter has retried that already, and the operator is waiting."""
 	for attempt in range(max(1, _retries) + 1):
 		try:
 			return client.post_acquisition(doc)
 		except FastBoundError as exc:
-			transient = exc.status_code is None or exc.status_code >= 500
+			transient = (exc.status_code or 0) >= 500
 			if transient and attempt < _retries:
 				time.sleep(2 ** attempt)
 				continue
@@ -317,40 +317,32 @@ def unsynced_records() -> list[dict]:
 @frappe.task(queue="long", timeout=600)
 def reconcile_failed_deletes() -> None:
 	"""Retry every cancelled Acquisition / Disposition whose DELETE to FastBound
-	failed (transient 5xx, network blip, etc.). Symmetric with reconcile_failed_pushes
-	— without this, a delete failure during a brief outage leaves a permanent
-	orphan in the FastBound bound book that we never re-attempt."""
+	failed (transient 5xx, network blip, etc.), or whose delete job died without
+	storing an error: still linked an hour after the cancel. Symmetric with
+	reconcile_failed_pushes — without this, a delete failure during a brief outage
+	leaves a permanent orphan in the FastBound bound book that we never re-attempt.
+
+	Dispositions of a type we push only: a cancelled Retail Sale keeps the id of
+	the buyer's 4473, which is FastBound's own record and not ours to delete."""
 	if not fastbound_enabled():
 		return  # switched off — the record stays local (see module header)
-	stale_acq = frappe.get_all(
-		"FFL Acquisition",
-		filters={
-			"docstatus": 2,
-			"fastbound_id": ("is", "set"),
-			"fastbound_sync_error": ("like", "DELETE failed%"),
-		},
-		fields=["name", "fastbound_id"],
-	)
-	for row in stale_acq:
-		frappe.enqueue(
-			"ffl_integrations.fastbound.tasks.delete_acquisition_from_fastbound",
-			queue="long", acquisition_name=row.name, fastbound_id=row.fastbound_id,
-			_notify=True,
-		)
-	stale_disp = frappe.get_all(
-		"FFL Disposition",
-		filters={
-			"docstatus": 2,
-			"fastbound_id": ("is", "set"),
-			"fastbound_sync_error": ("like", "DELETE failed%"),
-		},
-		fields=["name", "fastbound_id"],
-	)
-	for row in stale_disp:
-		frappe.enqueue(
-			"ffl_integrations.fastbound.tasks.delete_disposition_from_fastbound",
-			queue="long", disposition_name=row.name, fastbound_id=row.fastbound_id,
-		)
+	an_hour_ago = add_to_date(now_datetime(), hours=-1)
+	for doctype, extra, method, arg, options in (
+		("FFL Acquisition", {}, "delete_acquisition_from_fastbound", "acquisition_name", {"_notify": True}),
+		("FFL Disposition", {"disposition_type": ("in", list(PUSHABLE_DISPOSITION_TYPES))},
+			"delete_disposition_from_fastbound", "disposition_name", {}),
+	):
+		for row in frappe.get_all(
+			doctype,
+			filters={"docstatus": 2, "fastbound_id": ("is", "set"), **extra},
+			or_filters=[["fastbound_sync_error", "like", "DELETE failed%"],
+				["fastbound_sync_error", "is", "not set"]],
+			fields=["name", "fastbound_id", "fastbound_sync_error", "modified"],
+		):
+			if not row.fastbound_sync_error and row.modified > an_hour_ago:
+				continue  # the cancel's own delete job may still be on its way
+			frappe.enqueue(f"ffl_integrations.fastbound.tasks.{method}", queue="long",
+				**{arg: row.name}, fastbound_id=row.fastbound_id, **options)
 
 
 @frappe.task(queue="long", timeout=300)

@@ -9,6 +9,7 @@ from frappe.tests.utils import FrappeTestCase
 
 from ffl_integrations.fastbound.client import FastBoundClient, FastBoundError
 from ffl_integrations.fastbound.tasks import push_acquisition_to_fastbound
+from ffl_integrations.tests.fastbound_stub import FastBoundStub
 
 
 def _shared_sku_acquisition(company: str, sku: str, serial: str):
@@ -387,6 +388,25 @@ class FBAcquisitionPush(FrappeTestCase):
 			self.assertIn(seen[0], listed)
 			self.assertNotIn(seen[1], listed)
 			self.assertNotIn(seen[2], listed)
+
+	def test_an_outage_mid_receipt_names_the_guns_already_in_the_book(self):
+		"""FastBound takes the first gun and stops answering. The clerk gets the list
+		of what is already there, not a server error, and nobody waits for a second
+		round of the retries the session has already made."""
+		from ffl_integrations.fastbound.tasks import push_receipt_acquisitions_sync
+		names = [self._shared_sku_acquisition(f"SKU-{self._testMethodName}", f"OUTAGE-{n}") for n in "AB"]
+		for a in names:
+			frappe.db.set_value("FFL Acquisition", a, "purchase_receipt", "PR-SYNC-OUTAGE",
+				update_modified=False)
+		with FastBoundStub() as fb:
+			fb.add_contact(fflNumber="112345678K99999", licenseName="RSR Group")
+			fb.fail_after_acquiring = {"POST": 0}
+			with self.assertRaises(frappe.ValidationError) as caught:
+				push_receipt_acquisitions_sync("PR-SYNC-OUTAGE")
+			accepted, lost = [c[3]["items"][0]["serial"] for c in fb.sent("POST", "Acquisitions")]
+		listed = str(caught.exception).split("Already entered in FastBound")[1]
+		self.assertIn(accepted, listed)
+		self.assertNotIn(lost, listed)
 
 	# ------------------------------------------------- cancelled-acquisition delete
 

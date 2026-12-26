@@ -264,23 +264,29 @@ class FastBoundClient:
 		json_body: Any | None = None,
 		accept: str | None = None,
 	) -> requests.Response:
-		"""One authenticated call; raises FastBoundError on ≥400, else returns the
+		"""One authenticated call; raises FastBoundError on ≥400 or no answer, else returns the
 		raw response (``_request`` parses JSON, ``download_4473_pdf`` takes bytes)."""
 		# FastBound auth: HTTP Basic with the API key as username and an
 		# empty password. There's no separate secret — the key alone
 		# is the credential. (Their swagger doesn't formalise auth, but
 		# that's the documented scheme on cloud.fastbound.com.)
-		response = self.session.request(
-			method,
-			self._url(path),
-			params=params,
-			json=json_body,
-			headers=self._headers({"Accept": accept} if accept else None),
-			# Not a bare tuple: that sits raw in Session.request's `auth` local
-			# on every failure and the Error Log prints it (ffl_core.credentials).
-			auth=RedactedBasicAuth(self.config.api_key, ""),
-			timeout=self.config.timeout,
-		)
+		try:
+			response = self.session.request(
+				method,
+				self._url(path),
+				params=params,
+				json=json_body,
+				headers=self._headers({"Accept": accept} if accept else None),
+				# Not a bare tuple: that sits raw in Session.request's `auth` local
+				# on every failure and the Error Log prints it (ffl_core.credentials).
+				auth=RedactedBasicAuth(self.config.api_key, ""),
+				timeout=self.config.timeout,
+			)
+		except requests.RequestException as exc:
+			# Also the adapter giving up on 429 / 5xx. The exception's own text holds
+			# the URL, whose query can name a person: only its type goes on record.
+			raise FastBoundError(
+				f"{method} {path}: FastBound did not answer ({type(exc).__name__})") from exc
 		if response.status_code >= 400:
 			raise FastBoundError(
 				f"{method} {path} → {response.status_code}: {response.text[:500]}",

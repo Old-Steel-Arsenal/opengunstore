@@ -13,6 +13,7 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 
 from ffl_integrations.fastbound.client import FastBoundClient, FastBoundConfig
+from ffl_integrations.tests.fastbound_stub import FastBoundStub
 
 
 def _client() -> FastBoundClient:
@@ -357,3 +358,27 @@ class FastBoundDownload4473Pdf(FrappeTestCase):
 		with self.assertRaises(FastBoundError) as ctx:
 			client.download_4473_pdf("f-1")
 		self.assertEqual(ctx.exception.status_code, 404)
+
+
+class FastBoundOutage(FrappeTestCase):
+	"""No answer (refused, timed out, or the adapter's own retries used up) is a
+	FastBoundError like any other, so every caller's error handling sees it."""
+
+	def test_an_unreachable_or_throttled_account_raises_fastbound_error(self):
+		from ffl_integrations.fastbound.client import FastBoundError
+		with FastBoundStub() as fb:
+			client = FastBoundClient.from_settings()
+			fb.fail["GET"] = 429
+			with self.assertRaises(FastBoundError) as throttled:
+				client.find_contact_by_name("Pat", "Sampleton")
+			fb.stop()
+			for call in (client.get_account, lambda: client.delete_disposition("d-1"),
+					lambda: client.post_acquisition(frappe._dict(name="A-1", serial="S-1", cost=1,
+						source_type="Individual", source_address="1 Elm St, Springfield TX 75024",
+						acquisition_date="2026-12-01", source_name="Pat Sampleton"))):
+				with self.assertRaises(FastBoundError) as refused:
+					call()
+				self.assertIsNone(refused.exception.status_code)
+		# The URL of a contact search names the seller; the stored error must not.
+		self.assertIn("did not answer", str(throttled.exception))
+		self.assertNotIn("Sampleton", str(throttled.exception))
