@@ -129,8 +129,9 @@ def _customer_contact(email: str) -> str:
 
 
 class TeamMailCase(CRMTestCase):
-	def setUp(self):
-		super().setUp()
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
 		_account(STAFF_A, auto=1, imap_all=1)
 		_account(STAFF_B, auto=1, imap_all=1)
 		_account(INFO, imap_all=1)
@@ -139,6 +140,9 @@ class TeamMailCase(CRMTestCase):
 			team_addresses=[{"address": "ffltm-info@example.com", "address_type": team.MAILBOX, "collector": INFO},
 				{"address": SALES, "address_type": team.GROUP, "collector": INFO}],
 			primary_team_address=SALES)
+
+	def setUp(self):
+		super().setUp()
 		self.errors = frappe.db.count("Error Log")
 		self.notices = _notices()
 		self.queued = frappe.db.count("Email Queue")
@@ -146,7 +150,10 @@ class TeamMailCase(CRMTestCase):
 
 	def tearDown(self):
 		super().tearDown()
+		# The rollback puts the class's settings and accounts back; what a test left cached does not go with it.
 		frappe.clear_document_cache(mail.SETTINGS, mail.SETTINGS)
+		for account in ADDRESS:
+			frappe.clear_document_cache("Email Account", account)
 
 	def assertNoPullErrors(self):
 		self.assertEqual(frappe.db.count("Error Log"), self.errors)
@@ -485,6 +492,25 @@ class TestSetup(TeamMailCase):
 		self.assertFalse(frappe.db.exists("User Email", {"email_account": STAFF_A, "parent": CLERK}),
 			"a group address has no mailbox to answer from")
 		self.assertEqual(team.sync_user_emails(), [], "idempotent")
+
+	def test_two_new_team_mailboxes_save_each_user_once(self):
+		from frappe.core.doctype.user.user import User
+
+		_account(JOBS, imap_all=1)
+		_settings(team_addresses=[{"address": ADDRESS[a], "address_type": team.MAILBOX, "collector": a} for a in (STAFF_B, JOBS)],
+			primary_team_address="")
+		frappe.db.delete("User Email", {"email_account": ["in", [STAFF_B, JOBS]]})
+		for u in (CLERK, MANAGER):
+			frappe.clear_document_cache("User", u)
+		with patch.object(User, "save", autospec=True, side_effect=User.save) as save:
+			added = team.sync_user_emails()
+		saved = [call.args[0].name for call in save.call_args_list]
+		self.assertEqual(sorted(saved), sorted(set(saved)))
+		for u in (CLERK, MANAGER):
+			self.assertIn(u, saved)
+			self.assertEqual({a for who, a in added if who == u}, {STAFF_B, JOBS})
+			self.assertEqual(frappe.db.count("User Email", {"parent": u, "email_account": ["in", [STAFF_B, JOBS]]}), 2)
+			self.assertTrue(frappe.db.exists("User Email", {"parent": u, "email_account": INFO}), "the one they had stays")
 
 	def test_crm_mailboxes_must_sync_all_mail(self):
 		for account, auto in ((STAFF_B, 1), (INFO, 0)):   # a staff mailbox, a collector

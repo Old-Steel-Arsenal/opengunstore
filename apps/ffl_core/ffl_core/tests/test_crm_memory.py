@@ -118,11 +118,15 @@ def _staff_memory(doc, *rows, auto_update=1):
 
 
 class MemoryCase(CRMTestCase):
-	def setUp(self):
-		super().setUp()
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
 		_inbox()
 		_settings(blocked_sender_domains="spam.test", own_domains="store.test",
 			team_addresses=[{"address": TEAM, "address_type": "Group"}], primary_team_address="")
+
+	def setUp(self):
+		super().setUp()
 		frappe.db.delete("Error Log", {"method": ["like", "%memory%"]})
 		# No mail-screening extension, whatever this site has installed: mail from someone new is filed at once.
 		self.enterContext(hooks(mail.SCREEN_HOOK, []))

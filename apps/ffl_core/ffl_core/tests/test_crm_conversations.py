@@ -32,12 +32,15 @@ def _mode(value: str) -> None:
 
 
 class CRMAppCase(CRMTestCase):
-	def setUp(self):
-		super().setUp()
-		user(CLERK, "Sales User")
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
 		user(OTHER, "Sales User")
 		user(MANAGER, "Sales Manager")
 		user(STOCK, "Stock User")
+
+	def setUp(self):
+		super().setUp()
 		self.addCleanup(frappe.set_user, "Administrator")
 
 	def deal(self, **values):

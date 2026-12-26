@@ -30,10 +30,14 @@ def failing(context):
 
 
 class RoutingCase(TeamMailCase):
-	def setUp(self):
-		super().setUp()
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
 		for u in (LANCE, TOM, JACK):
 			user(u, "Sales User")
+
+	def setUp(self):
+		super().setUp()
 		ASKED.clear()
 		ANSWER[0] = None
 		self.queued_jobs = []

@@ -15,10 +15,13 @@ NOTE, TASK, DEAL = "FCRM Note", "CRM Task", "CRM Deal"
 
 
 class TestFiledOnASharedRecord(CRMTestCase):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		user(OTHER, "Sales User")
+
 	def setUp(self):
 		super().setUp()
-		user(CLERK, "Sales User")
-		user(OTHER, "Sales User")
 		self.addCleanup(frappe.set_user, "Administrator")
 
 	def _deal(self, share: str | None = None) -> str:

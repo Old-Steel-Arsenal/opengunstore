@@ -6,6 +6,7 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 
 from ffl_core.marketing import CONTACT, EVENT, REQUEST, SETTINGS
+from ffl_core.tests.crm_support import _users, forget_cached
 from ffl_core.tests.settings_sandbox import SettingsSandbox
 
 SAVEPOINT = "ffl_marketing_test"
@@ -45,6 +46,11 @@ def status_of(email: str) -> str | None:
 
 
 class MarketingTestCase(SettingsSandbox, FrappeTestCase):
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		cls.addClassCleanup(_users.clear)
+
 	def setUp(self):
 		super().setUp()
 		frappe.set_user("Administrator")
@@ -54,4 +60,5 @@ class MarketingTestCase(SettingsSandbox, FrappeTestCase):
 	def tearDown(self):
 		frappe.db.rollback(save_point=SAVEPOINT)
 		frappe.set_user("Administrator")
+		forget_cached()
 		super().tearDown()

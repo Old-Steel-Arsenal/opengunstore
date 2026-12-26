@@ -41,8 +41,9 @@ def _as(who: str):
 
 
 class TestRole(MarketingTestCase):
-	def setUp(self):
-		super().setUp()
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
 		user(MARKETER, MARKETING_ROLE)
 
 	def test_the_role_is_installed_with_desk_access(self):
