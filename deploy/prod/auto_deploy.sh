@@ -74,13 +74,15 @@ done
 # to the service; a bench command exec'd into the container must not overtake it.
 # Worst case ≈ N extensions × ~40 s compile in the one container that holds the
 # lock, plus the others' cached passes — 10 minutes covers a handful.
+#   wait_for_replay [service, default backend]
 wait_for_replay() {
+	local svc="${1:-backend}"
 	for _ in $(seq 1 120); do
-		"$UP" exec -T backend test -f /home/frappe/frappe-bench/.ext-replay.done 2>/dev/null && return 0
+		"$UP" exec -T "$svc" test -f /home/frappe/frappe-bench/.ext-replay.done </dev/null 2>/dev/null && return 0
 		sleep 5
 	done
-	echo "!! backend never finished its extension replay (10 min). Last log lines:"
-	"$UP" logs --tail=50 backend || true
+	echo "!! $svc never finished its extension replay (10 min). Last log lines:"
+	"$UP" logs --tail=50 "$svc" || true
 	return 1
 }
 
@@ -227,18 +229,14 @@ reload_extensions() {
 	if ! "$UP" exec -T backend /usr/local/bin/ext-reload.sh 90 </dev/null; then
 		"$UP" exec -T backend rm -f "$MARK" </dev/null >/dev/null 2>&1 || true
 		"$UP" restart backend
+		wait_for_replay
 	fi
 	workers="queue-short queue-long scheduler $("$UP" ps --services --status running 2>/dev/null | grep -x queue-catalog || true)"
 	for svc in $workers; do
 		"$UP" exec -T "$svc" rm -f "$MARK" </dev/null >/dev/null 2>&1 || true
 	done
 	"$UP" restart -t 60 $workers
-	for svc in $workers; do
-		for _ in $(seq 1 120); do
-			"$UP" exec -T "$svc" test -f "$MARK" </dev/null 2>/dev/null && break
-			sleep 5
-		done
-	done
+	for svc in $workers; do wait_for_replay "$svc"; done
 	"$UP" exec -T frontend /usr/local/bin/ext-replay.sh </dev/null
 	"$UP" exec -T frontend nginx -s reload </dev/null
 	"$UP" exec -T backend bench --site "$SITE" clear-cache </dev/null
