@@ -30,13 +30,12 @@ question — so ``_relist`` cannot lift it.
 Touchpoints, mirroring test_transfer_custody_isolation.py:
   1. sync.push_serial            — the sink every push path funnels through.
   2. client_api bulk entrypoints — push_all_serials / reconcile_now funnel here.
-  3. sync.push_all_serials       — the fail-fast list variant funnels here too.
-  4. reconcile Pass 2            — can only ever touch EXISTING products (its
+  3. reconcile Pass 2            — can only ever touch EXISTING products (its
                                    query pins product_id != ""), so it cannot
                                    mint a ghost by construction; pinned here.
-  5. doc_events on_item_update   — routes a uniform firearm to the item-level
+  4. doc_events on_item_update   — routes a uniform firearm to the item-level
                                    push, never to a per-serial fan-out.
-  6. client_api._skip_message    — the refusal reads back to the operator.
+  5. client_api._skip_message    — the refusal reads back to the operator.
 """
 from __future__ import annotations
 
@@ -216,21 +215,6 @@ class UniformFirearmSerialIsNeverCreated(FrappeTestCase):
 # ===========================================================================
 
 class BulkEntrypointsApplyTheSameGuard(FrappeTestCase):
-    def test_sync_push_all_serials_skips_every_uniform_serial(self):
-        """sync.push_all_serials is fail-fast, but a guard refusal is a RETURN,
-        not a raise — so it collects skip dicts and never mints a product."""
-        from ffl_woo_sync.woocommerce import sync
-
-        client = MagicMock()
-        client.get_attribute_ids.return_value = {}
-        with patch("ffl_woo_sync.woocommerce.sync.is_custody_serial", return_value=False), \
-            answer_only("frappe.get_all", doctype_is("Item", "Serial No"), return_value=["SN-A", "SN-B"]), \
-            answer_only("frappe.db.get_value", doctype_is("Item", "Serial No"),
-                  side_effect=_make_gv(product_id="", is_firearm=1, uniform=1)):
-            results = sync.push_all_serials("UNI-GUN", client=client, _retries=0)
-        self.assertTrue(all(r.get("skipped") == sync.UNIFORM_ITEM for r in results))
-        client.create_product.assert_not_called()
-
     def test_client_api_push_all_serials_buckets_uniform_serials_into_skipped(self):
         from ffl_woo_sync.woocommerce import sync
         from ffl_woo_sync.woocommerce.client_api import push_all_serials

@@ -6,7 +6,6 @@ Public surface
   Item is a variable product (with all its variations), a variant Item one
   variation under it (``mapping.variant_kind``)
 * :func:`push_serial`    — create or update a per-serial WC product
-* :func:`push_all_serials` — push every Active Serial No for an item
 * :func:`push_stock`     — lightweight: update stock_quantity only
 * :func:`delist_item`    — set item WC product to ``status=draft`` + qty 0
 * :func:`delist_serial`  — set serial WC product to ``status=draft`` + qty 0
@@ -14,8 +13,6 @@ Public surface
   (``publish`` + qty 0 + ``_osa_sold_*`` meta) instead of drafting it to a 404
 * :func:`route_serial_exit` — archive-or-delist decision for a serial leaving
   the shelf; the single source of truth every caller must ask
-* :func:`relist_item`    — re-publish a delisted item (full push)
-* :func:`relist_serial`  — re-publish a delisted serial (full push)
 
 All public functions accept an optional ``client`` argument so callers (tests,
 ``client_api.py``) can inject a pre-built :class:`.WooCommerceClient` and avoid
@@ -28,7 +25,7 @@ Each push function calls :meth:`.WooCommerceClient.get_attribute_ids` once
 (``GET /wc/v3/products/attributes → {slug: id}``) and threads the result into
 the mapping layer so pushed products link to the real ``pa_caliber`` /
 ``pa_condition`` global WooCommerce taxonomies.  Callers that process *many*
-records in a loop (e.g. :func:`push_all_serials`, ``reconcile_now``) should
+records in a loop (``client_api.push_all_serials``, ``reconcile_now``) should
 pre-fetch and pass ``attr_ids=`` directly to avoid an extra HTTP round-trip per
 record.
 
@@ -1070,7 +1067,7 @@ def push_item(
         re-raised so the caller can surface it.
 
     Raises :class:`ValueError` for per-serial firearms (no item-level WC
-    product; callers should use :func:`push_all_serials` instead).
+    product; ``client_api.push_all_serials`` pushes its guns).
 
     WooCommerce HTTP calls are retried up to ``_retries`` times on transient
     failures (5xx / network); 4xx errors fail immediately.
@@ -1588,34 +1585,6 @@ def push_serial(
         raise
 
 
-def push_all_serials(
-    item_code: str,
-    *,
-    client: WooCommerceClient | None = None,
-    attr_ids: dict[str, int] | None = None,
-    _retries: int = 2,
-    site: str = "retail",
-) -> list[dict]:
-    """Push every Active Serial No for ``item_code``.
-
-    Uses a shared pre-built client and pre-fetched attribute IDs to minimise
-    HTTP round-trips.  Returns the list of WC API responses (one per serial).
-    Per-serial errors are re-raised immediately (caller decides how to handle).
-    """
-    wc = _client(client, site)
-    if attr_ids is None:
-        attr_ids = wc.get_attribute_ids()
-    serials = frappe.get_all(
-        "Serial No",
-        filters={"item_code": item_code, "status": "Active"},
-        pluck="name",
-    )
-    results = []
-    for sn in serials:
-        results.append(push_serial(sn, client=wc, attr_ids=attr_ids, _retries=_retries, site=site))
-    return results
-
-
 def push_stock(
     item_code: str,
     *,
@@ -1941,44 +1910,3 @@ def archive_serial_sold(
         _f(site, "channel_delisted"): 0,
     })
     return result
-
-
-# ---------------------------------------------------------------------------
-# Relist (re-publish after a delist)
-# ---------------------------------------------------------------------------
-
-def relist_item(
-    item_code: str,
-    *,
-    client: WooCommerceClient | None = None,
-    attr_ids: dict[str, int] | None = None,
-    _retries: int = 2,
-    site: str = "retail",
-) -> dict:
-    """Re-publish a delisted item by doing a full :func:`push_item`.
-
-    This refreshes all fields (name, price, stock, images, attributes) in
-    addition to setting ``status=publish``, which is the desired behaviour after
-    an inventory or pricing change.
-    Asking to relist IS the deliberate human act the hidden-product guard waits
-    for, so this overrides it (the item-level twin of :func:`relist_serial`).
-    """
-    return push_item(item_code, client=client, attr_ids=attr_ids, _retries=_retries,
-                     site=site, _relist=True)
-
-
-def relist_serial(
-    serial_no: str,
-    *,
-    client: WooCommerceClient | None = None,
-    attr_ids: dict[str, int] | None = None,
-    _retries: int = 2,
-    site: str = "retail",
-) -> dict:
-    """Re-publish a delisted serial by doing a full :func:`push_serial`.
-
-    This is one of the four callers allowed to override the hidden-serial guard
-    (see :func:`push_serial`): asking to relist IS the deliberate act the guard
-    waits for."""
-    return push_serial(serial_no, client=client, attr_ids=attr_ids,
-                       _retries=_retries, site=site, _relist=True)

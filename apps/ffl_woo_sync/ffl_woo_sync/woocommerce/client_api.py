@@ -131,10 +131,7 @@ def _push_serial_list(
 	remove — and it hit exactly the shape of the incident, since a per-serial
 	firearm (both SG 551s) reaches WooCommerce through this function.
 
-	This is the **aggregating** variant — every serial is attempted regardless
-	of earlier failures.  Compare with
-	:func:`ffl_woo_sync.woocommerce.sync.push_all_serials` which is
-	**fail-fast** (re-raises the first per-serial exception immediately).
+	Every serial is attempted, whatever failed before it.
 	"""
 	pushed: list[str] = []
 	errors: list[dict] = []
@@ -264,11 +261,8 @@ def push_all_serials(item_code: str, site: str = "retail") -> dict:
 	Uses a single pre-built client and pre-fetched attribute IDs to minimise
 	HTTP round-trips.  Returns per-serial results and any errors encountered.
 
-	.. note:: **Aggregating semantics** — every serial is attempted regardless
-	   of earlier failures; errors are collected and returned rather than
-	   re-raised.  This differs from
-	   :func:`ffl_woo_sync.woocommerce.sync.push_all_serials` which is
-	   fail-fast (re-raises the first per-serial exception immediately).
+	Every serial is attempted, whatever failed before it; errors are collected and
+	returned rather than raised.
 
 	Args:
 	    item_code: The Item whose Active serials to push.

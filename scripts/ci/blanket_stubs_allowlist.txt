@@ -116,7 +116,6 @@ apps/ffl_woo_sync/ffl_woo_sync/tests/test_antique_no_ffl.py  16
 apps/ffl_woo_sync/ffl_woo_sync/tests/test_backfill_sold_archive.py  4
 apps/ffl_woo_sync/ffl_woo_sync/tests/test_backfill_woo_order_serials.py  6
 apps/ffl_woo_sync/ffl_woo_sync/tests/test_channel_commitments.py  3
-apps/ffl_woo_sync/ffl_woo_sync/tests/test_clear_ghost_serial_refs.py  4
 apps/ffl_woo_sync/ffl_woo_sync/tests/test_condition_backfill.py  3
 apps/ffl_woo_sync/ffl_woo_sync/tests/test_cr_transfer_resolve.py  7
 apps/ffl_woo_sync/ffl_woo_sync/tests/test_cr_verification.py  2
@@ -135,7 +134,7 @@ apps/ffl_woo_sync/ffl_woo_sync/tests/test_reserved_web_serials.py  3
 apps/ffl_woo_sync/ffl_woo_sync/tests/test_status_events.py  4
 apps/ffl_woo_sync/ffl_woo_sync/tests/test_stock_batch.py  1
 apps/ffl_woo_sync/ffl_woo_sync/tests/test_store_pickup.py  3
-apps/ffl_woo_sync/ffl_woo_sync/tests/test_sync.py  36
+apps/ffl_woo_sync/ffl_woo_sync/tests/test_sync.py  34
 apps/ffl_woo_sync/ffl_woo_sync/tests/test_web_dropship_revenue.py  7
 apps/ffl_woo_sync/ffl_woo_sync/tests/test_web_price_hook.py  2
 apps/ffl_woo_sync/ffl_woo_sync/tests/test_webhook_cr_backfill.py  4

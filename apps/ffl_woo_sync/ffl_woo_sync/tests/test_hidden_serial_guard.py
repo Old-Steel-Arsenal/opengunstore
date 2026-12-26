@@ -215,11 +215,6 @@ class TestLegitimateRelistPathsStillWork(_PatchNow):
             sync.push_serial("SN-LIVE", client=client, attr_ids={}, _retries=0)
         self.assertNotIn("woo_delisted", mock_sv.call_args[0][2])
 
-    def test_relist_serial_api_relists(self):
-        with patch("ffl_woo_sync.woocommerce.sync.push_serial") as mock_push:
-            sync.relist_serial("SN-BACK", client=MagicMock(), attr_ids={})
-        self.assertTrue(mock_push.call_args.kwargs.get("_relist"))
-
     def test_returned_gun_comes_back_online(self):
         """`sync_serial_listing_task`'s sellable branch — a gun back from a
         return / undispose / released counter hold. Without this the guard would

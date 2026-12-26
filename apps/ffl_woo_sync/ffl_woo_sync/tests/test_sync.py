@@ -547,30 +547,6 @@ class TestPushSerialCategory(_PatchNow):
 
 
 # ---------------------------------------------------------------------------
-# push_all_serials
-# ---------------------------------------------------------------------------
-
-class TestPushAllSerials(_PatchNow):
-    def test_pushes_each_active_serial(self):
-        client = _make_client()
-        serials = ["SN-A", "SN-B"]
-        with patch("frappe.get_all", return_value=serials), \
-             patch("ffl_woo_sync.woocommerce.sync.push_serial") as mock_ps:
-            mock_ps.return_value = {"id": 1}
-            results = sync.push_all_serials("ITEM-001", client=client, attr_ids={})
-        self.assertEqual(len(results), 2)
-        self.assertEqual(mock_ps.call_count, 2)
-
-    def test_shared_attr_ids_not_refetched_per_serial(self):
-        """Pre-passed attr_ids are reused; get_attribute_ids() is not called."""
-        client = _make_client()
-        with patch("frappe.get_all", return_value=["SN-X"]), \
-             patch("ffl_woo_sync.woocommerce.sync.push_serial", return_value={"id": 1}):
-            sync.push_all_serials("ITEM-001", client=client, attr_ids={"pa_caliber": 5})
-        client.get_attribute_ids.assert_not_called()
-
-
-# ---------------------------------------------------------------------------
 # push_stock
 # ---------------------------------------------------------------------------
 
@@ -747,28 +723,6 @@ class TestDelistSerial(_PatchNow):
             sync.delist_serial("SN-X", client=client, _retries=0)
         update = mock_sv.call_args[0][2]
         self.assertEqual(update["woo_delisted"], 1)
-
-
-# ---------------------------------------------------------------------------
-# relist_* (delegation smoke tests)
-# ---------------------------------------------------------------------------
-
-class TestRelist(_PatchNow):
-    def test_relist_item_delegates_to_push_item(self):
-        with patch("ffl_woo_sync.woocommerce.sync.push_item") as mock_push:
-            mock_push.return_value = {"id": 1}
-            sync.relist_item("ITEM-001", client=MagicMock(), attr_ids={})
-        mock_push.assert_called_once()
-        _args, _kwargs = mock_push.call_args
-        self.assertEqual(_args[0], "ITEM-001")
-
-    def test_relist_serial_delegates_to_push_serial(self):
-        with patch("ffl_woo_sync.woocommerce.sync.push_serial") as mock_push:
-            mock_push.return_value = {"id": 2}
-            sync.relist_serial("SN-001", client=MagicMock(), attr_ids={})
-        mock_push.assert_called_once()
-        _args, _kwargs = mock_push.call_args
-        self.assertEqual(_args[0], "SN-001")
 
 
 # ---------------------------------------------------------------------------
