@@ -289,11 +289,13 @@ def short_shipped_lines(do_lines) -> list:
 
 
 def _line_status(dl: dict, upd: dict) -> str:
+	"""A line can ship in several parcels: it is Shipped once all the house took has
+	gone out (no acknowledgement on file: all we ordered), and Acked until then."""
 	if _is_killed(upd["item_status"]):
 		return "Killed"
-	if upd["invoiced_qty"] > 0:
+	if 0 < upd["invoiced_qty"] >= (upd["ack_qty"] or int(dl.get("wish_qty") or 0)):
 		return "Shipped"
-	if upd["ack_qty"] > 0:
+	if upd["ack_qty"] > 0 or upd["invoiced_qty"] > 0:
 		return "Acked"
 	return "Pending"
 
@@ -301,13 +303,12 @@ def _line_status(dl: dict, upd: dict) -> str:
 def _overall_status(do_lines: list, line_updates: dict, hold: str) -> str:
 	if hold:
 		return order_state.HOLD
-	statuses = []
-	for dl in do_lines:
-		u = line_updates.get(dl["sku"])
-		statuses.append(u["line_status"] if u else (dl.get("line_status") or "Pending"))
+	lines = [{**dl, **line_updates.get(dl["sku"], {})} for dl in do_lines]
+	statuses = [l.get("line_status") or "Pending" for l in lines]
 	if not statuses:
 		return order_state.PLACED
-	any_shipped = any(st in SHIPPED_LINE_STATES for st in statuses)
+	any_shipped = any(l.get("invoiced_qty") for l in lines) or any(
+		st in SHIPPED_LINE_STATES for st in statuses)
 	all_settled = all(st in SETTLED_LINE_STATES for st in statuses)
 	any_acked = any(st == "Acked" or st in SHIPPED_LINE_STATES for st in statuses)
 	# All lines settled (each Shipped/Received/Killed) → terminal Complete, even
@@ -578,10 +579,12 @@ def _to_error(do, message: str) -> None:
 
 
 def _alert_stale(row) -> None:
+	hint = (" If nothing more is coming, open it and press Actions, Nothing more coming."
+		if row.status == order_state.PARTIALLY_SHIPPED else "")
 	notify_admins(
 		f"Distributor Order stale >14d: {row.name}",
 		f"{row.name} ({row.distributor}) has been in status {row.status} since "
-		f"{row.placed_at} with no completion. Polling paused — please investigate.",
+		f"{row.placed_at} with no completion. Polling paused — please investigate.{hint}",
 		dedup_key=f"dist_stale_{row.name}")
 
 

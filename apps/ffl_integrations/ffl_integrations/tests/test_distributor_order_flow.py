@@ -230,6 +230,50 @@ class TestPollApply(unittest.TestCase):
 		self.assertEqual(res["status"], "Complete")
 
 
+	# One line billed on two invoices: 12 shipped, then 8 more two days later.
+	FIRST_PARCEL = {"PartNum": "A", "Invoiced": 12, "InvoiceQty": "12,", "Invoices": "INV-1,",
+		"DateShipped": "20260916,", "TrackingNum": "1Z1,"}
+
+	def _fold(self, line, row):
+		return tasks.compute_do_updates([line], normalize_order_status({"Items": [row]}))
+
+	def test_a_line_stays_open_until_all_the_house_took_has_shipped(self):
+		line = _do_line("A", wish_qty=20, ack_qty=20)
+		first = self._fold(line, self.FIRST_PARCEL)
+		self.assertEqual((first["status"], first["lines"]["A"]["line_status"]),
+			("Partially Shipped", "Acked"))
+		self.assertEqual(tasks.short_shipped_lines([{**line, **first["lines"]["A"]}]), [])
+
+		second = self._fold({**line, **first["lines"]["A"]}, dict(self.FIRST_PARCEL, Invoiced=20,
+			InvoiceQty="12,8,", Invoices="INV-1,INV-2,", DateShipped="20260916,20260918,",
+			TrackingNum="1Z1,1Z2,"))
+		self.assertEqual((second["status"], second["lines"]["A"]["line_status"]),
+			("Complete", "Shipped"))
+		self.assertEqual(second["lines"]["A"]["tracking_numbers"], "1Z1,1Z2")
+
+	def test_a_line_the_house_took_in_part_ships_at_what_it_took(self):
+		res = self._fold(_do_line("A", wish_qty=20, ack_qty=12), self.FIRST_PARCEL)
+		self.assertEqual((res["status"], res["lines"]["A"]["line_status"]), ("Complete", "Shipped"))
+
+	def test_with_no_acknowledgement_on_file_the_ordered_quantity_decides(self):
+		# Adopted from check-order after a timeout: that answer has no AckQty.
+		res = self._fold(_do_line("A", wish_qty=20), self.FIRST_PARCEL)
+		self.assertEqual((res["status"], res["lines"]["A"]["line_status"]),
+			("Partially Shipped", "Acked"))
+
+	def test_a_killed_remainder_settles_the_line(self):
+		res = self._fold(_do_line("A", wish_qty=20, ack_qty=20),
+			dict(self.FIRST_PARCEL, ItemStatus="Killed"))
+		self.assertEqual((res["status"], res["lines"]["A"]["invoiced_qty"]), ("Complete", 12))
+
+	def test_an_invoice_still_waiting_for_its_parcel_is_not_counted(self):
+		res = self._fold(_do_line("A", wish_qty=20, ack_qty=20), dict(self.FIRST_PARCEL,
+			Invoiced=20, InvoiceQty="12,8,", Invoices="INV-1,INV-2,",
+			DateShipped="20260916,Pending,", TrackingNum="1Z1,Pending,"))
+		self.assertEqual(res["lines"]["A"]["invoiced_qty"], 12)
+		self.assertEqual(res["status"], "Partially Shipped")
+
+
 class TestPollSchedule(unittest.TestCase):
 	"""Per-order backoff must progress 30m→1h→2h→2h across successive polls.
 	Exercises the poll_order scheduling WIRING (compute-before-overwrite), which the

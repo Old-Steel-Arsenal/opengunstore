@@ -70,6 +70,10 @@ frappe.ui.form.on('Distributor Order', {
 			frm.add_custom_button(__('Update Transfer FFL'), () => _update_ffl(frm), __('Actions'));
 		}
 
+		if (status === 'Partially Shipped') {
+			frm.add_custom_button(__('Nothing more coming'), () => _close_short(frm), __('Actions'));
+		}
+
 		if (!['Complete', 'Cancelled'].includes(status)) {
 			frm.add_custom_button(__('Cancel Order'), () => _cancel(frm), __('Actions'));
 		}
@@ -124,6 +128,18 @@ function _confirm(frm) {
 	frappe.confirm(__('Confirm and queue {0} for placement?', [frm.doc.name]), () => {
 		frappe.call({
 			method: 'ffl_integrations.distributor.api.confirm_order',
+			args: { do_name: frm.doc.name },
+			freeze: true,
+			callback: () => frm.reload_doc(),
+		});
+	});
+}
+
+function _close_short(frm) {
+	frappe.confirm(__('Close {0} with only what has shipped? POS stops checking {1} for the rest.',
+		[frm.doc.name, frm.doc.distributor]), () => {
+		frappe.call({
+			method: 'ffl_integrations.distributor.api.close_short_order',
 			args: { do_name: frm.doc.name },
 			freeze: true,
 			callback: () => frm.reload_doc(),

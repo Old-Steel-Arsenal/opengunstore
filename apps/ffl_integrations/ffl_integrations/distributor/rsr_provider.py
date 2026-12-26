@@ -17,6 +17,7 @@ client are imported lazily inside the methods that actually reach out.
 """
 from __future__ import annotations
 
+from itertools import zip_longest
 from typing import Optional
 
 from ffl_integrations.distributor import lanes
@@ -506,14 +507,18 @@ def _invoiced_qty(ln: dict) -> int:
 
 	An invoiced row still awaiting shipment (placeholder DateShipped/TrackingNum,
 	nothing real in either) counts 0: invoiced is not shipped, and counting it
-	would complete the order before RSR has a tracking number."""
+	would complete the order before RSR has a tracking number. On a row billed on
+	several invoices, each one still awaiting its parcel is left out the same way."""
 	if _awaiting_shipment(ln):
 		return 0
 	raw = str(ln.get("Invoiced") if ln.get("Invoiced") is not None else "").strip()
-	if raw.lstrip("-").isdigit():
-		return int(raw)
 	parts = [p.strip() for p in str(ln.get("InvoiceQty") or "").split(",") if p.strip()]
-	return sum(int(p) for p in parts if p.lstrip("-").isdigit())
+	total = int(raw) if raw.lstrip("-").isdigit() \
+		else sum(int(p) for p in parts if p.lstrip("-").isdigit())
+	waiting = zip_longest(_slots(ln.get("InvoiceQty")), _slots(ln.get("DateShipped")),
+		_slots(ln.get("TrackingNum") or ln.get("Tracking")), fillvalue="")
+	return total - sum(int(qty) for qty, date, tracking in waiting if qty.isdigit()
+		and _awaiting_shipment({"DateShipped": date, "TrackingNum": tracking}))
 
 
 def normalize_order_status(resp: dict) -> dict:
@@ -581,9 +586,6 @@ def _values(value) -> list:
 
 
 def _awaiting_shipment(ln: dict) -> bool:
-	# lazy: row-level — a two-invoice row with one parcel out counts all of
-	# Invoiced as shipped; pair InvoiceQty with DateShipped per invoice if RSR
-	# ever splits a line across invoices.
 	tracking = ln.get("TrackingNum") or ln.get("Tracking")
 	raw = _csv(ln.get("DateShipped")) + _csv(tracking)
 	return (any(v.upper() in RSR_PLACEHOLDERS for v in raw)

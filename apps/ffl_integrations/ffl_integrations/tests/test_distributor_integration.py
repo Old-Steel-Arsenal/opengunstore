@@ -336,6 +336,43 @@ class TestPollOrderWorker(_Base):
 		self.assertTrue(do.next_poll_at)  # still backed off despite the failure
 
 
+	def _part_shipped(self):
+		"""20 ordered and acknowledged, 12 shipped, one line of 2 not at all."""
+		do = self._do([{"sku": "DC-ACC", "item_code": "DC-ACC", "wish_qty": 20, "ack_qty": 20},
+			{"sku": "DC-UPC-ACC", "item_code": "000000777001", "wish_qty": 2, "ack_qty": 2}],
+			status="Placed")
+		answer = {"lines": [{"sku": "DC-ACC", "invoiced_qty": 12, "tracking_numbers": ["1Z1"],
+			"invoices": ["INV1"]}, {"sku": "DC-UPC-ACC", "invoiced_qty": 0}]}
+		with mock.patch.object(tasks, "_provider_for",
+				return_value=mock.Mock(get_order_status=lambda _n: answer)), \
+				mock.patch.object(tasks, "notify_admins") as alert:
+			tasks.poll_order(do.name)
+		do.reload()
+		return do, alert
+
+	def test_the_first_of_two_parcels_keeps_the_order_polled(self):
+		do, alert = self._part_shipped()
+		self.assertEqual(do.status, "Partially Shipped")
+		alert.assert_not_called()
+
+	def test_staff_close_an_order_nothing_more_will_come_of(self):
+		do, _alert = self._part_shipped()
+		with mock.patch.object(tasks, "notify_admins") as alert:
+			dist_api.close_short_order(do.name)
+		do.reload()
+		self.assertEqual(do.status, "Complete")
+		self.assertEqual([(ln.line_status, ln.ack_qty, ln.invoiced_qty) for ln in do.lines],
+			[("Shipped", 12, 12), ("Killed", 0, 0)])
+		self.assertIn("short-shipped", alert.call_args.args[0])
+		# Only what shipped is still expected at the door.
+		self.assertEqual([rb.outstanding_qty(ln.as_dict()) for ln in do.lines], [12, 0])
+
+	def test_only_a_part_shipped_order_can_be_closed_short(self):
+		do = self._do([{"sku": "DC-ACC", "item_code": "DC-ACC", "wish_qty": 1}], status="Placed")
+		with self.assertRaises(frappe.ValidationError):
+			dist_api.close_short_order(do.name)
+
+
 class TestPlaceOrderWorker(_Base):
 	def test_place_writes_ack_and_sets_placed(self):
 		do = self._do([{"sku": "DC-ACC", "item_code": "DC-ACC", "wish_qty": 2,

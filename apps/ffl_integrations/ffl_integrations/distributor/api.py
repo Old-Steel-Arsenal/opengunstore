@@ -1168,6 +1168,40 @@ def cancel_order(do_name: str, reason: str | None = None, confirmed=False) -> di
 
 
 @frappe.whitelist()
+def close_short_order(do_name: str) -> dict:
+	"""Close a Partially Shipped Distributor Order the house will send nothing more of.
+
+	Every line still open settles at the quantity already shipped (none = Killed),
+	and the order goes Complete with the cost invoice, tracking mail and short
+	shipment alert its last parcel would have brought.
+
+	Args:
+	    do_name: Distributor Order name.
+
+	Returns:
+	    {"name": ..., "status": "Complete"}.
+
+	Permissions:
+	    Distributor order roles.
+	"""
+	from ffl_integrations.distributor import tasks
+
+	frappe.only_for(ORDER_ROLES)
+	do = frappe.get_doc("Distributor Order", do_name, for_update=True)
+	if do.status != order_state.PARTIALLY_SHIPPED:
+		frappe.throw(frappe._("{0} is {1}. Only a Partially Shipped order can be closed this way.")
+			.format(do_name, do.status))
+	for line in do.lines:
+		if line.line_status not in tasks.SETTLED_LINE_STATES:
+			line.ack_qty = line.invoiced_qty
+			line.line_status = "Shipped" if line.invoiced_qty else "Killed"
+	do.status = order_state.COMPLETE
+	do.save()
+	tasks._maybe_alert_short_ship(do)
+	return {"name": do.name, "status": do.status}
+
+
+@frappe.whitelist()
 def transition_order(do_name: str, to_status: str) -> dict:
 	"""Generic ops state transition for a Distributor Order.
 
