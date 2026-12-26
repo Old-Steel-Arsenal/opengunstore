@@ -13,6 +13,9 @@ from unittest.mock import MagicMock, patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
+from ffl_woo_sync.tests.fake_store import StoreCase
+from ffl_woo_sync.woocommerce import tasks
+from ffl_woo_sync.woocommerce.client_api import push_item_now, push_serial_now
 from ffl_woo_sync.woocommerce.doc_events import (
 	_gallery_changed,
 	_skip_push,
@@ -36,6 +39,7 @@ def _item_doc(
 	doc = MagicMock()
 	doc.name = "ITEM-001"
 	doc.woo_product_id = woo_product_id
+	doc.get.side_effect = {"disabled": 0}.get  # an Item on sale, not a firearm
 	doc.has_value_changed.side_effect = lambda f: f in changed_fields
 	return doc
 
@@ -702,3 +706,69 @@ class TestExtensionPushFields(FrappeTestCase):
 			 _patch_item_row(is_firearm=1, uniform_sell_price=0):
 			on_serial_no_update(doc)
 		self.assertEqual(self._serial_pushes(mock_enqueue), [])
+
+
+# ---------------------------------------------------------------------------
+# An Item switched off: real saves, the queued jobs run against an in-memory store
+# ---------------------------------------------------------------------------
+
+class TestADisabledItemIsOffTheStore(StoreCase):
+	def _flags(self, item):
+		return frappe.db.get_value("Item", item, ["woo_listed", "woo_delisted"])
+
+	def test_it_comes_down_stays_down_and_returns_when_enabled(self):
+		item = self.make_item("SCOPE", qty=3)
+		pid = self.list_item(item, stock_quantity=3)
+		self.save(item, disabled=1)
+		self.assertEqual((self.shown(pid), self._flags(item)), (("draft", 0), (0, 0)))
+
+		self.save(item, standard_rate=120)
+		answer = push_item_now(item)
+		self.assertEqual((answer["ok"], answer["skipped"]), (False, "disabled"))
+		self.assertIn("disabled", answer["message"])
+		tasks._run_reconcile()
+		self.assertEqual((self.shown(pid), self._flags(item)), (("draft", 0), (0, 0)))
+
+		self.save(item, disabled=0)
+		self.assertEqual((self.shown(pid), self._flags(item)), (("publish", 3), (1, 0)))
+
+	def test_the_reconcile_takes_down_one_whose_own_job_failed(self):
+		item = self.make_item("SCOPE", qty=3)
+		pid = self.list_item(item, stock_quantity=3)
+		frappe.db.set_value("Item", item, "disabled", 1)
+		tasks._run_reconcile()
+		self.assertEqual((self.shown(pid), self._flags(item)), (("draft", 0), (0, 0)))
+
+	def test_a_variant_edited_while_off_stays_off(self):
+		item = self.make_item("SHIRT", qty=2)
+		pid = self.list_item(item, status="draft")
+		frappe.db.set_value("Item", item, {"disabled": 1, "woo_listed": 0})
+		self.save(item, item_name="Shirt, blue")
+		self.assertEqual((self.shown(pid), self.store.writes), (("draft", 0), []))
+
+	def test_the_guns_of_a_disabled_model_cannot_be_bought(self):
+		model = self.make_item("RIFLE", "Rifle")
+		serial, sold, unlisted = (self.make_gun(model, name) for name in ("SHELF", "SOLD", "NEW"))
+		pid, sold_pid = self.list_gun(serial), self.list_gun(sold, stock_quantity=0)
+		frappe.db.set_value("Serial No", sold, {"status": "Delivered", "woo_sold_archived": 1})
+		self.save(model, disabled=1)
+		self.assertEqual(self.shown(pid), ("publish", 0))
+
+		tasks._run_reconcile()
+		for gun in (serial, unlisted):
+			self.assertEqual(push_serial_now(gun)["skipped"], "disabled")
+		self.assertEqual(self.shown(pid), ("publish", 0))
+		self.assertFalse(frappe.db.get_value("Serial No", unlisted, "woo_product_id"))
+		# A sold gun's page is still the shop's to refresh.
+		self.assertTrue(push_serial_now(sold)["ok"])
+		self.assertEqual(self.shown(sold_pid), ("publish", 0))
+
+		self.save(model, disabled=0)
+		self.assertEqual(self.shown(pid), ("publish", 1))
+
+	def test_a_reconcile_after_a_failed_job_empties_the_guns_page(self):
+		model = self.make_item("RIFLE", "Rifle")
+		pid = self.list_gun(self.make_gun(model))
+		frappe.db.set_value("Item", model, "disabled", 1)
+		tasks._run_reconcile()
+		self.assertEqual(self.shown(pid), ("publish", 0))

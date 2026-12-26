@@ -235,6 +235,15 @@ def map_meta_changed(item_codes) -> None:
                        item_codes=codes[start:start + chunk])
 
 
+def push_guns_task(item_code: str) -> None:
+    """Re-push the page of every listed gun of a model that was switched off or on: their
+    stock follows the model's. Sold guns' archive pages are left alone."""
+    from ffl_woo_sync.woocommerce import mapping
+
+    for serial_no in mapping.listed_guns(item_code):
+        push_serial_task(serial_no)
+
+
 def push_map_task(item_codes: list) -> None:
     """Re-push the retail products that carry these Items' MAP meta: the Item's own
     product, or each gun's for a per-serial firearm (sold guns' archive pages are
@@ -1250,7 +1259,7 @@ def _run_reconcile(site: str = "retail") -> None:
     # ── Pass 1: item-level products ──────────────────────────────────────────
     item_filters = listed_item_filters(site)
     item_fields = ["name", _f(site, "product_id"), "is_firearm", "item_group", "uniform_sell_price", "standard_rate",
-                   "has_variants", "variant_of",
+                   "has_variants", "variant_of", "disabled",
                    "sale_price", "sale_from", "sale_to", *mapping.MAP_ITEM_FIELDS]
 
     # Per-serial firearms have no item-level WC product — handled in pass 2.
@@ -1269,8 +1278,8 @@ def _run_reconcile(site: str = "retail") -> None:
         # hidden check ran first it would read OUR draft as a human delist
         # on the next sweep, laundering a machine action into a human one.
         price = mapping.web_price_for_item(item.name, item.standard_rate)
-        if price <= 0:
-            # push_item refuses and drafts the $0 product; it
+        if price <= 0 or item.get("disabled"):
+            # push_item refuses and drafts the $0 (or disabled) product; it
             # also clears `listed`, so this item leaves Pass 1 afterwards.
             sync.push_item(item.name, client=client, attr_ids=attr_ids, site=site,
                            pos_fields_only=True)
@@ -1340,7 +1349,8 @@ def _run_reconcile(site: str = "retail") -> None:
                         if wc is not None and sync.is_hidden_on_woo(wc):
                             sync.mark_woo_delisted("Item", item.name, site=site)
                             continue
-                    if wc is not None and _meta_drifted(wc, mapping.template_preorder_meta(item.name)):
+                    if wc is not None and (item.get("disabled")
+                            or _meta_drifted(wc, mapping.template_preorder_meta(item.name))):
                         sync.push_item(item.name, client=client, attr_ids=attr_ids, site=site,
                                        pos_fields_only=True)
                         pushed += 1
@@ -1429,7 +1439,7 @@ def _run_reconcile(site: str = "retail") -> None:
             for r in frappe.get_all(
                 "Item",
                 filters={"name": ["in", codes]},
-                fields=["name", "uniform_sell_price", "sale_price", "sale_from", "sale_to",
+                fields=["name", "disabled", "uniform_sell_price", "sale_price", "sale_from", "sale_to",
                         *mapping.MAP_ITEM_FIELDS],
             )
         }
@@ -1495,11 +1505,14 @@ def _run_reconcile(site: str = "retail") -> None:
             # And any counter hold (a parked POS sale, a gun held for a CRM deal): the
             # push publishes stock 0 for those (mapping `counter_held`), so a push that
             # failed must read as drift here, or nothing ever repairs it.
-            pos_stock = 0 if channel_reservation(sn.name, row=sn) or _counter_held(sn) else 1
+            #
+            # A gun of a disabled Item is not for sale either (mapping `is_active`).
+            parent = sale_parents.get(sn.item_code) or frappe._dict()
+            pos_stock = 0 if (parent.get("disabled") or channel_reservation(sn.name, row=sn)
+                              or _counter_held(sn)) else 1
             drifted = wc_stock != pos_stock
             # Sale trio — resolved through the same two-level rule the payload
             # builder uses.
-            parent = sale_parents.get(sn.item_code) or frappe._dict()
             if _wc_sale_drifted(wc, *serial_sale_fields(
                 parent.get("uniform_sell_price"),
                 parent.get("sale_price"), parent.get("sale_from"), parent.get("sale_to"),

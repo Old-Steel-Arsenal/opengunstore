@@ -31,8 +31,8 @@ from __future__ import annotations
 
 import frappe
 
-from ffl_core.firearm import _is_firearm_row, is_firearm_item
-from ffl_woo_sync.woocommerce.mapping import COPY_ITEM_FIELDS, MAP_ITEM_FIELDS
+from ffl_core.firearm import _is_firearm_row, is_firearm_item, is_per_serial_priced
+from ffl_woo_sync.woocommerce.mapping import COPY_ITEM_FIELDS, MAP_ITEM_FIELDS, listed_guns
 
 # ---------------------------------------------------------------------------
 # WooCommerce-relevant fields per doctype
@@ -181,17 +181,27 @@ def on_item_update(doc, method=None) -> None:
 	if _skip_push():
 		return
 
-	# A variant switched off (an unticked row of an item that comes in options): its
-	# variation comes off sale. A machine take-down, not a human delist — switching the
-	# variant back on is an ordinary save, whose push below publishes it again.
-	if (doc.get("variant_of") and doc.get("disabled") and doc.has_value_changed("disabled")
-			and (doc.woo_product_id or "")):
+	# A model whose guns are listed one by one: their pages go to stock 0 with it, and back.
+	if (doc.has_value_changed("disabled") and is_per_serial_priced(doc)
+			and listed_guns(doc.name)):
 		frappe.enqueue(
-			"ffl_woo_sync.woocommerce.tasks.delist_item_task",
+			"ffl_woo_sync.woocommerce.tasks.push_guns_task",
 			queue="long",
 			enqueue_after_commit=True,
 			item_code=doc.name,
 		)
+
+	# An Item switched off (or a variant: an unticked row of an item that comes in options):
+	# its product comes off sale, and no edit made while it is off puts it back. A machine
+	# take-down, not a human delist: switching it on again is a save whose push publishes it.
+	if (doc.woo_product_id or "") and doc.get("disabled"):
+		if doc.get("woo_listed"):
+			frappe.enqueue(
+				"ffl_woo_sync.woocommerce.tasks.delist_item_task",
+				queue="long",
+				enqueue_after_commit=True,
+				item_code=doc.name,
+			)
 		return
 
 	gallery_chg = _gallery_changed(doc)

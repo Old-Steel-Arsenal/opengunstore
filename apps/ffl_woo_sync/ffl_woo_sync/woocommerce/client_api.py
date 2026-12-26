@@ -71,6 +71,9 @@ def _skip_message(reason: str) -> str:
 			"Not sent to WooCommerce: no sell price is set, and the store would "
 			"list this at $0. Set a price first, then send it again."
 		),
+		"disabled": _(
+			"Not sent to WooCommerce: this Item is disabled. Enable it, then send it again."
+		),
 		"delisted": _(
 			"Not sent to WooCommerce: this product was taken off the store by "
 			"hand. Open the Serial No and use 'Send to WooCommerce' there to put "

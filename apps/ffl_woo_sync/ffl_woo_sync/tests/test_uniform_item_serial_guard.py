@@ -308,6 +308,7 @@ class ItemUpdateRoutesUniformToItemLevel(FrappeTestCase):
         doc = MagicMock()
         doc.name = "UNI-GUN"
         doc.woo_product_id = woo_product_id
+        doc.get.side_effect = {"is_firearm": 1, "uniform_sell_price": 1, "disabled": 0}.get
         doc.has_value_changed.side_effect = lambda f: f in changed
         return doc
 

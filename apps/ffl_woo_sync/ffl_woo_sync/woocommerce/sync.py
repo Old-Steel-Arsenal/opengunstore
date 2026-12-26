@@ -155,6 +155,10 @@ CHANNEL_RESERVED = "channel_reserved"
 # re-checked against the built payload, not assumed.
 CONSIGNED_OUT = "consigned_out"
 
+# The Item is switched off (``Item.disabled``): off the store until it is switched on
+# again. Not a human delist, so no ``delisted`` mark: enabling the Item republishes it.
+DISABLED_ITEM = "disabled"
+
 # A tagged gun whose key is too long for the channel to keep (ffl_core.serials.listing_block_reason).
 TAGGED_SERIAL = "tagged_serial"
 
@@ -1062,7 +1066,8 @@ def push_item(
     WooCommerce HTTP calls are retried up to ``_retries`` times on transient
     failures (5xx / network); 4xx errors fail immediately.
 
-    Two guards run before any HTTP, mirroring :func:`push_serial`:
+    A disabled Item is refused (:data:`DISABLED_ITEM`) and its product, if still on
+    sale, taken down. Two more guards run before any HTTP, mirroring :func:`push_serial`:
 
     * ``{site}_delisted`` set → refuse unless ``_relist``.  A product
       a human pulled off the shop stays off until a human puts it back.
@@ -1125,9 +1130,15 @@ def push_item(
     # skip dict, silently breaking the routing and stamping a misleading
     # "no sell price" error on every per-serial firearm SKU.
     meta = frappe.db.get_value(
-        "Item", item_code, ["is_firearm", "item_group", "uniform_sell_price"], as_dict=True
+        "Item", item_code, ["is_firearm", "item_group", "uniform_sell_price", "disabled",
+                            _f(site, "listed")], as_dict=True
     ) or frappe._dict()
     is_per_serial_firearm = _is_firearm_row(meta) and not meta.get("uniform_sell_price")
+
+    if meta.get("disabled") and not is_per_serial_firearm:
+        if meta.get(_f(site, "listed")):
+            delist_item(item_code, client=client, _retries=_retries, site=site)
+        return {"skipped": DISABLED_ITEM, "item_code": item_code, "site": site}
 
     # A template carries no price: its variations do (each one guarded here).
     if (kind != mapping.TEMPLATE and not is_per_serial_firearm
@@ -1427,9 +1438,7 @@ def push_serial(
     # create is refused.  Not gated on `_relist`: a uniform Item never had a
     # per-serial product to relist, so the operator button is refused too (which is
     # why the UI also HIDES that button — belt and suspenders).  Checked BEFORE
-    # the client is built so a refusal costs no HTTP and no config read; the Item
-    # lookup runs ONLY on the create path (blank product_id), so ordinary updates
-    # pay a single extra read.
+    # the client is built so a refusal costs no HTTP and no config read.
     _pid_field = _f(site, "product_id")
     _sn = frappe.db.get_value(
         "Serial No", serial_no, [_pid_field, "item_code", "consigned_out", "warehouse"],
@@ -1441,13 +1450,12 @@ def push_serial(
         consigned_out=_sn.get("consigned_out"), warehouse=_sn.get("warehouse"))
     if _consigned and not (pos_fields_only and _sn.get(_pid_field)):
         return {"skipped": CONSIGNED_OUT, "serial_no": serial_no, "site": site}
-    if not _sn.get(_pid_field):
-        _item = frappe.db.get_value(
-            "Item", _sn.get("item_code"),
-            ["is_firearm", "item_group", "uniform_sell_price"], as_dict=True,
-        ) if _sn.get("item_code") else None
-        if _item and _is_firearm_row(_item) and bool(_item.get("uniform_sell_price")):
-            return {"skipped": UNIFORM_ITEM, "serial_no": serial_no, "site": site}
+    _item = (frappe.db.get_value(
+        "Item", _sn.get("item_code"),
+        ["is_firearm", "item_group", "uniform_sell_price", "disabled"], as_dict=True,
+    ) if _sn.get("item_code") else None) or {}
+    if not _sn.get(_pid_field) and _is_firearm_row(_item) and _item.get("uniform_sell_price"):
+        return {"skipped": UNIFORM_ITEM, "serial_no": serial_no, "site": site}
 
     # A gun the owner pulled off the web stays off until a HUMAN puts it back.
     # ``{site}_delisted`` has always carried that meaning, but only the EXIT
@@ -1487,6 +1495,11 @@ def push_serial(
         # Machine update vs create — same rule as push_item: only an existing
         # product carries Woo-owned content to protect.
         lean = pos_fields_only and bool(woo_id)
+        # A gun of a switched-off model: only its page's own update, which the payload
+        # keeps at stock 0. Nothing new goes up, and a sold gun keeps its SOLD page.
+        if _item.get("disabled") and not lean and not is_sold_state(
+                state.get("status"), state.get(_f(site, "sold_archived"))):
+            return {"skipped": DISABLED_ITEM, "serial_no": serial_no, "site": site}
         if lean:
             payload = _pos_owned_payload(payload, serial=True)
         else:
