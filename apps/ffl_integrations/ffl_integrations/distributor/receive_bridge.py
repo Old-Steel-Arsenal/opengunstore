@@ -280,14 +280,16 @@ def _prepare(do):
 
 _INCOMING_ORDER_TYPES = ("Stocking", "Procure To Store")
 _INCOMING_DEAD_STATES = ("Draft", "Queued", "Cancelled", "Error")
+# Every order a parcel for the store is or was coming on, received ones included.
+_INCOMING_ORDERS = {"order_type": ("in", _INCOMING_ORDER_TYPES),
+	"status": ("not in", _INCOMING_DEAD_STATES)}
 
 
 def _incoming_line_rows(item_code: str | None = None) -> list:
-	"""Open store-bound order lines (one dict per DO line, parent fields folded
-	in) — the candidate pool every incoming lookup reads."""
+	"""Lines of the store-bound orders not fully received (one dict per DO line, parent
+	fields folded in) — the candidate pool every incoming lookup reads."""
 	filters = {"parent": ("in", frappe.get_all("Distributor Order",
-		filters={"order_type": ("in", _INCOMING_ORDER_TYPES),
-			"status": ("not in", _INCOMING_DEAD_STATES)}, pluck="name") or [""])}
+		filters={**_INCOMING_ORDERS, "receive_status": ("!=", "Received")}, pluck="name") or [""])}
 	if item_code:
 		filters["item_code"] = item_code
 	lines = frappe.get_all("Distributor Order Line", filters=filters,
@@ -332,19 +334,20 @@ def _package_index(rows: list) -> dict:
 	"""``{do_name: "n/m"}`` — this order is the n-th of m parcels for its source.
 
 	``m`` counts every placed (non-Draft/Queued/Cancelled/Error) order of the
-	source, received ones included — ``rows`` comes from the unfiltered
-	``_incoming_line_rows()``, not the outstanding-only candidate list — so the
+	sources in ``rows``, received ones included, so the
 	number reads "parcel n of m" for the WHOLE order: a receiver seeing "2/2"
 	knows this is the last piece and the order is now whole. Tie-break matches
 	``rank_candidates``: unplaced sorts last."""
+	sources = sorted({r["source_name"] for r in rows if r["source_name"]})
+	if not sources:
+		return {}
 	by_source: dict = {}
-	for r in rows:
-		key = (r["source_doctype"], r["source_name"])
-		if r["source_name"]:
-			by_source.setdefault(key, set()).add(
-				(r.get("placed_at") is None, str(r.get("placed_at") or ""), r["do_name"]))
+	for o in frappe.get_all("Distributor Order", filters={**_INCOMING_ORDERS, "source_name": ("in", sources)},
+			fields=["name", "source_doctype", "source_name", "placed_at"]):
+		by_source.setdefault((o.source_doctype, o.source_name), set()).add(
+			(o.placed_at is None, str(o.placed_at or ""), o.name))
 	out = {}
-	for key, dos in by_source.items():
+	for dos in by_source.values():
 		ordered = [name for *_, name in sorted(dos)]
 		for i, name in enumerate(ordered, start=1):
 			out[name] = f"{i}/{len(ordered)}"
@@ -378,8 +381,7 @@ def match_incoming(item_code: str) -> dict:
 	if not item_code:
 		return {"item_code": "", "candidates": []}
 	rows = rank_candidates(_incoming_line_rows(item_code))
-	# Parcel numbering counts EVERY open order of the source, not just this item's.
-	index = _package_index(_incoming_line_rows()) if rows else {}
+	index = _package_index(rows)
 	suppliers = {d.name: d.supplier for d in frappe.get_all("Distributor",
 		filters={"name": ("in", sorted({r["distributor"] for r in rows}) or [""])},
 		fields=["name", "supplier"])}

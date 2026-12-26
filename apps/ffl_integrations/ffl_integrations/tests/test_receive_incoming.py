@@ -81,6 +81,21 @@ class TestMatchIncoming(_IncomingBase):
 		c = next(c for c in rb.match_incoming("DC-ACC")["candidates"] if c["do_name"] == new.name)
 		self.assertEqual(c["package_index"], "2/2")
 
+	def test_received_orders_are_not_read_but_still_count_as_parcels(self):
+		line = {"sku": "DC-ACC", "item_code": "DC-ACC", "wish_qty": 1, "ack_qty": 1}
+		source = ("Sales Invoice", "SI-PKG-2")
+		done = self._placed([{**line, "invoiced_qty": 1, "received_qty": 1}], "2026-09-10 10:00:00",
+			status="Complete", source=source)
+		frappe.db.set_value("Distributor Order", done.name, "receive_status", "Received")
+		new = self._placed([line], "2026-09-11 10:00:00", source=source)
+		old = self._placed([line], "2026-09-12 10:00:00")
+		frappe.db.set_value("Distributor Order", old.name, "receive_status", None)   # before the field existed
+		read = {r["do_name"] for r in rb._incoming_line_rows()}
+		self.assertNotIn(done.name, read)
+		self.assertLessEqual({new.name, old.name}, read)
+		candidates = {c["do_name"]: c["package_index"] for c in rb.match_incoming("DC-ACC")["candidates"]}
+		self.assertEqual((candidates[new.name], candidates[old.name]), ("2/2", ""))
+
 	def test_non_staff_is_refused(self):
 		frappe.set_user("Guest")
 		try:
