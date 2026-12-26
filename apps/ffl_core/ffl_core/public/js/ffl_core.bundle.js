@@ -6684,12 +6684,14 @@ frappe.provide('frappe.ui.form');
 		keepRefusedCart(C.prototype);
 	}
 	// Something else is about to take the cart's place: `next` runs once an unsaved sale in it is stored, or dropped by
-	// the clerk. Asked, unless the POS Profile saves without asking. A sale the server refuses stays, then `refused` runs.
+	// the clerk. Asked, unless the POS Profile saves without asking: never a return, whose save is a refund a manager is
+	// asked to approve. A sale the server refuses stays, then `refused` runs.
 	function storeCart(controller, next, refused) {
 		const frm = controller.frm;
 		if (!(frm.doc.items || []).length || !(frm.is_new() || frm.is_dirty())) return next();
 		const save = () => ffl.saveDraft(frm).then((saved) => (saved ? next() : refused && refused()));
-		if (controller.settings.action_on_new_invoice === 'Save Changes and Load New Invoice') return save();
+		const unsavedReturn = cint(frm.doc.is_return) && frm.is_new();
+		if (!unsavedReturn && controller.settings.action_on_new_invoice === 'Save Changes and Load New Invoice') return save();
 		frappe.confirm(__('You have unsaved changes. Do you want to save the invoice?'), save, next);
 	}
 	// ERPNext's New Invoice empties the cart after frm.save() even when the server refused the draft. Same two

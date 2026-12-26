@@ -168,6 +168,8 @@ function recentOrders(doc, { answer = 'stored', action = 'Save Changes and Load 
 		init_order_summary() {
 			this.order_summary = { events: { edit_order() {}, process_return: (_dt, name) => { seen.opened = name; } } };
 		}
+		new_invoice_event() {}
+		load_new_invoice_on_pos() { seen.opened = 'a new sale'; }
 		toggle_recent_order() {}
 		toggle_recent_order_list(show) { seen.list = show; }
 		toggle_components() {}
@@ -177,6 +179,7 @@ function recentOrders(doc, { answer = 'stored', action = 'Save Changes and Load 
 	runBlock('(function fflEditOrderTenderGuard() {', sandbox);
 	const pos = new sandbox.erpnext.PointOfSale.Controller();
 	pos.settings = { action_on_new_invoice: action };
+	pos.$components_wrapper = { is: () => true };
 	pos.cart = { load_invoice() {} };
 	pos.frm = Object.assign(makeFrm(doc, answer), { refresh: done, call: done });
 	pos.init_order_summary();
@@ -220,6 +223,24 @@ for (const button of ['edit_order', 'process_return']) {
 		}
 	});
 }
+
+test('a return nobody saved yet is left with one question, and stored only on a yes', async () => {
+	const leave = { edit_order: (r) => r.press('edit_order', 'POS-2'), process_return: (r) => r.press('process_return', 'POS-2'),
+		new_invoice: async (r) => { r.pos.new_invoice_event(); await tick(20); } };
+	for (const [button, press] of Object.entries(leave)) {
+		for (const [drop, saves] of [[true, 0], [false, 1]]) {
+			// The server would refuse it: a consigned gun, or a manager who does not approve.
+			const r = recentOrders(ringing({ is_return: 1 }), { answer: drop ? 'refused' : 'stored', drop });
+			await press(r);
+			assert.deepStrictEqual([r.pos.frm.saves, r.seen.confirms.length, r.seen.opened],
+				[saves, 1, button === 'new_invoice' ? 'a new sale' : 'POS-2'], `${button}, drop ${drop}`);
+		}
+	}
+	// One that is stored already is a draft like any other.
+	const r = recentOrders(ringing({ name: 'POS-1', __islocal: 0, is_return: 1 }));
+	await r.press('process_return', 'POS-2');
+	assert.deepStrictEqual([r.pos.frm.saves, r.seen.confirms.length, r.seen.opened], [1, 0, 'POS-2']);
+});
 
 test('Edit on the order already in the cart reads it again without asking', async () => {
 	// What the register says to do when the order was changed on another screen: a save would be refused.
