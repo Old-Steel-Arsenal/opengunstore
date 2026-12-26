@@ -245,7 +245,7 @@ class SerialCorrection(SettingsSandbox, FrappeTestCase):
 		self._submit_retail_disposition(serial, tag)
 		client = MagicMock()
 		with patch(_FB_FROM_SETTINGS, return_value=client):
-			with self.assertRaisesRegex(frappe.ValidationError, "[Dd]isposition"):
+			with self.assertRaisesRegex(frappe.ValidationError, "sold or transferred"):
 				correct_serial(serial, f"SC-NEW-{tag}", "typo")
 		# No partial write; the gun keeps its serial.
 		self.assertTrue(frappe.db.exists("Serial No", serial))

@@ -793,7 +793,7 @@ class PosSales(Fixtures):
 		with self.assertRaises(frappe.ValidationError) as cm:
 			ic.finalize(count)
 		msg = str(cm.exception)
-		self.assertIn("1 register sales", msg)
+		self.assertIn("1 register sale", msg)
 		self.assertIn("not closed yet", msg)
 		self.assertIn("11 PM", msg)
 		self.assertIn(AMMO, msg)

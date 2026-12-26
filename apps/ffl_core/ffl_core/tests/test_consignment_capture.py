@@ -483,7 +483,7 @@ class FreezeConsignmentCommissionRows(FrappeTestCase):
 		with self.assertRaises(frappe.ValidationError) as ctx:
 			freeze_consignment_commission(SimpleNamespace(items=[row]))
 		message = str(ctx.exception)
-		self.assertIn("Set a commission rate", message)
+		self.assertIn("Set one above 0", message)
 		self.assertIn(unstamped, message)          # names the gun that needs stamping
 		self.assertNotIn("its own line", message)  # NOT the split-the-line advice
 

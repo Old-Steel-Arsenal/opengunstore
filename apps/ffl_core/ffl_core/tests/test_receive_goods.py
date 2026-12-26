@@ -175,7 +175,7 @@ class ReceiveGoodsCreate(ReceiveGoodsFixtures):
 		])
 		with self.assertRaises(frappe.ValidationError) as ctx:
 			create_receive(payload)
-		self.assertIn("missing required detail", str(ctx.exception))
+		self.assertIn("is missing:", str(ctx.exception))
 
 	def test_firearm_details_written_back_and_acquisition_carries_source(self):
 		payload = self._payload(acquisition_type="Purchase", items=[

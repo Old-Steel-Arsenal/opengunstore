@@ -145,7 +145,7 @@ class Updates(Installed):
 		frappe.db.set_value(DOCTYPE, APP, "publisher_id", "acme", update_modified=False)   # a sideloaded fork with the id
 		with patch.object(updates, "source", return_value=src), self.assertRaises(frappe.ValidationError) as cm:
 			api.fetch_update(APP)
-		self.assertIn("not an update of it", str(cm.exception))
+		self.assertIn("is published by", str(cm.exception))
 
 	def test_the_offer_and_the_package_agree_as_versions_not_spellings(self):
 		src = FakeSource({"0.2.0": self.package("0.2.0")})

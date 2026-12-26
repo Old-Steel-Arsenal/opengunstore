@@ -60,10 +60,10 @@ class ReceiveNoSerial(ReceiveGoodsFixtures):
 		for over, message in (
 			({"no_serial_confirmed": 0}, "Confirm the gun was made without"),
 			({"year_made": 1975}, "must have a serial number"),
-			({"qty": 2}, "do not make"),
-			({"no_serial_qty": 2}, "do not make"),
-			({"serials": ["RNS-X"]}, "do not make"),
-			({"no_serial_qty": -1, "qty": 1, "serials": ["RNS-Y", "RNS-Z"]}, "do not make"),
+			({"qty": 2}, "do not match"),
+			({"no_serial_qty": 2}, "do not match"),
+			({"serials": ["RNS-X"]}, "do not match"),
+			({"no_serial_qty": -1, "qty": 1, "serials": ["RNS-Y", "RNS-Z"]}, "do not match"),
 			({"no_serial_qty": 0, "serials": ["NSN"]}, "tick No serial number"),
 			({"no_serial_qty": 0, "serials": ["NSN (POS 7777)"]}, "tick No serial number"),
 		):
@@ -79,7 +79,7 @@ class ReceiveNoSerial(ReceiveGoodsFixtures):
 		self.assertEqual(frappe.db.get_value("Serial No", "NSN88", "no_serial"), 0)
 
 	def test_only_a_serialized_firearm(self):
-		with self.assertRaisesRegex(frappe.ValidationError, "do not make"):
+		with self.assertRaisesRegex(frappe.ValidationError, "do not match"):
 			self._receive(item_code="RG-AMMO")
 
 	def test_an_antique_is_named_too_and_stays_off_the_book(self):

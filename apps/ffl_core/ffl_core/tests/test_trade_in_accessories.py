@@ -173,7 +173,7 @@ class TradeInAccessories(TradeInFixtures):
 		other.docstatus = 1
 		other.append("items", {"item_code": TRADE_IN_CREDIT_ITEM, "qty": 1, "rate": -66,
 			"ffl_trade_in_stock_entry": res["accessory_receipt"]})
-		with self.assertRaisesRegex(frappe.ValidationError, "only be spent once"):
+		with self.assertRaisesRegex(frappe.ValidationError, "used only once"):
 			validate_trade_in_credit_rows(other)
 
 	def _gate(self, **row):
@@ -186,7 +186,7 @@ class TradeInAccessories(TradeInFixtures):
 		res = self._as_counter(self._payload("gate", gun=False, apply_credit=1))
 		se = res["accessory_receipt"]
 		self._gate(rate=-66, ffl_trade_in_stock_entry=se)  # well-formed: passes
-		with self.assertRaisesRegex(frappe.ValidationError, "must equal the recorded trade-in value"):
+		with self.assertRaisesRegex(frappe.ValidationError, "but the trade-in is recorded at"):
 			self._gate(rate=-90, ffl_trade_in_stock_entry=se)
 		with self.assertRaisesRegex(frappe.ValidationError, "quantity 1"):
 			self._gate(rate=-66, qty=2, ffl_trade_in_stock_entry=se)
@@ -198,7 +198,7 @@ class TradeInAccessories(TradeInFixtures):
 			self._gate(rate=-66, ffl_trade_in_stock_entry=plain.name)
 		# One row, one record.
 		gun = self._as_counter(self._payload("gate-gun", apply_credit=1, accessories=[]))
-		with self.assertRaisesRegex(frappe.ValidationError, "no linked trade-in record"):
+		with self.assertRaisesRegex(frappe.ValidationError, "no trade-in behind it"):
 			self._gate(rate=-300, ffl_trade_in_stock_entry=se, ffl_trade_in_acquisition=gun["acquisition"])
 
 	# ------------------------------------------------------------------ pay now

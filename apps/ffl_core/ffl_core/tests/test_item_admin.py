@@ -593,7 +593,7 @@ class ItemAdminAddStock(FrappeTestCase):
 		with self.assertRaises(frappe.ValidationError) as ctx:
 			set_stock("ADDSTOCK-CLEAN", 2, warehouse=warehouse)
 		msg = str(ctx.exception).lower()
-		self.assertIn("open register return of 3", msg)
+		self.assertIn("(quantity 3)", msg)
 		self.assertIn("close the register", msg)
 		self.assertEqual(float(frappe.db.get_value("Bin",
 			{"item_code": "ADDSTOCK-CLEAN", "warehouse": warehouse}, "actual_qty")), 1.0)
