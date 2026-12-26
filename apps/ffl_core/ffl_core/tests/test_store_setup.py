@@ -119,6 +119,14 @@ class StoreSetupConverges(FrappeTestCase):
 		self.assertEqual(noise, [], f"a second run must not rewrite anything: {noise}")
 		self.assertIn(store_setup.MARKER, log)
 
+	def test_the_service_exemption_is_zero_on_the_accounts_the_store_charges(self):
+		frappe.db.set_value("Item Tax Template Detail", {"parent": f"Non-Taxable Service - {self.abbr}"}, "tax_rate", 5)
+		_run(self.cfg)
+		charged = frappe.get_all("Sales Taxes and Charges", filters={"parent": self.result["state"]["default_template"]},
+			pluck="account_head")
+		exempt = frappe.get_doc("Item Tax Template", f"Non-Taxable Service - {self.abbr}")
+		self.assertEqual({row.tax_type: row.tax_rate for row in exempt.taxes}, dict.fromkeys(charged, 0))
+
 	def test_disabled_company_address_is_replaced_not_reused(self):
 		old = frappe.db.get_value("POS Profile", self.abbr, "company_address")
 		frappe.db.set_value("Address", old, "disabled", 1)
