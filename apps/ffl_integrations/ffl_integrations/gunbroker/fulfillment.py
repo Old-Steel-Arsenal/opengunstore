@@ -1191,6 +1191,7 @@ def dispose_gb_order(gunbroker_order: str, cr_details=None, locations=None) -> d
 	order = frappe.get_doc(ORDER_DOCTYPE, gunbroker_order)
 
 	_refuse_what_must_never_be_booked(order)
+	order = _with_blocked_lines_retried(order)
 	_require_ready_to_dispose(order)
 
 	regulated, antiques, others = _split_units(order)
@@ -1284,6 +1285,13 @@ def _refuse_what_must_never_be_booked(order) -> None:
 			"really happens (a 4473 at the counter) went unrecorded. Run the 4473 "
 			"when the buyer collects."
 		).format(order.name), title=_("In-Store Pickup"))
+
+
+def _with_blocked_lines_retried(order):
+	"""The order after one more try at the lines whose gun was not free when it was read."""
+	if not any((line.reservation_error or "").strip() for line in (order.lines or [])):
+		return order
+	return gb_orders.retry_blocked_lines(order.name)
 
 
 def _require_ready_to_dispose(order) -> None:
@@ -1786,6 +1794,7 @@ def push_gb_shipment(gunbroker_order: str) -> dict:
 		return already
 
 	_refuse_what_must_never_be_booked(order)
+	order = _with_blocked_lines_retried(order)
 	_require_ready_to_dispose(order)
 	return ss_api._create_or_adopt_and_stamp(ORDER_DOCTYPE, order.name,
 		lambda client: ss_api.shipment_body(

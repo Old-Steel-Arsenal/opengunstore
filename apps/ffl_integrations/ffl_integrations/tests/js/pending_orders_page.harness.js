@@ -936,6 +936,14 @@ check('a web refund that names no item is shown before Dispose, and the answer i
 	assert(refunded.args.refund_checked === 1, `wrong arguments: ${JSON.stringify(refunded.args)}`);
 });
 
+check('a blocked GunBroker line is not sent to WooCommerce', () => {
+	const error = 'Held by woo WOO-7. Release the other channel or refund one of them.';
+	const { cards } = render({ gb: [Object.assign({}, gbRow, { paid: true, channel_stage: 'ready_to_dispose',
+		serial_errors: [{ item_code: 'RIFLE', error }] })] });
+	assert(cards[0].includes(error), 'the reason is not on the card');
+	assert(!/WooCommerce order/.test(cards[0]), 'the hint sends staff to WooCommerce');
+});
+
 check('unit labels and serials are escaped', () => {
 	const row = modelRow([unit(U0, { unit_label: '<img src=x onerror=1>', serial: '<b>CZ</b>' }), unit(U1, { serial: 'CZ-2' })]);
 	const { cards } = render({ gb: [row] });

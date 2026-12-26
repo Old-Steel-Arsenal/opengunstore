@@ -226,6 +226,7 @@ def _sync_pass() -> dict:
 	summary = {"seen": 0, "ingested": 0, "failed": 0, "watermark": None}
 	if not gunbroker_enabled():
 		return summary
+	_retry_blocked_orders()  # before the network call, so an outage does not hold it up
 
 	settings = frappe.get_single(SETTINGS_DOCTYPE)
 	since = _query_floor(settings)
@@ -1051,7 +1052,7 @@ def _resolve_short_item_sku(sku: str) -> str:
 # Line → serial matching and reservation
 # ---------------------------------------------------------------------------
 
-def reserve_order_serials(order) -> None:
+def reserve_order_serials(order, *, quiet: bool = False) -> None:
 	"""Match each line to a gun and hold it, or say clearly why not.
 
 	The order is saved either way. A line that cannot be matched is a problem
@@ -1070,6 +1071,8 @@ def reserve_order_serials(order) -> None:
 	it (and re-confirms the hold, which is idempotent), and keeps its refunded
 	mark. Losing either on a re-poll would turn a finished assignment back into an
 	open claim — hourly, for the life of the order.
+
+	``quiet`` leaves the alerts out: a retry of a line somebody was already told about.
 	"""
 	if (order.order_status or "") != "Pending Fulfillment":
 		return
@@ -1093,12 +1096,13 @@ def reserve_order_serials(order) -> None:
 			line.reservation_error = ""
 			continue
 		if is_model_unit_line(line):
-			_reserve_model_line(order, line, prev, claimed)
+			_reserve_model_line(order, line, prev, claimed, quiet=quiet)
 			continue
 		serial, why = _match_serial(line, claimed)
 		if not serial:
 			line.reservation_error = why
-			_alert_unmatched(order, line, why)
+			if not quiet:
+				_alert_unmatched(order, line, why)
 			continue
 		error, newly_held = _hold_serial(order, serial, line.gb_item_id)
 		order.append("serials", {
@@ -1115,7 +1119,8 @@ def reserve_order_serials(order) -> None:
 		claimed[serial] = line.gb_item_id
 		line.reservation_error = error or ""
 		if error:
-			_alert_conflict(order, serial, error)
+			if not quiet:
+				_alert_conflict(order, serial, error)
 		elif newly_held:
 			# Only on the transition. This order comes back through here every
 			# time GunBroker touches it, and re-announcing an exit we announced
@@ -1125,10 +1130,59 @@ def reserve_order_serials(order) -> None:
 	_release_dropped_units(order, prev)
 	order.flags.ignore_permissions = True
 	order.save()
-	_alert_if_oversold(order)
+	if not quiet:
+		_alert_if_oversold(order)
 
 
-def _reserve_model_line(order, line, prev: dict, claimed: dict[str, str]) -> None:
+def _blocked_lines(order) -> list[tuple[str, str]]:
+	return [(_text(line.gb_item_id), _text(line.reservation_error))
+		for line in (order.lines or []) if _text(line.reservation_error)]
+
+
+def retry_blocked_lines(gunbroker_order: str):
+	"""Try again to hold the guns this order could not hold when it was read.
+
+	The conflict is cleared in POS (a counter or web order cancelled), which
+	GunBroker never hears about, so no poll would bring the order back. Returns the
+	order, row-locked. Nothing is written while the same lines are still blocked for
+	the same reasons.
+	"""
+	order = frappe.get_doc(ORDER_DOCTYPE, gunbroker_order, for_update=True)
+	reload_children_for_update(order)
+	blocked = _blocked_lines(order)
+	if not blocked or (order.order_status or "") != "Pending Fulfillment":
+		return order
+	owed = _owed_to_other_channels(order)
+	frappe.db.savepoint("retry_blocked_lines")
+	reserve_order_serials(order, quiet=True)
+	if _blocked_lines(order) == blocked:
+		frappe.db.rollback(save_point="retry_blocked_lines")
+		return frappe.get_doc(ORDER_DOCTYPE, gunbroker_order)
+	_announce_commitment_changes(owed, _owed_to_other_channels(order))
+	return order
+
+
+def _retry_blocked_orders() -> None:
+	"""One more try for every open order with a line that holds no gun. Never raises."""
+	names = frappe.db.sql_list("""
+		SELECT DISTINCT o.name FROM `tabGunBroker Order` o
+		INNER JOIN `tabGunBroker Order Line` l ON l.parent = o.name
+		WHERE l.parenttype = 'GunBroker Order' AND o.order_status = 'Pending Fulfillment'
+		  AND COALESCE(TRIM(l.reservation_error), '') != ''
+	""")
+	for name in names:
+		frappe.db.savepoint("retry_blocked_order")
+		try:
+			retry_blocked_lines(name)
+		except Exception:  # noqa: BLE001 — one order must not stop the poll
+			frappe.db.rollback(save_point="retry_blocked_order")
+			safe_log_error(f"GunBroker order {name}: blocked lines not retried",
+				frappe.get_traceback())
+		safe_commit()
+
+
+def _reserve_model_line(order, line, prev: dict, claimed: dict[str, str], *,
+		quiet: bool = False) -> None:
 	"""One serial row per unit of a model-level line.
 
 	A unit is an open claim until staff name a gun for it; nothing is held and no
@@ -1162,7 +1216,8 @@ def _reserve_model_line(order, line, prev: dict, claimed: dict[str, str]) -> Non
 		row.reservation_error = error or ""
 		if error:
 			line.reservation_error = line.reservation_error or error
-			_alert_conflict(order, serial, error)
+			if not quiet:
+				_alert_conflict(order, serial, error)
 		elif newly_held:
 			_announce_exit(serial)
 

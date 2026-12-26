@@ -23,7 +23,7 @@ from zoneinfo import ZoneInfo
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
-from ffl_integrations.gunbroker import orders
+from ffl_integrations.gunbroker import fulfillment, orders
 from ffl_integrations.gunbroker.client import (
 	GunBrokerClient,
 	GunBrokerConfig,
@@ -31,6 +31,8 @@ from ffl_integrations.gunbroker.client import (
 	utc_stamp,
 )
 from ffl_integrations.tests import gunbroker_fixtures as fx
+from ffl_integrations.tests.gb_model_fixtures import SINGLE
+from ffl_integrations.tests.test_gunbroker_model_accounting import _BookedCase
 from ffl_core.tests.narrow_stubs import answer_only, doctype_is
 
 
@@ -989,3 +991,75 @@ class TestSyncGate(_OrderCase):
 		enqueue = self._patch("frappe.enqueue")
 		orders.sync_orders()
 		enqueue.assert_not_called()
+
+
+class TestABlockedLineIsTriedAgain(_BookedCase):
+	"""Real documents: a gun another channel held when the order was read is held for
+	the GunBroker buyer once that conflict is cleared, without GunBroker touching the
+	order again."""
+
+	def setUp(self):
+		super().setUp()
+		self.gun = self.stock("GBO-HELD", item=SINGLE, woo_reserved=1, woo_order="WOO-7")
+		order = self.paid_order(qty=1, sku=f"{SINGLE}::{self.gun}")
+		self.assertIn("WOO-7", order.lines[0].reservation_error)
+		self.order = order
+		self.alerts.clear()
+
+	def clear_conflict(self):
+		frappe.db.set_value("Serial No", self.gun, {"woo_reserved": 0, "woo_order": ""})
+
+	def poll(self):
+		"""A poll in which GunBroker has nothing new."""
+		self._start(patch.object(orders, "gunbroker_enabled", return_value=True))
+		self._start(patch.object(orders, "GunBrokerClient", MagicMock()))
+		self._start(patch.object(orders, "_collect_rows", return_value=[]))
+		return orders.run_order_sync()
+
+	def test_the_poll_takes_the_hold(self):
+		self.clear_conflict()
+		self.poll()
+		self.order.reload()
+		self.assertEqual(self.held_by(self.gun), (True, self.order.name))
+		self.assertFalse(self.order.lines[0].reservation_error)
+		orders.fire_serial_channel_exit.assert_called_once_with(self.gun, reason="sold")
+
+	def test_a_gunbroker_outage_does_not_stop_it(self):
+		self.clear_conflict()
+		with patch.object(orders, "_record_batch_failure"):
+			self._start(patch.object(orders, "gunbroker_enabled", return_value=True))
+			self._start(patch.object(orders.GunBrokerClient, "from_settings",
+				side_effect=GunBrokerError("down")))
+			orders.run_order_sync()
+		self.assertEqual(self.held_by(self.gun), (True, self.order.name))
+
+	def test_a_line_still_blocked_is_left_as_it_is_and_nobody_is_mailed(self):
+		before = frappe.db.get_value("GunBroker Order", self.order.name, "modified")
+		self.poll()
+		self.assertEqual(self.alerts, [])
+		self.assertEqual(
+			frappe.db.get_value("GunBroker Order", self.order.name, "modified"), before)
+		self.assertEqual(self.held_by(self.gun), (False, ""))
+
+	def test_dispose_goes_through_without_waiting_for_the_poll(self):
+		self.clear_conflict()
+		self.dispose(self.order)
+		self.assertEqual(self.dispositions(self.order), [self.gun])
+
+	def test_dispose_is_still_refused_while_the_conflict_stands(self):
+		with self.assertRaises(frappe.ValidationError) as caught:
+			self.dispose(self.order)
+		self.assertIn("WOO-7", str(caught.exception))
+
+	def test_ship_goes_through_without_waiting_for_the_poll(self):
+		self.clear_conflict()
+		client = MagicMock()
+		client.config = MagicMock(default_parcel_weight_oz=16.0,
+			ship_from_warehouse_id="se-wh-1", store_id=None)
+		client.find_shipment_by_external_id.return_value = None
+		client.create_shipment.return_value = {"shipment_id": "se-777"}
+		with patch.object(fulfillment, "_shipstation_enabled", return_value=True), \
+				patch("ffl_integrations.shipstation.client.ShipStationClient.from_settings",
+					return_value=client):
+			fulfillment.push_gb_shipment(self.order.name)
+		self.assertEqual(self.held_by(self.gun), (True, self.order.name))

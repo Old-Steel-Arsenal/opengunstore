@@ -615,12 +615,13 @@ class PendingDispositionsApp {
 					? __('Arrived — assign the received serial on the WooCommerce order.')
 					: __('Serial comes with the distributor order when it arrives.'))
 				: (openUnits ? __('Assign a gun to every unit first.')
+				: (isGb && serialErrors.length ? __('Clear the serial problem shown above, then Dispose.')
 				: (serialErrors.length ? __('Serial rejected — correct it on the WooCommerce order.')
 					: (awaiting ? __('Awaiting serial from WooCommerce.')
 						: (blockShipUnpaid ? (noAddress ? __('Record payment before it is picked up.')
 							: __('Record payment before shipping.'))
 							: (noAddressHint ? __('Counter pickup — hand it over and Mark Picked Up.')
-								: (awaitingGoods ? __('Waiting for ship-to-store goods to arrive.') : '')))))));
+								: (awaitingGoods ? __('Waiting for ship-to-store goods to arrive.') : ''))))))));
 			// A direct row never disposes — there is no FFL transfer to book;
 			// the server refuses it anyway (fail closed), so don't render it.
 			const showDispose = isCounter
