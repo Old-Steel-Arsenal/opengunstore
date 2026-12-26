@@ -398,13 +398,39 @@ def _build_invoice(order, company: str):
 	# would book a second exit for the same firearm.
 	si.update_stock = 0
 	si.gunbroker_order = order.name
-	si.posting_date = nowdate()
+	# The month of the cost, however late this runs; today once that month is closed.
+	left_on = _goods_left_on(order)
+	closed = _is_closed(company, left_on)
+	si.posting_date = nowdate() if closed else str(left_on)
 	si.set_posting_time = 1
 	si.ignore_pricing_rule = 1
 	_apply_derived(si, order, company)
 	si.flags.ignore_permissions = True
 	si.insert()
+	if closed:
+		notify_admins(
+			_("GunBroker order {0} is invoiced in a later month").format(order.gb_order_id),
+			_("{0} left the store on {1}, but the books are closed for that day, so invoice {2} "
+				"is dated today. Give your accountant this order: its sale belongs to {1}."
+			).format(order.name, left_on, si.name),
+			dedup_key=f"invoiced_late_{order.name}", window_minutes=1440)
 	return si
+
+
+def _goods_left_on(order):
+	"""The day the order left the shelf: its disposition, or the stock issue of an
+	antique or a stock-only order. Both carry the order's cost."""
+	left_on = frappe.db.get_value("FFL Disposition",
+		{"gunbroker_order": order.name, "docstatus": 1}, "disposition_date",
+		order_by="disposition_date asc") or frappe.db.get_value("Stock Entry",
+		{"docstatus": 1, "remarks": ("like", f"GunBroker Order #{order.gb_order_id} Item #%")},
+		"posting_date", order_by="posting_date asc")
+	return getdate(left_on or nowdate())
+
+
+def _is_closed(company: str, day) -> bool:
+	frozen = frappe.db.get_value("Company", company, "accounts_frozen_till_date")
+	return bool(frozen) and getdate(day) <= getdate(frozen)
 
 
 def _refresh_draft(order, existing, company: str):
@@ -528,6 +554,8 @@ def _invoice_items(order) -> list[dict]:
 	the line — so an invoice without it reports inflated profit and silently
 	fails to pay a supplier.
 	"""
+	from ffl_integrations.gunbroker.fulfillment import _unit_item_code
+
 	serial_by_item = {}
 	refunded_by_item: dict[str, int] = {}
 	for row in (order.serials or []):
@@ -545,7 +573,7 @@ def _invoice_items(order) -> list[dict]:
 		if qty <= 0:
 			continue
 		row = {
-			"item_code": line.item_code,
+			"item_code": _unit_item_code(line, order),
 			"qty": qty,
 			"rate": flt(line.unit_price),
 		}
@@ -761,7 +789,9 @@ def _accrue_fees(order, si) -> None:
 	# sale's month shows the fee twice, this month shows it once negative, and
 	# neither agrees with GunBroker's statement. Desk copies posting_date on an
 	# amend, so this is not a rare shape.
-	posting_date = nowdate() if (si.amended_from or "") \
+	# So is an invoice rebuilt after its first one was cancelled, for the same reason.
+	posting_date = nowdate() if (si.amended_from or "") or frappe.db.exists(
+			"Sales Invoice", {"gunbroker_order": order.name, "docstatus": 2}) \
 		else _receipt_posting_date(si)
 	try:
 		je = frappe.get_doc({
@@ -1142,13 +1172,12 @@ def _receipt_posting_date(si) -> str:
 	has since been frozen. Refusing to post at all would leave the cash off the
 	ledger entirely, so it lands today instead and says so.
 	"""
-	frozen = frappe.db.get_value("Company", si.company, "accounts_frozen_till_date")
-	if frozen and getdate(si.posting_date) <= getdate(frozen):
+	if _is_closed(si.company, si.posting_date):
 		frappe.msgprint(_(
-			"{0} is dated {1}, which is inside the frozen period (closed through "
-			"{2}), so its receipt is posted today instead. The deposit date is on "
-			"the entry's remarks either way."
-		).format(si.name, si.posting_date, frozen), indicator="orange")
+			"{0} is dated {1}, and the books are closed for that day, so its receipt "
+			"is posted today instead. The deposit date is on the entry's remarks "
+			"either way."
+		).format(si.name, si.posting_date), indicator="orange")
 		return nowdate()
 	return str(si.posting_date)
 
