@@ -49,7 +49,7 @@ The table then shows each plan's price for this product. To give a price on a wh
 | **Uses per member** | How many times each person gets this price. 0 means no limit |
 | **Uses counted per** | When the count starts again: **Day**, **Week**, **Month** or **Membership period** |
 | **Only on Days** | The days it works, such as `Mon, Tue`. Empty means every day |
-| **Reason Shown on the Sale** | The words on the receipt line. Empty shows the plan's name |
+| **Reason Shown on the Sale** | The words on the sale line. Empty shows the deal and the plan, such as `Member 10% (Gold)` |
 
 A week runs Monday to Sunday. **Membership period** is the time one payment covers.
 

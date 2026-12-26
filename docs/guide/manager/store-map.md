@@ -70,7 +70,7 @@ To change a plan later, pick it on the **Map** tab and click **Edit layout**. **
 
 | You see | Fix |
 |---|---|
-| "Not empty: {zone}. Move everything out first, then delete it." (or "then disable it.") | Move its contents out on the **Move** tab first. |
+| "Not empty: {location}. Move everything out first, then delete it." (or "then disable it.") | Move its contents out on the **Move** tab first. |
 | "{location} is recorded on past documents…, so it cannot be deleted. Disable it instead." | Click **Disable** instead. |
 | "A zone called {name} already exists. Pick another name." | Pick another name. |
 | "Someone else saved this plan at {time}. Reload to see their changes, then make yours again." | Reload the page and redo your change. |

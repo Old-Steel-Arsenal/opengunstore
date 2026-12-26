@@ -80,9 +80,9 @@ The order owes the amount again. If the processor says the charge already settle
 
 A Return is refused on an order that sells stock, carries a serial number or a delivery, or has a bound book entry. The dialog says why. To take such an order back, refund it as **Collect again** first, then [cancel the order](../orders/change-an-order.md).
 
-For a membership, [end it](../memberships/change-or-cancel.md#cancel-a-membership) first. Then refund it as a Return, for the same amount you gave back there.
+A membership charge has no **Void**. [End the membership](../memberships/change-or-cancel.md#cancel-a-membership) first, then refund the same amount as a Return.
 
-A Return can come out a cent off the amount you typed. If it is further off, the dialog says what to enter.
+A Return can come out a cent off the amount you typed. If it is further off, nothing is refunded. Enter a different amount, or use Collect again.
 
 ### When the processor does not confirm
 
@@ -104,7 +104,9 @@ A card saved at the terminal with the customer's authorization can pay a counter
 3. Pick the **Card**. **Amount** starts at the whole balance and cannot be more.
 4. Click **Charge**.
 
-A decline records nothing and says **Card not charged**. If the dialog reads **Charge not confirmed**, do not take another payment for that amount. Click **Charge saved card** again in a few minutes and it looks the charge up. If the portal shows no charge, click **Release as not charged** and fill in **What you checked in the portal**.
+A decline records nothing and says **Card not charged**. If the dialog reads **Charge not confirmed**, do not take another payment for that amount. In a few minutes, click **Charge saved card**, then **Charge**. It looks the first charge up.
+
+If the portal shows no charge, click **Release as not charged** and fill in **What you checked in the portal**.
 
 To remove a card, open the customer, find **Saved cards** below **Agreements**, click **Remove** and give a reason. The processor forgets the card and it can never be charged again.
 

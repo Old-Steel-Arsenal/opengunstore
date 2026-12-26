@@ -10,7 +10,7 @@ Everything here is on the customer's page, on the **Profile** tab, under **Membe
 2. Click **Change card**, or **Save card** if there is none.
 3. Pick the **Saved card** and click **Save**.
 
-The new card is used from the next renewal. The list shows only cards the customer saved while paying for a membership.
+The new card is used from the next renewal. The list shows only cards the customer saved while paying for a membership. If there is none, neither button shows.
 
 ## Turn automatic payments off or on
 
@@ -28,7 +28,7 @@ For managers.
 3. Choose when it stops (see below).
 4. Click **Cancel membership**.
 
-For a member in a term, choose in **Ends**:
+For a member with payments left in a term, choose in **Ends**:
 
 | Choice | What happens |
 |---|---|
@@ -41,9 +41,9 @@ For a member in a term, choose in **Ends**:
 <figcaption>Canceling a membership that is in a term.</figcaption>
 </figure>
 
-For a membership without a term, tick **End it today** to stop now. Leave it empty to let the paid time run out.
+For any other membership, tick **End it today** to stop now. Leave it empty to let the paid time run out.
 
-When a renewal was not paid, the paid time is already over. The membership then ends today, and the box asks only for a reason. A **Past Due** member in a term can also end at the term end.
+When a renewal was not paid, the paid time is already over. The membership then ends today, and the box asks only for a reason. A **Past Due** member with payments left in a term can also end at the term end.
 
 ## Give money back
 
@@ -59,7 +59,7 @@ The system does not work out the amount and does not charge a fee for leaving ea
 
 There is no button to switch plans. Cancel the old one and sell the new one.
 
-1. A manager cancels the old membership. Choose **At the end of the paid period**, or **Today** with a refund for the unused time.
+1. A manager cancels the old membership. Let the paid time run out, or end it today with a refund for the unused time.
 2. [Sell the new membership](sell.md) on the day it should start.
 3. For a family plan, [add the people](people.md) again.
 

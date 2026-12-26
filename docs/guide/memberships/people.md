@@ -57,4 +57,4 @@ The company pays and does not use up a place. A plan for 10 people has room for 
 |---|---|
 | **No place left** | Remove someone, or ask a manager about a bigger plan |
 | The person is already a member | They are on another membership of this plan. Remove them there first |
-| There is no **Add member** button | The plan is for one person, or the membership has ended |
+| There is no **Add member** button | Every place is taken, the plan is for one person, or the membership has ended |

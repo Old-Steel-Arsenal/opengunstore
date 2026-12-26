@@ -94,7 +94,7 @@ Click the Invoice link to open the sale. The Customer and serial links open thei
 - **Cost understated** means a gun on that sale has no purchase price, so profit looks too good. [Fix the cost](../stock/corrections.md) first.
 - A GunBroker sale shows zero sales tax. That is correct: GunBroker collects and pays it as the marketplace.
 - Marketplace fees are not cost. They sit in Channel Fees, so a gun costs the same on every channel.
-- A refunded web order lowers tax and shipping, not the goods line.
+- A refunded web order comes off its own sale, on the day of that sale. Refunded goods lower Net Sales. Refunded tax and shipping lower the tax and shipping.
 - Net Sales is higher than the books' income by the period's trade-in allowances. Profit still agrees.
 
 Click **Flags…** on the toolbar for the list of notes. Before anyone uses this report for a filing, the Cost Flags or Data Flags card must read **Clean**. How the report compares with the books is on [For the bookkeeper](../admin/bookkeeper-month-end.md#sales-report-and-the-books).

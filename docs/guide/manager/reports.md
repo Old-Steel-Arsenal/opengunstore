@@ -16,7 +16,7 @@ Counter staff see most of these as cards on the [Dashboard](../start/dashboard.m
 3. Type part of the report's name in the **Filter** box.
 4. Click the report.
 
-The list leaves out the GunBroker reports, Hand-Asserted 4473 Dispositions and Pre-order Deposits. Press ++ctrl+k++ (++cmd+k++ on a Mac) and type the report's name.
+The list leaves out Sales Summary, which is in the sidebar. It also leaves out the GunBroker reports, Hand-Asserted 4473 Dispositions and Pre-order Deposits. For those, press ++ctrl+k++ (++cmd+k++ on a Mac) and type the report's name.
 
 Six reports also have their own row in the sidebar:
 
@@ -54,7 +54,7 @@ Card attempts on the terminal are a list, not a report: **Card payments** in the
 
 **Firearms In Stock** lists every firearm in stock: maker, model, caliber, condition, warehouse, its shelf **Location** (blank when not placed), when and where it came from, and a link to its FastBound record. Filter by Stock Status, Warehouse or Manufacturer.
 
-Stock managers have three more controls on it:
+It has three more controls. Everyone who can open the report can use **Check FastBound differences**. The other two need a Stock Manager or System Manager.
 
 - **Sync Bound Book** compares the in-stock list with FastBound and offers to remove guns FastBound shows as gone.
 - **Check FastBound differences** starts a field-by-field comparison in the background.
@@ -67,7 +67,7 @@ Stock managers have three more controls on it:
 
 **Pending 4473 Orders** has one row per parked gun sale, with the 4473 status, the NICS status, days pending, the total and a Transfer flag. Antique firearms are left out. Filter by NICS Status.
 
-The **Brady Day 3** column is three business days after the latest NICS answer. It turns orange when that day has passed and the answer is still Delayed. See [Form 4473 and NICS](../compliance/4473.md).
+The **Brady Day 3** column is three business days after the latest NICS answer, or after the sale was last saved when there is no answer yet. It skips weekends, not holidays. It turns orange when that day has passed and the answer is still Delayed. See [Form 4473 and NICS](../compliance/4473.md).
 
 <figure markdown>
 ![Pending 4473 Orders](../screenshots/report-pending-4473.webp){ .screenshot }
@@ -146,7 +146,8 @@ To export:
 
 | Report | Roles |
 |---|---|
-| Pending 4473 Orders, Pending Transfer Pickups | Counter and stock roles |
+| Pending 4473 Orders | Sales User, Stock User, Stock Manager, Accounts User, System Manager |
+| Pending Transfer Pickups | Sales User, Stock User, Stock Manager, System Manager |
 | Form 4473 Records | Sales User, Sales Manager, System Manager |
 | Firearms In Stock | Stock User, Stock Manager, System Manager |
 | Sales Report, Sales Summary, Pre-order Deposits | Sales Manager, Accounts Manager, System Manager |

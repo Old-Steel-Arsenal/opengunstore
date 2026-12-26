@@ -53,7 +53,7 @@ Sometimes the card company does not answer. The system does not charge again by 
 
 1. Click **Look up card charge**.
 2. If it is still not confirmed, look for the charge on your card company's website.
-3. If there is no charge there, open the invoice from the row and click **Charge saved card**.
+3. If there is no charge there, open the invoice from the row, click **Charge saved card**, then **Charge**. It looks the first charge up and does not charge again.
 4. Fill in **What you checked in the portal** and click **Release as not charged**.
 
 ## Renewal settings
