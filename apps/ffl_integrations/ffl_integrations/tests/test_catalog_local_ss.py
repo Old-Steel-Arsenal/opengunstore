@@ -558,6 +558,26 @@ class TestSsLanes(_SsBase):
 		for n in range(7, 12):
 			self.assertEqual(_offer(sku(n))["discontinued"], 0, n)
 
+	def test_a_refused_snapshot_is_not_downloaded_again_on_every_tick(self):
+		sync.run_house(TCODE)
+		_age_all(7 * 24)
+		self.transport.files["DailyItemUpdate"] = daily_items(range(1, 7))
+		self.assertIsNone(sync.run_lane(TCODE, "snapshot"))
+		self.assertEqual(_runs()[-1], (TCODE + "_snapshot", "failed", "ValueError"))
+		self.assertEqual(sync.run_lane(TCODE, "snapshot"), sync.NOT_DUE)
+		_age_all(7)
+		self.transport.files["DailyItemUpdate"] = daily_items(range(1, 13))
+		self.assertEqual(sync.run_lane(TCODE, "snapshot")["total"], 12)
+
+	def test_a_snapshot_that_could_not_be_read_is_tried_on_the_next_tick(self):
+		sync.run_house(TCODE)
+		_age_all(7 * 24)
+		categories = self.transport.files["CategoryUpdate"]
+		self.transport.files["CategoryUpdate"] = error_payload("USER NOT AUTHENTICATED!")
+		self.assertIsNone(sync.run_lane(TCODE, "snapshot"))
+		self.transport.files["CategoryUpdate"] = categories
+		self.assertEqual(sync.run_lane(TCODE, "snapshot")["total"], 12)
+
 	def test_an_error_payload_fails_the_snapshot_and_the_delta_waits(self):
 		self.transport.files["CategoryUpdate"] = error_payload("USER NOT AUTHENTICATED!")
 		out = sync.run_house(TCODE)
