@@ -23,7 +23,7 @@ For counter staff, for every walk-in sale of ammunition, optics, holsters, cases
 
 A service with no price of its own, such as consulting, opens a **Price** box when you click its card. Type the price and click **Add**. The price is for that sale only, and the box asks again next time. Closing the box adds nothing. The box needs **Allow Rate Change** on the register's POS Profile.
 
-**Taken from** never blocks a sale. Leave it on **— pick where it came from —** and the units show up on the **Not placed** list for someone to confirm later. **Not in a location** is for stock that was never put away. See [Find and move stock](../stock/find-and-move.md).
+**Taken from** never blocks a sale. Leave it on **Pick a location** and the units show up on the **Not placed** list for someone to confirm later. **Not in a location** is for stock that was never put away. See [Find and move stock](../stock/find-and-move.md).
 
 ## Take cash
 
@@ -43,17 +43,17 @@ The receipt prints, the cart clears and the register is ready for the next custo
 - The receipt prints, and the sale shows on the [Sales Report](../manager/sales-report.md) and the [Cash drawer](cash-drawer.md).
 - Accessories have no 4473 and no bound-book entry. They leave stock when someone clicks **Close the day** on the Cash drawer page, or at the nightly close.
 
-## Units held for a web order
+## Units held for another order
 
-Units that web customers have already paid for are not the counter's to sell. If a sale would take them, completing it is refused with **Held for a web order**, naming the item and the web order numbers.
+Units already sold on a web order, or on a counter order that has not shipped, are not the register's to sell. If a sale would take them, completing it is refused with **Held for a web order** or **Held for another order**, naming the item and the orders.
 
-Ship those units to the web customer, or ask a manager. A **Sales Manager** or **System Manager** can ring the sale, and the invoice notes it.
+Ship those orders first, or ask a manager. A **Sales Manager** or **System Manager** can ring the sale, and the invoice notes it.
 
 ## Charge an exact total
 
 When you quoted the customer a round figure with tax included, type it in **Charge exactly**, the box under the cart total above **Checkout**. The line prices are worked back from it before tax, in proportion to each line, so the cart lands on that total. Trade-in credit lines keep their amount.
 
-If the cart cannot land on the exact cents, the register says **Landed on …, not …**. Adjust one line by hand.
+If the cart cannot land on the exact cents, the register says what the total is instead. Change one line price by hand.
 
 The box needs **Allow Rate Change** on the register's POS Profile. It does nothing on a pickup ticket, because a pickup's money is on its order.
 
@@ -67,7 +67,7 @@ While **Require Manager Approval for Price Reductions** is on in FFL Settings, a
 4. The manager picks a **Reason**. **Other** needs the **Details**.
 5. Click **Approve**. The sale saves and moves on to payment.
 
-A wrong PIN shows under the field and the dialog stays open. **Cancel** stops the save and leaves the cart as it was. The sale keeps who approved, the reason and when.
+**Cancel** stops the save and leaves the cart as it was. The sale keeps who approved, the reason and when.
 
 Nothing asks when:
 
@@ -88,7 +88,7 @@ A manager signed in is not asked. Returns the system makes itself (a web or GunB
 
 ## Held and draft orders
 
-An order that cannot finish yet waits as a draft: a firearm sale parked for a 4473, a transfer, or a deposit nobody collected. To come back to one, click **Recent Orders** in the toolbar and set the status filter to **Draft**.
+An order that cannot finish yet waits as a draft: a firearm sale parked for a 4473, a transfer, or a deposit nobody collected. To come back to one, click **Recent Orders** in the toolbar and set the status filter to **Draft**. If the register asks whether to save the sale or return already in the cart, **No** drops it.
 
 Each draft carries labels, in the list and in the summary when you click it:
 
@@ -97,13 +97,13 @@ Each draft carries labels, in the list and in the summary when you click it:
 | **Not paid** | No money the register can confirm is on the order |
 | **Paid $500.00 of $1,000.00** | Part paid, for example a card deposit |
 | **Paid** | Paid in full. On a pickup ticket, the order behind it is paid |
-| **Deposit $200.00 · $450.00 due** | A pickup ticket with a deposit; the register collects the rest at hand-over |
-| **Unpaid · $650.00 due** | A pickup ticket with nothing paid yet |
+| **Deposit $200.00, $450.00 due** | A pickup ticket with a deposit; the register collects the rest at hand-over |
+| **Unpaid, $650.00 due** | A pickup ticket with nothing paid yet |
 | **Card in progress** | A card charge is still open on the terminal. Wait for it or cancel it first |
-| **Cash $50.00 entered · not confirmed** | An amount was typed but the order was never completed or held. It may never have been collected |
+| **Cash $50.00 not confirmed** | An amount was typed but the order was never completed or held. It may never have been collected |
 | **4473 not started**, **Awaiting 4473**, **4473 Complete**, **Record Paper 4473**, **4473 Recorded**, **4473 Not Configured** | Where the firearm's 4473 stands. See [Sell a gun](sell-a-gun.md#run-the-4473) |
 
-**Card in progress** can also show what an earlier card took, for example **Card in progress · Paid $712.25 of $3,084.04**. Count the drawer before you rely on a **Cash … entered · not confirmed** amount. The labels show the order as the list loaded; refresh after a 4473 finishes.
+**Card in progress** can also show what an earlier card took, for example **Card in progress, paid $712.25 of $3,084.04**. Count the drawer before you rely on a **Cash … not confirmed** amount. The labels show the order as the list loaded; refresh after a 4473 finishes.
 
 !!! note "Money already taken is kept"
     A reopened draft keeps the payment already recorded on it, such as a card capture or a cash and Zelle split. Do not re-enter the payment, and never charge the card a second time.
@@ -115,10 +115,11 @@ These sit in the toolbar at the top of the register, to the left of **Recent Ord
 | Button | What it does |
 |---|---|
 | **Trade-in** | Books a gun the customer trades in and puts the allowance on the ticket. See [Trade-ins](trade-ins.md) |
+| **Work Order** | Takes in a customer's gun for gunsmith work, with a deposit if they pay one now |
 | **LE Exempt** | California stores only: takes the excise tax off a sale to a peace officer. See below |
 | **Customer Display** | Opens a second window that mirrors the cart for the customer |
 
-Put the **Customer Display** window on the second monitor and leave it open. It follows the cart by itself. If nothing opens, the browser blocked the popup: allow popups for this site and click **Customer Display** again.
+Put the **Customer Display** window on the second monitor and leave it open. It follows the cart by itself.
 
 ### Peace-officer excise exemption (California)
 
@@ -128,17 +129,16 @@ An active or retired peace officer, or the agency that employs one, pays no Cali
 2. Click **LE Exempt**.
 3. Pick the **Exempt buyer**.
 4. Click **Upload CDTFA-230-FET** and attach their certificate.
-5. Click **Apply exemption**. The excise line leaves the cart and the button reads **LE Exempt ✓**.
+5. Click **Apply exemption**. The excise line leaves the cart and the button reads **LE Exempt: on**.
 
-To undo it, click **LE Exempt ✓**, then **Remove exemption**. The ticket cannot be saved with the exemption on and no certificate, or with another customer's certificate.
+To undo it, click **LE Exempt: on**, then **Remove exemption**. The ticket cannot be saved with the exemption on and no certificate, or with another customer's certificate.
 
 ## Troubleshooting
 
 | You see | Fix |
 |---|---|
-| **Held for a web order** | Ship the units to the web order, or ask a manager to ring the sale |
+| **Held for a web order**, **Held for another order** | Ship that order first, or ask a manager to ring the sale |
 | **Manager approval needed** | A manager approves in the dialog, or put the price back |
 | **This price approval has expired or was used. Ask a manager again.** | Save again; approvals last 15 minutes and cover one save |
-| **Landed on …, not …** | Adjust one line's price by hand |
 | **Price is not set for the item.** | The item has no price. Ask a manager to set one |
-| **POS not ready.** | Wait for the page to finish loading and click again |
+
