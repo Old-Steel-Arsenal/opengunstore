@@ -117,18 +117,36 @@ def gb_sync_serial_listing_task(serial_no: str) -> None:
 	behind it, and "the gun came back so we put it up for sale again" is not a
 	decision a queue job gets to make. A person presses the button.
 
-	Not sellable → end the listing.
+	Not sellable → end the listing. One that was sent and never answered about is
+	looked for first.
 	"""
 	try:
-		if not frappe.db.get_value("Serial No", serial_no, "gb_item_id"):
+		listed = frappe.db.get_value("Serial No", serial_no, "gb_item_id")
+		if not listed and not frappe.db.get_value("Serial No", serial_no, "gb_push_pending"):
 			return
 		state = serial_shelf_state(serial_no)
 		if state["sellable"]:
+			return
+		if not listed and not _claim_unanswered_push(serial_no):
 			return
 		listings.end_listing(serial_no, reason=_shelf_reason(state))
 	except Exception:  # noqa: BLE001 — a scheduler task never raises
 		safe_log_error(f"GunBroker listing sync failed: {serial_no}",
 			frappe.get_traceback())
+
+
+def _claim_unanswered_push(serial_no: str) -> bool:
+	"""Find the listing an unanswered push created. Returns whether there is one now.
+
+	Anything but exactly one live listing changes nothing: `/ItemsSelling` lags by
+	minutes, so the flag has to stay for the sweep, which waits long enough to conclude.
+	"""
+	found = listings.recover_item_id(serial_no)
+	if found["state"] != "claimed":
+		return False
+	commit()  # the scan took seconds and the push may have written this row since
+	listings._claim_item_id(serial_no, found["item_id"])
+	return True
 
 
 def _shelf_reason(state: dict) -> str:

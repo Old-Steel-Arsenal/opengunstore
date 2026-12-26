@@ -123,6 +123,20 @@ class PostingAListing(_LifecycleCase):
 		self.assertEqual(self.row["gb_sync_error"], "")
 		self.assertEqual(session.count("POST", "/Items"), 1)
 
+	def test_a_listing_that_went_up_is_checked_against_the_shelf(self):
+		"""Eight photos take a while to upload, and the counter can sell the gun
+		meanwhile. Nothing about that sale knew there was a listing."""
+		self._allow_push()
+		client, _session = self._client([
+			(("POST", "/Items"), fx.make_response(fx.CREATE_LISTING_OK)),
+		])
+		with patch("frappe.enqueue") as enqueue:
+			listings.push_serial("SN-001", client=client)
+		enqueue.assert_called_once()
+		self.assertTrue(enqueue.call_args.args[0].endswith("gb_sync_serial_listing_task"))
+		self.assertEqual(enqueue.call_args.kwargs["serial_no"], "SN-001")
+		self.assertNotIn("job_id", enqueue.call_args.kwargs)
+
 	def test_the_attempt_is_committed_before_the_request_goes_out(self):
 		"""The ordering IS the protection.
 

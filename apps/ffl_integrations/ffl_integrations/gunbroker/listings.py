@@ -1060,8 +1060,15 @@ def push_serial(serial_no: str, *, relist: bool = False,
 	commit()
 
 	# --- transaction B: talk to GunBroker, then record what happened ---------
-	return _post_listing(serial_no, payload, pictures["parts"],
+	result = _post_listing(serial_no, payload, pictures["parts"],
 		warnings=warnings, relist=relist, client=client, settings=settings)
+	if result.get("ok"):
+		# The gun may have been sold while the post was out. No `job_id`: a sync already
+		# running for that sale would make Frappe drop this one.
+		frappe.enqueue(
+			"ffl_integrations.gunbroker.tasks.gb_sync_serial_listing_task",
+			queue="short", enqueue_after_commit=True, serial_no=serial_no)
+	return result
 
 
 def _resolve_pending_push(serial_no: str, state: dict, *,
