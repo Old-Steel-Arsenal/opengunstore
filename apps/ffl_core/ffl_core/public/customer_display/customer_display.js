@@ -79,7 +79,7 @@
 
 		var t = snap.totals;
 		el('t-subtotal').textContent = fmt(t.subtotal);
-		toggleRow('discount-container', 't-discount', t.discount, t.discount !== 0);
+		toggleRow('discount-container', 't-discount', -t.discount, t.discount !== 0);
 		toggleRow('tax-container', 't-tax', t.tax, t.tax !== 0);
 		el('t-grand').textContent = fmt(t.grand_total);
 

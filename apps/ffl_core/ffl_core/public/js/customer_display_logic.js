@@ -35,12 +35,15 @@
 				amount: flt(it.amount),
 			};
 		});
+		// The rows add up from top to bottom: lines - discount + tax = total. ERPNext's net_total already has
+		// the discount taken off, and its discount_amount may be counted with tax.
+		var discounted = flt(doc.discount_amount) !== 0;
 		return {
 			submitted: parseInt(doc.docstatus, 10) === 1,
 			items: items,
 			totals: {
-				subtotal: flt(doc.net_total),
-				discount: flt(doc.discount_amount),
+				subtotal: discounted ? flt(doc.total) : flt(doc.net_total),
+				discount: discounted ? Math.round((flt(doc.total) - flt(doc.net_total)) * 100) / 100 : 0,
 				tax: flt(doc.total_taxes_and_charges),
 				grand_total: flt(doc.grand_total),
 			},
