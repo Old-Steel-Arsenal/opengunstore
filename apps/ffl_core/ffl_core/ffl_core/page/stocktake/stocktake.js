@@ -174,36 +174,38 @@ class StocktakeApp {
 		this.$body = $(`
 			<div class="stkc">
 				<style>
-					.stkc { max-width: 1000px; margin: 0 auto; padding: 4px 0 80px; }
-					@media (max-width: 767px) { .stkc { padding-inline: 15px; } }
-					.stkc .card-box { background: var(--card-bg); border: 1px solid var(--border-color);
-						border-radius: 8px; padding: 14px 16px; margin-bottom: 12px; }
-					.stkc table { width: 100%; border-collapse: collapse; }
-					.stkc th, .stkc td { padding: 7px 8px; border-bottom: 1px solid var(--border-color);
-						font-size: 13px; vertical-align: middle; text-align: left; }
-					.stkc th { background: var(--bg-light-gray); font-weight: 600; }
-					.stkc td.num, .stkc th.num { text-align: right; }
+					.stkc { padding: 8px 16px 48px; color: var(--text-color); }
+					.modal .stkc { padding: 0; }
+					.stkc .table { margin: 0; }
+					.stkc .table th { color: var(--text-muted); font-weight: 400; border-top: 0; border-bottom-width: 1px; }
+					.stkc .table td { vertical-align: middle; }
+					.stkc .num { text-align: right; font-variant-numeric: tabular-nums; }
+					@media (min-width: 768px) { .stkc th.num { width: 110px; } }
 					.stkc .muted { color: var(--text-muted); }
-					.stkc .scan-bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-					.stkc .scan-bar input.scan { flex: 1; min-width: 220px; font-size: 18px; padding: 8px 12px; }
-					.stkc .feedback { min-height: 40px; margin: 10px 0; padding: 9px 12px; border-radius: 6px;
-						font-size: 14px; background: var(--bg-light-gray); }
-					.stkc .feedback.ok { background: var(--green-100, #e4f5e9); color: var(--green-700, #1f6b3a); }
-					.stkc .feedback.warn { background: var(--yellow-100, #fff5d6); color: var(--yellow-700, #7a5c00); }
-					.stkc .feedback.err { background: var(--red-100, #fde8e8); color: var(--red-700, #a12626); }
+					.stkc .warn-text { color: var(--text-on-orange); }
+					.stkc .sec-title { display: flex; align-items: center; gap: 8px; font-weight: 600; margin: 24px 0 8px; }
+					.stkc .sec-title:first-child { margin-top: 0; }
+					.stkc .bar { display: flex; gap: 8px 12px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+					.stkc .bar .form-control { width: auto; }
+					.stkc .bar label { display: inline-flex; gap: 6px; align-items: center; margin: 0; }
+					.stkc .bar input.scan { flex: 1 1 220px; height: 44px; font-size: 18px; }
+					.stkc .add-item-link { width: 280px; }
+					.stkc .add-item-link .form-control { width: 100%; }
+					.stkc .add-item-link .form-group { margin: 0; }
+					.stkc .add-item-link .clearfix { display: none; }
+					.stkc .feedback { padding: 10px 12px; border-radius: var(--border-radius); margin-bottom: 10px; }
+					.stkc .feedback:empty { display: none; }
+					.stkc .feedback.ok { background: var(--bg-green); color: var(--text-on-green); }
+					.stkc .feedback.warn { background: var(--bg-orange); color: var(--text-on-orange); }
+					.stkc .feedback.err { background: var(--bg-red); color: var(--text-on-red); }
+					.stkc .unknown-bar:not(:empty) { margin-bottom: 10px; }
+					.stkc .tab-body, .stkc .wide-table { overflow-x: auto; }
 					.stkc tr.flash td { animation: stkc-flash 1.2s ease-out; }
-					@keyframes stkc-flash { from { background: var(--green-200, #bfe8cb); } to { background: transparent; } }
+					@keyframes stkc-flash { from { background: var(--surface-green-3); } to { background: transparent; } }
 					.stkc tr.is-found td { color: var(--text-muted); }
-					.stkc tr.is-extra td { background: var(--yellow-50, #fffbea); }
-					.stkc .tabs { display: flex; gap: 6px; margin-bottom: 10px; }
-					.stkc .tabs .btn.active { background: var(--primary); color: #fff; }
-					.stkc .badge-s { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 11px; }
-					.stkc .badge-s.short { background: var(--red-100, #fde8e8); color: var(--red-700, #a12626); }
-					.stkc .badge-s.over { background: var(--yellow-100, #fff5d6); color: var(--yellow-700, #7a5c00); }
-					.stkc .badge-s.match { background: var(--green-100, #e4f5e9); color: var(--green-700, #1f6b3a); }
-					.stkc .qty-input { width: 80px; text-align: right; }
-					.stkc .tools { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; margin: 6px 0 10px; }
-					.stkc a.link-btn { cursor: pointer; }
+					.stkc .qty-input { display: inline-block; width: 90px; text-align: right; }
+					.stkc .state { display: inline-block; min-width: 56px; }
+					@media (max-width: 767px) { .stkc .qty-input { width: 70px; } .stkc .bar input.scan { flex-basis: 100%; } }
 				</style>
 				<div class="stkc-view"></div>
 			</div>`).appendTo(page.body);
@@ -256,27 +258,26 @@ class StocktakeApp {
 		this.page.clear_menu();
 		this.page.set_title(__('Inventory Count'));
 		this.page.set_primary_action(__('New Count'), () => this.newCountDialog(), 'add');
-		this.$view.html(`<div class="card-box muted">${__('Loading…')}</div>`);
+		this.$view.html(`<div class="muted">${__('Loading…')}</div>`);
 		this.api('get_counts').then((counts) => {
 			if (this.count) return;
 			if (!counts.length) {
-				this.$view.html(`<div class="card-box"><b>${__('No counts yet.')}</b>
-					<div class="muted">${__('Press New Count to start.')}</div></div>`);
+				this.$view.html(`<div class="muted">${__('No counts yet.')}</div>`);
 				return;
 			}
 			const rows = counts.map((c) => `
 				<tr>
-					<td><a class="link-btn" data-open="${this.e(c.name)}">${this.e(c.name)}</a></td>
-					<td>${this.e(c.status)}</td>
-					<td>${this.e([...c.warehouses, ...c.item_groups].join(', ') || __('Whole store'))}</td>
-					<td class="num">${c.entries}</td>
-					<td>${this.e(c.owner)}</td>
+					<td class="text-nowrap">${this.e(c.name)}</td>
+					<td>${frappe.ui.badge.html({ label: __(c.status), theme: { Open: 'amber', Finalized: 'green' }[c.status] || 'gray' })}</td>
+					<td class="hidden-xs">${this.e([...c.warehouses, ...c.item_groups].join(', ') || __('Whole store'))}</td>
+					<td class="num hidden-xs">${c.entries}</td>
+					<td class="hidden-xs">${this.e(frappe.user.full_name(c.owner))}</td>
 					<td>${this.e(frappe.datetime.prettyDate(c.creation))}</td>
 					<td class="num"><button class="btn btn-xs btn-default" data-open="${this.e(c.name)}">${c.status === 'Open' ? __('Continue') : __('View')}</button></td>
 				</tr>`).join('');
-			this.$view.html(`<div class="card-box"><table>
-				<thead><tr><th>${__('Count')}</th><th>${__('Status')}</th><th>${__('Scope')}</th>
-				<th class="num">${__('Scans')}</th><th>${__('Started by')}</th><th>${__('When')}</th><th></th></tr></thead>
+			this.$view.html(`<div class="wide-table"><table class="table">
+				<thead><tr><th>${__('Count')}</th><th>${__('Status')}</th><th class="hidden-xs">${__('Scope')}</th>
+				<th class="num hidden-xs">${__('Scans')}</th><th class="hidden-xs">${__('Started by')}</th><th>${__('When')}</th><th></th></tr></thead>
 				<tbody>${rows}</tbody></table></div>`);
 			this.$view.find('[data-open]').on('click', (ev) => this.openCount($(ev.currentTarget).attr('data-open')));
 		});
@@ -385,46 +386,41 @@ class StocktakeApp {
 
 	renderCount() {
 		const st = this.state;
-		const scope = st.warehouses.join(', ');
 		this.page.clear_primary_action();
 		this.page.clear_menu();
 		this.page.set_secondary_action(__('All Counts'), () => this.showList());
 		if (this.open && this.canFinalize) {
 			this.page.set_primary_action(__('Finalize Count'), () => this.startFinalize());
 			this.page.add_menu_item(__('Cancel this count'), () => frappe.confirm(
-				__('Cancel {0}? Nothing is adjusted, and the scans are kept for the record.', [this.count]),
+				__('Cancel count {0}? Stock stays as it is. The count cannot be reopened.', [this.count]),
 				() => this.api('cancel_count', { count: this.count }).then(() => this.showList())));
 		}
 		this.$view.html(`
-			<div class="card-box">
-				<div class="scan-bar">
-					<input type="text" class="scan form-control" autocomplete="off" autocapitalize="off"
-						placeholder="${this.open ? __('Scan a firearm label or a barcode, then press Enter') : __('This count is {0}', [st.status.toLowerCase()])}"
-						${this.editable ? '' : 'disabled'}>
-					${st.warehouses.length > 1 ? `<select class="form-control wh-pick" style="max-width:260px" title="${__('Warehouse for barcode scans')}">
-						${st.warehouses.map((w) => `<option value="${this.e(w)}" ${w === this.warehouse ? 'selected' : ''}>${this.e(w)}</option>`).join('')}
-					</select>` : `<span class="muted">${this.e(scope)}</span>`}
-				</div>
-				<div class="feedback">${this.open ? __('Ready to scan.') : this.closedNotice()}</div>
-				<div class="unknown-bar"></div>
+			<div class="bar">
+				${this.open ? `<input type="text" class="scan form-control" autocomplete="off" autocapitalize="off" aria-label="${__('Scan')}"
+					placeholder="${__('Scan a serial number or barcode')}" ${this.editable ? '' : 'disabled'}>` : this.closedNotice()}
+				${st.warehouses.length > 1 ? `<select class="form-control wh-pick" aria-label="${__('Warehouse')}">
+					${st.warehouses.map((w) => `<option value="${this.e(w)}" ${w === this.warehouse ? 'selected' : ''}>${this.e(w)}</option>`).join('')}
+				</select>` : `<span class="muted">${this.e(st.warehouses[0] || '')}</span>`}
 			</div>
-			<div class="card-box">
-				<div class="tabs">
-					<button class="btn btn-sm btn-default tab-guns">${__('Firearms')}</button>
-					<button class="btn btn-sm btn-default tab-items">${__('Items')}</button>
-				</div>
-				<div class="tools">
-					<label class="checkbox" style="margin:0"><input type="checkbox" class="only-uncounted"> ${__('Show uncounted only')}</label>
-					<input type="text" class="form-control filter-text" style="max-width:240px" placeholder="${__('Filter')}">
-					<span class="totals muted"></span>
-				</div>
-				<div class="add-item" style="display:none; gap:8px; align-items:flex-end; margin-bottom:10px">
-					<div class="add-item-link" style="min-width:280px"></div>
-					<input type="number" min="0" step="any" class="form-control add-item-qty" style="width:100px" placeholder="${__('Qty')}">
-					<button class="btn btn-sm btn-default add-item-btn">${__('Add item')}</button>
-				</div>
-				<div class="tab-body"></div>
-			</div>`);
+			<div class="feedback" role="status"></div>
+			<div class="unknown-bar"></div>
+			<div class="bar">
+				<span class="tabs"></span>
+				<input type="search" class="form-control input-sm filter-text" aria-label="${__('Filter')}" placeholder="${__('Filter')}">
+				<label><input type="checkbox" class="only-uncounted"> ${__('Show uncounted only')}</label>
+				<span class="totals warn-text"></span>
+			</div>
+			<div class="bar add-item">
+				<div class="add-item-link"></div>
+				<input type="number" min="0" step="any" class="form-control add-item-qty" style="width:90px" aria-label="${__('Qty')}" placeholder="${__('Qty')}">
+				<button class="btn btn-sm btn-default add-item-btn">${__('Add item')}</button>
+			</div>
+			<div class="tab-body"></div>`);
+		this.tabs = new frappe.ui.TabButtons({ label: __('Show'), value: this.tab,
+			options: [{ label: __('Firearms'), value: 'guns' }, { label: __('Items'), value: 'items' }],
+			on_change: (tab) => { this.tab = tab; this.renderBody(); this.focusScan(); } });
+		this.$view.find('.tabs').append(this.tabs.$el);
 		this.makeAddItem();
 		this.$scan = this.$view.find('input.scan');
 		this.$feedback = this.$view.find('.feedback');
@@ -437,8 +433,6 @@ class StocktakeApp {
 			this.$scan.trigger('focus');
 		});
 		this.$view.find('.wh-pick').on('change', (ev) => { this.warehouse = ev.target.value; this.renderBody(); this.focusScan(); });
-		this.$view.find('.tab-guns').on('click', () => { this.tab = 'guns'; this.renderBody(); this.focusScan(); });
-		this.$view.find('.tab-items').on('click', () => { this.tab = 'items'; this.renderBody(); this.focusScan(); });
 		this.$view.find('.only-uncounted').on('change', (ev) => { this.filters.uncountedOnly = ev.target.checked; this.renderBody(); });
 		this.$view.find('.filter-text').on('input', (ev) => { this.filters.text = ev.target.value; this.renderBody(); });
 		this.renderBody();
@@ -469,11 +463,11 @@ class StocktakeApp {
 		const st = this.state;
 		if (st.status === 'Finalized') {
 			const sr = st.stock_reconciliation
-				? ` ${__('Stock Reconciliation')}: <a href="/app/stock-reconciliation/${encodeURIComponent(st.stock_reconciliation)}">${this.e(st.stock_reconciliation)}</a>.`
-				: ` ${__('No stock adjustment was needed.')}`;
-			return `${__('This count is finalized.')}${sr} <a class="link-btn show-report">${__('Firearm report')}</a>`;
+				? `${__('Stock adjustment')}: <a href="/app/stock-reconciliation/${encodeURIComponent(st.stock_reconciliation)}">${this.e(st.stock_reconciliation)}</a>`
+				: __('No stock adjustment was needed.');
+			return `<span>${__('This count is finalized.')} ${sr}</span> <button class="btn btn-sm btn-default show-report">${__('Firearm report')}</button>`;
 		}
-		return __('This count was cancelled. Nothing was adjusted.');
+		return `<span>${__('This count was cancelled. Nothing was adjusted.')}</span>`;
 	}
 
 	focusScan() {
@@ -502,8 +496,9 @@ class StocktakeApp {
 		const { guns, items } = this.rows();
 		const t = stkcTotals(guns, items.filter((r) => !this.warehouse || r.warehouse === this.warehouse));
 		this.$view.find('.add-item').css('display', this.tab === 'items' && this.editable ? 'flex' : 'none');
-		this.$view.find('.tab-guns').toggleClass('active', this.tab === 'guns').text(`${__('Firearms')} (${t.gunsFound}/${t.gunsExpected})`);
-		this.$view.find('.tab-items').toggleClass('active', this.tab === 'items').text(`${__('Items')} (${t.itemsTouched}/${t.itemsTotal})`);
+		this.tabs.set_value(this.tab, { silent: true });
+		this.tabs.pills[0].el.textContent = `${__('Firearms')} (${t.gunsFound}/${t.gunsExpected})`;
+		this.tabs.pills[1].el.textContent = `${__('Items')} (${t.itemsTouched}/${t.itemsTotal})`;
 		this.$view.find('.totals').text(this.tab === 'guns' && t.gunsExtra
 			? __('{0} scanned but not on the shelf list', [t.gunsExtra]) : '');
 		this.renderUnknown();
@@ -516,27 +511,32 @@ class StocktakeApp {
 		const u = this.state.unknown || [];
 		const $bar = this.$view.find('.unknown-bar');
 		if (!u.length) return $bar.empty();
-		$bar.html(`<div class="muted" style="font-size:12px">${__('Unknown barcodes')}: ${u.map((x) =>
-			`${this.e(x.code)} <a class="link-btn undo" data-entry="${this.e(x.entry)}">${__('Undo')}</a>`).join(' · ')}</div>`);
+		$bar.html(`<span class="warn-text">${__('Unknown barcodes')}:</span> ${u.map((x) =>
+			`<span class="mr-3">${this.e(x.code)} <button class="btn btn-xs btn-default undo" data-entry="${this.e(x.entry)}">${__('Undo')}</button></span>`).join('')}`);
 		$bar.find('.undo').on('click', (ev) => this.undo($(ev.currentTarget).attr('data-entry')));
+	}
+
+	// Nothing left to list: the filter hid it, all of it is counted, or there is none.
+	emptyText(counted, none) {
+		return `<div class="muted">${this.filters.text ? __('No match.') : this.filters.uncountedOnly ? counted : none}</div>`;
 	}
 
 	renderGuns(guns) {
 		const rows = stkcFilterSerials(guns, this.filters);
+		const many = this.state.warehouses.length > 1;
 		const head = `<thead><tr><th style="width:36px"></th><th>${__('Serial')}</th><th>${__('Item')}</th>
-			<th>${__('Warehouse')}</th><th>${__('Note')}</th><th>${__('Counted by')}</th></tr></thead>`;
+			${many ? `<th>${__('Warehouse')}</th>` : ''}<th>${__('Note')}</th><th class="hidden-xs">${__('Counted by')}</th></tr></thead>`;
 		const body = rows.map((g) => {
-			const note = g.extra ? __('Not on the shelf list') : (g.label || '');
+			const note = g.extra ? `<span class="warn-text">${__('Not on the shelf list')}</span>` : this.e(g.label || '');
 			const model = [g.manufacturer, g.model_name, g.caliber].filter(Boolean).join(' ') || g.item_name;
-			return `<tr data-serial="${this.e(g.serial)}" class="${g.found ? 'is-found' : ''} ${g.extra ? 'is-extra' : ''}">
-				<td><input type="checkbox" class="tick" ${g.found ? 'checked' : ''} ${this.editable ? '' : 'disabled'}></td>
-				<td><b>${this.e(g.serial)}</b></td><td>${this.e(model)}</td><td>${this.e(g.warehouse)}</td>
-				<td>${this.e(note)}</td>
-				<td class="muted">${g.found ? this.e(`${g.by}${g.method === 'manual' ? ' (' + __('by hand') + ')' : ''}`) : ''}</td></tr>`;
+			return `<tr data-serial="${this.e(g.serial)}" class="${g.found ? 'is-found' : ''}">
+				<td><input type="checkbox" class="tick" aria-label="${this.e(g.serial)}" ${g.found ? 'checked' : ''} ${this.editable ? '' : 'disabled'}></td>
+				<td class="text-nowrap">${this.e(g.serial)}</td><td>${this.e(model)}</td>${many ? `<td class="text-nowrap">${this.e(g.warehouse)}</td>` : ''}
+				<td>${note}</td>
+				<td class="hidden-xs">${g.found ? this.e(`${frappe.user.full_name(g.by)}${g.method === 'manual' ? ' (' + __('by hand') + ')' : ''}`) : ''}</td></tr>`;
 		}).join('');
-		this.$view.find('.tab-body').html(rows.length
-			? `<table>${head}<tbody>${body}</tbody></table>`
-			: `<div class="muted">${this.filters.uncountedOnly ? __('Every firearm on the list has been counted.') : __('No firearms to count here.')}</div>`);
+		this.$view.find('.tab-body').html(rows.length ? `<table class="table">${head}<tbody>${body}</tbody></table>`
+			: this.emptyText(__('Every firearm on the list has been counted.'), __('No firearms to count here.')));
 		this.$view.find('.tab-body .tick').on('change', (ev) => {
 			const serial = $(ev.currentTarget).closest('tr').attr('data-serial');
 			this.toggleSerial(serial, ev.currentTarget.checked);
@@ -545,24 +545,24 @@ class StocktakeApp {
 
 	renderItems(items) {
 		const rows = stkcFilterItems(items, Object.assign({ warehouse: this.warehouse }, this.filters));
-		const head = `<thead><tr><th>${__('Item')}</th><th>${__('UPC')}</th><th class="num">${__('System')}</th>
-			<th class="num">${__('Counted')}</th><th>${__('Type a quantity')}</th><th></th></tr></thead>`;
+		const head = `<thead><tr><th>${__('Item')}</th><th class="hidden-xs">${__('UPC')}</th><th class="num">${__('System')}</th>
+			<th class="num">${__('Counted')}</th><th></th></tr></thead>`;
+		const badges = { match: { label: __('OK'), theme: 'green' }, short: { label: __('Short'), theme: 'red' }, over: { label: __('Over'), theme: 'amber' } };
 		const body = rows.map((r) => {
-			const status = stkcItemStatus(r);
-			const badge = status === 'none' ? '' : `<span class="badge-s ${status}">${status === 'match' ? __('OK') : status === 'short' ? __('Short') : __('Over')}</span>`;
+			const badge = badges[stkcItemStatus(r)];
+			const counted = stkcTouched(r) ? r.counted : '';
 			// Every row takes a typed quantity (a case of 50, a damaged label); scanning still adds 1.
-			const typed = `<input type="number" min="0" step="any" class="form-control input-xs qty-input" value="${stkcTouched(r) ? r.counted : ''}" placeholder="${__('qty')}" ${this.editable ? '' : 'disabled'}>`;
+			const typed = this.editable ? `<input type="number" min="0" step="any" class="form-control input-xs qty-input"
+				aria-label="${__('Counted')}" value="${counted}">` : counted;
 			const undo = r.last_entry && this.editable
-				? `<a class="link-btn undo" data-entry="${this.e(r.last_entry)}">${__('Undo last')} (${r.last_delta > 0 ? '+' : ''}${r.last_delta})</a>` : '';
+				? `<button class="btn btn-xs btn-default undo" data-entry="${this.e(r.last_entry)}">${__('Undo last')} (${r.last_delta > 0 ? '+' : ''}${r.last_delta})</button>` : '';
 			return `<tr data-item="${this.e(r.item_code)}" data-wh="${this.e(r.warehouse)}">
-				<td><b>${this.e(r.item_name)}</b><div class="muted" style="font-size:11px">${this.e(r.item_code)}</div></td>
-				<td>${this.e(r.upc) || `<span class="muted">${__('no barcode')}</span>`}</td>
-				<td class="num">${r.expected}</td><td class="num"><b>${r.counted}</b> ${badge}</td>
-				<td>${typed}</td><td>${undo}</td></tr>`;
+				<td>${this.e(r.item_name)}<div class="muted small">${this.e(r.item_code)}</div></td>
+				<td class="hidden-xs">${this.e(r.upc)}</td><td class="num">${r.expected}</td><td class="num">${typed}</td>
+				<td>${badge ? `<span class="state">${frappe.ui.badge.html(badge)}</span>` : ''} ${undo}</td></tr>`;
 		}).join('');
-		this.$view.find('.tab-body').html(rows.length
-			? `<table>${head}<tbody>${body}</tbody></table>`
-			: `<div class="muted">${this.filters.uncountedOnly ? __('Every item here has been counted.') : __('Nothing to count here yet. Scan a barcode to add an item.')}</div>`);
+		this.$view.find('.tab-body').html(rows.length ? `<table class="table">${head}<tbody>${body}</tbody></table>`
+			: this.emptyText(__('Every item here has been counted.'), __('No items to count here yet.')));
 		this.$view.find('.tab-body .qty-input').on('input', (ev) => $(ev.currentTarget).attr('data-dirty', 1))
 			.on('change', (ev) => {
 				const $tr = $(ev.currentTarget).closest('tr');
@@ -634,6 +634,7 @@ class StocktakeApp {
 				else if (!r.found) delete rest[serial];
 				this.state.found = rest;
 				this.renderBody();
+				this.focusScan();
 			}, () => this.refresh()));
 	}
 
@@ -664,6 +665,7 @@ class StocktakeApp {
 				}
 				this.say('ok', __('Removed.'));
 				this.renderBody();
+				this.focusScan();
 			}, () => this.refresh()));
 	}
 
@@ -677,7 +679,7 @@ class StocktakeApp {
 		this.$scan.prop('disabled', true);
 		this._chain.then(() => {
 			if (this._failures) {
-				this.say('err', __('A scan did not save. The list has been reloaded — check it, then press Finalize again.'));
+				this.say('err', __('A scan did not save. Check the reloaded list, then press Finalize Count again.'));
 				return this.unfreeze(true);
 			}
 			return this.api('variance', { count: this.count }).then((v) => this.finalizeDialog(v), () => this.unfreeze());
@@ -699,22 +701,24 @@ class StocktakeApp {
 		const never = stkcNeverScanned(v.items);
 		const walked = v.items.filter((r) => !r.never_scanned);
 		const gunLine = (label, list) => (list.length
-			? `<div><b>${label}: ${list.length}</b> <span class="muted">${this.e(list.slice(0, 8).map((g) => g.serial || g.code).join(', '))}${list.length > 8 ? '…' : ''}</span></div>` : '');
+			? `<div>${label} (${list.length}): ${this.e(list.slice(0, 8).map((g) => g.serial || g.code).join(', '))}${list.length > 8 ? ` ${__('and {0} more', [list.length - 8])}` : ''}</div>` : '');
 		const num = (n) => (n > 0 ? '+' : '') + n;
-		const rowsHtml = (list) => list.map((r) => {
-			const key = stkcKey(r.item_code, r.warehouse);
-			return `<tr><td><input type="checkbox" data-key="${this.e(key)}" ${ticked.has(key) ? 'checked' : ''}></td>
-				<td>${this.e(r.item_name)}<div class="muted" style="font-size:11px">${this.e(r.warehouse)}${(r.open_register_sales || []).length ? ` · <span style="color:var(--red-600)">${__('register sale not closed')}</span>` : ''}</div></td>
-				<td class="num">${r.expected}</td><td class="num">${r.counted}</td>
-				<td class="num">${r.moved ? num(r.moved) : ''}</td>
-				<td class="num"><b>${r.adjust_to}</b></td>
-				<td class="num" style="color:${r.difference < 0 ? 'var(--red-600)' : 'var(--green-600)'}">${num(r.difference)}</td></tr>`;
-		}).join('');
-		const table = (list) => `<table><thead><tr><th></th><th>${__('Item')}</th>
-			<th class="num">${__('System')}</th><th class="num">${__('Counted')}</th>
-			<th class="num">${__('Sold/received since')}</th>
-			<th class="num">${__('Adjust to')}</th><th class="num">${__('Change')}</th></tr></thead>
-			<tbody>${rowsHtml(list)}</tbody></table>`;
+		const table = (list) => {
+			const moved = list.some((r) => r.moved);
+			const rows = list.map((r) => {
+				const key = stkcKey(r.item_code, r.warehouse);
+				return `<tr><td><input type="checkbox" data-key="${this.e(key)}" aria-label="${this.e(r.item_name)}" ${ticked.has(key) ? 'checked' : ''}></td>
+					<td>${this.e(r.item_name)}<div class="muted small">${this.e(r.warehouse)}${(r.open_register_sales || []).length ? `, <span style="color:var(--text-on-red)">${__('register sale not closed')}</span>` : ''}</div></td>
+					<td class="num">${r.expected}</td><td class="num hidden-xs">${r.counted}</td>
+					${moved ? `<td class="num hidden-xs">${r.moved ? num(r.moved) : ''}</td>` : ''}
+					<td class="num">${r.adjust_to}</td><td class="num">${num(r.difference)}</td></tr>`;
+			}).join('');
+			return `<div class="wide-table"><table class="table"><thead><tr><th style="width:36px"></th><th>${__('Item')}</th>
+				<th class="num">${__('System')}</th><th class="num hidden-xs">${__('Counted')}</th>
+				${moved ? `<th class="num hidden-xs">${__('Sold/received since')}</th>` : ''}
+				<th class="num">${__('Adjust to')}</th><th class="num">${__('Change')}</th></tr></thead>
+				<tbody>${rows}</tbody></table></div>`;
+		};
 		const render = () => {
 			const qtyCounted = v.quantity_counted;
 			const chosen = qtyCounted ? stkcSelectedRows(v.items, [...ticked]) : [];
@@ -722,30 +726,27 @@ class StocktakeApp {
 			const sales = new Set(blocked.flatMap((r) => r.open_register_sales.map((x) => x.invoice)));
 			const since = blocked.length ? frappe.datetime.str_to_user(blocked.flatMap((r) => r.open_register_sales.map((x) => x.posted)).sort()[0].slice(0, 10)) : '';
 			const blockedNote = blocked.length
-				? `<div class="feedback err">${__('{0} register sales from {1} are not closed yet (items: {2}). Close the register — or wait for the nightly close at 11 PM — then finalize. Or untick those items to adjust the rest. Scanning is not affected.',
-					[sales.size, since, this.e(blocked.slice(0, 8).map((r) => r.item_name).join(', '))])}</div>` : '';
+				? `<div class="feedback err">${__('The register is not closed for {0} ({1} since {2}). Close the register, or untick these items.',
+					[this.e(blocked.slice(0, 8).map((r) => r.item_name).join(', ')), ffl.count(sales.size, 'sale', 'sales'), since])}</div>` : '';
 			d.fields_dict.body.$wrapper.html(`
 				<div class="stkc">
-					<div class="card-box">
-						<h5 style="margin-top:0">${__('Firearms — reported only, nothing is changed')}</h5>
-						${gunLine(__('Missing from the shelf'), sec.missing) + gunLine(__('Scanned but not expected'), sec.unexpected) + gunLine(__('Unknown barcodes'), sec.unknown)
-							|| `<div class="muted">${__('Every firearm matches.')}</div>`}
-						<button class="btn btn-xs btn-default print-report" style="margin-top:6px">${__('Print firearm report')}</button>
-					</div>
-					${qtyCounted ? '' : `<div class="muted" style="margin:10px 0">${__('No stock quantities were counted, so nothing is adjusted.')}</div>`}
-					${qtyCounted ? `${blockedNote}
-					<h5>${__('Items to adjust')}</h5>
-					${walked.length ? table(walked) : `<div class="muted">${__('Every counted item matches the system.')}</div>`}` : ''}
-					${qtyCounted && never.length ? `<h5 style="margin-top:16px">${__('Never scanned')} (${never.length})
-						<button class="btn btn-xs btn-default set-zero" style="margin-left:8px">${__('Set all to 0')}</button></h5>
-						<div class="muted" style="margin-bottom:6px">${__('Left alone unless you tick them, which sets them to 0.')}</div>
+					<div class="sec-title">${__('Firearms (report only)')}
+						<button class="btn btn-xs btn-default print-report">${__('Print firearm report')}</button></div>
+					${gunLine(__('Missing from the shelf'), sec.missing) + gunLine(__('Scanned but not expected'), sec.unexpected) + gunLine(__('Unknown barcodes'), sec.unknown)
+						|| `<div class="muted">${__('Every firearm matches.')}</div>`}
+					<div class="sec-title">${__('Items to adjust')}</div>
+					${blockedNote}
+					${!qtyCounted ? `<div class="muted">${__('No items were counted, so nothing is adjusted.')}</div>`
+						: walked.length ? table(walked) : `<div class="muted">${__('Every counted item matches the system.')}</div>`}
+					${qtyCounted && never.length ? `<div class="sec-title">${__('Never scanned')} (${never.length})
+						<button class="btn btn-xs btn-default set-zero">${__('Set all to 0')}</button></div>
+						<div class="warn-text">${__('Ticking an item here sets its stock to 0.')}</div>
 						${table(never)}` : ''}
-					${qtyCounted && (v.skipped || []).length ? `<h5 style="margin-top:16px">${__('Cannot be adjusted here')}</h5>
-						<div class="muted" style="margin-bottom:6px">${__('Fix the item, then adjust these by hand.')}</div>
-						<table><tbody>${v.skipped.map((x) => `<tr><td>${this.e(x.item_name)}<div class="muted" style="font-size:11px">${this.e(x.warehouse)}</div></td>
+					${qtyCounted && (v.skipped || []).length ? `<div class="sec-title">${__('Cannot be adjusted here')}</div>
+						<table class="table"><tbody>${v.skipped.map((x) => `<tr><td>${this.e(x.item_name)}<div class="muted small">${this.e(x.warehouse)}</div></td>
 							<td class="num">${__('Counted')} ${x.counted}</td><td>${this.e(x.reason)}</td></tr>`).join('')}</tbody></table>` : ''}
 				</div>`);
-			d.set_primary_action(chosen.length ? __('Adjust {0} and finish', [`${chosen.length} ${chosen.length === 1 ? __('item') : __('items')}`]) : __('Finish count'), () => {
+			d.set_primary_action(chosen.length ? __('Adjust {0} and finish', [ffl.count(chosen.length, 'item', 'items')]) : __('Finish count'), () => {
 				if (blocked.length) return;
 				finishing = true;
 				d.hide();
@@ -769,11 +770,11 @@ class StocktakeApp {
 		this.stopPolling();
 		this.frozen = false;
 		const sr = r.stock_reconciliation
-			? __('Stock Reconciliation {0} posted.', [`<a href="/app/stock-reconciliation/${encodeURIComponent(r.stock_reconciliation)}">${this.e(r.stock_reconciliation)}</a>`])
+			? __('Stock adjustment {0} posted.', [`<a href="/app/stock-reconciliation/${encodeURIComponent(r.stock_reconciliation)}">${this.e(r.stock_reconciliation)}</a>`])
 			: __('No stock adjustment was needed.');
 		const skipped = (r.skipped || []).length
-			? `<br>${__('Not adjusted — do these by hand')}: ${this.e(r.skipped.map((x) => `${x.item_name} (${x.reason})`).join('; '))}` : '';
-		frappe.msgprint({ title: __('Count finished'), message: `${sr}<br>${__('Firearms were not changed — check the firearm report for anything missing.')}${skipped}`, indicator: 'green' });
+			? `<br>${__('Not adjusted, do these by hand')}: ${this.e(r.skipped.map((x) => `${x.item_name} (${x.reason})`).join('; '))}` : '';
+		frappe.msgprint({ title: __('Count finished'), message: `${sr}<br>${__('Firearms were not changed. Check the firearm report for missing guns.')}${skipped}`, indicator: 'green' });
 		this.openCount(this.count);
 	}
 
@@ -786,7 +787,7 @@ class StocktakeApp {
 			<tr>${cols.map((c) => `<th align="left">${this.e(c[0])}</th>`).join('')}</tr>
 			${rows.map((r) => `<tr>${cols.map((c) => `<td>${this.e(r[c[1]] || '')}</td>`).join('')}</tr>`).join('')}</table>` : '');
 		const html = `<html><head><title>${this.e(this.count)}</title></head><body style="font-family:sans-serif">
-			<h2>${__('Firearm count report')} — ${this.e(this.count)}</h2>
+			<h2>${__('Firearm count report')} ${this.e(this.count)}</h2>
 			${table(__('Missing from the shelf'), sec.missing, [[__('Serial'), 'serial'], [__('Item'), 'item_name'], [__('Warehouse'), 'warehouse'], [__('Note'), 'label']])}
 			${table(__('Scanned but not expected'), sec.unexpected, [[__('Serial'), 'serial'], [__('Item'), 'item_name'], [__('Note'), 'label']])}
 			${table(__('Unknown barcodes'), sec.unknown, [[__('Barcode'), 'code'], [__('Times scanned'), 'times']])}
