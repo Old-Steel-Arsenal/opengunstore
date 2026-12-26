@@ -13,8 +13,10 @@ Counter staff see most of these as cards on the [Dashboard](../start/dashboard.m
 
 1. Open the **Dashboard**.
 2. Scroll to **All records** at the foot of the page.
-3. Type part of the report's name in the **Filter…** box.
+3. Type part of the report's name in the **Filter** box.
 4. Click the report.
+
+The list leaves out the GunBroker reports, Hand-Asserted 4473 Dispositions and Pre-order Deposits. Press ++ctrl+k++ (++cmd+k++ on a Mac) and type the report's name.
 
 Six reports also have their own row in the sidebar:
 
@@ -39,6 +41,7 @@ Six reports also have their own row in the sidebar:
 | Inventory Receipts | Bookkeeper, inventory | What entered stock this period, from whom, at what cost? |
 | Sales Report | Manager, bookkeeper | What did we sell, on every channel, and what did we make? |
 | Sales Summary | Manager | What were sales, discounts, returns, tax and payments for a period, on one page? |
+| Pre-order Deposits | Manager, bookkeeper | How much deposit money do we hold for goods not handed over? |
 | Hand-Asserted 4473 Dispositions | Manager | Which bound book entries did a person vouch for instead of FastBound? |
 | GunBroker Statement Reconciliation | Bookkeeper | Does GunBroker's bill agree with our books, order by order? |
 | GunBroker Cash Basis Adjustments | Tax preparer | What bridges the accrual books to a cash-basis return? |
@@ -51,7 +54,7 @@ Card attempts on the terminal are a list, not a report: **Card payments** in the
 
 **Firearms In Stock** lists every firearm in stock: maker, model, caliber, condition, warehouse, its shelf **Location** (blank when not placed), when and where it came from, and a link to its FastBound record. Filter by Stock Status, Warehouse or Manufacturer.
 
-A manager sees three more controls on it:
+Stock managers have three more controls on it:
 
 - **Sync Bound Book** compares the in-stock list with FastBound and offers to remove guns FastBound shows as gone.
 - **Check FastBound differences** starts a field-by-field comparison in the background.
@@ -62,9 +65,9 @@ A manager sees three more controls on it:
 <figcaption>The by-serial floor view. Stock Status, Warehouse and Manufacturer decide which guns list.</figcaption>
 </figure>
 
-**Pending 4473 Orders** has one row per parked gun sale, with the 4473 status, the NICS status, days pending, the total and a Transfer flag. The **Brady Day 3** column is three business days after the sale was parked. Antique firearms are left out.
+**Pending 4473 Orders** has one row per parked gun sale, with the 4473 status, the NICS status, days pending, the total and a Transfer flag. Antique firearms are left out. Filter by NICS Status.
 
-Denied rows show red and Delayed rows orange. A Delayed row past its Brady date has its date highlighted too. Filter by NICS Status. See [Form 4473 and NICS](../compliance/4473.md).
+The **Brady Day 3** column is three business days after the latest NICS answer. It turns orange when that day has passed and the answer is still Delayed. See [Form 4473 and NICS](../compliance/4473.md).
 
 <figure markdown>
 ![Pending 4473 Orders](../screenshots/report-pending-4473.webp){ .screenshot }
@@ -77,21 +80,21 @@ Denied rows show red and Delayed rows orange. A Delayed row past its Brady date 
 
 ## The back-office reports
 
-**Inventory Receipts** covers everything that entered stock in a date range. It sorts receipts into four categories (Firearm, Ammunition, Accessory, Other) and ten classes, such as Purchase, Trade-in, Intake, Return, Adjustment, Revaluation, Transfer and Custody. Gun parts count as accessories.
+**Inventory Receipts** covers everything that entered stock in a date range. **Legend…** says what each type and flag means. Gun parts count as accessories.
 
 It has three views:
 
 | View | Shows |
 |---|---|
 | Receipts | A tree: each receipt, then its lines, then each unit |
-| Summary | Category by class |
+| Summary | Totals by category and type |
 | Units | One flat row per unit, the one to export |
 
 Moves between your own warehouses and customers' guns held for them are hidden until you tick **Include transfers** or **Include custody**.
 
-The summary cards show Cost Received, firearm units, ammunition and accessory cost, and three warning counts: units with no cost, units with no bound book entry, and **Seller not settled**.
+Three of the summary cards are warnings, and read **Clean** when there is nothing to do: **No-cost units**, **Missing A&D** and **Seller not settled**.
 
-**Seller not settled** counts private-seller purchases whose payment does not match the receipt. A red line under the filters names each receipt and the amount.
+**Seller not settled** counts private-seller purchases whose payment does not match the receipt. A red line under the filters says who is still owed or was paid too much.
 
 <figure markdown>
 ![Inventory Receipts](../screenshots/report-inventory-receipts.webp){ .screenshot }
@@ -112,7 +115,7 @@ The summary cards show Cost Received, firearm units, ammunition and accessory co
 <figcaption>Sales Summary for one day, Summary view.</figcaption>
 </figure>
 
-In Summary, **Recorded discounts** counts only discounts the sale records. A sale price, a per-gun price or a price typed on Create Order is already in the selling price. **Tax owed** is sales tax plus excise. The two **Checks** rows at the foot come to 0.00; anything else is shown in red, so ask your bookkeeper.
+In Summary, **Tax owed** is sales tax plus excise. The two **Checks** rows at the foot come to 0.00; anything else is shown in red, so ask your bookkeeper.
 
 **Hand-Asserted 4473 Dispositions** is the review list of every bound book entry a person vouched for instead of FastBound. Two things write one: a manager forcing a stuck electronic 4473 through, and the counter recording a paper 4473 in Paper 4473 Mode.
 
@@ -146,7 +149,8 @@ To export:
 | Pending 4473 Orders, Pending Transfer Pickups | Counter and stock roles |
 | Form 4473 Records | Sales User, Sales Manager, System Manager |
 | Firearms In Stock | Stock User, Stock Manager, System Manager |
-| Sales Report, Sales Summary | Sales Manager, Accounts Manager, System Manager |
+| Sales Report, Sales Summary, Pre-order Deposits | Sales Manager, Accounts Manager, System Manager |
+| Hand-Asserted 4473 Dispositions | Sales Manager, System Manager |
 | Cash Drawer Weekly | Sales Manager, Accounts User, Accounts Manager, System Manager |
 | Inventory Receipts | Stock Manager, Purchase Manager, Accounts User, Accounts Manager, System Manager |
 | The two GunBroker reports | Accounts Manager, System Manager |
