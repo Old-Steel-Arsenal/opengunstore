@@ -152,6 +152,11 @@ class WebAndGunBrokerStages(unittest.TestCase):
 		self.assertEqual(queue_stage({**base, "store_pickup": True}), "ready_pickup")
 		self.assertEqual(queue_stage(base), "ready_ship")
 
+	def test_a_serial_problem_is_in_the_channel_s_words(self):
+		row = {"source": "woo", "paid": True, "destination_ffl": "1-23", "legs": None}
+		self.assertEqual(blocked_reason({**row, "serial_errors": [{"error": "Awaiting its serial."}]}), "Awaiting its serial.")
+		self.assertEqual(blocked_reason({**row, "serial_errors": [{}]}), "Serial rejected")
+
 	def test_gunbroker_rows(self):
 		base = {"source": "gunbroker", "paid": True, "is_business": False,
 			"destination_ffl": "1-23", "has_ship_address": True, "serial_errors": [],

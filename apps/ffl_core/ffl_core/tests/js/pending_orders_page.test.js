@@ -64,3 +64,25 @@ test('a store without the GunBroker or web app has no such list, not a failed on
 	await p.answer({});
 	assert.match(p.page(), /No open orders/);
 });
+
+// A web order's card: what it says above the facts.
+const webOrder = { source: 'woo', woo_online_order: 'WOO-1', woo_order_id: '1001', customer: 'BO', customer_name: 'Bo', stage: 'blocked',
+	paid: true, needs_disposition: true, pending_serials: [{ item_code: 'GUN', serial: 'SN1' }], destination_ffl: '1-23',
+	posting_date: '2026-01-02' };
+const why = (p) => /<div class="why">([\s\S]*?)<div class="meta facts">/.exec(p.page())[1].replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+
+test('a serial problem is told once, in the server\'s words', async () => {
+	const waiting = { ...webOrder, needs_disposition: false, awaiting_serial: true, awaiting_serial_lanes: ['local'], pending_serials: [] };
+	const antique = 'This antique is awaiting its serial. Enter it on the WooCommerce order.';
+	const p = await open({ [WEB]: [{ ...waiting, serial_errors: [{ error: antique }], blocked_reason: antique }] });
+	assert.strictEqual(why(p), antique);
+
+	await p.reload({ [WEB]: [{ ...waiting, serial_errors: [{ error: antique }], blocked_reason: 'RSR short-shipped SKU-1' }] });
+	assert.strictEqual(why(p), `${antique} RSR short-shipped SKU-1`, 'another reason is not hidden by it');
+
+	await p.reload({ [WEB]: [{ ...waiting, serial_errors: [{}], blocked_reason: 'Serial rejected' }] });
+	assert.strictEqual(why(p), 'Serial rejected. Correct it on the WooCommerce order.');
+
+	await p.reload({ [WEB]: [waiting] });
+	assert.strictEqual(why(p), 'Awaiting serial from WooCommerce.');
+});

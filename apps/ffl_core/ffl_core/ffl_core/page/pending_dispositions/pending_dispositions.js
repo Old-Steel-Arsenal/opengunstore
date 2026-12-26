@@ -495,6 +495,7 @@ class PendingDispositionsApp {
 			const awaiting = !isCounter && row.awaiting_serial;
 			// A serial came from WooCommerce but was refused: the card says so, or the order stalls unseen.
 			const serialErrors = !isCounter ? (row.serial_errors || []) : [];
+			const serialTold = isWeb && serialErrors.some((e) => e.error);
 			// No address to ship to: it clears through Mark Shipped / Picked Up.
 			const noAddress = isDirect && !row.has_ship_address;
 			// Ship-to-store goods not received yet: the parcel would go out short
@@ -526,11 +527,11 @@ class PendingDispositionsApp {
 					: __('The serial comes with the distributor order.'))
 				: (openUnits ? __('Assign a gun to every unit first.')
 				: (isGb && serialErrors.length ? __('Clear the serial problem, then dispose.')
-				: (serialErrors.length ? __('Serial rejected. Correct it on the WooCommerce order.')
+				: (serialTold ? '' : (serialErrors.length ? __('Serial rejected. Correct it on the WooCommerce order.')
 					: (awaiting ? __('Awaiting serial from WooCommerce.')
 						: (blockShipUnpaid ? (noAddress ? __('Record payment before it is picked up.')
 							: __('Record payment before shipping.'))
-							: (awaitingGoods ? __('The goods ordered to the store have not arrived yet.') : '')))))));
+							: (awaitingGoods ? __('The goods ordered to the store have not arrived yet.') : ''))))))));
 			// A direct row never disposes — there is no FFL transfer to book;
 			// the server refuses it anyway (fail closed), so don't render it.
 			const showDispose = isCounter
@@ -640,7 +641,7 @@ class PendingDispositionsApp {
 						<div class="why">
 							${troubleLines}${serialErrorLines}
 							${disposeHint ? `<div class="meta">${disposeHint}</div>` : ''}
-							${!disposeHint && row.blocked_reason ? `<div class="meta">${esc(row.blocked_reason)}</div>` : ''}
+							${!disposeHint && row.blocked_reason && !serialErrors.some((e) => e.error === row.blocked_reason) ? `<div class="meta">${esc(row.blocked_reason)}</div>` : ''}
 							${!disposeHint && !row.blocked_reason && pickupBlock ? `<div class="meta">${esc(pickupBlock)}</div>` : ''}
 							${needsGbInvoice ? `<div class="meta">${__('Disposed, but the invoice did not post. Create it, then ship from here so the tracking reaches GunBroker.')}</div>` : ''}
 							${row.sync_error ? `<div class="pd-warn">${__('Not updated from GunBroker ({0}). It may be out of date.', [ffl.count(row.sync_fail_count || 1, 'failed try', 'failed tries')])}</div>` : ''}

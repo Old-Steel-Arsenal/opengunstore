@@ -826,7 +826,8 @@ def blocked_reason(row: dict) -> str:
 		return _("The distributor order failed. Check {0} with the distributor").format(
 			", ".join(row["failed_distributor_orders"]))
 	if row.get("serial_errors"):
-		return _("Serial rejected")
+		# In the channel's words: some only say that a serial is still to come.
+		return row["serial_errors"][0].get("error") or _("Serial rejected")
 	# Only a KNOWN-expired licence blocks. A web order has no resolved ATF FFL
 	# Record at listing time (Woo sends the licence number + an ATF date code
 	# like "9B"; the dispose step resolves and gates it for real), so an
