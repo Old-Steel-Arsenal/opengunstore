@@ -1521,6 +1521,16 @@ class RefundDeletedOnWooCommerce(_RefundFlow):
 		order = self._send({k: v for k, v in body.items() if k != "refunds"})
 		self.assertEqual(self._recorded(order), ["9105"])
 
+	def test_a_gun_whose_refund_was_deleted_still_owes_its_disposition(self):
+		"""The same body says the refund is gone and the order completed."""
+		(gun,) = self._guns(1)
+		body = self._typed(self._body([(self.web_gun, 1, 500, 0), (self.acc, 1, 60, 0)]), [gun])
+		self._send(body)
+		self._refund(body, 9111, 500, qty=1, line=0, refunded_payment=False)
+		order = self._delete(body, 9111, status="completed")
+		self.assertEqual((self._row(order).order_status, self._named(order)), ("Pending Fulfillment", [gun]))
+		self.assertEqual(frappe.db.get_value("Serial No", gun, "woo_order"), order)
+
 	def test_an_order_refunded_in_full_by_mistake_is_invoiced_whole(self):
 		body = self._body([(self.acc, 1, 60, 0)])
 		self._send(body)

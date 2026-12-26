@@ -3004,6 +3004,11 @@ def _handle_order_updated(body: dict) -> None:
 	if _refresh_ship_to_if_unrouted(order, body):
 		changed = True
 
+	# The order's refunds, before auto-clear asks which guns were refunded.
+	from ffl_woo_sync.woocommerce.refunds import has_pending_breakdown, record_order_refunds
+	known_refunds = {str(row.woo_refund_id) for row in order.get("refunds") or []}
+	new_refund = record_order_refunds(order, body)
+
 	# A non-firearm order completed on WooCommerce has no FFL disposition step to
 	# exit through — clear it from the Pending Fulfillment queue (firearm orders
 	# are untouched; they still go through Dispose).
@@ -3017,16 +3022,13 @@ def _handle_order_updated(body: dict) -> None:
 	if _apply_serials_from_woo(order, body.get("line_items")):
 		changed = True
 
-	# WooCommerce partial refunds (D1): record any NEW refund on the order (deduped
-	# by Woo refund id). When one landed — or a refund's tax/shipping breakdown is
+	# WooCommerce partial refunds (D1): recorded above (deduped by Woo refund id).
+	# When one landed — or a refund's tax/shipping breakdown is
 	# still unread — enqueue the SI reconcile AFTER commit: the breakdown read (a
 	# REST call) and the cancel+amend are too heavy for the webhook response, and
 	# enqueue-after-commit means the refund row is already persisted when the job
 	# runs (so a job failure is retryable, never a lost refund). No-op on orders
 	# with no refunds.
-	from ffl_woo_sync.woocommerce.refunds import has_pending_breakdown, record_order_refunds
-	known_refunds = {str(row.woo_refund_id) for row in order.get("refunds") or []}
-	new_refund = record_order_refunds(order, body)
 	if new_refund:
 		changed = True
 		_note_refunds(order, known_refunds)
