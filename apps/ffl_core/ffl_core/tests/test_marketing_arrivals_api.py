@@ -19,8 +19,9 @@ STAFF, MANAGER, CLERK = "mkt-arrivals-staff@example.org", "mkt-arrivals-manager@
 
 
 class ApiCase(ArrivalsTestCase):
-	def setUp(self):
-		super().setUp()
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
 		user(STAFF, "Marketing User")
 		user(MANAGER, "Sales Manager")
 		user(CLERK, "Sales User")

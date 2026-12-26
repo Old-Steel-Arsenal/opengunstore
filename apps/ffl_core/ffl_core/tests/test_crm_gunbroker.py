@@ -70,12 +70,10 @@ def _rows(doctype: str, name: str) -> list[tuple]:
 
 
 class TestGunBrokerConversation(TeamMailCase):
-	def setUp(self):
-		super().setUp()
-		mail_settings = {"category_rules": [{"domain": "gunbroker.com", "category": "GunBroker"}]}
-		from ffl_core.tests.test_crm_team_mail import _settings
-
-		_settings(**mail_settings)
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		_settings(category_rules=[{"domain": "gunbroker.com", "category": "GunBroker"}])
 
 	def test_a_new_conversation_is_a_deal_named_after_the_member_with_the_gun(self):
 		serial = _gun("_T-CRM-GB-1", 899)
@@ -159,10 +157,9 @@ class TestGunBrokerConversation(TeamMailCase):
 class TestMailWithoutTo(TeamMailCase):
 	"""GunBroker's member mail reaches the team mailbox with no To the POS keeps; CRM's Reply needs one."""
 
-	def setUp(self):
-		super().setUp()
-		from ffl_core.tests.test_crm_team_mail import _settings
-
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
 		_settings(category_rules=[{"domain": "gunbroker.com", "category": "GunBroker"}])
 
 	def _no_to(self, raw: bytes) -> bytes:
@@ -437,8 +434,9 @@ class TestGunBrokerNotices(TeamMailCase):
 
 
 class TestGunBrokerMemberAsksAgain(TeamMailCase):
-	def setUp(self):
-		super().setUp()
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
 		_settings(category_rules=[{"domain": "gunbroker.com", "category": "GunBroker"}])
 
 	def test_three_questions_of_one_member_are_one_lead(self):

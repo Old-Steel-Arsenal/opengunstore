@@ -40,9 +40,13 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SKIP_DIRS = {"node_modules", "locals", "public", "__pycache__"}
+MIN_LOAD = 20  # seconds
 RERUN_LIMIT = 5  # more failed modules than this is a real break, not flakiness
 CLONE_PREFIX = "ci-w"
 KNOWN_FLAKY = HERE / "known_flaky.txt"
+# Seconds per module for whatever the measured history lacks (a new worktree, an evicted CI cache).
+# To refresh: copy the "module seconds" a full CI run prints.
+BASE_TIMINGS = HERE / "test_timings.json"
 
 
 # --- pure planning (unit-tested) ---------------------------------------------
@@ -80,6 +84,11 @@ def weights(modules, timings):
 	return {m: known.get(m, max(1, count) * per_test) for m, count in modules.items()}
 
 
+def history(path):
+	"""Seconds per module: this checkout's own measurements over the committed ones."""
+	return {**read_json(BASE_TIMINGS, {}), **(read_json(path, {}) if path else {})}
+
+
 def partition(module_weights, workers):
 	"""Greedy balance: heaviest module first onto the lightest group; each group keeps sorted order."""
 	groups = [[] for _ in range(workers)]
@@ -89,6 +98,11 @@ def partition(module_weights, workers):
 		groups[i].append(module)
 		loads[i] += weight
 	return [sorted(g) for g in groups if g], loads
+
+
+def workers_worth(module_weights, workers):
+	"""As many workers as have MIN_LOAD seconds of tests each: for less, cloning a site costs more than it saves."""
+	return max(1, min(workers, int(sum(module_weights.values()) // MIN_LOAD)))
 
 
 def shard_legs(legs, groups):
@@ -118,7 +132,7 @@ def plan_main(argv):
 	parser.add_argument("--legs", default='[{"suite": "core"}]', help="JSON list of matrix legs (the extensions gate's)")
 	args = parser.parse_args(argv)
 	modules = select(discover(args.apps_dir, args.apps.split()), args.modules)
-	groups, loads = partition(weights(modules, read_json(args.timings, {}) if args.timings else {}), max(1, args.shards))
+	groups, loads = partition(weights(modules, history(args.timings)), max(1, args.shards))
 	legs = shard_legs(json.loads(args.legs), groups)
 	print(f"{len(modules)} test modules in {len(groups)} shards; planned seconds per shard: "
 		f"{', '.join(f'{x:.0f}' for x in loads if x)}")
@@ -214,6 +228,26 @@ def sql(args, statement):
 	subprocess.run(db_command(args, "mariadb", "-e", statement), check=True, env=db_env(args))
 
 
+def dump_database(args, database, path):
+	with open(path, "wb") as fh:
+		subprocess.run(db_command(args, "mariadb-dump", "--single-transaction", "--quick", "--routines", "--triggers", database),
+			stdout=fh, check=True, env=db_env(args))
+
+
+def load_database(args, path, database, password):
+	"""*database*, replaced by the dump at *path*, with its own user of the same name."""
+	sql(args, f"DROP DATABASE IF EXISTS `{database}`; CREATE DATABASE `{database}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
+		f" CREATE OR REPLACE USER '{database}'@'%' IDENTIFIED BY '{password}'; GRANT ALL PRIVILEGES ON `{database}`.* TO '{database}'@'%';")
+	with open(path, "rb") as fh:
+		subprocess.run(db_command(args, "mariadb", database), stdin=fh, check=True, env=db_env(args))
+
+
+def write_site(sites_dir, site, conf):
+	for sub in ("private/files", "private/backups", "public/files", "logs", "locks"):
+		(sites_dir / site / sub).mkdir(parents=True, exist_ok=True)
+	(sites_dir / site / "site_config.json").write_text(json.dumps(conf, indent=1))
+
+
 def clone_sites(args, sites_dir, count):
 	"""Create count clones of the base site; returns [(site, database)]."""
 	base_conf = read_json(sites_dir / args.base_site / "site_config.json", None)
@@ -224,23 +258,17 @@ def clone_sites(args, sites_dir, count):
 	if count == 0:
 		return []
 	dump = Path(tempfile.mkdtemp(prefix="ci-clone-")) / "base.sql"
-	with open(dump, "wb") as fh:
-		subprocess.run(db_command(args, "mariadb-dump", "--single-transaction", "--quick", "--routines",
-			"--triggers", base_conf["db_name"]), stdout=fh, check=True, env=db_env(args))
+	dump_database(args, base_conf["db_name"], dump)
+
 	def make(k):
 		site = f"{CLONE_PREFIX}{k}.localhost"
 		db = f"{base_conf['db_name']}_w{k}"[:64]
 		password = os.urandom(12).hex()
-		sql(args, f"DROP DATABASE IF EXISTS `{db}`; CREATE DATABASE `{db}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
-			f" CREATE OR REPLACE USER '{db}'@'%' IDENTIFIED BY '{password}'; GRANT ALL PRIVILEGES ON `{db}`.* TO '{db}'@'%';")
-		with open(dump, "rb") as fh:
-			subprocess.run(db_command(args, "mariadb", db), stdin=fh, check=True, env=db_env(args))
+		load_database(args, dump, db, password)
 		conf = dict(base_conf, db_name=db, db_password=password)
 		if "db_user" in base_conf:
 			conf["db_user"] = db
-		for sub in ("private/files", "private/backups", "public/files", "logs", "locks"):
-			(sites_dir / site / sub).mkdir(parents=True, exist_ok=True)
-		(sites_dir / site / "site_config.json").write_text(json.dumps(conf, indent=1))
+		write_site(sites_dir, site, conf)
 		return site, db
 
 	with concurrent.futures.ThreadPoolExecutor(max_workers=count) as pool:
@@ -298,8 +326,9 @@ def main():
 	known = parse_known_flaky(KNOWN_FLAKY.read_text()) if KNOWN_FLAKY.exists() else {}
 	for module in sorted(set(known) - set(discovered)):
 		print(f"::warning::known_flaky.txt lists {module}, which is not a test module of {args.apps}; remove the line if it is gone")
-	timings = read_json(args.timings, {})
-	groups, loads = partition(weights(modules, timings), max(1, args.workers))
+	timings = history(args.timings)
+	load = weights(modules, timings)
+	groups, loads = partition(load, workers_worth(load, args.workers))
 	print(f"{len(modules)} test modules, {sum(modules.values())} test methods, {len(groups)} workers; "
 		f"planned seconds per worker: {', '.join(f'{x:.0f}' for x in loads if x)}")
 
@@ -330,6 +359,17 @@ def main():
 	# Keep every discovered module's history: a --modules run must not erase the rest.
 	scratch.write_text(json.dumps({m: s for m, s in measured.items() if m in discovered}, indent=1, sort_keys=True))
 	os.replace(scratch, target)
+
+	seconds = {m: s for r in first for m, s in r.get("module_seconds", {}).items()}
+	slowest = sorted(seconds.items(), key=lambda kv: -kv[1])
+	print(f"::group::module seconds ({sum(seconds.values()):.0f} s in all)")
+	print(json.dumps(dict(sorted(seconds.items()))))
+	print("::endgroup::")
+	leaving = sorted({m for r in first for m in r.get("module_commits", {})})
+	print(f"::group::{len(leaving)} modules commit writes, so they can leave rows behind (docs/testing.md, Rules)")
+	print(" ".join(leaving))
+	print("::endgroup::")
+	print("slowest modules: " + ", ".join(f"{m} {s:.0f}s" for m, s in slowest[:10]))
 
 	ok, flaky, unlisted, broken, notes = verdict(first, reruns, known)
 	total = sum(r.get("tests_run", 0) for r in first)

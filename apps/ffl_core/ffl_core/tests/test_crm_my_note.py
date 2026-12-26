@@ -28,10 +28,14 @@ def _as(email: str):
 
 
 class TestMyNote(CRMTestCase):
-	def setUp(self):
-		super().setUp()
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
 		user(CLERK, "Sales Manager")
 		user(OTHER, "Sales Manager")
+
+	def setUp(self):
+		super().setUp()
 		self.addCleanup(frappe.set_user, "Administrator")
 
 	def test_save_keeps_the_earlier_text_in_history_and_empty_clears(self):
