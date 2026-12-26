@@ -30,6 +30,7 @@ from unittest.mock import MagicMock, patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
+from ffl_woo_sync.patches import mark_guns_the_pos_took_down
 from ffl_woo_sync.tests.fake_store import StoreCase
 from ffl_woo_sync.woocommerce import channel, client_api, sync, tasks
 from ffl_core.tests.narrow_stubs import answer_only, doctype_is
@@ -385,3 +386,39 @@ class TestAMachineRelistsOnlyWhatAMachineHid(StoreCase):
         self.assertEqual(self._marks(), (1, 1))
         sync.archive_serial_sold(self.gun)
         self.assertEqual(self._marks(), (0, 0))
+
+
+class TestGunsTakenDownBeforeThePosKeptAMark(StoreCase):
+    """The upgrade patch, on pages an older version left at draft with no mark of who did it."""
+
+    def setUp(self):
+        super().setUp()
+        self.item = self.make_item("OLD", "Rifle")
+
+    def _hidden(self, name, **fields):
+        gun = self.make_gun(self.item, name, woo_delisted=1, **fields)
+        return gun, self.list_gun(gun, status="draft", stock_quantity=0)
+
+    def _patched(self, gun):
+        mark_guns_the_pos_took_down.execute()
+        return frappe.db.get_value("Serial No", gun, "woo_channel_delisted")
+
+    def test_a_gun_out_at_the_upgrade_returns_to_the_store(self):
+        for name, away in (("CONS", {"consigned_out": 1}), ("SHIP", {"status": "Delivered", "warehouse": None}),
+                ("WEB", {"woo_reserved": 1, "woo_order": "1001"})):
+            with self.subTest(name):
+                gun, page = self._hidden(name, **away)
+                self.assertEqual(self._patched(gun), 1)
+                self.assertEqual(self.shown(page), ("draft", 0))
+                frappe.db.set_value("Serial No", gun, {"status": "Active", "warehouse": "Stores - FT",
+                    "consigned_out": 0, "woo_reserved": 0, "woo_order": None})
+                tasks.sync_serial_listing_task(gun)
+                self.assertEqual(self.shown(page), ("publish", 1))
+
+    def test_a_gun_staff_hid_is_not_marked(self):
+        """On the shelf, or held by GunBroker: a GunBroker sale has always left its own mark."""
+        for name, fields in (("SHELF", {}), ("GB", {"gb_reserved": 1, "gb_order": "GB-1"}),
+                ("GBQ", {"gb_sold_unknown": 1}), ("CUST", {"is_transfer_gun": 1})):
+            with self.subTest(name):
+                gun, _page = self._hidden(name, **fields)
+                self.assertEqual(self._patched(gun), 0)
