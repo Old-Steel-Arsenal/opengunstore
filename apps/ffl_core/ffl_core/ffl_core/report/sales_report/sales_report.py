@@ -268,6 +268,13 @@ def _has_column(doctype, fieldname):
 	return frappe.db.has_column(doctype, fieldname)
 
 
+def _ticket_links() -> list[str]:
+	"""The links that make a POS Invoice a pickup's $0 ticket (counter_pickup.TICKET_LINKS)."""
+	from ffl_core.api.counter_pickup import TICKET_LINKS
+
+	return [f for f in TICKET_LINKS if _has_column(_POS, f)]
+
+
 def _fetch_headers(filters, extended=False):
 	base = {
 		"docstatus": 1,
@@ -278,9 +285,7 @@ def _fetch_headers(filters, extended=False):
 	# A web order picked up at the counter is sold on the register ticket alone.
 	pos_opt = [f for f in (*_OPTIONAL_HEADER_FIELDS, "woo_online_order") if _has_column(_POS, f)]
 	# A counter pickup's 4473 ticket is not a sale (see the module docstring).
-	pos_base = ({**base, "ffl_counter_order": ("is", "not set")}
-		if _has_column(_POS, "ffl_counter_order") else base)
-	pos = frappe.get_all(_POS, filters=pos_base, fields=fields + pos_opt)
+	pos = frappe.get_all(_POS, filters={**base, **{f: ("is", "not set") for f in _ticket_links()}}, fields=fields + pos_opt)
 	for p in pos:
 		p["voucher_type"], p["channel"] = _POS, "POS"
 		p.setdefault("woo_online_order", None)
@@ -768,7 +773,7 @@ def _priced_sales(serials) -> list:
 	out = []
 	for doctype, counted, web in (
 			(_SI, "p.is_consolidated = 0", "p.woo_online_order" if _has_column(_SI, "woo_online_order") else "null"),
-			(_POS, "coalesce(p.ffl_counter_order, '') = ''" if _has_column(_POS, "ffl_counter_order") else "1 = 1", "null")):
+			(_POS, " and ".join(f"coalesce(p.{f}, '') = ''" for f in _ticket_links()) or "1 = 1", "null")):
 		# doctype / counted / web are module constants, never caller input.
 		# lazy: reads every priced serialized line ever and matches the serials here — a store's few
 		# thousand gun sales; an indexed serial→sale-line map if that grows.
@@ -835,6 +840,13 @@ def _sale_hand_overs(sales, ledger) -> dict:
 					"docstatus": 1}, fields=["parent", "against_sales_order"]):
 				for inv in orders[r.against_sales_order]:
 					deliveries.setdefault(inv, set()).add(r.parent)
+	# The $0 ticket that handed the gun of a paid order over: the counter order's, the GunBroker order's.
+	handed_over: dict[str, set] = {}
+	sale_of = {**{n: n for n in invoices}, **{order: inv for inv, order in marketplace.items()}}
+	for field in _ticket_links() if sale_of else ():
+		for r in frappe.get_all(_POS, filters={field: ["in", list(sale_of)], "docstatus": 1},
+				fields=["name", field, "consolidated_invoice"]):
+			handed_over.setdefault(sale_of[r[field]], set()).update({r.name, r.consolidated_invoice} - {None, ""})
 	links = [(field, values) for field, values in (
 		("sales_invoice", invoices | set(merged.values())),
 		("linked_pos_invoice", counter),
@@ -851,7 +863,7 @@ def _sale_hand_overs(sales, ledger) -> dict:
 	out = {}
 	for key in sales:
 		doctype, inv, sn, _customer, web = key
-		names = {inv} | deliveries.get(inv, set()) | ({merged[inv]} if inv in merged else set())
+		names = {inv} | deliveries.get(inv, set()) | handed_over.get(inv, set()) | ({merged[inv]} if inv in merged else set())
 		mine = issued.get(sn, {})
 		tied = {v for v in names if v in mine}
 		for d in by_serial.get(sn, ()):
@@ -1257,6 +1269,7 @@ def _fetch_dropship_costs(headers, lines_by_invoice, item_meta=None):
 			arrived = _is_landed_gun(l, item_meta or {}) and not l.get(_DROPSHIP_FIELD)
 			into = landed if arrived else units
 			into[key] = into.get(key, 0.0) + qty
+	price = {key: out[key] / charged[key] for key in out}
 	for key in set(landed) & set(out):
 		out[key] *= max(charged[key] - landed[key], 0) / charged[key]
 	for h in heads:
@@ -1264,6 +1277,10 @@ def _fetch_dropship_costs(headers, lines_by_invoice, item_meta=None):
 		for l in lines_by_invoice[h["name"]]:
 			key = (sale, l.get("item_code"), _line_house(l))
 			if not units.get(key):
+				# Credited before its gun came in: the sale is costed from that gun now, and this is one.
+				if sale != h["name"] and landed.get(key) and key in price and not split_serials(l.get("serial_no")):
+					l[_COST_SHARE] = abs(flt(l.get("qty")))
+					out[(h["name"], *key[1:])] = price[key]
 				continue
 			l[_COST_SHARE] = abs(flt(l.get("qty"))) / units[key]
 			if sale != h["name"] and l.get(_DROPSHIP_FIELD):

@@ -20,7 +20,11 @@ from __future__ import annotations
 import frappe
 from frappe.utils import add_days, flt, nowdate
 
-from ffl_core.compliance.channel_invoice import is_fulfilled_elsewhere, pending_queue_exclusions
+from ffl_core.compliance.channel_invoice import (
+	is_channel_mirrored_invoice,
+	is_fulfilled_elsewhere,
+	pending_queue_exclusions,
+)
 from ffl_core.firearm import _is_firearm_row, is_firearm_item
 from ffl_core.reservations import (channel_claim_block_reason, committed_units, is_uniform_firearm_item,
 	notify_channel_commitments_changed)
@@ -154,7 +158,7 @@ def refuse_held_units(doc, method=None) -> None:
 	"""``before_submit`` on a POS Invoice, and a Sales Invoice that moves stock:
 	each accessory's quantity may not exceed the free shelf. Returns, consolidated
 	copies and web orders' own invoices are not counter sales."""
-	if doc.get("is_return") or doc.get("is_consolidated") or doc.get("woo_online_order"):
+	if doc.get("is_return") or doc.get("is_consolidated") or is_channel_mirrored_invoice(doc):
 		return
 	if doc.doctype == "Sales Invoice" and not doc.get("update_stock"):
 		_say_whose_units_are_in_stock(doc)
@@ -233,7 +237,7 @@ def refuse_claimed_firearm_units(doc, method=None) -> None:
 	gun it is selling, and that hold is not a rival claim on it — nor is its
 	pre-order's, on a pre-order's hand-over ticket.
 	"""
-	if doc.get("is_return") or doc.get("is_consolidated") or doc.get("woo_online_order"):
+	if doc.get("is_return") or doc.get("is_consolidated") or is_channel_mirrored_invoice(doc):
 		return
 	selling: dict = {}
 	for row in doc.get("items") or []:

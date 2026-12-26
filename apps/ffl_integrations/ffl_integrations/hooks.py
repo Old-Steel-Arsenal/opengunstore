@@ -392,7 +392,9 @@ doc_events = {
 			# or a manager confirmed it in the processor's portal. The POS client meets
 			# this rule in refund_pos_invoice; a straight desk submit meets it here —
 			# submit is the one door everyone walks through.
-			"ffl_integrations.payments.api.block_unconfirmed_gateway_refund"],
+			"ffl_integrations.payments.api.block_unconfirmed_gateway_refund",
+			# A GunBroker pickup's $0 ticket carries that order's guns and nothing else.
+			"ffl_integrations.gunbroker.pickup.check_ticket"],
 		"onload": "ffl_integrations.payments.api.offer_portal_refund",
 		"before_cancel": ["ffl_integrations.payments.api.restore_charge_rows",
 			"ffl_integrations.payments.api.protect_money_scalars"],
@@ -414,8 +416,10 @@ doc_events = {
 			"ffl_integrations.payments.api.block_partial_submit",
 			"ffl_integrations.gunbroker.doc_events.block_sale_of_sold_gb_listing",
 		],
-		"on_submit": "ffl_integrations.gunbroker.doc_events.on_invoice_change",
-		"on_cancel": "ffl_integrations.gunbroker.doc_events.on_invoice_change",
+		"on_submit": ["ffl_integrations.gunbroker.doc_events.on_invoice_change",
+			"ffl_integrations.gunbroker.pickup.close_order_on_submit"],
+		"on_cancel": ["ffl_integrations.gunbroker.doc_events.on_invoice_change",
+			"ffl_integrations.gunbroker.pickup.reopen_order_on_cancel"],
 		# A parked (draft) ticket holds its guns from the first save, and a model
 		# listing that goes on offering a held gun is an oversell: the draft's
 		# save and delete re-decide the quantity. Lists, with the card guard

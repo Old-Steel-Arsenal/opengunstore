@@ -3403,7 +3403,7 @@ frappe.provide('frappe.ui.form');
 		const k = window.ffl && window.ffl.pickupTicketState;
 		if (k) return k(doc);
 		doc = doc || {};
-		const order = (doc.ffl_counter_order || '').trim();
+		const order = (doc.ffl_counter_order || doc.gunbroker_order || '').trim();
 		if (!order || cint(doc.is_return)) return null;
 		const carriesMoney = [doc.grand_total, doc.rounded_total, doc.paid_amount, doc.change_amount].some((v) => flt(v))
 			|| (doc.items || []).some((r) => flt((r || {}).rate))

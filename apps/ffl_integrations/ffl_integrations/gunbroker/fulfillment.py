@@ -179,22 +179,28 @@ def list_pending_gb_orders() -> list[dict]:
 	# waited longest gets the gun that has been on the shelf longest.
 	pool = _SuggestionPool()
 	card_checkout = _card_checkout_enabled()
+	from ffl_integrations.gunbroker.pickup import open_tickets
+
+	tickets = open_tickets(names)
 	out: list[dict] = []
 	for name in names:
 		order = frappe.get_doc(ORDER_DOCTYPE, name)
 		row = _pending_row(order, ss_enabled=ss_enabled, limit_days=limit_days, today=today,
-			pool=pool, card_checkout=card_checkout)
+			pool=pool, card_checkout=card_checkout, pickup_ticket=tickets.get(name))
 		if row:
 			out.append(row)
 	return out
 
 
 def _pending_row(order, *, ss_enabled: bool, limit_days: int = 7, today=None,
-		pool: "SuggestionPool | None" = None, card_checkout: bool | None = None) -> dict | None:
+		pool: "SuggestionPool | None" = None, card_checkout: bool | None = None,
+		pickup_ticket: str | None = None) -> dict | None:
 	stage = order_stage(order)
 	if stage == STAGE_SHIPPED and order.tracking_pushed_at:
 		return None  # finished: the buyer has a tracking number on GunBroker
 	invoice = _invoice_row(order.sales_invoice)
+	if order.get("picked_up_at") and cint(invoice.get("docstatus")) == 1:
+		return None  # finished: the buyer has the gun, and the sale is booked
 	pending, disposed_serials, serial_errors = _serial_lists(order)
 	# Item-level lines have no serial to list, so the card names them by
 	# quantity instead. Only while the order is still open: once it is
@@ -214,7 +220,8 @@ def _pending_row(order, *, ss_enabled: bool, limit_days: int = 7, today=None,
 	# All antiques: no dealer at the far end, the parcel goes to the buyer, and
 	# there is no licence to name, verify or expire. Read once, used below.
 	direct = ships_direct(order)
-	preview = _ship_to_preview(order, ffl, invoice, direct=direct)
+	store_pickup = is_own_license(order.ffl_number or "")
+	preview = None if store_pickup else _ship_to_preview(order, ffl, invoice, direct=direct)
 	row = {
 		"source": "gunbroker",
 		"gunbroker_order": order.name,
@@ -265,11 +272,10 @@ def _pending_row(order, *, ss_enabled: bool, limit_days: int = 7, today=None,
 		"pending_serials": pending,
 		# Ammunition, optics, parts: "2 x AMMO-9MM-115" rather than a serial.
 		"stock_units": stock_units,
-		# In-store pickup is refused outright on this channel (there is no
-		# counter 4473 flow behind a GunBroker order), so the page must never
-		# render the Pickup button for one.
-		"store_pickup": False,
-		"pickup_invoice": None,
+		# The buyer named this store as the dealer: Pickup instead of Dispose and Ship (pickup.py).
+		"store_pickup": store_pickup,
+		"pickup_invoice": pickup_ticket if store_pickup else None,
+		"pickup_block": _pickup_block(stage, assign_units, serial_errors) if store_pickup else "",
 		"ships_direct": direct,
 		"destination_ffl": "" if direct else (order.atf_ffl_record or order.ffl_number or ""),
 		# The dealer's name as GunBroker spelled it stands in until the ATF
@@ -279,7 +285,7 @@ def _pending_row(order, *, ss_enabled: bool, limit_days: int = 7, today=None,
 				if gb_orders.licence_as_sent(order) else "")
 			or order.atf_ffl_record or order.ffl_number or ""),
 		"ffl_expiry_date": None if direct else expiry,
-		"ffl_expired": False if direct else expired,
+		"ffl_expired": False if direct or store_pickup else expired,
 		"ffl_checked": bool(expiry),
 		"is_cr": bool(order.is_cr_transfer),
 		"cr_prefill": _cr_prefill(order) if order.is_cr_transfer else None,
@@ -318,6 +324,15 @@ def _pending_row(order, *, ss_enabled: bool, limit_days: int = 7, today=None,
 	return stamp_stage(row, order.order_date or order.creation, limit_days, today)
 
 
+def _pickup_block(stage: str, assign_units: list, serial_errors: list) -> str:
+	"""Why the Pickup button cannot be pressed yet, "" when it can."""
+	if stage == STAGE_AWAITING_PAYMENT:
+		return _("Record the payment first.")
+	if any(not u["refunded"] and (not u["serial"] or u["error"]) for u in assign_units):
+		return _("Assign a gun to every unit first.")
+	return _("Clear the serial problem first.") if serial_errors else ""
+
+
 def order_stage(order) -> str:
 	"""Which of the four things this order is waiting for.
 
@@ -329,6 +344,8 @@ def order_stage(order) -> str:
 		return STAGE_AWAITING_PAYMENT
 	if (order.order_status or "") != "Transferred":
 		return STAGE_READY_TO_DISPOSE
+	if order.get("picked_up_at"):
+		return STAGE_SHIPPED
 	# A label bought outside the POS shipment (Enter tracking) is shipped too.
 	if not order.get("tracking_pushed_at") and not shipstation_pushed(
 			*_shipment(order, _invoice_row(order.sales_invoice))):
@@ -1173,16 +1190,10 @@ def dispose_gb_order(gunbroker_order: str, cr_details=None, locations=None) -> d
 	order = _with_blocked_lines_retried(order)
 	_require_ready_to_dispose(order)
 
-	regulated, antiques, others = _split_units(order)
 	# Where the loose stock came from -- checked now, before a disposition is booked, so a bad
 	# pick is refused with nothing to undo (the Woo side does the same).
 	picks = _checked_picks(order, _stock_lines(order), locations)
-	if others:
-		frappe.throw(_(
-			"{0} has guns that are neither a regulated firearm nor an antique: {1}. Handle them by hand "
-			"before you dispose the order.").format(order.name, ", ".join(
-			f"{(row.item_code or '?')} / {row.confirmed_serial}" for row in others)),
-			title=_("Not a firearm"))
+	regulated, antiques = _units_by_kind(order)
 	dealer = needs_dealer(order)
 	created: list[str] = []
 	disposed: list[str] = []
@@ -1202,9 +1213,28 @@ def dispose_gb_order(gunbroker_order: str, cr_details=None, locations=None) -> d
 	# before the status flip, so a shortfall raises while the order is still
 	# Pending Fulfillment and the whole step can be retried.
 	issued = _issue_stock_units(order, _stock_lines(order), picks)
+	clear_sold_serials(order, disposed + retired)
+	# ships_direct is the decision just taken, written down for everything
+	# after this point (the invoice's ship-to, its remarks, the card) to read
+	# instead of re-deriving it from the Items.
+	frappe.db.set_value(ORDER_DOCTYPE, order.name,
+		{"order_status": "Transferred", "ships_direct": int(not dealer)},
+		update_modified=False)
+	order.order_status = "Transferred"
+	order.ships_direct = int(not dealer)
+	if destination:
+		order.atf_ffl_record = destination
+	result = raise_invoice(order)
+	return {"ok": True, "dispositions": created, "disposed_count": len(created),
+		"retired": retired, "issued": issued,
+		"sales_invoice": result.get("sales_invoice"),
+		"invoice_status": result.get("status")}
 
+
+def clear_sold_serials(order, serials) -> None:
+	"""The order's guns have left: drop its hold on each, and the listing it bought."""
 	sold_ids = {str(line.gb_item_id or "").strip() for line in (order.lines or [])}
-	for serial in disposed + retired:
+	for serial in serials:
 		updates = {"gb_reserved": 0, "gb_order": ""}
 		row = gb_listings.serial_state(serial)
 		item_id = str(row.get("gb_item_id") or "").strip()
@@ -1219,29 +1249,18 @@ def dispose_gb_order(gunbroker_order: str, cr_details=None, locations=None) -> d
 				gb_end_pending=0, gb_item_history=gb_listings._push_history(
 					row.get("gb_item_history"), item_id))
 		frappe.db.set_value("Serial No", serial, updates, update_modified=False)
-	# ships_direct is the decision just taken, written down for everything
-	# after this point (the invoice's ship-to, its remarks, the card) to read
-	# instead of re-deriving it from the Items.
-	frappe.db.set_value(ORDER_DOCTYPE, order.name,
-		{"order_status": "Transferred", "ships_direct": int(not dealer)},
-		update_modified=False)
-	order.order_status = "Transferred"
-	order.ships_direct = int(not dealer)
-	if destination:
-		order.atf_ffl_record = destination
 
+
+def raise_invoice(order) -> dict:
+	"""The order's Sales Invoice; {"status": "error"} when it cannot be raised now."""
 	from ffl_integrations.gunbroker import revenue
 
 	try:
-		result = revenue.create_sales_invoice_for_gb_order(order)
+		return revenue.create_sales_invoice_for_gb_order(order)
 	except Exception:  # noqa: BLE001 — a booked bound-book exit is never rolled back
 		safe_log_error(f"GunBroker order {order.name}: revenue invoice failed",
 			frappe.get_traceback())
-		result = {"sales_invoice": None, "status": "error"}
-	return {"ok": True, "dispositions": created, "disposed_count": len(created),
-		"retired": retired, "issued": issued,
-		"sales_invoice": result.get("sales_invoice"),
-		"invoice_status": result.get("status")}
+		return {"sales_invoice": None, "status": "error"}
 
 
 def _refuse_what_must_never_be_booked(order) -> None:
@@ -1255,9 +1274,8 @@ def _refuse_what_must_never_be_booked(order) -> None:
 	"""
 	if is_own_license(order.ffl_number or ""):
 		frappe.throw(_(
-			"{0} names this store as the receiving dealer. The buyer needs a Form 4473 at the counter, and "
-			"the POS cannot open one for a GunBroker order yet. Keep the gun aside and ask a manager.").format(
-			order.name), title=_("In-store pickup"))
+			"{0} names this store as the receiving dealer. Click Pickup: it opens the counter ticket for the "
+			"buyer's Form 4473.").format(order.name), title=_("In-store pickup"))
 
 
 def _with_blocked_lines_retried(order):
@@ -1267,7 +1285,8 @@ def _with_blocked_lines_retried(order):
 	return gb_orders.retry_blocked_lines(order.name)
 
 
-def _require_ready_to_dispose(order) -> None:
+def _require_ready_to_dispose(order, *, pickup: bool = False) -> None:
+	"""*pickup*: the receiving dealer is this store, so there is no licence to wait for."""
 	if (order.order_status or "") != "Pending Fulfillment":
 		frappe.throw(_("{0} is not pending fulfillment (status: {1}).").format(
 			order.name, order.order_status or "—"))
@@ -1287,7 +1306,7 @@ def _require_ready_to_dispose(order) -> None:
 	needs_ffl = any(
 		cint(line.is_ffl_required) and not is_antique_item(_unit_item_code(line, order))
 		for line in (order.lines or []))
-	if needs_ffl and not cint(order.ffl_received):
+	if needs_ffl and not pickup and not cint(order.ffl_received):
 		frappe.throw(_(
 			"{0} is still waiting for the receiving dealer's license. GunBroker marks the order 'FFL "
 			"Received' when it has it.").format(order.name), title=_("FFL not received"))
@@ -1416,6 +1435,18 @@ def _split_units(order) -> tuple[list, list, list]:
 	return regulated, antiques, others
 
 
+def _units_by_kind(order) -> tuple[list, list]:
+	"""The order's (regulated, antique) serial rows; anything else on it is refused."""
+	regulated, antiques, others = _split_units(order)
+	if others:
+		frappe.throw(_(
+			"{0} has guns that are neither a regulated firearm nor an antique: {1}. Handle them by hand "
+			"before you dispose the order.").format(order.name, ", ".join(
+			f"{(row.item_code or '?')} / {row.confirmed_serial}" for row in others)),
+			title=_("Not a firearm"))
+	return regulated, antiques
+
+
 def _stock_lines(order) -> list:
 	"""The order's item-level lines: a quantity of stock, no numbered unit.
 
@@ -1518,6 +1549,12 @@ def _issue_stock_units(order, lines, locations=None) -> list[dict]:
 				reason="ship", item_code=line.item_code, qty=qty, from_location=pick,
 				allow_short=True, voucher_type="Stock Entry", voucher_no=entry))
 	return issued
+
+
+def stock_already_issued(order) -> bool:
+	"""Whether the order's loose stock has left: _issue_stock_units names the order on its entries."""
+	return bool(frappe.db.exists("Stock Entry", {"docstatus": 1,
+		"remarks": ("like", f"GunBroker Order #{order.gb_order_id} Item #%")}))
 
 
 def _order_company(order) -> str:

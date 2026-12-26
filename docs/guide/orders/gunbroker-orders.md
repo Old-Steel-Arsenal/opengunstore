@@ -35,6 +35,20 @@ GunBroker cards have no **Edit** and no **Cancel Order**, because a GunBroker sa
 
 If the receiving dealer changes, a Stock Manager or System Manager corrects **FFL Number** on the record before Dispose. A shipment already in ShipStation is voided, so click **Ship** again. If its label is already bought, void the label in ShipStation first.
 
+## The buyer picks up at this store
+
+A local buyer can name your own license as the receiving dealer. The card then says "In-store pickup" and has **Pickup** instead of **Dispose** and **Ship**.
+
+1. Record the payment as usual. **Pickup** stays gray until you do.
+2. When the buyer comes in, click **Pickup**. A counter ticket opens with the gun on it at $0, because the buyer paid on GunBroker. Do not collect anything.
+3. Run the 4473 on that ticket and click **Complete Order**. See [Form 4473](../compliance/4473.md).
+
+Completing the ticket takes the gun out of stock and the bound book, posts the GunBroker invoice with that day's date, and marks the order shipped on GunBroker. Ammunition or parts on the same order leave stock with it. If the invoice did not post, the card stays with **Create Invoice**.
+
+If the background check is denied, delete the ticket. Nothing was booked. The gun stays held for the order until GunBroker cancels it.
+
+Nothing else can go on this ticket. Ring anything the buyer adds as a separate sale.
+
 ## Antiques and accessories
 
 An order made entirely of pre-1899 antiques, with no dealer license on it, skips the wait for a license. It ships to the buyer's own address, and Dispose takes the gun out of stock without writing the bound book or FastBound. Mix an antique with a regulated gun, or let the buyer give a license number, and the whole order ships to the receiving FFL.
@@ -90,5 +104,6 @@ A daily audit emails one message per kind of problem. The last two rows come fro
 | Verify the FFL first. | The dealer's license on file has lapsed. See [Verify an FFL](../compliance/ffl-verification.md). |
 | Clear the serial problem, then dispose. | Settle what the red line says, then click **Dispose**. The gun is looked up again. |
 | Awaiting payment | Bank the payment, then **Record Payment**. |
+| "names this store as the receiving dealer" | The buyer picks up here: click **Pickup**. |
 | Disposed, but the invoice did not post. | Click **Create Invoice** on the card. See [Troubleshooting](../help/troubleshooting.md). |
 | The order keeps appearing in the morning alert | Fill in **Refund Handled At** once the refund is settled. |

@@ -157,11 +157,12 @@
 				frappe.show_alert({ message: __('Prices cannot be changed on this register.'), indicator: 'orange' });
 				return;
 			}
-			if (pos.frm && pos.frm.doc && pos.frm.doc.ffl_counter_order) {
+			var handsOver = pos.frm && pos.frm.doc && (pos.frm.doc.ffl_counter_order || pos.frm.doc.gunbroker_order);
+			if (handsOver) {
 				// A counter pickup's 4473 ticket carries no money — the sale is on the
 				// order it hands over. Pricing it would charge the customer twice.
 				frappe.show_alert({ message: __('Take no payment. This is a pickup ticket for {0}.',
-					[pos.frm.doc.ffl_counter_order]), indicator: 'orange' });
+					[handsOver]), indicator: 'orange' });
 				return;
 			}
 			var currency = pos.frm && pos.frm.doc && pos.frm.doc.currency;

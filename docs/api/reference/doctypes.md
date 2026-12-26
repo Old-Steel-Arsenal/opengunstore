@@ -1570,6 +1570,7 @@ app: `ffl_integrations` · module: FFL Integrations · roles: Sales Manager, Sal
 | `atf_ffl_record` | Link | ATF FFL Record |  | ATF FFL Record |
 | `is_cr_transfer` | Check | C&R (Type 03) Transfer |  |  |
 | `ships_direct` | Check | Ships Direct to Buyer (antique) |  |  |
+| `picked_up_at` | Datetime | Picked Up At |  |  |
 | `ffl_received` | Check | FFL Received |  |  |
 | `ffl_received_at` | Datetime | FFL Received At |  |  |
 | `ffl_status` | Data | FFL Status |  |  |

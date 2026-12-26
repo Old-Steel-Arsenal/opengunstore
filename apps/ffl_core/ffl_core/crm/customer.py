@@ -314,7 +314,9 @@ def _recent_orders(customer: str) -> list[dict]:
 
 def _pos_sale_filter() -> dict:
 	"""A counter pickup's 4473 ticket is not a sale (the Sales Report's own rule)."""
-	return {"ffl_counter_order": ("is", "not set")} if frappe.db.has_column("POS Invoice", "ffl_counter_order") else {}
+	from ffl_core.api.counter_pickup import sales_only
+
+	return sales_only()
 
 
 def _lifetime_spend(customer: str) -> float:

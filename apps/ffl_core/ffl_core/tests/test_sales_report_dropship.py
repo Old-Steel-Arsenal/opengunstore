@@ -477,6 +477,18 @@ class TestShipToStoreOrders(_ReportOnRealOrders, to_store.CounterToStoreFixtures
 			{True: (400, False), False: (0, False)})
 		self.assertEqual(self._rows(invoice)[0]["cost"], 400)
 
+	def test_a_gun_credited_before_it_came_in_is_reversed_at_its_cost(self):
+		invoice = self._counter([self._line(to_store.GUN)], ffl=DEST_FFL)["sales_invoice"]
+		self._acknowledge(invoice, 1, 400)
+		note = self._credit(invoice)
+		self.assertEqual(self._rows(note.name)[0]["cost"], -400)
+		order = self._only_do(invoice)
+		order.lines[0].db_set({"invoiced_qty": 1, "serials": "TS-LATE-1", "line_status": "Shipped"})
+		order.db_set("status", "Complete")
+		self._receive(order)
+		sale, credit = (self._rows(n)[0] for n in (invoice, note.name))
+		self.assertEqual((sale["cost"], credit["cost"], bool(credit["missing_cost"])), (400, -400, False))
+
 	def _sold(self, qty):
 		invoice = self._counter([self._line(to_store.ACC, qty=qty, rate=100)], ship_to=SHIP_TO)["sales_invoice"]
 		self._acknowledge(invoice, qty, 60)

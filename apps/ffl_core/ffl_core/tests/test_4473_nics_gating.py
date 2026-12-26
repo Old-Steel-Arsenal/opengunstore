@@ -476,8 +476,8 @@ class WhatTheClientSends(_CounterBase):
 
 	def test_a_ticket_cannot_claim_to_be_merged_or_to_ship_to_an_ffl(self):
 		draft = self._draft("POS Invoice", "FFL-SENT-1")
-		for claim in ({"is_consolidated": 1}, {"ffl_destination_ffl": "1-99-888-01-2D-00001"},
-				{"gunbroker_order": "GB-1"}):
+		# A GunBroker order is a claim the ticket has to prove: ffl_integrations test_gunbroker_pickup.
+		for claim in ({"is_consolidated": 1}, {"ffl_destination_ffl": "1-99-888-01-2D-00001"}):
 			with self.subTest(claim):
 				self._refused({**draft, **claim})
 

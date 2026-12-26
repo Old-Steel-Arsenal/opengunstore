@@ -322,6 +322,24 @@ check('Ship on an undisposed GunBroker card pushes the order, not a null invoice
 	assert(call.args.gunbroker_order === gbRow.gunbroker_order, JSON.stringify(call.args));
 });
 
+check('a GunBroker buyer who picked this store gets Pickup, and never Dispose or Ship', () => {
+	const row = Object.assign({}, gbRow, { stage: 'ready_pickup', channel_stage: 'ready_to_dispose', paid: true,
+		store_pickup: true, pickup_block: '', has_ship_address: false, ship_to_preview: null });
+	const { cards } = render({ gb: [row] });
+	assert(/btn-pickup"/.test(cards[0]) && /In-store pickup/.test(cards[0]), 'no Pickup');
+	assert(!/btn-ship/.test(cards[0]) && !/btn-dispose/.test(cards[0]), 'Ship or Dispose on a pickup');
+	calls.length = 0;
+	app._pickup(row);
+	const call = calls[calls.length - 1];
+	assert(call.method === 'ffl_integrations.gunbroker.pickup.pickup_gb_order'
+		&& call.args.gunbroker_order === row.gunbroker_order, JSON.stringify(call));
+	const open = render({ gb: [Object.assign({}, row, { pickup_invoice: 'ACC-PSINV-1' })] }).cards[0];
+	assert(/btn-pickup-open/.test(open) && !/btn-pickup"/.test(open), 'the open ticket is not offered');
+	const unpaid = render({ gb: [Object.assign({}, row, { paid: false, channel_stage: 'awaiting_payment',
+		pickup_block: 'Record the payment first.' })] }).cards[0];
+	assert(/btn-pickup" disabled/.test(unpaid) && /Record the payment first/.test(unpaid), 'Pickup before payment');
+});
+
 check('a GunBroker card offers Ship once it has been disposed', () => {
 	// The store buys this label itself, so Ship is the next thing to do —
 	// and by now the dispose has raised the invoice to push.

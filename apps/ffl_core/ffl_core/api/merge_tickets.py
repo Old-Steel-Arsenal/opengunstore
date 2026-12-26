@@ -54,6 +54,7 @@ TOL = 0.005
 _FOREIGN_LINKS = (
 	("ffl_counter_order", _("a counter order pickup")),
 	("woo_online_order", _("a web order pickup")),
+	("gunbroker_order", _("a GunBroker order pickup")),
 	("ffl_preorder", _("a pre-order")),
 	("ffl_work_order", _("a gunsmith job")),
 )

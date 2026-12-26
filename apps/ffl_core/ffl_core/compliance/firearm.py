@@ -198,11 +198,13 @@ def gun_owner(item_code: str, serial: str) -> str | None:
 
 
 def _consignor(item_code: str, serial: str) -> str | None:
-	"""Who left this gun here to be sold. Not its gun_owner: a consigned gun is sold to anybody."""
+	"""Who left this gun here to be sold, by its receipt or the Consignment tick on its Serial No.
+	Not its gun_owner: a consigned gun is sold to anybody."""
 	acquisition = open_acquisition(item_code, serial)
 	source, kind = (frappe.db.get_value("FFL Acquisition", acquisition,
 		["source_customer", "transaction_type"]) if acquisition else None) or (None, None)
-	return source if is_consignment_acquisition_type(kind) else None
+	return source if is_consignment_acquisition_type(kind) \
+		or frappe.db.get_value("Serial No", serial, "is_consignment") else None
 
 
 def refuse_wrong_gun_on_transfer(doc, method: str | None = None) -> None:
@@ -325,7 +327,8 @@ def require_4473_and_nics_for_firearm_sale(doc, method: str | None = None) -> No
 	# no destination FFL to skip on — and a Sales Invoice has no 4473 fields of
 	# its own to satisfy the check below. Read the proof where that 4473 records
 	# it instead: a committed Retail Sale disposition per serial on this order.
-	if getattr(doc, "doctype", None) == "Sales Invoice" and _web_retail_4473_covers(doc):
+	if getattr(doc, "doctype", None) == "Sales Invoice" and (
+			_web_retail_4473_covers(doc) or _gunbroker_pickup_4473_covers(doc)):
 		return
 
 	# Counter pickup with a gun ordered to the store (api/counter_pickup): this
@@ -519,6 +522,14 @@ def _web_retail_4473_covers(doc) -> bool:
 	if not needed:
 		return False
 	return not (needed - covered_serials_for_web_order(order, needed))
+
+
+def _gunbroker_pickup_4473_covers(doc) -> bool:
+	"""The same proof for a GunBroker order picked up here: its gun left on the $0 ticket's 4473,
+	and that disposition names the order (ffl_integrations.gunbroker.pickup)."""
+	order = (getattr(doc, "gunbroker_order", None) or "").strip()
+	needed = set(regulated_firearm_serials(getattr(doc, "items", None))) if order else set()
+	return bool(needed) and not (needed - _covered_serials({"gunbroker_order": order}, needed))
 
 
 def _require_disposition_coverage(doc) -> None:

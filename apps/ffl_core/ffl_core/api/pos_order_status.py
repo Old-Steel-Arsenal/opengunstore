@@ -51,13 +51,15 @@ def draft_order_status(invoices: list[str] | str) -> dict:
 	# channel columns; paid_online then reads False.
 	has_web_link = frappe.db.has_column("POS Invoice", "woo_online_order")
 	has_counter_link = frappe.db.has_column("POS Invoice", "ffl_counter_order")
+	has_gb_link = frappe.db.has_column("POS Invoice", "gunbroker_order")
 	rows = frappe.get_list(
 		"POS Invoice",
 		filters={"name": ("in", names), "docstatus": 0, "is_return": 0},
 		fields=["name", "grand_total", "rounded_total", "paid_amount", "currency",
 			"form_4473_status", "nics_status", "card_status", "card_charged_amount",
 			"ffl_payment_held"] + (["woo_online_order"] if has_web_link else [])
-			+ (["ffl_counter_order"] if has_counter_link else []),
+			+ (["ffl_counter_order"] if has_counter_link else [])
+			+ (["gunbroker_order"] if has_gb_link else []),
 		limit=MAX_INVOICES,
 	)
 	if not rows:
@@ -73,6 +75,11 @@ def draft_order_status(invoices: list[str] | str) -> dict:
 			counter[si.name] = {"name": si.name,
 				"total": flt(si.rounded_total) or flt(si.grand_total),
 				"outstanding": flt(si.outstanding_amount)}
+	# A GunBroker pickup opens only once the order's payment is recorded: it reads Paid.
+	gb_links = {r.get("gunbroker_order") for r in rows if r.get("gunbroker_order")}
+	for order in frappe.get_all("GunBroker Order", filters={"name": ("in", list(gb_links))},
+			fields=["name", "order_total"]) if gb_links else []:
+		counter[order.name] = {"name": order.name, "total": flt(order.order_total), "outstanding": 0.0}
 	payments: dict[str, list[dict]] = {}
 	for p in frappe.get_all(
 			"Sales Invoice Payment",
@@ -95,7 +102,7 @@ def draft_order_status(invoices: list[str] | str) -> dict:
 			# as its payment row, so the counter must read it as paid — not as a
 			# typed, unconfirmed amount.
 			"paid_online": bool((r.get("woo_online_order") or "").strip()),
-			"counter_order": counter.get(r.get("ffl_counter_order")),
+			"counter_order": counter.get(r.get("ffl_counter_order") or r.get("gunbroker_order")),
 			"payments": payments.get(r.name, []),
 			"has_firearm": r.name in with_firearm,
 			"form_4473_status": r.form_4473_status or "N/A",

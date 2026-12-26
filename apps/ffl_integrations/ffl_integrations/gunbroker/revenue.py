@@ -395,8 +395,9 @@ def _build_invoice(order, company: str):
 
 def _goods_left_on(order):
 	"""The day the order left the shelf: its disposition, or the stock issue of an
-	antique or a stock-only order. Both carry the order's cost."""
-	left_on = frappe.db.get_value("FFL Disposition",
+	antique or a stock-only order. Both carry the order's cost. A gun picked up here left when
+	its ticket was submitted, which can be days after its 4473."""
+	left_on = order.get("picked_up_at") or frappe.db.get_value("FFL Disposition",
 		{"gunbroker_order": order.name, "docstatus": 1}, "disposition_date",
 		order_by="disposition_date asc") or frappe.db.get_value("Stock Entry",
 		{"docstatus": 1, "remarks": ("like", f"GunBroker Order #{order.gb_order_id} Item #%")},
@@ -440,8 +441,10 @@ def _apply_derived(si, order, company: str) -> None:
 	wrong.
 	"""
 	# The 4473 gate reads this to decide the transfer happens at the receiving
-	# dealer. Without it the invoice cannot be submitted at all.
-	si.ffl_destination_ffl = (order.atf_ffl_record or "").strip() or None
+	# dealer. Without it the invoice cannot be submitted at all — except for a gun picked up
+	# here, whose own 4473 the gate finds by the order.
+	picked_up = bool(order.get("picked_up_at"))
+	si.ffl_destination_ffl = None if picked_up else (order.atf_ffl_record or "").strip() or None
 	si.po_no = order.gb_order_id
 	si.gb_ship_to_state = order.ship_to_state or ""
 	if cint(order.ships_direct) and not (si.shipping_address_name or "").strip():
@@ -458,7 +461,9 @@ def _apply_derived(si, order, company: str) -> None:
 	# what a month-end reconciliation actually reads.
 	items = ", ".join(f"Item #{line.gb_item_id}" for line in (order.lines or [])
 		if (line.gb_item_id or "").strip())
-	if cint(order.ships_direct):
+	if picked_up:
+		ships_to = _("Picked up at the store.")
+	elif cint(order.ships_direct):
 		ships_to = _("Ships direct to the buyer (antique, no FFL).")
 	else:
 		ships_to = _("Ships to FFL: {0} {1}.").format(

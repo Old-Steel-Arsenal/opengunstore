@@ -36,7 +36,8 @@ const CAPABILITIES = {
 	},
 	gunbroker: {
 		ship: true, markShipped: false, recordPayment: false,
-		markPaymentReceived: true, edit: false, cancel: false, pickup: false,
+		// pickup: the buyer named this store as the receiving dealer.
+		markPaymentReceived: true, edit: false, cancel: false, pickup: true,
 		wcStatusBadge: false, gbStatusBadge: true, progressBadges: true,
 		// A model-level listing sells interchangeable guns: the card names a gun
 		// for each unit sold (assign_units) before Dispose may run.
@@ -56,6 +57,12 @@ const DISPOSE_ARG = {
 	counter: 'sales_invoice',
 	woo: 'woo_online_order',
 	gunbroker: 'gunbroker_order',
+};
+// Pickup opens the counter ticket for the 4473; the order goes as DISPOSE_ARG.
+const PICKUP_METHOD = {
+	counter: 'ffl_core.api.counter_pickup.open_pickup_invoice',
+	woo: 'ffl_woo_sync.woocommerce.pickup.pickup_web_order',
+	gunbroker: 'ffl_integrations.gunbroker.pickup.pickup_gb_order',
 };
 // Naming the gun for a unit (assignSerial kinds only); the order goes as DISPOSE_ARG.
 const ASSIGN_METHOD = {
@@ -542,7 +549,7 @@ class PendingDispositionsApp {
 			// GunBroker order whose invoice did not post waits for Create Invoice.
 			const needsGbInvoice = isGb && row.disposed && !row.sales_invoice_posted;
 			const canShip = can.ship && row.shipstation_enabled && !row.ship_pushed && !noAddress
-				&& !needsGbInvoice;
+				&& !needsGbInvoice && !(isGb && isPickup);
 			// GunBroker: nothing ships before Record Payment.
 			const shipDisabled = row.ffl_expired || blockShipUnpaid || awaitingGoods || awaitingPreorder
 				|| openUnits > 0 || serialErrors.length > 0
@@ -1475,17 +1482,11 @@ class PendingDispositionsApp {
 	// and a second click returns the same draft rather than a second one.
 	// An order with no firearm has no 4473 to run, so it just closes here.
 	_pickup(row) {
-		// Two sources, one button: a web pickup closes or opens its counter
-		// invoice in ffl_woo_sync; a counter pickup opens its 4473 ticket in
-		// ffl_core. Both answer {ok, pos_invoice?} the same way.
-		const counter = (KIND[row.source] || 'counter') === 'counter';
+		// Every source answers {ok, pos_invoice?} the same way.
+		const kind = KIND[row.source] || 'counter';
 		frappe.call({
-			method: counter
-				? 'ffl_core.api.counter_pickup.open_pickup_invoice'
-				: 'ffl_woo_sync.woocommerce.pickup.pickup_web_order',
-			args: counter
-				? { sales_invoice: row.sales_invoice }
-				: { woo_online_order: row.woo_online_order },
+			method: PICKUP_METHOD[kind],
+			args: { [DISPOSE_ARG[kind]]: row[DISPOSE_ARG[kind]] },
 			freeze: true,
 			freeze_message: __('Opening counter order…'),
 			callback: (r) => {
