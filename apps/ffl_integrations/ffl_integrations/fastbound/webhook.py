@@ -23,7 +23,7 @@ from typing import Any
 import frappe
 from frappe.utils import now_datetime
 
-from ffl_core.alerts import safe_log_error
+from ffl_core.alerts import event_for_log, safe_log_error
 from ffl_core.compliance.disposition_lock import book_disposition_once
 from ffl_core.serials import is_placeholder, resolve_serial, same_serial
 from ffl_core.utils import split_serials
@@ -40,6 +40,11 @@ SETTINGS_DOCTYPE = "FastBound Settings"
 
 # Webhook-safe error logging: never blocks the webhook ack.
 _log_error = safe_log_error
+
+
+# What an Error Log row keeps of an event (`event_for_log`): enough to find it in FastBound and here.
+_LOGGED_FIELDS = frozenset({"id", "eventName", "event", "dispositionId", "disposition_id", "status", "statusText",
+	"response", "responseText", "is4473", "serial", "itemNumber"})
 
 
 class WebhookAuthError(Exception):
@@ -697,7 +702,7 @@ def _handle_form4473_completed(data: dict) -> None:
 	if not disposition_id:
 		_log_error(
 			title="FastBound form4473.completed without disposition.id",
-			message=json.dumps(data)[:5000],
+			message=event_for_log(data, _LOGGED_FIELDS),
 		)
 		return
 	pdf_url = _pdf_url_from_event(data)
@@ -734,13 +739,13 @@ def _handle_form4473_completed(data: dict) -> None:
 	if not serials:
 		_log_error(
 			title=f"FastBound form4473.completed: disposition {disposition_id} has no item serials",
-			message=json.dumps(data)[:5000],
+			message=event_for_log(data, _LOGGED_FIELDS),
 		)
 		return
 	if not matches:
 		_log_error(
 			title=f"FastBound form4473.completed: no Draft POS Invoice matches serials {serials}",
-			message=json.dumps(data)[:5000],
+			message=event_for_log(data, _LOGGED_FIELDS),
 		)
 		return
 
@@ -831,7 +836,7 @@ def _handle_disposition_committed(data: dict) -> None:
 	if not disposition_id:
 		_log_error(
 			title="FastBound disposition.committed without dispositionId",
-			message=json.dumps(data)[:5000],
+			message=event_for_log(data, _LOGGED_FIELDS),
 		)
 		return
 
@@ -1187,7 +1192,7 @@ def fastbound_event() -> dict:
 		body = json.loads(raw_body or b"{}")
 	except ValueError:
 		_log_error(title="FastBound webhook: non-JSON body",
-			message=(raw_body[:5000] if raw_body else "").decode("utf-8", errors="replace"))
+			message=f"{len(raw_body)} bytes that do not parse as JSON; the signature was valid.")
 		return {"ok": False, "error": "non-JSON body"}
 
 	event_name = (body or {}).get("eventName") or (body or {}).get("event") or ""
@@ -1197,7 +1202,7 @@ def fastbound_event() -> dict:
 		# Subscribed events we don't act on — just log + ack.
 		_log_error(
 			title=f"FastBound webhook: unhandled event {event_name}",
-			message=json.dumps(body)[:5000],
+			message=event_for_log(body, _LOGGED_FIELDS),
 		)
 		return {"ok": True, "handled": False}
 
@@ -1209,7 +1214,7 @@ def fastbound_event() -> dict:
 		frappe.db.rollback()
 		_log_error(
 			title=f"FastBound webhook handler failed for {event_name}",
-			message=f"{exc}\n\n{_tb.format_exc()}\n\nBody: {json.dumps(body)[:5000]}",
+			message=f"{exc}\n\n{_tb.format_exc()}\n\nEvent: {event_for_log(body, _LOGGED_FIELDS)}",
 		)
 		return {"ok": False, "error": "internal", "event": event_name}
 
