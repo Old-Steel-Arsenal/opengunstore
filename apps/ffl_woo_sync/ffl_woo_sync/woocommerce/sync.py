@@ -225,6 +225,13 @@ def is_sold_state(status: object, sold_archived: object = 0) -> bool:
     return bool(int(sold_archived or 0)) and (status or "") != ACTIVE_STATUS
 
 
+def sells_as_one_product(item, site: str = RETAIL_SITE) -> bool:
+    """True when a Uniform Pricing gun model has its own product on the store: a gun's own
+    page for sale beside it would sell that gun twice. *item*: a fetched Item row."""
+    return bool(_is_firearm_row(item) and item.get("uniform_sell_price")
+        and item.get(_f(site, "product_id")) and item.get(_f(site, "listed")))
+
+
 def is_relisted_state(status: object, sold_archived: object = 0) -> bool:
     """True when a previously-archived gun is back on the shelf, so the sale
     must be wiped from the listing (sentinel + ``_osa_sold_*`` meta)."""
@@ -1255,6 +1262,11 @@ def push_item(
         safe_commit()
         frappe.db.set_value("Item", item_code, _f(site, "sync_error"), str(exc))
         raise
+    # A model that now sells as one product: its guns' own pages come down.
+    if (_is_firearm_row(meta) and meta.get("uniform_sell_price") and not meta.get(_f(site, "listed"))
+            and mapping.listed_guns(item_code)):
+        frappe.enqueue("ffl_woo_sync.woocommerce.tasks.push_guns_task", queue="long",
+                       enqueue_after_commit=True, item_code=item_code)
     # Outside the try: the parent landed and its write-back stands; a variation
     # that fails is that variant's error (its own sync_error), not the template's.
     if kind == mapping.TEMPLATE and not lean:
@@ -1441,7 +1453,8 @@ def push_serial(
     # the client is built so a refusal costs no HTTP and no config read.
     _pid_field = _f(site, "product_id")
     _sn = frappe.db.get_value(
-        "Serial No", serial_no, [_pid_field, "item_code", "consigned_out", "warehouse"],
+        "Serial No", serial_no,
+        [_pid_field, "item_code", "consigned_out", "warehouse", _f(site, "delisted")],
         as_dict=True,
     ) or {}
     # Out on consignment — see CONSIGNED_OUT. Down-only: a machine update of an
@@ -1452,7 +1465,8 @@ def push_serial(
         return {"skipped": CONSIGNED_OUT, "serial_no": serial_no, "site": site}
     _item = (frappe.db.get_value(
         "Item", _sn.get("item_code"),
-        ["is_firearm", "item_group", "uniform_sell_price", "disabled"], as_dict=True,
+        ["is_firearm", "item_group", "uniform_sell_price", "disabled", _pid_field, _f(site, "listed")],
+        as_dict=True,
     ) if _sn.get("item_code") else None) or {}
     if not _sn.get(_pid_field) and _is_firearm_row(_item) and _item.get("uniform_sell_price"):
         return {"skipped": UNIFORM_ITEM, "serial_no": serial_no, "site": site}
@@ -1500,6 +1514,12 @@ def push_serial(
         if _item.get("disabled") and not lean and not is_sold_state(
                 state.get("status"), state.get(_f(site, "sold_archived"))):
             return {"skipped": DISABLED_ITEM, "serial_no": serial_no, "site": site}
+        # Marked as a machine take-down, so Uniform Pricing off brings the page back.
+        if sells_as_one_product(_item, site) and int(payload.get("stock_quantity") or 0) > 0:
+            delist_serial(serial_no, client=wc, _retries=_retries, site=site)
+            if not _sn.get(_f(site, "delisted")):
+                frappe.db.set_value("Serial No", serial_no, _f(site, "channel_delisted"), 1)
+            return {"skipped": UNIFORM_ITEM, "serial_no": serial_no, "site": site}
         if lean:
             payload = _pos_owned_payload(payload, serial=True)
         else:

@@ -182,19 +182,23 @@ def on_item_update(doc, method=None) -> None:
 		return
 
 	# A model whose guns are listed one by one: their pages go to stock 0 with it, and back.
-	if (doc.has_value_changed("disabled") and is_per_serial_priced(doc)
-			and listed_guns(doc.name)):
+	# Pages taken down while it sold as one product return when Uniform Pricing goes off.
+	per_gun = is_per_serial_priced(doc) and not doc.get("has_variants")
+	split = per_gun and doc.has_value_changed("uniform_sell_price")
+	if per_gun and (split or doc.has_value_changed("disabled")) and listed_guns(doc.name):
 		frappe.enqueue(
 			"ffl_woo_sync.woocommerce.tasks.push_guns_task",
 			queue="long",
 			enqueue_after_commit=True,
 			item_code=doc.name,
+			relist=bool(split and not doc.get("disabled")),
 		)
 
-	# An Item switched off (or a variant: an unticked row of an item that comes in options):
-	# its product comes off sale, and no edit made while it is off puts it back. A machine
-	# take-down, not a human delist: switching it on again is a save whose push publishes it.
-	if (doc.woo_product_id or "") and doc.get("disabled"):
+	# An Item switched off (or a variant: an unticked row of an item that comes in options),
+	# or a model now sold gun by gun: its product comes off sale, and no edit made meanwhile
+	# puts it back. A machine take-down, not a human delist: switching it on again, or
+	# Uniform Pricing back on, is a save whose push publishes it.
+	if (doc.woo_product_id or "") and (doc.get("disabled") or per_gun):
 		if doc.get("woo_listed"):
 			frappe.enqueue(
 				"ffl_woo_sync.woocommerce.tasks.delist_item_task",
@@ -202,14 +206,15 @@ def on_item_update(doc, method=None) -> None:
 				enqueue_after_commit=True,
 				item_code=doc.name,
 			)
-		return
+		if not per_gun:
+			return
 
 	gallery_chg = _gallery_changed(doc)
 	watched = _ITEM_WOO_FIELDS + _extension_push_fields("Item")
 	map_chg = (doc.get_doc_before_save() is not None
 		and any(doc.has_value_changed(f) for f in _ITEM_MAP_FIELDS))
 
-	if (doc.woo_product_id or "") and (
+	if (doc.woo_product_id or "") and not per_gun and (
 		any(doc.has_value_changed(f) for f in watched) or gallery_chg or map_chg
 	):
 		frappe.enqueue(

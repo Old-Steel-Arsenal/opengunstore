@@ -709,7 +709,8 @@ class TestExtensionPushFields(FrappeTestCase):
 
 
 # ---------------------------------------------------------------------------
-# An Item switched off: real saves, the queued jobs run against an in-memory store
+# An Item switched off, and a model moved to or from Uniform Pricing: real saves,
+# the queued jobs run against an in-memory store
 # ---------------------------------------------------------------------------
 
 class TestADisabledItemIsOffTheStore(StoreCase):
@@ -772,3 +773,68 @@ class TestADisabledItemIsOffTheStore(StoreCase):
 		frappe.db.set_value("Item", model, "disabled", 1)
 		tasks._run_reconcile()
 		self.assertEqual(self.shown(pid), ("publish", 0))
+
+
+class TestAModelSellsOneWay(StoreCase):
+	"""As one product (Uniform Pricing) or gun by gun, never both at once."""
+
+	def _uniform_model(self):
+		model = self.make_item("MODEL", "Rifle", uniform_sell_price=1)
+		guns = [self.make_gun(model, f"G{i}") for i in range(2)]
+		return model, guns, self.list_item(model, stock_quantity=2)
+
+	def test_uniform_pricing_off_takes_the_models_product_down(self):
+		model, guns, pid = self._uniform_model()
+		self.save(model, uniform_sell_price=0)
+		self.assertEqual(self.shown(pid), ("draft", 0))
+		self.assertFalse(frappe.db.get_value("Item", model, "woo_sync_error"))
+		# The next edit leaves it down, and Send lists the guns one by one.
+		self.save(model, item_name="Model, renamed")
+		self.assertEqual(sorted(push_item_now(model)["pushed"]), sorted(guns))
+		self.assertEqual(self.shown(pid), ("draft", 0))
+		self.assertEqual(sum(p["stock_quantity"] for p in self.store.products.values()), 2)
+
+		# Back to Uniform Pricing: one product again, no guns beside it.
+		self.save(model, uniform_sell_price=1)
+		self.assertEqual(self.shown(pid), ("publish", 2))
+		self.assertEqual(sum(p["stock_quantity"] for p in self.store.products.values()), 2)
+
+	def test_the_reconcile_takes_down_a_product_left_behind(self):
+		model, _guns, pid = self._uniform_model()
+		frappe.db.set_value("Item", model, "uniform_sell_price", 0)
+		tasks._run_reconcile()
+		self.assertEqual((self.shown(pid), frappe.db.get_value("Item", model, "woo_listed")), (("draft", 0), 0))
+
+	def test_the_reconcile_takes_down_a_guns_page_beside_its_model(self):
+		_model, (gun, _other), pid = self._uniform_model()
+		page = self.list_gun(gun, regular_price="100.00")
+		tasks._run_reconcile()
+		self.assertEqual((self.shown(pid), self.shown(page)), (("publish", 2), ("draft", 0)))
+
+	def test_the_guns_pages_give_way_to_the_models_product_and_return(self):
+		model = self.make_item("MODEL", "Rifle")
+		free, ordered, hidden = (self.make_gun(model, name) for name in ("FREE", "WEB", "HIDDEN"))
+		pages = [self.list_gun(free), self.list_gun(ordered, stock_quantity=0),
+			self.list_gun(hidden, status="draft", stock_quantity=0)]
+		frappe.db.set_value("Serial No", ordered, "woo_reserved", 1)
+		frappe.db.set_value("Serial No", hidden, "woo_delisted", 1)
+
+		# The model has no product yet: its guns stay for sale until one is sent.
+		self.save(model, uniform_sell_price=1)
+		self.assertEqual(self.shown(pages[0]), ("publish", 1))
+		pid = int(push_item_now(model)["woo_product_id"])
+		self.run_jobs()
+		self.assertEqual(self.shown(pid), ("publish", 2))
+		self.assertEqual([self.shown(p) for p in pages], [("draft", 0), ("publish", 0), ("draft", 0)])
+
+		# Neither a hold that ends, nor the gun's own button, puts a page beside the model.
+		tasks.sync_serial_listing_task(free)
+		self.assertEqual(push_serial_now(free)["skipped"], "uniform_item")
+		frappe.db.set_value("Serial No", ordered, "woo_reserved", 0)
+		tasks.push_serial_task(ordered, relist=True)
+		self.assertEqual([self.shown(p) for p in pages], [("draft", 0)] * 3)
+
+		self.save(model, uniform_sell_price=0)
+		self.assertEqual(self.shown(pid), ("draft", 0))
+		self.assertEqual([self.shown(p) for p in pages], [("publish", 1), ("publish", 1), ("draft", 0)])
+		self.assertEqual(frappe.db.get_value("Serial No", free, ["woo_delisted", "woo_channel_delisted"]), (0, 0))

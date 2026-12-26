@@ -48,7 +48,7 @@ from frappe.utils import add_to_date, get_datetime, now_datetime, time_diff_in_s
 from rq.timeouts import JobTimeoutException
 
 from ffl_core.crm.interface import DEAL_HOLD_KIND as DEAL_HOLD
-from ffl_core.firearm import _is_firearm_row
+from ffl_core.firearm import _is_firearm_row, is_per_serial_priced
 from ffl_core.reservations import (
     CHANNEL_WOO,
     channel_reservation,
@@ -235,13 +235,18 @@ def map_meta_changed(item_codes) -> None:
                        item_codes=codes[start:start + chunk])
 
 
-def push_guns_task(item_code: str) -> None:
-    """Re-push the page of every listed gun of a model that was switched off or on: their
-    stock follows the model's. Sold guns' archive pages are left alone."""
+def push_guns_task(item_code: str, relist: bool = False) -> None:
+    """Re-push the page of every listed gun of a model that was switched off or on, or moved
+    to or from Uniform Pricing: ``sync.push_serial`` decides what each page becomes. Sold
+    guns' archive pages are left alone. ``relist`` brings back the pages a machine took
+    down, never one a person hid or a gun another channel holds."""
     from ffl_woo_sync.woocommerce import mapping
+    from ffl_woo_sync.woocommerce.sync import _f
 
     for serial_no in mapping.listed_guns(item_code):
-        push_serial_task(serial_no)
+        push_serial_task(serial_no, relist=bool(relist
+            and frappe.db.get_value("Serial No", serial_no, _f("retail", "channel_delisted"))
+            and not other_channel_reservation(serial_no, own=CHANNEL_WOO)))
 
 
 def push_map_task(item_codes: list) -> None:
@@ -1263,8 +1268,20 @@ def _run_reconcile(site: str = "retail") -> None:
                    "sale_price", "sale_from", "sale_to", *mapping.MAP_ITEM_FIELDS]
 
     # Per-serial firearms have no item-level WC product — handled in pass 2.
-    items = [item for item in frappe.get_all("Item", filters=item_filters, fields=item_fields)
-             if not (_is_firearm_row(item) and not item.uniform_sell_price)]
+    rows = frappe.get_all("Item", filters=item_filters, fields=item_fields)
+    items = [item for item in rows if not is_per_serial_priced(item)]
+    # One still listed here sold as one product before Uniform Pricing was turned off:
+    # nothing updates that product any more, so it comes down.
+    for item in rows:
+        if not is_per_serial_priced(item) or item.has_variants:
+            continue
+        try:
+            sync.delist_item(item.name, client=client, site=site)
+            pushed += 1
+        except JobTimeoutException:
+            raise
+        except Exception as exc:
+            errors.append(f"{item.name}: {str(exc)[:200]}")
     # A variant's product id is a VARIATION id, read under its parent (Pass 1b).
     variant_rows = [item for item in items if item.get("variant_of")]
     items = [item for item in items if not item.get("variant_of")]
@@ -1440,6 +1457,7 @@ def _run_reconcile(site: str = "retail") -> None:
                 "Item",
                 filters={"name": ["in", codes]},
                 fields=["name", "disabled", "uniform_sell_price", "sale_price", "sale_from", "sale_to",
+                        "is_firearm", "item_group", _f(site, "product_id"), _f(site, "listed"),
                         *mapping.MAP_ITEM_FIELDS],
             )
         }
@@ -1506,10 +1524,11 @@ def _run_reconcile(site: str = "retail") -> None:
             # push publishes stock 0 for those (mapping `counter_held`), so a push that
             # failed must read as drift here, or nothing ever repairs it.
             #
-            # A gun of a disabled Item is not for sale either (mapping `is_active`).
+            # A gun of a disabled Item is not for sale either (mapping `is_active`), nor is
+            # one its model's own product sells (push_serial takes that page down).
             parent = sale_parents.get(sn.item_code) or frappe._dict()
-            pos_stock = 0 if (parent.get("disabled") or channel_reservation(sn.name, row=sn)
-                              or _counter_held(sn)) else 1
+            pos_stock = 0 if (parent.get("disabled") or sync.sells_as_one_product(parent, site)
+                              or channel_reservation(sn.name, row=sn) or _counter_held(sn)) else 1
             drifted = wc_stock != pos_stock
             # Sale trio — resolved through the same two-level rule the payload
             # builder uses.
