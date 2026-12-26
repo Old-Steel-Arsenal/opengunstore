@@ -155,6 +155,7 @@ class TestCounterOrderReads(BuildOrderMixin, FrappeTestCase):
 			for d in si_pending_firearm_serials(frappe.get_doc("Sales Invoice", si.name))}
 		self.assertEqual(expected, {f"{self.tag}{n}": orders[key].name
 			for n, key in ((1, "open"), (4, "half"), (6, "bundle_open"))})
+		del expected[f"{self.tag}6"]   # its invoice took the gun out of stock: to dispose, not on our shelf to hold
 		held = {s: h["ref"] for s, h in counter_holds("BO-GUN").items()
 			if h["kind"] == "sales_invoice" and s.startswith(self.tag)}
 		self.assertEqual(held, expected)

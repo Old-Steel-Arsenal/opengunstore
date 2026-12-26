@@ -159,6 +159,40 @@ class CounterSale(_Handover):
 		_gun_in(self.gun, serial)
 		self.assertEqual(self._sell(serial).docstatus, 1)
 
+	def test_a_gun_returned_on_a_credit_note_sells_and_is_not_shipped_again(self):
+		"""Shipped at once, sent back by the dealer: the credit note puts it in stock, then its disposition is cancelled."""
+		from erpnext.accounts.doctype.sales_invoice.sales_invoice import make_sales_return
+
+		from ffl_core.api import manual_order
+
+		serial = self._gun()
+		order = self._counter_order(serial, dispose_now=1)
+		disposition = frappe.get_doc("FFL Disposition", {"sales_invoice": order, "docstatus": 1})
+		back = make_sales_return(order)
+		back.flags.ignore_permissions = True
+		back.insert()
+		back.submit()
+		disposition.flags.ignore_permissions = True
+		disposition.cancel()
+		self.assertEqual(frappe.db.get_value("Serial No", serial, "status"), "Active")
+
+		self.assertNotIn(order, [r["sales_invoice"] for r in manual_order.list_pending_dispositions()])
+		self.assertEqual(manual_order.dispose_order(order)["dispositions"], [], "nobody is shipping it")
+		self.assertEqual(self._sell(serial).docstatus, 1)
+
+	def test_a_ship_now_order_whose_disposition_was_cancelled_is_still_to_dispose(self):
+		"""No credit note: the gun is gone and the book still owes its exit."""
+		from ffl_core.api import manual_order
+
+		serial = self._gun()
+		order = self._counter_order(serial, dispose_now=1)
+		disposition = frappe.get_doc("FFL Disposition", {"sales_invoice": order, "docstatus": 1})
+		disposition.flags.ignore_permissions = True
+		disposition.cancel()
+		row = next(r for r in manual_order.list_pending_dispositions() if r["sales_invoice"] == order)
+		self.assertTrue(row["needs_disposition"])
+		self.assertEqual(manual_order.dispose_order(order)["disposed_count"], 1)
+
 	def test_what_the_counter_order_gate_lets_pass(self):
 		"""The order itself, its own pickup ticket, a return, a merged invoice and a channel's invoice."""
 		serial = self._gun()

@@ -49,9 +49,20 @@ def si_firearm_serial_state(si) -> tuple[list[dict], set[str], list[tuple]]:
 				filters={"linked_pos_invoice": ("in", tickets), "docstatus": 1,
 					"disposition_type": "Retail Sale"},
 				pluck="serial"))
+	back = _back_on_credit_notes(si.name) if getattr(si, "update_stock", 0) else set()
 	pending = [{"item_code": ic, "serial": s}
-		for (ic, s) in firearm_serials if s not in disposed]
+		for (ic, s) in firearm_serials if s not in disposed and s not in back]
 	return pending, disposed, row_serials
+
+
+def _back_on_credit_notes(sales_invoice: str) -> set[str]:
+	"""The guns an invoice that shipped its own stock got back on its credit notes (Update Stock):
+	nothing of them is left to ship, whatever became of their disposition."""
+	notes = frappe.get_all("Sales Invoice", pluck="name",
+		filters={"return_against": sales_invoice, "is_return": 1, "docstatus": 1, "update_stock": 1})
+	rows = frappe.get_all("Sales Invoice Item", filters={"parent": ("in", notes)},
+		fields=["serial_no", "serial_and_batch_bundle"]) if notes else []
+	return {serial for serials in serials_for_lines(rows) for serial in serials}
 
 
 def si_pending_firearm_serials(si) -> list[dict]:
@@ -136,8 +147,9 @@ def _left_stock(serials: set[str]) -> dict:
 
 def counter_order_serials(item_code: str) -> dict[str, str]:
 	"""{serial: the open counter order (Sales Invoice) it is sold on} for the guns of one Item:
-	si_pending_firearm_serials of every order carrying it, in a fixed number of queries however
-	many of those orders are long finished. An antique has no disposition to finish it: its order
+	si_pending_firearm_serials of every order carrying it that ships later, in a fixed number of
+	queries however many of those orders are long finished. An order that shipped its own stock
+	(Update Stock) holds nothing on our shelf. An antique has no disposition to finish it: its order
 	holds it until it leaves stock (:func:`_left_stock`)."""
 	# Scope to Sales Invoices that actually carry this gun. The item_code filter on the line
 	# table mirrors api/item_admin.py's scoped lookup.
@@ -172,11 +184,10 @@ def counter_order_serials(item_code: str) -> dict[str, str]:
 		arms.append(["Sales Invoice", "ffl_pickup_in_store", "=", 1])
 	# One query, the arms OR-ed; the database de-duplicates an invoice that
 	# is both an FFL shipment and a pickup (it cannot be, but cheaply).
-	base = {"name": ("in", list(si_item_parents)), **pending_si_base_filter()}
+	base = {"name": ("in", list(si_item_parents)), "update_stock": 0, **pending_si_base_filter()}
 	antique = is_antique_item(item_code)
 	if antique:
 		# Any deferred counter order (manual_order._is_counter_order), shipped to a door or collected.
-		base["update_stock"] = 0
 		fields += ["creation", "ffl_destination_ffl"]
 		arms.append(["Sales Invoice", "pos_profile", "is", "set"])
 	orders = frappe.get_all("Sales Invoice", fields=fields, or_filters=arms, order_by="creation asc", filters=base)

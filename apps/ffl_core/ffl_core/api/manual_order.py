@@ -1824,7 +1824,8 @@ def dispose_order(sales_invoice: str, override_agreement: int = 0, reason: str |
 		frappe.throw(_("Could not resolve the destination FFL for {0}.").format(sales_invoice))
 	destination, disposition_type = target
 	# Only while a gun is still to go (a re-run on a disposed order stays a no-op).
-	unsigned = agreements.missing_requirements(si) if si_pending_firearm_serials(si) else []
+	pending = {p["serial"] for p in si_pending_firearm_serials(si)}
+	unsigned = agreements.missing_requirements(si) if pending else []
 	if unsigned and not cint(override_agreement):
 		frappe.throw(_(
 			"{0} has not signed {1}. Send the link again from the order's Agreements, or "
@@ -1833,7 +1834,7 @@ def dispose_order(sales_invoice: str, override_agreement: int = 0, reason: str |
 			agreements.AgreementRequired, title=_("Agreement not signed"))
 	names = dealer_transfer._register_dispositions(
 		si, destination=destination, disposition_type=disposition_type,
-		link_field="sales_invoice")
+		link_field="sales_invoice", serials=pending)
 	if unsigned and names:
 		reason = (str(reason or "")).strip()
 		si.add_comment("Comment", _("Disposed by {0} without the signed agreement: {1}. Reason: {2}").format(
