@@ -23,7 +23,7 @@ from typing import Any
 import frappe
 from frappe.utils import now_datetime
 
-from ffl_core.alerts import safe_log_error
+from ffl_core.alerts import event_for_log, safe_log_error
 from ffl_core.compliance.disposition_lock import book_disposition_once
 from ffl_core.serials import is_placeholder, resolve_serial, same_serial
 from ffl_core.utils import split_serials
@@ -42,34 +42,9 @@ SETTINGS_DOCTYPE = "FastBound Settings"
 _log_error = safe_log_error
 
 
-# The values an Error Log row keeps of an event (`_event_for_log`): what finds it in FastBound and here.
+# What an Error Log row keeps of an event (`event_for_log`): enough to find it in FastBound and here.
 _LOGGED_FIELDS = frozenset({"id", "eventName", "event", "dispositionId", "disposition_id", "status", "statusText",
 	"response", "responseText", "is4473", "serial", "itemNumber"})
-
-
-def _event_for_log(payload) -> str:
-	"""An event as an Error Log row shows it: ids, statuses and serials, and the names of its other fields.
-
-	An event names people, with address, phone and e-mail, and links the signed 4473. None of those values
-	belong in the Error Log; the record itself is in FastBound, under the ids kept here."""
-	def pick(node):
-		if isinstance(node, list):
-			return [pick(v) for v in node[:20]]
-		if not isinstance(node, dict):
-			return "(value)"
-		out, other = {}, []
-		for key, value in node.items():
-			if value and isinstance(value, (dict, list)):
-				out[key] = pick(value)
-			elif key in _LOGGED_FIELDS:
-				out[key] = str(value)[:100]
-			else:
-				other.append(key)
-		if other:
-			out["other_fields"] = sorted(map(str, other))
-		return out
-
-	return json.dumps(pick(payload), indent=1)[:5000]
 
 
 class WebhookAuthError(Exception):
@@ -727,7 +702,7 @@ def _handle_form4473_completed(data: dict) -> None:
 	if not disposition_id:
 		_log_error(
 			title="FastBound form4473.completed without disposition.id",
-			message=_event_for_log(data),
+			message=event_for_log(data, _LOGGED_FIELDS),
 		)
 		return
 	pdf_url = _pdf_url_from_event(data)
@@ -764,13 +739,13 @@ def _handle_form4473_completed(data: dict) -> None:
 	if not serials:
 		_log_error(
 			title=f"FastBound form4473.completed: disposition {disposition_id} has no item serials",
-			message=_event_for_log(data),
+			message=event_for_log(data, _LOGGED_FIELDS),
 		)
 		return
 	if not matches:
 		_log_error(
 			title=f"FastBound form4473.completed: no Draft POS Invoice matches serials {serials}",
-			message=_event_for_log(data),
+			message=event_for_log(data, _LOGGED_FIELDS),
 		)
 		return
 
@@ -861,7 +836,7 @@ def _handle_disposition_committed(data: dict) -> None:
 	if not disposition_id:
 		_log_error(
 			title="FastBound disposition.committed without dispositionId",
-			message=_event_for_log(data),
+			message=event_for_log(data, _LOGGED_FIELDS),
 		)
 		return
 
@@ -1227,7 +1202,7 @@ def fastbound_event() -> dict:
 		# Subscribed events we don't act on — just log + ack.
 		_log_error(
 			title=f"FastBound webhook: unhandled event {event_name}",
-			message=_event_for_log(body),
+			message=event_for_log(body, _LOGGED_FIELDS),
 		)
 		return {"ok": True, "handled": False}
 
@@ -1239,7 +1214,7 @@ def fastbound_event() -> dict:
 		frappe.db.rollback()
 		_log_error(
 			title=f"FastBound webhook handler failed for {event_name}",
-			message=f"{exc}\n\n{_tb.format_exc()}\n\nEvent: {_event_for_log(body)}",
+			message=f"{exc}\n\n{_tb.format_exc()}\n\nEvent: {event_for_log(body, _LOGGED_FIELDS)}",
 		)
 		return {"ok": False, "error": "internal", "event": event_name}
 

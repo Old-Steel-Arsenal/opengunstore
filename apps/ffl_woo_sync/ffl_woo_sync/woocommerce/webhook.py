@@ -33,7 +33,7 @@ from typing import Any
 import frappe
 from frappe.utils import flt
 
-from ffl_core.alerts import safe_log_error
+from ffl_core.alerts import event_for_log, safe_log_error
 from ffl_core.compliance.ffl_number import FFL_NUMBER_RE, is_cr_license
 from ffl_core.crm.interface import (
 	CANCELLED,
@@ -120,6 +120,10 @@ def woo_site(site: str):
 
 # Webhook-safe error logging: never blocks the webhook ack.
 _log_error = safe_log_error
+
+# What an Error Log row keeps of a delivery (`event_for_log`): enough to find it in WooCommerce and here.
+_LOGGED_FIELDS = frozenset({"id", "webhook_id", "number", "parent_id", "status", "topic", "date_created",
+	"date_modified", "product_id", "variation_id", "sku", "quantity", "key"})
 
 
 # ---------------------------------------------------------------------------
@@ -1791,7 +1795,7 @@ def _handle_order_created(body: dict) -> None:
 	if not woo_order_id:
 		_log_error(
 			title="Woo webhook: order.created missing id",
-			message=json.dumps(body)[:3000],
+			message=event_for_log(body, _LOGGED_FIELDS),
 		)
 		return
 
@@ -2924,7 +2928,7 @@ def _handle_order_cancelled(body: dict) -> None:
 	if not woo_order_id:
 		_log_error(
 			title="Woo webhook: order cancel/delete missing id",
-			message=json.dumps(body)[:3000],
+			message=event_for_log(body, _LOGGED_FIELDS),
 		)
 		return
 
@@ -3205,7 +3209,7 @@ def woo_event() -> dict:
 	except ValueError:
 		_log_error(
 			title="Woo webhook: non-JSON body",
-			message=(raw_body[:5000] if raw_body else b"").decode("utf-8", errors="replace"),
+			message=f"{len(raw_body)} bytes that do not parse as JSON; the signature was valid.",
 		)
 		return {"ok": False, "error": "non-JSON body"}
 
@@ -3220,7 +3224,7 @@ def woo_event() -> dict:
 	if handler is None:
 		_log_error(
 			title=f"Woo webhook: unhandled topic {topic!r}",
-			message=json.dumps(body)[:3000],
+			message=event_for_log(body, _LOGGED_FIELDS),
 		)
 		return {"ok": True, "handled": False, "topic": topic}
 
@@ -3234,7 +3238,7 @@ def woo_event() -> dict:
 		frappe.db.rollback()
 		_log_error(
 			title=f"Woo webhook handler failed for topic {topic!r}",
-			message=f"{exc}\n\n{_tb.format_exc()}\n\nBody: {json.dumps(body)[:3000]}",
+			message=f"{exc}\n\n{_tb.format_exc()}\n\nEvent: {event_for_log(body, _LOGGED_FIELDS)}",
 		)
 		return {"ok": False, "error": "internal", "topic": topic}
 

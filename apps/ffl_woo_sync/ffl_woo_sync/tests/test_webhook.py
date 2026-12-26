@@ -1186,6 +1186,39 @@ class TestWooEventEdgeCases(FrappeTestCase):
 		self.assertFalse(result.get("handled"))
 		self.assertEqual(result.get("topic"), "product.updated")
 
+	def test_a_logged_delivery_keeps_its_ids_and_no_personal_value(self):
+		from ffl_woo_sync.woocommerce import webhook
+		person = {"first_name": "Zelda", "last_name": "Quill", "address_1": "77 Private Rd",
+			"email": "zelda@example.com", "phone": "5550101234"}
+		order = {"status": "processing", "order_key": "wc_order_SECRET", "customer_note": "Zelda, call first",
+			"billing": person, "shipping": person,
+			"meta_data": [{"id": 5, "key": "_ffl_dealer", "value": {"dealer_name": "Quill Arms"}}],
+			"line_items": [{"id": 71, "sku": "GLOCK::LOG-1", "quantity": 1, "name": "Pistol"}]}
+		boom = MagicMock(side_effect=RuntimeError("boom"))
+		cases = {
+			"created without id": ("order.created", order, ("GLOCK::LOG-1", "_ffl_dealer", "customer_note", "email")),
+			"cancelled without id": ("order.deleted", order, ("GLOCK::LOG-1", "processing")),
+			"unhandled": ("customer.updated", {"id": 991, **person}, ("customer.updated", "991", "last_name")),
+			"handler failed": ("order.test", {"id": 992, **order}, ("boom", "992", "GLOCK::LOG-1")),
+			"not JSON": ("order.created", "Zelda Quill, 77 Private Rd {", ("28 bytes",)),
+		}
+		for name, (topic, body, kept) in cases.items():
+			raw_body = body.encode() if isinstance(body, str) else json.dumps(body).encode()
+			headers = {"X-WC-Webhook-Signature": _make_sig(raw_body), "X-WC-Webhook-Topic": topic}
+			with self.subTest(name), \
+				 patch.object(webhook, "_read_raw_body", return_value=raw_body), \
+				 patch.object(webhook, "_get_webhook_secret", return_value=_SECRET), \
+				 patch.dict(webhook._HANDLERS, {"order.test": boom}), \
+				 patch("frappe.get_request_header", side_effect=headers.get), \
+				 patch.object(webhook, "_log_error") as log:
+				webhook.woo_event()
+				log.assert_called_once()
+				row = "\n".join(log.call_args.kwargs.values())
+				for text in kept:
+					self.assertIn(text, row)
+				for secret in ("Zelda", "Quill", "Private", "zelda@", "5550101234", "SECRET"):
+					self.assertNotIn(secret, row)
+
 	def test_order_updated_idempotent_when_order_exists(self):
 		"""order.updated for an already-processed order → no second doc created."""
 		from ffl_woo_sync.woocommerce.webhook import woo_event

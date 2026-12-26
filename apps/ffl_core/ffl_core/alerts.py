@@ -14,6 +14,8 @@ insert sets no allocated_to and sends no notification, so nobody would see it.
 """
 from __future__ import annotations
 
+import json
+
 import frappe
 from frappe.utils.user import get_system_managers
 
@@ -79,6 +81,32 @@ def safe_log_error(title: str, message: str) -> None:
 
 
 _log = safe_log_error
+
+
+def event_for_log(payload, keep) -> str:
+	"""A webhook event as an Error Log row shows it: the values of the *keep* fields (ids, statuses, serials)
+	and the names of its other fields.
+
+	An event names people, with address, phone and e-mail. None of those values belong in the Error Log;
+	the record itself is in the system that sent the event, under the ids kept here."""
+	def pick(node):
+		if isinstance(node, list):
+			return [pick(v) for v in node[:20]]
+		if not isinstance(node, dict):
+			return "(value)"
+		out, other = {}, []
+		for key, value in node.items():
+			if value and isinstance(value, (dict, list)):
+				out[key] = pick(value)
+			elif key in keep:
+				out[key] = str(value)[:100]
+			else:
+				other.append(key)
+		if other:
+			out["other_fields"] = sorted(map(str, other))
+		return out
+
+	return json.dumps(pick(payload), indent=1)[:5000]
 
 
 def alert_recipients() -> list[str]:
