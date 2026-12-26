@@ -381,6 +381,90 @@ class ShiftCases:
 		self.assertEqual(between, flt(first_opening + sum(flt(r.amount) for r in first), 2))
 		self.assertNotIn(inv.name, [r.voucher_no for r in rest])
 
+	def _drawer(self):
+		exp = cd.drawer_expected(self.company)
+		return exp.history, exp.expected
+
+	def test_a_ticket_parked_before_the_first_count_and_paid_after_it_is_in_the_drawer(self):
+		"""The first count saw no cash on it: what the customer pays when the 4473 clears is not history."""
+		from ffl_core.api.pos_consolidate import consolidate_pos_invoice_now
+
+		self._open_shift()
+		ticket = self._park(500)
+		self._first_count(books=1000, counted=1000)
+		self._next_day()
+		self._open_shift()
+		self._set_cash(ticket, 500, submit=True)
+		self.assertEqual(self._drawer(), (0, 1500))
+		consolidate_pos_invoice_now(ticket)
+		self.assertEqual(self._drawer(), (0, 1500))
+		r = self._close(1500)
+		self.assertEqual((r["variance"], r["variance_je"], r["trueup_je"]), (0, None, None))
+
+	def test_only_the_cash_taken_before_the_first_count_is_history(self):
+		"""Tickets paid in part before the first count: the later payments, on a draft or at the submit, are the drawer's."""
+		from ffl_core.api.pos_consolidate import consolidate_pos_invoice_now
+
+		self._open_shift()
+		completed = self._park(500, cash=100, taken=True)
+		again = self._park(500, cash=100, taken=True)
+		self._first_count(books=1000, counted=1200)
+		self._next_day()
+		self._open_shift()
+		self._set_cash(again, 300, taken=True)  # a second part payment of 200
+		self.assertEqual(self._drawer(), (0, 1400))
+		self._set_cash(completed, 500, submit=True)
+		self.assertEqual(self._drawer(), (0, 1800))
+		consolidate_pos_invoice_now(completed)
+		self.assertEqual(self._drawer(), (0, 1800))
+		self._set_cash(again, 500, submit=True)
+		consolidate_pos_invoice_now(again)
+		self.assertEqual(self._drawer(), (0, 2000))
+		self.assertEqual(self._close(2000)["variance_je"], None)
+
+	def test_a_shift_merged_after_the_first_count_brings_only_its_earlier_tickets_as_history(self):
+		self._open_shift()
+		self._pos_sale()
+		with patch.object(cd, "close_open_shifts", return_value=([], ["the shift did not close"], None)):
+			self._first_count(books=1000, counted=1100)
+		self._next_day()
+		self._pos_sale(rate=40, tendered=40)
+		r = self._close(1140)  # merges both tickets into one invoice
+		self.assertEqual((r["variance_je"], r["trueup_je"], self._drawer()), (None, None, (0, 1140)))
+
+	def test_the_page_and_the_log_show_a_parked_ticket_when_its_cash_came_in(self):
+		"""Parked before a close, paid after it: cash in today, not an unexplained change. What was taken before the close
+		stays on its own day."""
+		from ffl_core.api.pos_consolidate import consolidate_pos_invoice_now
+
+		self._first_count(books=1000, counted=1000)
+		self._next_day()
+		self._open_shift()
+		unpaid = self._park(300)
+		part = self._park(400, cash=100, taken=True)
+		self._close(1100)
+		self._next_day()
+		self._open_shift()
+		self._set_cash(unpaid, 300, submit=True)
+		self._set_cash(part, 400, submit=True)
+		for merged in (False, True):
+			if merged:
+				consolidate_pos_invoice_now(unpaid)
+				consolidate_pos_invoice_now(part)
+			frappe.set_user(self.manager)
+			page = api.get_today(self.company)
+			frappe.set_user("Administrator")
+			self.assertEqual([(l["kind"], l["voucher_no"], l["amount"]) for l in page["lines"]],
+				[("sale_pos", unpaid, 300), ("sale_pos", part, 300)])
+			self.assertEqual((page["opening"], page["cash_in"], page["other"], page["expected"]), (1100, 600, 0, 1700))
+		yesterday = getdate(add_days(nowdate(), -1))
+		frappe.db.set_value("POS Invoice", part, "ffl_cash_taken_at", f"{yesterday} 12:00:00")
+		opening, today = cd.log_rows(self.company, self.cash, getdate(), getdate())
+		before, earlier = cd.log_rows(self.company, self.cash, yesterday, yesterday)
+		self.assertEqual([r.amount for r in earlier if r.voucher_no == part], [100])
+		self.assertEqual([r.amount for r in today if r.voucher_no == part], [300])
+		self.assertEqual(opening, flt(before + sum(flt(r.amount) for r in earlier), 2))
+
 	def test_a_closing_made_on_the_pos_screen_is_per_shift_and_not_a_count(self):
 		"""One shift at a time: the Cash row is that shift's own cash (ERPNext's figure), opening 0, never the whole drawer."""
 		from erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry import make_closing_entry_from_opening

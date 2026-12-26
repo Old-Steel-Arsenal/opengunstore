@@ -277,8 +277,8 @@ def history_change(company: str, account: str, first: frappe._dict | None = None
 	pre-cut-off history): history now - what the first count saw + the true-ups already booked. 0 before the
 	first count.
 
-	History is every cash line the first count saw (made before it, a register ticket rung up before it, merged or not)
-	plus any line dated before the cut-off day that was added later. A state, not a window: a cancelled, amended,
+	History is every cash line the first count saw (made before it, the cash a register ticket had taken by then, merged
+	or not) plus any line dated before the cut-off day that was added later. A state, not a window: a cancelled, amended,
 	added or reposted line is caught whenever it happened, and nothing is counted twice."""
 	first = first or cutoff_close(company)
 	if not first:
@@ -289,17 +289,24 @@ def history_change(company: str, account: str, first: frappe._dict | None = None
 		WHERE g.company = %(c)s AND g.account = %(a)s AND g.is_cancelled = 0
 			AND NOT (g.voucher_type = 'Journal Entry' AND g.voucher_no IN (
 				SELECT j.name FROM `tabJournal Entry` j WHERE j.company = %(c)s AND j.user_remark LIKE 'CASH-CUTOFF%%'))
-			AND (g.creation <= %(t)s OR g.posting_date < %(d)s
-				OR (g.voucher_type = 'Sales Invoice' AND g.voucher_no IN (
-					SELECT i.consolidated_invoice FROM `tabPOS Invoice` i WHERE i.company = %(c)s AND i.docstatus = 1
-						AND i.creation <= %(t)s AND IFNULL(i.consolidated_invoice, '') != '')))""", values)[0][0]
-	history = flt(history) + sum(flt(r.amount) for r in pending_pos_rows(company, account, created_before=first.counted_at))
+			AND (g.creation <= %(t)s OR g.posting_date < %(d)s)""", values)[0][0]
+	# Tickets open at the first count and merged after it: the cash each had taken by then, not its whole line.
+	merged = dict(frappe.db.sql(
+		"""SELECT g.voucher_no, SUM(g.debit - g.credit) FROM `tabGL Entry` g
+		WHERE g.company = %(c)s AND g.account = %(a)s AND g.is_cancelled = 0 AND g.voucher_type = 'Sales Invoice'
+			AND g.creation > %(t)s AND g.posting_date >= %(d)s AND g.voucher_no IN (
+				SELECT i.consolidated_invoice FROM `tabPOS Invoice` i WHERE i.company = %(c)s AND i.docstatus = 1
+					AND LEAST(i.creation, TIMESTAMP(i.posting_date, i.posting_time)) <= %(t)s)
+		GROUP BY g.voucher_no""", values))
+	parts = merged_parts(company, account, merged)
+	seen = [p for ps in parts.values() for p in ps if p.creation <= get_datetime(first.counted_at)]
+	seen += pending_pos_rows(company, account, created_before=first.counted_at)
+	history = flt(history) + sum(p.amount for p in seen) + sum(flt(merged[k]) for k in merged if k not in parts)
 	booked = frappe.db.sql(
 		f"""SELECT IFNULL(SUM(debit - credit), 0) FROM `tabGL Entry` WHERE company = %(c)s AND account = %(a)s
 		AND is_cancelled = 0 AND voucher_type = 'Journal Entry' AND voucher_no IN ({_TRUEUP_JES})""", values)[0][0]
 	# lazy: a cut-off-day counter sale (dated the cut-off day, made before the count) that is reposted later looks like
-	# a change, and so does a shift left open over the first count and merged with later tickets; both are corner
-	# cases of the first day only -- tag such lines at the first count if they ever show up.
+	# a change; a corner case of the first day only -- tag such lines at the first count if they ever show up.
 	return flt(history - flt(first.expected) + flt(booked), 2)
 
 
@@ -1997,20 +2004,21 @@ def log_rows(company: str, account: str, from_date, to_date) -> tuple[float, lis
 	"""(opening balance, rows) for the cash log of ``from_date``..``to_date``, register sales one POS invoice each.
 
 	The nightly merge books a shift's POS invoices as one Sales Invoice dated like the LAST of them, so a shift that
-	crossed midnight lands on the next day in the ledger. The log dates every register sale by its own POS invoice
+	crossed midnight lands on the next day in the ledger. The log dates every register sale by when its own cash came in
 	instead -- before and after the merge alike, so a day's lines and balances never move. A merged invoice whose
 	parts do not add up to its cash line stays one line on its own date."""
 	ahead = add_days(to_date, _LOG_MERGE_DAYS)
 	ledger = cash_ledger_rows(company, from_date=from_date, to_date=ahead, account=account)
 	names = [r.voucher_no for r in ledger if r.voucher_type == "Sales Invoice"]
 	merged = set(frappe.get_all("Sales Invoice", pluck="name", filters={"name": ["in", names or [""]], "is_consolidated": 1}))
-	# Sales dated in or before the window whose merge posts after the lookahead (cash taken on an open order whose
-	# 4473 took longer than that): the ledger read above never reaches their merged line.
+	# Cash taken in or before the window on an open order whose sale merges after the lookahead (a 4473 that took longer
+	# than that): the ledger read above never reaches the merged line.
 	late = dict(frappe.db.sql(
 		"""SELECT gl.voucher_no, SUM(gl.debit - gl.credit) FROM `tabGL Entry` gl
 		WHERE gl.company = %(c)s AND gl.account = %(a)s AND gl.is_cancelled = 0 AND gl.voucher_type = 'Sales Invoice'
 			AND gl.posting_date > %(ahead)s AND gl.voucher_no IN (SELECT i.consolidated_invoice FROM `tabPOS Invoice` i
-				WHERE i.company = %(c)s AND i.docstatus = 1 AND DATE(i.ffl_cash_taken_at) <= %(to)s)
+				WHERE i.company = %(c)s AND i.docstatus = 1
+					AND DATE(LEAST(i.creation, i.ffl_cash_taken_at)) <= %(to)s)
 		GROUP BY gl.voucher_no""",
 		{"c": company, "a": account, "ahead": ahead, "to": to_date})) if frappe.db.has_column("POS Invoice", "ffl_cash_taken_at") else {}
 	parts = merged_parts(company, account, {**{r.voucher_no: r.amount for r in ledger if r.voucher_no in merged}, **late})
@@ -2045,55 +2053,58 @@ def ledger_between(company: str, account: str, after, before, from_date=None) ->
 	return cint(row[0]), flt(row[1], 2)
 
 
+def _cash_by_time(ticket) -> list[tuple]:
+	"""[(when, amount)] of a register ticket's cash: what each Take Payment brought in (``stamp_draft_payment``), then
+	the rest at its submit. An open one counts no more than Take Payment took, and less when its Cash row was lowered."""
+	# A ticket stamped before the log existed took all its cash at the stamp.
+	taken = json.loads(ticket.cash_log) if ticket.cash_log else [[None, ticket.cash]] if ticket.taken_at else []
+	if taken:
+		taken[-1][0] = ticket.taken_at
+	if ticket.docstatus == 1:
+		taken.append([ticket.submitted_at, ticket.cash])
+	else:
+		taken[-1][1] = min(flt(taken[-1][1]), flt(ticket.cash))
+	return [(get_datetime(when), flt(total - before, 2))
+		for (when, total), before in zip(taken, [0, *(total for _when, total in taken)])]
+
+
 def pending_pos_rows(company: str, account: str | None = None, created_after=None, created_before=None,
 		merged_into: list[str] | None = None) -> list[frappe._dict]:  # lazy: scans unmerged POS invoices, which leave the set as they merge; index POS Invoice (company, consolidated_invoice) if it ever gets slow
-	"""The cash of POS invoices not merged yet (tendered cash less change), one row each, same shape as
-	``cash_ledger_rows``. The one place that SQL lives: ``drawer_expected`` sums these. A return is a refund.
-	A draft counts once Take Payment stamped it (``stamp_draft_payment``: a part payment, or paid before the 4473
-	clears), dated by that stamp -- also once submitted and merged; ERPNext posts nothing for a draft, yet the cash is in
-	the drawer. Its submit keeps it here as a sale, so it is never counted twice. A draft counts what Take Payment took
-	(``ffl_cash_taken_log``), or its Cash row when that was lowered since: the rest was handed back.
+	"""The cash of POS invoices not merged yet (tendered cash less change), same shape as ``cash_ledger_rows``: one row for
+	each time cash came in on a ticket (``_cash_by_time``), dated by it. The one place that SQL lives: ``drawer_expected``
+	sums these. A return is a refund. A draft counts once Take Payment stamped it (a part payment, or paid before the 4473
+	clears): ERPNext posts nothing for a draft, yet the cash is in the drawer. Its submit keeps those rows here as a sale
+	and adds what was paid then, so nothing is counted twice and a day's rows never move.
 
 	``merged_into`` (Sales Invoice names) instead lists the POS invoices already merged into those invoices, each with
-	``merged_into`` and ``cash_at`` (when the drawer started counting it: the Take Payment stamp, else its creation): the
-	log shows a register's sales one by one, not as the night's merged total.
+	``merged_into``: the log shows a register's sales one by one, not as the night's merged total.
 	lazy: consolidated_invoice has no index; a year's log scans POS Invoice once -- add an index if it gets slow."""
 	account = account or cash_account(company)
 	default_cash = frappe.db.get_value("Company", company, "default_cash_account") or account
-	# Column-guarded: the app code is live before ``bench migrate`` adds the stamp. A draft is dated by its stamp, not by
-	# posting_date, which ERPNext moves to today on every draft save.
-	# A stamped draft keeps its stamp's day after submit and merge too: the cash went into the drawer that day, and a log
-	# dated by the submit would leave it out of the opening and list it again as a sale on the submit day.
-	# lazy: a draft re-stamped by a later Take Payment lists all its cash at the new time; booking Take Payment cash as a
-	# Payment Entry (needs a CPA ruling) would date each part once.
-	stamped = frappe.db.has_column("POS Invoice", "ffl_cash_taken_at")
-	log = "i.ffl_cash_taken_log" if frappe.db.has_column("POS Invoice", "ffl_cash_taken_log") else "NULL"
-	taken = not merged_into and stamped
-	when = "IF(i.docstatus = 0, i.ffl_cash_taken_at, i.creation)" if taken else "i.creation"
-	day = "IFNULL(DATE(i.ffl_cash_taken_at), i.posting_date)" if stamped else "i.posting_date"
-	cash_at = "IFNULL(i.ffl_cash_taken_at, i.creation)" if stamped else "i.creation"
-	rows = frappe.db.sql(
-		"""SELECT {log} AS cash_log, {day} AS posting_date, {when} AS creation, {cash_at} AS cash_at, 'POS Invoice' AS voucher_type, i.name AS voucher_no,
-			i.customer AS party, i.owner, i.consolidated_invoice AS merged_into,
-			IF(i.docstatus = 0, 'order_payment', IF(i.is_return, 'refund', 'sale_pos')) AS kind, NULL AS remark, NULL AS entry,
+	# Column-guarded: the app code is live before ``bench migrate`` adds the two fields.
+	stamp, log = (f"i.{f}" if frappe.db.has_column("POS Invoice", f) else "NULL" for f in ("ffl_cash_taken_at", "ffl_cash_taken_log"))
+	# ERPNext dates a ticket at every save, so once submitted its posting time is when it was completed; one dated ahead
+	# by hand counts from its last save.
+	tickets = frappe.db.sql(
+		"""SELECT i.name, i.docstatus, i.is_return, i.customer, i.owner, i.consolidated_invoice,
+			{stamp} AS taken_at, {log} AS cash_log,
+			LEAST(TIMESTAMP(i.posting_date, i.posting_time), i.modified) AS submitted_at,
 			(IFNULL((SELECT SUM(p.amount) FROM `tabSales Invoice Payment` p WHERE p.parent = i.name
 					AND p.parenttype = 'POS Invoice'
 					AND (p.account = %(a)s OR (IFNULL(p.account, '') = '' AND p.mode_of_payment = 'Cash'))), 0)
-				- IF(IFNULL(NULLIF(i.account_for_change_amount, ''), %(d)s) = %(a)s, i.change_amount, 0)) AS amount
-		FROM `tabPOS Invoice` i
-		WHERE i.company = %(c)s AND {status} AND {merged}
-			AND (%(after)s IS NULL OR {when} > %(after)s) AND (%(before)s IS NULL OR {when} <= %(before)s)
-		HAVING amount != 0 ORDER BY creation""".format(
-			log=log, day=day, when=when, cash_at=cash_at,
-			status="(i.docstatus = 1 OR (i.docstatus = 0 AND i.ffl_cash_taken_at IS NOT NULL))" if taken else "i.docstatus = 1",
-			merged="i.consolidated_invoice IN %(into)s" if merged_into else "IFNULL(i.consolidated_invoice, '') = ''"),
-		{"a": account, "d": default_cash, "c": company, "after": created_after, "before": created_before,
-			"into": tuple(merged_into or ("",))}, as_dict=True)
-	for r in rows:
-		log = r.pop("cash_log")
-		if log and r.kind == "order_payment":
-			r.amount = min(flt(r.amount), flt(json.loads(log)[-1][1]))
-	return [r for r in rows if r.amount]
+				- IF(IFNULL(NULLIF(i.account_for_change_amount, ''), %(d)s) = %(a)s, i.change_amount, 0)) AS cash
+		FROM `tabPOS Invoice` i WHERE i.company = %(c)s AND {which}""".format(stamp=stamp, log=log,
+			which="i.docstatus = 1 AND i.consolidated_invoice IN %(into)s" if merged_into
+				else f"IFNULL(i.consolidated_invoice, '') = '' AND (i.docstatus = 1 OR (i.docstatus = 0 AND {stamp} IS NOT NULL))"),
+		{"a": account, "d": default_cash, "c": company, "into": tuple(merged_into or ("",))}, as_dict=True)
+	after, before = (get_datetime(t) if t else None for t in (created_after, created_before))
+	rows = [frappe._dict(
+		posting_date=when.date(), creation=when, voucher_type="POS Invoice", voucher_no=t.name, amount=amount,
+		kind="order_payment" if t.docstatus == 0 else "refund" if t.is_return else "sale_pos",
+		party=t.customer, owner=t.owner, merged_into=t.consolidated_invoice, remark=None, entry=None)
+		for t in tickets for when, amount in _cash_by_time(t)
+		if amount and (not after or when > after) and (not before or when <= before)]
+	return sorted(rows, key=lambda r: r.creation)
 
 
 def entry_detail(entry, seller: str | None = None) -> str:
