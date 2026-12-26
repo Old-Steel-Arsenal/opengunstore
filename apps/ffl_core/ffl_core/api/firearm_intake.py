@@ -61,17 +61,11 @@ def lookup_serial(serial: str) -> dict:
 	Returns:
 	    {found: false} — nothing on file;
 	    {found: true, source: "erpnext", item, acquisition} — already an
-	    Item (acquisition may be null);
+	    Item; acquisition is this gun's own newest one (null when it has none);
 	    {found: true, source: "acquisition_only", acquisition} — an
 	    FFL Acquisition exists but its Item is gone.
 	"""
 	frappe.only_for(COUNTER_ROLES)
-	return _lookup_serial(serial)
-
-
-def _lookup_serial(serial: str) -> dict:
-	"""Gate-free body of lookup_serial for internal callers (create_intake's
-	duplicate-serial check runs under ITS caller's gate, not this one's)."""
 	serial = (serial or "").strip()
 	if not serial:
 		return {"found": False}
@@ -88,11 +82,12 @@ def _lookup_serial(serial: str) -> dict:
 			as_dict=True,
 		)
 		if item:
+			# This gun's own entry: several guns share one Item. The newest, for one taken back.
 			acq = frappe.db.get_value(
 				"FFL Acquisition",
-				{"item": item["name"], "docstatus": 1},
+				{"serial": serial, "docstatus": 1},
 				["name", "acquisition_date", "source_type", "fastbound_id"],
-				as_dict=True,
+				as_dict=True, order_by="acquisition_date desc, creation desc",
 			)
 			return {
 				"found": True,

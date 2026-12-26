@@ -51,6 +51,19 @@ class FirearmIntake(FrappeTestCase):
 		result = firearm_intake.lookup_serial("")
 		self.assertFalse(result["found"])
 
+	def test_lookup_answers_for_the_gun_asked_about_not_another_of_its_model(self):
+		suffix = self._testMethodName
+		sku, guns = f"SHARED-{suffix}", [f"L{n}-{suffix}" for n in (1, 2, 3)]
+		booked = {serial: firearm_intake.create_intake(self._payload(
+			suffix, item_code=sku, serial=serial, source_id_number=serial))["acquisition"] for serial in guns}
+		for serial, acquisition in booked.items():
+			self.assertEqual(firearm_intake.lookup_serial(serial)["acquisition"]["name"], acquisition)
+		# A gun with no entry of its own (an antique): null, never a neighbour's.
+		frappe.get_doc({"doctype": "Serial No", "serial_no": f"L4-{suffix}", "item_code": sku}).insert(
+			ignore_permissions=True)
+		out = firearm_intake.lookup_serial(f"L4-{suffix}")
+		self.assertEqual((out["found"], out["item"]["name"], out["acquisition"]), (True, sku, None))
+
 	# --------------------------------------------------------- create
 
 	def test_create_intake_round_trip(self):
