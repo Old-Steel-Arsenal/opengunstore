@@ -1,45 +1,11 @@
-// Pending Order — the queue of orders that still need work: firearms not yet
-// disposed (de-booked), payment not yet collected, and/or (counter orders) the
-// shipment not yet pushed to ShipStation. Two sources, rendered together:
-//   • Counter orders — a submitted Sales Invoice, with a destination FFL
-//     (firearm shipment) or without one — a "direct" order: accessories
-//     shipping to the buyer, or a counter pickup (ffl_core.api.manual_order).
-//     Two INDEPENDENT actions, either order:
-//     "Dispose" (review + confirm-checkbox dialog) books the transfer, takes
-//     the gun out of stock, and pushes to FastBound; "Ship" pushes the order
-//     to ShipStation (ffl_integrations.shipstation.api.push_shipment) so staff
-//     buy the label there — shown only while ShipStation is enabled and the
-//     order isn't pushed yet. Its dialog also carries "Mark Shipped (no
-//     ShipStation)" as a secondary action, which is where that escape hatch
-//     lives whenever Ship can be opened; the card offers its own Mark Shipped
-//     / Picked Up button only when Ship is absent or unusable (ShipStation
-//     off, already pushed, counter pickup, unpaid, goods not in yet). Both ship
-//     paths (Ship and Mark Shipped) first book the Delivery Note leg for
-//     deferred non-firearm stock lines, so inventory and COGS settle with the
-//     goods. NEITHER waits on Dispose — they clear the shipping half only; a
-//     gun still on the bound book keeps the row here (needs_disposition) with
-//     its Dispose button, and both surfaces say so before they stamp. The row
-//     leaves once there is nothing left to dispose, collect, or ship.
-//   • Web orders — paid WooCommerce orders (Woo Online Order), tagged "web";
-//     they wait for the dealer to enter the serial on the WC Edit Order screen
-//     (ffl_woo_sync.woocommerce.fulfillment). Single "Dispose" action — the
-//     store's own ShipStation WooCommerce plugin creates the shipment, so the
-//     POS never pushes web orders to ShipStation.
-// "Record Payment" books a later payment against an on-account counter order.
-// "Cancel Order" (counter rows only) reverses the whole order in one call —
-// dispositions/stock/FastBound via the invoice cancel cascade, linked Sales
-// Order, refund PE for what was paid, best-effort ShipStation void
-// (ffl_core.api.manual_order.cancel_order).
-
-//   • GunBroker orders — sales made on GunBroker (ffl_integrations.gunbroker).
-//     Unlike a web order the store buys this label itself, and unlike a counter
-//     order the money arrives as a cheque somebody has to record before the gun
-//     may ship: Record Payment is what opens Dispose. Nothing here may
-//     be edited or cancelled — a GunBroker sale cannot be unwound from the
-//     seller's side, so those buttons are not offered rather than offered and
-//     refused. Once paid, Ship works as on a counter order, before or after
-//     Dispose. Tracking goes back to GunBroker automatically once the order is
-//     disposed and the label bought, so there is no Mark Shipped either.
+// Pending Order: every order that still owes something, from four sources drawn as one card.
+//   Counter orders (a submitted Sales Invoice, ffl_core.api.manual_order): Dispose (bound book, stock,
+//     FastBound) and Ship (ShipStation) are independent, in either order; neither waits on the other.
+//     Mark Shipped / Picked Up is Ship's second action, and on the card only when Ship cannot be used.
+//   Web orders (Woo Online Order): Dispose only; WooCommerce's own plugin buys the label.
+//   GunBroker orders (ffl_integrations.gunbroker): Record Payment opens Dispose and Ship; no Edit or
+//     Cancel, because the seller cannot undo the sale there.
+//   Pre-orders (ffl_core.preorder): money is taken, used and paid back at the register.
 
 // row.source → which of the three a card is. Anything unrecognised reads as a
 // counter order, which is the conservative default: it is the only kind whose
@@ -175,7 +141,7 @@ const PD_PRIMARY = {
 	to_place: '.btn-release',
 	waiting: '.btn-preorder-pay',
 	ready_ship: '.btn-ship, .btn-mark-shipped, .btn-dispose, .btn-gb-invoice',
-	ready_pickup: '.btn-pickup, .btn-preorder-pickup, .btn-mark-shipped, .btn-dispose',
+	ready_pickup: '.btn-pickup, .btn-pickup-open, .btn-preorder-pickup, .btn-mark-shipped, .btn-dispose',
 	disposing: '.btn-dispose',
 };
 
@@ -265,102 +231,70 @@ class PendingDispositionsApp {
 		this.$body = $(`
 			<div class="ffl-pending ffl-pending-orders">
 				<style>
-					.ffl-pending { max-width: 960px; margin: 0 auto; padding: 8px 0 60px; }
+					/* The doubled class outranks the .ffl-pending rules extension pages leave in the document. */
+					.ffl-pending-orders { max-width: 960px; margin: 0 auto; padding: 8px 0 60px; }
+					.ffl-pending-orders .pd-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+					.ffl-pending-orders #pd-search { width: 260px; }
+					.ffl-pending-orders .pd-section { margin: 24px 0 8px; font-size: 14px; font-weight: 600; }
+					.ffl-pending-orders .pd-section span { margin-left: 4px; font-weight: 400; color: var(--text-muted); }
+					.ffl-pending.ffl-pending-orders .card {
+						display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 16px; align-items: start;
+						background: var(--card-bg); border: 1px solid var(--border-color);
+						border-radius: var(--border-radius-md); padding: 14px 16px; margin-bottom: 8px;
+					}
+					.ffl-pending-orders .who { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; font-weight: 600; color: var(--heading-color); }
+					.ffl-pending-orders .meta { margin-top: 4px; font-size: 13px; color: var(--text-muted); }
+					.ffl-pending-orders .facts { display: flex; flex-wrap: wrap; gap: 2px 16px; }
+					.ffl-pending-orders .why { margin-top: 4px; font-size: 13px; color: var(--text-color); }
+					.ffl-pending-orders .why .meta { margin: 0; color: inherit; }
+					.ffl-pending.ffl-pending-orders .serials { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 4px; font-size: 13px; }
+					.ffl-pending-orders .serials > .text-muted { min-width: 38px; }
+					.ffl-pending.ffl-pending-orders .pill { position: static; display: inline; margin: 0; padding: 0; background: none; color: var(--text-color); font: inherit; font-weight: 500; }
+					.ffl-pending.ffl-pending-orders .serials .pill.disposed { font-weight: 400; }
+					.ffl-pending-orders .legs { margin-top: 4px; font-size: 13px; line-height: 1.7; }
+					.ffl-pending-orders .legs .btn, .ffl-pending-orders .legs .leg-do + span { margin-left: 8px; }
+					.ffl-pending-orders .pd-bad, .ffl-pending-orders .overdue { color: var(--text-on-red); }
+					.ffl-pending-orders .pd-warn { color: var(--text-on-orange); }
+					/* A fixed width lines the buttons up from card to card. */
+					.ffl-pending.ffl-pending-orders .actions { display: flex; flex-flow: row wrap; gap: 6px; width: 230px; }
+					.ffl-pending-orders .actions .btn { flex: 1 0 auto; }
+					.ffl-pending-orders .actions .btn-primary { flex-basis: 100%; }
+					.ffl-pending-orders .assign-units { margin-top: 10px; font-size: 13px; }
+					.ffl-pending-orders .assign-unit { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; margin-top: 8px; }
+					.ffl-pending-orders .assign-unit .unit-label { flex-basis: 100%; color: var(--text-muted); }
+					.ffl-pending-orders .assign-unit .assign-scan { width: 130px; }
+					.ffl-pending-orders .assign-unit .assign-pick { width: 190px; }
+					.ffl-pending-orders .empty { padding: 48px 0; text-align: center; color: var(--text-muted); }
+					.ffl-dispose-summary { line-height: 1.7; margin-bottom: 10px; }
+					.modal:has(.ffl-dispose-summary) .btn-danger:disabled { opacity: .5; }
+					.ffl-dispose-summary > div + div { margin-top: 8px; }
+					.ffl-dispose-summary ul { margin: 0; padding-left: 20px; }
 					.ffl-dispose-cr .form-section + .form-section { border-top: 0; padding-top: 0; padding-bottom: 0; }
 					.ffl-dispose-cr .form-section + .form-section .section-body { padding-top: 0; margin-top: 0; }
-					.ffl-pending .card {
-						background: var(--card-bg); border: 1px solid var(--border-color);
-						border-radius: 8px; padding: 16px 18px; margin-bottom: 12px;
-						display: grid; grid-template-columns: 1fr auto; gap: 14px; align-items: center;
-					}
-					.ffl-pending .who { font-weight: 600; }
-					.ffl-pending .meta { font-size: 12px; color: var(--text-muted); margin-top: 4px; }
-					.ffl-pending .serials { margin-top: 6px; font-size: 12px; }
-					.ffl-pending .serial-error {
-						margin-top: 6px; font-size: 12px; color: var(--red-600, #dc2626);
-					}
-					.ffl-pending .serials .pill {
-						display: inline-block; background: var(--blue-100); color: var(--blue-700);
-						padding: 1px 8px; border-radius: 10px; margin: 0 6px 4px 0;
-					}
-					/* Disposed serials are shown greyed (informational, already on the
-					   bound book) vs the blue pending pills that still need a disposition.
-					   Page-scoped to .ffl-pending-orders — a bare .ffl-pending rule would
-					   outlive this page after SPA navigation. */
-					.ffl-pending-orders .serials .pill.disposed {
-						background: var(--gray-200, #e5e7eb); color: var(--gray-600, #4b5563);
-					}
-					.ffl-pending .badge { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 11px; margin-left: 8px; }
-					.ffl-pending .badge.ok { background: var(--bg-green); color: var(--green-700); }
-					.ffl-pending .badge.warn { background: var(--bg-red); color: var(--red-700); }
-					.ffl-pending .badge.amber { background: var(--bg-yellow); color: var(--yellow-700); }
-					.ffl-pending .badge.biz { background: var(--blue-500); color: #fff; font-weight: 600; }
-					.ffl-pending .badge.ind { background: var(--gray-200); color: var(--gray-700); }
-					.ffl-pending .badge.web { background: var(--purple, #6e56cf); color: #fff; font-weight: 600; }
-					.ffl-pending .badge.wc { background: var(--gray-700, #4b5563); color: #fff; }
-					.ffl-pending .amounts { font-weight: 500; }
-					.ffl-pending .actions { display: flex; flex-direction: column; gap: 6px; align-items: stretch; min-width: 190px; }
-					/* Fixed width (not min-width): the grid's auto action column otherwise
-					   sizes to content, so a card carrying the long "Mark Shipped (no
-					   ShipStation)" button renders wider than its neighbours. Pin the width
-					   so every card's button column lines up; 230px fits that label. Scoped
-					   to .ffl-pending-orders (this page only) — a desk page's style stays in
-					   the document after SPA navigation, so an unscoped width would also
-					   apply to any other page that reuses the .ffl-pending class. */
-					.ffl-pending-orders .actions { width: 230px; }
-					.ffl-pending-orders .assign-units { margin-top: 8px; font-size: 12px; }
-					.ffl-pending-orders .assign-unit {
-						display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 6px;
-					}
-					.ffl-pending-orders .assign-unit .unit-label { min-width: 150px; font-weight: 500; }
-					.ffl-pending-orders .assign-unit .pill {
-						background: var(--blue-100); color: var(--blue-700); padding: 1px 8px; border-radius: 10px;
-					}
-					.ffl-pending-orders .assign-unit .pill.suggested { background: var(--gray-100, #f3f4f6); color: var(--gray-700, #374151); }
-					.ffl-pending-orders .assign-unit .assign-scan { width: 150px; }
-					.ffl-pending-orders .assign-unit .assign-pick { width: 190px; }
-					.ffl-pending .empty { text-align: center; color: var(--text-muted); padding: 48px 0; }
-					.ffl-pending-orders .pd-toolbar { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; flex-wrap: wrap; }
-					.ffl-pending-orders .pd-section { margin: 18px 0 8px; font-size: 13px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: .04em; }
-					.ffl-pending-orders .overdue { color: var(--red-600, #dc2626); font-weight: 600; }
-					.ffl-pending-orders .agreements { margin-top: 6px; font-size: 12px; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; }
-					.ffl-pending-orders .agreements .agr { padding: 1px 8px; border-radius: 10px; }
-					.ffl-pending-orders .agreements .agr.signed { background: var(--bg-green); color: var(--green-700); }
-					.ffl-pending-orders .agreements .agr.sent { background: var(--bg-yellow); color: var(--yellow-700); }
-					.ffl-pending-orders .agreements .agr.missing, .ffl-pending-orders .agreements .agr.link_expired,
-					.ffl-pending-orders .agreements .agr.expired { background: var(--bg-red); color: var(--red-700); }
-					/* Frappe v15 names the dialog's action .btn-primary, v16 .btn-modal-primary. */
-					.ffl-dispose-unsigned .standard-actions .btn-primary, .ffl-dispose-unsigned .standard-actions .btn-modal-primary { background: var(--red-600, #c62828); border-color: var(--red-600, #c62828); color: #fff; }
-					.ffl-agreement-warning { background: var(--bg-red); color: var(--red-700); border-radius: 6px; padding: 10px 12px; margin-bottom: 10px; font-weight: 500; }
-					.ffl-dispose-summary { line-height: 1.7; }
-					.ffl-dispose-summary ul { margin: 4px 0 0; padding-left: 20px; }
-					/* Phone: side gutter, and the action column drops under the order. */
 					@media (max-width: 767px) {
-						.ffl-pending { padding-inline: 15px; }
-						.ffl-pending .card { grid-template-columns: minmax(0, 1fr); }
-						.ffl-pending-orders .actions { width: auto; min-width: 0; }
+						.ffl-pending-orders { padding-inline: 15px; }
+						.ffl-pending.ffl-pending-orders .card { grid-template-columns: minmax(0, 1fr); }
+						.ffl-pending.ffl-pending-orders .actions, .ffl-pending-orders #pd-search { width: 100%; }
 						/* Stacked C&R columns keep Frappe's gutters: City/State/ZIP would sit indented. */
 						.ffl-dispose-cr .form-column { padding-inline: 0; }
 					}
 				</style>
 				<div class="pd-toolbar">
-					<div class="pd-chips">
-						${['all', 'counter', 'woo', 'gunbroker'].map((f) => `<button class="btn btn-xs ${f === 'all' ? 'btn-primary' : 'btn-default'} pd-chip" data-filter="${f}">${{ all: __('All'), counter: __('Counter'), woo: __('Web'), gunbroker: __('GunBroker') }[f]}</button>`).join(' ')}
-					</div>
-					<input type="text" class="form-control input-sm" id="pd-search" placeholder="${__('Customer, order, serial…')}" style="max-width:260px">
+					<div class="pd-tabs"></div>
+					<input type="text" class="form-control input-sm" id="pd-search" placeholder="${__('Customer, order, serial…')}" aria-label="${__('Search orders')}">
 				</div>
-				<div id="list"></div>
+				<div id="list"><div class="empty">${__('Loading…')}</div></div>
 			</div>
 		`).appendTo(this.page.body);
 		this.rows = [];
 		this.filter = 'all';
 		this.query = '';
-		this.$body.find('.pd-chip').on('click', (e) => {
-			this.filter = $(e.currentTarget).data('filter');
-			this.$body.find('.pd-chip').removeClass('btn-primary').addClass('btn-default');
-			$(e.currentTarget).removeClass('btn-default').addClass('btn-primary');
-			this._render(this.rows);
-		});
+		const names = { all: __('All'), counter: __('Counter'), woo: __('Web'), gunbroker: __('GunBroker') };
+		new frappe.ui.TabButtons({
+			label: __('Order source'), value: this.filter,
+			options: ['all', 'counter', 'woo', 'gunbroker'].map((f) => ({ label: names[f], value: f })),
+			on_change: (f) => { this.filter = f; this._render(this.rows); },
+		}).$el.appendTo(this.$body.find('.pd-tabs'));
 		// Debounced: every keystroke would otherwise rebuild every card.
 		let searchTimer = null;
 		this.$body.find('#pd-search').on('input', (e) => {
@@ -369,7 +303,7 @@ class PendingDispositionsApp {
 			searchTimer = setTimeout(() => this._render(this.rows), 150);
 		});
 
-		this.page.set_primary_action(__('Refresh'), () => this._load(), 'refresh');
+		this.page.set_secondary_action(__('Refresh'), () => this._load(), 'refresh');
 		// A customer signing (agreements.submit_signature / a paper copy) updates the
 		// cards waiting on them; opening the page again reloads everything anyway.
 		if (frappe.realtime) {
@@ -408,12 +342,11 @@ class PendingDispositionsApp {
 	}
 
 	_resendAgreement(row, a) {
-		const what = pdAgreementNames([a]);
 		const d = new frappe.ui.Dialog({
-			title: __('Resend agreement link'),
+			title: __('Resend link: {0}', [pdAgreementNames([a])]),
 			fields: [
-				{ fieldtype: 'HTML', fieldname: 'note', options: `<div class="text-muted" style="margin-bottom:8px">${__('Emails {0} a new link to sign {1}. The old link stops working.', [frappe.utils.escape_html(row.customer_name || row.customer), what])}</div>` },
-				{ fieldtype: 'Data', fieldname: 'email', options: 'Email', label: __('Email'), reqd: 1, default: row.agreement_email || '' },
+				{ fieldtype: 'Data', fieldname: 'email', options: 'Email', label: __('Email'), reqd: 1, default: row.agreement_email || '',
+					description: __('The old link stops working.') },
 			],
 			primary_action_label: __('Send'),
 			primary_action: (v) => frappe.call({
@@ -482,61 +415,58 @@ class PendingDispositionsApp {
 	_render(rows) {
 		const $list = this.$body.find('#list').empty();
 		if (!rows.length) {
-			$list.html(`<div class="empty">${__('Nothing waiting — every order is shipped and paid.')}</div>`);
+			$list.html(`<div class="empty">${__('No open orders.')}</div>`);
 			return;
 		}
 		const sections = pdSections(rows, this.filter, this.query);
 		if (!sections.length) {
-			$list.append(`<div class="empty">${__('Nothing matches this filter.')}</div>`);
+			$list.append(`<div class="empty">${__('No orders match.')}</div>`);
 			return;
 		}
 		const titles = {
 			blocked: __('Needs attention'), to_place: __('To place with distributor'),
 			waiting: __('Awaiting arrival'), ready_ship: __('Ready to ship'),
-			ready_pickup: __('Ready for pickup'), disposing: __('Shipped — dispose'),
+			ready_pickup: __('Ready for pickup'), disposing: __('Shipped, not disposed'),
 		};
 		sections.forEach((sec) => {
-			$list.append(`<div class="pd-section">${titles[sec.stage] || sec.stage} <span class="badge ind">${sec.rows.length}</span></div>`);
+			$list.append(`<h2 class="pd-section">${titles[sec.stage] || sec.stage}<span>${sec.rows.length}</span></h2>`);
 			sec.rows.forEach((row) => this._renderCard(row, $list));
 		});
 	}
 
-	// The section's next action is the one primary button on the card; the rest
-	// step back so a queue wall reads at a glance.
-	_markPrimary($card, row) {
+	// The next action is the card's one primary button, first in its column.
+	_setPrimary($card, $btn) {
 		$card.find('.btn').removeClass('btn-primary').addClass('btn-default');
-		// Selectors in PD_PRIMARY are in preference order (not DOM order), the
-		// trouble-leg buttons live in the legs strip rather than .actions, and a
-		// disabled button is never the next action.
-		// An extension's button that names this section comes after the core's own.
+		$btn.removeClass('btn-default').addClass('btn-primary');
+		$card.find('.actions').prepend($btn.filter('.actions > *'));
+	}
+
+	_markPrimary($card, row) {
+		// PD_PRIMARY is in preference order, not DOM order; an extension's button that names this
+		// section comes after the core's own, and a disabled button is never the next action.
 		const sels = (PD_PRIMARY[row.stage] || '').split(',').map((x) => x.trim()).filter(Boolean)
 			.concat('.btn-ext-primary');
+		$card.find('.btn').removeClass('btn-primary').addClass('btn-default');
 		for (const sel of sels) {
 			const $btn = $card.find(sel).filter((i, el) => !el.disabled).first();
-			if ($btn.length) { $btn.removeClass('btn-default').addClass('btn-primary'); return; }
+			if ($btn.length) return this._setPrimary($card, $btn);
 		}
+	}
+
+	// The order date; channel rows carry a time as well.
+	_day(row) {
+		return frappe.datetime.str_to_user(String(row.posting_date || '').slice(0, 10));
 	}
 
 	_renderCard(row, $list) {
 		if (row.source === 'preorder') return this._renderPreorderCard(row, $list);
 		{
-			// Three sources, one card. What each one may DO is a table rather
-			// than a chain of negated conditions, because the negations were
-			// what made "not web" silently mean "counter" — and a GunBroker row
-			// reading as a counter row would offer Edit and Cancel Order on a
-			// sale that cannot be unwound from the seller's side at all.
 			const kind = KIND[row.source] || 'counter';
 			const can = this._can(row);
+			const esc = frappe.utils.escape_html;
 			const isCounter = kind === 'counter';
 			const isWeb = kind === 'woo';
 			const isGb = kind === 'gunbroker';
-			const typeBadge = isGb
-				? `<span class="badge wc">${__('GunBroker')}</span>`
-				: isWeb
-				? `<span class="badge web">${__('Web')}</span>`
-				: (row.is_business
-					? `<span class="badge biz">${__('Business (FFL)')}</span>`
-					: `<span class="badge ind">${__('Individual')}</span>`);
 			// A direct order (no destination FFL — accessories to the buyer, a
 			// counter pickup, or a GunBroker order that is all antiques) has no
 			// license to badge or expire.
@@ -546,43 +476,26 @@ class PendingDispositionsApp {
 			const webNoFfl = isWeb && !row.destination_ffl;
 			const webOwesFfl = webNoFfl && ((row.pending_serials || []).length > 0 || row.awaiting_serial
 				|| (row.assign_units || []).length > 0);
-			const fflBadge = (isDirect || (webNoFfl && !webOwesFfl)) ? ''
-				: webOwesFfl ? `<span class="badge warn">${__('No FFL yet')}</span>`
-				: (row.source === 'gunbroker' && !row.destination_ffl)
-					? `<span class="badge warn">${__('No FFL yet')}</span>`
-				: (row.ffl_expired
-					? `<span class="badge warn">${__('FFL expired / unverified')}</span>`
-					: `<span class="badge ok">${__('FFL valid')}</span>`);
+			const needsFfl = !isDirect && (!webNoFfl || webOwesFfl);
+			const noFfl = needsFfl && (webOwesFfl || (isGb && !row.destination_ffl));
 			const paid = row.paid;
 			// A GunBroker order has no invoice until it is paid, so its outstanding
 			// reads 0; only money we actually recorded makes it partly paid.
 			const partly = !paid && row.grand_total && (row.source === 'gunbroker'
 				? row.paid_total > 0.005
 				: row.outstanding_amount < row.grand_total - 0.005);
-			const payBadge = paid
-				? `<span class="badge ok">${__('Paid')}</span>`
-				: (partly ? `<span class="badge amber">${__('Partly paid')}</span>`
-					: `<span class="badge amber">${__('Unpaid')}</span>`);
 			// Web orders are pre-paid; a counter individual can't ship until paid.
 			const blockShipUnpaid = this._blockShipUnpaid(row);
 			const awaiting = !isCounter && row.awaiting_serial;
-			// A serial DID arrive from WooCommerce but was rejected (not in stock /
-			// wrong item / held by another order) — say so, or the row reads as
-			// "Woo never sent it" and stalls silently.
+			// A serial came from WooCommerce but was refused: the card says so, or the order stalls unseen.
 			const serialErrors = !isCounter ? (row.serial_errors || []) : [];
-			// A direct row with no shipping address can't push a label — it
-			// clears through Mark Shipped / Picked Up instead.
+			// No address to ship to: it clears through Mark Shipped / Picked Up.
 			const noAddress = isDirect && !row.has_ship_address;
 			// Ship-to-store goods not received yet: the parcel would go out short
 			// (push_shipment refuses the same way).
 			const awaitingGoods = !!(row.legs && row.legs.awaiting_goods);
-			// In-store pickup: the buyer chose OUR licence in WooCommerce's FFL
-			// list and collects here. There is no far-end dealer, so Dispose is
-			// wrong — the server refuses it, because booking it would put a
-			// transfer to ourselves in the bound book — and Pickup opens the
-			// counter order instead. `awaiting` can still be true on one of
-			// these, so exclude it explicitly rather than leaning on
-			// needs_disposition alone.
+			// In-store pickup: the buyer collects on a 4473 here. Dispose would book a transfer to ourselves, so
+			// Pickup opens the counter order instead (`awaiting` can still be true on one of these).
 			const isPickup = can.pickup && row.store_pickup === true;
 			const pickupInvoice = isPickup ? (row.pickup_invoice || null) : null;
 			// A counter pickup says server-side why its ticket cannot open yet
@@ -596,46 +509,29 @@ class PendingDispositionsApp {
 			const awaitingPreorder = !isCounter && !!row.awaiting_preorder;
 			const disposeDisabled = row.ffl_expired || blockShipUnpaid || awaiting || openUnits > 0
 				|| awaitingPreorder || (isGb && row.channel_stage === 'awaiting_payment');
-			// A pickup with a gun on it is NOT "hand it over and Mark Picked Up":
-			// the server refuses Mark Picked Up for exactly those rows, and the
-			// gun leaves on its 4473 ticket. Its hint is the server's pickup_block
-			// (rendered below); a pickup of accessories only still gets the
-			// no-address hint.
-			const noAddressHint = noAddress && !(isPickup && (pickupBlock || pickupInvoice));
-			// Every unit still waiting gets its serial from the distributor (no
-			// `local` lane among them): never send staff to WooCommerce for it (a
-			// serial typed there would reserve one of our own guns) — unless a
-			// to_store unit has arrived and the auto-assign missed, where the Woo
-			// order IS the manual fix (receive_bridge says the same).
+			// No `local` lane: the distributor names the serial, and one typed on WooCommerce would reserve our
+			// own gun. A to_store unit that arrived without its serial is the exception.
 			const waitLanes = row.awaiting_serial_lanes || [];
 			const serialFromDistributor = awaiting && waitLanes.length > 0 && !waitLanes.includes('local');
 			const disposeHint = row.ffl_expired ? __('Verify the FFL first.')
-				: awaitingPreorder ? __('Pre-order — waiting for the goods to arrive.')
+				: awaitingPreorder ? __('Pre-order. The goods have not arrived yet.')
 				: (serialFromDistributor ? ((row.arrived && waitLanes.includes('to_store'))
-					? __('Arrived — assign the received serial on the WooCommerce order.')
-					: __('Serial comes with the distributor order when it arrives.'))
+					? __('Arrived. Assign the received serial on the WooCommerce order.')
+					: __('The serial comes with the distributor order.'))
 				: (openUnits ? __('Assign a gun to every unit first.')
-				: (isGb && serialErrors.length ? __('Clear the serial problem shown above, then Dispose.')
-				: (serialErrors.length ? __('Serial rejected — correct it on the WooCommerce order.')
+				: (isGb && serialErrors.length ? __('Clear the serial problem, then dispose.')
+				: (serialErrors.length ? __('Serial rejected. Correct it on the WooCommerce order.')
 					: (awaiting ? __('Awaiting serial from WooCommerce.')
 						: (blockShipUnpaid ? (noAddress ? __('Record payment before it is picked up.')
 							: __('Record payment before shipping.'))
-							: (noAddressHint ? __('Counter pickup — hand it over and Mark Picked Up.')
-								: (awaitingGoods ? __('Waiting for ship-to-store goods to arrive.') : ''))))))));
+							: (awaitingGoods ? __('The goods ordered to the store have not arrived yet.') : '')))))));
 			// A direct row never disposes — there is no FFL transfer to book;
 			// the server refuses it anyway (fail closed), so don't render it.
 			const showDispose = isCounter
 				? (row.needs_disposition && !isDirect)
 				: ((row.needs_disposition || awaiting) && !isPickup);
-			// Ship is independent of Dispose but shares its gates: never queue a
-			// label for an expired FFL, an unpaid order, or a gun not yet named.
-			// A GunBroker order has no invoice before Dispose, so its Ship goes
-			// through push_gb_shipment, which builds the shipment off the order.
-			// A pickup has no destination to ship to — the order leaves over the
-			// counter, so Ship is not offered at all (it used to render disabled).
-			// With an address (or an FFL) the Ship button behaves exactly as before.
-			// A disposed GunBroker order whose invoice failed to post waits for
-			// Create Invoice: push_gb_shipment only builds off a pending order.
+			// Ship does not wait for Dispose but shares its gates. A pickup has nowhere to ship to, and a disposed
+			// GunBroker order whose invoice did not post waits for Create Invoice.
 			const needsGbInvoice = isGb && row.disposed && !row.sales_invoice_posted;
 			const canShip = can.ship && row.shipstation_enabled && !row.ship_pushed && !noAddress
 				&& !needsGbInvoice;
@@ -643,192 +539,127 @@ class PendingDispositionsApp {
 			const shipDisabled = row.ffl_expired || blockShipUnpaid || awaitingGoods || awaitingPreorder
 				|| openUnits > 0 || serialErrors.length > 0
 				|| (isGb && row.channel_stage === 'awaiting_payment');
-			// Mark Shipped / Picked Up renders off the server-computed gate
-			// (can_mark_shipped mirrors mark_shipped_manually's refusals), so
-			// the button and the API can't drift — and it stays independent
-			// of the ShipStation toggle, or a firearm-less row could never
-			// clear with the integration off. One method, because the Ship
-			// dialog offers the same action and must gate it the same way.
-			// It is only on the CARD when it can be PRESSED and Ship cannot: a
-			// usable Ship button already carries it as the dialog's secondary
-			// action, and a disabled pair (an unpaid order greys out both, for
-			// the same reason) reads as two buttons for one action. The reason
-			// is under the card either way, and the dialog greys the action out
-			// on the same payment rule.
+			// On the card only when it can be pressed and Ship cannot: a usable Ship carries it in its dialog.
+			// The server's own gate (can_mark_shipped) decides, whether ShipStation is on or off.
 			const canMarkShipped = this._canMarkShipped(row)
 				&& !blockShipUnpaid && !(canShip && !shipDisabled);
-			const disposedBadge = (can.progressBadges && row.disposed)
-				? `<span class="badge ok">✓ ${__('Disposed')}</span>` : '';
-			const shippedBadge = (can.progressBadges && row.ship_pushed)
-				? `<span class="badge ok">✓ ShipStation${row.shipstation_order_id
-					? ' #' + frappe.utils.escape_html(row.shipstation_order_id) : ''}</span>`
-				: '';
-			// Pending (still-to-dispose) serials render as blue actionable pills.
-			// Once every serial is disposed that list empties — fall back to the
-			// disposed serials, greyed, so a disposed order still shows its guns
-			// at a glance (they're on the bound book, not gone).
+			// Red stops the order, orange needs a person; everything else about it is plain text.
+			const badge = (label, theme, title) => frappe.ui.badge.html({ label, theme, title });
+			const badges = [
+				noFfl && badge(__('No FFL yet'), 'red'),
+				needsFfl && !noFfl && row.ffl_expired && badge(__('FFL expired / unverified'), 'red'),
+				row.banned_customer && badge(__('Banned customer'), 'red', __('This buyer is marked Banned. Decide whether to ship or cancel and refund.')),
+				!paid && badge(partly ? __('Partly paid') : __('Unpaid'), 'amber'),
+			];
+			const dest = row.destination_ffl_name || row.destination_ffl
+				|| (row.has_ship_address && (this._cityState(row.ship_to_preview) || __('shipping address')));
+			const money = (v) => format_currency(v, row.currency || undefined);
+			const facts = [
+				isWeb ? `<a href="/app/woo-online-order/${encodeURIComponent(row.woo_online_order)}">${__('Web order #{0}', [esc(row.woo_order_id)])}</a>`
+					: isGb ? `<a href="/app/gunbroker-order/${encodeURIComponent(row.gunbroker_order)}">${__('GunBroker #{0}', [esc(row.gb_order_id)])}</a>`
+					: `<a href="/app/sales-invoice/${row.sales_invoice}">${row.sales_invoice}</a>`,
+				isPickup ? __('In-store pickup')
+					: dest ? __('to {0}', [esc(dest)]) + (needsFfl && !noFfl && !row.ffl_expired ? `, ${__('FFL valid')}` : '')
+					: !noFfl && __('Counter pickup'),
+				isCounter && row.is_business && __('Business (FFL)'),
+				`${this._day(row)}, <span class="${row.overdue ? 'overdue' : ''}">${row.age_days ? ffl.count(row.age_days, 'day', 'days') : __('today')}</span>`,
+				(can.wcStatusBadge && row.woo_status) && __('WooCommerce: {0}', [esc(row.woo_status)]),
+				(can.gbStatusBadge && row.gb_status_label && row.gb_status_label !== row.blocked_reason)
+					&& __('GunBroker: {0}', [esc(row.gb_status_label)]),
+				(can.progressBadges && row.disposed) && __('Disposed'),
+				(can.progressBadges && row.ship_pushed) && (row.shipstation_order_id
+					? __('ShipStation #{0}', [esc(row.shipstation_order_id)]) : __('Shipped')),
+				row.outstanding_amount > 0 ? __('Owes {0}', [format_currency(row.outstanding_amount)]) : paid && !isWeb && __('Paid'),
+				!isCounter && __('Total {0}', [money(row.order_total)]),
+				!isCounter && row.shipping_total > 0 && __('Shipping {0}', [money(row.shipping_total)]),
+			].filter(Boolean).map((x) => `<span>${x}</span>`).join('');
+			// Serials still to dispose; once they are all out, the disposed ones, so the card still names its guns.
 			const pendingSerials = row.pending_serials || [];
 			const serials = pendingSerials.length
-				? pendingSerials.map((s) =>
-					`<span class="pill">${frappe.utils.escape_html(s.serial)}</span>`).join('')
-				: (row.disposed_serials || []).map((s) =>
-					`<span class="pill disposed" title="${__('On the bound book')}">${frappe.utils.escape_html((s && s.serial) || s)}</span>`).join('');
-			const conflictBadge = serialErrors.length
-				? `<span class="badge warn">${__('Serial conflict')}</span>` : '';
-			// Says WHY this row has no Dispose button, so nobody goes looking for
-			// one — or worse, decides the order is broken and hand-books it.
-			const bannedBadge = row.banned_customer
-				? `<span class="badge warn" title="${__('This buyer is marked Banned. Decide whether to ship or cancel and refund.')}">${__('Banned customer')}</span>` : '';
-			const pickupBadge = (can.pickup && row.store_pickup === true)
-				? `<span class="badge amber">${row.pickup_invoice
-					? __('In-store pickup · counter order open')
-					: __('In-store pickup')}</span>` : '';
-			// The agreements the gun waits for: signed / sent (until when) / not signed,
-			// each unsigned one with its own Resend. A pill on the name line, not a
-			// blocked stage — Dispose can still go ahead (and says it is recorded).
+				? pendingSerials.map((s) => `<span class="pill">${esc(s.serial)}</span>`).join('')
+				: (row.disposed_serials || []).map((s) => `<span class="pill disposed">${esc((s && s.serial) || s)}</span>`).join('');
+			// Each agreement the gun waits for. Unsigned never blocks the card: Dispose may override it.
 			const agreementRows = isCounter ? (row.agreements || []) : [];
-			const agreementBadge = (isCounter && (row.agreements_missing || []).length)
-				? `<span class="badge amber" title="${__('Dispose asks before shipping without it.')}">${__('Awaiting signature')}</span>` : '';
 			const agreementLabels = {
 				signed: () => __('signed'), missing: () => __('not signed'), expired: () => __('signature expired'),
 				link_expired: () => __('link expired'),
-				sent: (a) => __('sent, link open until {0}', [frappe.datetime.str_to_user(a.token_expires)]),
+				sent: (a) => __('sent, link open until {0}', [frappe.datetime.str_to_user(String(a.token_expires).slice(0, 10))]),
 			};
-			const agreementsStrip = agreementRows.length
-				? `<div class="agreements"><span>${__('Agreements')}:</span>${agreementRows.map((a, i) => {
-					const kind = pdAgreementKind(a);
-					return `<span class="agr ${kind}">${pdAgreementNames([a])} · ${agreementLabels[kind](a)}</span>`
-						+ (a.signed ? '' : `<button class="btn btn-xs btn-default btn-resend-agreement" data-i="${i}">${__('Resend link')}</button>`);
-				}).join('')}</div>` : '';
-			const serialErrorLines = serialErrors.map((e) =>
-				`<div class="serial-error">⚠ ${frappe.utils.escape_html(e.error)}</div>`).join('');
-			// WooCommerce live status + amounts (web rows mirror the WC order).
-			const wcStatusBadge = (can.wcStatusBadge && row.woo_status)
-				? `<span class="badge wc">${__('WC')}: ${frappe.utils.escape_html(row.woo_status)}</span>` : '';
-			const gbStatusBadge = (can.gbStatusBadge && row.gb_status_label)
-				? `<span class="badge wc">${__('GB')}: ${frappe.utils.escape_html(row.gb_status_label)}</span>` : '';
-			const cur = row.currency || undefined;
-			const amountsLine = !isCounter
-				? `<div class="meta amounts">${__('Total')} ${format_currency(row.order_total || 0, cur)}`
-					+ ` · ${__('Tax')} ${format_currency(row.total_tax || 0, cur)}`
-					+ ` · ${__('Shipping')} ${format_currency(row.shipping_total || 0, cur)}`
-					+ (row.discount_total ? ` · ${__('Discount')} −${format_currency(row.discount_total, cur)}` : '')
-					+ `</div>`
-				: '';
-			// P1: per-leg strip — local leg (counter only) = deferred serials/stock
-			// lines still owed; each DO is a distributor leg with its state-machine
-			// status and the house's web reference (pill opens the DO form). A web
-			// order carries its DOs as row.distributor_orders.
+			const legLines = agreementRows.map((a, i) => {
+				const kind = pdAgreementKind(a);
+				return `${pdAgreementNames([a])}: <span class="${['signed', 'sent'].includes(kind) ? '' : 'pd-warn'}">${agreementLabels[kind](a)}</span>`
+					+ (a.signed ? '' : `<button class="btn btn-xs btn-default btn-resend-agreement" data-i="${i}">${__('Resend link')}</button>`);
+			});
+			const serialErrorLines = serialErrors.map((e) => `<div class="pd-bad">${esc(e.error)}</div>`).join('');
+			// The distributor orders behind the card, each with the reference to quote on the phone.
 			const legs = (isCounter && row.legs) ? row.legs : null;
 			const doLegs = legs ? (legs.distributor_orders || []) : (isWeb ? (row.distributor_orders || []) : []);
-			const legPills = [];
-			if (legs && (legs.local.undelivered > 0 || legs.local.pending_serials > 0)) {
-				const bits = [];
-				if (legs.local.pending_serials > 0) bits.push(__('{0} serial(s) to dispose', [legs.local.pending_serials]));
-				if (legs.local.undelivered > 0) bits.push(__('{0} line(s) to ship', [legs.local.undelivered]));
-				legPills.push(`<span class="pill">${__('Local')}: ${bits.join(' · ')}</span>`);
-			}
-			if (legs && legs.awaiting_arrival > 0) {
-				legPills.push(`<span class="pill" style="background:var(--orange-100); color:var(--orange-700)">${__('{0} firearm(s) awaiting arrival', [legs.awaiting_arrival])}</span>`);
-			}
+			const local = (legs && doLegs.length) ? [
+				legs.local.pending_serials > 0 && __('{0} to dispose', [ffl.count(legs.local.pending_serials, 'gun', 'guns')]),
+				legs.local.undelivered > 0 && __('{0} to ship', [ffl.count(legs.local.undelivered, 'line', 'lines')]),
+			].filter(Boolean) : [];
+			if (local.length) legLines.push(__('From our stock: {0}', [local.join(', ')]));
 			doLegs.forEach((d) => {
-				// A ship-to-store leg is done when it has ARRIVED here, not when the
-				// distributor ships it.
+				// A ship-to-store order is done when it has arrived here, not when the distributor ships it.
 				const toStore = d.order_type === 'Procure To Store';
-				const arrived = toStore && d.receive_status === 'Received';
-				const done = toStore ? arrived : d.status === 'Complete';
-				// Status tone: trouble states must read at a glance on a queue wall.
-				const tone = done ? '' : ({
-					Error: 'background:var(--bg-red); color:var(--red-700)',
-					Hold: 'background:var(--orange-100); color:var(--orange-700)',
-					Cancelled: 'opacity:.55',
-				}[d.status] || '');
-				const state = !toStore ? d.status
-					: (arrived ? __('arrived')
-						: (d.receive_status === 'Partial' ? __('partly arrived') : d.status));
-				legPills.push(`<span class="pill leg-do ${done ? 'disposed' : ''}" data-do="${frappe.utils.escape_html(d.name)}" style="cursor:pointer; ${tone}" title="${__('Open Distributor Order')}">${frappe.utils.escape_html(d.distributor)}${toStore ? ' · ' + __('to store') : ''} · ${frappe.utils.escape_html(d.name)} · ${frappe.utils.escape_html(state)}${d.web_ref ? ' · ref ' + frappe.utils.escape_html(d.web_ref) : ''}</span>`);
+				const state = !toStore ? __(d.status)
+					: (d.receive_status === 'Received' ? __('arrived')
+						: (d.receive_status === 'Partial' ? __('partly arrived') : __(d.status)));
+				const tone = { Error: 'pd-bad', Hold: 'pd-warn' }[state === __(d.status) ? d.status : ''] || 'text-muted';
+				legLines.push(`<a class="pill leg-do" href="/app/distributor-order/${encodeURIComponent(d.name)}">${esc(d.distributor)} ${esc(d.name)}</a> <span class="${tone}">${
+					[toStore && __('to store'), esc(state), d.web_ref && __('ref {0}', [esc(d.web_ref)])].filter(Boolean).join(', ')}</span>`);
 			});
-			// Ship-to-store lines still on their way that the shelf could serve now
-			// One small button per line; the parcel, when it
-			// lands, becomes restock — the Distributor Order is never cancelled.
+			// Lines the distributor cancelled, sent short or has held too long: a person must act.
 			const subs = legs ? (legs.substitutable || []) : [];
-			// Legs a person must act on: the house killed a line, shipped
-			// short, or has held the order past its limit. Named with the web
-			// reference — the number to quote when phoning the distributor.
 			const trouble = legs ? (legs.trouble || []) : [];
-			trouble.forEach((t) => {
-				const label = { killed: __('{0} killed {1}'), short: __('{0} short-shipped {1}'),
-					hold: __('{0} hold {1}') }[t.kind] || '{0} {1}';
-				legPills.push(`<span class="pill" style="background:var(--bg-red); color:var(--red-700)">${label.replace('{0}', frappe.utils.escape_html(t.distributor)).replace('{1}', frappe.utils.escape_html(t.detail || ''))} · ${frappe.utils.escape_html(t.do_name)}${t.web_ref ? ' · ref ' + frappe.utils.escape_html(t.web_ref) : ''}</span>`);
-			});
-			// The waiting lines collapse behind one button:
-			// a pill per product buried the card, and Fulfill from stock was offered
-			// on lines the shelf could not cover — a click that only ever ended in
-			// "nothing on the shelf". The button now appears only when stock can
-			// serve a line, says how many, and opens the picker.
-			const servable = this._servableFromStock(subs);
-			if (servable.length) {
-				legPills.push(`<button class="btn btn-xs btn-default btn-fulfill-stock">${__('Fulfill from local stock ({0})', [servable.length])}</button>`);
-			}
-			// A troubled line still needs its two escape hatches on the card — the
-			// house killed it or shipped short, and that is not a stock question.
+			const say = {
+				killed: (a) => __('{0} cancelled {1} ({2})', a), short: (a) => __('{0} sent too few of {1} ({2})', a),
+				hold: (a) => __('{0} is holding the order: {1} ({2})', a), error: (a) => __('{0} did not take the order: {1} ({2})', a),
+			};
+			const troubleLines = trouble.map((t) => `<div class="pd-bad">${(say[t.kind] || say.error)(
+				[t.distributor, t.detail || '', t.do_name].map((v) => esc(v)))}</div>`).join('');
 			subs.filter((s) => trouble.some((t) => t.do_name === s.do_name)).forEach((s) => {
-				legPills.push(`<span class="pill" style="background:var(--gray-100); color:var(--gray-700)">${frappe.utils.escape_html(s.item_name || s.item_code)}`
-					+ ` <button class="btn btn-xs btn-default btn-resource" data-row="${frappe.utils.escape_html(s.row_name)}" style="margin-left:4px">${__('Re-source')}</button>`
-					+ ` <button class="btn btn-xs btn-default btn-cancel-line" data-row="${frappe.utils.escape_html(s.row_name)}" style="color:var(--red-600)">${__('Cancel line')}</button>`
-					+ `</span>`);
+				legLines.push(`${esc(s.item_name || s.item_code)}`
+					+ `<button class="btn btn-xs btn-default btn-resource" data-row="${esc(s.row_name)}">${__('Re-source')}</button>`
+					+ `<button class="btn btn-xs btn-default btn-cancel-line" data-row="${esc(s.row_name)}">${__('Cancel line')}</button>`);
 			});
-			const legsStrip = legPills.length
-				? `<div class="serials" style="margin-top:4px">${legPills.join('')}</div>` : '';
+			// Offered only when the shelf can cover a waiting line.
+			const servable = this._servableFromStock(subs);
 			const canRelease = pdCanPlace(row);
 			const extActions = this._extActions(row);
-			// Reference link: a Sales Invoice or the Woo Online Order.
-			const ref = isWeb
-				? `<a href="/app/woo-online-order/${encodeURIComponent(row.woo_online_order)}">${__('Order #{0}', [frappe.utils.escape_html(row.woo_order_id)])}</a>`
-				: (isGb
-					? `<a href="/app/gunbroker-order/${encodeURIComponent(row.gunbroker_order)}">${__('GunBroker #{0}', [frappe.utils.escape_html(row.gb_order_id)])}</a>`
-					: `<a href="/app/sales-invoice/${row.sales_invoice}">${row.sales_invoice}</a>`);
 			const $card = $(`
 				<div class="card">
 					<div>
-						<div class="who">${frappe.utils.escape_html(row.customer_name || row.customer)} ${typeBadge} ${fflBadge} ${payBadge} ${disposedBadge} ${shippedBadge} ${wcStatusBadge} ${gbStatusBadge} ${conflictBadge} ${pickupBadge} ${bannedBadge} ${agreementBadge}</div>
-						<div class="meta">
-							${ref}
-							· ${__('to')} ${frappe.utils.escape_html(row.destination_ffl_name || row.destination_ffl
-								|| (row.has_ship_address
-									? this._cityState(row.ship_to_preview) || __('shipping address')
-									: __('Counter pickup')))}
-							· ${frappe.datetime.str_to_user(row.posting_date)}
-						<span class="${row.overdue ? 'overdue' : ''}">· ${__('{0}d', [row.age_days || 0])}</span>
-							${row.outstanding_amount > 0 ? `· ${__('outstanding')} ${format_currency(row.outstanding_amount)}` : ''}
+						<div class="who">${esc(row.customer_name || row.customer)} ${badges.filter(Boolean).join(' ')}</div>
+						<div class="why">
+							${troubleLines}${serialErrorLines}
+							${disposeHint ? `<div class="meta">${disposeHint}</div>` : ''}
+							${!disposeHint && row.blocked_reason ? `<div class="meta">${esc(row.blocked_reason)}</div>` : ''}
+							${!disposeHint && !row.blocked_reason && pickupBlock ? `<div class="meta">${esc(pickupBlock)}</div>` : ''}
+							${needsGbInvoice ? `<div class="meta">${__('Disposed, but the invoice did not post. Create it, then ship from here so the tracking reaches GunBroker.')}</div>` : ''}
+							${row.sync_error ? `<div class="pd-warn">${__('Not updated from GunBroker ({0}). It may be out of date.', [ffl.count(row.sync_fail_count || 1, 'failed try', 'failed tries')])}</div>` : ''}
 						</div>
-						${amountsLine}
-						${row.note ? `<div class="meta" style="font-style:italic">📝 ${frappe.utils.escape_html(row.note)}</div>` : ''}
-						${row.sync_error ? `<div class="meta" style="color:var(--orange-600)" title="${frappe.utils.escape_html(row.sync_error)}">⚠ ${__('Could not refresh this order from GunBroker ({0} tries), so it may be out of date. Details are on the {1}.', [row.sync_fail_count || 1, `<a href="/app/gunbroker-order/${encodeURIComponent(row.gunbroker_order)}">${__('order')}</a>`])}</div>` : ''}
-						<div class="serials">${serials}</div>
+						<div class="meta facts">${facts}</div>
+						${row.note ? `<div class="serials"><span class="text-muted">${__('Note')}</span><span>${esc(row.note)}</span></div>` : ''}
+						${serials ? `<div class="serials"><span class="text-muted">${__('Serial')}</span>${serials}</div>` : ''}
 						${this._assignUnitsHtml(row)}
-						${legsStrip}
-						${agreementsStrip}
-						${serialErrorLines}
+						${legLines.length ? `<div class="legs">${legLines.map((x) => `<div>${x}</div>`).join('')}</div>` : ''}
 					</div>
 					<div class="actions">
 						${canRelease ? `<button class="btn btn-primary btn-sm btn-release">${__('Place order')}</button>` : ''}
-						${extActions.map((a, i) => `<button class="btn btn-default btn-sm btn-ext-action ${pdExtPrimary(a, row) ? 'btn-ext-primary' : ''}" data-ext="${i}">${frappe.utils.escape_html(a.label || a.id)}</button>`).join('')}
+						${extActions.map((a, i) => `<button class="btn btn-default btn-sm btn-ext-action ${pdExtPrimary(a, row) ? 'btn-ext-primary' : ''}" data-ext="${i}">${esc(a.label || a.id)}</button>`).join('')}
+						${servable.length ? `<button class="btn btn-default btn-sm btn-fulfill-stock">${__('Fulfill from local stock ({0})', [servable.length])}</button>` : ''}
 						${(can.recordPayment && !paid) ? `<button class="btn btn-default btn-sm btn-pay">${__('Record Payment')}</button>` : ''}
 						${can.markPaymentReceived && row.channel_stage === 'awaiting_payment' ? `<button class="btn btn-primary btn-sm btn-gb-paid">${__('Record Payment')}</button>` : ''}
 						${showDispose ? `<button class="btn btn-primary btn-sm btn-dispose" ${disposeDisabled ? 'disabled' : ''}>${__('Dispose')}</button>` : ''}
 						${isPickup && !pickupInvoice ? `<button class="btn btn-primary btn-sm btn-pickup" ${pickupBlock ? 'disabled' : ''}>${__('Pickup')}</button>` : ''}
-						${pickupInvoice ? `<a class="btn btn-default btn-sm" href="/app/pos-invoice/${encodeURIComponent(pickupInvoice)}">${__('Open counter order')}</a>` : ''}
-						${needsGbInvoice ? `<button class="btn btn-primary btn-sm btn-gb-invoice">${__('Create Invoice')}</button>
-							<div class="meta">${__('Disposed, but the invoice did not post. Create it, then Ship from here — a label bought on an order built in ShipStation by hand never reaches GunBroker.')}</div>` : ''}
+						${pickupInvoice ? `<a class="btn btn-default btn-sm btn-pickup-open" href="/app/pos-invoice/${encodeURIComponent(pickupInvoice)}">${__('Open counter order')}</a>` : ''}
+						${needsGbInvoice ? `<button class="btn btn-primary btn-sm btn-gb-invoice">${__('Create Invoice')}</button>` : ''}
 						${(isGb && row.disposed && !needsGbInvoice) ? `<button class="btn btn-default btn-sm btn-gb-tracking">${__('Enter tracking')}</button>` : ''}
 						${canShip ? `<button class="btn ${row.disposed ? 'btn-primary' : 'btn-default'} btn-sm btn-ship" ${shipDisabled ? 'disabled' : ''}>${__('Ship')}</button>` : ''}
 						${canMarkShipped ? `<button class="btn btn-default btn-sm btn-mark-shipped">${noAddress ? __('Mark Picked Up') : __('Mark Shipped (no ShipStation)')}</button>` : ''}
 						${(can.edit && !row.has_disposition && !row.ship_pushed) ? `<button class="btn btn-default btn-sm btn-edit-order">${__('Edit')}</button>` : ''}
-						${can.cancel ? `<button class="btn btn-default btn-sm btn-cancel-order" style="color:var(--red-600); border-color:var(--red-400)">${__('Cancel Order')}</button>` : ''}
-						${disposeHint ? `<div class="meta">${disposeHint}</div>` : ''}
-						${!disposeHint && row.blocked_reason ? `<div class="meta">${frappe.utils.escape_html(row.blocked_reason)}</div>` : ''}
-						${!disposeHint && !row.blocked_reason && pickupBlock ? `<div class="meta">${frappe.utils.escape_html(pickupBlock)}</div>` : ''}
+						${can.cancel ? `<button class="btn btn-default btn-sm btn-cancel-order">${__('Cancel Order')}</button>` : ''}
 					</div>
 				</div>`).appendTo($list);
 			row._$card = $card;
@@ -837,8 +668,6 @@ class PendingDispositionsApp {
 			$card.find('.btn-release').on('click', () => this._releaseLegs(row));
 			$card.find('.btn-ext-action').on('click', (e) => this._runExtAction(
 				extActions[$(e.currentTarget).data('ext')], row));
-			$card.find('.pill.leg-do').on('click', (e) => frappe.set_route(
-				'Form', 'Distributor Order', $(e.currentTarget).data('do')));
 			$card.find('.btn-dispose').on('click', () => this._startDispose(row));
 			$card.find('.btn-pickup').on('click', () => this._pickup(row));
 			$card.find('.btn-ship').on('click', () => this._confirmShip(row));
@@ -881,16 +710,15 @@ class PendingDispositionsApp {
 				if (sub) this._cancelLine(row, sub, trouble.find((t) => t.do_name === sub.do_name));
 			});
 			this._markPrimary($card, row);
-			// Confirm on a suggested gun is the next action on its card until Dispose
-			// opens; _markPrimary resets every button, so it is restored here.
-			$card.find('.btn-assign-confirm, .btn-assign-all').removeClass('btn-default').addClass('btn-primary');
+			// Until every unit has its gun, Confirm is the next step.
+			const $confirm = $card.find('.btn-assign-all, .btn-assign-confirm').first();
+			if ($confirm.length && !$card.find('.btn-primary').length) this._setPrimary($card, $confirm);
 		}
 	}
 
 	// ---- Model-level units (GunBroker, uniform-price web) --------------------------
-	// One row per unit sold: the suggested gun with a Confirm button, a scan field and
-	// a pick list for any other gun. Nothing is held until Confirm (or a scan / pick)
-	// reaches the server, and the server re-checks everything the page cannot.
+	// One row per unit sold: the suggested gun, a scan field and a pick list. Nothing is held until
+	// the server has it.
 	_assignUnitsHtml(row) {
 		const units = row.assign_units || [];
 		const can = this._can(row);
@@ -902,29 +730,28 @@ class PendingDispositionsApp {
 			if (u.refunded) {
 				return `<div class="assign-unit" data-row="${key}">
 					<span class="unit-label">${esc(u.unit_label)}</span>
-					<span class="badge amber">${__('Refunded on GunBroker')}</span>
-					<button class="btn btn-xs btn-link btn-unit-unrefund">${__('Undo')}</button>
+					<span>${__('Refunded on GunBroker')}</span>
+					<button class="btn btn-xs btn-default btn-unit-unrefund">${__('Undo')}</button>
 				</div>`;
 			}
-			const unsynced = u.unsynced
-				? ` <span class="badge amber">${__('Not on WooCommerce yet')}</span>` : '';
+			const unsynced = u.unsynced ? ` <span class="text-muted">${__('Not on WooCommerce yet')}</span>` : '';
 			const state = u.serial
-				? `<span class="pill">${esc(u.serial)}</span>${unsynced} <button class="btn btn-xs btn-default btn-unassign">${__('Unassign')}</button>`
+				? `<b>${esc(u.serial)}</b>${unsynced} <button class="btn btn-xs btn-default btn-unassign">${__('Unassign')}</button>`
 				: (u.suggested
-					? `<span class="pill suggested">${esc(u.suggested_label || u.suggested)}</span> <button class="btn btn-xs btn-primary btn-assign-confirm" data-serial="${esc(u.suggested)}">${__('Confirm')}</button>`
+					? `<span>${esc(u.suggested_label || u.suggested)}</span> <button class="btn btn-xs btn-default btn-assign-confirm" data-serial="${esc(u.suggested)}">${__('Confirm')}</button>`
 					: `<span class="text-muted">${__('No free gun to suggest')}</span>`);
 			const options = (candidates[u.item_code] || []).map((c) =>
 				`<option value="${esc(c.serial)}">${esc(c.label || c.serial)}</option>`).join('');
 			return `<div class="assign-unit" data-row="${key}">
 				<span class="unit-label">${esc(u.unit_label)}</span> ${state}
-				<input type="text" class="form-control input-xs assign-scan" placeholder="${__('Scan serial')}">
-				<select class="form-control input-xs assign-pick"><option value="">${__('Pick another gun…')}</option>${options}</select>
-				${can.unitRefund ? `<button class="btn btn-xs btn-link btn-unit-refunded">${__('Refunded on GunBroker')}</button>` : ''}
-				${u.error ? `<div class="serial-error" style="flex-basis:100%">⚠ ${esc(u.error)}</div>` : ''}
+				<input type="text" class="form-control input-xs assign-scan" placeholder="${__('Scan serial')}" aria-label="${__('Scan serial')}">
+				<select class="form-control input-xs assign-pick" aria-label="${__('Pick another gun')}"><option value="">${__('Pick another gun…')}</option>${options}</select>
+				${can.unitRefund ? `<button class="btn btn-xs btn-default btn-unit-refunded">${__('Refunded on GunBroker')}</button>` : ''}
+				${u.error ? `<div class="pd-bad" style="flex-basis:100%">${esc(u.error)}</div>` : ''}
 			</div>`;
 		}).join('');
 		const all = pdSuggestedUnits(units).length > 1
-			? `<button class="btn btn-xs btn-primary btn-assign-all">${__('Confirm all suggested ({0})', [pdSuggestedUnits(units).length])}</button>` : '';
+			? `<button class="btn btn-xs btn-default btn-assign-all">${__('Confirm all suggested ({0})', [pdSuggestedUnits(units).length])}</button>` : '';
 		return `<div class="assign-units">${all}${lines}</div>`;
 	}
 
@@ -973,19 +800,17 @@ class PendingDispositionsApp {
 			error: () => this._load(),
 		});
 		if (!refunded) return go();
-		frappe.confirm(
-			__('Mark this unit as refunded on GunBroker? It is left off the invoice and the bound book. Only do this once the buyer has really been refunded for it on GunBroker.'),
-			go);
+		const unit = (row.assign_units || []).find((u) => u.row === unitRow) || {};
+		frappe.confirm(__('Has the buyer been refunded on GunBroker for {0}? It is then left off the invoice and the bound book.',
+			[`<b>${frappe.utils.escape_html(unit.unit_label || '')}</b>`]), go);
 	}
 
-	// The one sentence every distributor-side action must show:
-	// RSR and Sports South cancel by phone only, so anything done
-	// here changes THIS system alone, and the operator has to make the call.
+	// Distributors cancel by phone only: every action here changes this store alone, and says so.
 	_distributorWarning(sub, troubleLeg, action) {
 		const esc = frappe.utils.escape_html;
-		const ref = (troubleLeg && troubleLeg.web_ref) ? troubleLeg.web_ref : '—';
-		return __('{0} changes only this store\'s system. The order at {1} stays live — call {1} to cancel it (order {2}, ref {3}). If it ships anyway it comes in as restock.',
-			[action, esc(sub.distributor), esc(sub.do_name), esc(ref)]);
+		const ref = troubleLeg && troubleLeg.web_ref ? `, ${__('ref {0}', [esc(troubleLeg.web_ref)])}` : '';
+		return __('{0} does not cancel the order at {1}. Call them: {2}. If it still ships, it becomes store stock.',
+			[action, esc(sub.distributor), `<b>${esc(sub.do_name)}${ref}</b>`]);
 	}
 
 	_resourceLine(row, sub, troubleLeg) {
@@ -994,14 +819,14 @@ class PendingDispositionsApp {
 			args: { doctype: 'Distributor', filters: { enabled: 1, stocking_enabled: 1 }, fields: ['name'] },
 			callback: (r) => {
 				const houses = (r.message || []).map((d) => d.name).filter((n) => n !== sub.distributor);
-				if (!houses.length) { frappe.msgprint(__('No other house can ship to the store.')); return; }
+				if (!houses.length) { frappe.msgprint(__('No other distributor ships to the store.')); return; }
 				const d = new frappe.ui.Dialog({
-					title: __('Re-source {0}', [frappe.utils.escape_html(sub.item_name || sub.item_code)]),
+					title: __('Order {0} from another distributor', [frappe.utils.escape_html(sub.item_name || sub.item_code)]),
 					fields: [
 						{ fieldtype: 'Select', fieldname: 'house', label: __('Order from'), options: houses.join('\n'), reqd: 1, default: houses[0] },
-						{ fieldtype: 'HTML', fieldname: 'warn', options: `<p class="text-muted">${this._distributorWarning(sub, troubleLeg, __('Re-source'))}</p>` },
+						{ fieldtype: 'HTML', fieldname: 'warn', options: `<p>${this._distributorWarning(sub, troubleLeg, __('Re-source'))}</p>` },
 					],
-					primary_action_label: __('I have noted it — re-source'),
+					primary_action_label: __('Create draft order'),
 					primary_action: () => {
 						const house = d.get_value('house');
 						d.hide();
@@ -1010,7 +835,7 @@ class PendingDispositionsApp {
 							args: { sales_invoice: row.sales_invoice, row_name: sub.row_name, distributor: house },
 							freeze: true,
 							callback: (res) => {
-								frappe.show_alert({ message: __('Draft order {0} created — place it from this queue.', [(res.message || {}).do_name || '']), indicator: 'green' }, 8);
+								frappe.show_alert({ message: __('Draft order {0} created. Place it from this page.', [(res.message || {}).do_name || '']), indicator: 'green' }, 8);
 								this._load();
 							},
 						});
@@ -1024,8 +849,8 @@ class PendingDispositionsApp {
 	// Cancelling a line is the existing Edit flow (cancel + rebuild without the
 	// line); the warning is what the user asked for, the edit page does the rest.
 	_cancelLine(row, sub, troubleLeg) {
-		frappe.confirm(this._distributorWarning(sub, troubleLeg, __('Cancel line')) + ' '
-			+ __('Continue to Edit, where you remove the line?'),
+		frappe.confirm(`${this._distributorWarning(sub, troubleLeg, __('Cancel line'))}<br><br>${
+			__('Open Edit to remove {0}?', [frappe.utils.escape_html(sub.item_name || sub.item_code)])}`,
 			() => frappe.set_route('create-order', 'edit', row.sales_invoice));
 	}
 
@@ -1039,8 +864,7 @@ class PendingDispositionsApp {
 	// The collapsed list: which waiting product to serve from the shelf, with the
 	// units free behind each one. One line skips straight to it.
 	_pickFromStock(row, servable) {
-		const esc = frappe.utils.escape_html;
-		const label = (s) => __('{0} — need {1}, {2} in local stock',
+		const label = (s) => __('{0}: need {1}, {2} in local stock',
 			[s.item_name || s.item_code, s.qty, s.available]);
 		if (!servable.length) return;
 		if (servable.length === 1) { this._fulfillFromStock(row, servable[0]); return; }
@@ -1050,8 +874,8 @@ class PendingDispositionsApp {
 				{ fieldtype: 'Select', fieldname: 'line', label: __('Product'), reqd: 1,
 					options: servable.map((s) => ({ label: label(s), value: s.row_name })),
 					default: servable[0].row_name },
-				{ fieldtype: 'HTML', fieldname: 'note', options: `<p class="text-muted">${esc(
-					__('The distributor order stays placed; when that parcel arrives it is restock.'))}</p>` },
+				{ fieldtype: 'HTML', fieldname: 'note', options: `<p class="text-muted">${
+					__('The distributor order stays placed. Its parcel becomes store stock.')}</p>` },
 			],
 			primary_action_label: __('Fulfill from local stock'),
 			primary_action: () => {
@@ -1073,14 +897,14 @@ class PendingDispositionsApp {
 			args: { sales_invoice: row.sales_invoice, row_name: sub.row_name, serial_no: serial || null },
 			freeze: true,
 			callback: () => {
-				frappe.show_alert({ message: __('Served from stock.'), indicator: 'green' }, 6);
+				frappe.show_alert({ message: __('Fulfilled from local stock.'), indicator: 'green' }, 6);
 				this._load();
 			},
 		});
-		const stays = __('{0} {1} stays placed; when it arrives it is restock.', [esc(sub.distributor), esc(sub.do_name)]);
+		const stays = __('{0} {1} stays placed. Its parcel becomes store stock.', [esc(sub.distributor), esc(sub.do_name)]);
 		if (!sub.is_firearm) {
 			if (confirmed) { go(null); return; }
-			frappe.confirm(__('Serve {0} × {1} from shelf stock? {2}', [sub.qty, esc(sub.item_name || sub.item_code), stays]),
+			frappe.confirm(__('Use {0} × {1} from local stock? {2}', [sub.qty, esc(sub.item_name || sub.item_code), stays]),
 				() => go(null));
 			return;
 		}
@@ -1091,11 +915,11 @@ class PendingDispositionsApp {
 			callback: (r) => {
 				const list = (r.message || {})[sub.item_code] || [];
 				if (!list.length) {
-					frappe.msgprint(__('No unheld {0} on the shelf.', [esc(sub.item_name || sub.item_code)]));
+					frappe.msgprint(__('No free {0} in stock.', [esc(sub.item_name || sub.item_code)]));
 					return;
 				}
 				const d = new frappe.ui.Dialog({
-					title: __('Fulfill {0} from stock', [esc(sub.item_name || sub.item_code)]),
+					title: __('Fulfill {0} from local stock', [esc(sub.item_name || sub.item_code)]),
 					fields: [
 						{ fieldtype: 'Select', fieldname: 'serial', label: __('Serial'), options: list.join('\n'), reqd: 1, default: list[0] },
 						{ fieldtype: 'HTML', fieldname: 'note', options: `<p class="text-muted">${stays}</p>` },
@@ -1132,48 +956,44 @@ class PendingDispositionsApp {
 	// register, so each action opens a draft ticket there.
 	_renderPreorderCard(row, $list) {
 		const esc = frappe.utils.escape_html;
-		const payBadge = row.cancelled ? `<span class="badge warn">${__('Cancelled')}</span>`
-			: row.handed_over ? `<span class="badge ok">${__('Picked up')}</span>`
-			: row.paid ? `<span class="badge ok">${__('Paid')}</span>`
-			: (row.held > 0.005 ? `<span class="badge amber">${__('Partly paid')}</span>`
-				: `<span class="badge amber">${__('Unpaid')}</span>`);
+		const open = !row.cancelled && !row.handed_over;
+		const badge = open && !row.paid
+			? frappe.ui.badge.html({ label: row.held > 0.005 ? __('Partly paid') : __('Unpaid'), theme: 'amber' }) : '';
 		const items = (row.items || []).map((i) =>
-			`<span class="pill">${esc(String(i.qty))} × ${esc(i.item_name || i.item_code)}${i.serial ? ` · ${esc(i.serial)}` : ''}</span>`).join('');
+			`<span class="pill">${esc(String(i.qty))} × ${esc(i.item_name || i.item_code)}${i.serial ? `, ${__('serial {0}', [esc(i.serial)])}` : ''}</span>`).join('');
 		const drafts = row.drafts || {};
 		const refunds = drafts.refunds || [];
 		// A gun line takes a free gun of the same model by hand: a first one, or another for the one put by.
 		const gunAction = pdPreorderGunAction(row);
-		const open = (inv, label) => `<button class="btn btn-default btn-sm btn-preorder-open" data-inv="${esc(inv)}">${label}</button>`;
+		const openAt = (inv, label) => `<button class="btn btn-default btn-sm btn-preorder-open" data-inv="${esc(inv)}">${label}</button>`;
 		let actions;
-		if (row.cancelled || row.handed_over) {
-			actions = refunds.length ? open(refunds[0], __('Open refund at register'))
+		if (!open) {
+			actions = refunds.length ? openAt(refunds[0], __('Open refund at register'))
 				: `<button class="btn btn-default btn-sm btn-preorder-refund">${__('Refund')}</button>`;
 		} else {
-			actions = (drafts.payment ? open(drafts.payment, __('Open payment at register'))
-				: drafts.pickup ? open(drafts.pickup, __('Open pickup at register'))
+			actions = (drafts.payment ? openAt(drafts.payment, __('Open payment at register'))
+				: drafts.pickup ? openAt(drafts.pickup, __('Open pickup at register'))
 				: row.ready ? `<button class="btn btn-default btn-sm btn-preorder-pickup">${__('Open pickup')}</button>`
 				: (row.paid ? '' : `<button class="btn btn-default btn-sm btn-preorder-pay">${__('Take payment')}</button>`))
 				+ (gunAction && !drafts.pickup ? `<button class="btn btn-default btn-sm btn-preorder-gun">${
 					gunAction === 'change' ? __('Change gun') : __('Assign gun')}</button>` : '')
-				+ `<button class="btn btn-default btn-sm btn-preorder-cancel" style="color:var(--red-600); border-color:var(--red-400)">${__('Cancel & refund')}</button>`;
+				+ `<button class="btn btn-default btn-sm btn-preorder-cancel">${__('Cancel & refund')}</button>`;
 		}
 		const $card = $(`
 			<div class="card">
 				<div>
-					<div class="who">${esc(row.customer_name || row.customer)} <span class="badge ind">${__('Pre-order')}</span> ${payBadge}</div>
-					<div class="meta">
+					<div class="who">${esc(row.customer_name || row.customer)} ${badge}</div>
+					<div class="why">${row.blocked_reason ? `<div class="meta">${esc(row.blocked_reason)}</div>` : ''}</div>
+					<div class="meta facts">
 						<a href="/app/sales-order/${encodeURIComponent(row.sales_order)}">${esc(row.sales_order)}</a>
-						· ${frappe.datetime.str_to_user(row.posting_date)}
-						<span>· ${__('{0}d', [row.age_days || 0])}</span>
-						${row.eta && !row.ready ? `· ${__('ETA')} ${frappe.datetime.str_to_user(row.eta)}` : ''}
+						<span>${row.handed_over ? __('Pre-order, picked up') : __('Pre-order')}</span>
+						<span>${this._day(row)}, ${row.age_days ? ffl.count(row.age_days, 'day', 'days') : __('today')}</span>
+						${row.eta && !row.ready ? `<span>${__('Expected {0}', [frappe.datetime.str_to_user(row.eta)])}</span>` : ''}
+						<span>${__('Paid {0} of {1}', [format_currency(row.held || 0), format_currency(row.grand_total || 0)])}</span>
 					</div>
-					<div class="meta">${__('Paid')} ${format_currency(row.held || 0)} / ${format_currency(row.grand_total || 0)}</div>
 					<div class="serials">${items}</div>
 				</div>
-				<div class="actions">
-					${actions}
-					${row.blocked_reason ? `<div class="meta">${esc(row.blocked_reason)}</div>` : ''}
-				</div>
+				<div class="actions">${actions}</div>
 			</div>`).appendTo($list);
 		row._$card = $card;
 		$card.find('.btn-preorder-pay').on('click', () => this._preorderPay(row));
@@ -1185,8 +1005,7 @@ class PendingDispositionsApp {
 		this._markPrimary($card, row);
 		// An open ticket is the next step wherever the card sits.
 		if (drafts.payment || drafts.pickup || refunds.length) {
-			$card.find('.btn').removeClass('btn-primary').addClass('btn-default');
-			$card.find('.btn-preorder-open').first().removeClass('btn-default').addClass('btn-primary');
+			this._setPrimary($card, $card.find('.btn-preorder-open').first());
 		}
 	}
 
@@ -1200,7 +1019,7 @@ class PendingDispositionsApp {
 		frappe.call({ method: 'ffl_core.preorder.serial_choices', args: { sales_order: row.sales_order } }).then((r) => {
 			const lines = (r && r.message && r.message.lines) || [];
 			if (!lines.some((l) => (l.choices || []).length)) {
-				frappe.msgprint(__('No gun of this model is free on the shelf.'));
+				frappe.msgprint(__('No gun of this model is free in stock.'));
 				return;
 			}
 			const fields = lines.map((l, i) => ({
@@ -1208,7 +1027,7 @@ class PendingDispositionsApp {
 				options: [''].concat(l.choices || []).join('\n'), default: l.serial || '',
 			}));
 			const d = new frappe.ui.Dialog({
-				title: __('Gun · {0}', [row.sales_order]),
+				title: __('Gun for {0}', [row.sales_order]),
 				fields,
 				primary_action_label: __('Save'),
 				primary_action: (v) => {
@@ -1247,7 +1066,7 @@ class PendingDispositionsApp {
 			this._toRegister(m.pos_invoice);
 		});
 		const d = new frappe.ui.Dialog({
-			title: __('Take payment · {0}', [row.sales_order]),
+			title: __('Take payment: {0}', [row.sales_order]),
 			fields: [{ fieldname: 'amount', fieldtype: 'Currency', label: __('Amount'), reqd: 1 }],
 			primary_action_label: __('Take payment'),
 			primary_action: (v) => open(v.amount),
@@ -1259,7 +1078,7 @@ class PendingDispositionsApp {
 
 	_preorderCancel(row) {
 		const d = new frappe.ui.Dialog({
-			title: __('Cancel & refund · {0}', [row.sales_order]),
+			title: __('Cancel & refund: {0}', [row.sales_order]),
 			fields: [{ fieldname: 'reason', fieldtype: 'Small Text', label: __('Reason'), reqd: 1 }],
 			primary_action_label: row.held > 0.005
 				? __('Cancel and refund {0}', [format_currency(row.held)]) : __('Cancel pre-order'),
@@ -1321,13 +1140,18 @@ class PendingDispositionsApp {
 		return [(p || {}).city, (p || {}).state].filter(Boolean).join(', ');
 	}
 
+	// License number and expiry, for the Dispose and Ship dialogs.
+	_fflLine(row) {
+		const exp = row.ffl_expiry_date ? frappe.datetime.str_to_user(row.ffl_expiry_date) : __('unknown');
+		return `${__('FFL {0}', [frappe.utils.escape_html(row.destination_ffl || '')])}, <span class="${
+			row.ffl_expired ? 'text-danger' : ''}">${__('expires {0}', [exp])}</span>`;
+	}
+
 	_releaseLegs(row) {
-		const n = pdDraftLegs(row).length;
+		const orders = pdDraftLegs(row).map((d) => `${d.distributor} ${d.name}`).join(', ');
 		const owed = flt(row.outstanding_amount) > 0
-			? ' ' + __('This order still owes {0} — the goods come to the store and the balance is collected at pickup.', [format_currency(row.outstanding_amount)])
-			: '';
-		frappe.confirm(
-			__('Place {0} distributor order(s) with the distributor now?', [n]) + owed,
+			? ' ' + __('The customer still owes {0}, collected at pickup.', [format_currency(row.outstanding_amount)]) : '';
+		frappe.confirm(__('Place {0} now?', [`<b>${frappe.utils.escape_html(orders)}</b>`]) + owed,
 			() => this._doReleaseLegs(row));
 	}
 
@@ -1335,16 +1159,16 @@ class PendingDispositionsApp {
 		frappe.call({
 			method: 'ffl_core.api.manual_order.release_order_legs',
 			args: row.source === 'woo' ? { woo_online_order: row.woo_online_order } : { sales_invoice: row.sales_invoice },
-			freeze: true, freeze_message: __('Placing the distributor order(s)…'),
+			freeze: true, freeze_message: __('Placing…'),
 			callback: (r) => {
 				const m = r.message || {};
 				if ((m.released || []).length) {
-					frappe.show_alert({ message: __('{0} distributor order(s) confirmed and queued for placement.', [m.released.length]), indicator: 'green' }, 6);
+					frappe.show_alert({ message: __('{0} on the way to the distributor.', [ffl.count(m.released.length, 'order', 'orders')]), indicator: 'green' }, 6);
 				}
 				if ((m.failed || []).length) {
 					frappe.msgprint({
 						title: __('Some distributor orders were not placed'), indicator: 'orange',
-						message: m.failed.map((f) => `${frappe.utils.escape_html(f.name)} — ${frappe.utils.escape_html(f.error)}`).join('<br>')
+						message: m.failed.map((f) => `${frappe.utils.escape_html(f.name)}: ${frappe.utils.escape_html(f.error)}`).join('<br>')
 							+ `<p>${__('Fix the cause, then place again.')}</p>`,
 					});
 				}
@@ -1359,7 +1183,7 @@ class PendingDispositionsApp {
 	_enterGbTracking(row) {
 		frappe.prompt([{ fieldname: 'tracking_number', fieldtype: 'Data', reqd: 1,
 			label: __('Tracking number'),
-			description: __('From the label bought in ShipStation. It is sent to GunBroker.') }],
+			description: __('From the label bought in ShipStation.') }],
 		(v) => frappe.call({
 			method: 'ffl_integrations.gunbroker.fulfillment.enter_gb_tracking',
 			args: { gunbroker_order: row.gunbroker_order, tracking_number: v.tracking_number },
@@ -1374,7 +1198,7 @@ class PendingDispositionsApp {
 				}, 7);
 				this._load();
 			},
-		}), __('Enter tracking — GunBroker #{0}', [row.gb_order_id]), __('Send'));
+		}), __('Enter tracking: GunBroker #{0}', [row.gb_order_id]), __('Send to GunBroker'));
 	}
 
 	// GunBroker's own "payment received" flag is a click on their website, so it
@@ -1394,7 +1218,7 @@ class PendingDispositionsApp {
 				const posted = res.status === 'created' || res.status === 'exists';
 				frappe.show_alert({
 					message: posted
-						? __('Invoice {0} posted — this order can now ship.', [res.sales_invoice])
+						? __('Invoice {0} posted. The order can ship.', [res.sales_invoice])
 						: __('Invoice {0} was left in Draft. Open it to see why.', [res.sales_invoice]),
 					indicator: posted ? 'green' : 'orange',
 				}, 7);
@@ -1417,12 +1241,11 @@ class PendingDispositionsApp {
 		const modes = [cardMop, 'Zelle', 'ACH', 'Check/Money Order']
 			.concat(row.card_checkout_on_gb ? ['GunBroker Card'] : []);
 		const d = new frappe.ui.Dialog({
-			title: __('Record Payment — GunBroker #{0}', [row.gb_order_id]),
+			title: __('Record Payment: GunBroker #{0}', [row.gb_order_id]),
 			fields: [
 				{
 					fieldtype: 'Select', fieldname: 'mode', label: __('Payment Method'),
 					options: modes.join('\n'), default: 'Check/Money Order', reqd: 1,
-					description: __('GunBroker orders are not paid in cash.'),
 					// A Zelle number must not ride along as a cheque number (or an approval code).
 					onchange: () => { if (d.get_value('transaction_number')) d.set_value('transaction_number', ''); },
 				},
@@ -1433,7 +1256,7 @@ class PendingDispositionsApp {
 					label: __('Transaction Number / Approval Code'),
 					depends_on: `eval:doc.mode!='GunBroker Card' && !${keyedNow}`,
 					mandatory_depends_on: `eval:doc.mode!='GunBroker Card' && !${keyedNow}`,
-					description: __('The check or money-order number, the Zelle / ACH confirmation, or the card approval code from the Virtual Terminal; never the card number.'),
+					description: __('Check number, Zelle or ACH confirmation, or card approval code. Never the card number.'),
 				},
 				{
 					fieldtype: 'Currency', fieldname: 'amount', label: __('Amount'),
@@ -1444,7 +1267,7 @@ class PendingDispositionsApp {
 					fieldtype: 'Date', fieldname: 'received_on', label: __('Payment received on'),
 					default: frappe.datetime.get_today(),
 					depends_on: `eval:!${keyedNow}`, mandatory_depends_on: `eval:!${keyedNow}`,
-					description: __('The day it went INTO the bank, not the day it arrived in the post.'),
+					description: __('The day it went into the bank.'),
 				},
 			],
 			primary_action_label: __('Record Payment'),
@@ -1466,7 +1289,7 @@ class PendingDispositionsApp {
 						return;
 					}
 					if (res && res.ok) {
-						frappe.show_alert({ message: __('Card approved — this order can now be disposed.'),
+						frappe.show_alert({ message: __('Card approved. The order can be disposed.'),
 							indicator: 'green' }, 7);
 					}
 					this._load();
@@ -1484,7 +1307,7 @@ class PendingDispositionsApp {
 						if (r.message?.ok) {
 							d.hide();
 							frappe.show_alert({
-								message: __('Payment recorded — this order can now be disposed.'),
+								message: __('Payment recorded. The order can be disposed.'),
 								indicator: 'green',
 							}, 7);
 							this._load();
@@ -1506,7 +1329,7 @@ class PendingDispositionsApp {
 		const saveOffer = cof ? await cof.offer(row.customer) : null;
 		const link = window.ffl && window.ffl.payLink && window.ffl.payLink.available() ? window.ffl.payLink : null;
 		const d = new frappe.ui.Dialog({
-			title: __('Record Payment — {0}', [row.sales_invoice]),
+			title: __('Record Payment: {0}', [row.sales_invoice]),
 			fields: [
 				{
 					fieldtype: 'Select', fieldname: 'mode', label: __('Payment Method'),
@@ -1549,7 +1372,6 @@ class PendingDispositionsApp {
 					default: frappe.datetime.get_today(),
 					depends_on: "eval:!(doc.mode=='Credit Card' && doc.send_link)",
 					mandatory_depends_on: "eval:!(doc.mode=='Credit Card' && doc.send_link)",
-					description: __('Set it back if the money arrived on an earlier day.'),
 				},
 			],
 			primary_action_label: __('Record Payment'),
@@ -1585,7 +1407,7 @@ class PendingDispositionsApp {
 					const res = await window.ffl.chargeSalesInvoice(row.sales_invoice, flt(v.amount), { saveCard, keyed });
 					if (res && res.skip) {
 						frappe.msgprint({ title: __('Terminal not configured'), indicator: 'orange',
-							message: __('The {0} device is not set up on this store. Take the card on the Virtual Terminal or your standalone terminal first, then tick "Already charged on Virtual Terminal" and enter its approval code.', [(card && card.label) || __('card processor')]) });
+							message: __('This store has no {0} terminal. Take the card on the Virtual Terminal, then tick "Already charged on Virtual Terminal" and enter the approval code.', [(card && card.label) || __('card processor')]) });
 						if (keyed) d.set_value('keyed', 0);   // keyed hides the box the message points to
 						d.show();
 						return;
@@ -1593,8 +1415,8 @@ class PendingDispositionsApp {
 					if (res && res.ok) {
 						frappe.show_alert({
 							message: res.paid
-								? __('Card approved — {0} fully paid.', [row.sales_invoice])
-								: __('Card approved — {0} still outstanding.', [format_currency(res.outstanding)]),
+								? __('Card approved. {0} is fully paid.', [row.sales_invoice])
+								: __('Card approved. {0} still outstanding.', [format_currency(res.outstanding)]),
 							indicator: 'green',
 						}, 7);
 					}
@@ -1610,8 +1432,8 @@ class PendingDispositionsApp {
 							d.hide();
 							frappe.show_alert({
 								message: r.message.paid
-									? __('Payment recorded — {0} fully paid.', [row.sales_invoice])
-									: __('Payment recorded — {0} still outstanding.', [format_currency(r.message.outstanding)]),
+									? __('Payment recorded. {0} is fully paid.', [row.sales_invoice])
+									: __('Payment recorded. {0} still outstanding.', [format_currency(r.message.outstanding)]),
 								indicator: 'green',
 							}, 7);
 							this._load();
@@ -1664,7 +1486,7 @@ class PendingDispositionsApp {
 					return;
 				}
 				frappe.show_alert({
-					message: __('Picked up — order closed.'), indicator: 'green',
+					message: __('Picked up. The order is closed.'), indicator: 'green',
 				}, 7);
 				this._load();
 			},
@@ -1702,40 +1524,27 @@ class PendingDispositionsApp {
 		const actionLabel = __('Dispose');
 		const ref = isWeb ? __('order #{0}', [row.woo_order_id])
 			: (isGb ? __('GunBroker #{0}', [row.gb_order_id]) : row.sales_invoice);
-		const buyerType = isWeb
-			? __('Web')
-			: (isGb ? __('GunBroker')
-				: (row.is_business ? __('Business (FFL)') : __('Individual')));
-		const exp = row.ffl_expiry_date ? frappe.datetime.str_to_user(row.ffl_expiry_date) : __('unknown');
-		const expStyle = row.ffl_expired ? ' style="color:var(--red-600);font-weight:600"' : '';
-		// Item-level GunBroker lines sell a quantity of stock with no serial —
-		// ammunition, optics, parts. They belong in the same list as the guns:
-		// this is the operator's last look at what the order actually contains
-		// before it is booked, and a box of ammunition missing from it reads as
-		// an order that ships one thing while the invoice bills two.
+		const buyerType = isWeb ? __('Web') : isGb ? __('GunBroker')
+			: row.is_business ? __('Business (FFL)') : __('Individual');
+		// Ammunition, optics and parts have no serial: they are listed by quantity, so the list matches the invoice.
 		const serialItems = (row.pending_serials || []).map((s) =>
 			`<li>${frappe.utils.escape_html(s.serial)}</li>`);
 		const stockItems = (row.stock_units || []).map((u) =>
-			`<li>${u.qty} &times; ${frappe.utils.escape_html(u.item_code)}</li>`);
+			`<li>${u.qty} × ${frappe.utils.escape_html(u.item_code)}</li>`);
 		const units = serialItems.concat(stockItems);
-		const serials = units.join('') || `<li>${__('(none)')}</li>`;
-		const unitsLabel = (serialItems.length && stockItems.length) ? __('Sold')
-			: (serialItems.length ? __('Serial(s)') : __('Item(s)'));
+		const unitsLabel = !serialItems.length || stockItems.length ? __('Items')
+			: serialItems.length === 1 ? __('Serial') : __('Serials');
 		const summary = `
 			<div class="ffl-dispose-summary">
 				<div><b>${__('Customer')}:</b> ${frappe.utils.escape_html(row.customer_name || row.customer)} (${buyerType})</div>
 				${row.ships_direct === true
-					? `<div style="margin-top:6px"><b>${__('Ships to')}:</b> ${__('the buyer directly — nothing here needs an FFL')}</div>`
-					: `<div style="margin-top:6px"><b>${__('Ship to FFL')}:</b> ${frappe.utils.escape_html(row.destination_ffl_name || row.destination_ffl)}</div>
-				<div class="text-muted" style="font-size:12px">
-					${frappe.utils.escape_html(row.destination_ffl || '')} · ${__('exp')} <span${expStyle}>${exp}</span>
-				</div>`}
-				<div style="margin-top:8px"><b>${unitsLabel}:</b><ul>${serials}</ul></div>
-				<div class="text-muted" style="margin-top:8px">
-					${row.ships_direct === true
-						? __('This takes the goods out of stock and raises the invoice. No bound-book entry, and nothing goes to FastBound.')
-						: __('This books the bound-book transfer, removes the gun from stock, and pushes to FastBound.')}
-				</div>
+					? `<div><b>${__('Ships to')}:</b> ${__('the buyer directly')}</div>`
+					: `<div><b>${__('Ship to FFL')}:</b> ${frappe.utils.escape_html(row.destination_ffl_name || row.destination_ffl)}<br>
+						<span class="text-muted">${this._fflLine(row)}</span></div>`}
+				<div><b>${unitsLabel}:</b><ul>${units.join('') || `<li>${__('None')}</li>`}</ul></div>
+				<div class="text-muted">${row.ships_direct === true
+					? __('Takes the goods out of stock and makes the invoice. No bound-book entry.')
+					: __('Writes the transfer to the bound book and FastBound, and takes the gun out of stock.')}</div>
 			</div>`;
 		// A Type 03 (Curio & Relic) collector has no dealer at the far end and no
 		// 4473 — this dialog IS the verification. The fields below are added only
@@ -1751,30 +1560,31 @@ class PendingDispositionsApp {
 		// writes who, what and why on the invoice).
 		const unsigned = isCounter ? (row.agreements_missing || []) : [];
 		const d = new frappe.ui.Dialog({
-			title: `${actionLabel} — ${ref}`,
+			title: `${actionLabel}: ${ref}`,
 			fields: [
 				...(unsigned.length ? [
-					{ fieldtype: 'HTML', fieldname: 'agreement_warning', options: `<div class="ffl-agreement-warning">${__('{0} has not signed {1}. Disposing without the signed acknowledgment is recorded on the order. Continue?', [frappe.utils.escape_html(row.customer_name || row.customer), pdAgreementNames(unsigned)])}</div>` },
+					{ fieldtype: 'HTML', fieldname: 'agreement_warning', options: `<p class="text-danger">${__('{0} has not signed {1}. Disposing without it is recorded on the order under your name.', [frappe.utils.escape_html(row.customer_name || row.customer), pdAgreementNames(unsigned)])}</p>` },
 					{ fieldtype: 'Small Text', fieldname: 'agreement_reason', label: __('Reason (optional)') },
 				] : []),
 				{ fieldtype: 'HTML', fieldname: 'summary', options: summary },
 				...(locFields.length ? [{
 					fieldtype: 'HTML', fieldname: 'stg_head',
-					options: `<div style="font-weight:600;margin:6px 0 2px">${__('Where did these come from?')}</div>
-						<div class="text-muted" style="font-size:12px">${__('Leave blank if you are not sure; it goes on the Not placed list.')}</div>`,
+					options: `<b>${__('Where did these come from?')}</b>
+						<p class="text-muted">${__('Leave blank if you are not sure.')}</p>`,
 				}] : []),
 				...locFields.map((f) => ({ fieldtype: 'Select', fieldname: f.fieldname, label: f.label,
 					options: f.options, default: f.default })),
 				...(isCr ? this._crFields(row, ctx) : []),
 				...(row.refund_unmatched ? [{
 					fieldtype: 'HTML', fieldname: 'refund_warning',
-					options: `<div style="color:var(--orange-600)">${__('{0} was refunded on WooCommerce. Check there that every gun above still ships.', [format_currency(row.refunded_total)])}</div>`,
+					options: `<div style="color: var(--text-on-orange)">${__('{0} was refunded on WooCommerce. Check there that every gun above still ships.', [format_currency(row.refunded_total)])}</div>`,
 				}] : []),
 				{
 					fieldtype: 'Check', fieldname: 'confirm',
 					label: isCr
 						? __("I have compared these details against the collector's C&R license")
-						: __("I've verified the FFL and serial number(s)"),
+						: row.ships_direct === true ? __("I've verified the items above")
+						: __("I've verified the FFL and the serial numbers"),
 					change: () => d.get_primary_btn().prop('disabled', !this._disposeGateOk(d, isCr)),
 				},
 			],
@@ -1806,10 +1616,11 @@ class PendingDispositionsApp {
 							// failure there must not read as a clean Dispose.
 							const inv = r.message.invoice_status;
 							const invFailed = kind === 'gunbroker' && inv && inv !== 'created' && inv !== 'exists';
+							const guns = ffl.count(r.message.disposed_count, 'firearm', 'firearms');
 							frappe.show_alert({
 								message: invFailed
-									? __('Disposed {0} firearm(s), but the invoice did not post. Use Create Invoice on the card.', [r.message.disposed_count])
-									: __('Disposed {0} firearm(s); FastBound push queued.', [r.message.disposed_count]),
+									? __('{0} disposed, but the invoice did not post. Click Create Invoice.', [guns])
+									: r.message.disposed_count ? __('{0} disposed. FastBound gets the record next.', [guns]) : __('Order disposed.'),
 								indicator: invFailed ? 'orange' : 'green',
 							}, 7);
 							this._load();
@@ -1828,9 +1639,8 @@ class PendingDispositionsApp {
 		d.show();
 		// Gate the action on the checkbox (and, for C&R, on the fields).
 		d.get_primary_btn().prop('disabled', true);
-		// Red, but still .btn-primary: the checkbox handlers look the button up by
-		// that class on every change (see the front-end invariant test).
-		if (unsigned.length) d.$wrapper.addClass('ffl-dispose-unsigned');
+		// Red, and still .btn-primary: the checkbox handlers look the button up by that class.
+		if (unsigned.length) d.get_primary_btn().addClass('btn-danger');
 		// The C&R rows are split into short sections; drop the rules between them.
 		if (isCr) d.$wrapper.addClass('ffl-dispose-cr');
 	}
@@ -1851,8 +1661,8 @@ class PendingDispositionsApp {
 			{
 				fieldtype: 'HTML', fieldname: 'cr_header',
 				options: `<hr><div style="font-weight:600;margin-bottom:4px">${__('C&R (Type 03) verification')}</div>
-					<div class="text-muted" style="font-size:12px;margin-bottom:8px">
-						${__('Enter these exactly as on the license; the parcel ships to this address, the licensed premises.')}
+					<div class="text-muted">
+						${__('Copy these from the license. The parcel ships to this address.')}
 					</div>`,
 			},
 			// Short fields in pairs (license | expiry, address lines, city | state | ZIP);
@@ -1860,7 +1670,7 @@ class PendingDispositionsApp {
 			{ fieldtype: 'Section Break' },
 			f({ fieldtype: 'Data', fieldname: 'cr_license_number', reqd: 1,
 				label: __('C&R license number'), default: p.license_number || '',
-				description: __('Fourth group must be 03 — e.g. 1-23-456-03-7C-89012') }),
+				description: __('The fourth group must be 03, as in 1-23-456-03-7C-89012') }),
 			{ fieldtype: 'Column Break' },
 			// Deliberately not pre-filled from a previous order: a licence that
 			// was valid then may have lapsed since, so it is read fresh every time.
@@ -1923,21 +1733,21 @@ class PendingDispositionsApp {
 		return !!d.get_value('confirm') && (!isCr || this._crGateOk(d));
 	}
 
-	// Mark Shipped / Picked Up (no ShipStation) — the escape hatch for an
-	// order that can't or shouldn't go through ShipStation: destination FFL
-	// expired after dispose, integration misconfigured, label bought outside
-	// ShipStation, or a direct order handed over at the counter. The server
-	// also books the Delivery Note leg for deferred non-firearm stock lines
-	// (stock + COGS) before stamping the row shipped. It does NOT require a
-	// dispose (same as the ShipStation push) — when guns are still open the
-	// confirm says so, and the row stays queued for them.
+	// Mark Shipped / Picked Up: for an order that does not go through ShipStation. The server also takes the
+	// accessories out of stock. Guns still to dispose keep the order on this page.
+	_isCounterPickup(row) { return !row.destination_ffl && !row.has_ship_address; }
+
 	_markShippedManually(row) {
 		const undisposed = (row.pending_serials || []).length;
-		frappe.confirm(
-			undisposed
-				? __('Clear the SHIPPING half of {0} without creating a ShipStation shipment? {1} firearm(s) on it still have no disposition — the bound book is NOT touched and the order stays on this queue until you Dispose. Deferred non-firearm stock is issued (Delivery Note) now.', [row.sales_invoice, undisposed])
-				: __('Clear {0} from the queue without creating a ShipStation shipment? Deferred non-firearm stock is issued (Delivery Note) now. Use this when the goods were handed over or the label was handled outside ShipStation.', [row.sales_invoice]),
+		const ask = this._isCounterPickup(row)
+			? __('Mark {0} picked up? Its goods leave stock now.', [`<b>${row.sales_invoice}</b>`])
+			: __('Mark {0} shipped without ShipStation? Its accessories leave stock now.', [`<b>${row.sales_invoice}</b>`]);
+		frappe.confirm(undisposed ? `${ask}<br><br>${this._stillToDispose(undisposed)}` : ask,
 			() => this._doMarkShipped(row));
+	}
+
+	_stillToDispose(n) {
+		return __('{0} still to dispose. Shipping does not write the bound book.', [ffl.count(n, 'firearm', 'firearms')]);
 	}
 
 	// THE mark-shipped call, shared by the card's button (behind the confirm
@@ -1949,12 +1759,13 @@ class PendingDispositionsApp {
 		frappe.call({
 			method: 'ffl_core.api.manual_order.mark_shipped_manually',
 			args: { sales_invoice: row.sales_invoice },
-			freeze: true, freeze_message: __('Marking shipped…'),
+			freeze: true, freeze_message: __('Saving…'),
 			callback: (r) => {
 				if (r.message?.ok) {
 					if (onOk) onOk();
 					frappe.show_alert({
-						message: __('{0} marked shipped.', [row.sales_invoice]),
+						message: this._isCounterPickup(row) ? __('{0} picked up.', [row.sales_invoice])
+							: __('{0} marked shipped.', [row.sales_invoice]),
 						indicator: 'green',
 					}, 5);
 					this._load();
@@ -1971,69 +1782,43 @@ class PendingDispositionsApp {
 		// A GunBroker order before Dispose has no invoice: it ships as itself.
 		const isGb = KIND[row.source] === 'gunbroker';
 		const shipRef = row.sales_invoice || (isGb ? __('GunBroker #{0}', [row.gb_order_id]) : '');
-		// The no-ShipStation escape hatch rides along as the dialog's
-		// secondary action — the clerk who opened Ship to hand the package
-		// over shouldn't have to close this and hunt for the card button.
-		// Offered only where the source may mark shipped at all (a GunBroker
-		// sale reports its own tracking, so it never may), and dead — not
-		// missing — while the server would refuse it, so the reason is
-		// legible instead of the button just not being there.
+		// Mark Shipped is the dialog's second action where the source has it: disabled with the reason, not hidden.
 		const offerMarkShipped = this._can(row).markShipped;
-		// Payment is part of the gate HERE too: mark_shipped_manually is refused by
-		// ship_payment_block exactly as push_shipment is, so an unpaid order must
-		// not get a live secondary button that only earns a server error.
+		// mark_shipped_manually refuses an unpaid order exactly as push_shipment does.
 		const canMarkShipped = this._canMarkShipped(row) && !this._blockShipUnpaid(row);
-		// Undisposed guns no longer block the mark — they change what it
-		// MEANS, so say it here rather than behind a dead button: the
-		// shipping half clears, the bound book does not, and the row stays
-		// on the queue for its Dispose.
 		const undisposed = (row.pending_serials || []).length;
 		const p = row.ship_to_preview || {};
-		const exp = row.ffl_expiry_date ? frappe.datetime.str_to_user(row.ffl_expiry_date) : __('unknown');
-		const expStyle = row.ffl_expired ? ' style="color:var(--red-600);font-weight:600"' : '';
 		const items = (row.ship_items || []).map((i) => {
 			const sn = (i.serials || []).length
-				? ` — SN: ${i.serials.map(esc).join(', ')}` : '';
-			return `<li>${i.qty}× ${esc(i.item_name || i.item_code)}${sn}</li>`;
-		}).join('') || `<li>${__('(none)')}</li>`;
+				? `, ${__('serial {0}', [i.serials.map(esc).join(', ')])}` : '';
+			return `<li>${i.qty} × ${esc(i.item_name || i.item_code)}${sn}</li>`;
+		}).join('') || `<li>${__('None')}</li>`;
 		const cityLine = this._cityState(p) + (p.zip ? ` ${p.zip}` : '');
-		// A direct order ships straight to the buyer: no c/o line, no FFL
-		// footer — the address block alone is the whole destination.
-		const coLine = (p.company || row.destination_ffl_name)
-			? `<div><b>${__('c/o')}:</b> ${esc(p.company || row.destination_ffl_name || '')}</div>` : '';
-		const fflLine = row.destination_ffl
-			? `<br>${__('FFL')} ${esc(row.destination_ffl)} · ${__('exp')} <span${expStyle}>${exp}</span>` : '';
+		// A direct order ships to the buyer: no c/o line and no FFL.
+		const co = p.company || row.destination_ffl_name || '';
+		const address = [
+			!p.line1 && row.destination_ffl && __('The address comes from the FFL license.'),
+			[p.line1, p.line2].filter(Boolean).map(esc).join(', '), esc(cityLine), p.phone && esc(p.phone),
+			row.destination_ffl && this._fflLine(row),
+		].filter(Boolean).join('<br>');
+		const notes = [
+			undisposed && this._stillToDispose(undisposed),
+			offerMarkShipped && !canMarkShipped && (this._blockShipUnpaid(row)
+				? __('Record the balance before Mark Shipped.')
+				: __('Mark Shipped is off: a firearm on this order has no valid serial. Fix the serial first.')),
+		].filter(Boolean).map((t) => `<div class="text-muted">${t}</div>`).join('');
 		const summary = `
 			<div class="ffl-dispose-summary">
-				<div><b>${__('Recipient')}:</b> ${esc(row.customer_name || row.customer)}</div>
-				${coLine}
-				<div class="text-muted" style="font-size:12px">
-					${!p.line1 && row.destination_ffl ? __('Address comes from the FFL licence.') + '<br>' : ''}${esc(p.line1 || '')}${p.line2 ? ', ' + esc(p.line2) : ''}<br>
-					${esc(cityLine)}${p.phone ? ' · ' + esc(p.phone) : ''}${fflLine}
-				</div>
-				<div style="margin-top:8px"><b>${__('Items')}:</b><ul>${items}</ul></div>
-				<div class="text-muted" style="margin-top:8px">
-					${__('Creates the shipment in ShipStation — pick the carrier and buy the label there. Does not dispose or touch the bound book.')}
-				</div>
-				${offerMarkShipped ? `<div class="text-muted" style="margin-top:8px">
-					${!canMarkShipped
-						? (this._blockShipUnpaid(row)
-							? __('Mark Shipped (no ShipStation) is unavailable until the balance is recorded.')
-							: __('Mark Shipped (no ShipStation) is unavailable: this order has firearm lines with no readable serial state. Fix the serials first.'))
-						: (undisposed
-							? __('Mark Shipped (no ShipStation) clears the SHIPPING half only — {0} firearm(s) here still have no disposition. The bound book is not touched, and the order stays on this queue until you Dispose.', [undisposed])
-							: __('Mark Shipped (no ShipStation) clears the order from the queue without a label — deferred non-firearm stock is issued (Delivery Note) now. Use it when the goods were handed over or the label was bought outside ShipStation.'))}
-				</div>` : ''}
+				<div><b>${__('Recipient')}:</b> ${esc(row.customer_name || row.customer)}
+					${co ? `<br><b>${__('c/o')}:</b> ${esc(co)}` : ''}<br><span class="text-muted">${address}</span></div>
+				<div><b>${__('Items')}:</b><ul>${items}</ul></div>
+				${notes}
 			</div>`;
 		const d = new frappe.ui.Dialog({
-			title: __('Ship — {0}', [shipRef]),
+			title: __('Ship: {0}', [shipRef]),
 			fields: [{ fieldtype: 'HTML', fieldname: 'summary', options: summary }],
 			primary_action_label: __('Push to ShipStation'),
-			// Same gate and same call as the card's button
-			// (_canMarkShipped / _doMarkShipped), so the two entry points
-			// can't drift. No nested frappe.confirm: this dialog's summary
-			// already lays out recipient, address and every item, which is
-			// more than the card's confirm ever showed.
+			// No second confirm: the summary above names the recipient, the address and every item.
 			...(offerMarkShipped ? {
 				secondary_action_label: __('Mark Shipped (no ShipStation)'),
 				secondary_action: () => this._doMarkShipped(row, () => d.hide()),
@@ -2045,14 +1830,14 @@ class PendingDispositionsApp {
 							args: { gunbroker_order: row.gunbroker_order } }
 						: { method: 'ffl_integrations.shipstation.api.push_shipment',
 							args: { sales_invoice: row.sales_invoice } }),
-					freeze: true, freeze_message: __('Pushing to ShipStation…'),
+					freeze: true, freeze_message: __('Sending to ShipStation…'),
 					callback: (r) => {
 						if (r.message?.ok) {
 							d.hide();
 							frappe.show_alert({
 								message: r.message.already
 									? __('{0} is already in ShipStation.', [shipRef])
-									: __('Sent to ShipStation — shipment {0}.', [r.message.shipstation_order_id]),
+									: __('Sent to ShipStation as shipment {0}.', [r.message.shipstation_order_id]),
 								indicator: 'green',
 							}, 7);
 							this._load();
@@ -2062,10 +1847,6 @@ class PendingDispositionsApp {
 			},
 		});
 		d.show();
-		// A disabled button is the honest rendering of a call the server
-		// (mark_shipped_block) would throw on — now only the unreadable-
-		// serial anomaly, since undisposed guns are allowed through. The
-		// summary above says why.
 		if (offerMarkShipped && !canMarkShipped)
 			d.get_secondary_btn().prop('disabled', true);
 	}
@@ -2087,21 +1868,18 @@ class PendingDispositionsApp {
 		const paid = (row.refund_due || 0) > 0.005;
 		const will = [];
 		if (row.disposed)
-			will.push(__('Return the firearm(s) to stock and the FastBound book (undo any disposition).'));
+			will.push(__('Put the guns back in stock, the bound book and FastBound.'));
 		if (row.shipstation_order_id)
 			will.push(__('Void ShipStation shipment {0}.', [esc(row.shipstation_order_id)]));
 		if (paid)
 			will.push(__('Record a {0} refund to the customer.', [format_currency(row.refund_due)]));
-		(row.sales_orders || []).forEach((so) => will.push(__('Cancel Sales Order {0}.', [esc(so)])));
-		will.push(__('Cancel invoice {0} — cancelled documents are kept as the audit trail.', [esc(row.sales_invoice)]));
-		const serials = (row.pending_serials || []).map((s) =>
-			`<li>${esc(s.serial)}</li>`).join('');
+		will.push(__('Cancel {0}.', [[row.sales_invoice, ...(row.sales_orders || [])].map(esc).join(', ')]));
+		const serials = (row.pending_serials || []).map((s) => esc(s.serial)).join(', ');
 		const summary = `
 			<div class="ffl-dispose-summary">
-				<div><b>${__('Customer')}:</b> ${esc(row.customer_name || row.customer)}</div>
-				${(row.pending_serials || []).length
-					? `<div style="margin-top:6px"><b>${__('Serial(s)')}:</b><ul>${serials}</ul></div>` : ''}
-				<div style="margin-top:6px"><b>${__('This will')}:</b><ul>${will.map((w) => `<li>${w}</li>`).join('')}</ul></div>
+				<div><b>${__('Customer')}:</b> ${esc(row.customer_name || row.customer)}${
+					serials ? `<br><b>${__('Serial')}:</b> ${serials}` : ''}</div>
+				<div><b>${__('This will')}:</b><ul>${will.map((w) => `<li>${w}</li>`).join('')}</ul></div>
 			</div>`;
 		const fields = [
 			{ fieldtype: 'HTML', fieldname: 'summary', options: summary },
@@ -2121,7 +1899,7 @@ class PendingDispositionsApp {
 			const modeIn = (modes) => `eval:${JSON.stringify(modes)}.includes(doc.refund_mode)`;
 			fields.push({
 				fieldtype: 'Data', fieldname: 'refund_reference', label: __('Refund Reference'),
-				description: __('The confirmation, check or approval number for the refund method.'),
+				description: __('Confirmation, check or approval number.'),
 				depends_on: modeIn([...refModes, 'Credit Card']), mandatory_depends_on: modeIn(refModes),
 			}, {
 				fieldtype: 'Date', fieldname: 'refunded_on', label: __('Refund Date'),
@@ -2137,7 +1915,7 @@ class PendingDispositionsApp {
 			change: () => $primary.prop('disabled', !d.get_value('confirm')),
 		});
 		const d = new frappe.ui.Dialog({
-			title: __('Cancel Order — {0}', [row.sales_invoice]),
+			title: __('Cancel Order: {0}', [row.sales_invoice]),
 			fields,
 			primary_action_label: __('Cancel Order'),
 			primary_action: (v) => {
@@ -2158,7 +1936,7 @@ class PendingDispositionsApp {
 						d.hide();
 						frappe.show_alert({
 							message: m.refunded_amount
-								? __('Order cancelled — {0} refund recorded.', [format_currency(m.refunded_amount)])
+								? __('Order cancelled. {0} refund recorded.', [format_currency(m.refunded_amount)])
 								: __('Order cancelled.'),
 							indicator: 'green',
 						}, 7);
