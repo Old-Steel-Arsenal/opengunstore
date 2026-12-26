@@ -26,9 +26,13 @@ from __future__ import annotations
 import unittest
 
 import frappe
+from frappe.utils import add_days, nowdate
 
 from ffl_core.ffl_core.report.sales_report import sales_report as sr
 from ffl_core.ffl_core.report.sales_report.sales_report import _build_rows, _line_cost
+from ffl_core.tests import test_counter_dropship_integration as dropship
+from ffl_core.tests import test_counter_to_store as to_store
+from ffl_core.tests.test_build_order import DEST_FFL
 
 
 def _line(item="RSR-GLK19", qty=1, net=699.0, serial=None, dropship="RSR", to_store=None):
@@ -376,6 +380,94 @@ class TestDropshipCostPrefetch(unittest.TestCase):
 		mapping = sr._dropship_source_keys([h])
 		self.assertEqual(set(mapping), {("Sales Invoice", "SI-1")})
 		self.assertEqual(mapping[("Sales Invoice", "SI-1")], "SI-1")
+
+
+# ================================ real orders: two lines of one SKU, and returns
+
+SHIP_TO = {"address_line1": "5 Elm St", "city": "Springfield", "state": "TX", "pincode": "75024"}
+
+
+class _ReportOnRealOrders:
+	def _acknowledge(self, invoice, qty, unit_cost):
+		for order in frappe.get_all("Distributor Order", filters={"source_name": invoice}, pluck="name"):
+			for line in frappe.get_doc("Distributor Order", order).lines:
+				line.db_set({"ack_qty": qty, "unit_cost": unit_cost})
+
+	def _rows(self, *invoices, view="Order", day=None):
+		day = day or nowdate()
+		rows = sr.execute({"from_date": day, "to_date": day, "view": view})[1]
+		return [r for r in rows if r.get("invoice") in invoices
+			and (view == "Order" or r.get("row_kind") == "product")]
+
+	def _credit(self, invoice, qty=None):
+		from erpnext.accounts.doctype.sales_invoice.sales_invoice import make_sales_return
+		note = make_sales_return(invoice)
+		if qty:
+			note.items[0].qty = -qty
+			note.calculate_taxes_and_totals()
+			note.payments[0].amount = note.rounded_total or note.grand_total
+		note.flags.ignore_permissions = True
+		note.insert()
+		note.submit()
+		return note
+
+
+class TestDropshipGunsOfOneModel(_ReportOnRealOrders, dropship.CounterDropshipFixtures):
+	def test_two_guns_of_one_model_cost_the_order_once(self):
+		"""A gun is one unit per sale line, so two of a model are two lines of one SKU."""
+		invoice = self._counter(items=[
+			{"item_code": dropship.GUN_ITEM, "qty": 1, "rate": 500, "source": "dropship"}] * 2,
+			ffl=DEST_FFL)["sales_invoice"]
+		self._acknowledge(invoice, 2, 400)
+		order = self._rows(invoice)[0]
+		self.assertEqual((order["net_sales"], order["cost"], order["profit"]), (1000, 800, 200))
+		self.assertEqual([r["cost"] for r in self._rows(invoice, view="Product")], [400, 400])
+
+	def test_a_returned_drop_ship_line_costs_nothing_and_is_no_gap(self):
+		"""The purchase stays booked until the distributor credits it, in the ledger and here."""
+		invoice = self._counter(items=[
+			{"item_code": dropship.ACC_ITEM, "qty": 1, "rate": 100, "source": "dropship"}],
+			ship_to=SHIP_TO)["sales_invoice"]
+		self._acknowledge(invoice, 1, 60)
+		note = self._credit(invoice)
+		sale, credit = (self._rows(n)[0] for n in (invoice, note.name))
+		self.assertEqual((sale["cost"], credit["cost"]), (60, 0))
+		self.assertFalse(credit["missing_cost"])
+
+
+class TestShipToStoreOrders(_ReportOnRealOrders, to_store.CounterToStoreFixtures):
+	def test_an_arrived_gun_keeps_its_share_of_the_order(self):
+		"""One of two is in the shop, costed from its serial: the other one costs one gun, not two."""
+		invoice = self._counter([self._line(to_store.GUN), self._line(to_store.GUN)], ffl=DEST_FFL)["sales_invoice"]
+		self._acknowledge(invoice, 2, 400)
+		self.assertEqual(self._rows(invoice)[0]["cost"], 800)
+		order = self._only_do(invoice)
+		order.lines[0].db_set({"invoiced_qty": 1, "serials": "TS-SHARE-1", "line_status": "Shipped"})
+		order.db_set("status", "Partially Shipped")
+		self._receive(order)
+		lines = self._rows(invoice, view="Product")
+		self.assertEqual(sorted(bool(r["serial_no"]) for r in lines), [False, True])
+		self.assertEqual([r["cost"] for r in lines], [400, 400])
+
+	def _sold(self, qty):
+		invoice = self._counter([self._line(to_store.ACC, qty=qty, rate=100)], ship_to=SHIP_TO)["sales_invoice"]
+		self._acknowledge(invoice, qty, 60)
+		return invoice
+
+	def test_a_full_return_nets_the_sale_to_zero(self):
+		invoice = self._sold(1)
+		note = self._credit(invoice)
+		sale, credit = (self._rows(n)[0] for n in (invoice, note.name))
+		self.assertEqual((sale["net_sales"], sale["cost"]), (100, 60))
+		self.assertEqual((credit["net_sales"], credit["cost"], credit["profit"]), (-100, -60, -40))
+		self.assertFalse(credit["missing_cost"])
+
+	def test_a_partial_return_reverses_what_came_back_though_the_sale_is_in_another_period(self):
+		invoice = self._sold(5)
+		note = self._credit(invoice, qty=2)
+		frappe.db.set_value("Sales Invoice", invoice, "posting_date", add_days(nowdate(), -45))
+		self.assertEqual(self._rows(invoice), [])
+		self.assertEqual(self._rows(note.name)[0]["cost"], -120)
 
 
 if __name__ == "__main__":

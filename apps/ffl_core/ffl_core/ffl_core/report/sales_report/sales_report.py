@@ -245,6 +245,8 @@ _DROPSHIP_FIELD = "dropship_distributor"
 # Order line the drop-ship branch reads (2026-09-16: two prod orders read cost 0).
 _TO_STORE_FIELD = "ffl_to_store_distributor"
 _HOUSE_FIELDS = (_DROPSHIP_FIELD, _TO_STORE_FIELD)
+# Stamped on a line by _fetch_dropship_costs: its share of the order's cost for its SKU.
+_COST_SHARE = "house_cost_share"
 _OPTIONAL_HEADER_FIELDS = ("po_no", "is_ffl_transfer")
 
 # GunBroker's three invoice-header stamps, all ffl_integrations custom fields.
@@ -1181,9 +1183,14 @@ def _fetch_dropship_costs(headers, lines_by_invoice):
 
 	Keyed by the house as well: one invoice can order the same SKU from two houses
 	(a drop-ship leg and a ship-to-store leg), and a two-part key would hand each
-	line the SUM of both orders.
+	line the SUM of both orders. Each line is stamped with its share of that total
+	(_COST_SHARE): one invoice may hold several lines of one SKU.
 
-	Two bulk queries and only when a distributor line actually appears, matching
+	A credit note is costed from the sale it returns: a returned ship-to-store line
+	reverses its share, a returned drop-ship line nothing, because that purchase
+	stays booked until the house credits it.
+
+	Bulk queries and only when a distributor line actually appears, matching
 	the other prefetches: never a per-row lookup inside the costing loop.
 	"""
 	invoices = {
@@ -1193,7 +1200,14 @@ def _fetch_dropship_costs(headers, lines_by_invoice):
 	if not invoices:
 		return {}
 	heads = [h for h in (headers or []) if h["name"] in invoices]
-	invoice_by_key = _dropship_source_keys(heads)  # the one builder
+	sale_of = {h["name"]: h["return_against"] for h in heads if cint(h.get("is_return")) and h.get("return_against")}
+	sales, sold = [h for h in heads if h["name"] not in sale_of], lines_by_invoice
+	earlier = set(sale_of.values()) - {h["name"] for h in sales}
+	if earlier:
+		originals = [{**r, "voucher_type": _SI} for r in frappe.get_all(_SI,
+			filters={"name": ["in", sorted(earlier)]}, fields=["name", "woo_online_order"])]
+		sales, sold = sales + originals, {**lines_by_invoice, **_fetch_lines(originals)}
+	invoice_by_key = _dropship_source_keys(sales)  # the one builder
 	if not invoice_by_key:
 		return {}
 
@@ -1229,6 +1243,24 @@ def _fetch_dropship_costs(headers, lines_by_invoice):
 		if invoice and item_code and ack > 0 and rate > 0:
 			key = (invoice, item_code, house)
 			out[key] = out.get(key, 0.0) + ack * rate
+
+	# Every unit the sale ordered from the house, a ship-to-store gun already in the shop included.
+	units = {}
+	for sale in sales:
+		for l in sold.get(sale["name"], ()):
+			key = (sale["name"], l.get("item_code"), _line_house(l))
+			units[key] = units.get(key, 0.0) + abs(flt(l.get("qty")))
+	for h in heads:
+		sale = sale_of.get(h["name"], h["name"])
+		for l in lines_by_invoice[h["name"]]:
+			key = (sale, l.get("item_code"), _line_house(l))
+			if not units.get(key):
+				continue
+			l[_COST_SHARE] = abs(flt(l.get("qty"))) / units[key]
+			if sale != h["name"] and l.get(_DROPSHIP_FIELD):
+				l[_COST_SHARE] = 0.0
+			elif sale != h["name"] and key in out:
+				out[(h["name"], *key[1:])] = out[key]
 	return out
 
 
@@ -1351,11 +1383,14 @@ def _line_cost(line, item_meta, serial_cost, consignment=None, is_ffl_transfer=F
 		# unit_cost), NOT a unit rate scaled by the SI's sold quantity — RSR can
 		# short-ship (ack < ordered), and the PI books the ack. Multiplying the sold
 		# qty would over-count cost the moment ack ≠ sold and break the tie-out.
-		# Only the sign follows qty, so a return reverses cleanly.
+		# The line takes its share of the total (_COST_SHARE); the sign follows qty,
+		# so a return reverses cleanly.
 		total = (dropship_cost or {}).get((line.get("parent"), line.get("item_code"), house))
 		if total is None:
-			return 0.0, True, False  # no ack yet — a REAL data gap, not a fake one
-		return (1 if qty >= 0 else -1) * flt(total), False, False
+			# No ack yet: a REAL data gap. A returned drop-ship line has none: its
+			# purchase stays booked until the house credits it.
+			return 0.0, not (qty < 0 and line.get(_DROPSHIP_FIELD)), False
+		return (1 if qty >= 0 else -1) * flt(total) * line.get(_COST_SHARE, 1.0), False, False
 	if meta.get("is_firearm") and serials:
 		# missing: what the ledger concluded (as_of); serial_missing: a gap on
 		# the Serial No path only, the one the legacy net-0 inference below may clear.
