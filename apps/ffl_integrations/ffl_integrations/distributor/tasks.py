@@ -505,7 +505,9 @@ def place_order_job(do_name: str) -> None:
 		for ack in result.get("ack_lines") or []:
 			line = by_sku.get(ack.get("sku"))
 			if line:
-				line.ack_qty = ack.get("ack_qty") or 0
+				# None: the house has the order but did not say how much of it. Then it
+				# counts as taken in full, as in api.record_placed_order.
+				line.ack_qty = line.wish_qty if ack.get("ack_qty") is None else ack["ack_qty"]
 				line.unit_cost = ack.get("unit_cost") or line.unit_cost
 				line.item_status = ack.get("item_status") or ""
 		new_status = order_state.HOLD if do.hold_status else order_state.PLACED

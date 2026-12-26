@@ -467,7 +467,8 @@ def normalize_place_response(resp: dict) -> dict:
 	"""RSR place-order response → generic shape the DO controller writes back.
 	Line identity is PartNum (present in live traffic even though the manual
 	only documents UPCcode); UPCcode rides along zero-padded to 13 digits, so
-	it is carried raw for provenance, never used as the match key."""
+	it is carried raw for provenance, never used as the match key.
+	``ack_qty`` None = the answer names none: an order found by check-order."""
 	resp = resp or {}
 	lines = []
 	for ln in _resp_lines(resp):
@@ -475,7 +476,8 @@ def normalize_place_response(resp: dict) -> dict:
 			"sku": str(ln.get("PartNum") or ln.get("SKU") or ln.get("Sku")
 				or ln.get("sku") or ""),
 			"upc": str(ln.get("UPCcode") or ln.get("UPC") or ""),
-			"ack_qty": int(ln.get("AckQty") or ln.get("AcceptedQty") or 0),
+			"ack_qty": int(ln.get("AckQty") or ln.get("AcceptedQty") or 0)
+				if "AckQty" in ln or "AcceptedQty" in ln else None,
 			"unit_cost": _money(ln.get("Cost") or ln.get("Price") or 0),
 			"item_status": str(ln.get("ItemStatus") or ln.get("Status") or ""),
 			"fully_filled": str(ln.get("FullyFilled") or ""),

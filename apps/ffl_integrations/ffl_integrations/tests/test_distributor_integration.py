@@ -573,6 +573,48 @@ class TestOrderInError(_Base):
 		do.reload()
 		self.assertEqual((do.status, do.error or "", do.web_ref), ("Placed", "", "W-2"))
 
+	def _placed_again_at_rsr(self, *rows, **values):
+		"""Placed again at RSR, which has the order: the real provider and client, only the
+		HTTP answer scripted. check-order lists the lines without an acknowledged quantity."""
+		from ffl_integrations.distributor.rsr_provider import RSRProvider
+		from ffl_integrations.rsr.api_client import RSRClient
+		from ffl_integrations.tests.test_rsr_api_client import _cfg, _ok
+
+		config = _cfg()
+		config.order_email = "orders@example.com"
+		answer = {"WebRef": "W-7", "Items": [{"PartNum": "DC-ACC", "Invoiced": 0, "Cost": "$5.00", **row}
+			for row in rows or ({},)]}
+		session = mock.Mock(request=mock.Mock(side_effect=lambda *_a, **_k: _ok(answer)))
+		p = mock.patch.object(tasks, "_provider_for",
+			return_value=RSRProvider(RSRClient(config, session=session)))
+		p.start()
+		self.addCleanup(p.stop)
+		do = self._error()
+		do.db_set(values)
+		dist_api.confirm_order(do.name)
+		tasks.place_order_job(do.name)
+		do.reload()
+		return do, answer
+
+	def test_an_order_rsr_has_counts_as_taken_in_full(self):
+		do, _answer = self._placed_again_at_rsr()
+		self.assertEqual((do.status, do.web_ref, do.lines[0].ack_qty), ("Placed", "W-7", 2))
+		self.assertIn(do.name, [c["do_name"] for c in rb.match_incoming("DC-ACC")["candidates"]])
+
+	def test_the_cost_of_a_drop_ship_order_rsr_has_is_booked(self):
+		from ffl_integrations.distributor import accounting
+
+		do, answer = self._placed_again_at_rsr(order_type="Dropship Accessory")
+		answer["Items"][0].update(Invoiced=2, TrackingNum="1Z1,", DateShipped="20260101,")
+		tasks.poll_order(do.name)
+		self.assertEqual(frappe.db.get_value("Distributor Order", do.name, "status"), "Complete")
+		bill = accounting.ensure_cost_invoice(do.name)["purchase_invoice"]
+		self.assertEqual(frappe.db.get_value("Purchase Invoice", bill, "net_total"), 10)
+
+	def test_a_line_rsr_acknowledged_with_none_stays_at_none(self):
+		do, _answer = self._placed_again_at_rsr({"AckQty": "0"})
+		self.assertEqual((do.status, do.lines[0].ack_qty), ("Placed", 0))
+
 	def test_a_house_that_cannot_look_an_order_up_needs_a_person_to_check(self):
 		self._house().finds_sent_orders = False
 		do = self._error()
