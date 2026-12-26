@@ -1253,6 +1253,29 @@ class PartOfALineRefunded(_RefundFlow):
 		self.assertEqual(self.shelf - self._shelf(), 3)
 
 
+class OrderFirstSeenRefunded(_RefundFlow):
+	"""Every webhook of an order was lost, and staff send it again once it has shipped and was partly
+	refunded: that one body is all the POS ever hears of it."""
+
+	def test_the_sale_is_booked_at_the_net_from_the_start(self):
+		body = self._body([(self.acc, 3, 60, 0)], status="completed", refunds=[{"id": 9201, "total": "-20"}])
+		order = self._send(body)
+		doc = self._row(order)
+		self.assertEqual((doc.order_status, [(r.woo_refund_id, r.refund_amount) for r in doc.refunds]),
+			("Transferred", [("9201", 20)]))
+		self.assertEqual(len(self._queued("ffl_woo_sync.woocommerce.refunds._reconcile")), 1)
+		out, si = self._book(order)
+		self.assertEqual((out["status"], si.grand_total, si.outstanding_amount), ("created", 40, 0))
+
+	def test_a_refunded_box_is_left_out_when_its_line_is_read_first(self):
+		body = self._body([(self.acc, 3, 60, 0)], status="completed")
+		self._refund(body, 9202, 20, qty=1, line=0)
+		out, si = self._book(self._send(body))
+		self.assertEqual((out["status"], [(r.qty, r.rate) for r in si.items], si.grand_total),
+			("created", [(2, 20)], 40))
+		self.assertEqual(self.shelf - self._shelf(), 2)
+
+
 class RefundDeletedOnWooCommerce(_RefundFlow):
 	"""Staff delete a refund entered by mistake. It stops counting here only when WooCommerce had said
 	that no payment went back; deleting its record does not bring back money the gateway returned."""

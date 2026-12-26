@@ -1933,6 +1933,10 @@ def _handle_order_created(body: dict) -> None:
 			),
 		)
 
+	# Refunds the order already carries: its sale is booked at the net from the start.
+	from ffl_woo_sync.woocommerce.refunds import record_order_refunds
+	refunded = record_order_refunds(order, body)
+
 	# An order whose FIRST webhook arrives already completed (the original one was
 	# lost and staff re-fired it from WooCommerce, as order_audit tells them to)
 	# gets no later order.updated: clear it now, or an accessory-only order sits
@@ -1959,6 +1963,9 @@ def _handle_order_created(body: dict) -> None:
 
 	_hold_units(order, to_reserve, site=_site)
 
+	if refunded:
+		_note_refunds(order)
+		_enqueue_refund_reconcile(order.name)
 	if auto_cleared:
 		_book_revenue_after_auto_clear(order)
 
@@ -3009,9 +3016,7 @@ def _handle_order_updated(body: dict) -> None:
 	new_refund = record_order_refunds(order, body)
 	if new_refund:
 		changed = True
-		for row in order.refunds:
-			if str(row.woo_refund_id) not in known_refunds:
-				note_web_order(order.name, REFUNDED, key=str(row.woo_refund_id), amount=row.refund_amount)
+		_note_refunds(order, known_refunds)
 		# Refunds that reach the order's total undo its deal like a cancel; a partial one changes nothing.
 		crm_after_commit(order.name, paid=False)
 	if new_refund or has_pending_breakdown(order):
@@ -3061,6 +3066,12 @@ _RELEASE_STATUSES: frozenset[str] = frozenset({
 
 def _order_status(body: dict) -> str:
 	return (body.get("status") or "").strip().lower()
+
+
+def _note_refunds(order, known=frozenset()) -> None:
+	for row in order.refunds:
+		if str(row.woo_refund_id) not in known:
+			note_web_order(order.name, REFUNDED, key=str(row.woo_refund_id), amount=row.refund_amount)
 
 
 def _enqueue_refund_reconcile(order_name: str) -> None:

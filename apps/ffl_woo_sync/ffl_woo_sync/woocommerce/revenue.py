@@ -473,6 +473,12 @@ def create_sales_invoice_for_web_order(order) -> dict:
 		frappe.throw(_(
 			"{0} is not Transferred yet — dispose it before booking revenue."
 		).format(order.name))
+	from ffl_core.alerts import alert_once
+	from ffl_woo_sync.woocommerce import refunds
+
+	# A refund not read yet is read first, before the lock below: it says which units never shipped.
+	if refunds.has_unread_refund(order):
+		refunds._reconcile(order)
 	# Serialise the three callers that can be in flight at once for one order —
 	# the completion job, the 2-hourly backstop and a staff retry — on the
 	# order row (same posture as refunds._reconcile), so two of them cannot both
@@ -504,9 +510,6 @@ def create_sales_invoice_for_web_order(order) -> dict:
 		"name")
 	if ticket:
 		return {"sales_invoice": None, "status": "counter_sale", "pos_invoice": ticket}
-
-	from ffl_core.alerts import alert_once
-	from ffl_woo_sync.woocommerce import refunds
 
 	net = refunds.target_net(order)
 	if flt(order.order_total) > _TOTAL_TOLERANCE >= net:
