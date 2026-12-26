@@ -1479,9 +1479,6 @@ override_whitelisted_methods = {
 	# gun sold at the register and later bought back can never be rung up again.
 	"erpnext.stock.doctype.serial_no.serial_no.get_pos_reserved_serial_nos":
 		"ffl_core.api.pos_serial.get_pos_reserved_serial_nos",
-	# MCP clients that sign in from a terminal (Claude Code) register an
-	# http://localhost callback, which Frappe's registration refuses (api/oauth_dcr.py).
-	"frappe.integrations.oauth2.register_client": "ffl_core.api.oauth_dcr.register_client",
 	# A deal closes through Open order and Create Order: no Create Quotation button, no Quotations tab.
 	"crm.fcrm.doctype.erpnext_crm_settings.erpnext_crm_settings.can_view_quotations":
 		"ffl_core.api.crm.deals_use_no_quotes",

@@ -1,46 +1,11 @@
-"""Dynamic client registration that also accepts a `localhost` loopback redirect.
-
-Frappe's register_client accepts a plain-http redirect only when its host is a
-loopback IP (127.0.0.1 / ::1). Native MCP clients — Claude Code among them —
-register http://localhost:<port>/callback (RFC 8252 §7.3), which Frappe's check
-cannot parse as an IP and refuses ("redirect_uris must be https"), so they can
-never sign in. This override (hooks.override_whitelisted_methods) widens exactly
-that one check to the name `localhost`; everything else — validation, client
-creation, the response — is Frappe's own register_client.
-"""
+"""Who may sign in to a connector client a user's MCP client registered by itself (Frappe's dynamic client
+registration, ``frappe.integrations.oauth2.register_client``)."""
 from __future__ import annotations
 
 import frappe
-import frappe.integrations.utils as oauth_utils
-from frappe.integrations.oauth2 import register_client as frappe_register_client
 from frappe.permissions import SYSTEM_USER_ROLE
 
 from ffl_core.ffl_core.doctype.mcp_settings.mcp_settings import WEB_ROLES
-
-_frappe_is_secure = oauth_utils._is_secure_redirect_uri
-
-
-def _is_secure_redirect_uri(uri) -> bool:
-	if _frappe_is_secure(uri):
-		return True
-	return uri.scheme == "http" and (uri.host or "").lower() == "localhost"
-
-
-# Module-level, once per process: validate_dynamic_client_metadata looks the
-# helper up in its own module, and a per-request swap would race other threads.
-oauth_utils._is_secure_redirect_uri = _is_secure_redirect_uri
-
-
-@frappe.whitelist(allow_guest=True, methods=["POST"])
-def register_client():
-	"""RFC 7591 dynamic client registration (Frappe's), plus localhost loopback
-	redirects. Open by design like Frappe's: the client still needs a user to
-	sign in and approve before it gets any token.
-
-	Returns:
-		Frappe's registration response (201 with the client metadata, or 400).
-	"""
-	return frappe_register_client()
 
 
 def allow_website_roles(doc, method=None):

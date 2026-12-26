@@ -35,11 +35,6 @@ OPEN_BY_DESIGN = {
 	# with the code, meant for every desk user; Guest is stopped by the
 	# whitelist itself (no allow_guest). Nothing store-specific to gate.
 	"ffl_core.api.changelog.get_changelog",
-	# Reviewed 2026-09-30: RFC 7591 dynamic client registration, overriding
-	# Frappe's own allow_guest register_client (only widens its redirect check to
-	# http://localhost). A registered client still needs a user to sign in and
-	# approve on the POS before it holds any token.
-	"ffl_core.api.oauth_dcr.register_client",
 	# Reviewed 2026-11-06: stands in for CRM's two quotation gates and always answers
 	# False. It reads nothing and only takes controls off the Deal page.
 	"ffl_core.api.crm.deals_use_no_quotes",
