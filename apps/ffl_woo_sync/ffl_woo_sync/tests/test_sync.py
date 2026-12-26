@@ -27,6 +27,7 @@ from frappe.tests.utils import FrappeTestCase
 from ffl_woo_sync.tests.fake_store import StoreCase
 from ffl_woo_sync.woocommerce import sync, tasks
 from ffl_woo_sync.woocommerce.client import WooCommerceConfigError, WooCommerceError
+from ffl_woo_sync.woocommerce.client_api import push_serial_now
 
 _FAKE_NOW = "2026-06-16 00:00:00"
 
@@ -858,10 +859,94 @@ class TestPushWithRetry(FrappeTestCase):
 
 
 # ---------------------------------------------------------------------------
-# Updates the store did not answer in time (real rows, the real client)
+# Creates and updates the store did not answer in time (real rows, the real client)
 # ---------------------------------------------------------------------------
 
 PHOTO = "https://cdn.example.com/gun.jpg"
+
+
+class TestACreateTheStoreAnsweredTooLate(StoreCase):
+    """WooCommerce downloads every photo before it saves the product, so a create can
+    outlive the request timeout and still end up published."""
+
+    def _late(self, finished=True):
+        """The first create is done by the store but never answered; not ``finished`` = the
+        store is still working on it when the POS asks for the SKU."""
+        late = []
+
+        def on_request(method, path, params, body):
+            if method == "POST" and not late:
+                late.append(lambda: self.store._handle(method, path, params, body))
+                if finished:
+                    late[0]()
+                raise requests.ReadTimeout("read timed out")
+
+        self.store.on_request = on_request
+        return late
+
+    def _gun(self):
+        serial = self.make_gun(self.make_item("RIFLE", "Rifle"))
+        frappe.db.set_value("Serial No", serial, "image", PHOTO)
+        return serial
+
+    def _creates(self):
+        return [w for w in self.store.writes if w[0] == "POST"]
+
+    def test_a_product_that_was_created_is_linked_at_once(self):
+        serial = self._gun()
+        self._late()
+        answer = push_serial_now(serial)
+        (pid, product), = self.store.products.items()
+        self.assertEqual((answer["ok"], answer["woo_product_id"]), (True, str(pid)))
+        self.assertEqual(frappe.db.get_value("Serial No", serial, "woo_product_id"), str(pid))
+        self.assertEqual(len(self._creates()), 1)
+        # Finished by an update without the photos: they are on the product already.
+        method, _path, body = self.store.writes[-1]
+        self.assertEqual((method, "images" in body, body["status"]), ("PUT", False, "publish"))
+        self.assertEqual([i["src"] for i in product["images"]], [PHOTO])
+
+    def test_the_next_press_links_one_that_was_still_being_created(self):
+        serial = self._gun()
+        late = self._late(finished=False)
+        with self.assertRaisesRegex(frappe.ValidationError, "did not answer"):
+            push_serial_now(serial)
+        self.assertEqual(len(self._creates()), 1, "an unanswered create is never sent again")
+        late[0]()  # the store finishes on its own
+        self.assertTrue(push_serial_now(serial)["ok"])
+        (pid,) = self.store.products
+        self.assertEqual(frappe.db.get_value("Serial No", serial, "woo_product_id"), str(pid))
+        # Linked, so the sale takes it off.
+        frappe.db.set_value("Serial No", serial, "status", "Delivered")
+        tasks.sync_serial_listing_task(serial)
+        self.assertEqual(self.shown(pid), ("publish", 0))
+
+    def test_an_item_is_linked_the_same_way_and_the_link_survives_a_failed_update(self):
+        item = self.make_item("SCOPE", photos=[PHOTO], qty=2)
+        self._late()
+        first = self.store.on_request
+
+        def on_request(method, path, params, body):
+            if method == "PUT":
+                return 500, {"message": "busy"}
+            return first(method, path, params, body)
+
+        self.store.on_request = on_request
+        with self.assertRaises(WooCommerceError):
+            sync.push_item(item, _retries=0)
+        (pid,) = self.store.products
+        self.assertEqual(frappe.db.get_value("Item", item, ["woo_product_id", "woo_listed"]), (str(pid), 1))
+        self.store.on_request = None
+        sync.push_item(item)
+        self.assertEqual(self.shown(pid), ("publish", 2))
+        self.assertEqual(len(self._creates()), 1)
+
+    def test_a_product_of_another_kind_under_the_sku_is_left_alone(self):
+        item = self.make_item("KIT", qty=1)
+        pid = self.store.add(item, type="variable")
+        with self.assertRaisesRegex(WooCommerceError, "product_invalid_sku"):
+            sync.push_item(item)
+        self.assertFalse(frappe.db.get_value("Item", item, "woo_product_id"))
+        self.assertEqual(self.store.products[pid]["type"], "variable")
 
 
 class TestAnUnansweredUpdate(StoreCase):

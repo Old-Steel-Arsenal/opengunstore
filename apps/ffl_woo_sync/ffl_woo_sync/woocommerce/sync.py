@@ -73,6 +73,7 @@ from ffl_woo_sync.woocommerce.client import (
     SITES,
     WooCommerceClient,
     WooCommerceError,
+    _conflict_resource_id,
     store_entry,
 )
 from ffl_woo_sync.woocommerce import mapping
@@ -756,6 +757,63 @@ def _create(wc: WooCommerceClient, payload: dict, parent: str = "") -> dict:
     return wc.create_product(payload)
 
 
+def _create_or_adopt(wc: WooCommerceClient, doctype: str, name: str, payload: dict, *,
+        parent: str = "", site: str, retries: int) -> dict:
+    """:func:`_create`, or the product (with *parent*, the variation) the store already
+    holds under this SKU: a create that outlives the request timeout, as one with many
+    photos can, is still finished and published by WooCommerce.
+
+    An unanswered create is never sent again (the first may still be running); the next
+    push finds it by the SKU the store then refuses. A product found is linked and
+    committed first, then updated without the photos it has."""
+    for attempt in range(retries + 1):
+        try:
+            return _create(wc, payload, parent)
+        except (WooCommerceError, requests.RequestException) as exc:
+            status = getattr(exc, "status_code", None)
+            taken = status == 400 and "product_invalid_sku" in str(exc)
+            if status is not None and status < 500 and not taken:
+                raise
+            last = taken or isinstance(exc, requests.RequestException) or attempt == retries
+            if not last:
+                time.sleep(2 ** attempt)
+            found = _on_store(wc, payload, parent, _conflict_resource_id(exc) if taken else None)
+            if found:
+                break
+            if last:
+                raise
+    woo_id = str(found["id"])
+    link = {_f(site, "product_id"): woo_id}
+    if doctype == "Item":
+        link[_f(site, "listed")] = 1
+    safe_commit()
+    frappe.db.set_value(doctype, name, link)
+    safe_commit()
+    return _update(wc, woo_id, {k: v for k, v in payload.items()
+        if not (k in ("images", "image") and found.get(k))}, parent, retries=retries)
+
+
+def _on_store(wc: WooCommerceClient, payload: dict, parent: str, woo_id: int | None) -> dict | None:
+    """The store's product (with *parent*, its variation) under exactly this payload's SKU
+    and of its type, read back by *woo_id* or by SKU; None when there is none or the store
+    does not answer."""
+    sku = payload.get("sku")
+    if not sku:
+        return None
+    try:
+        if woo_id:
+            rows = [wc.get_variation(parent, woo_id) if parent else wc.get_product(woo_id)]
+        else:
+            rows = wc.find_by_sku(sku, parent)
+    except (WooCommerceError, requests.RequestException):
+        return None
+    for row in rows if isinstance(rows, list) else []:
+        if isinstance(row, dict) and row.get("sku") == sku and (
+                parent or row.get("type") == payload.get("type")):
+            return row
+    return None
+
+
 def _item_target(item_code: str, site: str) -> tuple[str, str, str]:
     """``(kind, template, parent)`` for an Item's store write (``mapping.variant_kind``):
     *parent* is the template's product id for a variant (``""`` while the template
@@ -1117,9 +1175,8 @@ def push_item(
             result = _without_dead_images(item_code, payload,
                 lambda: _update(wc, woo_id, payload, parent, retries=_retries))
         else:
-            result = _without_dead_images(item_code, payload, lambda: _push_with_retry(
-                lambda: _create(wc, payload, parent), retries=_retries
-            ))
+            result = _without_dead_images(item_code, payload, lambda: _create_or_adopt(
+                wc, "Item", item_code, payload, parent=parent, site=site, retries=_retries))
             woo_id = str(result["id"])
         _verify_shipping_class(result, shipping_class, item_code)
         writeback = {
@@ -1437,9 +1494,8 @@ def push_serial(
         if woo_id:
             result = _update(wc, woo_id, payload, retries=_retries)
         else:
-            result = _push_with_retry(
-                lambda: wc.create_product(payload), retries=_retries
-            )
+            result = _create_or_adopt(wc, "Serial No", serial_no, payload, site=site,
+                                      retries=_retries)
             woo_id = str(result["id"])
         writeback = {
             _f(site, "product_id"): woo_id,

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import frappe
+import requests
 from frappe import _
 
 from ffl_core.roles import STOCK_ROLES, SYSTEM_ROLES
@@ -35,6 +36,12 @@ def _skipped_response(result: dict) -> dict:
 		"message": _skip_message(reason),
 		"woo_product_id": "",
 	}
+
+
+def _no_answer() -> str:
+	"""What the button says when the request timed out or the connection dropped. A new
+	product may still be on its way; the next press finds and links it."""
+	return _("WooCommerce did not answer. Wait a minute, then try again.")
 
 
 def _variation_outcome(result: dict | None) -> tuple[dict, list]:
@@ -233,6 +240,8 @@ def push_item_now(item_code: str, site: str = "retail") -> dict:
 		frappe.throw(_("WooCommerce is not configured: {0}").format(str(exc)))
 	except (WooCommerceError, ValueError) as exc:
 		frappe.throw(_("WooCommerce sync failed: {0}").format(str(exc)))
+	except requests.RequestException:
+		frappe.throw(_no_answer())
 	if result.get("skipped"):
 		return _skipped_response(result)
 	failed, dangling = _variation_outcome(result)
@@ -318,6 +327,8 @@ def delist_item_now(item_code: str, site: str = "retail") -> dict:
 		frappe.throw(_("WooCommerce is not configured: {0}").format(str(exc)))
 	except (WooCommerceError, ValueError) as exc:
 		frappe.throw(_("WooCommerce delist failed: {0}").format(str(exc)))
+	except requests.RequestException:
+		frappe.throw(_no_answer())
 	return {"ok": True, "raw": result}
 
 
@@ -350,6 +361,8 @@ def push_serial_now(serial_no: str, site: str = "retail") -> dict:
 		frappe.throw(_("WooCommerce is not configured: {0}").format(str(exc)))
 	except (WooCommerceError, ValueError) as exc:
 		frappe.throw(_("WooCommerce sync failed: {0}").format(str(exc)))
+	except requests.RequestException:
+		frappe.throw(_no_answer())
 	if result.get("skipped"):
 		return _skipped_response(result)
 	return {
@@ -379,6 +392,8 @@ def delist_serial_now(serial_no: str, site: str = "retail") -> dict:
 		frappe.throw(_("WooCommerce is not configured: {0}").format(str(exc)))
 	except (WooCommerceError, ValueError) as exc:
 		frappe.throw(_("WooCommerce delist failed: {0}").format(str(exc)))
+	except requests.RequestException:
+		frappe.throw(_no_answer())
 	# A person hid it: a GunBroker release must not bring it back (channel.serial_channel_return).
 	frappe.db.set_value("Serial No", serial_no, sync._f(site, "channel_delisted"), 0)
 	return {"ok": True, "raw": result}

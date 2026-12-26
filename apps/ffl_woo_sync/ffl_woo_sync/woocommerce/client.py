@@ -428,6 +428,13 @@ class WooCommerceClient:
 		"""``GET /wc/v3/products/{woo_id}`` — fetch a product by ID."""
 		return self.get(f"products/{woo_id}")
 
+	def find_by_sku(self, sku: str, parent: str | int = "") -> list[dict]:
+		"""``GET /wc/v3/products?sku=…`` — the products (with *parent*, that product's
+		variations) WooCommerce finds under ``sku``, any status but trash."""
+		rows = self.get(f"products/{parent}/variations" if parent else "products",
+			params={"sku": sku, "status": "any", "per_page": 100})
+		return rows if isinstance(rows, list) else []
+
 	# A variation is addressed under its parent product: ``products/{parent}/variations/{id}``.
 	# ``products/{id}`` and ``products?include=`` do not reliably answer a variation id.
 
