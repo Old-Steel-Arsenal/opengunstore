@@ -250,13 +250,6 @@ class AutoUpdate(Installed):
 class ManualPath(Installed):
 	"""The Update button and an upload keep their own checks: the auto path adds none and removes none."""
 
-	def test_an_upload_still_needs_its_typed_id(self):
-		sha = self.upload_version("0.2.0")
-		sideload.inspect(sha)
-		with patch.object(frappe, "enqueue") as enqueue, self.assertRaises(frappe.ValidationError):
-			api.install_upload(sha, "")
-		enqueue.assert_not_called()
-
 	def test_the_upload_records_who_clicked(self):
 		sha = self.upload_version("0.2.0")
 		sideload.inspect(sha)

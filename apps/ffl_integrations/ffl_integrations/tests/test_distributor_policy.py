@@ -55,10 +55,6 @@ class TestBrandPolicyPrecedence(unittest.TestCase):
 		mode = policy.resolve_mode(brand_policy=None, dropship_blocked=True)
 		self.assertEqual(mode, policy.MODE_TO_STORE)
 
-	def test_dropship_blocked_falls_back_to_to_store(self):
-		mode = policy.resolve_mode(brand_policy=None, dropship_blocked=True)
-		self.assertEqual(mode, policy.MODE_TO_STORE)
-
 	def test_vendor_approval_required_falls_back_to_to_store(self):
 		mode = policy.resolve_mode(brand_policy=None, vendor_approval_required=True)
 		self.assertEqual(mode, policy.MODE_TO_STORE)

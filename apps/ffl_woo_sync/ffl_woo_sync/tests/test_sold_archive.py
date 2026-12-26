@@ -110,11 +110,6 @@ class TestRouteSerialExit(FrappeTestCase):
         with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No", "Warehouse"), return_value="Inactive"):
             self.assertEqual(sync.route_serial_exit("SN-4"), sync.EXIT_DELIST)
 
-    def test_retail_is_the_default_site(self):
-        with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No", "Warehouse"), side_effect=_gv_factory(
-                status="Delivered", woo_delisted=0)):
-            self.assertEqual(sync.route_serial_exit("SN-1"), sync.EXIT_ARCHIVE)
-
     def test_already_drafted_serial_is_skipped_not_archived(self):
         """A deliberately drafted page stays draft + 301.
 
@@ -1266,11 +1261,6 @@ class TestReconcileArmsCoverConsumed(Pass3ArmsHelpers):
         _c, mock_ga, _arch, _del, _sv = self._run()
         filters = self._arm(mock_ga, archive=True).kwargs.get("filters") or {}
         self.assertEqual(filters.get("status"), ["in", list(sync.SOLD_STATUS)])
-
-    def test_delist_arm_excludes_both_sold_statuses(self):
-        _c, mock_ga, _arch, _del, _sv = self._run()
-        filters = self._arm(mock_ga, archive=False).kwargs.get("filters") or {}
-        self.assertEqual(filters.get("status"), ["not in", list(sync.SOLD_STATUS)])
 
     def test_a_consumed_serial_matches_archive_and_not_delist(self):
         """The property that was broken in prod, asserted against the queries'

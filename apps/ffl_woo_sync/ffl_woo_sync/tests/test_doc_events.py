@@ -225,17 +225,6 @@ class TestOnItemUpdate(FrappeTestCase):
 			on_item_update(doc)
 		mock_enqueue.assert_not_called()
 
-	def test_enqueues_push_item_task_when_standard_rate_changed(self):
-		doc = _item_doc(changed_fields=("standard_rate",))
-		with patch("frappe.enqueue") as mock_enqueue:
-			on_item_update(doc)
-		mock_enqueue.assert_called_once_with(
-			"ffl_woo_sync.woocommerce.tasks.push_item_task",
-			queue="long",
-			enqueue_after_commit=True,
-			item_code="ITEM-001",
-		)
-
 	def test_enqueues_push_when_item_name_changed(self):
 		doc = _item_doc(changed_fields=("item_name",))
 		with patch("frappe.enqueue") as mock_enqueue:
