@@ -947,7 +947,7 @@ class CreateOrderApp {
 			upc: l.upc || undefined, qty: l.qty }));
 		frappe.call({
 			method: 'ffl_integrations.distributor.api.fulfillment_matrix',
-			args: { lines },
+			args: { lines, sales_invoice: this._editing?.si },
 			freeze: true, freeze_message: __('Quoting every channel…'),
 			callback: (r) => { if (r.message) this._renderPlanner(r.message); },
 		});

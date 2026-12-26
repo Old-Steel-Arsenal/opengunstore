@@ -22,7 +22,7 @@ from frappe.utils import add_days, flt, nowdate
 
 from ffl_core.compliance.channel_invoice import is_fulfilled_elsewhere, pending_queue_exclusions
 from ffl_core.firearm import _is_firearm_row, is_firearm_item
-from ffl_core.reservations import (channel_claim_block_reason, is_uniform_firearm_item,
+from ffl_core.reservations import (channel_claim_block_reason, committed_units, is_uniform_firearm_item,
 	notify_channel_commitments_changed)
 from ffl_core.serials import serials_for_line
 from ffl_core.setup.preorder import LINK_FIELD as PREORDER_LINK
@@ -112,6 +112,23 @@ def counter_committed_units(item_code) -> int:
 counter_committed_units.channel = COUNTER
 
 
+def free_units(item_code, own_order=None) -> float:
+	"""Units of a non-firearm in stock that nobody owns yet: the Bin less what every channel and counter
+	order has sold and not shipped (``reservations.committed_units``) and today's register sales.
+	*own_order*: the counter order being edited, whose units stay its own. A channel that cannot answer
+	is logged and left out: the counter does not wait for a marketplace."""
+	from ffl_core.api.item_admin import _get_item_stock
+
+	try:
+		sold = sum(committed_units(item_code).values())
+	except Exception:  # noqa: BLE001 — see above
+		frappe.log_error(title=f"free_units: committed units of {item_code} unknown")
+		sold = 0
+	own = _owed_to_counter_orders(item_code).get(own_order, 0) if own_order else 0
+	on_hand = flt(_get_item_stock([item_code]).get(item_code))
+	return max(0.0, on_hand - sold - unmerged_register_qty(item_code) + own)
+
+
 def counter_order_changed(doc, method=None) -> None:
 	"""Sales Invoice ``on_submit`` / ``on_cancel``: a counter order that ships later took accessories off
 	the shelf, or gave them back. No stock ledger entry says so, so the channels are told here."""
@@ -123,7 +140,9 @@ def counter_order_changed(doc, method=None) -> None:
 
 
 def _held_by(item_code) -> list:
-	"""The open web orders holding units of this item (for the message)."""
+	"""The open web orders holding units of this item (for the message); none without the web store app."""
+	if not frappe.db.table_exists("Woo Online Order Line"):
+		return []
 	return frappe.db.sql_list(
 		"""SELECT DISTINCT o.woo_order_id FROM `tabWoo Online Order Line` l
 		INNER JOIN `tabWoo Online Order` o ON o.name = l.parent
@@ -138,6 +157,7 @@ def refuse_held_units(doc, method=None) -> None:
 	if doc.get("is_return") or doc.get("is_consolidated") or doc.get("woo_online_order"):
 		return
 	if doc.doctype == "Sales Invoice" and not doc.get("update_stock"):
+		_say_whose_units_are_in_stock(doc)
 		return
 	wanted: dict = {}
 	for row in doc.get("items") or []:
@@ -171,6 +191,27 @@ def refuse_held_units(doc, method=None) -> None:
 		"Ship those orders first, or ask a manager to ring this sale."),
 		title=frappe._("Held for a web order") if any(web for *_rest, web, _counter in short)
 			else frappe._("Held for another order"))
+
+
+def _say_whose_units_are_in_stock(doc) -> None:
+	"""A counter order that ships later may be taken for goods that are not here yet, so it is not
+	refused. When units are here but sold already, the clerk is told on which orders."""
+	if is_fulfilled_elsewhere(doc):
+		return
+	wanted: dict = {}
+	for row in doc.get("items") or []:
+		if row.get("so_detail") and not row.get("delivered_by_supplier") and not row.get("ffl_to_store_distributor") \
+				and not is_firearm_item(row.item_code):
+			wanted[row.item_code] = wanted.get(row.item_code, 0) + flt(row.get("stock_qty") or row.get("qty"))
+	for item_code, qty in wanted.items():
+		free = free_units(item_code)
+		if qty <= free:
+			continue
+		holders = [f"#{o}" for o in _held_by(item_code)] + list(_owed_to_counter_orders(item_code))
+		if holders:
+			frappe.msgprint(frappe._("{0}: {1} needed, {2} free in the store. It is also sold on {3}. Order more, or "
+				"this order cannot ship.").format(frappe.utils.escape_html(item_code), f"{qty:g}", f"{free:g}",
+					", ".join(holders)), alert=True, indicator="orange")
 
 
 def refuse_claimed_firearm_units(doc, method=None) -> None:

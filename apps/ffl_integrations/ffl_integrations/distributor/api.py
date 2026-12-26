@@ -564,7 +564,7 @@ def ensure_dropship_item(sku: str, distributor: str | None = None, claim=1) -> d
 
 
 @frappe.whitelist()
-def fulfillment_matrix(lines) -> dict:
+def fulfillment_matrix(lines, sales_invoice: str | None = None) -> dict:
 	"""One-shot batch quote for the Create Order Fulfillment planner.
 
 	Every line × (local stock + each
@@ -576,6 +576,7 @@ def fulfillment_matrix(lines) -> dict:
 	    lines: [{"item_code": str?, "sku": str?, "upc": str?, "qty": int}] —
 	        list or JSON string. A line with only ``upc`` (an "API" pick
 	        whose house is not chosen yet) resolves per column by UPC.
+	    sales_invoice: The order being edited: its own units count as in stock.
 
 	Returns:
 	    {"columns": [distributor, ...], "rows": [{item_code, sku, qty,
@@ -593,6 +594,7 @@ def fulfillment_matrix(lines) -> dict:
 	    desk user; see `search`.
 	"""
 	from ffl_core.api.item_admin import _get_item_stock as get_item_stock
+	from ffl_core.compliance.web_hold import free_units
 	from ffl_core.firearm import is_firearm_item
 
 	if isinstance(lines, str):
@@ -614,13 +616,15 @@ def fulfillment_matrix(lines) -> dict:
 		qty = max(1, int(l.get("qty") or 1))
 		item_code = (l.get("item_code") or "").strip() or None
 		in_stock = float(stock.get(item_code) or 0) if item_code else 0.0
+		is_firearm = is_firearm_item(item_code) if item_code and frappe.db.exists("Item", item_code) else None
+		if in_stock and not is_firearm:
+			in_stock = free_units(item_code, own_order=sales_invoice)   # less what other orders own
 		row = {
 			"item_code": item_code, "sku": (l.get("sku") or "").strip() or None,
 			"upc": (l.get("upc") or "").strip() or None,
 			"qty": qty,
 			"local": {"in_stock": in_stock, "feasible": in_stock >= qty},
-			"is_firearm": (is_firearm_item(item_code)
-				if item_code and frappe.db.exists("Item", item_code) else None),
+			"is_firearm": is_firearm,
 			"channels": [],
 		}
 		for d in dists:

@@ -302,6 +302,73 @@ class UnitsOwedToCounterOrders(CounterToStoreFixtures):
 			ticket["items"][0].update(qty=self.before - 1, stock_qty=self.before - 1)
 			web_hold.refuse_held_units(ticket)
 
+	# ------------------------------------------------ the counter's own ways to promise a unit
+
+	_PIN = {"source": "to_store", "distributor": "TS-P2-DC", "sku": TO_STORE_ACC}
+
+	def _free(self) -> float:
+		from ffl_core.compliance.web_hold import free_units
+
+		return free_units(TO_STORE_ACC)
+
+	def _said(self, act):
+		"""(what *act* returned, the messages the clerk saw)."""
+		frappe.clear_messages()
+		out = act()
+		return out, " ".join(str(m) for m in frappe.get_message_log())
+
+	def test_a_unit_owed_to_an_order_is_not_offered_to_a_line_that_waits(self):
+		waiting = self._order(qty=2, **self._PIN)
+		row = frappe.get_doc("Sales Invoice", waiting).items[0].name
+		self._order(qty=int(self._free()) - 1)   # paid, ships later: one unit is left
+		offer, = self._queue_row(waiting)["legs"]["substitutable"]
+		self.assertEqual(offer["available"], 1)
+		with self.assertRaisesRegex(frappe.ValidationError, "sold on other orders"):
+			manual_order.fulfill_from_stock(waiting, row)
+
+		# One of its two came in: the one that is left makes it whole.
+		do = self._only_do(waiting)
+		frappe.db.set_value("Distributor Order Line", do.lines[0].name, "received_qty", 1, update_modified=False)
+		self._receive_acc(1)
+		self.assertEqual(self._free(), 1)
+		offer, = self._queue_row(waiting)["legs"]["substitutable"]
+		self.assertEqual((offer["available"], offer["qty"]), (2, 2), "its own unit and the free one")
+		self.assertEqual(manual_order.fulfill_from_stock(waiting, row)["substituted_qty"], 1)
+		self.assertEqual(self._free(), 0)
+		self.assertIsNone(manual_order.ship_arrival_block(frappe.get_doc("Sales Invoice", waiting)))
+
+	def test_the_plan_counts_only_what_no_order_owns_and_an_edited_orders_own_units(self):
+		from ffl_integrations.distributor.api import fulfillment_matrix
+
+		def local(qty, **kw):
+			return fulfillment_matrix([{"item_code": TO_STORE_ACC, "qty": qty}], **kw)["rows"][0]["local"]
+
+		on_hand = int(self._free())
+		self.assertEqual(local(on_hand), {"in_stock": on_hand, "feasible": True})
+		order = self._order(qty=on_hand)
+		self.assertEqual(local(1), {"in_stock": 0, "feasible": False})
+		self.assertEqual(local(on_hand, sales_invoice=order), {"in_stock": on_hand, "feasible": True})
+
+	def test_an_order_for_units_another_order_owns_is_taken_and_the_clerk_told_which(self):
+		first, said = self._said(lambda: self._order(qty=int(self._free())))
+		self.assertNotIn("free in the store", said)
+		second, said = self._said(self._order)
+		self.assertEqual(frappe.db.get_value("Sales Invoice", second, "docstatus"), 1)
+		self.assertIn("free in the store", said)
+		self.assertIn(first, said)
+
+		# On its way from a distributor: it takes nothing off the shelf.
+		_order, said = self._said(lambda: self._order(**self._PIN))
+		self.assertNotIn("free in the store", said)
+
+	def test_a_channel_that_cannot_answer_does_not_stop_the_counter(self):
+		from ffl_core.compliance import web_hold
+
+		waiting = self._order(**self._PIN)
+		with mock.patch.object(web_hold, "committed_units", side_effect=RuntimeError("channel down")):
+			self.assertTrue(self._queue_row(waiting)["legs"]["substitutable"][0]["available"])
+			self._order()
+
 	def test_a_gun_is_held_by_its_serial_not_counted_here(self):
 		from ffl_core.compliance.web_hold import counter_committed_units
 

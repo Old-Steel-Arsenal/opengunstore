@@ -2560,9 +2560,10 @@ def substitutable_rows(si, line_rows: dict | None = None) -> list[dict]:
 def _attach_shelf_stock(orders: list[list[dict]]) -> None:
 	"""Write ``available`` — the units of each line's item the shelf could serve
 	right now — onto every order's substitutable rows. Counted exactly the way
-	fulfill_from_stock checks it (unheld serials for a gun, on-hand qty for an
-	accessory), so a Fulfill from local stock button the queue offers is one the
-	server honours instead of a click that ends in "nothing on the shelf".
+	fulfill_from_stock checks it (unheld serials for a gun, free units for an
+	accessory plus those of the line that have come in already), so a Fulfill from
+	local stock button the queue offers is one the server honours instead of a
+	click that ends in "nothing on the shelf".
 
 	Takes the WHOLE queue at once: counting the unheld serials of one gun walks
 	every submitted invoice that ever carried it (reservations.counter_holds), so
@@ -2570,7 +2571,7 @@ def _attach_shelf_stock(orders: list[list[dict]]) -> None:
 	popular model. Within one order the units are allotted in row order — two
 	lines of the same accessory cannot both be served by the shelf's last one.
 	"""
-	from ffl_core.api.item_admin import _get_item_stock
+	from ffl_core.compliance.web_hold import free_units
 	from ffl_core.firearm import available_serials_for_items
 
 	rows = [r for order in orders for r in order]
@@ -2579,16 +2580,15 @@ def _attach_shelf_stock(orders: list[list[dict]]) -> None:
 	guns = sorted({r["item_code"] for r in rows if r["is_firearm"]})
 	others = sorted({r["item_code"] for r in rows if not r["is_firearm"]})
 	free = available_serials_for_items(guns, exclude_unavailable=True) if guns else {}
-	on_hand = _get_item_stock(others) if others else {}
+	units = {code: int(free_units(code)) for code in others}
 	for order in orders:
 		left: dict[str, int] = {}
 		for r in order:
 			code = r["item_code"]
 			if code not in left:
-				left[code] = (len(free.get(code) or []) if r["is_firearm"]
-					else int(flt(on_hand.get(code) or 0)))
-			need = 1 if r["is_firearm"] else int(r["qty"])
-			r["available"] = left[code]
+				left[code] = len(free.get(code) or []) if r["is_firearm"] else units[code]
+			need = 1 if r["is_firearm"] else min(r["qty"], r["owed"])
+			r["available"] = left[code] + (0 if r["is_firearm"] else r["qty"] - need)
 			if left[code] >= need:
 				left[code] -= need
 
@@ -2620,7 +2620,7 @@ def fulfill_from_stock(sales_invoice: str, row_name: str, serial_no: str | None 
 	    Sales User / Sales Manager / Stock Manager / System Manager.
 	"""
 	frappe.only_for(_ROLES)
-	from ffl_core.api.item_admin import _get_item_stock
+	from ffl_core.compliance.web_hold import free_units
 	from ffl_core.firearm import available_serials_for_items
 
 	si = frappe.get_doc("Sales Invoice", sales_invoice)
@@ -2633,7 +2633,8 @@ def fulfill_from_stock(sales_invoice: str, row_name: str, serial_no: str | None 
 	if not target:
 		frappe.throw(_("{0} is not waiting for ship-to-store goods (already arrived, "
 			"or not a ship-to-store line).").format(row.item_code))
-	qty = int(row.qty)
+	# Units of the line that have come in are on the shelf for it already.
+	qty = min(int(row.qty), target["owed"])
 	serial_no = (serial_no or "").strip()
 	if target["is_firearm"]:
 		free = available_serials_for_items([row.item_code], exclude_unavailable=True,
@@ -2652,10 +2653,10 @@ def fulfill_from_stock(sales_invoice: str, row_name: str, serial_no: str | None 
 		_fire_counter_hold_changed(sales_invoice)
 	else:
 		serial_no = ""
-		on_hand = float((_get_item_stock([row.item_code]) or {}).get(row.item_code) or 0)
-		if on_hand < qty:
-			frappe.throw(_("Only {0} of {1} on the shelf — {2} needed.").format(
-				on_hand, row.item_code, qty))
+		free = free_units(row.item_code)
+		if free < qty:
+			frappe.throw(_("{0}: {1} needed, {2} free in the store. Units sold on other orders are not free.").format(
+				row.item_code, qty, int(free)))
 		frappe.db.set_value("Sales Invoice Item", row.name, "ffl_to_store_distributor", "",
 			update_modified=False)
 		notify_channel_commitments_changed(row.item_code, source="counter")  # sold off the shelf now
