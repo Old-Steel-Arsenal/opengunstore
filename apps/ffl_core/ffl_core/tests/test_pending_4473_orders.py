@@ -268,6 +268,13 @@ class Pending4473Orders(Pending4473Fixtures, FrappeTestCase):
 		self.assertNotIn(pending, names)
 
 
+class ReportAccess(FrappeTestCase):
+	def test_the_report_is_for_the_managers_its_clear_abandoned_order_is_for(self):
+		"""The same two roles as fastbound.pos_4473._check_manager_perm."""
+		roles = {r.role for r in frappe.get_doc("Report", "Pending 4473 Orders").roles}
+		self.assertLessEqual({"Sales Manager", "System Manager"}, roles)
+
+
 # ===========================================================================
 # DISP-2026-02000 — the parked order nobody came back for
 # ===========================================================================
