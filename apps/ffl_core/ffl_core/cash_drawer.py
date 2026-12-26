@@ -50,7 +50,7 @@ import frappe
 from frappe import _
 from frappe.utils import add_days, add_to_date, cint, flt, get_datetime, getdate, now_datetime, nowdate
 
-from ffl_core.utils import single_raw
+from ffl_core.utils import commit, single_raw
 
 VARIANCE = "CASH-VARIANCE"
 CUTOFF = "CASH-CUTOFF"
@@ -757,6 +757,9 @@ def close_day(company: str, counted, reason: str | None = None, expected_seen=No
 	counted = money(counted, _("Counted cash"), allow_zero=True)
 	reason = (reason or "").strip()
 	accounts = ensure_accounts(company)
+	# REPEATABLE READ: end the transaction first, so the reads after the lock see what was booked while this count
+	# waited for it, not an older snapshot.
+	commit()
 	lock_drawer(company)
 
 	today = nowdate()
