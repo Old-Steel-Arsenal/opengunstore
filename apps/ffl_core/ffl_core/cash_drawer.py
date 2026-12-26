@@ -573,9 +573,11 @@ def stamp_draft_payment(doc, method=None) -> None:
 		return  # the recycle bin puts the ticket back as it was
 	before = doc.get_doc_before_save()
 	taken_at, log = (before.get("ffl_cash_taken_at"), before.get("ffl_cash_taken_log")) if before else (None, None)
+	if taken_at and not log:
+		# Stamped before the log existed: all the cash it holds was counted at that stamp.
+		log = json.dumps([[str(taken_at), _ticket_cash(before)]])
 	if doc.docstatus == 0 and doc.get("ffl_cash_taken_at") and doc.has_value_changed("ffl_cash_taken_at"):
-		# A draft stamped before the log existed had all its cash counted at that stamp.
-		payments = json.loads(log) if log else [[str(taken_at), _ticket_cash(before)]] if taken_at else []
+		payments = json.loads(log) if log else []
 		taken_at = now_datetime()
 		log = json.dumps([*payments, [str(taken_at), _ticket_cash(doc)]])
 	doc.ffl_cash_taken_at, doc.ffl_cash_taken_log = taken_at, log

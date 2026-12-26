@@ -422,6 +422,18 @@ class ShiftCases:
 		self.assertEqual(self._drawer(), (0, 2000))
 		self.assertEqual(self._close(2000)["variance_je"], None)
 
+	def test_a_ticket_part_paid_before_the_log_was_kept_dates_the_rest_at_its_submit(self):
+		"""A ticket the release before the log stamped at 100, finished with 400 on Complete Order: no second Take Payment."""
+		self._open_shift()
+		ticket = self._park(500, cash=100, taken=True)
+		frappe.db.set_value("POS Invoice", ticket, "ffl_cash_taken_log", None)
+		self._first_count(books=1000, counted=1100)
+		self._next_day()
+		self._open_shift()
+		self._set_cash(ticket, 500, submit=True)
+		self.assertEqual(self._drawer(), (0, 1500))
+		self.assertEqual([r.amount for r in cd.pending_pos_rows(self.company) if r.voucher_no == ticket], [100, 400])
+
 	def test_a_shift_merged_after_the_first_count_brings_only_its_earlier_tickets_as_history(self):
 		self._open_shift()
 		self._pos_sale()
