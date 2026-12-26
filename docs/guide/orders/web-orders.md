@@ -10,8 +10,8 @@ At the same moment the POS holds stock for it:
 
 - A per-gun listing carries the serial, so that exact gun is held.
 - A listing that covers several identical guns holds a unit without naming a gun, because staff choose which one comes off the rack. It names one only when exactly one gun is free and no other order holds an unnamed unit.
-- A non-firearm line holds nothing.
-- When no free gun exists at all, the line records a reservation error for staff to sort out.
+- A non-firearm line keeps its units from being sold at the register. It has no serial.
+- When no free gun exists at all, the card says so for staff to sort out.
 
 The web store stops offering a gun as soon as it is held.
 
@@ -22,21 +22,28 @@ Only a paid order reaches the [Pending Order](pending-orders.md) queue. An unpai
 
 ## Ship a web order to the buyer's dealer
 
-1. Find the order on **Pending Order**. The **Web** chip shows only web orders.
-2. If the card reads **Awaiting serial from WooCommerce**, open the order on the WooCommerce Edit Order screen and enter the gun's serial there. It comes back to the POS by itself.
+1. Find the order on **Pending Order**. The **Web** filter shows only web orders.
+2. If the card asks for a gun, name it:
+    - When the card suggests one, click **Confirm**, or scan the serial of the gun you pulled, or choose it in **Pick another gun…**. The serial goes to WooCommerce by itself.
+    - When it reads "Awaiting serial from WooCommerce.", enter the serial on the WooCommerce Edit Order screen. It comes back to the POS by itself.
 3. Pull the gun and the other goods.
 4. Click **Dispose** and work the dialog. See [Book the guns out](ship-or-hand-over.md#book-the-guns-out-dispose).
 5. Buy the label with the ShipStation plugin on WooCommerce. The order is already there, with the store's own address and items.
 
-A web card offers **Dispose** only. There is no **Record Payment** (the buyer paid on the store), no **Edit** or **Cancel Order** (change the order on WooCommerce), and no **Ship**. A label pushed from the POS would be a second shipment for the same parcel.
-
-If the serial you typed is not free stock, is the wrong item or is held by another order, the card shows a **Serial conflict** badge with the reason. Correct it on the WooCommerce order.
+A web card has no **Record Payment** (the buyer paid on the store), no **Edit** or **Cancel Order** (change the order on WooCommerce), and no **Ship**. A label pushed from the POS would be a second shipment for the same parcel.
 
 What happens at Dispose:
 
 - Each gun is in the [bound book](../compliance/bound-book.md) as a transfer and goes to [FastBound](../admin/fastbound.md), and the goods leave stock.
 - The sale is recorded with the WooCommerce amounts.
 - The listing comes off the store the order came from.
+
+### The serial is refused
+
+When the POS cannot use a serial, the card says why in red: the gun is not in stock, is filed under another item, is on another unit of the order, or belongs to another order. **Dispose** stays off.
+
+1. Do what the red line says.
+2. Name the gun that ships again, on the card when it has a **Scan serial** box, otherwise on the WooCommerce order. Do this even when the card still shows that gun.
 
 ## A collector (C&R, Type 03) buyer
 
@@ -58,39 +65,58 @@ When the buyer chose your own shop from the FFL list at checkout, they collect a
 2. Run the [Form 4473 and NICS](../compliance/4473.md) on that ticket.
 3. Complete the ticket at the register. Do not take money again.
 
-Anything else the customer buys goes on a ticket of its own. This ticket completes only while it totals what WooCommerce charged.
+Anything else the customer buys goes on a ticket of its own. This ticket completes only while it totals what WooCommerce charged, less what it refunded.
 
 The order stays on the queue until that ticket is completed, so an abandoned draft stays visible. The card meanwhile offers **Open counter order**, which returns you to the same draft. An order with no regulated gun has no 4473, so Pickup closes it on the spot.
 
-Pickup is refused while the order is unpaid on WooCommerce, while it carries a WooCommerce refund, while a distributor leg on it is still outstanding, or while a gun ordered to the store has not arrived.
+Pickup is refused while the order is unpaid on WooCommerce, while goods from a distributor have not arrived, or while a [refund or a change](#refunds-and-changes-on-woocommerce) has to be settled first. The message says which.
+
+## Refunds and changes on WooCommerce
+
+Refund or edit a web order on WooCommerce, never at the counter. The POS follows: an added item is held, a removed one goes back on sale, and a gun refunded in full before it ships stays in the store. What needs a person shows on the card under **Note**:
+
+| The note says | What to do |
+|---|---|
+| Not shipping: … | Keep that gun. **Dispose** leaves it out and it goes back on sale. |
+| Unassign the gun that stays in the store | Click **Unassign** on that gun, then dispose the others. |
+| Check whether … ships or has shipped. | Answer for the gun, as below. |
+| The items changed on WooCommerce. | Ask a manager to make the order here match, then save it on WooCommerce. |
+| WooCommerce sold SKU …, which is not an Item here. | Ask a manager to set **Item Code** on that line of the order. |
+
+### Answer for a refunded gun
+
+When less than the gun's price was refunded, or the refund came after WooCommerce completed the order, the POS cannot tell whether the gun ships. The gun stays held and Pickup is refused until a System Manager answers:
+
+1. Open the order from the link on its card.
+2. Open the gun's row under **Firearm Serials**.
+3. Set **Refunded Gun** to **Stays in Store**, or to **Goes to the Buyer** when it ships or has already left.
+4. Save.
+
+A gun that stays goes back on sale. For one that goes to the buyer, the refund counts as a lower price.
 
 ## Read the web order
 
-Open a web order from the link on its card, or from **Web orders** under **Online** in the sidebar.
+A System Manager can open a web order from the link on its card, or from **Web orders** under **Online** in the sidebar.
 
 | Section | What it holds |
 |---|---|
-| **WooCommerce Status** | The live status on the store. `processing`, `completed` and `awaiting-stock` count as paid. |
+| **WooCommerce Status** | The status on the store. `processing`, `completed` and `awaiting-stock` count as paid. |
 | **Transferred At** | When the POS finished the order. |
-| Receiving FFL | The dealer chosen at checkout, its license, address and **FFL Expiration**. |
 | **ATF FFL Record** | The license the POS matched. Dispose uses this, not the typed number. |
-| C&R Verification | Filled in by staff at Dispose, with **Verified By** and **Verified At**. |
-| Ship To (buyer) | Where non-firearm goods ship. Normally the dealer's premises. |
-| Amounts | Totals copied from WooCommerce, as shown on the card. |
-| Order Lines | One row per line, with any reservation error and **Taken From Location**. |
-| Firearm Serials | One row per gun: **Confirmed Serial**, **Stock Hold Serial**, **Reservation Error**. |
-| WooCommerce Refunds | Refunds recorded on the store. |
+| **C&R Verification** | Filled in by staff at Dispose, with **Verified By** and **Verified At**. |
+| **Ship To (buyer)** | Where non-firearm goods ship. Normally the dealer's premises. |
+| **Changed on WooCommerce** | What was edited on the store and not followed here. |
+| **Lines** | One row per line, with any **Reservation Error** and **Taken From Location**. |
+| **Firearm Serials** | One row per gun: **Confirmed Serial**, **Stock Hold Serial**, **Reservation Error**, **Refunded Gun**. |
 
 A blank **Confirmed Serial** means the order is still waiting for staff to name the gun. A shopper can choose at checkout to have non-firearm items shipped to their own address. The gun always goes to the receiving dealer. Fix a wrong address on WooCommerce, not here.
 
-A refund is not something you net down at the counter. Settle it on WooCommerce first. The bookkeeper's view of refunds is in [For the bookkeeper](../admin/bookkeeper.md).
+The bookkeeper's view of refunds is in [For the bookkeeper](../admin/bookkeeper.md).
 
 ## Troubleshooting
 
 | You see | Fix |
 |---|---|
-| Awaiting serial from WooCommerce | Enter the serial on the WooCommerce Edit Order screen. |
 | No Active unreserved serial available | The order sold a gun with no free stock. Check stock, then correct the order on WooCommerce. |
-| Verify the FFL first | Verify the buyer's dealer license, then dispose. See [Verify an FFL](../compliance/ffl-verification.md). |
 | has not been paid on WooCommerce | Take payment on WooCommerce, then ring the pickup. |
-| Held for a web order | The register tried to sell units a paid web order is waiting for. Ship them to the web customer, or ask a manager to ring the sale. |
+| **Held for a web order** or **Held for another order** | The register tried to sell units a paid order is waiting for. Ship that order, or ask a manager to ring the sale. |
