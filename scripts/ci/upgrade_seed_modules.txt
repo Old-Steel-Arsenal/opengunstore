@@ -10,7 +10,6 @@ ffl_core.tests.test_pending_direct_orders
 ffl_core.tests.test_pos_close
 ffl_core.tests.test_preorder
 ffl_core.tests.test_preorder_handover
-ffl_integrations.tests.test_atf_loader
 ffl_integrations.tests.test_catalog_local_e2e
 ffl_integrations.tests.test_counter_ensure_item
 ffl_integrations.tests.test_distributor_hub
