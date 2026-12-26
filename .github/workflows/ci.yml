@@ -1,13 +1,8 @@
 name: CI
 
-# Nightly: (1) our suite on a from-scratch GitHub-hosted bench at the ERPNext
-# version-16 head, so upstream drift is caught early — a compatibility patch
-# then goes into ffl_core/ffl_integrations/ffl_woo_sync, never into upstream
-# apps; (2) the upgrade regression below.
-#
-# Per-push / per-PR testing now runs inside the build pipeline
-# (release-image.yml calls the same reusable _app-tests workflow and gates
-# build + deploy on it), so this workflow no longer triggers on push/PR.
+# Nightly: our suite on a from-scratch bench at the version-16 heads, so upstream drift shows early (fix
+# it in our apps, never in upstream's), and the upgrade regression below. Pull requests are tested by
+# release-image.yml.
 on:
   schedule:
     - cron: "23 4 * * *"
@@ -19,25 +14,16 @@ on:
         default: false
 
 jobs:
-  # GitHub-hosted (4 cores): 3 shards of 4 workers, each building its bench from scratch. The
-  # serial run took ~30 min; the shards also save the per-module timings on the default
-  # branch, where every pull request's sharded run can read them.
+  # Its timings, saved on the default branch, balance every pull request's shards.
   custom-app-tests:
     uses: ./.github/workflows/_app-tests.yml
     with:
       workers: 4
       shards: 3
 
-  # What prod runs (main) upgraded to what ships next (develop): the site is
-  # built and filled on main, migrated to develop, then develop's suite runs on
-  # it. Runner: the repo variable CI_RUNS_ON_TEST (the self-hosted test runners: free, and
-  # the parallel runner keeps the suite near a minute); unset (public repo, fork) or the
-  # `hosted` dispatch input = GitHub-hosted ubuntu-latest, which is slower and has the
-  # longer limit below.
-  # Schedules run the default branch's copy of this file, and the default branch is
-  # develop, so the workflow, _app-tests.yml and the checked-out code all come from develop.
-  # A manual run on a branch tests that branch's commit, as the fresh-site leg does: a fix to
-  # this leg can be proved before it merges.
+  # The site is built and filled on main, migrated to develop, then develop's suite runs on it. Runner:
+  # the repo variable CI_RUNS_ON_TEST; unset, or the `hosted` input: ubuntu-latest, which is slower. A
+  # schedule runs develop's copy of this file; a manual run on a branch tests that branch.
   upgrade-regression:
     name: Upgrade regression (main → develop)
     uses: ./.github/workflows/_app-tests.yml
@@ -45,9 +31,7 @@ jobs:
       use_cache: true
       runner: ${{ (!inputs.hosted && vars.CI_RUNS_ON_TEST) || '"ubuntu-latest"' }}
       workers: 8
-      # One job: every shard would first seed its site with the old release's whole suite, serially
-      # (the longest part), so sharding would repeat that, not split it.
+      # One job: every shard would repeat the seeding, which is the longest part.
       upgrade_from: main
       seed_with_old_tests: true
-      # Seeded with main's whole suite (~8 min serially) before the migrate and the suite.
       timeout_minutes: ${{ (!inputs.hosted && vars.CI_RUNS_ON_TEST) && 60 || 150 }}
