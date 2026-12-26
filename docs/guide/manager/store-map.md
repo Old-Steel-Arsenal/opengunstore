@@ -19,7 +19,7 @@ Everyone else finds and moves stock on the same page; see [Find and move stock](
 1. Open the **Zones** tab and click **New Zone**.
 2. Type a short **Zone name**, like A or Display Case.
 3. Pick the **Kind**: **Slots** for numbered slots, one firearm each (A1, A2…), or **Open** for one location with no limit. Make one Open zone per rack or case.
-4. For a Slots zone, type **How many slots (one firearm each)**.
+4. For a Slots zone, type **How many slots**.
 5. For a Slots zone, type **Sides**. A two-sided rack is 2: 30 slots make 15 a side. Leave it empty to fit the slots to the shape on the map.
 6. For two sides, pick **Numbering on two sides**: **Odd / even** (1, 3, 5 down one side, 2, 4, 6 facing them) or **In order** (1, 2, 3 down the first side, then the second).
 7. Check the preview line under the fields. It shows the labels the zone will get.
@@ -32,14 +32,13 @@ Everyone else finds and moves stock on the same page; see [Find and move stock](
 
 ## Change a zone
 
-Each row of the **Zones** tab shows **Zone**, **Kind**, **Positions** and **In use**, and these links:
+Each row of the **Zones** tab has a **Print labels** button, which prints one label per position with its name and barcode. The **Edit** button beside it opens the rest:
 
-| Link | What it does |
+| In Edit | What it does |
 |---|---|
 | **Sides & numbering** | Redraws a Slots zone. Every slot keeps its name and contents |
 | **Add slots** | Adds slots at the end. Type **How many more slots** |
 | **Remove slots** | Deletes the last slots. Type **How many to remove from the end**. They must be empty |
-| **Print labels** | One label per position, with its name and barcode |
 | **Disable** / **Enable** | Takes an empty zone out of use, or back |
 | **Delete** | Removes an empty zone |
 
@@ -58,7 +57,7 @@ Draw one floor plan per room. Everyone then sees the shop as a map. Drawing work
 7. For a Slots zone, set **Lines of slots** for how many lines run along the long side, or leave it empty.
 8. Click **Save**.
 
-While drawing, **Undo** takes back the last change and **Delete** removes the selected shape. On a zone, Delete reads **Take off plan**: the zone stays but is on no plan. **Snap to ½ ft** keeps shapes on a half-foot grid. **Cancel** throws your changes away.
+While drawing, **Undo** takes back the last change and **Delete** removes the selected shape. On a zone, Delete reads **Take off plan**: the zone stays but is on no plan. **Snap to ½ ft** keeps shapes on a half-foot grid.
 
 <figure markdown>
 ![Drawing a floor plan](../screenshots/page-storage-map-edit.webp){ .screenshot }
@@ -71,7 +70,7 @@ To change a plan later, pick it on the **Map** tab and click **Edit layout**. **
 
 | You see | Fix |
 |---|---|
-| "{zone} still holds something. Move it out first, then delete." (or "then disable.") | Move its contents out on the **Move** tab first. |
+| "Not empty: {zone}. Move everything out first, then delete it." (or "then disable it.") | Move its contents out on the **Move** tab first. |
 | "{location} is recorded on past documents…, so it cannot be deleted. Disable it instead." | Click **Disable** instead. |
 | "A zone called {name} already exists. Pick another name." | Pick another name. |
 | "Someone else saved this plan at {time}. Reload to see their changes, then make yours again." | Reload the page and redo your change. |
