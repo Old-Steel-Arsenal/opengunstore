@@ -379,6 +379,20 @@ class TestAMachineRelistsOnlyWhatAMachineHid(StoreCase):
         tasks.sync_serial_listing_task(self.gun)
         self.assertEqual(self.shown(self.page), ("draft", 0))
 
+    def test_a_gun_the_pos_takes_down_during_the_sweep_returns(self):
+        def on_request(method, path, params, body):
+            if method == "GET" and params.get("include"):  # its gun is listed, its page not read yet
+                self.store.on_request = None
+                channel.serial_channel_exit(self.gun, channel="gunbroker", reason="sold")
+                self.run_jobs()
+
+        self.store.on_request = on_request
+        tasks._run_reconcile()
+        self.assertEqual((self.shown(self.page), self._marks()), (("draft", 0), (1, 1)))
+        channel.serial_channel_return(self.gun, channel="gunbroker", reason="released")
+        self.run_jobs()
+        self.assertEqual(self.shown(self.page), ("publish", 1))
+
     def test_a_sold_page_forgets_who_hid_it(self):
         """Else a page hidden by a person later, on its return, would read as a machine's."""
         channel.serial_channel_exit(self.gun, channel="gunbroker", reason="sold")

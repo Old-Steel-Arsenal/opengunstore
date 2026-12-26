@@ -721,6 +721,8 @@ def mark_woo_delisted(doctype: str, name: str, *, site: str) -> None:
     }
     if doctype == "Item":
         writeback[_f(site, "listed")] = 0
+    elif frappe.db.get_value(doctype, name, _f(site, "delisted")):
+        return  # taken down since the sweep listed it, and marked by whoever did
     else:
         writeback[_f(site, "channel_delisted")] = 0  # a person's: no machine undoes it
     frappe.db.set_value(doctype, name, writeback)
