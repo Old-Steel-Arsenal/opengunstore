@@ -34,6 +34,7 @@ import frappe
 from frappe import _
 from frappe.utils import getdate, now_datetime, nowdate
 
+from ffl_core.compliance.firearm import covered_serials_for_invoice
 from ffl_core.firearm import is_firearm_item, is_own_license, is_regulated_firearm_item
 from ffl_core.serials import serials_for_line
 
@@ -280,9 +281,9 @@ def _resolve_transfer_target(doc) -> tuple[str, str] | None:
 
 
 def _register_dispositions(doc, *, destination: str, disposition_type: str,
-		link_field: str) -> list[str]:
+		link_field: str, serials: set[str] | None = None) -> list[str]:
 	"""Insert + submit one FFL Disposition per regulated-firearm serial on the
-	doc. Idempotent via the {serial, link_field, docstatus<2} guard so hook
+	doc (only those in ``serials``, when given). Idempotent via the {serial, link_field, docstatus<2} guard so hook
 	re-runs and the manual dispose path never double-book. Returns the names
 	created this call. Does NOT enqueue FastBound — the disposition's own
 	on_submit hook (ffl_integrations) does, after commit."""
@@ -292,6 +293,10 @@ def _register_dispositions(doc, *, destination: str, disposition_type: str,
 		if not is_regulated_firearm_item(row.item_code):
 			continue
 		for serial in serials_for_line(row):
+			if serials is not None and serial not in serials:
+				continue
+			if row.get("pos_invoice") and covered_serials_for_invoice(row.pos_invoice, [serial]):
+				continue  # it left on the 4473 of its register ticket, which booked the exit
 			name = book_disposition(
 				serial=serial, item=row.item_code, link_field=link_field,
 				link_name=doc.name, destination=destination,

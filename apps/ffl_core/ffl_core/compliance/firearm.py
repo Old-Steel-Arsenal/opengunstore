@@ -263,6 +263,11 @@ def require_4473_and_nics_for_firearm_sale(doc, method: str | None = None) -> No
 	if (getattr(doc, "ffl_destination_ffl", None) or "").strip():
 		return
 
+	# A 4473 on this ticket booked its gun out to the person who filled it in: nobody else takes
+	# that gun, a dealer (who needs no 4473, below) included.
+	if getattr(doc, "doctype", None) == "POS Invoice":
+		refuse_another_buyers_4473(doc, regulated_firearm_serials(getattr(doc, "items", None)))
+
 	# FFL-to-FFL transfer: selling a firearm to another licensed dealer is NOT
 	# a transfer to a non-licensee, so no 4473 / NICS is required (the bound-book
 	# entry is recorded via an FFL Disposition of type FFL/Dealer Transfer). The
@@ -490,7 +495,6 @@ def _require_disposition_coverage(doc) -> None:
 	covered = covered_serials_for_invoice(doc.name, needed, customer=getattr(doc, "customer", None))
 	missing = sorted(needed - covered)
 	if missing:
-		refuse_another_buyers_4473(doc, missing)
 		frappe.throw(
 			_("Cannot submit: firearm serial(s) {0} have no completed 4473 with NICS "
 				"Proceed on this order. Each firearm must clear its own 4473 first.").format(

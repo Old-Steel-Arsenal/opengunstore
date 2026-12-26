@@ -1142,8 +1142,8 @@ class TheBuyerOnThe4473(SettingsSandbox, _CounterBase):
 		_ensure_recovery_item()
 		self.set_single("FFL Settings", "paper_4473_mode", 1)
 
-	def _attested_ticket(self) -> str:
-		"""A register draft for self.cust whose paper 4473 is recorded."""
+	def _attested_ticket(self, customer: str | None = None) -> str:
+		"""A register draft for the customer (self.cust) whose paper 4473 is recorded."""
 		from ffl_core.firearm import serialized_receipt_row
 		from ffl_integrations.fastbound.pos_4473 import attest_paper_4473
 		serial = "RCV-BUYER-" + frappe.generate_hash(length=8).upper()
@@ -1154,7 +1154,7 @@ class TheBuyerOnThe4473(SettingsSandbox, _CounterBase):
 		se.insert()
 		se.submit()
 		inv = frappe.get_doc({"doctype": "POS Invoice", "company": COMPANY, "pos_profile": PROFILE,
-			"customer": self.cust.name, "items": [{"item_code": RECOVERY_ITEM, "qty": 1, "rate": 600,
+			"customer": customer or self.cust.name, "items": [{"item_code": RECOVERY_ITEM, "qty": 1, "rate": 600,
 				"price_list_rate": 600, "serial_no": serial, "use_serial_batch_fields": 1}]})
 		inv.set_missing_values()
 		inv.flags.ignore_permissions = True
@@ -1203,3 +1203,40 @@ class TheBuyerOnThe4473(SettingsSandbox, _CounterBase):
 			with self.assertRaises(frappe.ValidationError) as ctx:
 				call()
 			self.assertIn(self.cust.customer_name, str(ctx.exception))
+
+	def _dealer(self) -> str:
+		ffl = "1-99-888-01-4D-" + frappe.generate_hash(length=5).upper()
+		frappe.get_doc({"doctype": "ATF FFL Record", "ffl_number": ffl, "licensee_name": f"Counter Dealer {ffl}"}
+			).insert(ignore_permissions=True)
+		dealer = _customer(is_ffl_dealer=1, ffl_number=ffl, atf_ffl_record=ffl).name
+		frappe.db.set_value("Customer", dealer, {"ez_check_status": "Verified",
+			"ffl_expiry_date": frappe.utils.add_days(frappe.utils.nowdate(), 30)}, update_modified=False)
+		return dealer
+
+	def _exits(self, name: str) -> list:
+		serial = frappe.db.get_value("POS Invoice Item", {"parent": name}, "serial_no")
+		return frappe.get_all("FFL Disposition", {"serial": serial, "docstatus": 1},
+			["disposition_type", "customer"], as_list=True)
+
+	def test_a_dealer_does_not_take_the_gun_on_another_customers_4473(self):
+		"""A dealer needs no 4473, but the one on the ticket already booked the gun out."""
+		from ffl_core.api.pos_consolidate import _consolidate_once
+		from ffl_integrations.fastbound.pos_4473_recovery import manager_redo_4473
+		name, dealer = self._attested_ticket(), self._dealer()
+		self._hand_to(name, dealer)
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			_pay(name)
+		self.assertIn(self.cust.customer_name, str(ctx.exception))
+		manager_redo_4473(name, "rung under the wrong customer")
+		_pay(name)
+		self.assertTrue(_consolidate_once(name)["consolidated"])
+		self.assertEqual(self._exits(name), (("Dealer Transfer", dealer),))
+
+	def test_a_dealer_who_filled_in_a_4473_leaves_the_book_once(self):
+		"""The payment screen asks a dealer for a 4473 like anyone else."""
+		from ffl_core.api.pos_consolidate import _consolidate_once
+		dealer = self._dealer()
+		name = self._attested_ticket(dealer)
+		_pay(name)
+		self.assertTrue(_consolidate_once(name)["consolidated"])
+		self.assertEqual(self._exits(name), (("Retail Sale", dealer),))
