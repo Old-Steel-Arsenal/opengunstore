@@ -11,6 +11,7 @@ from frappe.utils import flt
 from ffl_core.acquisition import _existing as open_acquisition
 from ffl_core.firearm import (
 	ALL_FIREARM_GROUPS as FIREARM_ITEM_GROUPS,  # noqa: F401  re-exported for legacy callers
+	is_consignment_acquisition_type,
 	is_firearm_item,
 	is_regulated_firearm_item,
 )
@@ -196,25 +197,40 @@ def gun_owner(item_code: str, serial: str) -> str | None:
 	return received_for or (source if kind == "Gunsmithing" else None)
 
 
-def refuse_another_customers_gun(doc, method: str | None = None) -> None:
-	"""validate (POS Invoice): on a transfer ticket, one customer's gun goes home with another
-	only when a manager saves it so. Only what this save changes is asked: a clerk may
-	finish a ticket a manager started."""
+def _consignor(item_code: str, serial: str) -> str | None:
+	"""Who left this gun here to be sold. Not its gun_owner: a consigned gun is sold to anybody."""
+	acquisition = open_acquisition(item_code, serial)
+	source, kind = (frappe.db.get_value("FFL Acquisition", acquisition,
+		["source_customer", "transaction_type"]) if acquisition else None) or (None, None)
+	return source if is_consignment_acquisition_type(kind) else None
+
+
+def refuse_wrong_gun_on_transfer(doc, method: str | None = None) -> None:
+	"""validate (POS Invoice): on a transfer ticket, only a manager lets one customer's gun go home
+	with another, or one of the store's own guns leave at $0. Only what this save changes is asked:
+	a clerk may finish a ticket a manager started."""
+	from ffl_core.custody import is_custody_serial
 	from ffl_core.customer_flags import is_manager
 
 	if doc.get("is_return") or not doc.get("is_ffl_transfer") or is_manager():
 		return
 	before = None if doc.is_new() else doc.get_doc_before_save()
-	settled = regulated_firearm_serials(before.items) \
-		if before and before.is_ffl_transfer and before.customer == doc.customer else ()
+	lines = before.items if before and before.is_ffl_transfer and before.customer == doc.customer else []
+	settled = regulated_firearm_serials(lines)
+	settled_free = regulated_firearm_serials([row for row in lines if not flt(row.rate)])
 	for row in doc.items:
 		for serial in regulated_firearm_serials([row]):
-			owner = None if serial in settled else gun_owner(row.item_code, serial)
-			if owner and owner != doc.customer:
+			owner = gun_owner(row.item_code, serial)
+			if owner and owner != doc.customer and serial not in settled:
 				frappe.throw(
 					_("{0} belongs to {1}. Check the gun and the customer, or ask a manager.").format(
 						serial, frappe.db.get_value("Customer", owner, "customer_name") or owner),
 					title=_("Another customer's gun"))
+			if not (owner or flt(row.rate) or serial in settled_free or is_custody_serial(serial)
+					or _consignor(row.item_code, serial) == doc.customer):
+				frappe.throw(
+					_("{0} is a store gun. Sell it on the register, or ask a manager to start this transfer.").format(
+						serial), title=_("Store gun"))
 
 
 def drop_sales_invoice_fields(doc, method: str | None = None) -> None:
