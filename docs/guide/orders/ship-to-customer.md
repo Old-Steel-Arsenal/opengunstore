@@ -22,7 +22,7 @@ No license is involved, so there is no destination FFL. What matters is the ship
 8. Type the carrier charge in **Shipping**.
 9. Check the sales tax and the **Total**.
 10. Take the payment under **Payment**.
-11. Under **Fulfillment**, leave **Dispose later**. **Dispose & ship now** keeps an order without a gun off Pending Orders.
+11. Under **Fulfillment**, leave **Dispose later**. With **Dispose & ship now**, a paid order without a gun never shows on Pending Orders.
 12. Click **Create Order**.
 
 The order waits on [Pending Orders](pending-orders.md) until you ship it. See [Ship or hand over an order](ship-or-hand-over.md). A line you took from a shelf location leaves that location when the order ships.
