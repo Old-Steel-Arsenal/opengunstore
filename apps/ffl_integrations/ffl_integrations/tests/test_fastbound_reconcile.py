@@ -1019,6 +1019,19 @@ class RetryDispositionPush(FrappeTestCase):
             set(PUSHABLE_DISPOSITION_TYPES))
 
 
+    def test_the_reconcile_button_is_drawn_for_whom_the_server_allows(self):
+        import re
+        from pathlib import Path
+
+        from ffl_core.roles import STOCK_ROLES
+        from ffl_integrations.fastbound.tasks import NOT_IN_BOOK_PREFIX
+
+        js = Path(frappe.get_app_path("ffl_integrations", "public", "js", "fastbound_link.js")).read_text()
+        self.assertEqual(set(re.findall(r"'([^']+)'", re.search(r"LINK_ROLES = \[(.*?)\]", js).group(1))),
+            set(STOCK_ROLES))
+        self.assertEqual(re.search(r"NOT_IN_BOOK = '([^']+)'", js).group(1), NOT_IN_BOOK_PREFIX.strip())
+
+
 class NotInBoundBook(FrappeTestCase):
     """mark_not_in_bound_book: a record a person has checked off the bound book (an antique
     booked by mistake, DISP-2026-02131) leaves the retry, the stuck digest and the Dashboard."""

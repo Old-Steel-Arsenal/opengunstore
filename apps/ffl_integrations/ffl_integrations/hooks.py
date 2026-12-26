@@ -156,6 +156,9 @@ doctype_js = {
 	"Customer": "public/js/customer_saved_cards.js",
 	# Card refund (payments/si_reversal.py): void / refund a card charge on the invoice.
 	"Sales Invoice": ["public/js/sales_invoice_saved_cards.js", "public/js/sales_invoice_card_reversal.js"],
+	# Reconcile to FastBound (fastbound/reconcile.py): link a refused record to the entry the bound book already has.
+	"FFL Acquisition": "public/js/fastbound_link.js",
+	"FFL Disposition": "public/js/fastbound_link.js",
 }
 
 # Server constants exposed to desk JS (frappe.boot.*) — see boot.py.
