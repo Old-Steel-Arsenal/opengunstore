@@ -359,6 +359,59 @@ class TerminalPaymentTest(BuildOrderMixin, FrappeTestCase):
 		client.create_payment_instruction.assert_not_called()
 		self.assertIsNone(self._records(si)[0].payment_entry)
 
+	# --- more money than the invoice owes ---------------------------------
+
+	def _cash_during_the_charge(self, si, amount):
+		"""Cash that reached the books while the card was on the terminal (past record_payment's check)."""
+		manual_order._book_payment_entry(frappe.get_doc("Sales Invoice", si), "Cash", amount)
+
+	@patch("ffl_integrations.payments.api.notify_admins")
+	def test_an_approval_over_the_balance_is_booked_whole(self, alert, cc, _p, _r):
+		client = cc.from_settings.return_value
+		si, outstanding = self._unpaid_order()
+		self._start(client, si)
+		self._cash_during_the_charge(si, 60)
+		_approved(client, amount=outstanding)
+		res = api.poll_sales_invoice_charge(si, "PI-TP-1")
+		self.assertTrue(res["ok"] and res["paid"])
+		pe = frappe.get_doc("Payment Entry", res["payment_entry"])
+		self.assertEqual((flt(pe.paid_amount), flt(pe.unallocated_amount), pe.reference_no, pe.mode_of_payment),
+			(outstanding, 60, "REF-TP-1", api.MODE_OF_PAYMENT_NAME))
+		self.assertEqual([(r.reference_name, flt(r.allocated_amount)) for r in pe.references],
+			[(si, outstanding - 60)])
+		self.assertEqual(flt(frappe.db.get_value("Sales Invoice", si, "outstanding_amount")), 0)
+		self.assertEqual(alert.call_count, 1)
+		self.assertTrue(frappe.db.exists("Comment", {"reference_doctype": "Sales Invoice", "reference_name": si,
+			"content": ("like", "%more than%")}))
+
+	@patch("ffl_integrations.payments.api.notify_admins")
+	def test_an_approval_on_a_paid_invoice_is_the_customers_credit(self, alert, cc, _p, _r):
+		client = cc.from_settings.return_value
+		si, outstanding = self._unpaid_order()
+		self._start(client, si)
+		self._cash_during_the_charge(si, outstanding)
+		_approved(client, amount=outstanding)
+		res = api.poll_sales_invoice_charge(si, "PI-TP-1")
+		pe = frappe.get_doc("Payment Entry", res["payment_entry"])
+		self.assertEqual((pe.docstatus, flt(pe.paid_amount), flt(pe.unallocated_amount), pe.references),
+			(1, outstanding, outstanding, []))
+		self.assertEqual(alert.call_count, 1)
+
+	def test_no_payment_is_recorded_while_a_card_charge_is_running(self, cc, _p, ready):
+		client = cc.from_settings.return_value
+		si, outstanding = self._unpaid_order()
+		self._start(client, si)
+		with self.assertRaisesRegex(frappe.ValidationError, "still running"):
+			manual_order.record_payment(si, "Cash", amount=60)
+		row = self._records(si)[0].name
+		frappe.db.set_value(api.TERMINAL_PAYMENT, row, "payment_request", "PR-OPEN")
+		with self.assertRaisesRegex(frappe.ValidationError, "PR-OPEN.*hour"):
+			manual_order.record_payment(si, "Cash", amount=60)
+		self.assertEqual(flt(frappe.db.get_value("Sales Invoice", si, "outstanding_amount")), outstanding)
+		# The processor was switched off: nothing can finish the charge, so it does not hold the cash up.
+		ready.return_value = False
+		self.assertTrue(manual_order.record_payment(si, "Cash", amount=60)["ok"])
+
 	# --- cancel -----------------------------------------------------------
 
 	def test_cancel_marks_the_record_canceled(self, cc, _p, _r):

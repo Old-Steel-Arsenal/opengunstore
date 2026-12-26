@@ -64,21 +64,25 @@
 	}
 
 	function refundDialog(frm, charges, out) {
-		const left = (n) => (charges.find((c) => c.name === n) || charges[0]).left;
+		const charge = (n) => charges.find((c) => c.name === n) || charges[0];
+		// What a charge took beyond the invoice's balance is what there is to give back.
+		const over = charges.find((c) => c.overpaid > 0.005);
 		const types = [{ value: 'Return', label: __('Return / price lowered — credit note takes it off the sale') },
 			{ value: 'Collect again', label: __('Collect again — the sale stands, the invoice owes it again') }];
 		const note = out.membership
 			? __('Membership invoice: end the membership first (Cancel → End it today), then refund as a Return.')
 			: (out.return_blocked ? __('A Return is not possible here because {0} — use Cancel Order or a sales return.', [out.return_blocked]) : '');
+		const overNote = over ? __('{0} took {1} more than the invoice owed. Collect again gives that part back first.',
+			[over.card_summary || __('The card'), format_currency(over.overpaid)]) : '';
 		const d = new frappe.ui.Dialog({
 			title: __('Refund card charge — {0}', [frm.doc.name]),
 			fields: [
-				pickField(charges),
-				{ fieldtype: 'Currency', fieldname: 'amount', label: __('Amount'), reqd: 1, default: charges[0].left,
+				{ ...pickField(charges), default: (over || charges[0]).name },
+				{ fieldtype: 'Currency', fieldname: 'amount', label: __('Amount'), reqd: 1, default: over ? over.overpaid : charges[0].left,
 					description: __('At most what is left on the charge. A Return refunds the credit note total (a cent of rounding).') },
 				{ fieldtype: 'Select', fieldname: 'refund_type', label: __('Type'), reqd: 1, options: types,
-					default: out.return_blocked && !out.membership ? 'Collect again' : 'Return' },
-				...(note ? [{ fieldtype: 'HTML', options: `<p class="text-muted">${esc(note)}</p>` }] : []),
+					default: over || (out.return_blocked && !out.membership) ? 'Collect again' : 'Return' },
+				...[overNote, note].filter(Boolean).map((t) => ({ fieldtype: 'HTML', options: `<p class="text-muted">${esc(t)}</p>` })),
 				{ fieldtype: 'Small Text', fieldname: 'reason', label: __('Reason'), reqd: 1 },
 			],
 			primary_action_label: __('Refund'),
@@ -88,7 +92,10 @@
 					refund_type: v.refund_type, reason: v.reason }, __('Refunding to the card…'));
 			},
 		});
-		d.fields_dict.charge.df.onchange = () => d.set_value('amount', left(d.get_value('charge')));
+		d.fields_dict.charge.df.onchange = () => {
+			const c = charge(d.get_value('charge'));
+			d.set_value('amount', c.overpaid || c.left);
+		};
 		d.show();
 	}
 

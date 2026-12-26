@@ -278,6 +278,61 @@ class SalesInvoiceCardReversal(_CardOnFileBase):
 			self.assertEqual(frappe.db.get_value("Sales Invoice", out["credit_note"], "docstatus"), 1)
 		self.assertAlmostEqual(flt(self._row(row).refunded_amount), first["amount"] + second["amount"], 2)
 
+	# ---------------------------------------------------------------- a charge over the balance
+
+	def _overcharged(self, client, cash=60):
+		"""An order whose card took the whole total while *cash* was booked on it → (invoice, charge row, total)."""
+		from ffl_core.api import manual_order
+
+		cust = self._customer()
+		si, owed = self._unpaid_order(cust, rate=100)
+
+		def charge(**kw):
+			manual_order._book_payment_entry(frappe.get_doc("Sales Invoice", si), "Cash", cash)
+			return _payment(f"REF-{frappe.generate_hash(length=6)}", owed)
+		client.charge_stored_credential.side_effect = charge
+		with patch("ffl_integrations.payments.api.notify_admins"):
+			self.assertTrue(saved_cards.charge_saved_card(si, self._card(cust))["ok"])
+		row = frappe.db.get_value(api.TERMINAL_PAYMENT, {"sales_invoice": si, "status": "CHARGED"}, "name")
+		self.assertAlmostEqual(self._on_account(si), -cash, 2)
+		return si, row, owed
+
+	def _on_account(self, si):
+		"""The customer's balance in the ledger: owed to the store above zero, credit below it."""
+		return flt(frappe.db.sql("""select sum(debit) - sum(credit) from `tabGL Entry` where is_cancelled = 0
+			and party_type = 'Customer' and party = %s""", frappe.db.get_value("Sales Invoice", si, "customer"))[0][0])
+
+	def _credit(self, row):
+		return flt(frappe.db.get_value("Payment Entry", self._row(row).payment_entry, "unallocated_amount"))
+
+	def test_void_puts_back_only_what_the_charge_paid_on_the_invoice(self, cc):
+		client = cc.from_settings.return_value
+		client.reverse.return_value = {}
+		for days, entry_type in ((0, "Payment Entry"), (1, "Journal Entry")):
+			with self.subTest(entry_type=entry_type):
+				si, row, owed = self._overcharged(client)
+				frappe.db.set_value("Payment Entry", self._row(row).payment_entry, "posting_date", add_days(nowdate(), -days))
+				rv.void_sales_invoice_charge(row, "paid part in cash")
+				self.assertEqual((self._row(row).status, self._row(row).reversal_entry_type), ("VOIDED", entry_type))
+				self.assertAlmostEqual(self._outstanding(si), owed - 60, 2)
+				self.assertAlmostEqual(self._on_account(si), owed - 60, 2)
+				if entry_type == "Journal Entry":
+					self.assertAlmostEqual(self._credit(row), 0, 2)
+
+	def test_collect_again_gives_the_credit_back_first(self, cc):
+		client = cc.from_settings.return_value
+		si, row, owed = self._overcharged(client)
+		self.assertAlmostEqual(rv.card_charges(si)["charges"][0]["overpaid"], 60, 2)
+		client.refund.return_value = {"refundReference": "RF-OVER"}
+		rv.refund_sales_invoice_charge(row, 60, rv.COLLECT_AGAIN, "charged too much")
+		self.assertAlmostEqual(self._outstanding(si), 0, 2)
+		self.assertAlmostEqual(self._on_account(si), 0, 2)
+		self.assertAlmostEqual(self._credit(row), 0, 2)
+		self.assertAlmostEqual(rv.card_charges(si)["charges"][0]["overpaid"], 0, 2)
+		rv.refund_sales_invoice_charge(row, owed - 60, rv.COLLECT_AGAIN, "paying cash instead")
+		self.assertAlmostEqual(self._outstanding(si), owed - 60, 2)
+		self.assertEqual(self._row(row).status, "REFUNDED")
+
 	# ---------------------------------------------------------------- memberships
 
 	def test_membership_invoice_needs_the_membership_ended(self, cc):

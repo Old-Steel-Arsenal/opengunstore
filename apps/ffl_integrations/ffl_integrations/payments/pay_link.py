@@ -469,6 +469,7 @@ def _settle_for_page(pr) -> None:
 		return
 	try:
 		settle(pr.name)
+		frappe.clear_messages()    # written for staff too (a charge over the balance)
 	except frappe.ValidationError:
 		frappe.clear_messages()
 		frappe.log_error(title=f"Payment link {pr.name}: could not record the charge",

@@ -8,15 +8,20 @@ processor that took it and books what happened (cpa ruling, 2026-10-29):
 * **Void** — the whole charge, before the processor settles it. The Payment Entry is cancelled when
   it was posted today, settles only this charge and is not bank-cleared; otherwise a Journal Entry
   today puts the amount back on the invoice (Dr Debtors / Cr the clearing account the payment went
-  to). Either way the invoice owes the charge again.
+  to). Either way the invoice owes again what the charge had paid on it.
 * **Refund** — any part of what is left on the charge, settled or not:
   ``Return`` (goods or service given back, or the price lowered): a credit note against the invoice,
   scaled pro rata so revenue and tax come back in proportion, and a Pay Payment Entry out of the
   clearing account settling it. Only for invoices that never touched stock or the bound book —
   those go through Cancel Order / a return. Membership (deferred) lines only once the membership has
-  been ended (every deferred line carries a service stop date).
+  been ended (every deferred line carries a service stop date); the credit note its ending made is
+  paid out before another is written (:func:`_open_credit_note`).
   ``Collect again`` (the sale stands, the money comes another way): a Journal Entry today puts the
   amount back on the invoice; revenue and tax are untouched.
+
+A charge can have taken more than the invoice owed (``api._book_overpaid_charge``): the rest is the
+customer's credit, unapplied on the charge's Payment Entry. A void or a Collect again gives that
+credit back first and never puts it on the invoice.
 
 The charge row is locked BEFORE the processor is asked (``reversal_lock``, committed): if the
 answer never comes back — or the request dies after money moved — the row stays locked and nothing
@@ -108,23 +113,60 @@ def _clearing_account(row, si) -> str:
 
 # ------------------------------------------------------------------ bookings
 
-def _back_on_invoice(si, amount: float, account: str, reference: str, remark: str) -> str:
-	"""Journal Entry today: Dr the customer against the invoice, Cr the clearing account — the invoice
-	owes *amount* again (cpa C1/C2)."""
+def _overpaid(row) -> float:
+	"""The customer's credit still unapplied on the charge's Payment Entry."""
+	return flt(row.payment_entry and frappe.db.get_value("Payment Entry",
+		{"name": row.payment_entry, "docstatus": 1}, "unallocated_amount"))
+
+
+def _back_on_invoice(row, si, amount: float, reference: str, remark: str) -> str:
+	"""Journal Entry today: Dr the customer, Cr the clearing account (cpa C1/C2). The debit is against the
+	invoice, which owes it again, except for what the charge took beyond the invoice's balance: that
+	comes out of the credit on its Payment Entry, matched so it cannot be spent as well."""
+	credit = min(amount, _overpaid(row))
+	owed_again, applied = flt(amount - credit, 2), _applied(row, si)
+	if applied or credit:
+		# lazy: a credit already spent on another invoice, given back in several parts, can put more than
+		# this on the invoice; read the earlier entries when that turns up.
+		owed_again = min(owed_again, applied)
+	party = {"account": si.debit_to, "party_type": "Customer", "party": si.customer}
+	debits = [{**party, "debit_in_account_currency": owed_again, "reference_type": "Sales Invoice",
+		"reference_name": si.name}, {**party, "debit_in_account_currency": flt(amount - owed_again, 2)}]
 	je = frappe.get_doc({
 		"doctype": "Journal Entry", "voucher_type": "Journal Entry", "company": si.company,
 		"posting_date": nowdate(), "cheque_no": reference or si.name, "cheque_date": nowdate(),
 		"user_remark": remark[:1000],
-		"accounts": [
-			{"account": si.debit_to, "party_type": "Customer", "party": si.customer,
-				"debit_in_account_currency": amount, "reference_type": "Sales Invoice", "reference_name": si.name},
-			{"account": account, "credit_in_account_currency": amount},
-		],
+		"accounts": [d for d in debits if d["debit_in_account_currency"] > _EPS]
+			+ [{"account": _clearing_account(row, si), "credit_in_account_currency": amount}],
 	})
 	je.flags.ignore_permissions = True
 	je.insert()
 	je.submit()
+	if credit > _EPS:
+		_match_credit(row.payment_entry, si, je.name, credit)
 	return je.name
+
+
+def _applied(row, si) -> float:
+	return flt(sum(flt(a) for a in frappe.get_all("Payment Entry Reference", filters={"parent": row.payment_entry,
+		"docstatus": 1, "reference_doctype": "Sales Invoice", "reference_name": si.name}, pluck="allocated_amount")), 2)
+
+
+def _match_credit(payment_entry: str, si, journal_entry: str, amount: float) -> None:
+	"""Apply the Payment Entry's credit to the Journal Entry that gave it back (what Payment
+	Reconciliation does), so the entry no longer shows it as available."""
+	from erpnext.accounts.utils import reconcile_against_document
+
+	unallocated = flt(frappe.db.get_value("Payment Entry", payment_entry, "unallocated_amount"))
+	try:
+		reconcile_against_document([frappe._dict(voucher_type="Payment Entry", voucher_no=payment_entry,
+			voucher_detail_no=None, against_voucher_type="Journal Entry", against_voucher=journal_entry,
+			account=si.debit_to, party_type="Customer", party=si.customer, is_advance="Yes",
+			dr_or_cr="credit_in_account_currency", unadjusted_amount=unallocated, unreconciled_amount=unallocated,
+			allocated_amount=amount, exchange_rate=1, difference_amount=0, grand_total=amount,
+			outstanding_amount=amount)])
+	finally:
+		frappe.flags.ignore_party_validation = False   # left set when it throws
 
 
 def _cancellable_payment(row) -> bool:
@@ -133,16 +175,16 @@ def _cancellable_payment(row) -> bool:
 	if not row.payment_entry:
 		return False
 	pe = frappe.db.get_value("Payment Entry", row.payment_entry,
-		["docstatus", "posting_date", "paid_amount", "clearance_date"], as_dict=True)
+		["docstatus", "posting_date", "paid_amount", "unallocated_amount", "clearance_date"], as_dict=True)
 	if not pe or pe.docstatus != 1 or pe.clearance_date or getdate(pe.posting_date) != getdate(nowdate()):
 		return False
 	if abs(flt(pe.paid_amount) - flt(row.amount)) > _EPS:
 		return False
 	refs = frappe.get_all("Payment Entry Reference", filters={"parent": row.payment_entry},
 		fields=["reference_doctype", "reference_name", "allocated_amount"])
-	return len(refs) == 1 and refs[0].reference_doctype == "Sales Invoice" \
-		and refs[0].reference_name == frappe.db.get_value(api.TERMINAL_PAYMENT, row.name, "sales_invoice") \
-		and abs(flt(refs[0].allocated_amount) - flt(row.amount)) <= _EPS
+	invoice = ("Sales Invoice", frappe.db.get_value(api.TERMINAL_PAYMENT, row.name, "sales_invoice"))
+	return all((r.reference_doctype, r.reference_name) == invoice for r in refs) and abs(
+		sum(flt(r.allocated_amount) for r in refs) + flt(pe.unallocated_amount) - flt(row.amount)) <= _EPS
 
 
 def _book_void(row, si, reference: str, reason: str) -> dict:
@@ -152,8 +194,8 @@ def _book_void(row, si, reference: str, reason: str) -> dict:
 		pe.cancel()
 		entry_type, entry = "Payment Entry", pe.name
 	else:
-		entry_type, entry = "Journal Entry", _back_on_invoice(si, flt(row.amount), _clearing_account(row, si),
-			reference, _("Void of card charge {0} on {1}: {2}").format(row.unique_reference, si.name, reason))
+		entry_type, entry = "Journal Entry", _back_on_invoice(row, si, flt(row.amount), reference,
+			_("Void of card charge {0} on {1}: {2}").format(row.unique_reference, si.name, reason))
 	frappe.db.set_value(api.TERMINAL_PAYMENT, row.name, {"status": VOIDED, "refunded_amount": flt(row.amount),
 		"reversal_entry_type": entry_type, "reversal_entry": entry, "reversal_lock": None}, update_modified=False)
 	_note(si, _("{0} Voided card charge {1} ({2}, {3}): {4}. Booked: {5} {6}.").format(MARKER,
@@ -161,10 +203,20 @@ def _book_void(row, si, reference: str, reason: str) -> dict:
 	return {"entry_type": entry_type, "entry": entry}
 
 
+def _open_credit_note(si):
+	"""The credit note against membership invoice *si* that still owes the customer the most ({name,
+	owes}), or None. None for any other invoice: its open credit note may be store credit they keep."""
+	if not _deferred(si):
+		return None
+	rows = frappe.get_all("Sales Invoice", filters={"return_against": si.name, "is_return": 1, "docstatus": 1,
+		"outstanding_amount": ("<", -_EPS)}, fields=["name", "outstanding_amount"], order_by="outstanding_amount asc", limit=1)
+	return frappe._dict(name=rows[0].name, owes=-flt(rows[0].outstanding_amount)) if rows else None
+
+
 def _refund_payment(si, cn_name: str, amount: float, account: str, reference: str, reason: str) -> str:
 	"""Pay Payment Entry out of the clearing account, settling the credit note (a return's outstanding
 	is negative: ERPNext allocates a refund to it as a negative amount)."""
-	cn_total = flt(frappe.db.get_value("Sales Invoice", cn_name, "grand_total"))
+	cn_total, cn_owes = map(flt, frappe.db.get_value("Sales Invoice", cn_name, ["grand_total", "outstanding_amount"]))
 	pe = frappe.get_doc({
 		"doctype": "Payment Entry", "payment_type": "Pay", "company": si.company, "posting_date": nowdate(),
 		"mode_of_payment": MODE_OF_PAYMENT_NAME, "party_type": "Customer", "party": si.customer,
@@ -173,7 +225,7 @@ def _refund_payment(si, cn_name: str, amount: float, account: str, reference: st
 		"reference_date": nowdate(), "custom_remarks": 1,
 		"remarks": _("Card refund {0} on {1}: {2}").format(reference, si.name, reason)[:1000],
 		"references": [{"reference_doctype": "Sales Invoice", "reference_name": cn_name,
-			"total_amount": cn_total, "outstanding_amount": cn_total, "allocated_amount": -amount}],
+			"total_amount": cn_total, "outstanding_amount": cn_owes, "allocated_amount": -amount}],
 	})
 	pe.flags.ignore_permissions = True
 	pe.insert()
@@ -185,13 +237,17 @@ def _book_refund(row, si, amount: float, refund_type: str, reference: str, reaso
 	account = _clearing_account(row, si)
 	cn_name = None
 	if refund_type == RETURN:
-		cn = _credit_note(si, amount, reason)
-		_quietly(lambda: _muted(cn.submit))
-		cn_name = cn.name
-		# The refund already left: book the credit note for exactly what went back.
-		entry_type, entry = "Payment Entry", _refund_payment(si, cn.name, amount, account, reference, reason)
+		# The refund already left: a credit note for exactly what went back, the open one if it covers it.
+		note = _open_credit_note(si)
+		if note and note.owes + _EPS >= amount:
+			cn_name = note.name
+		else:
+			cn = _credit_note(si, amount, reason)
+			_quietly(lambda: _muted(cn.submit))
+			cn_name = cn.name
+		entry_type, entry = "Payment Entry", _refund_payment(si, cn_name, amount, account, reference, reason)
 	else:
-		entry_type, entry = "Journal Entry", _back_on_invoice(si, amount, account, reference,
+		entry_type, entry = "Journal Entry", _back_on_invoice(row, si, amount, reference,
 			_("Card refund {0} on {1} (collect again): {2}").format(reference, si.name, reason))
 	refunded = flt(flt(row.refunded_amount) + amount, 2)
 	frappe.db.set_value(api.TERMINAL_PAYMENT, row.name, {"refunded_amount": refunded,
@@ -334,8 +390,8 @@ def refund_sales_invoice_charge(terminal_payment: str, amount, refund_type: str,
 
 	Return: a credit note takes the amount back from the sale, pro rata over its lines and tax, and
 	a Pay Payment Entry settles it (only for invoices that never touched stock or the bound book;
-	membership lines once the membership has ended). Collect again: a Journal Entry puts the amount
-	back on the invoice to be collected another way.
+	membership lines once the membership has ended, paying out the credit note its ending made).
+	Collect again: a Journal Entry puts the amount back on the invoice to be collected another way.
 
 	Args:
 	    terminal_payment: The Card Terminal Payment row of the charge.
@@ -369,13 +425,20 @@ def refund_sales_invoice_charge(terminal_payment: str, amount, refund_type: str,
 		if any(not i.service_stop_date for i in _deferred(si)):
 			frappe.throw(_("{0} is a membership invoice: end the membership first (Cancel → End it today), then "
 				"refund.").format(si.name))
-		cn_amt = _credit_note_total(si, amt, reason)
-		# Never refund a different amount than the credit note takes back.
-		if cn_amt <= 0 or abs(cn_amt - amt) > 0.01 or cn_amt > left + _EPS:
-			frappe.throw(_("A credit note for {0} on {1} comes to {2}. Enter a different amount, or use Collect "
-				"again.").format(_money(amt), si.name, _money(cn_amt)))
-		amt = cn_amt
-	elif _deferred(si):
+		note = _open_credit_note(si)
+		if not note:
+			cn_amt = _credit_note_total(si, amt, reason)
+			# Never refund a different amount than the credit note takes back.
+			if cn_amt <= 0 or abs(cn_amt - amt) > 0.01 or cn_amt > left + _EPS:
+				frappe.throw(_("A credit note for {0} on {1} comes to {2}. Enter a different amount, or use Collect "
+					"again.").format(_money(amt), si.name, _money(cn_amt)))
+			amt = cn_amt
+		elif abs(flt(note.owes - amt, 2)) <= 0.01 and note.owes <= left + _EPS:
+			amt = note.owes                          # a cent of tax rounding on the credit note
+		elif amt > note.owes + _EPS:
+			frappe.throw(_("Credit note {0} already gives this customer {1}. Refund {1} or less first, then any "
+				"more on its own.").format(note.name, _money(note.owes)))
+	elif _deferred(si) and amt > _overpaid(row) + _EPS:
 		frappe.throw(_("{0} is a membership invoice: refund it as a Return.").format(si.name))
 	p = _ready_processor(row)
 	_lock(row, REFUND, amount=amt, refund_type=refund_type)
@@ -463,14 +526,15 @@ def card_charges(sales_invoice: str) -> dict:
 	    sales_invoice: The Sales Invoice.
 
 	Returns:
-	    {charges: [{name, amount, refunded_amount, left, status, unique_reference, card_summary,
-	    locked, lock, can_void}], membership, return_blocked}.
+	    {charges: [{name, amount, refunded_amount, left, overpaid, status, unique_reference,
+	    card_summary, locked, lock, can_void}], membership, return_blocked}. overpaid: what the
+	    charge took beyond the invoice's balance and is still the customer's credit.
 	"""
 	api._check_refund_perm()
 	si = frappe.get_doc("Sales Invoice", sales_invoice)
 	rows = frappe.get_all(api.TERMINAL_PAYMENT, filters={"sales_invoice": si.name,
 		"status": ("in", (CHARGED, REFUNDED))}, fields=["name", "amount", "refunded_amount", "status",
-		"unique_reference", "card_summary", "reversal_lock"], order_by="creation asc")
+		"unique_reference", "card_summary", "reversal_lock", "payment_entry"], order_by="creation asc")
 	deferred = bool(_deferred(si))
 	charges = []
 	for r in rows:
@@ -478,7 +542,7 @@ def card_charges(sales_invoice: str) -> dict:
 		if left <= _EPS and not r.reversal_lock:
 			continue
 		charges.append({"name": r.name, "amount": flt(r.amount), "refunded_amount": flt(r.refunded_amount),
-			"left": left, "status": r.status, "unique_reference": r.unique_reference,
+			"left": left, "overpaid": min(left, _overpaid(r)), "status": r.status, "unique_reference": r.unique_reference,
 			"card_summary": r.card_summary, "locked": bool(r.reversal_lock),
 			"lock": _json.loads(r.reversal_lock) if r.reversal_lock else None,
 			"can_void": not deferred and flt(r.refunded_amount) <= _EPS})

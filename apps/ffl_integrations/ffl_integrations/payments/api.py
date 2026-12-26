@@ -1131,22 +1131,97 @@ def _book_terminal_payment(row_name: str, sales_invoice: str, amount: float,
     def write():
         outstanding = flt(frappe.db.get_value("Sales Invoice", sales_invoice,
             "outstanding_amount"))
-        # authorized ≤ requested ≤ outstanding at request time; a racing Record
-        # Payment could have shrunk the balance since — book what the invoice
-        # still owes and leave the excess visible in the alert facts.
         # record_payment demands a reference for a card on the live terminal; a
         # captured charge must still book if the gateway sent neither a
         # uniqueReference nor an approval code (the caller passes whichever it has).
-        out = record_payment(sales_invoice, MODE_OF_PAYMENT_NAME,
-            amount=min(flt(amount), outstanding), transaction_number=reference or row_name)
+        number = reference or row_name
+        # authorized ≤ requested ≤ outstanding at request time; another payment can have
+        # shrunk the balance since. The whole capture is booked either way.
+        booked["over"] = flt(flt(amount) - outstanding, 2)
+        if booked["over"] > 0.01:
+            booked["pe"] = _book_overpaid_charge(sales_invoice, flt(amount), outstanding, number)
+        else:
+            frappe.flags.ffl_booking_card_charge = True
+            try:
+                booked["pe"] = record_payment(sales_invoice, MODE_OF_PAYMENT_NAME,
+                    amount=min(flt(amount), outstanding), transaction_number=number)["payment_entry"]
+            finally:
+                frappe.flags.ffl_booking_card_charge = False
         frappe.db.set_value(TERMINAL_PAYMENT, row_name, "payment_entry",
-            out["payment_entry"], update_modified=False)
-        booked["pe"] = out["payment_entry"]
+            booked["pe"], update_modified=False)
 
     _persist_money_fact(write, action="terminal-payment", invoice=sales_invoice,
         facts={"unique_reference": reference, "amount": amount, "record": row_name},
         fact_label=_("The card was charged on the terminal"), processor_label=processor_label)
-    return booked.get("pe")
+    if booked["over"] > 0.01:
+        _report_overpaid_charge(sales_invoice, flt(amount), booked["over"], reference or row_name)
+    return booked["pe"]
+
+
+def _book_overpaid_charge(sales_invoice: str, amount: float, outstanding: float, reference: str) -> str:
+    """One Payment Entry for a capture larger than the invoice's balance: the balance is applied, the
+    rest stays on the entry as the customer's credit (a liability: no revenue, no sales tax)."""
+    from erpnext.accounts.doctype.payment_entry.payment_entry import get_payment_entry
+    from ffl_core.api.manual_order import _mode_of_payment_account
+
+    si = frappe.db.get_value("Sales Invoice", sales_invoice, ["company", "customer", "debit_to"], as_dict=True)
+    account = _mode_of_payment_account(MODE_OF_PAYMENT_NAME, si.company)
+    if not account:
+        frappe.throw(_("No account is set for {0} on company {1}.").format(MODE_OF_PAYMENT_NAME, si.company))
+    if outstanding > 0.01:
+        pe = get_payment_entry("Sales Invoice", sales_invoice, party_amount=outstanding, bank_account=account)
+        pe.paid_amount = pe.received_amount = amount
+    else:
+        pe = frappe.get_doc({"doctype": "Payment Entry", "payment_type": "Receive", "company": si.company,
+            "party_type": "Customer", "party": si.customer, "paid_from": si.debit_to, "paid_to": account,
+            "paid_amount": amount, "received_amount": amount,
+            "source_exchange_rate": 1, "target_exchange_rate": 1})
+    pe.update({"mode_of_payment": MODE_OF_PAYMENT_NAME, "reference_no": reference,
+        "posting_date": frappe.utils.nowdate(), "reference_date": frappe.utils.nowdate()})
+    pe.set_amounts()
+    pe.flags.ignore_permissions = True
+    pe.insert()
+    pe.submit()
+    return pe.name
+
+
+def _report_overpaid_charge(sales_invoice: str, amount: float, over: float, reference: str) -> None:
+    """Tell the counter, the invoice and the back office: someone has to give the difference back."""
+    money = lambda v: frappe.format_value(v, {"fieldtype": "Currency"})  # noqa: E731
+    text = _("Card charge {0} took {1}, which is {2} more than {3} owed. The {2} is credit on the customer's "
+        "account. To give it back, open the invoice and click Card refund, then Refund.").format(
+        reference, money(amount), money(over), sales_invoice)
+    frappe.get_doc("Sales Invoice", sales_invoice).add_comment("Comment", text)
+    notify_admins(_("Card charged more than {0} owed").format(sales_invoice), text,
+        dedup_key=f"card-overpaid:{reference}")
+    _safe_commit()
+    frappe.msgprint(text, title=_("Charged more than was owed"), indicator="orange")
+
+
+def refuse_while_charging(sales_invoice: str) -> None:
+    """record_payment's check: a card charge still waiting for its answer may take the very money this
+    payment records. Skipped while the charge itself is booked, and when its processor is off (then
+    nothing can finish the charge)."""
+    if frappe.flags.ffl_booking_card_charge:
+        return
+    row = frappe.db.get_value(TERMINAL_PAYMENT, {"sales_invoice": sales_invoice, "status": "IN_PROGRESS"},
+        ["name", "payment_request", "saved_card", "processor"], as_dict=True)
+    if not row:
+        return
+    try:
+        live = _integration_ready(processor=row.processor or LEGACY_PROCESSOR)
+    except Exception:
+        live = False                         # unreadable settings never stop a clerk recording money
+    if not live:
+        return
+    if row.payment_request and _link_page_open(row):
+        frappe.throw(_("The customer has the payment link of {0} open. Try again in about "
+            "an hour.").format(row.payment_request), title=_("Card charge in progress"))
+    if row.saved_card:
+        frappe.throw(_("A saved card charge on {0} is not confirmed yet. Click Charge saved card to look it "
+            "up before you record a payment.").format(sales_invoice), title=_("Card charge in progress"))
+    frappe.throw(_("A card charge on {0} is still running. Charge the card again to finish or cancel it, "
+        "then record the payment.").format(sales_invoice), title=_("Card charge in progress"))
 
 
 def _record_unbooked_charge(sales_invoice: str) -> dict | None:
