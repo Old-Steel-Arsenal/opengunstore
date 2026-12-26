@@ -72,6 +72,10 @@ CARRIER_LABELS = {0: "Unknown", 1: "FedEx", 2: "UPS", 3: "USPS"}
 POLL_INTERVAL_MINUTES = 10
 READBACK_RETRY_ROUNDS = 3
 
+# How long after its tracking number was sent an order's label is still checked for
+# having been voided and bought again.
+LABEL_RECHECK_DAYS = 3
+
 # Stable across ticks on purpose: it is what stops a slow round having a second
 # one queued behind it.
 TRACKING_JOB_ID = "gb-tracking-writeback"
@@ -127,6 +131,7 @@ def _run_tracking_writeback() -> dict:
 	"""
 	summary = {"considered": 0, "pushed": 0, "failed": 0}
 	try:
+		_requeue_replaced_labels()
 		names = pending_writeback_orders()
 		summary["considered"] = len(names)
 		for name in names:
@@ -142,6 +147,35 @@ def _run_tracking_writeback() -> dict:
 	except Exception:  # noqa: BLE001 — a background job must not die noisily
 		safe_log_error("GunBroker tracking poll failed", frappe.get_traceback())
 	return summary
+
+
+def _requeue_replaced_labels() -> None:
+	"""Orders whose label was voided and bought again after GunBroker had its number:
+	take the sent stamp off, so this round sends the new one."""
+	from ffl_integrations.shipstation.client import ShipStationClient, ShipStationError
+
+	rows = frappe.get_all(
+		ORDER_DOCTYPE,
+		filters={"order_status": "Transferred", "tracking_number": ("is", "set"),
+			"tracking_pushed_at": (">=", add_to_date(now_datetime(), days=-LABEL_RECHECK_DAYS))},
+		fields=["name", "sales_invoice", "shipstation_order_id", "tracking_number"])
+	for row in rows:
+		shipment_id = _shipment_id(row)
+		if not shipment_id:
+			continue
+		try:
+			client = ShipStationClient.from_settings()
+			live = {(label.get("tracking_number") or "").strip()
+				for label in client.labels_for_shipment(shipment_id)} - {""}
+			if not live or row.tracking_number in live \
+					or client.labels_for_tracking(row.tracking_number):
+				continue
+		except ShipStationError:
+			safe_log_error(f"GunBroker tracking: label of {row.name} not checked",
+				frappe.get_traceback())
+			continue
+		frappe.db.set_value(ORDER_DOCTYPE, row.name, "tracking_pushed_at", None,
+			update_modified=False)
 
 
 def pending_writeback_orders() -> list[str]:
@@ -345,6 +379,12 @@ def _readback_stuck(order) -> bool:
 	return now_datetime() >= deadline
 
 
+def _shipment_id(order) -> str:
+	"""The ShipStation shipment the POS pushed: the invoice's, else the order's own."""
+	return frappe.db.get_value("Sales Invoice", order.sales_invoice,
+		"shipstation_order_id") or (order.get("shipstation_order_id") or "").strip()
+
+
 def _fetch_label(order) -> tuple[str, str, str] | None:
 	"""(tracking, carrier_code, warning) off the first live label, or None.
 
@@ -359,8 +399,7 @@ def _fetch_label(order) -> tuple[str, str, str] | None:
 	from ffl_integrations.shipstation.client import (
 		ShipStationClient, ShipStationConfigError, ShipStationError)
 
-	shipment_id = frappe.db.get_value("Sales Invoice", order.sales_invoice,
-		"shipstation_order_id") or (order.get("shipstation_order_id") or "").strip()
+	shipment_id = _shipment_id(order)
 	entered = (order.get("tracking_number") or "").strip()
 	if not shipment_id and not entered:
 		return None

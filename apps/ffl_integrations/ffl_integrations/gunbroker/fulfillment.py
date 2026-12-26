@@ -1711,7 +1711,8 @@ def enter_gb_tracking(gunbroker_order: str, tracking_number: str) -> dict:
 	POS's own shipment has no label, so the poll has nothing to find. The
 	number must belong to a live (not voided) ShipStation label — that is
 	still the "a label was bought" fact the write-back waits for — and it is
-	then sent the same way the poll sends one.
+	then sent the same way the poll sends one. A number GunBroker already has is
+	replaced only once its own label is voided.
 
 	Args:
 	    gunbroker_order: GunBroker Order name (disposed, invoice posted).
@@ -1734,7 +1735,15 @@ def enter_gb_tracking(gunbroker_order: str, tracking_number: str) -> dict:
 	if (order.order_status or "") != "Transferred" \
 			or _invoice_row(order.sales_invoice).get("docstatus") != 1:
 		frappe.throw(_("Dispose this order and post its invoice first."))
-	if order.tracking_pushed_at:
+
+	def live_labels(number):
+		try:
+			return ShipStationClient.from_settings().labels_for_tracking(number)
+		except ShipStationError as exc:
+			frappe.throw(_("Could not check the label in ShipStation: {0}").format(exc))
+
+	# A number already sent is only replaced once its label is voided.
+	if order.tracking_pushed_at and live_labels(order.tracking_number):
 		frappe.throw(_("GunBroker already has tracking {0} for this order.").format(
 			order.tracking_number))
 	# A live label proves a label was bought, not whose it is: the likeliest slip
@@ -1743,14 +1752,13 @@ def enter_gb_tracking(gunbroker_order: str, tracking_number: str) -> dict:
 		{"tracking_number": tracking, "name": ("!=", order.name)}, "gb_order_id")
 	if other:
 		frappe.throw(_("Tracking {0} is already on GunBroker order {1}.").format(tracking, other))
-	try:
-		live = ShipStationClient.from_settings().labels_for_tracking(tracking)
-	except ShipStationError as exc:
-		frappe.throw(_("Could not check the label in ShipStation: {0}").format(exc))
-	if not live:
+	if not live_labels(tracking):
 		frappe.throw(_("ShipStation has no live label with tracking {0}. Check the number.").format(tracking))
 	frappe.db.set_value(shipping.ORDER_DOCTYPE, order.name, "tracking_number", tracking,
 		update_modified=False)
+	if order.tracking_pushed_at:
+		frappe.db.set_value(shipping.ORDER_DOCTYPE, order.name, "tracking_pushed_at", None,
+			update_modified=False)
 	return shipping.push_tracking(order.name)
 
 
