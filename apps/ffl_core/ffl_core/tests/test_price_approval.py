@@ -743,6 +743,110 @@ class WhoSaves(_On):
 		_so(rate=10).insert()
 
 
+class OtherDoors(_On):
+	"""A clerk's save of a stored order through the list's Actions > Edit, or of one line by itself."""
+
+	BULK = "frappe.desk.doctype.bulk_update.bulk_update"
+	LINE = "Sales Order Item"
+
+	def setUp(self):
+		super().setUp()
+		frappe.set_user(CLERK)
+		self.so = _so()
+		self.so.insert()
+		self.row = self.so.items[0].name
+		# Frappe's bulk action commits each document and rolls a failed one back.
+		for name in ("commit", "rollback"):
+			p = patch.object(frappe.db, name)
+			p.start()
+			self.addCleanup(p.stop)
+
+	def _rate(self) -> float:
+		return flt(frappe.db.get_value(self.LINE, self.row, "rate"))
+
+	def _edit(self, **data):
+		from frappe.desk.doctype.bulk_update.bulk_update import submit_cancel_or_update_docs
+
+		form = {"doctype": "Sales Order", "docnames": json.dumps([self.so.name]), "action": "update",
+			"data": json.dumps(data)}
+		_request(self, f"{self.BULK}.submit_cancel_or_update_docs", **form)
+		return submit_cancel_or_update_docs(**form)
+
+	def test_the_lists_edit_does_not_lower_a_price(self):
+		self.assertEqual(self._edit(child_table_updates={self.LINE: {"rate": 10}}), [self.so.name])
+		self.assertEqual(self._edit(additional_discount_percentage=90), [self.so.name])
+		self.assertEqual(self._rate(), PRICE)
+		self.assertEqual(self._edit(child_table_updates={self.LINE: {"rate": 120}}), [])
+		self.assertEqual(self._rate(), 120)
+
+	def test_nor_through_the_short_v2_path(self):
+		from frappe.desk.doctype.bulk_update.bulk_update import submit_cancel_or_update_docs
+
+		form = {"doctype": "Sales Order", "docnames": [self.so.name], "action": "update",
+			"data": {"child_table_updates": {self.LINE: {"rate": 10}}}}
+		_request(self, path="/api/v2/method/Bulk Update/submit_cancel_or_update_docs", **form)
+		self.assertEqual(submit_cancel_or_update_docs(**form), [self.so.name])
+
+	def test_nor_does_an_edit_of_many_orders_that_runs_in_a_job(self):
+		from frappe.desk.doctype.bulk_update.bulk_update import _bulk_action
+		from frappe.utils.background_jobs import execute_job
+
+		def edit(rate):
+			with patch.object(frappe.local, "request", None):
+				return execute_job(frappe.local.site, _bulk_action, None, "bulk", {"doctype": "Sales Order",
+					"docnames": [self.so.name], "action": "update", "data": {"child_table_updates": {self.LINE: {
+						"rate": rate}}}}, is_async=False)
+
+		self.assertEqual(edit(10), [self.so.name])
+		self.assertEqual(self._rate(), PRICE)
+		frappe.set_user(MANAGER)   # the job runs as whoever asked for it
+		self.assertEqual(edit(10), [])
+		self.assertEqual(frappe.db.get_value("Sales Order", self.so.name, pa.BY), MANAGER)
+
+	def test_a_line_set_by_frappe_client_is_judged_on_its_order(self):
+		from frappe.client import set_value
+
+		form = {"doctype": self.LINE, "name": self.row, "fieldname": "rate", "value": 10}
+		_request(self, "frappe.client.set_value", **form)
+		with self.assertRaises(pa.PriceApprovalRequired):
+			set_value(**form)
+
+	def _put(self, rate):
+		from frappe.api.v1 import update_doc
+
+		_request(self, path=f"/api/resource/{self.LINE}/{self.row}", method="PUT", data=json.dumps({"rate": rate}))
+		return update_doc(self.LINE, self.row)
+
+	def test_a_line_is_not_saved_by_itself(self):
+		with self.assertRaisesRegex(pa.PriceApprovalRequired, self.so.name):
+			self._put(10)
+		row = {**frappe.get_doc(self.LINE, self.row).as_dict(), "rate": 10}
+		_request(self, "frappe.client.save", doc=json.dumps(row, default=str))
+		with self.assertRaises(pa.PriceApprovalRequired):
+			frappe.get_doc(row).save()
+		self.assertEqual(self._rate(), PRICE)
+
+	def test_a_manager_and_a_store_that_does_not_ask_still_save_one(self):
+		frappe.set_user(MANAGER)
+		self._put(90)
+		self.assertEqual(self._rate(), 90)
+		self.set_single("FFL Settings", pa.SETTING, 0)
+		frappe.set_user(CLERK)
+		self._put(80)
+		self.assertEqual(self._rate(), 80)
+
+	def test_update_items_on_a_submitted_order_still_works(self):
+		"""ERPNext saves the lines one by one there: its code's save, not the client's."""
+		from erpnext.controllers.accounts_controller import update_child_qty_rate
+
+		self.so.submit()
+		form = {"parent_doctype": "Sales Order", "parent_doctype_name": self.so.name, "trans_items": json.dumps([
+			{"docname": self.row, "name": self.row, "item_code": ITEM, "qty": 2, "rate": PRICE}])}
+		_request(self, "erpnext.controllers.accounts_controller.update_child_qty_rate", **form)
+		update_child_qty_rate(**form)
+		self.assertEqual(frappe.db.get_value(self.LINE, self.row, "qty"), 2)
+
+
 # ------------------------------------------------------------------ builders, end to end
 
 def _no_own_approval(test):
