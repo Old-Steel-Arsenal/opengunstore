@@ -950,8 +950,9 @@ def pending_orders_digest() -> dict:
 	frappe.sendmail(
 		recipients=recipients,
 		subject=f"[POS Alert] Pending orders needing attention — {nowdate()}",
-		message="These counter orders are blocked or have waited longer than "
-			f"{limit} days:\n\n" + "\n".join(lines) + "\n\nOpen Pending Order to act on them.",
+		message=f"<p>These counter orders are blocked or have waited longer than {limit} days:</p><ul>"
+			+ "".join(f"<li>{frappe.utils.escape_html(line)}</li>" for line in lines)
+			+ "</ul><p>Open Pending Order to act on them.</p>",
 		now=False)
 	frappe.cache().set_value(key, "1", expires_in_sec=20 * 3600)
 	return {"lines": len(lines), "sent": True}

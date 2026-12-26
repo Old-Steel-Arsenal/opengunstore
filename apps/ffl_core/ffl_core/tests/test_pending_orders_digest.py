@@ -43,6 +43,19 @@ class Digest(FrappeTestCase):
 			self.assertEqual(listing.call_count, 1)
 			self.assertEqual(mail.call_count, 1)
 
+	def test_each_order_is_its_own_list_item_and_names_are_escaped(self):
+		rows = [{"stage": "blocked", "blocked_reason": "Unpaid", "customer_name": name,
+			"sales_invoice": si, "age_days": 2} for si, name in (("SI-1", "A"), ("SI-2", "Al <b>Bold</b> & Sons"))]
+		with mock.patch.object(manual_order, "list_pending_dispositions", return_value=rows), \
+				mock.patch.object(manual_order, "_digest_recipients", return_value=["m@example.com"]), \
+				mock.patch.object(frappe, "sendmail") as mail:
+			manual_order.pending_orders_digest()
+		message = mail.call_args.kwargs["message"]
+		self.assertEqual(message.count("<li>"), 2)
+		self.assertIn("<li>SI-1 · A · Unpaid · 2d</li>", message)
+		self.assertIn("Al &lt;b&gt;Bold&lt;/b&gt; &amp; Sons", message)
+		self.assertNotIn("<b>", message)
+
 	def test_no_recipients_means_nothing_sent_but_lines_counted(self):
 		rows = [{"stage": "blocked", "blocked_reason": "Unpaid", "customer_name": "A",
 			"sales_invoice": "SI-1", "age_days": 2}]
