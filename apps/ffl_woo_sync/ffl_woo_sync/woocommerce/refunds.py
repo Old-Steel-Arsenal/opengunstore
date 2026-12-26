@@ -261,8 +261,8 @@ def _fetch_woo_refunds(order_doc) -> tuple[str, dict | None]:
 					"with read access to orders. Until then every web refund books as a "
 					"goods discount (tax and shipping are corrected once reads work)."),
 				description=(
-					"WooCommerce refused the POS's refund reads — fix the WooCommerce "
-					"Settings API keys."))
+					"WooCommerce did not let the POS read its refunds. Fix the API keys "
+					"in WooCommerce Settings."))
 			return _REFUSED, None
 		# One alert per outage: none while an alert for the refunds still unread
 		# is on file (a successful read settles them; a later refund is a new one).
@@ -273,12 +273,12 @@ def _fetch_woo_refunds(order_doc) -> tuple[str, dict | None]:
 			title=f"Web order {order_doc.name}: refund breakdown not read",
 			message=(
 				f"Could not read the refunds of Woo #{order_doc.woo_order_id} ({exc}). "
-				"The refund books as a goods discount until a later reconcile reads it "
-				"(webhook, the 2-hourly backstop, or reconcile_web_order_refund) — tax "
-				"and shipping are corrected then."),
+				"The refund is booked as a discount on the goods for now. The POS reads it "
+				"again every two hours and then corrects tax and shipping."),
 			description=(
-				f"Web order {order_doc.name}: WooCommerce's refund breakdown could not "
-				"be read; its refund is booked as a goods discount for now."))
+				f"Web order {order_doc.name}: its refund could not be read in full from "
+				"WooCommerce, so it is booked as a discount on the goods for now. The POS "
+				"tries again every two hours."))
 		return _DOWN, None
 
 
@@ -324,12 +324,12 @@ def _apply_refund_breakdowns(order_doc, listed: dict, ids: set[str]) -> bool:
 			title=f"Web order {order_doc.name}: refund {row.woo_refund_id} booked as a goods discount",
 			message=(
 				f"Woo #{order_doc.woo_order_id}, refund {row.woo_refund_id} "
-				f"({flt(row.refund_amount):.2f}): {why}. It is booked the old way — the "
-				"whole amount a goods discount, tax and shipping untouched. Check the "
-				"refund on WooCommerce."),
+				f"({flt(row.refund_amount):.2f}): {why}. The whole amount is booked as a "
+				"discount on the goods, with tax and shipping unchanged. Check the refund "
+				"on WooCommerce."),
 			description=(
-				f"Web order {order_doc.name}: a refund breakdown was missing or did not "
-				"add up; review the tax/shipping booking."))
+				f"Web order {order_doc.name}: the tax and shipping on refund {row.woo_refund_id} "
+				"were missing or did not add up. Check them on WooCommerce and on the invoice."))
 	return changed
 
 
@@ -563,7 +563,7 @@ def _in_transit_refund_blocker(order) -> str:
 			& (disposition.return_stock_entry != ""))
 		.for_update().run())
 	if _refund_may_cover_serials(order, {serial for (serial,) in rows}):
-		return str(_("A unit was returned in transit. Reconcile its refund against a credit note on the original invoice."))
+		return str(_("A gun came back in transit. Book its refund as a credit note on the original invoice."))
 	return ""
 
 
@@ -677,8 +677,8 @@ def _line_plan(si_items, order_doc) -> tuple[list, float, float, list[str]]:
 		expected = set(serials_by_line.get(line_id) or [])
 		if expected and frappe.db.exists("FFL Disposition", {"serial": ["in", sorted(expected)],
 				"woo_online_order": order_doc.name, "docstatus": 1}):
-			held.append(f"{label}: {', '.join(sorted(expected))} was transferred on this order — "
-				"a return, book a credit note")
+			held.append(f"{label}: {', '.join(sorted(expected))} was transferred on this order. "
+				"Book a credit note")
 			continue
 		value += line_net
 		at = rows_of(line_id, line_qty, line_net)
@@ -986,13 +986,13 @@ def _reconcile(order) -> dict:
 	)
 	if abs(projected - target) > _TOTAL_TOLERANCE:
 		held.append(
-			f"Invoice {existing.get('name')} does not mirror WooCommerce: at the net "
-			f"it would come to {projected:.2f} against a Woo net of {target:.2f}.")
+			f"Invoice {existing.get('name')} would come to {projected:.2f}, but "
+			f"WooCommerce kept {target:.2f}")
 	if held:
 		alert_held(existing.get("name"), order, held,
-			"but its invoice was NOT amended — nothing was changed",
-			"a WooCommerce refund could not be booked automatically. Resolve the reason(s) in "
-			"the Error Log, then run reconcile_web_order_refund.")
+			"but its invoice was left as it is",
+			"its WooCommerce refund is not on the invoice yet. Fix what the Error Log lists, "
+			"then ask support to run reconcile_web_order_refund.")
 		return {"status": "held", "sales_invoice": existing.get("name"), "reasons": held}
 	amended = _amend_si_to_net(existing.get("name"), order, target)
 	return {"status": "adjusted", "sales_invoice": amended}
@@ -1033,15 +1033,14 @@ def _assert_amendable_web_si(si) -> None:
 	link by ``woo_online_order``), but if one ever did, cancelling would reverse
 	the bound book / FastBound entry — abort instead."""
 	if not (getattr(si, "woo_online_order", None) or ""):
-		frappe.throw(_("Refund reconcile: {0} is not a web-order invoice.").format(si.name))
+		frappe.throw(_("{0} is not the invoice of a web order.").format(si.name))
 	if int(getattr(si, "update_stock", 0) or 0):
 		frappe.throw(_(
-			"Refund reconcile: refuse to amend stock-moving invoice {0}."
+			"Invoice {0} moved stock itself, so this refund must be booked by hand."
 		).format(si.name))
 	if frappe.db.exists("FFL Disposition", {"sales_invoice": si.name, "docstatus": 1}):
 		frappe.throw(_(
-			"Refund reconcile: {0} links a submitted FFL Disposition — refuse to "
-			"cancel a bound-book-linked invoice."
+			"Invoice {0} is tied to a disposition in the bound book, so this refund must be booked by hand."
 		).format(si.name))
 
 
@@ -1136,22 +1135,17 @@ def _amend_si_to_net(si_name: str, order, target: float) -> str:
 				"Sales Invoice", amended.name,
 				title=f"Web refund amend drift for {order.name}",
 				message=(
-					f"Amended invoice {amended.name} grand_total {amended.grand_total} != "
-					f"net target {target} (diff {diff:.2f}). Left as Draft for review — the "
-					f"original {si_name} is cancelled and its firearm listing_status(es) were "
-					"restored to 'Reserved'. Fix the lines/discount, submit, then re-run "
-					"reconcile_web_order_refund for the payment."
-					+ (f"\n\n**Stock: Delivery Note(s) {', '.join(reversed_dns)} were "
-						"CANCELLED to allow the amend, so the goods are back on the shelf "
-						"in the system while they are not. The stock leg is re-issued "
-						"only when this draft is submitted — until then this item is "
-						"oversold on WooCommerce.**" if reversed_dns else "")),
+					f"Invoice {si_name} was cancelled to book a refund. Its replacement "
+					f"{amended.name} comes to {flt(amended.grand_total):.2f}, but WooCommerce kept "
+					f"{flt(target):.2f}, so it is still a draft and its payment is not booked."
+					+ (f"\n\nIts stock was put back too (cancelled: {', '.join(reversed_dns)}), so "
+						"these goods can be oversold on WooCommerce until the draft is submitted."
+						if reversed_dns else "")),
 				description=(
-					f"Web order {order.name}: refund amend left invoice {amended.name} as a "
-					"DRAFT (total mismatch)"
-					+ (f", and Delivery Note(s) {', '.join(reversed_dns)} are cancelled — "
-						"stock reads high until the draft is submitted." if reversed_dns
-						else "") + ". Fix and submit it, then run reconcile_web_order_refund."),
+					f"Web order {order.name}: draft invoice {amended.name} must come to "
+					f"{flt(target):.2f} after the refund. Fix its lines or discount and save it, then ask "
+					"support to run create_web_invoice_now."
+					+ (" Its stock reads too high until then." if reversed_dns else "")),
 			)
 			return amended.name
 

@@ -49,7 +49,7 @@ def validate_reship(serial: str, order) -> None:
 	if not _is_paid_woo_status(order.woo_status):
 		frappe.throw(_("Web order {0} is no longer paid on WooCommerce.").format(order.name))
 	if not any(row.confirmed_serial == serial for row in _locally_disposed_rows(order.serials)):
-		frappe.throw(_("Serial {0} is no longer assigned to a local line on web order {1}.").format(
+		frappe.throw(_("Serial {0} is no longer assigned to web order {1}.").format(
 			serial, order.name))
 	if _refund_may_cover_serials(order, {serial}):
 		frappe.throw(_("Review the refund on web order {0} before re-shipping {1}.").format(
@@ -74,7 +74,7 @@ def validate_credit(order, credits: list) -> None:
 	"""The credit notes may take back only what WooCommerce refunded: in total, in
 	sales tax and in freight, summed over every credit against the order invoice."""
 	if has_pending_breakdown(order):
-		frappe.throw(_("The refund breakdown for web order {0} has not been read from WooCommerce yet. "
+		frappe.throw(_("The refund on web order {0} has not been read from WooCommerce yet. "
 			"Try again after the next sync.").format(order.name), title=_("Refund Not Read Yet"))
 	refunded = total_refunded(order)
 	if refunded <= 0.005:
@@ -105,7 +105,7 @@ def validate_credit(order, credits: list) -> None:
 	for label, credited, limit in limits:
 		if credited > limit + 0.005:
 			frappe.throw(_("Credit notes for web order {0} take back {1} {2}, but WooCommerce refunded {3}. "
-				"Enter only what the buyer got back.").format(order.name, flt(credited, 2), label, flt(limit, 2)),
+				"Enter only what the buyer got back.").format(order.name, f"{credited:.2f}", label, f"{limit:.2f}"),
 				title=_("Credit Note Charges"))
 
 
@@ -135,7 +135,7 @@ def refund_plan(order, doc, original, prior: list, entered: dict, reference: str
 	if any(v is not None for v in entered.values()) or reference:
 		frappe.throw(_("A web order's refund amounts come from WooCommerce and cannot be entered."))
 	if has_pending_breakdown(order):
-		frappe.throw(_("The refund breakdown for web order {0} has not been read from WooCommerce yet. "
+		frappe.throw(_("The refund on web order {0} has not been read from WooCommerce yet. "
 			"Try again after the next sync.").format(order.name), title=_("Refund Not Read Yet"))
 	if total_refunded(order) <= 0.005:
 		frappe.throw(_("Web order {0} has no refund recorded. Refund it on WooCommerce first.").format(order.name),
@@ -168,13 +168,13 @@ def refund_plan(order, doc, original, prior: list, entered: dict, reference: str
 	if goods > cap + 0.005:
 		others = unresolved_return_serials("woo_online_order", order.name) - {doc.serial}
 		if not breakdown_read or not others:
-			frappe.throw(_("WooCommerce refunded {0} on web order {1}, more than serial {2} sold for ({3}) with "
-				"its tax and freight, and no other returned unit is waiting for the rest. Make the credit note "
-				"by hand and select it here.").format(flt(gap, 2), order.name, doc.serial, cap),
+			frappe.throw(_("WooCommerce refunded {0} on web order {1}, but serial {2} sold for {3} before tax "
+				"and freight. Make the credit note by hand and select it here.").format(
+				f"{gap:.2f}", order.name, doc.serial, f"{cap:.2f}"),
 				ManualCreditRequired, title=_("Refund Needs a Hand-Made Credit Note"))
 		share = cap / goods
 		notes.append(_("WooCommerce refunded {0} more than this unit; it stays for the next credit note.").format(
-			flt(gap - cap - (tax + excise) * share, 2)))
+			f"{gap - cap - (tax + excise) * share:.2f}"))
 		goods, tax, excise, ship = cap, flt(tax * share, 2), flt(excise * share, 2), 0.0
 	recorded = max((r.recorded_on for r in (order.refunds or []) if r.get("recorded_on")), default=None)
 	posting_date = open_posting_date(company, recorded)

@@ -215,8 +215,8 @@ def _sales_tax_account(company: str) -> str:
 		"account_head", order_by="idx asc")
 	if not account:
 		frappe.throw(_(
-			"No default Sales Taxes and Charges Template with a tax account is "
-			"configured for {0} — cannot book the WooCommerce-collected tax."
+			"{0} has no default sales tax template with a tax account, so the tax "
+			"WooCommerce collected cannot be booked. Set one up first."
 		).format(company))
 	return account
 
@@ -470,8 +470,7 @@ def _build_invoice(order, company: str):
 		si.remarks += _(" Booked {0}; order Transferred {1}.").format(nowdate(), transferred)
 	elif not transferred:
 		si.remarks += _(
-			" Booked {0}; the order carries no Transferred timestamp (it left before "
-			"that was recorded), so this invoice is dated the booking day."
+			" Booked {0}, and dated that day: when the order left was not recorded."
 		).format(nowdate())
 	_mirror_amounts(si, order, company)
 	si.flags.ignore_permissions = True
@@ -544,7 +543,7 @@ def create_sales_invoice_for_web_order(order) -> dict:
 		order = frappe.get_doc("Woo Online Order", order)
 	if (order.order_status or "") != "Transferred":
 		frappe.throw(_(
-			"{0} is not Transferred yet — dispose it before booking revenue."
+			"{0} is not Transferred yet. Dispose it before booking the sale."
 		).format(order.name))
 	from ffl_core.alerts import alert_once
 	from ffl_woo_sync.woocommerce import refunds
@@ -626,11 +625,11 @@ def create_sales_invoice_for_web_order(order) -> dict:
 				title=f"Web order {order.name}: not invoiced, a line has no Item",
 				message=(
 					f"{order.name} (Woo #{order.woo_order_id}) has left the store but its sale is not "
-					"booked:\n\n- " + "\n- ".join(missing) + "\n\nSet the Item on the order line, then run "
-					"create_web_invoice_now. If the line is a gun, book its disposition too."),
+					"booked:\n\n- " + "\n- ".join(missing) + "\n\nSet the Item on the order line. If the "
+					"line is a gun, book its disposition too."),
 				description=(
-					f"Web order {order.name}: set the Item on the line that has none, then run "
-					"create_web_invoice_now to book the sale."))
+					f"Web order {order.name}: a line has no Item, so the sale is not booked. Set the "
+					"Item on the order line. The POS books the sale within a few hours."))
 			return {"sales_invoice": None, "status": "line_without_item"}
 		si = _build_invoice(order, company)
 		held = refunds.held_lines(si, order)
@@ -641,12 +640,13 @@ def create_sales_invoice_for_web_order(order) -> dict:
 			"Sales Invoice", si.name,
 			title=f"Web order {order.name}: excise tax not told apart",
 			message=f"{tax_unknown}\n\n{si.name} stays a draft until then.",
-			description=f"Web order {order.name}: {tax_unknown} Then run create_web_invoice_now.")
+			description=f"Web order {order.name}: {tax_unknown} The POS then books the sale within a few hours.")
 		return {"sales_invoice": si.name, "status": "draft_tax_unknown"}
 	if held:
 		refunds.alert_held(si.name, order, held,
 			f"before its sale was booked, and the POS cannot tell what shipped. {si.name} stays a draft",
-			f"put on draft invoice {si.name} what the buyer got and submit it, then run create_web_invoice_now.")
+			f"change draft invoice {si.name} to what the buyer got, for a total of {net:.2f}, and leave it as a "
+			"draft. The POS submits it within a few hours.")
 		return {"sales_invoice": si.name, "status": "draft_refund_held"}
 
 	# Mirror against the NET Woo owes us (gross order_total minus any recorded
@@ -660,14 +660,12 @@ def create_sales_invoice_for_web_order(order) -> dict:
 			"Sales Invoice", si.name,
 			title=f"Web SI total mismatch for {order.name}",
 			message=(
-				f"Sales Invoice {si.name} grand_total {si.grand_total} != Woo net "
-				f"{net} (order_total {order.order_total}, diff {diff:.2f}). Left in "
-				"Draft for review — fix the lines/tax, then submit and run "
-				"create_web_invoice_now again for the payment."),
+				f"Invoice {si.name} comes to {flt(si.grand_total):.2f}, but WooCommerce collected {net:.2f} "
+				f"(order total {flt(order.order_total):.2f} less refunds). It stays a draft."),
 			description=(
-				f"Web order {order.name}: its invoice {si.name} could not be submitted "
-				f"— the total differs from WooCommerce by {diff:.2f}. Fix the draft's "
-				"lines/tax and submit it, then run create_web_invoice_now."),
+				f"Web order {order.name}: draft invoice {si.name} comes to {flt(si.grand_total):.2f}, but "
+				f"WooCommerce collected {net:.2f}. Fix its lines or tax and leave it as a draft. The "
+				"POS submits it within a few hours."),
 		)
 		return {"sales_invoice": si.name, "status": "draft_total_mismatch"}
 
@@ -850,9 +848,8 @@ def _deliver_web_stock_lines(si) -> list[str]:
 	# invoice's open ToDo, so a second call in the same run would be swallowed
 	# and its reason lost.
 	reasons = [
-		f"{r.item_code} x {flt(r.qty)} carries no warehouse — the Item has no "
-		"default warehouse for this company. Set one, then re-run "
-		"create_web_invoice_now."
+		f"{r.item_code} x {flt(r.qty):g} has no warehouse on the invoice. Set a default "
+		"warehouse on the Item, and take this stock out by hand."
 		for r in unplaced
 	]
 	wanted = {}
@@ -864,10 +861,9 @@ def _deliver_web_stock_lines(si) -> list[str]:
 			continue
 		if r.name in blocked:
 			reasons.append(
-				f"{r.item_code}: {owed:g} of {flt(r.qty):g} still owes stock, but the "
-				"row already has a draft, cancelled or return Delivery Note — not "
-				"re-issued automatically. Finish or clear that document by hand, then "
-				"re-run create_web_invoice_now.")
+				f"{r.item_code}: {owed:g} of {flt(r.qty):g} not taken out of stock, because "
+				"a draft, cancelled or return Delivery Note covers it. Finish or delete "
+				"that document.")
 			continue
 		wanted[r.name] = owed
 	if reasons:
@@ -904,8 +900,7 @@ def _deliver_web_stock_lines(si) -> list[str]:
 		# A Delivery Note has no remarks field; the trail that the Error Log would
 		# lose after 14 days lives on the document as a comment.
 		dn.add_comment("Comment", _(
-			"Stock leg of {0} (web order {1}, Woo #{2}): accessory rows issued "
-			"against the invoice, posted on its date."
+			"Accessories sold on invoice {0} (web order {1}, Woo #{2}), dated as the invoice."
 		).format(si.name, si.get("woo_online_order") or "?", si.get("po_no") or "?"))
 		return [dn.name]
 	except Exception:
@@ -948,14 +943,13 @@ def stock_leg_cancel_blockers(si_name: str) -> list[str]:
 			continue
 		if cint(dn.docstatus) == 0:
 			blockers.append(
-				f"Delivery Note {name} is a DRAFT against this invoice — submit or "
-				"delete it first.")
+				f"Delivery Note {name} for this invoice is still a draft. Submit or "
+				"delete it first")
 			continue
 		if cint(dn.is_return):
 			blockers.append(
-				f"Delivery Note {name} is a sales return of this invoice's stock — "
-				"the goods are back on the shelf and the return already accounts for "
-				"them; reconcile the refund by hand.")
+				f"Delivery Note {name} already returned goods of this invoice to stock. "
+				"Book the refund by hand")
 			continue
 		# Keep the predicate explicitly NULL/blank safe. Frappe currently wraps a
 		# nullable Link ``!=`` filter in IFNULL, but this guard must not depend on
@@ -966,8 +960,8 @@ def stock_leg_cancel_blockers(si_name: str) -> list[str]:
 			filters={"parent": name}, pluck="against_sales_invoice")
 		if any((linked or "") != si_name for linked in linked_invoices):
 			blockers.append(
-				f"Delivery Note {name} also carries another invoice's rows — "
-				"cancelling it would un-ship someone else's goods.")
+				f"Delivery Note {name} also covers another invoice, so it cannot be "
+				"cancelled for this refund")
 	returns = frappe.get_all(
 		"Delivery Note",
 		filters={"return_against": ["in", sorted({r.parent for r in rows})] or [""],
@@ -975,8 +969,8 @@ def stock_leg_cancel_blockers(si_name: str) -> list[str]:
 		pluck="name") if rows else []
 	for name in returns:
 		blockers.append(
-			f"Delivery Note {name} is a submitted return against this invoice's stock "
-			"leg — the goods came back; reconcile the refund by hand.")
+			f"Delivery Note {name} already returned goods of this invoice to stock. "
+			"Book the refund by hand")
 	return blockers
 
 
@@ -1019,9 +1013,9 @@ def _alert_web_stock_gap(si, reason: str) -> None:
 			title=f"Web stock delivery failed: {si.name}",
 			message=reason,
 			description=_(
-				"Web order {0}: the accessory stock for this invoice could not be "
-				"issued (Delivery Note leg — see Error Log). Count the shelf, fix "
-				"the stock, then re-run create_web_invoice_now."
+				"Web order {0}: its accessories are sold but still counted in stock. "
+				"The Error Log says why. Count the shelf and correct the stock. The POS "
+				"tries again every two hours."
 			).format(si.get("woo_online_order") or si.name),
 		)
 	except Exception:

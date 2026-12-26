@@ -329,13 +329,12 @@ def _alert_cancelled_invoice(order_name: str, cancelled: str) -> None:
 		"Woo Online Order", order_name,
 		title=f"Web order {order_name} has only a cancelled invoice",
 		message=(
-			f"{order_name} is Transferred and its Sales Invoice {cancelled} is "
-			"cancelled with no live amendment. Not re-booked automatically — a "
-			"cancellation is a decision. Amend or rebuild it by hand "
-			"(create_web_invoice_now once the cancelled one is amended/deleted)."),
+			f"{order_name} has left the store, and its invoice {cancelled} was cancelled "
+			"with nothing in its place. The POS does not book the sale again by itself."),
 		description=(
 			f"Web order {order_name}: invoice {cancelled} is cancelled and nothing "
-			"replaced it. Decide: amend it, or run create_web_invoice_now."),
+			"replaced it. If the sale stands, amend the invoice and leave it as a draft: "
+			"the POS submits it within a few hours."),
 	)
 
 
@@ -411,9 +410,8 @@ def scheduled_web_revenue_backstop() -> dict:
 				title=f"Web revenue backstop failed: {name}",
 				message=frappe.get_traceback(),
 				description=(
-					f"Web order {name} is Transferred but its revenue booking keeps "
-					"failing (see Error Log). Fix the cause, then run "
-					"create_web_invoice_now."),
+					f"Web order {name} has left the store, but its sale could not be booked. "
+					"The Error Log says why. The POS tries again every two hours."),
 			)
 			safe_commit()
 	for si_name in _invoiced_without_delivery():
@@ -467,8 +465,8 @@ def _sweep_pending_refund_breakdowns() -> tuple[list[str], list[str]]:
 				title=f"Web refund reconcile failed: {name}",
 				message=frappe.get_traceback(),
 				description=(
-					f"Web order {name}: its refund reconcile keeps failing (see Error "
-					"Log). Fix the cause, then run reconcile_web_order_refund."))
+					f"Web order {name}: its refund could not be put on the invoice. The Error "
+					"Log says why. The POS tries again every two hours."))
 			safe_commit()
 		if has_pending_breakdown(frappe.get_doc("Woo Online Order", name)):
 			pending.append(name)
