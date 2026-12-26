@@ -40,6 +40,9 @@
 		'.past-order-summary .item-row-data > .item-name { flex: 1 1 auto; min-width: 0; }',
 		'.past-order-summary .item-row-data > .item-qty,',
 		'.past-order-summary .item-row-data > .item-rate-disc { flex: none; white-space: nowrap; }',
+		// Our chips widen the left side of a list row: the date and the total keep to one line.
+		'.past-order-list .invoice-name-customer { min-width: 0; }',
+		'.past-order-list .invoice-total-date { flex: none; white-space: nowrap; text-align: right; }',
 		'.past-order-summary .' + REF_CLASS + ' { font-size: var(--text-xs); font-weight: 400; color: var(--text-muted); }',
 	].join('\n');
 
@@ -65,19 +68,19 @@
 			case 'in_progress':
 				// A split tender parked mid-charge: keep the card money already taken in view.
 				return { color: 'blue', text: confirmed.paid > 0 && confirmed.due > 0
-					? __('Card in progress · Paid {0} of {1}', [env.fmt(confirmed.paid, currency), env.fmt(confirmed.due, currency)])
+					? __('Card in progress, paid {0} of {1}', [env.fmt(confirmed.paid, currency), env.fmt(confirmed.due, currency)])
 					: __('Card in progress') };
 			case 'partial':
 				// A counter pickup ticket: the order took a deposit; say what is
 				// still due, which is what the register collects at hand-over.
 				if (confirmed.counter) {
-					return { color: 'orange', text: __('Deposit {0} · {1} due',
+					return { color: 'orange', text: __('Deposit {0}, {1} due',
 						[env.fmt(confirmed.paid, currency), env.fmt(confirmed.due - confirmed.paid, currency)]) };
 				}
 				return { color: 'orange', text: __('Paid {0} of {1}', [env.fmt(confirmed.paid, currency), env.fmt(confirmed.due, currency)]) };
 			case 'paid': return { color: 'green', text: long ? __('Paid {0}', [env.fmt(confirmed.paid, currency)]) : __('Paid') };
 			default:
-				if (confirmed.counter) return { color: 'orange', text: __('Unpaid · {0} due', [env.fmt(confirmed.due, currency)]) };
+				if (confirmed.counter) return { color: 'orange', text: __('Unpaid, {0} due', [env.fmt(confirmed.due, currency)]) };
 				return { color: 'gray', text: __('Not paid') };
 		}
 	}
@@ -110,7 +113,7 @@
 
 	function enteredPills(summary, currency, env) {
 		return summary.entered.map(function (e) {
-			return pill('gray', __('{0} {1} entered · not confirmed', [e.mode, env.fmt(e.amount, currency)]), env.esc);
+			return pill('gray', __('{0} {1} not confirmed', [e.mode, env.fmt(e.amount, currency)]), env.esc);
 		});
 	}
 

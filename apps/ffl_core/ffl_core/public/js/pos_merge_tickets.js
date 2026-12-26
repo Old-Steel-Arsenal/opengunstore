@@ -29,15 +29,11 @@
 	function pickerHtml(rows, env) {
 		if (!rows.length) return '<div class="text-muted">' + env.esc(env.__('No other parked orders for this customer.')) + '</div>';
 		return rows.map(function (r) {
-			var left = '<span>' + env.esc(r.name) + '</span>'
-				+ '<span class="text-muted" style="margin-left:8px">' + env.esc(env.date(r.posting_date)) + '</span>';
-			var right = '<span>' + env.esc(env.fmt(r.grand_total, r.currency)) + '</span>';
-			var control = r.reason
-				? '<div class="text-muted small">' + env.esc(r.reason) + '</div>'
-				: '';
-			return '<label class="ffl-merge-row" style="display:flex;gap:8px;align-items:flex-start;padding:6px 0;border-bottom:1px solid var(--border-color)">'
-				+ '<input type="checkbox" class="ffl-merge-pick" value="' + env.esc(r.name) + '"' + (r.reason ? ' disabled' : '') + '>'
-				+ '<div style="flex:1"><div style="display:flex;justify-content:space-between">' + left + right + '</div>' + control + '</div>'
+			return '<label class="ffl-merge-row" style="display:grid;grid-template-columns:auto 1fr 90px 110px;gap:0 8px;align-items:center;margin:0;padding:8px 0;border-bottom:1px solid var(--border-color)">'
+				+ '<input type="checkbox" class="ffl-merge-pick" style="margin:0" value="' + env.esc(r.name) + '"' + (r.reason ? ' disabled' : '') + '>'
+				+ '<span>' + env.esc(r.name) + '</span><span class="text-muted">' + env.esc(env.date(r.posting_date)) + '</span>'
+				+ '<span class="text-right">' + env.esc(env.fmt(r.grand_total, r.currency)) + '</span>'
+				+ (r.reason ? '<span class="text-muted" style="grid-column:2 / -1">' + env.esc(r.reason) + '</span>' : '')
 				+ '</label>';
 		}).join('');
 	}

@@ -87,20 +87,17 @@
 		var serial = row.serial_number ? __('SN {0}', [row.serial_number]) : '';
 		var deposit = depositText(row, function (v) { return env.fmt(v); });
 		var buttons = cardActions(row).map(function (a) {
-			return '<button type="button" class="btn btn-xs ' + (a.primary ? 'btn-primary' : 'btn-default')
-				+ ' ffl-wo-action" data-action="' + esc(a.action) + '" style="margin-left:4px">' + esc(a.label) + '</button>';
+			return '<button type="button" class="btn btn-xs btn-default ffl-wo-action" data-action="' + esc(a.action) + '">' + esc(a.label) + '</button>';
 		}).join('');
-		return '<div class="invoice-wrapper ffl-work-order" data-work-order="' + esc(row.name) + '">'
-			+ '<div class="invoice-name-customer">'
+		return '<div class="invoice-wrapper ffl-work-order" style="flex-wrap:wrap" data-work-order="' + esc(row.name) + '">'
+			+ '<div class="invoice-name-customer" style="flex:1">'
 			+ '<div class="invoice-customer">' + esc(env.ellipsis(row.customer_name || row.customer || '', 24)) + '</div>'
-			+ '<div class="invoice-name">' + esc(row.name) + ' · ' + esc(gun) + (serial ? ' · ' + esc(serial) : '') + '</div>'
+			+ '<div class="invoice-name" style="white-space:normal">' + esc([row.name, gun, serial].filter(Boolean).join(', ')) + '</div>'
 			+ (deposit ? '<div class="invoice-date text-muted small">' + esc(deposit) + '</div>' : '')
 			+ '</div>'
-			+ '<div class="invoice-total-date" style="display:flex;flex-direction:column;align-items:flex-end;gap:4px">'
-			+ '<span class="indicator-pill whitespace-nowrap ' + (STATUS_COLOR[row.status] || 'gray') + '"><span>'
-			+ esc(__(row.status)) + '</span></span>'
-			+ '<div>' + buttons + '</div>'
-			+ '</div>'
+			+ '<div class="invoice-total-date"><span class="indicator-pill whitespace-nowrap ' + (STATUS_COLOR[row.status] || 'gray') + '"><span>'
+			+ esc(__(row.status)) + '</span></span></div>'
+			+ '<div style="flex:1 0 100%;display:flex;gap:6px;margin-top:6px">' + buttons + '</div>'
 			+ '</div><div class="seperator"></div>';
 	}
 
