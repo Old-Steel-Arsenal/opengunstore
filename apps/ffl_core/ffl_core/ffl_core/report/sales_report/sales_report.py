@@ -1270,23 +1270,26 @@ def _fetch_dropship_costs(headers, lines_by_invoice, item_meta=None):
 			into = landed if arrived else units
 			into[key] = into.get(key, 0.0) + qty
 	price = {key: out[key] / charged[key] for key in out}
+	# Units the house never charged for, or credited: they cost nothing, and a credit note takes them back first.
+	# lazy: notes of one sale in other periods are not seen; count them too if a store ever splits one that way.
+	uncharged = {key: max(units.get(key, 0) + landed.get(key, 0) - charged[key], 0) for key in out}
 	for key in set(landed) & set(out):
 		out[key] *= max(charged[key] - landed[key], 0) / charged[key]
-	for h in heads:
+	for h in sorted(heads, key=lambda h: (str(h.get("posting_date") or ""), h["name"])):
 		sale = sale_of.get(h["name"], h["name"])
 		for l in lines_by_invoice[h["name"]]:
 			key = (sale, l.get("item_code"), _line_house(l))
-			if not units.get(key):
-				# Credited before its gun came in: the sale is costed from that gun now, and this is one.
-				if sale != h["name"] and landed.get(key) and key in price and not split_serials(l.get("serial_no")):
-					l[_COST_SHARE] = abs(flt(l.get("qty")))
-					out[(h["name"], *key[1:])] = price[key]
-				continue
-			l[_COST_SHARE] = abs(flt(l.get("qty"))) / units[key]
-			if sale != h["name"] and l.get(_DROPSHIP_FIELD):
+			qty = abs(flt(l.get("qty")))
+			if sale == h["name"]:
+				if units.get(key):
+					l[_COST_SHARE] = qty / units[key]
+			elif l.get(_DROPSHIP_FIELD):
 				l[_COST_SHARE] = 0.0
-			elif sale != h["name"] and key in out:
-				out[(h["name"], *key[1:])] = out[key]
+			elif key in price and not _is_landed_gun(l, item_meta or {}):
+				free = min(qty, uncharged[key])
+				uncharged[key] -= free
+				l[_COST_SHARE] = qty - free
+				out[(h["name"], *key[1:])] = price[key]
 	return out
 
 

@@ -195,7 +195,7 @@ evidence another rule force-collects clears itself).
 
 **Permissions:** Manager role (_check_manager).
 
-<sub>`apps/ffl_integrations/ffl_integrations/payments/api.py:2988`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/payments/api.py:2994`</sub>
 
 ## `list_terminals`
 

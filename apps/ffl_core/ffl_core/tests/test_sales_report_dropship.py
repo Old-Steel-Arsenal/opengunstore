@@ -489,6 +489,15 @@ class TestShipToStoreOrders(_ReportOnRealOrders, to_store.CounterToStoreFixtures
 		sale, credit = (self._rows(n)[0] for n in (invoice, note.name))
 		self.assertEqual((sale["cost"], credit["cost"], bool(credit["missing_cost"])), (400, -400, False))
 
+	def test_the_units_the_house_credited_come_back_at_nothing(self):
+		"""Three at $60, one credited by the house: the customer's refund for that one reverses no cost,
+		the refund of a unit that was charged for does."""
+		invoice = self._sold(3)
+		self._only_do(invoice).lines[0].db_set({"ack_qty": 2, "invoiced_qty": 2, "line_status": "Shipped"})
+		self.assertEqual(self._rows(invoice)[0]["cost"], 120)
+		first, second = self._credit(invoice, qty=1).name, self._credit(invoice, qty=1).name
+		self.assertEqual({r["invoice"]: r["cost"] for r in self._rows(first, second)}, {first: 0, second: -60})
+
 	def _sold(self, qty):
 		invoice = self._counter([self._line(to_store.ACC, qty=qty, rate=100)], ship_to=SHIP_TO)["sales_invoice"]
 		self._acknowledge(invoice, qty, 60)
