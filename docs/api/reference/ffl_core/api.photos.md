@@ -20,9 +20,9 @@ Append already-uploaded photos to a document's gallery in ONE save.
 
 **Returns:** list[dict]: the gallery in publish order — ``name``, ``image``, ``is_primary``, ``sort_order``, ``caption`` per row.
 
-**Notes:** Files are made public. A URL already in the gallery is skipped. The first photo of an empty gallery becomes primary (validate hook); an existing featured photo is never displaced by an upload.
+**Notes:** Files are made public. A private file uploaded to another kind of record (a customer's ID scan), or one the user cannot read, is refused. A URL already in the gallery is skipped. The first photo of an empty gallery becomes primary (validate hook); an existing featured photo is never displaced by an upload.
 
-<sub>`apps/ffl_core/ffl_core/api/photos.py:121`</sub>
+<sub>`apps/ffl_core/ffl_core/api/photos.py:125`</sub>
 
 ## `remove_gallery_image`
 
@@ -42,7 +42,7 @@ Remove a photo from the gallery; delete the file only when nothing else uses it.
 
 **Notes:** The same photo may sit on an Item AND on one of its serials; the File is deleted only when no gallery row and no ``image`` field anywhere still points at it. Removing the last photo clears the document's ``image``.
 
-<sub>`apps/ffl_core/ffl_core/api/photos.py:230`</sub>
+<sub>`apps/ffl_core/ffl_core/api/photos.py:236`</sub>
 
 ## `reorder_gallery`
 
@@ -60,7 +60,7 @@ Persist the order the operator dragged the photos into.
 
 **Returns:** list[dict]: the gallery in publish order (primary always first).
 
-<sub>`apps/ffl_core/ffl_core/api/photos.py:161`</sub>
+<sub>`apps/ffl_core/ffl_core/api/photos.py:167`</sub>
 
 ## `serials_for_item`
 
@@ -78,7 +78,7 @@ The serials of one Item with their photo counts, for the upload-by-serial page.
 
 **Returns:** list[dict]: per serial — ``serial_no``, ``status``, ``warehouse``, ``image``, ``photo_count``, ``thumbs`` (first few photo URLs in publish order). Newest serials first, capped at 500.
 
-<sub>`apps/ffl_core/ffl_core/api/photos.py:265`</sub>
+<sub>`apps/ffl_core/ffl_core/api/photos.py:271`</sub>
 
 ## `set_image_caption`
 
@@ -97,7 +97,7 @@ Set a photo's caption (also used as its alt text).
 
 **Returns:** list[dict]: the gallery in publish order.
 
-<sub>`apps/ffl_core/ffl_core/api/photos.py:210`</sub>
+<sub>`apps/ffl_core/ffl_core/api/photos.py:216`</sub>
 
 ## `set_primary_image`
 
@@ -115,4 +115,4 @@ Make one gallery photo the featured image.
 
 **Returns:** list[dict]: the gallery in publish order; exactly one row is primary and the document's ``image`` mirrors it.
 
-<sub>`apps/ffl_core/ffl_core/api/photos.py:187`</sub>
+<sub>`apps/ffl_core/ffl_core/api/photos.py:193`</sub>

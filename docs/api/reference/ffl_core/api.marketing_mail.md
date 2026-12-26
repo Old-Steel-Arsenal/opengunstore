@@ -19,4 +19,4 @@ The mail queue sends it a moment later. Each call is its own campaign, so it can
 
 **Returns:** {"queued": true when it is in the mail queue, "email": the address, "status": that address's marketing status (a test is refused for an unsubscribed, bounced or complained one)}.
 
-<sub>`apps/ffl_core/ffl_core/api/marketing_mail.py:17`</sub>
+<sub>`apps/ffl_core/ffl_core/api/marketing_mail.py:22`</sub>

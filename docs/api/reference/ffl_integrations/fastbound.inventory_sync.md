@@ -16,11 +16,11 @@ The read-only face of `sync_in_stock_from_boundbook`: it runs the same
 reconcile with the dry-run switch hard-wired on, so it can never
 Material-Issue stock (there is no flag to turn writing on). Safe for
 read-only API consumers such as the nightly check. POST-only because it
-pages the whole FastBound book on every call.
+pages FastBound's stock on hand on every call.
 
 **Returns:** Same dict as `sync_in_stock_from_boundbook` with `dry_run=1`: {dry_run: True, fb_disposed_count, would_remove, would_remove_count, consignment_held, consignment_held_count}. A dry run always reports every mismatch.
 
-<sub>`apps/ffl_integrations/ffl_integrations/fastbound/inventory_sync.py:62`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/fastbound/inventory_sync.py:67`</sub>
 
 ## `sync_in_stock_from_boundbook`
 
@@ -35,8 +35,8 @@ Material-Issue in-stock firearms FastBound reports disposed.
 | `dry_run` | int | str | no | `0` | 1 returns the would-remove list (each with its FastBound item id) without touching stock. |
 | `item_ids` | — | no | `None` | On the real run, the ids the operator approved from the dry-run preview — only those are removed, and only if still disposed and in stock. That makes the confirmation authoritative: a firearm that became disposed between the preview and the apply is never removed without being shown. |
 
-**Returns:** Dry run: {dry_run: True, fb_disposed_count, would_remove, would_remove_count, consignment_held, consignment_held_count}; real run: {dry_run: False, fb_disposed_count, removed, removed_count, errors}. Guns held at a consignment dealer are reported under consignment_held and are never removed by either run — "disposed in FastBound, in stock here" is their correct steady state, not a discrepancy (see in_stock_targets).
+**Returns:** Dry run: {dry_run: True, fb_disposed_count, would_remove, would_remove_count, consignment_held, consignment_held_count}; real run: {dry_run: False, fb_disposed_count, removed, removed_count, errors}. fb_disposed_count counts OUR in-stock guns FastBound no longer has on hand, not its whole history. Guns held at a consignment dealer are reported under consignment_held and are never removed by either run — "disposed in FastBound, in stock here" is their correct steady state, not a discrepancy (see in_stock_targets).
 
 **Permissions:** Stock Manager / Sales Manager / System Manager.
 
-<sub>`apps/ffl_integrations/ffl_integrations/fastbound/inventory_sync.py:33`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/fastbound/inventory_sync.py:37`</sub>

@@ -30,7 +30,7 @@ structural fix is listed in `corrected`; a gun that can't be safely auto-moved
 
 **Returns:** Import stats dict (created/synced/corrected/regroup_needed counts; plus `projected` on a dry run) and `duplicate_groups`: [{ledger_serial, no_serial, items: [{fastbound_id, itemNumber, serial, manufacturer, model, caliber}]}] — the guns that get tagged keys, to review first.
 
-<sub>`apps/ffl_integrations/ffl_integrations/fastbound/importer.py:101`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/fastbound/importer.py:103`</sub>
 
 ## `reassign_serial_to_item`
 
@@ -48,11 +48,13 @@ ERPNext ties a serial to one Item, so the stock moves with two ledger legs:
 issue the serial out of the old Item, flip the serial's item_code, then receive
 it into the target. The A&D record's `item` is re-pointed in place. FastBound is
 NOT touched — reassign is a POS-internal re-bucketing; the bound book only changes
-on an explicit serial edit. A per-gun WooCommerce listing, where the gun has one,
-IS delisted: it belonged to the old Item, and leaving it live sells the same rifle
-twice. Whitelisted for the Serial No form's "Reassign Item" action, for resolving
-the sync's `regroup_needed` list, and for the Woo webhook's declared cross-Item
-pick (`ffl_woo_sync.woocommerce.tasks.rebucket_and_apply_serial_task`).
+on an explicit serial edit. The gun's own WooCommerce and GunBroker listings, where
+it has them, ARE taken down: they belonged to the old Item, and leaving one live
+sells the same rifle twice. Refused while GunBroker holds a sale, a bid or an
+unanswered listing request for the gun. Whitelisted for the Serial No form's
+"Reassign Item" action, for resolving the sync's `regroup_needed` list, and for the
+Woo webhook's declared cross-Item pick
+(`ffl_woo_sync.woocommerce.tasks.rebucket_and_apply_serial_task`).
 
 | arg | type | required | default | description |
 |---|---|---|---|---|
@@ -61,7 +63,7 @@ pick (`ffl_woo_sync.woocommerce.tasks.rebucket_and_apply_serial_task`).
 
 **Returns:** {ok, serial, from, to, fastbound_item_id}.
 
-<sub>`apps/ffl_integrations/ffl_integrations/fastbound/importer.py:556`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/fastbound/importer.py:592`</sub>
 
 ## `start_import`
 
@@ -83,4 +85,4 @@ announced with the ``fastbound_import_done`` event.
 
 **Returns:** {queued: True}.
 
-<sub>`apps/ffl_integrations/ffl_integrations/fastbound/importer.py:229`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/fastbound/importer.py:231`</sub>

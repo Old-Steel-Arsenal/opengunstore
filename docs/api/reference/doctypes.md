@@ -467,7 +467,7 @@ app: `ffl_core` · module: FFL Core · submittable · roles: Stock Manager, Stoc
 | field | type | label | reqd | options |
 |---|---|---|---|---|
 | `disposition_date` | Datetime | Disposition Date | ✓ |  |
-| `disposition_type` | Select | Disposition Type | ✓ | Retail Sale, FFL Transfer, Return, Scrap, Gunsmithing, Dealer Transfer, NFA |
+| `disposition_type` | Select | Disposition Type | ✓ | Retail Sale, FFL Transfer, Return, Scrap, Destroyed, Gunsmithing, Dealer Transfer, NFA |
 | `company` | Link | Company | ✓ | Company |
 | `customer` | Link | Customer |  | Customer |
 | `destination_ffl` | Link | Destination FFL |  | ATF FFL Record |
@@ -479,6 +479,7 @@ app: `ffl_core` · module: FFL Core · submittable · roles: Stock Manager, Stoc
 | `ledger_serial` | Data | Ledger Serial |  |  |
 | `sales_invoice` | Link | Sales Invoice |  | Sales Invoice |
 | `sales_order` | Link | Sales Order |  | Sales Order |
+| `purchase_receipt` | Link | Purchase Receipt |  | Purchase Receipt |
 | `form_4473_status` | Select | 4473 Status |  | N/A, Pending, Completed |
 | `nics_status` | Select | NICS Status |  | N/A, Proceed, Delayed, Denied, Cancelled |
 | `manual_override` | Check | Manual Override (4473 bypass) |  |  |
@@ -1275,6 +1276,7 @@ app: `ffl_integrations` · module: FFL Integrations · roles: Sales Manager, Sal
 | `sales_invoice` | Link | Sales Invoice |  | Sales Invoice |
 | `gunbroker_order` | Link | GunBroker Order |  | GunBroker Order |
 | `payment_request` | Link | Payment Request |  | Payment Request |
+| `origin_invoice` | Data | Charged On |  |  |
 | `amount` | Currency | Amount |  |  |
 | `status` | Select | Status |  | IN_PROGRESS, CHARGED, DECLINED, CANCELED, VOIDED, REFUNDED |
 | `card_summary` | Data | Card |  |  |
@@ -1284,6 +1286,7 @@ app: `ffl_integrations` · module: FFL Integrations · roles: Sales Manager, Sal
 | `refunded_amount` | Currency | Refunded |  |  |
 | `reversal_entry_type` | Link | Reversal Entry Type |  | DocType |
 | `reversal_entry` | Dynamic Link | Void Entry |  | reversal_entry_type |
+| `credit_notes` | Small Text | Credit Notes |  |  |
 | `reversal_lock` | Small Text | Unconfirmed Void / Refund |  |  |
 | `processor` | Data | Processor |  |  |
 | `card_reader` | Data | Card Reader |  |  |
@@ -1926,11 +1929,13 @@ app: `ffl_woo_sync` · module: FFL Woo Sync · roles: System Manager
 | `utm_source` | Data | UTM source |  |  |
 | `utm_campaign` | Data | UTM campaign |  |  |
 | `placed_at` | Datetime | Placed |  |  |
+| `items_changed` | Small Text | Changed on WooCommerce |  |  |
 | `lines` | Table | Lines |  | Woo Online Order Line |
 | `serials` | Table | Firearm Serials |  | Woo Online Order Serial |
 | `currency` | Data | Currency |  |  |
 | `order_total` | Currency | Order Total |  | currency |
 | `total_tax` | Currency | Total Tax |  | currency |
+| `tax_by_rate` | Small Text | Tax by Rate |  |  |
 | `shipping_total` | Currency | Shipping Total |  | currency |
 | `discount_total` | Currency | Discount Total |  | currency |
 | `ffl_license` | Data | FFL License Number |  |  |
@@ -1993,9 +1998,11 @@ app: `ffl_woo_sync` · module: FFL Woo Sync · child table
 | `woo_refund_id` | Data | Woo Refund ID | ✓ |  |
 | `refund_amount` | Currency | Refund Amount |  |  |
 | `tax_refunded` | Currency | Tax Refunded |  |  |
+| `tax_by_rate` | Small Text | Tax by Rate |  |  |
 | `shipping_refunded` | Currency | Shipping Refunded |  |  |
 | `breakdown_status` | Select | Breakdown |  | , Fetched, Pending, Not in Woo, Rejected |
 | `returned_lines` | Small Text | Returned Lines |  |  |
+| `manual_refund` | Check | Manual Refund |  |  |
 | `reason` | Data | Reason |  |  |
 | `recorded_on` | Datetime | Recorded On |  |  |
 
@@ -2011,6 +2018,7 @@ app: `ffl_woo_sync` · module: FFL Woo Sync · child table
 | `confirmed_serial` | Data | Confirmed Serial |  |  |
 | `stock_hold_serial` | Data | Stock Hold Serial |  |  |
 | `reservation_error` | Small Text | Reservation Error |  |  |
+| `refunded_gun` | Select | Refunded Gun |  | , Stays in Store, Goes to the Buyer |
 | `fulfillment` | Select | Fulfillment |  | local, to_store, fds, direct, preorder |
 | `woo_serial_seen` | Data | Serial Last Read From WooCommerce |  |  |
 | `woo_serial_unsynced` | Check | Not on WooCommerce Yet |  |  |
@@ -2031,6 +2039,7 @@ app: `ffl_woo_sync` · module: FFL Woo Sync · single · roles: System Manager
 | `reconcile_frequency` | Select | Reconcile frequency |  | Every 2 Hours, Daily, Weekly, Disabled |
 | `request_timeout_seconds` | Int | Request Timeout (s) |  |  |
 | `follow_category_tree` | Check | Follow the catalog category tree |  |  |
+| `excise_tax_rate_ids` | Data | Excise tax rate IDs |  |  |
 | `connect_status` | Small Text | Connect |  |  |
 | `last_push_at` | Datetime | Last push |  |  |
 | `last_push_count` | Int | Items pushed |  |  |

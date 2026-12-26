@@ -18,7 +18,7 @@ The family a customer belongs to, for the Customer form's Family section.
 
 **Returns:** {"primary": {"name", "customer_name"} or None, "relationship": the customer's relationship to that primary or None, "members": [{"name", "customer_name", "relationship"}] — empty for a member, "can_merge": whether the caller may merge customers (drives the form's Merge button)}.
 
-<sub>`apps/ffl_core/ffl_core/customer_profile.py:317`</sub>
+<sub>`apps/ffl_core/ffl_core/customer_profile.py:318`</sub>
 
 ## `get_stored_id_counts`
 
@@ -30,7 +30,7 @@ What turning off Store Customer ID Numbers would erase, for the FFL Settings con
 
 **Returns:** {"dates_of_birth": int, "id_numbers": int, "total": int} across all customers.
 
-<sub>`apps/ffl_core/ffl_core/customer_profile.py:135`</sub>
+<sub>`apps/ffl_core/ffl_core/customer_profile.py:136`</sub>
 
 ## `merge_customer`
 
@@ -41,9 +41,11 @@ What turning off Store Customer ID Numbers would erase, for the FFL Settings con
 Merge a duplicate customer into the one to keep; the duplicate is deleted.
 
 The source's alerts and ID documents are copied onto the target (identical
-rows skipped), a date of birth the target lacks is filled, a Banned source
-makes the target Banned, and the source's own family link is carried when
-the target has none. The source's email, the emails on its Contacts, its
+rows skipped), a date of birth, gender, email, phone, primary contact and
+primary address the target lacks are filled, a Banned source makes the target
+Banned, and the source's own family link is carried when the target has none.
+A tax exemption is only noted on the timeline: a manager decides it from the
+certificate. The source's email, the emails on its Contacts, its
 GunBroker user id and its own aliases are recorded on the target as aliases
 (values the target already has are skipped), so a later Woo / GunBroker order
 carrying one of them lands on the target instead of starting a duplicate.
@@ -52,8 +54,9 @@ invoices, orders, 4473s, payments, contacts, addresses, family members — to
 the target and deletes the source; open sales documents get the target's
 display name. Refused for the Woo web-store aggregate and the walk-in customer,
 when both are FFL dealers with different licence numbers, when only the source
-is a dealer, when either is a register's default customer, or when the merge
-would nest one family inside another.
+is a dealer, when either is a register's default customer, when the merge
+would nest one family inside another, or when both are on a live membership
+of the same plan (:func:`refuse_membership_clash`).
 
 | arg | type | required | default | description |
 |---|---|---|---|---|
@@ -62,4 +65,4 @@ would nest one family inside another.
 
 **Returns:** {"name": target, "customer_name": target's display name, "alerts_copied": int, "ids_copied": int}.
 
-<sub>`apps/ffl_core/ffl_core/customer_profile.py:343`</sub>
+<sub>`apps/ffl_core/ffl_core/customer_profile.py:344`</sub>

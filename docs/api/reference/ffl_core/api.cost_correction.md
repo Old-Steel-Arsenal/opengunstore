@@ -30,7 +30,7 @@ consistent (PS-7).
 
 **Permissions:** Stock Manager / System Manager.
 
-<sub>`apps/ffl_core/ffl_core/api/cost_correction.py:87`</sub>
+<sub>`apps/ffl_core/ffl_core/api/cost_correction.py:89`</sub>
 
 ## `list_item_serials_for_cost`
 
@@ -40,8 +40,8 @@ consistent (PS-7).
 
 In-stock, owned serials of a firearm Item, for the correction dialog.
 
-Read-only. Excludes sold/inactive serials and guns consigned TO us
-(``is_consignment=1``) — mirrored on the picker. Guns of OURS that are out
+Read-only. Excludes sold/inactive serials, guns consigned TO us
+(``is_consignment=1``) and customers' guns held in custody. Guns of OURS that are out
 on consignment at a dealer ARE listed: they stay correctable, and a
 picker that hid them would rebuild the dead end the server guard just
 dropped.
@@ -54,4 +54,4 @@ dropped.
 
 **Permissions:** Stock Manager / System Manager.
 
-<sub>`apps/ffl_core/ffl_core/api/cost_correction.py:337`</sub>
+<sub>`apps/ffl_core/ffl_core/api/cost_correction.py:344`</sub>
