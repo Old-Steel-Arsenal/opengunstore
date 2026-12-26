@@ -15,12 +15,12 @@ No license is involved, so there is no destination FFL. What matters is the ship
 1. Open **Create order** under **Sales** in the sidebar.
 2. Click **Individual**.
 3. Pick the **Customer** and check the **Receipt Email**.
-4. Under **Recipient & Ship-To**, type the recipient's name, phone, street address, city, state and ZIP.
-5. Add each item in **Add Item**.
-6. For loose stock from your shelf, pick the location under the line's name, or leave **Taken from: not said**.
-7. If a line came from a distributor, click **Plan fulfillment** and **Apply plan**.
+4. Add each item in **Add Item**.
+5. For loose stock from your shelf, pick the location under the line's name, or leave **Taken from: not said**.
+6. If a line came from a distributor, click **Plan fulfillment** and **Apply plan**.
+7. Under **Ship to**, type the recipient's name, phone, street address, city, state and ZIP.
 8. Type the carrier charge in **Shipping**.
-9. Check the tax preview and the **Total**.
+9. Check the sales tax and the **Total**.
 10. Take the payment under **Payment**.
 11. Click **Create Order**.
 
@@ -42,21 +42,21 @@ Sales tax follows where the goods are handed over, not where the customer lives.
 - Shipments outside the United States are taxed normally. An exception is a question for your accountant.
 - A register sale can never be made tax-free this way. The register refuses **Out of State Sales** without an out-of-state shipping address and asks you to switch the template back.
 
-The tax preview reads "Out-of-state — no sales tax" for another state, and "Tax exempt — no sales tax" when an exemption is on. An item with its own tax rate is previewed at that rate.
+The totals read **Sales tax (out of state)** for another state, and **Sales tax (tax exempt)** when an exemption is on. An item with its own tax rate is previewed at that rate.
 
 ### Tax on shipping
 
 Shipping follows the goods. When the goods are taxed, so is the shipping, unless your home state does not tax shipping.
 
-- With **Shipping Price Includes Sales Tax** on in [FFL Settings](../admin/ffl-settings.md) (the default), the **Shipping** amount is what the customer pays, tax inside. The preview reads, for example, "Shipping $45.00 (sales tax included)".
-- With it off, tax is added on top, shown as "(+$… tax)". The setting applies to new orders only.
-- In California, shipping charged at cost is not taxed. The **Shipping** box says to put any mark-up or handling on its own taxable line.
+- With **Shipping Price Includes Sales Tax** on in [FFL Settings](../admin/ffl-settings.md) (the default), the **Shipping** amount is what the customer pays, tax inside. The page says "Shipping includes its sales tax."
+- With it off, tax on the shipping is added to the sales tax line. The setting applies to new orders only.
+- In California, shipping charged at cost is not taxed. Put any markup or handling on its own line.
 
 ### Peace-officer excise exemption (California)
 
 California charges an 11% excise tax on firearms, firearm precursor parts and ammunition. It does not apply to an active or retired peace officer, or the law enforcement agency that employs one. Sales tax still does.
 
-In a California store whose [FFL Settings](../admin/ffl-settings.md) name the excise tax account, the page shows **Peace officer / law enforcement agency — excise tax exempt** under the buyer, for both buyer types. Stores in other states do not see it.
+In a California store whose [FFL Settings](../admin/ffl-settings.md) name the excise tax account, the page shows **Peace officer / law enforcement agency: excise tax exempt** under the buyer, for both buyer types. Stores in other states do not see it. On a pre-order the exemption is given at the register, at pickup.
 
 1. Pick the buyer.
 2. Tick the box. The tax line drops the excise and reads "(excise exempt)".
@@ -67,11 +67,11 @@ Until both are in, the bottom bar lists **Exempt buyer** and **CDTFA-230-FET cer
 
 The certificate is kept on that customer's record and does not count for another customer, so changing the buyer asks for a new one. The exemption belongs to this order only. Editing the order keeps it.
 
-This is not the **Tax exempt** box for resale buyers (see [Ship a firearm to another dealer](ship-to-dealer.md#tax-exempt)). An individual service member is not exempt from either tax.
+This is not the **Tax Exempt** box for resale buyers (see [Ship a firearm to another dealer](ship-to-dealer.md#tax-exempt)). An individual service member is not exempt from either tax.
 
 ## What happens next
 
-- The receipt is emailed to **Receipt Email**.
+- The receipt is emailed to **Receipt Email** once the order is paid in full.
 - The order appears on [Pending Orders](pending-orders.md), ready to ship.
 - With ShipStation, the shipment is sent there so you can buy the label.
 
@@ -81,4 +81,4 @@ This is not the **Tax exempt** box for resale buyers (see [Ship a firearm to ano
 |---|---|
 | … can't be shipped to … (state restriction) | The item, or the distributor you chose, will not ship there. Remove the line, or plan it from another distributor |
 | Shipping Tax Setting Changed | A manager changed the shipping-tax setting while the page was open. Reload the page, then create the order |
-| Individual orders must be paid IN FULL before shipping | Collect the balance, or pick **Create only — dispose later** |
+| … is not paid in full. Record the payment before shipping. | Collect the balance with **Record Payment**, then ship |
