@@ -134,6 +134,14 @@ class CounterSale(_Handover):
 		with self.assertRaisesRegex(frappe.ValidationError, f"{serial} is sold on order {order}"):
 			_checkout(ticket)
 
+	def test_an_order_claims_its_gun_as_it_submits(self):
+		"""An order that defers its stock writes nothing else on the gun: without the claim a ticket
+		submitted at the same moment would not collide with it (OneGunTwoRegisters)."""
+		serial = self._gun()
+		before = frappe.db.get_value("Serial No", serial, "modified")
+		self._counter_order(serial)
+		self.assertGreater(frappe.db.get_value("Serial No", serial, "modified"), before)
+
 	def test_the_gun_sells_again_once_its_order_is_cancelled(self):
 		from ffl_core.api import manual_order
 
