@@ -262,7 +262,7 @@ class TroubleAndResource(CounterToStoreFixtures):
 		self._killed(si_name, received_qty=1)
 		self.assertIn(ACC, manual_order.ship_arrival_block(si))
 		self.assertFalse(self._queue_row(si_name)["can_mark_shipped"])
-		with self.assertRaisesRegex(frappe.ValidationError, f"{DISTRIBUTOR} killed {ACC}"):
+		with self.assertRaisesRegex(frappe.ValidationError, f"{DISTRIBUTOR} cancelled {ACC}"):
 			manual_order.mark_shipped_manually(si_name)
 		res = manual_order.resource_line(si_name, si.items[0].name, self._second_house())
 		new = frappe.get_doc("Distributor Order", res["do_name"])

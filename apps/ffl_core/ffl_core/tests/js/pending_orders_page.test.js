@@ -120,3 +120,12 @@ test('an FFL nobody has checked is not called valid', async () => {
 	await p.reload({ [COUNTER]: [{ ...counterOrder, destination_ffl: '1-23' }] });   // a counter order's FFL always has its record
 	assert.match(p.page(), /to 1-23, FFL valid/);
 });
+
+test('a distributor problem is told once, in the same words on a counter and a web card', async () => {
+	const legs = { trouble: [{ kind: 'killed', distributor: 'RSR', detail: 'SKU-1', do_name: 'DO-1' }], distributor_orders: [], local: {} };
+	const stuck = { stage: 'blocked', legs, blocked_reason: 'the same in the server\'s words' };
+	const p = await open({ [COUNTER]: [{ ...counterOrder, ...stuck }] });
+	assert.strictEqual(why(p), 'RSR cancelled SKU-1 (DO-1)');
+	await p.reload({ [WEB]: [{ ...webOrder, ...stuck }] });
+	assert.strictEqual(why(p), 'RSR cancelled SKU-1 (DO-1)');
+});

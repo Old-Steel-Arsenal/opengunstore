@@ -57,7 +57,7 @@ Why a row is in **Needs attention**:
 | Verify the FFL first. | The license on file has lapsed. See [Verify an FFL](../compliance/ffl-verification.md). |
 | Add the receiving FFL on the WooCommerce order | Add the dealer there. It comes back by itself. |
 | A line about a serial, in red | Do what it says. See [Web orders](web-orders.md#the-serial-is-refused). |
-| _Distributor_ cancelled, killed, sent too few of, short-shipped, is holding or did not take the order | See [Fix a distributor leg in trouble](ship-or-hand-over.md#fix-a-distributor-leg-in-trouble). |
+| _Distributor_ cancelled, sent too few of, is holding or did not take the order, in red | See [Fix a distributor leg in trouble](ship-or-hand-over.md#fix-a-distributor-leg-in-trouble). |
 
 A web order that was refunded or changed on WooCommerce says so under **Note**. See [Refunds and changes](web-orders.md#refunds-and-changes-on-woocommerce).
 

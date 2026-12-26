@@ -620,7 +620,7 @@ class PendingDispositionsApp {
 			});
 			// Lines the distributor cancelled, sent short or has held too long: a person must act.
 			const subs = legs ? (legs.substitutable || []) : [];
-			const trouble = legs ? (legs.trouble || []) : [];
+			const trouble = (row.legs && row.legs.trouble) || [];   // a web row has these too
 			const say = {
 				killed: (a) => __('{0} cancelled {1} ({2})', a), short: (a) => __('{0} sent too few of {1} ({2})', a),
 				hold: (a) => __('{0} is holding the order: {1} ({2})', a), error: (a) => __('{0} did not take the order: {1} ({2})', a),
@@ -643,7 +643,7 @@ class PendingDispositionsApp {
 						<div class="why">
 							${troubleLines}${serialErrorLines}
 							${disposeHint ? `<div class="meta">${disposeHint}</div>` : ''}
-							${!disposeHint && row.blocked_reason && !serialErrors.some((e) => e.error === row.blocked_reason) ? `<div class="meta">${esc(row.blocked_reason)}</div>` : ''}
+							${!disposeHint && !trouble.length && row.blocked_reason && !serialErrors.some((e) => e.error === row.blocked_reason) ? `<div class="meta">${esc(row.blocked_reason)}</div>` : ''}
 							${!disposeHint && !row.blocked_reason && pickupBlock ? `<div class="meta">${esc(pickupBlock)}</div>` : ''}
 							${needsGbInvoice ? `<div class="meta">${__('Disposed, but the invoice did not post. Create it, then ship from here so the tracking reaches GunBroker.')}</div>` : ''}
 							${row.sync_error ? `<div class="pd-warn">${__('Not updated from GunBroker ({0}). It may be out of date.', [ffl.count(row.sync_fail_count || 1, 'failed try', 'failed tries')])}</div>` : ''}

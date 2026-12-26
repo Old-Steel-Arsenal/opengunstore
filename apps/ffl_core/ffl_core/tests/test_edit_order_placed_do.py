@@ -271,7 +271,7 @@ class EditWithPlacedOrder(CounterToStoreFixtures):
 		self.assertEqual([d["name"] for d in self._dos(new_si)], [do.name], "nothing was ordered again")
 		frappe.db.set_value("Distributor Order Line", {"parent": do.name, "item_code": light},
 			{"received_qty": 1, "line_status": "Received"}, update_modified=False)
-		self.assertIn(f"killed {ACC}", manual_order.ship_arrival_block(frappe.get_doc("Sales Invoice", new_si)))
+		self.assertIn(f"cancelled {ACC}", manual_order.ship_arrival_block(frappe.get_doc("Sales Invoice", new_si)))
 
 
 class EditWithPlacedDropshipOrder(CounterDropshipFixtures):

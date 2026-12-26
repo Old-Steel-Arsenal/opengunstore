@@ -198,7 +198,7 @@ def ship_arrival_block(si) -> str | None:
 	killed = [r for r in substitutable_rows(si, line_rows) if r["killed"]] if line_rows else []
 	if killed:
 		return _(
-			"{0} killed {1}. Re-source it, fulfill it from local stock or cancel the line first."
+			"{0} cancelled {1}. Re-source it, fulfill it from local stock or cancel the line first."
 		).format(killed[0]["distributor"], ", ".join(r["item_code"] for r in killed))
 	return None
 
@@ -2474,7 +2474,7 @@ def resource_line(sales_invoice: str, row_name: str, distributor: str) -> dict:
 	if distributor == target["distributor"]:
 		frappe.throw(_("{0} is already the distributor of this line. Pick another one.").format(distributor))
 	if target["shipped_before_kill"]:
-		frappe.throw(_("{0} shipped {1} x {2} before it killed the rest. Receive that parcel first, "
+		frappe.throw(_("{0} shipped {1} x {2} before it cancelled the rest. Receive that parcel first, "
 			"then re-source what is missing.").format(
 			target["distributor"], target["shipped_before_kill"], row.item_code))
 	# Only what the old house still owes: units it already delivered (a short
