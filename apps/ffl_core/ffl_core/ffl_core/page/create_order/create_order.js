@@ -1641,30 +1641,36 @@ class CreateOrderApp {
 
 	// ---------------------------------------------------------------- buyer
 
-	_onCustomerChange() {
-		const cust = this.fields.customer.get_value();
-		// Editing + buyer changed: if the email still holds the ORIGINAL buyer's
-		// carried address, drop it so it can't email the wrong person — the
-		// fill-if-empty below then loads the new buyer's own (or leaves it blank).
-		const cur = (this.fields.email.get_value() || '').trim();
-		if (this._editing && cur
-			&& cur.toLowerCase() === (this._editing.ctx.contact_email || '').trim().toLowerCase()) {
-			this.fields.email.set_value('');
-		}
+	async _onCustomerChange() {
+		const cust = this.fields.customer.get_value() || '';
+		this._reflectReadiness();
+		await this._buyerIs(cust);
+		if (!cust) return;
 		// Banned box / alerts first (customer_flags.js): a Banned customer is cleared
 		// and nothing of theirs is filled in.
 		const cf = window.ffl && ffl.customerFlags;
-		const allowed = cust && cf && cf.guardControl ? cf.guardControl(this.fields.customer) : Promise.resolve(true);
-		if (cust) {
-			allowed.then((ok) => ok && frappe.db.get_value('Customer', cust, ['email_id', 'mobile_no', 'customer_name'])).then((r) => {
-				if (!r) return;
-				const m = r.message || {};
-				if (m.email_id && !this.fields.email.get_value()) this.fields.email.set_value(m.email_id);
-				if (m.mobile_no && !this.fields.phone.get_value()) this.fields.phone.set_value(m.mobile_no);
-				if (!this.fields.recipient_name.get_value()) this.fields.recipient_name.set_value(m.customer_name || cust);
-			});
-		}
-		this._reflectReadiness();
+		if (cf && cf.guardControl && !(await cf.guardControl(this.fields.customer))) return;
+		const r = await frappe.db.get_value('Customer', cust, ['email_id', 'mobile_no', 'customer_name']);
+		if (this.fields.customer.get_value() !== cust) return;
+		const m = r.message || {};
+		const name = m.customer_name || cust;
+		Object.assign(this._buyer, { phone: m.mobile_no, name });
+		if (m.email_id && !this.fields.email.get_value()) this.fields.email.set_value(m.email_id);
+		if (m.mobile_no && !this.fields.phone.get_value()) this.fields.phone.set_value(m.mobile_no);
+		if (!this.fields.recipient_name.get_value()) this.fields.recipient_name.set_value(name);
+	}
+
+	// The order's buyer is now this Customer: the receipt email of the one before goes, whoever
+	// typed it, and so do that one's phone and name (an FFL's shipment keeps the dealer's name).
+	async _buyerIs(customer) {
+		const last = this._buyer || {};
+		if (last.customer === customer) return;
+		this._buyer = { customer, name: customer };
+		if (!last.customer) return;
+		const theirs = ['email'];
+		if (this.fields.phone.get_value() === last.phone) theirs.push('phone');
+		if (!this.destinationFfl && this.fields.recipient_name.get_value() === last.name) theirs.push('recipient_name');
+		await Promise.all(theirs.map((f) => this.fields[f].set_value('')));
 	}
 
 	_onBizFflChange() {
@@ -1688,6 +1694,7 @@ class CreateOrderApp {
 				if (r.message?.name && this.fields.biz_ffl.get_value() === ffl) {
 					this._businessCustomer = r.message.name;
 					this.destinationFfl = ffl;
+					this._buyerIs(r.message.name);
 					this._renderFflCard('#biz-ffl-card', ffl);
 					this._applyFflToShipTo(ffl);
 					this._loadBizTaxStatus();
@@ -2821,6 +2828,7 @@ class CreateOrderApp {
 					callback: (r) => {
 						d.hide();
 						if (!r.message?.name) return;
+						if (this._buyer?.customer === cust) this._buyer.customer = r.message.name;
 						if (this.buyerType !== 'business') {
 							this.fields.customer.set_value(r.message.name);
 						}
@@ -3047,6 +3055,7 @@ class CreateOrderApp {
 		this.buyerType = 'individual'; this.disposeNow = false; this._amountEdited = false;
 		this._draftName = null;
 		this._crmDeal = null;
+		this._buyer = null;
 		this._unpicked = [];
 		// Clearing amount to '' matches _lastAutoAmount ('' → 0), so the async change
 		// handler won't mistake the reset for a user edit and re-pin _amountEdited.

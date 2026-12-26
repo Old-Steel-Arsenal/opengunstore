@@ -18,8 +18,13 @@ async function open(opts = {}) {
 	const { app, desk } = page;
 	return Object.assign(page, {
 		async set(field, value) { app.fields[field].set_value(value); await tick(); },
-		// The store's record of a buyer, as the page's lookup answers it.
-		buyer: (record) => desk.take(CUSTOMER).reply(record),
+		// The store's record of the buyer on screen, as the page's lookup answers it (a Link may ask twice).
+		async buyer(record) {
+			const mine = desk.pending.filter((c) => CUSTOMER.test(c.method) && c.args.name === app.fields.customer.get_value());
+			assert.ok(mine.length, 'the buyer is looked up');
+			desk.pending = desk.pending.filter((c) => !mine.includes(c));
+			for (const c of mine) await c.reply(record);
+		},
 		said: () => desk.messages.join('\n'),
 	});
 }
@@ -211,4 +216,104 @@ test('the ship-to and the card on screen are those of the FFL chosen last', asyn
 	assert.strictEqual(p.app.fields.ship_state.get_value(), 'NV');
 	assert.strictEqual(p.app.fields.recipient_name.get_value(), 'B Guns');
 	assert.match(p.app.$body.find('#biz-ffl-card').html(), /B Guns/);
+});
+
+const ALICE = { email_id: 'alice@x.test', mobile_no: '111', customer_name: 'Alice A' };
+const BOB = { email_id: 'bob@x.test', mobile_no: '222', customer_name: 'Bob B' };
+const contact = (p) => ['email', 'phone', 'recipient_name'].map((f) => p.app.fields[f].get_value());
+
+test('another buyer picked: the receipt email, phone and recipient are the new one\'s', async () => {
+	const p = await open();
+	await p.set('customer', 'ALICE');
+	await p.buyer(ALICE);
+	assert.deepStrictEqual(contact(p), ['alice@x.test', '111', 'Alice A']);
+	await p.set('customer', 'BOB');
+	assert.deepStrictEqual(contact(p), ['', '', ''], 'nothing of Alice\'s is sent while Bob\'s record loads');
+	await p.buyer(BOB);
+	assert.deepStrictEqual(contact(p), ['bob@x.test', '222', 'Bob B']);
+});
+
+test('an email typed for one buyer never gets the next one\'s receipt; a recipient typed by hand stays', async () => {
+	const p = await open();
+	await p.set('customer', 'ALICE');
+	await p.buyer(ALICE);
+	await p.set('email', 'alice.work@x.test');
+	await p.set('recipient_name', 'Front Desk');
+	await p.set('customer', 'BOB');
+	await p.buyer({ customer_name: 'Bob B' });
+	assert.deepStrictEqual(contact(p), ['', '', 'Front Desk']);
+	await p.set('customer', '');
+	await p.set('customer', 'ALICE');
+	await p.buyer(ALICE);
+	assert.deepStrictEqual(contact(p), ['alice@x.test', '111', 'Front Desk']);
+});
+
+test('a slow answer for the buyer picked first is ignored, and an email typed before any buyer stays', async () => {
+	const p = await open();
+	await p.set('email', 'typed@x.test');
+	await p.set('customer', 'ALICE');
+	const slow = p.desk.take(CUSTOMER);
+	assert.strictEqual(contact(p)[0], 'typed@x.test');
+	await p.set('customer', 'BOB');
+	await p.buyer(BOB);
+	await slow.reply(ALICE);
+	assert.deepStrictEqual(contact(p), ['bob@x.test', '222', 'Bob B']);
+});
+
+test('the recipient of an order shipped to an FFL stays the dealer', async () => {
+	const p = await open();
+	await p.set('customer', 'ALICE');
+	await p.buyer({ ...ALICE, customer_name: 'A Guns' });
+	p.app._addLine({ ...gun });
+	await p.set('dest_ffl', 'FFL-A');
+	await p.set('recipient_name', 'A Guns');
+	await p.set('customer', 'BOB');
+	await p.buyer(BOB);
+	assert.deepStrictEqual(contact(p), ['bob@x.test', '222', 'A Guns']);
+});
+
+test('a dealer picked after a private buyer does not keep the private buyer\'s email', async () => {
+	const p = await open();
+	await p.set('customer', 'ALICE');
+	await p.buyer(ALICE);
+	p.app.buyerType = 'business';
+	await p.set('biz_ffl', 'FFL-A');
+	await p.desk.take(DEALER).reply({ name: 'Dealer A' });
+	assert.strictEqual(p.app._collectPayload().contact_email, '');
+});
+
+test('a resumed draft and an edited order keep their own contact, and lose it with the buyer', async () => {
+	const saved = { buyer_type: 'individual', customer: 'ALICE', items: [], contact_email: 'alice.other@x.test',
+		recipient_name: 'Alice A' };
+	const p = await open();
+	await p.set('customer', 'BOB');
+	await p.buyer(BOB);
+	p.app._loadDraft('DRAFT-1');
+	await p.desk.take(/get_order_draft$/).reply({ payload: saved });
+	await p.buyer(ALICE);
+	assert.deepStrictEqual(contact(p), ['alice.other@x.test', '111', 'Alice A']);
+	await p.set('customer', 'BOB');
+	await p.buyer(BOB);
+	assert.deepStrictEqual(contact(p), ['bob@x.test', '222', 'Bob B']);
+
+	p.app._enterEditMode('SI-1');
+	await p.desk.take(/get_order_for_edit$/).reply({ payload: saved, edit_ctx: { sales_invoice: 'SI-1', customer: 'ALICE',
+		contact_email: 'alice.other@x.test', paid_total: 0 } });
+	await p.buyer(ALICE);
+	assert.strictEqual(contact(p)[0], 'alice.other@x.test', 'the order\'s own address, not the one on the record');
+	await p.set('customer', 'BOB');
+	await p.buyer(BOB);
+	assert.strictEqual(contact(p)[0], 'bob@x.test');
+});
+
+test('fixing the spelling of the buyer\'s name keeps the email typed for them', async () => {
+	const p = await open();
+	await p.set('customer', 'ALISE');
+	await p.buyer(ALICE);
+	await p.set('email', 'typed@x.test');
+	p.app._renameCustomerDialog();
+	p.desk.dialogs.pop().config.primary_action({ new_name: 'ALICE' });
+	await p.desk.take(/rename_customer$/).reply({ name: 'ALICE', customer_name: 'ALICE' });
+	assert.strictEqual(p.app.fields.customer.get_value(), 'ALICE');
+	assert.strictEqual(contact(p)[0], 'typed@x.test');
 });
