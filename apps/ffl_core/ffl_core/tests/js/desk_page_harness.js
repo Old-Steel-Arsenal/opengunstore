@@ -7,8 +7,9 @@ const PAGES = path.join(__dirname, '../../ffl_core/page');
 const tick = (ms = 5) => new Promise((r) => { setTimeout(r, ms); });
 
 // Enough of jQuery for these pages: one node per selector under its parent. It remembers the text, html, properties
-// and handlers it was given; a node with html (or something appended) has children until it is emptied.
-function node() {
+// and handlers it was given; a node with html (or something appended) has children until it is emptied. Made from
+// markup, it adds that markup to the html of the node it is appended to.
+function node(markup) {
 	const kids = new Map();
 	const handlers = {};
 	const props = {};
@@ -21,7 +22,7 @@ function node() {
 		html(v) { if (v === undefined) return html; kids.clear(); html = String(v); return n; },
 		empty: () => n.html(''),
 		append(v) { html += v ? String(v) : ''; return n; },
-		appendTo(parent) { if (parent && parent.append) parent.append('+'); return n; },
+		appendTo(parent) { if (parent && parent.append) parent.append(markup || '+'); return n; },
 		text(v) { if (v === undefined) return text; text = String(v); return n; },
 		prop(k, v) { if (v === undefined) return props[k]; props[k] = v; return n; },
 		on(events, sel, fn) {
@@ -40,7 +41,7 @@ function node() {
 	};
 	n[0] = n;
 	['addClass', 'removeClass', 'toggleClass', 'css', 'attr', 'data', 'val', 'show', 'hide', 'toggle', 'after', 'prepend',
-		'remove', 'parent', 'each'].forEach((f) => { n[f] = () => n; });
+		'remove', 'parent', 'each', 'filter', 'first'].forEach((f) => { n[f] = () => n; });
 	return n;
 }
 
@@ -123,7 +124,7 @@ function openDesk({ auto = {}, ffl = {} } = {}) {
 		show_alert: say('alert'), msgprint: say('msgprint'), confirm: say('confirm'),
 	};
 	Object.assign(globalThis, {
-		frappe, window: globalThis, $: (what) => (typeof what === 'string' ? node() : what),
+		frappe, window: globalThis, $: (what) => (typeof what === 'string' ? node(what) : what),
 		__: (s, args) => (args ? s.replace(/\{(\d+)\}/g, (m, i) => args[+i]) : s),
 		flt: (v, p) => { const n = parseFloat(v) || 0; return p == null ? n : Number(n.toFixed(p)); },
 		cint: (v) => parseInt(v, 10) || 0,

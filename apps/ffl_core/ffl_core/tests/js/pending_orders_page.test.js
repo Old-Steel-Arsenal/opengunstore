@@ -1,0 +1,66 @@
+'use strict';
+// The Pending Order page as the clerk sees it: its real class, with the four order lists answered by the test.
+const test = require('node:test');
+const assert = require('node:assert');
+const { openPage, tick } = require('./desk_page_harness.js');
+
+const COUNTER = 'ffl_core.api.manual_order.list_pending_dispositions';
+const WEB = 'ffl_woo_sync.woocommerce.fulfillment.list_pending_web_orders';
+const GUNBROKER = 'ffl_integrations.gunbroker.fulfillment.list_pending_gb_orders';
+const PREORDERS = 'ffl_core.preorder.list_preorders';
+const LISTS = [COUNTER, WEB, GUNBROKER, PREORDERS];
+const counterOrder = { source: 'sales_invoice', sales_invoice: 'SI-1', customer: 'ANN', customer_name: 'Ann', stage: 'ready_ship',
+	paid: true, posting_date: '2026-01-02' };
+
+// answers: {method: rows, or 'fail'}; a list left out answers with no rows.
+async function open(answers = {}, versions) {
+	const p = await openPage('pending_dispositions', 'PendingDispositionsApp', {
+		auto: { 'ffl_core.customer_flags.banned_order_rows': () => ({}) } });
+	Object.assign(globalThis.frappe.ui, { badge: { html: ({ label }) => `[${label}]` } });
+	p.answer = async (now) => {
+		for (const method of LISTS) {
+			const call = p.desk.take(new RegExp(`${method.replaceAll('.', '\\.')}$`));
+			if (call && now[method] === 'fail') await call.fail(true);
+			else if (call) await call.reply(now[method] || []);
+		}
+		await tick();
+	};
+	p.reload = async (now) => { p.app._load(); await p.answer(now); };
+	p.page = () => p.app.$body.find('#list').html();
+	await p.answer({});
+	if (versions) globalThis.frappe.boot.versions = versions;
+	if (Object.keys(answers).length || versions) await p.reload(answers);
+	return p;
+}
+
+test('a list that could not be loaded is named, never shown as no orders', async () => {
+	const p = await open({ [COUNTER]: [counterOrder], [WEB]: 'fail' });
+	assert.match(p.page(), /Could not load: web orders\./);
+	assert.match(p.page(), /Ann/, 'the lists that answered are there');
+
+	await p.reload({ [WEB]: 'fail', [GUNBROKER]: 'fail' });
+	assert.match(p.page(), /Could not load: web orders, GunBroker orders\./);
+	assert.doesNotMatch(p.page(), /No open orders/);
+
+	await p.reload(Object.fromEntries(LISTS.map((m) => [m, 'fail'])));
+	assert.match(p.page(), /Could not load: counter orders, web orders, GunBroker orders, pre-orders\./);
+	assert.doesNotMatch(p.page(), /No open orders/);
+
+	await p.reload({ [COUNTER]: [counterOrder], [WEB]: 'fail' });
+	p.app.filter = 'woo';
+	p.app._render(p.app.rows);
+	assert.doesNotMatch(p.page(), /No orders match/);
+	p.app.filter = 'all';
+
+	await p.reload({});
+	assert.doesNotMatch(p.page(), /Could not load/);
+	assert.match(p.page(), /No open orders/);
+});
+
+test('a store without the GunBroker or web app has no such list, not a failed one', async () => {
+	const p = await open({}, { frappe: '16', ffl_core: '1' });
+	p.app._load();
+	assert.strictEqual(p.desk.count(/list_pending_web_orders|list_pending_gb_orders/), 0);
+	await p.answer({});
+	assert.match(p.page(), /No open orders/);
+});

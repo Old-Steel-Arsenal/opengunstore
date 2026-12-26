@@ -235,6 +235,8 @@ class PendingDispositionsApp {
 					.ffl-pending-orders { max-width: 960px; margin: 0 auto; padding: 8px 0 60px; }
 					.ffl-pending-orders .pd-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 					.ffl-pending-orders #pd-search { width: 260px; }
+					.ffl-pending-orders .pd-failed { margin-top: 16px; }
+					.ffl-pending-orders .pd-failed .btn { margin-left: 8px; }
 					.ffl-pending-orders .pd-section { margin: 24px 0 8px; font-size: 14px; font-weight: 600; }
 					.ffl-pending-orders .pd-section span { margin-left: 4px; font-weight: 400; color: var(--text-muted); }
 					.ffl-pending.ffl-pending-orders .card {
@@ -287,6 +289,7 @@ class PendingDispositionsApp {
 			</div>
 		`).appendTo(this.page.body);
 		this.rows = [];
+		this.failed = [];
 		this.filter = 'all';
 		this.query = '';
 		const names = { all: __('All'), counter: __('Counter'), woo: __('Web'), gunbroker: __('GunBroker') };
@@ -366,23 +369,22 @@ class PendingDispositionsApp {
 	}
 
 	_load() {
-		// Three sources: counter orders (Sales Invoice), web orders (Woo Online
-		// Order) and GunBroker orders. Each channel source is soft-guarded so the
-		// page still works when its app isn't installed — a store that has never
-		// enabled GunBroker must not lose its counter queue to a 404.
-		const si = frappe.call({ method: 'ffl_core.api.manual_order.list_pending_dispositions' })
-			.then((r) => (r && r.message) || []).catch(() => []);
-		const web = frappe.call({ method: 'ffl_woo_sync.woocommerce.fulfillment.list_pending_web_orders' })
-			.then((r) => (r && r.message) || []).catch(() => []);
-		const gb = frappe.call({ method: 'ffl_integrations.gunbroker.fulfillment.list_pending_gb_orders' })
-			.then((r) => (r && r.message) || []).catch(() => []);
-		const pre = frappe.call({ method: 'ffl_core.preorder.list_preorders' })
-			.then((r) => (r && r.message) || []).catch(() => []);
-		Promise.all([si, web, gb, pre]).then(([siRows, webRows, gbRows, preRows]) => {
+		// A channel whose app this store has not installed has no list to ask for.
+		const apps = frappe.boot.versions;
+		const lists = [
+			[__('counter orders'), 'ffl_core.api.manual_order.list_pending_dispositions'],
+			[__('web orders'), 'ffl_woo_sync.woocommerce.fulfillment.list_pending_web_orders'],
+			[__('GunBroker orders'), 'ffl_integrations.gunbroker.fulfillment.list_pending_gb_orders'],
+			[__('pre-orders'), 'ffl_core.preorder.list_preorders'],
+		].filter(([, method]) => !apps || apps[method.split('.')[0]]);
+		// null: that list failed. The others still show, and the page names it.
+		Promise.all(lists.map(([, method]) => frappe.call({ method })
+			.then((r) => (r && r.message) || []).catch(() => null))).then((answers) => {
+			this.failed = lists.filter((l, i) => !answers[i]).map(([name]) => name);
 			// SI rows carry a date, channel rows a datetime — compare on the date
 			// part so same-day rows from the three sources order consistently.
 			const day = (r) => String(r.posting_date || '').slice(0, 10);
-			const rows = siRows.concat(webRows, gbRows, preRows)
+			const rows = answers.flatMap((a) => a || [])
 				.sort((a, b) => day(a).localeCompare(day(b)));
 			this.rows = rows;
 			this._render(rows);
@@ -414,13 +416,17 @@ class PendingDispositionsApp {
 
 	_render(rows) {
 		const $list = this.$body.find('#list').empty();
-		if (!rows.length) {
-			$list.html(`<div class="empty">${__('No open orders.')}</div>`);
-			return;
+		if (this.failed.length) {
+			$(`<div class="pd-failed pd-warn" role="alert">${__('Could not load: {0}.', [this.failed.join(', ')])}
+				<button class="btn btn-xs btn-default">${__('Refresh')}</button></div>`)
+				.appendTo($list).find('button').on('click', () => this._load());
 		}
 		const sections = pdSections(rows, this.filter, this.query);
 		if (!sections.length) {
-			$list.append(`<div class="empty">${__('No orders match.')}</div>`);
+			// With a list missing, "none" is not known.
+			if (!this.failed.length) {
+				$list.append(`<div class="empty">${rows.length ? __('No orders match.') : __('No open orders.')}</div>`);
+			}
 			return;
 		}
 		const titles = {
@@ -1958,6 +1964,6 @@ class PendingDispositionsApp {
 // Node unit tests import the pure kernel (no DOM / Frappe). Harmless in the
 // browser, where `module` is undefined.
 if (typeof module !== 'undefined' && module.exports) {
-	module.exports = { PD_STAGE_ORDER, PD_PRIMARY, pdPreorderGunAction, pdExtPrimary, pdMatchesFilter, pdMatchesQuery, pdSections, pdDraftLegs, pdCanPlace,
+	module.exports = { PendingDispositionsApp, PD_STAGE_ORDER, PD_PRIMARY, pdPreorderGunAction, pdExtPrimary, pdMatchesFilter, pdMatchesQuery, pdSections, pdDraftLegs, pdCanPlace,
 		pdLocationFields, pdCollectLocations, pdEscape, pdAgreementKind, pdAgreementNames };
 }
