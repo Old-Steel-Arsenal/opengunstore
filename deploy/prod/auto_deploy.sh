@@ -59,8 +59,18 @@ wait_for_replay() {
 # stamps current and take the cached pass (~3 s), so the site is down for a start, not a build.
 # `run` gives the container no service alias: nothing routes requests to it.
 echo "==> preparing the extension layer with the new image (old release still serving)"
+# From the configurator to the end of that replay apps.txt names no extension, and the old release would
+# run without them from its next cache clear: a deploy that stops in between puts the file back.
+APPS_TXT=/home/frappe/frappe-bench/sites/apps.txt
+APPS_TXT_WAS=/home/frappe/frappe-bench/sites/.apps.txt.before-deploy
+if "$UP" exec -T backend true >/dev/null 2>&1; then
+	"$UP" exec -T backend cp "$APPS_TXT" "$APPS_TXT_WAS"
+	trap '"$UP" exec -T backend mv -f "$APPS_TXT_WAS" "$APPS_TXT" >/dev/null 2>&1 || true' EXIT
+fi
 "$UP" up -d --no-deps configurator
 "$UP" run --rm --no-deps -T backend true
+trap - EXIT
+"$UP" exec -T backend rm -f "$APPS_TXT_WAS" >/dev/null 2>&1 || true
 
 # The backend is swapped, not stopped: a second backend container of the new image starts next
 # to the old one, and only once it answers is the old one stopped. The frontend resolves

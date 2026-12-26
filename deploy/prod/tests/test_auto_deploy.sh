@@ -28,7 +28,9 @@ case "$*" in
 	"ps -q backend") cut -d' ' -f1 "$F/backends" ;;
 	"ps --services --status running") printf '%s\n' db backend frontend websocket queue-short queue-long scheduler ;;
 	"up -d --no-deps configurator") printf '%s\n' frappe erpnext crm ffl_core ffl_integrations ffl_woo_sync > "$sites/apps.txt" ;;
-	"run --rm --no-deps -T backend true") echo ext_hello >> "$sites/apps.txt" ;;
+	"run --rm --no-deps -T backend true")
+		[ -z "${FAKE_HUP-}" ] || { kill -HUP $PPID; exit 0; }              # the SSH session drops
+		echo ext_hello >> "$sites/apps.txt" ;;
 	*"--scale backend=2 backend") echo x >> "$F/n"; echo "c$(wc -l < "$F/n" | tr -d ' ') reg/pos:$tag" >> "$F/backends" ;;
 	"up -d --no-deps backend") echo "c00 reg/pos:$tag" > "$F/backends" ;;
 	"exec -T backend test -f "*) ;;
@@ -112,6 +114,20 @@ echo "v2, half" > "$T/schema"; /bin/sleep 1; deploy v2
 echo "== no backend is running (its container keeps failing): the new image takes the dump"
 store; : > "$T/backends"; deploy v2
 [ "$rc" = 0 ] && [ "$(dumps)" = "schema v1|" ] && [ -n "$(line_of '^run --rm --no-deps -T backend bench .* backup ')" ] && ok "dumped by a one-off container, deployed" || bad "rc=$rc dumps: $(dumps) $(tail -n 3 "$T/out")"
+
+echo "== the deploy stops before the new image has replayed the extensions: the old release keeps its apps.txt"
+apps_txt() { tr '\n' ' ' < "$T/bench/sites/apps.txt"; }
+leftover() { find "$T/bench/sites" -name '*before-deploy*'; }
+all="frappe erpnext crm ffl_core ffl_integrations ffl_woo_sync ext_hello "
+store; FAKE_FAILS='run --rm --no-deps -T backend true' deploy v2
+[ "$rc" = 1 ] && [ "$(apps_txt)" = "$all" ] && ok "the replay refuses an extension: apps.txt still names it" || bad "rc=$rc apps.txt: $(apps_txt)"
+[ -z "$(leftover)" ] && [ "$(cat "$T/backends")" = "c0 reg/pos:v1" ] && ok "no copy left behind, old backend serving" || bad "left: $(leftover) $(cat "$T/backends")"
+store; FAKE_HUP=1 deploy v2
+[ "$rc" != 0 ] && [ "$(apps_txt)" = "$all" ] && ok "the SSH session drops: the same" || bad "rc=$rc apps.txt: $(apps_txt)"
+store; FAKE_FAILS='exec -T backend cp *' deploy v2
+[ "$rc" != 0 ] && [ "$(apps_txt)" = "$all" ] && [ -z "$(line_of configurator)" ] && ok "no copy can be made (full disk): stopped before apps.txt is rewritten" || bad "rc=$rc apps.txt: $(apps_txt)"
+store; deploy v2
+[ "$rc" = 0 ] && [ "$(apps_txt)" = "$all" ] && [ -z "$(leftover)" ] && ok "a deploy that goes through leaves the new image's apps.txt and no copy" || bad "rc=$rc apps.txt: $(apps_txt) left: $(leftover)"
 
 echo; echo "auto-deploy: $pass passed, $fail failed"
 [ "$fail" = 0 ]
