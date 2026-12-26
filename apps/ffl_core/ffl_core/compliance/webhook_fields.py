@@ -8,13 +8,14 @@ webhook still holds the pre-completion values; its next full-doc save (e.g. addi
 Zelle split) writes those stale values back and silently reverts the order to
 Pending, blocking Complete Order at "Awaiting 4473".
 
-We treat them, with the link and the start of the form, as ONE group. When the DB or
-the incoming copy shows the group completed (``form_4473_status == "Completed"``), a
-Draft POS Invoice save may not alter any of them — they are restored from the DB before
-the row is written. So a copy loaded before a manager re-opened the 4473 cannot put the
-voided form back either. The webhook itself writes via ``db.set_value`` (which never runs
-doc-event hooks) so it is unaffected, and a legitimate server-side reset (re-opening a
-4473) opts out by setting ``doc.flags.ignore_webhook_4473_guard = True`` before it saves.
+We treat them, with the link and the start of the form, as ONE group. Once the DB shows
+the group completed (``form_4473_status == "Completed"``), a Draft POS Invoice save may
+not alter any of them — they are restored from the DB before the row is written. The
+same goes for a copy that says completed after a manager voided the form: loaded before
+the re-opening, it would put the voided form back. The webhook itself writes via
+``db.set_value`` (which never runs doc-event hooks) so it is unaffected, and a legitimate
+server-side reset (re-opening a 4473) opts out by setting
+``doc.flags.ignore_webhook_4473_guard = True`` before it saves.
 
 Hooked on ``before_save`` of POS Invoice.
 """
@@ -51,8 +52,8 @@ def form_4473_id(pdf_url: str | None) -> str | None:
 
 def protect_webhook_4473_fields(doc, method: str | None = None) -> None:
 	"""Restore the webhook-owned 4473 group from the DB on a Draft POS Invoice
-	save that would regress it. Surgical: only fires when the group is Completed in
-	the DB or on the incoming copy, and only rewrites fields whose value differs."""
+	save that would regress it. Surgical: only fires when the group is Completed in the
+	DB, or on a copy older than a redo, and only rewrites fields whose value differs."""
 	if getattr(doc, "doctype", "") != "POS Invoice":
 		return
 	# Only Draft saves race the webhook. A submitted invoice's group is frozen and
@@ -72,8 +73,12 @@ def protect_webhook_4473_fields(doc, method: str | None = None) -> None:
 	db = frappe.db.get_value("POS Invoice", doc.name, fields, as_dict=True)
 	if not db:
 		return
-	# A Pending/empty draft whose copy says the same saves normally (the common case).
-	if "Completed" not in (db.get("form_4473_status"), getattr(doc, "form_4473_status", None)):
+	# A Pending/empty draft saves normally (the common case), unless its copy still says Completed after a
+	# manager voided that form.
+	if db.get("form_4473_status") != "Completed" and not (
+			getattr(doc, "form_4473_status", None) == "Completed"
+			# One form can cover several orders: the log lists them in one field.
+			and frappe.db.exists("Form 4473 Log", {"pos_invoice": ("like", f"%{doc.name}%"), "nics_status": "Cancelled"})):
 		return
 
 	# Force the group back to the DB truth. A fresh (post-webhook) client carries the
