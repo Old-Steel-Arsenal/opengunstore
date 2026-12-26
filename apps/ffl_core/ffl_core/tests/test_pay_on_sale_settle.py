@@ -942,7 +942,7 @@ class ReceiveStamp(FrappeTestCase):
         from ffl_core.setup import consignment
         consignment.ensure()
         serial = "POS-RCV-CONS-1"
-        self._make_pr("POS-TESTVENDOR-FFL", serial, rate=450.00,
+        self._make_pr("POS-TESTVENDOR-FFL", serial, rate=0,
             ffl_acquisition_type="Consignment", ffl_acquisition_source="Individual",
             ffl_seller_customer="_Test POS Consignor",
             ffl_seller_id_type="Driver License", ffl_seller_id_number="DL-POS-C1")
