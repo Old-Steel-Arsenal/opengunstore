@@ -886,7 +886,7 @@ class SellerPayment(ReceiveGoodsFixtures):
 			with self.subTest(what):
 				serial = f"EXEMPT-{n}-{self._testMethodName}"[:40]
 				res = create_receive(self._indiv_payload(f"{self._testMethodName}-{n}", seller_customer=cust,
-					seller_payment_method=None, items=[self._gun(serial, rate=275)], **extra))
+					seller_payment_method=None, items=[self._gun(serial, rate=0 if what == "Consignment" else 275)], **extra))
 				self.assertIsNone(res["seller_payment"])
 				self.assertFalse(frappe.db.exists("Cash Drawer Entry", {"purchase_receipt": res["name"]}))
 				self.assertTrue(frappe.db.exists("FFL Acquisition", {"purchase_receipt": res["name"], "docstatus": 1}))
@@ -1345,6 +1345,15 @@ class ZeroCostGuard(ReceiveGoodsFixtures):
 		self.assertEqual((flt(sn.purchase_rate), sn.is_consignment, sn.zero_cost_confirmed), (0, 1, 0))
 		self.assertEqual(flt(frappe.db.get_value("FFL Acquisition", {"serial": "RG-CONS-OWNED", "docstatus": 1}, "cost")), 0)
 		self.assertEqual(flt(frappe.db.get_value("Item", "RG-CONS-MODEL", "last_purchase_rate")), 400)
+
+	def test_a_cost_on_a_consignment_is_refused(self):
+		from ffl_core.setup import consignment
+		consignment.ensure()
+		with self.assertRaisesRegex(frappe.ValidationError, "consignment.*Purchase"):
+			create_receive(self._indiv_payload(
+				self._testMethodName, seller_customer=self._ensure_customer("_Test ZC Consignor"),
+				acquisition_type="Consignment", items=[self._gun("RG-CONS-COSTED", rate=275)]))
+		self.assertFalse(frappe.db.exists("Serial No", "RG-CONS-COSTED"))
 
 	def test_consignment_is_matched_case_and_whitespace_insensitively(self):
 		"""acquisition_type is free-text Data mirroring FastBound's runtime

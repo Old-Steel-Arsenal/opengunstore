@@ -1088,6 +1088,9 @@ def _resolve_line_cost(line: dict, idx: int, item_code: str, *, serials_hint,
 	if rate < 0:
 		frappe.throw(_("Row #{0}: cost for {1} cannot be negative.").format(idx, label))
 	if rate > 0:
+		if is_consignment_receipt:
+			frappe.throw(_("Row #{0}: {1} is on consignment, so its cost must be $0. "
+				"If the store bought it, set Acquisition Type to Purchase.").format(idx, label))
 		# A price and a "it was free" tick contradict each other; trust neither.
 		if confirmed:
 			frappe.throw(_(

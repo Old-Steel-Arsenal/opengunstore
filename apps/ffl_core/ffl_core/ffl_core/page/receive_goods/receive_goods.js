@@ -72,6 +72,7 @@ function rgLineCostGap(line, ctx) {
 	const reason = (line.zero_cost_reason || '').trim();
 	const note = (line.zero_cost_note || '').trim();
 	if (rate < 0) return 'negative';
+	if (rate > 0 && rgIsConsignmentAcquisitionType(ctx && ctx.acquisition_type)) return 'cost_on_consignment';
 	// A price and an "it was free" tick contradict each other; trust neither.
 	if (rate > 0) return confirmed ? 'cost_with_free_tick' : '';
 	// rate == 0 — the fork this whole guard exists for. The store never bought a
@@ -1293,6 +1294,7 @@ class ReceiveGoodsApp {
 	_costGapMessage(code) {
 		return {
 			negative: __('Cost cannot be negative.'),
+			cost_on_consignment: __('A gun on consignment costs the store $0. If the store bought it, set Acquisition Type to Purchase.'),
 			cost_with_free_tick: __('This line has a cost. Clear it, or untick <b>Cost really was $0</b>.'),
 			unconfirmed_zero: __('Enter what the store paid. If it paid nothing, tick <b>Cost really was $0</b> and pick a reason.'),
 			no_reason: __('Pick a reason for the $0 cost.'),

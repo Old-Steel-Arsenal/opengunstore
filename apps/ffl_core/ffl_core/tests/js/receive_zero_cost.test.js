@@ -70,6 +70,10 @@ test('consignment intake: $0 needs no confirmation (m-3 must keep working)', () 
 		rgLineCostGap({ rate: 0 }, { is_transfer: false, acquisition_type: '  consignment ' }), '');
 });
 
+test('a cost on a consignment is refused: the store did not buy it', () => {
+	assert.strictEqual(rgLineCostGap({ rate: 275 }, CONSIGN), 'cost_on_consignment');
+});
+
 test('a consignment card opens at $0, a purchase at what the store last paid', () => {
 	assert.strictEqual(rgOpeningCost({ last_rate: 400 }, null, 'Consignment'), 0);
 	assert.strictEqual(rgOpeningCost({ last_rate: 400 }, null, 'Purchase'), 400);
