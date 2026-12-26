@@ -326,6 +326,7 @@ check('a GunBroker card offers Ship once it has been disposed', () => {
 		pending_serials: [], disposed_serials: ['SN-G'] });
 	const { cards } = render({ gb: [shipping] });
 	assert(/btn-ship/.test(cards[0]), 'Ship missing — the store buys this label');
+	assert(/class="pill disposed"[^>]*>SN-G</.test(cards[0]), 'the disposed gun has no serial on its pill');
 });
 
 check('an all-antique GunBroker card badges no FFL and ships to the buyer', () => {

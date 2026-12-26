@@ -672,7 +672,7 @@ class PendingDispositionsApp {
 				? pendingSerials.map((s) =>
 					`<span class="pill">${frappe.utils.escape_html(s.serial)}</span>`).join('')
 				: (row.disposed_serials || []).map((s) =>
-					`<span class="pill disposed" title="${__('On the bound book')}">${frappe.utils.escape_html(s.serial)}</span>`).join('');
+					`<span class="pill disposed" title="${__('On the bound book')}">${frappe.utils.escape_html((s && s.serial) || s)}</span>`).join('');
 			const conflictBadge = serialErrors.length
 				? `<span class="badge warn">${__('Serial conflict')}</span>` : '';
 			// Says WHY this row has no Dispose button, so nobody goes looking for
