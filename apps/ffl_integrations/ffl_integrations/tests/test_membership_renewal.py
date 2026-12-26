@@ -512,6 +512,16 @@ class MembershipRenewal(_CardOnFileBase):
 		self.assertEqual(client.charge_stored_credential.call_count, 1)
 		self.assertEqual(getdate(self._doc(m).current_period_end), date(2027, 1, 14))
 
+	def test_a_sign_up_paid_again_after_a_bounced_check_keeps_the_saved_card(self, cc):
+		m, card = self._member()
+		si = self._doc(m).invoices[0].sales_invoice
+		with _on("2026-11-20"):
+			frappe.get_doc("Payment Entry", {"docstatus": 1, "party": self._doc(m).customer}).cancel()
+		self.assertEqual(self._doc(m).status, ms.PENDING)
+		_pay(si)
+		doc = self._doc(m)
+		self.assertEqual((doc.status, doc.auto_renew, doc.saved_card), (ms.ACTIVE, 1, card))
+
 	# ---------------------------------------------------------------- no card / not started
 
 	def test_no_chargeable_card_makes_no_invoice(self, cc):
