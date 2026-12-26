@@ -50,7 +50,7 @@ Any failure while staging puts the volume and the manifest back as they were. On
 
 The same upload path, for an id already on the bench that came from an upload, a Git fetch or the update source:
 
-1. The version must be strictly higher (PEP 440). The same or an older version is refused; going back is an operator's restore.
+1. The version must be strictly higher (PEP 440). The same or an older version is refused; going back is an operator's restore. The package must carry the `publisher_id` of the installed one; a package of another publisher is refused, and an installed extension without a `publisher_id` takes any.
 2. The review card shows the permissions added and removed, and every release note between the two versions.
 3. Stage: a database backup (`sites/.ext-backups/<site>/<id>/`), the old tree kept in `apps-ext/.previous/<id>`, the new tree swapped in.
 4. The agent loads the new code as for an install, then `bench migrate` runs your patches, fixtures and DocType changes. The POS keeps serving, so until the migrate ends your new code runs on the old schema. The switch and your data are kept.

@@ -78,6 +78,13 @@ FIRST_PARTY_HOOKS = {
 	"map_mode_for_item", "distributor_listing_push_failed", "woo_order_cancelled",
 }
 PORTAL_HOOKS = ("website_route_rules", "portal_menu_items", "website_redirects")
+# What some hooks hand an extension. Shown to the manager as permissions of the package, taken from the
+# hooks it registers and not from its manifest: nothing to declare, and nothing to leave out.
+HOOK_ACCESS = {
+	"customer_mail": ("gunshop_crm_mail_screen", "gunshop_crm_mail_route", "gunshop_crm_reply_draft",
+		"gunshop_crm_reply_polish", "gunshop_crm_memory_update"),
+	"card_payments": ("gunshop_card_processors",),
+}
 CORE_APPS = ("frappe", "erpnext", "ffl_core", "ffl_integrations", "ffl_woo_sync")
 COMPLIANCE_DOCTYPES = {"FFL Acquisition", "FFL Disposition"}
 FORBIDDEN_NAMES = {".git", ".env", "node_modules", "setup.py", "__pycache__"}
@@ -86,7 +93,14 @@ FORBIDDEN_FILES = re.compile(r"\.(?:pem|key|sql|sql\.gz|so(?:\.\d+)*|pyc|env)$")
 WHEEL_FORBIDDEN_FILES = re.compile(r"\.(?:key|sql|sql\.gz|env|so(?:\.\d+)*|pyd|dylib|dll|exe|pyc)$")
 WHEEL_TAGS = ("py3-none-any", "py2.py3-none-any")                   # pure Python: the only wheels wheels/ may hold
 FORBIDDEN_MODULES = {"subprocess", "pickle"}
-FORBIDDEN_CALLS = {"eval", "exec", "os.system", "os.popen", "frappe.utils.execute_in_shell", "pickle.loads"}
+FORBIDDEN_CALLS = {"eval", "exec", "os.system", "os.popen", "os.startfile", "os.posix_spawn", "os.posix_spawnp",
+	*(f"os.{kind}{form}" for kind in ("exec", "spawn") for form in ("l", "le", "lp", "lpe", "v", "ve", "vp", "vpe")),
+	"pty.spawn", "asyncio.create_subprocess_exec", "asyncio.create_subprocess_shell",
+	"frappe.utils.execute_in_shell", "frappe.commands.popen", "pickle.loads"}
+IMPORT_CALLS = ("__import__", "importlib.import_module", "importlib.__import__", "frappe.get_module")
+# Frappe's registers of callable endpoints: @frappe.whitelist() is the only way in
+ENDPOINT_REGISTERS = {"frappe.whitelisted", "frappe.guest_methods", "frappe.allowed_http_methods_for_whitelisted_func"}
+PERMISSION_ERRORS = {"PermissionError", "frappe.PermissionError", "frappe.exceptions.PermissionError"}
 FORBIDDEN_STRINGS = ("site_config.json", "common_site_config", "pip install")
 LOCAL_HOSTS = ("localhost", "127.", "0.0.0.0", "example.", "test.", "schema.org", "www.w3.org")
 MAX_ZIP_BYTES = 50 * 1024 * 1024
@@ -195,7 +209,7 @@ def _hooks_assignments(tree: ast.Module) -> dict[str, ast.AST]:
 			for t in node.targets:
 				if isinstance(t, ast.Name):
 					out[t.id] = node.value
-		elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+		elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:
 			out[node.target.id] = node.value
 	return out
 
@@ -214,6 +228,59 @@ def _dotted(node: ast.AST) -> str:
 		base = _dotted(node.value)
 		return f"{base}.{node.attr}" if base else node.attr
 	return ""
+
+
+def _module_name(pkg: Path, path: Path) -> str:
+	return ".".join((pkg.name, *path.relative_to(pkg).with_suffix("").parts)).removesuffix(".__init__")
+
+
+def _imports(tree: ast.Module, module: str, is_package: bool) -> dict[str, str]:
+	"""{name in this module: the dotted name it stands for}: what is imported, wherever in the module the
+	import is, and a plain second name for it (``o = os``)."""
+	names: dict[str, str] = {}
+	for node in ast.walk(tree):
+		if isinstance(node, ast.Import):
+			for a in node.names:
+				names[a.asname or a.name.split(".")[0]] = a.name if a.asname else a.name.split(".")[0]
+		elif isinstance(node, ast.ImportFrom):
+			base = node.module or ""
+			if node.level:
+				package = module.split(".") if is_package else module.split(".")[:-1]
+				base = ".".join([*package[: len(package) - node.level + 1], *filter(None, [node.module])])
+			for a in node.names:
+				if a.name == "*":
+					names.update({f.rpartition(".")[2]: f for f in FORBIDDEN_CALLS if f.rpartition(".")[0] == base})
+				else:
+					names[a.asname or a.name] = f"{base}.{a.name}"
+	for node in ast.walk(tree):
+		if isinstance(node, ast.Assign) and (origin := _origin(node.value, names)):
+			for t in node.targets:
+				if isinstance(t, ast.Name) and t.id not in names and t.id != origin.split(".")[0]:
+					names[t.id] = origin
+	return names
+
+
+def _origin(node: ast.AST, names: dict[str, str]) -> str:
+	"""The dotted name an expression stands for, through the module's imports: ``run`` after
+	``from os import system as run`` is ``os.system``. "" when it cannot be told."""
+	out = ""
+	if isinstance(node, ast.Name):
+		out = names.get(node.id, node.id)
+	elif isinstance(node, ast.Attribute):
+		base = _origin(node.value, names)
+		out = f"{base}.{node.attr}" if base else ""
+	elif isinstance(node, ast.Call) and node.args:
+		fn, last = _origin(node.func, names), _literal(node.args[-1] if len(node.args) == 1 else node.args[1])
+		if fn in IMPORT_CALLS and isinstance(name := _literal(node.args[0]), str):
+			out = name
+		elif fn == "getattr" and len(node.args) > 1 and isinstance(last, str) and (base := _origin(node.args[0], names)):
+			out = f"{base}.{last}"
+	return re.sub(r"^(?:builtins|__builtins__)\.", "", out)
+
+
+def hook_access(hooks) -> list[str]:
+	"""The HOOK_ACCESS names that registering these hooks gives."""
+	return [access for access, names in HOOK_ACCESS.items() if any(n in hooks for n in names)]
 
 
 def _py_files(pkg: Path, trees: dict[Path, ast.Module]):
@@ -283,14 +350,17 @@ def lint(root: Path | str, *, packaged: bool = False, known_ids=()) -> Report:
 	trees = _rule_compile(pkg, entries, r, root)     # the one ast.parse per module
 	if any(f.rule == "compile" for f in r.errors):
 		return r                                     # nothing else parses reliably; syntax alone blocks
+	names = {p: _imports(t, _module_name(pkg, p), p.name == "__init__.py") for p, t in trees.items()}
 	hooks = _hooks_assignments(trees[pkg / "hooks.py"])
+	_rule_plain_hooks(pkg, trees[pkg / "hooks.py"], hooks, r, root)
 	manifest = _rule_identity(root, pkg, hooks, r)
 	own_doctypes = _own_doctypes(pkg, entries)
 	_rule_hooks(pkg, hooks, own_doctypes, r, root, first_party="first_party" in ((manifest or {}).get("permissions") or []))
 	if manifest is not None:
-		_rule_permissions(root, pkg, hooks, manifest, trees, r)
-	_rule_security(pkg, trees, r, root)
-	_rule_gates(pkg, trees, r, root)
+		_rule_permissions(root, pkg, hooks, manifest, trees, names, r)
+		r.permissions += [p for p in hook_access(hooks) if p not in r.permissions]
+	_rule_security(pkg, trees, names, r, root)
+	_rule_gates(pkg, trees, names, r, root)
 	_rule_release_notes(pkg, r, root)
 	_rule_naming(pkg, hooks, own_doctypes, r, root)
 	_rule_deps(root, entries, r, {*CORE_APPS, app_id, *known_ids})
@@ -341,6 +411,24 @@ def _rule_compile(pkg: Path, entries: list[Path], r: Report, root: Path) -> dict
 		else:
 			trees[p] = tree
 	return trees
+
+
+def _rule_plain_hooks(pkg: Path, tree: ast.Module, hooks: dict[str, ast.AST], r: Report, root: Path) -> None:
+	"""Frappe reads every public name hooks.py ends up with. So that these rules read the same ones, the file
+	holds nothing but ``name = <literal>`` lines."""
+	path = pkg / "hooks.py"
+	if (pkg / "hooks").exists():
+		r.add("hooks", "error", "hooks/ next to hooks.py: Python would import the folder instead of the file", pkg / "hooks", root=root)
+	for node in tree.body:
+		plain = (isinstance(node, ast.Assign) and all(isinstance(t, ast.Name) for t in node.targets)
+			or isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name)
+			or isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant)
+			or isinstance(node, ast.ImportFrom) and node.module == "__future__")
+		if not plain:
+			r.add("hooks", "error", "hooks.py may only hold `name = value` lines", path, node.lineno, root=root)
+	for name, node in hooks.items():
+		if not name.startswith("_") and node is not None and _literal(node) is None and not (isinstance(node, ast.Constant) and node.value is None):
+			r.add("hooks", "error", f"hook {name!r} must be a literal value (no names, calls or operators)", path, node.lineno, root=root)
 
 
 def _rule_identity(root: Path, pkg: Path, hooks: dict[str, ast.AST], r: Report) -> dict | None:
@@ -446,7 +534,15 @@ def _rule_hooks(pkg: Path, hooks: dict[str, ast.AST], own_doctypes: set[str], r:
 				r.add("hooks", "error", f"{name} may only cover the extension's own DocTypes, not {dt!r}", hooks_path, hooks[name].lineno, root=root)
 
 
-def _rule_permissions(root: Path, pkg: Path, hooks: dict[str, ast.AST], manifest: dict, trees: dict[Path, ast.Module], r: Report) -> None:
+def _guest(call: ast.Call) -> bool:
+	"""Whether this frappe.whitelist(...) may let a guest in: allow_guest is the first argument, by name or
+	by position; anything but a literal False counts."""
+	given = [k.value for k in call.keywords if k.arg in ("allow_guest", None)] + call.args[:1]
+	return any(not (isinstance(v, ast.Constant) and v.value is False) for v in given)
+
+
+def _rule_permissions(root: Path, pkg: Path, hooks: dict[str, ast.AST], manifest: dict, trees: dict[Path, ast.Module],
+		names: dict[Path, dict[str, str]], r: Report) -> None:
 	declared = set(manifest.get("permissions") or [])
 	hooks_path = pkg / "hooks.py"
 	used: dict[str, str] = {}           # permission -> why
@@ -478,9 +574,9 @@ def _rule_permissions(root: Path, pkg: Path, hooks: dict[str, ast.AST], manifest
 			and n.body and isinstance(n.body[0], ast.Expr) and isinstance(n.body[0].value, ast.Constant) and isinstance(n.body[0].value.value, str)}
 		for node in ast.walk(tree):
 			if isinstance(node, ast.Call):
-				if _dotted(node.func) in ("frappe.whitelist",) and any(k.arg == "allow_guest" and _literal(k.value) is True for k in node.keywords):
+				fn = _origin(node.func, names[path])
+				if fn == "frappe.whitelist" and _guest(node):
 					need("public_endpoint", f"{path.relative_to(root)}:{node.lineno}")
-				fn = _dotted(node.func)
 				if fn.startswith(("frappe.get_doc", "frappe.get_all", "frappe.get_list", "frappe.db.")) and node.args:
 					first = node.args[0]
 					if isinstance(first, ast.Constant) and first.value in COMPLIANCE_DOCTYPES and not first_party:
@@ -496,35 +592,125 @@ def _rule_permissions(root: Path, pkg: Path, hooks: dict[str, ast.AST], manifest
 			r.add("permissions", "error", f"uses {perm} ({why}) but does not declare it", hooks_path, root=root)
 
 
-def _rule_security(pkg: Path, trees: dict[Path, ast.Module], r: Report, root: Path) -> None:
+def _rule_security(pkg: Path, trees: dict[Path, ast.Module], names: dict[Path, dict[str, str]], r: Report, root: Path) -> None:
 	for path, tree in _py_files(pkg, trees):
+		known = names[path]
 		for node in ast.walk(tree):
 			if isinstance(node, ast.Import):
 				for a in node.names:
 					if a.name.split(".")[0] in FORBIDDEN_MODULES:
 						r.add("security", "error", f"import {a.name} is not allowed", path, node.lineno, root=root)
-			elif isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] in FORBIDDEN_MODULES:
-				r.add("security", "error", f"from {node.module} import … is not allowed", path, node.lineno, root=root)
-			elif isinstance(node, ast.Call):
-				fn = _dotted(node.func)
-				if fn in FORBIDDEN_CALLS:
+			elif isinstance(node, ast.ImportFrom):
+				if (node.module or "").split(".")[0] in FORBIDDEN_MODULES:
+					r.add("security", "error", f"from {node.module} import … is not allowed", path, node.lineno, root=root)
+				for a in node.names:                             # also when another module only passes it on
+					if re.sub(r"^builtins\.", "", f"{node.module}.{a.name}") in FORBIDDEN_CALLS:
+						r.add("security", "error", f"{node.module}.{a.name}() is not allowed", path, node.lineno, root=root)
+			elif isinstance(node, (ast.Name, ast.Attribute)):
+				# a reference is enough: `run = os.system` is the call one line later
+				if isinstance(node.ctx, ast.Load) and (fn := _origin(node, known)) in FORBIDDEN_CALLS:
 					r.add("security", "error", f"{fn}() is not allowed", path, node.lineno, root=root)
+			elif isinstance(node, ast.Call):
+				fn, target = _origin(node.func, known), _origin(node, known)
+				if target in FORBIDDEN_CALLS:                    # getattr(os, "system")
+					r.add("security", "error", f"{target}() is not allowed", path, node.lineno, root=root)
+				elif fn in IMPORT_CALLS and target.split(".")[0] in FORBIDDEN_MODULES:
+					r.add("security", "error", f"import {target} is not allowed", path, node.lineno, root=root)
+				elif fn in IMPORT_CALLS and not target:
+					r.add("security", "warn", f"{fn}() with a computed name: say in a comment what it loads", path, node.lineno, root=root)
 				for k in node.keywords:
 					if k.arg == "verify" and _literal(k.value) is False:
 						r.add("security", "error", "verify=False disables TLS checks", path, node.lineno, root=root)
 			elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+				# frappe.get_attr / frappe.enqueue run a function by its name
+				if "." in node.value and (node.value.removeprefix("builtins.") in FORBIDDEN_CALLS
+						or re.fullmatch(rf"(?:{'|'.join(FORBIDDEN_MODULES)})\.\w+", node.value)):
+					r.add("security", "error", f"{node.value}() is not allowed", path, node.lineno, root=root)
 				for s in FORBIDDEN_STRINGS:
 					if s in node.value:
 						r.add("security", "error", f"string mentions {s!r} — extensions never touch site config or pip", path, node.lineno, root=root)
 						break
 
 
-def _rule_gates(pkg: Path, trees: dict[Path, ast.Module], r: Report, root: Path) -> None:
-	# every whitelisted, non-guest module-level endpoint must open with a recognised gate — the
+def _gate_check(pkg: Path, trees: dict[Path, ast.Module], names: dict[Path, dict[str, str]]):
+	"""is_gate(statement, path) for find_ungated_endpoints: by what the statement does, not by how it reads.
+
+	A gate is ``frappe.only_for(...)``, ``require_enabled(..., roles=...)``, ``frappe.has_permission(..., throw=True)``,
+	``if not frappe.has_permission(...): frappe.throw(...)``, or a function of the package that holds one of these
+	or raises frappe.PermissionError."""
+	modules = {_module_name(pkg, p): p for p in trees}
+	functions = {f"{_module_name(pkg, p)}.{n.name}": (n, p) for p, t in _py_files(pkg, trees)
+		for n in t.body if isinstance(n, ast.FunctionDef)}
+
+	def origin(node, path):
+		name = _origin(node, names[path])
+		own = f"{_module_name(pkg, path)}.{name}"
+		if own in functions:
+			return own
+		for _hop in range(5):                                # through modules of the package that only pass it on
+			module, _, last = name.rpartition(".")
+			if name in functions or module not in modules or last not in names[modules[module]]:
+				break
+			name = names[modules[module]][last]
+		return name
+
+	def holds(name, seen, test) -> bool:
+		if name not in functions or name in seen:
+			return False
+		node, path = functions[name]
+		return any(test(n, path, seen | {name}) for n in ast.walk(node))
+
+	def refuses(node, path, seen=frozenset()) -> bool:
+		if isinstance(node, ast.Raise) and node.exc is not None:
+			exc = node.exc.func if isinstance(node.exc, ast.Call) else node.exc
+			return origin(exc, path) in PERMISSION_ERRORS
+		if not isinstance(node, ast.Call):
+			return False
+		fn, kwargs = origin(node.func, path), {k.arg: k.value for k in node.keywords}
+		if fn == "frappe.throw":
+			return any(origin(a, path) in PERMISSION_ERRORS for a in [*node.args[1:], *filter(None, [kwargs.get("exc")])])
+		if fn == "frappe.has_permission":
+			return _literal(kwargs["throw"]) is True if "throw" in kwargs else False
+		return (fn == "frappe.only_for" or fn == "ffl_core.extensions.require_enabled" and "roles" in kwargs
+			or holds(fn, seen, refuses))
+
+	def asks(node, path, seen=frozenset()) -> bool:
+		if not isinstance(node, ast.Call):
+			return False
+		fn = origin(node.func, path)
+		return fn in ("frappe.has_permission", "frappe.get_roles") or holds(fn, seen, asks)
+
+	def is_gate(stmt, path) -> bool:
+		if isinstance(stmt, ast.If):
+			last = stmt.body[-1]
+			stops = isinstance(last, ast.Raise) or isinstance(last, ast.Expr) and isinstance(last.value, ast.Call) \
+				and origin(last.value.func, path) == "frappe.throw"
+			return stops and any(asks(n, path) for n in ast.walk(stmt.test))
+		return refuses(getattr(stmt, "value", None), path)
+
+	return is_gate
+
+
+def _rule_gates(pkg: Path, trees: dict[Path, ast.Module], names: dict[Path, dict[str, str]], r: Report, root: Path) -> None:
+	# every whitelisted, non-guest module-level endpoint must open with a gate — the
 	# repo's one audit, on the trees parsed here (it would walk and parse the package again)
-	for offender in find_ungated_endpoints(pkg.name, pkg, trees=trees):
+	for offender in find_ungated_endpoints(pkg.name, pkg, trees=trees, is_gate=_gate_check(pkg, trees, names)):
 		r.add("gates", "error", f"endpoint is not gated: {offender} (first statement must be require_enabled/only_for)", pkg / "hooks.py", root=root)
 	for path, tree in _py_files(pkg, trees):
+		# the audit reads plain functions at module level: every other way to an endpoint is refused
+		decorators, methods = set(), {id(f) for c in ast.walk(tree) if isinstance(c, ast.ClassDef) for f in c.body}
+		for node in ast.walk(tree):
+			for d in getattr(node, "decorator_list", ()):
+				target = d.func if isinstance(d, ast.Call) else d
+				if _origin(target, names[path]) != "frappe.whitelist" or _dotted(target).rpartition(".")[2] != "whitelist":
+					continue
+				decorators.add(id(target))
+				if id(node) not in methods and not (isinstance(node, ast.FunctionDef) and node in tree.body):
+					r.add("gates", "error", f"endpoint {node.name} must be a plain function at module level", path, node.lineno, root=root)
+		for node in ast.walk(tree):
+			if isinstance(node, (ast.Name, ast.Attribute)) and id(node) not in decorators \
+					and (fn := _origin(node, names[path])) in {"frappe.whitelist", *ENDPOINT_REGISTERS}:
+				r.add("gates", "error", f"{fn} may only be used as the decorator @frappe.whitelist()", path, node.lineno, root=root)
 		for node in tree.body:
 			if isinstance(node, ast.FunctionDef) and any(_dotted(d.func if isinstance(d, ast.Call) else d) == "frappe.whitelist" for d in node.decorator_list) and not ast.get_docstring(node):
 				r.add("gates", "warn", f"endpoint {node.name} has no docstring (docs/api reads it)", path, node.lineno, root=root)

@@ -19,6 +19,8 @@ If a feature needs something listed under "don't" for compliance, payments or ta
 
 ## Allowed Frappe hooks
 
+`hooks.py` holds only `name = value` lines, and each value is a literal: strings, numbers, lists, dicts, `True`, `False`, `None`. No imports, `if`, functions, or values put together from other names (lint).
+
 Any other top-level name in `hooks.py` fails the lint, except Frappe metadata keys, names starting with `_`, and the [named hooks](hooks.md#named-hooks).
 
 | Hook | Constraint | Checked |
@@ -43,7 +45,8 @@ Any other top-level name in `hooks.py` fails the lint, except Frappe metadata ke
 
 | Do | Don't | Checked |
 |---|---|---|
-| `require_enabled(APP, roles=…)` (or `frappe.only_for(...)`) as the first executable statement of every module-level whitelisted endpoint except `allow_guest=True` ones (docstring and imports skipped) | `require_enabled(APP)` without `roles=`; gate an endpoint on `is_enabled` | lint |
+| `require_enabled(APP, roles=…)` (or `frappe.only_for(...)`) as the first executable statement of every module-level whitelisted endpoint except `allow_guest=True` ones (docstring and imports skipped). Also a gate: `frappe.has_permission(…, throw=True)`, `if not frappe.has_permission(…): frappe.throw(…)`, or a call to a function of your package that does one of these or raises `frappe.PermissionError` | `require_enabled(APP)` without `roles=`; `frappe.has_permission(…)` with its answer unused; gate an endpoint on `is_enabled` | lint |
+| Endpoints are plain functions at module level under `@frappe.whitelist(…)` (methods of your own DocType classes too) | `async def`, a function inside an `if` or another function, `frappe.whitelist` under another name or called on a function | lint |
 | Wrap every `doc_events` and `scheduler_events` handler in `@extension_hook` | | review |
 | Render UI only through the registry | Check the switch yourself and insert DOM | review |
 | While off: own DocTypes readable, not writable (a `has_permission` returning `False` for write/create/delete/submit/cancel/amend, `True` otherwise); custom field values stay; core flows untouched | | review |
@@ -113,7 +116,7 @@ Any other top-level name in `hooks.py` fails the lint, except Frappe metadata ke
 
 | Do | Don't | Checked |
 |---|---|---|
-| | `import subprocess` / `pickle`; call `eval`, `exec`, `os.system`, `os.popen`, `frappe.utils.execute_in_shell`, `pickle.loads` | lint (non-test modules; by name) |
+| | `import subprocess` / `pickle`; call or refer to `eval`, `exec`, `os.system`, `os.popen`, `os.exec*`, `os.spawn*`, `os.posix_spawn*`, `frappe.utils.execute_in_shell`, `pickle.loads` | lint (non-test modules; under any imported name, and as a dotted name in a string) |
 | | `verify=False` | lint |
 | | A string mentioning `site_config.json`, `common_site_config` or `pip install` | lint |
 | Escape HTML (`frappe.utils.escape_html`, Jinja autoescape), and user input before `frappe.msgprint` | | review |
@@ -130,6 +133,7 @@ Any other top-level name in `hooks.py` fails the lint, except Frappe metadata ke
 | `__version__` equals the manifest `version` | lint |
 | `requires_core`: `>=<lowest core you support>` | lint (parses, has a lower bound) |
 | A release note at `change_log/v<major>/v<x_y_z>.md` for the current version | lint (warn) |
+| An upgrade carries the `publisher_id` of the version it replaces | upload |
 | An upgrade carries a strictly higher version; breaking your own data format or public contract is a major bump | upload; review |
 | Until a version is released (tag `v<version>`), keep one: one step after the last tag, with one release note newer than that tag | `make ext-test` |
 | `patches.txt` idempotent; never drop a column or change a field type in a way that loses data | review |

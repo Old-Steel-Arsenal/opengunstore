@@ -76,17 +76,23 @@ def manifest_of(app: str) -> dict | None:
 	return dict(m) if isinstance(m, dict) and m else None
 
 
-def _hooks_literal(app: str, name: str):
-	"""A top-level literal assignment out of apps-ext/<app>/<app>/hooks.py, without importing it (lint's parser)."""
+def _hooks_on_disk(app: str) -> dict:
+	"""{name: syntax tree of its value} of apps-ext/<app>/<app>/hooks.py, without importing it (lint's parser)."""
 	import ast
 
-	from ffl_core.extensions.lint import _hooks_assignments, _literal
+	from ffl_core.extensions.lint import _hooks_assignments
 
 	path = ext_dir(app) / app / "hooks.py"
 	try:
-		node = _hooks_assignments(ast.parse(path.read_text(encoding="utf-8"))).get(name)
+		return _hooks_assignments(ast.parse(path.read_text(encoding="utf-8")))
 	except (OSError, SyntaxError):
-		return None
+		return {}
+
+
+def _hooks_literal(app: str, name: str):
+	from ffl_core.extensions.lint import _literal
+
+	node = _hooks_on_disk(app).get(name)
 	return _literal(node) if node is not None else None
 
 
@@ -173,13 +179,19 @@ def _as_datetime(value):
 
 
 def describe(app: str, manifest: dict, *, installed: set[str], meta: dict | None) -> dict:
-	"""The registry row an extension should have right now (nothing about the switch)."""
+	"""The registry row an extension should have right now (nothing about the switch). ``permissions``:
+	the manifest's, and what its hooks are handed (lint.hook_access), as on the review card."""
+	from ffl_core.extensions.lint import hook_access
+
 	compatible, reason = check_compat(manifest.get("requires_core"))
 	meta = meta or {}
 	try:
-		description = getattr(frappe.get_module(f"{app}.hooks"), "app_description", "")
+		module = frappe.get_module(f"{app}.hooks")
+		description, hooks = getattr(module, "app_description", ""), dir(module)
 	except Exception:
-		description = _hooks_literal(app, "app_description") or ""
+		description, hooks = _hooks_literal(app, "app_description") or "", _hooks_on_disk(app)
+	permissions = list(manifest.get("permissions") or [])
+	permissions += [p for p in hook_access(hooks) if p not in permissions]
 	return {
 		"title": manifest.get("title") or app,
 		"publisher": manifest.get("publisher") or "",
@@ -187,7 +199,7 @@ def describe(app: str, manifest: dict, *, installed: set[str], meta: dict | None
 		"version": version_of(app, manifest),
 		"requires_core": manifest.get("requires_core") or "",
 		"description": str(description or ""),
-		"permissions": json.dumps(list(manifest.get("permissions") or [])),
+		"permissions": json.dumps(permissions),
 		"manifest": json.dumps(manifest, default=str),
 		"homepage": manifest.get("homepage") or "",
 		"support": manifest.get("support") or "",

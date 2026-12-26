@@ -49,7 +49,7 @@ def _is_gate(text: str, gate_patterns: tuple[str, ...]) -> bool:
 
 def _is_whitelist(deco: ast.expr) -> tuple[bool, dict]:
     target = deco.func if isinstance(deco, ast.Call) else deco
-    if not (isinstance(target, ast.Attribute) and target.attr == "whitelist"):
+    if getattr(target, "attr", None) != "whitelist" and getattr(target, "id", None) != "whitelist":
         return False, {}
     kwargs = {}
     if isinstance(deco, ast.Call):
@@ -76,26 +76,28 @@ def _first_executable(node: ast.FunctionDef):
 def find_ungated_endpoints(app: str, app_root: str | Path, *,
         open_by_design: set[str] = frozenset(),
         gate_patterns: tuple[str, ...] = DEFAULT_GATE_PATTERNS,
-        trees: dict[Path, ast.Module] | None = None) -> list[str]:
+        trees: dict[Path, ast.Module] | None = None, is_gate=None) -> list[str]:
     """Return "<dotted> (first stmt: …)" for every whitelisted endpoint in
     ``app`` whose first executable statement is not a recognized gate and
     which is not allow_guest or on ``open_by_design``. ``trees``: the modules
     under ``app_root`` already parsed ({path: ast.Module}) — the extension
-    lint passes its own instead of having the tree walked and parsed again."""
+    lint passes its own instead of having the tree walked and parsed again.
+    ``is_gate(statement, path)`` decides instead of ``gate_patterns``: the lint
+    reads what the statement does, not only the names in it."""
     offenders: list[str] = []
-    for dotted, node, guest in _endpoints(app, app_root, trees=trees):
+    for dotted, node, guest, path in _endpoints(app, app_root, trees=trees):
         if guest or dotted in open_by_design:
             continue
         first = _first_executable(node)
         text = ast.unparse(first) if first is not None else ""
-        if not _is_gate(text, gate_patterns):
+        if not (is_gate(first, path) if is_gate else _is_gate(text, gate_patterns)):
             offenders.append(f"{dotted} (first stmt: {text[:70]!r})")
     return offenders
 
 
 def _endpoints(app: str, app_root: str | Path, *,
         trees: dict[Path, ast.Module] | None = None):
-    """Yield (dotted, FunctionDef, allow_guest) for every module-level
+    """Yield (dotted, FunctionDef, allow_guest, path) for every module-level
     ``@frappe.whitelist`` endpoint in ``app``. Shared by the two audits below
     so "what counts as an endpoint" is stated once."""
     root = Path(app_root)
@@ -117,7 +119,7 @@ def _endpoints(app: str, app_root: str | Path, *,
                     gated = True
                     guest = bool(kwargs.get("allow_guest"))
             if gated:
-                yield f"{module}.{node.name}", node, guest
+                yield f"{module}.{node.name}", node, guest, path
 
 
 def find_shadowed_endpoints(app: str, app_root: str | Path, *,
@@ -139,7 +141,7 @@ def find_shadowed_endpoints(app: str, app_root: str | Path, *,
     import frappe
 
     offenders: list[str] = []
-    for dotted, _node, _guest in _endpoints(app, app_root, trees=trees):
+    for dotted, _node, _guest, _path in _endpoints(app, app_root, trees=trees):
         try:
             fn = frappe.get_attr(dotted)
         except Exception as exc:                       # unimportable is its own bug
