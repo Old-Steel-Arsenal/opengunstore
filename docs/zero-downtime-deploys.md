@@ -88,7 +88,7 @@ serving the old schema.
 9. **Every declared extension must be loaded.** An id in `sites/extensions.json` that is missing from
    `sites/apps.txt` is replayed; if it is still missing after that, the deploy fails.
 10. Install apps the image added, `set-config host_name`, then migrate (logged with its duration), the
-    extension switch check and `clear-cache`. Dumps from before the previous successful deploy are deleted.
+    extension switch check and `clear-cache`. The ten newest dumps are kept, older ones deleted.
 11. Start or skip the MCP servers, record the images this release runs (`deploy/prod/.last-good-images`),
     then remove the images no container uses, except those `.env` named at the start and those of the
     last deploy that went through.

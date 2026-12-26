@@ -154,9 +154,10 @@ dump_database() {
 	"$UP" $how backend bench --site "$SITE" backup --backup-path-db "$file"
 	echo "==> database dumped to $file (to go back: docs/self-hosting.md, Restore B)"
 }
-# After a deploy that went through: the dumps from before the previous one that did are of no use any more.
+# After a deploy that went through: keep the ten newest. Undoing a release is a deploy too, and it needs the
+# dump from before that release.
 prune_dumps() {
-	"$UP" exec -T backend sh -c 'cd "$0" && { [ ! -e .last-good ] || find . -name "*-database.sql.gz" ! -newer .last-good -delete; } && touch .last-good' "$DUMPS"
+	"$UP" exec -T backend sh -c 'cd "$0" && ls -1r *-database.sql.gz | tail -n +11 | xargs -r rm -f' "$DUMPS"
 }
 echo "==> dumping the database"
 dump_database

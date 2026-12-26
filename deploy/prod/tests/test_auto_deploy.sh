@@ -134,8 +134,18 @@ store; FAKE_FAILS='*bench*migrate' deploy v2
 [ "$rc" != 0 ] && [ "$(dumps)" = "schema v1|" ] && ok "the failed deploy leaves its dump" || bad "rc=$rc dumps: $(dumps)"
 echo "v2, half" > "$T/schema"; /bin/sleep 1; deploy v2
 [ "$rc" = 0 ] && [ "$(dumps)" = "schema v1|schema v2, half|" ] && ok "the retry keeps both" || bad "rc=$rc dumps: $(dumps)"
-/bin/sleep 1; deploy v3
-[ "$rc" = 0 ] && [ "$(dumps)" = "schema v2|" ] && ok "the next release that goes through removes them, not its own" || bad "rc=$rc dumps: $(dumps)"
+
+echo "== a release that went through is undone by deploying the old tag: the dump from before it stays"
+store; deploy v2; /bin/sleep 1; deploy v1
+[ "$rc" = 0 ] && [ "$(dumps)" = "schema v1|schema v2|" ] && ok "v1, v2, back to v1: the dump of v1 is there to restore" || bad "rc=$rc dumps: $(dumps)"
+
+echo "== the ten newest dumps are kept"
+store; kept="$T/bench/sites/.deploy-backups/pos.example.com"; mkdir -p "$kept"
+for n in 01 02 03 04 05 06 07 08 09 10 11; do echo "old $n" > "$kept/202601${n}_120000-database.sql.gz"; done
+FAKE_FAILS='*bench*migrate' deploy v2
+[ "$rc" != 0 ] && [ "$(dumps | tr '|' '\n' | wc -l | tr -d ' ')" = 12 ] && ok "a deploy that fails deletes none" || bad "rc=$rc dumps: $(dumps)"
+/bin/sleep 1; deploy v2
+[ "$rc" = 0 ] && [ "$(dumps)" = "old 04|old 05|old 06|old 07|old 08|old 09|old 10|old 11|schema v1|schema v1|" ] && ok "one that goes through deletes the older ones" || bad "rc=$rc dumps: $(dumps)"
 
 echo "== no backend is running (its container keeps failing): the new image takes the dump"
 store; : > "$T/backends"; deploy v2

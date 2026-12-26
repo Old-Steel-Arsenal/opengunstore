@@ -267,7 +267,7 @@ grep -E '^DB_PASSWORD=' deploy/prod/.env | cut -d= -f2- | \
 ```
 `-T` (no terminal) is what lets bench read the password from the pipe. bench prints a harmless "Password input may be echoed" warning; the password is not shown.
 
-The `migrate` runs the code that is deployed now. To undo a release, restore the dump from before it, leave out the `migrate` line and run `auto_deploy.sh` with the old tag, which migrates with the old code. Do not deploy the old tag first: a deploy that goes through can delete that dump ([Upgrades](#upgrades)).
+The `migrate` runs the code that is deployed now. To undo a release, restore the dump from before it, leave out the `migrate` line and run `auto_deploy.sh` with the old tag, which migrates with the old code.
 > A bench backup is an application-consistent logical export, a cleaner complement to the crash-consistent machine snapshot.
 
 ## Upgrades
@@ -287,7 +287,7 @@ CUSTOM_TAG=v<x.y.z> ./deploy/prod/up.sh pull backend   # the POS image only; a t
 ```
 `auto_deploy.sh` runs on Linux (it uses GNU `sed -i`). `auto_deploy.sh <tag>` is the script a deploy pipeline calls: it waits for an extension install or upgrade to finish (30 minutes at most, then it warns and deploys anyway), pulls the POS image (only that one: the database, redis and cron images are updated on purpose, in a window of their own, with `up.sh pull db redis-cache redis-queue cron && up.sh up -d --no-deps db redis-cache redis-queue cron`), prepares the extension layer with the new image, dumps the database, recreates the workers, swaps the backend next to the running one, recreates the frontend, refreshes the asset map with an in-place gunicorn reload, checks that every declared extension is loaded, migrates and asserts the extension switches. A code-only release is down for about a second; [Release downtime](zero-downtime-deploys.md) has the measurements and what is left.
 
-The dump goes to `sites/.deploy-backups/<site>/`. If it fails, the deploy stops there and the old release keeps serving. A deploy that goes through deletes the dumps from before the previous one that did, so after a failed migrate and a retry the dump from before the failure is still there.
+The dump goes to `sites/.deploy-backups/<site>/`. If it fails, the deploy stops there and the old release keeps serving. A deploy that goes through keeps the ten newest dumps and deletes the older ones, so the dump from before a release is still there after a failed migrate and a retry, and after a deploy of the old tag.
 
 The script ends by removing the images of the POS and MCP stacks that no container uses, so the disk does not fill up with old releases. It keeps the ones `.env` named before this deploy and those of the last deploy that went through (`deploy/prod/.last-good-images`), so rolling back one release needs no download. Whatever deploys your store should call it (or do the same steps) rather than only `up -d`.
 
