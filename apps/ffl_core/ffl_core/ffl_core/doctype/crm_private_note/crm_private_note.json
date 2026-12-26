@@ -2,7 +2,7 @@
  "actions": [],
  "autoname": "hash",
  "creation": "2026-12-10 12:00:00.000000",
- "description": "A clerk's own note on a CRM lead or conversation, seen by the clerk alone (ffl_core.crm.my_note). Only the Administrator role holds a permission here, to export the notes; without one Frappe would give System Manager one.",
+ "description": "A clerk's own note on a CRM lead or conversation, seen by that clerk alone.",
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
@@ -54,7 +54,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-10 12:00:00.000000",
+ "modified": "2026-12-26 18:00:00",
  "modified_by": "Administrator",
  "module": "FFL Core",
  "name": "CRM Private Note",

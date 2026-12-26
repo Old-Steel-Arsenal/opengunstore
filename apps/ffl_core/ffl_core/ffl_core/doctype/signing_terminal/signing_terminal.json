@@ -5,7 +5,7 @@
  "engine": "InnoDB",
  "autoname": "field:terminal_name",
  "naming_rule": "By fieldname",
- "description": "A store tablet paired to sign agreements: the counter sends an agreement to it and the customer signs there.",
+ "description": "A store tablet that customers sign agreements on.",
  "field_order": [
   "terminal_name",
   "active",
@@ -76,7 +76,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-10-30 18:00:00.000000",
+ "modified": "2026-12-26 18:00:00",
  "modified_by": "Administrator",
  "module": "FFL Core",
  "name": "Signing Terminal",

@@ -5,7 +5,7 @@ The forms carry one-sentence descriptions. The longer reasoning that used to liv
 
 ## FFL Settings
 
-### Our FFL Licence Number
+### Our FFL License Number
 
 This store's own FFL. A web order that names it as the receiving FFL is an in-store pickup, not a shipment: the buyer collects at the counter and completes a 4473 here, so POS refuses to book a transfer to ourselves. Leave blank and nothing changes.
 
@@ -191,7 +191,7 @@ A listing was posted to GunBroker and the result was never confirmed. Written an
 
 When that unconfirmed attempt was made. The grace period runs from here — an attempt is not written off as 'nothing was created' until it has had time to appear in GunBroker's own listing index.
 
-### GunBroker Price Dirty
+### GunBroker Price Not Sent
 
 The sell price changed and GunBroker has not been told yet. A flag rather than a queued value: the job reads the price when it runs, so two edits in quick succession publish the second one rather than whichever job wins.
 
@@ -317,7 +317,7 @@ A listing attempt's outcome is unknown; blocks another attempt until the recover
 
 When that unconfirmed attempt was made. The sweep leaves it alone for the grace period before concluding nothing was created.
 
-### GunBroker Price Dirty
+### GunBroker Price Not Sent
 
 The price changed locally and GunBroker has not confirmed the new one. The sweep retries until it reads back.
 
@@ -451,6 +451,14 @@ Printed at the top of every customer receipt. Attach it public: a private file (
 
 **Payload (JSON).** Serials in a Create Order draft are not reserved; they are re-validated when the draft is resumed.
 
+### CRM Private Note
+
+Only the Administrator role holds a permission, to export the notes: with no permission row Frappe would give System Manager one.
+
+### CRM Want
+
+**Matched serial.** Data, not a Link: cancelling the receipt may delete the serial number.
+
 ### Customer
 
 **Licensee Name.** ### Licensee Name and Licensee Address (Customer)
@@ -549,7 +557,7 @@ Set when the card processor's device payment instruction is created. It lets a t
 
 Checking this bypasses the captured-versus-tender submit guard, which is why the manager override needs a reason.
 
-**Portal Refund Reference (out-of-band).** ### Portal Refund Reference (POS Invoice)
+**Portal Refund Reference.** ### Portal Refund Reference (POS Invoice)
 
 Set by a manager via Confirm Portal Refund: this return's card money was sent back in the card processor's portal while the integration was switched off. Who, why and when are on the timeline. Deliberately its own field, never the tender row's reference_no: that field is force-collected by the standalone-terminal rule, so reusing it would make the refund guard clear itself.
 

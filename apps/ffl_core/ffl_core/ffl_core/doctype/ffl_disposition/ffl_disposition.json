@@ -86,7 +86,7 @@
   },
   {
    "depends_on": "eval:['FFL Transfer','Dealer Transfer','Return'].includes(doc.disposition_type)",
-   "description": "Use the Lookup FFL via ATF button to add a dealer that is not in the list.",
+   "description": "If the dealer is not in the list, use Lookup FFL via ATF.",
    "fieldname": "destination_ffl",
    "fieldtype": "Link",
    "label": "Destination FFL",
@@ -148,7 +148,7 @@
    "search_index": 1
   },
   {
-   "description": "The serial exactly as the bound book records it. Differs from Serial only for a gun with no serial number or one that shares its number with another gun.",
+   "description": "As the bound book records it. Differs from Serial only when the gun has no number or shares one.",
    "fieldname": "ledger_serial",
    "fieldtype": "Data",
    "label": "Ledger Serial",
@@ -207,7 +207,7 @@
   {
    "default": "0",
    "depends_on": "eval:['Retail Sale'].includes(doc.disposition_type)",
-   "description": "Set when a manager completed the sale because FastBound was unavailable or out of sync; use only when the 4473 was completed in FastBound but did not sync back.",
+   "description": "Use only when the 4473 was completed in FastBound but did not sync back.",
    "fieldname": "manual_override",
    "fieldtype": "Check",
    "label": "Manual Override (4473 bypass)",
@@ -304,7 +304,7 @@
  ],
  "is_submittable": 1,
  "links": [],
- "modified": "2026-12-26 14:00:00",
+ "modified": "2026-12-26 18:00:00",
  "modified_by": "Administrator",
  "module": "FFL Core",
  "name": "FFL Disposition",

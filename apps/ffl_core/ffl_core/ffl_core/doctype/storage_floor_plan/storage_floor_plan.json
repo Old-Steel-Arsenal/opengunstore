@@ -6,7 +6,7 @@
  "engine": "InnoDB",
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-10-30 18:00:00.000000",
+ "modified": "2026-12-26 18:00:00",
  "modified_by": "Administrator",
  "module": "FFL Core",
  "owner": "Administrator",
@@ -39,7 +39,7 @@
   }
  ],
  "name": "Storage Floor Plan",
- "description": "A drawing of one room or floor of the store: where each storage zone sits, plus walls, doors, counters and labels. Drawn on the Storage Locations page.",
+ "description": "A drawing of one room or floor of the store. Draw it on the Storage Locations page.",
  "title_field": "plan_name",
  "allow_rename": 0,
  "field_order": [

@@ -1,7 +1,7 @@
 {
  "actions": [],
  "creation": "2026-12-17 12:00:00.000000",
- "modified": "2026-12-17 12:00:00.000000",
+ "modified": "2026-12-26 18:00:00",
  "modified_by": "Administrator",
  "doctype": "DocType",
  "engine": "InnoDB",
@@ -13,7 +13,7 @@
  "states": [],
  "sort_field": "creation",
  "sort_order": "DESC",
- "description": "Proof a customer belongs to a category, checked at the counter. Kept as made; a manager can revoke it.",
+ "description": "Proof that a customer belongs to a category, checked at the counter.",
  "autoname": "format:CV-{#####}",
  "naming_rule": "Expression",
  "title_field": "customer_name",
@@ -107,7 +107,6 @@
   {
    "fieldname": "section_revoked",
    "fieldtype": "Section Break",
-   "label": "Revoked",
    "depends_on": "revoked",
    "collapsible": 0
   },

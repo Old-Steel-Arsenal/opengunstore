@@ -5,7 +5,7 @@
  "engine": "InnoDB",
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-10-30 18:00:00.000000",
+ "modified": "2026-12-26 18:00:00",
  "modified_by": "Administrator",
  "module": "FFL Core",
  "owner": "Administrator",
@@ -38,7 +38,7 @@
   }
  ],
  "name": "Storage Location Qty",
- "description": "How many units of a non-serialized item sit in a location. One row per (location, item), changed only through ffl_core.storage.move(). What is in the warehouse but in no location is the item's stock minus these rows.",
+ "description": "How many units of a non-serialized item sit in a location. Change it on the Storage Locations page.",
  "title_field": "item_code",
  "naming_rule": "By script",
  "allow_rename": 0,
