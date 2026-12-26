@@ -348,7 +348,7 @@ def _hold_escalation_level(elapsed_seconds):
 
 def poll_distributor_orders() -> None:
 	"""`*/30` cron gate. Enqueues one poll per live, due order across enabled,
-	poll-enabled distributors; alerts (once) on 14-day-stale orders and stops
+	poll-enabled distributors; alerts (weekly) on 14-day-stale orders and stops
 	polling them. Self-throttling — a distributor with no due orders is a no-op."""
 	distributors = frappe.get_all(
 		"Distributor", filters={"enabled": 1, "poll_enabled": 1}, pluck="name")
@@ -579,6 +579,11 @@ def _to_error(do, message: str) -> None:
 	safe_commit()
 
 
+# These alerts are raised again at every poll while the order stays open. One mail per
+# cause a week; the cause is in the dedup key, so a new one is mailed at once.
+_ORDER_ALERT_MINUTES = 7 * 24 * 60
+
+
 def _alert_stale(row) -> None:
 	hint = (" If nothing more is coming, open it and press Actions, Nothing more coming."
 		if row.status == order_state.PARTIALLY_SHIPPED else "")
@@ -586,15 +591,14 @@ def _alert_stale(row) -> None:
 		f"Distributor Order stale >14d: {row.name}",
 		f"{row.name} ({row.distributor}) has been in status {row.status} since "
 		f"{row.placed_at} with no completion. Polling paused — please investigate.{hint}",
-		dedup_key=f"dist_stale_{row.name}")
+		dedup_key=f"dist_stale_{row.name}", window_minutes=_ORDER_ALERT_MINUTES)
 
 
 def _maybe_alert_short_ship(do) -> None:
-	"""Alert (once per DO) when a line settled below what we ordered (M4②).
+	"""Alert when a line settled below what we ordered (M4②).
 
 	v1 only ALERTS — the partial refund is manual (docs/rsr-fds-after-sale-sop.md).
-	A customer who paid for N and received M must not be silently left short.
-	Dedup per DO so a multi-poll settle does not re-nag."""
+	A customer who paid for N and received M must not be silently left short."""
 	short = short_shipped_lines([_line_to_dict(l) for l in do.lines])
 	if not short:
 		return
@@ -607,7 +611,9 @@ def _maybe_alert_short_ship(do) -> None:
 		f"Arrange a partial refund for the un-shipped units — this is a manual step "
 		f"(docs/rsr-fds-after-sale-sop.md). The cost invoice already books only the "
 		f"acknowledged quantity.",
-		dedup_key=f"dist_short_{do.name}")
+		dedup_key="dist_short_{0}_{1}".format(do.name,
+			",".join(f"{s['sku']}:{s['short_by']}" for s in short)),
+		window_minutes=_ORDER_ALERT_MINUTES)
 
 
 def freight_variance(invoiced, estimated, limit) -> float | None:
@@ -625,7 +631,7 @@ def _freight_limit(distributor: str) -> float:
 
 
 def _maybe_alert_freight(do) -> None:
-	"""Alert (once per DO) when the invoiced freight strays from the placement
+	"""Alert when the invoiced freight strays from the placement
 	figure by more than the house's limit — the one check
 	of whether the Freight tab's rules match what the house actually charges."""
 	gap = freight_variance(do.invoiced_freight, do.freight_cost, _freight_limit(do.distributor))
@@ -636,7 +642,7 @@ def _maybe_alert_freight(do) -> None:
 		f"{do.name} ({do.distributor}) was booked with freight {float(do.freight_cost or 0):.2f} "
 		f"but the invoice says {float(do.invoiced_freight or 0):.2f} (gap {gap:+.2f}). Check the "
 		f"house's freight rules in its Settings → Freight tab.",
-		dedup_key=f"dist_freight_{do.name}")
+		dedup_key=f"dist_freight_{do.name}_{gap}", window_minutes=_ORDER_ALERT_MINUTES)
 
 
 def _maybe_alert_hold(do, now) -> None:
@@ -649,7 +655,7 @@ def _maybe_alert_hold(do, now) -> None:
 		f"FDS Hold escalation ({level}): {do.name}",
 		f"{do.name} ({do.distributor}) has been on hold '{do.hold_status}' since "
 		f"{do.placed_at}. Attach/replace the ShipFFL to release it.",
-		dedup_key=f"dist_hold_{do.name}_{level}")
+		dedup_key=f"dist_hold_{do.name}_{level}_{do.hold_status}", window_minutes=_ORDER_ALERT_MINUTES)
 
 
 # ============================================================ feed watchdog (P3)

@@ -373,6 +373,73 @@ class TestPollOrderWorker(_Base):
 			dist_api.close_short_order(do.name)
 
 
+class TestOrderAlerts(_Base):
+	"""An alert about an order repeats weekly, not at every poll; a new cause is a new alert."""
+
+	PREFIX = "ffl_alert_sent:dist_"
+
+	def setUp(self):
+		super().setUp()
+		frappe.cache.delete_keys(self.PREFIX)
+		self.addCleanup(frappe.cache.delete_keys, self.PREFIX)
+		for target in (mock.patch("ffl_integrations.notifications._recipients", return_value=["owner@example.com"]),
+				mock.patch.object(tasks, "enqueue_distributor")):
+			target.start()
+			self.addCleanup(target.stop)
+		p = mock.patch.object(frappe, "sendmail")
+		self.mail = p.start()
+		self.addCleanup(p.stop)
+
+	def _order(self, status="Placed", days=1, **values):
+		do = self._do([{"sku": sku, "item_code": "DC-ACC", "wish_qty": 2, "ack_qty": 2}
+			for sku in ("DC-ACC", "DC-NO-ITEM")], status=status)
+		frappe.db.set_value("Distributor Order", do.name, {"next_poll_at": None, "placed_at":
+			frappe.utils.add_days(frappe.utils.now_datetime(), -days), **values}, update_modified=False)
+		return do
+
+	def _poll(self, do, hold="", freight=None, killed=()):
+		answer = {"hold_status": hold, "freight": freight, "lines": [
+			{"sku": sku, "invoiced_qty": 0, "item_status": "Killed" if sku in killed else ""}
+			for sku in ("DC-ACC", "DC-NO-ITEM")]}
+		with mock.patch.object(tasks, "_provider_for",
+				return_value=mock.Mock(get_order_status=lambda _n: answer)):
+			tasks.poll_order(do.name)
+
+	def _sent(self, do):
+		"""Subjects mailed about this order, and the shortest time (in days) before one repeats."""
+		quiet = [frappe.cache.ttl(k) for k in frappe.cache.get_keys(self.PREFIX) if do.name.encode() in k]
+		return ([c.kwargs["subject"].split("] ")[1].split(":")[0] for c in self.mail.call_args_list
+			if do.name in c.kwargs["subject"]], min(quiet) / 86400)
+
+	def test_a_stale_order_is_not_mailed_about_every_hour(self):
+		do = self._order(days=15)
+		tasks.poll_distributor_orders()
+		tasks.poll_distributor_orders()
+		subjects, quiet = self._sent(do)
+		self.assertEqual(subjects, ["Distributor Order stale >14d"])
+		self.assertGreater(quiet, 6)
+
+	def test_a_hold_and_a_freight_gap_are_not_mailed_about_at_every_poll(self):
+		do = self._order(status="Hold", days=3, freight_cost=0)
+		self._poll(do, hold="FDS Hold", freight=40)
+		self._poll(do, hold="FDS Hold", freight=40)
+		subjects, quiet = self._sent(do)
+		self.assertEqual(sorted(subjects), ["FDS Hold escalation (day3)", "Freight differs from the order"])
+		self.assertGreater(quiet, 6)
+		self._poll(do, hold="FDS Hold", freight=55)
+		self.assertEqual(self._sent(do)[0].count("Freight differs from the order"), 2)
+
+	def test_a_second_short_line_is_mailed_about_at_once(self):
+		do = self._order()
+		self._poll(do, killed=("DC-ACC",))
+		self._poll(do, killed=("DC-ACC",))
+		subjects, quiet = self._sent(do)
+		self.assertEqual(subjects, ["Distributor order short-shipped"])
+		self.assertGreater(quiet, 6)
+		self._poll(do, killed=("DC-ACC", "DC-NO-ITEM"))
+		self.assertEqual(self._sent(do)[0], ["Distributor order short-shipped"] * 2)
+
+
 class TestPlaceOrderWorker(_Base):
 	def test_place_writes_ack_and_sets_placed(self):
 		do = self._do([{"sku": "DC-ACC", "item_code": "DC-ACC", "wish_qty": 2,
