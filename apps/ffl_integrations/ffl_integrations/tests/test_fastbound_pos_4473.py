@@ -1845,6 +1845,102 @@ class FBMultiGunCoverage(SettingsSandbox, FrappeTestCase):
 			self._drop_log(form_id)
 			self._cleanup_invoice(inv_name)
 
+	def _two_gun_order(self, tag: str) -> tuple[str, str, tuple[str, str]]:
+		"""(draft, FastBound disposition id, serials), all removed when the test ends."""
+		serials, disp_id = (f"MG-{tag}-A", f"MG-{tag}-B"), f"FB-DISP-{tag}"
+		self._stock_both(*serials)
+		inv = self._draft_invoice_two_guns(*serials)
+		self.addCleanup(self._cleanup_invoice, inv)
+		self.addCleanup(frappe.db.delete, "Form 4473 Log", {"fastbound_disposition_id": disp_id})
+		return inv, disp_id, serials
+
+	def _booked(self, inv: str) -> list[str]:
+		return sorted(frappe.get_all("FFL Disposition",
+			{"linked_pos_invoice": inv, "docstatus": 1}, pluck="serial"))
+
+	def _refresh(self, inv: str) -> str:
+		from ffl_integrations.fastbound import pos_4473_recovery as recovery
+		with patch.object(recovery, "_probe_fastbound", return_value=([], None)):
+			return recovery.refresh_4473_status(inv)["state"]
+
+	def _may_submit(self, inv: str) -> bool:
+		from ffl_core.compliance.firearm import require_4473_and_nics_for_firearm_sale
+		doc = frappe.get_doc("POS Invoice", inv)
+		doc.docstatus = 1
+		try:
+			require_4473_and_nics_for_firearm_sale(doc)
+		except frappe.ValidationError:
+			return False
+		return True
+
+	def test_a_4473_voided_or_denied_after_its_proceed_unbooks_the_sale(self):
+		"""The Proceed booked the guns; the same form then ends Cancelled or Denied. No
+		record of the sale may survive for the gate or Refresh 4473 to read as cleared."""
+		for response, nics in ((4, "Cancelled"), (3, "Denied")):
+			with self.subTest(nics):
+				inv, disp_id, serials = self._two_gun_order(f"VOID{response}")
+				self._complete_4473(disp_id, f"FORM-VOID{response}", *serials, 2)
+				self.assertEqual(self._booked(inv), sorted(serials))
+				self.assertTrue(self._may_submit(inv))
+				with self.set_user("Guest"):  # as the webhook runs
+					self._complete_4473(disp_id, f"FORM-VOID{response}", *serials, response)
+				self.assertEqual(self._booked(inv), [])
+				self.assertEqual(self._refresh(inv), "not_ready")
+				self.assertEqual(frappe.db.get_value("POS Invoice", inv, "nics_status"), nics)
+				self.assertFalse(self._may_submit(inv))
+
+	def test_a_void_that_names_no_guns_still_reaches_the_order(self):
+		"""A voided disposition holds no items any more, so nothing resolves to a serial."""
+		inv, disp_id, serials = self._two_gun_order("VOIDX")
+		self._complete_4473(disp_id, "FORM-VOIDX", *serials, 2)
+		with patch.object(fb_webhook, "_authoritative_4473_serials", return_value=[]), patch("frappe.enqueue"):
+			fb_webhook._handle_form4473_completed(
+				{"id": "FORM-VOIDX", "disposition": {"id": disp_id}, "status": 3})
+		self.assertEqual(self._booked(inv), [])
+		self.assertEqual(frappe.db.get_value("POS Invoice", inv, "nics_status"), "Cancelled")
+
+	def test_voiding_one_form_leaves_another_forms_proceed_alone(self):
+		"""The void of the first form is delivered after the second one proceeded."""
+		inv, disp_id, serials = self._two_gun_order("VOIDO")
+		self._complete_4473(disp_id, "FORM-VOIDO-2", *serials, 2)
+		self._complete_4473(disp_id, "FORM-VOIDO-1", *serials, 4)
+		self.assertEqual(self._booked(inv), sorted(serials))
+		self.assertEqual(self._refresh(inv), "repaired_from_ledger")
+		self.assertTrue(self._may_submit(inv))
+
+	def test_refresh_does_not_trust_a_record_whose_4473_was_voided(self):
+		"""A draft from before the webhook cancelled such records."""
+		inv, disp_id, serials = self._two_gun_order("VOIDL")
+		self._complete_4473(disp_id, "FORM-VOIDL", *serials, 2)
+		frappe.db.set_value("Form 4473 Log", {"form4473_id": "FORM-VOIDL"}, "nics_status", "Cancelled")
+		frappe.db.set_value("POS Invoice", inv, "nics_status", "Cancelled")
+		self.assertEqual(self._refresh(inv), "not_ready")
+		self.assertEqual(frappe.db.get_value("POS Invoice", inv, "nics_status"), "Cancelled")
+
+	def test_a_corrected_form_on_the_same_disposition_books_again(self):
+		"""After a void, and after a manager's Redo with no void event: the new form's
+		Proceed must book the guns even though the old records share its disposition."""
+		from ffl_integrations.fastbound.pos_4473_recovery import manager_redo_4473
+		for tag in ("AGAINV", "AGAINR"):
+			with self.subTest(tag):
+				inv, disp_id, serials = self._two_gun_order(tag)
+				self._complete_4473(disp_id, f"FORM-{tag}-1", *serials, 2)
+				if tag == "AGAINV":
+					self._complete_4473(disp_id, f"FORM-{tag}-1", *serials, 4)
+				else:
+					manager_redo_4473(inv, "wrong address on the form")
+				# The old form can no longer book the guns: not by Refresh, not by a late commit event.
+				self.assertEqual(self._refresh(inv), "not_ready")
+				with patch.object(fb_webhook, "_sync_fb_direct_disposal_stock"):
+					fb_webhook._handle_disposition_committed(
+						{"dispositionId": disp_id, "items": [{"serial": s} for s in serials]})
+				self.assertEqual(self._booked(inv), [])
+				self.assertFalse(frappe.db.exists("Comment", {"reference_name": inv,
+					"content": ("like", "%Missing 4473 dispositions booked%")}))
+				self._complete_4473(disp_id, f"FORM-{tag}-2", *serials, 2)
+				self.assertEqual(self._booked(inv), sorted(serials))
+				self.assertTrue(self._may_submit(inv))
+
 	def test_a_failed_log_write_never_costs_the_sale(self):
 		ser_a, ser_b = "MG-LOGF-A", "MG-LOGF-B"
 		disp_id, form_id = "FB-LOG-DISP-F", "FB-LOG-FORM-F"

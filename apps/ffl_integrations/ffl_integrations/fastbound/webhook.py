@@ -573,7 +573,8 @@ def _find_draft_invoices_for_serials(serials: list[str]) -> dict[str, list[str]]
 def _record_disposition_audit(*, invoice_name: str, serials: list[str],
 	disposition_id: str, nics_status: str = "Proceed") -> None:
 	"""One FFL Disposition row per firearm SERIAL in the matched invoice,
-	idempotent on (fastbound_id, serial).
+	idempotent on (fastbound_id, serial). A cancelled row does not count: its form
+	was voided or redone, and a corrected form can come back on the same disposition.
 
 	A single POS Invoice Item line can carry multiple serials newline-joined
 	(qty>1), so split each line and mint one disposition per gun — each paired
@@ -635,7 +636,7 @@ def _record_disposition_audit(*, invoice_name: str, serials: list[str],
 		# insert so a concurrent duplicate delivery can't double-mint (ledger #1).
 		book_disposition_once(
 			dedup_key=f"{disposition_id}|{serial}",
-			exists_filters={"fastbound_id": disposition_id, "serial": serial},
+			exists_filters={"fastbound_id": disposition_id, "serial": serial, "docstatus": ("!=", 2)},
 			insert_fn=_insert,
 		)
 
@@ -731,7 +732,10 @@ def _handle_form4473_completed(data: dict) -> None:
 	# FastBound), or whose draft is later deleted / redone still has to be on file
 	# (ffl_core Form 4473 Log).
 	_record_4473_log(data, disposition_id, serials, list(matches), nics_status, pdf_url)
-	if not serials:
+	if nics_status in ("Denied", "Cancelled"):
+		for invoice_name in _cancel_booked_sales(disposition_id, _form_id(data, pdf_url)):
+			matches.setdefault(invoice_name, [])
+	if not serials and not matches:
 		_log_error(
 			title=f"FastBound form4473.completed: disposition {disposition_id} has no item serials",
 			message=json.dumps(data)[:5000],
@@ -767,6 +771,42 @@ def _handle_form4473_completed(data: dict) -> None:
 		_ensure_disposition_coverage(disposition_id, serials, nics_status)
 
 
+def _form_id(data: dict, pdf_url: str | None) -> str:
+	from ffl_core.compliance.webhook_fields import form_4473_id
+
+	return str(data.get("id") or "") or form_4473_id(pdf_url)
+
+
+def _cancel_booked_sales(disposition_id: str, form_id: str) -> list[str]:
+	"""This 4473 ended Denied or voided. Cancel the Retail Sale records an earlier
+	Proceed booked for it, or the submit gate and Refresh 4473 would go on reading the
+	sale as cleared. Orders still in Draft only: a finished sale is a person's call.
+	Another form on the same disposition that did get its Proceed keeps the records.
+	Returns the orders that lost one."""
+	if frappe.db.exists("Form 4473 Log", {"fastbound_disposition_id": disposition_id,
+			"nics_status": "Proceed", "form4473_id": ("!=", form_id)}):
+		return []
+	orders: list[str] = []
+	for row in frappe.get_all("FFL Disposition",
+			filters={"fastbound_id": disposition_id, "disposition_type": "Retail Sale", "docstatus": 1,
+				"linked_pos_invoice": ("is", "set")},
+			fields=["name", "linked_pos_invoice"]):
+		if frappe.db.get_value("POS Invoice", row.linked_pos_invoice, "docstatus") != 0:
+			continue
+		frappe.db.savepoint("cancel_booked_sale")
+		try:
+			disp = frappe.get_doc("FFL Disposition", row.name)
+			disp.flags.ignore_permissions = True  # the webhook runs as Guest
+			disp.cancel()
+		except Exception:  # noqa: BLE001 — the verdict must still reach the order
+			frappe.db.rollback(save_point="cancel_booked_sale")
+			_log_error(title=f"FastBound 4473 voided: could not cancel {row.name}",
+				message=frappe.get_traceback())
+		if row.linked_pos_invoice not in orders:
+			orders.append(row.linked_pos_invoice)
+	return orders
+
+
 def _record_4473_log(data: dict, disposition_id: str, serials: list[str],
 		invoices: list[str], nics_status: str, pdf_url: str | None) -> None:
 	"""Upsert this 4473's Form 4473 Log row (keyed by the FastBound form id, so a
@@ -774,13 +814,12 @@ def _record_4473_log(data: dict, disposition_id: str, serials: list[str],
 
 	Isolated in a savepoint: the record must never cost the sale — if it cannot
 	be written, the invoice still gets its 4473 verdict and the failure is logged."""
-	from ffl_core.compliance.webhook_fields import form_4473_id
 	from ffl_core.ffl_core.doctype.form_4473_log.form_4473_log import record_4473
 
 	frappe.db.savepoint("form_4473_log")
 	try:
 		name = record_4473(
-			form4473_id=str(data.get("id") or "") or form_4473_id(pdf_url),
+			form4473_id=_form_id(data, pdf_url),
 			pos_invoices=invoices,
 			customer=frappe.db.get_value("POS Invoice", invoices[0], "customer") if invoices else None,
 			serials=serials,
@@ -812,16 +851,19 @@ def _notify_if_nics_cleared(pos_invoice_name: str, prev_nics: str, new_nics: str
 
 def _notify_staff_of_nics(pos_invoice_name: str, prev_nics: str, new_nics: str) -> None:
 	"""Ring the counter's bell on a NICS verdict landing on a sale: Proceed, Delayed,
-	Denied, and a Delayed check clearing. A redelivery (status unchanged) stays quiet.
+	Denied, a Delayed check clearing, and a 4473 voided after its Proceed. A redelivery
+	(status unchanged) stays quiet.
 	The manager override never comes through here — that person is at the counter."""
-	if new_nics == prev_nics or new_nics not in ("Proceed", "Delayed", "Denied"):
+	voided = prev_nics == "Proceed" and new_nics == "Cancelled"
+	if new_nics == prev_nics or not (voided or new_nics in ("Proceed", "Delayed", "Denied")):
 		return
 	from ffl_core.alerts import notify_staff
 	from ffl_core.roles import COUNTER_4473_ROLES
 
 	buyer = frappe.db.get_value("POS Invoice", pos_invoice_name, "customer_name") or ""
 	cleared = prev_nics == "Delayed" and new_nics == "Proceed"
-	verdict = "Delayed NICS cleared: Proceed" if cleared else f"NICS {new_nics}"
+	verdict = "Delayed NICS cleared: Proceed" if cleared else \
+		"4473 voided after its Proceed" if voided else f"NICS {new_nics}"
 	notify_staff("POS Invoice", pos_invoice_name, f"{verdict} — {buyer} ({pos_invoice_name})",
 		COUNTER_4473_ROLES)
 
@@ -843,8 +885,12 @@ def _handle_disposition_committed(data: dict) -> None:
 	rows = frappe.get_all(
 		"FFL Disposition",
 		filters={"fastbound_id": disposition_id},
-		fields=["name", "disposition_type"],
+		fields=["name", "disposition_type", "docstatus"],
 	)
+	# A cancelled row belongs to a voided or redone form: it still marks this as a 4473
+	# (the stock sync below), but it is no record of this commit.
+	is_retail = any(r.disposition_type in ("Retail Sale", "Sale") for r in rows)
+	rows = [r for r in rows if r.docstatus != 2]
 
 	# Resolve the backstop's gun list BEFORE the writes below, same as
 	# _handle_form4473_completed: this is a network call, and everything after this
@@ -908,11 +954,11 @@ def _handle_disposition_committed(data: dict) -> None:
 
 	# Sync inventory for a gun disposed DIRECTLY in FastBound (no POS sale on our
 	# side): take it out of ERPNext stock so the two systems agree. Derive is_4473
-	# from the payload flag OR an existing retail committed row (belt-and-suspenders:
+	# from the payload flag OR an existing retail row (belt-and-suspenders:
 	# a real retail 4473 still HOLDs a mismatched serial even if a future payload drops
 	# the is4473 flag).
 	_sync_fb_direct_disposal_stock(
-		disposition_id, data, is_4473=_event_is_4473(data) or retail_committed)
+		disposition_id, data, is_4473=_event_is_4473(data) or is_retail)
 
 
 def _serial_on_open_pos_invoice(serial: str) -> bool:

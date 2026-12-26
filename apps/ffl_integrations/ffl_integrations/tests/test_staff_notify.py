@@ -88,6 +88,14 @@ class NicsVerdicts(_Base):
 			self._complete_4473(inv, response)
 			self.assertRang("POS Invoice", inv, {SALES: rings})
 
+	def test_a_4473_voided_after_its_proceed_rings(self):
+		inv = _bare("POS Invoice", "NTFY-INV-PV", customer_name="Buyer")
+		self._complete_4473(inv, 2)  # Proceed
+		self._complete_4473(inv, 4)  # voided
+		self._complete_4473(inv, 4)  # redelivered
+		self.assertEqual(_bell(SALES, "POS Invoice", inv), [
+			"NICS Proceed — Buyer (NTFY-INV-PV)", "4473 voided after its Proceed — Buyer (NTFY-INV-PV)"])
+
 	def test_a_delayed_check_cleared_by_disposition_committed_rings(self):
 		from ffl_integrations.fastbound import webhook as fb
 		inv = _bare("POS Invoice", "NTFY-INV-C", customer_name="Buyer",
