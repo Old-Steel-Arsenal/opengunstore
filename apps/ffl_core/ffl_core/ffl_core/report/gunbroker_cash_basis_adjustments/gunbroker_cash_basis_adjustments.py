@@ -68,7 +68,7 @@ def execute(filters=None):
 	period_start, period_end = _validate(filters)
 	company = filters.get("company") or frappe.defaults.get_user_default("Company")
 	if not company:
-		frappe.throw(_("Company is required — the schedule resolves its accounts per company."))
+		frappe.throw(_("Pick a company."))
 
 	orders = _fetch_orders(period_end)
 	invoices = _fetch_invoices(company, period_end)
@@ -89,53 +89,39 @@ def execute(filters=None):
 
 def _validate(filters):
 	if not filters.get("period_end"):
-		frappe.throw(_("Period End is required — every figure on this schedule is as-of that date."))
+		frappe.throw(_("Set Period End. Every figure is as of that date."))
 	period_end = getdate(filters.period_end)
 	if not filters.get("period_start"):
-		frappe.throw(_(
-			"Period Start is required — items 1 and 6 report movement DURING the "
-			"period, and item 3's opening column is the prior period's closing."))
+		frappe.throw(_("Set Period Start. Item 3's opening column is counted on the day before it."))
 	period_start = getdate(filters.period_start)
 	if period_start > period_end:
-		frappe.throw(_("Period Start must be on or before Period End"))
+		frappe.throw(_("Period Start must be on or before Period End."))
 	return period_start, period_end
 
 
 def _preamble(period_end):
-	"""The three statements printed at the head of the schedule. Each
-	one exists because a specific reader made a specific mistake without it."""
-	return (
-		'<div class="text-muted" style="line-height:1.6">'
-		+ _("<b>1.</b> Every GunBroker receipt posts on the date of its Sales Invoice "
-			"(D-16) and is <b>not back-dated</b> to the day the money was banked. "
-			"Item 3 below IS that gap. Do not count it again from the bank "
-			"statement — the same cheque would be income twice.")
-		+ "<br>"
-		+ _("<b>2.</b> Items 3, 4, 5 and 7 are recomputed <b>as-of {0}</b>, not from "
-			"today's status. Re-running this schedule for the same period end on "
-			"any later date returns the same figures — provided no ledger row "
-			"dated on or before that period end has been added, cancelled or "
-			"re-allocated since (see the si_outstanding alert)."
-		).format(period_end)
-		+ "<br>"
-		+ _("<b>3.</b> Item 3 gives an <b>opening</b> and a <b>closing</b> column "
-			"(opening = the prior period's closing, on the same basis). Roll "
-			"forward from those two columns directly; it does not depend on last "
-			"year's reversing entry having been made.")
-		+ "</div>")
+	"""The three statements printed at the head of the schedule. Each one exists
+	because a specific reader made a specific mistake without it."""
+	return "<br>".join((
+		_("1. GunBroker receipts carry the Sales Invoice date and are <b>not back-dated</b> to the deposit. "
+			"Item 3 is that gap: do not add it again from the bank statement."),
+		_("2. Items 3, 4, 5 and 7 are as of {0}. A rerun gives the same figures, provided no ledger row dated by "
+			"then changes, like a receipt matched to an unpaid invoice.").format(period_end),
+		_("3. Item 3's Opening is the prior period's Closing. Roll forward from those two columns, whether or "
+			"not last year's reversing entry was made.")))
 
 
 def _columns():
-	return [
-		{"label": _("Item"), "fieldname": "item", "fieldtype": "Int", "width": 50},
-		{"label": _("Line"), "fieldname": "label", "fieldtype": "Data", "width": 300},
-		{"label": _("Reference"), "fieldname": "reference", "fieldtype": "Data", "width": 260},
-		{"label": _("Payment Date"), "fieldname": "payment_date", "fieldtype": "Date", "width": 105},
-		{"label": _("Method"), "fieldname": "payment_mode", "fieldtype": "Data", "width": 130},
-		{"label": _("Cheque / Ref"), "fieldname": "check_no", "fieldtype": "Data", "width": 110},
-		{"label": _("Revenue Portion"), "fieldname": "revenue_portion", "fieldtype": "Currency", "width": 125},
-		{"label": _("Collected Portion"), "fieldname": "collected_portion", "fieldtype": "Currency", "width": 130},
-		{"label": _("Banked Amount"), "fieldname": "payment_amount", "fieldtype": "Currency", "width": 120},
+	columns = [
+		{"label": _("Item"), "fieldname": "item", "fieldtype": "Int", "width": 65},
+		{"label": _("Line"), "fieldname": "label", "fieldtype": "Data", "width": 410},
+		{"label": _("Reference"), "fieldname": "reference", "fieldtype": "Data", "width": 440},
+		{"label": _("Payment Date"), "fieldname": "payment_date", "fieldtype": "Date", "width": 135},
+		{"label": _("Method"), "fieldname": "payment_mode", "fieldtype": "Data", "width": 160},
+		{"label": _("Cheque / Ref"), "fieldname": "check_no", "fieldtype": "Data", "width": 130},
+		{"label": _("Revenue Portion"), "fieldname": "revenue_portion", "fieldtype": "Currency", "width": 150},
+		{"label": _("Collected Portion"), "fieldname": "collected_portion", "fieldtype": "Currency", "width": 155},
+		{"label": _("Banked Amount"), "fieldname": "payment_amount", "fieldtype": "Currency", "width": 145},
 		{"label": _("Refunded"), "fieldname": "refunded", "fieldtype": "Currency", "width": 105},
 		{"label": _("Difference"), "fieldname": "difference", "fieldtype": "Currency", "width": 100},
 		{"label": _("Opening"), "fieldname": "opening", "fieldtype": "Currency", "width": 110},
@@ -143,9 +129,11 @@ def _columns():
 		{"label": _("Paid"), "fieldname": "paid", "fieldtype": "Currency", "width": 110},
 		{"label": _("Closing"), "fieldname": "closing", "fieldtype": "Currency", "width": 115},
 		{"label": _("Amount"), "fieldname": "amount", "fieldtype": "Currency", "width": 115},
-		{"label": _("Note"), "fieldname": "note", "fieldtype": "Data", "width": 200},
+		{"label": _("Note"), "fieldname": "note", "fieldtype": "Data", "width": 1000},
 		{"label": _("Kind"), "fieldname": "row_kind", "fieldtype": "Data", "width": 80},
 	]
+	# Set here, because the table guesses from the first line, which is a heading.
+	return [{**c, "align": "right" if c["fieldtype"] in ("Currency", "Int") else "left"} for c in columns]
 
 
 # -------------------------------------------------------------- the predicate
@@ -272,7 +260,7 @@ def _cancel_note(order, as_of):
 	cancel = order.get("cancel_date")
 	if not cancel:
 		return ""
-	return (_("Cancelled — refund pending") if getdate(cancel) <= getdate(as_of)
+	return (_("Cancelled, refund pending") if getdate(cancel) <= getdate(as_of)
 		else _("Cancelled after period end"))
 
 
@@ -376,16 +364,14 @@ def _build_item1(account, *, opening, credits, debits, paid):
 	# of a mixed settlement. See the docstring — the name is the common case.
 	reversed_ = flt(flt(debits) - flt(paid), 2)
 	accrued = flt(flt(credits) - reversed_, 2)
-	note = _("Cash basis deducts the Paid column, not the movement.")
+	note = _("On the cash basis, deduct Paid only.")
 	if abs(reversed_) >= 0.01:
 		note = _(
-			"Accrued is net of {0} debited to this account this period not "
-			"backed by bank money — reversals on cancelled invoices, or fees "
-			"GunBroker credited back. Neither is Paid, and cash basis deducts "
-			"the Paid column, not the movement."
+			"Accrued is net of {0} with no bank money behind it (fees reversed on "
+			"cancelled invoices or credited by GunBroker). On the cash basis, deduct Paid only."
 		).format(f"{reversed_:,.2f}")
 	return [
-		_section(1, _("Accrued GunBroker Fees — roll-forward")),
+		_section(1, _("Accrued GunBroker Fees roll-forward")),
 		{"item": 1, "row_kind": "detail", "label": _("Accrued fee liability"),
 		 "reference": account, "opening": flt(opening, 2), "accrued": accrued,
 		 "paid": flt(paid, 2), "closing": flt(flt(opening) + accrued - flt(paid), 2),
@@ -397,12 +383,12 @@ def _build_item2(liabilities):
 	"""Item 2 — the two collected-for-somebody-else balances. Agency
 	liabilities: no profit-and-loss effect on either basis, listed so the
 	closing balance sheet can be tied out and the remittance chased."""
-	rows = [_section(2, _("Collected on behalf of the marketplace — closing balances"))]
+	rows = [_section(2, _("Collected for the marketplace, closing balances"))]
 	for account, balance in liabilities:
 		rows.append({"item": 2, "row_kind": "detail",
 			"label": _("Collected, not yet remitted"), "reference": account,
 			"closing": flt(balance, 2),
-			"note": _("Agency liability — no effect on gross receipts.")})
+			"note": _("Agency liability: no effect on gross receipts.")})
 	return rows
 
 
@@ -417,7 +403,7 @@ def _build_item3(orders, refunds, period_start, period_end):
 	# The prior period's last day — a plain calendar step, kept out of frappe so
 	# the whole of item 3 stays a pure function over dicts.
 	prior_end = getdate(period_start) - timedelta(days=1)
-	rows = [_section(3, _("Paid, not yet disposed (as-of {0})").format(period_end))]
+	rows = [_section(3, _("Paid, not yet disposed, as of {0}").format(period_end))]
 	open_total = close_total = 0.0
 	sums = {"revenue_portion": 0.0, "collected_portion": 0.0,
 		"payment_amount": 0.0, "refunded": 0.0, "difference": 0.0}
@@ -463,7 +449,7 @@ def _build_item3(orders, refunds, period_start, period_end):
 		# Concatenated, not either-or: a cancelled order that also settled this
 		# period is both things, and `or` printed only the first.
 		notes = [n for n in (
-			_("No amount recorded — a payment date with no figure behind it")
+			_("No amount recorded, only a payment date")
 				if flt(order.get("payment_amount")) <= 0 else "",
 			_cancel_note(order, period_end),
 			_refund_note(refund, period_end),
@@ -489,11 +475,10 @@ def _build_item3(orders, refunds, period_start, period_end):
 		})
 	rows.append({
 		"item": 3, "row_kind": "subtotal", "basis": "closing",
-		"label": _("Subtotal — closing as-of {0}; Opening column totals the prior period"
-			).format(period_end),
+		"label": _("Subtotal, closing as of {0}").format(period_end),
 		"opening": flt(open_total, 2), "closing": flt(close_total, 2),
 		**{k: flt(v, 2) for k, v in sums.items()},
-		"note": _("Revenue Portion is the gross-receipts figure; Banked Amount is what the bank took in."),
+		"note": _("Revenue Portion counts toward gross receipts. Banked Amount is what the bank took in."),
 	})
 	return rows
 
@@ -514,7 +499,7 @@ def _build_item4(invoices, receivable, period_end):
 	accrual income, so an inflated one understates cash-basis receipts — the
 	opposite of the direction everything else here errs in, and why it is worth
 	reading a second table for."""
-	rows = [_section(4, _("Invoiced, not yet collected (as-of {0})").format(period_end))]
+	rows = [_section(4, _("Invoiced, not yet collected, as of {0}").format(period_end))]
 	total = 0.0
 	for si in sorted(invoices, key=lambda s: (str(s.get("posting_date") or ""), s.get("name") or "")):
 		if getdate(si.get("posting_date")) > getdate(period_end):
@@ -528,11 +513,10 @@ def _build_item4(invoices, receivable, period_end):
 			"reference": si.get("gunbroker_order") or "",
 			"payment_date": si.get("posting_date"), "closing": balance})
 	rows.append({"item": 4, "row_kind": "subtotal", "basis": "closing",
-		"label": _("Subtotal — receivable at {0}").format(period_end),
+		"label": _("Subtotal, receivable on {0}").format(period_end),
 		"closing": flt(total, 2),
-		"note": _("Rebuilt from ERPNext's Payment Ledger — the same rows the "
-			"Accounts Receivable report reads — so a reconciled receipt, a "
-			"bad-debt journal and a credit note all clear it.")})
+		"note": _("The Payment Ledger rows the Accounts Receivable report reads, net of "
+			"receipts, bad-debt journals and credit notes.")})
 	return rows
 
 
@@ -568,25 +552,23 @@ def _build_item5(closing_orders, refunds, period_end, deposit_account=None):
 	find out. Named in a way that stays true when the card path wakes up: cheque
 	deposits land in the account below, another method lands in its own
 	clearing account, and the two are never added together."""
-	rows = [_section(5, _("Held in the deposit account — GunBroker items in transit"))]
+	rows = [_section(5, _("GunBroker payments in transit in the deposit account"))]
 	by_mode: dict[str, float] = {}
 	for order in _banked(closing_orders):
 		mode = order.get("payment_mode_used") or _("(unrecorded)")
 		by_mode[mode] = flt(by_mode.get(mode)) + flt(order.get("payment_amount"))
 	whereabouts = (
-		_("Cheque and money-order deposits land in {0}; another method sits in "
-			"its own clearing account.").format(deposit_account)
+		_("Checks and money orders are in {0}, other methods in their own clearing account."
+			).format(deposit_account)
 		if deposit_account else
-		_("No deposit account is set — fill in Check Deposit Account in "
-			"GunBroker Settings."))
+		_("No deposit account is set. Fill in Check deposit account in GunBroker Settings."))
 	for mode in sorted(by_mode):
 		rows.append({"item": 5, "row_kind": "detail",
 			"label": _("Banked, ledger not yet posted"), "reference": mode,
 			"closing": flt(by_mode[mode], 2),
-			"note": _("{0} By design (D-16) — the standing bank-reconciliation "
-				"item.").format(whereabouts)})
+			"note": _("{0} Expected on every bank reconciliation.").format(whereabouts)})
 	rows.append({"item": 5, "row_kind": "subtotal", "basis": "closing",
-		"label": _("Subtotal — equals item 3's Banked Amount"),
+		"label": _("Subtotal, equal to item 3's Banked Amount"),
 		"closing": flt(sum(by_mode.values()), 2)})
 	return rows
 
@@ -622,10 +604,10 @@ def _build_item6(settlements):
 	for label, amount in ((_("Sales tax statement remitted"), tax_paid),
 			(_("Fee statement debited"), fee_paid)):
 		rows.append({"item": 6, "row_kind": "detail",
-			"label": _("Settlement entry's bank credit, share for this liability"),
+			"label": _("Paid from the bank toward this liability"),
 			"reference": label, "amount": flt(amount, 2)})
 	rows.append({"item": 6, "row_kind": "subtotal", "basis": "period",
-		"label": _("Subtotal — total cash out to the marketplace"),
+		"label": _("Subtotal, cash paid to the marketplace"),
 		"amount": flt(tax_paid + fee_paid, 2)})
 	return rows
 
@@ -665,34 +647,28 @@ def _build_item7(closing_orders, refunds, period_end, *, debit_account,
 	revenue = flt(gross_revenue - refund_revenue, 2)
 	rows = [_section(7, _("Year-end entry for cash held against undelivered orders"))]
 	rows.append({"item": 7, "row_kind": "detail",
-		"label": _("Journal Entry to post at year end, reversed on day one of the next year"),
+		"label": _("Journal Entry to post at year end"),
 		# The credit side is a DEFAULT, and says so: which liability it belongs
 		# in is the accountant's single call and has not been made yet.
-		"reference": _("Dr {0} / Cr {1} (default — awaiting the accountant's choice)").format(
-			debit_account or _("<deposit account — set it in GunBroker Settings>"),
-			credit_account or _("<Customer Deposits — the accountant picks this once>")),
+		"reference": _("Dr {0} / Cr {1} (default)").format(
+			debit_account or _("[no deposit account in GunBroker Settings]"),
+			credit_account or _("[no Customer Deposits account]")),
 		"amount": banked,
-		"note": _("Amount is what the bank took in, not the order total.")})
+		"note": _("What the bank took in, not the order total. The accountant chooses the credit account. "
+			"Reverse the entry on the first day of the next year.")})
 	rows.append({"item": 7, "row_kind": "detail",
 		"label": _("Cash-basis adjustment to gross receipts"),
-		"reference": _("Revenue portion, net of refunds — add to gross receipts "
-			"for the year"),
+		"reference": _("Add to gross receipts for the year"),
 		"amount": revenue,
-		"note": _("{0} of revenue on these orders, less {1} given back in "
-			"refunds by the period end. The collected tax is in neither figure "
-			"— it is somebody else's money."
+		"note": _("{0} of revenue on these orders, less {1} refunded by the period end. "
+			"The tax collected for the marketplace is in neither figure."
 		).format(f"{gross_revenue:,.2f}", f"{refund_revenue:,.2f}")})
 	rows.append({"item": 7, "row_kind": "detail",
 		"label": _("Less: refunds paid on these orders by period end"),
-		"reference": _("Already on the ledger (Dr Debtors / Cr Bank) — the "
-			"entry above is gross of it"),
+		"reference": _("Already on the ledger, not taken off the entry above"),
 		"amount": refunded,
-		"note": _("Gross, as it left the bank. {0} of it comes off the revenue "
-			"line above. A refund GunBroker has not recomputed is a price "
-			"concession and comes off in full — the tax it bills us has not "
-			"moved. One it HAS recomputed is already out of the revenue "
-			"figure, and shows up here as a deposit larger than the order "
-			"(item 3's Difference column); that part comes off nothing."
+		"note": _("{0} of it comes off the revenue line above. The rest was paid above the order total "
+			"(item 3's Difference column): GunBroker lowered the total, or the buyer overpaid."
 		).format(f"{refund_revenue:,.2f}")})
 	return rows
 
@@ -873,7 +849,7 @@ def _fetch_accrual_rollforward(company, period_start, period_end):
 	makes the reversal disappear from the schedule entirely."""
 	account = account_for(company, ACCRUED_FEES_ACCOUNT)
 	if not account:
-		return {"account": _("{0} — not created yet").format(ACCRUED_FEES_ACCOUNT),
+		return {"account": _("{0} (not created yet)").format(ACCRUED_FEES_ACCOUNT),
 			"opening": 0.0, "credits": 0.0, "debits": 0.0, "paid": 0.0}
 	liabilities = [a for a in (account, account_for(company, MPF_TAX_ACCOUNT),
 		account_for(company, MSF_ACCOUNT)) if a]
