@@ -127,7 +127,7 @@ customer is charged only the per-gun Transfer Fee; the guns are already theirs.
 
 **Returns:** The 4473 kickoff result from start_4473_for_pos_invoice.
 
-**Permissions:** POS 4473 roles (_check_perm). Another customer's gun: Sales Manager / System Manager (compliance.firearm.refuse_another_customers_gun, on save).
+**Permissions:** POS 4473 roles (_check_perm). Another customer's gun needs a manager (compliance.firearm.refuse_another_customers_gun, on save).
 
 <sub>`apps/ffl_integrations/ffl_integrations/fastbound/pos_4473.py:437`</sub>
 

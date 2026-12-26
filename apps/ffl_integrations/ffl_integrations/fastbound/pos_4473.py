@@ -466,7 +466,7 @@ def start_transfer_for_pos_invoice(
 	    The 4473 kickoff result from start_4473_for_pos_invoice.
 
 	Permissions:
-	    POS 4473 roles (_check_perm). Another customer's gun: Sales Manager / System Manager
+	    POS 4473 roles (_check_perm). Another customer's gun needs a manager
 	    (compliance.firearm.refuse_another_customers_gun, on save).
 	"""
 	_check_perm()
