@@ -503,6 +503,14 @@ def _extract_pricing(body: dict) -> dict:
 	}
 
 
+def _tax_by_rate(tax_lines: list) -> str:
+	"""What the order was taxed under each WooCommerce rate, on goods and shipping (JSON)."""
+	rates = [{"id": str(t.get("rate_id")), "label": t.get("label") or "",
+		"amount": round(flt(t.get("tax_total")) + flt(t.get("shipping_tax_total")), 2)}
+		for t in tax_lines if isinstance(t, dict)]
+	return json.dumps([t for t in rates if t["amount"]])
+
+
 def _sync_woo_status_and_pricing(order_doc, body: dict) -> bool:
 	"""Mirror the WC order status + amounts onto an existing Woo Online Order.
 	Returns True if any field changed (so the caller persists). Keeps the POS
@@ -522,6 +530,11 @@ def _sync_woo_status_and_pricing(order_doc, body: dict) -> bool:
 		value = pricing[field]
 		if flt(getattr(order_doc, field, 0)) != value:
 			setattr(order_doc, field, value)
+			changed = True
+	if isinstance(body.get("tax_lines"), list):  # a reduced payload says nothing about them
+		rates = _tax_by_rate(body["tax_lines"])
+		if (getattr(order_doc, "tax_by_rate", None) or "[]") != rates:
+			order_doc.tax_by_rate = rates
 			changed = True
 	return changed
 

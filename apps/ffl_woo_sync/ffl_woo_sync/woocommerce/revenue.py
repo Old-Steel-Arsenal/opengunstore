@@ -35,6 +35,8 @@ call, logs, and ``create_web_invoice_now`` retries — resumable at every stage
 """
 from __future__ import annotations
 
+import json
+
 import frappe
 from frappe import _
 from frappe.utils import cint, flt, get_datetime, getdate, nowdate
@@ -219,6 +221,52 @@ def _sales_tax_account(company: str) -> str:
 	return account
 
 
+def excise_rate_ids() -> set[str]:
+	from ffl_core.utils import single_raw
+
+	return set((single_raw("WooCommerce Settings", "excise_tax_rate_ids") or "").replace(",", " ").split())
+
+
+def excise_split(order, company: str) -> tuple[float, str | None, str]:
+	"""(the excise tax in what WooCommerce taxed the order, its account, why that cannot be told).
+
+	California's firearm and ammunition excise is owed apart from sales tax. WooCommerce Settings
+	names its rates: a rate's label or percentage can change, so neither is read. A store with no
+	excise account may have any number of sales tax rates."""
+	raw = getattr(order, "tax_by_rate", None)
+	rates = json.loads(raw) if raw and isinstance(raw, str) else []
+	ids = excise_rate_ids() if rates else set()
+	excise = round(sum(t["amount"] for t in rates if t["id"] in ids), 2)
+	if not excise and (ids or len(rates) < 2):
+		return 0.0, None, ""
+	from ffl_core.setup.tax import sales_tax_and_excise_accounts
+
+	accounts = sales_tax_and_excise_accounts(company)[1]
+	if excise and len(accounts) == 1:
+		return excise, accounts[0], ""
+	if excise:
+		return 0.0, None, _("WooCommerce charged {0} of excise tax on order {1}, and {2} needs one excise tax "
+			"account on its default sales tax template.").format(f"{excise:.2f}", order.woo_order_id, company)
+	if not accounts:
+		return 0.0, None, ""
+	return 0.0, None, _("WooCommerce charged more than one tax on order {0}: {1}. Fill in Excise tax rate IDs in "
+		"WooCommerce Settings.").format(order.woo_order_id, ", ".join(
+			_("rate {0} {1} {2}").format(t["id"], t["label"], f"{t['amount']:.2f}") for t in rates))
+
+
+def collected_tax_rows(order, company: str, sales_account: str) -> list[dict]:
+	"""The tax WooCommerce collected, verbatim: an Actual row for sales tax, and one for excise."""
+	excise, excise_account, _why = excise_split(order, company)
+	rows = [
+		(sales_account, round(flt(order.total_tax) - excise, 2),
+			_("Sales tax collected by WooCommerce (Woo #{0})")),
+		(excise_account, excise, _("Excise tax collected by WooCommerce (Woo #{0})")),
+	]
+	return [{"charge_type": "Actual", "account_head": account,
+		"description": label.format(order.woo_order_id), "tax_amount": amount}
+		for account, amount, label in rows if amount]
+
+
 # ------------------------------------------------------------------- building
 
 
@@ -399,29 +447,28 @@ def _build_invoice(order, company: str):
 			" Booked {0}; the order carries no Transferred timestamp (it left before "
 			"that was recorded), so this invoice is dated the booking day."
 		).format(nowdate())
+	_mirror_amounts(si, order, company)
+	si.flags.ignore_permissions = True
+	si.insert()
+	return si
+
+
+def _mirror_amounts(si, order, company: str) -> None:
+	"""The order's lines, shipping and tax onto an empty invoice, less what was refunded."""
 	for row in build_invoice_items(order):
 		si.append("items", row)
 	# Customer-paid shipping as Woo books it (its freight tax rides in total_tax);
 	# income is always the taxes table's Shipping row, never this field.
 	si.ffl_shipping_amount = flt(order.shipping_total)
-	tax = flt(order.total_tax)
-	if tax:
-		si.append("taxes", {
-			"charge_type": "Actual",
-			"account_head": _sales_tax_account(company),
-			"description": _("Sales tax collected by WooCommerce (Woo #{0})").format(
-				order.woo_order_id),
-			"tax_amount": tax,
-		})
+	if flt(order.total_tax):
+		for row in collected_tax_rows(order, company, _sales_tax_account(company)):
+			si.append("taxes", row)
 	# WooCommerce partial refunds (D1): a recorded refund books this SI at the net
 	# via a Net-Total discount — never a phantom -1 firearm line. No-op when the
 	# order has no refunds (target_net == order_total). Lazy import: refunds.py
 	# imports _ensure_paid from here.
 	from ffl_woo_sync.woocommerce.refunds import apply_refund_discount
 	apply_refund_discount(si, order)
-	si.flags.ignore_permissions = True
-	si.insert()
-	return si
 
 
 def _ensure_paid(si, order, posting_date=None) -> None:
@@ -525,7 +572,7 @@ def create_sales_invoice_for_web_order(order) -> dict:
 				"the refunds on WooCommerce, and whether the goods shipped."))
 		return {"sales_invoice": existing.name if existing else None, "status": "refunded_in_full"}
 
-	held: list[str] = []
+	held, tax_unknown = [], ""
 	if existing:
 		si = frappe.get_doc("Sales Invoice", existing.name)
 		# A dangling draft may predate a refund's breakdown (or the refund itself):
@@ -534,14 +581,17 @@ def create_sales_invoice_for_web_order(order) -> dict:
 		# (modified == creation: every save, by staff or by this re-split, moves
 		# `modified`). A draft staff have edited — typically after the
 		# draft_total_mismatch alert — is theirs; it is verified as it stands.
-		if (refunds.total_refunded(order) > _TOTAL_TOLERANCE
-				and get_datetime(si.modified) == get_datetime(si.creation)):
-			si.set("items", build_invoice_items(order))
-			refunds.apply_refund_discount(si, order)
-			held = refunds.held_lines(si, order)
-			if not held:  # a save would make the draft look like a person's
-				si.flags.ignore_permissions = True
-				si.save()
+		if get_datetime(si.modified) == get_datetime(si.creation):
+			excise, excise_account, tax_unknown = refunds.net_excise(order, company)
+			if refunds.total_refunded(order) > _TOTAL_TOLERANCE or (
+					excise and excise_account not in {t.account_head for t in si.taxes}):
+				si.set("items", [])
+				si.set("taxes", [])
+				_mirror_amounts(si, order, company)
+				held = refunds.held_lines(si, order)
+				if not (held or tax_unknown):  # a save would make the draft look like a person's
+					si.flags.ignore_permissions = True
+					si.save()
 	else:
 		missing = lines_without_item(order)
 		if missing:
@@ -558,7 +608,15 @@ def create_sales_invoice_for_web_order(order) -> dict:
 			return {"sales_invoice": None, "status": "line_without_item"}
 		si = _build_invoice(order, company)
 		held = refunds.held_lines(si, order)
+		tax_unknown = refunds.net_excise(order, company)[2]
 
+	if tax_unknown:
+		alert_once(
+			"Sales Invoice", si.name,
+			title=f"Web order {order.name}: excise tax not told apart",
+			message=f"{tax_unknown}\n\n{si.name} stays a draft until then.",
+			description=f"Web order {order.name}: {tax_unknown} Then run create_web_invoice_now.")
+		return {"sales_invoice": si.name, "status": "draft_tax_unknown"}
 	if held:
 		refunds.alert_held(si.name, order, held,
 			f"before its sale was booked, and the POS cannot tell what shipped. {si.name} stays a draft",

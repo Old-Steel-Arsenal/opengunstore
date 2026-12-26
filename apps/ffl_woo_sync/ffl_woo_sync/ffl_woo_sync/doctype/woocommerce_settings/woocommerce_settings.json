@@ -22,6 +22,7 @@
   "column_sync",
   "request_timeout_seconds",
   "follow_category_tree",
+  "excise_tax_rate_ids",
   "tab_status",
   "section_status",
   "connect_status",
@@ -136,6 +137,12 @@
    "label": "Follow the catalog category tree"
   },
   {
+   "description": "California stores: the IDs of the WooCommerce tax rates that charge the firearm and ammunition excise tax, separated by commas.",
+   "fieldname": "excise_tax_rate_ids",
+   "fieldtype": "Data",
+   "label": "Excise tax rate IDs"
+  },
+  {
    "fieldname": "tab_status",
    "fieldtype": "Tab Break",
    "label": "Status"
@@ -188,7 +195,7 @@
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-11-20 12:00:00.000000",
+ "modified": "2026-12-26 15:00:00.000000",
  "modified_by": "Administrator",
  "module": "FFL Woo Sync",
  "name": "WooCommerce Settings",

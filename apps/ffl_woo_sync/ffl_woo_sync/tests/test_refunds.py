@@ -1253,6 +1253,174 @@ class PartOfALineRefunded(_RefundFlow):
 		self.assertEqual(self.shelf - self._shelf(), 3)
 
 
+def _tax_lines(sales, excise, **shipping) -> list[dict]:
+	"""An order's ``tax_lines``: rate 1 is the sales tax, rate 21 the excise."""
+	return [{"rate_id": 1, "label": "Sales tax", "tax_total": str(sales),
+			"shipping_tax_total": str(shipping.get("sales_on_shipping", 0))},
+		{"rate_id": 21, "label": "Firearm excise", "tax_total": str(excise),
+			"shipping_tax_total": str(shipping.get("excise_on_shipping", 0))}]
+
+
+class ExciseTaxOnline(_RefundFlow):
+	"""A California store charges sales tax (8.75%) and the firearm and ammunition excise tax (11%) online.
+	Each is owed to its own account, and a refund takes each back from its own."""
+	TEMPLATE_TITLE = "_Test PO CA"
+	PROFILE = "_Test PO CA Register"
+
+	@classmethod
+	def tax_rows(cls):
+		from ffl_core.setup.tax import EXCISE_ACCOUNT_NAME
+		from ffl_core.tests.test_preorder import _account
+		cls.sales_tax, cls.excise = _account("_Test PO CA Sales Tax"), _account(EXCISE_ACCOUNT_NAME)
+		return [(cls.sales_tax, 8.75), (cls.excise, 11)]
+
+	def setUp(self):
+		super().setUp()
+		self._rates("21, 22")
+
+	def _rates(self, ids: str) -> None:
+		frappe.db.set_single_value("WooCommerce Settings", "excise_tax_rate_ids", ids)
+
+	def _boxes(self, **kwargs) -> dict:
+		"""Two excised lines: 100 (tax 8.75 + 11) and 200 (tax 17.50 + 22)."""
+		body = self._body([(self.acc, 1, 100, 19.75), (self.acc, 1, 200, 39.5)], total_tax=59.25, **kwargs)
+		return {**body, "tax_lines": _tax_lines(26.25, 33)}
+
+	def _second_line_back(self, body, refund_id, **reported) -> dict:
+		self.client.list_order_refunds.return_value.append({"id": refund_id, "line_items": [{"quantity": -1,
+			"total": "-200", "total_tax": "-39.5", "meta_data": [{"key": "_refunded_item_id", "value": "101"}],
+			**reported}]})
+		body["refunds"] = [{"id": refund_id, "total": "-239.5"}]
+		with patch("frappe.enqueue"), patch.object(frappe, "in_test", False):
+			return refunds._reconcile(self._send(body))
+
+	def _taxes(self, doc) -> dict:
+		return {t.account_head: flt(t.tax_amount) for t in doc.taxes}
+
+	def test_a_gun_books_each_tax_to_its_account(self):
+		from ffl_core.tests.test_preorder import _gl
+
+		(gun,) = self._guns(1)
+		body = self._body([(self.web_gun, 1, 500, 98.75)], total_tax=98.75)
+		out = self._dispose(self._send({**self._typed(body, [gun]), "tax_lines": _tax_lines(43.75, 55)}))
+		self.assertEqual(out["invoice_status"], "created", out)
+		self.assertEqual(self._taxes(frappe.get_doc("Sales Invoice", out["sales_invoice"])),
+			{self.sales_tax: 43.75, self.excise: 55})
+		gl = _gl(out["sales_invoice"])
+		self.assertEqual((gl[self.sales_tax], gl[self.excise]), (-43.75, -55))
+
+	def test_the_tax_on_shipping_goes_with_its_rate(self):
+		body = self._body([(self.acc, 1, 100, 19.75)], total_tax=23.7, shipping=20)
+		body["tax_lines"] = _tax_lines(8.75, 11, sales_on_shipping=1.75, excise_on_shipping=2.2)
+		out, si = self._complete(body)
+		taxes = self._taxes(si)
+		self.assertEqual((out["status"], taxes[self.sales_tax], taxes[self.excise], si.grand_total),
+			("created", 10.5, 13.2, 143.7))
+
+	def test_two_rates_and_no_setting_wait_for_a_person(self):
+		"""Never guessed from a label or a percentage. Once the setting is filled in, the sale books."""
+		self._rates("")
+		body = self._boxes()
+		self._send(body)
+		out, si = self._complete(body)
+		self.assertEqual((out["status"], si.docstatus, self._todos(si)), ("draft_tax_unknown", 0, 1))
+		out, si = self._book(si.woo_online_order)
+		self.assertEqual((out["status"], si.docstatus, self._todos(si)), ("draft_tax_unknown", 0, 1))
+		self.assertEqual(self.shelf, self._shelf())
+		self._rates("21")
+		out, si = self._book(si.woo_online_order)
+		self.assertEqual((out["status"], self._taxes(si), si.grand_total),
+			("created", {self.sales_tax: 26.25, self.excise: 33}, 359.25))
+
+	def test_one_rate_needs_no_setting(self):
+		self._rates("")
+		body = self._body([(self.acc, 1, 100, 8.75)], total_tax=8.75)
+		out, si = self._complete({**body, "tax_lines": _tax_lines(8.75, 0)})
+		self.assertEqual((out["status"], self._taxes(si)), ("created", {self.sales_tax: 8.75}))
+
+	def test_a_refund_takes_each_tax_back_from_its_account(self):
+		back = [{"id": 1, "total": "-17.5"}, {"id": 21, "total": "-22"}]
+		for booked_first, refund_id in ((True, 9301), (False, 9302)):
+			with self.subTest(booked_first=booked_first):
+				self.client.list_order_refunds.return_value = []
+				body = self._boxes()
+				self._send(body)
+				if booked_first:
+					self._complete(body)
+				result = self._second_line_back(body, refund_id, taxes=back)
+				if booked_first:
+					self.assertEqual(result["status"], "adjusted", result)
+					si = frappe.get_doc("Sales Invoice", result["sales_invoice"])
+				else:
+					_out, si = self._complete(body)
+				self.assertEqual((si.docstatus, self._taxes(si), si.discount_amount, si.grand_total),
+					(1, {self.sales_tax: 8.75, self.excise: 11}, 0, 119.75))
+				self.assertEqual(refunds.reconcile_web_order_refund(si.woo_online_order)["status"], "already_net")
+
+	def test_a_refund_that_does_not_say_which_tax_waits_for_a_person(self):
+		body = self._boxes()
+		self._send(body)
+		_out, si = self._complete(body)
+		result = self._second_line_back(body, 9303)
+		self.assertEqual((result["status"], result["sales_invoice"]), ("held", si.name))
+		self.assertIn("excise", " ".join(result["reasons"]))
+
+	def test_an_invoice_booked_on_one_account_keeps_its_shape(self):
+		"""Booked before the split: correcting it is the accountant's entry, not a refund's."""
+		body = self._boxes()
+		body.pop("tax_lines")
+		self._send(body)
+		_out, si = self._complete(body)
+		self.assertEqual(self._taxes(si), {self.sales_tax: 59.25})
+		body["tax_lines"] = _tax_lines(26.25, 33)
+		result = self._second_line_back(body, 9304, taxes=[{"id": 1, "total": "-17.5"}, {"id": 21, "total": "-22"}])
+		self.assertEqual(result["status"], "adjusted", result)
+		self.assertEqual(self._taxes(frappe.get_doc("Sales Invoice", result["sales_invoice"])), {self.sales_tax: 19.75})
+
+	def test_a_pickup_ticket_carries_both_taxes(self):
+		from ffl_woo_sync.woocommerce import pickup
+
+		(gun,) = self._guns(1)
+		body = self._body([(self.web_gun, 1, 500, 98.75)], total_tax=98.75)
+		order = self._send({**self._typed(body, [gun]), "tax_lines": _tax_lines(43.75, 55)})
+		with patch.object(pickup, "is_own_license", return_value=True), patch("frappe.enqueue"):
+			self._rates("")
+			with self.assertRaisesRegex(frappe.ValidationError, "Excise tax rate IDs"):
+				pickup._pickup(self._row(order))
+			self._rates("21")
+			ticket = frappe.get_doc("POS Invoice", pickup._pickup(self._row(order))["pos_invoice"])
+		self.assertEqual((self._taxes(ticket), ticket.grand_total),
+			({self.sales_tax: 43.75, self.excise: 55}, 598.75))
+
+	def test_the_credit_note_of_a_returned_gun_takes_both_taxes_back(self):
+		from ffl_woo_sync.woocommerce import return_in_transit
+
+		(gun,) = self._guns(1)
+		body = self._body([(self.web_gun, 1, 500, 98.75)], total_tax=98.75)
+		body = {**self._typed(body, [gun]), "tax_lines": _tax_lines(43.75, 55)}
+		out = self._dispose(self._send(body))
+		self.client.list_order_refunds.return_value = [{"id": 9305, "line_items": [{"quantity": -1, "total": "-500",
+			"total_tax": "-98.75", "taxes": [{"id": 1, "total": "-43.75"}, {"id": 21, "total": "-55"}],
+			"meta_data": [{"key": "_refunded_item_id", "value": "100"}]}]}]
+		order = self._send({**body, "status": "refunded", "refunds": [{"id": 9305, "total": "-598.75"}]})
+		self.assertEqual(refunds._reconcile(order)["status"], "full_refund")
+		plan = return_in_transit.refund_plan(self._row(order),
+			frappe.get_doc("FFL Disposition", {"woo_online_order": order, "docstatus": 1}),
+			frappe.get_doc("Sales Invoice", out["sales_invoice"]), [], {}, "")
+		self.assertEqual((plan["goods"], {a: v for a, v in plan["charges"].items() if v}),
+			(500, {self.sales_tax: 43.75, self.excise: 55}))
+
+
+class TwoSalesTaxRates(_RefundFlow):
+	"""A state and a city rate in a store with no excise tax: one account, no question asked."""
+
+	def test_both_rates_go_to_the_sales_tax_account(self):
+		body = self._body([(self.acc, 1, 100, 8.25)], total_tax=8.25)
+		body["tax_lines"] = _tax_lines(6.25, 2)
+		out, si = self._complete(body)
+		self.assertEqual((out["status"], [flt(t.tax_amount) for t in si.taxes]), ("created", [8.25]))
+
+
 class OrderFirstSeenRefunded(_RefundFlow):
 	"""Every webhook of an order was lost, and staff send it again once it has shipped and was partly
 	refunded: that one body is all the POS ever hears of it."""

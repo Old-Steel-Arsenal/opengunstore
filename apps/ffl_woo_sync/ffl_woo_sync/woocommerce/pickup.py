@@ -56,6 +56,8 @@ from ffl_woo_sync.woocommerce.revenue import (
 	_resolve_web_customer,
 	_sales_tax_account,
 	build_invoice_items,
+	collected_tax_rows,
+	excise_split,
 	lines_without_item,
 )
 
@@ -208,15 +210,11 @@ def _invoice_taxes(order, company: str) -> list[dict]:
 				order.woo_order_id),
 			"tax_amount": shipping,
 		})
-	tax = flt(order.total_tax)
-	if tax:
-		rows.append({
-			"charge_type": "Actual",
-			"account_head": _sales_tax_account(company),
-			"description": _("Sales tax collected by WooCommerce (Woo #{0})").format(
-				order.woo_order_id),
-			"tax_amount": tax,
-		})
+	if flt(order.total_tax):
+		tax_unknown = excise_split(order, company)[2]
+		if tax_unknown:
+			frappe.throw(tax_unknown, title=_("Excise Tax"))
+		rows += collected_tax_rows(order, company, _sales_tax_account(company))
 	return rows
 
 
