@@ -76,7 +76,7 @@ test('after a refused receive, or one Frappe reports nowhere but on the promise,
 		await tick();
 		await p.desk.take(RECEIVE).fail(silent);
 		assert.deepStrictEqual(p.onReceipt(), ['AMMO']);
-		assert.match(p.said(), /Still in the session/);
+		assert.match(p.said(), /Still on this page/);
 		assert.strictEqual(p.ready(), true);
 		p.submit();
 		await tick();
@@ -313,7 +313,7 @@ test('an order placed after the page opened is staged from a fresh list', async 
 	assert.deepStrictEqual(p.desk.messages, [], 'nothing is said before the list is in');
 	await p.desk.take(/list_incoming$/).reply(onTheWay('DO-NEW'));
 	assert.deepStrictEqual(p.onReceipt(), ['GUN9']);
-	assert.match(p.said(), /DO-NEW staged/);
+	assert.match(p.said(), /DO-NEW is on the receipt/);
 
 	globalThis.frappe.route_options = { distributor_order: 'DO-DONE' };
 	p.app._stageFromRoute();
