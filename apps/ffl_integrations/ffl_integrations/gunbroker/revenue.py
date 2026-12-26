@@ -47,6 +47,7 @@ from frappe import _
 from frappe.utils import cint, flt, getdate, nowdate
 
 from ffl_core.api.manual_order import _ensure_ship_address
+from ffl_core.api.return_in_transit import books_closed
 # The shipping hook's resolution, so the freight row and GunBroker's own charge
 # rows on one invoice cannot disagree. Module-level name kept: tests patch it.
 from ffl_core.compliance.shipping_charge import company_cost_center as _cost_center
@@ -400,7 +401,7 @@ def _build_invoice(order, company: str):
 	si.gunbroker_order = order.name
 	# The month of the cost, however late this runs; today once that month is closed.
 	left_on = _goods_left_on(order)
-	closed = _is_closed(company, left_on)
+	closed = books_closed(company, left_on)
 	si.posting_date = nowdate() if closed else str(left_on)
 	si.set_posting_time = 1
 	si.ignore_pricing_rule = 1
@@ -426,27 +427,6 @@ def _goods_left_on(order):
 		{"docstatus": 1, "remarks": ("like", f"GunBroker Order #{order.gb_order_id} Item #%")},
 		"posting_date", order_by="posting_date asc")
 	return getdate(left_on or nowdate())
-
-
-def _is_closed(company: str, day) -> bool:
-	"""Are the books closed for ``day``, in any of the three ways ERPNext closes them?
-
-	An Accounting Period closes one document type at a time. A sale posts all three
-	below, so one of them closed is enough to date the whole sale today.
-	"""
-	day = getdate(day)
-	frozen = frappe.db.get_value("Company", company, "accounts_frozen_till_date")
-	if frozen and day <= getdate(frozen):
-		return True
-	if frappe.db.exists("Period Closing Voucher",
-			{"company": company, "docstatus": 1, "period_end_date": (">=", day)}):
-		return True
-	return bool(frappe.get_all("Accounting Period", limit=1, filters=[
-		["company", "=", company], ["disabled", "=", 0],
-		["start_date", "<=", day], ["end_date", ">=", day],
-		["Closed Document", "closed", "=", 1],
-		["Closed Document", "document_type", "in",
-			["Sales Invoice", "Payment Entry", "Journal Entry"]]]))
 
 
 def _refresh_draft(order, existing, company: str):
@@ -1224,7 +1204,7 @@ def _receipt_posting_date(si) -> str:
 	has since been frozen. Refusing to post at all would leave the cash off the
 	ledger entirely, so it lands today instead and says so.
 	"""
-	if _is_closed(si.company, si.posting_date):
+	if books_closed(si.company, si.posting_date):
 		frappe.msgprint(_(
 			"{0} is dated {1}, and the books are closed for that day, so its receipt "
 			"is posted today instead. The deposit date is on the entry's remarks "

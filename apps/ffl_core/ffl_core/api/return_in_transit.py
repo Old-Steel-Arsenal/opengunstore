@@ -37,7 +37,7 @@ from typing import NamedTuple
 
 import frappe
 from frappe import _
-from frappe.utils import cint, flt
+from frappe.utils import cint, flt, getdate
 
 from ffl_core.firearm import NOT_IN_BOOK_PREFIX, serialized_receipt_row
 from ffl_core.reservations import channel_reservations, lock_item_reservations
@@ -559,13 +559,33 @@ def _refund_plan(doc, link, order, original, **entered) -> dict:
 	return plan
 
 
+def books_closed(company: str, day) -> bool:
+	"""Are the books closed for ``day``, in any of the three ways ERPNext closes them?
+
+	An Accounting Period closes one document type at a time. A sale posts all three
+	below, so one of them closed is enough to date the whole sale today.
+	"""
+	day = getdate(day)
+	frozen = frappe.db.get_value("Company", company, "accounts_frozen_till_date")
+	if frozen and day <= getdate(frozen):
+		return True
+	if frappe.db.exists("Period Closing Voucher",
+			{"company": company, "docstatus": 1, "period_end_date": (">=", day)}):
+		return True
+	return bool(frappe.get_all("Accounting Period", limit=1, filters=[
+		["company", "=", company], ["disabled", "=", 0],
+		["start_date", "<=", day], ["end_date", ">=", day],
+		["Closed Document", "closed", "=", 1],
+		["Closed Document", "document_type", "in",
+			["Sales Invoice", "Payment Entry", "Journal Entry"]]]))
+
+
 def open_posting_date(company: str, date):
-	"""*date*, or today when *date* falls in a period the company has frozen."""
-	from frappe.utils import getdate, today
+	"""*date*, or today when the books are closed for *date*."""
+	from frappe.utils import today
 
 	day = getdate(date or today())
-	frozen = frappe.db.get_value("Company", company, "accounts_frozen_till_date")
-	return getdate(today()) if frozen and day <= getdate(frozen) else day
+	return getdate(today()) if books_closed(company, day) else day
 
 
 def _plan_total(plan) -> float:
