@@ -406,7 +406,7 @@
 				if (out.queued) frappe.show_alert({ message: __('Test sent to {0}', [esc(out.email)]), indicator: 'green' });
 				else frappe.msgprint(['Unsubscribed', 'Bounced', 'Complained'].indexOf(out.status) !== -1
 					? __('No test was sent: {0} is {1}.', [esc(out.email), esc(__(out.status))])
-					: __('No test was sent: the mail queue holds an unsubscribe for {0} (Email Unsubscribe).', [esc(out.email)]));
+					: __('No test was sent: {0} is on the Email Unsubscribe list.', [esc(out.email)]));
 			});
 		};
 		if (frm.is_dirty() || frm.is_new()) frm.save().then(go);
@@ -432,8 +432,7 @@
 			if (doc.finished_at) span += ' – ' + moment(doc.finished_at).format(
 				moment(doc.finished_at).isSame(doc.started_at, 'day') ? 'h:mm A' : 'MMM D, h:mm A');
 		}
-		return '<div class="mkt-foot"><span>' + esc(__('Template')) + ' <a href="/app/marketing-template/' + encodeURIComponent(doc.template)
-			+ '">' + esc(doc.template) + '</a></span><span>' + esc(__('Audience')) + ' ' + esc(audienceText(doc)) + '</span>'
+		return '<div class="mkt-foot"><span>' + esc(__('Audience: {0}', [audienceText(doc)])) + '</span>'
 			+ (span ? '<span>' + esc(span) + '</span>' : '') + '</div>';
 	}
 
@@ -458,7 +457,7 @@
 
 	function drawSent(frm, s, resend) {
 		var reasons = Object.keys(s.skip_reasons || {}).map(function (r) {
-			return '<tr><td>' + esc(__(SKIP_TEXT[r] || frappe.unscrub(r))) + '</td><td>' + esc(num(s.skip_reasons[r])) + '</td></tr>';
+			return '<tr><td>' + esc(__(SKIP_TEXT[r] || frappe.unscrub(r))) + '</td><td class="text-right">' + esc(num(s.skip_reasons[r])) + '</td></tr>';
 		}).join('');
 		frm.get_field('results_html').$wrapper.html('<div class="mkt-run">'
 			+ '<div class="mkt-tiles mkt-tiles-4">'
@@ -468,7 +467,7 @@
 			+ tile(s.unsubscribed, __('Unsubscribed')) + tile(s.bounced, __('Bounced')) + tile(s.complained, __('Complained'))
 			+ tile(s.failed, __('Failed'), '', s.failed > 0) + '</div>'
 			+ (reasons ? '<div class="mkt-skipped"><div class="mkt-h">' + esc(__('Skipped')) + '</div><table class="table table-sm"><thead><tr><th>'
-				+ esc(__('Reason')) + '</th><th>' + esc(__('People')) + '</th></tr></thead><tbody>' + reasons + '</tbody></table></div>' : '')
+				+ esc(__('Reason')) + '</th><th class="text-right">' + esc(__('People')) + '</th></tr></thead><tbody>' + reasons + '</tbody></table></div>' : '')
 			+ (resend ? '<div class="mkt-resend">' + esc(__('Resend')) + ' <a href="/app/marketing-campaign/' + encodeURIComponent(resend)
 				+ '">' + esc(resend) + '</a></div>' : '')
 			+ footer(frm) + '</div>');
@@ -610,14 +609,13 @@
 			+ '.mkt-progress{height:8px;border-radius:4px;background:var(--control-bg);overflow:hidden;margin:6px 0 16px}'
 			+ '.mkt-progress span{display:block;height:100%;background:var(--text-color)}.mkt-progress.mkt-held span{background:var(--text-muted)}'
 			+ '.mkt-error{margin:-8px 0 12px}.mkt-box .mkt-error{margin:0}'
-			+ '.mkt-tiles{display:grid;gap:12px;margin-bottom:16px}.mkt-tiles-4{grid-template-columns:repeat(4,minmax(0,1fr))}'
+			+ '.mkt-tiles{display:grid;margin-bottom:16px;border:1px solid var(--border-color);border-radius:var(--border-radius-md)}.mkt-tiles-4{grid-template-columns:repeat(4,minmax(0,1fr))}'
 			+ '@container (max-width:560px){.mkt-tiles-4{grid-template-columns:repeat(2,minmax(0,1fr))}}'
-			+ '.mkt-tile{border:1px solid var(--border-color);border-radius:var(--border-radius-md);padding:12px 14px}'
+			+ '.mkt-tile{padding:12px 14px}'
 			+ '.mkt-tile-n{font-size:var(--text-2xl);font-weight:600}.mkt-tile-x{font-size:var(--text-sm);color:var(--text-muted);font-weight:normal}'
 			+ '.mkt-tile-l{color:var(--text-muted)}'
 			+ '.mkt-h{font-weight:600;margin-bottom:6px}.mkt-skipped{max-width:480px}'
 			+ '.mkt-foot{display:flex;flex-wrap:wrap;gap:4px 24px;color:var(--text-muted);margin-top:8px}'
-			+ '.mkt-foot a{text-decoration:underline;color:var(--text-color)}'
 			+ '.mkt-resend{margin-bottom:8px}.mkt-resend a{text-decoration:underline}'
 			// In a narrow column (a small window with both sidebars open) the pairs stack instead of squeezing.
 			+ 'body[data-route^="Form/Marketing Campaign"] .frappe-control[data-fieldname="content_html"],'

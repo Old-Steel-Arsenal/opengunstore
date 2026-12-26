@@ -257,9 +257,9 @@
 		if (document.getElementById('mkt-import-style')) return;
 		$('<style id="mkt-import-style">'
 			+ 'body[data-route^="Form/Marketing Import"] .frappe-control[data-fieldname="result"]{container-type:inline-size}'
-			+ '.mkt-tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:4px 0 16px}'
+			+ '.mkt-tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin:4px 0 16px;border:1px solid var(--border-color);border-radius:var(--border-radius-md)}'
 			+ '@container (max-width:560px){.mkt-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}}'
-			+ '.mkt-tile{border:1px solid var(--border-color);border-radius:var(--border-radius-md);padding:12px 14px}'
+			+ '.mkt-tile{padding:12px 14px}'
 			+ '.mkt-tile-n{font-size:var(--text-2xl);font-weight:600}'
 			+ '.mkt-tile-l{color:var(--text-muted)}'
 			+ '.mkt-import-table{margin-bottom:8px}.mkt-import-table td:first-child{overflow-wrap:anywhere}.mkt-import-table th:first-child,.mkt-import-table td:first-child{padding-left:0}'
