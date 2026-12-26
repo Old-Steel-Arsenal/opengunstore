@@ -63,7 +63,7 @@
 	}
 
 	function card(title, inner) {
-		return '<div style="flex:1 1 160px;padding:12px 14px;border:1px solid var(--border-color);border-radius:10px">'
+		return '<div style="flex:1 1 160px;padding:12px 14px;border:1px solid var(--border-color);border-radius:var(--border-radius-md)">'
 			+ '<div class="text-muted" style="margin-bottom:4px">' + title + '</div>' + inner + '</div>';
 	}
 
@@ -78,14 +78,14 @@
 		var o = frm.__overview || {};
 		var esc = frappe.utils.escape_html;
 		var feedback = o.connected
-			? '<span class="indicator-pill green">' + __('Connected') + '</span>'
+			? __('Connected')
 				+ (o.verified_at ? ' <span class="text-muted" style="margin-left:6px;white-space:nowrap">'
 					+ esc(frappe.datetime.prettyDate(o.verified_at)) + '</span>' : '')
-			: '<span class="indicator-pill orange">' + __('Not connected') + '</span>';
+			: frappe.ui.badge.html({ label: __('Not connected'), theme: 'amber' });
 		var html = '<div style="display:flex;flex-wrap:wrap;gap:12px;max-width:960px;margin-bottom:16px">'
 			+ card(__('Marketing email'), checkbox('enabled', __('Enabled'), frm.doc.enabled))
 			+ card(__('Bounces and complaints'), feedback)
-			+ card(__('From'), o.sender ? esc(o.sender) : '')
+			+ card(__('From'), o.sender ? esc(o.sender) : frappe.ui.badge.html({ label: __('Not set'), theme: 'amber' }))
 			+ card(__('Store customers'), checkbox('auto_subscribe_customers', __('Subscribe store customers'),
 				frm.doc.auto_subscribe_customers))
 			+ '</div>';
@@ -112,7 +112,7 @@
 				+ '<td><a style="text-decoration:underline" href="/app/marketing-template/' + encodeURIComponent(a.template) + '">' + esc(a.template) + '</a></td>'
 				+ '<td>' + lastWeek(a) + '</td></tr>';
 		}).join('');
-		var html = '<div class="mkt-auto" style="overflow-x:auto;max-width:960px;margin-bottom:16px"><style>.mkt-auto td{vertical-align:middle}</style>'
+		var html = '<div class="mkt-auto" style="overflow-x:auto;max-width:960px;margin-bottom:16px"><style>.mkt-auto td{vertical-align:middle}.mkt-auto a[data-kind]{white-space:nowrap}</style>'
 			+ '<table class="table table-bordered" style="margin:0">'
 			+ '<thead><tr><th style="width:30%">' + __('Email') + '</th><th style="width:20%">' + __('Mode') + '</th>'
 			+ '<th style="width:25%">' + __('Template') + '</th><th style="width:25%">' + __('Last 7 days') + '</th></tr></thead>'
@@ -145,9 +145,9 @@
 		var parts = [];
 		if (a.sent) parts.push(link('Sent', __('{0} sent', [a.sent])));
 		if (a.opened) parts.push(link('Opened', __('{0} opened', [a.opened])));
-		if (a.clicks) parts.push(link('Clicked', __('{0} clicks', [a.clicks])));
+		if (a.clicks) parts.push(link('Clicked', ffl.count(a.clicks, 'click', 'clicks')));
 		if (a.orders) {
-			parts.push(link('Purchased', __('{0} orders', [a.orders]) + ' · '
+			parts.push(link('Purchased', ffl.count(a.orders, 'order', 'orders') + ', '
 				+ frappe.utils.escape_html(format_currency(a.revenue))));
 		}
 		return parts.join('<br>');

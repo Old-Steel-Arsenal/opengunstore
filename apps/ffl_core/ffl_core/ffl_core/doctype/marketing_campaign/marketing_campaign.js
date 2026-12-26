@@ -61,7 +61,7 @@
 
 	function audienceText(doc) {
 		var out = Number(doc.all_subscribed) ? __('everyone subscribed') : __('tagged {0}', [tags(doc.include_tags).join(', ')]);
-		if (doc.not_opened) out += ' · ' + __('did not open {0}', [doc.not_opened]);
+		if (doc.not_opened) out += ', ' + __('did not open {0}', [doc.not_opened]);
 		return out;
 	}
 
@@ -75,7 +75,7 @@
 			var text = reason === 'excluded_tag' ? __('tagged {0}', [tags(doc.exclude_tags).join(', ')]) : __(SKIP_TEXT[reason] || reason);
 			parts.push(num(n) + ' ' + text);
 		});
-		return total ? __('{0} skipped', [num(total)]) + ' · ' + parts.join(', ') : '';
+		return total ? __('{0} skipped', [num(total)]) + ': ' + parts.join(', ') : '';
 	}
 
 	// ── the confirmation bar ───────────────────────────────────────────────────────────────────────────
@@ -98,14 +98,14 @@
 			html = '<div class="mkt-bar mkt-bar-warn" role="alert"><div>' + esc(p.cannot_send) + '</div>'
 				+ '<div class="mkt-bar-actions"><button class="btn btn-default btn-sm mkt-keep">' + esc(__('Keep editing')) + '</button></div></div>';
 		} else {
-			lines.push('<span><span class="mkt-count">' + esc(num(p.recipients)) + '</span> ' + esc(__('recipients')) + ' · '
-				+ esc(audienceText(doc)) + '</span>');
+			lines.push('<span><span class="mkt-count">' + esc(num(p.recipients)) + '</span> '
+				+ esc(p.recipients === 1 ? __('recipient') : __('recipients')) + ', ' + esc(audienceText(doc)) + '</span>');
 			lines.push('<strong>' + esc(at ? __('Sends {0}', [sendTime(at) + ' ' + zone()]) : __('Sends now')) + '</strong>');
 			var skip = skipLine(doc, p.skipped);
 			if (skip) lines.push('<span class="text-muted">' + esc(skip) + '</span>');
 			lines.push('<span class="text-muted">' + esc(__('Counted {0}', [moment(p.counted).format('h:mm A')])) + '</span>');
 			var flight = (p.in_flight || []).map(function (c) {
-				return '<div class="mkt-flight">' + esc(__('{0} is still sending to some of these people', [c.campaign])) + '</div>';
+				return '<div class="mkt-flight">' + esc(__('{0} is still sending to some of these people.', [c.campaign])) + '</div>';
 			}).join('');
 			var sendButton = canSend
 				? '<button class="btn btn-primary btn-sm mkt-send">' + esc(at
@@ -547,7 +547,7 @@
 		} else if (doc.status === 'Scheduled' && manager) {
 			frm.add_custom_button(__('Back to draft'), function () { call(frm, 'campaign_back_to_draft', __('Back to draft')); });
 			frm.add_custom_button(__('Cancel campaign'), function () {
-				frappe.confirm(__('Cancel {0}? It will not be sent, and it cannot be brought back.', [esc(doc.name)]),
+				frappe.confirm(__('Cancel {0}? It will not be sent, and it cannot be brought back.', [esc(doc.title || doc.name)]),
 					function () { call(frm, 'campaign_cancel', __('Cancelled')); }, null, __('Cancel campaign'), __('Keep it'));
 			});
 		} else if (doc.status === 'Sending' && staff) {
@@ -593,7 +593,7 @@
 			+ '.mkt-meta{background:var(--card-bg);border-radius:var(--border-radius-md);padding:10px 14px;margin-bottom:10px}'
 			+ '.mkt-subject{font-weight:600;color:var(--text-color)}'
 			+ '.mkt-frame-wrap{background:var(--subtle-fg);border-radius:var(--border-radius-md);padding:12px;margin-bottom:16px}'
-			+ '.mkt-frame{display:block;width:100%;border:0;background:#fff;min-height:400px}.mkt-frame-empty{min-height:560px}'
+			+ '.mkt-frame{display:block;width:100%;border:0;background:#fff;min-height:400px}.mkt-frame-empty{min-height:560px}'   // ui-text: ok, an email is white paper in dark mode too
 			+ '.mkt-content{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}.mkt-from{margin-bottom:16px}'
 			+ '.mkt-run{max-width:960px;margin-bottom:16px;container-type:inline-size}'
 			+ '.mkt-run-head{display:flex;justify-content:space-between;align-items:baseline}'

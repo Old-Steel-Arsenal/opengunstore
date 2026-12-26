@@ -94,17 +94,17 @@
 			if (!email || invalid[row.email]) {
 				now = __('Invalid email'); colour = 'red'; after = __('Not imported');
 			} else if (seen[email]) {
-				now = __('Listed twice'); colour = 'gray'; after = __('Not imported');
+				now = __('Listed twice'); after = __('Not imported');
 			} else {
 				var status = current[email];
 				if (!status) {
-					now = __('New'); colour = 'green'; after = agreed ? __('Subscribed') : __('Not Subscribed');
+					now = __('New'); after = agreed ? __('Subscribed') : __('Not Subscribed');
 				} else if (status === 'Unsubscribed') {
 					now = __(status); colour = 'orange'; after = __('Stays unsubscribed');
 				} else if (status === 'Bounced' || status === 'Complained') {
 					now = __(status); colour = 'red'; after = status === 'Bounced' ? __('Stays bounced') : __('Stays complained');
 				} else {
-					now = __('On list'); colour = 'gray';
+					now = __('On list');
 					after = status === 'Not Subscribed' && agreed ? __('Subscribed') : (tagging ? __('Tags added') : __('No change'));
 				}
 			}
@@ -143,8 +143,8 @@
 		var r = p.report;
 		var notImported = p.rows.length - r.created - r.existing - r.kept_suppressed;
 		var lines = p.lines.slice(0, SHOWN).map(function (l) {
-			return '<tr><td>' + esc(l.email) + '</td><td>' + esc(l.name) + '</td><td><span class="indicator-pill '
-				+ l.colour + '">' + esc(l.now) + '</span></td><td>' + esc(l.after) + '</td></tr>';
+			return '<tr><td>' + esc(l.email) + '</td><td>' + esc(l.name) + '</td><td>'
+				+ (l.colour ? frappe.ui.badge.html({ label: l.now, theme: l.colour }) : esc(l.now)) + '</td><td>' + esc(l.after) + '</td></tr>';
 		}).join('');
 		area(frm).html(
 			'<div class="mkt-tiles">' + tile(r.created, __('New')) + tile(r.existing, __('Already on list'))
@@ -226,7 +226,7 @@
 		var current = p && p.asked === [frm.doc.csv_file, frm.doc.agreed, frm.doc.tags].join('\n');
 		var ready = current ? p.report.created + p.report.existing : 0;
 		if (ready) {
-			frm.add_custom_button(__('Import {0} contacts', [format_number(ready, null, 0)]), function () { run(frm); }, null, 'primary');
+			frm.add_custom_button(__('Import {0}', [ffl.count(format_number(ready, null, 0), 'contact', 'contacts')]), function () { run(frm); }, null, 'primary');
 		} else if (!current) {
 			frm.add_custom_button(__('Preview'), function () { preview(frm); }, null, 'primary');
 		}
@@ -241,7 +241,7 @@
 			+ '.mkt-tile{border:1px solid var(--border-color);border-radius:var(--border-radius-md);padding:12px 14px}'
 			+ '.mkt-tile-n{font-size:var(--text-2xl);font-weight:600}'
 			+ '.mkt-tile-l{color:var(--text-muted)}'
-			+ '.mkt-import-table{margin-bottom:8px}.mkt-import-table td{overflow-wrap:anywhere}.mkt-import-table td .indicator-pill{white-space:nowrap}.mkt-import-table th:first-child,.mkt-import-table td:first-child{padding-left:0}'
+			+ '.mkt-import-table{margin-bottom:8px}.mkt-import-table td:first-child{overflow-wrap:anywhere}.mkt-import-table th:first-child,.mkt-import-table td:first-child{padding-left:0}'
 			+ '.mkt-import-foot{margin-bottom:16px}'
 			+ '</style>').appendTo(document.head);
 	}

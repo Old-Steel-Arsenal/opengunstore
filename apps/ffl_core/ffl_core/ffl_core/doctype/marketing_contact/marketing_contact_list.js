@@ -26,6 +26,8 @@
 		return [row.first_name, row.last_name].filter(Boolean).join(' ') || row.name;
 	}
 
+	function contacts(n) { return ffl.count(n, 'contact', 'contacts'); }
+
 	function joinNames(names) {
 		if (names.length < 2) return names.join('');
 		return __('{0} and {1}', [names.slice(0, -1).join(', '), names[names.length - 1]]);
@@ -59,7 +61,7 @@
 		var rows = checked(listview);
 		if (!rows.length) return;
 		var known = (listview.mkt_tags || []).map(function (t) { return t.tag; });
-		tagPrompt(listview, __('Add a tag to {0}', [rows.length]), __('Add tag'), known, function (tag) {
+		tagPrompt(listview, __('Add a tag to {0}', [contacts(rows.length)]), __('Add tag'), known, function (tag) {
 			frappe.call({
 				method: API + 'tag_contacts', freeze: true,
 				args: { contacts: rows.map(function (r) { return r.name; }), add: [tag] },
@@ -80,7 +82,7 @@
 			frappe.show_alert({ message: __('None of them has a tag.'), indicator: 'orange' });
 			return;
 		}
-		tagPrompt(listview, __('Remove a tag from {0}', [rows.length]), __('Remove tag'), theirs.sort(), function (tag) {
+		tagPrompt(listview, __('Remove a tag from {0}', [contacts(rows.length)]), __('Remove tag'), theirs.sort(), function (tag) {
 			frappe.call({
 				method: API + 'tag_contacts', freeze: true,
 				args: { contacts: rows.map(function (r) { return r.name; }), remove: [tag] },
@@ -117,15 +119,15 @@
 				}
 				var merge = known.indexOf(to) !== -1;
 				var question = merge
-					? __('Merge {0} into {1} on {2} contacts?', [esc(tag), esc(to), count(tag)])
-					: __('Rename {0} to {1} on {2} contacts?', [esc(tag), esc(to), count(tag)]);
+					? __('Merge {0} into {1} on {2}?', [esc(tag), esc(to), contacts(count(tag))])
+					: __('Rename {0} to {1} on {2}?', [esc(tag), esc(to), contacts(count(tag))]);
 				frappe.confirm(question, function () { run(tag, to); });
 			},
 			secondary_action_label: __('Delete'),
 			secondary_action: function () {
 				var tag = (d.get_value('tag') || '').trim();
 				if (!tag) return;
-				frappe.confirm(__('Delete {0} from {1} contacts?', [esc(tag), count(tag)]), function () { run(tag, null); });
+				frappe.confirm(__('Delete {0} from {1}?', [esc(tag), contacts(count(tag))]), function () { run(tag, null); });
 			},
 		});
 		function label() {
@@ -137,8 +139,8 @@
 				method: API + 'manage_tag', freeze: true, args: to ? { tag: tag, to: to } : { tag: tag },
 				callback: function (r) {
 					var m = r.message;
-					frappe.show_alert({ message: m.to ? __('{0} is now {1} on {2} contacts', [esc(m.tag), esc(m.to), m.contacts])
-						: __('{0} deleted from {1} contacts', [esc(m.tag), m.contacts]), indicator: 'green' });
+					frappe.show_alert({ message: m.to ? __('{0} is now {1} on {2}', [esc(m.tag), esc(m.to), contacts(m.contacts)])
+						: __('{0} deleted from {1}', [esc(m.tag), contacts(m.contacts)]), indicator: 'green' });
 					d.hide();
 					if (listview.mkt_tag === m.tag || listview.mkt_tag === m.to) {
 						listview.mkt_tag = null;
@@ -163,7 +165,7 @@
 		}
 		var who = live.length <= NAMED
 			? joinNames(live.map(function (r) { return esc(personName(r)); }))
-			: __('{0} contacts', [live.length]);
+			: contacts(live.length);
 		frappe.confirm(__('Unsubscribe {0}? Only a manager can resubscribe them.', [who]), function () {
 			frappe.call({
 				method: API + 'unsubscribe_contacts', freeze: true,
