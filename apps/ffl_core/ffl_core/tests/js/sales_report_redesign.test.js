@@ -146,50 +146,50 @@ test('order margin: gross_merch 0 → 0 (no divide-by-zero)', () => {
 
 test('order footer: no flags → clean checkmark line', () => {
 	assert.deepStrictEqual(sr_order_footer({ missingCost: 0, taxMismatch: false, unclassified: 0 }),
-		{ clean: true, text: '✓ No data flags on this order' });
+		{ clean: true, text: '' });
 });
 
 test('order footer: understated cost → singular/plural line', () => {
 	assert.deepStrictEqual(sr_order_footer({ missingCost: 1, taxMismatch: false, unclassified: 0 }),
-		{ clean: false, text: '⚠ 1 line with understated cost' });
+		{ clean: false, text: '1 line with understated cost' });
 	assert.strictEqual(sr_order_footer({ missingCost: 3, taxMismatch: false, unclassified: 0 }).text,
-		'⚠ 3 lines with understated cost');
+		'3 lines with understated cost');
 });
 
 test('order footer: combines multiple flag types with " · "', () => {
 	assert.strictEqual(
 		sr_order_footer({ missingCost: 1, taxMismatch: true, unclassified: 2 }).text,
-		'⚠ 1 line with understated cost · tax mismatch · 2 unclassified charges');
+		'1 line with understated cost, tax mismatch, 2 unclassified charges');
 });
 
 test('order footer: names lines sold twice and lines costed from the serial record', () => {
 	assert.strictEqual(
 		sr_order_footer({ missingCost: 0, taxMismatch: false, unclassified: 0, doubleSale: 1, unledgered: 2 }).text,
-		'⚠ 1 line sold twice · 2 lines costed from the serial record');
+		'1 line sold twice, 2 lines costed from the serial record');
 });
 
 test('order footer: tax mismatch only', () => {
 	assert.deepStrictEqual(sr_order_footer({ missingCost: 0, taxMismatch: true, unclassified: 0 }),
-		{ clean: false, text: '⚠ tax mismatch' });
+		{ clean: false, text: 'tax mismatch' });
 });
 
 // -------- lines_cell drill-down entry HTML --------
 
 test('lines cell: "▸ N lines" anchor with data-invoice, plural aware', () => {
 	assert.strictEqual(sr_lines_cell_html('INV1', 2, false),
-		'<a class="sr-lines" data-invoice="INV1" href="#">▸ 2 lines</a>');
+		'<a class="sr-lines" data-invoice="INV1" href="#">2 lines</a>');
 	assert.strictEqual(sr_lines_cell_html('INV1', 1, false),
-		'<a class="sr-lines" data-invoice="INV1" href="#">▸ 1 line</a>');
+		'<a class="sr-lines" data-invoice="INV1" href="#">1 line</a>');
 });
 
 test('lines cell: order-level flag appends ⚠', () => {
 	assert.strictEqual(sr_lines_cell_html('INV1', 2, true),
-		'<a class="sr-lines" data-invoice="INV1" href="#">▸ 2 lines ⚠</a>');
+		'<a class="sr-lines" data-invoice="INV1" href="#">2 lines, check</a>');
 });
 
 test('lines cell: escapes the data-invoice attribute (defensive)', () => {
 	assert.strictEqual(sr_lines_cell_html('A"><b', 1, false),
-		'<a class="sr-lines" data-invoice="A&quot;&gt;&lt;b" href="#">▸ 1 line</a>');
+		'<a class="sr-lines" data-invoice="A&quot;&gt;&lt;b" href="#">1 line</a>');
 });
 
 // ------------------------------------------------ frozen key contract

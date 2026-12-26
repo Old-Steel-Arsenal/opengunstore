@@ -16,7 +16,7 @@ global.frappe = {
 require('../../ffl_core/report/sales_report/sales_report.js');
 const { formatter } = global.frappe.query_reports['Sales Report'];
 
-const MARK = '⧉';
+const MARK = 'on another sale';
 function cell(fieldname, row) {
 	return formatter(row[fieldname], row, { fieldname }, row, (v) => String(v ?? ''));
 }
