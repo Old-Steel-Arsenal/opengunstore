@@ -174,6 +174,14 @@ class TestReceiveLines(_IncomingBase):
 			"received_qty"), 2)
 		self.assertEqual(frappe.db.get_value("Distributor Order", do.name, "receive_status"), "Partial")
 
+	def test_the_date_on_receive_goods_is_the_receipts(self):
+		friday = frappe.utils.add_days(frappe.utils.nowdate(), -3)
+		do = self._do([{"sku": "DC-ACC", "item_code": "DC-ACC", "wish_qty": 1, "ack_qty": 1, "unit_cost": 1.0}],
+			status="Placed")
+		out = rb.receive_lines(do.name, [{"line_name": do.lines[0].name, "qty": 1}],
+			warehouse=self._warehouse, posting_date=friday)
+		self.assertEqual(str(frappe.db.get_value("Purchase Receipt", out["name"], "posting_date")), friday)
+
 	def test_over_receipt_is_refused(self):
 		do = self._do([{"sku": "DC-ACC", "item_code": "DC-ACC", "wish_qty": 1, "ack_qty": 1,
 			"unit_cost": 1.0}], status="Placed")

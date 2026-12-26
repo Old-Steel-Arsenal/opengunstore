@@ -572,7 +572,7 @@ def _payload_item(it: dict, item_code: str, meta: dict, qty: int, serials: list,
 
 
 @frappe.whitelist()
-def receive_lines(do_name: str, items, warehouse: str | None = None) -> dict:
+def receive_lines(do_name: str, items, warehouse: str | None = None, posting_date: str | None = None) -> dict:
 	"""Receive SOME units of a Distributor Order — the ones a receiver just
 	scanned — into stock and the A&D book, and hold them for the waiting order.
 
@@ -589,6 +589,7 @@ def receive_lines(do_name: str, items, warehouse: str | None = None) -> dict:
 	        firearm_type?, caliber?, importer?, service_need?, zero_cost_*?}] —
 	        list or JSON string.
 	    warehouse: Optional target warehouse (defaults like create_receive).
+	    posting_date: When the goods came in (default today).
 
 	Returns:
 	    create_receive's result ({ok, name, total}) plus ``do_name``.
@@ -637,6 +638,7 @@ def receive_lines(do_name: str, items, warehouse: str | None = None) -> dict:
 		"source": (distributor.code or "").strip() or "Distributor",
 		"acquisition_type": "Purchase",
 		"distributor_order": do.name,
+		"posting_date": posting_date,
 		"items": payload_items,
 	}
 	if warehouse:
@@ -938,7 +940,8 @@ def stage_invoice(invoice_name: str) -> dict:
 
 
 @frappe.whitelist()
-def receive_invoice_lines(invoice_name: str, items, warehouse: str | None = None) -> dict:
+def receive_invoice_lines(invoice_name: str, items, warehouse: str | None = None,
+		posting_date: str | None = None) -> dict:
 	"""Receive units of an outside-POS store invoice into stock and the A&D book —
 	``receive_lines`` for a parcel that has no Distributor Order.
 
@@ -958,6 +961,7 @@ def receive_invoice_lines(invoice_name: str, items, warehouse: str | None = None
 	        firearm_type?, caliber?, importer?, service_need?, sell_price?,
 	        is_antique?, year_made?, zero_cost_*?}] — list or JSON string.
 	    warehouse: Optional target warehouse (defaults like create_receive).
+	    posting_date: When the goods came in (default today).
 
 	Returns:
 	    create_receive's result ({ok, name, total}) plus ``invoice_name`` and
@@ -1014,6 +1018,7 @@ def receive_invoice_lines(invoice_name: str, items, warehouse: str | None = None
 		"source": (distributor.code or "").strip() or "Distributor",
 		"acquisition_type": "Purchase",
 		"notes": f"{distributor.name} invoice {inv.invoice_number}",
+		"posting_date": posting_date,
 		"items": payload_items,
 	}
 	if warehouse:
