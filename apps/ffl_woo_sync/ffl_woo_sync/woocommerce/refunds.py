@@ -110,8 +110,12 @@ def _drop_deleted_refunds(order_doc, body: dict) -> bool:
 		return False  # the body says nothing about refunds
 	listed = {str(r.get("id")) for r in body["refunds"] if isinstance(r, dict)}
 	gone = [r for r in (order_doc.refunds or []) if str(r.woo_refund_id) not in listed]
-	if not gone:
-		return False
+	return bool(gone) and _settle_deleted_refunds(order_doc, gone)
+
+
+@guest_job_elevated()
+def _settle_deleted_refunds(order_doc, gone: list) -> bool:
+	"""Elevated: the webhook runs as Guest, who may not assign a ToDo."""
 	from ffl_core.alerts import alert_once
 
 	invoice = frappe.db.get_value("Sales Invoice",
@@ -130,8 +134,9 @@ def _drop_deleted_refunds(order_doc, body: dict) -> bool:
 						else "WooCommerce did not report it as a manual refund, so the buyer may have the money back")
 					+ ", so it still counts here."),
 				description=(
-					f"Web order {order_doc.name}: {what} was deleted on WooCommerce and still counts here. If the "
-					"card processor shows no refund, remove the row from the order's refunds."))
+					f"Web order {order_doc.name}: {what} was deleted on WooCommerce and still counts here. "
+					+ (f"Check the credit note on {invoice}." if credited else
+						"If the card processor shows no refund, remove the row from the order's refunds.")))
 			continue
 		order_doc.remove(row)
 		if row.get("name"):

@@ -10,8 +10,8 @@ mints the missing accounting document the moment an order is fully disposed:
 - One submitted Sales Invoice per Transferred web order, mirroring the Woo
   amounts verbatim: lines at ``line_total / qty`` (discounts baked in), freight
   through the shared ``ffl_shipping_amount`` mechanism, and the tax
-  WooCommerce actually collected as a single Actual row (the interstate-tax
-  engine skips these SIs — there is no shipping Address to judge, and the
+  WooCommerce actually collected as Actual rows, sales tax and any excise on
+  their own accounts (the interstate-tax engine skips these SIs — there is no shipping Address to judge, and the
   destination call was made at Woo checkout).
 - ``update_stock=0``: stock already left via the dispositions, so the
   ``_moves_stock`` guards skip the dealer-disposition and shippable-FFL hooks

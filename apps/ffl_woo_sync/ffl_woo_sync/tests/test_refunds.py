@@ -1514,6 +1514,18 @@ class RefundDeletedOnWooCommerce(_RefundFlow):
 				out, si = self._complete(body)
 				self.assertEqual((out["status"], si.grand_total), ("created", 10.5))
 
+	def test_the_webhook_s_guest_session_still_reaches_the_managers(self):
+		body = self._body([(self.acc, 1, 60, 0)])
+		self._send(body)
+		self._refund(body, 9112, 45, refunded_payment=True)
+		frappe.set_user("Guest")
+		try:
+			order = self._delete(body, 9112)
+			self.assertEqual(frappe.session.user, "Guest")
+		finally:
+			frappe.set_user("Administrator")
+		self.assertTrue(self._asked(order, 9112))
+
 	def test_a_body_without_refunds_says_nothing_about_them(self):
 		body = self._body([(self.acc, 1, 60, 0)])
 		self._send(body)
