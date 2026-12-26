@@ -1111,7 +1111,8 @@ def finalize(count: str, item_rows=None) -> dict:
 				"expense_account": expense_account, "cost_center": cost_center, "items": sr_rows})
 			sr.flags.ignore_permissions = True
 			sr.insert()
-			sr.submit()
+			# Not submit(): over 100 rows ERPNext only queues that, and the count would close unadjusted.
+			sr._submit()
 			sr.add_comment("Comment", _("Posted by inventory count {0}, finalized by {1}.").format(
 				row.name, frappe.session.user))
 			sr_name = sr.name
