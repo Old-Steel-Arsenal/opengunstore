@@ -395,7 +395,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: frappe-bench
-          key: bench-v3-${{ runner.os }}-${{ steps.refs.outputs.image }}-py${{ steps.setup-python.outputs.python-version }}-frappe-${{ steps.refs.outputs.frappe }}-erpnext-${{ steps.refs.outputs.erpnext }}-hrms-${{ steps.refs.outputs.hrms }}-crm-${{ steps.refs.outputs.crm }}
+          key: bench-v4-${{ runner.os }}-${{ steps.refs.outputs.image }}-py${{ steps.setup-python.outputs.python-version }}-frappe-${{ steps.refs.outputs.frappe }}-erpnext-${{ steps.refs.outputs.erpnext }}-hrms-${{ steps.refs.outputs.hrms }}-crm-${{ steps.refs.outputs.crm }}
 
       # Self-hosted: the last run's bench is still on disk. It is reused only when it runs and is on the
       # wanted versions. An upgrade run moves its bench to other refs, so it parks the runner's bench and
@@ -473,6 +473,16 @@ jobs:
           FRAPPE_REDIS_QUEUE: redis://127.0.0.1:${{ job.services.redis.ports['6379'] }}
         run: bench get-app --skip-assets --branch ${{ steps.refs.outputs.crm }} crm https://github.com/frappe/crm.git
 
+      # Most of a bench is node_modules, which only builds need (and "Move the bench" installs its own).
+      # test_crm_composer_contract reads TipTap's.
+      - name: Drop node_modules from the bench
+        if: ${{ inputs.use_cache && runner.environment == 'github-hosted' && steps.bench-cache.outputs.cache-hit != 'true' }}
+        run: |
+          mv frappe-bench/apps/crm/frontend/node_modules/@tiptap tiptap || true
+          find frappe-bench/apps -name node_modules -type d -prune -exec rm -rf {} +
+          if [ -d tiptap ]; then mkdir -p frappe-bench/apps/crm/frontend/node_modules && mv tiptap frappe-bench/apps/crm/frontend/node_modules/@tiptap; fi
+          du -sh frappe-bench
+
       # Before our apps and the site are added, so neither is ever cached.
       # The restore has no restore-keys on purpose: a venv hardcodes its interpreter's path, so only an exact match works.
       - name: Save bench cache
@@ -491,11 +501,6 @@ jobs:
           bench set-config -g redis_cache redis://127.0.0.1:${{ job.services.redis.ports['6379'] }}
           bench set-config -g redis_queue redis://127.0.0.1:${{ job.services.redis.ports['6379'] }}
           bench set-config -g redis_socketio redis://127.0.0.1:${{ job.services.redis.ports['6379'] }}
-          # Site config overrides common config, so a kept site needs the new ports too.
-          if [ -f sites/ci.localhost/site_config.json ]; then
-            bench --site ci.localhost set-config db_host 127.0.0.1
-            bench --site ci.localhost set-config -p db_port ${{ job.services.mariadb.ports['3306'] }}
-          fi
 
       - name: Link our apps
         working-directory: frappe-bench
@@ -512,9 +517,9 @@ jobs:
           echo "--- apps.txt ---"
           cat sites/apps.txt
 
-      # From scratch: hosted runners and the drift check.
+      # The drift check: everything from scratch, as a new store's site is made.
       - name: Create CI site
-        if: ${{ !inputs.use_cache || runner.environment == 'github-hosted' }}
+        if: ${{ !inputs.use_cache }}
         working-directory: frappe-bench
         run: |
           bench new-site ci.localhost \
@@ -533,17 +538,41 @@ jobs:
           # The setup wizard and our masters: without them most tests have no Fiscal Year, accounts, etc.
           bench --site ci.localhost execute "ffl_core.setup.test_bootstrap.run"
 
-      # Self-hosted: the framework part of the site (schema, setup wizard) is dumped once per framework
-      # version and restored after that. Our three apps change every commit, so they are never in it.
-      - name: Create CI site (from template)
-        if: ${{ inputs.use_cache && runner.environment == 'self-hosted' }}
-        working-directory: frappe-bench
+      # The framework half of the site (schema, setup wizard) is the same for every commit on the same
+      # refs, so it is dumped once and loaded after that (scripts/ci/site_template.py). The key also
+      # covers the code of ours that fills it. Self-hosted runners keep the folder in the workspace.
+      - name: Site template key
+        id: template
+        if: ${{ inputs.use_cache }}
+        env:
+          SETUP: ${{ inputs.upgrade_from != '' && 'gunstore-old' || 'gunstore' }}/apps/ffl_core/ffl_core/setup
+          REFS: frappe-${{ steps.refs.outputs.frappe }}-erpnext-${{ steps.refs.outputs.erpnext }}-hrms-${{ steps.refs.outputs.hrms }}
         run: |
           set -euo pipefail
-          VER=$(./env/bin/python -c "import frappe, erpnext, hrms; print(f'frappe{frappe.__version__}-erpnext{erpnext.__version__}-hrms{hrms.__version__}')")
-          TPL="$GITHUB_WORKSPACE/site-template-${VER}.sql.gz"
-          if [ ! -f "$TPL" ] || [ ! -d sites/ci.localhost ]; then
-            echo "::notice::site template for ${VER} missing — building it (one-time slow path)"
+          code=$(cat "$SETUP"/{test_bootstrap,dev_site,item_groups,serial_tracking}.py | sha256sum | cut -c1-12)
+          echo "name=site-template-v1-${REFS}-${code}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore site template (hosted)
+        if: ${{ inputs.use_cache && runner.environment == 'github-hosted' }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.template.outputs.name }}
+          key: ${{ steps.template.outputs.name }}
+
+      - name: Create CI site (from template)
+        id: site
+        if: ${{ inputs.use_cache }}
+        working-directory: frappe-bench
+        env:
+          TEMPLATE: ${{ github.workspace }}/${{ steps.template.outputs.name }}
+        run: |
+          set -euo pipefail
+          template() { python3 "$GITHUB_WORKSPACE/gunstore/scripts/ci/site_template.py" "$1" --bench . --dir "$TEMPLATE"; }
+          rm -rf sites/ci.localhost
+          if [ -f "$TEMPLATE/site_config.json" ]; then
+            template load
+          else
+            echo "::notice::no site template yet, building it: ${TEMPLATE##*/}"
             bench new-site ci.localhost \
               --mariadb-root-password root \
               --admin-password admin \
@@ -555,19 +584,20 @@ jobs:
             # Not `bench execute`: it refuses an app that is not installed on the site. From sites/, because
             # Frappe's log paths are relative to it.
             ( cd sites && ../env/bin/python -c "import frappe; frappe.init(site='ci.localhost', sites_path='.'); frappe.connect(); from ffl_core.setup.test_bootstrap import run_template_stage; print(run_template_stage()); frappe.destroy()" )
-            bench --site ci.localhost backup
-            # shellcheck disable=SC2012  # newest backup by mtime; bench generates the names
-            latest=$(ls -t sites/ci.localhost/private/backups/*-database.sql.gz | head -1)
-            cp "$latest" "$TPL"
-          else
-            bench --site ci.localhost restore "$TPL" --mariadb-root-password root
-            bench --site ci.localhost set-config allow_tests true
+            template save
+            echo "built=true" >> "$GITHUB_OUTPUT"
           fi
           # crm comes with ffl_core, not from the template: an old release may predate it.
-          for app in ffl_core ffl_integrations ffl_woo_sync; do
-            bench --site ci.localhost install-app "$app"
-          done
+          bench --site ci.localhost install-app ffl_core ffl_integrations ffl_woo_sync
+          bench --site ci.localhost list-apps
           bench --site ci.localhost execute "ffl_core.setup.test_bootstrap.run"
+
+      - name: Save site template (hosted)
+        if: ${{ steps.site.outputs.built == 'true' && runner.environment == 'github-hosted' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.template.outputs.name }}
+          key: ${{ steps.template.outputs.name }}
 
       - name: Seed the old site with the old release's tests
         if: ${{ inputs.upgrade_from != '' && inputs.seed_with_old_tests && matrix.leg.suite == 'core' }}
