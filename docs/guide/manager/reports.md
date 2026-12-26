@@ -146,7 +146,7 @@ To export:
 
 | Report | Roles |
 |---|---|
-| Pending 4473 Orders | Sales User, Stock User, Stock Manager, Accounts User, System Manager |
+| Pending 4473 Orders | Sales User, Sales Manager, Stock User, Stock Manager, Accounts User, System Manager |
 | Pending Transfer Pickups | Sales User, Stock User, Stock Manager, System Manager |
 | Form 4473 Records | Sales User, Sales Manager, System Manager |
 | Firearms In Stock | Stock User, Stock Manager, System Manager |

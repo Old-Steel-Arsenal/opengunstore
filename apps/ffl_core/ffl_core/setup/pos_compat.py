@@ -111,9 +111,9 @@ def _grant(doctype: str, role: str, ptypes: tuple[str, ...], existing: bool) -> 
 
 _ROLE_GRANTS_KEY = "ffl_role_grants_done"  # "doctype|role" of every grant below already dealt with
 # (doctype, role, permissions, add_missing). User decisions 2026-10-08:
-#   POS Invoice report for Sales User -- frappe.desk.query_report runs a report only for someone with
+#   POS Invoice report for Sales User / Sales Manager -- frappe.desk.query_report runs a report only for someone with
 #     report permission on its ref doctype; both 4473 reports point at POS Invoice, where stock ERPNext
-#     gives Sales User read only, so the counter could neither open them nor see their Overview block
+#     gives both read only, so the counter could neither open them nor see their Overview block
 #     or the Pending 4473 card (gun_shop_cards._may_open, the same rule).
 #   FFL Acquisition read + report for Sales User / Sales Manager -- the Transfer pickups report. The
 #     doctype JSON grants it; this only matters on a site whose FFL Acquisition rules are Custom DocPerm.
@@ -136,6 +136,7 @@ _ROLE_GRANTS_KEY = "ffl_role_grants_done"  # "doctype|role" of every grant below
 # A row this makes carries exactly the permissions listed (_grant); a row that exists is only ever added to.
 ROLE_GRANTS = (
 	("POS Invoice", "Sales User", ("report",), False),
+	("POS Invoice", "Sales Manager", ("report",), False),
 	("FFL Acquisition", "Sales User", ("read", "report"), True),
 	("FFL Acquisition", "Sales Manager", ("read", "report"), True),
 	("Serial and Batch Bundle", "Sales User", ("read", "write", "create", "submit"), False),

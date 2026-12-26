@@ -17,7 +17,7 @@ After a few idle minutes the screen shows **Screen locked**. The person signed i
 | Role | Typical person | What they can open |
 |---|---|---|
 | **Sales User** | Counter clerk | Dashboard, Point of Sale, Create Order, Pending Order, Cash Drawer, Storage Locations, trade-ins, the 4473 flow, 4473 records, Pending 4473 Orders, Pending Transfer Pickups |
-| **Sales Manager** | Shift lead, owner | What Sales User opens except trade-ins, Pending 4473 Orders and Pending Transfer Pickups, plus Sales Report, Sales Summary, Cash Drawer Weekly, Hand-Asserted 4473 Dispositions, and the manager-only buttons below |
+| **Sales Manager** | Shift lead, owner | What Sales User opens except trade-ins and Pending Transfer Pickups, plus Sales Report, Sales Summary, Cash Drawer Weekly, Hand-Asserted 4473 Dispositions, and the manager-only buttons below |
 | **Stock User** | Receiving helper | Dashboard, Receive Goods, Upload Photos by Serial, Inventory Count, Storage Locations, Firearms In Stock, the compliance queues |
 | **Stock Manager** | Inventory lead | Everything Stock User has, plus Create Order, Pending Order, Cash Drawer, trade-ins, Distributors, Distributor Orders, Price Hub, finishing a count |
 | **Purchase User / Purchase Manager** | Buyer | Receive Goods, Distributors, Distributor Orders, Price Hub |
@@ -58,7 +58,7 @@ A clerk cannot cancel or amend a completed sale or a closing, delete a posted sa
 | Report | Roles |
 |---|---|
 | Firearms In Stock | Stock User, Stock Manager, System Manager |
-| Pending 4473 Orders | Sales User, Stock User, Stock Manager, Accounts User, System Manager |
+| Pending 4473 Orders | Sales User, Sales Manager, Stock User, Stock Manager, Accounts User, System Manager |
 | Pending Transfer Pickups | Sales User, Stock User, Stock Manager, System Manager |
 | Form 4473 Records (**4473 records**) | Sales User, Sales Manager, System Manager |
 | Sales Report, Sales Summary, Pre-order Deposits | Sales Manager, Accounts Manager, System Manager |

@@ -274,6 +274,17 @@ class ReportAccess(FrappeTestCase):
 		roles = {r.role for r in frappe.get_doc("Report", "Pending 4473 Orders").roles}
 		self.assertLessEqual({"Sales Manager", "System Manager"}, roles)
 
+	def test_a_login_with_only_sales_manager_opens_it(self):
+		from frappe.desk.query_report import run
+
+		email = "p4473-manager@example.com"
+		if not frappe.db.exists("User", email):
+			frappe.get_doc({"doctype": "User", "email": email, "first_name": "P4473", "send_welcome_email": 0,
+				"roles": [{"role": "Sales Manager"}]}).insert(ignore_permissions=True)
+		self.addCleanup(frappe.set_user, "Administrator")
+		frappe.set_user(email)
+		self.assertIn("result", run("Pending 4473 Orders"))
+
 
 # ===========================================================================
 # DISP-2026-02000 — the parked order nobody came back for

@@ -297,7 +297,7 @@ class RoleGrantDoctypesDrift(FrappeTestCase):
 			("POS Profile", "Sales User"): {"select", "read"},
 			("POS Profile", "Sales Manager"): {"select", "read"},
 			("POS Invoice", "Sales User"): {"report"} | counter,
-			("POS Invoice", "Sales Manager"): counter,
+			("POS Invoice", "Sales Manager"): {"report"} | counter,
 			("FFL Acquisition", "Sales User"): {"read", "report"},
 			("FFL Acquisition", "Sales Manager"): {"read", "report"},
 			("Serial and Batch Bundle", "Sales User"): {"read", "write", "create", "submit"},
