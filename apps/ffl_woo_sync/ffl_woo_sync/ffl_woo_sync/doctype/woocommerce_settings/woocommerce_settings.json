@@ -41,11 +41,10 @@
   },
   {
    "fieldname": "section_creds",
-   "fieldtype": "Section Break",
-   "label": "Connection"
+   "fieldtype": "Section Break"
   },
   {
-   "description": "HTTPS, no trailing slash.",
+   "description": "Starts with https and has no slash at the end.",
    "fieldname": "store_url",
    "fieldtype": "Data",
    "label": "Store URL",
@@ -83,14 +82,14 @@
    "fieldtype": "Column Break"
   },
   {
-   "description": "Must match the secret in the shop's WooCommerce FFL plugin (Dropship \u2192 Settings); blank turns drop-ship status events off.",
+   "description": "Same as in the website's FFL plugin (Dropship \u2192 Settings). Blank stops drop-ship status updates.",
    "fieldname": "outbound_webhook_secret",
    "fieldtype": "Password",
    "label": "Outbound status webhook secret"
   },
   {
    "default": "0",
-   "description": "Hourly, sends the email and name of customers added or changed in the POS to the shop's marketing list. The shop must answer POST /wp-json/opengunstore/v1/customers; the request is signed with the outbound webhook secret above.",
+   "description": "Every hour, new and changed customers go to the website's marketing list. Needs the outbound secret above.",
    "fieldname": "send_customer_events",
    "fieldtype": "Check",
    "label": "Send customer emails to the shop"
@@ -102,12 +101,11 @@
   },
   {
    "fieldname": "section_sync",
-   "fieldtype": "Section Break",
-   "label": "Sync"
+   "fieldtype": "Section Break"
   },
   {
    "default": "0",
-   "description": "Off: nothing is pushed, reconciled or audited.",
+   "description": "Off: nothing is sent to the website or checked against it.",
    "fieldname": "auto_sync_enabled",
    "fieldtype": "Check",
    "label": "Enable sync"
@@ -131,13 +129,13 @@
   },
   {
    "default": "1",
-   "description": "On: the catalog master's category tree sets this store's product categories; off leaves them as they are.",
+   "description": "Off leaves the website's product categories as they are.",
    "fieldname": "follow_category_tree",
    "fieldtype": "Check",
    "label": "Follow the catalog category tree"
   },
   {
-   "description": "California stores: the IDs of the WooCommerce tax rates that charge the firearm and ammunition excise tax, separated by commas.",
+   "description": "California only: IDs of the WooCommerce tax rates that charge excise tax, separated by commas.",
    "fieldname": "excise_tax_rate_ids",
    "fieldtype": "Data",
    "label": "Excise tax rate IDs"
@@ -149,8 +147,7 @@
   },
   {
    "fieldname": "section_status",
-   "fieldtype": "Section Break",
-   "label": "Status"
+   "fieldtype": "Section Break"
   },
   {
    "fieldname": "connect_status",
@@ -195,7 +192,7 @@
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-12-26 15:00:00.000000",
+ "modified": "2026-12-26 18:00:00",
  "modified_by": "Administrator",
  "module": "FFL Woo Sync",
  "name": "WooCommerce Settings",

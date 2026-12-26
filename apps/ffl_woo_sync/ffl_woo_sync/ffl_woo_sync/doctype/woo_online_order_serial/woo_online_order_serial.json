@@ -43,14 +43,14 @@
    "fieldtype": "Column Break"
   },
   {
-   "description": "The serial that ships; blank until entered in WooCommerce.",
+   "description": "The gun that ships. Entered in WooCommerce.",
    "fieldname": "confirmed_serial",
    "fieldtype": "Data",
    "in_list_view": 1,
    "label": "Confirmed Serial"
   },
   {
-   "description": "A placeholder serial that holds web stock until the confirmed serial arrives.",
+   "description": "Holds web stock until the confirmed serial arrives.",
    "fieldname": "stock_hold_serial",
    "fieldtype": "Data",
    "label": "Stock Hold Serial",
@@ -63,7 +63,7 @@
    "read_only": 1
   },
   {
-   "description": "Set after a refund on WooCommerce. A gun that has shipped goes to the buyer.",
+   "description": "A gun that has shipped goes to the buyer.",
    "fieldname": "refunded_gun",
    "fieldtype": "Select",
    "label": "Refunded Gun",
@@ -71,7 +71,7 @@
   },
   {
    "default": "local",
-   "description": "Only local, to_store and preorder units are disposed here; an fds serial just records the distributor's shipment.",
+   "description": "The store disposes local, to_store and preorder guns here. The distributor ships fds guns.",
    "fieldname": "fulfillment",
    "fieldtype": "Select",
    "label": "Fulfillment",
@@ -93,7 +93,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-26 16:00:00.000000",
+ "modified": "2026-12-26 18:00:00",
  "modified_by": "Administrator",
  "module": "FFL Woo Sync",
  "name": "Woo Online Order Serial",

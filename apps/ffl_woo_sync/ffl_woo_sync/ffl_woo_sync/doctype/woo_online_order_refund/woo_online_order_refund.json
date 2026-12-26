@@ -28,7 +28,6 @@
   },
   {
    "columns": 2,
-   "description": "Stored as a positive amount (WooCommerce reports it negative).",
    "fieldname": "refund_amount",
    "fieldtype": "Currency",
    "in_list_view": 1,
@@ -36,7 +35,7 @@
   },
   {
    "columns": 1,
-   "description": "Reverses the Woo tax row on the Sales Invoice instead of discounting the goods.",
+   "description": "Comes off the invoice's sales tax.",
    "fieldname": "tax_refunded",
    "fieldtype": "Currency",
    "label": "Tax Refunded",
@@ -52,14 +51,14 @@
   },
   {
    "columns": 1,
-   "description": "Reduces the invoice's shipping instead of discounting the goods.",
+   "description": "Comes off the invoice's shipping.",
    "fieldname": "shipping_refunded",
    "fieldtype": "Currency",
    "label": "Shipping Refunded",
    "read_only": 1
   },
   {
-   "description": "Fetched means tax and shipping came from WooCommerce's refund breakdown; any other status books the whole refund as a goods discount.",
+   "description": "Any status but Fetched books the whole refund as a discount on the goods.",
    "fieldname": "breakdown_status",
    "fieldtype": "Select",
    "options": "\nFetched\nPending\nNot in Woo\nRejected",
@@ -67,7 +66,7 @@
    "read_only": 1
   },
   {
-   "description": "The order lines this refund gave money back on, as WooCommerce reported them (JSON). A line refunded in full is taken off the Sales Invoice instead of discounted.",
+   "description": "A line refunded in full comes off the Sales Invoice. Any other is discounted.",
    "fieldname": "returned_lines",
    "fieldtype": "Small Text",
    "label": "Returned Lines",
@@ -75,7 +74,7 @@
   },
   {
    "default": "0",
-   "description": "WooCommerce reported that no payment went back through the gateway. Only such a refund stops counting when it is deleted on WooCommerce.",
+   "description": "No money went back through the payment gateway. Deleting it on WooCommerce undoes it here.",
    "fieldname": "manual_refund",
    "fieldtype": "Check",
    "label": "Manual Refund",
@@ -96,7 +95,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-26 15:00:00.000000",
+ "modified": "2026-12-26 18:00:00",
  "modified_by": "Administrator",
  "module": "FFL Woo Sync",
  "name": "Woo Online Order Refund",
