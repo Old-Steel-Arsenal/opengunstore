@@ -87,6 +87,12 @@ class TestBuildEvent(FrappeTestCase):
 		self.assertEqual([t["number"] for t in ev["tracking"]], ["9400A", "9400B"])
 		self.assertEqual(ev["tracking"][0]["shipped_at"], "2026-09-16")
 
+	def test_what_staff_write_stays_in_the_pos(self):
+		ev = se.build_event(self._do(status="Cancelled", hold_reason="note for staff only"),
+			frappe._dict(woo_order_id=1, site="retail"))
+		self.assertEqual((ev["status"], ev["hold_reason"]), ("Cancelled", ""))
+		self.assertNotIn("note for staff only", json.dumps(ev))
+
 	def test_json_serialisable(self):
 		ev = se.build_event(self._do(), frappe._dict(woo_order_id=1, site="retail"))
 		json.dumps(ev)
