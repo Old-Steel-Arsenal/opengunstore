@@ -25,7 +25,7 @@ Three facts force a human into the loop:
    the receiving dealer's, so there is no A&D acquisition and no disposition of
    ours to reverse. Our record is the sale (the Woo Online Order, or the Sales
    Invoice of a counter order) plus the Distributor Order, whose line holds
-   RSR's serial under **Serials (CSV)**.
+   RSR's serial under **Serials**.
 3. **We may still owe RSR for it.** Whether the cost reverses depends entirely
    on whether RSR accepts the goods back and issues a credit. Reversing our
    Purchase Invoice on our own initiative would erase a debt that still exists.
@@ -97,21 +97,25 @@ The gun is at the receiving FFL and cannot be released to the buyer.
 ### C-bis. Short-ship (RSR shipped fewer than we ordered)
 
 Common when fill-or-kill is off (web orders; counter orders have it on): RSR
-ships M of N units. The system **alerts automatically** (email "Distributor order
-short-shipped"; it can come again while other lines of the order are still open).
+ships M of N units. The order stays **Partially Shipped** while units RSR confirmed
+have not left. When RSR will send nothing more, open it and choose **Actions ›
+Nothing more coming**: it closes with what has shipped. The system **alerts
+automatically** (email "Distributor order short-shipped"; while the order stays open
+it comes again once a week, and at once when another line falls short).
 
-The cost Purchase Invoice and the Sales Report both use **Ack Qty**, the quantity
+The cost Purchase Invoice and the Sales Report both use **Confirmed**, the quantity
 RSR acknowledged when the order was placed. They are right when RSR acknowledged
-M. When RSR acknowledged more than it shipped, the cost is too high.
+M, or when you closed the order with **Nothing more coming**. When **Confirmed** is
+higher than what shipped, the cost is too high.
 
 The customer paid for N, though, so the refund for the N−M un-shipped units is a
 **manual** step (v1 does not auto-refund):
 
 1. Refund the customer for the short units, never with a −1 phantom line. On a web
    order, refund the amount on WooCommerce with the refunded quantity at 0 (as in
-   A); the POS holds a refund for part of a line's quantity.
-2. Compare **Ack Qty** with **Invoiced Qty** on the Distributor Order's lines.
-   If Ack Qty is higher, lower the quantity on the draft cost invoice to what RSR
+   A); once the sale is invoiced, the POS holds a refund for part of a line's quantity.
+2. Compare **Confirmed** with **Invoiced Qty** on the Distributor Order's lines.
+   If Confirmed is higher, lower the quantity on the draft cost invoice to what RSR
    shipped before it is submitted. The Sales Report cannot be corrected this way.
 
 ### D. Buyer simply never collects
