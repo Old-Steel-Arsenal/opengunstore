@@ -83,14 +83,15 @@ def record_order_refunds(order_doc, body: dict) -> bool:
 	refund id. A new row is "Pending": its tax / shipping breakdown is read
 	later, by :func:`_reconcile` in the long queue — never inside the webhook
 	request, where a slow WooCommerce could hold the delivery long enough for Woo
-	to disable the webhook. Returns True if any NEW refund row was added (so the
-	caller persists + triggers a reconcile). A re-delivered webhook → False."""
+	to disable the webhook. Returns True if any NEW refund row was added, or one
+	was dropped (:func:`_drop_deleted_refunds`), so the caller persists + triggers
+	a reconcile. A re-delivered webhook → False."""
 	_refresh_breakdown_fields(order_doc)
+	changed = _drop_deleted_refunds(order_doc, body)
 	rows = _woo_refund_rows(body)
 	if not rows:
-		return False  # nothing to record — don't even touch the child table
+		return changed  # nothing to record — don't even touch the child table
 	known = {str(r.woo_refund_id) for r in (order_doc.refunds or [])}
-	changed = False
 	for row in rows:
 		if row["woo_refund_id"] in known:
 			continue
@@ -101,12 +102,62 @@ def record_order_refunds(order_doc, body: dict) -> bool:
 	return changed
 
 
+def _drop_deleted_refunds(order_doc, body: dict) -> bool:
+	"""Follow refunds deleted on WooCommerce (*body* lists every refund the order has left). One Woo had
+	reported as manual never moved money: its row goes. Any other may have paid the buyer, or is on a
+	credit note already: it stays, and a person is asked. Returns True when a row went."""
+	if not isinstance(body.get("refunds"), list):
+		return False  # the body says nothing about refunds
+	listed = {str(r.get("id")) for r in body["refunds"] if isinstance(r, dict)}
+	gone = [r for r in (order_doc.refunds or []) if str(r.woo_refund_id) not in listed]
+	if not gone:
+		return False
+	from ffl_core.alerts import alert_once
+
+	invoice = frappe.db.get_value("Sales Invoice",
+		{"woo_online_order": order_doc.name, "docstatus": 1, "is_return": 0}, "name")
+	credited = invoice and frappe.db.exists("Sales Invoice", {"return_against": invoice, "docstatus": 1})
+	dropped = False
+	for row in gone:
+		what = f"refund {row.woo_refund_id} ({flt(row.refund_amount):.2f})"
+		if credited or not cint(row.get("manual_refund")):
+			alert_once(
+				"Woo Online Order", order_doc.name, dedupe_on_title=True,
+				title=f"Web order {order_doc.name}: refund {row.woo_refund_id} deleted on WooCommerce",
+				message=(
+					f"Woo #{order_doc.woo_order_id}: {what} is no longer on WooCommerce. "
+					+ ("A credit note is booked on this order" if credited
+						else "WooCommerce did not report it as a manual refund, so the buyer may have the money back")
+					+ ", so it still counts here."),
+				description=(
+					f"Web order {order_doc.name}: {what} was deleted on WooCommerce and still counts here. If the "
+					"card processor shows no refund, remove the row from the order's refunds."))
+			continue
+		order_doc.remove(row)
+		if row.get("name"):
+			frappe.db.delete("Woo Online Order Refund", {"name": row.name})
+		order_doc.add_comment("Comment", _("Refund {0} of {1} was deleted on WooCommerce. No payment had gone "
+			"back, so it no longer counts here.").format(row.woo_refund_id, f"{flt(row.refund_amount):.2f}"))
+		dropped = True
+		if invoice:
+			alert_once(
+				"Sales Invoice", invoice, dedupe_on_title=True,
+				title=f"Web order {order_doc.name}: refund {row.woo_refund_id} deleted after invoicing",
+				message=(
+					f"{invoice} was booked less {what}, which staff then deleted on WooCommerce; no payment had "
+					f"gone back. The order's net is now {target_net(order_doc):.2f}."),
+				description=(
+					f"Web order {order_doc.name}: {what} was deleted on WooCommerce after {invoice} was booked "
+					f"without that money. Amend the invoice to {target_net(order_doc):.2f}."))
+	return dropped
+
+
 # Refund row breakdown_status. Only FETCHED rows move tax / shipping; every other
 # row books the old way (its whole amount a goods discount). PENDING is re-read;
 # the other two are terminal.
 _FETCHED, _PENDING, _NOT_IN_WOO, _REJECTED = "Fetched", "Pending", "Not in Woo", "Rejected"
 _CENT = 0.01  # slack when checking a breakdown against the refund / the order
-_BREAKDOWN_FIELDS = ("breakdown_status", "tax_refunded", "shipping_refunded", "returned_lines")
+_BREAKDOWN_FIELDS = ("breakdown_status", "tax_refunded", "shipping_refunded", "returned_lines", "manual_refund")
 
 
 def has_pending_breakdown(order_doc) -> bool:
@@ -146,11 +197,13 @@ def _refresh_breakdown_fields(order_doc) -> None:
 
 
 def _settle_row(row, status: str, tax: float = 0.0, shipping: float = 0.0,
-		lines: list | None = None) -> None:
+		lines: list | None = None, manual: bool = False) -> None:
 	"""Write a refund row's breakdown straight onto the child row — never a save
 	of the parent order, whose ``modified`` a concurrent webhook save checks."""
 	values = {"breakdown_status": status, "tax_refunded": tax, "shipping_refunded": shipping,
 		"returned_lines": json.dumps(lines or [])}
+	if manual:
+		values["manual_refund"] = 1
 	for field, value in values.items():
 		setattr(row, field, value)
 	frappe.db.set_value("Woo Online Order Refund", row.name, values, update_modified=False)
@@ -242,11 +295,12 @@ def _apply_refund_breakdowns(order_doc, listed: dict, ids: set[str]) -> bool:
 			why = "WooCommerce does not list it on the order"
 		else:
 			tax, shipping = _refund_breakdown(refund)
+			manual = refund.get("refunded_payment") is False
 			why = _breakdown_problems(order_doc, flt(row.refund_amount), tax, shipping)
 			if not why:
-				_settle_row(row, _FETCHED, tax, shipping, _refund_lines(refund))
+				_settle_row(row, _FETCHED, tax, shipping, _refund_lines(refund), manual)
 				continue
-			_settle_row(row, _REJECTED)
+			_settle_row(row, _REJECTED, manual=manual)
 			why += f" (Woo reported tax {tax:.2f}, shipping {shipping:.2f})"
 		alert_once(
 			"Woo Online Order", order_doc.name, dedupe_on_title=True,

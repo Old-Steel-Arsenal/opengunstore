@@ -494,7 +494,33 @@ def create_sales_invoice_for_web_order(order) -> dict:
 		return {"sales_invoice": si.name, "status": "exists",
 			"delivery_notes": deliver_web_stock_lines(si)}
 
+	# A firearm in-store pickup is booked on its submitted POS Invoice; the
+	# Sales Invoice only appears when that ticket consolidates (async, and it
+	# can stay stuck — the */15 sweep alerts on that). Building one here
+	# would book the sale twice once the merge lands.
+	ticket = not existing and frappe.db.get_value(
+		"POS Invoice",
+		{"woo_online_order": order.name, "docstatus": 1, "is_return": 0},
+		"name")
+	if ticket:
+		return {"sales_invoice": None, "status": "counter_sale", "pos_invoice": ticket}
+
+	from ffl_core.alerts import alert_once
 	from ffl_woo_sync.woocommerce import refunds
+
+	net = refunds.target_net(order)
+	if flt(order.order_total) > _TOTAL_TOLERANCE >= net:
+		alert_once(
+			"Woo Online Order", order.name,
+			title=f"Web order {order.name}: refunded in full, not invoiced",
+			message=(
+				f"{order.name} (Woo #{order.woo_order_id}) has left the store, but its refunds "
+				f"({refunds.total_refunded(order):.2f}) come to its total ({flt(order.order_total):.2f}), so its "
+				"sale is not booked."),
+			description=(
+				f"Web order {order.name}: its refunds come to the whole order, so no invoice was made. Check "
+				"the refunds on WooCommerce, and whether the goods shipped."))
+		return {"sales_invoice": existing.name if existing else None, "status": "refunded_in_full"}
 
 	held: list[str] = []
 	if existing:
@@ -514,20 +540,8 @@ def create_sales_invoice_for_web_order(order) -> dict:
 				si.flags.ignore_permissions = True
 				si.save()
 	else:
-		# A firearm in-store pickup is booked on its submitted POS Invoice; the
-		# Sales Invoice only appears when that ticket consolidates (async, and it
-		# can stay stuck — the */15 sweep alerts on that). Building one here
-		# would book the sale twice once the merge lands.
-		ticket = frappe.db.get_value(
-			"POS Invoice",
-			{"woo_online_order": order.name, "docstatus": 1, "is_return": 0},
-			"name")
-		if ticket:
-			return {"sales_invoice": None, "status": "counter_sale", "pos_invoice": ticket}
 		missing = lines_without_item(order)
 		if missing:
-			from ffl_core.alerts import alert_once
-
 			alert_once(
 				"Woo Online Order", order.name,
 				title=f"Web order {order.name}: not invoiced, a line has no Item",
@@ -550,14 +564,11 @@ def create_sales_invoice_for_web_order(order) -> dict:
 
 	# Mirror against the NET Woo owes us (gross order_total minus any recorded
 	# partial refunds), not the gross — a refunded order is booked net (D1).
-	net = refunds.target_net(order)
 	diff = abs(flt(si.grand_total) - net)
 	if diff > _TOTAL_TOLERANCE:
 		# alert_once, not a bare log: the draft stays a backstop candidate, so a
 		# bare log would repeat every two hours — and a mismatch nobody is told
 		# about is an unbooked sale that goes quiet after the log's 14 days.
-		from ffl_core.alerts import alert_once
-
 		alert_once(
 			"Sales Invoice", si.name,
 			title=f"Web SI total mismatch for {order.name}",
