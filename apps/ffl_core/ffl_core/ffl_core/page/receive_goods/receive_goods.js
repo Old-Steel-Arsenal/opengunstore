@@ -1080,8 +1080,8 @@ class ReceiveGoodsApp {
 				const isInvoice = !!o.invoice_name;
 				const $o = $(`<div class="incoming-order">
 					<div class="grow">${esc(o.distributor)} ${isInvoice
-						? `<a href="/app/distributor-invoice/${encodeURIComponent(o.invoice_name)}">${__('Invoice')} ${esc(o.invoice_number)}</a>`
-						: `<a href="/app/distributor-order/${encodeURIComponent(o.do_name)}">${esc(o.do_name)}</a>`}
+						? `<a href="/app/distributor-invoice/${encodeURIComponent(o.invoice_name)}" target="_blank">${__('Invoice')} ${esc(o.invoice_number)}</a>`
+						: `<a href="/app/distributor-order/${encodeURIComponent(o.do_name)}" target="_blank">${esc(o.do_name)}</a>`}
 						<div class="text-muted">${[isInvoice ? __('Ordered outside the POS') : state,
 							tracking.length ? __('tracking {0}', [esc(tracking.join(', '))]) : __('not shipped yet'),
 							__('{0} of {1} to receive', [o.outstanding, o.expected])].join(', ')}</div></div>
@@ -2302,7 +2302,7 @@ class ReceiveGoodsApp {
 			const esc = frappe.utils.escape_html;
 			const ok = results.map((x) => {
 				const cand = x.lines && x.lines[0].do_meta;
-				return `<a href="/app/purchase-receipt/${x.name}">${x.name}</a>: ${cand ? esc(this._bucketText(cand)) : __('Store stock')}`
+				return `<a href="/desk/purchase-receipt/${x.name}">${x.name}</a>: ${cand ? esc(this._bucketText(cand)) : __('Store stock')}`
 					+ (x.paid ? `, ${__('seller paid {0} ({1})', [format_currency(x.paid.amount), esc(x.paid.method)])}` : '');
 			});
 			if (ok.length) frappe.show_alert({ message: ok.join('<br>'), indicator: 'green' }, 10);

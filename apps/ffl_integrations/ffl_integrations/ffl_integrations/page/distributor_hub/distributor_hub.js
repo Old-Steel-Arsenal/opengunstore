@@ -124,9 +124,9 @@ class DistributorHubApp {
 		const fact = (label, value) => $facts.append(`<dt>${esc(label)}</dt><dd>${value}</dd>`);
 		// Ordering / Ship to store open their tab (the hash) on the provider's settings page.
 		(row.summary || []).forEach((item) => fact(item.label, row.settings_doctype
-			? `<a href="/app/${frappe.router.slug(row.settings_doctype)}#${item.tab}">${esc(item.value)}</a>` : esc(item.value)));
+			? `<a href="/desk/${frappe.router.slug(row.settings_doctype)}#${item.tab}">${esc(item.value)}</a>` : esc(item.value)));
 		const o = row.orders;
-		fact(__('Orders'), `<a href="/app/distributor-order?distributor=${encodeURIComponent(row.name)}">${[
+		fact(__('Orders'), `<a href="/desk/distributor-order?distributor=${encodeURIComponent(row.name)}">${[
 			o.draft && __('{0} draft', [o.draft]),
 			o.in_flight && __('{0} on order', [o.in_flight]),
 			o.attention && `<span class="warn">${ffl.count(o.attention, 'needs attention', 'need attention')}</span>`,

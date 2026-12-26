@@ -225,7 +225,7 @@ class DistributorOrdersApp {
 				<td class="wide">${img}</td>
 				<td class="full">${frappe.utils.escape_html(row.item_name || '')}<br>
 					<span class="muted">${doIdText(row, row.offers[0].sku)}</span>
-					<a href="/app/price-hub/${encodeURIComponent(ffl_integrations.cart.keyOf(row))}">${__('Price history')}</a></td>
+					<a href="/desk/price-hub/${encodeURIComponent(ffl_integrations.cart.keyOf(row))}">${__('Price history')}</a></td>
 				<td class="full">${offers}</td>
 				<td class="num wide">${fmt_money(row.map)}</td>
 				<td class="num wide">${fmt_money(row.msrp)}</td>
@@ -516,7 +516,7 @@ class DistributorOrdersApp {
 			// Same item as an open POS order, invoice not linked yet: receive the order.
 			if (v.likely_order) return `<br>${__('Probably {0}. Receive that order.', [doLink('distributor-order', v.likely_order)])}`;
 			return v.received ? `<br><span class="muted">${__('Received')}</span>`
-				: `<br><a class="warn" href="/app/receive-goods">${__('To receive')}</a>`;
+				: `<br><a class="warn" href="/desk/receive-goods">${__('To receive')}</a>`;
 		};
 		const body = rows.map((v, i) => `<tr class="order-row" data-i="${i}">
 			<td class="nowrap">${doLink('distributor-invoice', v.name, v.invoice_number)}
