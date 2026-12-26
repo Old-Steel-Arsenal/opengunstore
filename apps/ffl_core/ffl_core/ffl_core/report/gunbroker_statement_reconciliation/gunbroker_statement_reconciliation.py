@@ -75,15 +75,12 @@ def execute(filters=None):
 	filters = frappe._dict(filters or {})
 	statement_type = filters.get("statement_type") or FEE_STATEMENT
 	if statement_type not in STATEMENT_TYPES:
-		frappe.throw(_("Unknown statement type {0} — choose one of: {1}").format(
+		frappe.throw(_("Unknown statement type {0}. Choose one of: {1}.").format(
 			statement_type, ", ".join(STATEMENT_TYPES)))
 	if not filters.get("from_date") or not filters.get("to_date"):
-		frappe.throw(_(
-			"From Date and To Date are required — they are the statement's own "
-			"period, and they are what separates a timing gap from a real "
-			"difference."))
+		frappe.throw(_("Set the statement's own period. Without it a timing gap looks like a difference."))
 	if getdate(filters.from_date) > getdate(filters.to_date):
-		frappe.throw(_("From Date must be on or before To Date"))
+		frappe.throw(_("The statement period ends before it starts. Check the dates."))
 
 	statement = _parse_statement(_statement_source(filters))
 	# The statement's own orders are fetched whatever their posting date: an
@@ -107,10 +104,7 @@ def _statement_source(filters):
 	text = filters.get("statement_text")
 	if text:
 		return text
-	frappe.throw(_(
-		"Attach the GunBroker statement or paste it into Statement Text. There "
-		"is no API for either document — the fee and tax statements only exist "
-		"as downloads from the GunBroker back office."))
+	frappe.throw(_("Download the statement from GunBroker, then attach it or paste its table."))
 
 
 def _read_attachment(file_url):
@@ -119,7 +113,7 @@ def _read_attachment(file_url):
 	# this wants streaming, or a row cap with a message saying so.
 	name = frappe.db.get_value("File", {"file_url": file_url}, "name")
 	if not name:
-		frappe.throw(_("Attachment {0} not found").format(file_url))
+		frappe.throw(_("The file {0} is gone. Attach it again.").format(file_url))
 	content = frappe.get_doc("File", name).get_content()
 	if isinstance(content, bytes):
 		# utf-8-sig: a marketplace statement will have been through Excel, and
@@ -134,36 +128,23 @@ def _read_attachment(file_url):
 
 
 def _preamble(statement_type):
-	which = (_("the fee bill (issued about the 2nd, auto-debited about the 20th)")
-		if statement_type == FEE_STATEMENT
-		else _("the sales-tax statement (remitted 10–14 days after issue)"))
-	return (
-		'<div class="text-muted" style="line-height:1.6">'
-		+ _("Reconciling <b>{0}</b> — {1} — order by order and item by item, "
-			"never month against month: an order sold on the 30th and shipped "
-			"on the 2nd sits in different months on the two sides, and that is "
-			"a <b>timing</b> row, not a difference.").format(statement_type, which)
-		+ "<br>"
-		+ _("The export format has <b>not yet been sampled</b> (appendix #9). "
-			"Columns are matched by meaning, so a statement whose headers are "
-			"spelled differently should still parse — but if the row count "
-			"looks wrong, check the parse before concluding the accruals are.")
-		+ "</div>")
+	return _("This report has not yet been tried on a real GunBroker {0}. "
+		"If rows are missing, check the file's column headings first.").format(statement_type)
 
 
 def _columns():
 	return [
-		{"label": _("Status"), "fieldname": "status_label", "fieldtype": "Data", "width": 165},
-		{"label": _("Order #"), "fieldname": "order_id", "fieldtype": "Data", "width": 110},
-		{"label": _("Item #"), "fieldname": "item_id", "fieldtype": "Data", "width": 110},
+		{"label": _("Status"), "fieldname": "status_label", "fieldtype": "Data", "width": 195},
+		{"label": _("Order #"), "fieldname": "order_id", "fieldtype": "Data", "align": "left", "width": 120},
+		{"label": _("Item #"), "fieldname": "item_id", "fieldtype": "Data", "align": "left", "width": 120},
 		{"label": _("Statement"), "fieldname": "statement_amount", "fieldtype": "Currency", "width": 115},
 		{"label": _("POS"), "fieldname": "pos_amount", "fieldtype": "Currency", "width": 115},
 		{"label": _("Difference"), "fieldname": "difference", "fieldtype": "Currency", "width": 110},
-		{"label": _("POS Document"), "fieldname": "reference", "fieldtype": "Data", "width": 190},
-		{"label": _("Accrual"), "fieldname": "accrual", "fieldtype": "Data", "width": 95},
-		{"label": _("POS Date"), "fieldname": "posting_date", "fieldtype": "Date", "width": 100},
-		{"label": _("Statement Date"), "fieldname": "statement_date", "fieldtype": "Data", "width": 110},
-		{"label": _("Statement Line"), "fieldname": "description", "fieldtype": "Data", "width": 200},
+		{"label": _("POS Document"), "fieldname": "reference", "fieldtype": "Data", "align": "left", "width": 210},
+		{"label": _("Accrual"), "fieldname": "accrual", "fieldtype": "Data", "align": "left", "width": 95},
+		{"label": _("POS Date"), "fieldname": "posting_date", "fieldtype": "Date", "align": "left", "width": 115},
+		{"label": _("Statement Date"), "fieldname": "statement_date", "fieldtype": "Data", "align": "left", "width": 140},
+		{"label": _("Statement Line"), "fieldname": "description", "fieldtype": "Data", "align": "left", "width": 260},
 	]
 
 
@@ -220,13 +201,10 @@ def _parse_statement(text):
 	missing from the statement, which reads as a catastrophic billing failure
 	and is really a wrong file."""
 	body = (text or "").strip()
-	if not body:
-		frappe.throw(_("The statement is empty — attach a file or paste the table."))
 	reader = csv.reader(io.StringIO(body), delimiter=_delimiter(body))
-	try:
-		header = next(reader)
-	except StopIteration:
-		frappe.throw(_("The statement is empty — attach a file or paste the table."))
+	header = next(reader, None)
+	if not header:
+		frappe.throw(_("The statement is empty. Attach a file or paste the table."))
 	position = {}
 	for index, name in enumerate(header):
 		key = _norm(name)
@@ -236,10 +214,8 @@ def _parse_statement(text):
 			if key in {_norm(a) for a in aliases}:
 				position[field] = index
 	if "order_id" not in position:
-		frappe.throw(_(
-			"No order column found in the statement. Looked for one of: {0}. "
-			"Headers read: {1}."
-		).format(", ".join(_FIELD_ALIASES["order_id"]), ", ".join(header) or "—"))
+		frappe.throw(_("The statement has no order number column. Name one of its columns Order Number. "
+			"Its columns are: {0}.").format(", ".join(header)))
 
 	def cell(row, field):
 		index = position.get(field)
@@ -273,7 +249,7 @@ def _status_label(status):
 	return {
 		"matched": _("Matched"),
 		"amount": _("Amount differs"),
-		"timing": _("Timing — different month"),
+		"timing": _("Timing: different month"),
 		"missing_in_pos": _("On statement, not in POS"),
 		"missing_on_statement": _("In POS, not on statement"),
 	}[status]
@@ -421,9 +397,9 @@ def _summary(rows):
 	card = report_cards.card
 	return [
 		card(flt(sum(r.get("statement_amount") or 0 for r in rows), 2),
-			_("Statement total"), "Currency", "Blue"),
+			_("Statement total"), "Currency"),
 		card(flt(sum(r.get("pos_amount") or 0 for r in rows), 2),
-			_("POS total"), "Currency", "Blue"),
+			_("POS total"), "Currency"),
 		flag("amount", _("Amount differs")),
 		flag("missing_in_pos", _("Missing in POS")),
 		flag("missing_on_statement", _("Missing on statement")),
