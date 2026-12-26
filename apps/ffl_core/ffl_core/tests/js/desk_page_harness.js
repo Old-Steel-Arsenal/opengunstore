@@ -59,10 +59,10 @@ function makeControl({ df }) {
 	return c;
 }
 
-// openPage('receive_goods', 'ReceiveGoodsApp') -> { app, desk }.
+// openPage('receive_goods', 'ReceiveGoodsApp') -> { app, desk }; openDesk() is the desk alone.
 // desk.auto[method]: answers that call at once. Every other call waits in desk.pending until the test takes it
 // (desk.take(/method/)) and answers with reply(message) or fail().
-async function openPage(page, className, { auto = {}, ffl = {} } = {}) {
+function openDesk({ auto = {}, ffl = {} } = {}) {
 	const desk = { auto, pending: [], calls: [], messages: [], dialogs: [] };
 	desk.take = (re) => {
 		const at = desk.pending.findIndex((p) => re.test(p.method));
@@ -136,6 +136,11 @@ async function openPage(page, className, { auto = {}, ffl = {} } = {}) {
 			...ffl,
 		},
 	});
+	return desk;
+}
+
+async function openPage(page, className, opts) {
+	const desk = openDesk(opts);
 	const App = require(path.join(PAGES, page, `${page}.js`))[className];
 	const app = new App({ body: node(), set_secondary_action() {} });
 	await tick();
@@ -144,4 +149,4 @@ async function openPage(page, className, { auto = {}, ffl = {} } = {}) {
 		readiness: () => app.$body.find('#readiness').text() };
 }
 
-module.exports = { openPage, tick };
+module.exports = { openPage, openDesk, node, makeControl, tick };
