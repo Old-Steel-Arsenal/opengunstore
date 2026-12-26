@@ -25,3 +25,13 @@ class MarketingTemplate(Document):
 		sample = templating.variables(self.sample)
 		self.sample = frappe.as_json(sample) if sample else None
 		templating.check(templating.Stored(self.subject, self.preheader or "", self.body or ""), sample)
+
+	def on_trash(self):
+		from ffl_core.marketing import automations
+
+		if self.flags.force_delete:   # as Frappe's own check of a linked document does
+			return
+		for automation in automations.registry().values():
+			if automation.template == self.name:
+				frappe.throw(_("The {0} email is sent from this template. Edit the template instead of deleting it.").format(
+					frappe.utils.escape_html(automation.label)), title=_("Not deleted"))

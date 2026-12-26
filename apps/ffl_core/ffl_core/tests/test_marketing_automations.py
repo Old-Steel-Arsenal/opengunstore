@@ -18,7 +18,8 @@ from frappe.utils import now_datetime
 from ffl_core.marketing import EVENT, REQUEST, SETTINGS, automations, back_in_stock, contacts, reviews
 from ffl_core.marketing.contacts import BOUNCED, COMPLAINED, NOT_SUBSCRIBED, SUBSCRIBED, UNSUBSCRIBED
 from ffl_core.marketing.requests import BACK_IN_STOCK, NOTIFIED, OPEN
-from ffl_core.tests.marketing_campaign_support import TOPIC
+from ffl_core.tests.crm_support import user
+from ffl_core.tests.marketing_campaign_support import TOPIC, make_template
 from ffl_core.tests.marketing_mail_support import MailTestCase, contact, queue_rows, refused
 from ffl_core.tests.marketing_support import address
 
@@ -215,6 +216,21 @@ class Base(_Automations):
 		self.assertEqual(frappe.db.get_value("Marketing Template", "review-invite", "subject"), "Our own words")
 		frappe.delete_doc("Marketing Template", "review-invite", force=True, ignore_permissions=True)
 		self.assertEqual(automations.seed_templates(), ["review-invite"])
+
+	def test_the_template_of_an_automatic_email_cannot_be_deleted(self):
+		"""Its email would fail for everyone it is due to, while the settings page still showed it Live."""
+		manager = user("mkt-auto-manager@example.com", "Sales Manager")
+		spare = make_template()
+		frappe.set_user(manager)
+		self.addCleanup(frappe.set_user, "Administrator")
+		for key, automation in automations.registry().items():
+			if automation.custom:   # a link of its own: Frappe's link check refuses it
+				continue
+			with self.subTest(automation=key), self.assertRaisesRegex(frappe.ValidationError, automation.label):
+				frappe.delete_doc("Marketing Template", automation.template)
+			self.assertTrue(frappe.db.exists("Marketing Template", automation.template))
+		frappe.delete_doc("Marketing Template", spare.name)
+		self.assertFalse(frappe.db.exists("Marketing Template", spare.name))
 
 	def test_every_automation_is_registered_off_with_a_template_that_passes_its_checks(self):
 		from ffl_core.marketing import templating
