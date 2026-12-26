@@ -173,6 +173,59 @@ class TestCounterOrderReads(BuildOrderMixin, FrappeTestCase):
 		self.assertLessEqual({"sales_invoice", "serial"}, keys)
 
 
+class AnAntiqueOnAnOrderIsHeld(BuildOrderMixin, FrappeTestCase):
+	"""An antique takes no 4473 and no disposition, so its order holds it until its stock leaves."""
+
+	def _order(self, serial, customer, **over):
+		from ffl_core.api.manual_order import create_order
+
+		return create_order({"buyer_type": "individual", "customer": self._indiv(customer),
+			"pos_profile": frappe.db.get_value("POS Profile", {"company": self.company, "disabled": 0}, "name"),
+			"dispose_now": 0, "payment_received": 0, "pickup_in_store": 1,
+			"items": [{"item_code": "BO-ANTIQUE", "qty": 1, "rate": 400, "serials": [serial]}], **over})["sales_invoice"]
+
+	def _held_by(self, serial):
+		from ffl_core.reservations import counter_holds
+		return (counter_holds("BO-ANTIQUE").get(serial) or {}).get("ref")
+
+	def test_a_sold_antique_is_not_sold_twice(self):
+		from ffl_core.reservations import refuse_counter_order_serials, serial_shelf_state
+
+		for serial, over in (("RSV-ANT-1", {}), ("RSV-ANT-2", {"pickup_in_store": 0, "ship_to": {
+				"address_line1": "9 Test Ln", "city": "Springfield", "state": "TX", "pincode": "75024"}})):
+			with self.subTest(serial):
+				self._stocked_serial(serial, "BO-ANTIQUE")
+				order = self._order(serial, "RSV Antique Buyer", **over)
+				self.assertEqual(self._held_by(serial), order)
+				self.assertFalse(serial_shelf_state(serial)["sellable"])
+				with self.assertRaisesRegex(frappe.ValidationError, f"already held by {order}"):
+					self._order(serial, "RSV Antique Second Buyer")
+				ticket = frappe.new_doc("POS Invoice")
+				ticket.append("items", {"item_code": "BO-ANTIQUE", "qty": 1, "serial_no": serial})
+				with self.assertRaisesRegex(frappe.ValidationError, order):
+					refuse_counter_order_serials(ticket)
+
+	def test_the_hold_ends_when_the_antique_leaves_stock_and_does_not_come_back_with_it(self):
+		from ffl_core.firearm import issue_antique_serial, transfer_serial
+
+		serial = self._stocked_serial("RSV-ANT-3", "BO-ANTIQUE")
+		order = self._order(serial, "RSV Antique Buyer")
+		annex = self._make_warehouse("RSV Annex")
+		transfer_serial("BO-ANTIQUE", serial, frappe.db.get_value("Serial No", serial, "warehouse"), annex)
+		self.assertEqual(self._held_by(serial), order, "moved around the store, still the customer's")
+		issue_antique_serial(serial)
+		self.assertIsNone(self._held_by(serial))
+		self._stocked_serial(serial, "BO-ANTIQUE")   # the store buys it back
+		self.assertEqual(frappe.db.get_value("Serial No", serial, "status"), "Active")
+		self.assertIsNone(self._held_by(serial))
+
+	def test_an_invoice_made_on_the_desk_does_not_hold_an_antique(self):
+		serial = self._stocked_serial("RSV-ANT-4", "BO-ANTIQUE")
+		self._ship(serial, item_code="BO-ANTIQUE", destination_ffl=None, update_stock=0)
+		self.assertIsNone(self._held_by(serial))
+
+
+
 class AnAuctionWithBidsIsAHold(FrappeTestCase):
 	"""`gb_bid_locked` sits beside `gb_reserved`: same channel, its own words."""
 

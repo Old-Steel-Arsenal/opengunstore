@@ -16,7 +16,7 @@ import frappe
 from frappe import _
 
 from ffl_core.custody import custody_serials
-from ffl_core.firearm import _is_firearm_row, is_regulated_firearm_item
+from ffl_core.firearm import _is_firearm_row, is_antique_item, is_regulated_firearm_item
 from ffl_core.serials import serials_for_line, serials_for_lines
 
 
@@ -117,10 +117,28 @@ def _disposed_by_order(orders: list) -> dict[str, set[str]]:
 	return out
 
 
+def _left_stock(serials: set[str]) -> dict:
+	"""{serial: when it last left our stock}. A move between our own warehouses or a revaluation
+	takes it out and back in on one voucher, and is not leaving."""
+	if not serials:
+		return {}
+	return dict(frappe.db.sql("""
+		SELECT e.serial_no, MAX(b.creation) FROM `tabSerial and Batch Entry` e
+		INNER JOIN `tabSerial and Batch Bundle` b ON b.name = e.parent
+		WHERE e.serial_no IN %(serials)s AND b.type_of_transaction = 'Outward'
+			AND b.docstatus = 1 AND b.is_cancelled = 0
+			AND NOT EXISTS (SELECT 1 FROM `tabSerial and Batch Bundle` i
+				INNER JOIN `tabSerial and Batch Entry` ie ON ie.parent = i.name
+				WHERE i.voucher_no = b.voucher_no AND i.type_of_transaction = 'Inward'
+					AND i.is_cancelled = 0 AND ie.serial_no = e.serial_no)
+		GROUP BY e.serial_no""", {"serials": tuple(serials)}))
+
+
 def counter_order_serials(item_code: str) -> dict[str, str]:
 	"""{serial: the open counter order (Sales Invoice) it is sold on} for the guns of one Item:
 	si_pending_firearm_serials of every order carrying it, in a fixed number of queries however
-	many of those orders are long finished."""
+	many of those orders are long finished. An antique has no disposition to finish it: its order
+	holds it until it leaves stock (:func:`_left_stock`)."""
 	# Scope to Sales Invoices that actually carry this gun. The item_code filter on the line
 	# table mirrors api/item_admin.py's scoped lookup.
 	si_item_parents = set(frappe.get_all(
@@ -154,16 +172,29 @@ def counter_order_serials(item_code: str) -> dict[str, str]:
 		arms.append(["Sales Invoice", "ffl_pickup_in_store", "=", 1])
 	# One query, the arms OR-ed; the database de-duplicates an invoice that
 	# is both an FFL shipment and a pickup (it cannot be, but cheaply).
-	orders = frappe.get_all("Sales Invoice", fields=fields, or_filters=arms, order_by="creation asc",
-		filters={"name": ("in", list(si_item_parents)), **pending_si_base_filter()})
-	if not orders or not is_regulated_firearm_item(item_code):
+	base = {"name": ("in", list(si_item_parents)), **pending_si_base_filter()}
+	antique = is_antique_item(item_code)
+	if antique:
+		# Any deferred counter order (manual_order._is_counter_order), shipped to a door or collected.
+		base["update_stock"] = 0
+		fields += ["creation", "ffl_destination_ffl"]
+		arms.append(["Sales Invoice", "pos_profile", "is", "set"])
+	orders = frappe.get_all("Sales Invoice", fields=fields, or_filters=arms, order_by="creation asc", filters=base)
+	if not orders or not (antique or is_regulated_firearm_item(item_code)):
 		return {}
-	disposed = _disposed_by_order(orders)
-	rows = frappe.get_all("Sales Invoice Item", fields=["parent", "serial_no", "serial_and_batch_bundle"],
+	rows = frappe.get_all("Sales Invoice Item",
+		fields=["parent", "serial_no", "serial_and_batch_bundle", "sales_order"],
 		filters={"parent": ("in", [o.name for o in orders]), "item_code": item_code})
 	sold: dict[str, list[str]] = {}
 	for row, serials in zip(rows, serials_for_lines(rows)):
 		sold.setdefault(row.parent, []).extend(serials)
+	if antique:
+		from_order = {r.parent for r in rows if r.sales_order}
+		orders = [o for o in orders if o.ffl_destination_ffl or o.name in from_order]
+		left = _left_stock({serial for serials in sold.values() for serial in serials})
+		disposed = {o.name: {s for s in sold.get(o.name, ()) if s in left and left[s] > o.creation} for o in orders}
+	else:
+		disposed = _disposed_by_order(orders)
 	# Newest order last: it wins a serial two orders name.
 	return {serial: o.name for o in orders for serial in sold.get(o.name, ())
 		if serial not in disposed.get(o.name, ())}

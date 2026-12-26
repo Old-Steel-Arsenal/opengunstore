@@ -257,7 +257,7 @@ class TestDirectOrderQueue(DirectOrderFixtures):
 		of the DN leg) must not dead-lock the row: can_mark_shipped=True,
 		Mark Shipped books NO Delivery Note, warns the operator, and the
 		row leaves."""
-		serial = self._stocked_serial("PD-ANT-1", item_code="BO-ANTIQUE")
+		serial = self._stocked_serial(f"PD-ANT-{frappe.generate_hash(length=6)}", item_code="BO-ANTIQUE")
 		out = manual_order.create_order({
 			"buyer_type": "individual",
 			"customer": self._indiv("PD Antique Buyer"),
