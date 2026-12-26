@@ -1,72 +1,40 @@
-// Item-form RSR quick-add.
-//
-// Two entry points to the same lookup_for_item_form RPC:
-//
-//   1. INLINE BANNER on a brand-new Item form. Auto-focuses a scan input
-//      above the form layout; live typeahead resolves UPC / RSR stock # /
-//      MFG #. Click the result (or scan an exact UPC) to fill the entire
-//      form: item_code, item_name, item_group, manufacturer/model, prices
-//      (selling=MAP/MSRP, dealer cost), description, image, image_gallery
-//      primary row, UPC barcode child row, firearm_type, is_used.
-//
-//   2. TOP-LEVEL BUTTON ("Scan UPC / RSR") visible on saved items so the
-//      operator can backfill missing fields from the catalog any time.
-//
-// On a saved Item, the apply path only touches empty fields so user edits
-// are never overwritten. On a new Item, defaults flow freely.
+// Item form: fill it from the RSR catalog (a scan box on a new Item, "Scan UPC / RSR" on a saved one,
+// where only empty fields are filled), the stock and cost corrections, Force Delete and the photo manager.
 
 frappe.ui.form.on('Item', {
-	onload(frm) {
-		if (frm.is_new() && !frm.doc.item_code) {
-			ensureScanBanner(frm);
-		}
-	},
 	refresh(frm) {
-		// Fallback button — top-level (no group dropdown) so it's always one click
-		frm.add_custom_button(__('Scan UPC / RSR'), () => openScanDialog(frm));
+		const ACTIONS = __('Actions');
+		const saved = !frm.is_new();
+		toggleScanBanner(frm, !saved && !frm.doc.item_code);
 
-		// Stock-modification buttons. Skipped for new / non-stock /
-		// serial-tracked items (those go through Receive Goods so the FFL
-		// flow runs and each unit gets its own Serial No record).
-		if (!frm.is_new() && frm.doc.is_stock_item && !frm.doc.has_serial_no && !frm.doc.has_variants) {
-			const $addStock = frm.add_custom_button(__('+ Add Stock'),
-				() => openAddStockDialog(frm));
-			$addStock.removeClass('btn-default').addClass('btn-success');
-
-			frm.add_custom_button(__('Adjust Quantity'),
-				() => openAdjustQtyDialog(frm));
+		// Serial-tracked items go through Receive Goods, so each unit gets its own Serial No.
+		if (saved && frm.doc.is_stock_item && !frm.doc.has_serial_no && !frm.doc.has_variants) {
+			frm.add_custom_button(__('Add Stock'), () => openAddStockDialog(frm), ACTIONS);
+			frm.add_custom_button(__('Adjust Quantity'), () => openAdjustQtyDialog(frm), ACTIONS);
 		}
 
-		// Correct Cost — per-serial firearm cost correction (Stock Reconciliation
-		// + Serial No.purchase_rate). Serial-tracked firearms only, managers only.
-		// The server (ffl_core.api.cost_correction) re-enforces every gate.
-		if (!frm.is_new() && frm.doc.is_firearm && frm.doc.has_serial_no &&
+		// The server (ffl_core.api.cost_correction) checks every one of these again.
+		if (saved && frm.doc.is_firearm && frm.doc.has_serial_no &&
 			(frappe.user.has_role('Stock Manager') || frappe.user.has_role('System Manager'))) {
-			frm.add_custom_button(__('Correct Cost'), () => openCorrectCostDialog(frm));
+			frm.add_custom_button(__('Correct Cost'), () => openCorrectCostDialog(frm), ACTIONS);
 		}
 
-		if (!frm.is_new() && frappe.user.has_role('System Manager')) {
-			const $btn = frm.add_custom_button(__('Force Delete'), () => {
+		if (saved) frm.add_custom_button(__('Scan UPC / RSR'), () => openScanDialog(frm), ACTIONS);
+
+		if (saved && frappe.user.has_role('System Manager')) {
+			frm.add_custom_button(__('Force Delete'), () => {
 				if (typeof window.gunStoreForceDeleteItems === 'function') {
 					window.gunStoreForceDeleteItems([frm.doc.name]);
 				}
-			});
-			$btn.removeClass('btn-default').addClass('btn-danger');
-		}
-		// Live stock indicator above the form (saved Items only — new items
-		// have no stock yet by definition).
-		if (!frm.is_new() && frm.doc.is_stock_item && !frm.doc.has_variants) {
-			showStockIndicator(frm);
+			}, ACTIONS);
 		}
 		// Photo manager at the very top of the form (multi-upload, order, featured).
 		window.gunstore.renderPhotoManager(frm, { batchRoute: !!frm.doc.has_serial_no });
 		window.gunstore.customizeImageGalleryGrid(frm);
 	},
 
-	// Uploading via the standard top-right image widget should immediately show
-	// the photo in the gallery below (the server `validate` hook also does this
-	// on save — this is just instant feedback). The featured slot is unchanged:
-	// the new photo is added non-primary; featured is controlled by is_primary.
+	// A photo added with the standard image widget shows in the gallery at once (the server
+	// adds it on save too), never as the featured one.
 	image(frm) {
 		const img = (frm.doc.image || '').trim();
 		if (!img) return;
@@ -80,9 +48,7 @@ frappe.ui.form.on('Item', {
 });
 
 
-// Make the gallery's `is_primary` checkbox behave like a radio: ticking one
-// row clears the others, so there's always exactly one featured photo. The
-// server hook enforces the same invariant on save (covers RSR / API writes).
+// One featured photo: ticking a row clears the others (the server does the same on save).
 frappe.ui.form.on('Item Image Gallery', {
 	is_primary(frm, cdt, cdn) {
 		const row = locals[cdt][cdn];
@@ -95,9 +61,7 @@ frappe.ui.form.on('Item Image Gallery', {
 });
 
 
-
-
-// --- Quick "+ Add Stock" dialog (Material Receipt Stock Entry) -----------
+// --- "Add Stock" dialog (Material Receipt Stock Entry) -------------------
 
 // Pre-fill a stock dialog's warehouse from the first POS Profile of the user's company.
 function prefillPosWarehouse(d) {
@@ -115,7 +79,7 @@ function prefillPosWarehouse(d) {
 
 function openAddStockDialog(frm) {
 	const d = new frappe.ui.Dialog({
-		title: __('Add Stock — {0}', [frm.doc.item_name || frm.doc.name]),
+		title: __('Add Stock: {0}', [frm.doc.item_name || frm.doc.name]),
 		size: 'small',
 		fields: [
 			{
@@ -128,9 +92,8 @@ function openAddStockDialog(frm) {
 				get_query: () => ({ filters: { is_group: 0, disabled: 0 } }),
 			},
 			{
-				label: __('Cost / Rate'), fieldname: 'rate', fieldtype: 'Currency',
+				label: __('Unit Cost'), fieldname: 'rate', fieldtype: 'Currency',
 				default: frm.doc.last_purchase_rate || frm.doc.dealer_price || 0,
-				description: __('Defaults to the last purchase rate, then the RSR dealer price.'),
 			},
 			{
 				label: __('Remarks'), fieldname: 'remarks', fieldtype: 'Small Text',
@@ -154,11 +117,10 @@ function openAddStockDialog(frm) {
 					if (!m.ok) return;
 					d.hide();
 					frappe.show_alert({
-						message: __('Added {0} unit(s) · Stock Entry {1}', [m.qty, m.name]),
+						message: __('Added {0} to stock.', [m.qty]),
 						indicator: 'green',
 					});
-					// Refresh the headline indicator without a full doc reload.
-					showStockIndicator(frm);
+					refreshQuantity(frm);
 				},
 			});
 		},
@@ -175,22 +137,21 @@ function openAddStockDialog(frm) {
 
 function openAdjustQtyDialog(frm) {
 	const d = new frappe.ui.Dialog({
-		title: __('Adjust Quantity — {0}', [frm.doc.item_name || frm.doc.name]),
+		title: __('Adjust Quantity: {0}', [frm.doc.item_name || frm.doc.name]),
 		size: 'small',
 		fields: [
-			{
-				label: __('Set Quantity To'), fieldname: 'new_qty', fieldtype: 'Float',
-				reqd: 1, default: frm.doc.actual_qty || 0,
-				description: __('Units on the shelf now at the chosen warehouse. Register sales not closed yet are allowed for.'),
-			},
 			{
 				label: __('Warehouse'), fieldname: 'warehouse', fieldtype: 'Link',
 				options: 'Warehouse', reqd: 1,
 				get_query: () => ({ filters: { is_group: 0, disabled: 0 } }),
 			},
 			{
+				label: __('Set Quantity To'), fieldname: 'new_qty', fieldtype: 'Float',
+				reqd: 1, default: frm.doc.actual_qty || 0,
+				description: __('The number in this warehouse now. Register sales are already allowed for, so do not add them back.'),
+			},
+			{
 				label: __('Reason'), fieldname: 'reason', fieldtype: 'Small Text',
-				description: __('For example "Annual physical count" or "Write-off — damaged".'),
 				reqd: 1,
 			},
 		],
@@ -212,11 +173,10 @@ function openAdjustQtyDialog(frm) {
 					d.hide();
 					const sign = m.delta > 0 ? '+' : '';
 					frappe.show_alert({
-						message: __('Set to {0} ({1}{2}) · Stock Reconciliation {3}',
-							[m.new_qty, sign, m.delta, m.name]),
+						message: __('Quantity set to {0} ({1}{2}).', [m.new_qty, sign, m.delta]),
 						indicator: 'green',
 					});
-					showStockIndicator(frm);
+					refreshQuantity(frm);
 				},
 			});
 		},
@@ -229,10 +189,7 @@ function openAdjustQtyDialog(frm) {
 }
 
 
-// The Item-page "Correct Cost" entry point. The dialog itself lives in
-// ffl_core.bundle.js (window.gunstore.correctCostDialog) because the Serial No
-// form and the Firearms In Stock report open the same one — see the note there.
-
+// The dialog is in ffl_core.bundle.js: the Serial No form and the Firearms In Stock report open it too.
 function openCorrectCostDialog(frm) {
 	const g = window.gunstore;
 	if (!g || !g.correctCostDialog) return;
@@ -240,26 +197,14 @@ function openCorrectCostDialog(frm) {
 }
 
 
-// --- Live stock indicator (for saved stock Items) -------------------------
-
-function showStockIndicator(frm) {
+// The Quantity field after a stock change, without reloading a form that may have unsaved edits.
+function refreshQuantity(frm) {
 	frappe.call({
 		method: 'ffl_core.api.item_admin.get_item_stock',
 		args: { item_codes: JSON.stringify([frm.doc.name]) },
 		callback: (r) => {
-			const stock = r.message || {};
-			const qty = Number(stock[frm.doc.name] || 0);
-			const n = Math.round(qty * 100) / 100;
-			const color = qty > 0 ? 'green' : 'orange';
-			frm.dashboard.clear_headline();
-			frm.dashboard.set_headline_alert(
-				`<div style="display:flex; align-items:center; gap:10px">
-					<span style="font-weight:600">${__('Stock on hand')}: ${n}</span>
-					<a href="/app/stock-balance?item_code=${encodeURIComponent(frm.doc.name)}"
-						target="_blank" style="font-size:11px">${__('View Stock Balance →')}</a>
-				</div>`,
-				color
-			);
+			frm.doc.actual_qty = Number((r.message || {})[frm.doc.name] || 0);
+			frm.refresh_field('actual_qty');
 		},
 	});
 }
@@ -267,49 +212,22 @@ function showStockIndicator(frm) {
 
 // --- Inline scan banner (the primary new-item flow) ------------------------
 
-function ensureScanBanner(frm) {
-	if (frm._scanBanner) {
-		frm._scanBanner.toggle(frm.is_new() && !frm.doc.item_code);
-		return;
+function toggleScanBanner(frm, show) {
+	if (!show && frm._scanBanner) {
+		frm._scanBanner.remove();
+		frm._scanBanner = null;
 	}
+	if (!show || frm._scanBanner) return;
 
 	const $banner = $(`
-		<div class="rsr-quick-add" style="
-			background: var(--subtle-fg);
-			border: 1px solid var(--border-color);
-			border-radius: 8px;
-			padding: 14px 16px;
-			margin: 0 0 18px 0;
-			box-shadow: 0 1px 3px rgba(0,0,0,0.04);
-		">
-			<div style="display:flex; align-items:center; gap:10px; margin-bottom:10px">
-				<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-					stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--text-muted)">
-					<rect x="3" y="3" width="6" height="18" rx="0"></rect>
-					<rect x="11" y="3" width="2" height="18" rx="0"></rect>
-					<rect x="15" y="3" width="6" height="18" rx="0"></rect>
-				</svg>
-				<div style="font-weight:600; font-size:13px">${__('Quick Add — Scan UPC / RSR Stock # / MFG #')}</div>
-				<div style="flex:1"></div>
-				<button class="btn btn-xs btn-default rsr-scan-skip" type="button">${__('Skip')}</button>
-			</div>
-			<input type="text"
-				class="form-control rsr-scan-input"
-				placeholder="${__('Scan barcode or type 3+ characters to search RSR catalog…')}"
-				style="font-size:14px; padding:8px 12px;"
-				autocomplete="off"
-				spellcheck="false">
+		<div class="rsr-quick-add" style="padding: 12px var(--padding-md, 15px); border-bottom: 1px solid var(--border-color)">
+			<label class="control-label" for="rsr-scan-input">${__('Scan UPC / RSR Stock # / MFG #')}</label>
+			<input type="text" id="rsr-scan-input" class="form-control rsr-scan-input" autocomplete="off" spellcheck="false">
 			<div class="rsr-scan-results" style="margin-top:8px"></div>
-			<div class="rsr-scan-help" style="color:var(--text-muted); font-size:11px; margin-top:6px">
-				${__('Tip: scan a UPC and the form fills automatically. Press <b>Esc</b> or click <b>Skip</b> to enter the item manually.')}
-			</div>
 		</div>
 	`);
 	frm._scanBanner = $banner;
 
-	// Inject before the form fields. The .form-layout container is created
-	// by Frappe; prepending there puts the banner above all sections without
-	// disrupting tab/accordion behaviour.
 	const $target = frm.layout.wrapper.find('.form-layout, .form-tabs-list').first();
 	if ($target.length) {
 		$target.before($banner);
@@ -321,57 +239,23 @@ function ensureScanBanner(frm) {
 	const $results = $banner.find('.rsr-scan-results');
 	window.gunstore.wireRsrScan($input, $results, {
 		cardSize: {thumb: 72, name: 13, meta: 12},
-		decorate: ($card) => {
-			$card.addClass('rsr-scan-row').css({transition: 'background .15s, border-color .15s'});
-			$card.append(`<div style="color:var(--text-muted); font-size:11px; align-self:center; padding-right:4px">${__('Click or ↵ Enter')}</div>`);
-			$card.hover(
-				function () { $(this).css({background: 'var(--fg-hover-color)', borderColor: 'var(--blue-300)'}); },
-				function () { $(this).css({background: 'var(--card-bg)', borderColor: 'var(--border-color)'}); }
-			);
+		noMatchHtml: (q) => `<p class="text-muted" style="margin:0">${
+			__('Not in the RSR catalog: {0}.', [frappe.utils.escape_html(q)])}</p>`,
+		onApply: (m) => {
+			applyDefaults(frm, m.defaults || {}, m.rsr || {});
+			toggleScanBanner(frm, false);
+			frappe.show_alert({ message: __('Filled from RSR: {0}', [m.rsr?.rsr_stock_number || '']), indicator: 'green' });
 		},
-		noMatchHtml: (q) => `
-			<div style="color:var(--text-muted); font-size:12px; padding:10px; text-align:center; border:1px dashed var(--border-color); border-radius:6px">
-				${__('No RSR catalog match for {0}.', [frappe.utils.escape_html(q)])}
-				${__('Continue typing or fill the form manually below.')}
-			</div>
-		`,
-		onApply: (m) => applyAndCollapse(frm, $banner, m),
-	});
-
-	// Esc = enter the item manually (Enter is the shared scan box's)
-	$input.on('keydown', function (e) {
-		if (e.key === 'Escape') {
-			$banner.remove();
-			frm._scanBanner = null;
-		}
-	});
-
-	$banner.find('.rsr-scan-skip').on('click', () => {
-		$banner.remove();
-		frm._scanBanner = null;
 	});
 
 	setTimeout(() => $input.focus(), 100);
 }
 
-function applyAndCollapse(frm, $banner, m) {
-	applyDefaults(frm, m.defaults || {}, m.rsr || {});
-	$banner.fadeOut(180, () => {
-		$banner.remove();
-		frm._scanBanner = null;
-	});
-	frappe.show_alert({
-		message: __('Filled from RSR · {0}', [m.rsr?.rsr_stock_number || '']),
-		indicator: 'green',
-	});
-}
-
-
 // --- Modal dialog (re-scan path for saved items) --------------------------
 
 function openScanDialog(frm) {
 	const d = new frappe.ui.Dialog({
-		title: __('Lookup from RSR Catalog'),
+		title: __('Scan UPC / RSR'),
 		size: 'small',
 		fields: [
 			{
@@ -396,13 +280,13 @@ function openScanDialog(frm) {
 				callback: (r) => {
 					const m = r.message || {};
 					if (!m.found) {
-						frappe.show_alert({ message: __('No RSR row matched: {0}', [v]), indicator: 'orange' });
+						frappe.show_alert({ message: __('Not in the RSR catalog: {0}.', [frappe.utils.escape_html(v)]), indicator: 'orange' });
 						return;
 					}
 					applyDefaults(frm, m.defaults || {}, m.rsr || {});
 					d.hide();
 					frappe.show_alert({
-						message: __('Filled from RSR · {0}', [m.rsr?.rsr_stock_number || v]),
+						message: __('Filled from RSR: {0}', [m.rsr?.rsr_stock_number || v]),
 						indicator: 'green',
 					});
 				},
@@ -426,7 +310,7 @@ function livePreview(d) {
 		callback: (r) => {
 			const m = r.message || {};
 			if (!m.found) {
-				$p.html(`<div style="color:var(--text-muted);font-size:12px;padding:8px 0">${__('No match.')}</div>`);
+				$p.html(`<p class="text-muted">${__('No match.')}</p>`);
 				return;
 			}
 			const $card = $(window.gunstore.renderRsrCard(m.rsr || {}, m.defaults || {},
