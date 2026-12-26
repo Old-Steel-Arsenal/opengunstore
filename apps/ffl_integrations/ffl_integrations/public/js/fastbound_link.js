@@ -3,7 +3,7 @@
 (function () {
 	// Mirrors of ffl_core.roles.STOCK_ROLES and fastbound.tasks.NOT_IN_BOOK_PREFIX (a test compares them).
 	const LINK_ROLES = ['Stock Manager', 'System Manager'];
-	const NOT_IN_BOOK = '[NOT A&D]';
+	const NOT_IN_BOOK = '[NOT A&D]';  // ui-text: ok, a stored mark
 
 	function openLinkDialog(frm) {
 		const dialog = new frappe.ui.Dialog({
