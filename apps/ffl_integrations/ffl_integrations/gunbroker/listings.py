@@ -1648,21 +1648,20 @@ def _mark_end_pending(doctype: str, name: str, item_id: str, *, subject: str,
 	"""T4: record that this listing still needs ending, and tell somebody.
 
 	Every path through here means the same thing to the person at the counter —
-	the gun has left the shelf and its listing is still buyable — so they all
+	the listing should be gone and is still buyable — so they all
 	return the same shape: `pending_manual`, a link to the listing, and a message
 	that says so. The distinction the return still carries is `strategy`, because
 	"the setting says do this by hand" and "the automatic attempt failed" differ
 	in whether the system will try again on its own.
 
-	The alert says the listing can still be bought. That is the whole content of
-	the message: an unended listing on a gun that is no longer available is a
-	sale waiting to happen that cannot be filled.
+	The alert says the listing can still be bought: on a gun that is gone, that is a
+	sale waiting to happen that cannot be filled. Whether the gun is gone is in the
+	reason, never in the message: a person also ends listings of guns on the shelf.
 	"""
 	url = gb_item_url(item_id)
 	message = _(
-		"GunBroker listing {0} for {1} has NOT been ended — {2}. "
-		"Until somebody ends it on GunBroker it can still be bought, and the stock "
-		"is no longer available to sell. End it at {3}."
+		"GunBroker listing {0} for {1} was not ended: {2}. "
+		"It can still be bought until somebody ends it at {3}."
 	).format(item_id, subject, why, url)
 
 	frappe.db.set_value(doctype, name, {"gb_end_pending": 1}, update_modified=False)

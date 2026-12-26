@@ -580,8 +580,7 @@ function _gbEndResult(m) {
 	frappe.msgprint({
 		title: __('End it on GunBroker by hand'),
 		message: `${__('This listing was not ended: {0}.', [m.detail || __('no reason given')])}
-			<br><br><b>${__('Until you end it on GunBroker, it can still be bought')}</b> —
-			${__('and this gun is no longer available to sell.')}${retryLine}${downgradeLine}
+			<br><br><b>${__('Until you end it on GunBroker, it can still be bought.')}</b>${retryLine}${downgradeLine}
 			<br><br>${__('Open')} <a href="${url}" target="_blank" rel="noopener">${__('item {0} on GunBroker', [m.gb_item_id || ''])}</a>
 			${__('and use End Item Early.')}`,
 		indicator: 'orange',
