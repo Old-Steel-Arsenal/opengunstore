@@ -56,6 +56,7 @@ from ffl_woo_sync.woocommerce.revenue import (
 	_resolve_web_customer,
 	_sales_tax_account,
 	build_invoice_items,
+	lines_without_item,
 )
 
 _PENDING = "Pending Fulfillment"
@@ -113,6 +114,9 @@ def _refuse_unless_ready(order) -> None:
 			"{0} carries a WooCommerce refund. Ringing it at the counter would "
 			"collect the gross. Settle the refund first."
 		).format(order.name), title=_("Refunded Order"))
+	missing = lines_without_item(order)
+	if missing:
+		frappe.throw(" ".join(missing), title=_("Line Without an Item"))
 	from ffl_woo_sync.woocommerce.preorder import refuse_unless_ready
 	refuse_unless_ready(order)
 	legs = _to_store_receive_map([order.name]).get(order.name)

@@ -44,6 +44,18 @@ MAPPING = "ffl_woo_sync.woocommerce.mapping"
 UNIFORM = "QA-QH-UNIFORM"
 OTHER = "QA-QH-OTHER-ITEM"
 
+_IS_ITEM = patch("ffl_woo_sync.woocommerce.webhook._is_item", return_value=True)
+
+
+def setUpModule():
+	# These doubles sell SKUs that are no Item on the site; a SKU that is none has its own tests on
+	# real documents (test_web_fulfillment.SkuWithoutAnItem).
+	_IS_ITEM.start()
+
+
+def tearDownModule():
+	_IS_ITEM.stop()
+
 
 def _order_doc():
 	"""A pre-insert order doc, the shape `_process_lines` mutates."""

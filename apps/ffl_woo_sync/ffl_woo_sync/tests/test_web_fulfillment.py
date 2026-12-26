@@ -809,3 +809,66 @@ class RefundedGunsStay(_ShelfOrder):
 		invoice = frappe.get_doc("Sales Invoice", out["sales_invoice"])
 		self.assertEqual((out["status"], [r.item_code for r in invoice.items], invoice.grand_total),
 			("created", [self.acc], 60))
+
+
+class SkuWithoutAnItem(_ShelfOrder):
+	"""A line WooCommerce sold that is no Item here (a gift card, a renamed Item) is filed without one:
+	the order and its guns are taken, and the sale waits for the Item instead of being lost."""
+
+	def _order(self, *lines, **kwargs):
+		self.sku = f"WOO-ONLY-{frappe.generate_hash(length=6).upper()}"
+		return self._body([*lines, (self.sku, 1, 25, 2)], total_tax=2, **kwargs)
+
+	def test_the_order_is_filed_and_its_gun_is_held(self):
+		(gun,) = self._guns(1)
+		order = self._send(self._typed(self._order((self.web_gun, 1, 500, 0)), [gun]))
+		self.assertTrue(order, "the order is on file")
+		doc = self._row(order)
+		self.assertEqual(frappe.db.get_value("Serial No", gun, "woo_order"), order)
+		line = doc.lines[1]
+		self.assertEqual((line.item_code or "", line.qty, line.line_total, line.line_tax), ("", 1, 25, 2))
+		self.assertIn(self.sku, line.reservation_error)
+		self.assertEqual(len(doc.serials), 1)
+		self.assertIn(self.sku, self._card(order)["note"])
+
+	def test_the_gun_ships_and_the_sale_waits_for_the_item(self):
+		(gun,) = self._guns(1)
+		order = self._send(self._typed(self._order((self.web_gun, 1, 500, 0)), [gun]))
+		out = self._dispose(order)
+		self.assertEqual((self._dispositions(order), out["sales_invoice"], out["invoice_status"]),
+			([gun], None, "line_without_item"))
+		self.assertTrue(frappe.db.exists("ToDo", {"reference_type": "Woo Online Order", "reference_name": order,
+			"status": "Open"}))
+		self._set_item(order)
+		with patch("frappe.enqueue"):
+			booked = revenue.create_web_invoice_now(order)
+		self.assertEqual((booked["status"], frappe.db.get_value("Sales Invoice", booked["sales_invoice"],
+			"grand_total")), ("created", 527))
+
+	def test_a_completed_order_is_not_closed_until_every_line_has_its_item(self):
+		from ffl_woo_sync.woocommerce import order_audit
+
+		with patch("frappe.enqueue"):
+			_units_in(self.acc, 5)
+		order = self._send(self._order((self.acc, 1, 60, 0), status="completed"))
+		self.assertEqual(self._row(order).order_status, "Pending Fulfillment")
+		self.assertIn(self.sku, self._card(order)["note"])
+		self._set_item(order)
+		with patch("frappe.enqueue"):
+			self.assertIn(order, order_audit._close_completed_orders())
+		self.assertEqual(self._row(order).order_status, "Transferred")
+
+	def test_a_counter_pickup_says_which_line_is_missing_its_item(self):
+		from ffl_woo_sync.woocommerce import pickup
+
+		(gun,) = self._guns(1)
+		order = self._send(self._typed(self._order((self.web_gun, 1, 500, 0)), [gun]))
+		with patch.object(pickup, "is_own_license", return_value=True), \
+				self.assertRaisesRegex(frappe.ValidationError, self.sku):
+			pickup._pickup(self._row(order))
+
+	def _set_item(self, order: str) -> None:
+		doc = self._row(order)
+		doc.lines[1].item_code = self.acc
+		with patch("frappe.enqueue"):
+			doc.save(ignore_permissions=True)

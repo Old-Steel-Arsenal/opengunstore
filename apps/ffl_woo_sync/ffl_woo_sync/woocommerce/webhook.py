@@ -444,6 +444,10 @@ def _map_sku_to_pos(sku: str) -> tuple[str, str | None]:
 	return sku.strip(), None
 
 
+def _is_item(item_code: str) -> bool:
+	return bool(frappe.db.exists("Item", item_code))
+
+
 def _extract_line_serials(line_items: list) -> dict[str, list[str]]:
 	"""Map WC line id → dealer-entered serials from each line item's
 	``firearm_serials`` meta (set by the storefront plugin on the Edit Order screen).
@@ -1450,6 +1454,7 @@ def _process_lines(order_doc, line_items: list) -> list[str]:
 	typed = {s for slots in line_serials.values() for s in slots if s}
 	has_dropship = False
 	skipped_line_ids: list[str] = []
+	without_item: list[str] = []
 	# Units this order has already spent, per Item — claimed OR named. The order is
 	# not inserted yet, so neither its claims nor its just-named rifles are visible
 	# to the availability query; without this every unit of a two-unit order would
@@ -1465,8 +1470,9 @@ def _process_lines(order_doc, line_items: list) -> list[str]:
 	# Deliberately NOT narrowed to firearms: `is_firearm_item` is itself a
 	# database read, and doing it here would double the reads on the hot path to
 	# save a lock nobody contends. Locking an accessory row costs nothing.
-	items = sorted({_map_sku_to_pos(line.get("sku").strip())[0]
-		for line in line_items if (line.get("sku") or "").strip()})
+	skus = {_map_sku_to_pos(line.get("sku").strip())[0]
+		for line in line_items if (line.get("sku") or "").strip()}
+	items = sorted(ic for ic in skus if _is_item(ic))
 	# Who fills each Item, resolved BEFORE the locks below: an unlisted
 	# accessory's brand-policy read can wait on the catalog service, and must
 	# not do it while holding other checkouts' reservation locks.
@@ -1492,6 +1498,25 @@ def _process_lines(order_doc, line_items: list) -> list[str]:
 		woo_line_id = str(line.get("id") or "")
 		qty = max(1, int(line.get("quantity") or 1))
 		unit_price = float(line.get("price") or 0)
+
+		if item_code not in sources:
+			# Filed without an Item (the link would fail the whole order): the line keeps
+			# its money, and the invoice waits until a person sets the Item.
+			reason = (f"WooCommerce sold SKU {sku!r}, which is not an Item here. "
+				"Ask a manager to set the Item on the order line.")
+			order_doc.append("lines", {
+				"item_code": "",
+				"woo_line_id": woo_line_id,
+				"qty": qty,
+				"unit_price": unit_price,
+				"subtotal": flt(line.get("subtotal")),
+				"line_total": flt(line.get("total")),
+				"line_tax": flt(line.get("total_tax")),
+				"reservation_error": reason,
+				"lane": LANE_LOCAL,
+			})
+			without_item.append(f"Line {woo_line_id}: {reason}")
+			continue
 
 		# The LANE stays on the ATF test: a drop-ship lane decides who ships a
 		# REGULATED gun and to whose FFL, which an antique has no part in.
@@ -1740,6 +1765,9 @@ def _process_lines(order_doc, line_items: list) -> list[str]:
 
 			order_doc.append("serials", row)
 
+	if without_item:
+		_log_error(title=f"Woo webhook: order {order_doc.woo_order_id} sold a SKU that is not an Item",
+			message="\n".join(without_item))
 	# ONE Error Log per order, not one per line: a webhook that spams the log gets
 	# muted by humans, which defeats the point. Error Log (not just frappe.logger)
 	# because logs/*.log on the box is not a surface anyone watches — this has to be
@@ -2646,6 +2674,9 @@ def _auto_clear_non_firearm_if_completed(order_doc) -> bool:
 		return False
 	# A pre-order whose goods are not all here has not shipped, whatever Woo says.
 	if not preorder.ready(order_doc):
+		return False
+	# A line with no Item may be a gun, and its sale cannot be booked yet.
+	if any(not (line.get("item_code") or "").strip() for line in (order_doc.lines or [])):
 		return False
 	# A gun refunded before it shipped stays in the store and owes nothing.
 	from ffl_woo_sync.woocommerce.refunds import has_unread_refund, refunded_units, release_units

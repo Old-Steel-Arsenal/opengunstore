@@ -20,12 +20,22 @@ def _order():
 	return doc
 
 
+_IS_ITEM = patch("ffl_woo_sync.woocommerce.webhook._is_item", return_value=True)
+
+
 def setUpModule():
 	# These tests stub frappe.db.get_value for the whole test. A Meta built under that stub is built out of
 	# the fixture, so build the real one first. Alone in a fresh process nothing else has (docs/testing.md).
 	from ffl_core.tests.channel_query_doubles import warm_channel_meta
 
 	warm_channel_meta()
+	# These doubles sell SKUs that are no Item on the site; a SKU that is none has its own tests on
+	# real documents (test_web_fulfillment.SkuWithoutAnItem).
+	_IS_ITEM.start()
+
+
+def tearDownModule():
+	_IS_ITEM.stop()
 
 
 class TestProcessLinesSerialRows(FrappeTestCase):

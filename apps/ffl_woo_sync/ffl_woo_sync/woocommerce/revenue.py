@@ -222,6 +222,12 @@ def _sales_tax_account(company: str) -> str:
 # ------------------------------------------------------------------- building
 
 
+def lines_without_item(order) -> list[str]:
+	"""Why each line WooCommerce sold under a SKU that is no Item here has none (webhook._process_lines)."""
+	return [line.get("reservation_error") or _("Line {0} has no Item.").format(line.get("woo_line_id"))
+		for line in (order.lines or []) if not (line.get("item_code") or "").strip()]
+
+
 def _line_serials(order) -> dict[str, list[str]]:
 	by_line: dict[str, list[str]] = {}
 	for sr in (order.serials or []):
@@ -489,6 +495,21 @@ def create_sales_invoice_for_web_order(order) -> dict:
 			"name")
 		if ticket:
 			return {"sales_invoice": None, "status": "counter_sale", "pos_invoice": ticket}
+		missing = lines_without_item(order)
+		if missing:
+			from ffl_core.alerts import alert_once
+
+			alert_once(
+				"Woo Online Order", order.name,
+				title=f"Web order {order.name}: not invoiced, a line has no Item",
+				message=(
+					f"{order.name} (Woo #{order.woo_order_id}) has left the store but its sale is not "
+					"booked:\n\n- " + "\n- ".join(missing) + "\n\nSet the Item on the order line, then run "
+					"create_web_invoice_now. If the line is a gun, book its disposition too."),
+				description=(
+					f"Web order {order.name}: set the Item on the line that has none, then run "
+					"create_web_invoice_now to book the sale."))
+			return {"sales_invoice": None, "status": "line_without_item"}
 		si = _build_invoice(order, company)
 
 	# Mirror against the NET Woo owes us (gross order_total minus any recorded

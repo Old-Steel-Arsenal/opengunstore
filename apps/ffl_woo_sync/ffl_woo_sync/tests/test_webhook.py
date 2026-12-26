@@ -319,6 +319,7 @@ class TestRecaptureFflIfEmpty(FrappeTestCase):
 
 
 _INTAKE = patch("ffl_woo_sync.woocommerce.webhook.intake_customer", return_value=None)
+_IS_ITEM = patch("ffl_woo_sync.woocommerce.webhook._is_item", return_value=True)
 
 
 def setUpModule():
@@ -326,10 +327,14 @@ def setUpModule():
 	# of frappe.db.get_value / new_doc cannot answer; it is tested on the real database in
 	# test_web_order_customer.
 	_INTAKE.start()
+	# These doubles sell SKUs that are no Item on the site; a SKU that is none has its own tests on
+	# real documents (test_web_fulfillment.SkuWithoutAnItem).
+	_IS_ITEM.start()
 
 
 def tearDownModule():
 	_INTAKE.stop()
+	_IS_ITEM.stop()
 
 
 # ---------------------------------------------------------------------------

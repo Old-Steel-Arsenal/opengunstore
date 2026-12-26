@@ -39,7 +39,7 @@ from ffl_woo_sync.woocommerce import unit_assign
 from ffl_woo_sync.woocommerce.pickup import open_drafts_for_orders
 from ffl_core.compliance.cr_transfer import cr_note_suffix, record_cr_verification
 from ffl_woo_sync.woocommerce.cr_transfer import reject_cr_details_on_non_cr_order
-from ffl_woo_sync.woocommerce.revenue import create_sales_invoice_for_web_order
+from ffl_woo_sync.woocommerce.revenue import create_sales_invoice_for_web_order, lines_without_item
 from ffl_woo_sync.woocommerce.sync import _f  # site -> Serial/Item product_id field name
 
 # WooCommerce statuses that mean the customer has PAID — WC's own
@@ -446,7 +446,7 @@ def list_pending_web_orders() -> list[dict]:
 
 		preorder_waiting = not preorder.ready(doc)
 		# What a person has to settle first keeps the order on the page; the note says what.
-		unsettled = bool(undecided)
+		unsettled = bool(undecided or lines_without_item(doc))
 		if not actionable_rows and not to_store_legs and not to_store_lane \
 				and not unresolved_antiques and not to_place and not failed and not preorder_waiting \
 				and not unsettled:
@@ -615,7 +615,7 @@ def list_pending_web_orders() -> list[dict]:
 			# Money back that names no unit: Dispose asks staff to check first.
 			"refund_unmatched": refund_needs_a_person(doc),
 			"refunded_total": flt(total_refunded(doc)),
-			"note": _refund_note(doc, refunded, undecided),
+			"note": " ".join(filter(None, [*lines_without_item(doc), _refund_note(doc, refunded, undecided)])),
 			# Uniform-price units named on the card ({row, item_code, unit_label,
 			# serial, suggested, suggested_label, error, unsynced}) and the free guns
 			# per Item for its pick list. Dispose waits until every unit has a gun.
