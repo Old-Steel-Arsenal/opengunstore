@@ -1499,6 +1499,44 @@ class TestTheInvoiceIsDatedTheDayTheGunLeft(_BookedCase):
 		self.assertEqual(self.dates(order), [frappe.utils.nowdate()] * 3)
 		self.assertIn(self.left_on, revenue.notify_admins.call_args.args[1])
 
+	def test_a_year_closed_with_a_voucher_takes_today_and_is_reported(self):
+		order = self.disposed_without_invoice()
+		# Only the row: submitting a real one wants the whole year's stock reconciled.
+		frappe.get_doc({"doctype": "Period Closing Voucher", "name": "GBR-PCV", "docstatus": 1,
+			"company": self.company, "period_end_date": self.left_on}).db_insert()
+		self.addCleanup(frappe.db.delete, "Period Closing Voucher", "GBR-PCV")
+		revenue.create_gb_invoice_now(order.name)
+		self.assertEqual(self.dates(order), [frappe.utils.nowdate()] * 3)
+		self.assertIn(self.left_on, revenue.notify_admins.call_args.args[1])
+
+	def test_a_closed_accounting_period_takes_today_for_all_three_entries(self):
+		"""Whichever of them it closes: an invoice without its receipt or its fee is no use."""
+		for document_type in ("Sales Invoice", "Payment Entry", "Journal Entry"):
+			with self.subTest(document_type):
+				order = self.disposed_without_invoice()
+				period = frappe.get_doc({"doctype": "Accounting Period", "company": self.company,
+					"period_name": f"GBR {frappe.generate_hash(length=6)}",
+					"start_date": self.left_on, "end_date": self.left_on,
+					"closed_documents": [{"document_type": document_type, "closed": 1}],
+				}).insert(ignore_permissions=True)
+				self.addCleanup(frappe.delete_doc, "Accounting Period", period.name,
+					force=1, ignore_permissions=True, ignore_missing=True)
+				revenue.create_gb_invoice_now(order.name)
+				period.delete(ignore_permissions=True)
+				self.assertEqual(self.dates(order), [frappe.utils.nowdate()] * 3)
+
+	def test_an_accounting_period_that_closes_something_else_keeps_the_day(self):
+		order = self.disposed_without_invoice()
+		period = frappe.get_doc({"doctype": "Accounting Period", "company": self.company,
+			"period_name": f"GBR {frappe.generate_hash(length=6)}",
+			"start_date": self.left_on, "end_date": self.left_on, "closed_documents": [
+				{"document_type": "Sales Invoice", "closed": 0},
+				{"document_type": "Purchase Invoice", "closed": 1}],
+		}).insert(ignore_permissions=True)
+		self.addCleanup(period.delete, ignore_permissions=True)
+		revenue.create_gb_invoice_now(order.name)
+		self.assertEqual(self.dates(order), [self.left_on] * 3)
+
 	def test_an_order_with_no_gun_takes_the_day_its_stock_was_issued(self):
 		receipt = frappe.get_doc({"doctype": "Stock Entry", "company": self.company,
 			"stock_entry_type": "Material Receipt",
