@@ -39,6 +39,7 @@
 		window.ffl.isPaidOnlineTicket = api.isPaidOnlineTicket;
 		window.ffl.referenceShortfalls = api.referenceShortfalls;
 		window.ffl.referenceFix = api.referenceFix;
+		window.ffl.saveDraft = api.saveDraft;
 		// Reloading or leaving with a cart the server has never seen (or unsaved edits to
 		// a draft) drops it: the browser asks first. Clerks reload to see a fresh status.
 		window.addEventListener('beforeunload', function (e) {
@@ -539,6 +540,19 @@
 		};
 	}
 
+	// Save the register's draft and resolve whether the server stored it. Frappe's frm.save() resolves on a refusal too
+	// and never settles on some (missing field, 403, 500); it always re-enables its button, so a stand-in one says when.
+	function saveDraft(frm) {
+		return new Promise(function (resolve) {
+			var stored = false;
+			function over() {
+				setTimeout(function () { resolve(stored || !(frm.is_dirty() || frm.doc.__islocal)); }, 0);
+			}
+			var button = { set disabled(off) { if (!off) over(); } };
+			frm.save(null, function (r) { stored = !!(r && r.docs); }, button).then(over, over);
+		});
+	}
+
 	// The register's cart is lost on reload: an open, unsaved order holding an item.
 	function cartWouldBeLost(doc) {
 		doc = doc || {};
@@ -550,6 +564,7 @@
 	return {
 		referenceShortfalls: referenceShortfalls,
 		referenceFix: referenceFix,
+		saveDraft: saveDraft,
 		cartWouldBeLost: cartWouldBeLost,
 		PAYOUT_METHODS: PAYOUT_METHODS,
 		pickupTicketState: pickupTicketState,

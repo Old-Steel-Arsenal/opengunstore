@@ -1584,7 +1584,7 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 		if (api && api.cartConflict(pos.frm.doc, customer)) {
 			if (pos.frm.is_new() || pos.frm.is_dirty()) {
 				if (!(await askToPark())) return false;
-				try { await pos.frm.save(); } catch (e) { return false; }   // the server said why
+				if (!(await ffl.saveDraft(pos.frm))) return false;   // the server said why
 			}
 			await pos.make_new_invoice();
 		}
@@ -1631,7 +1631,7 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 		const frm = pos.frm;
 		if (frm.doc.name !== name && (frm.doc.items || []).length && (frm.is_new() || frm.is_dirty())) {
 			if (!(await askToPark())) return false;
-			try { await frm.save(); } catch (e) { return false; }   // the server said why
+			if (!(await ffl.saveDraft(frm))) return false;   // the server said why
 		}
 		hideRecentOrders(pos);
 		const ok = await loadInvoiceIntoCart(name);
@@ -3491,7 +3491,7 @@ frappe.provide('frappe.ui.form');
 			frappe.show_alert({ message: __('Pickup ticket — the money is on order {0}. Take no payment.',
 				[ticket.order]), indicator: 'orange' }, 10);
 			frm.dirty();
-			try { await frm.save(); } catch (e) { return; }   // the server said why
+			await ffl.saveDraft(frm);   // refused: still priced, said below
 			try { cart.load_invoice(); } catch (e) { /* cosmetic */ }
 			const after = pickupTicket(frm.doc);
 			if (after && after.carriesMoney) ticketStillPriced(ticket.order);
@@ -3562,16 +3562,8 @@ frappe.provide('frappe.ui.form');
 		}
 
 		// Save-as-draft to mint a name; the backend needs an existing invoice.
-		if (frm.doc.__islocal || frm.is_dirty()) {
-			try {
-				await frm.save();
-			} catch (e) {
-				frappe.msgprint({
-					title: __('Could not save invoice'), indicator: 'red',
-					message: (e && e.message) || __('Frappe blocked save — fix validation errors and retry.'),
-				});
-				return { skip: false, ok: false };
-			}
+		if ((frm.doc.__islocal || frm.is_dirty()) && !(await ffl.saveDraft(frm))) {
+			return { skip: false, ok: false };   // the server said why
 		}
 
 		// Multi-card loop: one dialog + one terminal instruction per card until
@@ -4105,16 +4097,8 @@ frappe.provide('frappe.ui.form');
 			return { skip: false, ok: true };  // already refunded
 		}
 
-		if (frm.doc.__islocal || frm.is_dirty()) {
-			try {
-				await frm.save();
-			} catch (e) {
-				frappe.msgprint({
-					title: __('Could not save return'), indicator: 'red',
-					message: (e && e.message) || __('Fix validation errors and retry.'),
-				});
-				return { skip: false, ok: false };
-			}
+		if ((frm.doc.__islocal || frm.is_dirty()) && !(await ffl.saveDraft(frm))) {
+			return { skip: false, ok: false };   // the server said why
 		}
 
 		const dlg = new frappe.ui.Dialog({
@@ -4279,6 +4263,19 @@ frappe.provide('frappe.ui.form');
 		});
 	}
 
+	// Store the draft with what the counter just took on it. A refused save takes the stamps back off the cart, so the
+	// screen never shows money as recorded that the server does not have.
+	async function saveStamped(frm, stamps) {
+		const doc = frm.doc;
+		const before = {};
+		Object.keys(stamps).forEach((f) => { before[f] = doc[f]; doc[f] = stamps[f]; });
+		if (Object.keys(stamps).length) frm.dirty();
+		if (!frm.is_dirty() && !doc.__islocal) return true;
+		if (await ffl.saveDraft(frm)) return true;
+		Object.assign(doc, before);
+		return false;
+	}
+
 	function wrapSubmitInvoice(controller) {
 		if (!controller || !controller.payment || controller.payment.__cardWrapped) return;
 		// Checkout gate: the $0 interim line trips frappe's child-mandatory save
@@ -4325,7 +4322,7 @@ frappe.provide('frappe.ui.form');
 				frappe.show_alert({ message: __('This is a pickup ticket for {0} — the money is on that order.',
 					[ticket.order]), indicator: 'orange' }, 7);
 				controller.frm.dirty();
-				try { await controller.frm.save(); } catch (e) { return; }   // the server said why
+				await ffl.saveDraft(controller.frm);   // refused: still priced, said below
 				try { controller.cart.load_invoice(); controller.payment.render_payment_section(); } catch (e) { /* cosmetic */ }
 				if (pickupTicket(controller.frm.doc).carriesMoney) {   // never submit a ticket still charging
 					ticketStillPriced(ticket.order);
@@ -4397,7 +4394,7 @@ frappe.provide('frappe.ui.form');
 				// Zelle Transaction Number set above) survives until the 4473 clears
 				// and isn't re-prompted on resume — the card path already saved in
 				// chargeViaCardProcessor; this covers no-card tenders. The 4473 gate is
-				// submit-only, so a Draft save here is allowed; best-effort.
+				// submit-only, so a Draft save here is allowed.
 				// Stamp the hold — ONLY when the tender covers the order. The charge
 				// loop above returned ok, so any card portion is fully captured; the
 				// cash / Zelle / ACH rows are whatever the cashier typed, and an
@@ -4408,19 +4405,12 @@ frappe.provide('frappe.ui.form');
 				// reloaded clean).
 				const fullyTendered = !neg.negative && !!(window.ffl && ffl.isFullyTendered
 					&& ffl.isFullyTendered(controller.frm.doc));
-				if (fullyTendered && !parseInt(controller.frm.doc.ffl_payment_held, 10)) {
-					controller.frm.doc.ffl_payment_held = 1;
-					controller.frm.dirty();
-				}
+				const stamps = {};
+				if (fullyTendered && !parseInt(controller.frm.doc.ffl_payment_held, 10)) stamps.ffl_payment_held = 1;
 				// Money was taken on this draft: the cash drawer counts its cash from now on
 				// (cash_drawer.stamp_draft_payment; the server sets the time).
-				if (!neg.negative) {
-					controller.frm.doc.ffl_cash_taken_at = frappe.datetime.now_datetime();
-					controller.frm.dirty();
-				}
-				if (controller.frm.is_dirty() || controller.frm.doc.__islocal) {
-					try { await controller.frm.save(); } catch (e) { /* held regardless; backend gate backstops */ }
-				}
+				if (!neg.negative) stamps.ffl_cash_taken_at = frappe.datetime.now_datetime();
+				if (!(await saveStamped(controller.frm, stamps))) return;   // the server said why
 				try { if (window.__ffl4473 && window.__ffl4473.refreshBadge) window.__ffl4473.refreshBadge(); } catch (e) { /* cosmetic */ }
 				if (neg.negative) {
 					// No money moved: the payout is booked when the order completes.
@@ -4454,9 +4444,8 @@ frappe.provide('frappe.ui.form');
 			const doc = controller.frm.doc;
 			if (!doc.is_return && !neg.negative && window.ffl && ffl.isFullyTendered
 				&& !ffl.isFullyTendered(doc)) {
-				doc.ffl_cash_taken_at = frappe.datetime.now_datetime();   // the drawer counts this cash (as above)
-				controller.frm.dirty();
-				try { await controller.frm.save(); } catch (e) { return; }   // the server said why
+				// The drawer counts this cash (as above). Refused: the server said why.
+				if (!(await saveStamped(controller.frm, { ffl_cash_taken_at: frappe.datetime.now_datetime() }))) return;
 				const due = ffl.balanceDue(doc);
 				frappe.msgprint({
 					title: __('Part payment saved'),
@@ -4883,15 +4872,7 @@ frappe.provide('frappe.ui.form');
 		if (frm.doc.__islocal || frm.is_dirty()) {
 			// The server books against a saved invoice; save first so the cashier
 			// isn't told "not found" for a cart that plainly exists.
-			try {
-				await frm.save();
-			} catch (e) {
-				frappe.msgprint({
-					title: __('Could not save the order'), indicator: 'red',
-					message: (e && e.message) || __('Fix the errors on the order, then record the 4473.'),
-				});
-				return;
-			}
+			if (!(await ffl.saveDraft(frm))) return;   // the server said why
 		}
 		// Never decide this from the in-memory doc — the same reason open4473Dialog
 		// gives (a page loaded before the flags landed shows a stale status;
@@ -5052,8 +5033,9 @@ frappe.provide('frappe.ui.form');
 				frappe.dom.freeze(__('Holding order for 4473…'));
 				// POS Invoice may still be client-side (e.g. "new-pos-invoice-…").
 				// Save first so the backend can frappe.get_doc by real name.
-				const ensureSaved = frm.doc.__islocal ? frm.save() : Promise.resolve();
-				ensureSaved.then(() => {
+				const ensureSaved = frm.doc.__islocal ? ffl.saveDraft(frm) : Promise.resolve(true);
+				ensureSaved.then((saved) => {
+					if (!saved) throw new Error('draft not stored');   // the server said why; the dialog stays open
 					// After save, dialog's serial_by_item_row keys reference the old
 					// child-row names — remap to current row names by ordinal.
 					const remapped = {};
