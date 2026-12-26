@@ -69,6 +69,7 @@ def _order(*, lines=None, serials=None, order_status="Pending Fulfillment",
 	doc.total_tax = tax
 	doc.shipping_total = shipping
 	doc.refunds = refunds or []
+	doc.items_changed = ""
 	doc.lines = lines if lines is not None else [_line()]
 	doc.serials = serials if serials is not None else [_serial_row()]
 	doc.get = lambda key, default=None: {"dropship_status": dropship_status}.get(

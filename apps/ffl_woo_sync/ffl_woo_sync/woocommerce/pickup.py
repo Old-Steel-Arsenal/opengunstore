@@ -91,6 +91,7 @@ def _refuse_unless_ready(order) -> None:
 	from ffl_woo_sync.woocommerce.fulfillment import (
 		_is_paid_woo_status,
 		_to_store_receive_map,
+		refuse_if_items_changed,
 		to_store_ready,
 	)
 	from ffl_woo_sync.woocommerce.webhook import _UNSETTLED_DROPSHIP_STATUSES
@@ -114,6 +115,7 @@ def _refuse_unless_ready(order) -> None:
 			"{0} carries a WooCommerce refund. Ringing it at the counter would "
 			"collect the gross. Settle the refund first."
 		).format(order.name), title=_("Refunded Order"))
+	refuse_if_items_changed(order)
 	missing = lines_without_item(order)
 	if missing:
 		frappe.throw(" ".join(missing), title=_("Line Without an Item"))

@@ -428,6 +428,7 @@ def _patch_new_doc():
 	doc.name = "WOO-ORD-00001"
 	doc.lines = []
 	doc.serials = []
+	doc.items_changed = ""
 
 	def append_row(table, row):
 		getattr(doc, table).append(row)

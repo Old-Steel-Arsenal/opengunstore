@@ -446,7 +446,7 @@ def list_pending_web_orders() -> list[dict]:
 
 		preorder_waiting = not preorder.ready(doc)
 		# What a person has to settle first keeps the order on the page; the note says what.
-		unsettled = bool(undecided or lines_without_item(doc))
+		unsettled = bool(undecided or lines_without_item(doc) or getattr(doc, "items_changed", None))
 		if not actionable_rows and not to_store_legs and not to_store_lane \
 				and not unresolved_antiques and not to_place and not failed and not preorder_waiting \
 				and not unsettled:
@@ -615,7 +615,9 @@ def list_pending_web_orders() -> list[dict]:
 			# Money back that names no unit: Dispose asks staff to check first.
 			"refund_unmatched": refund_needs_a_person(doc),
 			"refunded_total": flt(total_refunded(doc)),
-			"note": " ".join(filter(None, [*lines_without_item(doc), _refund_note(doc, refunded, undecided)])),
+			"note": " ".join(filter(None, [
+				_("Changed on WooCommerce: {0}.").format(doc.items_changed) if doc.get("items_changed") else "",
+				*lines_without_item(doc), _refund_note(doc, refunded, undecided)])),
 			# Uniform-price units named on the card ({row, item_code, unit_label,
 			# serial, suggested, suggested_label, error, unsynced}) and the free guns
 			# per Item for its pick list. Dispose waits until every unit has a gun.
@@ -758,6 +760,7 @@ def dispose_web_order(woo_online_order: str, cr_details=None, locations=None, re
 			"{0} has not been paid on WooCommerce (status: {1}); an unpaid order "
 			"cannot be shipped."
 		).format(woo_online_order, order.woo_status or "—"))
+	refuse_if_items_changed(order)
 	refunded = _leave_out_refunded_units(order, cint(refund_checked))
 	# A pre-order ships whole, once everything on it has arrived and is put by.
 	from ffl_woo_sync.woocommerce.preorder import refuse_unless_ready
@@ -928,6 +931,17 @@ def dispose_web_order(woo_online_order: str, cr_details=None, locations=None, re
 
 
 # ------------------------------------------------------------------ internals
+
+
+def refuse_if_items_changed(order) -> None:
+	"""Dispose and Pickup: an order edited on WooCommerce that the POS could not follow
+	(webhook._sync_lines) ships nothing until the two match."""
+	changed = getattr(order, "items_changed", None)
+	if changed:
+		frappe.throw(_(
+			"The items on {0} changed on WooCommerce ({1}). Ask a manager to make the two match, "
+			"then save the order on WooCommerce."
+		).format(order.name, changed), title=_("Order Changed"))
 
 
 def _leave_out_refunded_units(order, checked: int) -> list:

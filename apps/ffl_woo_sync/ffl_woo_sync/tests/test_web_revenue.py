@@ -54,6 +54,7 @@ def _order(name="WOO-ORD-00001", status="Transferred", order_total=639.0,
 	o.serials = serials if serials is not None else [_srow()]
 	o.refunds = []  # WooCommerce partial refunds (D1); empty on a clean order
 	o.transferred_at = None
+	o.items_changed = ""
 	o.get = lambda key, default=None: getattr(o, key, default)
 	return o
 

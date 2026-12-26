@@ -503,6 +503,7 @@ class TestQueueIgnoresAntiqueSerialRows(FrappeTestCase):
 		doc = MagicMock()
 		doc.serials = serials
 		doc.lines = lines
+		doc.items_changed = ""
 		real_get_value = frappe.db.get_value
 
 		def _get_value(doctype, name=None, *args, **kwargs):

@@ -24,6 +24,7 @@
   "utm_campaign",
   "placed_at",
   "section_lines",
+  "items_changed",
   "lines",
   "section_serials",
   "serials",
@@ -202,6 +203,13 @@
    "fieldname": "section_lines",
    "fieldtype": "Section Break",
    "label": "Order Lines"
+  },
+  {
+   "depends_on": "items_changed",
+   "fieldname": "items_changed",
+   "fieldtype": "Small Text",
+   "label": "Changed on WooCommerce",
+   "read_only": 1
   },
   {
    "fieldname": "lines",
@@ -476,7 +484,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-26 12:00:00.000000",
+ "modified": "2026-12-26 13:00:00.000000",
  "modified_by": "Administrator",
  "module": "FFL Woo Sync",
  "name": "Woo Online Order",
