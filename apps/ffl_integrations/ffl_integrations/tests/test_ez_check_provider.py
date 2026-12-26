@@ -324,7 +324,19 @@ class CacheLayer(FrappeTestCase):
 			r = ez_check.verify("1-99-888-01-XX-12345", force_live=True)
 		self.assertTrue(r.found)
 		self.assertEqual(r.licensee_name, "Cached")
-		self.assertEqual(r.status, "Verified")  # cache rows are treated as Verified
+		self.assertEqual(r.status, "Failed")  # no expiry on file: nothing says it is valid
+
+	def test_a_delisted_license_is_not_verified_by_the_library(self):
+		"""Supplier Quick Entry copies this status: an outage must not turn it green."""
+		frappe.get_doc({"doctype": "ATF FFL Record", "ffl_number": "1-99-888-01-XX-12345",
+			"licensee_name": "Cached", "expiry_date": date(2029, 1, 31), "loaded_from": "manual",
+			"loaded_at": now_datetime()}).insert(ignore_permissions=True)
+		missing = ez_check.EZCheckResult(ffl_number="1-99-888-01-XX-12345", found=False, status="NotFound")
+		with patch.object(ATFFormScraperProvider, "verify", return_value=missing):
+			ez_check.verify("1-99-888-01-XX-12345", force_live=True)
+		with patch.object(ATFFormScraperProvider, "verify", side_effect=ez_check.EZCheckUnavailable("ATF down")):
+			out = ez_check.lookup_and_create("1-99-888-01-XX-12345")
+		self.assertEqual(out["status"], "Failed")
 
 	def test_with_live_checks_off_the_lookup_says_which_setting(self):
 		self.addCleanup(frappe.db.set_single_value, "FFL Settings", "live_check_provider", "ATF Form Scraper")

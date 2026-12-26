@@ -278,7 +278,10 @@ def _result_from_cache(cache: dict) -> EZCheckResult:
 	# a string down any other read path would make this comparison raise
 	# TypeError instead of answering. On a compliance check, normalising both
 	# sides costs nothing.
-	status = "Expired" if expiry and getdate(expiry) < getdate() else "Verified"
+	#
+	# No expiry on file is no proof: the ATF stopped listing the licence (verify()
+	# voids the date), or it was loaded in bulk and never checked.
+	status = "Failed" if not expiry else "Expired" if getdate(expiry) < getdate() else "Verified"
 	return EZCheckResult(
 		ffl_number=cache["ffl_number"],
 		found=True,
