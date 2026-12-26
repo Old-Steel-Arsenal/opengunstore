@@ -417,6 +417,7 @@ class StocktakeApp {
 				<button class="btn btn-sm btn-default add-item-btn">${__('Add item')}</button>
 			</div>
 			<div class="tab-body"></div>`);
+		this.$view.find('.tab-body').on('click', '.undo', (ev) => this.undo($(ev.currentTarget).attr('data-entry')));
 		this.tabs = new frappe.ui.TabButtons({ label: __('Show'), value: this.tab,
 			options: [{ label: __('Firearms'), value: 'guns' }, { label: __('Items'), value: 'items' }],
 			on_change: (tab) => { this.tab = tab; this.renderBody(); this.focusScan(); } });
@@ -547,19 +548,15 @@ class StocktakeApp {
 		const rows = stkcFilterItems(items, Object.assign({ warehouse: this.warehouse }, this.filters));
 		const head = `<thead><tr><th>${__('Item')}</th><th class="hidden-xs">${__('UPC')}</th><th class="num">${__('System')}</th>
 			<th class="num">${__('Counted')}</th><th></th></tr></thead>`;
-		const badges = { match: { label: __('OK'), theme: 'green' }, short: { label: __('Short'), theme: 'red' }, over: { label: __('Over'), theme: 'amber' } };
 		const body = rows.map((r) => {
-			const badge = badges[stkcItemStatus(r)];
 			const counted = stkcTouched(r) ? r.counted : '';
 			// Every row takes a typed quantity (a case of 50, a damaged label); scanning still adds 1.
 			const typed = this.editable ? `<input type="number" min="0" step="any" class="form-control input-xs qty-input"
 				aria-label="${__('Counted')}" value="${counted}">` : counted;
-			const undo = r.last_entry && this.editable
-				? `<button class="btn btn-xs btn-default undo" data-entry="${this.e(r.last_entry)}">${__('Undo last')} (${r.last_delta > 0 ? '+' : ''}${r.last_delta})</button>` : '';
 			return `<tr data-item="${this.e(r.item_code)}" data-wh="${this.e(r.warehouse)}">
 				<td>${this.e(r.item_name)}<div class="muted small">${this.e(r.item_code)}</div></td>
 				<td class="hidden-xs">${this.e(r.upc)}</td><td class="num">${r.expected}</td><td class="num">${typed}</td>
-				<td>${badge ? `<span class="state">${frappe.ui.badge.html(badge)}</span>` : ''} ${undo}</td></tr>`;
+				<td class="item-state">${this.itemState(r)}</td></tr>`;
 		}).join('');
 		this.$view.find('.tab-body').html(rows.length ? `<table class="table">${head}<tbody>${body}</tbody></table>`
 			: this.emptyText(__('Every item here has been counted.'), __('No items to count here yet.')));
@@ -572,7 +569,22 @@ class StocktakeApp {
 			// Leaving the box without a change (typed and put back) must not hold the poll off for good;
 			// one that is being saved keeps it off until the answer redraws the row.
 			.on('blur', (ev) => { if (!$(ev.currentTarget).attr('data-saving')) $(ev.currentTarget).removeAttr('data-dirty'); });
-		this.$view.find('.tab-body .undo').on('click', (ev) => this.undo($(ev.currentTarget).attr('data-entry')));
+	}
+
+	itemState(r) {
+		const badge = { match: { label: __('OK'), theme: 'green' }, short: { label: __('Short'), theme: 'red' }, over: { label: __('Over'), theme: 'amber' } }[stkcItemStatus(r)];
+		const undo = r.last_entry && this.editable
+			? `<button class="btn btn-xs btn-default undo" data-entry="${this.e(r.last_entry)}">${__('Undo last')} (${r.last_delta > 0 ? '+' : ''}${r.last_delta})</button>` : '';
+		return `${badge ? `<span class="state">${frappe.ui.badge.html(badge)}</span>` : ''} ${undo}`;
+	}
+
+	// A quantity was saved. While another one is being typed only this row changes: a redraw would drop the typing.
+	afterQty(item_code, warehouse) {
+		const $row = this.$view.find(`tr[data-item="${CSS.escape(item_code)}"][data-wh="${CSS.escape(warehouse)}"]`);
+		$row.find('.qty-input').removeAttr('data-dirty data-saving');
+		if (!$row.length || !this.qtyEditing()) return this.renderBody();
+		const row = this.rows().items.find((r) => r.item_code === item_code && r.warehouse === warehouse);
+		$row.find('.item-state').html(this.itemState(row));
 	}
 
 	flash(selector) {
@@ -645,7 +657,7 @@ class StocktakeApp {
 			.then((r) => {
 				if (r.entry) this.state.counted = stkcPatchCounted(this.state.counted, { item_code, warehouse,
 					counted: r.counted, last_entry: r.last_entry, last_delta: r.last_delta });
-				return this.fillMissing().then(() => this.renderBody());
+				return this.fillMissing().then(() => this.afterQty(item_code, warehouse));
 			}, () => this.refresh()));
 	}
 
