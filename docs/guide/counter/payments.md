@@ -47,18 +47,18 @@ If your store swipes cards on a terminal that is not connected to this system, a
 With the store's card terminal connected, **Complete Order** runs the card before the sale goes through.
 
 1. Click **Complete Order**. The **Card payment** dialog opens. Any card already taken on this sale is listed at the top.
-2. Check **Charge this card**. It starts at the whole card balance. Type a smaller amount to split the sale across more than one card.
+2. Check **Charge this card**. It starts at the whole card balance. Type less to split the sale across cards.
 3. Click **Charge**.
 4. **Waiting for terminal** appears with the amount. The customer dips or taps their card.
 5. On approval a green message shows the authorization code. Repeat for the next card until the card part is covered.
 
-Only the **Cancel** button closes the waiting dialog. Cancelling mid-charge is safe: if the card went through anyway, the charge is recorded and a manager can void it.
+Only the **Cancel** button closes the waiting dialog. If the card was approved before the cancel, **Card already charged** says so. Click **Complete Order**, or ask a manager to void the charge.
 
 ### Stores with more than one card reader
 
 When the store has several card readers, the first card charge on each register computer opens **Card reader** with a button per reader. Click the reader at this counter. The computer remembers it, and **Waiting for terminal** names the reader on every charge.
 
-To use another reader, click the reader's name in **Waiting for terminal** and pick again. If the charge on the first reader already finished, **Card reader not changed** says so and nothing new is charged.
+To use another reader, click the reader's name in **Waiting for terminal** and pick again. If the first charge had already finished or could not be cancelled, **Card reader not changed** says what to do.
 
 ### Key in a card number
 
@@ -70,22 +70,18 @@ For a card that will not read, or an order taken over the phone, a manager can t
 
 The payment is recorded as soon as the card is approved, and it is voided or refunded like any other card payment. The box shows only after an administrator sets up the payment page (see [Integrations](../admin/integrations.md)).
 
-When the order already has card money on it, such as a deposit or the first card of a split, the **Credit Card** tile says "Already charged … — enter only the amount to charge now." Type only today's charge.
+When the order already has card money on it, such as a deposit or the first card of a split, the **Credit Card** tile says "… already charged. Enter only what to charge now."
 
 When a ticket's trade-ins are worth more than the sale, there is nothing to charge. See [Trade-ins](trade-ins.md#trade-ins-worth-more-than-the-sale).
 
 | You see | What to do |
 |---|---|
-| Approved, with an authorization code | Carry on |
 | **Payment not completed** with a decline reason | Try another card or another mode |
-| Only part of the amount approved | Ask a manager to reverse the charge, then take payment again |
-| **Terminal timed out** | Nothing was charged. Try again |
-| **Terminal error** | Nothing was charged. Check the terminal, then try again |
-
-### Two blocks you may hit
-
-- **Partial approval on file**: an earlier try took only part of the amount. The order is not paid. A manager voids that charge, then you take payment again.
-- **Charged amount mismatch**: the cart changed after the card was charged, often on a held gun order edited while it waited for the 4473. A manager voids the charge, then you take payment again.
+| **Payment not completed**, only part approved | Ask a manager to void the charge, then take payment again |
+| **Terminal timed out**, **Terminal error** | The charge was cancelled. Check the terminal, then try again |
+| **Charge not cancelled**, **Lost contact**, **Payment page not finished** | Charge again. A card already approved is not charged twice |
+| **Card amount too high** | Lower the card amount to what the order still owes, then click **Complete Order** |
+| **Charged amount mismatch** | The cart changed after the card was charged. A manager voids the charge, then you take payment again |
 
 ## Card payments on a counter order
 
@@ -98,6 +94,8 @@ An order built on [Create Order](../orders/build-an-order.md) takes card payment
 | The register, the **Balance due** box on a pickup ticket | The rest of the money when the gun is handed over |
 
 The order is saved first and the card second. A declined card or a customer who backs out leaves the order owing money with nothing recorded, so charge again or take another mode. A charge interrupted before it was recorded is picked up on the next try, never charged twice.
+
+**Card charge in progress** means an earlier charge on the order is still open. The message says how to finish it before you take another payment.
 
 ### A card already run on the Virtual Terminal
 
@@ -117,7 +115,7 @@ Every terminal try on a counter order is kept with the amount, the status, the c
 <figcaption>Every terminal try on a counter or GunBroker order: the invoice, the amount, the status and the processor's reference.</figcaption>
 </figure>
 
-On a register sale, each card used is a row in the **Card Charges** table on the ticket, with **Captured Amount**, **Status**, **Card**, **Payroc Reference** and **Refunded Amount**. A sale split across three cards has three rows.
+On a register sale, each card used is a row in the **Card Charges** table on the ticket, with **Captured Amount**, **Status**, **Card**, **Gateway Reference** and **Refunded Amount**. A sale split across three cards has three rows.
 
 ## Save a card to charge later
 
@@ -146,9 +144,8 @@ Charging a saved card later, and removing one, are manager jobs. See [Card voids
 
 | You see | Fix |
 |---|---|
-| The terminal never came back and the register is still waiting | Let it finish. It reads the outcome from the processor rather than guessing |
-| A message says money moved but could not be recorded | Stop. Do not retry. Write down the invoice number and get a manager |
-| The register refuses a card amount | It is more than what is left to pay by card. Take the rest another way |
+| The terminal never came back and the register is still waiting | Let it finish. It reads the outcome from the processor |
+| A message says the POS could not save the charge | Stop. Do not retry. Write down the order number and get a manager |
 | **Terminal not configured** | Tick **Already charged on Virtual Terminal** and type the approval code |
 | Any other card problem | See [Card voids and refunds](../manager/card-refunds.md#when-a-charge-went-wrong) |
 
