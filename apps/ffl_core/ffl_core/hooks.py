@@ -924,11 +924,6 @@ doc_events = {
 		"on_submit": "ffl_core.storage.stock_entry_posted",
 		"on_cancel": "ffl_core.storage.stock_entry_posted",
 	},
-	# Judged like a Stock Entry: a new cost posts the gun out and back in.
-	"Stock Reconciliation": {
-		"on_submit": "ffl_core.storage.stock_entry_posted",
-		"on_cancel": "ffl_core.storage.stock_entry_posted",
-	},
 	"Stock Ledger Entry": {
 		# Mirror Bin.actual_qty into the Item.actual_qty custom field so the
 		# Item list view's "Quantity" column stays in sync with stock movements.
