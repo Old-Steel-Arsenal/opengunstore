@@ -23,13 +23,15 @@ From the core checkout, with the dev stack up:
 make ext-test ID=<id> DIR=<extension folder>
 ```
 
-It unpacks a copy of the folder and checks it before it replaces `frappe-bench/apps-ext/<id>` (a refused folder changes nothing), wires it the way a store's replay does (an `apps/<id>` symlink, a `.pth`, a line in `sites/apps.txt`), installs it on `dev.localhost` (or runs `bench migrate` when it is installed already, so changed DocTypes, fields, fixtures and patches land), then runs `scripts/ci/ext_test.sh`:
+First it checks the version against the folder's git tags (`scripts/ci/ext_version_check.py`). When the repository has a `v<x.y.z>` tag, `__version__` must be the last tag's version or one step after it (next patch, minor or major), and `change_log/` may hold one newer note, for that version. Otherwise the run stops there and says what to fix.
+
+Then it unpacks a copy of the folder and checks it before it replaces `frappe-bench/apps-ext/<id>` (a refused folder changes nothing), wires it the way a store's replay does (an `apps/<id>` symlink, a `.pth`, a line in `sites/apps.txt`), installs it on `dev.localhost` (or runs `bench migrate` when it is installed already, so changed DocTypes, fields, fixtures and patches land), then runs `scripts/ci/ext_test.sh`:
 
 1. `bench --site <site> run-tests --app <id>` (a run that ran no test fails). Skipped, and failed, when the extension is off on the site: most often a `requires_core` this core's version does not satisfy. The line reads `tests FAIL (not run: needs core >=X, this store runs Y)`.
 2. `python -m ffl_core.extensions.lint <root>`
 3. `scripts/generate_api_docs.py --app <root> --check`
 
-All three run even after a failure. The last line is `ext-test <id>: tests … · lint … · docs …`.
+All three run even after a failure. The last line is `ext-test <id>: tests … · lint … · docs …`. The exit codes of `ext_test.sh` are below; `make` prints them as `Error <n>` and itself exits 2 on any failure.
 
 | Exit | Meaning |
 |---|---|
@@ -56,7 +58,7 @@ Other commands:
 
 ## CI in your own repository
 
-The workflow below builds a bench on the Frappe, ERPNext, HRMS and Frappe CRM tags an OpenGunstore release pins (`deploy/prod/frappe-refs.env`), installs the three core apps on a fresh site the way the core's CI does (from 0.6.4 the core requires Frappe CRM, so a workflow without the `crm` lines fails to create the site), and runs the same `scripts/ci/ext_test.sh` on your repository. It needs no secrets: the core repository is public. Set `EXT_ID` and `CORE_REF`.
+The workflow below builds a bench on the Frappe, ERPNext, HRMS and Frappe CRM tags an OpenGunstore release pins (`deploy/prod/frappe-refs.env`), installs the three core apps on a fresh site the way the core's CI does, and runs the same `scripts/ci/ext_test.sh` on your repository. It needs no secrets: the core repository is public. Set `EXT_ID` and `CORE_REF`. `CORE_REF` must be v0.6.4 or later: older releases pin no `CRM_REF`, and the bench step fails.
 
 ```yaml
 # .github/workflows/opengunstore.yml
@@ -73,7 +75,7 @@ jobs:
     timeout-minutes: 60
     env:
       EXT_ID: acme_hello          # your extension id (the folder next to pyproject.toml)
-      CORE_REF: v0.6.2            # the OpenGunstore release to test against
+      CORE_REF: v2.4.5            # the OpenGunstore release to test against
     services:
       mariadb:
         image: mariadb:11.8

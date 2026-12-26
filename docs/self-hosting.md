@@ -2,7 +2,7 @@
 
 How to run the OpenGunstore stack (Frappe/ERPNext with the `ffl_core`, `ffl_integrations` and `ffl_woo_sync` apps) on one Linux server: install, back up and restore, upgrade, and manage extensions, including rolling an extension upgrade back.
 
-The stack runs in containers: the image is built by CI and pushed to a container registry, and the server only pulls and runs it. The database (MariaDB), Redis, the scheduler and the workers all run in containers on the same machine. The stack does **not** ship its own reverse proxy: the frontend is published on `127.0.0.1:8080` and a proxy you run on the host (the Caddy example below) terminates HTTPS and forwards to it.
+The stack runs in containers from one image, which you build yourself or your own CI builds and pushes to a registry. The database (MariaDB), Redis, the scheduler and the workers all run in containers on the same machine. The stack does **not** ship its own reverse proxy: the frontend is published on `127.0.0.1:8080` and a proxy you run on the host (the Caddy example below) terminates HTTPS and forwards to it.
 
 > Conventions: `pos.example.com` is your site's public host name, `<your-server>` is your server, commands run from the repository root, and the server user is `ubuntu`. Store-specific operations (which machines, DNS, deploy pipelines) are not covered here; they belong in the operator's own deploy repository.
 
@@ -19,8 +19,8 @@ Contents: [Before you start](#before-you-start) · [Docker](#docker) · [Get the
 - Firewall: open **22 / 80 / 443**. Ports 80 and 443 belong to the host's reverse proxy.
 - DNS: an **A record** for `pos.example.com` pointing at the server's static IP. `dig +short pos.example.com` should return that IP.
 - **A container image to run**, one of two ways (see [Configure `.env`](#configure-env) for the settings that go with each):
-  - *A published image.* The repository's release workflow builds and pushes one to a registry; set `CUSTOM_IMAGE` to it. `IMAGE` in `.github/workflows/release-image.yml` names the package CI pushes to; a fork changes it. If that registry is private, run `docker login <registry>` on the server first, with a token that can read packages; without it `up.sh pull` fails with "pull access denied".
-  - *An image you build yourself*, from the repository root (about 10 minutes on a fast machine; the build is not for a small VPS):
+  - *An image your own CI publishes.* In a fork, the release workflow builds an image and pushes it to a registry; set `CUSTOM_IMAGE` to it. `IMAGE` in `.github/workflows/release-image.yml` names the package it pushes to; change it to your own. (The package this repository pushes to is private, so its image cannot be pulled without access.) If your registry is private, run `docker login <registry>` on the server first, with a token that can read packages; without it `up.sh pull` fails with "pull access denied".
+  - *An image you build yourself*, from the repository root with the release tag checked out ([Get the code](#get-the-code)); about 10 minutes on a fast machine, and not for a small VPS:
     ```bash
     docker build --platform linux/amd64 -f deploy/prod/Dockerfile -t <image>:<tag> .
     ```
@@ -42,6 +42,7 @@ docker version && docker compose version
 ```bash
 cd ~ && git clone https://github.com/<owner>/opengunstore.git gunstore-pos
 cd gunstore-pos
+git checkout vX.Y.Z   # the release you deploy; a fresh clone is on develop, the integration branch
 # frappe_docker is upstream and .gitignored; the runtime compose files need it, so clone it separately:
 git clone --depth 1 https://github.com/frappe/frappe_docker.git deploy/frappe_docker
 ```
@@ -77,7 +78,7 @@ chmod +x deploy/prod/up.sh scripts/prod_bootstrap.sh scripts/store_setup.sh
 
 ADMIN_PASSWORD='<Desk administrator password>' ./scripts/prod_bootstrap.sh
 ```
-The script creates the site `pos.example.com`, installs erpnext + ffl_core + ffl_integrations + ffl_woo_sync, runs `set-config host_name https://<site name>`, migrates, and enables the scheduler. It is safe to run again: an existing site is kept and the apps are installed only where missing. A site created here is empty: it has no company, tax rules or POS Profile yet. [Set up your store](#set-up-your-store) adds them.
+The script creates the site `pos.example.com`, installs erpnext, crm (Frappe CRM, which ffl_core requires), ffl_core, ffl_integrations and ffl_woo_sync, runs `set-config host_name https://<site name>`, migrates, and enables the scheduler. It is safe to run again: an existing site is kept and the apps are installed only where missing. A site created here is empty: it has no company, tax rules or POS Profile yet. [Set up your store](#set-up-your-store) adds them.
 
 `host_name` is not optional. `frappe.utils.get_url()` builds absolute URLs from it; without it Frappe falls back to `http://<site name>`, the proxy redirects that to https, wkhtmltopdf silently drops images (receipt PDFs lose the logo) and `/printview` shows broken images as mixed content. `auto_deploy.sh` re-asserts it on every deploy; after creating a site by hand or changing the domain, set it yourself.
 
@@ -154,15 +155,15 @@ VERIFY {"Pistol": {"template": "...", "net": 1000.0, "sales_tax": 82.5, ...}, "S
 
 Read the `VERIFY` line: it prices a $1000 pistol, $100 of ammunition, a $500 optic, a $70 service and a $50 accessory with your tax rules. Your rate should show on firearms, ammunition, optics and accessories, and zero on the service. If the numbers are wrong, the rate or the tax names in `store.env` are wrong; edit and run it again.
 
-What it sets up: the sales-tax, card-clearing and bank accounts; the cash drawer's accounts (Cash Over/Short, Meals); the tax template and the item tax template on the Firearm and Ammunition groups (ERPNext's generic "US ST" seed is removed); payment methods mapped to accounts; a Walk-in Customer; the store's letter head, address and receipt branding; the POS Profile (named after your abbreviation); Stock Settings "Activate Serial / Batch No for Item", which a firearm Item needs (written both in Stock Settings and as the global default the Desk reads, and repaired if only one was set; it is the only Stock Settings value a new site lacks, because the other serial and batch settings the POS relies on are ERPNext's own defaults); and, if you set `FORM_4473_MODE`, the 4473 switches. No `bench migrate` is needed afterwards. (An image older than this guide's `store_setup` does not create the cash drawer accounts: if *Cash Over/Short* is missing under Accounting > Chart of Accounts, run `./deploy/prod/up.sh exec backend bench --site pos.example.com migrate` once.)
+What it sets up: the sales-tax, card-clearing and bank accounts; the cash drawer's accounts (Cash Over/Short, Meals); the tax template and the item tax template on the Firearm and Ammunition groups (ERPNext's generic "US ST" seed is removed); payment methods mapped to accounts; a Walk-in Customer; the store's letter head, address and receipt branding; the POS Profile (named after your abbreviation); Stock Settings "Activate Serial / Batch No for Item", which a firearm Item needs (written both in Stock Settings and as the global default the Desk reads, and repaired if only one was set; it is the only Stock Settings value a new site lacks, because the other serial and batch settings the POS relies on are ERPNext's own defaults); and, if you set `FORM_4473_MODE`, the 4473 switches. No `bench migrate` is needed afterwards.
 
 Re-running is safe and is how you change a fact later: the file is the source of truth, and what you edited by hand in Desk for the things it manages (letter head, tax rows, POS Profile tax template and print format) is put back. Things it creates once and then leaves alone: the company address, the walk-in customer, POS Profile payment methods and users, the e-mail account, and accounts.
 
-**Staff.** In Desk, add a User for each person at the counter (User list > New). Give cashiers the role **Sales User** (rings sales and runs 4473s); add **Sales Manager** for someone who also handles the cash drawer and overrides; add **Stock Manager** for whoever receives inventory. Then open the POS Profile (named after your abbreviation) and add each cashier under *Applicable for Users*, or they cannot open the register.
+**Staff.** In Desk, add a User for each person at the counter (User list > New). Give cashiers the role **Sales User** (rings sales, runs 4473s, takes trade-ins, records cash and counts the drawer); add **Sales Manager** for someone who also approves lowered prices, undoes cash entries and counts, and runs overrides; add **Stock Manager** for whoever receives inventory. Then open the POS Profile (named after your abbreviation) and add each cashier under *Applicable for Users*, or they cannot open the register.
 
 ## Verify a first sale
 
-Before opening the store, prove the basics work: open a shift, sell something non-firearm for cash, close the shift. It needs no FastBound, distributor or WooCommerce account. Run it once the store configuration is done; the same steps are the smoke test to repeat after an [upgrade](#upgrades).
+Before opening the store, prove the basics work: open a shift, sell something non-firearm for cash, close the shift. It needs no FastBound, distributor or WooCommerce account. Run it once the store configuration is done, in Desk or from the command line. To do both, run the command first: it refuses once the Desk steps have sold `TEST-ITEM`. The Desk steps are also the smoke test to repeat after an [upgrade](#upgrades).
 
 **In Desk**
 1. *Stock > Item > New*: Item Code `TEST-ITEM`, Item Group **Accessory**, "Maintain Stock" ticked, Standard Selling Rate 20. Save.
@@ -205,9 +206,9 @@ Paper mode does not change what the law requires. The paper 4473 must still be c
 ## Integration credentials
 
 Enter these in Desk. They live in Settings documents in the database (and travel with its backups); they are never committed:
-1. **FastBound Settings**: account_num, api_key, webhook_secret, default_audit_user. Skip this if you use [paper 4473s](#selling-firearms-fastbound-or-paper-4473).
-2. **Distributor settings** (RSR Settings, Sports South Settings): account credentials and ordering options. The distributor catalog comes from the Data Service or the optional local catalog; see [data-service.md](data-service.md).
-3. **WooCommerce settings** (ffl_woo_sync): store URL + consumer key/secret.
+1. **FastBound Settings**: Account number, API key, Base URL (`https://cloud.fastbound.com`; it has no default, and FastBound stays off while it is blank), Audit user, Webhook secret. Skip this if you use [paper 4473s](#selling-firearms-fastbound-or-paper-4473).
+2. **Distributor settings** (RSR Settings, Sports South Settings, Lipseys Settings): account credentials and ordering options. The distributor catalog comes from the Data Service or the optional local catalog; see [data-service.md](data-service.md).
+3. **WooCommerce Settings**: store URL, consumer key and secret, webhook secret, then **Enable sync** (off by default).
 4. **Data Service Settings** (optional): endpoint, client id and secret, if you use a Data Service; see [data-service.md](data-service.md).
 
 ## FastBound webhook
@@ -216,7 +217,7 @@ In the FastBound back office, point the webhook at:
 ```
 https://pos.example.com/api/method/ffl_integrations.fastbound.webhook.fastbound_event
 ```
-The secret must equal `webhook_secret` in FastBound Settings (above).
+The secret must equal **Webhook secret** in FastBound Settings (above).
 > If a distributor requires its FTPS traffic to come from an allow-listed IP, give it the server's static IP.
 
 ## Verify the integrations
@@ -268,21 +269,25 @@ grep -E '^DB_PASSWORD=' deploy/prod/.env | cut -d= -f2- | \
 Follows `docs/versions.md`.
 
 ```bash
-# 1) A PR changes deploy/prod/frappe-refs.env (the single source for the image and the CI bench) + docs/versions.md
-# 2) Merging the release PR into main builds the image; once tests and build pass, a new
-#    ffl_core version gets the tag v<x.y.z> (a version that is already tagged gets none).
-#    This repo deploys nothing: upgrade the store yourself, inside a maintenance window:
+# This repository deploys nothing: upgrade the store yourself, inside a maintenance window.
+# 1) Move the checkout to the release, so the compose files, the scripts and the pinned MCP tag match the image:
+git fetch --tags && git checkout v<x.y.z>
+# 2) Get the image. Published:
 CUSTOM_TAG=v<x.y.z> ./deploy/prod/up.sh pull backend   # the POS image only; a tag with no image stops here, .env untouched
+#    Built by you (PULL_POLICY=never): build it from this checkout instead, tagged v<x.y.z> (see "Before you start")
+# 3) Roll it out:
 ./deploy/prod/auto_deploy.sh v<x.y.z>                  # rewrites CUSTOM_TAG, swaps the containers, migrates
-# 3) Smoke test (POS open shift -> take cash -> close shift): see "Verify a first sale"; on a store that is open use the Desk steps
+# 4) Smoke test (POS open shift -> take cash -> close shift): see "Verify a first sale"; on a store that is open use the Desk steps
 ```
-`auto_deploy.sh` runs on Linux (it uses GNU `sed -i`). `auto_deploy.sh <tag>` is the script a deploy pipeline calls: it pulls the POS image (only that one: the database, redis and cron images are updated on purpose, in a window of their own, with `up.sh pull db redis-cache redis-queue cron && up.sh up -d`), prepares the extension layer with the new image, recreates the workers, swaps the backend next to the running one, recreates the frontend, refreshes the asset map with an in-place gunicorn reload, migrates and asserts the extension switches. A code-only release is down for about a second; [Release downtime](zero-downtime-deploys.md) has the measurements and what is left. It ends by removing the images of the POS and MCP stacks that no container uses, except the ones the stacks ran before this deploy, so the disk does not fill up with old releases and rolling back one release needs no download. Whatever deploys your store should call it (or do the same steps) rather than only `up -d`.
+`auto_deploy.sh` runs on Linux (it uses GNU `sed -i`). `auto_deploy.sh <tag>` is the script a deploy pipeline calls: it pulls the POS image (only that one: the database, redis and cron images are updated on purpose, in a window of their own, with `up.sh pull db redis-cache redis-queue cron && up.sh up -d --no-deps db redis-cache redis-queue cron`), prepares the extension layer with the new image, recreates the workers, swaps the backend next to the running one, recreates the frontend, refreshes the asset map with an in-place gunicorn reload, checks that every declared extension is loaded, migrates and asserts the extension switches. A code-only release is down for about a second; [Release downtime](zero-downtime-deploys.md) has the measurements and what is left. It ends by removing the images of the POS and MCP stacks that no container uses, except the ones the stacks ran before this deploy, so the disk does not fill up with old releases and rolling back one release needs no download. Whatever deploys your store should call it (or do the same steps) rather than only `up -d`.
+
+On a store with extensions, do not run a bare `up.sh up -d` against the running stack. It starts the one-shot `configurator` again, which rewrites `sites/apps.txt` with the image's own apps only, and the extensions stop loading. Name the services and add `--no-deps`, as above. To repair it, run `auto_deploy.sh` with the tag the store already runs: it replays the missing extensions.
 
 ### Post-upgrade checklist
 
-Where `ffl_*` meets ERPNext internals.
+For a release that moves the Frappe or ERPNext version: where `ffl_*` meets ERPNext internals.
 
-We pin the `version-16` branch, and every image rebuild pulls the latest version-16. The table below lists the **only** points where the custom apps depend on private ERPNext internals; after a minor upgrade, walk through it. CI's test job already runs against `version-16` (covering the Python side), but **CI does not cover the POS front-end internals, so smoke-test by hand**.
+The image and CI's test benches both use the release tags in `deploy/prod/frappe-refs.env`, so a rebuild never pulls a newer version by itself. The table below lists the points to check by hand after those tags move; [Testing the core](testing.md#upgrade-watch-list) lists more points to watch. CI runs the Python side against the new tags, but **CI does not cover the POS front-end internals, so smoke-test by hand**.
 
 | Coupling point | File | Check |
 |---|---|---|
@@ -291,13 +296,13 @@ We pin the `version-16` branch, and every image rebuild pulls the latest version
 | `serial_no_control.set_value` / `events.form_updated(current_item,"serial_no",...)` / `$component` / `current_item` | `ffl_core.bundle.js` (serial number dropdown) | The serial dropdown in the Item Details panel lists, selects and writes back |
 | `is_created_using_pos` compatibility patch | `ffl_core/setup/pos_compat.py` | Confirm ERPNext still does **not** add the field natively (grep `pos_invoice.json` finds nothing); if it does, remove this patch to avoid a duplicate field |
 
-**POS smoke test (run it on dev after an upgrade, and only then upgrade main):**
+**POS smoke test (run it on a dev bench on the new versions, `make dev-pin`, before you upgrade the store):**
 1. Add a firearm: the serial dropdown lists in-stock serials and lets you pick one.
 2. Click FastBound 4473: the order goes on hold and the cashier opens a new one normally.
 3. Recent Orders resumes the held order: the submit gate works (the 4473 / NICS checks block).
 4. Add an ordinary item: sales tax is added automatically at your jurisdiction's rate.
 
-If any step misbehaves, check against the table which internal interface changed on `version-16`.
+If any step misbehaves, check against the table which internal interface changed upstream.
 
 ## Moving data from a dev machine
 
@@ -310,6 +315,7 @@ grep -E '^DB_PASSWORD=' deploy/prod/.env | cut -d= -f2- | \
     restore /tmp/<db.sql.gz> --with-public-files /tmp/<public.tar> --with-private-files /tmp/<private.tar>
 ./deploy/prod/up.sh exec -T backend bench --site pos.example.com migrate
 ```
+Stored passwords and API keys are encrypted with the source site's `encryption_key`. Copy that key from its `site_config.json` into the new site's, or enter the credentials again in Desk.
 
 ## Extensions
 
@@ -324,7 +330,7 @@ Extensions are not baked into the image. Their code lives on the `apps-ext` volu
     loginctl enable-linger $USER
     ```
 
-    Without it an upload stays Staged and turns Failed after 30 minutes. After pulling a release that changes `ext-agent.service` / `ext-agent.timer`, copy them again and run `systemctl --user daemon-reload && systemctl --user restart ext-agent.timer`.
+    Without it an upload stays Staged; a Refresh of the page after 30 minutes turns it Failed. After pulling a release that changes `ext-agent.service` / `ext-agent.timer`, copy them again and run `systemctl --user daemon-reload && systemctl --user restart ext-agent.timer`.
 - **One job at a time.** While any extension is installing, staged, upgrading or uninstalling, the page refuses new work.
 - **Auto-update** (a switch on the Extensions page, off by default): every hour the POS installs each newer version the update service offers that this core can run, one at a time and with any new permissions it asks for, and notifies the System Managers of each. A version that failed is not retried until a newer one appears. It goes through the same staging and agent as a manual upgrade, so it needs the agent too.
 - **Upgrades** take a database backup (`sites/.ext-backups/<site>/<id>/`) and keep the previous tree (`apps-ext/.previous/<id>`). A failed upgrade blocks further uploads of that id until it is rolled back by hand.
@@ -339,7 +345,7 @@ The rollback decision table and recipes (including an unrecorded success and an 
 
 ## Remote MCP connector (optional)
 
-A remote MCP server lets AI assistants (Claude, ChatGPT and other MCP clients) work with the POS through its connector API (`ffl_core/api/connector.py`). It is **optional**. Its image is not built from this repository: build it from the public [opengunstore-mcp](https://github.com/Old-Steel-Arsenal/opengunstore-mcp) repository (or use the published image once available) and set `MCP_IMAGE=<registry>/<image>` in `deploy/prod/.env`; `auto_deploy.sh` passes it on to `deploy/prod/mcp/compose.yaml`, which falls back to its built-in default image when `MCP_IMAGE` is unset. `auto_deploy.sh` only warns when the servers are not healthy; it never fails the POS deploy.
+A remote MCP server lets AI assistants (Claude, ChatGPT and other MCP clients) work with the POS through its connector API (`ffl_core/api/connector.py`). It is **optional**. Its image is not built from this repository: build it from the public [opengunstore-mcp](https://github.com/Old-Steel-Arsenal/opengunstore-mcp) repository, push it to a registry this server can pull from (the MCP step always pulls), and set `MCP_IMAGE=<registry>/<image>` in `deploy/prod/.env`; `auto_deploy.sh` passes it on to `deploy/prod/mcp/compose.yaml`, which falls back to the maintainers' private image when `MCP_IMAGE` is unset. `auto_deploy.sh` only warns when the servers are not healthy; it never fails the POS deploy.
 
 - `deploy/prod/mcp/version.env` pins the MCP image tag that matches this POS version (`MCP_TAG=sha-<7>`); `deploy/prod/mcp/compose.yaml` defines two services (read-only on 8781 / full on 8782, host networking, bound to 127.0.0.1 only).
 - Two optional keys in `deploy/prod/.env` steer this step: `MCP_TAG=<tag>` runs that image tag instead of the one in `version.env`, and `MCP_ENABLED=0` skips the whole MCP step (no `mcp/.env`, existing containers are left as they are). `.env.example` sets `MCP_ENABLED=0`, so a new install never pulls an MCP image; to run the connector, remove that line (or set it to anything but 0) and set `MCP_IMAGE`. With the key unset, the pinned tag is deployed.

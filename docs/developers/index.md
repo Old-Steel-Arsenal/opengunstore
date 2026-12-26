@@ -1,12 +1,12 @@
 # Overview and architecture
 
-OpenGunstore is three Frappe apps on stock Frappe and ERPNext v16. ERPNext stays the source of truth for stock, customers and accounting. The apps never patch Frappe or ERPNext: they work through doc events, custom-field fixtures, client scripts and whitelisted methods. The few overrides are declared in `ffl_core/hooks.py` (a document-class mixin that lets a ticket go negative only for trade-in credit, and two replaced whitelisted methods: the POS opening-entry check and OAuth client registration for MCP clients); `make ci-upgrade-test` re-checks them on every ERPNext bump.
+OpenGunstore is three Frappe apps on stock Frappe, ERPNext v16 and Frappe CRM (`ffl_core` requires both `erpnext` and `crm`). ERPNext stays the source of truth for stock, customers and accounting. The apps never patch Frappe or ERPNext: they work through doc events, custom-field fixtures, client scripts and whitelisted methods. The few overrides are declared in `ffl_core/hooks.py`: `extend_doctype_class` (a mixin that lets a ticket go negative only for trade-in credit) and `override_whitelisted_methods` (the POS opening-entry check and item list, the reserved-serials query, OAuth client registration for MCP clients, CRM's list data and quotation buttons, and the report export). A pull request that moves the framework pins runs the full suite and the upgrade regression against them.
 
 ## The three apps
 
 | App | Owns |
 |---|---|
-| `ffl_core` | Firearm and serial rules, the bound book (`FFL Acquisition` / `FFL Disposition`), the Form 4473 workflow, trade-ins and receiving, consignment, the cash drawer, inventory counts, storage locations, the extension layer (`ffl_core.extensions`), the remote MCP connector API (`ffl_core/api/connector.py`), release notes. |
+| `ffl_core` | Firearm and serial rules, the bound book (`FFL Acquisition` / `FFL Disposition`), the Form 4473 workflow, trade-ins and receiving, consignment, the cash drawer, inventory counts, storage locations, the CRM link (`ffl_core.crm`), marketing, memberships, gunsmith work orders, agreements, the extension layer (`ffl_core.extensions`), the remote MCP connector API (`ffl_core/api/connector.py`), release notes. |
 | `ffl_integrations` | Outbound integrations: FastBound, the card processor (Payroc, behind `ffl_integrations.payments`), distributors (RSR, Sports South, Lipsey's, behind `ffl_integrations.distributor`), ShipStation, ATF eZ Check, GunBroker, and the [Data Service](../data-service.md) client. |
 | `ffl_woo_sync` | The WooCommerce connector: product and stock push, order intake, refunds, fulfilment status. |
 
@@ -29,6 +29,7 @@ flowchart TB
 
     subgraph Platform["Frappe Framework + ERPNext v16"]
         erp["Stock, accounting, POS, customers"]
+        crm["Frappe CRM"]
     end
 
     subgraph Data["Data layer"]

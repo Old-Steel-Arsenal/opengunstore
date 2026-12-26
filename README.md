@@ -23,7 +23,7 @@
 
 Running a gun store means selling from one inventory of serialized firearms through several channels (the counter, a website, an auction marketplace) while keeping a federally mandated bound book and a Form 4473 for every transfer. OpenGunstore puts the counter, the books and the channels in one system, with the compliance rules enforced in the sale flow rather than left to memory. It was originally built for an independent firearm retailer and runs in production there.
 
-It is a set of Frappe apps on top of stock ERPNext. ERPNext stays the source of truth for inventory, customers and accounting; the apps never patch Frappe or ERPNext core and customize only through Frappe's own extension points (doc events, custom-field fixtures, client scripts, whitelisted methods).
+It is a set of Frappe apps on top of stock ERPNext and Frappe CRM. ERPNext stays the source of truth for inventory, customers and accounting; the apps never patch Frappe or ERPNext core and customize only through Frappe's own extension points (doc events, custom-field fixtures, client scripts, whitelisted methods).
 
 ## AI-native
 
@@ -31,13 +31,13 @@ Staff, owners and accountants can work with the store through an AI assistant. T
 
 ### Bring your own assistant
 
-The POS is an OAuth authorization server for the [Model Context Protocol](https://modelcontextprotocol.io). Claude (claude.ai, Claude Desktop, Claude Code), ChatGPT or any other MCP client connects to the store's connector URL and signs in with a POS account. It then works through the [GunStore MCP server](https://github.com/Old-Steel-Arsenal/opengunstore-mcp), which has more than a hundred tools covering inventory, orders, receiving, the cash drawer, stock counts, distributors and accounting reports.
+The POS is an OAuth authorization server for the [Model Context Protocol](https://modelcontextprotocol.io). Claude (claude.ai, Claude Desktop, Claude Code), ChatGPT or any other MCP client connects to the store's connector URL and signs in with a POS account. It then works through the [GunStore MCP server](https://github.com/Old-Steel-Arsenal/opengunstore-mcp), which has close to two hundred tools covering inventory, orders, receiving, the cash drawer, stock counts, distributors, customers and accounting reports.
 
 - Each call runs as the signed-in user, with that user's permissions.
-- A read-only connector for the accountant exposes 27 reporting tools and no write tools; the full connector has 108 (111 when the store turns on GunBroker actions).
+- A read-only connector for the accountant exposes 31 tools, none of which write; the full connector has 193, plus 4 when the store turns on GunBroker.
 - Every call is recorded in a permanent *Connector Audit Log* before it executes, with credentials redacted.
-- Tools that move money or stock, or change compliance state, require explicit confirmation.
-- Both connectors are off by default and are enabled per store in *MCP Settings*.
+- Tools that take money, take stock in or out, or change compliance state ask for a confirmation first.
+- Every connector is off by default and is enabled per store in *MCP Settings*.
 
 Example questions:
 
@@ -58,12 +58,17 @@ The maintainers also run private extensions that are not part of this repository
 | **Trade-ins and buys** | Individual trade-ins as credit or pay-now, with the acquisition recorded for the bound book; receiving from suppliers by scan. |
 | **Consignment** | Consignor intake with a payable to the consignor, settled on sale. |
 | **Cash drawer** | Drawer entries and payouts, counted daily close with a variance threshold, undo, and a weekly report. |
-| **Payments** | Card-present payments on a Payroc terminal (cancel mid-flight, void, multi-card), plus daily reconciliation against the processor. |
-| **Distributors** | Catalog search, quotes, ordering and drop-ship with RSR and Sports South, routed per item by fulfillment policy. |
+| **Payments** | Card-present payments on a Payroc terminal (cancel mid-flight, void, refund, multi-card), payment links by email and saved cards, plus daily reconciliation against the processor. |
+| **Distributors** | Catalog search, quotes, ordering and drop-ship with RSR, Sports South and Lipsey's, routed per item by fulfillment policy. |
 | **Shipping** | ShipStation integration for labels and tracking. |
-| **WooCommerce** | Pushes products, per-serial listings and stock to the store, ingests web orders, refunds and shipment status, with on-demand reconcile and pull-back per product. |
-| **GunBroker** | List serialized guns, pull orders and fulfil them from the same inventory. |
+| **WooCommerce** | Pushes products, per-serial listings and stock to the store, ingests web orders, refunds and shipment status, with scheduled and on-demand reconcile and pull-back per product. |
+| **GunBroker** | List single guns, or a model or accessory by quantity; pull orders and fulfil them from the same inventory. |
 | **Stock operations** | Inventory counts (serials reported, non-serialized quantities adjustable) and a storage-location map with zones, positions and scan-to-move. |
+| **CRM** | Customer mail, leads and deals in Frappe CRM, on the same customers and items as the register. A deal opens as an order. |
+| **Marketing** | Contacts with recorded email consent, campaigns and automatic emails. Off until *Marketing Settings* is enabled. |
+| **Memberships** | Plans with fees, member prices at the register, and renewals charged to a saved card. |
+| **Gunsmithing** | Work orders from intake to pick-up, taken in and paid at the register. |
+| **Agreements** | Waivers and authorizations signed on a counter tablet or the customer's phone. |
 | **Extensions** | Optional add-on apps installed per site from the UI, checked by a linter before they run. See [Extensions](#extensions). |
 | **AI assistants** | Claude, ChatGPT and any MCP client connect with per-user OAuth. Every call audited. See [AI-native](#ai-native). |
 | **API reference** | Generated OpenAPI and Redoc reference for every whitelisted method, kept fresh by CI: [`docs/api/`](docs/api/README.md). |
@@ -84,6 +89,7 @@ flowchart TB
 
     subgraph Platform["Frappe Framework + ERPNext v16"]
         erp["Stock, accounting, POS, customers"]
+        crm["Frappe CRM"]
     end
 
     subgraph Data["Data layer"]
@@ -94,13 +100,13 @@ flowchart TB
     ext["Extension layer<br/>per-site add-on apps"]
 
     fb["FastBound<br/>A&D book, Form 4473"]
-    dist["RSR / Sports South"]
+    dist["RSR / Sports South / Lipsey's"]
     pay["Payroc terminals"]
     ship["ShipStation"]
     wc["WooCommerce"]
     gb["GunBroker"]
     clients["Claude · ChatGPT<br/>any MCP client"]
-    mcp["MCP server<br/>100+ tools"]
+    mcp["MCP server<br/>190+ tools"]
 
     Apps --> Platform
     Platform --> Data
@@ -113,8 +119,8 @@ flowchart TB
 
 | App | Owns |
 |---|---|
-| [`ffl_core`](apps/ffl_core) | Firearm and serial rules, acquisition and disposition records, the Form 4473 workflow, trade-ins and receiving, consignment, cash drawer, inventory counts, storage locations, the extension layer, release notes. |
-| [`ffl_integrations`](apps/ffl_integrations) | Outbound integrations: FastBound, Payroc, RSR, Sports South, ShipStation, ATF eZ Check, GunBroker, and the client for the shared catalog data service. |
+| [`ffl_core`](apps/ffl_core) | Firearm and serial rules, acquisition and disposition records, the Form 4473 workflow, trade-ins and receiving, consignment, cash drawer, inventory counts, storage locations, the CRM link, marketing, memberships, gunsmith work orders, agreements, the extension layer, release notes. |
+| [`ffl_integrations`](apps/ffl_integrations) | Outbound integrations: FastBound, Payroc, RSR, Sports South, Lipsey's, ShipStation, ATF eZ Check, GunBroker, and the client for the shared catalog data service. |
 | [`ffl_woo_sync`](apps/ffl_woo_sync) | The WooCommerce connector: product and stock push, order intake, refunds, fulfilment status. |
 
 Pinned versions of Frappe, ERPNext and the rest of the stack: [`docs/versions.md`](docs/versions.md).
@@ -125,9 +131,9 @@ For local development (to run it on a server, see [Self-hosting](#self-hosting))
 
 ```bash
 make dev-up                # start the containers (MariaDB, Redis, bench)
-make dev-bench-init        # one time: initialize the bench with Frappe + ERPNext
-make dev-site-create       # create the dev.localhost site (admin password: admin)
+make dev-bench-init        # one time: initialize the bench with Frappe + ERPNext and create the dev.localhost site (admin password: admin)
 make dev-install-our-apps  # install ffl_core, ffl_integrations, ffl_woo_sync
+make dev-pin               # move the bench to the Frappe / ERPNext / HRMS / CRM versions a release ships (make test requires them)
 make dev-serve             # serve in the foreground at http://dev.localhost:8000
 ```
 
@@ -144,7 +150,7 @@ Day to day use `make dev-up`, `make dev-down`, `make dev-logs` and `make dev-she
 
 ```bash
 make test              # JS unit tests + the full suite for all three apps, in parallel (WORKERS=6; make test-serial for one site, in order)
-make ci-upgrade-test   # upgrade the dev bench to the latest v16 Frappe/ERPNext, then re-run the suite
+make ci-upgrade-test   # upgrade the dev bench to the latest v16 Frappe/ERPNext/HRMS/CRM, then re-run the suite (make dev-pin moves it back)
 make api-docs          # regenerate docs/api/ after changing an endpoint or docstring
 ```
 
@@ -152,11 +158,11 @@ The suite must be green twice in a row on the same site; the rules and known tra
 
 ## Self-hosting
 
-Production runs as one immutable container image containing Frappe, ERPNext and the three apps, built from [`deploy/prod/Dockerfile`](deploy/prod/Dockerfile). This project does not publish an image to pull. You build your own.
+Production runs as one immutable container image containing Frappe, ERPNext, Frappe HR, Frappe CRM and the three apps, built from [`deploy/prod/Dockerfile`](deploy/prod/Dockerfile). This project does not publish an image to pull. You build your own.
 
 - **Compose files and helpers:** [`deploy/prod/`](deploy/prod/), with a reverse-proxy example (`Caddyfile.example`) alongside.
 - **Pinned upstream versions:** [`deploy/prod/frappe-refs.env`](deploy/prod/frappe-refs.env) is the single source for the image build and for CI's test benches, so tests run on exactly what ships.
-- **Upgrades:** `deploy/prod/auto_deploy.sh <image-tag>` pulls the image, restarts the stack, runs `bench migrate` and clears the cache.
+- **Upgrades:** `deploy/prod/auto_deploy.sh <image-tag>` pulls the image, swaps the containers (about a second of downtime), runs `bench migrate` and clears the cache.
 - **Install, backups and restore, upgrades, extensions and rollback:** the [self-hosting guide](docs/self-hosting.md). Integration credentials live in Desk settings in the database; they are never committed.
 - **What needs the Data Service and what does not** (distributor catalog, offers, national FFL search, update feed), and the experimental local-catalog option: [`docs/data-service.md`](docs/data-service.md).
 - **First-time install, start to finish:** the self-hosting guide covers the x86-64 image (build your own with `docker build --platform linux/amd64`), the setup wizard, `scripts/store_setup.sh` with [`deploy/prod/store.env.example`](deploy/prod/store.env.example), a first-sale check that needs no accounts, and FastBound versus paper 4473.
@@ -179,7 +185,7 @@ The product version lives in all three apps and is set with `make bump-version V
 
 Contributions are welcome. Open pull requests against `develop`, the default branch; `main` only receives release PRs from `develop`. Branch model, release preparation and CI behavior are in [`CONTRIBUTING.md`](CONTRIBUTING.md); please run `make test` and, if you touched an endpoint or docstring, `make api-docs` before opening a pull request.
 
-This repository starts from a cleaned snapshot. Its version line started at 0.1.0, continuing a privately developed line (last release 1.15.1), reached 1.0.0 after 0.10.3, and 2.0.0 after 1.10.1; see [Version line](docs/versions.md#version-line).
+How the version numbers run is described under [Version line](docs/versions.md#version-line).
 
 ## Security
 

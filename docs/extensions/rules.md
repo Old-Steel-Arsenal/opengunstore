@@ -8,7 +8,7 @@ If a feature needs something listed under "don't" for compliance, payments or ta
 
 | Do | Don't | Checked |
 |---|---|---|
-| Id `<vendor>_<name>`: `^[a-z][a-z0-9]{1,11}_[a-z][a-z0-9_]*$`; equal to `app_name`, the package folder, `[project].name` and the manifest `id` | Reuse an id already on the server | lint (id on the server: upload) |
+| Id `<vendor>_<name>`: `^[a-z][a-z0-9]{1,11}_[a-z][a-z0-9_]*$`; equal to `app_name`, the package folder, `[project].name` and the manifest `id` | Use another extension's id (an upload with it counts as an upgrade of that extension) | lint (form, equality); review (another's id) |
 | `app_title` at most 30 characters, equal to the manifest `title`; `modules.txt` exactly one line equal to it; the module package `<id>/<scrubbed title>/__init__.py` exists | | lint |
 | Own DocTypes start with the first word of the title (`Acme Layaway Plan`) | | lint |
 | Custom fields on core DocTypes: fieldname starts with `<vendor>_` (Section, Column and Tab Breaks excepted) | | lint |
@@ -24,6 +24,7 @@ Any other top-level name in `hooks.py` fails the lint, except Frappe metadata ke
 | Hook | Constraint | Checked |
 |---|---|---|
 | `doc_events` | Handlers wrapped in `@extension_hook` | review |
+| | Each DocType named; no `*` (it cannot be declared as a permission) | lint |
 | `scheduler_events` | Own functions, `@extension_hook`, idempotent, under 5 minutes | review |
 | `fixtures` | Custom Field, Property Setter (own DocTypes only), Role, Workspace, seed data of own DocTypes; always with `filters` selecting only your records | review |
 | `doctype_js`, `doctype_list_js`, `doctype_tree_js`, `doctype_calendar_js` | Own DocTypes freely; core DocTypes add-only (never hide, disable or relabel core fields and buttons) | review |
@@ -42,7 +43,7 @@ Any other top-level name in `hooks.py` fails the lint, except Frappe metadata ke
 
 | Do | Don't | Checked |
 |---|---|---|
-| `require_enabled(APP, roles=…)` (or `frappe.only_for(...)`) as the first executable statement of every module-level whitelisted endpoint (docstring and imports skipped) | `require_enabled(APP)` without `roles=`; gate an endpoint on `is_enabled` | lint |
+| `require_enabled(APP, roles=…)` (or `frappe.only_for(...)`) as the first executable statement of every module-level whitelisted endpoint except `allow_guest=True` ones (docstring and imports skipped) | `require_enabled(APP)` without `roles=`; gate an endpoint on `is_enabled` | lint |
 | Wrap every `doc_events` and `scheduler_events` handler in `@extension_hook` | | review |
 | Render UI only through the registry | Check the switch yourself and insert DOM | review |
 | While off: own DocTypes readable, not writable (a `has_permission` returning `False` for write/create/delete/submit/cancel/amend, `True` otherwise); custom field values stay; core flows untouched | | review |
@@ -66,8 +67,8 @@ Any other top-level name in `hooks.py` fails the lint, except Frappe metadata ke
 | Object | May | Must not | Checked |
 |---|---|---|---|
 | `FFL Acquisition` / `FFL Disposition` (bound book) | Read (declare `compliance_read`); `doc_events` `after_insert` / `on_update` / `on_submit` / `on_cancel` for read-only purposes (declare `doc_events:<DocType>`) | Create, modify, cancel, delete; change a field; block submission in `validate` / `before_*` | lint (both permissions are derived); review (which events, what they do) |
-| Form 4473 (`Pending 4473`, `start_4473`, manager override) | Read status | Start, skip, override, modify | review |
-| `Serial No` compliance and custody fields (`is_consignment`, `dealer_transfer`, custody, FastBound id, status) | Read; write your own custom fields | Write core fields; set a serial sold or delivered directly | review |
+| Form 4473 (`Form 4473 Log`, `start_4473_for_pos_invoice`, `manager_override_4473`) | Read status | Start, skip, override, modify | review |
+| `Serial No` compliance and custody fields (`is_consignment`, `consigned_out`, `is_transfer_gun`, `fastbound_item_id`, `status`) | Read; write your own custom fields | Write core fields; set a serial sold or delivered directly | review |
 | FastBound, ATF eZ Check, Payroc, ShipStation, WooCommerce credentials and clients | Use the core's public API | Read credentials; build your own client; log secrets (a card processor brings its own gateway client behind `CardProcessor`, never another processor's) | review |
 | Payments (invoice payments, card charge rows) | Read; add your own rows through the core API; as a card processor, answer the core's gateway calls | Change core payment rows, tax tables or totals; book money outside the POS flow (a card processor never writes a charge row, a terminal payment or a Payment Entry) | review |
 | Taxes | Read | Change templates, rates or the tax base | review |
@@ -75,7 +76,7 @@ Any other top-level name in `hooks.py` fails the lint, except Frappe metadata ke
 
 ### First party
 
-`first_party` is accepted only from `publisher_id` `"osa"` **and** an id on the list shipped with the core (`FIRST_PARTY_IDS` in `ffl_core/extensions/lint.py`): `osa_ai`, `osa_ca_compliant`, `osa_consignment`, `osa_dropship`, `osa_range` (lint). No third-party id can be added without a core release. First-party extensions may also call a documented set of core functions others may not (dealer-transfer dispositions, custody flags, the consignment warehouses, settlement invoicing, the ShipStation client) and register the first-party hooks; reading the bound book does not make them derive `compliance_read`. Every other rule applies unchanged.
+`first_party` is accepted only from `publisher_id` `"osa"` **and** an id on the list shipped with the core (`FIRST_PARTY_IDS` in `ffl_core/extensions/lint.py`): `osa_ai`, `osa_ca_compliant`, `osa_consignment`, `osa_dropship`, `osa_range` (lint). No third-party id can be added without a core release. First-party extensions may also call core functions that the [stable surface](hooks.md#the-stable-surface) leaves out (dealer-transfer dispositions, custody flags, the consignment warehouses, settlement invoicing, the ShipStation client) and register the first-party hooks; reading the bound book does not make them derive `compliance_read`. Every other rule applies unchanged.
 
 ## Endpoints
 
@@ -116,11 +117,11 @@ Any other top-level name in `hooks.py` fails the lint, except Frappe metadata ke
 | | `verify=False` | lint |
 | | A string mentioning `site_config.json`, `common_site_config` or `pip install` | lint |
 | Escape HTML (`frappe.utils.escape_html`, Jinja autoescape), and user input before `frappe.msgprint` | | review |
-| Outbound requests only to hosts declared with `network:` | | lint (literal `https://` hosts); review (computed hosts) |
-| `pyproject.toml` at the app root, `[project].dependencies` met by the core or by pure-Python wheels (`py3-none-any`, `py2.py3-none-any`) directly in `wheels/` | Bundle a package the core already has; a wheel with compiled files, keys or dumps; a wheel whose top-level names clash with the core, your id or another extension | lint |
+| Outbound requests only to hosts declared with `network:` | | lint (hosts in literal `http://` and `https://` addresses); review (computed hosts) |
+| `pyproject.toml` at the app root, `[project].dependencies` met by the core or by pure-Python wheels (`py3-none-any`, `py2.py3-none-any`) directly in `wheels/` | Bundle a package the core already has; a wheel with compiled files, keys or dumps; a wheel whose top-level names clash with the core, your id or another extension | lint (another extension: on upload) |
 | Every `.py` compiles; README.md present | | lint (README: warn) |
 | | Ship core app folders, `.git`, `.env*`, `node_modules`, `setup.py`, `__pycache__`, `.pyc`, `.pem`, `.key`, `.sql`, `.so`, symlinks | lint (in a zip; a checkout skips `.git`, `__pycache__`, `.pyc`) |
-| Zip at most 50 MB, unpacking to at most 200 MB (wheels included), at most 20,000 entries; root = the app root or one top folder | Absolute paths, `..`, symlinks | upload |
+| Zip at most 50 MB, unpacking to at most 200 MB (wheels included), at most 20,000 entries; root = the app root or one top folder | Absolute paths, `..`, symlinks | lint (on a zip); upload |
 
 ## Versions and compatibility
 
@@ -130,6 +131,7 @@ Any other top-level name in `hooks.py` fails the lint, except Frappe metadata ke
 | `requires_core`: `>=<lowest core you support>` | lint (parses, has a lower bound) |
 | A release note at `change_log/v<major>/v<x_y_z>.md` for the current version | lint (warn) |
 | An upgrade carries a strictly higher version; breaking your own data format or public contract is a major bump | upload; review |
+| Until a version is released (tag `v<version>`), keep one: one step after the last tag, with one release note newer than that tag | `make ext-test` |
 | `patches.txt` idempotent; never drop a column or change a field type in a way that loses data | review |
 | Read `<id>.__version__`, never `importlib.metadata.version()` (an extension has no package metadata) | review |
 

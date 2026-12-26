@@ -8,7 +8,7 @@ This page is for an AI agent that reads or acts on a store's OpenGunstore POS: w
 |---|---|
 | Index of every page, with a one-line summary each | `llms.txt` at the root of this site |
 | The whole documentation as one file | `llms-full.txt` at the root of this site |
-| Any single page as Markdown | that page's address plus `.md` |
+| Any single page as Markdown | that page's address without its last slash, plus `.md` |
 
 Read `llms.txt` first and fetch what the task needs. Take `llms-full.txt` only when you have the budget for all of it. All three are generated from the same sources on every build.
 
@@ -53,7 +53,7 @@ These are not preferences. Each one is either federal recordkeeping or a control
 
 **Never move money.** Recording a payment, voiding a card charge, refunding or adjusting a price changes what a customer was charged. Propose it and let a person do it.
 
-**Undo cash drawer records only on the cash drawer page.** The journal entries the drawer books cannot be cancelled, reversed or amended from the accounting screens. Use Undo on [the cash drawer](../guide/counter/cash-drawer.md) page, or cancel the register ticket for a trade-in payout. That keeps the drawer count and the books in step.
+**Undo cash drawer records only through the cash drawer.** The journal entries the drawer books cannot be cancelled, reversed or amended from the accounting screens. Use Undo on [the cash drawer](../guide/counter/cash-drawer.md) page (`cash_drawer_undo` on the full connector does the same), or cancel the register ticket for a trade-in payout. That keeps the drawer count and the books in step.
 
 **Do not resolve an ambiguity in a firearm's identity by guessing.** Ask.
 
@@ -115,12 +115,12 @@ Each row is a workflow, its entry point, and the thing about it that most often 
 
 | Job | Entry point | Watch for |
 |---|---|---|
-| Book stock in | `/app/receive-goods` | A firearm cannot be received from a supplier that is not a verified FFL dealer. The page says so plainly and refuses. |
+| Book stock in | `/app/receive-goods` | A firearm is refused from a supplier that is not an FFL dealer with a license number on file, or whose license check reads Failed or Expired. For a gun bought from a private person, set **Acquisition Source** to **Individual**. |
 | Take a gun in trade | The **Trade-in** button on the register | Paying the seller now records a receipt from the seller with the payment: Cash, Zelle, Check or ACH, with a reference unless it is cash. A trade-in applied as credit still has a federal record due by the next business day, so a parked draft is a deadline, not a to-do. |
 | Sell a firearm at the counter | `/app/point-of-sale` | The sale cannot complete until the form and the check are recorded. Do not attempt to route around that. |
 | Build an order that ships | `/app/create-order` | The destination license is verified as part of the flow. A firearm never ships to an unverified or expired one. |
 | Finish an order | `/app/pending-dispositions` | Disposing books the federal record and removes the gun from stock. It is the hardest step in the whole system to undo. |
-| Close the day | `/app/cash-drawer` | One count closes the day. Cash records are undone on this page only, never from accounting screens. |
+| Close the day | `/app/cash-drawer` | One count closes the day. Cash records are undone here, never from accounting screens. |
 | Put stock on a sales channel | The Item or Serial No form | A model is listed from the Item. One specific gun is listed from its Serial No. Choosing the wrong one lists the wrong thing. |
 | Order from a distributor | `/app/distributor-restock` | Every order waits in Draft until a person confirms it. Placement cannot be taken back from here. |
 | Receive a distributor order | **Receive** on the Distributor Order | An order with a firearm opens Receive Goods with its lines staged, for a person to check each gun and submit. It is never submitted for you. |
@@ -129,36 +129,33 @@ Each row is a workflow, its entry point, and the thing about it that most often 
 
 Sometimes a submitted acquisition or disposition should never reach the bound book at all. The usual case is an antique, a receiver made before 1899, booked by mistake: FastBound refuses it because it never acquired the gun. Such a record keeps showing on the Dashboard's **Not in the bound book yet** list, in the daily digest of stuck records, and in the daily retry.
 
-A manager can mark it as not belonging in the bound book. There is no button in the POS for this. It is a server method, called from an AI client connected to the store's full MCP server (not the read-only one), by a person signed in as a Stock Manager or System Manager:
+A manager can mark it as not belonging in the bound book. There is no button in the POS for this. It is done from an AI client connected to the store's full MCP server (not the read-only one), by a person signed in as a Stock Manager or System Manager. The tool is `boundbook_record_fix`, with `doctype` (`FFL Acquisition` or `FFL Disposition`), `name` and an `action`: `mark_not_in_book`, which also needs a `reason`, or `clear_mark`. It calls these server methods:
 
 | Method | Arguments |
 |---|---|
 | `ffl_integrations.fastbound.reconcile.mark_not_in_bound_book` | `doctype` (`FFL Acquisition` or `FFL Disposition`), `name`, `reason` |
 | `ffl_integrations.fastbound.reconcile.clear_not_in_bound_book` | `doctype`, `name` |
 
-On the connector the call goes through the generic method tool, `frappe_run_method`.
-
 **What marking does.** The record's FastBound sync error becomes `[NOT A&D] <reason>`. From then on the daily retry, the stuck digest and the Dashboard leave it alone. The record itself is not cancelled, because its stock movement is right. A comment on the record keeps who marked it, the reason, and the sync error it had before.
 
 **What clearing does.** It undoes the mark when the record turns out to belong in the bound book after all. The sync error is emptied, so the daily retry pushes it again, and the Dashboard lists it until it lands. A comment records who cleared it.
 
-The method refuses a reason left blank, a record that is not a submitted FFL Acquisition or FFL Disposition, and a record that already has a FastBound ID. The staff-side steps are on [FastBound](../guide/admin/fastbound.md).
+Marking refuses a reason left blank, a record that is not a submitted FFL Acquisition or FFL Disposition, and a record that already has a FastBound ID. Clearing refuses a record that is not marked, and an acquisition whose gun is now under an Antique item. The staff-side steps are on [FastBound](../guide/admin/fastbound.md).
 
 !!! warning "A federal record decision"
     Marking a record keeps it out of the bound book for good. Do it only on a
     person's explicit instruction, for a record that person has checked, and
-    put their reason in the call. The connector does not ask for a second
-    confirmation on this method, so state the record and the reason and wait
-    for a yes before you call it. Never mark a record to make the Dashboard
-    list go away.
+    put their reason in the call. The tool needs a confirmation: state the
+    record and the reason and wait for a yes before you give it. Never mark a
+    record to make the Dashboard list go away.
 
 ## What happens that you did not ask for
 
 The system acts on its own, and some of what you observe will be its work rather than a person's. [What runs automatically](../guide/admin/background-jobs.md) is the full schedule. The ones most likely to confuse a reading of current state:
 
 - The register closes itself at night, so a shift left open is usually closed by morning.
-- Orders arrive from the outside channels on a poll, not instantly.
-- A reconcile compares the local bound book against FastBound daily, and its alerts are how a push failure surfaces.
+- WooCommerce orders arrive by webhook as they are placed. GunBroker orders arrive on a poll every 15 minutes, or sooner where GunBroker's webhooks are set up.
+- A daily job pushes again the bound-book records FastBound does not have yet. A push failure surfaces in the daily digest of stuck records, and a push FastBound refuses for good also rings the managers' bell.
 - Distributor order statuses, tracking and serials arrive on a poll, and distributor invoices on an hourly pull.
 
 ## Failure
@@ -167,7 +164,7 @@ The system acts on its own, and some of what you observe will be its work rather
 
 **Read the refusal as information.** This system blocks things deliberately and says why. A refusal to receive a firearm, to ship to a dealer, or to complete a sale is the control doing its job. The correct response is to report the blocker, never to look for a path around it.
 
-**A failed write may have left nothing behind, or may not have.** Ask what actually landed before retrying. A retry that assumes the first attempt did nothing is how one gun becomes two records. On a remote connector, the Connector Audit Log shows whether the call started and how it ended.
+**A failed write may have left nothing behind, or may not have.** Ask what actually landed before retrying. A retry that assumes the first attempt did nothing is how one gun becomes two records. On a remote connector, the Connector Audit Log shows whether the call started and how it ended. A System Manager can read it.
 
 ## Scope
 
