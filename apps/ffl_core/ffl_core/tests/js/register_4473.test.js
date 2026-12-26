@@ -175,3 +175,28 @@ test('nothing typed: the order is read again, and repainted when it changed on a
 		assert.deepStrictEqual([r.frm.reloads, r.frm.doc.items.length, r.seen.painted], [1, 2, painted]);
 	}
 });
+
+// ---- a completed 4473 is re-opened by a manager ----
+
+test('Redo 4473: a manager has it on paper too, where there is nothing to void in FastBound', async () => {
+	const redo = async (roles, switches) => {
+		const r = register(order(CLEARED));
+		const asked = [];
+		Object.assign(r.sandbox.ffl.switches, switches);
+		Object.assign(r.sandbox.frappe, {
+			user_roles: roles,
+			msgprint: (m) => { r.seen.msgprints.push(m); return { hide() {} }; },
+			prompt: (fields, done) => { asked.push(...[...fields].map((f) => f.fieldname)); done({ reason: 'wrong buyer' }); },
+		});
+		r.clicks['.ffl-4473-btn']();
+		await tick(30);
+		const button = r.seen.msgprints[0].primary_action;
+		if (button) button.action();
+		await tick(10);
+		return [asked, r.sent('manager_redo_4473').length];
+	};
+	const paper = { paper4473Mode: () => true, fastboundEnabled: () => false };
+	assert.deepStrictEqual(await redo(['Sales Manager'], paper), [['reason'], 1]);
+	assert.deepStrictEqual(await redo(['Sales User'], paper), [[], 0]);
+	assert.deepStrictEqual(await redo(['Sales Manager'], {}), [['voided', 'reason'], 0], 'FastBound: void it there first');
+});
