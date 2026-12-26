@@ -53,6 +53,7 @@ from ffl_integrations.fastbound.client import (
 	FastBoundConfigError,
 	FastBoundError,
 )
+from ffl_integrations.integration_gate import gunbroker_enabled
 
 
 DEFAULT_ITEM_CODE_PREFIX = "UF-FB-"
@@ -553,6 +554,18 @@ def _safe_to_rekey(serial: str, status: str | None = None) -> bool:
 	return not frappe.db.exists("FFL Disposition", {"serial": serial, "docstatus": ("<", 2)})
 
 
+def _refuse_while_gunbroker_holds(serial: str, sn: dict) -> None:
+	"""GunBroker files a sale, a bid and an unanswered listing request under the old
+	Item's SKU: once the gun has moved, nothing here could match them to it again."""
+	why = (_("It is sold on GunBroker. Finish or cancel that order first.") if sn.gb_reserved
+		else _("Its GunBroker auction has bids. Wait for the auction to end.") if sn.gb_bid_locked
+		else _("GunBroker may have sold it. Check the listing on GunBroker first.") if sn.gb_sold_unknown
+		else _("GunBroker has not confirmed its new listing yet. Try again in an hour.") if sn.gb_push_pending
+		else "")
+	if why:
+		frappe.throw(_("Serial {0} cannot be reassigned now.").format(serial) + " " + why)
+
+
 @frappe.whitelist()
 def reassign_serial_to_item(serial: str, target_item: str) -> dict:
 	"""Move one in-stock firearm serial from its current Item to `target_item`,
@@ -564,11 +577,13 @@ def reassign_serial_to_item(serial: str, target_item: str) -> dict:
 	issue the serial out of the old Item, flip the serial's item_code, then receive
 	it into the target. The A&D record's `item` is re-pointed in place. FastBound is
 	NOT touched — reassign is a POS-internal re-bucketing; the bound book only changes
-	on an explicit serial edit. A per-gun WooCommerce listing, where the gun has one,
-	IS delisted: it belonged to the old Item, and leaving it live sells the same rifle
-	twice. Whitelisted for the Serial No form's "Reassign Item" action, for resolving
-	the sync's `regroup_needed` list, and for the Woo webhook's declared cross-Item
-	pick (`ffl_woo_sync.woocommerce.tasks.rebucket_and_apply_serial_task`).
+	on an explicit serial edit. The gun's own WooCommerce and GunBroker listings, where
+	it has them, ARE taken down: they belonged to the old Item, and leaving one live
+	sells the same rifle twice. Refused while GunBroker holds a sale, a bid or an
+	unanswered listing request for the gun. Whitelisted for the Serial No form's
+	"Reassign Item" action, for resolving the sync's `regroup_needed` list, and for the
+	Woo webhook's declared cross-Item pick
+	(`ffl_woo_sync.woocommerce.tasks.rebucket_and_apply_serial_task`).
 
 	Args:
 	    serial: In-stock firearm Serial No name.
@@ -585,7 +600,8 @@ def reassign_serial_to_item(serial: str, target_item: str) -> dict:
 
 	sn = frappe.db.get_value(
 		"Serial No", serial,
-		["item_code", "warehouse", "status", "purchase_rate", "fastbound_item_id"], as_dict=True)
+		["item_code", "warehouse", "status", "purchase_rate", "fastbound_item_id", "gb_item_id",
+			"gb_reserved", "gb_bid_locked", "gb_sold_unknown", "gb_push_pending"], as_dict=True)
 	if not sn:
 		# Confirm existence before has_permission — the permission machinery can
 		# raise DoesNotExistError on a missing name, masking this clean message.
@@ -609,6 +625,9 @@ def reassign_serial_to_item(serial: str, target_item: str) -> dict:
 			"Antique items must have no bound-book entries.").format(serial, target_item))
 	if not _safe_to_rekey(serial, status=sn.status):
 		frappe.throw(_("Cannot reassign {0} — it isn't a clean in-stock unit (sold or transferred).").format(serial))
+	on_gunbroker = gunbroker_enabled()
+	if on_gunbroker:
+		_refuse_while_gunbroker_holds(serial, sn)
 
 	old_item, warehouse = sn.item_code, sn.warehouse
 	# Two-leg stock move, SAME Serial No throughout. The item_code flip is a deliberate
@@ -652,6 +671,13 @@ def reassign_serial_to_item(serial: str, target_item: str) -> dict:
 		frappe.log_error(
 			title=f"Reassign could not delist the per-gun listing for {serial}",
 			message=frappe.get_traceback())
+	# Same for its GunBroker listing. No job id: the two stock legs queued
+	# gb_sync_serial_listing_task under "gb-end:<serial>", which leaves a sellable gun listed.
+	if on_gunbroker and sn.gb_item_id:
+		frappe.enqueue(
+			"ffl_integrations.gunbroker.tasks.gb_end_listing_task",
+			queue="short", enqueue_after_commit=True,
+			serial_no=serial, reason=f"moved from Item {old_item} to {target_item}")
 
 	safe_commit()
 	return {"ok": True, "serial": serial, "from": old_item, "to": target_item,

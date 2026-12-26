@@ -527,9 +527,9 @@ class FastBoundImporter(FrappeTestCase):
 		self.assertAlmostEqual(sum(r.stock_value_difference for r in moved), 0, places=2)
 		self.assertEqual(float(frappe.db.get_value("Serial No", gun["serial"], "purchase_rate")), 300.0)
 
-	def _reassign_with_enqueue_spy(self, *, serial_fields):
-		"""Import one gun, stamp `serial_fields` on its Serial No, reassign it to a
-		fresh Item, and return every `frappe.enqueue` dotted path fired on the way."""
+	def _gun_and_target(self, serial_fields):
+		"""Import one gun, stamp `serial_fields` on its Serial No, and make a fresh Item
+		to move it to. Returns (serial, target item)."""
 		sfx = self._testMethodName
 		gun = {
 			"id": f"fb-dl-{sfx}", "serial": f"DL-{sfx}", "manufacturer": "Colt",
@@ -549,14 +549,17 @@ class FastBoundImporter(FrappeTestCase):
 				"item_group": "Used Firearm", "stock_uom": "Nos",
 				"is_stock_item": 1, "has_serial_no": 1, "is_firearm": 1,
 			}).insert(ignore_permissions=True)
+		return gun["serial"], target
+
+	def _reassign_with_enqueue_spy(self, *, serial_fields,
+			task="ffl_woo_sync.woocommerce.tasks.delist_serial_task"):
+		"""Reassign a gun carrying `serial_fields` and return its `task` jobs."""
+		serial, target = self._gun_and_target(serial_fields)
 		with patch("frappe.enqueue") as enqueued:
-			importer.reassign_serial_to_item(gun["serial"], target)
+			importer.reassign_serial_to_item(serial, target)
 		# Submitting the two Stock Entries fires other pushes through doc_events,
 		# so filter by dotted path rather than asserting a call count.
-		return [
-			c for c in enqueued.call_args_list
-			if c.args and c.args[0] == "ffl_woo_sync.woocommerce.tasks.delist_serial_task"
-		], gun["serial"]
+		return [c for c in enqueued.call_args_list if c.args and c.args[0] == task], serial
 
 	def test_reassign_delists_the_guns_own_woo_listing(self):
 		"""A per-gun WooCommerce product belongs to the gun's OLD Item. Left live,
@@ -584,6 +587,40 @@ class FastBoundImporter(FrappeTestCase):
 		and drafting one would pull the whole model off the storefront."""
 		calls, _ = self._reassign_with_enqueue_spy(serial_fields=None)
 		self.assertEqual(calls, [])
+
+	def test_reassign_ends_the_guns_own_gunbroker_listing(self):
+		"""Live under the old Item's SKU, the gun would back that listing and the target
+		model's own at once. The job must not share an id with the sync job the two stock
+		legs queue: that one leaves a sellable gun's listing alone."""
+		frappe.db.set_single_value("GunBroker Settings", "enabled", 1)
+		calls, serial = self._reassign_with_enqueue_spy(
+			serial_fields={"gb_item_id": "16087230"},
+			task="ffl_integrations.gunbroker.tasks.gb_end_listing_task")
+		self.assertEqual([c.kwargs["serial_no"] for c in calls], [serial])
+		self.assertTrue(calls[0].kwargs["enqueue_after_commit"])
+		self.assertNotEqual(calls[0].kwargs.get("job_id"), f"gb-end:{serial}")
+
+	def test_reassign_ends_nothing_on_gunbroker_for_a_gun_not_listed_there(self):
+		frappe.db.set_single_value("GunBroker Settings", "enabled", 1)
+		calls, _ = self._reassign_with_enqueue_spy(serial_fields=None,
+			task="ffl_integrations.gunbroker.tasks.gb_end_listing_task")
+		self.assertEqual(calls, [])
+
+	def test_reassign_waits_for_what_gunbroker_still_holds(self):
+		"""A sale, a bid or an unanswered listing request is filed under the old Item's
+		SKU, so a gun moved away from it could not be matched to it again."""
+		frappe.db.set_single_value("GunBroker Settings", "enabled", 1)
+		held = ("gb_reserved", "gb_bid_locked", "gb_sold_unknown", "gb_push_pending")
+		serial, target = self._gun_and_target(dict.fromkeys(held, 0))
+		item = frappe.db.get_value("Serial No", serial, "item_code")
+		for flag in held:
+			with self.subTest(flag=flag):
+				frappe.db.set_value("Serial No", serial, flag, 1, update_modified=False)
+				with self.assertRaisesRegex(frappe.ValidationError, "GunBroker"):
+					importer.reassign_serial_to_item(serial, target)
+				self.assertEqual(frappe.db.get_value("Serial No", serial, "item_code"), item)
+				frappe.db.set_value("Serial No", serial, flag, 0, update_modified=False)
+		self.assertTrue(importer.reassign_serial_to_item(serial, target)["ok"])
 
 	def test_reimport_renames_serial_on_correction(self):
 		# A corrected serial renames the Serial No in place; stock + A&D follow.
