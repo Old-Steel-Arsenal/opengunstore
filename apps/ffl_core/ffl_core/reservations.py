@@ -259,8 +259,16 @@ def counter_holds(item_code: str) -> dict:
 	# truth for a gun someone is actively ringing up.
 	# Extensions' holds (hooks gunshop_counter_holds, docs/extensions/hooks.md):
 	# same shape, merged AFTER the core sources so a serial the counter already
-	# holds keeps the counter's reason. A provider that fails is logged and
-	# contributes nothing — it cannot name serials, so it cannot block them.
+	# holds keeps the counter's reason.
+	for serial, hold in _extension_holds(item_code).items():
+		out.setdefault(serial, hold)
+	return out
+
+
+def _extension_holds(item_code: str) -> dict:
+	"""{serial: hold} from the gunshop_counter_holds providers. One that fails is logged and
+	contributes nothing — it cannot name serials, so it cannot block them."""
+	out: dict[str, dict] = {}
 	for hook in frappe.get_hooks("gunshop_counter_holds"):
 		try:
 			rows = frappe.get_attr(hook)(item_code) or []
@@ -271,6 +279,30 @@ def counter_holds(item_code: str) -> dict:
 			if r.get("serial"):
 				out.setdefault(r["serial"], {k: r.get(k, "") for k in ("source", "ref", "kind", "tooltip", "url")})
 	return out
+
+
+def counter_holds_of(item_codes) -> dict[str, dict]:
+	"""{item_code: its counter_holds}, for a list that may be the whole stock. One query per source
+	finds the items with a document that could hold a gun, and only those are read one by one.
+	# lazy: an extension's provider is still asked item by item; upgrade path: a list in its signature."""
+	from ffl_core.compliance.channel_invoice import pending_si_base_filter
+	from ffl_core.preorder import _open_lines
+
+	codes = list(dict.fromkeys(item_codes))
+	if not codes:
+		return {}
+	orders = [["Sales Invoice", field, *(want if isinstance(want, (list, tuple)) else ("=", want))]
+		for field, want in pending_si_base_filter().items()]
+	held = {r.item_code for r in frappe.get_all("Sales Invoice", fields=["items.item_code as item_code"],
+		filters=[*orders, ["Sales Invoice Item", "item_code", "in", codes]], distinct=True, order_by=None)}
+	held.update(frappe.get_all("POS Invoice Item", filters={"item_code": ("in", codes), "docstatus": 0},
+		pluck="item_code"))
+	held.update(line.item_code for line in _open_lines() if line.serial)
+	if frappe.db.table_exists("CRM Deal Hold"):
+		held.update(frappe.get_all("CRM Deal Hold", filters={"item_code": ("in", codes), "status": "Active"},
+			pluck="item_code"))
+	held = {str(code).casefold() for code in held}   # the database ignores case, a set does not
+	return {code: counter_holds(code) if str(code).casefold() in held else _extension_holds(code) for code in codes}
 
 
 @frappe.whitelist()
@@ -507,8 +539,8 @@ def channel_hold_reason(serial_no: str, held: dict) -> str:
 			serial_no, channel)
 
 
-def channel_reserved_serials(item_code: str) -> dict[str, dict]:
-	"""Every channel-reserved serial of one Item, in one query per channel.
+def channel_reserved_serials(item_code: str | list[str]) -> dict[str, dict]:
+	"""Every channel-reserved serial of one Item, or of a list of them, in one query per channel.
 
 	The set form of :func:`channel_reservation` for callers that already hold (or
 	are about to build) a list of an Item's serials — the POS serial pickers and
@@ -516,7 +548,7 @@ def channel_reserved_serials(item_code: str) -> dict[str, dict]:
 	`get_value` at a time is a query per gun on a page that opens constantly.
 
 	Args:
-	    item_code: Item whose serials to check.
+	    item_code: Item whose serials to check, or several.
 
 	Returns:
 	    ``{serial: {"channel": …, "ref": …, "field": …}}`` — only reserved serials
@@ -529,7 +561,7 @@ def channel_reserved_serials(item_code: str) -> dict[str, dict]:
 	for flag_field, ref_field, channel in _channel_fields_present():
 		for row in frappe.get_all(
 				"Serial No",
-				filters={"item_code": item_code, flag_field: 1},
+				filters={"item_code": ("in", item_code) if isinstance(item_code, list) else item_code, flag_field: 1},
 				fields=["name", ref_field]):
 			out.setdefault(row["name"], {
 				"channel": channel,

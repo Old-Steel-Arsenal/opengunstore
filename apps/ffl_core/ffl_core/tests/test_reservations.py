@@ -167,6 +167,17 @@ class TestCounterOrderReads(BuildOrderMixin, FrappeTestCase):
 		with self.assertQueryCount(14):
 			counter_holds("BO-GUN")
 
+	def test_many_items_at_once_answer_what_each_answers_alone(self):
+		from ffl_core.reservations import counter_holds, counter_holds_of
+
+		self._orders()
+		codes = ["BO-GUN", "BO-ANTIQUE", "BO-ACC"]
+		alone = {code: counter_holds(code) for code in codes}
+		self.assertTrue(alone["BO-GUN"])
+		self.assertEqual(counter_holds_of(codes), alone)
+		self.assertEqual(counter_holds_of(["bo-gun"]), {"bo-gun": alone["BO-GUN"]})   # as the database matches it
+		self.assertEqual(counter_holds_of([]), {})
+
 	def test_a_disposition_is_found_by_its_invoice_or_serial_without_a_scan(self):
 		keys = {r.Column_name for r in frappe.db.sql("show index from `tabFFL Disposition`", as_dict=True)
 			if r.Seq_in_index == 1}
