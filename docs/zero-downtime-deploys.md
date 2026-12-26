@@ -53,35 +53,45 @@ serving the old schema.
 
 ## What the script does
 
-1. **Only the POS image is pulled** (`up.sh pull backend`). The database, redis and cron images are left
+1. **It takes turns with the extension agent.** The script holds the agent's lock until it ends, so its
+   restarts and its migrate never overlap the agent's. While an extension is being staged, installed,
+   upgraded or removed it waits, at the start and again right before the workers are replaced, and lends
+   the lock back so the agent can finish. After 30 minutes in all (`EXT_WAIT`, in seconds) it warns and
+   deploys anyway.
+2. **Only the POS image is pulled** (`up.sh pull backend`). The database, redis and cron images are left
    to a window of their own.
-2. **The extension layer is prepared by the new image before anything is replaced.** The configurator
+3. **The extension layer is prepared by the new image before anything is replaced.** The configurator
    runs, then a one-off container of the new image runs the entrypoint (`up.sh run --rm --no-deps backend
    true`). Its replay compiles what the new core needs and writes the stamps, while the old release keeps
    serving. A rebuild writes over `dist` without emptying it, and keeps the previous build's files for one
    generation (`apps-ext/.built/<id>.files`), so pages the old release renders keep finding their
-   extension bundles until the swap.
-3. **The workers are recreated first** (websocket, queues, scheduler), which costs no page downtime.
-4. **The backend is swapped, not stopped.** A second backend container of the new image starts next to
+   extension bundles until the swap. If the script stops before that replay is done, it puts the old
+   `sites/apps.txt` back, so the old release keeps its extensions.
+4. **The database is dumped** while the old release still serves, to `sites/.deploy-backups/<site>/`. If the
+   dump fails, the deploy stops here and no container has been replaced.
+5. **The workers are recreated first** (websocket, queues, scheduler), which costs no page downtime.
+6. **The backend is swapped, not stopped.** A second backend container of the new image starts next to
    the old one (`--scale backend=2 --no-recreate`). Once it has finished its replay and answers
    `/api/method/ping` for the site, the old one gets SIGTERM (gunicorn closes its socket and finishes the
    requests in flight) and is removed. The frontend nginx resolves `backend` through Docker's DNS per
    request (`deploy/prod/nginx/frappe.conf.template`, mounted by `compose.frontend.yaml`) and retries a
    refused connection on the other address, so no request fails during the swap. If the new backend never
    answers, it is removed, the old one keeps serving, and the deploy fails.
-5. **The frontend is recreated.** Its replay only links files (`EXT_REPLAY_STATIC=1`: when every
+7. **The frontend is recreated.** Its replay only links files (`EXT_REPLAY_STATIC=1`: when every
    stamp is current, it links `sites/assets/<id>` and takes neither the lock nor `bench build`), so it
    listens again within about a second.
-6. **The assets map is refreshed without a restart:** `DEL assets_json` in redis-cache, then an in-place
+8. **The assets map is refreshed without a restart:** `DEL assets_json` in redis-cache, then an in-place
    gunicorn reload (`ext-reload.sh`: HUP, new workers forked, old ones finish their requests). A redis
    DEL alone is not enough. Each gunicorn worker keeps the map in `frappe.client_cache`, and on this stack
    neither a DEL nor a SET of the key changed what a running worker rendered during the copy's 10-minute
    life.
-7. **Every declared extension must be loaded.** An id in `sites/extensions.json` that is missing from
+9. **Every declared extension must be loaded.** An id in `sites/extensions.json` that is missing from
    `sites/apps.txt` is replayed; if it is still missing after that, the deploy fails.
-8. Install apps the image added, `set-config host_name`, then migrate (logged with its duration), the
-   extension switch check and `clear-cache`.
-9. Start or skip the MCP servers, then remove old images.
+10. Install apps the image added, `set-config host_name`, then migrate (logged with its duration), the
+    extension switch check and `clear-cache`. Dumps from before the previous successful deploy are deleted.
+11. Start or skip the MCP servers, record the images this release runs (`deploy/prod/.last-good-images`),
+    then remove the images no container uses, except those `.env` named at the start and those of the
+    last deploy that went through.
 
 The Python containers take their cached replay pass (about 3 s) after releasing the shared lock, so
 containers that start together do not queue for it.
@@ -159,8 +169,9 @@ migrate:
    instead. Then
    `bench --site <site> ready-for-migration` until no background job is pending (it checks three times,
    1 s apart), and pause the workers.
-3. Back up the database (`bench --site <site> backup`), because the rollback of a schema change is a
-   restore, then migrate with the new code.
+3. Dump the database, because the rollback of a schema change is a restore, then migrate with the new
+   code. The script dumps earlier today, while the store still sells: what is sold after that is not in
+   the dump.
 4. Switch the traffic to the new release, turn maintenance mode off, start the workers on the new
    release.
 
