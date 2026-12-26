@@ -380,7 +380,7 @@ def _summary_columns():
 	return [
 		{"label": _("Line"), "fieldname": "line", "fieldtype": "Data", "width": 340},
 		{"label": _("Amount"), "fieldname": "amount", "fieldtype": "Currency", "width": 140},
-		{"label": _("Count"), "fieldname": "count", "fieldtype": "Int", "width": 80},
+		{"label": _("Count"), "fieldname": "count", "fieldtype": "Int", "width": 80, "align": "right"},
 	]
 
 
@@ -440,17 +440,15 @@ def _summary_view(ctx):
 	line(_("Total"), sum(t.payments.values()), bold=1)
 
 	head(_("Checks"))
-	line(_("E1: tickets less sales and charges"), t.e1, bold=1, alert=bool(t.e1))
-	line(_("E2: tickets less payments"), t.e2, bold=1, alert=bool(t.e2))
+	line(_("Tickets less sales and charges"), t.e1, bold=1, alert=bool(t.e1))
+	line(_("Tickets less payments"), t.e2, bold=1, alert=bool(t.e2))
 	return _summary_columns(), rows
 
 
 def _notes():
 	return [
-		_("Web refunds are recorded on the original sale's date."),
-		_("Sale prices, per-gun prices, prices typed on Create Order and Woo coupons are already in the selling price and are not in Recorded discounts."),
-		_("Sales tax on web-order shipping is not split out."),
-		_("Totals for a period already viewed can change when an invoice is amended or cancelled."),
+		_("Web refunds count on the day of the original sale."),
+		_("Sale prices, typed prices and coupons are not in Recorded discounts."),
 	]
 
 
@@ -486,7 +484,7 @@ def _category_view(ctx):
 		{"label": _("Category"), "fieldname": "category", "fieldtype": "Data", "width": 220},
 		{"label": _("Qty"), "fieldname": "qty", "fieldtype": "Float", "precision": 0, "width": 70},
 		{"label": _("Gross"), "fieldname": "gross", "fieldtype": "Currency", "width": 120},
-		{"label": _("Recorded discounts"), "fieldname": "discounts", "fieldtype": "Currency", "width": 140},
+		{"label": _("Recorded discounts"), "fieldname": "discounts", "fieldtype": "Currency", "width": 170},
 		{"label": _("Returns"), "fieldname": "returns", "fieldtype": "Currency", "width": 120},
 		{"label": _("Net sales"), "fieldname": "net_sales", "fieldtype": "Currency", "width": 120},
 	], rows
@@ -546,7 +544,7 @@ def _group_view(ctx, by):
 			tot.payments[k] += v
 	if rows:
 		rows.append({**_group_row(_("Total"), tot, fields), "bold": 1, "is_total": 1})
-	label = _("Register") if by == "register" else _("Employee")
+	label = _("Register") if by == "register" else _("Opened by")
 	cols = [
 		{"label": label, "fieldname": "group", "fieldtype": "Data", "width": 200},
 		{"label": _("Orders"), "fieldname": "orders", "fieldtype": "Int", "width": 75},
@@ -573,19 +571,15 @@ def _message(ctx, view) -> str:
 	t = ctx.totals
 	alerts = []
 	if t.e1:
-		alerts.append(_("E1 is off by {0}: the ticket totals do not equal sales plus charges.").format(
+		alerts.append(_("The ticket totals are {0} off from sales plus charges.").format(
 			frappe.format_value(t.e1, {"fieldtype": "Currency"})))
 	if t.e2:
-		alerts.append(_("E2 is off by {0}: the ticket totals do not equal the payments.").format(
+		alerts.append(_("The ticket totals are {0} off from the payments.").format(
 			frappe.format_value(t.e2, {"fieldtype": "Currency"})))
 	if t.unclassified:
-		alerts.append(_("{0} of charges are on an account that is neither tax nor shipping.").format(
+		alerts.append(_("{0} of charges are neither tax nor shipping.").format(
 			frappe.format_value(t.unclassified, {"fieldtype": "Currency"})))
 	parts = [f'<div class="text-danger" style="font-weight:600">{frappe.utils.escape_html(a)}</div>' for a in alerts]
 	if view == "Summary":
-		parts.append('<ul class="text-muted" style="margin:4px 0 0;padding-left:18px">{0}</ul>'.format(
-			"".join(f"<li>{frappe.utils.escape_html(note)}</li>" for note in _notes())))
-	if view in ("Register", "Employee"):
-		parts.append('<span class="text-muted">{0}</span>'.format(
-			_("Register = the ticket's POS profile. Employee = who opened the ticket.")))
+		parts.append(f'<div class="text-muted">{frappe.utils.escape_html(" ".join(_notes()))}</div>')
 	return "".join(parts)

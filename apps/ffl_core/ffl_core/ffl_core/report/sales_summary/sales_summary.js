@@ -38,6 +38,8 @@ frappe.query_reports["Sales Summary"] = {
 		if (data && data.is_section && column.fieldname !== "line") return "";
 		value = default_formatter(value, row, column, data);
 		if (!data) return value;
+		// Whole quantities without decimals (the report grid forces them).
+		if (column.fieldname === "qty" && data.qty != null) value = frappe.format(data.qty, { fieldtype: "Float" });
 		if (column.fieldname === "line" && data.sub) value = `<span style="padding-left:18px">${value}</span>`;
 		if (data.is_alert) return `<span style="color:var(--red-600);font-weight:600">${value}</span>`;
 		if (data.bold || data.is_section) return `<b>${value}</b>`;
