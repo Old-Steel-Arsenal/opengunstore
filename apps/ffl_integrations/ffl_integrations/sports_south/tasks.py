@@ -99,7 +99,7 @@ def poll_credits() -> dict:
 			"last_credits_poll_at": now_datetime()})
 	if unmatched:
 		notify_admins("Sports South credit memos with no matching order",
-			"\n".join(f"credit {c['credit_no']} PO {c.get('po')!r} {c.get('reason')} "
+			"\n".join(f"Credit {c['credit_no']}, PO {c.get('po') or '?'}: {c.get('reason')}, "
 				f"total {c.get('total')}" for c in unmatched),
 			dedup_key="ss_credits_unmatched")
 	return {"applied": applied, "unmatched": len(unmatched)}
@@ -139,7 +139,7 @@ def _apply_to_do(do_name: str, credit: dict) -> bool:
 	note = (f"Sports South credit memo {credit['credit_no']} ({credit.get('reason') or 'no reason'}) "
 		f"on invoice {credit.get('invoice_no')}, total {credit.get('total')}:\n{summary}")
 	do.add_comment("Comment", note.replace("\n", "<br>"))
-	notify_admins(f"Sports South credited {do_name} — refund / re-source needed",
-		note + "\n\nThe consumer's order needs a refund or a re-source for the credited units.",
+	notify_admins(f"Sports South credited {do_name}: refund or replacement needed",
+		note + "\n\nThe customer needs a refund or a replacement for the credited units.",
 		dedup_key=f"ss_credit_{credit['credit_no']}")
 	return True

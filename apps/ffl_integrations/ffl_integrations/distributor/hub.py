@@ -78,8 +78,7 @@ def overview() -> dict:
 		provider = registry.get(code)
 		if provider is None:
 			health_by_provider[code] = {"error": frappe._(
-				"Provider '{0}' is not registered — its integration code is "
-				"missing.").format(code)}
+				"Provider '{0}' is not registered: its integration code is missing.").format(code)}
 			continue
 		# Local settings only, so outside the probe guard: a dead catalog service
 		# must not hide whether the house can take orders.

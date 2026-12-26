@@ -1027,7 +1027,7 @@ class FastBoundClient:
 			str(disp.get("date") or "")[:10]) if b]
 		if bits:
 			detail = " — " + ", ".join(bits)
-		return (f"disposition {disp_id}{detail}, holding FastBound item #{num} (the gun is not disposed)")
+		return f"disposition {disp_id}{detail}, holding FastBound item #{num} (the gun is not disposed)"
 
 	def _cr_contact_payload(self, ffl: str, disp) -> dict:
 		"""Inline FastBound contact for a Type 03 (Curio & Relic) recipient.

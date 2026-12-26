@@ -101,12 +101,12 @@ def send_ffl_email(do_name: str) -> dict:
 		return {"sent": False, "reason": "no recipient configured"}
 	attachments = _ffl_attachments(do.transfer_ffl_record, do.transfer_ffl_license)
 	if not attachments:
-		msg = _("No FFL copy (PDF/JPG) is attached to ATF FFL Record {0}. Email it to {1} "
-			"by hand within 3 business days — subject \"{2} {3}\" — or Sports South may "
-			"cancel the order.").format(do.transfer_ffl_record or do.transfer_ffl_license,
+		msg = _("No FFL copy (PDF or JPG) is attached to ATF FFL Record {0}. Email it to {1} by hand within "
+			"3 business days, with the subject \"{2} {3}\", or Sports South may cancel the order.").format(
+			do.transfer_ffl_record or do.transfer_ffl_license,
 			to, s.customer_number, do.name)
 		do.add_comment("Comment", msg)
-		notify_admins(f"Sports South FFL email needs a licence copy: {do.name}", msg,
+		notify_admins(f"Sports South FFL email needs a license copy: {do.name}", msg,
 			dedup_key=f"ss_ffl_mail_nofile_{do.name}")
 		return {"sent": False, "reason": "no ffl attachment"}
 	m = build_message(do, s)

@@ -169,7 +169,7 @@ def link_groups(*, apply: bool) -> dict:
 
 	for r in rows:
 		if r.item_group and not frappe.db.exists("Item Group", r.item_group):
-			issues.append(_issue(r, f"its Item Group {r.item_group} no longer exists — relinked"))
+			issues.append(_issue(r, f"its Item Group {r.item_group} no longer exists, so it was linked again"))
 			claimed.pop(r.item_group, None)
 			frappe.db.set_value(DOCTYPE, r.slug, {"item_group": None, "group_parent": None},
 				update_modified=False)
@@ -183,8 +183,8 @@ def link_groups(*, apply: bool) -> dict:
 			candidate = r.node_name if frappe.db.exists("Item Group", r.node_name) else None
 		if candidate:
 			if claimed.get(candidate, r.slug) != r.slug:
-				issues.append(_issue(r, f"Item Group {candidate} is already linked to "
-					f"{claimed[candidate]} — not linked"))
+				issues.append(_issue(r, f"not linked: Item Group {candidate} is already linked to "
+					f"{claimed[candidate]}"))
 				continue
 			claimed[candidate] = r.slug
 			_link_group(r, candidate)
@@ -196,7 +196,7 @@ def link_groups(*, apply: bool) -> dict:
 		if not under or not _is_group_node(under):
 			continue  # files as its parent's leaf group
 		if is_firearm_group(under):
-			issues.append(_issue(r, f"a firearm category with no agreed Item Group — it files as "
+			issues.append(_issue(r, f"a firearm category with no agreed Item Group, so it files as "
 				f"{under} until the owner names its group"))
 			continue
 		actions.append(_action(r, "create group", f"{r.node_name} under {under}"))
@@ -219,12 +219,12 @@ def _move_group(r, under, *, apply, actions, issues) -> None:
 	group = r.item_group
 	current = frappe.db.get_value("Item Group", group, "parent_item_group")
 	if is_firearm_group(group) or (under and is_firearm_group(under)):
-		issues.append(_issue(r, f"moved in the tree, but {group} is a firearm Item Group — "
-			f"not re-parented (owner to confirm)"))
+		issues.append(_issue(r, f"moved in the tree, but {group} is a firearm Item Group and stays "
+			"where it is until the owner confirms"))
 		return
 	if not under or not _is_group_node(under) or under == group:
-		issues.append(_issue(r, f"moved under a category that files as the leaf group {under} — "
-			f"{group} stays under {current}"))
+		issues.append(_issue(r, f"moved under a category that files as {under}, which cannot hold "
+			f"other groups, so {group} stays under {current}"))
 		return
 	if under != current:
 		actions.append(_action(r, "move group", f"{group}: {current} → {under}"))

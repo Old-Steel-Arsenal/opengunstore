@@ -104,7 +104,7 @@ def verify_own_ffl() -> dict:
 	frappe.only_for("System Manager")
 	ffl_number = (frappe.db.get_single_value("FFL Settings", "own_ffl_license") or "").strip()
 	if not ffl_number:
-		frappe.throw(_("Enter Our FFL Licence Number first."))
+		frappe.throw(_("Enter Our FFL License Number first."))
 	try:
 		result = ez_check.verify(ffl_number, force_live=True)
 		if result.outage:

@@ -216,9 +216,8 @@ def build_shipment(sales_invoice: str, config: ShipStationConfig | None = None) 
 		# is nothing for the store to send. Building the shipment anyway would put a
 		# phantom, item-less label on the Orders tab.
 		frappe.throw(_(
-			"{0} has nothing for us to ship — every line is drop-shipped from the "
-			"distributor, which sends it directly."
-		).format(sales_invoice), title=_("Nothing to Ship"))
+			"{0} has nothing for the store to ship. The distributor ships every line directly.").format(
+			sales_invoice), title=_("Nothing to ship"))
 	return shipment_body(env, config)
 
 
@@ -227,8 +226,8 @@ def _require_ship_from(config: ShipStationConfig) -> None:
 		# The live API rejects a shipment carrying neither ship_from nor
 		# warehouse_id — fail fast with the fix instead of a raw 400.
 		raise ShipStationConfigError(
-			"ShipStation Settings: Ship-From Warehouse ID is empty — run Test "
-			"Connection to list your warehouses and paste the default one.")
+			"ShipStation Settings: Ship-From Warehouse ID is empty. Run Test Connection to list your "
+			"warehouses, then paste the default one.")
 
 
 def shipment_body(env: dict, config: ShipStationConfig) -> dict:
@@ -302,8 +301,7 @@ def push_shipment(sales_invoice: str) -> dict:
 		frappe.throw(_("{0} is not a submitted invoice.").format(sales_invoice))
 	if not _enabled():
 		frappe.throw(_(
-			"ShipStation is disabled — configure and enable it in ShipStation "
-			"Settings first."))
+			"ShipStation is switched off. Set it up and switch it on in ShipStation Settings first."))
 
 	already = _locked_push_state("Sales Invoice", si.name)
 	if already:
@@ -325,9 +323,8 @@ def push_shipment(sales_invoice: str) -> dict:
 		# ship_to. create_order clears the auto-filled default address on
 		# pickups, so what's left here really is operator-chosen.
 		frappe.throw(_(
-			"{0} has no destination FFL and no shipping address — add a "
-			"shipping address, or use Mark Shipped for a counter pickup."
-		).format(sales_invoice))
+			"{0} has no destination FFL and no shipping address. Add a shipping address, or use Mark "
+			"Shipped for a counter pickup.").format(sales_invoice))
 
 	# The stock/COGS leg (Delivery Notes for deferred non-firearm lines)
 	# BEFORE the external call. Ordering trade-offs, both deliberate: a DN

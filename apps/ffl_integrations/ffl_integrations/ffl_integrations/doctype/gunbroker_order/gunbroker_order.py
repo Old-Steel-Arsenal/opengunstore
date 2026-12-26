@@ -116,7 +116,7 @@ class GunBrokerOrder(Document):
 			frappe.throw(_(
 				"The shipment to the old dealer is still open in ShipStation. "
 				"Void its label there, then change the FFL number."),
-				title=_("Shipment Still Open"))
+				title=_("Shipment still open"))
 		self.shipstation_order_id = self.shipstation_status = ""
 		frappe.msgprint(_("The shipment to the old dealer was voided. Press Ship again."),
 			alert=True, indicator="orange")
@@ -139,12 +139,10 @@ class GunBrokerOrder(Document):
 		mode = (self.payment_mode_used or "").strip()
 		if mode and not self.payment_received_on:
 			frappe.throw(_(
-				"{0} records a payment by {1} but no deposit date. The date is "
-				"what puts this order on the cash-basis schedule — without it the "
-				"money is invisible to the year-end close. Set 'Deposited On'."
-			).format(self.name or _("This order"), mode),
-				title=_("Deposit Date Required"))
+				"{0} has a payment by {1} but no deposit date, so the year-end cash-basis report would miss "
+				"it. Set 'Deposited On'.").format(self.name or _("This order"), mode),
+				title=_("Deposit date required"))
 		if self.payment_received_on and getdate(self.payment_received_on) > getdate(nowdate()):
 			frappe.throw(_(
 				"A payment cannot be deposited in the future ({0})."
-			).format(self.payment_received_on), title=_("Deposit Date"))
+			).format(self.payment_received_on), title=_("Deposit date"))

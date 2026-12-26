@@ -25,5 +25,5 @@ class CardTerminalPayment(Document):
 		# the gateway reference. Declined/cancelled attempts may go.
 		if self.status == "CHARGED":
 			frappe.throw(_(
-				"{0} records a card charge ({1}) — it cannot be deleted."
-			).format(self.name, self.unique_reference or "?"))
+				"{0} records a card charge ({1}), so it cannot be deleted.").format(
+				self.name, self.unique_reference or "?"))
