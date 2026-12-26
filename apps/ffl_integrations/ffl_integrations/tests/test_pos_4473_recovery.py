@@ -1142,10 +1142,9 @@ class TheBuyerOnThe4473(SettingsSandbox, _CounterBase):
 		_ensure_recovery_item()
 		self.set_single("FFL Settings", "paper_4473_mode", 1)
 
-	def _attested_ticket(self, customer: str | None = None) -> str:
-		"""A register draft for the customer (self.cust) whose paper 4473 is recorded."""
+	def _gun_row(self) -> dict:
+		"""A gun in stock, as a line of a ticket."""
 		from ffl_core.firearm import serialized_receipt_row
-		from ffl_integrations.fastbound.pos_4473 import attest_paper_4473
 		serial = "RCV-BUYER-" + frappe.generate_hash(length=8).upper()
 		se = frappe.get_doc({"doctype": "Stock Entry", "stock_entry_type": "Material Receipt", "company": COMPANY,
 			"items": [serialized_receipt_row(item_code=RECOVERY_ITEM, qty=1, warehouse="Stores - FT", basic_rate=300,
@@ -1153,14 +1152,37 @@ class TheBuyerOnThe4473(SettingsSandbox, _CounterBase):
 		se.flags.ignore_permissions = True
 		se.insert()
 		se.submit()
+		return {"item_code": RECOVERY_ITEM, "qty": 1, "rate": 600, "price_list_rate": 600, "serial_no": serial,
+			"use_serial_batch_fields": 1}
+
+	def _attested_ticket(self, customer: str | None = None) -> str:
+		"""A register draft for the customer (self.cust) whose paper 4473 is recorded."""
+		from ffl_integrations.fastbound.pos_4473 import attest_paper_4473
 		inv = frappe.get_doc({"doctype": "POS Invoice", "company": COMPANY, "pos_profile": PROFILE,
-			"customer": customer or self.cust.name, "items": [{"item_code": RECOVERY_ITEM, "qty": 1, "rate": 600,
-				"price_list_rate": 600, "serial_no": serial, "use_serial_batch_fields": 1}]})
+			"customer": customer or self.cust.name, "items": [self._gun_row()]})
 		inv.set_missing_values()
 		inv.flags.ignore_permissions = True
 		inv.insert()
 		attest_paper_4473(inv.name)
 		return inv.name
+
+	def _add_gun(self, name: str) -> str:
+		"""Another gun on a ticket whose 4473 is complete."""
+		inv, row = frappe.get_doc("POS Invoice", name), self._gun_row()
+		inv.append("items", row)
+		inv.set_missing_values()
+		inv.flags.ignore_permissions = True
+		inv.save()
+		return row["serial_no"]
+
+	def _refused(self, name: str, serial: str, *says: str) -> None:
+		"""The sale and a new 4473 from the register are both refused, with the way out."""
+		from ffl_integrations.fastbound.pos_4473 import start_4473_for_pos_invoice
+		for call in (lambda: _pay(name), lambda: start_4473_for_pos_invoice(name, {})):
+			with self.assertRaises(frappe.ValidationError) as ctx:
+				call()
+			for words in (serial, *says):
+				self.assertIn(words, str(ctx.exception))
 
 	def _hand_to(self, name: str, customer: str) -> None:
 		"""The cart's x, then another customer: the page saves the draft."""
@@ -1203,6 +1225,26 @@ class TheBuyerOnThe4473(SettingsSandbox, _CounterBase):
 			with self.assertRaises(frappe.ValidationError) as ctx:
 				call()
 			self.assertIn(self.cust.customer_name, str(ctx.exception))
+
+	def test_a_gun_added_after_a_paper_4473_needs_a_redo(self):
+		from ffl_integrations.fastbound.pos_4473 import attest_paper_4473
+		from ffl_integrations.fastbound.pos_4473_recovery import manager_redo_4473
+		name = self._attested_ticket()
+		self._refused(name, self._add_gun(name), "Redo 4473")
+		manager_redo_4473(name, "second gun added")
+		self.assertEqual(len(attest_paper_4473(name)["dispositions"]), 2)
+		self.assertEqual(_pay(name).docstatus, 1)
+
+	def test_a_gun_added_after_a_fastbound_4473_needs_its_own_there(self):
+		from ffl_integrations.fastbound import webhook
+		name = self._attested_ticket()
+		self.set_single("FFL Settings", "paper_4473_mode", 0)
+		serial = self._add_gun(name)
+		self._refused(name, serial, "a new 4473 for it in FastBound")
+		with patch.object(webhook, "_fetch_disposition_serials", return_value=[serial]):
+			webhook._handle_form4473_completed({"id": "RCV-SECOND-FORM", "response": 2, "responseText": "Proceed",
+				"disposition": {"id": "RCV-SECOND-DISP"}, "items": [{"serial": serial}]})
+		self.assertEqual(_pay(name).docstatus, 1)
 
 	def _dealer(self) -> str:
 		ffl = "1-99-888-01-4D-" + frappe.generate_hash(length=5).upper()

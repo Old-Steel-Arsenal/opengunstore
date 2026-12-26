@@ -16,7 +16,11 @@ from frappe.utils import flt
 from ffl_core.api.pending_4473 import stamp_4473_start
 from ffl_core.utils import commit, split_serials
 from ffl_core.compliance.disposition_lock import book_disposition_once
-from ffl_core.compliance.firearm import refuse_another_buyers_4473
+from ffl_core.compliance.firearm import (
+	_require_disposition_coverage,
+	refuse_another_buyers_4473,
+	regulated_firearm_serials,
+)
 from ffl_core.compliance.mode import paper_4473_mode
 from ffl_core.ffl_core.doctype.form_4473_log.form_4473_log import record_4473
 from ffl_core.roles import COUNTER_4473_ROLES
@@ -125,6 +129,9 @@ def start_4473_for_pos_invoice(
 	# A genuine redo goes through pos_4473_recovery.manager_redo_4473: manager-gated,
 	# reason-logged, and it cancels the disposition ledger too.
 	if (frappe.db.get_value(doctype, invoice_name, "form_4473_status") or "") == "Completed":
+		# A gun added or swapped since is not on that form: the submit gate says what to do for it.
+		refuse_another_buyers_4473(doc, regulated_firearm_serials(doc.items))
+		_require_disposition_coverage(doc)
 		frappe.throw(
 			_("This order's 4473 is already complete. Click Refresh 4473 for its latest status. To redo it, "
 				"void the disposition in FastBound, then have a manager click Redo 4473."),

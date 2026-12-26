@@ -4800,9 +4800,11 @@ frappe.provide('frappe.ui.form');
 		// Never decide this from the in-memory doc — the same reason open4473Dialog
 		// gives (a page loaded before the flags landed shows a stale status;
 		// A past incident). Reuse the existing server read.
-		await refresh4473FromServer(frm, { silent: true });
+		const now = await refresh4473FromServer(frm, { silent: true });
 		if ((frm.doc.form_4473_status || 'N/A') === 'Completed') {
-			show4473Complete(frm, __('The paper 4473 is already recorded on this order.'));
+			show4473Complete(frm, (now.missing || []).length
+				? __('Serial {0} is not on the recorded 4473. Have a manager click Redo 4473, then record the paper 4473 for every gun.', [now.missing.join(', ')])
+				: __('The paper 4473 is already recorded on this order.'));
 			return;
 		}
 		const dlg = new frappe.ui.Dialog({
@@ -4869,9 +4871,11 @@ frappe.provide('frappe.ui.form');
 		// webhook landed shows Pending, and clicking through used to reset a
 		// completed 4473 (a past incident — the server now refuses
 		// outright, so this also keeps the cashier from hitting that error).
-		await refresh4473FromServer(frm, { silent: true });
+		const now = await refresh4473FromServer(frm, { silent: true });
 		if ((frm.doc.form_4473_status || 'N/A') === 'Completed') {
-			show4473Complete(frm, __('This order already has a completed 4473. To redo it, void the FastBound disposition first.'));
+			show4473Complete(frm, (now.missing || []).length && now.state !== 'fastbound_only'
+				? __('Serial {0} is not on the completed 4473. Run a new 4473 for it in FastBound. This order then updates by itself.', [now.missing.join(', ')])
+				: __('This order already has a completed 4473. To redo it, void the FastBound disposition first.'));
 			return;
 		}
 		const itemCodes = (frm.doc.items || []).map((r) => r.item_code).filter(Boolean);

@@ -524,13 +524,11 @@ def _require_disposition_coverage(doc) -> None:
 	covered = covered_serials_for_invoice(doc.name, needed, customer=getattr(doc, "customer", None))
 	missing = sorted(needed - covered)
 	if missing:
-		frappe.throw(
-			_("Serial {0} has no completed 4473 with NICS Proceed on this order. Complete a 4473 for "
-				"each firearm first.").format(
-				", ".join(missing)
-			),
-			title=_("4473 Coverage Required"),
-		)
+		message = _("Serial {0} has no completed 4473 with NICS Proceed on this order. Have a manager run "
+			"Redo 4473, then record the paper 4473 for every gun.") if paper_4473_mode() else _(
+			"Serial {0} has no completed 4473 with NICS Proceed on this order. Run a new 4473 for it in "
+			"FastBound. This order then updates by itself.")
+		frappe.throw(message.format(", ".join(missing)), title=_("4473 Coverage Required"))
 
 
 def _has_firearm_line(doc) -> bool:

@@ -224,6 +224,24 @@ test('Redo 4473: a manager has it on paper too, where there is nothing to void i
 	assert.deepStrictEqual(await redo(['Sales Manager'], {}), [['voided', 'reason'], 0], 'FastBound: void it there first');
 });
 
+test('a gun added after the 4473: the 4473 button names it and the way on', async () => {
+	const click = async (answer, switches) => {
+		const r = register(order(CLEARED));
+		Object.assign(r.sandbox.ffl.switches, switches);
+		const call = r.sandbox.frappe.call;
+		r.sandbox.frappe.call = (o) => (/refresh_4473_status$/.test(o.method)
+			? Promise.resolve({ message: { ...CLEARED, ...answer } }) : call(o));
+		r.clicks['.ffl-4473-btn']();
+		await tick(30);
+		return r.said();
+	};
+	const paper = { paper4473Mode: () => true, fastboundEnabled: () => false };
+	assert.match(await click({ state: 'not_ready', missing: ['SN2'] }, {}), /SN2.*new 4473.*FastBound/);
+	assert.match(await click({ state: 'fb_unreachable', missing: ['SN2'] }, paper), /SN2.*Redo 4473/);
+	assert.match(await click({ state: 'completed', missing: [] }, {}), /already has a completed 4473/);
+	assert.match(await click({ state: 'fastbound_only', missing: ['SN2'] }, {}), /already has a completed 4473/);
+});
+
 // What a completed electronic 4473 leaves on the order, and what is stored once a manager re-opened it.
 const SIGNED = { ...CLEARED, fastbound_disposition_id: 'DISP-1', fastbound_4473_pdf_url: 'PDF-1', fastbound_url: 'URL-1',
 	ffl_4473_started_at: '2026-01-02 03:04:05' };
