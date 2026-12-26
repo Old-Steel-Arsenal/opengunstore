@@ -12,6 +12,6 @@ frappe.ui.form.on('RSR Settings', {
 					ffl.showConnectionChecks(__('RSR'), (resp.message || {}).checks || []);
 				},
 			});
-		});
+		}).removeClass('btn-default').addClass('btn-primary');
 	},
 });

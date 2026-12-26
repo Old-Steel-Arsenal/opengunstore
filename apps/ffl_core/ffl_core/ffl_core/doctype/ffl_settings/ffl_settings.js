@@ -27,7 +27,7 @@ frappe.ui.form.on('FFL Settings', {
 		frm.__fflIdsSaved = !!frm.doc.store_customer_id_numbers;
 		frm.__fflEraseOk = false;
 		if (!frappe.boot.versions || !frappe.boot.versions.ffl_integrations) return;
-		frm.add_custom_button(__('Verify Our FFL'), () => verifyOwnFFL(frm));
+		frm.add_custom_button(__('Verify Our FFL'), () => verifyOwnFFL(frm)).removeClass('btn-default').addClass('btn-primary');
 	},
 });
 

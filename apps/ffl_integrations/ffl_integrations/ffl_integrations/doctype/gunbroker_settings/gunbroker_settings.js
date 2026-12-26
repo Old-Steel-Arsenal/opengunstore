@@ -18,7 +18,7 @@ frappe.ui.form.on('GunBroker Settings', {
 				freeze_message: __('Contacting GunBroker…'),
 				callback(resp) { _gbConnectionResult(resp.message || {}); },
 			});
-		});
+		}).removeClass('btn-default').addClass('btn-primary');
 
 		frm.add_custom_button(__('Fetch Listing Defaults'), function () {
 			frappe.call({

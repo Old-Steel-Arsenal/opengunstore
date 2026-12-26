@@ -13,6 +13,6 @@ frappe.ui.form.on('Lipseys Settings', {
 					ffl.showConnectionChecks(__("Lipsey's"), (resp.message || {}).checks || []);
 				},
 			});
-		});
+		}).removeClass('btn-default').addClass('btn-primary');
 	},
 });

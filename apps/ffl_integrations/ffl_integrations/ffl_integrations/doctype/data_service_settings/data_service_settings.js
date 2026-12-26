@@ -15,7 +15,7 @@ frappe.ui.form.on('Data Service Settings', {
 					frm.reload_doc();
 				},
 			});
-		});
+		}).removeClass('btn-default').addClass('btn-primary');
 
 		frm.add_custom_button(__('Run category mirror'), () => {
 			frappe.call({

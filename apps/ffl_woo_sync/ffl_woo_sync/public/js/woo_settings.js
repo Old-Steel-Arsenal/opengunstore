@@ -26,7 +26,7 @@ Object.entries(WOO_SETTINGS_SITES).forEach(([doctype, site]) => {
 						});
 					},
 				});
-			});
+			}).removeClass('btn-default').addClass('btn-primary');
 
 			frm.add_custom_button(__('Connect'), () => woo_connect(frm));
 			woo_connect_after_return(frm);

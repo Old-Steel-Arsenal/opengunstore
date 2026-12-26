@@ -20,6 +20,6 @@ frappe.ui.form.on('Sports South Settings', {
 					ffl.showConnectionChecks(__('Sports South'), (resp.message || {}).checks || []);
 				},
 			});
-		});
+		}).removeClass('btn-default').addClass('btn-primary');
 	},
 });

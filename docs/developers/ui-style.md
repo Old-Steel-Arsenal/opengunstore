@@ -29,6 +29,7 @@ the counter, not a dashboard to look at.
 
 ## Look
 9. One black primary button per view: the thing people came to do. Refresh, Close, Back and Print are never primary.
+   A settings page has two: Save, and Test Connection (or Verify Our FFL), pressed after every change there.
 10. Colour means someone has to act. Red: stop or overdue. Orange: needs a person. Green only for a final good state in a
     list where the other states are also shown. Neutral facts (Individual, GunBroker, a serial number, a count) are plain
     text, not pills.

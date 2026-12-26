@@ -6,7 +6,7 @@
 frappe.ui.form.on('FastBound Settings', {
 	refresh(frm) {
 		if (!frm.doc.enabled) return;
-		frm.add_custom_button(__('Test Connection'), () => testConnection(frm));
+		frm.add_custom_button(__('Test Connection'), () => testConnection(frm)).removeClass('btn-default').addClass('btn-primary');
 		frm.add_custom_button(__('Sync FastBound Lists'), () => syncSmartLists(frm), __('FastBound'));
 		frm.add_custom_button(__('Import Bound Book'), () => promptImport(frm), __('FastBound'));
 	},
