@@ -561,13 +561,13 @@ def _line_plan(si_items, order_doc) -> tuple[list, float, float, list[str]]:
 	but less money than the line (a restocking fee, or a mistyped quantity), part
 	of a line invoiced whole, a serial this order already dispositioned (shipped and
 	came back — a return), or a refund that would leave no goods on the invoice."""
-	from ffl_woo_sync.woocommerce.revenue import _line_serials
+	from ffl_woo_sync.woocommerce.revenue import invoiced_serials
 
 	returned = _returned_lines(order_doc) or {}
 	if not returned:
 		return [], 0.0, 0.0, []
 	lines = {str(l.woo_line_id): l for l in (order_doc.lines or [])}
-	serials_by_line, short = _line_serials(order_doc), short_lines(order_doc)
+	serials_by_line, short = invoiced_serials(order_doc), short_lines(order_doc)
 	remove, value, absent, held, taken = [], 0.0, 0.0, [], set()
 	for line_id, ret in returned.items():
 		line = lines.get(line_id)

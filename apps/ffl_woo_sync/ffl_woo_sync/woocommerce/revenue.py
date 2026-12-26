@@ -305,6 +305,15 @@ def _recorded_lanes(order) -> dict[str, str]:
 	return lanes
 
 
+def invoiced_serials(order) -> dict[str, list[str]]:
+	"""woo_line_id → the serials its invoice row carries: none for a gun a distributor shipped, whose
+	recorded serial was never in our book (:func:`build_invoice_items`)."""
+	lanes = _recorded_lanes(order)
+	lanes.update({str(line.woo_line_id): line.get("lane") for line in (order.lines or []) if line.get("lane")})
+	return {line_id: serials for line_id, serials in _line_serials(order).items()
+		if lanes.get(line_id) not in _SUPPLIER_LANES}
+
+
 def local_stock_lines(order) -> list:
 	"""The order lines whose goods ship from OUR shelf as loose stock: a non-serialized,
 	non-firearm stock item that is not on a drop-ship lane. These are the lines whose

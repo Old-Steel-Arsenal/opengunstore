@@ -27,7 +27,7 @@ from frappe.utils import add_days, flt, getdate, nowdate
 from ffl_woo_sync.woocommerce import refunds
 from ffl_core.tests.narrow_stubs import answer_only, doctype_is
 from ffl_core.tests.test_preorder_handover import SHELF, _units_in
-from ffl_woo_sync.tests.test_web_fulfillment import _ShelfOrder
+from ffl_woo_sync.tests.test_web_fulfillment import _DEALER, _ShelfOrder
 
 
 # --------------------------------------------------------------------- doubles
@@ -1251,6 +1251,59 @@ class PartOfALineRefunded(_RefundFlow):
 		self.assertEqual((result["status"], result["sales_invoice"]), ("held", si.name))
 		self.assertIn("1 of 3 units refunded", " ".join(result["reasons"]))
 		self.assertEqual(self.shelf - self._shelf(), 3)
+
+
+class RefundOfAGunTheDistributorShipped(_RefundFlow):
+	"""The distributor's serial is recorded on the order (ffl_integrations.distributor.tasks) but not on the
+	invoice: the gun was never in our book. A refund of its line still lands on its row."""
+
+	def setUp(self):
+		super().setUp()
+		# The counter's drop-ship guard would quote the gun from a distributor's catalog on submit.
+		guard = patch("ffl_integrations.distributor.counter.guard_sales_invoice_submit")
+		guard.start()
+		self.addCleanup(guard.stop)
+
+	def _order(self) -> tuple[dict, str]:
+		from ffl_woo_sync.woocommerce import mapping
+
+		body = self._body([(self.web_gun, 1, 700, 0), (self.acc, 1, 60, 0)])
+		with patch.object(mapping, "dropship_source", side_effect=lambda code, **kw: {
+				"distributor": "RSR", "fulfillment_mode": "Direct"} if code == self.web_gun else None):
+			order = self._send(body)
+		(unit,) = self._row(order).serials
+		self.assertEqual(unit.fulfillment, "fds")
+		frappe.db.set_value(unit.doctype, unit.name, "confirmed_serial", "DIST-0001")
+		frappe.db.set_value("Woo Online Order", order, {"dropship_status": "Complete", "atf_ffl_record": _DEALER})
+		return body, order
+
+	def _complete(self, body) -> tuple[dict, object]:
+		"""Closed by the job that sees the distributor's shipment, as no gun of ours is disposed."""
+		from ffl_woo_sync.ffl_woo_sync.doctype.woo_online_order.woo_online_order import mark_transferred
+
+		body["status"] = "completed"
+		order = self._send(body)
+		mark_transferred(order)
+		return self._book(order)
+
+	def _sold(self, si) -> tuple:
+		return [(r.item_code, r.qty, r.serial_no or "") for r in si.items], si.discount_amount, si.grand_total
+
+	def test_before_the_sale_is_booked(self):
+		body, _order = self._order()
+		self.assertEqual(self._refund(body, 91, 700, qty=1, line=0)["status"], "no_invoice")
+		out, si = self._complete(body)
+		self.assertEqual((out["status"], self._sold(si)), ("created", ([(self.acc, 1, "")], 0, 60)))
+		self.assertEqual(self._todos(si), 0)
+
+	def test_after_the_sale_is_booked(self):
+		body, _order = self._order()
+		_out, si = self._complete(body)
+		self.assertEqual(self._sold(si), ([(self.web_gun, 1, ""), (self.acc, 1, "")], 0, 760))
+		result = self._refund(body, 92, 700, qty=1, line=0)
+		self.assertEqual(result["status"], "adjusted", result)
+		self.assertEqual(self._sold(frappe.get_doc("Sales Invoice", result["sales_invoice"])),
+			([(self.acc, 1, "")], 0, 60))
 
 
 def _tax_lines(sales, excise, **shipping) -> list[dict]:
