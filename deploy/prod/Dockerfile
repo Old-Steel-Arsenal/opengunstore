@@ -80,8 +80,8 @@ WORKDIR /home/frappe/frappe-bench
 # ---- the store's own CRM pages (/conversations): bench build does not know them, Vite writes them into ffl_core's public folder ----
 FROM framework AS crm-ui
 
-RUN mkdir -p apps/ffl_core/ffl_core/public
-COPY --chown=frappe:frappe apps/ffl_core/crm_ui apps/ffl_core/crm_ui
+# The whole app, not crm_ui alone: the pages import files they share with it (ffl_core/crm/draft_text.js).
+COPY --chown=frappe:frappe apps/ffl_core apps/ffl_core
 RUN cd apps/ffl_core/crm_ui && \
   yarn install --frozen-lockfile && \
   yarn build && \
