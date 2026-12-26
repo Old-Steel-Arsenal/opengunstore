@@ -59,8 +59,8 @@ FastBound's API can create a subscription (`POST /{accountNum}/api/Webhooks`; ev
 
 The POS handles two events and logs any other one it receives:
 
-- `form4473.completed` writes the 4473 and the NICS result on the draft POS Invoice that holds the gun's serial. On a NICS Proceed it also books the disposition of each gun, and the invoice can then be submitted.
-- `disposition.committed` sets NICS to Proceed on that invoice, which is how a delayed check clears. It also takes a gun that was disposed directly in FastBound, without a 4473, out of stock.
+- `form4473.completed` writes the 4473 and the NICS result on the draft POS Invoice that holds the gun's serial. On a NICS Proceed it also books the disposition of each gun, and the invoice can then be submitted. When the form ends Denied or voided, it cancels the dispositions an earlier Proceed had booked, as long as the invoice is still a draft.
+- `disposition.committed` sets NICS to Proceed on that invoice and books the dispositions the form did not, which is how a delayed check clears. It also takes a gun that was disposed directly in FastBound, without a 4473, out of stock.
 
 ## 4. CreateDisposition Command — top-level fields
 
@@ -125,6 +125,7 @@ have any lives here.
   FastBound populates the contact from its own FFL database. Switch it off only
   on a test account whose FFL numbers that lookup does not know; FastBound then
   accepts the FFL string as-is.
-- **Cached lists** — the AcquireType / DisposeType values (presets + custom)
-  behind the Acquisition Type and Disposition Type dropdowns. **FastBound ›
-  Sync FastBound Lists** refreshes them; a daily job also does.
+- **Cached lists** — the AcquireType and DisposeType values (presets + custom).
+  The first fill the Acquisition Type dropdown; the Disposition Type dropdown is
+  the POS's own list. **FastBound › Sync FastBound Lists** refreshes them; a daily
+  job also does.

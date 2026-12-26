@@ -16,7 +16,7 @@ One function decides what the POS can do: `ffl_integrations.data_service.capabil
 
 | Capability | Values | On when | Off |
 |---|---|---|---|
-| `catalog` | `data_service`, `local`, `off` | Catalog source is **Local**; or the connection is filled in; or an enabled distributor reads its own complete catalog service. Judged per read: a read for one house goes to the first Distributor row (by priority, disabled rows included) that names an endpoint, else Data Service Settings; a read across houses needs Data Service Settings | Catalog searches show "Distributor catalog is not set up · Set it up" (without System Manager: "Ask a manager to set it up"); endpoints that need a catalog row answer 417; the hub shows "Catalog: off" per card |
+| `catalog` | `data_service`, `local`, `off` | Catalog source is **Local**; or the connection is filled in; or an enabled distributor reads its own complete catalog service. Judged per read: a read for one house goes to the first Distributor row (by priority, disabled rows included) that names an endpoint, else Data Service Settings; a read across houses needs Data Service Settings | Catalog searches show "Distributor catalog is not set up." with a **Set it up** link (without System Manager: "Ask a manager to set it up"); endpoints that need a catalog row answer 417; the Distributors page shows the same notice once, above the cards |
 | `category_tree` | `data_service`, `off` | Connected and the source is not Local | The category mirror does not run; **Categories › Run category mirror** answers 417 |
 | `ffl_national_search` | `data_service`, `off` | Connected (whatever FFL Settings › live check provider is) | FFL searches use this store's ATF FFL Records only ("National FFL search is not set up"); EZ Check follows FFL Settings regardless |
 | `extension_updates` | `data_service`, `off` | Connected | No update cards; the Extensions footer says "Update service not configured" |
@@ -36,11 +36,11 @@ An experimental alternative to the hosted catalog for a new self-hosted store: t
 1. `COMPOSE_PROFILES=catalog` in `deploy/prod/.env`, then `./deploy/prod/up.sh up -d --no-deps queue-catalog` (starts the `queue-catalog` worker). Do not run a bare `up -d` on a running stack: it starts the `configurator` again, which drops the installed extensions from `sites/apps.txt` ([Upgrades](self-hosting.md#upgrades)).
 2. **Data Service Settings › Catalog source** = **Local** (new installs only).
 3. The feed logins: **RSR Settings › Account › Catalog feed**, **Sports South Settings › Account**, **Lipseys Settings › Account**, and an enabled Distributor row per house (`rsr`, `ss`, `lipseys`). The RSR section shows only once step 2 is saved.
-4. **Distributors hub › Test Connection** on a house's card shows a catalog-feed row; **Sync now** (System Manager) queues every lane of a house without skipping any guard.
+4. **Distributors › Test Connection** on a house's card shows a catalog-feed row; **Sync now** (System Manager) queues every lane of a house without skipping any guard.
 
 Budget 2 GB of RAM and 2 GB of disk on top of the stack. Classification copies the Data Service's rules, with deliberate deviations that are all stricter:
 
-- FFL-flagged receivers in RSR's upper and conversion-kit departments are firearms.
+- FFL-flagged receivers in RSR's upper and conversion-kit departments are firearms, also a lower sold with parts, a buffer or an upper.
 - An RSR row with a blank or unknown department is FFL-required.
 - There is no antique list, so every Lipsey's Muzzleloader and Revolver is FFL-required, and a black-powder gun that Sports South flags stays FFL-required. RSR's Black Powder Firearms department is not FFL-required.
 
