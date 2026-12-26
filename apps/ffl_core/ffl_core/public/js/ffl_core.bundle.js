@@ -1907,15 +1907,22 @@ ffl.FirearmItemPicker = class FirearmItemPicker {
 		dialog.show();
 	}
 
+	// One observer outlives every visit to the register: it watches the page body, which ERPNext never replaces.
+	let toolbarObserver = null;
 	function startObserver() {
 		// Try once immediately in case the page is already rendered.
 		maybeInjectButton(document);
-		const observer = new MutationObserver((mutations) => {
-			for (const m of mutations) {
-				if (m.addedNodes.length) maybeInjectButton(document);
-			}
+		if (toolbarObserver) return;
+		let scheduled = false;
+		toolbarObserver = new MutationObserver((mutations) => {
+			if (scheduled || !isPosRoute() || !mutations.some((m) => m.addedNodes.length)) return;
+			scheduled = true;
+			requestAnimationFrame(() => {
+				scheduled = false;
+				if (isPosRoute()) maybeInjectButton(document);
+			});
 		});
-		observer.observe(document.body, { childList: true, subtree: true });
+		toolbarObserver.observe(document.body, { childList: true, subtree: true });
 	}
 
 	function isPosRoute() {
