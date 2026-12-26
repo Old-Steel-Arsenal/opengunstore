@@ -1,7 +1,5 @@
-// Form 4473 Records — every completed 4473 on file (the Form 4473 Log); "View PDF"
-// opens the signed form through ffl.open4473Pdf (ffl_core.bundle.js). The Check column is an
-// extension's (hook gunshop_4473_record_checks): where the record's check stands, linked to
-// the extension's own page for it.
+// "View PDF" opens the signed form through ffl.open4473Pdf (ffl_core.bundle.js). The Check column
+// is an extension's (hook gunshop_4473_record_checks), linked to its own page.
 frappe.query_reports["Form 4473 Records"] = {
 	filters: [
 		{ fieldname: "from_date", label: __("From Date"), fieldtype: "Date" },
@@ -28,14 +26,15 @@ frappe.query_reports["Form 4473 Records"] = {
 			return `<a href="#" onclick="ffl.open4473Pdf(${arg}); return false;">${__("View PDF")}</a>`;
 		}
 		if (column.fieldname === "check" && data && data.check) {
-			const pill = `<span class="indicator-pill ${frappe.utils.escape_html(data.check_indicator || "gray")}">${frappe.utils.escape_html(data.check)}</span>`;
-			return data.check_route ? `<a href="${frappe.utils.escape_html(data.check_route)}">${pill}</a>` : pill;
+			const badge = frappe.ui.badge.html({ label: data.check, theme: data.check_indicator || "gray" });
+			return data.check_route ? `<a href="${frappe.utils.escape_html(data.check_route)}">${badge}</a>` : badge;
 		}
 		if (column.fieldname === "pos_invoice" && data && data.pos_invoice) {
 			return data.pos_invoice.split(", ").map((name) =>
 				`<a href="/desk/pos-invoice/${encodeURIComponent(name)}">${frappe.utils.escape_html(name)}</a>`
 			).join(", ");
 		}
-		return default_formatter(value, row, column, data);
+		const html = default_formatter(value, row, column, data);
+		return column.fieldname === "completed_on" ? html.replace(/(:\d\d):\d\d/, "$1") : html; // no seconds
 	},
 };
