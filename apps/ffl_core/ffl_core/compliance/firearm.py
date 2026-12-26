@@ -292,11 +292,6 @@ def require_4473_and_nics_for_firearm_sale(doc, method: str | None = None) -> No
 	if (getattr(doc, "ffl_destination_ffl", None) or "").strip():
 		return
 
-	# A 4473 on this ticket booked its gun out to the person who filled it in: nobody else takes
-	# that gun, a dealer (who needs no 4473, below) included.
-	if getattr(doc, "doctype", None) == "POS Invoice":
-		refuse_another_buyers_4473(doc, regulated_firearm_serials(getattr(doc, "items", None)))
-
 	# FFL-to-FFL transfer: selling a firearm to another licensed dealer is NOT
 	# a transfer to a non-licensee, so no 4473 / NICS is required (the bound-book
 	# entry is recorded via an FFL Disposition of type FFL/Dealer Transfer). The
@@ -304,6 +299,9 @@ def require_4473_and_nics_for_firearm_sale(doc, method: str | None = None) -> No
 	# through POS, which carries the 4473/NICS fields and is gated normally.
 	customer = getattr(doc, "customer", None)
 	if customer and frappe.db.get_value("Customer", customer, "is_ffl_dealer"):
+		# ...but not a gun already booked out to the person whose 4473 is on this ticket.
+		if getattr(doc, "doctype", None) == "POS Invoice":
+			refuse_another_buyers_4473(doc, regulated_firearm_serials(getattr(doc, "items", None)))
 		return
 
 	# In-store pickup: a web order whose receiving FFL is our own licence. The
@@ -524,6 +522,7 @@ def _require_disposition_coverage(doc) -> None:
 	covered = covered_serials_for_invoice(doc.name, needed, customer=getattr(doc, "customer", None))
 	missing = sorted(needed - covered)
 	if missing:
+		refuse_another_buyers_4473(doc, missing)
 		message = _("Serial {0} has no completed 4473 with NICS Proceed on this order. Have a manager run "
 			"Redo 4473, then record the paper 4473 for every gun.") if paper_4473_mode() else _(
 			"Serial {0} has no completed 4473 with NICS Proceed on this order. Run a new 4473 for it in "
