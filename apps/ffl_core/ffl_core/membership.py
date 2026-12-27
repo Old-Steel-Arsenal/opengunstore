@@ -695,7 +695,7 @@ def settle(membership: str) -> bool:
 				doc.start_date = row.period_start      # a rejoin after suspension: renewals count from here
 			doc.update({"status": ACTIVE, "current_period_start": row.period_start, "current_period_end": row.period_end,
 				"grace_until": None, "last_charge_status": _("Renewed: {0} paid").format(row.sales_invoice)})
-			if cint(doc.auto_renew):                  # a card saved with this payment replaces the old one
+			if cint(doc.auto_renew) and not _usable_card(doc.saved_card, doc.customer):
 				doc.saved_card = _card_saved_by(row.sales_invoice, doc.customer) or doc.saved_card
 			receipts.append(row.sales_invoice)
 		if late:
@@ -750,6 +750,16 @@ def _activate(doc, row) -> None:
 			doc.auto_renew = 0
 			doc.last_charge_status = _("{0} was paid without saving a card, so auto-renew is off.").format(
 				row.sales_invoice)
+
+
+def use_saved_card(sales_invoice: str, card: str) -> None:
+	"""A card was just saved while paying *sales_invoice* (payments/saved_cards.py): the membership
+	that invoice belongs to renews on it from now on, also when its old card is still on file.
+	Called once, as the card is saved, so a card picked afterwards (:func:`change_card`) stays."""
+	name = frappe.db.get_value(INVOICE_ROW, {"parenttype": DOCTYPE, "sales_invoice": sales_invoice}, "parent")
+	customer = name and frappe.db.get_value(DOCTYPE, {"name": name, "auto_renew": 1, "status": ("in", LIVE)}, "customer")
+	if customer and _usable_card(card, customer):
+		frappe.db.set_value(DOCTYPE, name, "saved_card", card)
 
 
 def _card_saved_by(sales_invoice: str, customer: str) -> str | None:
