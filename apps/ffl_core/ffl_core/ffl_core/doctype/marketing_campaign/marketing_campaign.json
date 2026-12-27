@@ -3,7 +3,7 @@
  "allow_rename": 0,
  "autoname": "field:key",
  "creation": "2026-12-09 12:00:00.000000",
- "description": "One send of a marketing email to an audience. Staff name it; its key, made from the name, is on every event the send leaves.",
+ "description": "One marketing email sent to an audience.",
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
@@ -225,7 +225,7 @@
    "length": 60,
    "hidden": 1,
    "read_only": 1,
-   "description": "The kind of content this campaign carries, when it is one that is checked as the campaign is sent. Set when the campaign is made."
+   "description": "Kind of content that is checked as the campaign is sent."
   },
   {
    "fieldname": "direct_links",
@@ -256,7 +256,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-11 18:00:00.000000",
+ "modified": "2026-12-26 18:00:00",
  "modified_by": "Administrator",
  "module": "FFL Core",
  "name": "Marketing Campaign",

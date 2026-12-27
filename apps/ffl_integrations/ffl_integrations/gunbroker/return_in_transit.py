@@ -31,7 +31,8 @@ def validate_reship(serial: str, order) -> None:
 	if not cint(order.ffl_received) and any(
 			line.gb_item_id == units[0].gb_item_id and cint(line.is_ffl_required)
 			for line in order.lines):
-		frappe.throw(_("GunBroker order {0} is still waiting for the receiving licence.").format(order.name))
+		frappe.throw(_("GunBroker order {0} is still waiting for the receiving dealer's license.").format(
+			order.name))
 
 
 def destination(order) -> str:

@@ -52,6 +52,7 @@ def _order(**over):
 	o.name = "WOO-ORD-00042"
 	o.woo_order_id = "4242"
 	o.order_status = "Pending Fulfillment"
+	o.items_changed = ""
 	o.woo_status = "completed"
 	o.is_cr_transfer = 1
 	o.ffl_license = CR

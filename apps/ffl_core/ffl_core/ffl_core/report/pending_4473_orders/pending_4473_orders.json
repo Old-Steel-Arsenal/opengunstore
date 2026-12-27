@@ -10,7 +10,7 @@
  "idx": 0,
  "is_standard": "Yes",
  "letterhead": null,
- "modified": "2026-06-09 12:00:00.000000",
+ "modified": "2026-12-26 21:00:00.000000",
  "modified_by": "Administrator",
  "module": "FFL Core",
  "name": "Pending 4473 Orders",
@@ -31,6 +31,9 @@
   },
   {
    "role": "Sales User"
+  },
+  {
+   "role": "Sales Manager"
   },
   {
    "role": "Accounts User"

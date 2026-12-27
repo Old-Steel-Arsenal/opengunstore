@@ -1,18 +1,11 @@
-// FastBound bound-book sync for post-acquisition per-unit corrections.
-//
-// When an operator edits a firearm's per-unit Manufacturer / Importer on a
-// Serial No that is ALREADY in the FastBound bound book (has fastbound_item_id),
-// offer to push the correction to FastBound (PUT /Items/{id}). The local edit
-// always saves; only the FastBound update is gated behind the confirm — per the
-// product decision that fixing the book is the operator's explicit choice.
+// Serial No form: Reassign Item, Sync with FastBound, and the GunBroker listing of one gun.
+// An edited manufacturer, importer, model or caliber always saves here; whether FastBound's bound book
+// is changed too is asked after the save.
 
 frappe.ui.form.on('Serial No', {
 	refresh(frm) {
-		// Reassign this gun to a different model Item (ERPNext ties a serial to one
-		// Item, so the backend re-keys it). Resolves the sync's regroup list and
-		// general "wrong SKU" fixes; offers to push the new model/caliber to FastBound.
 		if (frm.is_new() || !frm.doc.item_code) return;
-		frm.add_custom_button(__('Reassign Item'), () => _reassignDialog(frm));
+		frm.add_custom_button(__('Reassign Item'), () => _reassignDialog(frm), __('Actions'));
 	},
 
 	manufacturer(frm) { _markFbDirty(frm); },
@@ -24,8 +17,8 @@ frappe.ui.form.on('Serial No', {
 		if (!frm._fbAttrsDirty) return;
 		frm._fbAttrsDirty = false;
 		_confirmPush(frm,
-			__('This firearm is already in the FastBound bound book. Push the updated firearm details (manufacturer / importer / model / caliber) to FastBound?'),
-			__('Saved locally — FastBound was not updated.'));
+			__('Also change the manufacturer, importer, model and caliber of {0} in the FastBound bound book?', [frappe.utils.escape_html(frm.doc.name)]),
+			__('Saved here. FastBound was not updated.'));
 	},
 });
 
@@ -35,11 +28,8 @@ function _markFbDirty(frm) {
 	if (!frm.is_new()) frm._fbAttrsDirty = true;
 }
 
-// Offer to push the just-saved change to the FastBound bound book. Only guns
-// already in the book have something to update; an unsynced gun's eventual
-// acquisition push carries the current values. The confirm gates the push; the
-// dismiss path reassures the operator the local save stuck even though FastBound
-// wasn't touched.
+// Only a gun already in the book has something to update: another one's acquisition carries the
+// current values when it is sent.
 function _confirmPush(frm, promptMsg, dismissMsg) {
 	if (!frm.doc.fastbound_item_id) return;
 	frappe.confirm(
@@ -54,8 +44,7 @@ function _reassignDialog(frm) {
 		title: __('Reassign to another Item'),
 		fields: [{
 			fieldtype: 'HTML',
-			options: `<div class="alert alert-info" style="margin-bottom:10px">${
-				__('Moves this firearm to a different model Item; its serial, A&D record, price, photos, condition, manufacturer / importer and stock stay as they are. FastBound is not changed.')}</div>`,
+			options: `<p>${__('The gun keeps its serial, A&D record, price and photos. FastBound is not changed.')}</p>`,
 		}, {
 			fieldtype: 'Link', fieldname: 'target_item', label: __('Target Item'),
 			options: 'Item', reqd: 1,
@@ -72,10 +61,7 @@ function _reassignDialog(frm) {
 				callback: (r) => {
 					const m = r.message || {};
 					if (!m.ok) return;
-					// Reassign is a POS-internal re-bucketing — it never touches the
-					// FastBound bound book. FastBound only changes when the operator
-					// actively edits the serial's fields (see after_save).
-					frappe.show_alert({ message: __('Reassigned {0} → {1}.', [m.from, m.to]), indicator: 'green' }, 6);
+					frappe.show_alert({ message: __('Reassigned from {0} to {1}.', [m.from, m.to]), indicator: 'green' }, 6);
 					frm.reload_doc();
 				},
 			});
@@ -98,29 +84,24 @@ function _pushToFastBound(frm) {
 				});
 			} else if (m.reason === 'not_in_fastbound') {
 				frappe.show_alert({
-					message: __('Not in FastBound yet — nothing to update.'), indicator: 'blue',
+					message: __('This gun is not in FastBound yet.'), indicator: 'blue',
 				});
 			} else if (m.reason === 'not_configured') {
 				frappe.show_alert({
-					message: __('FastBound is not configured — skipped.'), indicator: 'orange',
+					message: __('FastBound is not set up, so it was not updated.'), indicator: 'orange',
 				});
 			}
 		},
 	});
 }
 
-// Per-gun "Sync with FastBound": fetch the FB record, show a field-by-field diff,
-// let the operator choose per field which side wins, then apply (FB→POS write or
-// POS→FB push). Complements the after_save push-on-edit above.
+// Sync with FastBound: the fields that differ, and for each which side is right.
 frappe.ui.form.on('Serial No', {
 	refresh(frm) {
 		if (frm.is_new() || !frm.doc.item_code) return;
-		// Nothing on the other end when the integration is switched off — the server
-		// answers "not_configured" and the diff would always be empty. Offer nothing
-		// rather than a button whose only outcome is a shrug.
 		const sw = window.ffl && window.ffl.switches;
 		if (sw && !sw.fastboundEnabled()) return;
-		frm.add_custom_button(__('Sync with FastBound'), () => _fbSyncStart(frm));
+		frm.add_custom_button(__('Sync with FastBound'), () => _fbSyncStart(frm), __('Actions'));
 	},
 });
 
@@ -137,43 +118,46 @@ function _fbSyncStart(frm) {
 function _fbSyncHandle(frm, m) {
 	if (m.status === 'not_in_fastbound') {
 		frappe.confirm(
-			__('This gun has no FastBound link. Try to match it by serial number?'),
+			__('This gun is not linked to FastBound. Look for serial {0} there?', [frappe.utils.escape_html(frm.doc.name)]),
 			() => frappe.call({
 				method: 'ffl_integrations.fastbound.reconcile.match_serial_to_fastbound',
 				args: { serial: frm.doc.name }, freeze: true,
 				callback: (r) => {
 					const mm = r.message || {};
 					if (mm.ok) { _fbSyncStart(frm); }
-					else { frappe.show_alert({ message: __('No FastBound match found ({0}).', [mm.reason || '']), indicator: 'orange' }); }
+					else {
+						frappe.show_alert({ message: mm.reason === 'not_configured' ? __('FastBound is not set up.')
+							: __('FastBound has no gun with this serial.'), indicator: 'orange' });
+					}
 				},
 			}),
 		);
 		return;
 	}
-	if (m.status === 'not_configured') { frappe.msgprint(__('FastBound is not configured.')); return; }
+	if (m.status === 'not_configured') { frappe.msgprint(__('FastBound is not set up.')); return; }
 	if (m.status === 'fb_missing') { frappe.msgprint(__('FastBound has no record for this gun.')); return; }
-	if (m.status === 'fb_disposed') { frappe.msgprint(__('FastBound shows this gun as DISPOSED — resolve the stock mismatch first; not field-syncing.')); return; }
+	if (m.status === 'fb_disposed') { frappe.msgprint(__('FastBound shows this gun as disposed. Fix the stock here first, then sync.')); return; }
 	if (m.status !== 'ok') { frappe.msgprint(__('Could not check FastBound.')); return; }
 	if (m.serial_diff) {
 		// A serial is changed with Correct Serial, not by picking a side in the dialog.
-		frappe.msgprint(__('FastBound records serial {0}; this gun\'s bound-book serial here is {1}. Use Correct Serial to fix whichever is wrong.',
+		frappe.msgprint(__('The serial is {0} in FastBound and {1} here. Use Correct Serial to fix the wrong one.',
 			[frappe.utils.escape_html(m.serial_diff.fb_value || ''), frappe.utils.escape_html(m.serial_diff.pos_value || '')]));
 		if (m.in_sync) return;
 	}
-	if (m.in_sync) { frappe.show_alert({ message: __('✓ Already in sync with FastBound.'), indicator: 'green' }); return; }
+	if (m.in_sync) { frappe.show_alert({ message: __('Already in sync with FastBound.'), indicator: 'green' }); return; }
 	_fbSyncDialog(frm, m.diffs);
 }
 
 function _fbSyncDialog(frm, diffs) {
 	const fields = [{
 		fieldtype: 'HTML', fieldname: 'intro',
-		options: `<div class="text-muted" style="margin-bottom:8px">${
-			__('"Use POS" pushes your value to the FastBound bound book.')}</div>`,
+		options: `<p>${__('Use POS changes the FastBound bound book.')}</p>`,
 	}];
 	diffs.forEach((d) => {
 		fields.push({
 			fieldtype: 'Select', fieldname: `choice_${d.field}`,
-			label: `${d.label}: POS="${frappe.utils.escape_html(d.pos_value || '—')}" vs FastBound="${frappe.utils.escape_html(d.fb_value || '—')}"`,
+			label: __('{0}: {1} in the POS, {2} in FastBound', [d.label,
+				...[d.pos_value, d.fb_value].map((v) => (v ? `<b>${frappe.utils.escape_html(v)}</b>` : __('blank')))]),
 			options: ['Use FastBound', 'Use POS'].join('\n'), default: 'Use FastBound',
 		});
 	});
@@ -196,10 +180,10 @@ function _fbSyncDialog(frm, diffs) {
 				freeze: true, freeze_message: __('Applying…'),
 				callback: (r) => {
 					const m = r.message || {};
-					if (!m.ok) { frappe.show_alert({ message: __('Could not apply ({0}).', [m.reason || '']), indicator: 'red' }); return; }
+					if (!m.ok) { frappe.show_alert({ message: __('Nothing was changed. Sync with FastBound again.'), indicator: 'red' }); return; }
 					const skipped = (m.skipped || []).filter((s) => s.reason === 'changed' || s.reason === 'already_resolved');
 					frappe.show_alert({
-						message: __('Applied. FastBound updated: {0}.', [m.fastbound_updated ? __('yes') : __('no')]),
+						message: m.fastbound_updated ? __('Applied here and in FastBound.') : __('Applied here. FastBound was not changed.'),
 						indicator: 'green',
 					}, 6);
 					frm.reload_doc().then(() => { if (skipped.length) { _fbSyncStart(frm); } });
@@ -210,27 +194,12 @@ function _fbSyncDialog(frm, diffs) {
 	d.show();
 }
 
-// ---------------------------------------------------------------------------
-// GunBroker — per-gun listing buttons.
-//
-// A third sales channel alongside the web store's own buttons (which live in
-// ffl_woo_sync's own file — three apps register handlers for Serial No and none
-// of them can see the others, so each block gates itself independently).
-//
-// Everything is gated three ways before a single button is drawn: the
-// integration must be switched on, the gun must belong to a per-serial firearm
-// Item, and each button has its own state condition. The server re-checks all
-// of it — these gates exist so staff are not offered actions that can only come
-// back refused.
-// ---------------------------------------------------------------------------
+// GunBroker menu. Drawn only when the integration is on and the gun is priced one by one (the others are
+// listed from the Item form); the server checks every action again.
 frappe.ui.form.on('Serial No', {
 	refresh(frm) {
 		if (frm.is_new() || !frm.doc.item_code) return;
 
-		// Nothing on the other end when GunBroker is switched off: the server
-		// would answer "disabled" to every one of these. Defaults to FALSE when
-		// the server did not say, so a boot hiccup hides the buttons rather than
-		// offering them.
 		const sw = window.ffl && window.ffl.switches;
 		if (!sw || !sw.gunbrokerEnabled()) return;
 
@@ -238,9 +207,7 @@ frappe.ui.form.on('Serial No', {
 			.get_value('Item', frm.doc.item_code, ['is_firearm', 'uniform_sell_price'])
 			.then(function (r) {
 				const item = (r && r.message) || {};
-				// cint(), not Boolean(): frappe.db.get_value hands Check fields back
-				// as the strings "0"/"1", and Boolean("0") is true — which would put
-				// listing buttons on exactly the guns that must not have them.
+				// cint(), not Boolean(): get_value can answer "0", which Boolean() reads as true.
 				const isPerSerial = cint(item.is_firearm) && !cint(item.uniform_sell_price);
 				if (!isPerSerial) return;
 
@@ -249,12 +216,8 @@ frappe.ui.form.on('Serial No', {
 	},
 });
 
-// Everything about the listing is decided by the person pressing Send, with
-// the figures it would otherwise carry offered as the defaults: the title,
-// fixed price or auction, the auction's terms, and the buyer-paid shipping.
-// Leaving the title or the fixed price as offered saves nothing, so the gun
-// keeps following its item name and the POS price when those change; the
-// auction figures and the type are recorded every time.
+// The Send dialog, filled with what the listing would carry. A title or fixed price left as offered is not
+// saved, so the gun keeps following its item name and POS price; the type and auction terms always are.
 function _gbAskListing(frm, then) {
 	frappe.call({
 		method: 'ffl_integrations.gunbroker.client_api.listing_offer',
@@ -279,29 +242,14 @@ function _gbAskListing(frm, then) {
 				.map((x) => `${x.value} ${x.label}`);
 			const relistDefault = relistOptions.find((x) => cint(x) === cint(o.auto_relist)) || relistOptions[0];
 			frappe.prompt([
-				{ fieldtype: 'Data', fieldname: 'title', label: __('Title'), reqd: 1,
-					default: o.title,
-					description: __('Up to 75 characters. Leave it as offered to follow the item name.') },
+				{ fieldtype: 'Data', fieldname: 'title', label: __('Title'), reqd: 1, length: 75,
+					default: o.title },
+				{ fieldtype: 'Section Break', fieldname: 'gb_sec_1' },
 				{ fieldtype: 'Select', fieldname: 'listing_type', label: __('Listing type'), reqd: 1,
 					options: (o.types || []).join('\n'), default: o.type },
-				// No category resolves → no field; the push refuses with the reason.
-				{ fieldtype: 'Select', fieldname: 'category', label: __('Category'),
-					options: catOptions.join('\n'), default: catDefault,
-					hidden: catOptions.length ? 0 : 1, read_only: catOptions.length < 2 ? 1 : 0,
-					description: __('Saved on the model: every gun of this item lists here.') },
-				// Sent as 0 when it equals what the item gives, so the gun keeps
-				// following the model; only a different choice is recorded.
-				{ fieldtype: 'Select', fieldname: 'condition', label: __('GunBroker condition'),
-					options: condOptions.join('\n'), default: condDefault,
-					read_only: condOptions.length < 2 ? 1 : 0,
-					description: condOptions.length < 2
-						? __('An antique is always listed as Used.')
-						: __('From the item: {0}. New Old Stock is chosen per gun.', [COND[derivedCond] || derivedCond]) },
-				{ fieldtype: 'Column Break', fieldname: 'gb_col_1' },
 				{ fieldtype: 'Currency', fieldname: 'price', label: __('Fixed price'),
 					default: o.price, depends_on: fixed, mandatory_depends_on: fixed,
-					description: __('POS sell price: {0}. A different figure is saved on this gun.',
-						[format_currency(o.pos_price)]) },
+					description: flt(o.price) === flt(o.pos_price) ? '' : __('POS price: {0}', [format_currency(o.pos_price)]) },
 				{ fieldtype: 'Currency', fieldname: 'starting_bid', label: __('Starting bid'),
 					default: o.starting_bid, depends_on: auction, mandatory_depends_on: auction },
 				{ fieldtype: 'Currency', fieldname: 'reserve_price', label: __('Reserve (optional)'),
@@ -310,12 +258,22 @@ function _gbAskListing(frm, then) {
 				{ fieldtype: 'Currency', fieldname: 'buy_now_price', label: __('Buy Now (optional)'),
 					default: o.buy_now_price || null, depends_on: auction,
 					description: __('At least the starting bid and the reserve.') },
-				{ fieldtype: 'Section Break', fieldname: 'gb_sec_1' },
 				{ fieldtype: 'Select', fieldname: 'duration', label: __('Auction length (days)'),
 					options: (o.durations || []).join('\n'), default: String(o.duration), depends_on: auction },
 				{ fieldtype: 'Select', fieldname: 'auto_relist', label: __('If it does not sell'),
 					options: relistOptions.join('\n'), default: relistDefault, depends_on: auction },
-				{ fieldtype: 'Column Break', fieldname: 'gb_col_2' },
+				{ fieldtype: 'Column Break', fieldname: 'gb_col_1' },
+				// No category resolves → no field; the push refuses with the reason.
+				{ fieldtype: 'Select', fieldname: 'category', label: __('Category'),
+					options: catOptions.join('\n'), default: catDefault,
+					hidden: catOptions.length ? 0 : 1, read_only: catOptions.length < 2 ? 1 : 0,
+					description: catOptions.length < 2 ? '' : __('Applies to every gun of this item.') },
+				// Sent as 0 when it equals what the item gives, so the gun keeps
+				// following the model; only a different choice is recorded.
+				{ fieldtype: 'Select', fieldname: 'condition', label: __('GunBroker condition'),
+					options: condOptions.join('\n'), default: condDefault,
+					read_only: condOptions.length < 2 ? 1 : 0,
+					description: condOptions.length < 2 ? __('An antique is always listed as Used.') : '' },
 				// A checkbox, not a typed 0: a dialog's refresh_input turns a number
 				// field's 0 into empty (`doc[field] || ""`), so 0 never reaches here.
 				{ fieldtype: 'Check', fieldname: 'free_shipping', label: __('Free shipping (seller pays)'),
@@ -323,19 +281,16 @@ function _gbAskListing(frm, then) {
 				{ fieldtype: 'Currency', fieldname: 'ship_cost', label: __('Shipping cost (buyer pays)'),
 					default: own > 0 ? own : dflt,
 					depends_on: 'eval:!doc.free_shipping', mandatory_depends_on: 'eval:!doc.free_shipping',
-					description: own > 0
-						? __('Saved on this gun. The store default is {0}.', [format_currency(dflt)])
-						: __('The store default. Change it to set a rate for this gun only.') },
-				// GunBroker's paid promotions. They are bought by the listing request
-				// itself and can never be added to a live listing, so this is the one
-				// place to choose them. Pre-ticked from what the gun last carried: a
-				// POS relist sends them again, and GunBroker charges again.
+					description: own > 0 ? __('Store default: {0}', [format_currency(dflt)]) : '' },
+				// Pre-ticked from what the gun last carried: a POS relist sends them again, and GunBroker
+				// charges again.
 				{ fieldtype: 'Section Break', fieldname: 'gb_sec_premium', label: __('Paid promotion') },
 				{ fieldtype: 'HTML', fieldname: 'premium_note',
 					options: `<div class="text-muted small" style="margin-bottom:8px">${
-						__('GunBroker charges extra for each one ticked, every time the gun is listed; they cannot be added to a live listing.')
+						__('GunBroker charges extra for each one ticked, every time the gun is listed. They cannot be added to a live listing.')
 						}${premium.featured || premium.showcase || premium.sponsored_onsite || premium.view_counter
-							? ` <b>${__('Ticked because this gun had them last time.')}</b>` : ''}</div>` },
+							? ` ${__('Ticked: this gun had them last time.')}` : ''}</div>` },
+				{ fieldtype: 'Section Break', fieldname: 'gb_sec_premium_checks', hide_border: 1 },
 				{ fieldtype: 'Check', fieldname: 'premium_featured', label: __('Featured'),
 					default: premium.featured ? 1 : 0 },
 				{ fieldtype: 'Check', fieldname: 'premium_showcase', label: __('Showcase'),
@@ -379,20 +334,16 @@ function _gbAskListing(frm, then) {
 function _gbAddButtons(frm) {
 	const GROUP = __('GunBroker');
 
-	// An auction is the one listing whose state changes without POS doing
-	// anything: bids arrive, and with the first one the gun is spoken for.
 	if (frm.doc.gb_item_id && frm.doc.gb_listing_type === 'Auction') {
 		const bids = cint(frm.doc.gb_bid_count);
-		const ends = frm.doc.gb_auction_ends_at
-			? __(' · ends {0}', [frappe.datetime.str_to_user(frm.doc.gb_auction_ends_at)]) : '';
-		frm.dashboard.add_indicator(
-			__('GunBroker auction · {0} bid(s){1}', [bids, ends]),
-			cint(frm.doc.gb_bid_locked) ? 'red' : 'blue');
+		const text = [__('GunBroker auction'), ffl.count(bids, 'bid', 'bids')];
+		if (frm.doc.gb_auction_ends_at) text.push(__('ends {0}', [moment(frm.doc.gb_auction_ends_at).format('MMM D, h:mm A')]));
+		frm.dashboard.add_indicator(text.join(', '), cint(frm.doc.gb_bid_locked) ? 'red' : 'blue');
 	}
 
 	if (frm.doc.status === 'Active' && !frm.doc.gb_item_id && !frm.doc.gb_sold_unknown) {
 		const relist = cint(frm.doc.gb_delisted) ? 1 : 0;
-		const $send = frm.add_custom_button(__('Send to GunBroker'), function () {
+		frm.add_custom_button(__('Send to GunBroker'), function () {
 			_gbAskListing(frm, function (ship_cost, listing, category_id, free_shipping) {
 				const args = { serial_no: frm.doc.name, relist: relist, listing: JSON.stringify(listing) };
 				if (ship_cost !== null) args.ship_cost = ship_cost;
@@ -403,14 +354,11 @@ function _gbAddButtons(frm) {
 					args: args,
 					freeze_message: __('Listing on GunBroker…'),
 					onOk(m) {
-						// "claimed_existing" means the gun was ALREADY listed and this
-						// press adopted the listing rather than creating one. Saying so
-						// matters: otherwise an operator reads a fresh item number and
-						// assumes their click made it.
+						// The gun was listed already and this press linked that listing.
 						const adopted = (m.warnings || []).indexOf('claimed_existing') !== -1;
 						frappe.show_alert({
 							message: adopted
-								? __('Already listed on GunBroker — linked to item {0}.', [m.gb_item_id])
+								? __('Already listed on GunBroker. Linked to item {0}.', [m.gb_item_id])
 								: __('Listed on GunBroker. Item {0}.', [m.gb_item_id]),
 							indicator: 'green',
 						}, 7);
@@ -419,7 +367,6 @@ function _gbAddButtons(frm) {
 				});
 			});
 		}, GROUP);
-		$send.removeClass('btn-default').addClass('btn-success');
 	}
 
 	if (frm.doc.gb_item_id) {
@@ -448,9 +395,10 @@ function _gbAddButtons(frm) {
 			});
 		}, GROUP);
 
-		const $end = frm.add_custom_button(__('End GunBroker Listing'), function () {
+		frm.add_custom_button(__('End GunBroker Listing'), function () {
 			frappe.confirm(
-				__('End this gun\'s GunBroker listing? Re-listing it later creates a new listing with a new item number.'),
+				__('End the GunBroker listing of {0}? Listing it again later makes a new listing with a new item number.',
+					[frappe.utils.escape_html(frm.doc.name)]),
 				function () {
 					_gbCall(frm, {
 						method: 'ffl_integrations.gunbroker.client_api.end_listing_now',
@@ -461,16 +409,15 @@ function _gbAddButtons(frm) {
 				},
 			);
 		}, GROUP);
-		$end.removeClass('btn-default').addClass('btn-danger');
 	}
 
 	if (cint(frm.doc.gb_sold_unknown)) {
-		const $clear = frm.add_custom_button(__('Clear "Sold Unknown"'), function () {
+		frm.add_custom_button(__('Clear "Sold Unknown"'), function () {
 			frappe.prompt(
 				[{
 					fieldtype: 'HTML', fieldname: 'warn',
-					options: `<div class="alert alert-warning">${__(
-						'Pressing this says you have looked at GunBroker and confirmed this gun was NOT sold there. It is what stops the same gun being sold twice, so your note is recorded against the serial.')}</div>`,
+					options: `<p>${__('Look at GunBroker first. Clearing the flag puts {0} back on sale, even if it was sold there.',
+						[`<b>${frappe.utils.escape_html(frm.doc.name)}</b>`])}</p>`,
 				}, {
 					fieldtype: 'Small Text', fieldname: 'note', reqd: 1,
 					label: __('What did you check on GunBroker?'),
@@ -491,14 +438,10 @@ function _gbAddButtons(frm) {
 				__('Confirm with GunBroker'), __('Clear the flag'),
 			);
 		}, GROUP);
-		$clear.removeClass('btn-default').addClass('btn-danger');
 	}
 }
 
-// One call shape for every button: a guard refusal comes back as ok:false with
-// a message, NOT as an error, so without this branch the button would appear to
-// do nothing at all — the failure mode that let mispriced guns sit unnoticed on
-// the web store.
+// A refusal comes back as ok:false with a message, not as an error.
 function _gbCall(frm, opts) {
 	frappe.call({
 		method: opts.method,
@@ -529,15 +472,17 @@ function _gbShowWarnings(warnings, url) {
 		: __('open the listing on GunBroker');
 	const LABELS = {
 		no_upc: __('No UPC, so GunBroker could not fill Manufacturer, Model and Caliber. Add them by hand: {0}, then Edit.', [link]),
+		states_from_item: __('This Item\'s State Restrictions replaced the excluded states of your GunBroker account. Check that the list is complete.'),
 		title_truncated: __('The title was shortened to GunBroker\'s 75-character limit.'),
-		pictures_truncated: __('Some photos were left off — the listing hit the per-listing picture limit.'),
+		pictures_truncated: __('Some photos were left off: the listing is at GunBroker\'s photo limit.'),
 		pictures_partial: __('The listing is live, but some of the extra photos failed to upload. Add them on GunBroker.'),
 		condition_antique_used: __('An antique is always listed as Used, so the condition you picked was not used.'),
 		image_format_skipped: __('A photo was skipped: GunBroker takes JPG, PNG and GIF only.'),
 		image_unreadable: __('A photo could not be read and was left off the listing.'),
-		insecure_image_removed: __('An image in the description pointed at a local address no buyer could reach, and was removed.'),
-		upgraded_to_https: __('Links in the description were switched to https so buyers\' browsers do not block them.'),
-		plain_http_in_text: __('The description mentions an http:// address in its text. Buyers can read it, but it will not be clickable as an asset.'),
+		image_private: __('A photo belongs to another record and was left off. Upload it again on this gun.'),
+		insecure_image_removed: __('An image in the description was removed: buyers could not have opened its address.'),
+		upgraded_to_https: __('Links in the description were changed to https.'),
+		plain_http_in_text: __('An http:// address in the description will show as plain text.'),
 	};
 	frappe.msgprint({
 		title: __('Listed, with notes'),
@@ -547,42 +492,29 @@ function _gbShowWarnings(warnings, url) {
 	});
 }
 
-// Ending a listing has exactly two outcomes worth distinguishing HERE: it is
-// finished, or it is not and somebody has to go and finish it on GunBroker.
-//
-// Every not-finished case gets the identical dialog — the setting says do it by
-// hand, the call failed, the read-back still says active, or the authorisation
-// was withdrawn. They differ in the logs and in whether the system retries, and
-// they do not differ at all in what the person in front of the screen must now
-// do. Splitting them into different-looking messages would only invite reading
-// one of them as less urgent than it is.
+// Ended, or somebody has to end it on GunBroker: every other outcome gets the same dialog, because what
+// the person must do is the same.
 function _gbEndResult(m) {
 	if (m.confirmed) {
 		frappe.show_alert({
-			message: __('Ended on GunBroker (confirmed — the listing reads as inactive).'),
+			message: __('Ended on GunBroker.'),
 			indicator: 'green',
 		}, 7);
 		return;
 	}
 
-	const url = m.gb_url || 'https://www.gunbroker.com/My/Selling';
-	// Only the automatic strategy retries on its own. Under Manual Only nothing
-	// will happen until a person acts, and saying "the system will retry" there
-	// would be a straightforward lie.
-	const retryLine = m.strategy === 'delete_endpoint'
-		? `<br>${__('The system will keep retrying on each hourly check, but do not wait for it.')}`
-		: '';
-	const downgradeLine = m.downgraded
-		? `<br><br>${__('GunBroker has withdrawn permission for automatic ending, so End Listing Strategy has been switched to Manual Only. Every listing now has to be ended by hand until that is restored.')}`
-		: '';
-
+	const esc = (v) => frappe.utils.escape_html(String(v || ''));
+	const link = `<a href="${esc(m.gb_url || 'https://www.gunbroker.com/My/Selling')}" target="_blank" rel="noopener">${
+		__('item {0} on GunBroker', [esc(m.gb_item_id)])}</a>`;
+	const lines = [
+		`<b>${__('This listing was not ended, so the gun can still be bought there.')}</b>`,
+		__('Open {0} and use End Item Early.', [link]),
+		m.detail ? __('Reason: {0}.', [esc(m.detail)]) : '',
+		m.downgraded ? __('GunBroker no longer lets the POS end listings. \'End listings via\' is now Manual Only: end every listing by hand.') : '',
+	];
 	frappe.msgprint({
 		title: __('End it on GunBroker by hand'),
-		message: `${__('This listing was not ended: {0}.', [m.detail || __('no reason given')])}
-			<br><br><b>${__('Until you end it on GunBroker, it can still be bought')}</b> —
-			${__('and this gun is no longer available to sell.')}${retryLine}${downgradeLine}
-			<br><br>${__('Open')} <a href="${url}" target="_blank" rel="noopener">${__('item {0} on GunBroker', [m.gb_item_id || ''])}</a>
-			${__('and use End Item Early.')}`,
+		message: lines.filter(Boolean).map((l) => `<p>${l}</p>`).join(''),
 		indicator: 'orange',
 	});
 }
@@ -591,11 +523,11 @@ function _gbStatusDialog(m) {
 	if (!m.ok) { frappe.msgprint(__('Could not read the GunBroker status.')); return; }
 	const remote = m.remote || {};
 	const rows = [
-		[__('State in this POS'), m.state],
+		[__('State in this POS'), (m.state || '—').replace(/_/g, ' ')],
 		[__('GunBroker item'), m.gb_item_id || '—'],
 		[__('GunBroker answered'), remote.state || '—'],
-		[__('Active on GunBroker'), remote.is_active === undefined ? '—' : String(remote.is_active)],
-		[__('Has a winning bid'), remote.has_winning_bid === undefined ? '—' : String(remote.has_winning_bid)],
+		[__('Active on GunBroker'), remote.is_active === undefined ? '—' : remote.is_active ? __('yes') : __('no')],
+		[__('Has a winning bid'), remote.has_winning_bid === undefined ? '—' : remote.has_winning_bid ? __('yes') : __('no')],
 		[__('Price on GunBroker'), remote.fixed_price === undefined || remote.fixed_price === null
 			? '—' : format_currency(remote.fixed_price)],
 		[__('Last error'), m.gb_sync_error || '—'],

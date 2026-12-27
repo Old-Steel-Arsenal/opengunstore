@@ -8,7 +8,7 @@
 	const esc = (s) => frappe.utils.escape_html(s == null ? '' : String(s));
 	const expiry = (mmyy) => (mmyy && mmyy.length === 4 ? `${mmyy.slice(0, 2)}/${mmyy.slice(2)}` : '');
 	const label = (c) => [c.card_summary || c.name, expiry(c.card_expiry), c.is_default ? __('default') : '']
-		.filter(Boolean).join(' · ');
+		.filter(Boolean).join(', ');
 
 	function listCards(customer) {
 		return frappe.call({ method: M + 'list_saved_cards', args: { customer } })
@@ -31,7 +31,7 @@
 		const owed = flt(frm.doc.outstanding_amount);
 		const options = cards.map((c) => ({ value: c.name, label: label(c) }));
 		const d = new frappe.ui.Dialog({
-			title: __('Charge saved card — {0}', [frm.doc.name]),
+			title: __('Charge saved card: {0}', [frm.doc.name]),
 			fields: [
 				{ fieldtype: 'Select', fieldname: 'saved_card', label: __('Card'), reqd: 1, options,
 					default: (cards.find((c) => c.is_default) || cards[0]).name },
@@ -49,8 +49,8 @@
 						const m = (r && r.message) || {};
 						if (m.ok) {
 							frappe.show_alert({ indicator: 'green', message: m.paid
-								? __('Approved · auth {0} — {1} fully paid.', [m.approval_code || m.unique_reference || 'OK', frm.doc.name])
-								: __('Approved · auth {0} — {1} still outstanding.', [m.approval_code || m.unique_reference || 'OK', format_currency(m.outstanding)]) }, 7);
+								? __('Approved, auth {0}. {1} is fully paid.', [m.approval_code || m.unique_reference || 'OK', frm.doc.name])
+								: __('Approved, auth {0}. {1} still outstanding.', [m.approval_code || m.unique_reference || 'OK', format_currency(m.outstanding)]) }, 7);
 						} else if (m.status === 'UNCONFIRMED') {
 							releaseDialog(frm, m);
 						} else {

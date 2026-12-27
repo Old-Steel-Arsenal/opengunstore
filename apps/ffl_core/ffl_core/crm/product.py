@@ -66,7 +66,7 @@ def validate(doc, method=None):
 	if not item:
 		return
 	if doc.get("product_code") != before.get("product_code") or doc.get("erpnext_item_code") != item:
-		frappe.throw(_("This product is a POS item; its code cannot change here."), title=_("Can't change the code"))
+		frappe.throw(_("This product is a POS item, so its code cannot change here."), title=_("Can't change the code"))
 	details, price = _changes(doc, before)
 	if price:
 		if not _is_approver():
@@ -80,7 +80,7 @@ def validate(doc, method=None):
 		frappe.throw(_("Only a manager can switch a product on or off."), frappe.PermissionError,
 			title=_("Ask a manager"))
 	if details and not frappe.has_permission("Item", "write", doc=item):
-		frappe.throw(_("Changing a product's name, description, photo or on/off here changes the POS item, which you are not allowed to edit. Ask someone who edits items."),
+		frappe.throw(_("This changes the POS item, and you are not allowed to edit items. Ask someone who is."),
 			frappe.PermissionError, title=_("Not allowed"))
 
 

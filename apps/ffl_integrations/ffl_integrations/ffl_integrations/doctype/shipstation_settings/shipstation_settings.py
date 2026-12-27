@@ -22,9 +22,9 @@ class ShipStationSettings(Document):
 		is_test_key = api_key.startswith("TEST_")
 		if self.sandbox_mode and not is_test_key:
 			frappe.msgprint(_(
-				"Sandbox Mode is ON but the API key does not start with TEST_ — "
-				"this looks like a production key."))
+				"Sandbox Mode is on, but the API key does not start with TEST_. This looks like a "
+				"production key."))
 		elif not self.sandbox_mode and is_test_key:
 			frappe.msgprint(_(
-				"The API key starts with TEST_ (a sandbox key) but Sandbox Mode "
-				"is OFF — pushes will go to the sandbox account regardless."))
+				"The API key starts with TEST_ (a sandbox key), but Sandbox Mode is off. Shipments still go "
+				"to the sandbox account."))

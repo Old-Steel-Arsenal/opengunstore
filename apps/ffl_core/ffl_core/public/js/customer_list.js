@@ -1,15 +1,6 @@
-// Customer list + form-header indicator by customer_status (Profile tab).
-//
-// Without this the pill and the list's Status column say "Enabled" for a Banned
-// customer, so a ban is invisible outside the Profile tab. Banned = red.
-// Active (and a blank status) falls through
-// to Frappe's own Enabled/Disabled, and a disabled customer stays "Disabled"
-// whatever its status. The form header uses the same settings
-// (frappe.get_indicator reads listview_settings[doctype].get_indicator).
-//
-// ERPNext ships its own listview_settings['Customer'] (customer_list.js, only
-// add_fields); this file MERGES into whatever is already there and chains any
-// get_indicator an earlier script registered.
+// Customer list and form header: a Banned customer (Profile tab) shows red Banned, not "Enabled". Active, a
+// blank status and a disabled customer keep Frappe's own Enabled / Disabled. The list gives the whole name
+// room. ERPNext's own settings for this list are extended, not replaced.
 (function (root, factory) {
 	var api = factory();
 	if (typeof module === 'object' && module.exports) module.exports = api;
@@ -47,6 +38,13 @@
 			var mine = indicator(doc, typeof __ === 'function' ? __ : null);
 			if (mine) return mine;
 			return typeof previous === 'function' ? previous(doc) : null;
+		};
+		var onload = s.onload;
+		s.onload = function (listview) {
+			if (onload) onload(listview);
+			if (listview.list_view_settings && listview.list_view_settings.fields) return;   // someone picked the columns
+			listview.columns = listview.columns.filter(function (c) { return !c.df || ['territory', 'default_currency'].indexOf(c.df.fieldname) < 0; });
+			listview.column_max_widths.customer_name = 280;
 		};
 		return s;
 	}

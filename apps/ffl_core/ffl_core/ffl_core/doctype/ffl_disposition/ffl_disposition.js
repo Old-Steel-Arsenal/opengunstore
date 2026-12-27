@@ -1,19 +1,5 @@
-// FFL Disposition — populate the "Disposition Type" dropdown from the FastBound
-// DisposeType SmartList (account presets + custom), cached on FastBound Settings.
-// Refresh via FastBound Settings → "Sync FastBound Lists".
-//
-// The doctype's static options stay as a pre-sync fallback: disposition_type is
-// required and drives compliance gating, so the dropdown must never be empty.
-// Soft-coupled to ffl_integrations — the call fails silently if it's absent.
-
-// Types FastBound may offer but this system never creates manually:
-//   Sale                              — duplicate of Retail Sale
-//   Donation, Private Party Transfer  — handle directly in FastBound
-// Retail Sale is filtered out for NEW docs without a fastbound_id; the
-// webhook-imported ones (4473 flow) keep it visible.
-const FFL_DISPOSITION_MANUAL_FORBIDDEN = new Set([
-	'Sale', 'Donation', 'Private Party Transfer',
-]);
+// FFL Disposition. The type list is the doctype's own options: the server saves no other
+// type, so FastBound's DisposeType list is not offered here.
 
 // Disposition types whose destination_ffl field is shown (and required).
 // Kept in sync with the JSON depends_on / mandatory_depends_on so the
@@ -26,26 +12,18 @@ const FFL_DISPOSITION_DESTINATION_TYPES = new Set([
 // test asserts the two lists still match; the server re-checks).
 const FFL_DISPOSITION_RETURN_ROLES = ['Sales Manager', 'Stock Manager', 'System Manager'];
 
-// Types this system pushes to FastBound itself — the mirror of
-// ffl_integrations.fastbound.client.PUSHABLE_DISPOSITION_TYPES (transfers +
-// destruction). Everything else is a 4473 / to-individual disposition that
-// FastBound's own wizard owns. This set only decides whether the button is
-// DRAWN; the server re-checks it, because drawing the wrong button here would
-// otherwise let someone record a sale to an individual as a plain bound-book
-// entry. A test asserts the two lists still match.
+// Types this system sends to FastBound itself: the mirror of
+// ffl_integrations.fastbound.client.PUSHABLE_DISPOSITION_TYPES (a test compares the two; the server
+// checks again). The others are 4473 dispositions, which FastBound's own form records.
 const FFL_DISPOSITION_PUSHABLE_TYPES = new Set([
 	'Dealer Transfer', 'FFL Transfer', 'Return', 'Scrap', 'Destroyed',
 ]);
 
-// Apply the manual-forbidden + new-doc-Retail-Sale filter consistently to
-// whichever options list we end up using (synced or static fallback).
+// Retail Sale is filtered out for NEW docs without a fastbound_id; the
+// webhook-imported ones (4473 flow) keep it visible.
 function _filterDispositionTypes(types, frm) {
 	const isManualNew = frm.doc.__islocal && !frm.doc.fastbound_id;
-	const filtered = types.filter((t) => {
-		if (FFL_DISPOSITION_MANUAL_FORBIDDEN.has(t)) return false;
-		if (t === 'Retail Sale' && isManualNew) return false;
-		return true;
-	});
+	const filtered = types.filter((t) => t !== 'Retail Sale' || !isManualNew);
 	// Keep an already-stored value selectable even if it's no longer in the
 	// filtered list (e.g. webhook-imported Retail Sale).
 	const cur = frm.doc.disposition_type;
@@ -55,70 +33,46 @@ function _filterDispositionTypes(types, frm) {
 
 frappe.ui.form.on('FFL Disposition', {
 	refresh(frm) {
-		// Apply the manual-forbidden filter to the STATIC options immediately so
-		// that even when the FastBound SmartList sync hasn't run yet (fresh
-		// install) or briefly fails, the dropdown doesn't expose 'Retail Sale' /
-		// 'Sale' / 'Donation' / 'Private Party Transfer' to manual creation.
-		const staticOptions = (frm.fields_dict.disposition_type?.df?.options || '')
-			.split('\n').filter(Boolean);
-		if (staticOptions.length) {
+		// The blank first option stays: without it Frappe picks the first type for the person.
+		const staticOptions = (frm.fields_dict.disposition_type?.df?.options || '').split('\n');
+		if (staticOptions.length > 1) {
 			const filteredStatic = _filterDispositionTypes(staticOptions, frm);
 			frm.set_df_property('disposition_type', 'options', filteredStatic.join('\n'));
 			frm.refresh_field('disposition_type');
 		}
-		// Disposition Type dropdown — sync override from FastBound when available.
-		frappe.call({
-			method: 'ffl_integrations.fastbound.client_api.get_dispose_types',
-			callback(r) {
-				const types = (r.message || []).slice();
-				if (!types.length) return;  // not synced yet — keep filtered static options
-				const filtered = _filterDispositionTypes(types, frm);
-				frm.set_df_property('disposition_type', 'options', filtered.join('\n'));
-				frm.refresh_field('disposition_type');
-			},
-			error() { /* FastBound integration unavailable — keep filtered static options */ },
-		});
 
-		// "Lookup FFL via ATF" button — only when destination_ffl is in play.
-		// Hits the same EZ Check endpoint the ATF FFL Record list view uses
-		// (lookup_and_create), then sets destination_ffl to the resolved
-		// record so the Link field validates against the local library.
-		if (FFL_DISPOSITION_DESTINATION_TYPES.has(frm.doc.disposition_type)) {
+		// Files the dealer's license and picks it as the destination: for a draft.
+		if (!frm.doc.docstatus && FFL_DISPOSITION_DESTINATION_TYPES.has(frm.doc.disposition_type)) {
 			frm.add_custom_button(__('Lookup FFL via ATF'), () => {
 				_openAtfLookupDialog(frm);
 			});
 		}
 
-		// "Retry FastBound Push" — a submitted disposition whose push failed had
-		// no way back but the daily reconcile sweep, i.e. up to 24 h with a
-		// firearm gone and no bound-book entry (DISP-2026-02000). Shown ONLY on
-		// the failure state: submitted, no fastbound_id, and a type we push.
+		// Only when it failed: submitted, no fastbound_id, and a type we send. The daily check retries too.
 		if (frm.doc.docstatus === 1 && !frm.doc.fastbound_id
 				&& FFL_DISPOSITION_PUSHABLE_TYPES.has(frm.doc.disposition_type)) {
-			frm.add_custom_button(__('Retry FastBound Push'), () => {
+			frm.add_custom_button(__('Retry FastBound'), () => {
 				frappe.call({
 					method: 'ffl_integrations.fastbound.reconcile.retry_disposition_push',
 					args: { name: frm.doc.name },
 					freeze: true,
-					freeze_message: __('Pushing to FastBound…'),
+					freeze_message: __('Sending to FastBound…'),
 					callback(r) {
 						const m = r.message || {};
 						frappe.show_alert({
 							message: m.ok
-								? __('Booked in FastBound as {0}', [m.fastbound_id])
-								: __('FastBound refused it again: {0}', [m.fastbound_sync_error || '?']),
+								? __('In the FastBound bound book now.')
+								: __('FastBound refused it again: {0}', [m.fastbound_sync_error || __('no reason given')]),
 							indicator: m.ok ? 'green' : 'red',
 						}, 10);
 						frm.reload_doc();
 					},
 				});
-			}, __('FastBound'));
+			});
 		}
 
-		// "Return in Transit" — the carrier brought a shipped gun back. Drawn for
-		// a submitted shipped transfer whose own Material Issue took the gun out;
-		// the server (api/return_in_transit) re-checks everything and says what
-		// to do instead when it refuses.
+		// The carrier brought a shipped gun back: a submitted transfer whose own Stock Entry took it out.
+		// The server (api/return_in_transit) checks again and says what to do when it refuses.
 		const canManageReturns = frappe.user.has_role(FFL_DISPOSITION_RETURN_ROLES);
 		const channelOrder = _dispositionChannelOrder(frm.doc);
 		if (frm.doc.docstatus === 1 && frm.doc.stock_entry && !frm.doc.return_stock_entry
@@ -129,9 +83,9 @@ frappe.ui.form.on('FFL Disposition', {
 				const names = [escape(frm.doc.name), escape(frm.doc.serial || '')];
 				frappe.confirm(
 					channelOrder
-						? __('Cancel {0} and receive {1} back on hold for {2}? Only for a gun the carrier returned before the receiving dealer took it in.',
+						? __('Cancel {0} and hold {1} for {2}? Only if the carrier brought the gun back before the dealer took it in.',
 							[...names, escape(channelOrder.name)])
-						: __('Cancel {0} and put {1} back in stock? Only for a gun the carrier returned before the receiving dealer took it in.', names),
+						: __('Cancel {0} and put {1} back in stock? Only if the carrier brought the gun back before the dealer took it in.', names),
 					() => frappe.call({
 						method: 'ffl_core.api.return_in_transit.return_in_transit',
 						args: { disposition: frm.doc.name },
@@ -165,7 +119,7 @@ frappe.ui.form.on('FFL Disposition', {
 				frm, channelOrder, __('Re-ship Returned Unit'),
 				'ffl_core.api.return_in_transit.reship_returned_unit', [
 					{fieldtype: 'Data', fieldname: 'tracking_number', label: __('New Tracking Number'), reqd: 1,
-						description: __('Enter the replacement shipment’s tracking number. After booking, update tracking on the sales channel separately.')},
+						description: __('Change the tracking number on the sales channel too.')},
 					{fieldtype: 'Data', fieldname: 'carrier', label: __('Carrier')},
 				]));
 			frm.add_custom_button(__('Resolve Refund'), () => _openDispositionRefund(frm, channelOrder));
@@ -173,9 +127,6 @@ frappe.ui.form.on('FFL Disposition', {
 	},
 
 	disposition_type(frm) {
-		// Toggle the Lookup-FFL button when the type changes. Don't call
-		// frm.refresh() — that re-fires the get_dispose_types HTTP and risks
-		// stacking duplicate custom buttons across rapid toggles.
 		const needsButton = FFL_DISPOSITION_DESTINATION_TYPES.has(frm.doc.disposition_type);
 		const existing = frm.custom_buttons && frm.custom_buttons[__('Lookup FFL via ATF')];
 		if (needsButton && !existing) {
@@ -186,22 +137,11 @@ frappe.ui.form.on('FFL Disposition', {
 	},
 
 	item(frm) {
-		// Refresh the Serial autocomplete options to the in-stock serials of
-		// the selected Item. Every firearm now has has_serial_no=1 (the legacy
-		// Used Firearm / Item.firearm_serial path is gone), so Serial No is the
-		// only source.
-		//
-		// CLEAR a stale serial bound to the previous Item before refilling —
-		// auto-pick is guarded by `!frm.doc.serial`, so a leftover serial
-		// would silently persist (and the FastBound push would dispose the
-		// wrong firearm). Server-side only_active_serial fill won't catch it
-		// either (it short-circuits on truthy serial).
+		// Offer the picked Item's serials in stock. The previous Item's serial is cleared first: left
+		// there, the wrong gun would be disposed of.
 		const ctrl = frm.fields_dict.serial;
 		if (!ctrl) return;
 		if (frm.doc.serial) {
-			// Verify the stale serial actually belongs to the new item; if
-			// not, clear it. (set_value with same value is a no-op so
-			// matching serials don't re-trigger anything.)
 			frappe.db.get_value('Serial No', frm.doc.serial, 'item_code').then((r) => {
 				const owner = (r && r.message && r.message.item_code) || null;
 				if (owner !== frm.doc.item) {
@@ -213,8 +153,6 @@ frappe.ui.form.on('FFL Disposition', {
 			if (typeof ctrl.set_data === 'function') ctrl.set_data([]);
 			return;
 		}
-		// Use the shared helper instead of a raw get_list so the POS picker
-		// and this picker stay aligned on what counts as 'in stock'.
 		frappe.call({
 			method: 'ffl_core.firearm.available_serials_for_items',
 			args: { item_codes: [frm.doc.item] },
@@ -319,7 +257,7 @@ function _resolveDispositionReturn(frm, order, title, method, fields) {
 
 function _openAtfLookupDialog(frm) {
 	const d = new frappe.ui.Dialog({
-		title: __('Lookup Destination FFL via ATF EZ Check'),
+		title: __('Lookup FFL via ATF'),
 		size: 'small',
 		fields: [
 			{
@@ -327,7 +265,7 @@ function _openAtfLookupDialog(frm) {
 				fieldname: 'ffl_number',
 				label: __('FFL Number'),
 				reqd: 1,
-				description: __('Format: 1-99-999-99-9X-99999; hyphens are optional.'),
+				placeholder: '1-99-999-99-9X-99999',
 			},
 		],
 		primary_action_label: __('Lookup & Use'),
@@ -338,13 +276,13 @@ function _openAtfLookupDialog(frm) {
 				method: 'ffl_integrations.atf.ez_check.lookup_and_create',
 				args: { ffl_number: num },
 				freeze: true,
-				freeze_message: __('Verifying with ATF EZ Check…'),
+				freeze_message: __('Checking with the ATF…'),
 				callback(r) {
 					const m = r.message || {};
 					if (!m.ok || !m.name) return;
 					d.hide();
 					frappe.show_alert({
-						message: __('Saved {0} · {1}', [m.name, m.licensee_name || m.status]),
+						message: __('Saved {0}, {1}', [m.name, frappe.utils.escape_html(m.licensee_name || m.status)]),
 						indicator: m.status === 'Verified' ? 'green' : 'orange',
 					});
 					frm.set_value('destination_ffl', m.name);

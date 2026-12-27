@@ -8,15 +8,18 @@ It calls frappe.commands.testing.main, the body of `bench run-tests`, with a LIS
 of modules (discover_module_tests accepts one), so environment setup, test
 categories and before-tests preparation match a normal run exactly. Thin
 wrappers record what the orchestrator needs: which module each test was LOADED
-from, every result object, so a failure can be pinned to that module, and
-per-module test time, which balances the next run. The exit code is always 0;
-the orchestrator judges the JSON.
+from, every result object, so a failure can be pinned to that module, per-module
+test time, which balances the next run, and which modules commit writes (only
+those can leave rows behind). The exit code is always 0; the orchestrator judges
+the JSON.
 """
 import argparse
 import json
+import pkgutil
 import re
 import sys
 import time
+import types
 import unittest
 from collections import defaultdict
 
@@ -96,6 +99,31 @@ def main():
 	seconds = defaultdict(float)
 	clock = {"mark": None}
 
+	# Real commits with writes pending, by the module at hand. Without one a module leaves nothing but the
+	# rows of tables that ignore a rollback (MyISAM: Error Log).
+	from frappe.database.database import Database
+
+	commits = defaultdict(int)
+	pending = {"commits": 0, "module": None}
+	commit, tear_down_class = Database.commit, unittest.TestSuite._tearDownPreviousClass
+
+	def counted_commit(self, *args, **kwargs):
+		if self.transaction_writes:
+			pending["commits"] += 1
+		return commit(self, *args, **kwargs)
+
+	def settle(module):
+		if pending["commits"] and module:
+			commits[module] += pending["commits"]
+			pending["commits"] = 0
+
+	def settling_tear_down_class(self, test, result):
+		tear_down_class(self, test, result)
+		settle(pending["module"])
+
+	Database.commit = counted_commit
+	unittest.TestSuite._tearDownPreviousClass = settling_tear_down_class
+
 	def timed(cls):
 		start_test, stop_test = cls.startTest, cls.stopTest
 
@@ -104,8 +132,10 @@ def main():
 		# startTest of its class) count toward the module that needs them.
 		def charge(test):
 			now = time.monotonic()
+			pending["module"] = min(modules_of(test, modules, class_sources))
+			settle(pending["module"])
 			if clock["mark"] is not None:
-				seconds[min(modules_of(test, modules, class_sources))] += now - clock["mark"]
+				seconds[pending["module"]] += now - clock["mark"]
 			clock["mark"] = now
 
 		def timed_start(self, test):
@@ -120,12 +150,14 @@ def main():
 
 	timed(result_module.TestResult)  # the runner's resultclass
 
-	# Warm every DocType meta right after the runner's own setup (which clears
-	# the cache). In one long serial run the early integration tests warm them;
-	# a worker holding only a few modules, on a cloned site whose cache is cold,
-	# would otherwise send meta loads into tests that patch frappe.db.get_value
-	# with doubles that only understand the calls under test.
 	from frappe.testing import environment
+
+	# The type checks the runner adds stop at each app's max_module_depth (1 at most), yet its walk
+	# imports every package of every app to get there: a quarter minute per worker for nothing.
+	environment.pkgutil = types.SimpleNamespace(walk_packages=pkgutil.iter_modules)
+
+	# Warm every DocType meta right after the runner's own setup (which clears the cache): a worker
+	# with few modules would otherwise load metas inside tests that patch frappe.db.get_value.
 
 	initialize = environment._initialize_test_environment
 
@@ -133,6 +165,7 @@ def main():
 		initialize(site, config)
 		for doctype in frappe.get_all("DocType", pluck="name"):
 			frappe.get_meta(doctype)
+		pending["commits"] = 0
 
 	environment._initialize_test_environment = initialize_and_warm
 
@@ -165,6 +198,7 @@ def main():
 			"error_counts": dict(counts["errors"]),
 			"crash": crash,
 			"wall_seconds": round(time.monotonic() - began, 1),
+			"module_commits": dict(commits),
 			"module_seconds": {m: round(s, 2) for m, s in seconds.items()},
 		}, fh, indent=1)
 

@@ -49,6 +49,8 @@ OPEN_MINUTES = 60
 # A link charge cancelled for sitting open can still be submitted on the processor's page; it is
 # looked up again for this long.
 LATE_DAYS = 2
+# A counter charge this old whose screen never read the answer is read by the sweep.
+COUNTER_MINUTES = 5
 
 
 def _hash(token: str) -> str:
@@ -338,7 +340,7 @@ def _page_may_pay(payment_request: str) -> bool:
 
 	for row in frappe.get_all(api.TERMINAL_PAYMENT, filters={"payment_request": payment_request,
 			"status": ["in", ["IN_PROGRESS", "CANCELED"]]}, fields=["name"]):
-		if api._link_page_open(row):
+		if api._page_open(row):
 			return True
 	return bool(frappe.db.exists(api.TERMINAL_PAYMENT, {"payment_request": payment_request,
 		"status": "IN_PROGRESS"}))
@@ -469,6 +471,7 @@ def _settle_for_page(pr) -> None:
 		return
 	try:
 		settle(pr.name)
+		frappe.clear_messages()    # written for staff too (a charge over the balance)
 	except frappe.ValidationError:
 		frappe.clear_messages()
 		frappe.log_error(title=f"Payment link {pr.name}: could not record the charge",
@@ -534,11 +537,37 @@ def _sync_request(payment_request: str) -> None:
 		update_modified=False)
 
 
+def _sweep_counter_charges() -> None:
+	"""Terminal and keyed charges with no answer yet. One still open is left to the counter. A saved card's
+	charge is not here: its handle is an order reference only Charge saved card may look up."""
+	from ffl_integrations.payments import api
+	from ffl_integrations.payments.registry import LEGACY_PROCESSOR
+
+	gateway = api._gateways()
+	for row in frappe.get_all(api.TERMINAL_PAYMENT, filters={"status": "IN_PROGRESS", "payment_request": ["is", "not set"],
+			"saved_card": ["is", "not set"], "creation": ["between", [add_to_date(now_datetime(), days=-LATE_DAYS),
+				add_to_date(now_datetime(), minutes=-COUNTER_MINUTES)]]}, fields=api._TP_FIELDS):
+		try:
+			if not api._integration_ready(processor=row.processor or LEGACY_PROCESSOR):
+				continue
+			p = gateway(row.processor)
+			res = p.poll(row.instruction_id)
+			if not api._still_on_device(res):
+				api._settle_terminal_payment(p, res, row)
+				commit()
+		except Exception:
+			frappe.db.rollback()
+			frappe.log_error(title=f"Card charge on {row.sales_invoice or row.gunbroker_order}: could not be recorded",
+				message=frappe.get_traceback())
+			commit()
+
+
 def sweep() -> None:
 	"""Scheduled: record what customers paid on links whose window they closed before coming
-	back, and cancel link charges left open."""
+	back, cancel link charges left open, and record counter charges whose screen was closed."""
 	from ffl_integrations.payments import api
 
+	_sweep_counter_charges()
 	names = {r.payment_request for r in frappe.get_all(api.TERMINAL_PAYMENT,
 		filters={"payment_request": ["is", "set"], "status": "IN_PROGRESS"}, fields=["payment_request"])}
 	names |= {r.payment_request for r in frappe.get_all(api.TERMINAL_PAYMENT,

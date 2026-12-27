@@ -137,11 +137,6 @@ def delete_ok(item_id: str = "16087239") -> dict:
 	}
 
 
-BATCH_DELETE_OK = {
-	"successfullyEndedItems": [{"itemID": 16087238}, {"itemID": 16087237}],
-	"gbStatusCode": 0,
-	"links": [],
-}
 
 # GunBroker's answer before the DevKey was authorised for the operation. Kept
 # because the client has to treat it as a permissions withdrawal, not a fault.

@@ -136,8 +136,8 @@ def refuse_made_up_serials(typed: Iterable[str], confirmed: Iterable[str] = ()) 
 		and not frappe.db.exists("Serial No", s.strip())]
 	if odd:
 		frappe.throw(_("{0} looks typed in for a gun without a serial number. If the gun has none, leave the serial "
-			"blank and tick No serial number (no_serial). If it is stamped on the gun, confirm it "
-			"(confirmed_serials).").format(", ".join(odd)), title=_("Check the Serial Number"))
+			"blank and tick No serial number (no_serial). If it is stamped on the gun, confirm it (confirmed_serials).").format(
+			", ".join(odd)), title=_("Check the serial number"))
 
 
 def extend_bootinfo(bootinfo) -> None:
@@ -153,10 +153,10 @@ def mint_no_serial_keys(count: int, *, confirmed, year_made=None) -> list[str]:
 	if not frappe.utils.cint(confirmed):
 		frappe.throw(_("Confirm the gun was made without a serial number before 1968. A gun whose serial was "
 			"removed or altered, or a homemade gun, can't be received this way."),
-			title=_("No Serial Number"))
+			title=_("No serial number"))
 	if frappe.utils.cint(year_made) > _SERIALS_REQUIRED_AFTER:
 		frappe.throw(_("A gun made in {0} must have a serial number.").format(frappe.utils.cint(year_made)),
-			title=_("No Serial Number"))
+			title=_("No serial number"))
 	return [allocate_serial_key(NO_SERIAL_LEDGER) for _i in range(count)]
 
 
@@ -338,7 +338,7 @@ def listing_block_reason(serial_no: str | None) -> str | None:
 	listing back to the gun, so a longer one than the channels keep would lose it."""
 	if len(serial_no or "") <= LISTING_KEY_MAX or not is_tagged(serial_no):
 		return None
-	return _("{0} is over {1} characters, longer than the sales channels keep. Sell it at the counter.").format(
+	return _("{0} is longer than the {1} characters the sales channels keep. Sell it at the counter.").format(
 		serial_no, LISTING_KEY_MAX)
 
 
@@ -386,6 +386,29 @@ def serials_for_lines(rows) -> list[list[str]]:
 			by_bundle.setdefault(parent, []).append(serial)
 	return [serials_for_line(r) if r.get("serial_no")
 		else by_bundle.get(r.get("serial_and_batch_bundle") or "", []) for r in rows]
+
+
+def repoint_serial_text(old: str, new: str) -> None:
+	"""Follow a renamed Serial No into the documents that keep its serial as text: rename_doc moves Links only.
+	Call right after the rename, in the same transaction (FFL Acquisition stays with the caller)."""
+	from ffl_core.ffl_core.doctype.inventory_count_entry.inventory_count_entry import serial_key
+
+	for doctype in ("Purchase Receipt Item", "Stock Entry Detail"):  # one serial per line
+		for name, text in frappe.db.sql(f"select name, serial_no from `tab{doctype}` where instr(serial_no, %s)", old):
+			lines = [new if s.strip().casefold() == old.casefold() else s for s in text.splitlines()]
+			frappe.db.set_value(doctype, name, "serial_no", "\n".join(lines), update_modified=False)
+	for doctype, field in (("Cash Drawer Entry", "serial"), ("Storage Move", "serial_no")):
+		frappe.db.set_value(doctype, {field: old}, field, new, update_modified=False)
+	for name, count in frappe.db.sql("""
+			select e.name, e.inventory_count from `tabInventory Count Entry` e
+			join `tabInventory Count` c on c.name = e.inventory_count
+			where c.status = 'Open' and e.kind = 'serial' and e.serial_no = %s""", old):
+		key = serial_key(count, new)
+		if frappe.db.exists("Inventory Count Entry", {"serial_key": key}):  # counted under both
+			frappe.db.delete("Inventory Count Entry", {"name": name})
+		else:
+			frappe.db.set_value("Inventory Count Entry", name, {"serial_no": new, "serial_key": key},
+				update_modified=False)
 
 
 def receipts_of(serial: str) -> list:

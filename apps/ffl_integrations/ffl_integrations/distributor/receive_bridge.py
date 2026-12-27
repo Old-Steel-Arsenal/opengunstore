@@ -46,6 +46,7 @@ from frappe.utils import add_days, nowdate
 from ffl_core.firearm import _is_firearm_row
 from ffl_core.roles import STOCK_ROLES as RECEIVE_ROLES  # create_receive's own gate
 from ffl_core.utils import commit as safe_commit  # no-op inside the test transaction
+from ffl_core.utils import count
 from ffl_integrations.distributor import lanes
 
 _FIREARM_DETAIL_FIELDS = ("manufacturer", "model_name", "firearm_type", "caliber", "importer")
@@ -63,10 +64,12 @@ def _csv_list(value) -> list:
 
 def expected_qty(line: dict) -> int:
 	"""Units the house said it is sending on this order line: the larger of acked and invoiced
-	(a parcel can beat the poll, so an acked line already counts). A killed line sends nothing."""
+	(a parcel can beat the poll, so an acked line already counts). A killed line sends only what it had
+	invoiced before the kill."""
+	invoiced = int(line.get("invoiced_qty") or 0)
 	if (line.get("line_status") or "") == "Killed":
-		return 0
-	return max(int(line.get("ack_qty") or 0), int(line.get("invoiced_qty") or 0))
+		return invoiced
+	return max(int(line.get("ack_qty") or 0), invoiced)
 
 
 def outstanding_qty(line: dict) -> int:
@@ -119,10 +122,9 @@ def _assert_serial_counts(receivable: list) -> None:
 			# guard below (:187). A bare exception reaches the operator only if
 			# the site happens to be showing tracebacks; a throw is a message.
 			frappe.throw(frappe._(
-				"SKU {0}: firearm receive needs {1} serial number(s) from the distributor, got {2}. "
-				"Receive it on the Receive Goods page and scan the serial off each gun."
-			).format(repr(line.get("sku")), line["receive_qty"],
-				len(line["receive_serials"])))
+				"SKU {0}: the distributor gave {2} of {1}. Receive it on the Receive Goods page and scan "
+				"the serial off each gun.").format(repr(line.get("sku")),
+				count(line["receive_qty"], "serial number", "serial numbers"), len(line["receive_serials"])))
 
 
 def _has_unit_cost(line) -> bool:
@@ -160,12 +162,9 @@ def _assert_unit_costs(receivable: list) -> None:
 		# the exact field the operator has to fill, so it has to actually reach
 		# them rather than depend on a site setting that shows tracebacks.
 		frappe.throw(frappe._(
-			"No unit cost on {0} line(s) of this order: {1}. Enter Unit Cost on those "
-			"order lines (it is on the distributor's invoice) and receive again — "
-			"stock cannot be booked at a cost nobody knows. If a line really was "
-			"free, receive it from the Receive Goods page, where a $0 is confirmed "
-			"with a reason."
-		).format(len(missing), ", ".join(repr(s) for s in missing)))
+			"No unit cost on {0} of this order: {1}. Enter Unit Cost on those lines from the distributor's "
+			"invoice, then receive again. If a line was free, receive it on the Receive Goods page.").format(
+			count(len(missing), "line", "lines"), ", ".join(repr(s) for s in missing)))
 
 
 def _receive_deltas(receivable: list) -> list:
@@ -250,11 +249,9 @@ def _receiving_distributor(do):
 	distributor = frappe.get_doc("Distributor", do.distributor)
 	if not (distributor.supplier or "").strip():
 		frappe.throw(frappe._(
-			"Distributor {0} has no Supplier set, so {1} cannot be received. Open the "
-			"Distributor record and set Supplier — the vendor these goods are billed "
-			"from — then submit again. (The Supplier box on this page applies only to "
-			"lines received without an order.)"
-		).format(distributor.name, do.name))
+			"Distributor {0} has no Supplier set, so {1} cannot be received. Open the Distributor record, "
+			"set Supplier to the vendor that bills these goods, then submit again.").format(
+			distributor.name, do.name))
 	return distributor
 
 
@@ -263,13 +260,13 @@ def _prepare(do):
 	receivable increment, guard firearm serial counts, and shape the create_receive
 	payload. Returns (payload, receivable)."""
 	if not lanes.stocks_goods(do.order_type):
-		frappe.throw(frappe._("{0} is a drop-ship order: the distributor shipped it to the "
-			"buyer, so nothing arrives at the store to receive.").format(do.name))
+		frappe.throw(frappe._("{0} is a drop-ship order. The distributor shipped it to the buyer, so there "
+			"is nothing to receive.").format(do.name))
 	distributor = _receiving_distributor(do)
 	line_dicts = [_line_with_item_meta(line) for line in do.lines]
 	receivable = _receivable_lines(line_dicts)
 	if not receivable:
-		frappe.throw(frappe._("Nothing new to receive on {0} — no shipped-but-unbooked qty.").format(do.name))
+		frappe.throw(frappe._("Nothing new to receive on {0}.").format(do.name))
 	_assert_serial_counts(receivable)
 	_assert_unit_costs(receivable)
 	payload = _shape_receive_payload(
@@ -280,14 +277,16 @@ def _prepare(do):
 
 _INCOMING_ORDER_TYPES = ("Stocking", "Procure To Store")
 _INCOMING_DEAD_STATES = ("Draft", "Queued", "Cancelled", "Error")
+# Every order a parcel for the store is or was coming on, received ones included.
+_INCOMING_ORDERS = {"order_type": ("in", _INCOMING_ORDER_TYPES),
+	"status": ("not in", _INCOMING_DEAD_STATES)}
 
 
 def _incoming_line_rows(item_code: str | None = None) -> list:
-	"""Open store-bound order lines (one dict per DO line, parent fields folded
-	in) — the candidate pool every incoming lookup reads."""
+	"""Lines of the store-bound orders not fully received (one dict per DO line, parent
+	fields folded in) — the candidate pool every incoming lookup reads."""
 	filters = {"parent": ("in", frappe.get_all("Distributor Order",
-		filters={"order_type": ("in", _INCOMING_ORDER_TYPES),
-			"status": ("not in", _INCOMING_DEAD_STATES)}, pluck="name") or [""])}
+		filters={**_INCOMING_ORDERS, "receive_status": ("!=", "Received")}, pluck="name") or [""])}
 	if item_code:
 		filters["item_code"] = item_code
 	lines = frappe.get_all("Distributor Order Line", filters=filters,
@@ -332,19 +331,20 @@ def _package_index(rows: list) -> dict:
 	"""``{do_name: "n/m"}`` — this order is the n-th of m parcels for its source.
 
 	``m`` counts every placed (non-Draft/Queued/Cancelled/Error) order of the
-	source, received ones included — ``rows`` comes from the unfiltered
-	``_incoming_line_rows()``, not the outstanding-only candidate list — so the
+	sources in ``rows``, received ones included, so the
 	number reads "parcel n of m" for the WHOLE order: a receiver seeing "2/2"
 	knows this is the last piece and the order is now whole. Tie-break matches
 	``rank_candidates``: unplaced sorts last."""
+	sources = sorted({r["source_name"] for r in rows if r["source_name"]})
+	if not sources:
+		return {}
 	by_source: dict = {}
-	for r in rows:
-		key = (r["source_doctype"], r["source_name"])
-		if r["source_name"]:
-			by_source.setdefault(key, set()).add(
-				(r.get("placed_at") is None, str(r.get("placed_at") or ""), r["do_name"]))
+	for o in frappe.get_all("Distributor Order", filters={**_INCOMING_ORDERS, "source_name": ("in", sources)},
+			fields=["name", "source_doctype", "source_name", "placed_at"]):
+		by_source.setdefault((o.source_doctype, o.source_name), set()).add(
+			(o.placed_at is None, str(o.placed_at or ""), o.name))
 	out = {}
-	for key, dos in by_source.items():
+	for dos in by_source.values():
 		ordered = [name for *_, name in sorted(dos)]
 		for i, name in enumerate(ordered, start=1):
 			out[name] = f"{i}/{len(ordered)}"
@@ -378,8 +378,7 @@ def match_incoming(item_code: str) -> dict:
 	if not item_code:
 		return {"item_code": "", "candidates": []}
 	rows = rank_candidates(_incoming_line_rows(item_code))
-	# Parcel numbering counts EVERY open order of the source, not just this item's.
-	index = _package_index(_incoming_line_rows()) if rows else {}
+	index = _package_index(rows)
 	suppliers = {d.name: d.supplier for d in frappe.get_all("Distributor",
 		filters={"name": ("in", sorted({r["distributor"] for r in rows}) or [""])},
 		fields=["name", "supplier"])}
@@ -449,7 +448,7 @@ def list_incoming() -> dict:
 			"is_firearm": _is_firearm_row(meta), "outstanding": r["outstanding"],
 			"unit_cost": float(r.get("invoiced_unit_cost") or r.get("unit_cost") or 0),
 			"serials": r["serials"]})
-		o["expected"] += max(int(r["ack_qty"] or 0), int(r["invoiced_qty"] or 0))
+		o["expected"] += expected_qty(r)
 		o["received"] += int(r["received_qty"] or 0)
 		o["outstanding"] += r["outstanding"]
 		for t in r["tracking_numbers"]:
@@ -572,7 +571,7 @@ def _payload_item(it: dict, item_code: str, meta: dict, qty: int, serials: list,
 
 
 @frappe.whitelist()
-def receive_lines(do_name: str, items, warehouse: str | None = None) -> dict:
+def receive_lines(do_name: str, items, warehouse: str | None = None, posting_date: str | None = None) -> dict:
 	"""Receive SOME units of a Distributor Order — the ones a receiver just
 	scanned — into stock and the A&D book, and hold them for the waiting order.
 
@@ -589,6 +588,7 @@ def receive_lines(do_name: str, items, warehouse: str | None = None) -> dict:
 	        firearm_type?, caliber?, importer?, service_need?, zero_cost_*?}] —
 	        list or JSON string.
 	    warehouse: Optional target warehouse (defaults like create_receive).
+	    posting_date: When the goods came in (default today).
 
 	Returns:
 	    create_receive's result ({ok, name, total}) plus ``do_name``.
@@ -602,8 +602,11 @@ def receive_lines(do_name: str, items, warehouse: str | None = None) -> dict:
 	do = frappe.get_doc("Distributor Order", do_name)
 	if not lanes.stocks_goods(do.order_type):
 		frappe.throw(frappe._("{0} is a drop-ship order: nothing arrives at the store.").format(do.name))
+	if do.status == "Error":
+		frappe.throw(frappe._("{0} is in Error. If {1} has the order, open it and choose Actions, "
+			"Already placed. Then receive it.").format(do.name, do.distributor))
 	if do.status in _INCOMING_DEAD_STATES:
-		frappe.throw(frappe._("{0} is {1} — nothing is expected from it.").format(do.name, do.status))
+		frappe.throw(frappe._("{0} is {1}, so nothing is expected from it.").format(do.name, do.status))
 	distributor = _receiving_distributor(do)
 	by_name = {line.name: line for line in do.lines}
 	batch, payload_items = [], []
@@ -617,12 +620,12 @@ def receive_lines(do_name: str, items, warehouse: str | None = None) -> dict:
 		room = outstanding_qty(meta) - taken.get(line.name, 0)
 		if qty <= 0 or qty > room:
 			frappe.throw(frappe._(
-				"{0} {1}: {2} unit(s) scanned but only {3} outstanding on this order."
-			).format(do.name, line.sku, qty, room))
+				"{0} {1}: {2} scanned, but only {3} outstanding on this order.").format(
+				do.name, line.sku, qty, room))
 		serials = _csv_list(it.get("serials"))
 		if meta["is_firearm"] and len(serials) != qty:
-			frappe.throw(frappe._("{0}: a firearm needs one serial per unit ({1} for {2}).")
-				.format(line.sku, len(serials), qty))
+			frappe.throw(frappe._("{0}: a firearm needs one serial per unit ({1} scanned for {2}).").format(
+				line.sku, len(serials), qty))
 		taken[line.name] = taken.get(line.name, 0) + qty
 		payload_items.append(_payload_item(it, line.item_code, meta, qty, serials,
 			line.invoiced_unit_cost or line.unit_cost))
@@ -634,6 +637,7 @@ def receive_lines(do_name: str, items, warehouse: str | None = None) -> dict:
 		"source": (distributor.code or "").strip() or "Distributor",
 		"acquisition_type": "Purchase",
 		"distributor_order": do.name,
+		"posting_date": posting_date,
 		"items": payload_items,
 	}
 	if warehouse:
@@ -777,23 +781,22 @@ def _assert_receivable(inv, lines, extra_codes=(), index=None) -> None:
 		frappe.throw(frappe._("Invoice {0} did not ship to the store ({1}): nothing arrives to receive.")
 			.format(inv.invoice_number, inv.destination or lanes.DEST_UNKNOWN))
 	if not inv.outside_pos or inv.distributor_order:
-		frappe.throw(frappe._("Invoice {0} belongs to order {1} — receive it there.")
-			.format(inv.invoice_number, inv.distributor_order or ""))
+		frappe.throw(frappe._("Invoice {0} belongs to order {1}. Receive it there.").format(
+			inv.invoice_number, inv.distributor_order or ""))
 	# A POS order may have claimed it since the last sync (the status poll records
 	# invoice numbers on order lines): receiving here as well would double-book.
 	from ffl_integrations.distributor.invoices import match_order, order_with_invoice
 
 	order = match_order(inv.distributor, inv, {}) or order_with_invoice(inv.distributor, inv.invoice_number)
 	if order:
-		frappe.throw(frappe._("Invoice {0} belongs to order {1} — receive it there.")
-			.format(inv.invoice_number, order))
+		frappe.throw(frappe._("Invoice {0} belongs to order {1}. Receive it there.").format(
+			inv.invoice_number, order))
 	order = likely_order(open_order_index() if index is None else index,
 		inv.distributor, lines, extra_codes)
 	if order:
 		frappe.throw(frappe._(
-			"Invoice {0} looks like the parcel for open order {1} (same item, not yet linked by the "
-			"status poll) — receive that order instead. If it really is a separate parcel, finish "
-			"or cancel the order first.").format(inv.invoice_number, order))
+			"Invoice {0} looks like the parcel for open order {1} (same item). Receive that order instead. "
+			"If it is a separate parcel, finish or cancel the order first.").format(inv.invoice_number, order))
 
 
 def _locked_invoice(invoice_name: str, extra_codes=(), index=None):
@@ -935,7 +938,8 @@ def stage_invoice(invoice_name: str) -> dict:
 
 
 @frappe.whitelist()
-def receive_invoice_lines(invoice_name: str, items, warehouse: str | None = None) -> dict:
+def receive_invoice_lines(invoice_name: str, items, warehouse: str | None = None,
+		posting_date: str | None = None) -> dict:
 	"""Receive units of an outside-POS store invoice into stock and the A&D book —
 	``receive_lines`` for a parcel that has no Distributor Order.
 
@@ -955,6 +959,7 @@ def receive_invoice_lines(invoice_name: str, items, warehouse: str | None = None
 	        firearm_type?, caliber?, importer?, service_need?, sell_price?,
 	        is_antique?, year_made?, zero_cost_*?}] — list or JSON string.
 	    warehouse: Optional target warehouse (defaults like create_receive).
+	    posting_date: When the goods came in (default today).
 
 	Returns:
 	    create_receive's result ({ok, name, total}) plus ``invoice_name`` and
@@ -988,8 +993,8 @@ def receive_invoice_lines(invoice_name: str, items, warehouse: str | None = None
 		room = int(line.qty or 0) - int(line.received_qty or 0) - taken.get(line.name, 0)
 		if qty <= 0 or qty > room:
 			frappe.throw(frappe._(
-				"Invoice {0} {1}: {2} unit(s) scanned but only {3} left to receive on it."
-			).format(inv.invoice_number, line.sku, qty, max(room, 0)))
+				"Invoice {0} {1}: {2} scanned, but only {3} left to receive on it.").format(
+				inv.invoice_number, line.sku, qty, max(room, 0)))
 		item_code = line.item_code or resolved.get(line.name)
 		if not item_code:
 			frappe.throw(frappe._(
@@ -1000,8 +1005,8 @@ def receive_invoice_lines(invoice_name: str, items, warehouse: str | None = None
 		meta = _item_meta(item_code)
 		serials = _csv_list(it.get("serials"))
 		if _needs_serials(meta) and len(serials) != qty:
-			frappe.throw(frappe._("{0}: a firearm needs one serial per unit ({1} for {2}).")
-				.format(line.sku, len(serials), qty))
+			frappe.throw(frappe._("{0}: a firearm needs one serial per unit ({1} scanned for {2}).").format(
+				line.sku, len(serials), qty))
 		payload_items.append(_payload_item(it, item_code, meta, qty, serials, line.unit_cost))
 		taken[line.name] = taken.get(line.name, 0) + qty
 	if not payload_items:
@@ -1011,6 +1016,7 @@ def receive_invoice_lines(invoice_name: str, items, warehouse: str | None = None
 		"source": (distributor.code or "").strip() or "Distributor",
 		"acquisition_type": "Purchase",
 		"notes": f"{distributor.name} invoice {inv.invoice_number}",
+		"posting_date": posting_date,
 		"items": payload_items,
 	}
 	if warehouse:
@@ -1066,10 +1072,10 @@ def _maybe_hang_web_order(do, receivable: list) -> None:
 		from ffl_integrations.notifications import notify_admins
 
 		notify_admins(
-			f"Procure-to-store auto-hang failed: {do.name}",
-			f"{do.name} was received into stock, but assigning the serial(s) to web "
-			f"order {do.source_name} failed. Assign them by hand on the WooCommerce "
-			f"Edit Order screen.\n\n{frappe.get_traceback()}",
+			f"Received guns not assigned to their web order: {do.name}",
+			f"{do.name} was received into stock, but its guns could not be assigned to web order "
+			f"{do.source_name}. Assign them by hand on the WooCommerce Edit Order screen.\n\n"
+			f"{frappe.get_traceback()}",
 			dedup_key=f"dist_hang_{do.name}")
 
 
@@ -1117,10 +1123,10 @@ def _maybe_hang_counter_order(do, receivable: list, pr_name: str | None = None) 
 			distributor=do.distributor)
 		if result.get("skipped"):
 			notify_admins(
-				f"Ship-to-store goods arrived for a closed order: {do.name}",
-				f"{do.name} was received into stock, but counter order {do.source_name} "
-				f"is {result['skipped']} — nothing was held. The goods are ordinary store "
-				f"stock now; sort out the customer by hand.",
+				f"Goods arrived for a closed order: {do.name}",
+				f"{do.name} was received into stock, but counter order {do.source_name} is "
+				f"{result['skipped']}, so nothing was held for it. The goods are ordinary stock now. "
+				"Contact the customer.",
 				dedup_key=f"dist_hang_counter_{do.name}")
 			return
 		arrived = ", ".join(
@@ -1133,10 +1139,9 @@ def _maybe_hang_counter_order(do, receivable: list, pr_name: str | None = None) 
 		_maybe_open_pickup_ticket(do, held)
 	except Exception:  # noqa: BLE001 — never undo the acquisition (see docstring)
 		notify_admins(
-			f"Ship-to-store hold failed: {do.name}",
-			f"{do.name} was received into stock, but holding it for counter order "
-			f"{do.source_name} failed. Assign the serial on the order by hand.\n\n"
-			f"{frappe.get_traceback()}",
+			f"Received goods not held for their order: {do.name}",
+			f"{do.name} was received into stock, but could not be held for counter order {do.source_name}. "
+			f"Assign the serial on the order by hand.\n\n{frappe.get_traceback()}",
 			dedup_key=f"dist_hang_counter_{do.name}")
 
 
@@ -1159,10 +1164,9 @@ def _maybe_open_pickup_ticket(do, held: list) -> None:
 		from ffl_integrations.notifications import notify_admins
 
 		notify_admins(
-			f"Counter pickup ticket failed: {do.name}",
-			f"{do.name} was received and held for counter order {do.source_name}, but "
-			f"opening its pickup POS Invoice failed. Press Pickup on the Pending Order "
-			f"page instead.\n\n{frappe.get_traceback()}",
+			f"Pickup ticket not opened: {do.name}",
+			f"{do.name} was received and held for counter order {do.source_name}, but its pickup ticket "
+			f"could not be opened. Press Pickup on the Pending Order page.\n\n{frappe.get_traceback()}",
 			dedup_key=f"dist_pickup_ticket_{do.name}")
 
 
@@ -1226,15 +1230,7 @@ def _bump_received(do, receivable: list) -> None:
 		delta = deltas.get(line.name)
 		if delta:
 			line.received_qty = (line.received_qty or 0) + delta
-	# Received when every line is fully booked, covered from shelf stock
-	# (substituted_qty — that parcel books as plain restock, never against the DO)
-	# OR Killed — such a line will never be booked here, so it must not pin
-	# receive_status at Partial forever.
-	fully = all(
-		(line.received_qty or 0) + (line.substituted_qty or 0) >= (line.wish_qty or 0)
-		or line.line_status == "Killed"
-		for line in do.lines)
-	do.receive_status = "Received" if fully else "Partial"
+	do.receive_status = "Partial"  # the controller makes it Received when nothing is left to book
 	do.save(ignore_permissions=True)
 	safe_commit()
 

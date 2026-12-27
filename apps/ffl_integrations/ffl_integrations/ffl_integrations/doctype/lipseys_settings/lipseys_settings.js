@@ -4,7 +4,7 @@
 
 frappe.ui.form.on('Lipseys Settings', {
 	refresh(frm) {
-		const $test = frm.add_custom_button(__('Test Connection'), function () {
+		frm.add_custom_button(__('Test Connection'), function () {
 			frappe.call({
 				method: 'ffl_integrations.ffl_integrations.doctype.lipseys_settings.lipseys_settings.test_connection',
 				freeze: true,
@@ -13,7 +13,6 @@ frappe.ui.form.on('Lipseys Settings', {
 					ffl.showConnectionChecks(__("Lipsey's"), (resp.message || {}).checks || []);
 				},
 			});
-		});
-		$test.removeClass('btn-default').addClass('btn-primary');
+		}).removeClass('btn-default').addClass('btn-primary');
 	},
 });

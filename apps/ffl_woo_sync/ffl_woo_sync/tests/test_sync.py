@@ -21,10 +21,13 @@ from __future__ import annotations
 from unittest.mock import MagicMock, call, patch
 
 import frappe
+import requests
 from frappe.tests.utils import FrappeTestCase
 
-from ffl_woo_sync.woocommerce import sync
+from ffl_woo_sync.tests.fake_store import StoreCase
+from ffl_woo_sync.woocommerce import channel, sync, tasks
 from ffl_woo_sync.woocommerce.client import WooCommerceConfigError, WooCommerceError
+from ffl_woo_sync.woocommerce.client_api import push_serial_now
 
 _FAKE_NOW = "2026-06-16 00:00:00"
 
@@ -544,30 +547,6 @@ class TestPushSerialCategory(_PatchNow):
 
 
 # ---------------------------------------------------------------------------
-# push_all_serials
-# ---------------------------------------------------------------------------
-
-class TestPushAllSerials(_PatchNow):
-    def test_pushes_each_active_serial(self):
-        client = _make_client()
-        serials = ["SN-A", "SN-B"]
-        with patch("frappe.get_all", return_value=serials), \
-             patch("ffl_woo_sync.woocommerce.sync.push_serial") as mock_ps:
-            mock_ps.return_value = {"id": 1}
-            results = sync.push_all_serials("ITEM-001", client=client, attr_ids={})
-        self.assertEqual(len(results), 2)
-        self.assertEqual(mock_ps.call_count, 2)
-
-    def test_shared_attr_ids_not_refetched_per_serial(self):
-        """Pre-passed attr_ids are reused; get_attribute_ids() is not called."""
-        client = _make_client()
-        with patch("frappe.get_all", return_value=["SN-X"]), \
-             patch("ffl_woo_sync.woocommerce.sync.push_serial", return_value={"id": 1}):
-            sync.push_all_serials("ITEM-001", client=client, attr_ids={"pa_caliber": 5})
-        client.get_attribute_ids.assert_not_called()
-
-
-# ---------------------------------------------------------------------------
 # push_stock
 # ---------------------------------------------------------------------------
 
@@ -747,28 +726,6 @@ class TestDelistSerial(_PatchNow):
 
 
 # ---------------------------------------------------------------------------
-# relist_* (delegation smoke tests)
-# ---------------------------------------------------------------------------
-
-class TestRelist(_PatchNow):
-    def test_relist_item_delegates_to_push_item(self):
-        with patch("ffl_woo_sync.woocommerce.sync.push_item") as mock_push:
-            mock_push.return_value = {"id": 1}
-            sync.relist_item("ITEM-001", client=MagicMock(), attr_ids={})
-        mock_push.assert_called_once()
-        _args, _kwargs = mock_push.call_args
-        self.assertEqual(_args[0], "ITEM-001")
-
-    def test_relist_serial_delegates_to_push_serial(self):
-        with patch("ffl_woo_sync.woocommerce.sync.push_serial") as mock_push:
-            mock_push.return_value = {"id": 2}
-            sync.relist_serial("SN-001", client=MagicMock(), attr_ids={})
-        mock_push.assert_called_once()
-        _args, _kwargs = mock_push.call_args
-        self.assertEqual(_args[0], "SN-001")
-
-
-# ---------------------------------------------------------------------------
 # _f — site validation
 # ---------------------------------------------------------------------------
 
@@ -853,3 +810,163 @@ class TestPushWithRetry(FrappeTestCase):
                 sync._push_with_retry(fn, retries=2)
         # Sleeps: 2**0=1 after attempt 0, 2**1=2 after attempt 1; no sleep after final failure.
         self.assertEqual(mock_sleep.call_args_list, [call(1), call(2)])
+
+
+# ---------------------------------------------------------------------------
+# Creates and updates the store did not answer in time (real rows, the real client)
+# ---------------------------------------------------------------------------
+
+PHOTO = "https://cdn.example.com/gun.jpg"
+
+
+class TestACreateTheStoreAnsweredTooLate(StoreCase):
+    """WooCommerce downloads every photo before it saves the product, so a create can
+    outlive the request timeout and still end up published."""
+
+    def _late(self, finished=True):
+        """The first create is done by the store but never answered; not ``finished`` = the
+        store is still working on it when the POS asks for the SKU."""
+        late = []
+
+        def on_request(method, path, params, body):
+            if method == "POST" and not late:
+                late.append(lambda: self.store._handle(method, path, params, body))
+                if finished:
+                    late[0]()
+                raise requests.ReadTimeout("read timed out")
+
+        self.store.on_request = on_request
+        return late
+
+    def _gun(self):
+        serial = self.make_gun(self.make_item("RIFLE", "Rifle"))
+        frappe.db.set_value("Serial No", serial, "image", PHOTO)
+        return serial
+
+    def _creates(self):
+        return [w for w in self.store.writes if w[0] == "POST"]
+
+    def test_a_product_that_was_created_is_linked_at_once(self):
+        serial = self._gun()
+        self._late()
+        answer = push_serial_now(serial)
+        (pid, product), = self.store.products.items()
+        self.assertEqual((answer["ok"], answer["woo_product_id"]), (True, str(pid)))
+        self.assertEqual(frappe.db.get_value("Serial No", serial, "woo_product_id"), str(pid))
+        self.assertEqual(len(self._creates()), 1)
+        # Finished by an update without the photos: they are on the product already.
+        method, _path, body = self.store.writes[-1]
+        self.assertEqual((method, "images" in body, body["status"]), ("PUT", False, "publish"))
+        self.assertEqual([i["src"] for i in product["images"]], [PHOTO])
+
+    def test_the_next_press_links_one_that_was_still_being_created(self):
+        serial = self._gun()
+        late = self._late(finished=False)
+        with self.assertRaisesRegex(frappe.ValidationError, "did not answer"):
+            push_serial_now(serial)
+        self.assertEqual(len(self._creates()), 1, "an unanswered create is never sent again")
+        late[0]()  # the store finishes on its own
+        self.assertTrue(push_serial_now(serial)["ok"])
+        (pid,) = self.store.products
+        self.assertEqual(frappe.db.get_value("Serial No", serial, "woo_product_id"), str(pid))
+        # Linked, so the sale takes it off.
+        frappe.db.set_value("Serial No", serial, "status", "Delivered")
+        tasks.sync_serial_listing_task(serial)
+        self.assertEqual(self.shown(pid), ("publish", 0))
+
+    def test_an_item_is_linked_the_same_way_and_the_link_survives_a_failed_update(self):
+        item = self.make_item("SCOPE", photos=[PHOTO], qty=2)
+        self._late()
+        first = self.store.on_request
+
+        def on_request(method, path, params, body):
+            if method == "PUT":
+                return 500, {"message": "busy"}
+            return first(method, path, params, body)
+
+        self.store.on_request = on_request
+        with self.assertRaises(WooCommerceError):
+            sync.push_item(item, _retries=0)
+        (pid,) = self.store.products
+        self.assertEqual(frappe.db.get_value("Item", item, ["woo_product_id", "woo_listed"]), (str(pid), 1))
+        self.store.on_request = None
+        sync.push_item(item)
+        self.assertEqual(self.shown(pid), ("publish", 2))
+        self.assertEqual(len(self._creates()), 1)
+
+    def test_a_product_of_another_kind_under_the_sku_is_left_alone(self):
+        item = self.make_item("KIT", qty=1)
+        pid = self.store.add(item, type="variable")
+        with self.assertRaisesRegex(WooCommerceError, "product_invalid_sku"):
+            sync.push_item(item)
+        self.assertFalse(frappe.db.get_value("Item", item, "woo_product_id"))
+        self.assertEqual(self.store.products[pid]["type"], "variable")
+
+    def test_a_page_somebody_built_keeps_its_text(self):
+        item = self.make_item("ABC", qty=3, photos=[PHOTO])
+        pid = self.store.add(item, name="Hand-written title", description="Hand-written copy",
+            regular_price="149.99", stock_quantity=7, status="draft", images=[{"id": 5, "src": "own.jpg"}])
+        sync.push_item(item)
+        page = self.store.products[pid]
+        self.assertEqual((page["name"], page["description"]), ("Hand-written title", "Hand-written copy"))
+        self.assertEqual(page["images"], [{"id": 5, "src": "own.jpg"}])
+        self.assertEqual((page["regular_price"], *self.shown(pid)), ("100.00", "publish", 3))
+        self.assertEqual(frappe.db.get_value("Item", item, "woo_product_id"), str(pid))
+
+    def test_another_items_page_is_not_taken_over(self):
+        """A renamed Item's page keeps the old SKU, which a new Item can then carry."""
+        old = self.make_item("X", qty=2)
+        pid = self.list_item(old, stock_quantity=2)
+        renamed = frappe.rename_doc("Item", old, f"{old}-Y")
+        new = self.make_item("X", qty=9)
+        with self.assertRaisesRegex(WooCommerceError, "product_invalid_sku"):
+            sync.push_item(new)
+        self.assertFalse(frappe.db.get_value("Item", new, "woo_product_id"))
+        self.assertEqual(frappe.db.get_value("Item", renamed, "woo_product_id"), str(pid))
+        self.assertEqual(self.shown(pid), ("publish", 2))
+
+
+class TestAnUnansweredUpdate(StoreCase):
+    def _drop(self, times):
+        """The store drops the connection of the next ``times`` updates."""
+        left = [None] * times
+
+        def on_request(method, path, params, body):
+            if method == "PUT" and left:
+                left.pop()
+                raise requests.ConnectionError("connection reset")
+        self.store.on_request = on_request
+
+    def test_a_sold_gun_is_taken_off_on_the_second_try(self):
+        serial = self.make_gun(self.make_item("RIFLE", "Rifle"))
+        pid = self.list_gun(serial)
+        frappe.db.set_value("Serial No", serial, "status", "Delivered")
+        self._drop(1)
+        tasks.sync_serial_listing_task(serial)
+        self.assertEqual(self.shown(pid), ("publish", 0))
+        self.assertEqual(frappe.db.get_value("Serial No", serial, "woo_sold_archived"), 1)
+
+    def test_a_gun_sold_elsewhere_meanwhile_is_not_put_back_on_sale(self):
+        serial = self.make_gun(self.make_item("RIFLE", "Rifle"))
+        pid = self.list_gun(serial)
+
+        def on_request(method, path, params, body):
+            if method == "PUT":
+                self.store.on_request = None
+                channel.serial_channel_exit(serial, channel="gunbroker", reason="sold")
+                self.run_jobs()
+                raise requests.ReadTimeout("read timed out")
+
+        self.store.on_request = on_request
+        tasks.push_serial_task(serial)
+        self.assertEqual(self.shown(pid), ("draft", 0))
+        self.assertIn("timed out", frappe.db.get_value("Serial No", serial, "woo_sync_error"))
+
+    def test_an_update_with_photos_is_not_sent_twice(self):
+        """The store would download every photo again."""
+        item = self.make_item("SCOPE", photos=[PHOTO])
+        self.list_item(item)
+        self._drop(1)
+        with self.assertRaises(requests.ConnectionError):
+            sync.push_item(item)
+        self.assertEqual(len(self.store.writes), 1)

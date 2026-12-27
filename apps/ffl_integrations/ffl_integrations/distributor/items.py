@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import frappe
 
+from ffl_core.utils import count
 from ffl_integrations.distributor import api
 from ffl_integrations.distributor.util import legal_firearm
 from ffl_integrations.notifications import notify_admins, safe_log_error
@@ -31,17 +32,14 @@ def dual_source_conflict(*, item_exists, has_serial_no=0, uniform_sell_price=0,
 		return None
 	name = f" {item_code}" if item_code else ""
 	if int(active_serials or 0) > 0:
-		return (f"Item{name} already has {int(active_serials)} serial number(s) in stock. "
-			f"Listing it as drop-ship would hide the physical inventory behind the "
-			f"distributor's quantity (one stock source per SKU).")
+		return (f"Item{name} already has {count(int(active_serials), 'serial number', 'serial numbers')} in "
+			"stock. A drop-ship listing would hide them behind the distributor's quantity.")
 	if float(local_qty or 0) > 0:
-		return (f"Item{name} has {float(local_qty):g} unit(s) of local stock on hand. "
-			f"The drop-ship stock source would mask it — sell the local stock down "
-			f"first, or force the listing deliberately.")
+		return (f"Item{name} has {float(local_qty):g} in local stock. A drop-ship listing would hide it "
+			"behind the distributor's quantity. Sell the local stock first, or force the listing.")
 	if has_serial_no and not uniform_sell_price:
-		return (f"Item{name} is published per-serial (has_serial_no=1, "
-			f"uniform_sell_price=0). Drop-ship listing would switch it to uniform "
-			f"pricing and change how the store publishes it.")
+		return (f"Item{name} is published per-serial, one listing for each gun. A drop-ship listing would "
+			"give all its guns one price and change how the store publishes it.")
 	return None
 
 
@@ -115,10 +113,8 @@ def _guard_dual_source(sku, spec, distributor, row, *, relist=False, listing=Fal
 		# Half-implemented rename support is worse than none: the guard would inspect
 		# `requested` while promote_to_item creates/updates `sku`.
 		frappe.throw(frappe._(
-			"item_code {0} does not match SKU {1}. Renaming an Item during listing is "
-			"not supported — the promoter names the Item after the catalog row's UPC "
-			"when it has one, falling back to the distributor stock number only for "
-			"orphans.").format(requested, sku))
+			"Item code {0} does not match SKU {1}. An Item cannot be renamed while it is listed.").format(
+			requested, sku))
 	# UPC first, deterministically: a set literal iterates in an unspecified order,
 	# and the throw below reads `conflicts[0]` — a non-deterministic candidate order
 	# would make WHICH reason surfaces flaky across runs for a row that conflicts on
@@ -157,8 +153,8 @@ def _guard_dual_source(sku, spec, distributor, row, *, relist=False, listing=Fal
 		return
 	if not spec.get("force"):
 		frappe.throw(frappe._(
-			"{0}\n\nIf this SKU really should be sold drop-ship, clear the local stock "
-			"first, or re-run this listing with force enabled.").format(conflicts[0][1]))
+			"{0}\n\nTo sell this SKU drop-ship anyway, clear the local stock first, or run this listing "
+			"again with force.").format(conflicts[0][1]))
 	for item_code, reason in conflicts:
 		_record_force_override(item_code, distributor, reason)
 
@@ -194,15 +190,15 @@ def _record_force_override(item_code, distributor, reason) -> None:
 	what gets asked about months later. The Item comment is the durable record; the
 	alert is the timely one.
 	"""
-	note = (f"Drop-ship listing FORCED over local stock (distributor {distributor}, "
-		f"by {frappe.session.user}).\n\n{reason}")
+	note = (f"Drop-ship listing forced over local stock (distributor {distributor}, by "
+		f"{frappe.session.user}).\n\n{reason}")
 	try:
 		frappe.get_doc("Item", item_code).add_comment("Comment", note)
 	except Exception:  # noqa: BLE001 — the audit note must not break the listing run
 		safe_log_error(f"Could not record force-override comment on {item_code}", note)
 	notify_admins(
-		f"Drop-ship listing FORCED over local stock: {item_code}",
-		f"{note}\n\nThe Item's publishing model and stock source have changed.",
+		f"Drop-ship listing forced over local stock: {item_code}",
+		f"{note}\n\nThe store now sells this Item from the distributor's stock.",
 		dedup_key=f"dist_force_dual_source_{item_code}", window_minutes=1440)
 
 

@@ -32,15 +32,16 @@ The sidebar on the left is the way around, and it is the same on every page. Cli
 | **Point of sale** | The register: [Sell accessories](../counter/sell-accessories.md), [Sell a gun](../counter/sell-a-gun.md) |
 | **Sales** | **Orders**, **POS invoices**, **Create order**, **Gunsmith work orders**, **Cash drawer**, **Card payments**, **Sales report**, **Sales summary** |
 | **Customers** | **Customers**, **Memberships**, **Agreements**, **Agreement templates**, **Signing tablets** |
+| **Marketing** | **Settings**. Once marketing is on, also **Contacts**, **Templates**, **Campaigns** and **Featured products** |
 | **Compliance** | **4473 records**, **Acquisitions**, **Dispositions**, **Transfer pickups**, **Firearms in stock** |
 | **Inventory** | **Items**, **Serial numbers**, **Stock on hand**, **Inventory count**, **Storage locations** |
-| **Purchasing** | **Distributor orders**, **Receive goods**, **Suppliers** |
+| **Purchasing** | **Price hub**, **Distributor orders**, **Receive goods**, **Suppliers** |
 | **Online** | **Web orders**, **GunBroker orders** |
 | **Settings** | The [Settings](../manager/settings.md) workspace, mostly for managers |
 
-A row for something your store has switched off is hidden: **Web orders** without the web store, **GunBroker orders** without GunBroker, **Card payments** without the Payroc terminal. A group with nothing left in it is hidden too. An extension that is switched on can add its own group above **Settings**.
+A row for something your store has switched off is hidden: **Web orders** without the web store, **GunBroker orders** without GunBroker, **Card payments** without the store terminal. A group with nothing left in it is hidden too. An extension that is switched on can add its own group above **Settings**.
 
-Anything that is not in the sidebar is under **All records** at the foot of the Dashboard. Type part of a name in its **Filter…** box.
+Anything that is not in the sidebar is under **All records** at the foot of the Dashboard. Type part of a name in its **Filter** box.
 
 !!! note "Orders is Pending Orders"
     The sidebar calls the queue of open orders **Orders**. This guide calls it [Pending Orders](../orders/pending-orders.md). They are the same page.
@@ -59,7 +60,7 @@ A task you saw but have not finished comes back in the same box once a day, the 
 
 ### My tasks
 
-**My tasks** near the top of the sidebar lists every open task assigned to you, with the number of open tasks next to it. Each row shows who assigned it, when, what to do and the document it is about. Click the document to open it.
+**My tasks** near the top of the sidebar lists every open task assigned to you, with the number of open tasks next to it. Click the document on a row to open it.
 
 When the work is finished, click **Done** on its row. The task leaves your list, the assignment comes off the document, and the person who assigned it sees a note on the document that you completed it. Only you can close your own tasks. Store alerts that never open the box are on this list too.
 

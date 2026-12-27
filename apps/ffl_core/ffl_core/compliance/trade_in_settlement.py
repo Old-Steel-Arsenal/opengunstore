@@ -148,8 +148,8 @@ def refuse_merged_cancel_after_count(doc, method: str | None = None) -> None:
 	for p in trade_in_payouts(_merged_tickets(doc)):
 		if counted_since(p.company, p.creation):
 			frappe.throw(_(
-				"Ticket {0} paid the customer for trade-ins and a drawer count was taken after that, so it cannot be "
-				"cancelled any more. Ask a manager to undo the count first, or tell your accountant.").format(p.invoice))
+				"Ticket {0} paid the customer for trade-ins, and the drawer was counted after that. To "
+				"cancel it, ask a manager to undo the count first, or tell your accountant.").format(p.invoice))
 
 
 # --------------------------------------------------------------------------- return
@@ -171,9 +171,9 @@ def refuse_desk_return_of_negative_ticket(doc, method: str | None = None) -> Non
 		  AND pi.grand_total < 0 AND IFNULL(pi.is_return, 0) = 0 LIMIT 1""", doc.return_against)
 	if ticket:
 		frappe.throw(_(
-			"{0} holds register ticket {1}, where the store paid the customer for trade-ins. It cannot be returned "
-			"or credited from here: the store does not take returns of such a sale this way. Return the goods from "
-			"the register ticket if a manager agrees.").format(doc.return_against, ticket[0][0]),
+			"{0} includes register ticket {1}, where the store paid the customer for trade-ins, so it "
+			"cannot be returned here. If a manager agrees, return the goods from the register ticket.").format(
+				doc.return_against, ticket[0][0]),
 			title=_("No credit note for a trade-in payout sale"))
 
 
@@ -213,8 +213,8 @@ def return_goods_only(doc, method: str | None = None) -> None:
 	if not rows or abs(refund - total) < 0.005:
 		return
 	if int(doc.get("docstatus") or 0) == 1:
-		frappe.throw(_("This return gives back the goods only: the refund is {0}, not {1}. The trade-in lines "
-			"and their tax are not returned.").format(frappe.format(total, {"fieldtype": "Currency"}),
+		frappe.throw(_("This return gives back the goods only, so the refund must be {0}. It is {1} now. The "
+			"trade-in lines and their tax are not returned.").format(frappe.format(total, {"fieldtype": "Currency"}),
 			frappe.format(refund, {"fieldtype": "Currency"})), title=_("Refund the goods only"))
 	tender = next((p for p in rows if p.get("default")), rows[0])
 	rate = flt(doc.get("conversion_rate")) or 1

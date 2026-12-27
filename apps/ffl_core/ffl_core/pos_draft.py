@@ -56,9 +56,8 @@ def open_shift(company: str, *, throw: bool = True) -> frappe._dict | None:
 		if not throw:
 			return None
 		frappe.throw(_(
-			"No POS shift is open, so a counter order cannot be rung. Open the "
-			"register first, then press Pickup again."
-		), title=_("No Open Shift"))
+			"No POS shift is open. Open the register first, then press Pickup again."
+		), title=_("No open shift"))
 	mine = [s for s in shifts if s.user == frappe.session.user]
 	return frappe._dict(mine[0] if mine else shifts[0])
 

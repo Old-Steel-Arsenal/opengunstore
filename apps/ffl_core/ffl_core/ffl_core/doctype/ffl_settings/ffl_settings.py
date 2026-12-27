@@ -21,8 +21,8 @@ class FFLSettings(Document):
 		account = self.get(le_excise_exempt.SETTING)
 		if account and self.has_value_changed(le_excise_exempt.SETTING) and not le_excise_exempt.in_exempt_state(
 				frappe.db.get_value("Account", account, "company")):
-			frappe.throw(_("The Peace-Officer Exempt Tax Account is for California stores only "
-				"(the store's own address, in Company › Addresses, is not in California)."))
+			frappe.throw(_("The Peace-Officer Exempt Tax Account is for California stores only. This store's own "
+				"address (Company › Addresses) is not in California."))
 
 	def on_update(self):
 		"""Carry a switch change into the two places that cache what it decides.
@@ -75,6 +75,6 @@ class FFLSettings(Document):
 		from ffl_core.customer_profile import erase_stored_ids
 		erased = erase_stored_ids()
 		self.add_comment("Comment", _(
-			"{0} turned off Store Customer ID Numbers: erased {1} date(s) of birth and "
-			"{2} ID number(s) from customer records.").format(
+			"{0} turned off Store Customer ID Numbers. Erased from customer records: dates of birth {1}, ID "
+			"numbers {2}.").format(
 				frappe.session.user, erased["dates_of_birth"], erased["id_numbers"]))

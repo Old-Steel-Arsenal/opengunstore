@@ -40,12 +40,14 @@ from frappe import _
 from frappe.utils import cint, flt
 
 from ffl_core.compliance.payment_mode import looks_like_pan, require_tender_reference
-from ffl_core.firearm import firearm_items_in
+from ffl_core.customer_flags import is_manager
+from ffl_core.firearm import firearm_items_in, regulated_firearms_among
 from ffl_core.utils import commit as _safe_commit
 from ffl_integrations.integration_gate import card_reference_required
 from ffl_integrations.notifications import notify_admins, safe_log_error
 from ffl_integrations.payments import card_readers, registry
-from ffl_integrations.payments.base import APPROVED, CANCELED, DECLINED, PENDING, UNKNOWN, CardProcessorError
+from ffl_integrations.payments.base import (APPROVED, CANCELED, DECLINED, PENDING, UNKNOWN,
+    CardProcessorError, CardResult)
 from ffl_integrations.payments.setup import MODE_OF_PAYMENT_NAME
 
 LEGACY_PROCESSOR = registry.LEGACY_PROCESSOR
@@ -80,6 +82,10 @@ def _check_refund_perm():
     _check_manager(_("Refunds require manager permission (Sales Manager)."))
 
 
+def _money(value) -> str:
+    return frappe.format_value(flt(value), {"fieldtype": "Currency"})
+
+
 def _integration_ready(require_device: bool = False, processor: str | None = None) -> bool:
     """The documented go-live gate: with no card processor switched on, no
     credentials, or (for device charges) no card device, the integration is INERT —
@@ -107,8 +113,8 @@ def _processor(code: str | None = None):
         return p
     p = registry.get_processor(code or LEGACY_PROCESSOR)
     if p is None:
-        frappe.throw(_("This charge was taken by the card processor \"{0}\", which is not installed "
-            "on this site. Handle it in that processor's back office.").format(code))
+        frappe.throw(_("Card processor {0} took this charge and is not installed here. Use that processor's "
+            "own portal.").format(code))
     return p
 
 
@@ -357,6 +363,14 @@ def _commit_money_point() -> None:
     _safe_commit()
 
 
+def _lock_document(doctype: str, name: str) -> None:
+    """Serialize the charges of one document on its row lock. The commit makes the lock the
+    transaction's first read: a request that waited here then sees the charge the other one
+    started (REPEATABLE READ keeps an older snapshot, and would start a second)."""
+    _safe_commit()
+    frappe.db.get_value(doctype, name, "name", for_update=True)
+
+
 # The two REFUND LOCK sentinels _lock_and_throw stamps into
 # card_refund_reference. Everything else in that field is a real gateway
 # refund reference (or the legacy "UNKNOWN"/"MULTI" success markers) — a
@@ -407,6 +421,7 @@ _SERVER_OWNED_SCALARS = (
     "card_instruction_id",
     "card_refund_reference",
     "card_refunded_amount",
+    "card_oob_refund_reference",
     "card_attempt",
     "card_status",
     "card_charged_amount",
@@ -473,7 +488,7 @@ def _persist_money_fact(write_fn, *, action: str, invoice: str, facts: dict,
     transaction server-side, killing the savepoint — the rollback-to-savepoint
     then fails and we skip straight to layer 3. Acceptable: single-row stamp
     UPDATEs make 1213 exotic here, and layer 3 still records the facts."""
-    label = fact_label or _("Gateway operation succeeded")
+    label = fact_label or _("The void or refund went through")
     where = processor_label or registry.label_for(None)
     log = _money_logger()
     slim = {k: (str(v)[:200] if k == "response" else v) for k, v in facts.items()}
@@ -518,10 +533,9 @@ def _persist_money_fact(write_fn, *, action: str, invoice: str, facts: dict,
         # rollback while the non-transactional Redis throttle key survives
         # and suppresses the next hour's attempts.
         notify_admins(
-            f"Card {action}: money fact NOT recorded ({invoice})",
-            _("{0} (ref {1}), but the DB did not take the write either time. Operator "
-                "retries have been stopped; reconcile against the {3} back office by "
-                "hand and stamp the record. facts: {2}").format(
+            f"Card payment not recorded in the POS: {invoice}",
+            _("{0} (reference {1}), but the POS could not save it. Do not repeat it. Check the {3} portal "
+                "and correct the record by hand. Details: {2}").format(
                 label, refs, _json.dumps(facts, default=str)[:1500], where),
             dedup_key=f"card-money-fact:{invoice}")
         _safe_commit()   # makes the Error Log AND the alert email durable
@@ -530,11 +544,8 @@ def _persist_money_fact(write_fn, *, action: str, invoice: str, facts: dict,
         # realistic thrower here is the commit itself.
         log.error(f"{action} {invoice}: durable-trace commit failed", exc_info=True)
     frappe.throw(_(
-        "{0} ({1}, reference {2}), but the system failed twice to record it in the books. Do "
-        "not retry the refund/void — that would move money again; note this invoice number "
-        "{3}, hand it to the back office, and reconcile against the {4} back office by hand."
-            ).format(
-        label, action, refs or "?", invoice, where))
+        "{0} (reference {1}), but the POS could not save it. Do not retry: the money would move twice. Ask "
+        "a manager to check {2} in the {3} portal.").format(label, refs or "?", invoice, where))
 
 
 def _resolve_completed(p, res, invoice_name: str, expected_amount) -> dict:
@@ -599,11 +610,11 @@ def _check_keyed(p, save) -> None:
     needs a processor that has its payment page configured."""
     _check_manager(_("Keying in a card number requires manager permission (Sales Manager)."))
     if not p.supports_keyed_entry():
-        frappe.throw(_("Keyed card entry is not set up — add the Payment Page Secret in {0} "
-            "Settings.").format(p.label))
+        frappe.throw(_("Keyed card entry is not set up. Add the Payment Page Secret in {0} Settings.").format(
+            p.label))
     if save:
-        frappe.throw(_("A keyed card cannot be saved for later charges — charge it without "
-            "Save this card."))
+        frappe.throw(_("A keyed card cannot be saved for later charges. Clear Save this card and charge "
+            "again."))
 
 
 def _keyed_billing(doctype: str, name: str) -> dict:
@@ -638,8 +649,8 @@ def _keyed_url(p, handle: str, doctype: str, name: str, pay_link: dict | None = 
     if not url:
         return {}
     if not pay_link:
-        _check_manager(_("A manager is keying in a card for this order — a manager has to finish "
-            "or cancel it before another card is charged."))
+        _check_manager(_("A manager is keying in a card for this order. A manager must finish or cancel it "
+            "before another card is charged."))
     return {"keyed_url": url}
 
 
@@ -666,9 +677,9 @@ def _reopen_late_keyed(rows, gateway, doctype: str) -> bool:
         elif res.status != PENDING:
             # Payroc holds a sale for it that cannot be settled from here: charging the order
             # again could take the money twice, and reopening would only bring the page back.
-            frappe.throw(_("{0} holds a keyed card sale for this order that cannot be recorded "
-                "automatically ({1}). Check it in the {0} portal before charging this order again."
-                ).format(p.label, res.message or r.instruction_id), title=_("Check the card first"))
+            frappe.throw(_("{0} has a keyed card sale for this order that the POS could not record ({1}). "
+                "Check it in the {0} portal before you charge this order again.").format(
+                p.label, res.message or r.instruction_id), title=_("Check the card first"))
     return reopened
 
 
@@ -739,7 +750,7 @@ def charge_pos_invoice(invoice_name: str, terminal: str | None = None,
     if not invoice_name:
         frappe.throw(_("invoice_name is required."))
     if not frappe.db.exists("POS Invoice", invoice_name):
-        frappe.throw(_("POS Invoice {0} not found.").format(invoice_name))
+        frappe.throw(_("Order {0} not found.").format(invoice_name))
     # Which device: checked before any gateway call (the browser names it, never its serial).
     chosen = card_readers.resolve(_processor(None), reader, keyed=bool(keyed))
     # Card on file: every gate (switch, processor, customer, signed authorization) is checked
@@ -752,7 +763,7 @@ def charge_pos_invoice(invoice_name: str, terminal: str | None = None,
     # everything below is read-check-insert and is only safe under the parent
     # row lock (r1 F6). Released with the request's transaction — or EARLIER,
     # by any mid-request money commit: the settle branch below re-takes it.
-    frappe.db.get_value("POS Invoice", invoice_name, "name", for_update=True)
+    _lock_document("POS Invoice", invoice_name)
     inv = frappe.get_doc("POS Invoice", invoice_name)
     rows = _charge_rows(invoice_name)
     gateway = _gateways()
@@ -761,8 +772,7 @@ def charge_pos_invoice(invoice_name: str, terminal: str | None = None,
     if not rows:
         # ---- legacy single-stamp era (invoice pre-dates the child table) ----
         if inv.get("card_unique_reference"):
-            frappe.throw(_("POS Invoice {0} is already charged ({1})."
-                ).format(invoice_name, inv.card_unique_reference))
+            frappe.throw(_("Order {0} is already charged ({1}).").format(invoice_name, inv.card_unique_reference))
         prev = inv.get("card_instruction_id")
         if prev:
             # Idempotency: resume/reconcile the legacy in-flight instruction
@@ -776,9 +786,8 @@ def charge_pos_invoice(invoice_name: str, terminal: str | None = None,
                 res = _resolve_completed(legacy, polled, invoice_name,
                     flt(amount) if amount is not None else _card_target(inv))
                 if res.get("ok") or res.get("partial"):
-                    frappe.throw(_("POS Invoice {0}: the previous instruction has already been "
-                        "charged (reconciled {1}); to refund, void it from the back office."
-                            ).format(invoice_name, res.get("unique_reference") or "?"))
+                    frappe.throw(_("Order {0} is already charged (reference {1}). To give the money back, "
+                        "void the charge.").format(invoice_name, res.get("unique_reference") or "?"))
                 # Finished-but-declined → fresh attempt (falls through to rows).
             # Cancelled / failed → fresh attempt (falls through to rows).
 
@@ -803,7 +812,7 @@ def charge_pos_invoice(invoice_name: str, terminal: str | None = None,
         # an instruction in the unlocked window, and "never a SECOND live
         # instruction" must hold against the fresh rows, not the stale check
         # above.
-        frappe.db.get_value("POS Invoice", invoice_name, "name", for_update=True)
+        _lock_document("POS Invoice", invoice_name)
         inv = frappe.get_doc("POS Invoice", invoice_name)
         rows = _charge_rows(invoice_name)
         foreign = [r for r in rows if r.status == "IN_PROGRESS"]
@@ -818,16 +827,14 @@ def charge_pos_invoice(invoice_name: str, terminal: str | None = None,
     target = _card_target(inv)
     remaining = flt(target - _live_total(rows), 2)
     if remaining <= 0:
-        frappe.throw(_("POS Invoice {0}: the card amount has already been charged in full ({1} "
-            "in total); to refund, void it from the back office."
-                ).format(invoice_name, flt(_live_total(rows), 2)))
+        frappe.throw(_("The cards on order {0} are already charged in full ({1}). To give money back, void "
+            "a charge.").format(invoice_name, _money(_live_total(rows))))
     amt = flt(amount) if amount is not None else remaining
     if amt <= 0:
-        frappe.throw(_("Amount must be > 0 (got {0}).").format(amt))
+        frappe.throw(_("Enter an amount above zero."))
     if flt(amt, 2) > remaining:
-        frappe.throw(_("This amount {0} exceeds the card balance still to be collected ({1}) — "
-            "the parts of a multi-card split cannot add up to more than the card total due."
-            ).format(flt(amt, 2), remaining))
+        frappe.throw(_("{0} is more than the {1} still due on cards. Enter a smaller amount.").format(
+            _money(amt), _money(remaining)))
 
     # The counter advances only once the instruction is RECORDED (below), which
     # is deliberate: a start whose outcome is unknown (timeout / unreadable 2xx,
@@ -913,9 +920,8 @@ def poll_pos_charge(invoice_name: str, instruction_id: str, expected_amount=None
             # A row-era invoice must NEVER fall into the legacy resolver — it
             # writes the mirror fields directly and would desync the
             # aggregates from the rows (r1 F5).
-            frappe.throw(_("POS Invoice {0} has no card record for instruction {1} — refresh "
-                "the page and try again."
-                ).format(invoice_name, instruction_id))
+            frappe.throw(_("Card charge {1} is not on order {0}. Reload the page and try again.").format(
+                invoice_name, instruction_id))
         return _settle_instruction_row(p, res, invoice_name, row)
 
     # ---- legacy single-stamp era ----
@@ -956,9 +962,8 @@ def cancel_pos_charge(invoice_name: str, instruction_id: str) -> dict:
     if rows and row is None:
         # Same fork rule as poll: a row-era invoice never touches the legacy
         # resolver (r1 F5).
-        frappe.throw(_("POS Invoice {0} has no card record for instruction {1} — refresh the "
-            "page and try again."
-            ).format(invoice_name, instruction_id))
+        frappe.throw(_("Card charge {1} is not on order {0}. Reload the page and try again.").format(
+            invoice_name, instruction_id))
     if polled.status in (APPROVED, DECLINED):
         # The cancel RACED an approval — reconcile the capture instead of
         # stranding it / letting a retry double-charge.
@@ -999,7 +1004,8 @@ def cancel_pos_charge(invoice_name: str, instruction_id: str) -> dict:
 TERMINAL_PAYMENT = "Card Terminal Payment"
 _TP_FIELDS = ["name", "sales_invoice", "gunbroker_order", "amount", "status", "instruction_id",
     "unique_reference", "approval_code", "card_summary", "payment_entry", "processor",
-    "save_card", "save_reference", "save_usage", "saved_card", "card_reader", "payment_request"]
+    "save_card", "save_reference", "save_usage", "saved_card", "card_reader", "payment_request",
+    "refunded_amount"]
 
 
 def _terminal_payments(sales_invoice: str) -> list:
@@ -1012,8 +1018,8 @@ def _terminal_payment_row(sales_invoice: str, instruction_id: str):
         {"sales_invoice": sales_invoice, "instruction_id": instruction_id},
         _TP_FIELDS, as_dict=True)
     if not row:
-        frappe.throw(_("{0} has no terminal payment for instruction {1} — refresh and retry."
-            ).format(sales_invoice, instruction_id))
+        frappe.throw(_("Card charge {1} is not on invoice {0}. Reload the page and try again.").format(
+            sales_invoice, instruction_id))
     return row
 
 
@@ -1071,6 +1077,9 @@ def _settle_terminal_payment(p, res, row) -> dict:
         return {"ok": True, "status": "COMPLETED", "unique_reference": ref,
                 "approval_code": approval, "amount": authorized, "payment_entry": None,
                 "outstanding": 0, "paid": True}
+    twin = _booked_twin(row, ref)
+    if twin:
+        return twin
     # Card on file: after the capture is durable and before the booking, so a booking failure
     # (which throws) cannot lose the card; saving itself never raises.
     saved = _saved_cards().record_from_charge(p, res, row_doctype=TERMINAL_PAYMENT, row=row,
@@ -1084,6 +1093,26 @@ def _settle_terminal_payment(p, res, row) -> dict:
     return {"ok": True, "status": "COMPLETED", "unique_reference": ref,
             "approval_code": approval, "amount": authorized, "payment_entry": pe,
             "outstanding": outstanding, "paid": outstanding <= 0.01, **saved}
+
+
+def _booked_twin(row, reference: str) -> dict | None:
+    """Two charge records can share one gateway sale (two screens started the same keyed charge): it is
+    booked once. When another record on the invoice already booked *reference*, this one is closed and
+    the other's answer returned. Called right after a commit, so the invoice lock comes first and the
+    read under it is current."""
+    if not reference:
+        return None
+    frappe.db.get_value("Sales Invoice", row.sales_invoice, "name", for_update=True)
+    twin = next((r for r in _terminal_payments(row.sales_invoice) if r.name != row.name
+        and r.unique_reference == reference and r.payment_entry
+        and (r.processor or LEGACY_PROCESSOR) == (row.processor or LEGACY_PROCESSOR)), None)
+    if not twin:
+        return None
+    # Without its handle the record is never looked up at the gateway again (_reopen_late_keyed).
+    frappe.db.set_value(TERMINAL_PAYMENT, row.name, {"status": "CANCELED", "unique_reference": None,
+        "instruction_id": None, "response": _resp_json({"same_sale_as": twin.name,
+            "instruction_id": row.instruction_id, "unique_reference": reference})}, update_modified=False)
+    return {**_terminal_payment_result(twin), "already": True}
 
 
 def _book_terminal_payment(row_name: str, sales_invoice: str, amount: float,
@@ -1100,22 +1129,224 @@ def _book_terminal_payment(row_name: str, sales_invoice: str, amount: float,
     def write():
         outstanding = flt(frappe.db.get_value("Sales Invoice", sales_invoice,
             "outstanding_amount"))
-        # authorized ≤ requested ≤ outstanding at request time; a racing Record
-        # Payment could have shrunk the balance since — book what the invoice
-        # still owes and leave the excess visible in the alert facts.
         # record_payment demands a reference for a card on the live terminal; a
         # captured charge must still book if the gateway sent neither a
         # uniqueReference nor an approval code (the caller passes whichever it has).
-        out = record_payment(sales_invoice, MODE_OF_PAYMENT_NAME,
-            amount=min(flt(amount), outstanding), transaction_number=reference or row_name)
+        number = reference or row_name
+        # authorized ≤ requested ≤ outstanding at request time; another payment can have
+        # shrunk the balance since. The whole capture is booked either way.
+        booked["over"] = flt(flt(amount) - outstanding, 2)
+        if booked["over"] > 0.01:
+            booked["pe"] = _book_overpaid_charge(sales_invoice, flt(amount), outstanding, number)
+        else:
+            frappe.flags.ffl_booking_card_charge = True
+            try:
+                booked["pe"] = record_payment(sales_invoice, MODE_OF_PAYMENT_NAME,
+                    amount=min(flt(amount), outstanding), transaction_number=number)["payment_entry"]
+            finally:
+                frappe.flags.ffl_booking_card_charge = False
         frappe.db.set_value(TERMINAL_PAYMENT, row_name, "payment_entry",
-            out["payment_entry"], update_modified=False)
-        booked["pe"] = out["payment_entry"]
+            booked["pe"], update_modified=False)
 
     _persist_money_fact(write, action="terminal-payment", invoice=sales_invoice,
         facts={"unique_reference": reference, "amount": amount, "record": row_name},
         fact_label=_("The card was charged on the terminal"), processor_label=processor_label)
-    return booked.get("pe")
+    if booked["over"] > 0.01:
+        _report_overpaid_charge(sales_invoice, flt(amount), booked["over"], reference or row_name)
+    return booked["pe"]
+
+
+def _book_overpaid_charge(sales_invoice: str, amount: float, outstanding: float, reference: str) -> str:
+    """One Payment Entry for a capture larger than the invoice's balance: the balance is applied, the
+    rest stays on the entry as the customer's credit (a liability: no revenue, no sales tax)."""
+    from erpnext.accounts.doctype.payment_entry.payment_entry import get_payment_entry
+    from ffl_core.api.manual_order import _mode_of_payment_account
+
+    si = frappe.db.get_value("Sales Invoice", sales_invoice, ["company", "customer", "debit_to"], as_dict=True)
+    account = _mode_of_payment_account(MODE_OF_PAYMENT_NAME, si.company)
+    if not account:
+        frappe.throw(_("No account is set for {0} in {1}. Add one under Mode of Payment.").format(
+            MODE_OF_PAYMENT_NAME, si.company))
+    if outstanding > 0.01:
+        pe = get_payment_entry("Sales Invoice", sales_invoice, party_amount=outstanding, bank_account=account)
+        pe.paid_amount = pe.received_amount = amount
+    else:
+        pe = frappe.get_doc({"doctype": "Payment Entry", "payment_type": "Receive", "company": si.company,
+            "party_type": "Customer", "party": si.customer, "paid_from": si.debit_to, "paid_to": account,
+            "paid_amount": amount, "received_amount": amount,
+            "source_exchange_rate": 1, "target_exchange_rate": 1})
+    pe.update({"mode_of_payment": MODE_OF_PAYMENT_NAME, "reference_no": reference,
+        "posting_date": frappe.utils.nowdate(), "reference_date": frappe.utils.nowdate()})
+    pe.set_amounts()
+    pe.flags.ignore_permissions = True
+    pe.insert()
+    pe.submit()
+    return pe.name
+
+
+def _report_overpaid_charge(sales_invoice: str, amount: float, over: float, reference: str) -> None:
+    """Tell the counter, the invoice and the back office: someone has to give the difference back."""
+    text = _("Card charge {0} took {1}, which is {2} more than {3} owed. The {2} is credit on the customer's "
+        "account. To give it back, open the invoice and click Card refund, then Refund.").format(
+        reference, _money(amount), _money(over), sales_invoice)
+    frappe.get_doc("Sales Invoice", sales_invoice).add_comment("Comment", text)
+    notify_admins(_("Card charged more than {0} owed").format(sales_invoice), text,
+        dedup_key=f"card-overpaid:{reference}")
+    _safe_commit()
+    frappe.msgprint(text, title=_("Charged more than was owed"), indicator="orange")
+
+
+def _can_answer(row) -> bool:
+    """Whether the charge's processor is on. When it is off, or its settings cannot be read, nothing can
+    finish the charge, so it holds nothing up."""
+    try:
+        return _integration_ready(processor=row.processor or LEGACY_PROCESSOR)
+    except Exception:
+        return False
+
+
+def _poll_open(p, row, doctype: str = TERMINAL_PAYMENT) -> CardResult:
+    """The processor's answer for a charge that has none yet. A keyed page nobody submitted in over an hour
+    is given up, as the sweep does with a payment link's."""
+    res = p.poll(row.instruction_id)
+    if res.status == PENDING and p.is_keyed_handle(row.instruction_id) and not _page_open(row, doctype):
+        return p.cancel(row.instruction_id)
+    return res
+
+
+def _refuse_unread(name: str) -> None:
+    safe_log_error(f"Card charge on {name} could not be read", frappe.get_traceback())
+    frappe.throw(_("The card charge on {0} could not be checked. Nothing was changed. Try again in a "
+        "minute.").format(name), title=_("Card charge in progress"))
+
+
+def _refuse_while_charging(sales_invoice: str) -> None:
+    """A card charge still waiting for its answer may take the very money this change is about."""
+    row = frappe.db.get_value(TERMINAL_PAYMENT, {"sales_invoice": sales_invoice, "status": "IN_PROGRESS"},
+        ["name", "payment_request", "saved_card", "processor"], as_dict=True)
+    if not row or not _can_answer(row):
+        return
+    if row.payment_request and _page_open(row):
+        frappe.throw(_("The customer has the payment link of {0} open. Try again in about "
+            "an hour.").format(row.payment_request), title=_("Card charge in progress"))
+    if row.saved_card:
+        frappe.throw(_("A saved card charge on {0} is not confirmed yet. Click Charge saved card to look it "
+            "up, then try again.").format(sales_invoice), title=_("Card charge in progress"))
+    frappe.throw(_("A card charge on {0} is still running. Charge the card again to finish or cancel it, "
+        "then try again.").format(sales_invoice), title=_("Card charge in progress"))
+
+
+def settle_before_change(sales_invoice: str) -> None:
+    """Cancel Order's and an edit's check, before they write anything: the lock commits. The invoice is locked
+    before its charges, as every charge path does."""
+    _lock_document("Sales Invoice", sales_invoice)
+    _settle_charges(sales_invoice)
+
+
+def settle_before_payment(sales_invoice: str) -> None:
+    """record_payment's check, before it writes anything. Skipped while a charge itself is booked."""
+    if not frappe.flags.ffl_booking_card_charge:
+        _lock_document("Sales Invoice", sales_invoice)
+        _settle_charges(sales_invoice, paying=True)
+
+
+def _settle_charges(sales_invoice: str, paying: bool = False) -> None:
+    """Before an order is cancelled or edited: read every card charge on it that has no answer yet, and the
+    keyed ones cancelled lately (the page may have been submitted after all). One still open, or that cannot
+    be read, refuses the change. An approval is recorded and refuses it too, since the money on the order just
+    changed. Before another payment (*paying*) only the open ones are read: a charge whose booking failed may be
+    the very one the back office is recording."""
+    from ffl_integrations.payments.pay_link import LATE_DAYS
+
+    # Locking read: a charge another screen committed after this request began must be seen.
+    names = frappe.db.sql("""select name from `tabCard Terminal Payment` where sales_invoice = %s
+        and (status = 'IN_PROGRESS' or (status = 'CANCELED' and creation > %s)) for update""",
+        (sales_invoice, frappe.utils.add_days(frappe.utils.now_datetime(), -LATE_DAYS)), pluck=True)
+    rows = [frappe.db.get_value(TERMINAL_PAYMENT, name, _TP_FIELDS, as_dict=True, for_update=True) for name in names]
+    rows = [r for r in rows if not r.saved_card and _can_answer(r) and not (paying and r.status == "CANCELED")]
+    gateway, recorded = _gateways(), False
+    try:
+        _reopen_late_keyed(rows, gateway, TERMINAL_PAYMENT)
+        answers = [(r, _poll_open(gateway(r.processor), r)) for r in rows if r.status == "IN_PROGRESS"]
+    except frappe.ValidationError:
+        raise
+    except Exception:
+        _refuse_unread(sales_invoice)
+    for row, res in answers:
+        if not _still_on_device(res):
+            recorded = _settle_terminal_payment(gateway(row.processor), res, row).get("ok") or recorded
+    owed = not paying and flt(frappe.db.get_value("Sales Invoice", sales_invoice, "outstanding_amount")) > 0.01
+    if recorded or (owed and _record_unbooked_charge(sales_invoice)):
+        _safe_commit()    # a charge only linked to its entry or closed as a twin would roll back with the refusal
+        frappe.throw(_("A card payment on {0} was just recorded. Reload the page and try again.").format(
+            sales_invoice), title=_("Card payment recorded"))
+    _refuse_while_charging(sales_invoice)
+
+
+def settle_before_cancel(doc, method=None) -> None:
+    """Sales Invoice before_cancel: the same check for a cancel that did not come through Cancel Order or an edit.
+    Frappe has locked the invoice by now."""
+    _settle_charges(doc.name)
+
+
+def _record_unbooked_charge(sales_invoice: str) -> dict | None:
+    """A captured charge on the invoice whose Payment Entry never booked: book it now. Called under
+    the invoice lock before any new charge, so the card is never charged again for it. Returns the
+    settled answer (already=True), or None when every capture is booked; throws when it still
+    cannot be booked."""
+    name = frappe.db.get_value(TERMINAL_PAYMENT, {"sales_invoice": sales_invoice, "status": "CHARGED",
+        "payment_entry": ["is", "not set"]}, "name", order_by="creation asc")
+    if not name:
+        return None
+    # Locking read: a second screen that waited on the invoice must see what the first one booked.
+    row = frappe.db.get_value(TERMINAL_PAYMENT, name, _TP_FIELDS, as_dict=True, for_update=True)
+    twin = None if row.payment_entry else _booked_twin(row, row.unique_reference)
+    if twin:
+        return twin
+    if not row.payment_entry:
+        _book_or_adopt(row)
+        row = frappe.db.get_value(TERMINAL_PAYMENT, name, _TP_FIELDS, as_dict=True)
+    return {**_terminal_payment_result(row), "already": True}
+
+
+def entry_by_hand(row, customer: str) -> str | None:
+    """The entry the back office recorded for a capture whose booking failed (the failure alert asks for it):
+    that entry is this money. Record Payment asks for the approval code. Those repeat, so under one it has to
+    be a card payment on this very invoice that no other charge booked."""
+    found = row.unique_reference and frappe.db.get_value("Payment Entry", {"docstatus": 1,
+        "payment_type": "Receive", "party_type": "Customer", "party": customer,
+        "reference_no": row.unique_reference}, "name")
+    if found or not row.approval_code:
+        return found
+    return next(iter(frappe.db.sql("""select pe.name from `tabPayment Entry` pe
+        join `tabPayment Entry Reference` ref on ref.parent = pe.name and ref.reference_doctype = 'Sales Invoice'
+            and ref.reference_name = %s
+        where pe.docstatus = 1 and pe.payment_type = 'Receive' and pe.mode_of_payment = %s and pe.reference_no = %s
+            and not exists (select 1 from `tabCard Terminal Payment` t where t.payment_entry = pe.name)""",
+        (row.sales_invoice, MODE_OF_PAYMENT_NAME, row.approval_code), pluck=True)), None)
+
+
+def _book_or_adopt(row) -> None:
+    si = frappe.db.get_value("Sales Invoice", row.sales_invoice, ["customer", "outstanding_amount"],
+        as_dict=True)
+    by_hand = entry_by_hand(row, si.customer)
+    if by_hand:
+        if not frappe.db.exists("Payment Entry Reference", {"parent": by_hand,
+                "reference_doctype": "Sales Invoice", "reference_name": row.sales_invoice}):
+            frappe.throw(_("Card charge {0} is recorded as {1}, but that payment is not applied to {2}. "
+                "Apply it to the invoice before you take another payment.").format(
+                row.unique_reference, by_hand, row.sales_invoice), title=_("Card already charged"))
+        frappe.db.set_value(TERMINAL_PAYMENT, row.name, "payment_entry", by_hand, update_modified=False)
+        return
+    reference = row.unique_reference or row.approval_code
+    if flt(si.outstanding_amount) <= 0.01:
+        frappe.throw(_("Card charge {0} for {1} went through, but {2} was paid another way and the charge "
+            "is not recorded. Ask the back office to check it.").format(reference or row.name,
+            _money(row.amount), row.sales_invoice),
+            title=_("Card already charged"))
+    # Card refund may have given a part back already: only the rest is still the store's.
+    _book_terminal_payment(row.name, row.sales_invoice, flt(row.amount) - flt(row.refunded_amount), reference,
+        processor_label=registry.label_for(row.processor or LEGACY_PROCESSOR))
 
 
 def _invoice_card_usage(sales_invoice: str) -> str | None:
@@ -1132,11 +1363,9 @@ def _charge_amount(sales_invoice: str, outstanding_amount, amount) -> float:
         frappe.throw(_("{0} is already paid.").format(sales_invoice))
     amt = flt(amount) if amount not in (None, "") else outstanding
     if amt <= 0:
-        frappe.throw(_("Amount must be > 0 (got {0}).").format(amt))
+        frappe.throw(_("Enter an amount above zero."))
     if flt(amt, 2) > outstanding + 0.01:
-        frappe.throw(_("Payment {0} exceeds the outstanding balance {1}.").format(
-            frappe.format_value(amt, {"fieldtype": "Currency"}),
-            frappe.format_value(outstanding, {"fieldtype": "Currency"})))
+        frappe.throw(_("Payment {0} exceeds the outstanding balance {1}.").format(_money(amt), _money(outstanding)))
     return amt
 
 
@@ -1184,19 +1413,18 @@ def charge_sales_invoice(sales_invoice: str, amount=None, terminal: str | None =
         return {"skip": True}
     sales_invoice = (sales_invoice or "").strip()
     if not sales_invoice or not frappe.db.exists("Sales Invoice", sales_invoice):
-        frappe.throw(_("Sales Invoice {0} not found.").format(sales_invoice))
+        frappe.throw(_("Invoice {0} not found.").format(sales_invoice))
     chosen = card_readers.resolve(_processor(None), reader, keyed=bool(keyed))
     return start_sales_invoice_charge(sales_invoice, amount=amount, terminal=terminal,
         save_card=save_card, keyed=keyed, chosen=chosen)
 
 
-def _link_page_open(row) -> bool:
-    """A payment link's charge started within the time the sweep leaves it open
-    (pay_link.OPEN_MINUTES, plus one sweep): the customer may be on the page. Older, it is a
-    charge the sweep could not close, and the counter treats it like any keyed charge."""
+def _page_open(row, doctype: str = TERMINAL_PAYMENT) -> bool:
+    """A payment page's charge started within the time the sweep leaves a payment link's open
+    (pay_link.OPEN_MINUTES, plus one sweep): someone may be on the page."""
     from ffl_integrations.payments.pay_link import OPEN_MINUTES
 
-    created = frappe.db.get_value(TERMINAL_PAYMENT, row.name, "creation")
+    created = frappe.db.get_value(doctype, row.name, "creation")
     return bool(created) and frappe.utils.time_diff_in_seconds(frappe.utils.now_datetime(),
         created) < (OPEN_MINUTES + 15) * 60
 
@@ -1209,7 +1437,7 @@ def start_sales_invoice_charge(sales_invoice: str, *, amount=None, terminal: str
     asked, and only a charge started by that same link is resumed."""
     # Two screens / a double-click must serialize on this invoice — read-check-
     # insert below is only safe under the row lock (same rule as the POS charge).
-    frappe.db.get_value("Sales Invoice", sales_invoice, "name", for_update=True)
+    _lock_document("Sales Invoice", sales_invoice)
     si = frappe.db.get_value("Sales Invoice", sales_invoice,
         ["docstatus", "outstanding_amount", "customer_name"], as_dict=True)
     if si.docstatus != 1:
@@ -1235,12 +1463,12 @@ def start_sales_invoice_charge(sales_invoice: str, *, amount=None, terminal: str
         if row.saved_card:
             # A saved-card charge still waiting for its answer (its instruction_id is an order
             # id, not a device instruction): only Charge saved card may settle it.
-            frappe.throw(_("A saved-card charge on {0} has not been confirmed yet — use Charge "
-                "saved card to look it up before taking another card.").format(sales_invoice))
+            frappe.throw(_("A saved card charge on {0} is not confirmed yet. Click Charge saved card to "
+                "look it up, then try again.").format(sales_invoice))
         owner = gateway(row.processor)
         polled = owner.poll(row.instruction_id)
         if _still_on_device(polled):
-            if row.payment_request and not pay_link and _link_page_open(row):
+            if row.payment_request and not pay_link and _page_open(row):
                 frappe.throw(_("The customer has the payment link of {0} open. Try again in about "
                     "an hour.").format(row.payment_request))
             return {"ok": True, "instruction_id": row.instruction_id, "reader": row.card_reader,
@@ -1266,6 +1494,9 @@ def start_sales_invoice_charge(sales_invoice: str, *, amount=None, terminal: str
                     "status": "IN_PROGRESS", "amount": flt(foreign[0].amount),
                     **_keyed_url(gateway(foreign[0].processor), foreign[0].instruction_id, "Sales Invoice", sales_invoice, pay_link)}
 
+    booked = _record_unbooked_charge(sales_invoice)
+    if booked:
+        return booked
     amt = _charge_amount(sales_invoice, si.outstanding_amount, amount)
 
     # Same per-attempt numbering as the POS path — a counter order can take a
@@ -1389,8 +1620,8 @@ def _gb_charge_row(gunbroker_order: str, instruction_id: str):
         {"gunbroker_order": gunbroker_order, "instruction_id": instruction_id},
         _TP_FIELDS, as_dict=True)
     if not row:
-        frappe.throw(_("{0} has no card payment for instruction {1} — refresh and retry."
-            ).format(gunbroker_order, instruction_id))
+        frappe.throw(_("Card charge {1} is not on {0}. Reload the page and try again.").format(
+            gunbroker_order, instruction_id))
     return row
 
 
@@ -1411,7 +1642,7 @@ def _record_gb_card_payment(row_name: str, gunbroker_order: str, amount: float,
 
 
 def _lock_gb_order(gunbroker_order: str):
-    frappe.db.get_value(GB_ORDER, gunbroker_order, "name", for_update=True)
+    _lock_document(GB_ORDER, gunbroker_order)
     return frappe.db.get_value(GB_ORDER, gunbroker_order,
         ["order_status", "order_total", "payment_mode_used", "customer_name", "gb_order_id"],
         as_dict=True)
@@ -1443,7 +1674,7 @@ def charge_gb_order(gunbroker_order: str, amount=None) -> dict:
         return {"skip": True}
     gunbroker_order = (gunbroker_order or "").strip()
     if not gunbroker_order or not frappe.db.exists(GB_ORDER, gunbroker_order):
-        frappe.throw(_("GunBroker Order {0} not found.").format(gunbroker_order))
+        frappe.throw(_("GunBroker order {0} not found.").format(gunbroker_order))
     _check_keyed(_processor(None), None)
     order = _lock_gb_order(gunbroker_order)
     gateway = _gateways()
@@ -1479,16 +1710,14 @@ def charge_gb_order(gunbroker_order: str, amount=None) -> dict:
         frappe.throw(_("GunBroker order {0} is already recorded as paid ({1}).").format(
             order.gb_order_id, order.payment_mode_used))
     if (order.order_status or "") != "Pending Fulfillment":
-        frappe.throw(_("GunBroker order {0} is {1} — there is nothing to charge.").format(
+        frappe.throw(_("GunBroker order {0} is {1}, so there is nothing to charge.").format(
             order.gb_order_id, order.order_status or "—"))
     total = flt(order.order_total, 2)
     amt = flt(amount) if amount not in (None, "") else total
     if amt <= 0:
-        frappe.throw(_("Amount must be > 0 (got {0}).").format(amt))
+        frappe.throw(_("Enter an amount above zero."))
     if flt(amt, 2) > total + 0.01:
-        frappe.throw(_("Payment {0} exceeds the order total {1}.").format(
-            frappe.format_value(amt, {"fieldtype": "Currency"}),
-            frappe.format_value(total, {"fieldtype": "Currency"})))
+        frappe.throw(_("Payment {0} exceeds the order total {1}.").format(_money(amt), _money(total)))
 
     # Checked before the card is taken: once Payroc holds the money a refusal to record it
     # is a money fact with nowhere to land.
@@ -1591,7 +1820,7 @@ def list_terminals() -> dict:
     Permissions:
         Manager role.
     """
-    _check_manager(_("Terminal discovery requires manager role."))
+    _check_manager(_("Only a manager can list the card terminals."))
     if not _integration_ready():
         # Same inert contract as charge/refund: an admin poking this on a store
         # that runs on a standalone terminal should get a plain answer, not a live
@@ -1599,6 +1828,41 @@ def list_terminals() -> dict:
         return {"skip": True}
     p = _gateways()(None)
     return p.list_terminals()
+
+
+def _given_back(p, reference: str) -> bool:
+    """Whether the processor says it no longer holds a capture: it was voided outside the POS, or by a void
+    whose answer was lost."""
+    try:
+        return p.still_held(reference) is False
+    except Exception:
+        return False
+
+
+def _void_at_gateway(p, reference: str, reason: str | None) -> CardResult:
+    """The processor's void of one capture. When it fails or its answer is lost, the capture is read
+    back: money the gateway no longer holds was given back, so that is an approved void. A full
+    reversal cannot move money twice, so clicking again is always safe."""
+    problem, known, res = "", True, None
+    try:
+        p.prepare()
+        res = p.void(reference, reason=reason or "void")
+        if res.status != DECLINED:
+            return res
+    except frappe.ValidationError:
+        raise
+    except Exception as e:
+        problem, known = str(e)[-200:], _outcome_known(e)
+    if _given_back(p, reference):
+        return CardResult(status=APPROVED, unique_reference=reference,
+            raw={"void": "read back as no longer held", "error": problem})
+    if res is not None:
+        return res                           # declined: the caller says so
+    if known:
+        frappe.throw(_("{1} refused the void. If the charge has settled, refund it in the {1} portal and record "
+            "that refund under Manual Card Settlement. {0}").format(problem, p.label))
+    frappe.throw(_("{0} did not confirm the void. Click Void Card Charge again in a minute.").format(p.label),
+        title=_("Void not confirmed"))
 
 
 @frappe.whitelist(methods=["POST"])
@@ -1627,35 +1891,25 @@ def void_pos_invoice(invoice_name: str, reason: str | None = None,
     if rows:
         live = [r for r in rows if r.status == "CHARGED"]
         if not live:
-            frappe.throw(_("POS Invoice {0} has no card payment to void.").format(invoice_name))
+            frappe.throw(_("Order {0} has no card payment to void.").format(invoice_name))
         if unique_reference:
             target = next((r for r in live if r.unique_reference == unique_reference), None)
             if target is None:
-                frappe.throw(_("POS Invoice {0} has no charge {1} that can be voided."
-                    ).format(invoice_name, unique_reference))
+                frappe.throw(_("Order {0} has no charge {1} to void.").format(invoice_name, unique_reference))
         elif len(live) == 1:
             target = live[0]
         else:
-            frappe.throw(_("This invoice was split across several cards ({0} charges on record) "
-                "— say which one to void by its unique_reference: {1}"
-                ).format(len(live), ", ".join(r.unique_reference for r in live)))
+            frappe.throw(_("This order has {0} card charges. Void one of them by its reference: {1}").format(
+                len(live), ", ".join(r.unique_reference for r in live)))
         if flt(target.refunded_amount) > 0:
-            frappe.throw(_("This charge has already been partly refunded ({0}) and cannot be "
-                "voided as a whole; process a return refund instead."
-                ).format(flt(target.refunded_amount)))
+            frappe.throw(_("Part of this charge is already refunded ({0}), so it cannot be voided. Refund "
+                "the rest with a return.").format(_money(target.refunded_amount)))
         p = _processor(target.processor or LEGACY_PROCESSOR)
-        try:
-            p.prepare()
-            res = p.void(target.unique_reference, reason=reason or "void")
-        except CardProcessorError as e:
-            frappe.throw(_("Void failed: the {1} gateway refused it (the transaction may "
-                "already be settled; process a return refund instead). {0}"
-                ).format(str(e)[-200:], p.label))
+        res = _void_at_gateway(p, target.unique_reference, reason)
         resp = res.raw
         # On decline the card is still captured — the row stays armed.
         _throw_if_declined(res, invoice_name,
-            _("Void refused by the gateway ({0}) — the charge is still valid and the references "
-                "have not been cleared."), row_name=target.name)
+            _("The void was refused ({0}). The card is still charged."), row_name=target.name)
         def _write_void_row():
             frappe.db.set_value("Card Charge", target.name, {
                 # amount stays for the audit trail; the aggregates only sum CHARGED.
@@ -1675,23 +1929,13 @@ def void_pos_invoice(invoice_name: str, reason: str | None = None,
     # ---- legacy single-stamp era ----
     ref = frappe.db.get_value("POS Invoice", invoice_name, "card_unique_reference")
     if not ref:
-        frappe.throw(_("POS Invoice {0} has no card payment to void.").format(invoice_name))
+        frappe.throw(_("Order {0} has no card payment to void.").format(invoice_name))
     p = _processor(LEGACY_PROCESSOR)
-    try:
-        p.prepare()
-        res = p.void(ref, reason=reason or "void")
-    except CardProcessorError as e:
-        # A gateway HTTP error (e.g. the txn already settled / not reversible).
-        # The card is still captured → keep the stamps, and surface a clean
-        # message instead of a raw traceback (matters for the manager UI).
-        frappe.throw(_("Void failed: the {1} gateway refused it (the transaction may "
-            "already be settled; process a return refund instead). {0}"
-            ).format(str(e)[-200:], p.label))
+    res = _void_at_gateway(p, ref, reason)
     resp = res.raw
     # On decline the card is still captured — keep the stamps so the re-charge
     # guard stays armed; clearing them would open a double-charge window.
-    _throw_if_declined(res, invoice_name, _("Void refused by the gateway ({0}) — the charge is "
-        "still valid and the references have not been cleared."))
+    _throw_if_declined(res, invoice_name, _("The void was refused ({0}). The card is still charged."))
     # Clear the stamps so a reversed invoice (e.g. a partial-approval recovery)
     # can be charged again from POS instead of dead-locking on "already charged".
     # card_charged_amount must be 0, never None: Currency columns are NOT NULL,
@@ -1792,13 +2036,9 @@ def _original_label(return_doc) -> str:
 
 def _oob_refund_instruction(reference: str, label: str) -> str:
     return _(
-        "This sale was charged on the integrated card terminal ({0}), but the "
-        "{1} integration is switched off, so the refund cannot be sent from "
-        "here. Refund it in the {1} portal first; then a MANAGER opens this "
-        "return in the desk view and uses <b>Confirm Portal Refund</b> to record "
-        "that refund's reference. Do NOT re-enable the integration and retry: "
-        "POS has no record of a portal refund, so it would send a second one."
-    ).format(reference, label)
+        "{1} is switched off, so the POS cannot refund charge {0}. Refund it in the {1} portal, then have a "
+        "manager open this return and click <b>Confirm Portal Refund</b>. Do not switch {1} back on and "
+        "refund again, or the customer is refunded twice.").format(reference, label)
 
 
 def _refuse_unconfirmed_gateway_refund(return_invoice_name: str) -> None:
@@ -1895,7 +2135,6 @@ def _block_orphaned_sibling_refunds(original: str, exclude: str) -> None:
     submitted = [s.name for s in sibs if int(s.docstatus) == 1]
     entitled = _cc_tender_total(submitted)
     if booked - entitled > _MONEY_EPSILON:
-        from frappe.utils import fmt_money
         orphans = [s.name for s in sibs
             if int(s.docstatus) != 1 and flt(s.card_refunded_amount) > 0]
         if not orphans:
@@ -1905,12 +2144,9 @@ def _block_orphaned_sibling_refunds(original: str, exclude: str) -> None:
             own_booked = {s.name: flt(s.card_refunded_amount) for s in sibs}
             orphans = [n for n in submitted
                 if own_booked.get(n, 0) - _cc_tender_total([n]) > _MONEY_EPSILON]
-        frappe.throw(_("Card refunds already booked against original invoice {0} ({1}) exceed "
-            "what its submitted returns entitle ({2}) — money has gone out but the return "
-            "documents were never settled. Deal with these documents before refunding anything "
-            "new: {3} (draft: submit it; cancelled: amend and resubmit; or reconcile in the "
-            "back office)."
-            ).format(original, fmt_money(booked), fmt_money(entitled),
+        frappe.throw(_("{1} is already refunded to the cards of order {0}, but its submitted returns come "
+            "to {2}. Finish these returns first: {3}. Submit a draft, or amend and submit a cancelled one.").format(
+            original, _money(booked), _money(entitled),
                      ", ".join(orphans) or "?"))
 
 
@@ -1929,8 +2165,8 @@ def refund_pos_invoice(return_invoice_name: str, reason: str | None = None) -> d
 
     Returns:
         {ok: True, refund_reference, amount, original}; {"skip": True} when no
-        card processor is switched on and configured, or the original never
-        took gateway money.
+        card processor is switched on and configured, the original never
+        took gateway money, or a manager confirmed the refund in the portal.
 
     Raises:
         ValidationError: When the processor that charged the ORIGINAL on the
@@ -1953,11 +2189,12 @@ def refund_pos_invoice(return_invoice_name: str, reason: str | None = None) -> d
         _refuse_unconfirmed_gateway_refund(return_invoice_name)
         return {"skip": True}
     ret = frappe.get_doc("POS Invoice", return_invoice_name)
+    if (ret.get("card_oob_refund_reference") or "").strip():
+        return {"skip": True}   # a manager confirmed the refund was made in the processor's portal
 
     original = ret.get("return_against")
     if not original:
-        frappe.throw(_("Return invoice {0} has no original invoice in return_against."
-            ).format(return_invoice_name))
+        frappe.throw(_("Return {0} is not linked to its original order.").format(return_invoice_name))
     orig_rows = [r for r in _charge_rows(original) if r.status == "CHARGED"]
     ref = frappe.db.get_value("POS Invoice", original, "card_unique_reference")
     if not orig_rows and not ref:
@@ -1989,33 +2226,26 @@ def refund_pos_invoice(return_invoice_name: str, reason: str | None = None) -> d
         "card_refund_reference", for_update=True)
     if _is_refund_lock(prior_ref):
         if prior_ref == REFUND_LOCK_UNKNOWN:
-            frappe.throw(_("The automatic refund for return invoice {0} is locked ({1}): the "
-                "outcome of the last attempt is unknown, and possibly nothing was refunded. A "
-                "manager should check in the {2} back office, then retry with Unlock Card "
-                "Refund."
-                ).format(return_invoice_name, prior_ref, label))
-        frappe.throw(_("The automatic refund for return invoice {0} is locked ({1}): some "
-            "slices are already booked; handle the remaining amount by hand in the {2} back "
-            "office (this lock cannot be released — it is the only record of the amount "
-            "already refunded on this invoice)."
-            ).format(return_invoice_name, prior_ref, label))
+            frappe.throw(_("The last card refund of return {0} was never confirmed, so it is locked ({1}). "
+                "If the {2} portal shows no refund, a manager can click Unlock Card Refund and try again.").format(
+                return_invoice_name, prior_ref, label))
+        frappe.throw(_("Part of the card refund of return {0} went through, so it is locked ({1}). Refund "
+            "the rest in the {2} portal. This lock cannot be released.").format(
+            return_invoice_name, prior_ref, label))
     if prior_ref:
-        frappe.throw(_("Return invoice {0} has already been refunded ({1}) and cannot be "
-            "refunded twice."
-            ).format(return_invoice_name, prior_ref))
+        frappe.throw(_("Return {0} has already been refunded ({1}).").format(return_invoice_name, prior_ref))
 
     # Block firearm returns — direct to back-office.
     codes = [r.item_code for r in (ret.get("items") or []) if r.get("item_code")]
     if firearm_items_in(codes):
-        frappe.throw(_("Firearm returns go through the back office / a separate process "
-            "(bound-book disposition reversal); the POS does not handle them."))
+        frappe.throw(_("The POS cannot refund the card for a returned firearm. The gun has to go back into "
+            "the bound book first. Ask a manager."))
 
     # Refund amount = |sum of Credit Card payment rows| on the return, capped at
     # the original's captured card amount so we never push back more than was taken.
     cc_amt = _card_total(ret, absolute=True)
     if cc_amt <= 0:
-        frappe.throw(_("Return invoice {0} has no Credit Card refund amount."
-            ).format(return_invoice_name))
+        frappe.throw(_("Return {0} has no Credit Card amount to refund.").format(return_invoice_name))
     # Money may only follow SUBMITTED return documents — one gate
     # for both eras, ahead of the per-era caps.
     _block_orphaned_sibling_refunds(original, exclude=return_invoice_name)
@@ -2027,9 +2257,8 @@ def refund_pos_invoice(return_invoice_name: str, reason: str | None = None) -> d
     if orig_cc <= 0:
         # Fail safe: a capture exists (ref above) but the card rows don't show
         # it — skipping the cap here would allow an unbounded refund.
-        frappe.throw(_("The Credit Card row amount of original invoice {0} cannot be "
-            "determined, so the POS cannot refund the card; use the back office."
-            ).format(original))
+        frappe.throw(_("Order {0} shows no Credit Card amount, so the POS cannot refund the card. Refund it "
+            "in the card processor's portal.").format(original))
     # Cumulative cap: prior referenced refunds (sibling returns against the same
     # original) count against what's left — N partial returns must not sum past
     # the original capture.
@@ -2043,14 +2272,10 @@ def refund_pos_invoice(return_invoice_name: str, reason: str | None = None) -> d
         # over-refund). But then the rejection must say WHICH sibling and
         # that a manager can resolve it, or the operator dead-ends.
         locked = [p.name for p in prior if _is_refund_lock(p.card_refund_reference)]
-        hint = (_("Of these, {0} are in a refund lock (outcome undecided, counted as fully "
-            "refunded); a manager should check in the {1} back office and then deal with "
-            "it: an UNKNOWN-OUTCOME lock can be released with Unlock Card Refund to retry, and "
-            "the rest of a PARTIAL one is handled by hand in the back office."
-            ).format(", ".join(locked), label) if locked else "")
-        frappe.throw(_("Refund amount {0} exceeds what remains refundable on the original card "
-            "charge {1} (originally charged {2}, already refunded {3}). {4}"
-            ).format(cc_amt, remaining, orig_cc, prior_refunded, hint))
+        hint = (_("These returns are locked and count as fully refunded: {0}. A manager looks in the {1} portal, "
+            "then uses Unlock Card Refund on them.").format(", ".join(locked), label) if locked else "")
+        frappe.throw(_("{0} is more than the {1} left to refund on the card. Charged: {2}. Already "
+            "refunded: {3}. {4}").format(_money(cc_amt), _money(remaining), _money(orig_cc), _money(prior_refunded), hint))
 
     # An AMENDED original is an inherited envelope: frappe's amend copy
     # RETAINS the card stamps (real single-card reference or the MULTI
@@ -2061,9 +2286,8 @@ def refund_pos_invoice(return_invoice_name: str, reason: str | None = None) -> d
     # refunded — it is not a gateway reference). Route the whole family to
     # the back office, which reconciles against the predecessor chain.
     if ref == "MULTI" or frappe.db.get_value("POS Invoice", original, "amended_from"):
-        frappe.throw(_("Original invoice {0} is an amended copy; its card references and refund "
-            "allowance belong to the document it replaced. The POS cannot refund it directly — "
-            "handle it in the {1} back office against its predecessor.").format(original, label))
+        frappe.throw(_("Order {0} replaced an earlier order, which holds the card charge. Refund that "
+            "charge in the {1} portal.").format(original, label))
 
     p = _processor(LEGACY_PROCESSOR)
     p.prepare()
@@ -2099,10 +2323,9 @@ def refund_pos_invoice(return_invoice_name: str, reason: str | None = None) -> d
             _money_logger().error(
                 f"refund-legacy disarm FAILED {return_invoice_name} — lock stays; "
                 f"original cause: {cause[:300]}", exc_info=True)
-            frappe.throw(_("Refund not executed (cause: {0}), but clearing the pre-armed lock "
-                "failed — this invoice stays locked. A manager should check in the {1} back "
-                "office (there should be no refund), then retry with Unlock Card Refund."
-                ).format(cause or "?", p.label))
+            frappe.throw(_("The refund was not sent ({0}), but this return is still locked. If the {1} "
+                "portal shows no refund, a manager can click Unlock Card Refund and try again.").format(
+                cause or "?", p.label))
 
     try:
         res = p.refund(ref, amount=cc_amt,
@@ -2111,14 +2334,12 @@ def refund_pos_invoice(return_invoice_name: str, reason: str | None = None) -> d
     except Exception as e:
         if _outcome_known(e):
             _disarm(cause=str(e)[-160:])
-            frappe.throw(_("Refund failed: the gateway rejected the request and no money moved; "
-                "once the fault is fixed you can simply retry. ({0})"
-                ).format(str(e)[-120:]))
+            frappe.throw(_("The refund was rejected and no money moved. Fix the problem, then try again. "
+                "({0})").format(str(e)[-120:]))
         # Outcome unknown — the pre-armed lock stays; manager verifies at the
         # portal and unlocks (UNKNOWN-OUTCOME is the unlockable sentinel).
-        frappe.throw(_("Refund gateway error: outcome unknown (it may have been refunded). To "
-            "prevent a double refund the automatic refund on this invoice is now locked; check "
-            "the actual status in the {1} back office first. ({0})").format(str(e)[-120:], p.label))
+        frappe.throw(_("The refund was not confirmed and may have gone through, so this return is now "
+            "locked. Check the {1} portal first. ({0})").format(str(e)[-120:], p.label))
     resp = res.raw
     declined = (res.message or "declined") if res.status == DECLINED else ""
     if declined:
@@ -2126,7 +2347,7 @@ def refund_pos_invoice(return_invoice_name: str, reason: str | None = None) -> d
         # _throw_if_declined: that helper only records; this
         # path must also CLEAR the pre-armed lock in the same durable write.
         _disarm({"card_response": _resp_json(resp)}, cause=f"declined: {declined}")
-        frappe.throw(_("Refund refused by the gateway ({0}).").format(declined))
+        frappe.throw(_("The card refund was refused ({0}).").format(declined))
     # Money moved — overwrite the pre-armed lock with the real facts.
     # On a DB double failure the overwrite never lands and the committed
     # pre-arm UNKNOWN-OUTCOME keeps guarding.
@@ -2162,9 +2383,8 @@ def _refund_across_rows(ret, original: str, orig_rows: list, cc_amt: float,
         for r in orig_rows]
     total_avail = flt(sum(a for _r, a in remaining_by_row), 2)
     if flt(cc_amt, 2) > total_avail:
-        frappe.throw(_("Refund amount {0} exceeds the combined remaining refundable amount of "
-            "the original invoice's cards, {1}."
-            ).format(flt(cc_amt, 2), total_avail))
+        frappe.throw(_("{0} is more than the {1} left to refund on this order's cards.").format(
+            _money(cc_amt), _money(total_avail)))
     gateway = _gateways()
     for code in sorted({r.processor or LEGACY_PROCESSOR for r in orig_rows}):
         gateway(code)                         # credentials load before any money moves
@@ -2180,9 +2400,9 @@ def _refund_across_rows(ret, original: str, orig_rows: list, cc_amt: float,
     booked = flt(frappe.db.get_value("POS Invoice", ret.name,
         "card_refunded_amount", for_update=True) or 0, 2)
     if booked > 0:
-        frappe.throw(_("A card refund on return invoice {0} is already in progress or was "
-            "interrupted after {1} was refunded. Reload the return, and check the {2} back "
-            "office before doing anything else.").format(ret.name, booked, label))
+        frappe.throw(_("A card refund on return {0} is already in progress, or stopped after {1} was "
+            "refunded. Reload the return and check the {2} portal before you do anything else.").format(
+            ret.name, _money(booked), label))
 
     def _lock_and_throw(resp, message, arm=False):
         # A failed slice AFTER successful ones: the successes are already
@@ -2210,8 +2430,7 @@ def _refund_across_rows(ret, original: str, orig_rows: list, cc_amt: float,
                     "POS Invoice", ret.name, stamps, update_modified=False),
                 action="refund-lock", invoice=ret.name,
                 facts={"stamps": stamps, "booked_refs": list(refs)},
-                fact_label=_("Refund not completed, outcome pending verification (the re-refund "
-                    "lock should have been set)"), processor_label=label)
+                fact_label=_("The card refund did not finish"), processor_label=label)
         frappe.throw(message)
 
     for row, avail in reversed(remaining_by_row):
@@ -2238,27 +2457,21 @@ def _refund_across_rows(ret, original: str, orig_rows: list, cc_amt: float,
             known = _outcome_known(e)
             if known:
                 message = _(
-                    "Refund failed: {1} on card {0} was not refunded (the gateway rejected the "
-                    "request and no money moved). {2} refunds before this one are already "
-                    "booked; if that is 0, you can simply retry once the fault is fixed. ({3})"
-                    ).format(row.unique_reference, take, len(refs), str(e)[-120:])
+                    "The refund of {1} on card {0} was rejected. Refunds already made on other cards: {2}. "
+                    "If that is 0, fix the problem and try again. ({3})").format(
+                    row.unique_reference, _money(take), len(refs), str(e)[-120:])
             else:
                 message = _(
-                    "Refund gateway error: the outcome of {1} on card {0} is unknown (it may "
-                    "have been refunded). {2} refunds before this one are already booked; to "
-                    "prevent a double refund the automatic refund on this invoice is now "
-                    "locked, so check the actual status of this one in the {4} back office "
-                    "first. ({3})"
-                    ).format(row.unique_reference, take, len(refs), str(e)[-120:], p.label)
+                    "The refund of {1} on card {0} was not confirmed and may have gone through, so this "
+                    "return is now locked. Refunds already made on other cards: {2}. Check the {4} portal "
+                    "first. ({3})").format(row.unique_reference, _money(take), len(refs), str(e)[-120:], p.label)
             _lock_and_throw(None, message, arm=not known)
         resp = res.raw
         if res.status == DECLINED:
             _lock_and_throw(resp,
-                _("Refund refused by the gateway ({0}): {2} on card {1} was not refunded, and "
-                  "{3} refunds before this one are already booked. To prevent a double refund "
-                  "the automatic refund on this invoice is now locked; handle the remainder by "
-                  "hand in the {4} back office."
-                  ).format(res.message or "declined", row.unique_reference, take, len(refs), p.label))
+                _("The refund of {2} on card {1} was refused ({0}), so this return is now locked. Refunds "
+                  "already made on other cards: {3}. Refund the rest in the {4} portal.").format(
+                  res.message or "declined", row.unique_reference, _money(take), len(refs), p.label))
         # MONEY MOVED — this slice's ledger entry must survive any later
         # slice's throw and the request rollback that follows it (r1 F1);
         # and a DB failure here must stop the operator, not vanish.
@@ -2333,9 +2546,8 @@ def unlock_refund_lock(return_invoice_name: str, reason: str) -> dict:
     _check_manager(_("Unlocking a refund requires manager permission (Sales Manager)."))
     reason = (reason or "").strip()
     if not reason:
-        frappe.throw(_("A reason is required to unlock — first check the actual status of each "
-            "refund on this invoice in the {0} back office, then write your findings here."
-            ).format(_return_label(return_invoice_name)))
+        frappe.throw(_("Check every refund of this return in the {0} portal first, then enter what you "
+            "found as the reason.").format(_return_label(return_invoice_name)))
     return_invoice_name = (return_invoice_name or "").strip()
     if not frappe.db.exists("POS Invoice", return_invoice_name):
         frappe.throw(_("POS Invoice {0} not found.").format(return_invoice_name))
@@ -2345,11 +2557,9 @@ def unlock_refund_lock(return_invoice_name: str, reason: str) -> dict:
     meta = frappe.db.get_value("POS Invoice", return_invoice_name,
         ["is_return", "docstatus"], as_dict=True)
     if not meta.is_return:
-        frappe.throw(_("{0} is not a return invoice, so it has no refund lock to release."
-            ).format(return_invoice_name))
+        frappe.throw(_("{0} is not a return, so there is no refund to unlock.").format(return_invoice_name))
     if int(meta.docstatus) == 2:
-        frappe.throw(_("Return invoice {0} is cancelled; there is nothing to unlock."
-            ).format(return_invoice_name))
+        frappe.throw(_("Return {0} is cancelled, so there is nothing to unlock.").format(return_invoice_name))
     # Serialize against a refund attempt arming the lock mid-flight.
     current = frappe.db.get_value("POS Invoice", return_invoice_name,
         "card_refund_reference", for_update=True)
@@ -2357,25 +2567,18 @@ def unlock_refund_lock(return_invoice_name: str, reason: str) -> dict:
         # POSITIVE gate first (whitelist, mirroring the JS button) — the
         # branches below only pick the right refusal message.
         if current and current.startswith(REFUND_LOCK_PARTIAL_PREFIX):
-            frappe.throw(_("The lock {1} on return invoice {0} cannot be released: it is the "
-                "only record of the amount already pushed back, and unlocking to retry would "
-                "refund the booked slices again. Handle the remaining amount by hand in the "
-                "{2} back office."
-                ).format(return_invoice_name, current, _return_label(return_invoice_name)))
+            frappe.throw(_("The lock on return {0} cannot be released ({1}). Part of the refund went "
+                "through, and a retry would refund it again. Refund the rest in the {2} portal.").format(
+                return_invoice_name, current, _return_label(return_invoice_name)))
         if current:
-            frappe.throw(_("{1} on return invoice {0} is a real refund reference, not a lock — "
-                "a refund that completed cannot be unlocked and refunded again."
-                    ).format(return_invoice_name, current))
-        frappe.throw(_("Return invoice {0} has no refund lock, so there is nothing to unlock."
-            ).format(return_invoice_name))
+            frappe.throw(_("Return {0} is already refunded (reference {1}), so it cannot be unlocked and "
+                "refunded again.").format(return_invoice_name, current))
+        frappe.throw(_("Return {0} has no locked refund.").format(return_invoice_name))
     # Timeline audit FIRST, same transaction as the clear: either both land
     # or neither does.
     frappe.get_doc("POS Invoice", return_invoice_name).add_comment("Comment", _(
-        "The {3} refund lock was released by {0}. Previous lock value: {1}. Reason "
-        "(including what was found at the gateway): {2}. Unlocking presumes it was verified "
-        "that the gateway did not process the refund; a retry after unlocking will refund this "
-        "invoice's full amount again."
-        ).format(frappe.session.user, current, reason, _return_label(return_invoice_name)))
+        "{0} unlocked the {3} refund. Lock: {1}. Reason: {2}. A retry refunds the full amount of this "
+        "return again.").format(frappe.session.user, current, reason, _return_label(return_invoice_name)))
     frappe.db.set_value("POS Invoice", return_invoice_name,
         "card_refund_reference", None, update_modified=False)
     _commit_money_point()
@@ -2395,29 +2598,80 @@ def block_locked_return_trash(doc, method=None):
     blinds both and re-opens a full re-refund). The lock cases additionally
     skip the unlock's portal-verification attestation. bench console
     (delete_doc ignore_on_trash / raw SQL) stays the documented last-resort
-    escape for a reconciled-and-documented case."""
+    escape for a reconciled-and-documented case.
+
+    A draft sale still holding a card charge is refused too (:func:`refuse_live_charge_delete`).
+    Server code that deletes with ignore_permissions answers for the charge itself: a ticket merge
+    moves it first, Clear Abandoned Order checks first."""
+    if not doc.flags.ignore_permissions:
+        refuse_live_charge_delete(doc)
     ref = doc.get("card_refund_reference")
     booked = flt(doc.get("card_refunded_amount"))
     if not ref and booked <= 0:
         return
     if ref == REFUND_LOCK_UNKNOWN:
-        frappe.throw(_("Return invoice {0} carries a refund lock (UNKNOWN-OUTCOME) and cannot "
-            "be deleted — deleting it would bypass the manager's check and reopen the invoice "
-            "for another refund. A manager should check in the {1} back office and release "
-            "it with Unlock Card Refund, or reconcile in the back office."
-            ).format(doc.name, _original_label(doc)))
+        frappe.throw(_("The last card refund of return {0} was never confirmed, so it cannot be deleted. If "
+            "the {1} portal shows no refund, a manager can click Unlock Card Refund, then delete it.").format(
+            doc.name, _original_label(doc)))
     if ref and ref.startswith(REFUND_LOCK_PARTIAL_PREFIX):
-        frappe.throw(_("Return invoice {0} carries a refund lock ({1}) and cannot be deleted — "
-            "together with the refunded amount recorded on this invoice it is the evidence of "
-            "the money already refunded. Handle the remainder by hand in the {2} back "
-            "office; after reconciling, a manager submits this invoice in Desk to finish it."
-            ).format(doc.name, ref, _original_label(doc)))
-    frappe.throw(_("Return invoice {0} already has card refund records (reference {1}, refunded "
-        "{2}) and cannot be deleted — the refund gate works out each invoice's remaining "
-        "refundable amount from these records, and deleting them would let the same goods be "
-        "refunded again. Submit or amend this invoice; a reconciled exception goes through the "
-        "bench as a last resort.").format(
-        doc.name, ref or "-", flt(booked)))
+        frappe.throw(_("Part of the card refund of return {0} went through ({1}), so it cannot be deleted. "
+            "Refund the rest in the {2} portal, then have a manager submit the return.").format(
+            doc.name, ref, _original_label(doc)))
+    frappe.throw(_("Return {0} has a card refund on it (reference {1}, amount {2}), so it cannot be "
+        "deleted. Submit or amend it instead.").format(doc.name, ref or "-", _money(booked)))
+
+
+def refuse_live_charge_delete(doc) -> None:
+    """A draft ticket whose card charge was not given back must not be deleted: its charge rows are the
+    only tie to money the processor holds. A settled charge cannot be voided any more, so a manager who
+    refunded it in the portal says so with Manual Card Settlement and its reason. A charge left open is read
+    at its processor first; recording an approval commits, so this runs before anything is written."""
+    if int(doc.docstatus or 0) != 0:
+        return
+    gateway = _gateways()
+    for row in _charge_rows(doc.name):
+        if row.status != "IN_PROGRESS":
+            continue
+        if not _can_answer(row):
+            _money_logger().info(f"delete with an unfinished charge {doc.name}: {row.instruction_id} "
+                f"by {frappe.session.user}, processor off")
+            continue
+        try:
+            res = _poll_open(gateway(row.processor), row, "Card Charge")
+        except frappe.ValidationError:
+            raise
+        except Exception:
+            _refuse_unread(doc.name)
+        if _still_on_device(res):
+            frappe.throw(_("A card charge on {0} is still running. Finish or cancel it at the register, then delete "
+                "the order.").format(doc.name), title=_("Card charge in progress"))
+        _settle_instruction_row(gateway(row.processor), res, doc.name, row)
+    rows = _charge_rows(doc.name)
+    held = flt(sum(flt(r.amount) - flt(r.refunded_amount) for r in rows if r.status == "CHARGED"), 2)
+    # A ticket from before charge rows has only the stamps. An amended copy inherits them; the charge
+    # itself stays on the document it amends.
+    stamped = not rows and doc.get("card_status") in ("CHARGED", "PARTIAL") and not doc.get("amended_from")
+    if held <= _MONEY_EPSILON and not stamped:
+        return
+    if cint(doc.get("card_manual_settlement")) and (doc.get("card_manual_settlement_reason") or "").strip() \
+            and set(frappe.get_roles()) & {"Sales Manager", "System Manager"}:
+        _money_logger().info(f"delete with a live charge {doc.name}: {held} by {frappe.session.user}: "
+            f"{doc.card_manual_settlement_reason[:500]}")
+        return
+    frappe.throw(_("{0} still holds a card charge of {1}. Have a manager click Void Card Charge, then delete "
+        "it. If the charge has settled, refund it in the {2} portal and record that refund under Manual Card "
+        "Settlement first.").format(doc.name,
+        _money(held or doc.get("card_charged_amount")),
+        registry.label_for(_charged_by(doc.name))), title=_("Card charge on this order"))
+
+
+def keep_charged_number(doc, method=None):
+    """doc_events after_delete on POS Invoice: a ticket that ever reached the card processor keeps its
+    number out of use. Frappe hands the last deleted number out again, and the processor files charges
+    under it: the next customer's ticket would find this one's sale."""
+    if cint(doc.get("card_attempt")) or doc.get("card_charges"):
+        from ffl_core.api.pos_recycle_bin import _ensure_series_counter
+        _ensure_series_counter(doc)
 
 
 def restore_charge_rows(doc, method=None):
@@ -2518,16 +2772,15 @@ def block_partial_submit(doc, method=None):
       4. legacy single-stamp era → the original PARTIAL rule, unchanged."""
     rows = _charge_rows(doc.name) if doc.name else []
     if any(r.status == "IN_PROGRESS" for r in rows):
-        frappe.throw(_("A card instruction is still in progress on the terminal; wait for it to "
-            "finish or cancel it, then submit."))
+        frappe.throw(_("A card charge is still running on the terminal. Wait for it to finish or cancel it, "
+            "then submit."))
     if doc.get("card_manual_settlement"):
         # The decision is that a MANAGER may override — enforced hard on the server,
         # not left to the UI.
-        _check_manager(_("Submitting over a Manual Card Settlement requires manager permission "
-            "(Sales Manager)."))
+        _check_manager(_("Only a manager can submit an order with Manual Card Settlement."))
         if not (doc.get("card_manual_settlement_reason") or "").strip():
-            frappe.throw(_("A reason is required when Manual Card Settlement is ticked (who "
-                "collected the payment, where, the amount and the receipt)."))
+            frappe.throw(_("Enter a reason for Manual Card Settlement: who took the payment, where, the "
+                "amount and the receipt."))
         return
     if rows:
         live = flt(_live_total(rows), 2)
@@ -2536,19 +2789,17 @@ def block_partial_submit(doc, method=None):
         # fallback applies only when money WAS captured with no card tender
         # row (backend-initiated charges, r1 F11).
         expected = flt(_card_total(doc), 2)
+        # Other tenders that already cover the total mean the customer paid twice: nothing was due on the card.
         if live > 0 and expected <= 0:
-            expected = flt(_card_target(doc), 2)
+            target = flt(_card_target(doc), 2)
+            expected = target if flt(sum(flt(p.amount) for p in doc.payments), 2) < target else 0.0
         if flt(live, 2) != expected:
-            frappe.throw(_("The card amount actually charged ({0}) ≠ the card amount due ({1}) "
-                "— the order was changed after the charge, or some money went through outside "
-                "the system. Keep swiping to collect the difference, or have a manager tick "
-                "Manual Card Settlement and give a reason, then submit."
-                ).format(live, expected))
+            frappe.throw(_("The cards were charged {0}, but {1} is due on cards. Charge the difference, or "
+                "have a manager tick Manual Card Settlement and give a reason.").format(_money(live), _money(expected)))
         return
     if doc.get("card_status") == "PARTIAL":
-        frappe.throw(_("Only part of the amount was approved on this invoice's card (PARTIAL), "
-            "so it cannot be submitted as paid in full; a manager must void it in the back "
-            "office and collect again."))
+        frappe.throw(_("The card was approved for only part of the amount, so this order cannot be "
+            "submitted as paid. A manager must void the charge, then take the card again."))
 
 
 def require_card_reference_on_manual_tender(doc, method=None):
@@ -2598,17 +2849,13 @@ def require_card_reference_on_manual_tender(doc, method=None):
     def _message(amount: float) -> str:
         if amount < 0:
             return _(
-                "Enter the approval code from the terminal for the {0} refund of {1}. "
-                "The card is refunded on a standalone terminal, so this is the only "
-                "record that the money actually went back."
-            ).format(MODE_OF_PAYMENT_NAME,
-                frappe.format_value(abs(amount), {"fieldtype": "Currency"}))
+                "Enter the approval code from the terminal for the {0} refund of {1}. It is the only record "
+                "that the money went back.").format(MODE_OF_PAYMENT_NAME,
+                _money(abs(amount)))
         return _(
-            "Enter the approval code from the terminal for the {0} payment of {1}. "
-            "Cards are being taken on a standalone terminal, so this is the only "
-            "thing tying the sale to that terminal's batch."
-        ).format(MODE_OF_PAYMENT_NAME,
-            frappe.format_value(amount, {"fieldtype": "Currency"}))
+            "Enter the approval code from the terminal for the {0} payment of {1}. It is the only link "
+            "between this sale and the terminal's batch.").format(MODE_OF_PAYMENT_NAME,
+            _money(amount))
 
     require_tender_reference(doc, mode_of_payment=MODE_OF_PAYMENT_NAME,
         message=_message, include_refunds=include_refunds)
@@ -2618,12 +2865,11 @@ def block_unconfirmed_gateway_refund(doc, method=None):
     """doc_events validate on POS Invoice — the desk-submit side of the guard
     ``refund_pos_invoice`` enforces for the POS client.
 
-    A return of a gateway-charged sale, with the processor that charged it
-    switched off, must carry a
-    manager's portal-refund confirmation before it may submit. The POS client
-    path hits the same rule inside ``refund_pos_invoice``; without this hook a
-    desk user submitting the return directly would never pass through that
-    function at all, and the one enforcement point everyone meets is submit.
+    A return of a gateway-charged sale submits only once the card money is on
+    its way back: sent by ``refund_pos_invoice`` (processor on), or confirmed by
+    a manager as refunded in the processor's portal. The POS client meets the
+    rule inside ``refund_pos_invoice``; a desk user submitting the return never
+    passes through that function, and submit is the one point everyone meets.
 
     Args:
         doc: The POS Invoice being validated.
@@ -2636,15 +2882,101 @@ def block_unconfirmed_gateway_refund(doc, method=None):
     # The original from the document in hand, not the DB: a return being inserted
     # is not in the DB yet.
     original = getattr(doc, "return_against", None)
-    if _charging_processor_on(original):
-        return  # live gateway: refund_pos_invoice owns this path end to end
-    if (getattr(doc, "card_oob_refund_reference", "") or "").strip():
+    if (getattr(doc, "card_oob_refund_reference", "") or "").strip() and _refund_not_sent(doc) <= _MONEY_EPSILON:
         return
     reference = _gateway_reference(original)
-    if not reference:
+    if not reference or (_card_total(doc, absolute=True) and _refund_not_sent(doc) <= _MONEY_EPSILON):
+        return
+    if _charging_processor_on(original):
+        _require_card_refund_sent(doc, original)
         return
     frappe.throw(_oob_refund_instruction(reference, _original_label(doc)),
         title=_("Card refund cannot be sent"))
+
+
+def _refund_not_sent(doc) -> float:
+    """What this return still owes the card: its card tender less what went back for it and for the
+    returns it replaces (an amended return's own amount starts at 0, restore_charge_rows). All of a
+    return's tender went back when
+      - a manager recorded its portal refund, or submitted it with a PARTIAL lock on it (the lock's
+        messages ask for the rest to be refunded in the portal first);
+      - it carries a refund's own reference and no amount: refunded before the amount was kept.
+    A reference an amended return only inherited says nothing about money of its own."""
+    def facts(name):
+        return frappe.db.get_value("POS Invoice", name, ["card_refunded_amount", "card_refund_reference",
+            "card_oob_refund_reference", "docstatus", "amended_from"], as_dict=True) or frappe._dict()
+
+    sent, name, row = 0.0, doc.name, facts(doc.name)
+    row.amended_from = row.amended_from or doc.get("amended_from")
+    while name:
+        replaced = facts(row.amended_from) if row.amended_from else frappe._dict()
+        reference, portal = (row.get(f) if row.get(f) != replaced.get(f) else ""
+            for f in ("card_refund_reference", "card_oob_refund_reference"))
+        amount, reference = flt(row.card_refunded_amount), reference or ""
+        done = (portal or (reference.startswith(REFUND_LOCK_PARTIAL_PREFIX) and cint(row.docstatus) > 0)
+            or (reference and not _is_refund_lock(reference) and not amount))
+        sent += max(amount, _cc_tender_total([name])) if done else amount
+        name, row = row.amended_from, replaced
+    return max(flt(_card_total(doc, absolute=True) - sent, 2), 0)
+
+
+def _require_card_refund_sent(doc, original: str) -> None:
+    """The processor is on: the return's card tender must have gone back to the card. With part of it back,
+    a manager's submit says the rest was refunded in the portal, as the lock's messages ask."""
+    owed = _refund_not_sent(doc)
+    lock, sent = frappe.db.get_value("POS Invoice", doc.name,
+        ["card_refund_reference", "card_refunded_amount"]) or ("", 0)
+    lock = lock or ""
+    if owed <= _MONEY_EPSILON or (lock.startswith(REFUND_LOCK_PARTIAL_PREFIX) and is_manager()):
+        return
+    label = _original_label(doc)
+    if lock == REFUND_LOCK_UNKNOWN:
+        message = _("The last card refund for this return was never confirmed. Look it up in the {0} portal. If "
+            "it is there, click Confirm Portal Refund. If not, click Unlock Card Refund and complete the return "
+            "at the register.").format(label)
+    elif flt(sent):   # one card went back; the next was declined, or never answered
+        message = _("The POS did not see {0} go back to the card. Look it up in the {1} portal and refund it there "
+            "only if it is missing. Then have a manager click Confirm Portal Refund on this return.").format(
+            frappe.format_value(owed, {"fieldtype": "Currency"}), label)
+    elif _refund_is_manual(doc.name, original):
+        message = _("{0} has not been refunded to the card, and the POS cannot send this refund. Refund it in "
+            "the {1} portal, then click Confirm Portal Refund on this return.").format(
+            frappe.format_value(owed, {"fieldtype": "Currency"}), label)
+    else:
+        message = _("{0} has not been refunded to the card yet. Open this return at the register and complete "
+            "it there: that sends the refund.").format(frappe.format_value(owed, {"fieldtype": "Currency"}))
+    frappe.throw(message, title=_("Card not refunded"))
+
+
+def _refund_is_manual(return_invoice_name: str, original: str) -> bool:
+    """Whether this return still owes the card money that has to be sent in the processor's portal although
+    the processor is on: refund_pos_invoice refuses it (a firearm, a lock or an earlier or unfinished refund
+    on this return, more than the cards still hold, an amended single-charge sale)."""
+    if not frappe.db.exists("POS Invoice", return_invoice_name):
+        return False
+    ret = frappe.get_doc("POS Invoice", return_invoice_name)
+    if _refund_not_sent(ret) <= _MONEY_EPSILON:
+        return False
+    if ret.get("card_refund_reference") or ret.get("card_oob_refund_reference") \
+            or flt(ret.get("card_refunded_amount")) or regulated_firearms_among([r.item_code for r in ret.items]):
+        return True
+    rows = [r for r in _charge_rows(original) if r.status == "CHARGED"]
+    if rows:
+        left = sum(flt(r.amount) - flt(r.refunded_amount) for r in rows)
+        return _card_total(ret, absolute=True) > left + _MONEY_EPSILON
+    sale = frappe.db.get_value("POS Invoice", original, ["card_unique_reference", "amended_from"], as_dict=True)
+    return sale.card_unique_reference == "MULTI" or bool(sale.amended_from)
+
+
+def offer_portal_refund(doc, method=None):
+    """doc_events onload on POS Invoice: has the desk form show Confirm Portal Refund on a return whose
+    card refund the POS cannot send while the processor is on (the server decides again on click)."""
+    if not cint(doc.is_return) or doc.docstatus == 2 or not _gateway_reference(doc.return_against):
+        return
+    # With the processor off the form offers it by itself, but not once a portal reference is on the return.
+    if ((doc.card_oob_refund_reference or "").strip() or _charging_processor_on(doc.return_against)) \
+            and _refund_is_manual(doc.name, doc.return_against):
+        doc.set_onload("card_portal_refund", 1)
 
 
 def _charging_processor_on(original: str | None) -> bool:
@@ -2664,7 +2996,9 @@ def confirm_out_of_band_refund(return_invoice_name: str, portal_reference: str,
         reason: str) -> dict:
     """Record that a gateway-charged sale's refund was issued in the card processor's portal.
 
-    The manager-level exit for the switched-off refund guard. Deliberately its
+    The manager-level exit for the refund guard while the processor is off, and
+    while it is on for a refund the POS cannot send (a firearm return, a locked
+    refund, more than the cards still hold). Deliberately its
     own field plus a timeline entry — never the tender row's ``reference_no``,
     which the standalone-terminal flow collects for a different purpose and
     which therefore cannot double as this guard's evidence (a guard whose
@@ -2680,55 +3014,51 @@ def confirm_out_of_band_refund(return_invoice_name: str, portal_reference: str,
 
     Raises:
         ValidationError: Missing reference/reason, a PAN-shaped reference, the
-            charging processor switched on (the live path owns refunds then), unknown or cancelled
+            charging processor switched on and able to take this refund, unknown or cancelled
             document, not a return, an original that never took gateway money, or
             a confirmation that already exists.
 
     Permissions:
         Manager role (_check_manager).
     """
-    _check_manager(_("Confirming a portal refund requires manager role."))
+    _check_manager(_("Only a manager can confirm a portal refund."))
     return_invoice_name = (return_invoice_name or "").strip()
     portal_reference = (portal_reference or "").strip()
     reason = (reason or "").strip()
     if not portal_reference or not reason:
-        frappe.throw(_("Both the portal refund reference and a reason are required."))
+        frappe.throw(_("Enter the portal refund reference and a reason."))
     if looks_like_pan(portal_reference):
         frappe.throw(_(
-            "That looks like a full card number. Enter the portal refund's "
-            "reference — never the card number."))
-    if _charging_processor_on(frappe.db.get_value("POS Invoice", return_invoice_name,
-            "return_against") if return_invoice_name else None):
+            "That looks like a full card number. Enter the portal refund's reference instead."))
+    original = frappe.db.get_value("POS Invoice", return_invoice_name,
+        "return_against") if return_invoice_name else None
+    if _charging_processor_on(original) and not _refund_is_manual(return_invoice_name, original):
         frappe.throw(_(
-            "{0} is switched on — refunds go through the gateway, so there is "
-            "nothing to confirm out of band.").format(_return_label(return_invoice_name)))
+            "{0} is switched on, so refund the card from here. There is no portal refund to confirm.").format(
+            _return_label(return_invoice_name)))
     meta = frappe.db.get_value("POS Invoice", return_invoice_name,
-        ["is_return", "docstatus", "card_oob_refund_reference"], as_dict=True)
+        ["is_return", "docstatus", "card_oob_refund_reference", "amended_from"], as_dict=True)
     if not meta:
-        frappe.throw(_("Unknown POS Invoice {0}.").format(return_invoice_name))
+        frappe.throw(_("Order {0} not found.").format(return_invoice_name))
     if not int(meta.is_return or 0):
-        frappe.throw(_("{0} is not a return — portal refunds are confirmed on the "
-            "return document.").format(return_invoice_name))
+        frappe.throw(_("{0} is not a return. Confirm a portal refund on the return.").format(return_invoice_name))
     if int(meta.docstatus) == 2:
-        frappe.throw(_("{0} is cancelled; there is nothing to confirm on it."
-            ).format(return_invoice_name))
-    if (meta.card_oob_refund_reference or "").strip():
-        frappe.throw(_("{0} already carries portal-refund confirmation {1} — a "
-            "second confirmation would hide the first.").format(
+        frappe.throw(_("{0} is cancelled, so there is nothing to confirm.").format(return_invoice_name))
+    # An amended return may only have inherited the reference, and owe money of its own.
+    if (meta.card_oob_refund_reference or "").strip() and (not meta.amended_from
+            or _refund_not_sent(frappe.get_doc("POS Invoice", return_invoice_name)) <= _MONEY_EPSILON):
+        frappe.throw(_("{0} already has portal refund {1} confirmed.").format(
             return_invoice_name, meta.card_oob_refund_reference))
     reference = _original_gateway_charged(return_invoice_name)
     if not reference:
         frappe.throw(_(
-            "The original sale behind {0} was never charged through the gateway — "
-            "there is no portal refund to confirm. A standalone-terminal refund is "
-            "recorded by its approval code on the card line instead."
-        ).format(return_invoice_name))
+            "The sale behind {0} was never charged from the POS, so there is no portal refund to confirm. "
+            "Enter the terminal's approval code on the card line instead.").format(return_invoice_name))
     # Timeline FIRST, same transaction as the field write: either both land or
     # neither does (the unlock_refund_lock precedent).
     frappe.get_doc("POS Invoice", return_invoice_name).add_comment("Comment", _(
-        "Portal refund confirmed by {0}. Portal reference: {1}. Reason: {2}. "
-        "Original gateway charge: {3}."
-    ).format(frappe.session.user, portal_reference, reason, reference))
+        "Portal refund confirmed by {0}. Portal reference: {1}. Reason: {2}. Original charge: {3}.").format(
+        frappe.session.user, portal_reference, reason, reference))
     frappe.db.set_value("POS Invoice", return_invoice_name,
         "card_oob_refund_reference", portal_reference, update_modified=False)
     _money_logger().info(

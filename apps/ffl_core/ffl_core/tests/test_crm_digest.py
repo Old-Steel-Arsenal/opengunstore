@@ -10,7 +10,7 @@ import frappe
 from frappe.utils import add_days, now_datetime, parse_addr
 
 from ffl_core.api import crm as api
-from ffl_core.crm import digest, mail, memory
+from ffl_core.crm import deals, digest, mail, memory
 from ffl_core.tests.crm_support import CRMTestCase, user
 from ffl_core.tests.test_crm_deal_pos import _contact, _deal
 from ffl_core.tests.test_crm_team_mail import STAFF_A, _account, _settings
@@ -80,11 +80,11 @@ class DigestCase(CRMTestCase):
 		super().setUpClass()
 		for u in (OWNER_A, OWNER_B):
 			user(u, "Sales User")
+		_settings(crm_daily_digest=1, crm_digest_recipients="")
 
 	def setUp(self):
 		super().setUp()
 		_outgoing()
-		_settings(crm_daily_digest=1, crm_digest_recipients="")
 
 	def tearDown(self):
 		frappe.local.outgoing_email_account = {}
@@ -471,6 +471,13 @@ class TestOwnLists(DigestCase):
 		self.assertNotIn("4111", rows[1]["title"])
 		self.assertEqual(rows[1]["link"], f"/crm/leads/{lead}#tasks")
 		self.assertTrue(later and overdue)
+
+	def test_a_task_with_no_due_date_is_not_due_today(self):
+		deals.new_task("Hold ended on a gun", "Look at the deal.", OWNER_B)
+		self.assertEqual(digest.tasks_due(OWNER_B), [])
+		_clear_queue(OWNER_B)
+		digest.send()
+		self.assertFalse(_queued(OWNER_B), "nothing due: no mail")
 
 	def test_someone_with_only_their_own_lists_is_mailed_and_an_owner_gets_one_mail_with_all(self):
 		_settings(crm_digest_recipients="")

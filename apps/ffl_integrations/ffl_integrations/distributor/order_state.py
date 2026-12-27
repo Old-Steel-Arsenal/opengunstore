@@ -31,7 +31,8 @@ ALLOWED_TRANSITIONS: dict = {
 	PARTIALLY_SHIPPED: {PARTIALLY_SHIPPED, COMPLETE, ERROR, CANCELLED},
 	COMPLETE: set(),
 	CANCELLED: set(),
-	ERROR: {QUEUED, CANCELLED},
+	# Placed: the house has the order after all (api.record_placed_order).
+	ERROR: {QUEUED, PLACED, CANCELLED},
 }
 
 # The poller only touches live orders; terminal orders are left alone.

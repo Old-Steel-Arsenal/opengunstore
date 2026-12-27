@@ -20,7 +20,8 @@ For each received mail of an in-scope account, in order (:func:`decide`):
    for direct mail, no owner for team mail);
    team mail from a domain in the category rules, a blocked domain, one of our own domains, or an
    automated sender (noreply and the like): *other mail* (below); the same as direct mail: skipped;
-   from an existing CRM Lead: on that lead;
+   from an existing CRM Lead: on that lead; when the deal it became is Won or Lost, on a deal as a
+   customer's is (:func:`_past_deal_contact`);
    team mail from someone new: a new CRM Lead with no owner (a round robin address leaves the owner to
    CRM's Assignment Rule);
    team mail on a lead or deal (new or existing, a thread reply included) shares it with every staff
@@ -33,6 +34,7 @@ For each received mail of an in-scope account, in order (:func:`decide`):
 
 A customer's conversation is a deal (:func:`to_deal`): once a mail is filed, a lead it went on that is not
 other mail and still open is converted by CRM's own conversion, so staff find every customer in one list.
+Mail on a converted lead shows on its deal, and marks the deal waiting or answered (:func:`status_on_deal`).
 A lead lasts only while a stranger's mail waits for screening, and as other mail. A customer's mail on a
 deal staff closed as Done opens it again (``crm.deals.reopen``). A returning customer's new deal goes to
 the owner of their last one (``crm.deals.previous_owner``).
@@ -80,10 +82,11 @@ mailbox's Sent folder (the one the server flags ``\\Sent``, RFC 6154) is read th
 (:func:`check_sent_folders`), the first time from 30 days back. For each sent mail, in order
 (:func:`_sent_place`):
 
-1. its Message-ID is already a Communication (sent from CRM, or filed before): skipped;
+1. its Message-ID is already a Communication (sent from CRM, or filed before), or the POS sent it
+   (a receipt, an agreement request): skipped;
 2. it answers a mail on a CRM Lead / Deal (In-Reply-To / References): filed there; else the first
    To address outside the store that is a Customer's contact (their open deal) or a CRM Lead (that
-   lead, other mail included): filed there;
+   lead, other mail included; its deal Won or Lost: as a customer): filed there;
 3. that first address is in a blocked domain or automated: skipped; so is a mail its headers mark
    automated or bulk (Auto-Submitted, Precedence, List-Id / List-Unsubscribe), whatever rule 2 says;
 4. anyone else: from a collector, a new lead (the category rules apply, as to a new sender of team
@@ -111,7 +114,7 @@ Mail inserted outside the pull (no ``flags.in_receive``) is never refused: it is
 rules after insert, a "skip" leaving it unlinked.
 
 Owner (:func:`claim_on_reply`): the first mail a Sales User or Sales Manager sends on a CRM Lead or
-Deal without an owner makes them its owner, the way CRM's own assignment does (an assignment, which
+Deal without an owner makes them its owner (on a converted lead, the deal's too), the way CRM's own assignment does (an assignment, which
 CRM mirrors onto the owner field), made as the sender so no notice goes out. Everyone's assignment
 stays, so anyone can take over later by changing the owner in CRM.
 
@@ -421,6 +424,9 @@ def decide(doc) -> tuple | None:
 		lead = None   # judged as someone new; :func:`route` files that lead again
 	if not lead and (row or noticed) and _order_mail(doc) and _gunbroker_seller(email):
 		return ("other", gunbroker.SELLER_CATEGORY, row)
+	past = lead and _past_deal_contact(lead)
+	if past:
+		return ("deal", past, None if row else _mailbox_user(account), row)
 	if lead or row or noticed:
 		# Direct mail from a sender only notices filed is kept, as when it went on that lead.
 		return ("lead", lead, row)
@@ -706,6 +712,42 @@ def _gunbroker_target(doc, facts: dict) -> tuple[str, str]:
 def _lead_or_its_deal(lead: str) -> tuple[str, str]:
 	deal = frappe.db.get_value(LEAD, lead, "converted") and frappe.db.get_value(DEAL, {"lead": lead}, "name")
 	return (DEAL, deal) if deal else (LEAD, lead)
+
+
+def _past_deal_contact(lead: str) -> str | None:
+	"""Who a converted lead's Won or Lost deal was for: their next conversation is a deal of its own, as a
+	customer's is (``crm.deals.open_deal_for``). None while the lead or its deal is open."""
+	doctype, name = _lead_or_its_deal(lead)
+	if doctype != DEAL or not is_closed(frappe.db.get_value(DEAL, name, "status")):
+		return None
+	return frappe.db.get_value("CRM Contacts", {"parenttype": DEAL, "parent": name}, "contact",
+		order_by="is_primary desc, idx asc")
+
+
+# CRM's switches for communication_status, by the direction of the mail: (FCRM Settings field, status).
+_FOLLOW_UP = {"Received": ("auto_reopen_on_new_communication", "Open"),
+	"Sent": ("auto_mark_replied_on_response", "Replied")}
+
+
+def status_on_deal(doc, method=None):
+	"""Communication on_update: the newest mail of a converted lead marks its deal Open or Replied, as CRM
+	marks the lead (``crm.utils.on_communication_update``; it brings only the waiting time to the deal). The
+	Inbox lists a deal by this status. Never fails the mail: a failure is rolled back and logged."""
+	if doc.get("reference_doctype") != LEAD or doc.get("sent_or_received") not in _FOLLOW_UP or not installed():
+		return
+	frappe.db.savepoint("ffl_crm_deal_status")
+	try:
+		doctype, deal = _lead_or_its_deal(doc.reference_name)
+		switch, status = _FOLLOW_UP[doc.sent_or_received]
+		if doctype != DEAL or not cint(frappe.db.get_single_value("FCRM Settings", switch)):
+			return
+		newest = frappe.get_all("Communication", filters={"reference_doctype": ["in", [LEAD, DEAL]],
+			"reference_name": ["in", [doc.reference_name, deal]]}, pluck="name", order_by="creation desc", limit=1)
+		if newest == [doc.name]:
+			frappe.db.set_value(DEAL, deal, "communication_status", status, update_modified=False)
+	except Exception:
+		frappe.db.rollback(save_point="ffl_crm_deal_status")
+		frappe.log_error(title=f"[{TITLE}] Deal of a lead's mail not marked: {doc.name}", message=frappe.get_traceback())
 
 
 def _gunbroker_place(msgid: str) -> tuple[str, str] | None:
@@ -1363,6 +1405,8 @@ def _file_sent_mail(raw: bytes, email_account) -> bool:
 	message = InboundMail(raw, email_account)
 	if _machine_written(message.mail):
 		return True   # an autoreply or a list mailing: nothing of it is stored, a thread reply included
+	if message.mail.get("X-Frappe-Site") is not None:
+		return True   # Frappe's mark on every mail it builds: a receipt, a notice, or a reply from CRM, which is in
 	# lazy: a mail with no Message-ID cannot be told from one already in, so it is left out; upgrade
 	# path: match on sender, recipients and date.
 	if not message.message_id or frappe.db.exists("Communication", {"message_id": message.message_id}):
@@ -1428,12 +1472,12 @@ def _sent_place(message, email_account) -> dict | None:
 		if "@" in address and not _store_address(address) and address not in [a for a, _n in to]:
 			to.append((address, name))
 	for address, _name in to:
-		contact = _customer_contact(address)
+		lead = frappe.db.get_value(LEAD, {"email": address}, "name")
+		contact = _customer_contact(address) or lead and _past_deal_contact(lead)
 		if contact:
 			# No owner here: CRM would assign it as the system and notify the user. A staff mailbox's
 			# user takes an owner-less deal quietly (claim_on_reply), as for a reply from CRM.
 			return {**place, "doctype": DEAL, "name": open_deal_for(contact)}
-		lead = frappe.db.get_value(LEAD, {"email": address}, "name")
 		if lead:
 			return {**place, "doctype": LEAD, "name": lead}
 	if not to or not collector or _unwanted_category(to[0][0]):
@@ -1529,17 +1573,25 @@ def claim_on_reply(doc, method=None):
 			or doc.get("sent_or_received") != "Sent" or doc.get("communication_medium") != "Email":
 		return
 	doctype, name = doc.get("reference_doctype"), doc.get("reference_name")
-	field = OWNER_FIELD.get(doctype)
-	if not field or not name or not _crm_staff(doc.owner) or frappe.db.get_value(doctype, name, field):
+	if doctype not in OWNER_FIELD or not name or not _crm_staff(doc.owner):
+		return
+	_claim(doctype, name, doc.owner)
+	if doctype == LEAD:
+		_claim(*_lead_or_its_deal(name), doc.owner)   # converted: the conversation is the deal
+
+
+def _claim(doctype: str, name: str, user: str) -> None:
+	field = OWNER_FIELD[doctype]
+	if frappe.db.get_value(doctype, name, field):
 		return
 	frappe.db.savepoint(_SAVEPOINT)
 	try:
 		if not frappe.db.exists("ToDo", {"reference_type": doctype, "reference_name": name,
-				"allocated_to": doc.owner, "status": "Open"}):
+				"allocated_to": user, "status": "Open"}):
 			# CRM's ToDo after_insert makes the assignee the owner, as when a manager assigns in CRM.
-			_assign_quietly(doctype, name, doc.owner)
+			_assign_quietly(doctype, name, user)
 		if not frappe.db.get_value(doctype, name, field):
-			frappe.db.set_value(doctype, name, field, doc.owner, update_modified=False)
+			frappe.db.set_value(doctype, name, field, user, update_modified=False)
 	except Exception:
 		frappe.db.rollback(save_point=_SAVEPOINT)
 		frappe.log_error(title=f"[{TITLE}] Owner not set from a reply: {doctype} {name}", message=frappe.get_traceback())
@@ -1588,6 +1640,8 @@ def send_crm_mail_now(doc, method=None):
 		# connected_app (imported here) reads the site's config as it loads. The job then fails before it starts.
 		enqueue("ffl_core.crm.mail.send_queued_crm_mail", "short", enqueue_after_commit=True, job_id=f"send_crm_mail|{doc.name}",
 			deduplicate=True, name=doc.name)
+	except frappe.QueryDeadlockError:
+		raise   # the database dropped the save too
 	except Exception:
 		frappe.log_error(title=f"[{TITLE}] CRM mail not queued for sending: {doc.get('name')}", message=frappe.get_traceback())
 

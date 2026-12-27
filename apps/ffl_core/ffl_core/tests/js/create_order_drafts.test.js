@@ -4,7 +4,7 @@
 // would be submitted through create_order: an invoice on the order date, no pre-order slot taken.
 const test = require('node:test');
 const assert = require('node:assert');
-const { coPayloadItem, coDraftLine } = require('../../ffl_core/page/create_order/create_order.js');
+const { coPayloadItem, coDraftLine, coOwnPickupGuns } = require('../../ffl_core/page/create_order/create_order.js');
 
 const roundTrip = (line) => coDraftLine(JSON.parse(JSON.stringify(coPayloadItem(line))));
 
@@ -37,4 +37,14 @@ test('other lines keep their channels as before', () => {
 	assert.deepStrictEqual([ds.channel, ds.channel_confirmed, ds.distributor, ds.sku], ['dropship', true, 'RSR', 'X1']);
 	const legacy = coDraftLine({ item_code: 'DS', qty: 1, rate: 5, source: 'dropship', dropship_distributor: 'RSR' });
 	assert.deepStrictEqual([legacy.channel, legacy.channel_confirmed, legacy.distributor], ['dropship', true, 'RSR']);
+});
+
+test('only the edited pickup order\'s own guns from stock leave Pickup in store on', () => {
+	const own = { is_firearm: true, serial: 'A1', pickup_gun: true };
+	const ordered = { is_firearm: true, serial: null, channel: 'to_store' };
+	const antique = { is_firearm: true, is_antique: true, serial: 'B2' };
+	assert.strictEqual(coOwnPickupGuns([own, ordered, antique, { item_code: 'BOX', serial: null }]), true);
+	assert.strictEqual(coOwnPickupGuns([own, { is_firearm: true, serial: 'C3' }]), false);
+	assert.strictEqual(coOwnPickupGuns([]), true);
+	assert.strictEqual('pickup_gun' in coPayloadItem(own), false, 'the mark is never sent back');
 });

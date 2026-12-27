@@ -100,14 +100,14 @@ def save_upload(data: bytes) -> str:
 def _ref(sha256: str, suffix: str) -> Path:
 	"""A file next to an upload, by validated sha256 — never a caller-shaped path."""
 	if not (isinstance(sha256, str) and len(sha256) == 64 and all(c in "0123456789abcdef" for c in sha256)):
-		frappe.throw(_("Not a valid upload reference."))
+		frappe.throw(_("That upload was not found. Choose the file again."))
 	return upload_dir() / f"{sha256}{suffix}"
 
 
 def upload_path(sha256: str) -> Path:
 	p = _ref(sha256, ".zip")
 	if not p.exists():
-		frappe.throw(_("That upload is gone — choose the file again."), title=_("Upload expired"))
+		frappe.throw(_("That upload is gone. Choose the file again."), title=_("Upload expired"))
 	return p
 
 
@@ -124,7 +124,7 @@ def inspect(sha256: str, source: dict | None = None) -> dict:
 			frappe.throw(_("{0} (encrypted, corrupt or unsafe archive)").format(str(e)[:200] or type(e).__name__), title=_("Cannot use this file"))
 		report = lint(root, packaged=True, known_ids=tuple(registry.manifest_file()))
 		out = report.as_dict()
-		out["upgrade"] = _upgrade(report.app_id, report.version, report.permissions, root / report.app_id)
+		out["upgrade"] = _upgrade(report.app_id, report.version, report.permissions, report.publisher_id, root / report.app_id)
 	out["sha256"] = sha256
 	out["size"] = zip_path.stat().st_size
 	out.update(_placement(report.app_id))
@@ -150,7 +150,8 @@ def inspected(sha256: str) -> dict:
 	# placement and the upgrade verdict can change between clicks; the notes cannot
 	notes = (out.get("upgrade") or {}).get("release_notes", "")
 	out.update(_placement(out.get("app_id") or ""))
-	out["upgrade"] = _upgrade(out.get("app_id") or "", out.get("version") or "", out.get("permissions") or [])
+	out["upgrade"] = _upgrade(out.get("app_id") or "", out.get("version") or "", out.get("permissions") or [],
+		out.get("publisher_id") or "")
 	if out["upgrade"]:
 		out["upgrade"]["release_notes"] = notes
 	return out
@@ -168,10 +169,11 @@ def _placement(app_id: str) -> dict:
 	}
 
 
-def _upgrade(app_id: str, version: str, permissions: list[str], pkg: Path | None = None) -> dict | None:
+def _upgrade(app_id: str, version: str, permissions: list[str], publisher_id: str, pkg: Path | None = None) -> dict | None:
 	"""None when ``app_id`` is not on this bench; else what replacing it with
 	``version`` means and whether that is allowed: the id came
-	from upload or git, its last upgrade finished (unfinished_upgrade), the new version
+	from upload or git, the package names the publisher of the one installed (when that one names
+	any), its last upgrade finished (unfinished_upgrade), the new version
 	is strictly newer, nothing holds the row, no earlier upgrade is half-way. ``from``
 	is the version of the tree on the volume (the manifest entry), the one that moves.
 	``pkg`` (the unpacked package) supplies the release notes."""
@@ -183,7 +185,7 @@ def _upgrade(app_id: str, version: str, permissions: list[str], pkg: Path | None
 	if not place["on_bench"]:
 		return None
 	entry = registry.manifest_file().get(app_id) or {}
-	row = frappe.db.get_value(DOCTYPE, app_id, ["version", "permissions", "job_state"], as_dict=True) or {}
+	row = frappe.db.get_value(DOCTYPE, app_id, ["version", "permissions", "job_state", "publisher_id"], as_dict=True) or {}
 	busy, interrupted = row.get("job_state") in BUSY_STATES, intent_path(app_id).exists()
 	unfinished = unfinished_upgrade(entry, settled=not busy and not interrupted)
 	old = str(entry.get("version") or "") or row.get("version") or ""
@@ -197,9 +199,13 @@ def _upgrade(app_id: str, version: str, permissions: list[str], pkg: Path | None
 	except InvalidVersion:
 		new = current = None
 	if source == "baked":
-		reason = _("{0} is built into this POS image; it is updated with the POS itself.").format(app_id)
+		reason = _("{0} is built into this POS and is updated with it.").format(app_id)
 	elif source not in UPGRADE_SOURCES:
-		reason = _("{0} was not installed from an upload, git or the update service (source: {1}); upgrade it the way it was installed ({2}).").format(app_id, source, EXTENSIONS_DOC)
+		reason = _("{0} was not installed from an upload, git or the update service (source: {1}). Upgrade it "
+			"the way it was installed ({2}).").format(app_id, source, EXTENSIONS_DOC)
+	elif row.get("publisher_id") and publisher_id != row.get("publisher_id"):
+		reason = _("The package is published by {0}, but the {1} installed here is {2}'s, so it is not an update of it. "
+			"To change to it, uninstall {1} first.").format(publisher_id or "?", app_id, row.get("publisher_id"))
 	elif new is None:
 		reason = _("Cannot compare version {0} with the installed {1}.").format(version or "?", old or "?")
 	elif unfinished and "reused_rollback_point" in unfinished:
@@ -214,7 +220,8 @@ def _upgrade(app_id: str, version: str, permissions: list[str], pkg: Path | None
 	elif new == current:
 		reason = _("{0} {1} is already installed.").format(app_id, old)
 	elif new < current:
-		reason = _("{0} is older than the installed {1}; going back is a restore, not an upload ({2}).").format(version, old, ROLLBACK_DOC)
+		reason = _("{0} is older than the installed {1}. Going back needs a restore ({2}).").format(
+			version, old, ROLLBACK_DOC)
 	elif busy:
 		reason = _("{0} is busy ({1}). Try again when that finishes.").format(app_id, row.get("job_state"))
 	elif interrupted:
@@ -303,7 +310,7 @@ def rollback_hint(app_id: str, backup: str | None = None) -> str:
 			backup = json.loads(intent_path(app_id).read_text()).get("backup")
 		except (OSError, ValueError, AttributeError):
 			backup = (registry.manifest_file().get(app_id) or {}).get("backup")
-	return _("{0} — {1}.").format(_backup_note(backup), ROLLBACK_DOC)
+	return _("{0} (see {1}).").format(_backup_note(backup), ROLLBACK_DOC)
 
 
 def set_upgrade(app_id: str, **fields) -> bool:
@@ -528,8 +535,8 @@ def pipeline_busy() -> str:
 		return _("The store is busy: it is waiting to restart for {0} ({1}). Try again when that has finished.").format(
 			req.get("app"), req.get("action"))
 	if row := frappe.db.get_value(DOCTYPE, {"job_state": ["in", BUSY_STATES]}, ["name", "job_state"], as_dict=True):
-		return _("The store is busy: {0} is {1}. Extensions are installed, upgraded and removed one at a time; "
-			"try again when that has finished.").format(row.name, row.job_state)
+		return _("The store is busy: {0} is {1}. Extensions are changed one at a time. Try again when that "
+			"has finished.").format(row.name, row.job_state)
 	return ""
 
 
@@ -539,7 +546,8 @@ def replay_script() -> Path:
 	for c in ("/usr/local/bin/ext-replay.sh", registry.bench_root().parent / "deploy" / "prod" / "ext-replay.sh"):
 		if Path(c).is_file():
 			return Path(c)
-	frappe.throw(_("ext-replay.sh was not found on this server; the extension layer is not installed here ({0}).").format(EXTENSIONS_DOC))
+	frappe.throw(_("ext-replay.sh was not found on this server, so extensions cannot be installed here ({0}).").format(
+		EXTENSIONS_DOC))
 
 
 def run_replay() -> str:
@@ -572,7 +580,8 @@ def stage(sha256: str, app_id: str, user: str) -> None:
 		with tempfile.TemporaryDirectory(prefix="ext-stage-", dir=str(registry.bench_root())) as tmp:
 			root, report = _unpack_checked(zip_path, Path(tmp), app_id)
 			if _placement(app_id)["on_bench"]:
-				raise RuntimeError(_("{0} is already on this server; upload it again to see whether it can be upgraded.").format(app_id))
+				raise RuntimeError(_("{0} is already on this server. Upload it again to see whether it can be "
+					"upgraded.").format(app_id))
 			moved = True                               # before the copy: a half-copied tree must be removed too
 			shutil.copytree(root, target, symlinks=False)
 		add_manifest_entry(app_id, _entry(sha256, report, user))
@@ -583,7 +592,8 @@ def stage(sha256: str, app_id: str, user: str) -> None:
 			raise RuntimeError("the registry did not pick the extension up after the replay")
 		request_restart("install", app_id, user)
 		set_state(app_id, "Staged",
-			_("Code is on the server. Waiting for every part of the POS to load it — usually under a minute."))
+			_("The code is on the server. Waiting for every part of the POS to load it, usually under "
+				"a minute."))
 		zip_path.unlink(missing_ok=True)
 		commit()
 	except Exception as e:
@@ -675,9 +685,10 @@ def stage_upgrade(sha256: str, app_id: str, user: str) -> None:
 			# unpacked on the apps-ext volume itself, so the swap below is two renames
 			(Path(tmp) / "pkg").mkdir()
 			root, report = _unpack_checked(zip_path, Path(tmp) / "pkg", app_id)
-			verdict = _upgrade(app_id, report.version, report.permissions)
+			verdict = _upgrade(app_id, report.version, report.permissions, report.publisher_id)
 			if not (verdict and verdict["allowed"]):
-				raise RuntimeError(verdict["reason"] if verdict else _("{0} is not on this server any more; install it instead.").format(app_id))
+				raise RuntimeError(verdict["reason"] if verdict else _("{0} is not on this server any more. Install it instead.").format(
+					app_id))
 			# The backup is the rollback point, so it is taken before this job writes anything —
 			# restored, the row reads exactly as it did before the upgrade (Idle, not Staged).
 			name = f"{now_datetime():%Y%m%d-%H%M%S}-database.sql.gz"
@@ -709,8 +720,8 @@ def stage_upgrade(sha256: str, app_id: str, user: str) -> None:
 		run_replay()                                   # this worker proves the new package wires and builds
 		request_restart("upgrade", app_id, user)
 		undo.append(lambda: _withdraw_request(app_id))
-		set_state(app_id, "Staged", _("{0} {1} is on the server. Waiting for the POS to load it; it keeps working while the database "
-			"is updated. {2}").format(app_id, report.version, _backup_note(backup)))
+		set_state(app_id, "Staged", _("{0} {1} is on the server. Waiting for the POS to load it. The POS keeps working while the "
+			"database is updated. {2}").format(app_id, report.version, _backup_note(backup)))
 		zip_path.unlink(missing_ok=True)
 		commit()
 	except Exception as e:
@@ -745,7 +756,8 @@ def stage_upgrade(sha256: str, app_id: str, user: str) -> None:
 		lines = [line.strip() for line in str(e).splitlines() if line.strip()]    # the replay's log tail: its first and last line
 		reason = " … ".join(dict.fromkeys((lines[0], lines[-1])))[:300] if len(lines) > 1 else describe_error(e)
 		if not restored:
-			tail = _("Putting the previous version back failed too — see Error Log. {0}").format(rollback_hint(app_id, backup))
+			tail = _("Putting the previous version back failed too. See the Error Log. {0}").format(
+				rollback_hint(app_id, backup))
 		elif interrupted:
 			tail = _("An earlier upgrade of {0} stopped half-way. {1}").format(app_id, rollback_hint(app_id))
 		else:
@@ -911,7 +923,8 @@ def _check_git_address(url: str, ref: str) -> str:
 		ip = ipaddress.ip_address(address)
 		ip = getattr(ip, "ipv4_mapped", None) or ip
 		if not ip.is_global or ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
-			frappe.throw(_("{0} is not a public server; only public repositories can be installed from git.").format(m.group(1)),
+			frappe.throw(_("{0} is not a public server. Only public repositories can be installed from git.").format(
+				m.group(1)),
 				title=_("Not a public server"))
 		vetted.append(f"[{ip}]" if ip.version == 6 else str(ip))
 	return f"{m.group(1)}:443:{','.join(dict.fromkeys(vetted))}"
@@ -941,8 +954,8 @@ def _clone(url: str, ref: str, dest: Path, pin: str) -> str:
 	except (OSError, subprocess.CalledProcessError) as e:
 		frappe.throw(_("git could not run on this server ({0}). Download the repository as a zip and upload it instead.").format(str(e)[:200]))
 	last = next((line for line in reversed(proc.stderr.strip().splitlines()) if line.strip()), "") or f"exit {proc.returncode}"
-	frappe.throw(_("Could not clone {0} at {1}: {2}. Only public repositories can be installed from git; "
-		"for a private one, download the zip and upload it.").format(url, ref, last[:300]), title=_("Clone failed"))
+	frappe.throw(_("Could not clone {0} at {1}: {2}. Only public repositories can be installed from git. For a "
+		"private one, download the zip and upload it.").format(url, ref, last[:300]), title=_("Clone failed"))
 
 
 def _zip_tree(root: Path) -> bytes:

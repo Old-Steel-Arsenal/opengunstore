@@ -19,9 +19,19 @@ class MarketingTemplate(Document):
 		if not tags.is_slug(self.template_name):
 			frappe.throw(_("A template's name is lowercase letters, digits and dashes, up to 60."))
 		if not self.is_new() and self.template_name != self.name:
-			frappe.throw(_("A template's name cannot change; save it under the new name as another template."))
+			frappe.throw(_("A template's name cannot change. Save it under the new name as another template."))
 		self.subject = plain_text(self.subject, 255)
 		self.preheader = plain_text(self.preheader, 255) or None
 		sample = templating.variables(self.sample)
 		self.sample = frappe.as_json(sample) if sample else None
 		templating.check(templating.Stored(self.subject, self.preheader or "", self.body or ""), sample)
+
+	def on_trash(self):
+		from ffl_core.marketing import automations
+
+		if self.flags.force_delete:   # as Frappe's own check of a linked document does
+			return
+		for automation in automations.registry().values():
+			if automation.template == self.name:
+				frappe.throw(_("The {0} email is sent from this template. Edit the template instead of deleting it.").format(
+					frappe.utils.escape_html(automation.label)), title=_("Not deleted"))

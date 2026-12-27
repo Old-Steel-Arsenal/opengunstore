@@ -63,20 +63,20 @@
   {
    "fieldname": "own_ffl_license",
    "fieldtype": "Data",
-   "label": "Our FFL Licence Number",
-   "description": "A web order naming this FFL as the receiving FFL is treated as in-store pickup."
+   "label": "Our FFL License Number",
+   "description": "Web orders that name this FFL as the receiving FFL are in-store pickups."
   },
   {
    "fieldname": "alert_recipients",
    "fieldtype": "Small Text",
    "label": "Alert Recipients",
-   "description": "Comma or newline separated; empty sends to all System Managers."
+   "description": "One per line. Blank sends to every System Manager."
   },
   {
    "fieldname": "alert_assignees",
    "fieldtype": "Small Text",
    "label": "Alert Assignees",
-   "description": "Users, comma or newline separated; empty assigns every Stock, Sales and System Manager."
+   "description": "Users, one per line. Blank assigns every Stock, Sales and System Manager."
   },
   {
    "fieldname": "column_store",
@@ -93,8 +93,7 @@
    "fieldname": "pending_order_age_alert_days",
    "fieldtype": "Int",
    "label": "Pending Order overdue after (days)",
-   "default": "7",
-   "description": "Pending Orders waiting longer than this are marked overdue and listed in the managers' daily digest."
+   "default": "7"
   },
   {
    "default": "0",
@@ -114,11 +113,11 @@
    "label": "Lock Idle Screen After (minutes)",
    "default": "5",
    "non_negative": 1,
-   "description": "A counter screen locks after this many idle minutes; 0 = never."
+   "description": "0 never locks."
   },
   {
    "default": "1",
-   "description": "A price lowered at the counter needs a Sales Manager or System Manager to approve it with their PIN and a reason.",
+   "description": "A Sales Manager or System Manager approves with their PIN and a reason.",
    "fieldname": "require_price_approval",
    "fieldtype": "Check",
    "label": "Require Manager Approval for Price Reductions"
@@ -130,8 +129,7 @@
   {
    "fieldname": "receipt_footer_note",
    "fieldtype": "Small Text",
-   "label": "Receipt Footer Note",
-   "description": "Plain text printed under every receipt, one line per line."
+   "label": "Receipt Footer Note"
   },
   {
    "fieldname": "section_sales_tax",
@@ -143,7 +141,7 @@
    "fieldtype": "Check",
    "label": "Shipping Price Includes Sales Tax",
    "default": "1",
-   "description": "On: the shipping you enter is what the customer pays, sales tax included; off: sales tax is added on top. Existing orders keep the way they were created."
+   "description": "Off adds sales tax on top of the shipping price. Existing orders do not change."
   },
   {
    "fieldname": "column_sales_tax",
@@ -154,7 +152,7 @@
    "fieldtype": "Link",
    "options": "Account",
    "label": "Peace-Officer Exempt Tax Account",
-   "description": "California stores only: the excise tax account that a sale to a peace officer or law enforcement agency is exempt from. The counter then offers a Peace-Officer Exemption that removes this tax and keeps sales tax."
+   "description": "California only: the excise tax account a peace-officer sale is exempt from. Sales tax still applies."
   },
   {
    "fieldname": "section_gunsmithing",
@@ -166,7 +164,7 @@
    "fieldtype": "Link",
    "label": "Gunsmith Labor Item",
    "options": "Item",
-   "description": "Whether labor is taxed follows this item's own Item Tax Template."
+   "description": "Its Item Tax Template decides whether labor is taxed."
   },
   {
    "fieldname": "column_break_gunsmithing",
@@ -194,7 +192,7 @@
    "fieldname": "paper_4473_mode",
    "fieldtype": "Check",
    "label": "Paper 4473 Mode",
-   "description": "4473 and NICS are handled on paper outside this system; the counter records a Paper 4473 instead of calling FastBound."
+   "description": "The counter records a paper 4473 and does not call FastBound."
   },
   {
    "fieldname": "column_compliance_mode",
@@ -227,7 +225,7 @@
    "fieldtype": "Currency",
    "label": "Default Transfer Fee",
    "default": "25",
-   "description": "Charged per firearm on a transfer ticket."
+   "description": "Per firearm."
   },
   {
    "fieldname": "section_sale_agreements",
@@ -238,8 +236,7 @@
    "default": "1",
    "fieldname": "enforce_sale_agreements",
    "fieldtype": "Check",
-   "label": "Require Agreements at Sale",
-   "description": "A counter sale cannot be submitted until the customer has signed the agreements its items need."
+   "label": "Require Agreements at Sale"
   },
   {
    "fieldname": "column_sale_agreements",
@@ -250,7 +247,7 @@
    "fieldtype": "Link",
    "label": "Used Item Agreement",
    "options": "Agreement Template",
-   "description": "Every Used item needs this signed before a counter sale, unless the Item or its Item Group names its own.",
+   "description": "For Used items. An agreement named on the Item or its Item Group is used instead.",
    "depends_on": "enforce_sale_agreements"
   },
   {
@@ -262,7 +259,7 @@
    "fieldname": "serial_placeholders",
    "fieldtype": "Small Text",
    "label": "No-Serial Spellings",
-   "description": "More ways the bound book writes that a gun has no serial number, one per line. NONE, NONE MARKED, NSN, NO SERIAL, N/A and UNKNOWN are always recognized."
+   "description": "One per line. None, None Marked, NSN, No Serial, N/A and Unknown are already recognized."
   },
   {
    "fieldname": "tab_verification",
@@ -285,9 +282,9 @@
   {
    "fieldname": "live_check_rate_limit_per_hour",
    "fieldtype": "Int",
-   "label": "Rate Limit (req/hr)",
+   "label": "Most Lookups per Hour",
    "default": "30",
-   "description": "Only used by the ATF Form Scraper provider."
+   "description": "ATF Form Scraper only."
   },
   {
    "fieldname": "column_live",
@@ -296,13 +293,12 @@
   {
    "fieldname": "live_check_cache_ttl_minutes",
    "fieldtype": "Int",
-   "label": "Cache TTL (minutes)",
-   "default": "1440",
-   "description": "How long a verification result is reused before it is looked up again."
+   "label": "Reuse Results For (minutes)",
+   "default": "1440"
   }
  ],
  "links": [],
- "modified": "2026-12-02 12:00:00.000000",
+ "modified": "2026-12-26 18:00:00",
  "modified_by": "Administrator",
  "module": "FFL Core",
  "name": "FFL Settings",

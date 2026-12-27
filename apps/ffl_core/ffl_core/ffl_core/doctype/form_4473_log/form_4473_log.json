@@ -2,7 +2,7 @@
  "actions": [],
  "autoname": "F4473-.#####",
  "creation": "2026-09-24 20:00:00.000000",
- "description": "One row per completed ATF Form 4473 (FastBound, paper or manager override). Never deleted \u2014 survives the order being deleted or re-run with Redo 4473.",
+ "description": "Every completed ATF Form 4473. A row stays when its order is deleted or its 4473 is redone.",
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
@@ -59,7 +59,7 @@
   {
    "fieldname": "pos_invoice",
    "fieldtype": "Small Text",
-   "label": "POS Invoice(s)",
+   "label": "POS Invoices",
    "read_only": 1,
    "in_standard_filter": 1
   },
@@ -151,7 +151,7 @@
  "index_web_pages_for_search": 0,
  "istable": 0,
  "links": [],
- "modified": "2026-09-24 20:00:00.000000",
+ "modified": "2026-12-26 18:00:00",
  "modified_by": "Administrator",
  "module": "FFL Core",
  "name": "Form 4473 Log",

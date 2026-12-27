@@ -26,7 +26,7 @@ Do this only with the gun in your hands, at the store. A walk-in with no offer y
 
 1. Open the deal and click **Receive gun**.
 2. If the deal has no customer yet, **Who is the seller?** opens. Pick the customer, or click **Create customer**.
-3. The register opens with the **Trade-in (Individual)** dialog filled from the deal: the seller, the gun's details and the offer as the cost. **Apply as credit to this sale** starts unticked, so the store pays the seller now. **Condition Grade** starts empty.
+3. The register opens with the **Trade-in** dialog filled from the deal: the seller, the gun's details and the offer as the cost. **Apply as credit to this sale** starts unticked, so the store pays the seller now. **Condition Grade** starts empty.
 4. Inspect the gun and pick its **Condition Grade**. Check every other field against the gun and the seller's ID, and fill in the rest as for any [trade-in](../counter/trade-ins.md).
 5. Click **Submit Trade-in**.
 

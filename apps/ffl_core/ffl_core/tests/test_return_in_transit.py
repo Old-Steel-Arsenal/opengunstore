@@ -391,6 +391,29 @@ class TestRefusals(ReturnInTransitFixtures):
 			disp.submit()
 		self._refused(disp.name, "Scrap")
 
+	def test_a_destroyed_gun_is_booked_out_with_both_witnesses(self):
+		serial = self._stocked_serial(f"RIT-D-{_uid()}")
+		disp = frappe.get_doc({
+			"doctype": "FFL Disposition", "disposition_date": frappe.utils.now_datetime(),
+			"disposition_type": "Destroyed", "company": self.company, "item": "BO-GUN", "serial": serial,
+			"destroyed_witness1": "A",
+		})
+		disp.flags.ignore_permissions = True
+		disp.insert()
+		with patch("frappe.enqueue"):
+			self.assertRaises(frappe.ValidationError, disp.submit)
+			disp.reload()
+			disp.destroyed_witness2 = "B"
+			disp.submit()
+		self.assertTrue(frappe.db.get_value("FFL Disposition", disp.name, "stock_entry"))
+		self.assertNotEqual(frappe.db.get_value("Serial No", serial, "status"), "Active")
+
+	def test_a_new_disposition_has_no_type_until_one_is_picked(self):
+		doc = frappe.new_doc("FFL Disposition")
+		self.assertFalse(doc.disposition_type)
+		doc.update({"disposition_date": frappe.utils.now_datetime(), "company": self.company, "item": "BO-GUN"})
+		self.assertRaises(frappe.MandatoryError, doc.insert)
+
 	def test_stock_that_left_on_the_invoice_needs_a_credit_note(self):
 		"""Ship-now order: the invoice moved the gun, the disposition issued
 		nothing — bringing it back is a return of the sale, not ours to book."""
@@ -568,6 +591,33 @@ class TestRefundBookedForTheManager(ReturnInTransitFixtures):
 		pe = frappe.get_doc("Payment Entry", out["payment_entry"])
 		self.assertEqual((pe.payment_type, flt(pe.paid_amount)), ("Pay", 1131.21))
 		self.assertEqual(rit.unresolved_return_serials(link, order.name), set())
+
+	def test_a_web_refund_recorded_on_a_closed_day_is_booked_today(self):
+		link = "woo_online_order"
+		day = frappe.utils.add_days(frappe.utils.today(), -5)
+		tax_account, _ship = self._accounts()
+		# Only the row of the voucher: submitting a real one wants the whole year's stock reconciled.
+		closings = ({"doctype": "Period Closing Voucher", "name": "RIT-PCV", "docstatus": 1, "period_end_date": day},
+			{"doctype": "Accounting Period", "name": "RIT-AP", "period_name": "RIT-AP", "start_date": day,
+				"end_date": day, "closed_documents": [{"document_type": "Payment Entry", "closed": 1}]})
+		for closing in closings:
+			with self.subTest(closing["doctype"]):
+				disp, order = self._channel_shipment(link)
+				self._sale(link, order, disp.serial, charges=[(tax_account, 86.21)], shipping=45.0)
+				self._run(disp.name)
+				self._woo_refund(order, 1131.21, 86.21, 45.0)
+				frappe.db.set_value("Woo Online Order Refund", {"parent": order.name}, "recorded_on", day)
+				doc = frappe.get_doc({**closing, "company": self.company})
+				doc.db_insert()
+				self.addCleanup(frappe.db.delete, doc.doctype, doc.name)
+				for row in doc.get("closed_documents") or []:
+					row.parent = doc.name
+					row.db_insert()
+				with patch("frappe.enqueue"):
+					out = rit.resolve_returned_unit_refund(disp.name)
+				self.assertEqual([str(frappe.db.get_value(dt, out[key], "posting_date")) for dt, key in
+					(("Sales Invoice", "credit_note"), ("Payment Entry", "payment_entry"))], [frappe.utils.today()] * 2)
+				frappe.db.delete(doc.doctype, doc.name)
 
 	def test_a_web_refund_that_kept_the_freight_credits_no_freight(self):
 		link = "woo_online_order"

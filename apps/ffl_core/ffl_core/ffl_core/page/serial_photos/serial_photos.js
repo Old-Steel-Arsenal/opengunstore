@@ -12,16 +12,16 @@ frappe.pages['serial-photos'].on_page_load = function (wrapper) {
 	window.gunstore && window.gunstore.ensurePhotoStyles && window.gunstore.ensurePhotoStyles();
 	$('<style>').text(`
 		.sp-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; margin-top: 12px; }
-		.sp-card { border: 1px solid var(--border-color); border-radius: 8px; background: var(--card-bg); padding: 10px; }
+		.sp-card { border: 1px solid var(--border-color); border-radius: var(--border-radius-md); padding: 12px; }
 		.sp-card.is-dragover .pm-drop { border-color: var(--primary); }
-		.sp-card .sp-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 8px; }
+		.sp-card .sp-head { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
 		.sp-card .sp-serial { font-weight: 600; }
-		.sp-card .sp-meta { color: var(--text-muted); font-size: 12px; }
-		.sp-card .sp-thumbs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; min-height: 8px; }
-		.sp-card .sp-thumbs img { width: 56px; height: 56px; object-fit: cover; border-radius: 6px; border: 1px solid var(--border-color); }
-		.sp-card .sp-thumbs .sp-more { width: 56px; height: 56px; display: flex; align-items: center; justify-content: center; border-radius: 6px; border: 1px dashed var(--border-color); color: var(--text-muted); font-size: 12px; }
-		.sp-body { padding: 0 15px 24px; }
-		.sp-empty { color: var(--text-muted); margin-top: 16px; }
+		.sp-card .sp-thumbs { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-bottom: 8px; }
+		.sp-card .sp-thumbs img { width: 56px; height: 56px; object-fit: cover; border-radius: var(--border-radius); border: 1px solid var(--border-color); }
+		.sp-card .pm-drop { width: 100%; background: none; }
+		.sp-card .pm-drop:focus-visible { box-shadow: var(--focus-default); outline: 0; }
+		.sp-body { padding: 0 16px 24px; }
+		.sp-empty { margin-top: 16px; }
 	`).appendTo(page.body);
 
 	const state = { item: null, in_stock_only: 1, search: '' };
@@ -44,7 +44,7 @@ frappe.pages['serial-photos'].on_page_load = function (wrapper) {
 
 	function load() {
 		if (!state.item) {
-			$body.html(`<div class="sp-empty">${__('Pick an Item to list its serial numbers.')}</div>`);
+			$body.html(`<div class="sp-empty text-muted">${__('Pick an item.')}</div>`);
 			return;
 		}
 		frappe.call({
@@ -55,23 +55,21 @@ frappe.pages['serial-photos'].on_page_load = function (wrapper) {
 
 	function render(rows) {
 		if (!rows.length) {
-			$body.html(`<div class="sp-empty">${__('No serials match.')}</div>`);
+			$body.html(`<div class="sp-empty text-muted">${__('No serials match.')}</div>`);
 			return;
 		}
 		const cards = rows.map((s) => {
 			const thumbs = (s.thumbs || []).map((u) => `<img src="${escape(u)}" alt="" loading="lazy">`).join('')
 				+ (s.photo_count > (s.thumbs || []).length
-					? `<div class="sp-more">+${s.photo_count - s.thumbs.length}</div>` : '');
+					? `<span class="text-muted">${__('and {0} more', [s.photo_count - s.thumbs.length])}</span>` : '');
 			return `
 				<div class="sp-card" data-serial="${escape(s.serial_no)}">
 					<div class="sp-head">
 						<a class="sp-serial" href="/app/serial-no/${encodeURIComponent(s.serial_no)}">${escape(s.serial_no)}</a>
-						<span class="sp-meta">${escape(s.status || '')}${s.warehouse ? ' · ' + escape(s.warehouse) : ''} · ${s.photo_count} ${__('photos')}</span>
+						<span class="text-muted">${escape(s.warehouse || s.status || '')}</span>
 					</div>
-					<div class="sp-thumbs">${thumbs}</div>
-					<div class="pm-drop" role="button" tabindex="0">
-						<div>${__('Drop this gun\'s photos here, or click to choose')}</div>
-					</div>
+					${thumbs ? `<div class="sp-thumbs">${thumbs}</div>` : ''}
+					<button type="button" class="pm-drop">${__('Drop photos here, or click to choose')}</button>
 				</div>`;
 		}).join('');
 		$body.html(`<div class="sp-cards">${cards}</div>`);
@@ -85,16 +83,13 @@ frappe.pages['serial-photos'].on_page_load = function (wrapper) {
 				args: { doctype: 'Serial No', name: serial, file_urls: urls },
 				freeze: true,
 			}).then(() => {
-				frappe.show_alert({ message: __('{0}: {1} photo(s) added', [serial, urls.length]), indicator: 'green' });
+				frappe.show_alert({ message: __('{0}: {1} added', [serial, ffl.count(urls.length, 'photo', 'photos')]), indicator: 'green' });
 				load();
 			});
 		});
 	}
 
 	$body.on('click', '.pm-drop', function () { add($(this).closest('.sp-card').data('serial')); });
-	$body.on('keydown', '.pm-drop', function (e) {
-		if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); add($(this).closest('.sp-card').data('serial')); }
-	});
 	$body.on('dragover dragenter', '.sp-card', function (e) { e.preventDefault(); $(this).addClass('is-dragover'); });
 	$body.on('dragleave dragend drop', '.sp-card', function () { $(this).removeClass('is-dragover'); });
 	$body.on('drop', '.sp-card', function (e) {
@@ -103,7 +98,16 @@ frappe.pages['serial-photos'].on_page_load = function (wrapper) {
 		if (files.length) add($(this).data('serial'), files);
 	});
 
-	// Arriving from an Item form's "Upload by serial…" button.
-	const routed = frappe.route_options && frappe.route_options.item_code;
-	if (routed) { frappe.route_options = null; item.set_value(routed); } else { load(); }
+	// An Item form's "Upload by serial…" button names the Item. The page stays loaded, so this is
+	// read on every visit; the state is set first, a control's own change comes later.
+	wrapper.on_page_show = () => {
+		const routed = (frappe.route_options || {}).item_code;
+		if (!routed) return;
+		frappe.route_options = null;
+		Object.assign(state, { item: routed, search: '' });
+		search.set_value('');
+		item.set_value(routed);
+		load();
+	};
+	load();
 };

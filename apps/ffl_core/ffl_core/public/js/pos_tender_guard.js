@@ -21,6 +21,10 @@
 		window.ffl.editOrderResumeSteps = api.editOrderResumeSteps;
 		window.ffl.installClassHook = api.installClassHook;
 		window.ffl.applyHeldTenderCheckoutGuard = api.applyHeldTenderCheckoutGuard;
+		window.ffl.hasEnteredTender = api.hasEnteredTender;
+		window.ffl.typedOnDefault = api.typedOnDefault;
+		window.ffl.prefillTender = api.prefillTender;
+		window.ffl.reopenKeepsTender = api.reopenKeepsTender;
 		window.ffl.isFullyTendered = api.isFullyTendered;
 		window.ffl.balanceDue = api.balanceDue;
 		window.ffl.hasHeldPayment = api.hasHeldPayment;
@@ -39,6 +43,7 @@
 		window.ffl.isPaidOnlineTicket = api.isPaidOnlineTicket;
 		window.ffl.referenceShortfalls = api.referenceShortfalls;
 		window.ffl.referenceFix = api.referenceFix;
+		window.ffl.saveDraft = api.saveDraft;
 		// Reloading or leaving with a cart the server has never seen (or unsaved edits to
 		// a draft) drops it: the browser asks first. Clerks reload to see a fresh status.
 		window.addEventListener('beforeunload', function (e) {
@@ -62,10 +67,8 @@
 	//   2. any `payments` row with a non-zero amount — a recorded Cash/Zelle split
 	//      (reset_mode_of_payments would replace these rows with zeroed defaults).
 	// Signal 2 is intentionally broad (the store's stated rule: "any non-zero payment
-	// row → don't reset"). If a POS flow ever seeds the default mode-of-payment with
-	// the grand total on an UNPAID held draft, that draft is preserved rather than
-	// re-defaulted — harmless (the saved amount matches the saved cart, and on_cart_update
-	// recomputes on edit), and erring toward preserve is the safe direction here.
+	// row → don't reset"). It includes ERPNext's own pre-fill of the default row:
+	// reopenKeepsTender below tells the two apart.
 	// A web order's in-store pickup ticket (POS Invoice.woo_online_order): the buyer
 	// paid on WooCommerce and the ticket's WooCommerce row records it. That row is
 	// not the profile's default mode, so ERPNext's set_default_payment zeroes it on
@@ -96,7 +99,7 @@
 	// browser-only and can't be unit-tested). Mirrors ERPNext pos_controller.js
 	// edit_order for the pinned v16: make_invoice_frm(doctype) →
 	// sync_draft_invoice_to_frm(doctype, name) → frm.refresh(name) →
-	// [reset_mode_of_payments UNLESS the held order carries a live tender] →
+	// [reset_mode_of_payments UNLESS reopenKeepsTender] →
 	// cart.load_invoice() → toggle_components(true). Re-verify the step list against
 	// ERPNext's edit_order on any ERPNext version bump.
 	function editOrderResumeSteps(controller, doctype, name) {
@@ -105,7 +108,7 @@
 			function () { return controller.sync_draft_invoice_to_frm(doctype, name); },
 			function () { return controller.frm.refresh(name); },
 			function () {
-				return hasLiveTender(controller.frm.doc)
+				return reopenKeepsTender(controller.frm.doc)
 					? Promise.resolve()                              // keep the held tender
 					: controller.frm.call('reset_mode_of_payments'); // vanilla: re-default
 			},
@@ -167,16 +170,46 @@
 		}
 	}
 
-	// Entering the payment screen runs ERPNext set_default_payment
-	// (taxes_and_totals.js:1071), which zeroes every non-default payment row when the
-	// POS Profile's set_grand_total_to_default_mop is on. A held/paid order's preserved
-	// split has no default (Cash) row, so ALL rows get zeroed and paid_amount -> 0.
-	// Disabling frm.set_default_payment for a live-tender order makes that guard skip,
-	// so the recorded split survives to the payment screen (semantically correct: a
-	// held order with an entered split must not auto-fill the default MOP with the
-	// grand total). Returns whether it acted.
+	// Money a person entered or that is recorded on the order: a row other than the profile's default, or the default
+	// row once a stamp says it was taken. Without one, the default row alone is ERPNext's pre-fill of the whole total.
+	function hasEnteredTender(doc) {
+		doc = doc || {};
+		if (isPaidOnlineTicket(doc) || flt(doc.card_charged_amount) > 0 || hasHeldPayment(doc) || doc.ffl_cash_taken_at) return true;
+		return (doc.payments || []).some(function (r) { return r && flt(r.amount) !== 0 && !parseInt(r.default, 10); });
+	}
+
+	// Whether a draft opened again keeps its payment rows. The default row alone, not said to be taken, is the pre-fill of
+	// the total at the register's last edit, so Checkout fills it in again. It is a part somebody typed when that edit left
+	// a balance: only the register and a merge write a draft's outstanding_amount.
+	function reopenKeepsTender(doc) {
+		if (!hasLiveTender(doc)) return false;
+		return !!parseInt(doc.is_return, 10) || hasEnteredTender(doc) || flt(doc.outstanding_amount) > TOLERANCE
+			|| doc.payments.some(function (r) { return r && flt(r.amount) !== 0 && trim(r.reference_no); });
+	}
+
+	function defaultRow(doc) {
+		return (doc.payments || []).filter(function (r) { return r && parseInt(r.default, 10); })[0] || {};
+	}
+
+	// Somebody typed the amount on the default row: it is not what ERPNext's pre-fill left there last (prefillTender).
+	function typedOnDefault(frm) {
+		var amount = flt(defaultRow(frm.doc).amount);
+		return !!amount && Math.abs(amount - flt(frm.ffl_prefill)) > TOLERANCE;
+	}
+
+	// ERPNext's pre-fill (`fill`) runs on every cart recompute: the whole total on the default row, the others zeroed.
+	// Never over entered money; at the register, where every pre-fill is seen, nor over an amount typed on that row.
+	function prefillTender(frm, fill, atRegister) {
+		if (atRegister && typedOnDefault(frm)) frm.ffl_prefill = 0;   // still typed when the total passes through it
+		else if (!hasEnteredTender(frm.doc)) {
+			fill();
+			frm.ffl_prefill = flt(defaultRow(frm.doc).amount);
+		}
+	}
+
+	// Entering the payment screen switches the pre-fill off for an order with money entered or recorded on it.
 	function applyHeldTenderCheckoutGuard(frm) {
-		if (!frm || !hasLiveTender(frm.doc)) return false;
+		if (!frm || !hasEnteredTender(frm.doc)) return false;
 		frm.set_default_payment = 0;
 		return true;
 	}
@@ -216,7 +249,7 @@
 	//   no firearm / return / 4473 cleared → complete (vanilla ERPNext label)
 	//   firearm, 4473 pending, nothing held → pay   ("Take Payment")
 	//   firearm, 4473 pending, fully paid  → held  ("Paid — waiting for 4473", quiet)
-	//     — a web pickup ticket (paid on WooCommerce) is always this one
+	//     — a web or GunBroker pickup ticket (paid there) is always this one
 	// `held` is NEVER disabled: the click still runs the submit wrapper, which
 	// re-checks the 4473 on the server (a page that missed the webhook nudge
 	// self-heals on click — a past incident) and resumes a
@@ -233,7 +266,7 @@
 		// A negative ticket takes no money — nothing is "taken" or "held": the
 		// store pays the customer when the order completes, after the 4473.
 		if (isNegativeTicket(doc)) return { key: 'wait', quiet: false };
-		if (hasHeldPayment(doc) || isPaidOnlineTicket(doc)) return { key: 'held', quiet: true };
+		if (hasHeldPayment(doc) || isPaidOnlineTicket(doc) || trim(doc.gunbroker_order)) return { key: 'held', quiet: true };
 		return { key: 'pay', quiet: false };
 	}
 
@@ -491,13 +524,13 @@
 		};
 	}
 
-	// A counter pickup's 4473 ticket (POS Invoice.ffl_counter_order): the money is on the order it hands over, so
+	// A pickup's 4473 ticket (POS Invoice.ffl_counter_order, or .gunbroker_order): the money is on the order it hands over, so
 	// the ticket never takes a tender. null for anything else (a return of a ticket mirrors the ticket); else the
 	// order and whether THIS copy carries money — the register re-applies the price list when it loads a draft —
 	// which a save hands to the server to pin back to $0 (counter_pickup.keep_ticket_free).
 	function pickupTicketState(doc) {
 		doc = doc || {};
-		var order = trim(doc.ffl_counter_order);
+		var order = trim(doc.ffl_counter_order) || trim(doc.gunbroker_order);
 		if (!order || parseInt(doc.is_return, 10)) return null;
 		var money = !!(flt(doc.grand_total) || flt(doc.rounded_total) || flt(doc.paid_amount) || flt(doc.change_amount));
 		(doc.items || []).forEach(function (r) { if (flt((r || {}).rate)) money = true; });
@@ -539,6 +572,19 @@
 		};
 	}
 
+	// Save the register's draft and resolve whether the server stored it. Frappe's frm.save() resolves on a refusal too
+	// and never settles on some (missing field, 403, 500); it always re-enables its button, so a stand-in one says when.
+	function saveDraft(frm) {
+		return new Promise(function (resolve) {
+			var stored = false;
+			function over() {
+				setTimeout(function () { resolve(stored || !(frm.is_dirty() || frm.doc.__islocal)); }, 0);
+			}
+			var button = { set disabled(off) { if (!off) over(); } };
+			frm.save(null, function (r) { stored = !!(r && r.docs); }, button).then(over, over);
+		});
+	}
+
 	// The register's cart is lost on reload: an open, unsaved order holding an item.
 	function cartWouldBeLost(doc) {
 		doc = doc || {};
@@ -550,6 +596,7 @@
 	return {
 		referenceShortfalls: referenceShortfalls,
 		referenceFix: referenceFix,
+		saveDraft: saveDraft,
 		cartWouldBeLost: cartWouldBeLost,
 		PAYOUT_METHODS: PAYOUT_METHODS,
 		pickupTicketState: pickupTicketState,
@@ -567,6 +614,10 @@
 		hasHeldPayment: hasHeldPayment,
 		submitButtonState: submitButtonState,
 		hasLiveTender: hasLiveTender,
+		hasEnteredTender: hasEnteredTender,
+		typedOnDefault: typedOnDefault,
+		prefillTender: prefillTender,
+		reopenKeepsTender: reopenKeepsTender,
 		editOrderResumeSteps: editOrderResumeSteps,
 		installClassHook: installClassHook,
 		applyHeldTenderCheckoutGuard: applyHeldTenderCheckoutGuard,

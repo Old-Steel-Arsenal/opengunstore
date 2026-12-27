@@ -22,6 +22,7 @@ from frappe.tests.utils import FrappeTestCase
 from frappe.utils import now_datetime
 
 from ffl_core.api.serial_correction import correct_serial
+from ffl_core.tests.narrow_stubs import answer_only
 from ffl_core.tests.settings_sandbox import SettingsSandbox
 from ffl_integrations.fastbound.client import FastBoundError
 
@@ -244,7 +245,7 @@ class SerialCorrection(SettingsSandbox, FrappeTestCase):
 		self._submit_retail_disposition(serial, tag)
 		client = MagicMock()
 		with patch(_FB_FROM_SETTINGS, return_value=client):
-			with self.assertRaisesRegex(frappe.ValidationError, "[Dd]isposition"):
+			with self.assertRaisesRegex(frappe.ValidationError, "sold or transferred"):
 				correct_serial(serial, f"SC-NEW-{tag}", "typo")
 		# No partial write; the gun keeps its serial.
 		self.assertTrue(frappe.db.exists("Serial No", serial))
@@ -328,6 +329,24 @@ class SerialCorrection(SettingsSandbox, FrappeTestCase):
 		self.assertEqual(frappe.db.get_value("FFL Acquisition", acq, "serial"), new)
 		self.assertIn("typo, no FastBound here",
 			frappe.db.get_value("FFL Acquisition", acq, "notes") or "")
+
+	def test_a_store_with_ffl_core_alone_corrects_a_serial(self):
+		"""Neither channel app installed: Serial No has no woo_product_id column, and there is no bound book to ask."""
+		serial, acq, _fb = self._make_gun("ALONE", fb_item_id="")
+		core = [a for a in frappe.get_installed_apps() if a not in ("ffl_integrations", "ffl_woo_sync")]
+
+		def reads_woo(doctype, filters=None, fieldname="name", *args, **kwargs):
+			return doctype == "Serial No" and "woo_product_id" in fieldname
+
+		missing = answer_only("frappe.db.get_value", reads_woo,
+			side_effect=frappe.db.ProgrammingError(1054, "Unknown column 'woo_product_id' in 'SELECT'"))
+		column = answer_only("frappe.db.has_column", lambda doctype, name: name == "woo_product_id", return_value=False)
+		with missing, column, patch("frappe.get_installed_apps", return_value=core), \
+				patch(_FB_FROM_SETTINGS) as from_settings, patch("frappe.enqueue"):
+			result = correct_serial(serial, "SC-NEW-ALONE", "typo, core only")
+			from_settings.assert_not_called()
+		self.assertEqual((result["new_serial"], result["fastbound_item_id"]), ("SC-NEW-ALONE", ""))
+		self.assertEqual(frappe.db.get_value("FFL Acquisition", acq, "serial"), "SC-NEW-ALONE")
 
 	def test_switched_off_rename_of_a_pushed_gun_records_the_divergence(self):
 		"""The "nothing to desync" reasoning only holds for a gun that was never

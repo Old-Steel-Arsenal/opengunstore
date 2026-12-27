@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ast
 import json
+import types
 from pathlib import Path
 from unittest.mock import patch
 
@@ -122,6 +123,19 @@ class TestSyncInstalled(ExtensionFixture):
 		self.assertEqual(doc.source, "unknown")          # no sites/extensions.json entry → not claimed as baked
 		self.assertIn("network:api.example.com", doc.permissions)
 		self.assertTrue(sdk.is_enabled(FAKE))
+
+	def test_row_lists_what_its_hooks_are_handed(self):
+		"""The same list as the review card: the manifest's permissions and lint.hook_access."""
+		module = types.SimpleNamespace(app_description="Fake.", gunshop_crm_mail_screen=["ext_fake.x.y"])
+		declared = self.manifest["permissions"]
+		with patch.object(frappe, "get_module", return_value=module):
+			row = registry.describe(FAKE, self.manifest, installed={FAKE}, meta=None)
+			self.assertEqual((json.loads(row["permissions"]), row["description"]), ([*declared, "customer_mail"], "Fake."))
+		on_disk = {"gunshop_card_processors": None}
+		with patch.object(registry, "_hooks_on_disk", return_value=on_disk), patch.object(registry, "_hooks_literal", return_value=None):
+			row = registry.describe(FAKE, self.manifest, installed=set(), meta=None)       # its module cannot be imported here
+		self.assertEqual(json.loads(row["permissions"]), [*declared, "card_payments"])
+		self.assertEqual(api._high_risk(["pos_ui", "customer_mail", "card_payments"]), ["customer_mail", "card_payments"])
 
 	def test_second_sync_is_unchanged_and_keeps_the_switch(self):
 		doc = frappe.get_doc(sdk.DOCTYPE, FAKE)

@@ -22,7 +22,7 @@ raises the republish sentinel.
 
 **Returns:** {"ok": True, "raw": <WC response>}.
 
-<sub>`apps/ffl_woo_sync/ffl_woo_sync/woocommerce/client_api.py:296`</sub>
+<sub>`apps/ffl_woo_sync/ffl_woo_sync/woocommerce/client_api.py:306`</sub>
 
 ## `delist_serial_now`
 
@@ -39,7 +39,7 @@ Set the WooCommerce product for a Serial No to ``draft`` + stock 0.
 
 **Returns:** {"ok": True, "raw": <WC response>}.
 
-<sub>`apps/ffl_woo_sync/ffl_woo_sync/woocommerce/client_api.py:363`</sub>
+<sub>`apps/ffl_woo_sync/ffl_woo_sync/woocommerce/client_api.py:377`</sub>
 
 ## `pull_product_from_woo`
 
@@ -64,7 +64,7 @@ push the change straight back at WooCommerce.
 
 **Returns:** {"ok": True, "doctype": ..., "name": ..., "updated": {field: summary}, "images_imported": n, "image_errors": [...]} — plus "price_note" (optional) when the price was deliberately not written (uniform-priced parent). The Item branch reports the applied price as updated["selling_price"] (it lands via the canonical selling-price helper, not a bare standard_rate write). Refusals (unknown record, never pushed, missing write permission, product deleted on the store) raise a ValidationError with the reason.
 
-<sub>`apps/ffl_woo_sync/ffl_woo_sync/woocommerce/client_api.py:470`</sub>
+<sub>`apps/ffl_woo_sync/ffl_woo_sync/woocommerce/client_api.py:486`</sub>
 
 ## `push_all_serials`
 
@@ -77,11 +77,8 @@ Push (create or update) WC products for all Active Serial Nos of an Item.
 Uses a single pre-built client and pre-fetched attribute IDs to minimise
 HTTP round-trips.  Returns per-serial results and any errors encountered.
 
-.. note:: **Aggregating semantics** — every serial is attempted regardless
-   of earlier failures; errors are collected and returned rather than
-   re-raised.  This differs from
-   :func:`ffl_woo_sync.woocommerce.sync.push_all_serials` which is
-   fail-fast (re-raises the first per-serial exception immediately).
+Every serial is attempted, whatever failed before it; errors are collected and
+returned rather than raised.
 
 | arg | type | required | default | description |
 |---|---|---|---|---|
@@ -90,7 +87,7 @@ HTTP round-trips.  Returns per-serial results and any errors encountered.
 
 **Returns:** {ok, pushed, errors, skipped, total}.
 
-<sub>`apps/ffl_woo_sync/ffl_woo_sync/woocommerce/client_api.py:249`</sub>
+<sub>`apps/ffl_woo_sync/ffl_woo_sync/woocommerce/client_api.py:262`</sub>
 
 ## `push_item_now`
 
@@ -126,7 +123,7 @@ future automation) behave correctly without any client-side detection:
 
 **Raises:** ValidationError: User-facing message on WC / config errors.
 
-<sub>`apps/ffl_woo_sync/ffl_woo_sync/woocommerce/client_api.py:179`</sub>
+<sub>`apps/ffl_woo_sync/ffl_woo_sync/woocommerce/client_api.py:190`</sub>
 
 ## `push_serial_now`
 
@@ -147,7 +144,7 @@ hide).
 
 **Returns:** {"ok": True, "woo_product_id": "<id>", "raw": <WC response>} — or a skipped response when the sync guard refuses.
 
-<sub>`apps/ffl_woo_sync/ffl_woo_sync/woocommerce/client_api.py:325`</sub>
+<sub>`apps/ffl_woo_sync/ffl_woo_sync/woocommerce/client_api.py:337`</sub>
 
 ## `reconcile_now`
 
@@ -176,7 +173,7 @@ to the scheduled reconcile, which is pos_fields_only and content-safe.
 
 **Returns:** {ok, item_result, item_error, dangling, pushed_serials, serial_errors, skipped_serials, variation_errors, dangling_variations}.
 
-<sub>`apps/ffl_woo_sync/ffl_woo_sync/woocommerce/client_api.py:388`</sub>
+<sub>`apps/ffl_woo_sync/ffl_woo_sync/woocommerce/client_api.py:404`</sub>
 
 ## `test_connection`
 
@@ -194,7 +191,7 @@ Probe the WooCommerce store via GET /products?per_page=1 (read auth only).
 
 **Raises:** ValidationError: Settings incomplete or the API call fails — a clean user-facing message in both cases.
 
-<sub>`apps/ffl_woo_sync/ffl_woo_sync/woocommerce/client_api.py:148`</sub>
+<sub>`apps/ffl_woo_sync/ffl_woo_sync/woocommerce/client_api.py:159`</sub>
 
 ## `web_events`
 
@@ -215,7 +212,7 @@ sends the events again later.
 
 **Returns:** {"accepted": [id, ...], "rejected": [{"id": ..., "reason": ...}, ...]}. ``reason`` is ``unknown_type``, ``invalid_email`` or ``invalid_data``; an event in neither list failed unexpectedly (an Error Log is written) and should be sent again.
 
-<sub>`apps/ffl_woo_sync/ffl_woo_sync/woocommerce/client_api.py:547`</sub>
+<sub>`apps/ffl_woo_sync/ffl_woo_sync/woocommerce/client_api.py:563`</sub>
 
 ## `web_inquiry`
 
@@ -247,4 +244,4 @@ CRM is not installed.
 
 **Returns:** {"filed": True, "doctype": "CRM Lead" | "CRM Deal", "name": ..., "created": bool}, or {"filed": False, "reason": ...} when CRM is not installed. Fields are length-capped and stored escaped.
 
-<sub>`apps/ffl_woo_sync/ffl_woo_sync/woocommerce/client_api.py:510`</sub>
+<sub>`apps/ffl_woo_sync/ffl_woo_sync/woocommerce/client_api.py:526`</sub>

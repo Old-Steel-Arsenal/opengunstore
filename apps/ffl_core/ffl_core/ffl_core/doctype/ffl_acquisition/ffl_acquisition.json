@@ -78,7 +78,7 @@
    "label": "Receive Source"
   },
   {
-   "description": "Leave blank to use the default for the source type.",
+   "description": "Blank uses the default for the source type.",
    "fieldname": "transaction_type",
    "fieldtype": "Select",
    "label": "Acquisition Type"
@@ -165,7 +165,7 @@
    "options": "Customer"
   },
   {
-   "description": "For a transfer-in: the customer who will pick the gun up.",
+   "description": "The customer who will pick the gun up.",
    "fieldname": "transfer_for_customer",
    "fieldtype": "Link",
    "in_standard_filter": 1,
@@ -201,7 +201,7 @@
    "search_index": 1
   },
   {
-   "description": "The serial exactly as the bound book records it. Differs from Serial only for a gun with no serial number or one that shares its number with another gun.",
+   "description": "As the bound book records it. Differs from Serial only when the gun has no number or shares one.",
    "fieldname": "ledger_serial",
    "fieldtype": "Data",
    "label": "Ledger Serial",
@@ -259,7 +259,7 @@
  ],
  "is_submittable": 1,
  "links": [],
- "modified": "2026-11-12 12:00:00",
+ "modified": "2026-12-26 18:00:00",
  "modified_by": "Administrator",
  "module": "FFL Core",
  "name": "FFL Acquisition",

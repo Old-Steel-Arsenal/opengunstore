@@ -7,7 +7,7 @@ Upstream resolves `backend` and `websocket` once, when nginx starts, so every ti
 recreated those containers (new IPs) the frontend had to be restarted too, and with two
 backend containers (a rolling swap) it would only ever see one. Here both go through Docker's
 DNS (127.0.0.11) at request time, cached 1 s; a refused connection to one address is retried on
-the next (proxy_next_upstream's default). Nothing else in the template changes: the CI test
+the next (proxy_next_upstream's default). Besides the line noted below nothing else changes: the CI test
 deploy/prod/tests/test_frontend_template.sh renders the image's template through this script
 and fails when the committed file differs, so an upstream template change cannot drift past us.
 """
@@ -30,6 +30,11 @@ for upstream, var, env in (("socketio-server", "socketio_upstream", "SOCKETIO"),
 		out,
 	)
 	n += k
+# A proxy that says "wss" for a websocket (Traefik) means https. Newer base images have the line, the pinned one
+# may not.
+if '"on:wss"' not in out:
+	out, k = re.subn(r'(\n\t"on:)https" https;\n', r'\g<0>\t"on:wss" https;\n', out)
+	n += k - 1
 if n != 3:
-	sys.exit(f"render-template.py: expected 3 substitutions in the upstream template, made {n} — it changed; update this script")
+	sys.exit(f"render-template.py: the upstream template changed (substitutions off by {n - 3}); update this script")
 sys.stdout.write(out)

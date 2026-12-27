@@ -318,8 +318,8 @@ class TestWhatKeepsItFromBeingSent(_Arrivals):
 		doc = arrivals_campaign.draft([pid])
 		frappe.db.set_value(CAMPAIGN, doc.name, "scheduled_at", add_to_date(now_datetime(), days=1))
 		code = _preview(doc)["confirm"]
-		self.assertIn("not at a later time", _preview(doc)["cannot_send"])
-		self.assertIn("not at a later time", self.refused(campaigns.schedule, doc.name, code))
+		self.assertIn("Clear the send time", _preview(doc)["cannot_send"])
+		self.assertIn("Clear the send time", self.refused(campaigns.schedule, doc.name, code))
 		self.refused(campaigns.send, doc.name, code)
 		self.assert_nothing_sent(doc, emails)
 

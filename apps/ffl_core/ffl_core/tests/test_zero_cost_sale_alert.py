@@ -71,7 +71,7 @@ class UnpricedSaleAlert(FrappeTestCase):
         calls = self._warn(self._doc(serial))
         self.assertEqual(len(calls), 1, "the sale must be flagged")
         self.assertIn(serial, str(calls[0]))
-        self.assertIn("NOT blocked", str(calls[0]))
+        self.assertIn("Finish the sale", str(calls[0]))
 
     def test_a_placeholder_penny_cost_still_warns(self):
         # the $0.01 migration guns — a placeholder, not a price

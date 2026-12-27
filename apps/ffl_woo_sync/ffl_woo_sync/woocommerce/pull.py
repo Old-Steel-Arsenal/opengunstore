@@ -58,7 +58,7 @@ import requests
 from frappe import _
 from frappe.utils import flt
 
-from ffl_core.utils import html_to_plain_text
+from ffl_core.utils import count, html_to_plain_text
 from ffl_woo_sync.woocommerce.mapping import listing_web_price
 
 # Import caps — a product gallery is a handful of photos, not an archive.
@@ -134,7 +134,7 @@ def _import_images(images: list, doctype: str, name: str) -> tuple[list[str], li
     images = images or []
     if len(images) > MAX_IMAGES:
         errors.append(_(
-            "{0} more images skipped — only the first {1} are imported."
+            "{0} more images skipped. Only the first {1} are imported."
         ).format(len(images) - MAX_IMAGES, MAX_IMAGES))
     deadline = time.monotonic() + IMAGE_TIME_BUDGET_SECONDS
     for idx, img in enumerate(images[:MAX_IMAGES]):
@@ -142,8 +142,8 @@ def _import_images(images: list, doctype: str, name: str) -> tuple[list[str], li
         if time.monotonic() > deadline:
             budget_truncated = True
             errors.append(_(
-                "time budget ({0}s) exhausted — {1} image(s) not imported."
-            ).format(IMAGE_TIME_BUDGET_SECONDS, len(images[:MAX_IMAGES]) - idx))
+                "The store took longer than {0} seconds. Not imported: {1}."
+            ).format(IMAGE_TIME_BUDGET_SECONDS, count(len(images[:MAX_IMAGES]) - idx, "image", "images")))
             break
         if not src.lower().startswith(("http://", "https://")):
             errors.append(f"{src or '(blank src)'}: unsupported URL")
@@ -224,8 +224,8 @@ def pull_product_from_woo(sku: str, site: str = "retail") -> dict:
         frappe.throw(_("{0} {1} does not exist in the POS.").format(_(doctype), name))
     from ffl_woo_sync.woocommerce.mapping import variant_kind
     if doctype == "Item" and variant_kind(name)[0]:
-        frappe.throw(_("{0} is part of a variable product on WooCommerce; pulling is for "
-            "simple products and per-serial guns.").format(name))
+        frappe.throw(_("{0} is part of a product with options on WooCommerce, which cannot be "
+            "pulled.").format(name))
     if doctype == "Serial No":
         parent = frappe.db.get_value("Serial No", name, "item_code") or ""
         if parent != item_code:
@@ -242,8 +242,8 @@ def pull_product_from_woo(sku: str, site: str = "retail") -> dict:
     woo_id = frappe.db.get_value(doctype, name, pid_field) or ""
     if not woo_id:
         frappe.throw(_(
-            "{0} {1} has no {2} — the product was never pushed to this site, so there is nothing to pull."
-        ).format(_(doctype), name, pid_field))
+            "{0} {1} was never sent to WooCommerce, so there is nothing to pull."
+        ).format(_(doctype), name))
 
     client = WooCommerceClient.from_settings(site)
     try:
@@ -254,13 +254,13 @@ def pull_product_from_woo(sku: str, site: str = "retail") -> dict:
             # deleted on the store. Same shape (and same durable fix) as
             # push_item's 404 arm — run woo_audit_dangling_ids to clear it.
             frappe.throw(_(
-                "WooCommerce product {0} was deleted on the store — the stored {1} is dangling. "
-                "Run woo_audit_dangling_ids to clear it."
-            ).format(woo_id, pid_field))
+                "WooCommerce product {0} was deleted on the store. Ask support to run "
+                "woo_audit_dangling_ids, then send this record again."
+            ).format(woo_id))
         raise
     if not wc:
         frappe.throw(_(
-            "WooCommerce returned no product for id {0} — nothing to pull."
+            "WooCommerce has no product {0}, so there is nothing to pull."
         ).format(woo_id))
 
     doc = frappe.get_doc(doctype, name)
@@ -289,8 +289,8 @@ def pull_product_from_woo(sku: str, site: str = "retail") -> dict:
         # A drop-ship listing's regular price is its WEBSITE price (markup rules,
         # MAP floor) — adopting it would overwrite the store's own tag with it.
         price_note = _(
-            "price not written: this is a drop-ship listing, whose website price "
-            "comes from the Drop-ship Center markup rules, not the store's tag."
+            "Price not written: this is a drop-ship listing, and its website price "
+            "comes from the markup rules in the Drop-ship Center."
         )
     elif price > 0:
         if doctype == "Item":
@@ -307,8 +307,8 @@ def pull_product_from_woo(sku: str, site: str = "retail") -> dict:
             doc.standard_rate = price
         elif frappe.db.get_value("Item", item_code, "uniform_sell_price"):
             price_note = _(
-                "price not written: the parent Item is uniform-priced, so the serial's "
-                "own tag is ignored — set the Item's price instead."
+                "Price not written: this gun's Item uses uniform pricing. Set the price "
+                "on the Item."
             )
         else:
             doc.sell_price = price
@@ -327,21 +327,21 @@ def pull_product_from_woo(sku: str, site: str = "retail") -> dict:
         doc.sale_price = sale
         doc.sale_from = sale_from
         doc.sale_to = sale_to
-        updated["sale"] = _("{0} ({1} – {2})").format(
+        updated["sale"] = _("{0} ({1} to {2})").format(
             sale or _("none"), sale_from or _("open"), sale_to or _("open"))
     elif frappe.db.get_value("Item", item_code, "uniform_sell_price"):
         # Same silent-no-op guard as the regular price: under uniform pricing
         # the serial's own sale tag is ignored by firearm.serial_sale_fields.
         if sale > 0:
             sale_uniform_note = _(
-                "sale price not written: the parent Item is uniform-priced, so the "
-                "serial's own sale tag is ignored — set the sale on the Item instead."
+                "Sale price not written: this gun's Item uses uniform pricing. Set the "
+                "sale on the Item."
             )
     else:
         doc.sale_sell_price = sale
         doc.sale_from = sale_from
         doc.sale_to = sale_to
-        updated["sale"] = _("{0} ({1} – {2})").format(
+        updated["sale"] = _("{0} ({1} to {2})").format(
             sale or _("none"), sale_from or _("open"), sale_to or _("open"))
 
     file_urls, image_errors, budget_truncated = _import_images(
@@ -354,8 +354,8 @@ def pull_product_from_woo(sku: str, site: str = "retail") -> dict:
         # still rebuild with what succeeded — a retry converges to the same
         # set, and the errors list already tells the operator what dropped.
         image_errors.append(_(
-            "gallery left unchanged — the import was cut off by the time "
-            "budget; try again when the store responds faster."
+            "Photos left as they were, because the store answered too slowly. Try "
+            "again later."
         ))
         file_urls = []
     if file_urls:

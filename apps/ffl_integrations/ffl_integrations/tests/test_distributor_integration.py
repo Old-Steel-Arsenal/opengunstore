@@ -336,6 +336,175 @@ class TestPollOrderWorker(_Base):
 		self.assertTrue(do.next_poll_at)  # still backed off despite the failure
 
 
+	def _part_shipped(self):
+		"""20 ordered and acknowledged, 12 shipped, one line of 2 not at all."""
+		do = self._do([{"sku": "DC-ACC", "item_code": "DC-ACC", "wish_qty": 20, "ack_qty": 20},
+			{"sku": "DC-UPC-ACC", "item_code": "000000777001", "wish_qty": 2, "ack_qty": 2}],
+			status="Placed")
+		answer = {"lines": [{"sku": "DC-ACC", "invoiced_qty": 12, "tracking_numbers": ["1Z1"],
+			"invoices": ["INV1"]}, {"sku": "DC-UPC-ACC", "invoiced_qty": 0}]}
+		with mock.patch.object(tasks, "_provider_for",
+				return_value=mock.Mock(get_order_status=lambda _n: answer)), \
+				mock.patch.object(tasks, "notify_admins") as alert:
+			tasks.poll_order(do.name)
+		do.reload()
+		return do, alert
+
+	def test_the_first_of_two_parcels_keeps_the_order_polled(self):
+		do, alert = self._part_shipped()
+		self.assertEqual(do.status, "Partially Shipped")
+		alert.assert_not_called()
+
+	def test_staff_close_an_order_nothing_more_will_come_of(self):
+		do, _alert = self._part_shipped()
+		with mock.patch.object(tasks, "notify_admins") as alert:
+			dist_api.close_short_order(do.name)
+		do.reload()
+		self.assertEqual(do.status, "Complete")
+		self.assertEqual([(ln.line_status, ln.ack_qty, ln.invoiced_qty) for ln in do.lines],
+			[("Shipped", 12, 12), ("Killed", 0, 0)])
+		self.assertIn("short-shipped", alert.call_args.args[0])
+		# Only what shipped is still expected at the door.
+		self.assertEqual([rb.outstanding_qty(ln.as_dict()) for ln in do.lines], [12, 0])
+
+	def test_only_a_part_shipped_order_can_be_closed_short(self):
+		do = self._do([{"sku": "DC-ACC", "item_code": "DC-ACC", "wish_qty": 1}], status="Placed")
+		with self.assertRaises(frappe.ValidationError):
+			dist_api.close_short_order(do.name)
+
+
+class TestPollGate(_Base):
+	def setUp(self):
+		super().setUp()
+		p = mock.patch.object(tasks, "enqueue_distributor")
+		p.start()
+		self.addCleanup(p.stop)
+
+	def test_the_run_is_recorded_on_each_polled_house(self):
+		def poll(enabled):
+			frappe.db.set_value("Distributor", "TEST-DC", {"poll_enabled": enabled,
+				"last_poll_run_at": None}, update_modified=False)
+			tasks.poll_distributor_orders()
+			return frappe.db.get_value("Distributor", "TEST-DC", ["last_poll_run_at", "modified"])
+
+		modified = frappe.db.get_value("Distributor", "TEST-DC", "modified")
+		self.assertEqual(poll(0), (None, modified))
+		ran, after = poll(1)
+		self.assertIsNotNone(ran)
+		self.assertLess(abs(frappe.utils.time_diff_in_seconds(frappe.utils.now_datetime(), ran)), 60)
+		self.assertEqual(after, modified)
+
+
+class TestOrderAlerts(_Base):
+	"""An alert about an order repeats weekly, not at every poll; a new cause is a new alert."""
+
+	PREFIX = "ffl_alert_sent:dist_"
+
+	def setUp(self):
+		super().setUp()
+		frappe.cache.delete_keys(self.PREFIX)
+		self.addCleanup(frappe.cache.delete_keys, self.PREFIX)
+		for target in (mock.patch("ffl_integrations.notifications._recipients", return_value=["owner@example.com"]),
+				mock.patch.object(tasks, "enqueue_distributor")):
+			target.start()
+			self.addCleanup(target.stop)
+		p = mock.patch.object(frappe, "sendmail")
+		self.mail = p.start()
+		self.addCleanup(p.stop)
+
+	def _order(self, status="Placed", days=1, **values):
+		do = self._do([{"sku": sku, "item_code": "DC-ACC", "wish_qty": 2, "ack_qty": 2}
+			for sku in ("DC-ACC", "DC-NO-ITEM")], status=status)
+		frappe.db.set_value("Distributor Order", do.name, {"next_poll_at": None, "placed_at":
+			frappe.utils.add_days(frappe.utils.now_datetime(), -days), **values}, update_modified=False)
+		return do
+
+	def _poll(self, do, hold="", freight=None, killed=()):
+		answer = {"hold_status": hold, "freight": freight, "lines": [
+			{"sku": sku, "invoiced_qty": 0, "item_status": "Killed" if sku in killed else ""}
+			for sku in ("DC-ACC", "DC-NO-ITEM")]}
+		with mock.patch.object(tasks, "_provider_for",
+				return_value=mock.Mock(get_order_status=lambda _n: answer)):
+			tasks.poll_order(do.name)
+
+	def _sent(self, do):
+		"""Subjects mailed about this order, and the shortest time (in days) before one repeats."""
+		quiet = [frappe.cache.ttl(k) for k in frappe.cache.get_keys(self.PREFIX) if do.name.encode() in k]
+		return ([c.kwargs["subject"].split("] ")[1].split(":")[0] for c in self.mail.call_args_list
+			if do.name in c.kwargs["subject"]], min(quiet) / 86400)
+
+	def test_a_stale_order_is_not_mailed_about_every_hour(self):
+		do = self._order(days=15)
+		tasks.poll_distributor_orders()
+		tasks.poll_distributor_orders()
+		subjects, quiet = self._sent(do)
+		self.assertEqual(subjects, ["Distributor order open for more than 14 days"])
+		self.assertGreater(quiet, 6)
+
+	def test_a_hold_and_a_freight_gap_are_not_mailed_about_at_every_poll(self):
+		do = self._order(status="Hold", days=3, freight_cost=0)
+		self._poll(do, hold="FDS Hold", freight=40)
+		self._poll(do, hold="FDS Hold", freight=40)
+		subjects, quiet = self._sent(do)
+		self.assertEqual(sorted(subjects), ["Distributor order on hold (day3)", "Freight differs from the order"])
+		self.assertGreater(quiet, 6)
+		self._poll(do, hold="FDS Hold", freight=55)
+		self.assertEqual(self._sent(do)[0].count("Freight differs from the order"), 2)
+
+	def test_the_short_shipment_mail_says_cancelled(self):
+		self._poll(self._order(), killed=("DC-ACC", "DC-NO-ITEM"))
+		mail = next(c.kwargs for c in self.mail.call_args_list if "short-shipped" in c.kwargs["subject"])
+		self.assertIn("Cancelled", str(mail["message"]))
+		self.assertNotIn("Killed", str(mail["message"]))
+
+	def test_an_order_whose_poll_keeps_failing_is_mailed_about_once_per_cause(self):
+		from ffl_integrations.rsr.api_client import RSRError, RSROrderNotFound
+
+		do = self._order()
+
+		def fail(exc):
+			with mock.patch.object(tasks, "_provider_for",
+					return_value=mock.Mock(get_order_status=mock.Mock(side_effect=exc))):
+				tasks.poll_order(do.name)
+			return len(self._sent(do)[0])
+
+		self.assertEqual(fail(RSRError("network error: connection 1 reset")), 1)
+		self.assertEqual(fail(RSRError("network error: connection 2 reset")), 1)
+		self.assertGreater(self._sent(do)[1], 6)
+		self.assertEqual(fail(RSRError("bad login", rsr_status="99")), 2)
+		self.assertEqual(fail(RSROrderNotFound("not found", rsr_status="98")), 3)
+
+	def test_a_second_short_line_is_mailed_about_at_once(self):
+		do = self._order()
+		self._poll(do, killed=("DC-ACC",))
+		self._poll(do, killed=("DC-ACC",))
+		subjects, quiet = self._sent(do)
+		self.assertEqual(subjects, ["Distributor order short-shipped"])
+		self.assertGreater(quiet, 6)
+		self._poll(do, killed=("DC-ACC", "DC-NO-ITEM"))
+		self.assertEqual(self._sent(do)[0], ["Distributor order short-shipped"] * 2)
+
+
+class TestUpdateTransferFfl(_Base):
+	def test_the_new_dealers_address_replaces_the_old_ones(self):
+		from ffl_integrations.distributor import router
+		from ffl_integrations.tests.site_fixtures import ensure_atf_ffl_record
+
+		new = ensure_atf_ffl_record("9-99-999-07-8K-99971")
+		do = self._do([{"sku": "DC-GUN", "item_code": "DC-GUN", "wish_qty": 1}], status="Hold")
+		frappe.db.set_value("Distributor Order", do.name, {"order_type": "Dropship Firearm", "web_ref": "W-1",
+			"transfer_ffl_license": "9-99-999-07-8K-99972", "transfer_ffl_premise_street": "1 Dealer A Rd",
+			"transfer_ffl_premise_city": "Dallas", "transfer_ffl_premise_state": "CA",
+			"transfer_ffl_premise_zip": "75201"}, update_modified=False)
+		provider = mock.Mock(capabilities=lambda: {"update_ffl"})
+		with mock.patch.object(router, "_do_provider", return_value=provider):
+			router.update_order_ffl(do.name, new)
+		do.reload()
+		self.assertEqual((do.transfer_ffl_license, do.transfer_ffl_record), (new, new))
+		self.assertEqual([do.get(f"transfer_ffl_premise_{part}") for part in ("street", "city", "state", "zip")],
+			["100 Test Pkwy", "Springfield", "TX", "75024"])
+
+
 class TestPlaceOrderWorker(_Base):
 	def test_place_writes_ack_and_sets_placed(self):
 		do = self._do([{"sku": "DC-ACC", "item_code": "DC-ACC", "wish_qty": 2,
@@ -397,6 +566,128 @@ class TestPlaceOrderWorker(_Base):
 		with mock.patch.object(tasks, "_provider_for", return_value=FakeProvider()):
 			tasks.place_order_job(do.name)
 		self.assertEqual(called, [])  # double-guard: not Queued → no placement
+
+
+class TestOrderInError(_Base):
+	"""The two ways out of Error besides Cancel: send it again, or record that the house has it."""
+
+	def _error(self, **line):
+		do = self._do([{"sku": "DC-ACC", "item_code": "DC-ACC", "wish_qty": 2, "unit_cost": 1.0,
+			**line}], status="Error")
+		do.db_set("error", "read timeout")
+		return do
+
+	def _house(self, **kw):
+		house = mock.Mock(finds_sent_orders=True, **kw)
+		p = mock.patch.object(dist_api, "get_providers", return_value={"rsr": house})
+		p.start()
+		self.addCleanup(p.stop)
+		return house
+
+	def test_placed_again_the_error_clears_once_the_house_has_it(self):
+		self._house(place_order=lambda _n: {"web_ref": "W-2", "ack_lines": [
+			{"sku": "DC-ACC", "ack_qty": 2, "unit_cost": 1.0}]})
+		do = self._error()
+		dist_api.confirm_order(do.name)
+		do.reload()
+		# The provider reads the kept error as "sent before": look for it first.
+		self.assertEqual((do.status, do.error), ("Queued", "read timeout"))
+		tasks.place_order_job(do.name)
+		do.reload()
+		self.assertEqual((do.status, do.error or "", do.web_ref), ("Placed", "", "W-2"))
+
+	def _placed_again_at_rsr(self, *rows, **values):
+		"""Placed again at RSR, which has the order: the real provider and client, only the
+		HTTP answer scripted. check-order lists the lines without an acknowledged quantity."""
+		from ffl_integrations.distributor.rsr_provider import RSRProvider
+		from ffl_integrations.rsr.api_client import RSRClient
+		from ffl_integrations.tests.test_rsr_api_client import _cfg, _ok
+
+		config = _cfg()
+		config.order_email = "orders@example.com"
+		answer = {"WebRef": "W-7", "Items": [{"PartNum": "DC-ACC", "Invoiced": 0, "Cost": "$5.00", **row}
+			for row in rows or ({},)]}
+		session = mock.Mock(request=mock.Mock(side_effect=lambda *_a, **_k: _ok(answer)))
+		p = mock.patch.object(tasks, "_provider_for",
+			return_value=RSRProvider(RSRClient(config, session=session)))
+		p.start()
+		self.addCleanup(p.stop)
+		do = self._error()
+		do.db_set(values)
+		dist_api.confirm_order(do.name)
+		tasks.place_order_job(do.name)
+		do.reload()
+		return do, answer
+
+	def test_an_order_rsr_has_counts_as_taken_in_full(self):
+		do, _answer = self._placed_again_at_rsr()
+		self.assertEqual((do.status, do.web_ref, do.lines[0].ack_qty), ("Placed", "W-7", 2))
+		self.assertIn(do.name, [c["do_name"] for c in rb.match_incoming("DC-ACC")["candidates"]])
+
+	def test_the_cost_of_a_drop_ship_order_rsr_has_is_booked(self):
+		from ffl_integrations.distributor import accounting
+
+		do, answer = self._placed_again_at_rsr(order_type="Dropship Accessory")
+		answer["Items"][0].update(Invoiced=2, TrackingNum="1Z1,", DateShipped="20260101,")
+		tasks.poll_order(do.name)
+		self.assertEqual(frappe.db.get_value("Distributor Order", do.name, "status"), "Complete")
+		bill = accounting.ensure_cost_invoice(do.name)["purchase_invoice"]
+		self.assertEqual(frappe.db.get_value("Purchase Invoice", bill, "net_total"), 10)
+
+	def test_a_line_rsr_acknowledged_with_none_stays_at_none(self):
+		do, _answer = self._placed_again_at_rsr({"AckQty": "0"})
+		self.assertEqual((do.status, do.lines[0].ack_qty), ("Placed", 0))
+
+	def test_a_house_that_cannot_look_an_order_up_needs_a_person_to_check(self):
+		self._house().finds_sent_orders = False
+		do = self._error()
+		with self.assertRaises(frappe.ValidationError):
+			dist_api.confirm_order(do.name)
+		self.assertEqual(frappe.db.get_value("Distributor Order", do.name, "status"), "Error")
+		do.onload()   # what the form asks the person by
+		self.assertTrue(do.get_onload("resend_needs_check"))
+		dist_api.confirm_order(do.name, not_at_house=1)
+		self.assertEqual(frappe.db.get_value("Distributor Order", do.name, "status"), "Queued")
+
+	def test_a_draft_never_asks_for_the_check(self):
+		self._house().finds_sent_orders = False
+		do = self._do([{"sku": "DC-ACC", "item_code": "DC-ACC", "wish_qty": 1}])
+		do.onload()
+		self.assertFalse(do.get_onload("resend_needs_check"))
+		dist_api.confirm_order(do.name)
+		self.assertEqual(frappe.db.get_value("Distributor Order", do.name, "status"), "Queued")
+
+	def test_only_the_houses_that_look_an_order_up_say_so(self):
+		from ffl_integrations.distributor.lipseys_provider import LipseysProvider
+		from ffl_integrations.distributor.rsr_provider import RSRProvider
+		from ffl_integrations.distributor.ss_provider import SSProvider
+
+		self.assertEqual([p.finds_sent_orders for p in (RSRProvider, SSProvider, LipseysProvider)],
+			[True, True, False])
+
+	def test_recorded_as_placed_it_is_tracked_and_received(self):
+		do = self._error()
+		dist_api.record_placed_order(do.name, " 7000001 ")
+		do.reload()
+		self.assertEqual((do.status, do.web_ref, do.error or ""), ("Placed", "7000001", ""))
+		self.assertTrue(do.placed_at and do.next_poll_at)
+		# The house said nothing per line, so the lines count as taken in full.
+		self.assertEqual(rb.outstanding_qty(do.lines[0].as_dict()), 2)
+		self.assertIn(do.name, [c["do_name"] for c in rb.match_incoming("DC-ACC")["candidates"]])
+
+	def test_only_an_order_in_error_is_recorded_and_only_with_a_number(self):
+		do = self._error()
+		with self.assertRaises(frappe.ValidationError):
+			dist_api.record_placed_order(do.name, "  ")
+		draft = self._do([{"sku": "DC-ACC", "item_code": "DC-ACC", "wish_qty": 1}])
+		with self.assertRaises(frappe.ValidationError):
+			dist_api.record_placed_order(draft.name, "7000001")
+
+	def test_receiving_one_says_how_to_go_on(self):
+		do = self._error()
+		with self.assertRaises(frappe.ValidationError) as caught:
+			rb.receive_lines(do.name, [{"line_name": do.lines[0].name, "qty": 1}])
+		self.assertIn("Already placed", str(caught.exception))
 
 
 class TestReceiveFromDO(_Base):

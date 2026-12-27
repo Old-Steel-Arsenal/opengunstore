@@ -120,7 +120,7 @@
 		out.push({
 			fieldname: SCAN_FIELD, fieldtype: 'Small Text', label: L('Scan ID'),
 			depends_on: INDIVIDUAL,
-			description: L('Scan the barcode on the back of a driver license or state ID to fill name and address.'),
+			description: L('The barcode on the back of a driver license or state ID.'),
 		});
 		var partPatch = { description: '' };
 		var first = take('ffl_first_name', Object.assign({ mandatory_depends_on: INDIVIDUAL }, partPatch));
@@ -130,7 +130,6 @@
 		[first, middle, last, suffix].forEach(function (df) { if (df) out.push(df); });
 		var name = take('customer_name', {
 			read_only_depends_on: INDIVIDUAL,
-			description: L('Built from the name parts above.'),
 		});
 		if (name) out.push(name);
 		if (opts && opts.family) {
@@ -383,7 +382,7 @@
 			__fflBindScan() {
 				var me = this, field = me.fields_dict[api.SCAN_FIELD];
 				if (!field || !field.$input) return;
-				field.$input.attr('placeholder', __('Scan ID…')).attr('rows', 2).css({ height: '56px', minHeight: '56px' });
+				field.$input.attr('rows', 2).css({ height: '56px', minHeight: '56px' });
 				// An input method (Chinese, Japanese, Korean) swallows the scanner's letters.
 				field.$input.one('compositionstart', function () {
 					frappe.show_alert({ indicator: 'orange', message: __('Switch the keyboard to English (ABC), then scan again.') });

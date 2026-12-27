@@ -254,7 +254,7 @@ class CreateOrderShipping(SettingsSandbox, ShippingChargeBase):
 			})
 
 		before = frappe.db.count("Sales Order")
-		with self.assertRaisesRegex(frappe.ValidationError, "reload the page"):
+		with self.assertRaisesRegex(frappe.ValidationError, "Reload the page"):
 			order(0, 45)
 		self.assertEqual(frappe.db.count("Sales Order"), before)
 		self.assertTrue(order(1, 45)["ok"])  # the page agrees with the setting

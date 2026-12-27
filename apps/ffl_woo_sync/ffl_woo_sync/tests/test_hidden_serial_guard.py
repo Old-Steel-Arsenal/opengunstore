@@ -30,7 +30,9 @@ from unittest.mock import MagicMock, patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
-from ffl_woo_sync.woocommerce import sync
+from ffl_woo_sync.patches import mark_guns_the_pos_took_down
+from ffl_woo_sync.tests.fake_store import StoreCase
+from ffl_woo_sync.woocommerce import channel, client_api, sync, tasks
 from ffl_core.tests.narrow_stubs import answer_only, doctype_is
 
 _FAKE_NOW = "2026-07-18 22:00:00"
@@ -214,11 +216,6 @@ class TestLegitimateRelistPathsStillWork(_PatchNow):
             sync.push_serial("SN-LIVE", client=client, attr_ids={}, _retries=0)
         self.assertNotIn("woo_delisted", mock_sv.call_args[0][2])
 
-    def test_relist_serial_api_relists(self):
-        with patch("ffl_woo_sync.woocommerce.sync.push_serial") as mock_push:
-            sync.relist_serial("SN-BACK", client=MagicMock(), attr_ids={})
-        self.assertTrue(mock_push.call_args.kwargs.get("_relist"))
-
     def test_returned_gun_comes_back_online(self):
         """`sync_serial_listing_task`'s sellable branch — a gun back from a
         return / undispose / released counter hold. Without this the guard would
@@ -314,3 +311,128 @@ class TestReservationDoorDoesNotRelist(FrappeTestCase):
                              relist=kwargs["relist"])
         self.assertIs(mock_push.call_args.kwargs.get("_relist"), False)
         client.update_product.assert_not_called()
+
+
+# ===========================================================================
+# Who hid it: a machine lifts a machine's delist, never a person's
+# ===========================================================================
+
+class TestAMachineRelistsOnlyWhatAMachineHid(StoreCase):
+    """Real rows against an in-memory store: what a shopper sees after each step."""
+
+    def setUp(self):
+        super().setUp()
+        self.gun = self.make_gun(self.make_item("HIDE", "Rifle"))
+        self.page = self.list_gun(self.gun)
+
+    def _marks(self):
+        return frappe.db.get_value("Serial No", self.gun, ["woo_delisted", "woo_channel_delisted"])
+
+    def _away_and_back(self, **away):
+        """The gun leaves the shelf and returns, each move running its listing job."""
+        back = dict(frappe.db.get_value("Serial No", self.gun, list(away), as_dict=True))
+        frappe.db.set_value("Serial No", self.gun, away)
+        tasks.sync_serial_listing_task(self.gun)
+        frappe.db.set_value("Serial No", self.gun, back)
+        tasks.sync_serial_listing_task(self.gun)
+
+    def test_a_gun_staff_took_down_stays_down(self):
+        client_api.delist_serial_now(self.gun)
+        tasks.sync_serial_listing_task(self.gun)  # moved between warehouses, or its ticket dropped
+        self.assertEqual(self.shown(self.page), ("draft", 0))
+        self._away_and_back(consigned_out=1)
+        self.assertEqual(self.shown(self.page), ("draft", 0))
+        tasks.push_serial_task(self.gun, relist=True)  # the web order holding it was cancelled
+        self.assertEqual(self.shown(self.page), ("draft", 0))
+        self.assertEqual(self._marks(), (1, 0))
+
+        # Only the button puts it back.
+        self.assertTrue(client_api.push_serial_now(self.gun)["ok"])
+        self.assertEqual(self.shown(self.page), ("publish", 1))
+        self.assertEqual(self._marks(), (0, 0))
+
+    def test_a_gun_staff_trashed_on_the_store_stays_down(self):
+        self.store.products[self.page]["status"] = "trash"
+        tasks._run_reconcile()
+        self.assertEqual(self._marks(), (1, 0))
+        tasks.sync_serial_listing_task(self.gun)
+        self.assertEqual(self.shown(self.page)[0], "trash")
+
+    def test_a_consigned_gun_returns_to_the_store(self):
+        self._away_and_back(consigned_out=1)
+        self.assertEqual(self.shown(self.page), ("publish", 1))
+        self.assertEqual(self._marks(), (0, 0))
+
+    def test_so_does_one_the_sweep_took_down(self):
+        frappe.db.set_value("Serial No", self.gun, "consigned_out", 1)
+        tasks._retire_departed_guns("retail")
+        self.assertEqual((self.shown(self.page), self._marks()), (("draft", 0), (1, 1)))
+        frappe.db.set_value("Serial No", self.gun, "consigned_out", 0)
+        tasks.sync_serial_listing_task(self.gun)
+        self.assertEqual(self.shown(self.page), ("publish", 1))
+
+    def test_staff_hiding_a_gun_a_machine_took_down_is_final(self):
+        frappe.db.set_value("Serial No", self.gun, "consigned_out", 1)
+        tasks.sync_serial_listing_task(self.gun)
+        client_api.delist_serial_now(self.gun)
+        frappe.db.set_value("Serial No", self.gun, "consigned_out", 0)
+        tasks.sync_serial_listing_task(self.gun)
+        self.assertEqual(self.shown(self.page), ("draft", 0))
+
+    def test_a_gun_the_pos_takes_down_during_the_sweep_returns(self):
+        def on_request(method, path, params, body):
+            if method == "GET" and params.get("include"):  # its gun is listed, its page not read yet
+                self.store.on_request = None
+                channel.serial_channel_exit(self.gun, channel="gunbroker", reason="sold")
+                self.run_jobs()
+
+        self.store.on_request = on_request
+        tasks._run_reconcile()
+        self.assertEqual((self.shown(self.page), self._marks()), (("draft", 0), (1, 1)))
+        channel.serial_channel_return(self.gun, channel="gunbroker", reason="released")
+        self.run_jobs()
+        self.assertEqual(self.shown(self.page), ("publish", 1))
+
+    def test_a_sold_page_forgets_who_hid_it(self):
+        """Else a page hidden by a person later, on its return, would read as a machine's."""
+        channel.serial_channel_exit(self.gun, channel="gunbroker", reason="sold")
+        self.run_jobs()
+        self.assertEqual(self._marks(), (1, 1))
+        sync.archive_serial_sold(self.gun)
+        self.assertEqual(self._marks(), (0, 0))
+
+
+class TestGunsTakenDownBeforeThePosKeptAMark(StoreCase):
+    """The upgrade patch, on pages an older version left at draft with no mark of who did it."""
+
+    def setUp(self):
+        super().setUp()
+        self.item = self.make_item("OLD", "Rifle")
+
+    def _hidden(self, name, **fields):
+        gun = self.make_gun(self.item, name, woo_delisted=1, **fields)
+        return gun, self.list_gun(gun, status="draft", stock_quantity=0)
+
+    def _patched(self, gun):
+        mark_guns_the_pos_took_down.execute()
+        return frappe.db.get_value("Serial No", gun, "woo_channel_delisted")
+
+    def test_a_gun_out_at_the_upgrade_returns_to_the_store(self):
+        for name, away in (("CONS", {"consigned_out": 1}), ("SHIP", {"status": "Delivered", "warehouse": None}),
+                ("WEB", {"woo_reserved": 1, "woo_order": "1001"})):
+            with self.subTest(name):
+                gun, page = self._hidden(name, **away)
+                self.assertEqual(self._patched(gun), 1)
+                self.assertEqual(self.shown(page), ("draft", 0))
+                frappe.db.set_value("Serial No", gun, {"status": "Active", "warehouse": "Stores - FT",
+                    "consigned_out": 0, "woo_reserved": 0, "woo_order": None})
+                tasks.sync_serial_listing_task(gun)
+                self.assertEqual(self.shown(page), ("publish", 1))
+
+    def test_a_gun_staff_hid_is_not_marked(self):
+        """On the shelf, or held by GunBroker: a GunBroker sale has always left its own mark."""
+        for name, fields in (("SHELF", {}), ("GB", {"gb_reserved": 1, "gb_order": "GB-1"}),
+                ("GBQ", {"gb_sold_unknown": 1}), ("CUST", {"is_transfer_gun": 1})):
+            with self.subTest(name):
+                gun, _page = self._hidden(name, **fields)
+                self.assertEqual(self._patched(gun), 0)

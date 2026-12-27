@@ -112,7 +112,7 @@ function takeScan(frm, raw) {
 	frm.set_value('scan_id', '');
 	const p = window.ffl && ffl.aamva && ffl.aamva.parse(raw, { ids: true });
 	if (!p || !p.first || !p.last) {
-		frappe.show_alert({ indicator: 'red', message: __("That didn't read as a licence. Scan it again.") });
+		frappe.show_alert({ indicator: 'red', message: __('That did not read as a license. Scan it again.') });
 		return;
 	}
 	frm._scanId = p.idNumber || null;
@@ -138,7 +138,7 @@ function pickCustomer(rows) {
 			title: __('Who is this?'),
 			fields: [{ fieldtype: 'Select', fieldname: 'customer', label: __('Customer'), reqd: 1,
 				options: rows.map((x) => ({ value: x.name,
-					label: esc(x.customer_name) + ' — ' + (x.address ? esc(x.address) : __('no address')) }))
+					label: esc(x.customer_name) + ', ' + (x.address ? esc(x.address) : __('no address')) }))
 					.concat([{ value: '__new', label: __('Someone new: create the customer') }]) }],
 			primary_action_label: __('Use'),
 			primary_action: (v) => { picked = v.customer === '__new' ? { new: true } : { name: v.customer }; d.hide(); },
@@ -233,27 +233,28 @@ function draw(frm, st) {
 	const cur = (v) => format_currency(v, frappe.defaults.get_default('currency'));
 	const auth = st.authorization;
 
-	// What stands: authorization, deposit, open register drafts.
+	// What is still open: the signature, register drafts. A held deposit alone is a plain line.
+	const unsigned = auth && !['signed', 'expiring'].includes(auth.state);
 	const lines = [];
-	if (auth) {
-		const label = { signed: __('signed'), expiring: __('signed'), pending: __('sent, not signed yet'),
-			missing: __('not signed'), expired: __('not signed') }[auth.state] || auth.state;
-		lines.push(__('Intake authorization: {0}', [label]));
+	if (open && unsigned) {
+		lines.push(auth.state === 'pending' ? __('The intake authorization was sent and is not signed yet.')
+			: __('The intake authorization is not signed.'));
 	}
 	if (st.deposit_held) lines.push(__('Deposit held: {0}', [cur(st.deposit_held)]));
 	if (st.drafts && st.drafts.deposit) lines.push(__('A payment for this job is parked at the register ({0}).', [st.drafts.deposit]));
 	if (st.drafts && st.drafts.pickup) lines.push(__('Pick-up invoice {0} is open at the register.', [st.drafts.pickup]));
 	if (st.drafts && st.drafts.refund) lines.push(__('Deposit refund {0} is open at the register.', [st.drafts.refund]));
-	if (lines.length) frm.dashboard.set_headline(lines.map(frappe.utils.escape_html).join('<br>'));
+	const waiting = lines.length > (st.deposit_held ? 1 : 0);
+	if (lines.length) frm.dashboard.set_headline(lines.map(frappe.utils.escape_html).join('<br>'), waiting ? 'orange' : 'white', !waiting);
 
-	if (open && auth && !['signed', 'expiring'].includes(auth.state)) {
+	if (open && unsigned) {
 		frm.add_custom_button(__('Get authorization signed'), () => {
 			ffl.agreements.request(d.customer, auth.template, { customer_name: d.customer_name,
 				reference_doctype: d.doctype, reference_name: d.name, done: () => frm.reload_doc() });
-		}).addClass('btn-primary');
+		});
 	}
 	if (open && !d.purchase_receipt) {
-		frm.add_custom_button(__('Log in bound book'), () => logDialog(frm), __('Bound book'));
+		frm.add_custom_button(__('Log in bound book'), () => logDialog(frm));
 	}
 	if (d.status === 'Received' || d.status === 'Ready') {
 		frm.add_custom_button(d.status === 'Ready' ? __('Reopen work') : __('Start work'),
@@ -265,7 +266,7 @@ function draw(frm, st) {
 	if (d.status === 'Ready') {
 		frm.add_custom_button(__('Notify customer'), () => notifyDialog(frm), __('Status'));
 		frm.add_custom_button(st.drafts && st.drafts.pickup ? __('Open pick-up at the register') : __('Pick up at the register'),
-			() => toRegister(frm)).addClass('btn-primary');
+			() => toRegister(frm));
 	}
 	if (open) {
 		frm.add_custom_button(__('Cancel work order'), () => {
@@ -276,14 +277,14 @@ function draw(frm, st) {
 	if (!open && flt(st.deposit_held) > 0) {
 		// At the register, so a card payment is refunded to the card.
 		frm.add_custom_button(st.drafts && st.drafts.refund ? __('Open refund at the register') : __('Refund deposit at the register'),
-			() => toRegister(frm, 'refund'), __('Money'));
+			() => toRegister(frm, 'refund'));
 	}
 }
 
 function logDialog(frm) {
 	const d = frm.doc;
 	frappe.prompt([
-		{ fieldtype: 'HTML', options: '<p>' + __('{0}\'s gun is logged into the bound book as a Gunsmithing acquisition and held for them at zero cost, never for sale. At pick-up a Gunsmithing disposition returns it to them.', [frappe.utils.escape_html(d.customer_name || d.customer)]) + '</p>' },
+		{ fieldtype: 'HTML', options: '<p>' + __('{0}\'s gun goes into the bound book until pick-up. It is never for sale.', [frappe.utils.escape_html(d.customer_name || d.customer)]) + '</p>' },
 		{ fieldtype: 'Select', fieldname: 'id_type', label: __('ID Type'), reqd: 1, default: d.id_type,
 			options: ['', 'Driver License', 'State ID', 'Passport', 'Military ID', 'Other'] },
 		{ fieldtype: 'Data', fieldname: 'id_number', label: __('ID Number'), reqd: 1, default: d.id_number },
@@ -293,7 +294,7 @@ function logDialog(frm) {
 function notifyDialog(frm) {
 	frappe.prompt({ fieldtype: 'Select', fieldname: 'via', label: __('How'), reqd: 1,
 		options: ['Email', 'Phone', 'Text'], default: frm.doc.email ? 'Email' : 'Phone',
-		description: __('Email sends the pick-up email now; Phone and Text only record that you called or texted.') },
+		description: __('Email goes out now. Phone and Text only record that you called or texted.') },
 	(v) => act(frm, 'notify_customer', { via: v.via }, (m) => {
 		frappe.show_alert({ indicator: 'green', message: m.email ? __('Emailed {0}', [m.email]) : __('Recorded') });
 		frm.reload_doc();

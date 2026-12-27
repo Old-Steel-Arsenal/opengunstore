@@ -102,7 +102,7 @@ test('stock HTML comes back untouched and one GET follows the page, names de-dup
 	assert.match(cards[0].inner.chips[0], /Paid \$712\.25 of \$3084\.04/);
 	assert.match(cards[0].inner.chips[0], /Awaiting 4473/);
 	assert.match(cards[1].inner.chips[0], /Not paid/);
-	assert.match(cards[1].inner.chips[0], /Cash \$50\.00 entered · not confirmed/);
+	assert.match(cards[1].inner.chips[0], /Cash \$50\.00 not confirmed/);
 	assert.doesNotMatch(cards[1].inner.chips[0], /4473/, 'no 4473 chip without a regulated firearm');
 });
 
@@ -182,7 +182,7 @@ test('payment labels', () => {
 	assert.strictEqual(status.paymentLabel({ state: 'in_progress', paid: 0, due: 500 }, 'USD', env).text, 'Card in progress');
 	assert.strictEqual(
 		status.paymentLabel({ state: 'in_progress', paid: 712.25, due: 3084.04 }, 'USD', env, true).text,
-		'Card in progress · Paid $712.25 of $3084.04', 'the first card of a split stays visible while the second runs');
+		'Card in progress, paid $712.25 of $3084.04', 'the first card of a split stays visible while the second runs');
 	assert.strictEqual(status.paymentLabel({ state: 'paid', paid: 5, due: 5 }, 'USD', env, false).text, 'Paid');
 	assert.strictEqual(status.paymentLabel({ state: 'paid', paid: 5, due: 5 }, 'USD', env, true).text, 'Paid $5.00');
 	assert.strictEqual(status.paymentLabel({ state: 'partial', paid: 1, due: 5 }, 'USD', env).text, 'Paid $1.00 of $5.00');

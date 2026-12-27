@@ -1,13 +1,6 @@
 // GunBroker Settings form.
 //
-// Two buttons, both read-only against GunBroker. Nothing here can create,
-// change or end a listing — this form is where somebody decides whether the
-// integration is safe to switch on, and a button that writes to a marketplace
-// does not belong on that page.
-//
-// The buttons appear only once the integration is enabled: before that every
-// call would come back "GunBroker is switched off", and offering an action
-// whose only outcome is that message wastes the operator's time.
+// Two buttons, shown once the integration is on. Both only read from GunBroker.
 
 frappe.ui.form.on('GunBroker Settings', {
 	refresh(frm) {
@@ -17,17 +10,15 @@ frappe.ui.form.on('GunBroker Settings', {
 		if (!frm.doc.enabled) return;
 		const GROUP = __('GunBroker');
 
-		// On the toolbar itself, not in the group: it is the one thing to press
-		// after every change on this page.
-		const $test = frm.add_custom_button(__('Test Connection'), function () {
+		// On the toolbar itself, not in the group: pressed after every change here.
+		frm.add_custom_button(__('Test Connection'), function () {
 			frappe.call({
 				method: 'ffl_integrations.gunbroker.client_api.test_connection',
 				freeze: true,
 				freeze_message: __('Contacting GunBroker…'),
 				callback(resp) { _gbConnectionResult(resp.message || {}); },
 			});
-		});
-		$test.removeClass('btn-default').addClass('btn-primary');
+		}).removeClass('btn-default').addClass('btn-primary');
 
 		frm.add_custom_button(__('Fetch Listing Defaults'), function () {
 			frappe.call({
@@ -39,8 +30,10 @@ frappe.ui.form.on('GunBroker Settings', {
 					if (!m.ok) return;
 					frappe.msgprint({
 						title: __('GunBroker account defaults'),
-						message: `<pre style="max-height:420px;overflow:auto">${
-							frappe.utils.escape_html(JSON.stringify(m.defaults, null, 2))}</pre>`,
+						// gatewayEnabled -> Gateway enabled
+						message: _gbTable(Object.entries(m.defaults || {}).map(([k, v]) => [
+							(k.charAt(0).toUpperCase() + k.slice(1)).replace(/([a-z])([A-Z])/g, (_m, a, b) => `${a} ${b.toLowerCase()}`),
+							typeof v === 'boolean' ? (v ? __('yes') : __('no')) : v && typeof v === 'object' ? JSON.stringify(v) : v ?? ''])),
 					});
 				},
 			});
@@ -48,18 +41,21 @@ frappe.ui.form.on('GunBroker Settings', {
 	},
 });
 
-// The sandbox is the one environment worth a standing note: nothing done on it
-// reaches a buyer, and the form says so before anyone reads a sandbox result as
-// real. The live marketplace is the ordinary working state and gets no banner —
-// a red bar over the correct configuration reads as an error.
+// Only the sandbox gets a note: nothing done on it reaches a buyer.
 function _gbEnvironmentBanner(frm) {
 	if (frm.doc.enabled && frm.doc.sandbox_mode) {
 		frm.dashboard.set_headline(
-			__('Sandbox — calls go to api.sandbox.gunbroker.com. Nothing here reaches real buyers.'),
+			__('Sandbox mode is on. Nothing here reaches real buyers.'),
 			'blue');
 		return;
 	}
 	frm.dashboard.clear_headline();
+}
+
+function _gbTable(rows) {
+	const esc = (v) => frappe.utils.escape_html(String(v));
+	return `<table class="table table-bordered"><tbody>${rows.map(
+		([k, v]) => `<tr><td style="width:45%">${esc(k)}</td><td>${esc(v)}</td></tr>`).join('')}</tbody></table>`;
 }
 
 function _gbConnectionResult(m) {
@@ -67,13 +63,13 @@ function _gbConnectionResult(m) {
 		frappe.msgprint({
 			title: __('Could not connect to GunBroker'),
 			message: `${frappe.utils.escape_html(m.error || __('No reason given.'))}
-				<br><br>${__('Environment')}: <b>${m.sandbox ? __('sandbox') : __('LIVE')}</b>`,
+				<br><br>${__('Environment')}: <b>${m.sandbox ? __('Sandbox') : __('Live')}</b>`,
 			indicator: 'red',
 		});
 		return;
 	}
 	const rows = [
-		[__('Environment'), m.sandbox ? __('Sandbox') : __('LIVE marketplace')],
+		[__('Environment'), m.sandbox ? __('Sandbox') : __('Live')],
 		[__('API address'), m.base_url || '—'],
 		[__('GunBroker server time'), m.server_time || '—'],
 		[__('Signed in as'), m.account || '—'],
@@ -85,9 +81,7 @@ function _gbConnectionResult(m) {
 		: '';
 	frappe.msgprint({
 		title: __('GunBroker connection OK'),
-		message: '<table class="table table-bordered"><tbody>' + rows.map(
-			([k, v]) => `<tr><td style="width:45%">${k}</td><td>${frappe.utils.escape_html(String(v))}</td></tr>`,
-		).join('') + '</tbody></table>' + warnings,
+		message: _gbTable(rows) + warnings,
 		indicator: 'green',
 	});
 }

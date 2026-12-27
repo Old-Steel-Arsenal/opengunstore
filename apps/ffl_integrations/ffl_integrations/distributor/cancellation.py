@@ -75,10 +75,9 @@ def alert_shipped(shipped, *, source_label: str, source_name: str) -> None:
 		return
 	joined = ", ".join(shipped)
 	notify_admins(
-		f"Cancelled a {source_label} whose goods already SHIPPED: {source_name}",
-		f"{source_name} was cancelled, but distributor order(s) {joined} are already "
-		f"Complete — the goods shipped to the customer. Arrange the return/RMA per "
-		f"docs/rsr-fds-after-sale-sop.md; the sale has been reversed in the books.",
+		f"Cancelled a {source_label} whose goods already shipped: {source_name}",
+		f"{source_name} was cancelled, but these distributor orders already shipped to the customer: "
+		f"{joined}. Arrange the return. The sale is already reversed in the books.",
 		dedup_key=f"dist_cancel_shipped_{source_name}")
 
 
@@ -88,8 +87,7 @@ def alert_live(live, *, source_label: str, source_name: str) -> None:
 		return
 	joined = ", ".join(live)
 	notify_admins(
-		f"{source_label} cancelled with LIVE distributor orders: {source_name}",
-		f"{source_name} was cancelled, but these distributor orders are already placed "
-		f"and cannot be recalled through the API: {joined}.\n\nContact the distributor "
-		f"to arrange a return, and follow docs/rsr-fds-after-sale-sop.md.",
+		f"{source_label} cancelled, but the distributor still has its orders: {source_name}",
+		f"{source_name} was cancelled, but these distributor orders are already placed and cannot be "
+		f"recalled from the POS: {joined}. Contact the distributor to arrange a return.",
 		dedup_key=f"dist_cancel_live_{source_name}")

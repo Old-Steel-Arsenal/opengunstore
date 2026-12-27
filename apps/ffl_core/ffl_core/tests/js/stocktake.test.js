@@ -1,13 +1,14 @@
 'use strict';
 // Pure kernel of the Inventory Count page: merging what was scanned over the expected
-// shelf lists, the "uncounted only" filter, and the finalize selection. No DOM / Frappe.
+// shelf lists, the "uncounted only" filter, and the finalize selection. No DOM / Frappe. Then typing quantities on the page.
 const test = require('node:test');
 const assert = require('node:assert');
 const {
 	stkcKey, stkcMergeSerials, stkcMergeItems, stkcFilterSerials,
 	stkcFilterItems, stkcTouched, stkcMissingRows, stkcBlockedRows, stkcItemStatus, stkcTotals, stkcPatchCounted, stkcDefaultTicked,
-	stkcSelectedRows, stkcNeverScanned,
+	stkcSelectedRows, stkcNeverScanned, StocktakeApp,
 } = require('../../ffl_core/page/stocktake/stocktake.js');
+const { openDesk, node } = require('./desk_page_harness.js');
 
 const GUNS = [
 	{ serial: 'A1', item_code: 'G', item_name: 'Glock 19', manufacturer: 'Glock', model_name: '19', caliber: '9mm', warehouse: 'Shelf', reason: '', label: '' },
@@ -144,4 +145,66 @@ test('rows with an open register sale are the ones that block finalize', () => {
 		{ item_code: 'B', open_register_sales: [] }, { item_code: 'C' }];
 	assert.deepStrictEqual(stkcBlockedRows(rows).map((r) => r.item_code), ['A']);
 	assert.deepStrictEqual(stkcBlockedRows([rows[1], rows[2]]), []);
+});
+
+// ------------------------------------------------------------------ typing quantities
+
+// An open count on the Items tab with two items. set_qty answers as `server` says; `redraws` counts whole redraws and
+// reloads, which would drop a number being typed in another box.
+function openCount(server) {
+	openDesk();
+	Object.assign(globalThis, { CSS: { escape: (s) => s }, document: { activeElement: { classList: { contains: () => true } } } });
+	frappe.ui.badge = { html: (b) => b.label };
+	const app = Object.create(StocktakeApp.prototype);
+	Object.assign(app, { count: 'IC-1', tab: 'items', warehouse: 'Shelf', frozen: false, filters: {}, unsaved: {},
+		_chain: Promise.resolve(), _failures: 0, $view: node(), redraws: 0, said: [], asked: [],
+		state: { status: 'Open', warehouses: ['Shelf'], serials: [], found: {}, counted: [],
+			items: ['CLP', 'ROD'].map((c) => ({ item_code: c, item_name: `Item ${c}`, warehouse: 'Shelf', expected: 5, upc: '' })) },
+		api: async (method, args) => { app.asked.push(method); return server(method, args); },
+		refresh() { app.redraws += 1; }, renderBody() { app.redraws += 1; }, focusScan() {},
+		say(kind, text) { app.said.push(text); }, finalizeDialog() { app.finalizing = true; } });
+	// The row as it is drawn: the number in its box, and what stands beside it.
+	app.row = (code) => {
+		app.renderItems(app.rows().items);
+		const row = app.$view.find('.tab-body').html().split('<tr ').find((h) => h.startsWith(`data-item="${code}"`));
+		return { box: row.match(/qty-input[\s\S]*?value="(.*?)"/)[1], state: row.match(/item-state">([\s\S]*?)<\/td>/)[1].replace(/<.*?>/g, '').replace(/\s+/g, ' ').trim() };
+	};
+	return app;
+}
+
+test('a quantity that did not save keeps its number and says so; the other boxes are left alone', async () => {
+	let up = false;
+	const app = openCount((method, args) => {
+		if (!up) throw new Error('offline');
+		return { counted: Number(args.qty), entry: 'E1', last_entry: 'E1', last_delta: 5 };
+	});
+	await app.setQty('CLP', 'Shelf', '5');
+	assert.strictEqual(app.redraws, 0);
+	assert.deepStrictEqual(app.row('CLP'), { box: '5', state: 'Not saved Try again' });
+	assert.deepStrictEqual(app.row('ROD'), { box: '', state: '' });
+	up = true;
+	await app.setQty('CLP', 'Shelf', '5');
+	assert.deepStrictEqual(app.row('CLP'), { box: '5', state: 'OK Undo last (+5)' });
+});
+
+test('Finalize waits for a quantity that did not save, until it is saved or cleared', async () => {
+	const app = openCount((method) => { if (method === 'set_qty') throw new Error('offline'); return {}; });
+	const finalize = () => { app.startFinalize(); return app._chain.then(() => new Promise((r) => { setTimeout(r, 0); })); };
+	app.$scan = { prop() {} };
+	await app.setQty('ROD', 'Shelf', '3');
+	await finalize();
+	assert.ok(!app.finalizing && !app.frozen);
+	assert.match(app.said[0], /Item ROD/);
+	assert.deepStrictEqual(app.row('ROD'), { box: '3', state: 'Not saved Try again' });
+	await app.setQty('ROD', 'Shelf', '');
+	assert.deepStrictEqual(app.row('ROD'), { box: '', state: '' });
+	await finalize();
+	assert.ok(app.finalizing);
+});
+
+test('an added item with no row yet: the message says which one to add again', async () => {
+	const app = openCount(() => { throw new Error('offline'); });
+	await app.setQty('NEW', 'Shelf', '2');
+	assert.match(app.said[0], /NEW/);
+	assert.deepStrictEqual(Object.keys(app.unsaved), []);
 });

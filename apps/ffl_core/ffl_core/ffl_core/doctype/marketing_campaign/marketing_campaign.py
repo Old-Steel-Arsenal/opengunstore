@@ -31,7 +31,8 @@ class MarketingCampaign(Document):
 			if not campaigns.KEY.match(self.key or ""):
 				frappe.throw(_("A campaign's key is lowercase letters, digits and dashes, up to 80."))
 			if frappe.db.exists(EVENT, {"campaign": self.key}):
-				frappe.throw(_("{0} was already used for a mail: choose another key.").format(escape_html(self.key)))
+				frappe.throw(_("{0} was already used for a mail. Choose another key.").format(
+					escape_html(self.key)))
 			if not self.flags.via_campaigns:
 				self.update({field: None for field in campaigns.SYSTEM_FIELDS})
 				self.status = campaigns.DRAFT
@@ -70,7 +71,7 @@ class MarketingCampaign(Document):
 		if before and before.status != campaigns.DRAFT:
 			for field in campaigns.CONTENT_FIELDS:
 				if self._changed(before, field):
-					frappe.throw(_("Campaign {0} is {1}: only a draft can be edited.").format(
+					frappe.throw(_("Campaign {0} is {1}. Only a draft can be edited.").format(
 						escape_html(self.name), _(before.status)), title=_("Not changed"))
 		if (self.status or campaigns.DRAFT) == campaigns.DRAFT and self.not_opened:
 			if self.not_opened == self.key or not frappe.db.exists(EVENT, {"campaign": self.not_opened, "kind": SENT}):
@@ -82,8 +83,8 @@ class MarketingCampaign(Document):
 			if not self.flags.via_campaigns and not frappe.db.exists(EVENT, {"campaign": self.not_opened, "kind": OPENED}):
 				named = frappe.db.get_value(campaigns.CAMPAIGN, self.not_opened, "opens_tracked")
 				if not cint(switches()["track_opens"] if named is None else named):
-					frappe.throw(_("Opens of {0} were not recorded (Marketing Settings › Track opens was off), so who "
-						"did not open it is not known.").format(escape_html(self.not_opened)), title=_("Not saved"))
+					frappe.throw(_("Track opens was off in Marketing Settings, so who did not open {0} is not known.").format(
+						escape_html(self.not_opened)), title=_("Not saved"))
 
 	def _changed(self, before, field: str) -> bool:
 		old, new = before.get(field), self.get(field)
@@ -96,5 +97,5 @@ class MarketingCampaign(Document):
 
 		# A campaign cancelled after a pause has mailed people: its record stays with their events.
 		if self.status != campaigns.DRAFT and (self.status != campaigns.CANCELLED or self.started_at):
-			frappe.throw(_("Campaign {0} is {1}: only a draft, or a campaign cancelled before any of it was sent, "
+			frappe.throw(_("Campaign {0} is {1}. Only a draft, or a campaign cancelled before any of it was sent, "
 				"can be deleted.").format(escape_html(self.name), _(self.status)))

@@ -68,7 +68,7 @@
 			var html = table([__('When'), __('Event'), __('Mail'), __('Detail')],
 				rows.slice(0, EVENT_LIMIT).map(function (r) {
 					return [when(r.occurred_at), esc(__(r.kind)), esc(r.mail || r.campaign || ''), esc(detailText(r.detail))];
-				}), __('Nothing yet.'));
+				}), __('No activity.'));
 			if (more) html += '<a class="mkt-all-events" href="#">' + esc(__('All activity')) + '</a>';
 			field.$wrapper.html(block(html));
 			field.$wrapper.find('.mkt-all-events').on('click', function (e) {

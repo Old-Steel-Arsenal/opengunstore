@@ -43,7 +43,7 @@
 #   UP         — the compose wrapper (default: ./deploy/prod/up.sh next to this file's repo root)
 #   DOCKER     — the docker CLI for the idle probe; COMPOSE_PROJECT_NAME picks the stack, as in up.sh
 #   BENCH      — bench path inside the containers
-#   LOCK       — flock file
+#   LOCK       — flock file (default: ~/.ext-agent-<project>.lock, one per stack, readable by its user only)
 #   IDLE_WAIT  — seconds the probe waits for a request (default 0: look once; the unit sets 50)
 #   HOT_RELOAD — 0 forces the restart path (backend restarted, not reloaded)
 set -euo pipefail
@@ -53,7 +53,7 @@ UP="${UP:-$HERE/up.sh}"
 DOCKER="${DOCKER:-docker}"
 PROJECT="${COMPOSE_PROJECT_NAME:-gunstore}"
 BENCH="${BENCH:-/home/frappe/frappe-bench}"
-LOCK="${LOCK:-/tmp/ext-agent.lock}"
+LOCK="${LOCK:-$(echo ~)/.ext-agent-$PROJECT.lock}"       # ~ also works where HOME is not set
 REQUEST="$BENCH/sites/.ext-request.json"
 DONE="$BENCH/sites/.ext-request.done"
 REPLAY_WAIT="${REPLAY_WAIT:-120}"          # × 5 s = 10 minutes
@@ -67,7 +67,8 @@ SERVICES="${SERVICES:-queue-short queue-long scheduler}"
 OPTIONAL_SERVICES="${OPTIONAL_SERVICES:-queue-catalog}"
 
 log() { echo "ext-agent: $*"; }
-exec 9>"$LOCK"
+(umask 077; : >>"$LOCK")
+exec 9>>"$LOCK"
 if command -v flock >/dev/null 2>&1; then
 	flock -n 9 || { log "another agent run is in progress"; exit 0; }
 fi

@@ -14,4 +14,4 @@ from frappe.model.document import Document
 
 class ConnectorAuditLog(Document):
 	def on_trash(self):
-		frappe.throw(_("{0} is a connector audit record — it cannot be deleted.").format(self.name))
+		frappe.throw(_("{0} is a connector audit record, so it cannot be deleted.").format(self.name))

@@ -11,7 +11,8 @@ const src = fs.readFileSync(path.join(__dirname,
 	'../../../../ffl_integrations/ffl_integrations/ffl_integrations/page/price_hub/price_hub.js'), 'utf8');
 const ctx = { module: { exports: {} }, frappe: { pages: { 'price-hub': {} } },
 	__: (s, args = []) => s.replace(/\{(\d+)\}/g, (m, i) => args[i]) };
-vm.runInNewContext(src, ctx);
+vm.createContext(ctx);
+vm.runInContext(src, ctx);
 const { ticks, costAt, atLow, orderCell } = ctx.module.exports;
 
 test('gridlines are round and cover the range', () => {
@@ -57,4 +58,39 @@ test('an Enter or a scan still opens the product when a typed search answers ins
 test('only the latest period asked for is drawn', () => {
 	assert.match(src, /const seq = this\._detailSeq = \(this\._detailSeq \|\| 0\) \+ 1;/);
 	assert.match(src, /if \(row !== this\.row \|\| seq !== this\._detailSeq\) return;/);
+});
+
+// The page's own search() on a page without a desk: the box holds a UPC, the browser's copy says the catalog is off.
+function searchWhileOff(answers) {
+	let off = true;
+	const calls = [];
+	const hits = [];
+	const page = Object.create(vm.runInContext('PriceHubApp', ctx).prototype);
+	Object.assign(page, { rows: [], $box: { val: () => '0123456789012' },
+		$body: { find: (sel) => ({ empty() {}, html: (h) => { if (sel === '.hits') hits.push(h); } }) } });
+	let asked = 0;
+	ctx.window = ctx;
+	ctx.ffl = { capabilities: { isOff: () => off, notice: () => 'not set up',
+		refresh: async () => { off = answers[Math.min(asked, answers.length - 1)]; asked += 1; } } };
+	ctx.frappe.call = (request) => calls.push(request);
+	return { page, calls, hits, asked: () => asked };
+}
+const settled = () => new Promise((resolve) => { setTimeout(resolve, 5); });
+
+test('a product link searches when the catalog was switched on after the desk was loaded', async () => {
+	const t = searchWhileOff([false]);
+	t.page.search(true);
+	await settled();
+	assert.strictEqual(t.calls.length, 1);
+	assert.strictEqual(t.calls[0].args.query, '0123456789012');
+	assert.strictEqual(t.page._openNext, true);
+});
+
+test('a catalog that is still off is asked about once, not searched', async () => {
+	const t = searchWhileOff([true]);
+	t.page.search(true);
+	await settled();
+	assert.strictEqual(t.calls.length, 0);
+	assert.strictEqual(t.asked(), 1);
+	assert.strictEqual(t.hits[t.hits.length - 1], 'not set up');
 });

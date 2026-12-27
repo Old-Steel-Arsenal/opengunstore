@@ -140,8 +140,8 @@
 		var esc = (typeof frappe !== 'undefined' && frappe.utils) ? frappe.utils.escape_html : String;
 		var on = esc(name || '');
 		return outcome === 'settled'
-			? { title: __('Card reader not changed'), message: __('The charge on {0} has already finished. Check the sale before charging again.', [on]) }
-			: { title: __('Card reader not changed'), message: __('The charge on {0} could not be cancelled, so no new charge was started. Charge again: a charge still on that card reader is picked up, and an approval is recorded instead of charging twice.', [on]) };
+			? { title: __('Card reader not changed'), message: __('The charge on {0} has already finished. Look at the sale before you charge again.', [on]) }
+			: { title: __('Card reader not changed'), message: __('The charge on {0} could not be cancelled. Charge again there. A card already approved is not charged twice.', [on]) };
 	}
 
 	// The waiting dialog's line: the reader's name, a link to change it when there is a choice.
@@ -149,8 +149,8 @@
 		if (!name) return '';
 		var esc = frappe.utils.escape_html;
 		return list().length > 1
-			? '<a href="#" class="ffl-card-reader-switch" style="font-weight:600;text-decoration:underline">' + esc(name) + '</a>'
-			: '<span style="font-weight:600">' + esc(name) + '</span>';
+			? '<button type="button" class="btn btn-default btn-sm ffl-card-reader-switch">' + esc(name) + '</button>'
+			: '<span>' + esc(name) + '</span>';
 	}
 
 	return { choose: choose, list: list, current: current, pick: pick, ensure: ensure,

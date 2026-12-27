@@ -434,5 +434,63 @@ class OneFirearmPerLine(FrappeTestCase):
 		require_one_firearm_per_line(SimpleNamespace(doctype="POS Invoice", items=[]))  # must not raise
 
 
+from ffl_core.tests.test_gunsmith_work_order import COMPANY, PROFILE  # noqa: E402
+from ffl_core.tests.test_gunsmith_work_order import _Base as _CounterBase  # noqa: E402
+
+
+class WhatTheClientSends(_CounterBase):
+	"""frappe.client.submit loads whatever the request holds onto the document, fields the
+	doctype does not have included. None of it may stand in for a 4473."""
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		FourFiveSevenThreeAndNicsGating._ensure_item("FFL-TEST-GUN", item_group="Firearm", has_serial_no=1)
+
+	def _draft(self, doctype: str, serial: str) -> dict:
+		from ffl_core.firearm import serialized_receipt_row
+		se = frappe.get_doc({"doctype": "Stock Entry", "stock_entry_type": "Material Receipt", "company": COMPANY,
+			"items": [serialized_receipt_row(item_code="FFL-TEST-GUN", qty=1, warehouse="Stores - FT", basic_rate=500,
+				serial=serial)]})
+		se.flags.ignore_permissions = True
+		se.insert()
+		se.submit()
+		inv = frappe.get_doc({"doctype": doctype, "company": COMPANY, "customer": self.cust.name, "update_stock": 1,
+			**({"pos_profile": PROFILE} if doctype == "POS Invoice" else {}),
+			"items": [{"item_code": "FFL-TEST-GUN", "qty": 1, "rate": 900, "price_list_rate": 900,
+				"warehouse": "Stores - FT", "serial_no": serial, "use_serial_batch_fields": 1}]})
+		inv.set_missing_values()
+		inv.flags.ignore_permissions = True
+		inv.insert()
+		if doctype == "POS Invoice":
+			inv.payments[0].amount = inv.rounded_total or inv.grand_total
+			inv.save()
+		return inv.as_dict(no_nulls=True, convert_dates_to_str=True)
+
+	def _refused(self, sent: dict) -> None:
+		from frappe.client import submit
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			submit(sent)
+		self.assertIn("4473", str(ctx.exception))
+		self.assertEqual(frappe.db.get_value(sent["doctype"], sent["name"], "docstatus"), 0)
+
+	def test_a_ticket_cannot_claim_to_be_merged_or_to_ship_to_an_ffl(self):
+		draft = self._draft("POS Invoice", "FFL-SENT-1")
+		# A GunBroker order is a claim the ticket has to prove: ffl_integrations test_gunbroker_pickup.
+		for claim in ({"is_consolidated": 1}, {"ffl_destination_ffl": "1-99-888-01-2D-00001"}):
+			with self.subTest(claim):
+				self._refused({**draft, **claim})
+
+	def test_a_sales_invoice_cannot_carry_a_4473_of_its_own(self):
+		draft = self._draft("Sales Invoice", "FFL-SENT-2")
+		self._refused({**draft, "form_4473_status": "Completed", "nics_status": "Proceed"})
+
+	def test_the_flags_of_a_merge_do_not_survive_on_a_ticket(self):
+		"""Some thirty checks read is_consolidated, not only the 4473 gate."""
+		doc = frappe.get_doc({**self._draft("POS Invoice", "FFL-SENT-3"), "is_consolidated": 1})
+		doc.save(ignore_permissions=True)
+		self.assertFalse(doc.get("is_consolidated"))
+
+
 if __name__ == "__main__":
 	unittest.main()

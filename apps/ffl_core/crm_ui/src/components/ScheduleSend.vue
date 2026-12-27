@@ -11,11 +11,11 @@ const picked = ref('')
 watch(pickerOpen, (open) => { if (open) picked.value = '' })
 const inFuture = computed(() => !!picked.value && dayjs(picked.value).isAfter(dayjs()))
 
-const slots = [['Morning', 9, 'lucide-sunrise'], ['Afternoon', 13, 'lucide-sun'], ['Evening', 18, 'lucide-sunset']]
+const slots = [['Morning', 9], ['Afternoon', 13], ['Evening', 18]]
 const slotOptions = (day) => slots
-  .map(([label, hour, icon]) => ({ label, icon, time: day.hour(hour).minute(0).second(0) }))
+  .map(([label, hour]) => ({ label, time: day.hour(hour).minute(0).second(0) }))
   .filter((s) => s.time.isAfter(openedAt.value))
-  .map(({ label, icon, time }) => ({ label, icon, slots: { suffix: () => h('span', { class: 'text-ink-gray-5' }, time.format('h:mm A')) }, onClick: () => emit('schedule', time.toISOString()) }))
+  .map(({ label, time }) => ({ label, slots: { suffix: () => h('span', { class: 'text-ink-gray-5' }, time.format('h:mm A')) }, onClick: () => emit('schedule', time.toISOString()) }))
 const options = computed(() => {
   const today = slotOptions(openedAt.value)
   return [
@@ -29,7 +29,7 @@ function usePicked() { if (!inFuture.value) return; pickerOpen.value = false; em
 
 <template>
   <Dropdown :options="options" align="end">
-    <Button variant="solid" class="rounded-l-none border-l border-outline-gray-5" icon="lucide-chevron-down" tooltip="Schedule send" aria-label="Schedule send" :disabled="disabled" @pointerdown="openedAt = dayjs()" />
+    <Button variant="solid" class="rounded-l-none border-l border-outline-gray-5" icon="lucide-chevron-down" tooltip="Schedule send" :disabled="disabled" @pointerdown="openedAt = dayjs()" />
   </Dropdown>
   <Dialog v-model:open="pickerOpen" title="Schedule send" size="sm">
     <DateTimePicker v-model="picked" placeholder="Pick date & time" :is-date-unavailable="(d) => dayjs(d).isBefore(dayjs(), 'day')" />

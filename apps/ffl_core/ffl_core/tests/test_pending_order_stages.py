@@ -34,7 +34,7 @@ class Stages(unittest.TestCase):
 		row = _row(legs=_legs(trouble=[{"kind": "killed", "distributor": "RSR", "detail": "GLK"}],
 			releasable=True))
 		self.assertEqual(queue_stage(row), "blocked")
-		self.assertEqual(blocked_reason(row), "RSR killed GLK")
+		self.assertEqual(blocked_reason(row), "RSR cancelled GLK")
 
 	def test_expired_ffl_is_blocked(self):
 		self.assertEqual(queue_stage(_row(destination_ffl="1-23", ffl_expired=True)), "blocked")
@@ -68,7 +68,7 @@ class Stages(unittest.TestCase):
 			row = _row(paid=False, legs=_legs(releasable=False,
 				distributor_orders=[{"status": "Draft", "order_type": "Dropship Accessory"}]), **extra)
 			self.assertEqual(queue_stage(row), "blocked")
-			self.assertIn("settle the balance", blocked_reason(row))
+			self.assertIn("Settle the balance", blocked_reason(row))
 
 	def test_unpaid_ship_to_store_leg_is_to_place(self):
 		"""Goods ordered to the store may be placed on a
@@ -91,7 +91,7 @@ class Stages(unittest.TestCase):
 	def test_shipped_on_account_with_nothing_to_dispose_is_blocked_on_payment(self):
 		row = _row(paid=False, is_business=True, ship_pushed=True, needs_disposition=False)
 		self.assertEqual(queue_stage(row), "blocked")
-		self.assertIn("record payment", blocked_reason(row))
+		self.assertIn("Record payment", blocked_reason(row))
 
 	def test_all_here_with_address_is_ready_ship(self):
 		self.assertEqual(queue_stage(_row(needs_disposition=True)), "ready_ship")
@@ -120,14 +120,14 @@ class AgeDays(unittest.TestCase):
 
 class Digest(unittest.TestCase):
 	def test_blocked_and_overdue_rows_are_listed_once_each(self):
-		rows = [_row(stage="blocked", blocked_reason="RSR killed GLK", customer_name="A",
+		rows = [_row(stage="blocked", blocked_reason="RSR cancelled GLK", customer_name="A",
 				sales_invoice="SI-1", age_days=1),
 			_row(stage="waiting", customer_name="B", sales_invoice="SI-2", age_days=9),
 			_row(stage="ready_ship", customer_name="C", sales_invoice="SI-3", age_days=2)]
 		lines = digest_lines(rows, 7)
 		self.assertEqual(len(lines), 2)
 		self.assertIn("SI-1", lines[0])
-		self.assertIn("RSR killed GLK", lines[0])
+		self.assertIn("RSR cancelled GLK", lines[0])
 		self.assertIn("SI-2", lines[1])
 		self.assertIn("9", lines[1])
 
@@ -151,6 +151,18 @@ class WebAndGunBrokerStages(unittest.TestCase):
 		self.assertEqual(queue_stage({**base, "to_store": True, "arrived": True}), "ready_ship")
 		self.assertEqual(queue_stage({**base, "store_pickup": True}), "ready_pickup")
 		self.assertEqual(queue_stage(base), "ready_ship")
+
+	def test_a_web_gun_with_no_ffl_needs_a_person(self):
+		row = {"source": "woo", "paid": True, "destination_ffl": None, "ffl_missing": True, "legs": None}
+		for more in ({}, {"awaiting_serial": True}):
+			self.assertEqual(queue_stage({**row, **more}), "blocked")
+			self.assertIn("receiving FFL", blocked_reason({**row, **more}))
+		self.assertEqual(queue_stage({**row, "to_place": True}), "to_place", "Place order is offered in that section only")
+
+	def test_a_serial_problem_is_in_the_channel_s_words(self):
+		row = {"source": "woo", "paid": True, "destination_ffl": "1-23", "legs": None}
+		self.assertEqual(blocked_reason({**row, "serial_errors": [{"error": "Awaiting its serial."}]}), "Awaiting its serial.")
+		self.assertEqual(blocked_reason({**row, "serial_errors": [{}]}), "Serial rejected")
 
 	def test_gunbroker_rows(self):
 		base = {"source": "gunbroker", "paid": True, "is_business": False,

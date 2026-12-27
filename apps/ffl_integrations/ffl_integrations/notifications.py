@@ -39,7 +39,7 @@ def notify_admins(subject: str, message: str, *, dedup_key: str,
 		frappe.sendmail(
 			recipients=recipients,
 			subject=f"[POS Alert] {subject}",
-			message=message,
+			message=message.replace("\n", "<br>"),
 			now=False,
 		)
 		cache.set_value(ckey, "1", expires_in_sec=window_minutes * 60)
@@ -49,7 +49,7 @@ def notify_admins(subject: str, message: str, *, dedup_key: str,
 		return False
 
 
-# A back-fill (GunBroker Settings > Orders Since Override) re-reads orders the shop
+# A back-fill (GunBroker Settings > Re-read orders since) re-reads orders the shop
 # handled long ago; those are not news.
 _NEW_ORDER_MAX_AGE_DAYS = 7
 
@@ -90,7 +90,9 @@ def notify_new_order(doc, method=None) -> None:
 			ref, buyer = doc.woo_order_id, doc.customer_name
 			match = {"woo_order_id": ref, "site": doc.site}
 		notify_staff(doc.doctype, doc.name,
-			f"New {channel} order #{ref} — {buyer or 'no name'} · ${flt(doc.order_total):,.2f}",
+			f"New {channel} order #{ref}, {buyer or 'no name'}, ${flt(doc.order_total):,.2f}",
 			COUNTER_ROLES, match=match)
+	except frappe.QueryDeadlockError:
+		raise   # the database dropped the save too
 	except Exception:
 		safe_log_error(f"New-order notification failed: {doc.name}", frappe.get_traceback())

@@ -89,7 +89,7 @@
 		btn.disabled = true;
 		call('pair_terminal', { code: code }).then(function (r) {
 			if (!device.set(r.secret, r.terminal_name)) {
-				problem('This browser cannot keep the pairing (private browsing?). Open the page in a normal tab.');
+				problem('This browser did not save the pairing. Leave private browsing and pair again with a new code.');
 				return;
 			}
 			form.reset();

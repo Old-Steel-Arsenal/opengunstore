@@ -27,7 +27,6 @@ from ffl_integrations.gunbroker.client import (
 	gb_datetime,
 	get_field,
 	kv_key,
-	kv_value,
 	parse_gb_datetime,
 	parse_item_id,
 )
@@ -275,6 +274,35 @@ class TokenHandling(FrappeTestCase):
 			client.get_item("16087230")
 		store.assert_called_once_with("tok")
 
+	def test_changed_credentials_never_reuse_the_old_accounts_token(self):
+		"""The real cache: the order poll keeps the old entry alive for as long as it
+		runs, so nothing but the key can keep the two accounts apart."""
+		first, _s = self._signed_out(username="gb-token-owner")
+		first._store_token("owner-token")
+		self.assertEqual(first.cached_token(), "owner-token")
+		for change in ({"username": "gb-token-business"},
+				{"username": "gb-token-owner", "password": "mistyped"}):
+			with self.subTest(**change):
+				client, session = self._signed_out(**change)
+				self.assertEqual(client.cached_token(), "")
+				client.get_item("16087230")
+				self.assertEqual(session.count("POST", "/Users/AccessToken"), 1)
+		self.assertEqual(first.cached_token(), "owner-token")
+
+	def test_the_cache_key_carries_neither_the_name_nor_the_password(self):
+		client, _s = self._signed_out(username="gb-token-owner", password="hunter2")
+		self.assertNotIn("owner", client._token_cache_key)
+		self.assertNotIn("hunter2", client._token_cache_key)
+
+	def _signed_out(self, **over):
+		session = fx.RecordingSession([
+			(("POST", "/Users/AccessToken"), fx.make_response(fx.LOGIN_OK)),
+			(("GET", "/Items/16087230"), fx.make_response(fx.item_detail())),
+		])
+		client = GunBrokerClient(_config(**over), session=session)
+		self.addCleanup(client._clear_token)
+		return client, session
+
 
 class EnvironmentSelection(FrappeTestCase):
 	def test_sandbox_and_production_have_separate_bases(self):
@@ -341,15 +369,11 @@ class ResponseFieldHelpers(FrappeTestCase):
 	def test_enums_read_back_as_one_entry_objects(self):
 		item = fx.item_detail()
 		self.assertEqual(kv_key(item["condition"]), "3")
-		self.assertEqual(kv_value(item["condition"]), "Used")
 		self.assertEqual(kv_key(item["shippingClassesSupported"]), "8")
-		self.assertEqual(kv_value(item["inspectionPeriod"]),
-			"AS IS - No refund or exchange")
 
 	def test_enum_helpers_accept_the_plain_value_too(self):
 		"""So a caller never has to know which end of the round trip it holds."""
 		self.assertEqual(kv_key(3), 3)
-		self.assertEqual(kv_value("Used"), "Used")
 		self.assertIsNone(kv_key(None))
 
 
@@ -482,18 +506,6 @@ class DeleteListing(FrappeTestCase):
 		with self.assertRaises(GunBrokerError) as caught:
 			client.delete_listing("1")
 		self.assertEqual(caught.exception.status_code, 403)
-
-	def test_a_batch_delete_reports_only_what_succeeded(self):
-		client, session = _client([
-			(("DELETE", "/Items/"), fx.make_response(fx.BATCH_DELETE_OK)),
-		])
-		self.addCleanup(client._stop_token_patch)
-		body = client.delete_listings(["16087238", "16087237"])
-		self.assertEqual(
-			[row["itemID"] for row in body["successfullyEndedItems"]],
-			[16087238, 16087237])
-		self.assertEqual(session.calls[0]["params"]["itemIds"], "16087238,16087237")
-
 
 class TheDevKeyLivesInSiteConfig(FrappeTestCase):
 	"""The DevKey identifies the software, not the store, so it is read from

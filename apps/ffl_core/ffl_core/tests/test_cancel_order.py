@@ -85,7 +85,7 @@ class TestCancelPaidOrder(CancelOrderFixtures):
 		self.assertAlmostEqual(out["refunded_amount"], si.grand_total, places=2)
 
 	def test_paid_requires_refund_mode(self):
-		si = self._ship(self._stocked_serial("CO-P2"), update_stock=0)
+		si = self._ship(self._stocked_serial(f"CO-P2-{frappe.generate_hash(length=6)}"), update_stock=0)
 		manual_order.record_payment(si.name, "Cash")
 		with self.assertRaises(frappe.ValidationError):
 			manual_order.cancel_order(si.name, "test")
@@ -106,7 +106,7 @@ class TestCancelPaidOrder(CancelOrderFixtures):
 		"""ACH is the same shape of tender as Zelle — a manual bank transfer whose
 		only machine record lives in the bank — and used to be the one mode in the
 		list with no reference rule at all."""
-		si = self._ship(self._stocked_serial("CO-P6"), update_stock=0)
+		si = self._ship(self._stocked_serial(f"CO-P6-{frappe.generate_hash(length=6)}"), update_stock=0)
 		manual_order.record_payment(si.name, "Cash", amount=100)
 		with self.assertRaises(frappe.ValidationError):
 			manual_order.cancel_order(si.name, "test", refund_mode="ACH")

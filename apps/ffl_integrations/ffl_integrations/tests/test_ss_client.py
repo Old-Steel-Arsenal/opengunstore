@@ -139,9 +139,9 @@ class TestCreateOrderCalls(unittest.TestCase):
 
 	def test_silent_methods_prove_auth_first(self):
 		c = _client({"GetUnsubmittedOrders": env("<NewDataSet />"),
-			"ShipCheck": env("<NewDataSet />")})
-		self.assertEqual(c.ship_check("70001", "120"), [])
-		self.assertEqual([m for m, _ in c.session.calls], ["GetUnsubmittedOrders", "ShipCheck"])
+			"FFLAcceptsTransfer": env("UNKNOWN")})
+		self.assertEqual(c.ffl_accepts_transfer("1-23-456"), "UNKNOWN")
+		self.assertEqual([m for m, _ in c.session.calls], ["GetUnsubmittedOrders", "FFLAcceptsTransfer"])
 
 	def test_http_5xx_is_retryable_4xx_terminal(self):
 		c = _client({"Submit": _Resp("boom", 503)})

@@ -119,6 +119,14 @@ class StoreSetupConverges(FrappeTestCase):
 		self.assertEqual(noise, [], f"a second run must not rewrite anything: {noise}")
 		self.assertIn(store_setup.MARKER, log)
 
+	def test_the_service_exemption_is_zero_on_the_accounts_the_store_charges(self):
+		frappe.db.set_value("Item Tax Template Detail", {"parent": f"Non-Taxable Service - {self.abbr}"}, "tax_rate", 5)
+		_run(self.cfg)
+		charged = frappe.get_all("Sales Taxes and Charges", filters={"parent": self.result["state"]["default_template"]},
+			pluck="account_head")
+		exempt = frappe.get_doc("Item Tax Template", f"Non-Taxable Service - {self.abbr}")
+		self.assertEqual({row.tax_type: row.tax_rate for row in exempt.taxes}, dict.fromkeys(charged, 0))
+
 	def test_disabled_company_address_is_replaced_not_reused(self):
 		old = frappe.db.get_value("POS Profile", self.abbr, "company_address")
 		frappe.db.set_value("Address", old, "disabled", 1)
@@ -171,12 +179,28 @@ class StoreSetupNewSite(FrappeTestCase):
 				(1, "1"), f"single={single} default={default}")
 			self.assertIn("stock settings", log)
 
+	def test_a_sale_does_not_price_the_model_on_a_new_store(self):
+		"""ERPNext's wizard has the first sale of an unpriced item store its rate as the item's price, so one
+		gun would price every gun of its model. Off at the first setup; a store that turns it on keeps it."""
+		field = "auto_insert_price_list_rate_if_missing"
+		if frappe.db.exists("POS Profile", self.abbr):
+			frappe.delete_doc("POS Profile", self.abbr, force=True, ignore_permissions=True)
+		frappe.db.set_single_value("Stock Settings", field, 1)
+		_, log = _run(_config_no_mail())
+		self.assertEqual(frappe.db.get_single_value("Stock Settings", field), 0)
+		self.assertIn(f"stock settings {field} -> 0", log)
+		frappe.db.set_single_value("Stock Settings", field, 1)
+		_run(_config_no_mail())
+		self.assertEqual(frappe.db.get_single_value("Stock Settings", field), 1)
+
 	def test_dev_site_uses_the_same_helper(self):
 		from ffl_core.setup import dev_site, serial_tracking
 		frappe.db.set_single_value("Stock Settings", serial_tracking.FIELD, 0)
 		frappe.db.set_default(serial_tracking.FIELD, 0)
+		frappe.db.set_single_value("Stock Settings", "auto_insert_price_list_rate_if_missing", 1)
 		dev_site._stock_settings()
 		self.assertTrue(serial_tracking.is_on())
+		self.assertEqual(frappe.db.get_single_value("Stock Settings", "auto_insert_price_list_rate_if_missing"), 0)
 
 	def test_the_cash_tender_is_the_account_the_cash_drawer_uses(self):
 		from ffl_core.cash_drawer import cash_account

@@ -14,6 +14,7 @@ from ffl_core.tests.http_methods import allowed_methods
 from frappe.tests.utils import FrappeTestCase
 
 from ffl_integrations.fastbound import inventory_sync
+from ffl_integrations.tests.fastbound_stub import FastBoundStub
 
 _PATH = "ffl_integrations.fastbound.inventory_sync"
 
@@ -170,6 +171,7 @@ class BoundBookStockSyncReal(FrappeTestCase):
         """Patch FastBoundClient.from_settings with a client whose bound book is `items`."""
         fake = MagicMock()
         fake.iter_items.return_value = [list(items)]  # one page, re-iterable
+        fake.get_item.side_effect = lambda item_id: next((i for i in items if i["id"] == item_id), None)
         return patch(
             "ffl_integrations.fastbound.client.FastBoundClient.from_settings",
             return_value=fake,
@@ -316,6 +318,54 @@ class BoundBookStockSyncReal(FrappeTestCase):
         with self._fake_fb(fb_items), patch("frappe.db.commit"):
             res = inventory_sync.sync_in_stock_from_boundbook(dry_run=0, item_ids='["JIDA"]')
         self.assertEqual(res["removed_count"], 1)
+
+    def _requests(self, fb, **kwargs) -> tuple[dict, int]:
+        before = len(fb.calls)
+        with patch("frappe.db.commit"):
+            result = inventory_sync.sync_in_stock_from_boundbook(**kwargs)
+        return result, len(fb.calls) - before
+
+    def test_the_cost_follows_stock_on_hand_not_every_gun_ever_booked(self):
+        """The real client against a book of long gone guns: the preview reads what is
+        still on hand and looks up the gun missing from it; the confirm looks up only
+        what was approved. A gun out on consignment is reported without a lookup."""
+        gone = {"id": 3, "name": "Disposed"}
+        with FastBoundStub() as fb:
+            sold = fb.add_item(serial="BBS-COST-SOLD", status=gone)
+            fb.add_item(serial="BBS-COST-OLD", status=gone)
+            pending = fb.add_item(serial="BBS-COST-PEND", status={"id": 2, "name": "Pending Disposal"})
+            held = fb.add_item(serial="BBS-COST-CONS", status=gone)
+            voided = fb.add_item(serial="BBS-COST-VOID", status={"id": 4, "name": "Deleted"}, deleted=True)
+            for item in (sold, pending, held, voided, fb.add_item(serial="BBS-COST-HERE")):
+                self._receive(item["serial"], fb_id=item["id"])
+            frappe.db.set_value("Serial No", held["serial"], "consigned_out", 1, update_modified=False)
+
+            preview, before = self._requests(fb, dry_run=1)
+            for n in range(250):
+                fb.add_item(serial=f"BBS-HISTORY-{n}", status=gone)
+            again, after = self._requests(fb, dry_run=1)
+            looked_up = [c[1] for c in fb.sent("GET", "Items/")]
+            result, confirm = self._requests(fb, dry_run=0, item_ids=[sold["id"]])
+
+        ours = {t["serial"] for t in preview["would_remove"] if t["serial"].startswith("BBS-COST")}
+        self.assertEqual(ours, {"BBS-COST-SOLD"})
+        self.assertIn("BBS-COST-CONS", {t["serial"] for t in preview["consignment_held"]})
+        self.assertEqual(again, preview)
+        self.assertEqual(after, before)
+        self.assertNotIn(f"Items/{held['id']}", looked_up)
+        self.assertEqual(confirm, 1)
+        self.assertEqual([r["serial"] for r in result["removed"]], ["BBS-COST-SOLD"])
+
+    def test_a_gun_no_longer_disposed_at_the_confirm_is_kept(self):
+        with FastBoundStub() as fb:
+            item = fb.add_item(serial="BBS-UNDISP", status={"id": 3, "name": "Disposed"})
+            self._receive("BBS-UNDISP", fb_id=item["id"])
+            preview, _n = self._requests(fb, dry_run=1)
+            self.assertIn(item["id"], {t["fb_id"] for t in preview["would_remove"]})
+            item["status"] = {"id": 1, "name": "Available"}  # undisposed in FastBound meanwhile
+            result, _n = self._requests(fb, dry_run=0, item_ids=[item["id"]])
+        self.assertEqual(result["removed"], [])
+        self.assertEqual(frappe.db.get_value("Serial No", "BBS-UNDISP", "status"), "Active")
 
     def test_real_run_skips_approved_id_no_longer_disposed(self):
         """An approved id that FB no longer reports disposed is not removed."""

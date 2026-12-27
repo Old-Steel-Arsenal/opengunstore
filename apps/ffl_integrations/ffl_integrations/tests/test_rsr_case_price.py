@@ -57,7 +57,7 @@ class TestCasePricingMath(unittest.TestCase):
 		p = self.price(30)
 		self.assertEqual((p["cases"], p["to_fill"], p["line_cost"], p["unit_cost"]),
 			(0, 20, 239.70, 7.99))
-		self.assertEqual(case_note(p), "Case of 50 at $7.83 each — 20 more fill a case")
+		self.assertEqual(case_note(p), "Case of 50 at $7.83 each, 20 more fill a case")
 
 	def test_exactly_one_case(self):
 		p = self.price(50)
@@ -69,7 +69,7 @@ class TestCasePricingMath(unittest.TestCase):
 		p = self.price(120)   # 100 at 7.83 + 20 at 7.99
 		self.assertEqual((p["cases"], p["to_fill"], p["line_cost"]), (2, 30, 942.80))
 		self.assertEqual(p["unit_cost"], 7.86)   # 942.80 / 120 = 7.8567, to the cent
-		self.assertEqual(case_note(p), "2 cases at $7.83 each — 30 more fill another")
+		self.assertEqual(case_note(p), "2 cases at $7.83 each, 30 more fill another")
 		self.assertEqual(case_note(self.price(100)), "2 cases at $7.83 each")
 
 	def test_a_case_price_not_below_the_unit_cost_is_ignored(self):
@@ -163,10 +163,10 @@ class TestStoreLinesUseTheCasePrice(FrappeTestCase):
 		cell = self._cell(CASE_SKU, 120)
 		self.assertEqual(cell["cost"], 7.99)          # drop-ship pays the unit cost
 		self.assertEqual(cell["store_cost"], 7.86)
-		self.assertEqual(cell["case_note"], "2 cases at $7.83 each — 30 more fill another")
+		self.assertEqual(cell["case_note"], "2 cases at $7.83 each, 30 more fill another")
 		cell = self._cell(CASE_SKU, 30)
 		self.assertEqual(cell["store_cost"], 7.99)
-		self.assertEqual(cell["case_note"], "Case of 50 at $7.83 each — 20 more fill a case")
+		self.assertEqual(cell["case_note"], "Case of 50 at $7.83 each, 20 more fill a case")
 		plain = self._cell(PLAIN_SKU, 120)
 		self.assertEqual((plain["store_cost"], plain.get("case_note")), (12.0, None))
 
@@ -184,7 +184,7 @@ class TestStoreLinesUseTheCasePrice(FrappeTestCase):
 			lines = {ln.sku: ln for ln in do.lines}
 			self.assertEqual(lines[CASE_SKU].unit_cost, 7.86, mode)
 			self.assertEqual(lines[CASE_SKU].case_note,
-				"2 cases at $7.83 each — 30 more fill another")
+				"2 cases at $7.83 each, 30 more fill another")
 			self.assertEqual((lines[PLAIN_SKU].unit_cost, lines[PLAIN_SKU].case_note or ""),
 				(12.0, ""))
 			self.assertAlmostEqual(do.total_cost, 7.86 * 120 + 12.0 * 120, places=2)

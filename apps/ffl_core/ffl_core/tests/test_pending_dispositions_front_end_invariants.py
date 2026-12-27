@@ -434,8 +434,8 @@ class QueueSections(FrappeTestCase):
 		# The retired second web store's chip and badge are gone (1.11.0).
 		self.assertNotIn("badge dealer", src)
 		self.assertNotIn("row.site === 'dealer'", src)
-		self.assertIn('data-filter="${f}"', src)
-		self.assertIn("pd-chip", src)
+		self.assertIn("new frappe.ui.TabButtons({", src)
+		self.assertIn("pd-tabs", src)
 		self.assertIn("pd-search", src)
 
 	def test_overdue_rows_are_marked_and_the_primary_button_follows_the_stage(self):

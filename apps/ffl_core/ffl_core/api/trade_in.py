@@ -5,15 +5,15 @@ private party is a Form 4473-style record). Trade-ins from FFL or
 distributors go through Receive Goods, not this endpoint.
 
 A trade-in applied as credit wraps `ffl_core.api.firearm_intake.create_intake`
-with source_type="Trade-in" and defer_booking (Item + DRAFT FFL Acquisition +
-masters; the stock receipt waits for checkout), or refreshes an earlier draft
+with source_type="Trade-in" (Item + DRAFT FFL Acquisition + masters; the
+stock receipt waits for checkout), or refreshes an earlier draft
 for the same serial (_refresh_pending_draft). A pay-now buy is received like
 any purchase from a private seller, on a Purchase Receipt paid with it
 (_buy_now -> receive_goods._create_receive).
 
 Booking timing: with apply_credit the gun is
 part of a sale that hasn't completed yet — the intake parks a DRAFT
-acquisition (defer_booking) and the bound-book entry / stock receipt /
+acquisition and the bound-book entry / stock receipt /
 FastBound push all happen at POS Invoice submit
 (compliance/trade_in_credit.book_trade_ins_on_submit). A pay-now buy (no
 credit) books immediately: the store paid and took the gun.
@@ -92,23 +92,23 @@ def resolve_source_address(payload: dict) -> str:
 	if any(parts.values()):
 		missing = [k for k, v in parts.items() if not v]
 		if missing:
-			frappe.throw(_("Seller address is incomplete — missing: {0}").format(
+			frappe.throw(_("The seller's address is not complete. Missing: {0}").format(
 				", ".join(missing)))
 		from ffl_core.compliance.interstate_tax import US_CODES
 
 		state = parts["source_state"].upper()
 		if state not in US_CODES:
-			frappe.throw(_("Seller address state must be the 2-letter code (got '{0}').").format(
+			frappe.throw(_("The state of the seller's address must be its 2-letter code (got '{0}').").format(
 				parts["source_state"]))
 		if not _ZIP_RE.match(parts["source_zip"]):
-			frappe.throw(_("Seller address ZIP '{0}' is not a valid ZIP code.").format(
+			frappe.throw(_("'{0}' is not a valid ZIP code.").format(
 				parts["source_zip"]))
 		return "{0}, {1} {2} {3}".format(
 			parts["source_address_line1"], parts["source_city"], state, parts["source_zip"])
 	legacy = str(payload.get("source_address") or "").strip()
 	if legacy:
 		return legacy
-	frappe.throw(_("Seller address is required (street, city, state, ZIP)."))
+	frappe.throw(_("Enter the seller's address: street, city, state and ZIP."))
 
 # Generational suffixes worth splitting out of a Customer's display name,
 # mapped to the canonical casing the POS dialog's Suffix dropdown offers.
@@ -194,10 +194,10 @@ def create_trade_in_intake(payload) -> dict:
 	# The dialog's "Antique" box: a pre-1899 receiver is no firearm under the GCA, so it never enters the bound book.
 	antique = has_gun and bool(frappe.utils.cint(payload.get("is_antique")))
 	if not has_gun and not accessories:
-		frappe.throw(_("Nothing to trade in: add the firearm or at least one accessory / ammo line."))
+		frappe.throw(_("Nothing to trade in. Add the firearm, or at least one accessory or ammo line."))
 	no_serial = has_gun and bool(frappe.utils.cint(payload.get("no_serial")))
 	if no_serial and str(payload.get("serial_no") or "").strip():
-		frappe.throw(_("Enter the serial number or tick No serial number, not both."))
+		frappe.throw(_("Enter the serial number, or tick No serial number. Do not do both."))
 	if has_gun:
 		serials.refuse_made_up_serials([str(payload.get("serial_no") or "")],
 			frappe.parse_json(payload.get("confirmed_serials") or "[]"))
@@ -273,9 +273,9 @@ def create_trade_in_intake(payload) -> dict:
 			_take_over_pending(intake_payload["serial"], antique=False, kinds=("Stock Entry",))
 			result.update(
 				_refresh_pending_draft(intake_payload)
-				# Deferred booking: draft acquisition only — the gun enters the
-				# bound book when the POS Invoice carrying the credit row submits.
-				or create_intake(intake_payload, defer_booking=True)
+				# A draft acquisition: the gun enters the bound book when the POS Invoice
+				# carrying the credit row submits.
+				or create_intake(intake_payload)
 			)
 		# Hand the POS dialog a locked credit payload to inject into the live
 		# cart (POS's own add-item path). The row can't be parked server-side:
@@ -330,8 +330,8 @@ def _check_counter_item(item_code: str | None) -> None:
 		frappe.throw(_("Item {0} does not exist. Pick an existing used firearm item, or leave Item blank and "
 			"one is made for this gun.").format(item_code), frappe.PermissionError)
 	if row.disabled or not row.has_serial_no or not is_per_serial_priced(row):
-		frappe.throw(_("Item {0} is not a used firearm item, so a trade-in cannot be filed under it from the "
-			"counter. Pick a used firearm item, or leave Item blank and one is made for this gun.").format(item_code),
+		frappe.throw(_("Item {0} is not a used firearm item. Pick a used firearm item, or leave Item blank and one "
+			"is made for this gun.").format(item_code),
 			frappe.PermissionError)
 
 
@@ -363,8 +363,8 @@ def _accessory_lines(raw) -> list[dict]:
 		if not item or item.disabled:
 			frappe.throw(_("Accessory row #{0}: item {1} does not exist.").format(idx, item_code))
 		if _is_firearm_row(item) or item.has_serial_no or not item.is_stock_item:
-			frappe.throw(_("Accessory row #{0}: {1} is not an accessory or ammo item. A firearm goes in the Firearm "
-				"section; serialized items are received on Receive Goods.").format(idx, item_code))
+			frappe.throw(_("Accessory row #{0}: {1} is not an accessory or ammo item. Put a firearm in the Firearm "
+				"section, and receive serialized items on Receive Goods.").format(idx, item_code))
 		if qty <= 0 or rate <= 0:
 			frappe.throw(_("Accessory row #{0}: enter the quantity and what the store gives for each.").format(idx))
 		lines.append({"item_code": item_code, "qty": qty, "rate": rate})
@@ -417,7 +417,7 @@ def create_accessory_item(item_name: str, item_group: str, sell_price: float | N
 	if not name:
 		frappe.throw(_("Enter the item's name."))
 	if frappe.db.exists("Item", name):
-		frappe.throw(_("Item {0} already exists: pick it from the list.").format(name))
+		frappe.throw(_("Item {0} already exists. Pick it from the list.").format(name))
 	group = frappe.db.get_value("Item Group", item_group or "", ["is_group", "parent_item_group"], as_dict=True)
 	if not group or group.is_group or group.parent_item_group not in TRADE_IN_ACCESSORY_PARENTS:
 		frappe.throw(_("Pick an ammo, accessory or parts category for {0}.").format(name))
@@ -517,9 +517,8 @@ def _check_antique_match(item_code: str | None, antique: bool) -> None:
 		return
 	is_antique = frappe.utils.cint(frappe.db.get_value("Item", item_code, "is_antique"))
 	if antique and not is_antique:
-		frappe.throw(_("Item {0} is not an antique item. Leave Item blank (one is made for this antique) or pick an "
-			"antique item. If this serial was filed under {0} before, a stock manager has to tick Antique on Item {0} "
-			"first (possible while none of its guns is in the bound book).").format(item_code))
+		frappe.throw(_("Item {0} is not an antique item. Leave Item blank or pick an antique item. If this serial "
+			"was filed under {0} before, a stock manager has to tick Antique on it first.").format(item_code))
 	if not antique and is_antique:
 		frappe.throw(_("Item {0} is an antique item. Tick Antique, or pick a non-antique item for this gun.").format(
 			item_code))

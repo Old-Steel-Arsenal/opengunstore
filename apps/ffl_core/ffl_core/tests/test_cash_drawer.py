@@ -11,6 +11,10 @@ class is one transaction (ERPNext's own merge of a POS closing commits only outs
 """
 from __future__ import annotations
 
+import threading
+import time
+from unittest.mock import patch
+
 import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_days, flt, nowdate
@@ -765,7 +769,7 @@ class Cases:
 		self.assertEqual((self._history(), self._expected()), (-40, 120))
 		self.assertEqual((self._page()["other"], self._page()["lines"]), (0, []))
 		_cols, rows = self._report(days=1)
-		self.assertTrue(any(x.get("day") == "History changed after the first count, not yet booked" and x["closing_gl"] == -40
+		self.assertTrue(any(x.get("day") == "History changed, not yet booked" and x["closing_gl"] == -40
 			for x in rows))
 		self.assertEqual([x["closing_gl"] for x in rows if x.get("day") == "Difference"], [0.0, 0.0])
 		self._next_day()
@@ -1053,7 +1057,7 @@ class Cases:
 		self.assertEqual(frappe.db.get_value("Journal Entry", second["variance_je"], "ffl_cash_drawer_source"), second["close"])
 		with self.assertRaises(frappe.ValidationError) as ctx:
 			self._desk_cancel(first["cutoff_je"])
-		self.assertIn("only the latest count", str(ctx.exception))
+		self.assertIn("Only the latest counted day can be undone", str(ctx.exception))
 		frappe.db.set_value("Cash Drawer Close", first["close"], "status", "Undone", update_modified=False)
 		self._desk_cancel(first["cutoff_je"])  # a leftover of a count already taken back
 		self.assertEqual(frappe.db.get_value("Journal Entry", first["cutoff_je"], "docstatus"), 2)
@@ -1107,8 +1111,54 @@ def _store_tests(name: str, kind: str, base, cases):
 	Built here, not by subclassing ``cases``, so unittest collects each test once per store (see
 	scripts/ci/test_ci_scripts.py NoRerunTestClasses)."""
 	body = {k: v for k, v in vars(cases).items() if not k.startswith("__")}
-	return type(name, (base,), {**body, "KIND": kind})
+	# The module that asks for it: a run is counted by the module its header names (scripts/ci/run_guard.py).
+	return type(name, (base,), {**body, "KIND": kind, "__module__": cases.__module__})
 
 
 StoreACash = _store_tests("StoreACash", "store_a", CashFixtures, Cases)
 StoreBCash = _store_tests("StoreBCash", "store_b", CashFixtures, Cases)
+
+
+class CountWaitsForTheDrawer(FrappeTestCase):
+	"""A count that waited for the drawer reads what was booked while it waited. Commits on purpose (the count is another
+	session, which sees only committed rows) and deletes what it made."""
+
+	def test_an_entry_saved_while_the_count_waits_is_in_its_expected_cash(self):
+		company = frappe.db.get_value("Company", {"company_name": "FFL Test"}, "name")
+		cd.ensure_accounts(company)
+		frappe.db.commit()   # the bank account; the snapshot below starts after it
+		site, results, reading = frappe.local.site, {}, threading.Event()
+
+		def count():
+			frappe.init(site=site, sites_path=frappe.local.sites_path if hasattr(frappe.local, "sites_path") else ".")
+			frappe.connect()
+			frappe.flags.in_test = False   # this session only: ffl_core.utils.commit is real, as at the counter
+			try:
+				frappe.set_user("Administrator")
+				results["before"] = cd.drawer_expected(company).expected   # what the page showed
+				reading.set()
+				results["count"] = cd.close_day(company, 500, reason="counted while a deposit was being saved")
+			except Exception as e:
+				results["error"] = f"{type(e).__name__}: {e}"
+			finally:
+				frappe.db.rollback()
+				frappe.destroy()
+
+		deposit = cd.record_deposit(company, 50)   # holds the drawer until it is saved
+		counting = threading.Thread(target=count)
+		try:
+			with patch.object(cd, "close_open_shifts", return_value=([], [], None)):   # a shift's merge would commit the count
+				counting.start()
+				self.assertTrue(reading.wait(timeout=60), results)
+				time.sleep(1)   # the count is waiting for the drawer now
+				frappe.db.commit()
+				counting.join(timeout=120)
+			self.assertNotIn("error", results)
+			self.assertEqual(results["count"]["expected"], flt(results["before"] - 50, 2), results)
+		finally:
+			frappe.db.rollback()
+			frappe.db.delete("GL Entry", {"voucher_no": deposit.journal_entry})
+			for doctype, name in (("Cash Drawer Entry", deposit.entry), ("Journal Entry", deposit.journal_entry)):
+				frappe.db.set_value(doctype, name, "docstatus", 0, update_modified=False)
+				frappe.delete_doc(doctype, name, force=True, ignore_permissions=True)
+			frappe.db.commit()

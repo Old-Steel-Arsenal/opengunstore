@@ -487,8 +487,8 @@ def cancel_work_order(name: str, reason: str) -> dict:
 	if not (reason or "").strip():
 		frappe.throw(_("Say why the work order is cancelled."))
 	if doc.purchase_receipt:
-		frappe.throw(_("This gun is in the bound book, so it goes back to the customer through pick-up (its "
-			"disposition). Clear the charges and use Pick up instead."), title=_("Logged gun"))
+		frappe.throw(_("This gun is in the bound book, so it goes back to the customer through pick-up. Clear the "
+			"charges and use Pick up instead."), title=_("Logged gun"))
 	if _open_draft(doc.name, "deposit"):
 		frappe.throw(_("A deposit invoice is still open at the register. Complete or delete it first."))
 	if _open_draft(doc.name, "pickup"):
@@ -546,14 +546,14 @@ def log_gun(doc) -> None:
 		("id_type", _("ID Type")), ("id_number", _("ID Number"))) if not (doc.get(field) or "").strip()]
 	if not all((doc.get(f) or "").strip() for f in ("address_line1", "city", "state", "zip")):
 		# The register's intake takes the address from the customer, so point there.
-		missing.append(_("the customer's address (street, city, state, ZIP — on the work order, or a primary "
+		missing.append(_("the customer's address (street, city, state and ZIP, on the work order or as a primary "
 			"address on the customer)"))
 	if missing:
 		frappe.throw(_("To log the gun in the bound book, fill in: {0}.").format(", ".join(missing)),
 			title=_("Bound book"))
 	who = seller_defaults(doc.customer)
 	if not (who.get("source_first_name") and who.get("source_last_name")):
-		frappe.throw(_("The bound book needs the customer's first and last name: add them on the customer."))
+		frappe.throw(_("The bound book needs the customer's first and last name. Add them on the customer."))
 	serial = doc.serial_number.strip()
 	item_code = frappe.db.get_value("Serial No", serial, "item_code")
 	if frappe.db.get_value("Serial No", serial, "status") == "Active":
@@ -649,7 +649,8 @@ def open_pickup(name: str) -> dict:
 def _pickup(doc) -> dict:
 	"""Hand a Ready job back (no draft of either kind open, the caller checked): picked
 	up now with nothing to bill, else the draft pick-up invoice — the job's charges and
-	a locked negative deposit line releasing what is held, up to the bill with tax."""
+	a locked negative deposit line releasing what is held, up to the bill with tax
+	(:func:`fit_release`)."""
 	held = deposit_held(doc.name)
 	labor = setup.labor_item()
 	# The labor charge every job starts with, left at $0, is no labor billed; a $0 part
@@ -663,15 +664,12 @@ def _pickup(doc) -> dict:
 	items = [{"item_code": r.item_code, "qty": flt(r.qty) or 1, "rate": flt(r.rate), "price_list_rate": flt(r.rate),
 		"description": (r.description or (labor_desc if r.item_code == labor else "") or None), LINK_FIELD: doc.name}
 		for r in lines]
+	if held > _TOL:
+		items.append(_deposit_row(doc, -held))
 	inv = _new_invoice(doc, items)
 	# The job's charges are the bill the work order set: no manager price approval for them here
 	# (price_approval.mark_system_priced); a lower price at the register asks as any other.
 	mark_system_priced(inv)
-	inv.calculate_taxes_and_totals()
-	release = min(held, flt(inv.rounded_total) or flt(inv.grand_total))
-	if release > _TOL:
-		inv.append("items", _deposit_row(doc, -flt(release, 2)))
-		inv.set_missing_values()
 	inv.insert()
 	# Pricing may have moved a charge on the way in; the job's charges are the bill.
 	want = {i: flt(r.rate) for i, r in enumerate(lines, 1)}
@@ -702,8 +700,8 @@ def refund_deposit(name: str) -> dict:
 	frappe.only_for(COUNTER_ROLES)
 	doc = _job(name)
 	if doc.status not in CLOSED:
-		frappe.throw(_("Refund the deposit once the work order is picked up or cancelled; until then it comes off "
-			"the bill at pick-up."))
+		frappe.throw(_("The deposit can be refunded once the work order is picked up or cancelled. Until then it "
+			"comes off the bill at pick-up."))
 	existing = _open_draft(doc.name, "refund")
 	if existing:
 		return {"pos_invoice": existing, "already": True, "amount": deposit_held(doc.name)}
@@ -720,10 +718,19 @@ def refund_deposit(name: str) -> dict:
 	return {"pos_invoice": ret.name, "already": False, "amount": amount}
 
 
+def _already_out(doc) -> bool:
+	"""The logged gun left on another disposition (a manager's transfer) since it was last received: one sent
+	to another licensee during the job comes back on a new acquisition. An antique has none."""
+	received = frappe.db.get_value("FFL Acquisition", {"serial": doc.serial_no, "docstatus": 1},
+		"acquisition_date", order_by="acquisition_date desc, creation desc")
+	return bool(received and frappe.db.exists("FFL Disposition", {"serial": doc.serial_no, "docstatus": 1,
+		"disposition_date": (">=", received)}))
+
+
 def complete_pickup(doc, invoice: str | None = None) -> None:
 	"""The gun went back to the customer: Picked Up and, for a logged gun, the
 	Gunsmithing disposition to them (which issues the custody stock)."""
-	if doc.purchase_receipt and not doc.disposition:
+	if doc.purchase_receipt and not doc.disposition and not _already_out(doc):
 		disp = frappe.get_doc({
 			"doctype": "FFL Disposition", "disposition_date": now_datetime(), "disposition_type": "Gunsmithing",
 			"company": doc.company, "customer": doc.customer, "item": doc.item_code, "serial": doc.serial_no,
@@ -759,6 +766,11 @@ def _refuse_taxed_lines(doc) -> None:
 			deposits.refuse_taxed_line(doc, row, _("gunsmith labor"))
 
 
+def fit_release(doc, method=None) -> None:
+	"""POS Invoice before_validate: the pick-up's deposit release follows the bill (:func:`deposits.fit_release`)."""
+	deposits.fit_release(GUNSMITH, doc)
+
+
 def guard_deposit_lines(doc, method=None) -> None:
 	"""POS Invoice / Sales Invoice validate: a GUNSMITH-DEPOSIT line comes only from a
 	work order, for that order's customer, once per invoice: a payment on an open job at
@@ -778,8 +790,8 @@ def guard_deposit_lines(doc, method=None) -> None:
 	row = rows[0]
 	wo = row.get(LINK_FIELD)
 	if not wo or not frappe.db.exists(DOCTYPE, wo):
-		frappe.throw(_("A gunsmith deposit line comes from its work order (Pay now / Take payment / Complete), not "
-			"from the item list. Remove the line."), title=_("Gunsmith deposit"))
+		frappe.throw(_("Remove this line. A gunsmith deposit is added from its work order (Pay now, Take payment or "
+			"Complete)."), title=_("Gunsmith deposit"))
 	job = frappe.db.get_value(DOCTYPE, wo, ["customer", "status"], as_dict=True)
 	if doc.customer != job.customer:
 		frappe.throw(_("Work order {0} belongs to another customer.").format(wo))
@@ -792,14 +804,14 @@ def guard_deposit_lines(doc, method=None) -> None:
 		return
 	locked = flt(row.get(LOCKED_RATE_FIELD), 2)
 	if flt(row.qty) != 1 or (amount > 0 and (locked <= 0 or abs(amount - locked) > _TOL)):
-		frappe.throw(_("A payment line for {0} comes from its work order (Pay now / Take payment), one at the "
-			"amount it was made for. Remove the line and add it again.").format(wo), title=_("Gunsmith deposit"))
+		frappe.throw(_("Remove this line and add it again from its work order. A payment line for {0} keeps the "
+			"amount it was made for.").format(wo), title=_("Gunsmith deposit"))
 	if amount > 0:
 		if job.status in CLOSED:
-			frappe.throw(_("Work order {0} is {1}; it takes no payment.").format(wo, _(job.status)))
+			frappe.throw(_("Work order {0} is {1}, so it takes no payment.").format(wo, _(job.status)))
 	else:
 		if job.status != READY:
-			frappe.throw(_("Work order {0} is {1}: the deposit comes off the bill at pick-up, once it is Ready.")
+			frappe.throw(_("Work order {0} is {1}. The deposit comes off the bill at pick-up, once it is Ready.")
 				.format(wo, _(job.status)))
 		if -amount > held + _TOL:
 			frappe.throw(_("Only {0} of deposit is held for {1}.").format(_money(held, doc.company), wo))

@@ -23,23 +23,23 @@ The **Storage Locations** page shows where every gun and product sits in the sho
 
 ## Find a gun
 
-On the **Map** tab, a slot is white when free and blue when it holds a gun. An open location is green when it holds something. A disabled one is faded.
+On the **Map** tab, a free place is white, a place in use is blue and a disabled one is gray.
 
 1. Type a serial number, a model or a location name in the box that reads "Find a gun by serial or model, or a location by name". Matching locations light up. If the match is in another room, the map switches to that room.
-2. When the store has floor plans, pick a room from the plan buttons above the map. **Plan** shows the drawing; **List** shows each zone as a grid.
+2. When the store has several floor plans, pick a room from the tabs above the map. **Plan** shows the drawing; **List** shows each zone as a grid.
 3. Zoom with **+** and **−**, or pinch on a phone or iPad. **Fit** shows the whole room. **Full screen** fills the screen; **Close** or Esc leaves it.
-4. Tap a slot or case to see what is in it: **Serial**, **Item** and **Details** for guns, **Item** and **Qty** for other stock.
+4. Tap a slot or case to see what is in it.
 5. To put something there, click **Put things here**. The **Move** tab opens with this location chosen.
 
 Zones that are on no floor plan are listed under **Not on a plan yet**, below the map.
 
 ## Put stock away or move it
 
-1. Click **Move**.
+1. Open the **Move** tab.
 2. Scan a location label. The page shows **Putting things into** and the location.
 3. Scan each gun's label (its serial number) or each product's barcode. Each one goes into that location.
 4. For several units of one product, type the number in **Qty** before you scan it. Qty goes back to 1 after each scan.
-5. To switch location, scan another location label, or click **change**.
+5. To switch location, scan another location label, or click **Change**.
 
 If a product sits in more than one place, the **Where is it coming from?** window asks you to pick one in **Take from**. Click **Move**. Units that are in no location yet are used first, without asking.
 
@@ -51,16 +51,16 @@ The tab shows a number when something needs a place.
 
 <figure markdown>
 ![The Not placed tab](../screenshots/page-storage-map-not-placed.webp){ .screenshot }
-<figcaption>Three lists: things that left without a location, and guns and products that are in no location.</figcaption>
+<figcaption>Things that left without a location, and guns and products that are in no location.</figcaption>
 </figure>
 
 | List | What to do |
 |---|---|
-| **Sold or shipped without a location** | Click **Say where from**, pick the place in **Location they were taken from**, check **Units**, click **Confirm** |
+| **Sold or shipped without a location** | Click **Say where from**, pick the place in **Location**, check **Units**, click **Confirm** |
 | **Firearms not in a location** | Click **Place**, pick a free **Location**, click **Place** |
 | **Items not in a location** | Click **Place**, pick a **Location**, check **Quantity**, click **Place** |
 
-**Units to confirm**, **In stock** and **Not in a location** show the numbers on each row. A sale or shipment is never held up by a missing location; the units wait on the first list instead.
+**Units to confirm**, **In stock** and **Not in a location** show the numbers on each row. A list with nothing in it is not shown. A sale or shipment is never held up by a missing location; the units wait on the first list instead.
 
 ## Where else a location is asked
 
@@ -90,9 +90,9 @@ The **Storage Location** field on a Serial No cannot be typed in. Change it here
 
 | You see | Fix |
 |---|---|
-| "{slot} already holds {serial}. A slot holds one firearm…" | Pick a free slot, or move the other gun out first. |
-| "{slot} is a single-firearm slot, and {item} is not a firearm…" | Only guns go in slots. Pick a display case, rack or safe. |
-| "Scan a location label first (like A5), then scan what goes in it." | Scan the location label, then the goods. |
+| "{slot} already holds {serial}…" | Pick a free slot, or move the other gun out first. |
+| "{slot} holds one firearm, and {item} is not a firearm…" | Only guns go in slots. Pick a display case, rack or safe. |
+| "{code} was not moved. Scan a location label first." | Scan the location label, then the goods. |
 | "{code} is not a serial number or barcode the system knows…" | Type the serial, or ask a manager to add the barcode to the item. |
 | "{location} holds only {n} of {item}…" | Lower **Qty**, or pick the location that really has it. |
 

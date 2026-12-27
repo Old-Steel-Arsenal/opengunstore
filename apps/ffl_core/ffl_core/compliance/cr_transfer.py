@@ -146,9 +146,7 @@ def _validate_cr_details(cr_details, order) -> dict:
 	details = parse_cr_details(cr_details)
 	if not details or not any(details.values()):
 		frappe.throw(_(
-			"C&R order {0} needs verification before it can be disposed — click "
-			"Dispose and complete the C&R form (license number, expiration, "
-			"collector name, licensed premises)."
+			"C&R order {0} is not verified yet. Click Dispose and complete the C&R form."
 		).format(getattr(order, "name", "")), title=_(_VERIFICATION_REQUIRED_TITLE))
 
 	missing = [label for key, label in CR_REQUIRED_FIELDS if not details.get(key)]
@@ -159,15 +157,14 @@ def _validate_cr_details(cr_details, order) -> dict:
 	license_number = details["license_number"]
 	if not CR_LICENSE_RE.match(license_number):
 		frappe.throw(_(
-			"{0} is not a Type 03 (Curio & Relic) license — the fourth group must "
-			"be 03, in the form 1-23-456-03-7C-89012."
+			"{0} is not a Type 03 (Curio & Relic) license. The fourth group must be 03, as in "
+			"1-23-456-03-7C-89012."
 		).format(license_number), title=_(_VERIFICATION_REQUIRED_TITLE))
 
 	expiry = _parse_date(details["license_expiry"])
 	if not expiry:
 		frappe.throw(_(
-			"{0} is not a readable expiration date — enter it as shown on the "
-			"license."
+			"{0} is not a date we can read. Enter the expiration date as shown on the license."
 		).format(details["license_expiry"]), title=_(_VERIFICATION_REQUIRED_TITLE))
 	# A licence is valid THROUGH its expiration date, so only an earlier date is
 	# expired.
@@ -199,17 +196,15 @@ def _validate_cr_details(cr_details, order) -> dict:
 	ship_state = normalize_us_state(getattr(order, "ship_to_state", "") or "")
 	if ship_state and state != ship_state:
 		frappe.throw(_(
-			"The licensed premises state ({0}) does not match this order's "
-			"shipping state ({1}). A C&R firearm must ship to the licensed "
-			"premises — correct the shipping address on the source order first."
+			"The licensed premises are in {0}, but this order ships to {1}. A C&R firearm must ship to "
+			"the licensed premises, so correct the address on the source order first."
 		).format(state, ship_state), title=_("C&R Address Mismatch"))
 
 	ship_zip = _zip5(getattr(order, "ship_to_zip", "") or "")
 	if ship_zip and _zip5(details["premise_zip"]) != ship_zip:
 		frappe.throw(_(
-			"The licensed premises ZIP ({0}) does not match this order's shipping "
-			"ZIP ({1}). A C&R firearm must ship to the licensed premises — "
-			"correct the shipping address on the source order first."
+			"The ZIP of the licensed premises is {0}, but this order ships to {1}. A C&R firearm must "
+			"ship to the licensed premises, so correct the address on the source order first."
 		).format(details["premise_zip"], ship_zip), title=_("C&R Address Mismatch"))
 
 	return details
@@ -235,7 +230,7 @@ def reject_cr_details_on_non_cr_order(cr_details, order, *,
 	# unparseable junk (which parses to {}) would slip through — exactly backwards.
 	if cr_details and any(parse_cr_details(cr_details).values()):
 		frappe.throw(_(
-			"Order {0} is not a C&R transfer — cr_details is not accepted."
+			"Order {0} is not a C&R transfer, so it takes no C&R details."
 		).format(getattr(order, "name", "")))
 
 
@@ -275,8 +270,7 @@ def _persist_cr_details(order, details: dict, *,
 	if isinstance(doctype, str) and doctype \
 			and not frappe.get_meta(doctype).has_field(license_field):
 		frappe.throw(
-			f"{doctype} has no field {license_field!r} — C&R persist would "
-			f"silently drop the licence correction.")
+			f"{doctype} has no field {license_field!r}, so the corrected license number cannot be saved.")
 
 	details = dict(details)
 
@@ -357,7 +351,7 @@ def cr_note_suffix(order) -> str:
 	stamp = (verified_at.strftime("%Y-%m-%d")
 		if hasattr(verified_at, "strftime") else str(verified_at or "")[:10])
 	return _(
-		"C&R (Type 03) transfer — shipped to the collector's own licensed "
+		"C&R (Type 03) transfer — shipped to the collector's own licensed "  # ui-text: ok, bound book note
 		"premises. Verified by {0} on {1}."
 	).format(order.cr_verified_by or "—", stamp or "—")
 

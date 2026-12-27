@@ -27,6 +27,8 @@ STOCK_ROLES = ("Stock Manager", "System Manager")
 # Who may undo a shipped transfer the carrier brought back (api/return_in_transit): it
 # cancels a bound-book disposition, so managers only, the stock and the sales side.
 RETURN_IN_TRANSIT_ROLES = ("Sales Manager",) + STOCK_ROLES
+# Taking a firearm out of stock by hand, with a Stock Entry (compliance/disposition_stock.py).
+FIREARM_ISSUE_ROLES = ("Sales Manager",) + STOCK_ROLES
 
 # Who may take a POS trade-in (api/trade_in.create_trade_in_intake and the POS Trade-in button, which mirrors
 # this list in ffl_core.bundle.js). The counter's Sales User, plus the

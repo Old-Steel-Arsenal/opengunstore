@@ -15,8 +15,7 @@ class CardOnFileSettings(Document):
 		if not self.card_on_file_enabled:
 			return
 		if not self.card_on_file_template:
-			frappe.throw(_("Pick the card-on-file authorization customers sign before switching "
-				"saving cards on."))
+			frappe.throw(_("Pick the authorization customers sign before you switch on saving cards."))
 		tpl = frappe.db.get_value(TEMPLATE, self.card_on_file_template,
 			["active", "scope"], as_dict=True)
 		if not tpl or not tpl.active:

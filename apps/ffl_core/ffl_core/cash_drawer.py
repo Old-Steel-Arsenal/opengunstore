@@ -43,13 +43,14 @@ every day in between.
 """
 from __future__ import annotations
 
+import json
 import re
 
 import frappe
 from frappe import _
 from frappe.utils import add_days, add_to_date, cint, flt, get_datetime, getdate, now_datetime, nowdate
 
-from ffl_core.utils import single_raw
+from ffl_core.utils import commit, single_raw
 
 VARIANCE = "CASH-VARIANCE"
 CUTOFF = "CASH-CUTOFF"
@@ -276,8 +277,8 @@ def history_change(company: str, account: str, first: frappe._dict | None = None
 	pre-cut-off history): history now - what the first count saw + the true-ups already booked. 0 before the
 	first count.
 
-	History is every cash line the first count saw (made before it, a register ticket rung up before it, merged or not)
-	plus any line dated before the cut-off day that was added later. A state, not a window: a cancelled, amended,
+	History is every cash line the first count saw (made before it, the cash a register ticket had taken by then, merged
+	or not) plus any line dated before the cut-off day that was added later. A state, not a window: a cancelled, amended,
 	added or reposted line is caught whenever it happened, and nothing is counted twice."""
 	first = first or cutoff_close(company)
 	if not first:
@@ -288,17 +289,24 @@ def history_change(company: str, account: str, first: frappe._dict | None = None
 		WHERE g.company = %(c)s AND g.account = %(a)s AND g.is_cancelled = 0
 			AND NOT (g.voucher_type = 'Journal Entry' AND g.voucher_no IN (
 				SELECT j.name FROM `tabJournal Entry` j WHERE j.company = %(c)s AND j.user_remark LIKE 'CASH-CUTOFF%%'))
-			AND (g.creation <= %(t)s OR g.posting_date < %(d)s
-				OR (g.voucher_type = 'Sales Invoice' AND g.voucher_no IN (
-					SELECT i.consolidated_invoice FROM `tabPOS Invoice` i WHERE i.company = %(c)s AND i.docstatus = 1
-						AND i.creation <= %(t)s AND IFNULL(i.consolidated_invoice, '') != '')))""", values)[0][0]
-	history = flt(history) + sum(flt(r.amount) for r in pending_pos_rows(company, account, created_before=first.counted_at))
+			AND (g.creation <= %(t)s OR g.posting_date < %(d)s)""", values)[0][0]
+	# Tickets open at the first count and merged after it: the cash each had taken by then, not its whole line.
+	merged = dict(frappe.db.sql(
+		"""SELECT g.voucher_no, SUM(g.debit - g.credit) FROM `tabGL Entry` g
+		WHERE g.company = %(c)s AND g.account = %(a)s AND g.is_cancelled = 0 AND g.voucher_type = 'Sales Invoice'
+			AND g.creation > %(t)s AND g.posting_date >= %(d)s AND g.voucher_no IN (
+				SELECT i.consolidated_invoice FROM `tabPOS Invoice` i WHERE i.company = %(c)s AND i.docstatus = 1
+					AND LEAST(i.creation, TIMESTAMP(i.posting_date, i.posting_time)) <= %(t)s)
+		GROUP BY g.voucher_no""", values))
+	parts = merged_parts(company, account, merged)
+	seen = [p for ps in parts.values() for p in ps if p.creation <= get_datetime(first.counted_at)]
+	seen += pending_pos_rows(company, account, created_before=first.counted_at)
+	history = flt(history) + sum(p.amount for p in seen) + sum(flt(merged[k]) for k in merged if k not in parts)
 	booked = frappe.db.sql(
 		f"""SELECT IFNULL(SUM(debit - credit), 0) FROM `tabGL Entry` WHERE company = %(c)s AND account = %(a)s
 		AND is_cancelled = 0 AND voucher_type = 'Journal Entry' AND voucher_no IN ({_TRUEUP_JES})""", values)[0][0]
 	# lazy: a cut-off-day counter sale (dated the cut-off day, made before the count) that is reposted later looks like
-	# a change, and so does a shift left open over the first count and merged with later tickets; both are corner
-	# cases of the first day only -- tag such lines at the first count if they ever show up.
+	# a change; a corner case of the first day only -- tag such lines at the first count if they ever show up.
 	return flt(history - flt(first.expected) + flt(booked), 2)
 
 
@@ -400,6 +408,13 @@ def money(value, what: str, *, allow_zero: bool = False) -> float:
 	return amount
 
 
+def _refuse_busy() -> None:
+	"""The refusal for a drawer row somebody else holds or has just changed. frappe.db.sql raises QueryTimeoutError for
+	MariaDB's lock-wait timeout (1205), and QueryDeadlockError for a deadlock (1213) or a row changed after this
+	request's snapshot (1020); is_timedout() only recognises the raw driver error."""
+	frappe.throw(_("The cash drawer is busy (a count or another cash entry is being saved). Try again in a moment."))
+
+
 def lock_drawer(company: str, wait: int | None = None) -> None:
 	"""The cash drawer's lock: one close or cash entry at a time per company (a locking read on the Company row; the
 	rest wait). ``wait`` bounds the wait in seconds (MariaDB ``FOR UPDATE WAIT n``) and turns a drawer that stays busy
@@ -415,9 +430,7 @@ def lock_drawer(company: str, wait: int | None = None) -> None:
 	try:
 		frappe.db.sql(f"SELECT name FROM `tabCompany` WHERE name = %s FOR UPDATE WAIT {cint(wait)}", (company,))
 	except (frappe.QueryTimeoutError, frappe.QueryDeadlockError):
-		# frappe.db.sql wraps MariaDB's lock-wait timeout (1205) and deadlock (1213) in these; is_timedout() only
-		# recognises the raw driver error, never the wrapped one.
-		frappe.throw(_("The cash drawer is busy (a count or another cash entry is being saved). Try again in a moment."))
+		_refuse_busy()
 
 
 def _post_je(company: str, lines: list[tuple], remark: str, posting_date: str | None = None,
@@ -487,21 +500,23 @@ def _drawer_refusal(je: str, rec: frappe._dict) -> str | None:
 		if rec.status != "Posted":
 			return None
 		if rec.entry_type == "Trade-in Payout":
-			return _("{0} is the payout of register ticket {1}. Cancel that ticket instead (cancel its merged invoice first, "
-				"if it was merged): its payout goes with it.").format(je, rec.invoice)
+			return _("{0} is the payout of register ticket {1}. Cancel that ticket instead, and its payout "
+				"goes with it. If the ticket was merged, cancel its merged invoice first.").format(
+				je, rec.invoice)
 		if rec.entry_type in _PAYOUT_TYPES:
 			return _("{0} is the seller payment {1}. A System Manager changes or undoes it on the Cash Drawer page.").format(
 				je, rec.name)
 		if counted_since(rec.company, rec.creation):
-			return _("{0} was booked by the cash drawer ({1}), and a count was taken after it. Ask a manager to undo that "
-				"count on the Cash Drawer page first, or tell your accountant.").format(je, rec.name)
+			return _("{0} was booked by the cash drawer ({1}), and a count was taken after it. Ask a "
+				"manager to undo that count on the Cash Drawer page first, or tell your accountant.").format(
+				je, rec.name)
 		return _("{0} was booked by the cash drawer ({1}). Undo it on the Cash Drawer page instead.").format(je, rec.name)
 	if rec.status != "Closed":
 		return None
 	latest = last_close(rec.company)
 	if not cint(rec.is_counted) or (latest and latest.name != rec.name):
-		return _("{0} was booked by the cash drawer close {1}, which cannot be undone any more (only the latest counted day "
-			"can). Tell your accountant.").format(je, rec.name)
+		return _("{0} was booked by the cash drawer close {1}. Only the latest counted day can be undone, so "
+			"tell your accountant.").format(je, rec.name)
 	return _("{0} was booked by the cash drawer count {1}. Undo that count on the Cash Drawer page instead.").format(je, rec.name)
 
 
@@ -536,20 +551,38 @@ def refuse_drawer_je_copies(doc, method=None) -> None:
 			frappe.throw(refusal)
 	amended = doc.get("amended_from")
 	if amended and frappe.db.get_value("Journal Entry", amended, "ffl_cash_drawer_source"):
-		frappe.throw(_("{0} was booked by the cash drawer and taken back on purpose. Record it again on the Cash Drawer "
-			"page instead of amending it.").format(amended))
+		frappe.throw(_("{0} was booked by the cash drawer and then undone. Record it again on the Cash Drawer page "
+			"instead of amending it.").format(amended))
+
+
+def _ticket_cash(doc) -> float:
+	"""The cash on a register ticket: its Cash rows less the change, the sum ``pending_pos_rows`` makes in SQL."""
+	cash = frappe.get_cached_value("Company", doc.company, "default_cash_account") or f"Cash - {_abbr(doc.company)}"
+	tendered = sum(flt(p.amount) for p in doc.payments if (p.account or (p.mode_of_payment == "Cash" and cash)) == cash)
+	change = flt(doc.change_amount) if (doc.account_for_change_amount or cash) == cash else 0
+	return flt(tendered - change, 2)
 
 
 def stamp_draft_payment(doc, method=None) -> None:
 	"""POS Invoice validate: Take Payment on a draft (a part payment, or the tender taken before the 4473 clears) sets
 	``ffl_cash_taken_at``, and from then on the drawer counts the draft's cash (``pending_pos_rows``). The browser only
 	asks for the stamp; the time is the server's. A screen loaded before the stamp never clears it.
+	``ffl_cash_taken_log`` keeps [when, the ticket's cash then] of every Take Payment, the last one at the stamp: cash
+	typed on the draft afterwards is not in the drawer. Both are the server's, whatever the caller sends.
 	lazy: a draft that already held cash before this stamp existed counts only after its next Take Payment or its
 	submit; stamp such drafts by hand (or with a patch) if one is found."""
-	if doc.docstatus != 0 or not doc.has_value_changed("ffl_cash_taken_at"):
-		return
+	if doc.flags.from_restore:
+		return  # the recycle bin puts the ticket back as it was
 	before = doc.get_doc_before_save()
-	doc.ffl_cash_taken_at = now_datetime() if doc.get("ffl_cash_taken_at") else (before and before.get("ffl_cash_taken_at"))
+	taken_at, log = (before.get("ffl_cash_taken_at"), before.get("ffl_cash_taken_log")) if before else (None, None)
+	if taken_at and not log:
+		# Stamped before the log existed: all the cash it holds was counted at that stamp.
+		log = json.dumps([[str(taken_at), _ticket_cash(before)]])
+	if doc.docstatus == 0 and doc.get("ffl_cash_taken_at") and doc.has_value_changed("ffl_cash_taken_at"):
+		payments = json.loads(log) if log else []
+		taken_at = now_datetime()
+		log = json.dumps([*payments, [str(taken_at), _ticket_cash(doc)]])
+	doc.ffl_cash_taken_at, doc.ffl_cash_taken_log = taken_at, log
 
 
 def stamp_cash_row(closing, *, expected: float, opening: float, counted: float | None, is_counted: bool) -> None:
@@ -728,6 +761,9 @@ def close_day(company: str, counted, reason: str | None = None, expected_seen=No
 	counted = money(counted, _("Counted cash"), allow_zero=True)
 	reason = (reason or "").strip()
 	accounts = ensure_accounts(company)
+	# REPEATABLE READ: end the transaction first, so the reads after the lock see what was booked while this count
+	# waited for it, not an older snapshot.
+	commit()
 	lock_drawer(company)
 
 	today = nowdate()
@@ -748,8 +784,8 @@ def close_day(company: str, counted, reason: str | None = None, expected_seen=No
 	cutoff = now_datetime()
 	exp = drawer_expected(company, cutoff, account=accounts.get("cash"))
 	if expected_seen not in (None, "") and abs(flt(expected_seen) - exp.expected) >= 0.005:
-		frappe.throw(_("The cash the drawer should hold changed while you were counting (now {0}). "
-			"Check the new figure on screen, then confirm again.").format(_fmt(exp.expected)))
+		frappe.throw(_("The expected cash changed to {0} while you were counting. Check the figure on the screen, "
+			"then confirm again.").format(_fmt(exp.expected)))
 
 	first = not active_closes(company, is_counted=1)
 	variance = flt(counted - exp.expected, 2)
@@ -861,10 +897,10 @@ def undo_close(name: str) -> dict:
 	if row.status != "Closed":
 		frappe.throw(_("That count was already undone."))
 	if not row.is_counted:
-		frappe.throw(_("That day was never counted, so there is nothing to undo."))
+		frappe.throw(_("That day was never counted. There is nothing to undo."))
 	latest = last_close(row.company)
 	if latest and latest.name != name:
-		frappe.throw(_("Only the latest close can be undone, and a later day has been closed since."))
+		frappe.throw(_("Only the latest close can be undone, and a later day has been closed."))
 	close = frappe.get_doc("Cash Drawer Close", name)
 	_cancel_je(close.variance_je)
 	_cancel_je(close.cutoff_je)
@@ -906,8 +942,8 @@ def _receipt_file(doc) -> str:
 			f.attached_to_doctype == "Cash Drawer Entry" and f.attached_to_name == doc.name)
 		if f.owner == frappe.session.user and free and get_datetime(f.creation) >= oldest:
 			return f.name
-	frappe.throw(_("Attach a photo of the receipt you are uploading now (taken today, by you, not used anywhere else), "
-		"or leave it empty."))
+	frappe.throw(_("Attach a photo of this receipt that you took today and did not use anywhere else, or leave it "
+		"empty."))
 
 
 def validate_entry(doc) -> None:
@@ -974,7 +1010,8 @@ def check_payout_method(method: str | None, reference: str | None, who: str, ref
 	if method not in PAYOUT_METHODS:
 		frappe.throw(_("Say how the {0} was paid{1}: {2}.").format(who, method_field, ", ".join(PAYOUT_METHODS)))
 	if reference_required and method != "Cash" and not (reference or "").strip():
-		frappe.throw(_("A {0} payment needs its reference{1}: the check number, Zelle confirmation or ACH reference.").format(
+		frappe.throw(_("Enter the reference of the {0} payment{1}: the check number, Zelle confirmation or ACH "
+			"reference.").format(
 			method, reference_field))
 
 
@@ -1121,7 +1158,7 @@ def _validate_trade_in_payout(doc, cash: str) -> None:
 	if owed <= 0 or abs(flt(doc.amount) - owed) >= 0.005:
 		frappe.throw(_("{0} owes the customer {1}, not {2}.").format(doc.invoice, _fmt(max(owed, 0)), _fmt(doc.amount)))
 	if method != ticket.ffl_trade_in_payout_method or (doc.reference or "") != (ticket.ffl_trade_in_payout_reference or "").strip():
-		frappe.throw(_("{0} says the customer was paid by {1}{2}; record the payout the same way.").format(
+		frappe.throw(_("{0} says the customer was paid by {1}{2}. Record the payout the same way.").format(
 			doc.invoice, ticket.ffl_trade_in_payout_method or _("(nothing)"),
 			f" ({ticket.ffl_trade_in_payout_reference})" if ticket.ffl_trade_in_payout_reference else ""))
 
@@ -1169,8 +1206,8 @@ def void_entry(name: str) -> dict:
 	if row.entry_type in _PAYOUT_TYPES:
 		_require_system_manager()
 	elif counted_since(row.company, row.creation):
-		frappe.throw(_("A count was taken after that entry, so it cannot be undone any more. Ask a manager to undo the "
-			"count first, or tell your accountant."))
+		frappe.throw(_("A count was taken after that entry, so it cannot be undone. Ask a manager to undo the count "
+			"first, or tell your accountant."))
 	doc = frappe.get_doc("Cash Drawer Entry", name)
 	if row.entry_type == "Payout":
 		doc.net_before_undo = flt(sum(flt(r.amount) for r in _posted_payouts(row.acquisition)), 2)
@@ -1186,14 +1223,27 @@ def void_entry(name: str) -> dict:
 
 
 def relied_on(count, creation) -> bool:
-	"""Whether that count (a Cash Drawer Close) relied on something made at ``creation``: it was made before the count.
-	The one rule behind every "refused once a count was taken after it"."""
-	return bool(count and count.closed_at and get_datetime(creation) <= get_datetime(count.closed_at))
+	"""Whether that count (a Cash Drawer Close) relied on something made at ``creation``: it was made before the drawer
+	was counted (one made while the day was still closing is not in the count). The one rule behind every "refused once a
+	count was taken after it"."""
+	taken_at = count and (count.counted_at or count.closed_at)
+	return bool(taken_at and get_datetime(creation) <= get_datetime(taken_at))
 
 
 def counted_since(company: str, creation) -> bool:
-	"""Whether a drawer count was taken after ``creation`` (the latest count, ``relied_on``)."""
-	return relied_on(next(iter(active_closes(company, is_counted=1)), None), creation)
+	"""Whether a drawer count was taken after ``creation`` (the latest count, ``relied_on``), or is closing the day now.
+
+	Today's row is read with a lock: a count that finished while this request waited is not in its snapshot."""
+	try:
+		today = frappe.db.get_value("Cash Drawer Close", {"active_key": f"{company}|{nowdate()}"},
+			["status", "is_counted", "counted_at", "closed_at", "modified"], as_dict=True, for_update=True)
+	except (frappe.QueryTimeoutError, frappe.QueryDeadlockError):
+		_refuse_busy()
+	counts = active_closes(company, is_counted=1)[:1]
+	if today and (today.is_counted if today.status == "Closed" else
+			get_datetime(today.modified) > add_to_date(now_datetime(), minutes=-_CLAIM_MINUTES)):
+		counts.append(today)
+	return any(relied_on(c, creation) for c in counts)
 
 
 # --------------------------------------------------------------------------- #
@@ -1244,7 +1294,7 @@ def record_payout(acquisition: str, method: str, replace: bool = False) -> frapp
 		"FFL Acquisition", acquisition, ["name", "docstatus", "company", "cost", "serial", "source_type", "creation",
 			"purchase_receipt"], as_dict=True, for_update=True)
 	if not acq or acq.docstatus != 1:
-		frappe.throw(_("{0} is not a booked acquisition, so there is nothing to pay for yet.").format(acquisition))
+		frappe.throw(_("{0} is not a booked acquisition, so there is nothing to pay yet.").format(acquisition))
 	from ffl_core.acquisition import INDIVIDUAL_SOURCES
 
 	if acq.source_type not in INDIVIDUAL_SOURCES:
@@ -1253,7 +1303,8 @@ def record_payout(acquisition: str, method: str, replace: bool = False) -> frapp
 		frappe.throw(_("{0} has no cost, so there is nothing to pay.").format(acquisition))
 	spent_on = _credited_on(acq.name)
 	if spent_on:
-		frappe.throw(_("{0} was applied as a credit on {1}, so the seller was not paid out for it.").format(acquisition, spent_on))
+		frappe.throw(_("{0} was applied as a credit on {1}, so the seller was not paid for it.").format(
+			acquisition, spent_on))
 	company = acq.company or frappe.defaults.get_user_default("Company")
 	amount = flt(acq.cost, 2)
 	existing = frappe.db.get_value("Cash Drawer Entry", {"payout_key": acq.name, "status": "Posted"}, "name")
@@ -1274,8 +1325,8 @@ def record_payout(acquisition: str, method: str, replace: bool = False) -> frapp
 			had_own = frappe.db.exists("Cash Drawer Entry", {"acquisition": acq.name, "entry_type": "Payout"})
 			covering = _receipt_payment_covering(acq.purchase_receipt, acq.name)
 			if covering or not had_own:
-				frappe.throw(_("{0} came in on {1}, which pays its seller through the receipt's seller payment{2}. Record or "
-					"change that payment on the Cash Drawer page instead.").format(
+				frappe.throw(_("The seller of {0} is paid with receipt {1}{2}. Record or change that payment on the "
+					"Cash Drawer page instead.").format(
 						acquisition, acq.purchase_receipt, f" ({covering})" if covering else ""))
 		undone = frappe.db.get_value(
 			"Cash Drawer Entry", {"acquisition": acq.name, "entry_type": "Payout", "status": "Voided"},
@@ -1287,8 +1338,8 @@ def record_payout(acquisition: str, method: str, replace: bool = False) -> frapp
 			started = tracking_started()
 			if started and get_datetime(acq.creation) < started:
 				frappe.throw(_("This purchase is from before cash tracking started. Your accountant handles it in the books."))
-			frappe.throw(_("{0} has no seller payment recorded. A seller is paid with the gun's receipt now (the Trade-in "
-				"dialog or Receive Goods); tell your accountant how this one was paid.").format(acquisition))
+			frappe.throw(_("{0} has no seller payment recorded. A seller is now paid with the gun's receipt, so "
+				"tell your accountant how this one was paid.").format(acquisition))
 		amount = flt(undone, 2) or amount  # an undone payment comes back as it last stood, corrections included
 	return _new_entry(
 		entry_type="Payout", company=company, amount=amount, payment_method=method,
@@ -1336,8 +1387,8 @@ def _refuse_while_receipt_payment_undone(acquisition: str | None) -> None:
 	statuses = set(frappe.get_all("Cash Drawer Entry", filters={"entry_type": "Goods Payout",
 		"purchase_receipt": ["in", chain]}, pluck="status"))
 	if "Voided" in statuses and "Posted" not in statuses:
-		frappe.throw(_("The seller payment for receipt {0} was undone and not recorded again. Record it again on the Cash "
-			"Drawer page first, then correct this gun's cost.").format(receipt))
+		frappe.throw(_("The seller payment for receipt {0} was undone. Record it again on the Cash Drawer page "
+			"first, then correct this gun's cost.").format(receipt))
 
 
 # --------------------------------------------------------------------------- #
@@ -1378,7 +1429,7 @@ def _goods_receipt(name: str | None):
 	(``receipt_pays_seller``)."""
 	receipt = frappe.get_doc("Purchase Receipt", name) if name and frappe.db.exists("Purchase Receipt", name) else None
 	if not receipt or receipt.docstatus != 1 or cint(receipt.is_return) or not receipt_pays_seller(receipt):
-		frappe.throw(_("{0} is not a submitted purchase from a private seller, so no seller payment is recorded for it.").format(
+		frappe.throw(_("{0} is not a submitted purchase from a private seller, so it has no seller payment.").format(
 			name or _("That receipt")))
 	return receipt
 
@@ -1544,14 +1595,15 @@ def _refuse_goods_payout(doc, chain: list[str], method: str | None, reference: s
 	_reject_if_period_frozen(doc.company, nowdate(), what="a cash drawer entry")
 	due = goods_payout_due(doc)
 	if due.amount <= 0:
-		frappe.throw(_("{0} owes the seller nothing now (every gun on it was paid on its own), so no payment is recorded{1}.")
+		frappe.throw(_("{0} owes the seller nothing now, because every gun on it was paid on its own. No payment is "
+			"recorded{1}.")
 			.format(doc.name, _(" and {0} stays as it is").format(existing) if existing else ""))
 	if not existing:
 		left = payment_left_on_a_cancelled_receipt(doc.get("ffl_seller_customer"), due.amount, exclude=chain)
 		if left:
-			frappe.throw(_("{0} was already paid {1} for receipt {2}, which was cancelled; that payment ({3}) still stands. If "
-				"these are the same goods, amend {2} instead of receiving them again: the amendment takes the payment over. If "
-				"the seller gave the money back, undo {3} on the Cash Drawer page first.").format(
+			frappe.throw(_("{0} was already paid {1} for receipt {2}, which was cancelled, and that payment ({3}) "
+				"still stands. For the same goods, amend {2} instead of receiving them again. If the "
+				"seller gave the money back, undo {3} on the Cash Drawer page first.").format(
 					doc.get("ffl_seller_customer"), _fmt(left.amount), left.purchase_receipt, left.name))
 	return due
 
@@ -1674,8 +1726,9 @@ def take_over_goods_payout_on_amend(doc, method=None) -> None:
 	if not paid:
 		return
 	if (paid.customer or None) != (doc.get("ffl_seller_customer") or None) or paid.company != doc.company:
-		frappe.msgprint(_("The seller payment {0} ({1}) stays on the cancelled receipt {2}: it paid {3}, and this receipt's "
-			"seller is {4}. Undo {0} on the Cash Drawer page, then record this receipt's payment there.").format(
+		frappe.msgprint(_("The seller payment {0} ({1}) stays on the cancelled receipt {2}, because it paid {3} and "
+			"this receipt's seller is {4}. Undo {0} on the Cash Drawer page, then record this receipt's "
+			"payment there.").format(
 				paid.name, _fmt(paid.amount), doc.amended_from, paid.customer or _("nobody named"),
 				doc.get("ffl_seller_customer") or _("nobody named")), indicator="orange")
 		return
@@ -1684,8 +1737,8 @@ def take_over_goods_payout_on_amend(doc, method=None) -> None:
 	# upgrade path: none needed for new receipts -- record_payout makes no new own payouts -- so only older ones remain.
 	due = goods_payout_due(doc).amount if receipt_pays_seller(doc) else 0.0
 	if abs(due - flt(paid.amount)) >= 0.005:
-		frappe.msgprint(_("The seller payment {0} ({1}) stays on the cancelled receipt {2}: this receipt owes the seller {3}. "
-			"Undo {0} on the Cash Drawer page, then record this receipt's payment there.").format(
+		frappe.msgprint(_("The seller payment {0} ({1}) stays on the cancelled receipt {2}, because this receipt owes "
+			"the seller {3}. Undo {0} on the Cash Drawer page, then record this receipt's payment there.").format(
 				paid.name, _fmt(paid.amount), doc.amended_from, _fmt(due)), indicator="orange")
 		return
 	note = f"Moved from {doc.amended_from} to {doc.name} (dated {doc.posting_date}) when it was amended"
@@ -1845,9 +1898,9 @@ def note_goods_payout_on_cancel(doc, method=None) -> None:
 	paid = frappe.db.get_value(
 		"Cash Drawer Entry", {"purchase_receipt": doc.name, "entry_type": "Goods Payout", "status": "Posted"}, "name")
 	if paid:
-		frappe.msgprint(_("The seller payment {0} for this receipt stays recorded. Amend this receipt and the amendment takes "
-			"it over (when it owes the seller the same amount). If the seller gave the money back, undo it on the Cash Drawer "
-			"page. Receiving the same goods again on a new receipt is refused while it stands.").format(paid),
+		frappe.msgprint(_("The seller payment {0} for this receipt stays recorded. Amend this receipt to use the "
+			"payment again, and do not receive the same goods on a new one. If the seller gave the money "
+			"back, undo the payment on the Cash Drawer page.").format(paid),
 			indicator="orange")
 
 
@@ -1980,20 +2033,21 @@ def log_rows(company: str, account: str, from_date, to_date) -> tuple[float, lis
 	"""(opening balance, rows) for the cash log of ``from_date``..``to_date``, register sales one POS invoice each.
 
 	The nightly merge books a shift's POS invoices as one Sales Invoice dated like the LAST of them, so a shift that
-	crossed midnight lands on the next day in the ledger. The log dates every register sale by its own POS invoice
+	crossed midnight lands on the next day in the ledger. The log dates every register sale by when its own cash came in
 	instead -- before and after the merge alike, so a day's lines and balances never move. A merged invoice whose
 	parts do not add up to its cash line stays one line on its own date."""
 	ahead = add_days(to_date, _LOG_MERGE_DAYS)
 	ledger = cash_ledger_rows(company, from_date=from_date, to_date=ahead, account=account)
 	names = [r.voucher_no for r in ledger if r.voucher_type == "Sales Invoice"]
 	merged = set(frappe.get_all("Sales Invoice", pluck="name", filters={"name": ["in", names or [""]], "is_consolidated": 1}))
-	# Sales dated in or before the window whose merge posts after the lookahead (cash taken on an open order whose
-	# 4473 took longer than that): the ledger read above never reaches their merged line.
+	# Cash taken in or before the window on an open order whose sale merges after the lookahead (a 4473 that took longer
+	# than that): the ledger read above never reaches the merged line.
 	late = dict(frappe.db.sql(
 		"""SELECT gl.voucher_no, SUM(gl.debit - gl.credit) FROM `tabGL Entry` gl
 		WHERE gl.company = %(c)s AND gl.account = %(a)s AND gl.is_cancelled = 0 AND gl.voucher_type = 'Sales Invoice'
 			AND gl.posting_date > %(ahead)s AND gl.voucher_no IN (SELECT i.consolidated_invoice FROM `tabPOS Invoice` i
-				WHERE i.company = %(c)s AND i.docstatus = 1 AND DATE(i.ffl_cash_taken_at) <= %(to)s)
+				WHERE i.company = %(c)s AND i.docstatus = 1
+					AND DATE(LEAST(i.creation, i.ffl_cash_taken_at)) <= %(to)s)
 		GROUP BY gl.voucher_no""",
 		{"c": company, "a": account, "ahead": ahead, "to": to_date})) if frappe.db.has_column("POS Invoice", "ffl_cash_taken_at") else {}
 	parts = merged_parts(company, account, {**{r.voucher_no: r.amount for r in ledger if r.voucher_no in merged}, **late})
@@ -2028,48 +2082,58 @@ def ledger_between(company: str, account: str, after, before, from_date=None) ->
 	return cint(row[0]), flt(row[1], 2)
 
 
+def _cash_by_time(ticket) -> list[tuple]:
+	"""[(when, amount)] of a register ticket's cash: what each Take Payment brought in (``stamp_draft_payment``), then
+	the rest at its submit. An open one counts no more than Take Payment took, and less when its Cash row was lowered."""
+	# A ticket stamped before the log existed took all its cash at the stamp.
+	taken = json.loads(ticket.cash_log) if ticket.cash_log else [[None, ticket.cash]] if ticket.taken_at else []
+	if taken:
+		taken[-1][0] = ticket.taken_at
+	if ticket.docstatus == 1:
+		taken.append([ticket.submitted_at, ticket.cash])
+	else:
+		taken[-1][1] = min(flt(taken[-1][1]), flt(ticket.cash))
+	return [(get_datetime(when), flt(total - before, 2))
+		for (when, total), before in zip(taken, [0, *(total for _when, total in taken)])]
+
+
 def pending_pos_rows(company: str, account: str | None = None, created_after=None, created_before=None,
 		merged_into: list[str] | None = None) -> list[frappe._dict]:  # lazy: scans unmerged POS invoices, which leave the set as they merge; index POS Invoice (company, consolidated_invoice) if it ever gets slow
-	"""The cash of POS invoices not merged yet (tendered cash less change), one row each, same shape as
-	``cash_ledger_rows``. The one place that SQL lives: ``drawer_expected`` sums these. A return is a refund.
-	A draft counts once Take Payment stamped it (``stamp_draft_payment``: a part payment, or paid before the 4473
-	clears), dated by that stamp -- also once submitted and merged; ERPNext posts nothing for a draft, yet the cash is in
-	the drawer. Its submit keeps it here as a sale, so it is never counted twice.
+	"""The cash of POS invoices not merged yet (tendered cash less change), same shape as ``cash_ledger_rows``: one row for
+	each time cash came in on a ticket (``_cash_by_time``), dated by it. The one place that SQL lives: ``drawer_expected``
+	sums these. A return is a refund. A draft counts once Take Payment stamped it (a part payment, or paid before the 4473
+	clears): ERPNext posts nothing for a draft, yet the cash is in the drawer. Its submit keeps those rows here as a sale
+	and adds what was paid then, so nothing is counted twice and a day's rows never move.
 
 	``merged_into`` (Sales Invoice names) instead lists the POS invoices already merged into those invoices, each with
-	``merged_into`` and ``cash_at`` (when the drawer started counting it: the Take Payment stamp, else its creation): the
-	log shows a register's sales one by one, not as the night's merged total.
+	``merged_into``: the log shows a register's sales one by one, not as the night's merged total.
 	lazy: consolidated_invoice has no index; a year's log scans POS Invoice once -- add an index if it gets slow."""
 	account = account or cash_account(company)
 	default_cash = frappe.db.get_value("Company", company, "default_cash_account") or account
-	# Column-guarded: the app code is live before ``bench migrate`` adds the stamp. A draft is dated by its stamp, not by
-	# posting_date, which ERPNext moves to today on every draft save.
-	# A stamped draft keeps its stamp's day after submit and merge too: the cash went into the drawer that day, and a log
-	# dated by the submit would leave it out of the opening and list it again as a sale on the submit day.
-	# lazy: a draft re-stamped by a later Take Payment lists all its cash at the new time; booking Take Payment cash as a
-	# Payment Entry (needs a CPA ruling) would date each part once.
-	stamped = frappe.db.has_column("POS Invoice", "ffl_cash_taken_at")
-	taken = not merged_into and stamped
-	when = "IF(i.docstatus = 0, i.ffl_cash_taken_at, i.creation)" if taken else "i.creation"
-	day = "IFNULL(DATE(i.ffl_cash_taken_at), i.posting_date)" if stamped else "i.posting_date"
-	cash_at = "IFNULL(i.ffl_cash_taken_at, i.creation)" if stamped else "i.creation"
-	return frappe.db.sql(
-		"""SELECT {day} AS posting_date, {when} AS creation, {cash_at} AS cash_at, 'POS Invoice' AS voucher_type, i.name AS voucher_no,
-			i.customer AS party, i.owner, i.consolidated_invoice AS merged_into,
-			IF(i.docstatus = 0, 'order_payment', IF(i.is_return, 'refund', 'sale_pos')) AS kind, NULL AS remark, NULL AS entry,
+	# Column-guarded: the app code is live before ``bench migrate`` adds the two fields.
+	stamp, log = (f"i.{f}" if frappe.db.has_column("POS Invoice", f) else "NULL" for f in ("ffl_cash_taken_at", "ffl_cash_taken_log"))
+	# ERPNext dates a ticket at every save, so once submitted its posting time is when it was completed; one dated ahead
+	# by hand counts from its last save.
+	tickets = frappe.db.sql(
+		"""SELECT i.name, i.docstatus, i.is_return, i.customer, i.owner, i.consolidated_invoice,
+			{stamp} AS taken_at, {log} AS cash_log,
+			LEAST(TIMESTAMP(i.posting_date, i.posting_time), i.modified) AS submitted_at,
 			(IFNULL((SELECT SUM(p.amount) FROM `tabSales Invoice Payment` p WHERE p.parent = i.name
 					AND p.parenttype = 'POS Invoice'
 					AND (p.account = %(a)s OR (IFNULL(p.account, '') = '' AND p.mode_of_payment = 'Cash'))), 0)
-				- IF(IFNULL(NULLIF(i.account_for_change_amount, ''), %(d)s) = %(a)s, i.change_amount, 0)) AS amount
-		FROM `tabPOS Invoice` i
-		WHERE i.company = %(c)s AND {status} AND {merged}
-			AND (%(after)s IS NULL OR {when} > %(after)s) AND (%(before)s IS NULL OR {when} <= %(before)s)
-		HAVING amount != 0 ORDER BY creation""".format(
-			day=day, when=when, cash_at=cash_at,
-			status="(i.docstatus = 1 OR (i.docstatus = 0 AND i.ffl_cash_taken_at IS NOT NULL))" if taken else "i.docstatus = 1",
-			merged="i.consolidated_invoice IN %(into)s" if merged_into else "IFNULL(i.consolidated_invoice, '') = ''"),
-		{"a": account, "d": default_cash, "c": company, "after": created_after, "before": created_before,
-			"into": tuple(merged_into or ("",))}, as_dict=True)
+				- IF(IFNULL(NULLIF(i.account_for_change_amount, ''), %(d)s) = %(a)s, i.change_amount, 0)) AS cash
+		FROM `tabPOS Invoice` i WHERE i.company = %(c)s AND {which}""".format(stamp=stamp, log=log,
+			which="i.docstatus = 1 AND i.consolidated_invoice IN %(into)s" if merged_into
+				else f"IFNULL(i.consolidated_invoice, '') = '' AND (i.docstatus = 1 OR (i.docstatus = 0 AND {stamp} IS NOT NULL))"),
+		{"a": account, "d": default_cash, "c": company, "into": tuple(merged_into or ("",))}, as_dict=True)
+	after, before = (get_datetime(t) if t else None for t in (created_after, created_before))
+	rows = [frappe._dict(
+		posting_date=when.date(), creation=when, voucher_type="POS Invoice", voucher_no=t.name, amount=amount,
+		kind="order_payment" if t.docstatus == 0 else "refund" if t.is_return else "sale_pos",
+		party=t.customer, owner=t.owner, merged_into=t.consolidated_invoice, remark=None, entry=None)
+		for t in tickets for when, amount in _cash_by_time(t)
+		if amount and (not after or when > after) and (not before or when <= before)]
+	return sorted(rows, key=lambda r: r.creation)
 
 
 def entry_detail(entry, seller: str | None = None) -> str:

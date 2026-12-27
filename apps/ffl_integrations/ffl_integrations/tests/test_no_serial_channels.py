@@ -92,7 +92,7 @@ class NoSerialChannels(FrappeTestCase):
 		self.assertEqual(self._type(self._web_order(), self.b), (self.b, ""))
 		got, why = self._type(self._web_order(), "NSN")
 		self.assertEqual(got, "")
-		self.assertIn("2 in-stock guns", why)
+		self.assertIn("2 guns in stock", why)
 		# Staff "correcting" the key to the serial on the gun means the same gun.
 		frappe.db.set_value("Serial No", self.b, {"woo_reserved": 0, "woo_order": ""})
 		order = self._web_order(self.b)
@@ -108,7 +108,7 @@ class NoSerialChannels(FrappeTestCase):
 				ignore_permissions=True)
 			frappe.db.set_value("Serial No", key, "status", "Active")
 		order = self._web_order()
-		self.assertIn("2 in-stock guns", self._type(order, "NSC-W")[1])
+		self.assertIn("2 guns in stock", self._type(order, "NSC-W")[1])
 		with patch(f"{WOO}._enqueue_serial_or_item_push"):
 			woo._apply_dealer_serial(order, order.serials[0], "NSC-W", exact=True)
 		self.assertEqual(order.serials[0].confirmed_serial, "NSC-W")
@@ -158,7 +158,7 @@ class NoSerialChannels(FrappeTestCase):
 		with patch.object(client, "find_item_by_external_id", return_value=ours):
 			self.assertEqual(client._adopt_existing_item(acq)["items"][0]["fbItemId"], "mine")
 		for other, message in (({"model": "15"}, "Duplicate Item Check"),  # a rolled-back receive left our key on it
-				({"status": {"name": "Disposed"}}, "DISPOSED")):
+				({"status": {"name": "Disposed"}}, "disposed or deleted")):
 			with self.subTest(other), patch.object(client, "find_item_by_external_id", return_value={**ours, **other}), \
 					self.assertRaisesRegex(FastBoundError, message):
 				client._adopt_existing_item(acq)

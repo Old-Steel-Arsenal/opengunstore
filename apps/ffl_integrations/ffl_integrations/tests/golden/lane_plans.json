@@ -11,7 +11,7 @@
 			"update_ffl",
 			"verify_dealer"
 		],
-		"classification_error": "SKU 'RSR-GUN': RSR catalog says firearm=False but Item.is_firearm=True \u2014 order held for manual classification review (#12).",
+		"classification_error": "SKU 'RSR-GUN': the RSR catalog and the Item disagree on whether this is a firearm (catalog: False, Is Firearm on the Item: True). The order is held. Correct the one that is wrong.",
 		"freight": {
 			"direct": 15.0,
 			"fds": 15.0,
@@ -106,10 +106,10 @@
 				}
 			],
 			"direct/firearm": {
-				"refused": "A firearm cannot be drop-shipped to the buyer's address \u2014 it ships to the transfer dealer (order it on the firearm drop-ship lane)."
+				"refused": "A firearm cannot be drop-shipped to the buyer's address. Ship it to the transfer dealer."
 			},
 			"direct/mixed": {
-				"refused": "A firearm cannot be drop-shipped to the buyer's address \u2014 it ships to the transfer dealer (order it on the firearm drop-ship lane)."
+				"refused": "A firearm cannot be drop-shipped to the buyer's address. Ship it to the transfer dealer."
 			},
 			"direct/over_cap": [
 				{
@@ -128,7 +128,7 @@
 				}
 			],
 			"fds/accessory": {
-				"refused": "Only firearms belong on a firearm drop-ship order \u2014 the distributor refuses an accessory sent to a transfer dealer."
+				"refused": "Only firearms belong on a firearm drop-ship order. The distributor refuses an accessory sent to a transfer dealer."
 			},
 			"fds/firearm": [
 				{
@@ -158,10 +158,10 @@
 				}
 			],
 			"fds/mixed": {
-				"refused": "Only firearms belong on a firearm drop-ship order \u2014 the distributor refuses an accessory sent to a transfer dealer."
+				"refused": "Only firearms belong on a firearm drop-ship order. The distributor refuses an accessory sent to a transfer dealer."
 			},
 			"fds/over_cap": {
-				"refused": "Only firearms belong on a firearm drop-ship order \u2014 the distributor refuses an accessory sent to a transfer dealer."
+				"refused": "Only firearms belong on a firearm drop-ship order. The distributor refuses an accessory sent to a transfer dealer."
 			},
 			"stocking/accessory": [
 				{
@@ -376,7 +376,7 @@
 			"to_store",
 			"verify_dealer"
 		],
-		"classification_error": "SKU 'SS-GUN': Sports South catalog says firearm=False but Item.is_firearm=True \u2014 order held for manual classification review (#12).",
+		"classification_error": "SKU 'SS-GUN': the Sports South catalog and the Item disagree on whether this is a firearm (catalog: False, Is Firearm on the Item: True). The order is held. Correct the one that is wrong.",
 		"freight": {
 			"consumer": 19.98,
 			"store": 10.95
@@ -409,10 +409,10 @@
 				}
 			],
 			"direct/firearm": {
-				"refused": "A firearm cannot be drop-shipped to the buyer's address \u2014 it ships to the transfer dealer (order it on the firearm drop-ship lane)."
+				"refused": "A firearm cannot be drop-shipped to the buyer's address. Ship it to the transfer dealer."
 			},
 			"direct/mixed": {
-				"refused": "A firearm cannot be drop-shipped to the buyer's address \u2014 it ships to the transfer dealer (order it on the firearm drop-ship lane)."
+				"refused": "A firearm cannot be drop-shipped to the buyer's address. Ship it to the transfer dealer."
 			},
 			"direct/over_cap": [
 				{
@@ -431,7 +431,7 @@
 				}
 			],
 			"fds/accessory": {
-				"refused": "Only firearms belong on a firearm drop-ship order \u2014 the distributor refuses an accessory sent to a transfer dealer."
+				"refused": "Only firearms belong on a firearm drop-ship order. The distributor refuses an accessory sent to a transfer dealer."
 			},
 			"fds/firearm": [
 				{
@@ -461,10 +461,10 @@
 				}
 			],
 			"fds/mixed": {
-				"refused": "Only firearms belong on a firearm drop-ship order \u2014 the distributor refuses an accessory sent to a transfer dealer."
+				"refused": "Only firearms belong on a firearm drop-ship order. The distributor refuses an accessory sent to a transfer dealer."
 			},
 			"fds/over_cap": {
-				"refused": "Only firearms belong on a firearm drop-ship order \u2014 the distributor refuses an accessory sent to a transfer dealer."
+				"refused": "Only firearms belong on a firearm drop-ship order. The distributor refuses an accessory sent to a transfer dealer."
 			},
 			"stocking/accessory": [
 				{

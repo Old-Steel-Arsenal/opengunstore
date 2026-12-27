@@ -56,6 +56,32 @@ class WooOnlineOrder(Document):
 		# The POS customer was found by the old email; the invoice finds it again by the new one.
 		if not self.is_new() and self.has_value_changed("customer_email"):
 			self.customer = None
+		self._take_guns_of_lines_given_an_item()
+
+	def on_update(self):
+		guns = self.flags.pop("guns_to_hold", None)
+		if guns is not None:
+			from ffl_woo_sync.woocommerce.webhook import _hold_units
+
+			_hold_units(self, guns, site=self.site or "retail")
+
+	def _take_guns_of_lines_given_an_item(self):
+		"""A line filed without an Item (webhook._process_lines) that a manager gives one now takes its units
+		as at checkout: a gun is held, asked for on the card, and owes its disposition."""
+		before = self.get_doc_before_save()
+		if not before or self.order_status != "Pending Fulfillment":
+			return
+		blank = {line.name for line in before.lines if line.woo_line_id and not line.item_code}
+		given = [line for line in self.lines if line.item_code and line.name in blank]
+		if not given:
+			return
+		from ffl_woo_sync.woocommerce.webhook import _process_lines
+
+		self.flags.guns_to_hold = _process_lines(self, [
+			{"id": line.woo_line_id, "sku": f"{line.item_code}::{line.serial or ''}", "quantity": line.qty}
+			for line in given])
+		for line in given:
+			line.reservation_error = ""
 
 	def _stamp_transferred_at(self):
 		"""Record the moment the order became Transferred — the revenue date.
@@ -173,7 +199,5 @@ class WooOnlineOrder(Document):
 		)
 		if dupe:
 			frappe.throw(
-				_("A Woo Online Order already exists for order {0} on site {1} ({2}).").format(
-					self.woo_order_id, self.site or "retail", dupe
-				)
+				_("WooCommerce order {0} is already filed as {1}.").format(self.woo_order_id, dupe)
 			)

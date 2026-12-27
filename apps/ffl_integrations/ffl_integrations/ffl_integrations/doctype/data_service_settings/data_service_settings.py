@@ -41,7 +41,9 @@ class DataServiceSettings(Document):
 			self.category_products_baselined = 0
 			self.category_tree_cursor = ""
 		elif blocking := stored_change_cursors():
-			frappe.throw(frappe._("Switching an existing site from a Data Service to the local catalog is not supported yet; the local catalog is for new installs. Holding a change cursor: {0}.").format(", ".join(blocking)))  # noqa: E501 — one translatable literal
+			frappe.throw(frappe._("Switching this site from a Data Service to the local catalog is not "
+				"supported yet. The local catalog is for new installs. Found: {0}.").format(
+				", ".join(blocking)))
 
 	def on_update(self):
 		if self.flags.pop("switching_to_service", None):

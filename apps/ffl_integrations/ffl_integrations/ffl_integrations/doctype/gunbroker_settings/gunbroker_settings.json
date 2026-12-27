@@ -102,19 +102,17 @@
   },
   {
    "fieldname": "section_connection",
-   "fieldtype": "Section Break",
-   "label": "Connection"
+   "fieldtype": "Section Break"
   },
   {
    "default": "0",
-   "description": "Off: nothing is sent to or read from GunBroker.",
    "fieldname": "enabled",
    "fieldtype": "Check",
    "label": "Enable GunBroker"
   },
   {
    "default": "1",
-   "description": "On is the GunBroker sandbox; off is the live marketplace.",
+   "description": "Off lists on the live marketplace.",
    "fieldname": "sandbox_mode",
    "fieldtype": "Check",
    "label": "Sandbox mode"
@@ -267,7 +265,7 @@
   },
   {
    "default": "Fixed Price",
-   "description": "Preselected in the Send dialog.",
+   "description": "Preselected in Send to GunBroker.",
    "fieldname": "default_listing_type",
    "fieldtype": "Select",
    "label": "Listing type offered",
@@ -286,7 +284,6 @@
   },
   {
    "default": "2 Relist Until Sold",
-   "description": "Relist Until Sold runs an unsold auction again.",
    "fieldname": "auction_auto_relist",
    "fieldtype": "Select",
    "label": "Auto-relist (auction)",
@@ -356,7 +353,7 @@
   },
   {
    "default": "0",
-   "description": "Off by default: it can bounce after the gun has shipped.",
+   "description": "It can bounce after the gun has shipped.",
    "fieldname": "pay_personal_check",
    "fieldtype": "Check",
    "label": "Personal check"
@@ -415,13 +412,13 @@
   },
   {
    "default": "do not buy",
-   "description": "One per line; a title containing one is refused.",
+   "description": "One per line. A title that contains one is refused.",
    "fieldname": "title_banned_phrases",
    "fieldtype": "Small Text",
    "label": "Blocked title phrases"
   },
   {
-   "description": "Appended to every listing; links and images must be https.",
+   "description": "Links and images must be https.",
    "fieldname": "description_footer",
    "fieldtype": "Text Editor",
    "label": "Description footer"
@@ -430,13 +427,13 @@
    "fieldname": "section_watermark",
    "fieldtype": "Section Break",
    "label": "Photo watermark",
-   "description": "Drawn on photos sent to GunBroker only; leave both empty for none."
+   "description": "Drawn only on photos sent to GunBroker."
   },
   {
    "fieldname": "watermark_image",
    "fieldtype": "Attach Image",
    "label": "Logo",
-   "description": "A dark logo on a white or transparent ground."
+   "description": "A dark logo on a white or transparent background."
   },
   {
    "fieldname": "column_watermark",
@@ -455,11 +452,10 @@
   },
   {
    "fieldname": "section_accounting",
-   "fieldtype": "Section Break",
-   "label": "Accounting"
+   "fieldtype": "Section Break"
   },
   {
-   "description": "The operating bank account cheques and money orders go into \u2014 not a clearing account.",
+   "description": "The bank account checks and money orders are deposited to. Clearing accounts are refused.",
    "fieldname": "check_deposit_account",
    "fieldtype": "Link",
    "label": "Check deposit account",
@@ -487,7 +483,7 @@
    "fieldtype": "Section Break"
   },
   {
-   "description": "Applied to each item's price, not the order total.",
+   "description": "Applied to each item's own price.",
    "fieldname": "fee_tiers",
    "fieldtype": "Table",
    "label": "Final value fee tiers",
@@ -527,14 +523,14 @@
   },
   {
    "default": "Delete Endpoint",
-   "description": "Delete Endpoint ends listings through the API; Manual Only leaves it to staff on GunBroker.",
+   "description": "With Manual Only, staff end the listing on GunBroker themselves.",
    "fieldname": "end_strategy",
    "fieldtype": "Select",
    "label": "End listings via",
    "options": "Delete Endpoint\nManual Only"
   },
   {
-   "description": "One-time back-fill from this time; cleared after use.",
+   "description": "Used once, then cleared.",
    "fieldname": "orders_since_override",
    "fieldtype": "Datetime",
    "label": "Re-read orders since"
@@ -552,10 +548,10 @@
   },
   {
    "default": "3",
-   "description": "Total for the whole sale, not per gun.",
+   "description": "For the whole sale.",
    "fieldname": "probe_timeout_seconds",
    "fieldtype": "Int",
-   "label": "Counter check budget (s)"
+   "label": "Counter check time limit (s)"
   },
   {
    "fieldname": "column_api",
@@ -622,7 +618,7 @@
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-11-03 12:00:00",
+ "modified": "2026-12-26 18:00:00",
  "modified_by": "Administrator",
  "module": "FFL Integrations",
  "name": "GunBroker Settings",

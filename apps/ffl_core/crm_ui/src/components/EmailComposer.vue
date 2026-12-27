@@ -14,7 +14,7 @@ import { clean, quoteOf, quotedText } from '../mail.js'
 import { draftBlocks, draftPlace, draftPoints, draftTyped, isMedia } from '../../../ffl_core/crm/draft_text.js'
 
 // Mounted once per record (the page is keyed by its address). What is being written is kept in this browser until sent or discarded.
-const props = defineProps({ conversation: Object })
+const props = defineProps({ conversation: Object, primary: Boolean })
 const emit = defineEmits(['sent'])
 const record = (values) => ({ doctype: props.conversation.doctype, name: props.conversation.name, ...values })
 
@@ -149,7 +149,7 @@ const leave = () => { if (open.value) keep() }
 onBeforeUnmount(() => { leave(); window.removeEventListener('pagehide', leave) })
 
 async function insertText(text, options) { await ensureOpen(); place(textToHtml(text), options) }
-defineExpose({ reply, restore, insertText, hasDraft: dirty })
+defineExpose({ reply, restore, insertText, hasDraft: dirty, writing: open })
 
 function toggle(which) {
   const [shown, list, input] = which === 'cc' ? [showCc, cc, ccBox] : [showBcc, bcc, bccBox]
@@ -204,7 +204,7 @@ const removeFile = (a) => call('frappe.client.delete', { doctype: 'File', name: 
 function detach(i) { removeFile(attachments.value.splice(i, 1)[0]) }
 // Public, as in CRM: the customer's mail program loads it without signing in.
 const uploadPicture = (file) => upload(file, record({ isPrivate: false }))
-const emojis = '😀 😊 😉 😅 🙂 🤝 👍 👏 🙏 💪 👋 🎉 ✅ ❌ ⚠️ ⭐ 🔥 ❤️ 📦 🚚 📍 📞 📧 📎 📷 🕐 📅 💵 💳 🧾 🔒 🇺🇸'.split(' ')
+const emojis = '😀 😊 😉 😅 🙂 🤝 👍 👏 🙏 💪 👋 🎉 ✅ ❌ ⚠️ ⭐ 🔥 ❤️ 📦 🚚 📍 📞 📧 📎 📷 🕐 📅 💵 💳 🧾 🔒 🇺🇸'.split(' ')   // ui-text: ok, the picker for emoji in a mail
 
 // ---- templates
 const templatesOpen = ref(false)
@@ -337,9 +337,9 @@ const isMac = /Mac|iP/.test(navigator.platform)
 
 <template>
   <div class="relative border-t border-outline-gray-1 bg-surface-base">
-    <div v-if="!open" class="flex gap-1.5 px-4 py-2.5 sm:px-6">
-      <Button label="Reply" icon-left="lucide-reply" @click="ensureOpen" />
-      <Button v-if="tools.ready" :label="tools.draft_ready ? 'Draft ready' : 'Draft reply'" icon-left="lucide-sparkles" @click="openDraft" />
+    <div v-if="!open" class="flex gap-2 px-4 py-2.5 sm:px-6">
+      <Button label="Reply" :variant="primary ? 'solid' : 'subtle'" @click="ensureOpen" />
+      <Button v-if="tools.ready" :label="tools.draft_ready ? 'Draft ready' : 'Draft reply'" @click="openDraft" />
     </div>
 
     <Editor ref="box" v-model="html" :extensions="extensions" :upload-function="uploadPicture">
@@ -372,9 +372,7 @@ const isMac = /Mac|iP/.test(navigator.platform)
         </div>
         <EditorTableMenu />
 
-        <div v-if="unsubscribed.length" role="status" class="mx-4 mb-2 flex items-center gap-2 rounded-5 bg-surface-gray-2 px-3 py-2 text-sm text-ink-gray-7 sm:mx-6">
-          <span class="lucide-info size-4 shrink-0"></span>{{ unsubscribed.join(', ') }} unsubscribed, so they won't receive this email.
-        </div>
+        <div v-if="unsubscribed.length" role="status" class="px-4 pb-2 text-ink-amber-7 sm:px-6">{{ unsubscribed.join(', ') }} unsubscribed. Remove the address to send this email.</div>
         <div v-if="attachments.length || uploading" class="flex flex-wrap items-center gap-2 px-4 pb-2 sm:px-6">
           <span v-for="(a, i) in attachments" :key="i" class="flex items-center gap-1.5 rounded-5 border border-outline-gray-2 py-1 pl-2 pr-1 text-base">
             <span class="lucide-paperclip size-3.5 text-ink-gray-5"></span><span class="max-w-60 truncate">{{ a.file_name }}</span>
@@ -384,12 +382,12 @@ const isMac = /Mac|iP/.test(navigator.platform)
         </div>
 
         <div class="flex items-center gap-1 overflow-x-auto border-t border-outline-gray-1 px-4 py-1.5 sm:px-6">
-          <Button variant="ghost" icon="lucide-layout-template" tooltip="Insert Email Template" aria-label="Insert Email Template" @click="openTemplates" />
-          <Button variant="ghost" icon="lucide-paperclip" tooltip="Attach a File" aria-label="Attach a File" @click="fileInput.click()" />
+          <Button variant="ghost" icon="lucide-layout-template" tooltip="Insert template" @click="openTemplates" />
+          <Button variant="ghost" icon="lucide-paperclip" tooltip="Attach a file" @click="fileInput.click()" />
           <input ref="fileInput" type="file" multiple class="hidden" @change="attach" />
           <EditorFixedMenu :items="toolbar" class="shrink-0" />
           <Popover>
-            <template #trigger><Button variant="ghost" icon="lucide-smile" tooltip="Insert Emoji" aria-label="Insert Emoji" /></template>
+            <template #trigger><Button variant="ghost" icon="lucide-smile" tooltip="Insert emoji" /></template>
             <template #default="{ close }">
               <div class="grid grid-cols-8 gap-1 p-2">
                 <button v-for="e in emojis" :key="e" type="button" class="size-8 rounded-4 text-xl hover:bg-surface-gray-2" @click="editor().chain().focus().insertContent(e).run(); close()">{{ e }}</button>
@@ -398,13 +396,13 @@ const isMac = /Mac|iP/.test(navigator.platform)
           </Popover>
         </div>
         <div class="flex flex-wrap items-center gap-2 border-t border-outline-gray-1 px-4 py-2.5 sm:px-6">
-          <Button v-if="tools.ready" :label="tools.draft_ready ? 'Draft ready' : 'Draft reply'" icon-left="lucide-sparkles" @click="openDraft" />
-          <Button v-if="tools.polish" label="Fix grammar" icon-left="lucide-spell-check" :loading="checking" :disabled="empty" @click="openGrammar" />
-          <Button v-if="tools.insert_price" label="Insert price" icon-left="lucide-tag" @click="openPrices" />
+          <Button v-if="tools.ready" :label="tools.draft_ready ? 'Draft ready' : 'Draft reply'" @click="openDraft" />
+          <Button v-if="tools.polish" label="Fix grammar" :loading="checking" :disabled="empty" @click="openGrammar" />
+          <Button v-if="tools.insert_price" label="Insert price" @click="openPrices" />
           <div class="ml-auto flex items-center gap-2">
             <Button variant="ghost" label="Discard" @click="discard" />
             <div class="flex">
-              <Button variant="solid" class="rounded-r-none" :label="`Send (${isMac ? '⌘' : 'Ctrl+'}⏎)`" :loading="sending" :disabled="blocked" @click="send()" />
+              <Button variant="solid" class="rounded-r-none" label="Send" :tooltip="isMac ? '⌘ Return' : 'Ctrl Enter'" :loading="sending" :disabled="blocked" @click="send()" />
               <ScheduleSend :disabled="blocked" @schedule="send" />
             </div>
           </div>
@@ -412,7 +410,7 @@ const isMac = /Mac|iP/.test(navigator.platform)
       </div>
     </Editor>
 
-    <Dialog v-model:open="templatesOpen" title="Email Templates" size="4xl">
+    <Dialog v-model:open="templatesOpen" title="Email templates" size="4xl">
       <TextInput v-model="templateQuery" placeholder="Search" aria-label="Search templates"><template #prefix><span class="lucide-search size-4 text-ink-gray-4"></span></template></TextInput>
       <div class="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-3">
         <button v-for="t in templateHits" :key="t.name" type="button" class="flex h-48 flex-col gap-2 overflow-hidden rounded-5 border border-outline-gray-2 p-3 text-left hover:bg-surface-gray-2" @click="useTemplate(t)">
@@ -429,7 +427,7 @@ const isMac = /Mac|iP/.test(navigator.platform)
         <div class="mb-1 text-sm text-ink-gray-5">Customer asked</div>
         <ul class="list-disc space-y-1 pl-5"><li v-for="(q, i) in tools.asked" :key="i">{{ q }}</li></ul>
       </div>
-      <Textarea v-model="points" :rows="4" aria-label="What you want to say" />
+      <Textarea v-model="points" :rows="4" label="What you want to say" />
       <template #actions>
         <div class="flex justify-end gap-2">
           <Button label="Cancel" @click="draftOpen = false" />
@@ -440,9 +438,9 @@ const isMac = /Mac|iP/.test(navigator.platform)
 
     <Dialog v-model:open="grammarOpen" title="Fix grammar" size="2xl">
       <div class="flex flex-col gap-3">
-        <div v-for="f in fixes" :key="f.index" class="grid gap-2 sm:grid-cols-2">
-          <div class="whitespace-pre-line rounded-6 bg-surface-gray-1 p-3 text-p-base">{{ f.before }}</div>
-          <div class="whitespace-pre-line rounded-6 bg-surface-green-2 p-3 text-p-base">{{ f.after }}</div>
+        <div v-for="f in fixes" :key="f.index" class="grid gap-x-6 gap-y-2 border-t border-outline-gray-1 pt-3 text-p-base sm:grid-cols-2">
+          <div class="whitespace-pre-line"><div class="text-sm text-ink-gray-5">Yours</div>{{ f.before }}</div>
+          <div class="whitespace-pre-line"><div class="text-sm text-ink-gray-5">Fixed</div>{{ f.after }}</div>
         </div>
       </div>
       <template #actions>

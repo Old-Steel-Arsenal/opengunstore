@@ -363,5 +363,18 @@ wait
 t0=$SECONDS; rc=0; out="$(IDLE_WAIT=2 run_agent 2>&1)" || rc=$?
 [ "$rc" = 0 ] && [ -z "$out" ] && [ $((SECONDS - t0)) -ge 2 ] && [ ! -s "$FAKE_LOG" ] && ok "no request: waits IDLE_WAIT seconds, exits 0 quietly, compose wrapper untouched" || bad "rc=$rc out=$out t=$((SECONDS - t0))"
 
+step "the lock file: in the user's home, one per project, for that user only; a second run of the stack leaves"
+rm -f "$T/bench/sites/.ext-request.json"; mkdir -p "$T/home"
+home_agent() { HOME="$T/home" UP="$T/up.sh" DOCKER="$T/docker" bash "$AGENT"; }
+rc=0; out="$(umask 022; home_agent 2>&1)" || rc=$?
+lock="$T/home/.ext-agent-gunstore.lock"
+[ "$rc" = 0 ] && [ -f "$lock" ] && [ "$(ls -l "$lock" | cut -c1-10)" = "-rw-------" ] && ok "~/.ext-agent-gunstore.lock, mode 600" || bad "rc=$rc out=$out: $(ls -la "$T/home")"
+if command -v flock >/dev/null 2>&1; then
+	exec 8>>"$lock"; flock -n 8
+	out="$(home_agent 2>&1)" && grep -q 'another agent run is in progress' <<<"$out" && ok "held: the second run exits 0 and says why" || bad "out=$out"
+	out="$(COMPOSE_PROJECT_NAME=gunstore-demo home_agent 2>&1)" && [ -z "$out" ] && [ -f "$T/home/.ext-agent-gunstore-demo.lock" ] && ok "another project has its own lock" || bad "out=$out"
+	exec 8>&-
+fi
+
 echo; echo "ext-agent: $pass passed, $fail failed"
 [ "$fail" = 0 ]

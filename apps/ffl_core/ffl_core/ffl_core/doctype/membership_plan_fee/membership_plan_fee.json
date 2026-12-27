@@ -1,7 +1,7 @@
 {
  "actions": [],
  "creation": "2026-12-17 12:00:00.000000",
- "modified": "2026-12-17 15:30:00.000000",
+ "modified": "2026-12-26 18:00:00",
  "modified_by": "Administrator",
  "doctype": "DocType",
  "engine": "InnoDB",
@@ -34,7 +34,7 @@
    "reqd": 1,
    "in_list_view": 1,
    "columns": 2,
-   "description": "Sign-up only: the first invoice of the plan. Every term: the first invoice of each term (the membership's term; a year when it has none)."
+   "description": "Every term is charged at the start of each term, or each year on a plan with no term."
   },
   {
    "fieldname": "column_break_a",
@@ -55,7 +55,7 @@
    "options": "Item",
    "in_list_view": 1,
    "columns": 3,
-   "description": "Left empty, created on save. Tax follows its Item Tax Template."
+   "description": "Blank creates it when you save. Its Item Tax Template decides the tax."
   }
  ],
  "states": [],

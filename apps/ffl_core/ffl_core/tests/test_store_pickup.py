@@ -29,6 +29,7 @@ second copy of these criteria must never be allowed to drift from the first.
 """
 from __future__ import annotations
 
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import frappe
@@ -206,6 +207,19 @@ class TestWebRetail4473Gate(FrappeTestCase):
 			 patch(f"{MOD}.is_regulated_firearm_item", return_value=True), \
 			 patch(f"{MOD}.covered_serials_for_web_order") as cov:
 			require_4473_and_nics_for_firearm_sale(_si(docstatus=0))
+		cov.assert_not_called()
+
+	def test_a_ticket_with_no_4473_is_refused_for_that_before_any_book_lookup(self):
+		"""The test below accepts any ValidationError, and with get_value patched a lookup raises
+		one of its own while the FFL Disposition schema is not cached. This names the refusal."""
+		from ffl_core.compliance.firearm import require_4473_and_nics_for_firearm_sale
+		doc = SimpleNamespace(doctype="POS Invoice", name="POS-NO-4473", docstatus=1, items=[_row()],
+			customer="Walk In", form_4473_status="", nics_status="")
+		with patch(f"{MOD}.is_regulated_firearm_item", return_value=True), \
+			 patch(f"{MOD}._has_firearm_line", return_value=True), \
+			 patch(f"{MOD}.covered_serials_for_invoice") as cov, \
+			 self.assertRaisesRegex(frappe.ValidationError, "4473 of this sale"):
+			require_4473_and_nics_for_firearm_sale(doc)
 		cov.assert_not_called()
 
 	def test_pos_invoice_keeps_reading_its_own_fields(self):

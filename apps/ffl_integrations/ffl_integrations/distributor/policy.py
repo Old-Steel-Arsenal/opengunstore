@@ -105,7 +105,7 @@ def brand_policy_reason(brand, distributor=None, *, distributor_name=None) -> st
 		return ""
 	house = distributor_name or entry.get("distributor") or ""
 	why = (entry.get("reason") or "").strip() or "no drop-ship for this manufacturer"
-	return f"{brand}: {why} — ship to store only" + (f" ({house})" if house else "")
+	return f"{brand}: {why}; ship to store only" + (f" ({house})" if house else "")
 
 
 def resolve_fulfillment_mode(row, brand=None, distributor=None) -> str:

@@ -1,7 +1,7 @@
 {
  "actions": [],
  "creation": "2026-10-28 12:00:00.000000",
- "description": "Automatic membership renewals. Members, plans and the memberships that need attention are on the Memberships page.",
+ "description": "Automatic membership renewals.",
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
@@ -22,12 +22,12 @@
    "fieldtype": "Int",
    "label": "Yearly renewal reminder (days before)",
    "non_negative": 1,
-   "description": "Emails yearly members this many days before their renewal charge; 0 sends no reminder."
+   "description": "0 sends no reminder."
   }
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-10-29 12:00:00.000000",
+ "modified": "2026-12-26 18:00:00",
  "modified_by": "Administrator",
  "module": "FFL Core",
  "name": "Membership Settings",

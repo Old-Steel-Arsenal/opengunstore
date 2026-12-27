@@ -3,6 +3,7 @@
 python3 -m unittest discover -s scripts/ci -p 'test_*.py'
 """
 import os
+import re
 import sys
 import unittest
 
@@ -163,12 +164,24 @@ class FrappeRefsAreOneSource(unittest.TestCase):
 
 	def test_the_dockerfile_defaults_match_the_pinned_refs(self):
 		root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-		pinned = dict(line.strip().split("=", 1) for line in
-			open(os.path.join(root, "deploy/prod/frappe-refs.env"))
-			if line.strip() and not line.startswith("#"))
-		dockerfile = open(os.path.join(root, "deploy/prod/Dockerfile")).read()
-		for key in ("FRAPPE_REF", "ERPNEXT_REF", "HRMS_REF", "CRM_REF"):
-			self.assertIn(f"ARG {key}={pinned[key]}\n", dockerfile, key)
+		with open(os.path.join(root, "deploy/prod/frappe-refs.env")) as f:
+			pinned = dict(line.strip().split("=", 1) for line in f if line.strip() and not line.startswith("#"))
+		with open(os.path.join(root, "deploy/prod/Dockerfile")) as f:
+			dockerfile = f.read()
+		self.assertEqual(set(pinned), {"FRAPPE_IMAGE_TAG", "FRAPPE_REF", "ERPNEXT_REF", "HRMS_REF", "CRM_REF"})
+		for key, value in pinned.items():
+			self.assertEqual(re.findall(rf"^ARG {key}=(.*)$", dockerfile, re.M), [value], key)
+
+
+class RetagKeepsTheDigest(unittest.TestCase):
+	def test_every_imagetools_create_has_prefer_index_false(self):
+		"""Without it a retag of a single image makes a new index with another digest, and reuse-image, which
+		compares digests, silently builds and tests every release a second time."""
+		root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+		with open(os.path.join(root, ".github/workflows/release-image.yml")) as f:
+			retags = [line.strip() for line in f if "imagetools create" in line and not line.lstrip().startswith("#")]
+		self.assertTrue(retags)
+		self.assertEqual([line for line in retags if "imagetools create --prefer-index=false " not in line], [])
 
 
 class ReleasePlan(unittest.TestCase):
@@ -294,7 +307,7 @@ class ReleasePlan(unittest.TestCase):
 			with self.assertRaises(SystemExit, msg=bad):
 				self.rp.build_tag("workflow_dispatch", "main", sha, bad)
 		tree = "f" * 40
-		for bad in ("candidate-" + tree, "tested-" + tree):   # only CI's own gate writes these
+		for bad in ("candidate-" + tree, "tested-" + tree, "framework-" + tree[:16]):   # only CI's own gate writes these
 			with self.assertRaises(SystemExit, msg=bad):
 				self.rp.build_tag("workflow_dispatch", "main", sha, bad)
 

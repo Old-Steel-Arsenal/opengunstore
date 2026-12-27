@@ -3,6 +3,9 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Dialogs are drawn outside the page's own box */
+body { @apply text-ink-gray-9; }
+
 /* Toasts sit above the Send row */
 :root { --toast-offset-bottom: 56px; }
 

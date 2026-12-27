@@ -24,7 +24,7 @@ For counter staff, when a customer wants to join.
 
 <figure markdown>
 ![The Sell membership box with the Family plan picked, its registration fee and Auto-renew ticked](../screenshots/dialog-sell-membership.webp){ .screenshot }
-<figcaption>The price and any fee show under the plan you pick.</figcaption>
+<figcaption>The Plan list shows each price. Any fee shows under it.</figcaption>
 </figure>
 
 When **Auto-renew** is ticked and locked, the customer is agreeing to a term that is paid in parts. They need a saved card for it.
@@ -51,7 +51,7 @@ A membership that is not paid yet shows **Pending** on the **Profile** tab of th
 | You see | Fix |
 |---|---|
 | **Sell memberships from the customer's Memberships panel (Customer form), not the register.** | Open the customer and click **Sell membership** there |
-| **Take this payment without auto-renew?** | The card cannot be saved. Say yes to take one payment only |
+| **The terminal cannot save a card right now.** | Say yes to take this payment only. No card is saved for the next one |
 | The customer already has this membership | Use the one they have. See [Renewals and declined cards](renewals.md) |
 | **Drop** is refused | A payment has started. Finish it, or ask a manager to refund it |
 | The plan is not in the list | Ask a manager. It may be off sale |

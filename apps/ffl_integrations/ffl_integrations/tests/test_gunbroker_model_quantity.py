@@ -34,6 +34,7 @@ import frappe
 from frappe.utils import add_to_date, now_datetime
 
 from ffl_integrations.gunbroker import item_listings, listings
+from ffl_integrations.gunbroker.client import GunBrokerError
 from ffl_integrations.tests.gb_model_fixtures import MODEL
 from ffl_integrations.tests.gb_model_listing_fixtures import (
 	LISTED,
@@ -266,6 +267,18 @@ class WhenTheRemoteCannotBeRead(ModelListingCase):
 		self.assertEqual(self.gb.deletes, [])
 		self.assertEqual(result["skipped"], listings.QUANTITY_UNREADABLE)
 
+	def test_gunbroker_switched_off_is_a_refusal_not_a_crash(self):
+		"""The stock job of a gun still listed when GunBroker was switched off."""
+		self.stock_n(3)
+		self.listed(basis=2)
+		was = frappe.db.get_single_value("GunBroker Settings", "enabled")
+		self.addCleanup(frappe.db.set_single_value, "GunBroker Settings", "enabled", was)
+		frappe.db.set_single_value("GunBroker Settings", "enabled", 0)
+
+		result = item_listings.sync_item_quantity(MODEL)
+		self.assertEqual(result["skipped"], listings.QUANTITY_UNREADABLE)
+		self.assertIn("switched off", self.item().gb_sync_error)
+
 	def test_a_chain_longer_than_the_limit_is_unreadable_not_guessed(self):
 		self.stock_n(3)
 		self.listed(basis=3)
@@ -319,6 +332,24 @@ class TheWriteIsACompareAndSet(ModelListingCase):
 		item = self.item()
 		self.assertEqual((item.gb_qty_pushed, item.gb_qty_basis, item.gb_qty_basis_id),
 			(4, 4, LISTED))
+
+	def test_the_re_reads_come_from_a_fresh_snapshot(self):
+		"""The database answers all reads of one transaction as of its first, so a gun
+		sold during the calls is only seen after a commit."""
+		self.stock_n(4)
+		self.listed(basis=3)
+		self.gb = FakeGB(**{LISTED: {"quantity": 3}})
+		events: list[str] = []
+		for target, name in ((self.gb, "update_listing"), (self.gb, "item_probe"),
+				(item_listings, "commit"), (item_listings, "item_state"),
+				(item_listings, "uniform_sellable_units")):
+			real = getattr(target, name)
+			self._start(patch.object(target, name, side_effect=lambda *a, _n=name, _r=real, **kw:
+				events.append(_n) or _r(*a, **kw)))
+		self.sync()
+		self.assertEqual(events, ["item_state", "uniform_sellable_units",
+			"item_probe", "commit", "update_listing",
+			"item_probe", "commit", "item_state", "uniform_sellable_units"])
 
 	def test_a_count_that_moved_during_the_write_is_queued_again(self):
 		self.stock_n(3)
@@ -406,6 +437,24 @@ class SellingOutAndComingBack(ModelListingCase):
 		self.assertEqual(self.gb.deletes, [LISTED])
 		item = self.item()
 		self.assertEqual((item.gb_item_id, item.gb_delisted), ("", 0))
+
+	def test_guns_arriving_before_the_end_is_confirmed_keep_the_listing(self):
+		"""GunBroker never answered the end, so the listing is still up with its old
+		count. The same number of guns again is not "unchanged": the end is still open."""
+		self.listed(basis=2)
+		self.gb = FakeGB(**{LISTED: {"quantity": 2}})
+		with patch.object(self.gb, "delete_listing",
+				side_effect=GunBrokerError("bad gateway", status_code=502)):
+			self.sync()
+		self.assertEqual((self.item().gb_end_pending, self.item().gb_delisted), (1, 0))
+		self.stock_n(2)
+
+		self.sync()
+
+		self.assertEqual(self.gb.puts, [(LISTED, {"Quantity": 2})])
+		item = self.item()
+		self.assertEqual((item.gb_item_id, item.gb_end_pending, item.gb_qty_pushed),
+			(LISTED, 0, 2))
 
 	def test_a_restock_after_the_cool_off_relists_with_no_paid_promotion(self):
 		self._ended()

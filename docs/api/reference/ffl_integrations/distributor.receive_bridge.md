@@ -24,7 +24,7 @@ but does NOT submit anything.
 
 **Permissions:** Receive roles.
 
-<sub>`apps/ffl_integrations/ffl_integrations/distributor/receive_bridge.py:470`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/distributor/receive_bridge.py:469`</sub>
 
 ## `list_incoming`
 
@@ -48,7 +48,7 @@ Restock also lists the outside-POS store invoices (a parcel ordered off-system:
 
 **Permissions:** Receive roles.
 
-<sub>`apps/ffl_integrations/ffl_integrations/distributor/receive_bridge.py:399`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/distributor/receive_bridge.py:398`</sub>
 
 ## `match_incoming`
 
@@ -100,7 +100,7 @@ DO→acquisition link.
 
 **Permissions:** Receive roles.
 
-<sub>`apps/ffl_integrations/ffl_integrations/distributor/receive_bridge.py:493`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/distributor/receive_bridge.py:492`</sub>
 
 ## `receive_invoice_lines`
 
@@ -127,12 +127,13 @@ looks like the parcel of an open POS order.
 | `invoice_name` | string | yes | — | Distributor Invoice name. |
 | `items` | — | yes | — | [{line_name, qty, serials?, rate?, manufacturer?, model_name?, firearm_type?, caliber?, importer?, service_need?, sell_price?, is_antique?, year_made?, zero_cost_*?}] — list or JSON string. |
 | `warehouse` | string \| null | no | `None` | Optional target warehouse (defaults like create_receive). |
+| `posting_date` | string \| null | no | `None` | When the goods came in (default today). |
 
 **Returns:** create_receive's result ({ok, name, total}) plus ``invoice_name`` and ``received`` (True once every line is booked).
 
 **Permissions:** Receive roles.
 
-<sub>`apps/ffl_integrations/ffl_integrations/distributor/receive_bridge.py:938`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/distributor/receive_bridge.py:941`</sub>
 
 ## `receive_lines`
 
@@ -156,12 +157,13 @@ the page. Over-receiving a line (more than ``outstanding_qty``) is refused.
 | `do_name` | string | yes | — | Distributor Order name. |
 | `items` | — | yes | — | [{line_name, qty, serials?, rate?, manufacturer?, model_name?, firearm_type?, caliber?, importer?, service_need?, zero_cost_*?}] — list or JSON string. |
 | `warehouse` | string \| null | no | `None` | Optional target warehouse (defaults like create_receive). |
+| `posting_date` | string \| null | no | `None` | When the goods came in (default today). |
 
 **Returns:** create_receive's result ({ok, name, total}) plus ``do_name``.
 
 **Permissions:** Receive roles.
 
-<sub>`apps/ffl_integrations/ffl_integrations/distributor/receive_bridge.py:575`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/distributor/receive_bridge.py:574`</sub>
 
 ## `stage_invoice`
 
@@ -184,4 +186,4 @@ firearm — the serials the distributor sent that are not in the books yet.
 
 **Permissions:** Receive roles.
 
-<sub>`apps/ffl_integrations/ffl_integrations/distributor/receive_bridge.py:870`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/distributor/receive_bridge.py:873`</sub>

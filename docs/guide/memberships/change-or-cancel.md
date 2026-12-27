@@ -8,9 +8,9 @@ Everything here is on the customer's page, on the **Profile** tab, under **Membe
 
 1. Open the customer's page and find the membership.
 2. Click **Change card**, or **Save card** if there is none.
-3. Pick the card or follow the steps on screen.
+3. Pick the **Saved card** and click **Save**.
 
-The new card is used from the next renewal.
+The new card is used from the next renewal. The list shows only cards the customer saved while paying for a membership. If there is none, neither button shows.
 
 ## Turn automatic payments off or on
 
@@ -25,38 +25,41 @@ For managers.
 
 1. Open the customer's page, find the membership and click **Cancel**.
 2. Type a **Reason**.
-3. In **Ends**, choose when it stops:
-
-    | Choice | What happens |
-    |---|---|
-    | **At the end of the paid period** | The customer keeps what they paid for. Nothing more is charged |
-    | **At the term end** | The remaining payments are still charged. It does not renew |
-    | **Today** | Benefits stop now. You type how much to give back |
-
+3. Choose when it stops (see below).
 4. Click **Cancel membership**.
+
+For a member with payments left in a term, choose in **Ends**:
+
+| Choice | What happens |
+|---|---|
+| **At the term end** | The remaining payments are still charged. It does not renew, and a late payment does not move the end date |
+| **At the end of the paid period** | The customer keeps what they paid for. Nothing more is charged |
+| **Today** | Benefits stop now |
 
 <figure markdown>
 ![The Cancel membership box with a reason and the Ends choice](../screenshots/dialog-cancel-membership.webp){ .screenshot }
 <figcaption>Canceling a membership that is in a term.</figcaption>
 </figure>
 
-A membership without a term shows a box named **End it today** instead of **Ends**. Tick it to stop now. Leave it empty to let the paid time run out.
+For any other membership, tick **End it today** to stop now. Leave it empty to let the paid time run out.
+
+When a renewal was not paid, the paid time is already over. The membership then ends today, and the box asks only for a reason. A **Past Due** member with payments left in a term can also end at the term end.
 
 ## Give money back
 
-When you end a membership today, the box asks for a **Refund** amount.
+When you end a membership today and something the customer paid for still runs, the box asks for a **Refund** amount.
 
 1. Type the amount you agreed with the customer, tax included. Type 0 for no refund.
 2. Click **Cancel membership**.
 3. Pay the customer back. The amount stays as credit on their account until you do.
 
-The system does not work out the amount and does not charge a fee for leaving early. Follow your store's own rules. For a card, see [Card voids and refunds](../manager/card-refunds.md#refund-part-or-all-of-a-charge). For anything else, ask your bookkeeper to record the payment.
+The system does not work out the amount and does not charge a fee for leaving early. Follow your store's own rules. For a card, [refund the same amount to it](../manager/card-refunds.md#refund-part-or-all-of-a-charge). For anything else, ask your bookkeeper to record the payment.
 
 ## Move a customer to another plan
 
 There is no button to switch plans. Cancel the old one and sell the new one.
 
-1. A manager cancels the old membership. Choose **At the end of the paid period**, or **Today** with a refund for the unused time.
+1. A manager cancels the old membership. Let the paid time run out, or end it today with a refund for the unused time.
 2. [Sell the new membership](sell.md) on the day it should start.
 3. For a family plan, [add the people](people.md) again.
 

@@ -292,7 +292,7 @@ class TheRefusalSentenceAtTheCounter(FrappeTestCase):
 		message = self._reason("woo", "WOO-ORD-0009")
 		self.assertIn("web order", message)
 		self.assertIn("WOO-ORD-0009", message)
-		self.assertIn("release it there", message)
+		self.assertIn("Release it there first", message)
 		self.assertNotIn("woo order", message)
 
 	def test_a_web_order_with_no_ref_prints_no_placeholder(self):
@@ -301,7 +301,7 @@ class TheRefusalSentenceAtTheCounter(FrappeTestCase):
 		message = self._reason("woo", "")
 		self.assertIn("web order", message)
 		self.assertNotIn("— —", message)
-		self.assertIn("release it there", message)
+		self.assertIn("Release it there first", message)
 
 	def test_a_marketplace_hold_names_the_channel_and_does_not_say_release(self):
 		"""There is no seller-side cancel on GunBroker, so "release it there"
@@ -310,8 +310,8 @@ class TheRefusalSentenceAtTheCounter(FrappeTestCase):
 		message = self._reason("gunbroker", "GB-ORD-0007")
 		self.assertIn("gunbroker", message)
 		self.assertIn("GB-ORD-0007", message)
-		self.assertNotIn("release it there", message)
-		self.assertIn("Pick a different gun", message)
+		self.assertNotIn("elease it there", message)
+		self.assertIn("pick a different gun", message)
 
 	def test_a_marketplace_hold_with_no_ref_prints_no_placeholder(self):
 		message = self._reason("gunbroker", "")

@@ -749,7 +749,7 @@ class SaleGate(_Base):
 			return real(name, *a, **k)
 		frappe.db.set_value("Item", self.item.name, "ffl_required_agreement", None)
 		with patch("frappe.get_hooks", side_effect=hooks), patch("frappe.log_error") as log:
-			self.assertEqual(agreements.required_templates(self.invoice()), [other.name])
+			self.assertEqual([n["template"] for n in agreements.sale_requirements(self.invoice())], [other.name])
 			with self.assertRaises(agreements.AgreementRequired):
 				agreements.refuse_missing_required(self.invoice())
 		self.assertIn("_broken_provider", log.call_args.kwargs["title"])

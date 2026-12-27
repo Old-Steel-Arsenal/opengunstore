@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import json
 import time
+from contextlib import ExitStack
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -14,6 +15,7 @@ from frappe.tests.utils import FrappeTestCase
 from ffl_core.tests.settings_sandbox import SettingsSandbox
 from ffl_integrations.fastbound.client import FastBoundClient
 from ffl_integrations.fastbound import webhook as fb_webhook
+from ffl_integrations.tests.site_fixtures import another_session
 
 
 WEBHOOK_SECRET = "test-webhook-secret"
@@ -253,6 +255,98 @@ class FBPosWebhook(SettingsSandbox, FrappeTestCase):
 		self.assertTrue(res.get("ok"), res)
 		fetch.assert_called_once_with("DISP-2", is_4473=True)
 
+	def _logged(self, body: bytes, **patches) -> str:
+		"""Post a signed *body* and return the title and message of the one Error Log row it leaves."""
+		ts, sig = _signed_request(body)
+		with ExitStack() as stack:
+			for name, kw in patches.items():
+				stack.enter_context(patch.object(fb_webhook, name, **kw))
+			log = stack.enter_context(patch.object(fb_webhook, "_log_error"))
+			stack.enter_context(self._patch_header(f"t={ts},v1={sig}"))
+			fb_webhook.fastbound_event()
+		log.assert_called_once()
+		return "\n".join(log.call_args.kwargs.values())
+
+	def test_a_logged_event_keeps_its_ids_and_no_personal_value(self):
+		people = {"firstName": "Zelda", "lastName": "Quill", "premiseAddress1": "77 Private Rd",
+			"emailAddress": "zelda@example.com", "phoneNumber": "5550101234"}
+		data = {"id": "F-ID", "statusText": "Complete", "apiDownloadUrl": "https://example.com/signed.pdf",
+			"contact": {"id": "C-ID", "externalId": "Zelda Quill", **people},
+			"items": [{"id": "IT-ID", "serial": "LOG-1", "acquire_FirstName": "Zelda", "acquire_Address1": "77 Private Rd"}]}
+		linked = {**data, "disposition": {"id": "D-ID"}}
+
+		def event(name, payload):
+			return json.dumps({"id": frappe.generate_hash(), "eventName": name, "data": payload}).encode()
+
+		quiet = {"_record_4473_log": {}, "_authoritative_4473_serials": {"return_value": []}}
+		cases = {
+			"no disposition id": (event("form4473.completed", data), {}, ("F-ID", "LOG-1", "emailAddress")),
+			"no serials": (event("form4473.completed", linked), quiet, ("D-ID", "LOG-1")),
+			"no draft": (event("form4473.completed", linked), {**quiet,
+				"_authoritative_4473_serials": {"return_value": ["LOG-1"]},
+				"_find_draft_invoices_for_serials": {"return_value": {}}}, ("D-ID", "LOG-1")),
+			"committed without id": (event("disposition.committed", {"contact": people}), {}, ("contact", "lastName")),
+			"unhandled": (event("contact.edited", data["contact"]), {}, ("contact.edited", "C-ID")),
+			"handler failed": (event("form4473.completed", linked), {
+				"_authoritative_4473_serials": {"side_effect": RuntimeError("boom")}}, ("boom", "D-ID")),
+			"not JSON": (b"Zelda Quill, 77 Private Rd {", {}, ("28 bytes",)),
+		}
+		for name, (body, patches, kept) in cases.items():
+			with self.subTest(name):
+				row = self._logged(body, **patches)
+				for text in kept:
+					self.assertIn(text, row)
+				for secret in ("Zelda", "Quill", "Private", "zelda@", "5550101234", "signed.pdf"):
+					self.assertNotIn(secret, row)
+
+	def _deliver(self, body: bytes, ts: str, handler) -> dict:
+		_, sig = _signed_request(body, ts=ts)
+		frappe.local.response = frappe._dict()
+		with patch.dict(fb_webhook._HANDLERS, {"form4473.completed": handler}), self._patch_header(f"t={ts},v1={sig}"), \
+		     patch.object(fb_webhook, "_log_error"):
+			return fb_webhook.fastbound_event()
+
+	def _event(self) -> bytes:
+		return json.dumps({"id": frappe.generate_hash(), "eventName": "form4473.completed", "data": {"id": "F"}}).encode()
+
+	def test_a_delivery_is_handled_once(self):
+		body, ts, handler = self._event(), str(int(time.time())), MagicMock()
+		self.assertEqual(self._deliver(body, ts, handler), {"ok": True, "event": "form4473.completed"})
+		self.assertEqual(self._deliver(body, ts, handler),
+			{"ok": True, "event": "form4473.completed", "duplicate": True})
+		handler.assert_called_once()
+		self._deliver(self._event(), ts, handler)
+		self.assertEqual(handler.call_count, 2, "another event of the same second is its own delivery")
+
+	def test_an_event_that_failed_can_be_delivered_again(self):
+		def fails_after_a_commit(data):
+			frappe.db.commit()  # on purpose: the row of a handler that committed half-way must go too
+			raise RuntimeError("boom")
+
+		for failing in (MagicMock(side_effect=RuntimeError("boom")), fails_after_a_commit):
+			with self.subTest(failing=failing):
+				body, ts, handler = self._event(), str(int(time.time())), MagicMock()
+				self.assertFalse(self._deliver(body, ts, failing)["ok"])
+				self.assertTrue(self._deliver(body, ts, handler)["ok"])
+				handler.assert_called_once()
+
+	def test_a_repeat_that_fails_leaves_the_record_of_the_first(self):
+		body, ts, handler = self._event(), str(int(time.time())), MagicMock()
+		self._deliver(body, ts, handler)
+		with patch.object(fb_webhook, "_first_delivery", side_effect=frappe.QueryDeadlockError("1020")):
+			self.assertFalse(self._deliver(body, ts, handler)["ok"])
+		self.assertTrue(self._deliver(body, ts, handler)["duplicate"])
+		handler.assert_called_once()
+
+	def test_the_last_resend_is_accepted_and_an_older_event_is_not(self):
+		"""FastBound resends a failed delivery for 72 h 4 min, with the time the event was created."""
+		for age, accepted in ((0, True), (72 * 3600 + 4 * 60, True), (4 * 86400, False)):
+			with self.subTest(age=age):
+				handler = MagicMock()
+				self._deliver(self._event(), str(int(time.time()) - age), handler)
+				self.assertEqual(handler.called, accepted)
+				self.assertEqual(frappe.local.response.get("http_status_code"), None if accepted else 401)
+
 	def test_pdf_url_prefers_apiDownloadUrl(self):
 		self.assertEqual(
 			fb_webhook._pdf_url_from_event({"apiDownloadUrl": "u1", "pdfUrl": "u2"}), "u1")
@@ -305,6 +399,84 @@ class FBPosWebhook(SettingsSandbox, FrappeTestCase):
 			res = fb_webhook.fastbound_event()
 		self.assertTrue(res.get("ok"))
 		self.assertFalse(res.get("handled"))
+
+
+class FBWebhookLosesARow(FrappeTestCase):
+	"""FastBound gets a 200 whatever happens and never sends the event again, so one that loses a row to
+	somebody else (MariaDB 1020) has to be run again here. Commits on purpose (another session sees only
+	committed rows) and deletes what it made."""
+
+	def setUp(self):
+		super().setUp()
+		token = frappe.generate_hash(length=8)
+		self.order, self.serial, self.form = f"_T-RACE-{token}", f"RACE{token}", f"FORM-{token}"
+		self.disposition = f"FB-{token}"
+		for doc in ({"doctype": "POS Invoice", "name": self.order, "docstatus": 0, "nics_status": "N/A"},
+				{"doctype": "POS Invoice Item", "name": self.order, "parent": self.order, "parenttype": "POS Invoice",
+					"parentfield": "items", "serial_no": self.serial}):
+			frappe.get_doc(doc).db_insert()
+		frappe.db.commit()
+		flags = frappe.local.flags
+		self.addCleanup(self._clean_up, flags)
+
+	def _clean_up(self, flags):
+		frappe.db.rollback()
+		frappe.local.flags = flags
+		del frappe.local.request
+		frappe.db.delete("POS Invoice Item", {"parent": self.order})
+		frappe.db.delete("POS Invoice", {"name": self.order})
+		frappe.db.delete("Form 4473 Log", {"form4473_id": self.form})
+		frappe.db.commit()
+
+	def _denied(self, meanwhile) -> list:
+		"""The event of a Denied 4473. *meanwhile* runs in another session during each lookup at FastBound."""
+		body = json.dumps({"eventName": "form4473.completed", "data": {"id": self.form, "response": 3,
+			"disposition": {"id": self.disposition}, "items": [{"serial": self.serial}]}}).encode()
+		ts, sig = _signed_request(body)
+		lookups = []
+		is_enabled = fb_webhook.fastbound_enabled  # its read opens the snapshot, as in a real request
+
+		def lookup(_disposition_id):
+			lookups.append(1)
+			with another_session():
+				meanwhile(len(lookups))
+			return []
+
+		with patch.object(frappe, "get_request_header", return_value=f"t={ts},v1={sig}"), \
+				patch.object(fb_webhook, "fastbound_enabled", side_effect=lambda: is_enabled() or True), \
+				patch.object(fb_webhook, "_get_webhook_secret", return_value=WEBHOOK_SECRET), \
+				patch.object(fb_webhook, "_fetch_4473_disposition_items", side_effect=lookup), \
+				patch.object(fb_webhook, "_notify_staff_of_nics"), patch("frappe.enqueue"):
+			self.answer = fb_webhook.fastbound_event()
+		return lookups
+
+	def _filed(self) -> tuple:
+		return (frappe.db.get_value("POS Invoice", self.order, "nics_status"),
+			frappe.db.get_value("Form 4473 Log", {"form4473_id": self.form}, "nics_status"))
+
+	def test_the_register_saves_the_ticket_during_the_lookup(self):
+		def save_the_ticket(n):
+			if n == 1:
+				frappe.db.set_value("POS Invoice", self.order, "remarks", "saved at the register")
+
+		lookups = self._denied(save_the_ticket)
+		self.assertEqual((self.answer["ok"], len(lookups)), (True, 2))
+		self.assertEqual(self._filed(), ("Denied", "Denied"))
+		self.assertEqual(frappe.db.get_value("POS Invoice", self.order, "remarks"), "saved at the register")
+
+	def test_another_event_writes_the_record_of_the_form_during_the_lookup(self):
+		from ffl_core.ffl_core.doctype.form_4473_log.form_4473_log import record_4473
+
+		record_4473(form4473_id=self.form, nics_status="Delayed")
+		frappe.db.commit()
+
+		def write_the_record(n):
+			if n == 1:
+				record_4473(form4473_id=self.form, serials=["OTHER"])
+
+		self._denied(write_the_record)
+		self.assertTrue(self.answer["ok"])
+		self.assertEqual(self._filed(), ("Denied", "Denied"))
 
 
 class FBClientDisposition(FrappeTestCase):
@@ -1744,15 +1916,18 @@ class FBMultiGunCoverage(SettingsSandbox, FrappeTestCase):
 			["name", "pos_invoice", "nics_status", "source", "serials", "pdf_status",
 				"fastbound_disposition_id", "pdf_url"], as_dict=True)
 
-	def _complete_4473(self, disp_id: str, form_id: str, ser_a: str, ser_b: str, response: int):
-		client, _ = _items_client([
-			{"items": [
-				{"id": f"FBIT-{ser_a}", "serial": ser_a, "dispositionId": disp_id},
-				{"id": f"FBIT-{ser_b}", "serial": ser_b, "dispositionId": disp_id},
-			]},
-			{"items": []},
-		])
-		with patch.object(fb_webhook.FastBoundClient, "from_settings_fast", return_value=client), \
+	def _bound_book_with(self, disp_id: str, *serials: str, disposed: bool = False):
+		"""FastBound answering every item lookup with these guns on the disposition."""
+		return patch.object(fb_webhook.FastBoundClient, "from_settings_fast",
+			side_effect=lambda **_kw: _items_client([
+				{"items": [{"id": f"FBIT-{s}", "serial": s, "dispositionId": disp_id, "disposed": disposed}
+					for s in serials]},
+				{"items": []},
+			])[0])
+
+	def _complete_4473(self, disp_id: str, form_id: str, ser_a: str, ser_b: str, response: int,
+			disposed: bool = False):
+		with self._bound_book_with(disp_id, ser_a, ser_b, disposed=disposed), \
 				patch("frappe.enqueue") as enqueue:
 			fb_webhook._handle_form4473_completed({
 				"id": form_id,
@@ -1844,6 +2019,143 @@ class FBMultiGunCoverage(SettingsSandbox, FrappeTestCase):
 			frappe.db.delete("FFL Disposition", {"fastbound_id": disp_id})
 			self._drop_log(form_id)
 			self._cleanup_invoice(inv_name)
+
+	def _two_gun_order(self, tag: str) -> tuple[str, str, tuple[str, str]]:
+		"""(draft, FastBound disposition id, serials), all removed when the test ends."""
+		serials, disp_id = (f"MG-{tag}-A", f"MG-{tag}-B"), f"FB-DISP-{tag}"
+		self._stock_both(*serials)
+		inv = self._draft_invoice_two_guns(*serials)
+		self.addCleanup(self._cleanup_invoice, inv)
+		self.addCleanup(frappe.db.delete, "Form 4473 Log", {"fastbound_disposition_id": disp_id})
+		return inv, disp_id, serials
+
+	def _booked(self, inv: str) -> list[str]:
+		return sorted(frappe.get_all("FFL Disposition",
+			{"linked_pos_invoice": inv, "docstatus": 1}, pluck="serial"))
+
+	def _refresh(self, inv: str) -> str:
+		from ffl_integrations.fastbound import pos_4473_recovery as recovery
+		with patch.object(recovery, "_probe_fastbound", return_value=([], None)):
+			return recovery.refresh_4473_status(inv)["state"]
+
+	def _may_submit(self, inv: str) -> bool:
+		from ffl_core.compliance.firearm import require_4473_and_nics_for_firearm_sale
+		doc = frappe.get_doc("POS Invoice", inv)
+		doc.docstatus = 1
+		try:
+			require_4473_and_nics_for_firearm_sale(doc)
+		except frappe.ValidationError:
+			return False
+		return True
+
+	def test_a_4473_voided_or_denied_after_its_proceed_unbooks_the_sale(self):
+		"""The Proceed booked the guns; the same form then ends Cancelled or Denied. No
+		record of the sale may survive for the gate or Refresh 4473 to read as cleared."""
+		for response, nics in ((4, "Cancelled"), (3, "Denied")):
+			with self.subTest(nics):
+				inv, disp_id, serials = self._two_gun_order(f"VOID{response}")
+				self._complete_4473(disp_id, f"FORM-VOID{response}", *serials, 2)
+				self.assertEqual(self._booked(inv), sorted(serials))
+				self.assertTrue(self._may_submit(inv))
+				with self.set_user("Guest"):  # as the webhook runs
+					self._complete_4473(disp_id, f"FORM-VOID{response}", *serials, response)
+				self.assertEqual(self._booked(inv), [])
+				self.assertEqual(self._refresh(inv), "not_ready")
+				self.assertEqual(frappe.db.get_value("POS Invoice", inv, "nics_status"), nics)
+				self.assertFalse(self._may_submit(inv))
+
+	def test_a_void_that_names_no_guns_still_reaches_the_order(self):
+		"""A voided disposition holds no items any more, so nothing resolves to a serial."""
+		inv, disp_id, serials = self._two_gun_order("VOIDX")
+		self._complete_4473(disp_id, "FORM-VOIDX", *serials, 2)
+		with patch.object(fb_webhook, "_authoritative_4473_serials", return_value=[]), patch("frappe.enqueue"):
+			fb_webhook._handle_form4473_completed(
+				{"id": "FORM-VOIDX", "disposition": {"id": disp_id}, "status": 3})
+		self.assertEqual(self._booked(inv), [])
+		self.assertEqual(frappe.db.get_value("POS Invoice", inv, "nics_status"), "Cancelled")
+
+	def test_voiding_one_form_leaves_another_forms_proceed_alone(self):
+		"""The void of the first form is delivered after the second one proceeded."""
+		inv, disp_id, serials = self._two_gun_order("VOIDO")
+		self._complete_4473(disp_id, "FORM-VOIDO-2", *serials, 2)
+		self._complete_4473(disp_id, "FORM-VOIDO-1", *serials, 4)
+		self.assertEqual(self._booked(inv), sorted(serials))
+		self.assertEqual(self._refresh(inv), "repaired_from_ledger")
+		self.assertTrue(self._may_submit(inv))
+
+	def test_refresh_does_not_trust_a_record_whose_4473_was_voided(self):
+		"""A draft from before the webhook cancelled such records."""
+		inv, disp_id, serials = self._two_gun_order("VOIDL")
+		self._complete_4473(disp_id, "FORM-VOIDL", *serials, 2)
+		frappe.db.set_value("Form 4473 Log", {"form4473_id": "FORM-VOIDL"}, "nics_status", "Cancelled")
+		frappe.db.set_value("POS Invoice", inv, "nics_status", "Cancelled")
+		self.assertEqual(self._refresh(inv), "not_ready")
+		self.assertEqual(frappe.db.get_value("POS Invoice", inv, "nics_status"), "Cancelled")
+
+	def test_a_corrected_form_on_the_same_disposition_books_again(self):
+		"""After a void, and after a manager's Redo with no void event: the new form's
+		Proceed must book the guns even though the old records share its disposition."""
+		from ffl_integrations.fastbound.pos_4473_recovery import manager_redo_4473
+		for tag in ("AGAINV", "AGAINR"):
+			with self.subTest(tag):
+				inv, disp_id, serials = self._two_gun_order(tag)
+				self._complete_4473(disp_id, f"FORM-{tag}-1", *serials, 2)
+				if tag == "AGAINV":
+					self._complete_4473(disp_id, f"FORM-{tag}-1", *serials, 4)
+				else:
+					manager_redo_4473(inv, "wrong address on the form")
+				# The old form can no longer book the guns: not by Refresh, not by a late commit event.
+				self.assertEqual(self._refresh(inv), "not_ready")
+				with patch.object(fb_webhook, "_sync_fb_direct_disposal_stock"):
+					fb_webhook._handle_disposition_committed(
+						{"dispositionId": disp_id, "items": [{"serial": s} for s in serials]})
+				self.assertEqual(self._booked(inv), [])
+				self.assertFalse(frappe.db.exists("Comment", {"reference_name": inv,
+					"content": ("like", "%Missing dispositions booked%")}))
+				self._complete_4473(disp_id, f"FORM-{tag}-2", *serials, 2)
+				self.assertEqual(self._booked(inv), sorted(serials))
+				self.assertTrue(self._may_submit(inv))
+
+	def _commit_4473(self, disp_id: str, *serials: str) -> None:
+		with self._bound_book_with(disp_id, *serials, disposed=True), patch("frappe.enqueue"):
+			fb_webhook._handle_disposition_committed({"dispositionId": disp_id, "is4473": True,
+				"items": [{"id": f"FBIT-{s}", "serial": s} for s in serials]})
+
+	def _mismatch_alarms(self, inv: str) -> int:
+		return frappe.db.count("Comment",
+			{"reference_name": inv, "content": ("like", "%does not list serial%")})
+
+	def test_a_4473_with_no_fbi_answer_books_the_sale_when_it_is_committed(self):
+		"""Delayed, and no answer after 3 business days (10 days under 21): the transfer
+		is legal, and FastBound's commit is the word that it happened."""
+		for response in (10, 12):
+			with self.subTest(response):
+				inv, disp_id, serials = self._two_gun_order(f"NOANS{response}")
+				self._complete_4473(disp_id, f"FORM-NOANS{response}", *serials, response)
+				self.assertEqual(self._booked(inv), [])  # nothing left the shop yet
+				self.assertFalse(self._may_submit(inv))
+				self._commit_4473(disp_id, *serials)
+				self.assertEqual(self._booked(inv), sorted(serials))
+				self.assertTrue(self._may_submit(inv))
+				self.assertEqual(self._mismatch_alarms(inv), 0)
+
+	def test_the_commit_of_a_no_answer_4473_may_arrive_before_its_form(self):
+		inv, disp_id, serials = self._two_gun_order("NOANSX")
+		self._commit_4473(disp_id, *serials)
+		self._complete_4473(disp_id, "FORM-NOANSX", *serials, 10, disposed=True)
+		self.assertEqual(frappe.db.get_value("POS Invoice", inv, "nics_status"), "Proceed")
+		self.assertEqual(self._log_for("FORM-NOANSX").nics_status, "Proceed")
+		self.assertEqual(self._booked(inv), sorted(serials))
+		self.assertTrue(self._may_submit(inv))
+
+	def test_a_commit_never_books_a_denied_or_voided_4473(self):
+		for response in (3, 4):
+			with self.subTest(response):
+				inv, disp_id, serials = self._two_gun_order(f"NOBOOK{response}")
+				self._complete_4473(disp_id, f"FORM-NOBOOK{response}", *serials, response, disposed=True)
+				self._commit_4473(disp_id, *serials)
+				self.assertEqual(self._booked(inv), [])
+				self.assertFalse(self._may_submit(inv))
 
 	def test_a_failed_log_write_never_costs_the_sale(self):
 		ser_a, ser_b = "MG-LOGF-A", "MG-LOGF-B"

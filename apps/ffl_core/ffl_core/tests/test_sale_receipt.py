@@ -114,17 +114,19 @@ class TestSaleReceipt(FrappeTestCase):
 class ReceiptWhenPaid(BuildOrderMixin, FrappeTestCase):
 	"""An order that owes at submit gets its receipt once paid off (real invoices and payments)."""
 
-	def _order(self, rate=100, paid=0, email=True):
+	def _order(self, **kwargs):
+		return self._create(**kwargs)["sales_invoice"]
+
+	def _create(self, rate=100, paid=0, email=True):
 		customer = self._indiv("Receipt When Paid Buyer")
 		manual_order.set_customer_tax_exempt(customer, 1)      # the total is the rate
-		out = manual_order.create_order({
+		return manual_order.create_order({
 			"buyer_type": "individual", "customer": customer, "tax_exempt": 1,
 			"dispose_now": 0, "payment_received": 1 if paid else 0, "paid_amount": paid,
 			"mode_of_payment": "Cash",
 			"contact_email": f"rwp-{frappe.generate_hash(length=6)}@example.com" if email else "",
 			"items": [{"item_code": "BO-ACC", "qty": 1, "rate": rate, "serials": []}],
 		})
-		return out["sales_invoice"]
 
 	def _spy(self):
 		sent = []
@@ -140,6 +142,14 @@ class ReceiptWhenPaid(BuildOrderMixin, FrappeTestCase):
 			si = self._order(paid=100)
 		self.assertIn(si, sent)
 		self.assertFalse(frappe.db.get_value("Sales Invoice", si, "ffl_receipt_due"))
+
+	def test_create_order_says_whether_a_receipt_went_out(self):
+		for order, queued in (({"paid": 100}, True), ({"paid": 40}, False), ({}, False)):
+			sent, spy = self._spy()
+			with self.subTest(order=order), spy:
+				out = self._create(**order)
+				self.assertTrue(out["email_to"])
+				self.assertEqual((out["receipt_queued"], out["sales_invoice"] in sent), (queued, queued))
 
 	def test_on_account_waits_for_the_payoff_and_a_deposit_sends_nothing(self):
 		sent, spy = self._spy()

@@ -105,6 +105,12 @@ class CostFixtures(FrappeTestCase):
 			"serial_no": serial, "rate": rate, "price_list_rate": rate, "allow_zero_valuation_rate": int(not rate),
 			**extra.pop("row", {})}], **extra)
 
+	def _receive_before_its_ticket_merged(self, serial, rate):
+		"""ERPNext 16.64.1 refuses this receipt, older versions took it: a store can hold such a stay, so skip that check here."""
+		with patch("erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle."
+				"SerialandBatchBundle.validate_serial_nos_duplicate"):
+			return self._receive(serial, rate)
+
 	def _receive_transfer(self, serial):
 		"""A customer's gun in for an FFL transfer: $0, into the custody warehouse."""
 		return self._receive(serial, 0, warehouse=self.custody, is_ffl_transfer=1,
@@ -435,7 +441,7 @@ class CostAsOfSale(CostFixtures):
 		self._receive(serial, 0.01)
 		ticket = self._pos_sale(serial, 0)
 		frappe.db.set_value("POS Invoice", ticket.name, "is_ffl_transfer", 1, update_modified=False)
-		self._receive(serial, 800)                        # bought back: the marks are the new stay's
+		self._receive_before_its_ticket_merged(serial, 800)   # bought back: the marks are the new stay's
 		self.assertCost(ticket.name, 0.01, missing=True)
 
 	def test_a_sale_with_no_posting_time_after_a_buy_back_is_the_new_stays(self):
@@ -1089,6 +1095,7 @@ class CostAtDelivery(CostFixtures):
 					join `tabSerial and Batch Entry` e on e.parent = b.name
 					where e.serial_no = %s and b.type_of_transaction = 'Outward' and b.docstatus = 1
 						and b.is_cancelled = 0""", serial, as_dict=True)])
-				self._receive(serial, 900)                # bought back afterwards
+				# bought back afterwards
+				(self._receive if consolidate else self._receive_before_its_ticket_merged)(serial, 900)
 				self.assertCost(sale.name, 640.0)
 				self.assertFlags(sale.name)

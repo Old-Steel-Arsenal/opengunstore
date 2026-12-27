@@ -234,6 +234,17 @@ class CounterDropshipIntegration(CounterDropshipFixtures):
 		self.assertEqual(do["ship_address_state"], "TX")     # the buyer address, not the FFL
 		self.assertEqual(do["fill_or_kill"], 1)              # counter FillOrKill=Y
 
+	def test_the_order_names_the_buyer_and_their_phone_in_both_lanes(self):
+		"""Every house needs the buyer's name and phone, a gun going to a dealer included."""
+		customer = self._indiv("Dana Dropship")
+		frappe.db.set_value("Customer", customer, "mobile_no", "512-555-0142")
+		for item, dest in ((ACC_ITEM, {"ship_to": self._ACC_SHIP_TO}), (GUN_ITEM, {"ffl": DEST_FFL})):
+			out = self._counter(
+				items=[{"item_code": item, "qty": 1, "rate": 500, "source": "dropship"}],
+				buyer=customer, **dest)
+			do = frappe.get_doc("Distributor Order", self._orders_for(out["sales_invoice"])[0]["name"])
+			self.assertEqual((do.consumer_name, do.contact_num), ("Dana Dropship", "512-555-0142"), item)
+
 	def test_dropship_firearm_ships_to_the_transfer_ffl_and_pins_no_local_serial(self):
 		out = self._counter(
 			items=[{"item_code": GUN_ITEM, "qty": 1, "rate": 500, "source": "dropship"}],
@@ -247,6 +258,30 @@ class CounterDropshipIntegration(CounterDropshipFixtures):
 		# No local bound-book document for a drop-ship gun.
 		self.assertEqual(frappe.db.count("Serial No",
 			{"item_code": GUN_ITEM}), 0)
+
+	def test_two_of_one_gun_are_one_order_line_that_ships_whole(self):
+		"""A gun is one unit per sale line, so two of a model are two sale lines; the
+		house answers once per SKU, for both."""
+		from ffl_integrations.distributor import api, tasks
+
+		out = self._counter(items=[
+			{"item_code": GUN_ITEM, "qty": 1, "rate": 500, "source": "dropship"}] * 2, ffl=DEST_FFL)
+		do = frappe.get_doc("Distributor Order", self._orders_for(out["sales_invoice"])[0]["name"])
+		self.assertEqual([(ln.sku, ln.wish_qty) for ln in do.lines], [(GUN_ITEM, 2)])
+
+		house = mock.Mock(
+			place_order=lambda _n: {"web_ref": "W1", "ack_lines": [
+				{"sku": GUN_ITEM, "ack_qty": 2, "unit_cost": 400}]},
+			get_order_status=lambda _n: {"lines": [
+				{"sku": GUN_ITEM, "invoiced_qty": 2, "serials": ["P4B-SNA", "P4B-SNB"]}]})
+		do.db_set("status", "Queued")
+		with mock.patch.object(api, "get_provider", return_value=house):
+			tasks.place_order_job(do.name)
+			tasks.poll_order(do.name)
+		do.reload()
+		self.assertEqual(do.status, "Complete")
+		self.assertEqual([(ln.ack_qty, ln.invoiced_qty, ln.serials) for ln in do.lines],
+			[(2, 2, "P4B-SNA,P4B-SNB")])
 
 	def test_mixed_dropship_and_in_store_order_is_refused(self):
 		"""update_stock=0 leaves an in-store line's cost with no home,

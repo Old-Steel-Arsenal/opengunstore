@@ -135,10 +135,9 @@ def refuse_header_discount(doc) -> None:
 	codes = locked_items()
 	if any(getattr(r, "item_code", None) in codes for r in (getattr(doc, "items", None) or [])):
 		frappe.throw(_(
-			"This sale has a trade-in credit, gunsmith deposit or pre-order payment line, so it can't take an "
-			"invoice discount — typed, from a coupon or from a transaction pricing rule (it would "
-			"shrink the credit). Remove it and put the discount on the item line instead; a pricing "
-			"rule or coupon must exclude this sale's items."), title=_("Discount the item, not the invoice"))
+			"This sale has a trade-in credit, gunsmith deposit or pre-order payment line, so it cannot "
+			"take an invoice discount, a coupon or a pricing rule for the whole sale. Put the discount "
+			"on the item line instead."), title=_("Discount the item, not the invoice"))
 
 
 def pin_locked_lines(doc, method: str | None = None) -> bool:

@@ -27,8 +27,7 @@ frappe.ui.form.on('POS Invoice', {
 					&& (status === 'CHARGED' || status === 'PARTIAL')))
 			&& isManager;
 		if (canVoid) {
-			frm.add_custom_button(__('Void Card Charge'), () => voidCardCharge(frm))
-				.removeClass('btn-default').addClass('btn-danger');
+			frm.add_custom_button(__('Void Card Charge'), () => voidCardCharge(frm));
 		}
 
 		// Manager Override 4473 — force-complete a firearm sale whose 4473 was
@@ -44,8 +43,7 @@ frappe.ui.form.on('POS Invoice', {
 			&& frm.doc.form_4473_status !== 'Completed'
 			&& isManager;
 		if (canOverride) {
-			const addOverride = () => frm.add_custom_button(__('Manager Override 4473'),
-				() => override4473(frm)).removeClass('btn-default').addClass('btn-danger');
+			const addOverride = () => frm.add_custom_button(__('Manager Override 4473'), () => override4473(frm));
 			if (frm.doc.form_4473_status === 'Pending') {
 				addOverride();
 			} else {
@@ -88,8 +86,7 @@ frappe.ui.form.on('POS Invoice', {
 		const unlockable = pcMath
 			&& pcMath.isUnlockableLock(frm.doc.card_refund_reference);
 		if (frm.doc.is_return && frm.doc.docstatus !== 2 && unlockable && isManager) {
-			frm.add_custom_button(__('Unlock Card Refund'), () => unlockCardRefund(frm))
-				.removeClass('btn-default').addClass('btn-danger');
+			frm.add_custom_button(__('Unlock Card Refund'), () => unlockCardRefund(frm));
 		}
 
 		// Confirm Portal Refund — the manager exit for the switched-off refund
@@ -100,6 +97,12 @@ frappe.ui.form.on('POS Invoice', {
 		// evidence). Shown when the original carries gateway money facts and its
 		// processor is not the one switched on now (none on, or the store has moved
 		// to another processor); the server re-checks everything.
+		// While the processor is on, the server offers it for a refund the POS cannot send
+		// (payments.api.offer_portal_refund: a firearm return, a locked refund).
+		if (isManager && (frm.doc.__onload || {}).card_portal_refund) {
+			frm.add_custom_button(__('Confirm Portal Refund'), () => confirmPortalRefund(frm))
+				.removeClass('btn-default').addClass('btn-danger');
+		}
 		const active = frappe.boot && frappe.boot.ffl_card_processor;
 		if (window.ffl && window.ffl.switches && pcMath && pcMath.chargingProcessorOff
 				&& active && frm.doc.is_return && frm.doc.docstatus !== 2
@@ -119,9 +122,7 @@ frappe.ui.form.on('POS Invoice', {
 					['card_unique_reference', 'card_status']).then((r) => {
 					const o = (r.message || {});
 					if (!o.card_unique_reference && !o.card_status) return;
-					frm.add_custom_button(__('Confirm Portal Refund'),
-						() => confirmPortalRefund(frm))
-						.removeClass('btn-default').addClass('btn-danger');
+					frm.add_custom_button(__('Confirm Portal Refund'), () => confirmPortalRefund(frm));
 				});
 			});
 		}
@@ -139,18 +140,16 @@ function unlockCardRefund(frm) {
 		fields: [
 			{
 				fieldtype: 'HTML', fieldname: 'warn',
-				options: `<div class="alert alert-danger" style="margin-bottom:10px">${
-					__('This return\'s automatic refund is locked (<b>{0}</b>): a refund attempt ended with an UNKNOWN outcome — it may or may not have landed. <b>First verify in the {1} portal that NO refund landed for this return.</b> Unlocking re-arms a FULL-amount retry; if the original attempt actually landed, that retry refunds the same money twice. If the portal shows any refund landed, do NOT unlock — send it to the back office instead.',
-						[frappe.utils.escape_html(frm.doc.card_refund_reference || ''), cardLabel()])
-				}</div>`,
+				options: `<p class="text-danger">${
+					__('The last refund may have reached the card. Look in the {0} portal first. If any refund is there, do not unlock: the customer would be paid twice.', [cardLabel()])
+				}</p>`,
 			},
 			{
 				fieldtype: 'Small Text', fieldname: 'reason', reqd: 1,
-				label: __('Reason (include what you verified in {0})', [cardLabel()]),
-				description: __('e.g. {0} portal shows no refund landed for the timed-out slice; credentials fixed, safe to retry.', [cardLabel()]),
+				label: __('What the {0} portal shows', [cardLabel()]),
 			},
 		],
-		primary_action_label: __('I verified in {0} — unlock', [cardLabel()]),
+		primary_action_label: __('No refund there, unlock'),
 		primary_action(values) {
 			d.hide();
 			frappe.dom.freeze(__('Unlocking…'));
@@ -161,7 +160,7 @@ function unlockCardRefund(frm) {
 					frappe.dom.unfreeze();
 					if (r.message && r.message.ok) {
 						frappe.show_alert({
-							message: __('Refund lock cleared ({0}).', [r.message.cleared]),
+							message: __('Unlocked. The refund can be sent again.'),
 							indicator: 'green',
 						});
 						frm.reload_doc();
@@ -177,23 +176,23 @@ function unlockCardRefund(frm) {
 
 function override4473(frm) {
 	const d = new frappe.ui.Dialog({
-		title: __('Manager Override — Force-Complete 4473'),
+		title: __('Manager Override 4473'),
 		fields: [
 			{
 				fieldtype: 'HTML', fieldname: 'warn',
-				options: `<div class="alert alert-warning" style="margin-bottom:10px">${
-					__('Use only when the 4473 + NICS were genuinely completed in <b>FastBound</b> but did not sync back here. This force-completes the sale and books an <b>audited manual-override</b> bound-book record (your name + reason). It does <b>not</b> update FastBound — reconcile the FastBound bound book separately.')
-				}</div>`,
+				options: `<p>${
+					__('Only when the 4473 and NICS check are complete in FastBound but not here. The sale goes in the bound book under your name. FastBound is not updated: check its bound book yourself.')
+				}</p>`,
 			},
 			{
 				fieldtype: 'Small Text', fieldname: 'reason', reqd: 1,
 				label: __('Reason'),
 			},
 		],
-		primary_action_label: __('Force-complete the sale'),
+		primary_action_label: __('Override 4473'),
 		primary_action(values) {
 			d.hide();
-			frappe.dom.freeze(__('Booking manual-override disposition…'));
+			frappe.dom.freeze(__('Saving…'));
 			frappe.call({
 				method: 'ffl_integrations.fastbound.pos_4473.manager_override_4473',
 				args: { invoice_name: frm.doc.name, reason: values.reason },
@@ -201,8 +200,8 @@ function override4473(frm) {
 					frappe.dom.unfreeze();
 					if (r.message && r.message.ok) {
 						frappe.show_alert({
-							message: __('4473 overridden for {0} firearm(s). Complete Order is now unlocked.',
-								[r.message.n_firearms]),
+							message: __('4473 overridden for {0}. The order can be completed.',
+								[ffl.count(r.message.n_firearms, 'firearm', 'firearms')]),
 							indicator: 'green',
 						});
 						frm.reload_doc();
@@ -230,13 +229,10 @@ function voidCardCharge(frm) {
 	const fields = [
 		{
 			fieldtype: 'HTML', fieldname: 'warn',
-			options: `<div class="alert alert-warning" style="margin-bottom:10px">${
-				multi
-					? __('This sale was split across {0} cards. Voiding reverses <b>one charge at a time</b> — pick which one below; the money goes back to that card. Only works on an <b>unsettled</b> charge (same business day). After voiding, delete this draft or re-tender.',
-						[live.length])
-					: __('This reverses the card payment of <b>{0}</b> on the card terminal — the money goes back to the customer\'s card. It only works on an <b>unsettled</b> charge (same business day, before the batch closes). After voiding, delete this draft or re-tender.',
-						[format_currency(amount)])
-			}</div>`,
+			options: `<p>${multi
+				? __('Voids one card at a time. Works only on the day of the charge, before the batch closes.')
+				: __('<b>{0}</b> goes back to the card. Works only on the day of the charge, before the batch closes.', [format_currency(amount)])
+			}</p>`,
 		},
 	];
 	if (multi) {
@@ -249,7 +245,6 @@ function voidCardCharge(frm) {
 	fields.push({
 		fieldtype: 'Small Text', fieldname: 'reason', reqd: 1,
 		label: __('Reason'),
-		description: __('e.g. NICS denied, customer canceled'),
 	});
 	const d = new frappe.ui.Dialog({
 		title: __('Void Card Charge'),
@@ -257,7 +252,7 @@ function voidCardCharge(frm) {
 		primary_action_label: __('Void the charge'),
 		primary_action(values) {
 			d.hide();
-			frappe.dom.freeze(__('Reversing on the terminal…'));
+			frappe.dom.freeze(__('Voiding…'));
 			frappe.call({
 				method: 'ffl_integrations.payments.api.void_pos_invoice',
 				args: {
@@ -268,7 +263,7 @@ function voidCardCharge(frm) {
 					frappe.dom.unfreeze();
 					if (r.message && r.message.ok) {
 						frappe.show_alert({
-							message: __('Card charge voided ({0})', [r.message.unique_reference || 'OK']),
+							message: __('Card charge voided. Delete this draft or take payment again.'),
 							indicator: 'green',
 						});
 						frm.reload_doc();
@@ -281,7 +276,6 @@ function voidCardCharge(frm) {
 		},
 	});
 	d.show();
-	// Make the confirm action read as destructive.
 	d.get_primary_btn().removeClass('btn-primary').addClass('btn-danger');
 }
 
@@ -292,21 +286,19 @@ function confirmPortalRefund(frm) {
 		fields: [
 			{
 				fieldtype: 'HTML', fieldname: 'warn',
-				options: `<div class="alert alert-danger" style="margin-bottom:10px">${
-					__('The original sale was charged on the integrated terminal, and its card processor is switched off — POS cannot send this refund. <b>First issue the refund in that processor\'s portal.</b> Recording it here lets the return submit; it does not move any money.')
-				}</div>`,
+				options: `<p>${__('The POS cannot send this refund. Refund the card in the processor\'s portal first. Recording it here moves no money.')}</p>`,
 			},
 			{
 				fieldtype: 'Data', fieldname: 'portal_reference', reqd: 1,
 				label: __('Portal refund reference'),
-				description: __('From the processor\'s portal — the refund\'s own reference, never the card number.'),
+				description: __('Never the card number.'),
 			},
 			{
 				fieldtype: 'Small Text', fieldname: 'reason', reqd: 1,
-				label: __('Reason (include what you verified in the portal)'),
+				label: __('What you checked in the portal'),
 			},
 		],
-		primary_action_label: __('I refunded it in the portal — record'),
+		primary_action_label: __('Record refund'),
 		primary_action(values) {
 			d.hide();
 			frappe.dom.freeze(__('Recording…'));
@@ -332,5 +324,4 @@ function confirmPortalRefund(frm) {
 		},
 	});
 	d.show();
-	d.get_primary_btn().removeClass('btn-primary').addClass('btn-danger');
 }

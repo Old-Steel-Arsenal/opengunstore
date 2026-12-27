@@ -24,7 +24,7 @@ from __future__ import annotations
 import frappe
 
 
-def default_stock_warehouse(company: str) -> str | None:
+def default_stock_warehouse(company: str, register_first: bool = False) -> str | None:
 	"""The company's default sellable/receivable warehouse — never a
 	per-dealer outbound-consignment warehouse, never disabled, never a
 	Transit-type holding warehouse (ERPNext's own "Goods In Transit" default
@@ -38,10 +38,9 @@ def default_stock_warehouse(company: str) -> str | None:
 	  1. Company.default_warehouse (Company › Warehouse Defaults; ERPNext 16.51
 		 moved it there from Stock Settings), if it still passes the safety
 		 filters below — the explicit, operator-set answer, when one exists.
-	  2. This company's own POS Profile.warehouse — the same source
-		 ffl_integrations.fastbound.importer._default_warehouse and
-		 ffl_core.api.firearm_intake._default_warehouse already prefer before
-		 ever falling back to this function.
+	  2. This company's own POS Profile.warehouse (its oldest enabled profile).
+		 With `register_first` this comes before 1: a trade-in and a FastBound
+		 import go where the register sells from.
 	  3. The naming convention every company in this system is bootstrapped
 		 with: a warehouse literally named "Stores" (ERPNext's own default
 		 warehouse set, created automatically with every new Company).
@@ -84,7 +83,7 @@ def default_stock_warehouse(company: str) -> str | None:
 		}))
 
 	configured = frappe.db.get_value("Company", company, "default_warehouse")
-	if _eligible(configured):
+	if not register_first and _eligible(configured):
 		return configured
 
 	# disabled:0 + an explicit order_by. A
@@ -96,6 +95,8 @@ def default_stock_warehouse(company: str) -> str | None:
 		order_by="creation asc")
 	if _eligible(pos_wh):
 		return pos_wh
+	if register_first and _eligible(configured):
+		return configured
 
 	conventional = frappe.db.get_value(
 		"Warehouse", {
@@ -144,13 +145,10 @@ def _log_heuristic_fallback(company: str, fallback: str) -> None:
 	frappe.log_error(
 		title="default_stock_warehouse: heuristic fallback used",
 		message=(
-			f"No Company.default_warehouse / POS Profile warehouse / "
-			f'a warehouse named "Stores" resolved for company {company} — '
-			f"falling back to the oldest non-group, non-consignment, "
-			f"non-disabled, non-Transit warehouse ({fallback}). Configure "
-			"the Company's Default Warehouse or a POS Profile warehouse "
-			"for this company to make this deterministic. (This log is "
-			"throttled to once an hour per company.)"
+			"""No Company.default_warehouse, POS Profile warehouse or warehouse named "Stores" was """
+			f"""found for company {company}, so the oldest stock warehouse is used ({fallback}). Set """
+			"""the Company's Default Warehouse or a POS Profile warehouse for this company. (This log """
+			"""is written at most once an hour per company.)"""
 		),
 	)
 

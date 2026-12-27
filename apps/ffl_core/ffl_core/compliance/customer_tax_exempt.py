@@ -16,7 +16,9 @@ guard_pos_exemption (interstate_tax.py) treats an in-store pickup as always
 taxed and only guards against a mis-picked Out-of-State template. If a
 tax-exempt customer ever needs to be rung up through the native POS screen,
 that's a new requirement for product/compliance to scope, not something this
-hook should silently start doing.
+hook should silently start doing. The one register ticket that is exempt is the
+hand-over of a pre-order that was taken exempt (preorder.sold_exempt): it follows
+its order, not the customer's flag.
 
 That alone doesn't hold. ERPNext's AccountsController.validate() ALWAYS calls
 `self.set_missing_values(for_validate=True)` (unconditionally, on every

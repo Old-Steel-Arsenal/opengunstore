@@ -1,4 +1,4 @@
-"""ATF FFL Record — local cache of the ATF FFL list (CSV bulk + live EZ Check upserts)."""
+"""ATF FFL Record — the FFL dealers this store has looked up or shipped to, one record each."""
 from __future__ import annotations
 
 from frappe.model.document import Document

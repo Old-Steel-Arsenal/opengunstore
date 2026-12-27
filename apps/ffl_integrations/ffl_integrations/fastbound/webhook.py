@@ -18,15 +18,16 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import time
 from typing import Any
 
 import frappe
 from frappe.utils import now_datetime
 
-from ffl_core.alerts import safe_log_error
+from ffl_core.alerts import event_for_log, safe_log_error
 from ffl_core.compliance.disposition_lock import book_disposition_once
 from ffl_core.serials import is_placeholder, resolve_serial, same_serial
-from ffl_core.utils import split_serials
+from ffl_core.utils import retry_row_race, split_serials
 from ffl_integrations.fastbound.client import (
 	FastBoundClient,
 	FastBoundConfigError,
@@ -40,6 +41,11 @@ SETTINGS_DOCTYPE = "FastBound Settings"
 
 # Webhook-safe error logging: never blocks the webhook ack.
 _log_error = safe_log_error
+
+
+# What an Error Log row keeps of an event (`event_for_log`): enough to find it in FastBound and here.
+_LOGGED_FIELDS = frozenset({"id", "eventName", "event", "dispositionId", "disposition_id", "status", "statusText",
+	"response", "responseText", "is4473", "serial", "itemNumber"})
 
 
 class WebhookAuthError(Exception):
@@ -122,6 +128,42 @@ def _verify_signature(raw_body: bytes, ts: str, sig_hex: str, secret: str) -> No
 	expected = hmac.new(secret.encode("utf-8"), canonical, hashlib.sha256).hexdigest()
 	if not hmac.compare_digest(expected, sig_hex):
 		raise WebhookAuthError(SIGNATURE_MISMATCH_ERROR)
+
+
+# ``t`` is when FastBound created the event, and a failed delivery is resent with it for up to 72 h 4 min (the
+# help page above). So this window is that long: a usual five-minute one would refuse the resends after an outage,
+# and with them a buyer's 4473 result. `_first_delivery` is what keeps an event from counting twice inside it.
+_MAX_EVENT_AGE = 75 * 3600
+
+
+def _check_age(ts: str) -> None:
+	"""Refuse an event older than FastBound's last resend. Call after the signature: *ts* is signed."""
+	try:
+		age = time.time() - int(ts)
+	except ValueError:
+		raise WebhookAuthError(f"Malformed X-FastBound-Signature timestamp: {ts!r}") from None
+	if age > _MAX_EVENT_AGE:
+		raise WebhookAuthError("The event is older than FastBound's last resend")
+
+
+def _delivery_key(signature: str) -> str:
+	return f"fastbound-{signature}"
+
+
+def _first_delivery(signature: str, event_name: str) -> bool:
+	"""Record this delivery and say whether it is the first with its signature, which covers the time and the body.
+
+	The row is an Integration Request named after the signature, so of two that arrive together the database lets
+	one in. It is written in the handler's transaction: an event that failed leaves none and can be sent again.
+	Log Settings clears the rows after 90 days by default, long after `_MAX_EVENT_AGE`."""
+	now = now_datetime()
+	frappe.db.sql(
+		"""INSERT IGNORE INTO `tabIntegration Request`
+			(name, creation, modified, owner, modified_by, integration_request_service, request_description,
+			 is_remote_request, status)
+		VALUES (%(name)s, %(now)s, %(now)s, %(user)s, %(user)s, 'FastBound webhook', %(event)s, 1, 'Completed')""",
+		{"name": _delivery_key(signature), "now": now, "user": frappe.session.user, "event": event_name[:140]})
+	return frappe.db._cursor.rowcount == 1
 
 
 def _get_webhook_secret() -> str:
@@ -573,7 +615,8 @@ def _find_draft_invoices_for_serials(serials: list[str]) -> dict[str, list[str]]
 def _record_disposition_audit(*, invoice_name: str, serials: list[str],
 	disposition_id: str, nics_status: str = "Proceed") -> None:
 	"""One FFL Disposition row per firearm SERIAL in the matched invoice,
-	idempotent on (fastbound_id, serial).
+	idempotent on (fastbound_id, serial). A cancelled row does not count: its form
+	was voided or redone, and a corrected form can come back on the same disposition.
 
 	A single POS Invoice Item line can carry multiple serials newline-joined
 	(qty>1), so split each line and mint one disposition per gun — each paired
@@ -635,7 +678,7 @@ def _record_disposition_audit(*, invoice_name: str, serials: list[str],
 		# insert so a concurrent duplicate delivery can't double-mint (ledger #1).
 		book_disposition_once(
 			dedup_key=f"{disposition_id}|{serial}",
-			exists_filters={"fastbound_id": disposition_id, "serial": serial},
+			exists_filters={"fastbound_id": disposition_id, "serial": serial, "docstatus": ("!=", 2)},
 			insert_fn=_insert,
 		)
 
@@ -664,6 +707,9 @@ _4473_RESPONSE_TO_NICS = {
 	1: "Delayed", 10: "Delayed", 12: "Delayed",
 }
 _4473_PROCEED_RESPONSES = frozenset({2, 5, 6, 7, 11})
+# Delayed, and the FBI never answered within 3 business days (12: 10 days, buyer under
+# 21). The dealer may transfer, so these stay Delayed until FastBound commits the 4473.
+_4473_NO_ANSWER_RESPONSES = frozenset({10, 12})
 
 
 def _nics_from_4473_event(data: dict) -> tuple[str, bool]:
@@ -688,6 +734,12 @@ def _nics_from_4473_event(data: dict) -> tuple[str, bool]:
 	return "Delayed", False  # unknown / missing → fail safe
 
 
+def _4473_is_committed(disposition_id: str) -> bool:
+	"""True when FastBound's bound book shows the guns on this 4473 as disposed under it."""
+	items = _fetch_4473_disposition_items(disposition_id)
+	return bool(items) and all(FastBoundClient._item_is_disposed(_item_node(it)) for it in items)
+
+
 def _handle_form4473_completed(data: dict) -> None:
 	# In FB's Form4473CompletedEvent the top-level `id` is the 4473 id; the
 	# disposition is nested under `disposition`. Reading the top-level id here
@@ -697,7 +749,7 @@ def _handle_form4473_completed(data: dict) -> None:
 	if not disposition_id:
 		_log_error(
 			title="FastBound form4473.completed without disposition.id",
-			message=json.dumps(data)[:5000],
+			message=event_for_log(data, _LOGGED_FIELDS),
 		)
 		return
 	pdf_url = _pdf_url_from_event(data)
@@ -726,21 +778,27 @@ def _handle_form4473_completed(data: dict) -> None:
 	serials = _authoritative_4473_serials(disposition_id, data)
 	matches = _find_draft_invoices_for_serials(serials) if serials else {}
 	nics_status, is_proceed = _nics_from_4473_event(data)
+	if data.get("response") in _4473_NO_ANSWER_RESPONSES and _4473_is_committed(disposition_id):
+		# disposition.committed came first and found no order to clear.
+		nics_status, is_proceed = "Proceed", True
 	# The durable 4473 record, written before anything can bail out: a 4473 whose
 	# guns resolve to no Serial No here, that matched no draft (done straight in
 	# FastBound), or whose draft is later deleted / redone still has to be on file
 	# (ffl_core Form 4473 Log).
 	_record_4473_log(data, disposition_id, serials, list(matches), nics_status, pdf_url)
-	if not serials:
+	if nics_status in ("Denied", "Cancelled"):
+		for invoice_name in _cancel_booked_sales(disposition_id, _form_id(data, pdf_url)):
+			matches.setdefault(invoice_name, [])
+	if not serials and not matches:
 		_log_error(
 			title=f"FastBound form4473.completed: disposition {disposition_id} has no item serials",
-			message=json.dumps(data)[:5000],
+			message=event_for_log(data, _LOGGED_FIELDS),
 		)
 		return
 	if not matches:
 		_log_error(
 			title=f"FastBound form4473.completed: no Draft POS Invoice matches serials {serials}",
-			message=json.dumps(data)[:5000],
+			message=event_for_log(data, _LOGGED_FIELDS),
 		)
 		return
 
@@ -767,6 +825,44 @@ def _handle_form4473_completed(data: dict) -> None:
 		_ensure_disposition_coverage(disposition_id, serials, nics_status)
 
 
+def _form_id(data: dict, pdf_url: str | None) -> str:
+	from ffl_core.compliance.webhook_fields import form_4473_id
+
+	return str(data.get("id") or "") or form_4473_id(pdf_url)
+
+
+def _cancel_booked_sales(disposition_id: str, form_id: str) -> list[str]:
+	"""This 4473 ended Denied or voided. Cancel the Retail Sale records an earlier
+	Proceed booked for it, or the submit gate and Refresh 4473 would go on reading the
+	sale as cleared. Orders still in Draft only: a finished sale is a person's call.
+	Another form on the same disposition that did get its Proceed keeps the records.
+	Returns the orders that lost one."""
+	if frappe.db.exists("Form 4473 Log", {"fastbound_disposition_id": disposition_id,
+			"nics_status": "Proceed", "form4473_id": ("!=", form_id)}):
+		return []
+	orders: list[str] = []
+	for row in frappe.get_all("FFL Disposition",
+			filters={"fastbound_id": disposition_id, "disposition_type": "Retail Sale", "docstatus": 1,
+				"linked_pos_invoice": ("is", "set")},
+			fields=["name", "linked_pos_invoice"]):
+		if frappe.db.get_value("POS Invoice", row.linked_pos_invoice, "docstatus") != 0:
+			continue
+		frappe.db.savepoint("cancel_booked_sale")
+		try:
+			disp = frappe.get_doc("FFL Disposition", row.name)
+			disp.flags.ignore_permissions = True  # the webhook runs as Guest
+			disp.cancel()
+		except frappe.QueryDeadlockError:
+			raise  # the database has undone the whole event, savepoint included: it is run again
+		except Exception:  # noqa: BLE001 — the verdict must still reach the order
+			frappe.db.rollback(save_point="cancel_booked_sale")
+			_log_error(title=f"FastBound 4473 voided: could not cancel {row.name}",
+				message=frappe.get_traceback())
+		if row.linked_pos_invoice not in orders:
+			orders.append(row.linked_pos_invoice)
+	return orders
+
+
 def _record_4473_log(data: dict, disposition_id: str, serials: list[str],
 		invoices: list[str], nics_status: str, pdf_url: str | None) -> None:
 	"""Upsert this 4473's Form 4473 Log row (keyed by the FastBound form id, so a
@@ -774,13 +870,12 @@ def _record_4473_log(data: dict, disposition_id: str, serials: list[str],
 
 	Isolated in a savepoint: the record must never cost the sale — if it cannot
 	be written, the invoice still gets its 4473 verdict and the failure is logged."""
-	from ffl_core.compliance.webhook_fields import form_4473_id
 	from ffl_core.ffl_core.doctype.form_4473_log.form_4473_log import record_4473
 
 	frappe.db.savepoint("form_4473_log")
 	try:
 		name = record_4473(
-			form4473_id=str(data.get("id") or "") or form_4473_id(pdf_url),
+			form4473_id=_form_id(data, pdf_url),
 			pos_invoices=invoices,
 			customer=frappe.db.get_value("POS Invoice", invoices[0], "customer") if invoices else None,
 			serials=serials,
@@ -788,6 +883,8 @@ def _record_4473_log(data: dict, disposition_id: str, serials: list[str],
 			fastbound_disposition_id=disposition_id,
 			pdf_url=pdf_url or "",
 		)
+	except frappe.QueryDeadlockError:
+		raise  # the database has undone the whole event, savepoint included: it is run again
 	except Exception:  # noqa: BLE001 — see docstring
 		frappe.db.rollback(save_point="form_4473_log")
 		_log_error(title=f"Form 4473 Log: could not record the 4473 on disposition {disposition_id}",
@@ -812,17 +909,20 @@ def _notify_if_nics_cleared(pos_invoice_name: str, prev_nics: str, new_nics: str
 
 def _notify_staff_of_nics(pos_invoice_name: str, prev_nics: str, new_nics: str) -> None:
 	"""Ring the counter's bell on a NICS verdict landing on a sale: Proceed, Delayed,
-	Denied, and a Delayed check clearing. A redelivery (status unchanged) stays quiet.
+	Denied, a Delayed check clearing, and a 4473 voided after its Proceed. A redelivery
+	(status unchanged) stays quiet.
 	The manager override never comes through here — that person is at the counter."""
-	if new_nics == prev_nics or new_nics not in ("Proceed", "Delayed", "Denied"):
+	voided = prev_nics == "Proceed" and new_nics == "Cancelled"
+	if new_nics == prev_nics or not (voided or new_nics in ("Proceed", "Delayed", "Denied")):
 		return
 	from ffl_core.alerts import notify_staff
 	from ffl_core.roles import COUNTER_4473_ROLES
 
 	buyer = frappe.db.get_value("POS Invoice", pos_invoice_name, "customer_name") or ""
 	cleared = prev_nics == "Delayed" and new_nics == "Proceed"
-	verdict = "Delayed NICS cleared: Proceed" if cleared else f"NICS {new_nics}"
-	notify_staff("POS Invoice", pos_invoice_name, f"{verdict} — {buyer} ({pos_invoice_name})",
+	verdict = "Delayed NICS cleared: Proceed" if cleared else \
+		"4473 voided after its Proceed" if voided else f"NICS {new_nics}"
+	notify_staff("POS Invoice", pos_invoice_name, f"{verdict}, {buyer} ({pos_invoice_name})",
 		COUNTER_4473_ROLES)
 
 
@@ -831,7 +931,7 @@ def _handle_disposition_committed(data: dict) -> None:
 	if not disposition_id:
 		_log_error(
 			title="FastBound disposition.committed without dispositionId",
-			message=json.dumps(data)[:5000],
+			message=event_for_log(data, _LOGGED_FIELDS),
 		)
 		return
 
@@ -843,16 +943,28 @@ def _handle_disposition_committed(data: dict) -> None:
 	rows = frappe.get_all(
 		"FFL Disposition",
 		filters={"fastbound_id": disposition_id},
-		fields=["name", "disposition_type"],
+		fields=["name", "disposition_type", "docstatus"],
 	)
+	# A cancelled row belongs to a voided or redone form: it still marks this as a 4473
+	# (the stock sync below), but it is no record of this commit.
+	is_retail = any(r.disposition_type in ("Retail Sale", "Sale") for r in rows)
+	rows = [r for r in rows if r.docstatus != 2]
 
 	# Resolve the backstop's gun list BEFORE the writes below, same as
 	# _handle_form4473_completed: this is a network call, and everything after this
-	# point holds row locks until commit. `rows` is a read, so the retail gate can be
-	# evaluated here without touching anything.
+	# point holds row locks until commit. `rows` and `names` are reads, so the retail gate
+	# can be evaluated here without touching anything.
 	retail_committed = any(r.disposition_type in ("Retail Sale", "Sale") for r in rows)
+	names = frappe.get_all(
+		"POS Invoice",
+		filters={"fastbound_disposition_id": disposition_id},
+		pluck="name",
+	)
+	# A Delayed 4473 booked nothing when it was completed, and this commit is what
+	# clears it. Never a Denied or voided one: the loop below overwrites those too.
+	was_delayed = any(frappe.db.get_value("POS Invoice", name, "nics_status") == "Delayed" for name in names)
 	coverage_serials: list[str] = []
-	if retail_committed:
+	if retail_committed or was_delayed:
 		coverage_serials = _authoritative_4473_serials(disposition_id, data)
 
 	for row in rows:
@@ -861,11 +973,6 @@ def _handle_disposition_committed(data: dict) -> None:
 			updates["nics_status"] = "Proceed"
 		frappe.db.set_value("FFL Disposition", row.name, updates, update_modified=False)
 
-	names = frappe.get_all(
-		"POS Invoice",
-		filters={"fastbound_disposition_id": disposition_id},
-		pluck="name",
-	)
 	for name in names:
 		prev_nics = frappe.db.get_value("POS Invoice", name, "nics_status")
 		frappe.db.set_value("POS Invoice", name, {
@@ -888,8 +995,9 @@ def _handle_disposition_committed(data: dict) -> None:
 			"nics_status", "Proceed", update_modified=False)
 
 	# Backstop — RETAIL 4473 sales only: cover any firearm on this committed
-	# disposition that a partial form4473.completed missed. Gated on an existing
-	# Retail Sale row for this fastbound_id so that none of the OTHER disposition
+	# disposition that a partial form4473.completed missed, or that a Delayed one left
+	# for this commit. Gated on an existing Retail Sale row for this fastbound_id, or an
+	# order waiting on its Delayed 4473, so that none of the OTHER disposition
 	# types — FFL Transfer, Return, Scrap, Gunsmithing, Dealer Transfer, NFA (the
 	# full set, see the FFL Disposition doctype's select options) — can spuriously
 	# create a Retail Sale record, which would satisfy the 4473 gate for a re-listed
@@ -908,11 +1016,11 @@ def _handle_disposition_committed(data: dict) -> None:
 
 	# Sync inventory for a gun disposed DIRECTLY in FastBound (no POS sale on our
 	# side): take it out of ERPNext stock so the two systems agree. Derive is_4473
-	# from the payload flag OR an existing retail committed row (belt-and-suspenders:
+	# from the payload flag OR an existing retail row (belt-and-suspenders:
 	# a real retail 4473 still HOLDs a mismatched serial even if a future payload drops
 	# the is4473 flag).
 	_sync_fb_direct_disposal_stock(
-		disposition_id, data, is_4473=_event_is_4473(data) or retail_committed)
+		disposition_id, data, is_4473=_event_is_4473(data) or is_retail)
 
 
 def _serial_on_open_pos_invoice(serial: str) -> bool:
@@ -972,12 +1080,9 @@ def _raise_serial_mismatch_alarm(invoice_name: str, disposition_id: str,
 	and a realtime nudge to the POS. Each channel is best-effort — one failing must
 	not suppress the others or break the webhook ack."""
 	message = (
-		f"Disposition {disposition_id} committed, but firearm serial(s) "
-		f"{uncovered_serials} on POS Invoice {invoice_name} have NO matching completed "
-		f"4473 (Retail Sale) disposition. The serial on the invoice line likely does "
-		f"not match the serial the 4473 was run on (a mistyped or swapped serial). "
-		f"Verify against FastBound before completing this sale — the submit gate will "
-		f"block it otherwise."
+		f"The 4473 in FastBound (disposition {disposition_id}) does not list serial "
+		f"{', '.join(uncovered_serials)} of order {invoice_name}. The serial on the order is "
+		"probably mistyped or swapped. Compare it with FastBound before you finish the sale."
 	)
 	_log_error(
 		title=f"⚠️ 4473 SERIAL MISMATCH — POS Invoice {invoice_name}",
@@ -1118,6 +1223,8 @@ def _sync_fb_direct_disposal_stock(disposition_id: str, data: dict,
 				issue_serial(
 					t["item_code"], t["serial"], t["warehouse"],
 					remarks=f"FastBound disposition {disposition_id} (synced from FastBound)")
+			except (frappe.QueryDeadlockError, frappe.QueryTimeoutError):
+				raise  # the event's work is undone or half made: it is run again
 			except Exception:
 				_log_error(
 					title=f"FastBound disposal stock-sync failed for {t['serial']}",
@@ -1143,10 +1250,13 @@ def fastbound_event() -> dict:
 
 	Returns:
 	    200 with a minimal body ({ok, event/handled/error}) on success.
+	    A delivery that was already handled is acknowledged the same way, with
+	    ``duplicate``, and changes nothing.
 	    401 when the HMAC signature is missing, malformed or fails — and also,
 	    word for word, when the integration is switched off on this site (see
-	    below). Every other failure path logs + returns 200 to keep FastBound
-	    from retrying.
+	    below) — and for a signed event older than FastBound's last resend.
+	    Every other failure path logs + returns 200 to keep FastBound from
+	    retrying.
 	"""
 	# Switched off: this site has no FastBound relationship, so it must not accept
 	# bound-book state from one. Refused BEFORE any secret is read, without reading
@@ -1180,6 +1290,7 @@ def fastbound_event() -> dict:
 		ts, sig_hex = _parse_signature_header(_signature_header())
 		secret = _get_webhook_secret()
 		_verify_signature(raw_body, ts, sig_hex, secret)
+		_check_age(ts)
 	except WebhookAuthError as exc:
 		return _auth_refusal(str(exc))
 
@@ -1187,7 +1298,7 @@ def fastbound_event() -> dict:
 		body = json.loads(raw_body or b"{}")
 	except ValueError:
 		_log_error(title="FastBound webhook: non-JSON body",
-			message=(raw_body[:5000] if raw_body else "").decode("utf-8", errors="replace"))
+			message=f"{len(raw_body)} bytes that do not parse as JSON; the signature was valid.")
 		return {"ok": False, "error": "non-JSON body"}
 
 	event_name = (body or {}).get("eventName") or (body or {}).get("event") or ""
@@ -1197,20 +1308,34 @@ def fastbound_event() -> dict:
 		# Subscribed events we don't act on — just log + ack.
 		_log_error(
 			title=f"FastBound webhook: unhandled event {event_name}",
-			message=json.dumps(body)[:5000],
+			message=event_for_log(body, _LOGGED_FIELDS),
 		)
 		return {"ok": True, "handled": False}
 
-	try:
+	first = False
+
+	def step():
+		nonlocal first
+		# Again on a repeated run: the row went with the rollback. One still there was committed by this delivery.
+		first = _first_delivery(sig_hex, event_name) or first
+		if not first:
+			return
 		handler(data)
 		frappe.db.commit()
+
+	try:
+		# FastBound never sends an event again after a 200. A save at the register during the
+		# lookups takes the order from under the handler: that run is repeated.
+		retry_row_race(step)
 	except Exception as exc:  # noqa: BLE001 — we MUST return 200 to FastBound
 		import traceback as _tb
 		frappe.db.rollback()
+		if first:  # our own row: gone with the rollback, unless something inside the handler committed
+			frappe.db.delete("Integration Request", {"name": _delivery_key(sig_hex)})
 		_log_error(
 			title=f"FastBound webhook handler failed for {event_name}",
-			message=f"{exc}\n\n{_tb.format_exc()}\n\nBody: {json.dumps(body)[:5000]}",
+			message=f"{exc}\n\n{_tb.format_exc()}\n\nEvent: {event_for_log(body, _LOGGED_FIELDS)}",
 		)
 		return {"ok": False, "error": "internal", "event": event_name}
 
-	return {"ok": True, "event": event_name}
+	return {"ok": True, "event": event_name} if first else {"ok": True, "event": event_name, "duplicate": True}

@@ -222,7 +222,7 @@ def end_listing_now(serial_no: str, reason: str | None = None) -> dict:
 	    result.
 	"""
 	frappe.only_for(STOCK_ROLES)
-	return listings.end_listing(serial_no, reason=reason)
+	return listings.end_listing(serial_no, reason=reason, by_hand=True)
 
 
 @frappe.whitelist()
@@ -402,8 +402,7 @@ def clear_sold_unknown_now(serial_no: str, note: str) -> dict:
 	frappe.only_for(STOCK_ROLES)
 	if not (note or "").strip():
 		frappe.throw(_(
-			"Say what you checked on GunBroker before clearing this flag — it is "
-			"what stops the gun being sold twice."))
+			"Say what you checked on GunBroker first. This flag stops the gun from being sold twice."))
 	return listings.clear_sold_unknown(serial_no, note.strip())
 
 

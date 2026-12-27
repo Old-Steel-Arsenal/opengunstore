@@ -73,7 +73,7 @@ A blank or zero rate on a sale means "use the gun's rate". A blank or zero rate 
 - **Dashboard**: the **Firearms in stock** tile adds "N on consignment" under the count.
 - **Serial numbers** (sidebar, **Inventory**): filter on **Consignment** ticked and Status `Active`. The record shows the **Consignor** and rate.
 - **Inventory Receipts**: set **Type** to `Consignment` to see what came in over a period.
-- **Sales Report**: a sold consigned gun has a teal triangle on its Profit cell, and the **Tax lines** view has a **Consignment?** column. See [Sales Report](../manager/sales-report.md).
+- **Sales Report**: a sold consigned gun has its profit underlined with dots, and the **Tax lines** view has a **Consignment?** column. See [Sales Report](../manager/sales-report.md).
 
 ## Give a gun back unsold
 
@@ -113,7 +113,7 @@ This changes who the sale pays. It does not change the bound book or the gun's c
 | You see | Fix |
 |---|---|
 | `Consignor name required to book a consignment payable.` | Receive again with **Acquisition Source** set to **Individual** and the seller block filled in. |
-| `Select a Consignor for a consignment firearm — the sale proceeds (net of commission) are owed to them.` | Pick the **Consignor** on the gun. |
-| `Consignment commission % for … must be greater than 0 and at most 100 …` | Set a rate on the gun or on the invoice line. |
-| `The guns on line … carry different consignment commission rates …` | Put each gun on its own line. |
+| `Select a Consignor for a consignment firearm. …` | Pick the **Consignor** on the gun. |
+| `The consignment commission of … (gun …) is 0.0. …` | Set a rate on the gun or on the invoice line. |
+| `The guns on line … have different consignment commissions …` | Put each gun on its own line. |
 | `Consignment sales cannot be returned (invoice …, gun …). Cancel the original sale instead.` | Ask a manager to cancel the original sale. |

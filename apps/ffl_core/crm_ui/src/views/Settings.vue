@@ -1,6 +1,6 @@
 <script setup>
 import { computed, ref } from 'vue'
-import { Avatar, Button, Dialog, FormControl, Select, Switch, TextInput, Textarea } from 'frappe-ui'
+import { Button, Dialog, FormControl, Select, Switch, TextInput, Textarea } from 'frappe-ui'
 import { Editor, EditorContent, EditorFixedMenu, RichTextKit, commentToolbar } from 'frappe-ui/editor'
 import SettingRow from '../components/SettingRow.vue'
 import { app, attempt, boot, call, crm, prefs, savePrefs } from '../api.js'
@@ -98,7 +98,6 @@ const deleteOpen = ref(false)
 async function deleteTemplate() {
   if (await attempt(async () => { await call('frappe.client.delete', { doctype: 'Email Template', name: editing.value.name }); await loadTemplates() }, 'Template deleted')) { deleteOpen.value = false; templateOpen.value = false }
 }
-const recipients = computed(() => new Set((values.value?.crm_digest_recipients || '').split(/[\s,;]+/).filter(Boolean)))
 </script>
 
 <template>
@@ -113,8 +112,8 @@ const recipients = computed(() => new Set((values.value?.crm_digest_recipients |
       <div class="mx-auto max-w-3xl px-4 py-5 sm:px-8 sm:py-6">
         <div class="mb-3 flex min-h-8 items-center justify-between gap-3">
           <h2 class="flex-1 text-xl-semibold">{{ current.label }}</h2>
-          <Button v-if="current.id === 'assign'" label="Try on a mail" icon-left="lucide-flask-conical" :disabled="!values" @click="openTry" />
-          <Button v-if="current.id === 'templates'" variant="solid" label="New" icon-left="lucide-plus" @click="openTemplate(null)" />
+          <Button v-if="current.id === 'assign'" label="Try on a mail" :disabled="!values" @click="openTry" />
+          <Button v-if="current.id === 'templates'" variant="solid" label="New" @click="openTemplate(null)" />
           <Button v-else-if="current.id !== 'me'" variant="solid" label="Save" :disabled="!changed" :loading="saving" @click="save" />
         </div>
 
@@ -141,16 +140,16 @@ const recipients = computed(() => new Set((values.value?.crm_digest_recipients |
           <SettingRow label="Draft replies as mail arrives"><Switch v-bind="check('crm_draft_on_arrival')" aria-label="Draft replies as mail arrives" /></SettingRow>
           <SettingRow label="Add wants from customer memory"><Switch v-bind="check('crm_wants_from_memory')" aria-label="Add wants from customer memory" /></SettingRow>
           <SettingRow label="Daily reply list"><Switch v-bind="check('crm_daily_digest')" aria-label="Daily reply list" /></SettingRow>
-          <FormControl v-if="values.crm_daily_digest" v-model="values.crm_digest_recipients" class="py-3.5" type="textarea" :rows="3" :label="`Send it to everyone at (${recipients.size})`" />
+          <FormControl v-if="values.crm_daily_digest" v-model="values.crm_digest_recipients" class="py-3.5" type="textarea" :rows="3" label="Send it to everyone at" />
         </div>
 
         <div v-else-if="current.id === 'assign'">
           <div v-for="(h, i) in values.crm_mail_handlers" :key="i" class="flex flex-wrap items-start gap-2 border-b border-outline-gray-1 py-3">
             <Select v-model="h.user" aria-label="Employee" class="w-44" :options="people(h.user)" />
             <Textarea v-model="h.handles" :rows="2" aria-label="Handles" class="min-w-52 flex-1" />
-            <Button variant="ghost" icon="lucide-x" aria-label="Remove" @click="values.crm_mail_handlers.splice(i, 1)" />
+            <Button variant="ghost" icon="lucide-x" tooltip="Remove" @click="values.crm_mail_handlers.splice(i, 1)" />
           </div>
-          <Button class="my-3" label="Add employee" icon-left="lucide-plus" @click="values.crm_mail_handlers.push({ user: '', handles: '' })" />
+          <Button class="my-3" label="Add employee" @click="values.crm_mail_handlers.push({ user: '', handles: '' })" />
           <SettingRow label="Unclaimed mail goes to"><Select v-model="values.crm_default_assignee" aria-label="Unclaimed mail goes to" class="w-48" :options="people(values.crm_default_assignee)" /></SettingRow>
         </div>
 
@@ -161,9 +160,9 @@ const recipients = computed(() => new Set((values.value?.crm_digest_recipients |
               <TextInput v-model="a.address" type="email" aria-label="Address" class="min-w-52 flex-1" :disabled="fixed" />
               <Select v-model="a.address_type" aria-label="Type" class="w-28" :disabled="fixed" :options="['Mailbox', 'Group']" />
               <Select v-model="a.collector" aria-label="Collected by" class="w-48" :disabled="fixed" :options="collectors" />
-              <Button v-if="!fixed" variant="ghost" icon="lucide-x" :aria-label="`Remove ${a.address}`" @click="values.team_addresses.splice(i, 1)" />
+              <Button v-if="!fixed" variant="ghost" icon="lucide-x" :tooltip="`Remove ${a.address}`" @click="values.team_addresses.splice(i, 1)" />
             </div>
-            <Button v-if="!fixed" label="Add address" icon-left="lucide-plus" @click="values.team_addresses.push({ address: '', address_type: 'Group', collector: collectors[0] || '', assignment: 'Pool' })" />
+            <Button v-if="!fixed" label="Add address" @click="values.team_addresses.push({ address: '', address_type: 'Group', collector: collectors[0] || '', assignment: 'Pool' })" />
             <FormControl v-model="values.primary_team_address" class="mt-4" type="email" label="Reply-To for staff mail" :disabled="locked.includes('primary_team_address')" />
           </section>
           <section>
@@ -171,9 +170,9 @@ const recipients = computed(() => new Set((values.value?.crm_digest_recipients |
             <div v-for="(r, i) in values.category_rules" :key="i" class="mb-2 flex gap-2">
               <TextInput v-model="r.domain" aria-label="Domain" class="min-w-0 flex-1" />
               <Select v-model="r.category" aria-label="Category" class="w-36" :options="boot.categories" />
-              <Button variant="ghost" icon="lucide-x" :aria-label="`Remove ${r.domain}`" @click="values.category_rules.splice(i, 1)" />
+              <Button variant="ghost" icon="lucide-x" :tooltip="`Remove ${r.domain}`" @click="values.category_rules.splice(i, 1)" />
             </div>
-            <Button label="Add rule" icon-left="lucide-plus" @click="values.category_rules.push({ domain: '', category: boot.categories[0] || '' })" />
+            <Button label="Add rule" @click="values.category_rules.push({ domain: '', category: boot.categories[0] || '' })" />
           </section>
           <section class="grid gap-4 sm:grid-cols-2">
             <FormControl v-model="values.blocked_sender_domains" type="textarea" :rows="5" label="Blocked sender domains" />
@@ -185,11 +184,8 @@ const recipients = computed(() => new Set((values.value?.crm_digest_recipients |
     </div>
 
     <Dialog v-model:open="tryOpen" title="Try on a mail">
-      <Select v-model="tryId" aria-label="Mail" :options="received" @update:model-value="tried = null" />
-      <div v-if="tried" class="mt-3 flex items-start gap-3 rounded-6 bg-surface-gray-1 p-3">
-        <Avatar :label="tried.user_name || tried.unclaimed_name || '?'" />
-        <div><div class="text-base-medium">{{ tried.user_name || tried.unclaimed_name || 'Nobody' }}</div><div class="text-p-sm text-ink-gray-6">{{ tried.reason || (tried.answered ? '' : 'The AI did not answer') }}</div></div>
-      </div>
+      <Select v-model="tryId" label="Mail" :options="received" @update:model-value="tried = null" />
+      <div v-if="tried" class="mt-4 text-p-base"><div class="font-medium">{{ tried.user_name || tried.unclaimed_name || 'Nobody' }}</div>{{ tried.reason || (tried.answered ? '' : 'The AI did not answer') }}</div>
       <template #actions><div class="flex justify-end gap-2"><Button label="Done" @click="tryOpen = false" /><Button variant="solid" label="Try" :loading="trying" :disabled="!tryId" @click="tryMail" /></div></template>
     </Dialog>
 
@@ -214,7 +210,7 @@ const recipients = computed(() => new Set((values.value?.crm_digest_recipients |
         </div>
       </template>
     </Dialog>
-    <Dialog v-model:open="deleteOpen" title="Delete template?" size="sm">
+    <Dialog v-model:open="deleteOpen" :title="`Delete ${editing?.name}?`" size="sm">
       <template #actions><div class="flex justify-end gap-2"><Button label="Cancel" @click="deleteOpen = false" /><Button variant="solid" theme="red" label="Delete" @click="deleteTemplate" /></div></template>
     </Dialog>
   </div>

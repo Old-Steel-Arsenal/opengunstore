@@ -24,7 +24,7 @@ _PNG = base64.b64decode(
 )
 
 
-def _png(name: str, private: int = 1) -> str:
+def _png(name: str, private: int = 1, **fields) -> str:
 	"""A real File row with bytes on disk; returns its file_url.
 
 	Unique bytes per call (random trailer after IEND, which decoders ignore):
@@ -34,7 +34,7 @@ def _png(name: str, private: int = 1) -> str:
 	import os
 	f = frappe.get_doc({
 		"doctype": "File", "file_name": f"{name}.png", "content": _PNG + os.urandom(12),
-		"is_private": private,
+		"is_private": private, **fields,
 	}).insert(ignore_permissions=True)
 	return f.file_url
 
@@ -195,3 +195,29 @@ class Permissions(PhotoFixtures):
 				photos.serials_for_item(ITEM)
 		finally:
 			frappe.set_user("Administrator")
+
+	def _refused(self, url: str) -> None:
+		with self.assertRaises(frappe.PermissionError):
+			photos.add_gallery_images("Item", ITEM, [url])
+		self.assertEqual(frappe.db.get_value("File", {"file_url": url}, "is_private"), 1)
+		self.assertFalse(frappe.db.exists("Item Image Gallery", {"image": ["like", "%" + url.rsplit("/", 1)[-1]]}))
+
+	def test_a_customers_file_is_never_published_as_a_photo(self):
+		customer = frappe.get_doc({"doctype": "Customer", "customer_name": "_Test Photo Customer",
+			"customer_type": "Individual"}).insert(ignore_permissions=True).name
+		license_scan = _png("license", attached_to_doctype="Customer", attached_to_name=customer)
+		self._refused(license_scan)      # a manager who may read the scan picks it by mistake
+		# Attaching it to an Item adds a File row for the same URL: it is still the customer's scan.
+		frappe.get_doc({"doctype": "File", "file_url": license_scan, "is_private": 1,
+			"attached_to_doctype": "Item", "attached_to_name": ITEM}).insert(ignore_permissions=True)
+		self._refused(license_scan)
+
+	def test_a_private_file_the_user_cannot_read_is_refused(self):
+		from ffl_core.tests.test_customer_profile import _user
+
+		theirs, on_a_gun = _png("theirs"), _png("gun", attached_to_doctype="Serial No", attached_to_name=SERIAL)
+		frappe.set_user(_user("photo-item-manager@example.com", "Item Manager"))
+		self.addCleanup(frappe.set_user, "Administrator")
+		self._refused(theirs)
+		mine = _png("mine")
+		self.assertEqual(len(photos.add_gallery_images("Item", ITEM, [on_a_gun, mine])), 2)

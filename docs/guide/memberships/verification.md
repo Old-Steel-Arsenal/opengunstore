@@ -28,7 +28,7 @@ If the proof has run out on the renewal day, one of two things happens. Your man
 - The member moves to another plan, usually at the regular price.
 - The member is not charged, and the payment shows as failed.
 
-Members whose proof runs out in the next 30 days are listed under **Needs attention** on the Memberships page. Ask them to bring their ID on their next visit.
+Members who renew in the next 30 days, and whose proof will not be good on that day, are listed under **Needs attention** on the Memberships page. Ask them to bring their ID on their next visit.
 
 If a payment was held back, click **Verify**, check the new proof, then use **Take payment**. A manager can click **Retry card** instead.
 
@@ -37,7 +37,7 @@ If a payment was held back, click **Verify**, check the new proof, then use **Ta
 For managers.
 
 1. [Make the plan](plans.md) with its special price.
-2. Click the plan's card, open **More options** and click **Edit fees and member prices**.
+2. Click **Edit** next to the plan, open **More options** and click **Edit fees and member prices**.
 3. Under **Eligibility**, click **Verified Categories** and type a name, such as Military.
 4. If it is not in the list, choose **Create a new Verification Category**. On the page that opens, set **Valid for (days)**, for example 365 to check once a year. Click **Save**, and you are back on the plan.
 5. Add more categories if you want. A customer needs only one of them.
@@ -55,5 +55,5 @@ If the proof turns out to be wrong, a manager opens the **Profile** tab of the c
 | You see | Fix |
 |---|---|
 | **Expired** next to a check | Ask for current proof and click **Verify** |
-| **Verification needed** on a membership | Check the proof, then take the payment |
+| **Verification needed** when you take a payment | Check the proof, then take the payment |
 | No **Verifications** on the customer's page | No plan needs proof yet. A manager sets that up |

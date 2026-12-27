@@ -108,8 +108,8 @@ def _book_pay_on_sale(doc, reverse: bool) -> None:
     creditors = payable_account(company)
     if not srbnb or not creditors:
         frappe.throw(_(
-            "Pay-on-sale settlement for {0}: the company {1} has no {2} configured. Set the "
-            "company's Stock Received But Not Billed and default Payable accounts."
+            "{0} cannot be booked: company {1} has no {2}. Set the company's Stock Received But Not "
+            "Billed and default Payable accounts."
         ).format(doc.name, company,
             _("Stock Received But Not Billed account") if not srbnb else _("default Payable account")))
     cost_center = frappe.get_cached_value("Company", company, "cost_center")
@@ -178,10 +178,9 @@ def _stamp_pair(doc, serial: str, reverse: bool):
         # skip rather than post a zero/negative reversal.
         if not reverse and flt(info.purchase_rate) > 0:
             frappe.throw(_(
-                "Pay-on-sale gun {0} on {1} has no recorded SRBNB cost but a purchase "
-                "cost of {2}. Its pay-on-sale stamp is incomplete - run the pay-on-sale "
-                "backfill (or set SRBNB Parked Cost on the Serial No) before selling it. "
-                "The settlement amount is never guessed."
+                "Gun {0} on {1} is a pay-on-sale gun, but what the store owes for it is missing "
+                "(purchase cost {2}). Ask the bookkeeper to set SRBNB Parked Cost on the Serial No, then "
+                "sell it."
             ).format(serial, doc.name, flt(info.purchase_rate, 2)))
         return None
 
@@ -190,9 +189,8 @@ def _stamp_pair(doc, serial: str, reverse: bool):
         # PS-5: the payable (or its reversal) must hang on a specific, ageable
         # Supplier sub-ledger - never a blank or guessed party.
         frappe.throw(_(
-            "Pay-on-sale gun {0} on {1} cannot be {2}: its pay-on-sale supplier "
-            "is {3}. Stamp a valid Pay-on-Sale Supplier on the Serial No - the payable "
-            "is never booked to a blank or guessed party."
+            "Pay-on-sale gun {0} on {1} cannot be {2}: its pay-on-sale supplier is {3}. Set Pay-on-Sale "
+            "Supplier on the Serial No first."
         ).format(serial, doc.name, _("reversed") if reverse else _("settled"),
             supplier and _("missing '{0}'").format(supplier) or _("not set")))
     return (serial, supplier, cost, True)
@@ -271,9 +269,9 @@ def _note_payable_kept(serial: str, doc, sale: str, supplier: str | None, cost: 
         receipt: str) -> None:
     owed = _("owes {0} {1} for this gun").format(supplier, flt(cost, 2)) if supplier else \
         _("predates rows that name their guns (check whether it covered this one)")
-    body = _("{0}: {1} — {2} {3} credits {4}, whose settlement {5}, but the gun was received again on Purchase "
-        "Receipt {6} after that sale. A refund after that is money only: the payable stands and nothing was "
-        "reversed. Check it by hand at month-end close.").format(
+    body = _("{0}: {1}. {2} {3} credits {4}, whose settlement {5}. The gun was received again on Purchase "
+        "Receipt {6} after that sale, so the payable stands and nothing was reversed. Check it by hand "
+        "at month-end close.").format(
             PAYABLE_KEPT, serial, _(doc.doctype), doc.name, sale, owed, receipt)
     audit_trace("Serial No", serial, PAYABLE_KEPT, body)
 

@@ -110,7 +110,7 @@ class TestTheKindOfContent(_Content):
 
 		def started(started_doc):
 			for email in (first, outside):
-				mailer.send(email, started_doc.template, None, campaigns.content_of(started_doc),
+				mailer.send(email, started_doc.template, campaigns.content_of(started_doc),
 					{**SAMPLE, "headline": "Its own version"}, category=mailer.MARKETING, campaign=started_doc.name)
 
 		with patch.dict(campaigns._CONTENT, {KIND: campaigns.Content(problem=lambda d: None, started=started)}):

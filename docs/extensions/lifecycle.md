@@ -31,15 +31,14 @@ sequenceDiagram
     participant A as Host agent (ext-agent timer)
     participant S as Site
     M->>P: zip or Git address + tag
-    P->>W: inspect_upload / inspect_git
-    W-->>P: lint report, review card, permission chips
+    P->>P: inspect_upload / inspect_git: lint report, review card, permissions
     M->>P: type the id to confirm (install_upload)
     P->>W: stage
     W->>V: lint again, move code, write manifest entry
     W->>W: run ext-replay.sh here (proves it wires and builds)
     W->>V: leave a restart request
     A->>V: sees the request
-    A->>A: restart every app container (each replays the manifest)
+    A->>A: restart the workers, replay and reload the backend in place, replay the frontend
     A->>S: finish_install: install_app(<id>), after_install
     S->>S: registry.sync(): row installed, compatible, enabled = 1
     P-->>M: card shows the extension on
@@ -51,17 +50,17 @@ Any failure while staging puts the volume and the manifest back as they were. On
 
 The same upload path, for an id already on the bench that came from an upload, a Git fetch or the update source:
 
-1. The version must be strictly higher (PEP 440). The same or an older version is refused; going back is an operator's restore.
+1. The version must be strictly higher (PEP 440). The same or an older version is refused; going back is an operator's restore. The package must carry the `publisher_id` of the installed one; a package of another publisher is refused, and an installed extension without a `publisher_id` takes any.
 2. The review card shows the permissions added and removed, and every release note between the two versions.
 3. Stage: a database backup (`sites/.ext-backups/<site>/<id>/`), the old tree kept in `apps-ext/.previous/<id>`, the new tree swapped in.
-4. The agent restarts the containers, then `bench migrate` runs your patches, fixtures and DocType changes. The switch and your data are kept.
+4. The agent loads the new code as for an install, then `bench migrate` runs your patches, fixtures and DocType changes. The POS keeps serving, so until the migrate ends your new code runs on the old schema. The switch and your data are kept.
 5. A failed migrate leaves the card showing the backup path. Every further upload of that id is refused until an operator rolls it back ([Roll back an upgrade](../extensions-runbook.md#roll-back-an-upgrade)).
 
-An extension shipped in the POS image cannot be upgraded by upload. Upgrades from the maintainers' update source show as **Update to {version}** on the card ([Release checklist](release.md#how-a-store-gets-the-new-version)).
+An extension shipped in the POS image cannot be upgraded by upload. Upgrades from the maintainers' update source show as **Update to {version}** on the card, or install by themselves while the page's **Auto-update** switch is on ([Release checklist](release.md#how-a-store-gets-the-new-version)).
 
 ## Uninstall
 
-From the card: the manager types the id. The page refuses when any of the extension's DocTypes still holds records ("turn it off instead"). Otherwise a background job takes a database backup, runs Frappe's `remove_app` (your `before_uninstall`, then the module's DocTypes and tables are dropped), syncs the row and drops the upgrade rollback point. The code stays on the volume until an operator removes it.
+From the card: the manager types the id. The page refuses when any of the extension's DocTypes still holds records ("Turn <title> off instead."). Otherwise a background job takes a database backup, runs Frappe's `remove_app` (your `before_uninstall`, then the module's DocTypes and tables are dropped), syncs the row and drops the upgrade rollback point. The code stays on the volume until an operator removes it.
 
 Frappe's `remove_app` drops your module's DocTypes and deletes every record linked to your module through a `module` field (Custom Fields, Property Setters, Reports, Pages, Workspaces and the like created with `module` set). `before_uninstall` removes the rest: anything you added to core records without your module on it, such as roles, shortcuts on core workspaces, navbar items, or custom fields created without `module`. A minimal one:
 

@@ -27,21 +27,21 @@ The **New Customer** dialog is the same at the register and on the customer list
 
 Type the name exactly as it reads on the customer's ID. That name goes on the 4473 and into the bound book.
 
-If your store keeps ID numbers (see [Storing ID numbers](#storing-id-numbers)), the dialog also asks for **Date of Birth**, **Driver License #** and **License Expiry**, and a scan fills them. The license becomes a row under **ID Documents** on the Profile tab.
+If your store keeps ID numbers (see [Storing ID numbers](#storing-id-numbers)), the dialog also asks for **Date of Birth**, **Driver License #** and **License Expiry**, and a scan fills them. The license becomes a row under **ID Documents** on the **Identification** tab.
 
 ## Email and phone
 
-**Email** and **Phone** sit on the customer's first tab, **Details**, under the name. A value you type there becomes the customer's main email or phone, and the old one stays on file as a second. Receipts, membership renewals and agreement links go to that email.
+**Email** and **Phone** sit on the customer's **Details** tab, under the name. A value you type there becomes the customer's main email or phone, and the old one stays on file as a second. Receipts, membership renewals and agreement links go to that email.
 
 ## At the register
 
 When you pick a customer at the top of the cart, a line of colored labels shows under the name. It lists what you need to know before you ring the sale:
 
 - The status, when it is not Active. A **Banned** customer is stopped with a red box until a manager types an **Override reason** and clicks **Override ban (30 min)**.
-- A green member badge with the plan, the month the membership runs to, and any benefit with a limit and how much of it is used in its period, for example `Gold · to 2027-04 · Range 1/2 this month`. See [Memberships](../memberships/at-the-register.md).
-- An ID about to expire or expired, the customer's agreements, and the family the customer belongs to.
+- A green member badge with the plan, the date the membership runs to, and any benefit with a limit and how much of it is used in its period, for example `Gold · to 04-30-2027 · Range 1/2 this month`. See [Memberships](../memberships/at-the-register.md).
+- An ID about to expire or expired, the customer's agreements, the family the customer belongs to, and the number of alerts.
 
-An agreement still to sign is a label you can click. It opens the agreement so you can send it to the tablet, show a QR code or email a link. **Agreements** under the name lists them all.
+An agreement still to sign is a label you can click. It opens the agreement so you can send it to the tablet, show a QR code or email a link. **Agreements** under the name lists them all. **Scan ID** beside it updates the customer's ID and address from a new license, in a store that keeps ID numbers.
 
 ### Skip agreements for one sale
 
@@ -58,24 +58,26 @@ The skip works once, for the next sale to that customer. The sale gets a note sa
 
 <figure markdown>
 ![A customer's Profile tab](../screenshots/customer-profile.webp){ .screenshot }
-<figcaption>Status, alerts, identification and family on one tab.</figcaption>
+<figcaption>Status, alerts, family, agreements and memberships on one tab.</figcaption>
 </figure>
 
-Open a customer and click **Profile**, the tab after the first one.
+Open a customer and click **Profile**.
 
 | Section | What it holds |
 |---|---|
-| **Status** | **Customer Status** and, for any status but Active, a **Status Reason** |
+| **Status** | **Customer Status** and, for a Banned customer, the **Status Reason** |
 | **Alerts** | Notes for whoever serves this customer next: a **Message** and an **Active** box |
-| **Identification** | **Date of Birth** and **ID Documents** (type, number, issuer, dates, **Copy of ID**) |
 | **Family** | **Family Of** and **Relationship**, or the head of a family's members |
 | **Merged Emails and GunBroker IDs** | Shown only after a merge |
+| **Agreements** | The agreements, the memberships and the saved cards |
 
-Each alert records who added it and when. **Copy of ID** is kept as a private file: use the attach button on the row to upload it.
+Each alert records who added it and when. The **Identification** tab holds the **Date of Birth** and the **ID Documents**. **Copy of ID** on a document is kept as a private file.
 
 ### Customer status
 
 A new customer is **Active**. A manager sets **Customer Status** to **Banned** for someone the store will not serve; a reason is required. **Banned** shows in red on the customer list and at the top of the record, and stops a sale at the register and on Create Order until a manager overrides it for 30 minutes.
+
+A Banned member gets no member prices or free visits, during an override too. Their membership stays as it is, and the benefits come back when the ban is lifted.
 
 For someone who no longer shops here, tick **Disabled** on the **Settings** tab instead. A disabled customer cannot be put on any new sale; untick it if they come back.
 
@@ -92,11 +94,11 @@ A member's own record shows **Family of** with a link to the head. A member cann
 
 ## Memberships and saved cards
 
-Under **Agreements** on a customer, **Memberships** sells and manages the customer's memberships, and **Saved cards** lists the cards kept on file. See [Memberships](../memberships/index.md) and [Take payment](payments.md#save-a-card-to-charge-later).
+Under **Agreements** on the Profile tab, **Memberships** sells and manages the customer's memberships, and **Saved cards** lists the cards kept on file. See [Memberships](../memberships/index.md) and [Take payment](payments.md#save-a-card-to-charge-later).
 
 ## Storing ID numbers
 
-Whether the system keeps ID numbers and dates of birth is a store decision. A manager sets **Store Customer ID Numbers** in [FFL Settings](../admin/ffl-settings.md), on the **Compliance** tab under **Customer Records**.
+Whether the system keeps ID numbers and dates of birth is a store decision. A **System Manager** sets **Store Customer ID Numbers** in [FFL Settings](../admin/ffl-settings.md), on the **Compliance** tab under **4473 and Customer IDs**.
 
 - **On**: ID numbers and dates of birth are kept on the customer record.
 - **Off**: the fields are hidden and every save blanks them. Only the attached ID copy and the ID type, issuer and dates are kept.
@@ -123,12 +125,18 @@ A manager merges the duplicate into the record to keep.
 
 What you will see on the kept record afterwards:
 
-- The duplicate's alerts and ID documents, without repeats, and its date of birth if the kept record had none.
+- The duplicate's alerts and ID documents, without repeats. Its date of birth, gender, email, phone, contact and address, where the kept record had none.
 - **Banned**, with the reason, if the duplicate was banned.
 - The duplicate's email addresses and GunBroker user ID under **Merged Emails and GunBroker IDs**. A later web or GunBroker order from one of them lands on this record. Nobody can edit those rows.
-- A comment saying who merged what.
+- A comment saying who merged what. If only the duplicate was tax exempt, the comment says so. Check the certificate, then turn on **Tax Exempt** on the kept record if it still applies.
 
-The merge is refused for the web store's own customer, the walk-in customer and a register's default customer. It is also refused for two FFL dealers with different license numbers, and when it would put one family inside another. If only the duplicate is an FFL dealer, merge the other way round so the license stays on file.
+The merge is refused for the web store's own customer, the walk-in customer and a register's default customer. It is also refused for:
+
+- two FFL dealers with different license numbers;
+- a merge that would put one family inside another;
+- two customers who are both on a membership of the same plan.
+
+If only the duplicate is an FFL dealer, merge the other way round so the license stays on file.
 
 ## Troubleshooting
 
@@ -138,4 +146,4 @@ The merge is refused for the web store's own customer, the walk-in customer and 
 | **… is already a family member of …** | Families are one level deep. Add the person to the head's family |
 | **… has family members of their own, so they cannot join another family.** | Move their members first |
 | **… is an FFL dealer and … is not.** | Merge the other record into the dealer |
-| **A customer cannot be merged into itself.** | Pick a different customer to keep |
+| **Already a member** when you merge | End one of the two memberships, or remove the person from its members, then merge |

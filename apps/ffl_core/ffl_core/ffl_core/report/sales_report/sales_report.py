@@ -5,7 +5,8 @@ In ERPNext, sales fan out across documents: counter POS sales are POS Invoices
 direct Sales Invoices. To count each sale exactly once — and still see
 today's not-yet-consolidated POS sales — the source is the union of:
 
-  - POS Invoice (docstatus=1)                         → channel "POS"
+  - POS Invoice (docstatus=1)                         → channel "POS", or "Web"
+                                                        for a web order picked up
   - Sales Invoice (docstatus=1, is_consolidated=0)    → channel "Order"
 
 The consolidated Sales Invoices (is_consolidated=1) are excluded: they are
@@ -157,7 +158,7 @@ def _execute_order_view(filters):
 	lines = _fetch_lines(headers)
 	item_meta = _fetch_item_meta(lines)
 	serial_cost, consignment, transfer_serials = _fetch_serial_facts(lines)
-	dropship_cost = _fetch_dropship_costs(headers, lines)
+	dropship_cost = _fetch_dropship_costs(headers, lines, item_meta)
 	# Tax rows only for the tickets that carry a trade-in credit: that is all trade_in_applied reads them for.
 	credit_headers = [h for h in headers if any(
 		l.get("item_code") == TRADE_IN_CREDIT_ITEM for l in lines.get(h["name"], []))]
@@ -188,9 +189,7 @@ def _validate(filters) -> None:
 	filters["product_type"] = product_type
 	if product_type and product_type not in PRODUCT_TYPES:
 		frappe.throw(_(
-			"Unknown product_type {0} — use one of: {1} (or leave it empty for all "
-			"products). It is refused rather than ignored, so an unfiltered total is "
-			"never mistaken for a filtered one."
+			"Unknown product type {0}. Use one of these, or leave it empty for all products: {1}."
 		).format(product_type, ", ".join(PRODUCT_TYPES)))
 
 
@@ -203,18 +202,18 @@ def _columns():
 	# keyed on voucher_type. FE owns the .js formatter + default-hidden seeding;
 	# this is the server-side column set (order = render order).
 	return [
-		{"label": _("Date"), "fieldname": "posting_date", "fieldtype": "Date", "width": 95},
-		{"label": _("Invoice"), "fieldname": "invoice", "fieldtype": "Dynamic Link", "options": "voucher_type", "width": 150},
-		{"label": _("Order Ref"), "fieldname": "order_ref", "fieldtype": "Data", "width": 110},
+		{"label": _("Date"), "fieldname": "posting_date", "fieldtype": "Date", "width": 110},
+		{"label": _("Invoice"), "fieldname": "invoice", "fieldtype": "Dynamic Link", "options": "voucher_type", "width": 205},
+		{"label": _("Order Ref"), "fieldname": "order_ref", "fieldtype": "Data", "width": 110, "align": "left"},
 		{"label": _("Channel"), "fieldname": "channel", "fieldtype": "Data", "width": 80},
 		{"label": _("Customer"), "fieldname": "customer", "fieldtype": "Link", "options": "Customer", "width": 170},
-		{"label": _("Serial"), "fieldname": "serials", "fieldtype": "Data", "width": 150},
+		{"label": _("Serial"), "fieldname": "serials", "fieldtype": "Data", "width": 150, "align": "left"},
 		{"label": _("Category"), "fieldname": "category", "fieldtype": "Data", "width": 110},
 		{"label": _("Qty"), "fieldname": "qty", "fieldtype": "Float", "width": 60, "precision": 0},
 		{"label": _("Net Sales"), "fieldname": "net_sales", "fieldtype": "Currency", "width": 110},
 		{"label": _("Cost"), "fieldname": "cost", "fieldtype": "Currency", "width": 110},
 		{"label": _("Profit"), "fieldname": "profit", "fieldtype": "Currency", "width": 110},
-		{"label": _("Margin %"), "fieldname": "margin", "fieldtype": "Percent", "width": 90},
+		{"label": _("Margin %"), "fieldname": "margin", "fieldtype": "Percent", "width": 90, "precision": 1},
 		# Default-hidden on screen (sales_report.js SR_DEFAULT_HIDDEN)
 		# and always in the CSV: the marketplace's cut and the profit left after
 		# it. Placed after Margin so the goods figures stay adjacent.
@@ -242,9 +241,11 @@ _DROPSHIP_FIELD = "dropship_distributor"
 # send the goods HERE. Deliberately a different field from the drop-ship one — the
 # goods do enter our stock — but until they arrive the line has neither a Serial
 # No nor a Bin figure to cost from, so it is priced from the same Distributor
-# Order line the drop-ship branch reads (2026-09-16: two prod orders read cost 0).
+# Order line the drop-ship branch reads (they used to read cost 0).
 _TO_STORE_FIELD = "ffl_to_store_distributor"
 _HOUSE_FIELDS = (_DROPSHIP_FIELD, _TO_STORE_FIELD)
+# Stamped on a line by _fetch_dropship_costs: its share of the order's cost for its SKU.
+_COST_SHARE = "house_cost_share"
 _OPTIONAL_HEADER_FIELDS = ("po_no", "is_ffl_transfer")
 
 # GunBroker's three invoice-header stamps, all ffl_integrations custom fields.
@@ -267,6 +268,13 @@ def _has_column(doctype, fieldname):
 	return frappe.db.has_column(doctype, fieldname)
 
 
+def _ticket_links() -> list[str]:
+	"""The links that make a POS Invoice a pickup's $0 ticket (counter_pickup.TICKET_LINKS)."""
+	from ffl_core.api.counter_pickup import TICKET_LINKS
+
+	return [f for f in TICKET_LINKS if _has_column(_POS, f)]
+
+
 def _fetch_headers(filters, extended=False):
 	base = {
 		"docstatus": 1,
@@ -274,21 +282,18 @@ def _fetch_headers(filters, extended=False):
 	}
 	fields = ["name", "posting_date", "customer", "company", "base_net_total", "grand_total",
 		"rounded_total", "is_return"]
-	pos_opt = [f for f in _OPTIONAL_HEADER_FIELDS if _has_column(_POS, f)]
+	# A web order picked up at the counter is sold on the register ticket alone.
+	pos_opt = [f for f in (*_OPTIONAL_HEADER_FIELDS, "woo_online_order") if _has_column(_POS, f)]
 	# A counter pickup's 4473 ticket is not a sale (see the module docstring).
-	pos_base = ({**base, "ffl_counter_order": ("is", "not set")}
-		if _has_column(_POS, "ffl_counter_order") else base)
-	pos = frappe.get_all(_POS, filters=pos_base, fields=fields + pos_opt)
+	pos = frappe.get_all(_POS, filters={**base, **{f: ("is", "not set") for f in _ticket_links()}}, fields=fields + pos_opt)
 	for p in pos:
 		p["voucher_type"], p["channel"] = _POS, "POS"
-		# Neither channel marker exists on POS Invoice; both read falsy, so every
-		# POS row lands on the POS channel.
-		p["woo_online_order"] = None
+		p.setdefault("woo_online_order", None)
 		p["gunbroker_order"] = None
 		if extended:
 			p["exempt_from_sales_tax"] = 0
-	# woo_online_order / exempt_from_sales_tax are custom fields on Sales Invoice
-	# only. woo_online_order is ALWAYS fetched — it drives the 3-way channel filter
+	# exempt_from_sales_tax is a custom field on Sales Invoice only.
+	# woo_online_order is ALWAYS fetched — it drives the 3-way channel filter
 	# (POS/Web/Manual) in every view, including Order; exempt is only fetched
 	# when a product view needs to display it.
 	si_opt = [f for f in _OPTIONAL_HEADER_FIELDS if _has_column(_SI, f)]
@@ -768,7 +773,7 @@ def _priced_sales(serials) -> list:
 	out = []
 	for doctype, counted, web in (
 			(_SI, "p.is_consolidated = 0", "p.woo_online_order" if _has_column(_SI, "woo_online_order") else "null"),
-			(_POS, "coalesce(p.ffl_counter_order, '') = ''" if _has_column(_POS, "ffl_counter_order") else "1 = 1", "null")):
+			(_POS, " and ".join(f"coalesce(p.{f}, '') = ''" for f in _ticket_links()) or "1 = 1", "null")):
 		# doctype / counted / web are module constants, never caller input.
 		# lazy: reads every priced serialized line ever and matches the serials here — a store's few
 		# thousand gun sales; an indexed serial→sale-line map if that grows.
@@ -835,6 +840,13 @@ def _sale_hand_overs(sales, ledger) -> dict:
 					"docstatus": 1}, fields=["parent", "against_sales_order"]):
 				for inv in orders[r.against_sales_order]:
 					deliveries.setdefault(inv, set()).add(r.parent)
+	# The $0 ticket that handed the gun of a paid order over: the counter order's, the GunBroker order's.
+	handed_over: dict[str, set] = {}
+	sale_of = {**{n: n for n in invoices}, **{order: inv for inv, order in marketplace.items()}}
+	for field in _ticket_links() if sale_of else ():
+		for r in frappe.get_all(_POS, filters={field: ["in", list(sale_of)], "docstatus": 1},
+				fields=["name", field, "consolidated_invoice"]):
+			handed_over.setdefault(sale_of[r[field]], set()).update({r.name, r.consolidated_invoice} - {None, ""})
 	links = [(field, values) for field, values in (
 		("sales_invoice", invoices | set(merged.values())),
 		("linked_pos_invoice", counter),
@@ -845,14 +857,17 @@ def _sale_hand_overs(sales, ledger) -> dict:
 		or_filters=[[field, "in", list(values)] for field, values in links],
 		fields=["name", "serial", "stock_entry"] + [field for field, _values in links]) if (
 		links and _has_column("FFL Disposition", "stock_entry")) else []
+	by_serial: dict[str, list] = {}
+	for d in dispositions:
+		by_serial.setdefault((d.serial or "").strip().upper(), []).append(d)
 	out = {}
 	for key in sales:
 		doctype, inv, sn, _customer, web = key
-		names = {inv} | deliveries.get(inv, set()) | ({merged[inv]} if inv in merged else set())
+		names = {inv} | deliveries.get(inv, set()) | handed_over.get(inv, set()) | ({merged[inv]} if inv in merged else set())
 		mine = issued.get(sn, {})
 		tied = {v for v in names if v in mine}
-		for d in dispositions:
-			if (d.serial or "").strip().upper() != sn or not (
+		for d in by_serial.get(sn, ()):
+			if not (
 					(doctype == _SI and d.get("sales_invoice") == inv)
 					or (doctype == _POS and (d.get("linked_pos_invoice") == inv
 						or (inv in merged and d.get("sales_invoice") == merged[inv])))
@@ -1175,15 +1190,20 @@ def _line_house(line) -> str | None:
 	return line.get(_DROPSHIP_FIELD) or line.get(_TO_STORE_FIELD) or None
 
 
-def _fetch_dropship_costs(headers, lines_by_invoice):
-	"""{(invoice, item_code, distributor): acknowledged distributor cost},
+def _fetch_dropship_costs(headers, lines_by_invoice, item_meta=None):
+	"""{(invoice, item_code, distributor): what the distributor charges for it},
 	for drop-ship AND ship-to-store lines.
 
 	Keyed by the house as well: one invoice can order the same SKU from two houses
 	(a drop-ship leg and a ship-to-store leg), and a two-part key would hand each
-	line the SUM of both orders.
+	line the SUM of both orders. Each line is stamped with its share of that total
+	(_COST_SHARE): one invoice may hold several lines of one SKU.
 
-	Two bulk queries and only when a distributor line actually appears, matching
+	A credit note is costed from the sale it returns: a returned ship-to-store line
+	reverses its share, a returned drop-ship line nothing, because that purchase
+	stays booked until the house credits it.
+
+	Bulk queries and only when a distributor line actually appears, matching
 	the other prefetches: never a per-row lookup inside the costing loop.
 	"""
 	invoices = {
@@ -1193,7 +1213,14 @@ def _fetch_dropship_costs(headers, lines_by_invoice):
 	if not invoices:
 		return {}
 	heads = [h for h in (headers or []) if h["name"] in invoices]
-	invoice_by_key = _dropship_source_keys(heads)  # the one builder
+	sale_of = {h["name"]: h["return_against"] for h in heads if cint(h.get("is_return")) and h.get("return_against")}
+	sales, sold = [h for h in heads if h["name"] not in sale_of], lines_by_invoice
+	earlier = set(sale_of.values()) - {h["name"] for h in sales}
+	if earlier:
+		originals = [{**r, "voucher_type": _SI} for r in frappe.get_all(_SI,
+			filters={"name": ["in", sorted(earlier)]}, fields=["name", "woo_online_order"])]
+		sales, sold = sales + originals, {**lines_by_invoice, **_fetch_lines(originals)}
+	invoice_by_key = _dropship_source_keys(sales)  # the one builder
 	if not invoice_by_key:
 		return {}
 
@@ -1213,22 +1240,56 @@ def _fetch_dropship_costs(headers, lines_by_invoice):
 	if not invoice_by_order:
 		return {}
 
-	out = {}
+	from ffl_integrations.distributor.accounting import billed
+
+	out, charged = {}, {}
 	for l in frappe.get_all(
 		"Distributor Order Line",
 		filters={"parent": ["in", list(invoice_by_order)]},
-		fields=["parent", "item_code", "sku", "unit_cost", "ack_qty"],
+		fields=["parent", "item_code", "sku", "unit_cost", "ack_qty", "invoiced_qty",
+			"invoiced_unit_cost", "line_status"],
 	):
 		invoice, house = invoice_by_order.get(l["parent"], (None, None))
 		item_code = l.get("item_code") or l.get("sku")
-		ack = int(l.get("ack_qty") or 0)
-		rate = flt(l.get("unit_cost"))
-		# ACKNOWLEDGED total (ack_qty × unit_cost) — the same figure the PI books, so
-		# the report ties to COGS even on a short-ship. ack 0 ⇒ no key ⇒ the
-		# line reports missing_cost (a real gap), never a phantom 0-cost margin.
-		if invoice and item_code and ack > 0 and rate > 0:
+		# The rule the cost Purchase Invoice bills by, so the report ties to COGS even on
+		# a short ship. Nothing billed or no price ⇒ no key ⇒ the line reports
+		# missing_cost (a real gap), never a phantom 0-cost margin.
+		units, rate = billed(l)
+		if invoice and item_code and units > 0 and rate > 0:
 			key = (invoice, item_code, house)
-			out[key] = out.get(key, 0.0) + ack * rate
+			out[key] = out.get(key, 0.0) + units * rate
+			charged[key] = charged.get(key, 0) + units
+
+	# Every unit the sale ordered from the house. A ship-to-store gun already in the shop is costed from
+	# its own serial (_line_cost), so it leaves both the bill and the units that share it.
+	units, landed = {}, {}
+	for sale in sales:
+		for l in sold.get(sale["name"], ()):
+			key, qty = (sale["name"], l.get("item_code"), _line_house(l)), abs(flt(l.get("qty")))
+			arrived = _is_landed_gun(l, item_meta or {}) and not l.get(_DROPSHIP_FIELD)
+			into = landed if arrived else units
+			into[key] = into.get(key, 0.0) + qty
+	price = {key: out[key] / charged[key] for key in out}
+	# Units the house never charged for, or credited: they cost nothing, and a credit note takes them back first.
+	# lazy: notes of one sale in other periods are not seen; count them too if a store ever splits one that way.
+	uncharged = {key: max(units.get(key, 0) + landed.get(key, 0) - charged[key], 0) for key in out}
+	for key in set(landed) & set(out):
+		out[key] *= max(charged[key] - landed[key], 0) / charged[key]
+	for h in sorted(heads, key=lambda h: (str(h.get("posting_date") or ""), h["name"])):
+		sale = sale_of.get(h["name"], h["name"])
+		for l in lines_by_invoice[h["name"]]:
+			key = (sale, l.get("item_code"), _line_house(l))
+			qty = abs(flt(l.get("qty")))
+			if sale == h["name"]:
+				if units.get(key):
+					l[_COST_SHARE] = qty / units[key]
+			elif l.get(_DROPSHIP_FIELD):
+				l[_COST_SHARE] = 0.0
+			elif key in price and not _is_landed_gun(l, item_meta or {}):
+				free = min(qty, uncharged[key])
+				uncharged[key] -= free
+				l[_COST_SHARE] = qty - free
+				out[(h["name"], *key[1:])] = price[key]
 	return out
 
 
@@ -1275,6 +1336,12 @@ _LINE_MARKS = ("cost_pending_delivery", "unledgered_cost", "double_sale")
 
 
 # ----------------------------------------------------------- row construction
+
+def _is_landed_gun(line, item_meta) -> bool:
+	"""A firearm line that names its gun: on a ship-to-store line, one that has arrived."""
+	return bool((item_meta.get(line.get("item_code")) or {}).get("is_firearm")
+		and split_serials(line.get("serial_no")))
+
 
 def _line_cost(line, item_meta, serial_cost, consignment=None, is_ffl_transfer=False,
 		transfer_serials=None, dropship_cost=None, as_of=None):
@@ -1339,23 +1406,25 @@ def _line_cost(line, item_meta, serial_cost, consignment=None, is_ffl_transfer=F
 	#
 	# A ship-to-store line (P2) reads the same order line while its goods are on
 	# the way: the SKU has no Serial No yet and no Bin history to average, so both
-	# branches below would price it at 0 — the two prod orders of 2026-09-16. Once
+	# branches below would price it at 0. Once
 	# a gun has ARRIVED it carries a serial and the firearm branch prices it from
 	# the Purchase Receipt, which booked the same order-line cost; an
 	# accessory keeps the order-line figure for good, since its Bin average mixes
 	# in every other lot of that SKU.
 	house = _line_house(line)
-	is_landed_gun = bool(meta.get("is_firearm") and serials)
-	if house and (line.get(_DROPSHIP_FIELD) or not is_landed_gun):
+	if house and (line.get(_DROPSHIP_FIELD) or not _is_landed_gun(line, item_meta)):
 		# M5: the value is the distributor order's ACKNOWLEDGED total (ack_qty ×
 		# unit_cost), NOT a unit rate scaled by the SI's sold quantity — RSR can
 		# short-ship (ack < ordered), and the PI books the ack. Multiplying the sold
 		# qty would over-count cost the moment ack ≠ sold and break the tie-out.
-		# Only the sign follows qty, so a return reverses cleanly.
+		# The line takes its share of the total (_COST_SHARE); the sign follows qty,
+		# so a return reverses cleanly.
 		total = (dropship_cost or {}).get((line.get("parent"), line.get("item_code"), house))
 		if total is None:
-			return 0.0, True, False  # no ack yet — a REAL data gap, not a fake one
-		return (1 if qty >= 0 else -1) * flt(total), False, False
+			# No ack yet: a REAL data gap. A returned drop-ship line has none: its
+			# purchase stays booked until the house credits it.
+			return 0.0, not (qty < 0 and line.get(_DROPSHIP_FIELD)), False
+		return (1 if qty >= 0 else -1) * flt(total) * line.get(_COST_SHARE, 1.0), False, False
 	if meta.get("is_firearm") and serials:
 		# missing: what the ledger concluded (as_of); serial_missing: a gap on
 		# the Serial No path only, the one the legacy net-0 inference below may clear.
@@ -1648,29 +1717,15 @@ def _build_rows(headers, lines_by_invoice, item_meta, serial_cost, product_type,
 # ------------------------------------------- period summary + message
 
 def _report_message(view, data, filters):
-	"""Above-datatable hint (Frappe `message`, HTML): the view-purpose helper
- when there are rows, or a friendly empty-state when the
-	period has no sales — never a bare "Nothing to show". Wrapped in a muted span
-	so it reads as a low-key hint. The flag legend is the FE's job (.js);
-	this carries only the one-line purpose / empty text."""
-	if not data:
-		body = _(
-			"No sales in {0}–{1} for these filters. Try a wider date range or "
-			"clear Channel / Product Type."
-		).format(filters.get("from_date") or "", filters.get("to_date") or "")
-	else:
-		helps = {
-			"Order": _("One row per sale across all channels. Flags understated cost."),
-			"Order Detail": _("Open ▸ Lines for the product, shipping and tax lines."),
-			"Product": _("Flat one-row-per-line table for the tax CSV. Exports all columns."),
-		}
-		body = helps.get(view, helps["Order"])
-	return '<span class="text-muted">{0}</span>'.format(body)
+	"""The line above the table: only for a period with no sales, never a bare "Nothing to show"."""
+	if data:
+		return ""
+	return _("No sales from {0} to {1} with these filters.").format(filters.get("from_date") or "", filters.get("to_date") or "")
 
 
 # The card builders live in ffl_core.report_cards, shared with the month-end
 # reports. What matters is not the dict shape — that is Frappe's — but
-# the conventions: "✓ Clean" in green for a zero flag, red for anything else.
+# the conventions: "Clean" in green for a zero flag, red for anything else.
 # Two copies of that are two conventions the first time one is edited.
 _card = report_cards.card
 _flag_card = report_cards.flag_card
@@ -1681,7 +1736,7 @@ def _report_summary(view, data, filters=None):
 	+ a flag scan — introduces NO new accounting basis. Order view = 5 cards; Order
 	Detail / Product = 7 (Sales Tax + Shipping inserted after Margin), plus the
 	Texas marketplace card when the period has been narrowed to one marketplace.
-	An empty period → zero-value cards + "✓ Clean", so no-sales reads as
+	An empty period → zero-value cards + "Clean", so no-sales reads as
 	"$0", not a broken report.
 
 	`filters` is optional so every existing 2-argument caller keeps working."""
@@ -1710,10 +1765,10 @@ def _report_summary(view, data, filters=None):
 		n_uncl = sum(1 for r in body if r.get("row_kind") == "unclassified")
 		n_review = sum(1 for r in products if r.get("double_sale")) + sum(1 for r in products if r.get("unledgered_cost"))
 		cards = [
-			_card(net, _("Net Sales"), "Currency", "Blue"),
+			_card(net, _("Net Sales"), "Currency", "Grey"),
 			_card(cost, _("Cost"), "Currency", "Grey"),
-			_card(profit, _("Goods Profit"), "Currency", "Green" if profit >= 0 else "Red"),
-			_card(margin, _("Margin %"), "Percent", "Green" if margin >= 0 else "Red"),
+			_card(profit, _("Goods Profit"), "Currency", "Grey" if profit >= 0 else "Red"),
+			_card(flt(margin, 1), _("Margin %"), "Percent", "Grey" if margin >= 0 else "Red"),
 			_card(flt(total.get("sales_tax")), _("Sales Tax"), "Currency", "Grey"),
 			_card(flt(total.get("shipping")), _("Shipping"), "Currency", "Grey"),
 		]
@@ -1729,7 +1784,7 @@ def _report_summary(view, data, filters=None):
 			cards.append(_card(flt(total.get("marketplace_tx")),
 				_("Marketplace sales ({0})").format(total.get("marketplace_state")
 					or _site_home_state()),
-				"Currency", "Blue"))
+				"Currency", "Grey"))
 		cards.append(_flag_card(n_missing + n_mismatch + n_uncl + n_review, _("Data Flags")))
 		return cards
 
@@ -1739,10 +1794,10 @@ def _report_summary(view, data, filters=None):
 	# Cost Flags = rows with missing_cost + rows costed from the Serial No's current marks (unledgered_cost).
 	n_flags = sum(1 for r in body if r.get("missing_cost")) + sum(1 for r in body if r.get("unledgered_cost"))
 	return [
-		_card(flt(total.get("net_sales")), _("Net Sales"), "Currency", "Blue"),
+		_card(flt(total.get("net_sales")), _("Net Sales"), "Currency", "Grey"),
 		_card(flt(total.get("cost")), _("Cost"), "Currency", "Grey"),
-		_card(profit, _("Goods Profit"), "Currency", "Green" if profit >= 0 else "Red"),
-		_card(margin, _("Margin %"), "Percent", "Green" if margin >= 0 else "Red"),
+		_card(profit, _("Goods Profit"), "Currency", "Grey" if profit >= 0 else "Red"),
+		_card(flt(margin, 1), _("Margin %"), "Percent", "Grey" if margin >= 0 else "Red"),
 		_flag_card(n_flags, _("Cost Flags")),
 	]
 
@@ -1811,13 +1866,14 @@ def _is_freight_tax_row(tax_row) -> bool:
 
 
 def _channel(voucher_type, woo_online_order, gunbroker_order=None):
-	"""POS (counter) / Web / GunBroker / Manual (a direct SI, no marker).
+	"""POS (counter) / Web (a web order, picked up at the counter included) / GunBroker /
+	Manual (a direct SI, no marker).
 
 	`gunbroker_order` defaults to None so a caller on a site whose Sales Invoice
 	has no such column — this report runs with ffl_integrations absent — reads
 	exactly as it did before."""
 	if voucher_type == _POS:
-		return "POS"
+		return "Web" if woo_online_order else "POS"
 	if gunbroker_order:
 		return "GunBroker"
 	return "Web" if woo_online_order else "Manual"
@@ -1946,7 +2002,7 @@ def _execute_product_view(filters, detail):
 	rows = _build_product_rows(headers, lines, item_meta, serial_cost, consignment,
 		iwt, taxes, acct_class, filters.get("product_type") or "", detail,
 		transfer_serials=transfer_serials,
-		dropship_cost=_fetch_dropship_costs(headers, lines),
+		dropship_cost=_fetch_dropship_costs(headers, lines, item_meta),
 		marketplace_exempt=_fetch_marketplace_exempt(headers),
 		as_of=_fetch_cost_as_of_sale(headers, lines, item_meta))
 	columns = _product_columns(detail)
@@ -2297,8 +2353,8 @@ def _build_product_rows(headers, lines_by_invoice, item_meta, serial_cost, consi
 
 def _product_columns(detail):
 	head = [
-		{"label": _("Date"), "fieldname": "posting_date", "fieldtype": "Date", "width": 90},
-		{"label": _("Invoice"), "fieldname": "invoice", "fieldtype": "Dynamic Link", "options": "voucher_type", "width": 160},
+		{"label": _("Date"), "fieldname": "posting_date", "fieldtype": "Date", "width": 110},
+		{"label": _("Invoice"), "fieldname": "invoice", "fieldtype": "Dynamic Link", "options": "voucher_type", "width": 205},
 		{"label": _("Channel"), "fieldname": "channel", "fieldtype": "Data", "width": 95},
 		{"label": _("Customer"), "fieldname": "customer", "fieldtype": "Link", "options": "Customer", "width": 150},
 	]
@@ -2306,7 +2362,7 @@ def _product_columns(detail):
 		return head + [
 			{"label": _("Category"), "fieldname": "category", "fieldtype": "Data", "width": 130},
 			{"label": _("Item"), "fieldname": "item_code", "fieldtype": "Link", "options": "Item", "width": 160},
-			{"label": _("Serial No"), "fieldname": "serial_no", "fieldtype": "Data", "width": 120},
+			{"label": _("Serial No"), "fieldname": "serial_no", "fieldtype": "Data", "width": 120, "align": "left"},
 			{"label": _("Qty"), "fieldname": "qty", "fieldtype": "Float", "width": 60, "precision": 0},
 			{"label": _("Unit Price"), "fieldname": "unit_price", "fieldtype": "Currency", "width": 100},
 			{"label": _("Net Sales"), "fieldname": "net_sales", "fieldtype": "Currency", "width": 110},
@@ -2315,15 +2371,15 @@ def _product_columns(detail):
 			{"label": _("Net Amount"), "fieldname": "net_amount", "fieldtype": "Currency", "width": 110},
 			{"label": _("Line Tax"), "fieldname": "line_tax", "fieldtype": "Currency", "width": 95},
 			{"label": _("Shipping"), "fieldname": "shipping", "fieldtype": "Currency", "width": 95},
-			{"label": _("Unclassified"), "fieldname": "unclassified", "fieldtype": "Currency", "width": 105},
+			{"label": _("Unclassified"), "fieldname": "unclassified", "fieldtype": "Currency", "width": 115},
 			{"label": _("Sales Tax"), "fieldname": "sales_tax", "fieldtype": "Currency", "width": 95},
 			{"label": _("Excise Tax"), "fieldname": "excise_tax", "fieldtype": "Currency", "width": 95},
 			{"label": _("Cost"), "fieldname": "cost", "fieldtype": "Currency", "width": 100},
 			{"label": _("Profit"), "fieldname": "profit", "fieldtype": "Currency", "width": 100},
 			{"label": _("Channel Fees"), "fieldname": "channel_fees", "fieldtype": "Currency", "width": 105},
 			{"label": _("Profit after Fees"), "fieldname": "profit_after_fees", "fieldtype": "Currency", "width": 125},
-			{"label": _("Ship-to State"), "fieldname": "ship_to_state", "fieldtype": "Data", "width": 90},
-			{"label": _("Tax Mismatch"), "fieldname": "tax_mismatch", "fieldtype": "Check", "width": 95},
+			{"label": _("Ship-to State"), "fieldname": "ship_to_state", "fieldtype": "Data", "width": 115},
+			{"label": _("Tax Mismatch"), "fieldname": "tax_mismatch", "fieldtype": "Check", "width": 120},
 			{"label": _("Trade-in Applied"), "fieldname": "trade_in_applied", "fieldtype": "Currency", "width": 120},
 			{"label": _("Trade-in Paid Out"), "fieldname": "trade_in_payout", "fieldtype": "Currency", "width": 125},
 			{"label": _("Total"), "fieldname": "total", "fieldtype": "Currency", "width": 110},
@@ -2332,7 +2388,7 @@ def _product_columns(detail):
 		{"label": _("Kind"), "fieldname": "row_kind", "fieldtype": "Data", "width": 90},
 		{"label": _("Item"), "fieldname": "item_code", "fieldtype": "Link", "options": "Item", "width": 160},
 		{"label": _("Category"), "fieldname": "category", "fieldtype": "Data", "width": 130},
-		{"label": _("Serial No"), "fieldname": "serial_no", "fieldtype": "Data", "width": 120},
+		{"label": _("Serial No"), "fieldname": "serial_no", "fieldtype": "Data", "width": 120, "align": "left"},
 		{"label": _("Qty"), "fieldname": "qty", "fieldtype": "Float", "width": 60, "precision": 0},
 		{"label": _("Unit Price"), "fieldname": "unit_price", "fieldtype": "Currency", "width": 100},
 		{"label": _("List Price"), "fieldname": "list_price", "fieldtype": "Currency", "width": 100},
@@ -2343,18 +2399,18 @@ def _product_columns(detail):
 		{"label": _("Line Tax"), "fieldname": "line_tax", "fieldtype": "Currency", "width": 95},
 		{"label": _("Excise Tax"), "fieldname": "excise_tax", "fieldtype": "Currency", "width": 95},
 		{"label": _("Shipping"), "fieldname": "shipping", "fieldtype": "Currency", "width": 95},
-		{"label": _("Unclassified"), "fieldname": "unclassified", "fieldtype": "Currency", "width": 105},
+		{"label": _("Unclassified"), "fieldname": "unclassified", "fieldtype": "Currency", "width": 115},
 		{"label": _("Cost"), "fieldname": "cost", "fieldtype": "Currency", "width": 100},
 		{"label": _("Profit"), "fieldname": "profit", "fieldtype": "Currency", "width": 100},
-		{"label": _("Missing Cost"), "fieldname": "missing_cost", "fieldtype": "Check", "width": 90},
-		{"label": _("Tax Mismatch"), "fieldname": "tax_mismatch", "fieldtype": "Check", "width": 95},
-		{"label": _("Trade-in?"), "fieldname": "is_trade_in", "fieldtype": "Check", "width": 75},
-		{"label": _("Consignment?"), "fieldname": "is_consignment", "fieldtype": "Check", "width": 95},
+		{"label": _("Missing Cost"), "fieldname": "missing_cost", "fieldtype": "Check", "width": 115},
+		{"label": _("Tax Mismatch"), "fieldname": "tax_mismatch", "fieldtype": "Check", "width": 120},
+		{"label": _("Trade-in?"), "fieldname": "is_trade_in", "fieldtype": "Check", "width": 95},
+		{"label": _("Consignment?"), "fieldname": "is_consignment", "fieldtype": "Check", "width": 125},
 		{"label": _("Exempt"), "fieldname": "exempt_from_sales_tax", "fieldtype": "Check", "width": 70},
 		# Worksheet pair. Ship-to State is the sum key; Marketplace Exempt
 		# is why a $0-tax row is $0 — the buyer's exemption rather than a state
 		# with no sales tax. Both stay VISIBLE: the CSV is the evidence Texas
 		# wants kept for four years, and a hidden column reads as a missing one.
-		{"label": _("Ship-to State"), "fieldname": "ship_to_state", "fieldtype": "Data", "width": 90},
-		{"label": _("Marketplace Exempt"), "fieldname": "gb_tax_exempt", "fieldtype": "Check", "width": 90},
+		{"label": _("Ship-to State"), "fieldname": "ship_to_state", "fieldtype": "Data", "width": 115},
+		{"label": _("Marketplace Exempt"), "fieldname": "gb_tax_exempt", "fieldtype": "Check", "width": 165},
 	]

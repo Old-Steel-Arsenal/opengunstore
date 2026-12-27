@@ -61,8 +61,13 @@
 
 	function audienceText(doc) {
 		var out = Number(doc.all_subscribed) ? __('everyone subscribed') : __('tagged {0}', [tags(doc.include_tags).join(', ')]);
-		if (doc.not_opened) out += ' · ' + __('did not open {0}', [doc.not_opened]);
+		if (doc.not_opened) out += ', ' + __('did not open {0}', [doc.not_opened]);
 		return out;
+	}
+
+	// Why it is held, stopped or was not sent.
+	function errorLine(doc) {
+		return doc.last_error ? '<div class="text-danger mkt-error">' + esc(doc.last_error) + '</div>' : '';
 	}
 
 	function skipLine(doc, skipped) {
@@ -75,7 +80,7 @@
 			var text = reason === 'excluded_tag' ? __('tagged {0}', [tags(doc.exclude_tags).join(', ')]) : __(SKIP_TEXT[reason] || reason);
 			parts.push(num(n) + ' ' + text);
 		});
-		return total ? __('{0} skipped', [num(total)]) + ' · ' + parts.join(', ') : '';
+		return total ? __('{0} skipped', [num(total)]) + ': ' + parts.join(', ') : '';
 	}
 
 	// ── the confirmation bar ───────────────────────────────────────────────────────────────────────────
@@ -98,14 +103,14 @@
 			html = '<div class="mkt-bar mkt-bar-warn" role="alert"><div>' + esc(p.cannot_send) + '</div>'
 				+ '<div class="mkt-bar-actions"><button class="btn btn-default btn-sm mkt-keep">' + esc(__('Keep editing')) + '</button></div></div>';
 		} else {
-			lines.push('<span><span class="mkt-count">' + esc(num(p.recipients)) + '</span> ' + esc(__('recipients')) + ' · '
-				+ esc(audienceText(doc)) + '</span>');
+			lines.push('<span><span class="mkt-count">' + esc(num(p.recipients)) + '</span> '
+				+ esc(p.recipients === 1 ? __('recipient') : __('recipients')) + ', ' + esc(audienceText(doc)) + '</span>');
 			lines.push('<strong>' + esc(at ? __('Sends {0}', [sendTime(at) + ' ' + zone()]) : __('Sends now')) + '</strong>');
 			var skip = skipLine(doc, p.skipped);
 			if (skip) lines.push('<span class="text-muted">' + esc(skip) + '</span>');
 			lines.push('<span class="text-muted">' + esc(__('Counted {0}', [moment(p.counted).format('h:mm A')])) + '</span>');
 			var flight = (p.in_flight || []).map(function (c) {
-				return '<div class="mkt-flight">' + esc(__('{0} is still sending to some of these people', [c.campaign])) + '</div>';
+				return '<div class="mkt-flight">' + esc(__('{0} is still sending to some of these people.', [c.campaign])) + '</div>';
 			}).join('');
 			var sendButton = canSend
 				? '<button class="btn btn-primary btn-sm mkt-send">' + esc(at
@@ -346,7 +351,7 @@
 		$w.html('<fieldset class="mkt-box mkt-when"><legend>' + esc(__('When')) + '</legend>'
 			+ '<label class="mkt-radio"><input type="radio" name="' + name + '" value="now"' + (at ? '' : ' checked') + '> ' + esc(__('Now')) + '</label>'
 			+ '<label class="mkt-radio"><input type="radio" name="' + name + '" value="at"' + (at ? ' checked' : '') + '> ' + esc(__('At')) + '</label>'
-			+ (at ? '<span class="text-muted mkt-zone">' + esc(zone()) + '</span>' : '') + '</fieldset>');
+			+ (at ? '<span class="text-muted mkt-zone">' + esc(zone()) + '</span>' : '') + errorLine(frm.doc) + '</fieldset>');
 		$w.find('input[type=radio]').on('change', function () {
 			var later = $w.find('input[type=radio]:checked').val() === 'at';
 			clearBar(frm);
@@ -401,7 +406,7 @@
 				if (out.queued) frappe.show_alert({ message: __('Test sent to {0}', [esc(out.email)]), indicator: 'green' });
 				else frappe.msgprint(['Unsubscribed', 'Bounced', 'Complained'].indexOf(out.status) !== -1
 					? __('No test was sent: {0} is {1}.', [esc(out.email), esc(__(out.status))])
-					: __('No test was sent: the mail queue holds an unsubscribe for {0} (Email Unsubscribe).', [esc(out.email)]));
+					: __('No test was sent: {0} is on the Email Unsubscribe list.', [esc(out.email)]));
 			});
 		};
 		if (frm.is_dirty() || frm.is_new()) frm.save().then(go);
@@ -427,8 +432,7 @@
 			if (doc.finished_at) span += ' – ' + moment(doc.finished_at).format(
 				moment(doc.finished_at).isSame(doc.started_at, 'day') ? 'h:mm A' : 'MMM D, h:mm A');
 		}
-		return '<div class="mkt-foot"><span>' + esc(__('Template')) + ' <a href="/app/marketing-template/' + encodeURIComponent(doc.template)
-			+ '">' + esc(doc.template) + '</a></span><span>' + esc(__('Audience')) + ' ' + esc(audienceText(doc)) + '</span>'
+		return '<div class="mkt-foot"><span>' + esc(__('Audience: {0}', [audienceText(doc)])) + '</span>'
 			+ (span ? '<span>' + esc(span) + '</span>' : '') + '</div>';
 	}
 
@@ -441,7 +445,7 @@
 		var right = doc.status === 'Sending'
 			? __('Started {0}', [doc.started_at ? moment(doc.started_at).format('h:mm A') : ''])
 			: doc.status === 'Paused' ? __('{0} not sent', [num(left)]) : __('{0} cancelled', [num(left)]);
-		var error = doc.status === 'Paused' && doc.last_error ? '<div class="text-danger mkt-error">' + esc(doc.last_error) + '</div>' : '';
+		var error = doc.status === 'Cancelled' ? '' : errorLine(doc);
 		frm.get_field('results_html').$wrapper.html('<div class="mkt-run">'
 			+ '<div class="mkt-run-head"><div><span class="mkt-big">' + esc(num(s.sent)) + '</span> ' + esc(__('of {0} sent', [num(total)]))
 			+ '</div><div class="text-muted">' + esc(right) + '</div></div>'
@@ -453,7 +457,7 @@
 
 	function drawSent(frm, s, resend) {
 		var reasons = Object.keys(s.skip_reasons || {}).map(function (r) {
-			return '<tr><td>' + esc(__(SKIP_TEXT[r] || frappe.unscrub(r))) + '</td><td>' + esc(num(s.skip_reasons[r])) + '</td></tr>';
+			return '<tr><td>' + esc(__(SKIP_TEXT[r] || frappe.unscrub(r))) + '</td><td class="text-right">' + esc(num(s.skip_reasons[r])) + '</td></tr>';
 		}).join('');
 		frm.get_field('results_html').$wrapper.html('<div class="mkt-run">'
 			+ '<div class="mkt-tiles mkt-tiles-4">'
@@ -463,7 +467,7 @@
 			+ tile(s.unsubscribed, __('Unsubscribed')) + tile(s.bounced, __('Bounced')) + tile(s.complained, __('Complained'))
 			+ tile(s.failed, __('Failed'), '', s.failed > 0) + '</div>'
 			+ (reasons ? '<div class="mkt-skipped"><div class="mkt-h">' + esc(__('Skipped')) + '</div><table class="table table-sm"><thead><tr><th>'
-				+ esc(__('Reason')) + '</th><th>' + esc(__('People')) + '</th></tr></thead><tbody>' + reasons + '</tbody></table></div>' : '')
+				+ esc(__('Reason')) + '</th><th class="text-right">' + esc(__('People')) + '</th></tr></thead><tbody>' + reasons + '</tbody></table></div>' : '')
 			+ (resend ? '<div class="mkt-resend">' + esc(__('Resend')) + ' <a href="/app/marketing-campaign/' + encodeURIComponent(resend)
 				+ '">' + esc(resend) + '</a></div>' : '')
 			+ footer(frm) + '</div>');
@@ -489,7 +493,11 @@
 			frappe.call({ method: API + 'campaign_get', type: 'GET', args: { campaign: frm.doc.name } }).then(function (r) {
 				var got = r.message || {};
 				if (got.status !== frm.doc.status) frm.reload_doc();
-				else { drawProgress(frm, got.stats); poll(frm); }
+				else {
+					frm.doc.last_error = got.last_error;
+					drawProgress(frm, got.stats);
+					poll(frm);
+				}
 			});
 		}, POLL);
 	}
@@ -500,7 +508,7 @@
 		if (doc.status === 'Draft' || frm.is_new()) return;
 		if (doc.status === 'Scheduled') {
 			$r.html('<div class="mkt-run"><div class="mkt-big-line">' + esc(__('Sends {0}', [sendTime(doc.scheduled_at) + ' ' + zone()]))
-				+ '</div>' + footer(frm) + '</div>');
+				+ '</div>' + errorLine(doc) + footer(frm) + '</div>');
 			return;
 		}
 		frappe.call({ method: API + 'campaign_get', type: 'GET', args: { campaign: doc.name } }).then(function (r) {
@@ -547,7 +555,7 @@
 		} else if (doc.status === 'Scheduled' && manager) {
 			frm.add_custom_button(__('Back to draft'), function () { call(frm, 'campaign_back_to_draft', __('Back to draft')); });
 			frm.add_custom_button(__('Cancel campaign'), function () {
-				frappe.confirm(__('Cancel {0}? It will not be sent, and it cannot be brought back.', [esc(doc.name)]),
+				frappe.confirm(__('Cancel {0}? It will not be sent, and it cannot be brought back.', [esc(doc.title || doc.name)]),
 					function () { call(frm, 'campaign_cancel', __('Cancelled')); }, null, __('Cancel campaign'), __('Keep it'));
 			});
 		} else if (doc.status === 'Sending' && staff) {
@@ -593,22 +601,21 @@
 			+ '.mkt-meta{background:var(--card-bg);border-radius:var(--border-radius-md);padding:10px 14px;margin-bottom:10px}'
 			+ '.mkt-subject{font-weight:600;color:var(--text-color)}'
 			+ '.mkt-frame-wrap{background:var(--subtle-fg);border-radius:var(--border-radius-md);padding:12px;margin-bottom:16px}'
-			+ '.mkt-frame{display:block;width:100%;border:0;background:#fff;min-height:400px}.mkt-frame-empty{min-height:560px}'
+			+ '.mkt-frame{display:block;width:100%;border:0;background:#fff;min-height:400px}.mkt-frame-empty{min-height:560px}'   // ui-text: ok, an email is white paper in dark mode too
 			+ '.mkt-content{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}.mkt-from{margin-bottom:16px}'
 			+ '.mkt-run{max-width:960px;margin-bottom:16px;container-type:inline-size}'
 			+ '.mkt-run-head{display:flex;justify-content:space-between;align-items:baseline}'
 			+ '.mkt-big{font-size:var(--text-3xl);font-weight:600}.mkt-big-line{font-size:var(--text-lg);font-weight:600;margin-bottom:8px}'
 			+ '.mkt-progress{height:8px;border-radius:4px;background:var(--control-bg);overflow:hidden;margin:6px 0 16px}'
 			+ '.mkt-progress span{display:block;height:100%;background:var(--text-color)}.mkt-progress.mkt-held span{background:var(--text-muted)}'
-			+ '.mkt-error{margin:-8px 0 12px}'
-			+ '.mkt-tiles{display:grid;gap:12px;margin-bottom:16px}.mkt-tiles-4{grid-template-columns:repeat(4,minmax(0,1fr))}'
+			+ '.mkt-error{margin:-8px 0 12px}.mkt-box .mkt-error{margin:0}'
+			+ '.mkt-tiles{display:grid;margin-bottom:16px;border:1px solid var(--border-color);border-radius:var(--border-radius-md)}.mkt-tiles-4{grid-template-columns:repeat(4,minmax(0,1fr))}'
 			+ '@container (max-width:560px){.mkt-tiles-4{grid-template-columns:repeat(2,minmax(0,1fr))}}'
-			+ '.mkt-tile{border:1px solid var(--border-color);border-radius:var(--border-radius-md);padding:12px 14px}'
+			+ '.mkt-tile{padding:12px 14px}'
 			+ '.mkt-tile-n{font-size:var(--text-2xl);font-weight:600}.mkt-tile-x{font-size:var(--text-sm);color:var(--text-muted);font-weight:normal}'
 			+ '.mkt-tile-l{color:var(--text-muted)}'
 			+ '.mkt-h{font-weight:600;margin-bottom:6px}.mkt-skipped{max-width:480px}'
 			+ '.mkt-foot{display:flex;flex-wrap:wrap;gap:4px 24px;color:var(--text-muted);margin-top:8px}'
-			+ '.mkt-foot a{text-decoration:underline;color:var(--text-color)}'
 			+ '.mkt-resend{margin-bottom:8px}.mkt-resend a{text-decoration:underline}'
 			// In a narrow column (a small window with both sidebars open) the pairs stack instead of squeezing.
 			+ 'body[data-route^="Form/Marketing Campaign"] .frappe-control[data-fieldname="content_html"],'

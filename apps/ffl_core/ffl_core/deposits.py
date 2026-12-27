@@ -102,7 +102,7 @@ def line(kind: Kind, doc, amount: float, description: str) -> dict:
 	"""The locked line paying *amount* towards *doc* (negative: releasing it on the bill)."""
 	acct = account(kind, doc.company)
 	if not acct:
-		frappe.throw(_("{0} has no {1} account yet. Run bench migrate, or ask a manager.").format(
+		frappe.throw(_("{0} has no {1} account yet. Ask whoever runs the server to run bench migrate.").format(
 			doc.company, kind.account_title))
 	return {"item_code": kind.item, "qty": 1, "rate": amount, LOCKED_RATE_FIELD: amount, "price_list_rate": 0,
 		"income_account": acct, kind.link_field: doc.name, "description": description}
@@ -127,7 +127,7 @@ def new_invoice(kind: Kind, doc, items: list[dict]):
 def expected_rate(kind: Kind, doc, row) -> float | None:
 	"""``compliance/locked_lines``: the amount a *kind* line is locked to, or None to leave it to
 	the source's guard. A payment (+) is what was stamped on it when it was made; a release (−) is
-	what was locked when the bill was built, never more than is held. A return is the return's."""
+	what :func:`fit_release` last locked, never more than is held. A return is the return's."""
 	name = (row.get(kind.link_field) if hasattr(row, "get") else getattr(row, kind.link_field, None)) or ""
 	if not name or cint(getattr(doc, "is_return", 0) or 0):
 		return None
@@ -138,6 +138,28 @@ def expected_rate(kind: Kind, doc, row) -> float | None:
 		have = held(kind, name, exclude=getattr(doc, "name", None))
 		return -min(-locked, have) if have > TOL else None
 	return None
+
+
+def fit_release(kind: Kind, doc) -> None:
+	"""POS Invoice before_validate, after the hooks that change its tax: the *kind* release line takes off what is held
+	for its source, never more than the ticket comes to — so an exemption ticked at the register, a dearer or cheaper
+	tax rate than when the money was taken, or a line added, lowered or taken off never leaves the ticket below zero
+	nor charges a customer whose money is still held. What it does not take off stays held (refunded after). Sets the
+	line's locked amount with it, which the locked-line gate then holds it to."""
+	from ffl_core.compliance.locked_lines import pin_row
+
+	if doc.doctype != "POS Invoice" or cint(doc.get("is_return")) or cint(doc.get("is_consolidated")):
+		return
+	rows = [r for r in doc.get("items") or [] if r.item_code == kind.item
+		and flt(r.get(LOCKED_RATE_FIELD)) <= 0 and r.get(kind.link_field)]
+	if len(rows) != 1:
+		return   # the kind's guard says what is wrong
+	row = rows[0]
+	have = held(kind, row.get(kind.link_field), exclude=doc.name)
+	pin_row(row, 0)
+	doc.calculate_taxes_and_totals()
+	release = flt(min(have, max(0.0, flt(doc.grand_total))), 2)
+	pin_row(row, -release)
 
 
 def sources_on(kind: Kind, doc) -> list[str]:

@@ -73,6 +73,7 @@ import frappe
 from frappe import _
 from frappe.utils import cint, escape_html, flt, fmt_money, formatdate, getdate, nowdate
 
+from ffl_core.customer_profile import is_banned
 from ffl_core.setup.member_benefits import (BENEFICIARY_FIELD, BENEFIT_FIELD, GUEST_FIELD, MEMBER_RATE_FIELD,
 	MEMBERSHIP_FIELD, REASON_FIELD)
 
@@ -234,7 +235,7 @@ def validate_plan_benefits(plan) -> None:
 			if b.applies_to != keep:
 				b.set(field, None)
 		if b.applies_to == ON_ITEM and b.item in own:
-			frappe.throw(_("{0}: {1} is this plan's own fee; a membership fee never takes a member price.").format(
+			frappe.throw(_("{0}: {1} is this plan's own fee, and a membership fee never takes a member price.").format(
 				where, escape_html(b.item)))
 		if b.benefit_type == LIST_PRICE:
 			if b.applies_to != ON_PRICE_LIST:
@@ -255,14 +256,14 @@ def validate_plan_benefits(plan) -> None:
 		b.days = ", ".join(DAYS[d] for d in days) if days else None
 		items = _scope_items(b, 200)  # lazy: the save checks read the first 200 items of a group / list; pricing checks every line
 		if b.applies_to == ON_ITEM and _gives_zero(b, b.item) and taxed_here(b.item, company):
-			frappe.throw(_("{0}: {1} is taxed here, so it cannot be given for free (a member price of 0). "
-				"Free is for items the store does not tax, like range time.").format(where, escape_html(b.item)),
+			frappe.throw(_("{0}: {1} is taxed here, so its member price cannot be 0. Only items the store does not "
+				"tax, like range time, can be free.").format(where, escape_html(b.item)),
 				title=_("Free taxed item"))
 		taxed = [code for code in items if taxed_here(code, company)]
 		if taxed:
 			taxed_scope = True
 		if b.applies_to != ON_ITEM and _gives_zero(b) and taxed:
-			warnings.append(_("{0} is free for members, but these items are taxed and keep their price: {1}").format(
+			warnings.append(_("{0} is free for members, but these items are taxed, so they keep their price: {1}").format(
 				escape_html(target), escape_html(", ".join(taxed[:10]))))
 		cheap = _below_cost(b)
 		if cheap:
@@ -347,10 +348,10 @@ def summarize_benefits(plan_name: str) -> list[str]:
 
 def _live_memberships(customer: str, day) -> list:
 	"""The memberships that give *customer* benefits on *day*: Active, or Past Due within grace, that
-	they hold or share as a family or group member (``holder`` is who holds it)."""
+	they hold or share as a family or group member (``holder`` is who holds it). None for a Banned customer."""
 	from ffl_core.membership import ACTIVE, MEMBER_ROW, PAST_DUE, gives_benefits
 
-	if not customer:
+	if not customer or is_banned(customer):
 		return []
 	rows = frappe.db.sql(f"""select m.name, m.plan, m.status, m.grace_until, m.start_date, m.current_period_start,
 			m.current_period_end, coalesce(p.plan_name, m.plan) as plan_name, m.customer as holder,
@@ -935,9 +936,9 @@ def apply_member_prices(doc, method: str | None = None) -> None:
 		lines = [_("Row {0} ({1}): {2} → {3}{4}").format(row.idx, escape_html(row.item_code),
 			fmt_money(was, currency=doc.get("currency")), fmt_money(now, currency=doc.get("currency")),
 			f" ({escape_html(why)})" if why else "") for row, was, now, why in found["refused"]]
-		frappe.throw(_("The member price is different now: {0}. The sale was started on another day, or the "
-			"member used today's benefit on another sale. On the register, press Complete Order again to update the "
-			"total; on a form, save the sale. Then collect the new total and complete it.").format("; ".join(lines)), MemberPriceChanged, title=_("Member price changed"))
+		frappe.throw(_("The member price is different now: {0}. On the register, press Complete Order again to "
+			"update the total. On a form, save the sale. Then collect the new total.").format(
+			"; ".join(lines)), MemberPriceChanged, title=_("Member price changed"))
 	frappe.flags[_FLOORS] = (doc, _floors_key(doc), found["floors"])
 	if found["notices"]:
 		frappe.msgprint("<br>".join(found["notices"]), title=_("Member price"), indicator="orange", alert=True)

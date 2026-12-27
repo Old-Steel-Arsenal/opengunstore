@@ -99,21 +99,21 @@ if (typeof frappe !== 'undefined' && frappe.ui && frappe.ui.form) (function () {
 	const num = (v) => (K.fold(v) === '' ? '' : Number(v));
 
 	const CSS = `
-.ffl-io { --io-gap: 8px; container-type: inline-size; }
+.ffl-io { --io-gap: 8px; container-type: inline-size; padding-bottom: 16px; }
 .ffl-io-toggle { display:flex; align-items:center; gap:8px; margin: 2px 0 12px; font-weight:500; }
 .ffl-io-toggle input { margin:0; }
 .ffl-io-option { display:grid; grid-template-columns: 180px 1fr 24px; gap: var(--io-gap); align-items:start; margin-bottom: var(--io-gap); }
 .ffl-io-option .io-name-fixed { padding: 6px 0; font-weight:500; }
 .ffl-io-chips { display:flex; flex-wrap:wrap; gap:6px; align-items:center; min-height: 32px; padding: 3px 6px;
 	border-radius: var(--border-radius); background: var(--control-bg); }
-.ffl-io-chip { display:inline-flex; align-items:center; gap:4px; padding: 2px 8px; border-radius: 12px;
+.ffl-io-chip { display:inline-flex; align-items:center; gap:4px; padding: 2px 8px; border-radius: var(--border-radius);
 	background: var(--bg-color); border: 1px solid var(--border-color); cursor: grab; font-size: var(--text-sm); user-select:none; }
 .ffl-io-chip.io-dragging { opacity: .4; }
 .ffl-io-chip.io-over { border-color: var(--primary); }
-.ffl-io-chip .io-x { cursor:pointer; color: var(--text-muted); line-height:1; }
+.ffl-io-chip .io-x, .ffl-io-remove { border:0; padding:0; background:none; color: var(--text-muted); line-height:1; }
 .ffl-io-chips .awesomplete { flex: 1; min-width: 120px; }
 .ffl-io-chips input.io-value { border:0; background:transparent; box-shadow:none; height: 26px; padding: 0 2px; width:100%; }
-.ffl-io-remove { cursor:pointer; color: var(--text-muted); padding-top: 6px; text-align:center; }
+.ffl-io-remove { height: 32px; width: 24px; }
 .ffl-io-add { margin: 2px 0 14px; }
 .ffl-io-grid { width:100%; table-layout:fixed; border-collapse:separate; border-spacing:0; font-size: var(--text-sm); }
 .ffl-io-grid col.io-c-chk { width: 34px; } .ffl-io-grid col.io-c-n { width: 104px; } .ffl-io-grid col.io-c-slots { width: 150px; }
@@ -126,8 +126,8 @@ if (typeof frappe !== 'undefined' && frappe.ui && frappe.ui.form) (function () {
 .ffl-io-grid input.io-eta { width: 100%; margin-top: 4px; }
 .ffl-io-grid tr.io-off td:not(.io-chk) { opacity: .45; }
 .ffl-io-grid tr.io-new td.io-label { font-style: italic; }
-.ffl-io-grid .io-bad { border: 1px solid var(--red-500) !important; background: var(--red-50, #fff5f5); }
-.ffl-io-grid .io-saved { box-shadow: 0 0 0 2px var(--green-200, #bbf7d0); transition: box-shadow .6s; }
+.ffl-io-grid .io-bad { border: 1px solid var(--red-500) !important; background: var(--red-50); }
+.ffl-io-grid .io-saved { box-shadow: 0 0 0 2px var(--green-200); transition: box-shadow .6s; }
 .ffl-io-grid .io-count { color: var(--text-color); }
 .ffl-io-grid td a { overflow-wrap: anywhere; }
 .ffl-io-variant { display:flex; gap:12px; align-items:baseline; padding: 10px var(--padding-md, 15px) 6px; font-size: var(--text-md); }
@@ -374,12 +374,13 @@ if (typeof frappe !== 'undefined' && frappe.ui && frappe.ui.form) (function () {
 					? `<div class="io-name-fixed">${esc(opt.name)}</div>`
 					: `<input type="text" class="form-control io-name" value="${esc(opt.name)}" aria-label="${__('Option')}">`}</div>
 				<div class="ffl-io-chips"></div>
-				<div>${opt.fixed ? '' : `<span class="ffl-io-remove" title="${__('Remove')}">×</span>`}</div>
+				<div>${opt.fixed ? '' : `<button type="button" class="ffl-io-remove" title="${__('Remove')}" aria-label="${__('Remove')}">${frappe.utils.icon('x', 'sm')}</button>`}</div>
 			</div>`).appendTo($box);
 			const $chips = $row.find('.ffl-io-chips');
 			opt.values.forEach((v, vi) => {
 				const removable = !opt.fixed || v.isNew;
-				$(`<span class="ffl-io-chip" draggable="true" data-vi="${vi}">${esc(v.value)}${removable ? '<span class="io-x">×</span>' : ''}</span>`)
+				$(`<span class="ffl-io-chip" draggable="true" data-vi="${vi}">${esc(v.value)}${removable
+					? `<button type="button" class="io-x" title="${__('Remove')}" aria-label="${__('Remove')} ${esc(v.value)}">${frappe.utils.icon('x', 'xs')}</button>` : ''}</span>`)
 					.appendTo($chips);
 			});
 			const $value = $(`<input type="text" class="io-value" aria-label="${esc(opt.name || __('Values'))}">`).appendTo($chips);
@@ -413,7 +414,7 @@ if (typeof frappe !== 'undefined' && frappe.ui && frappe.ui.form) (function () {
 			}
 		});
 		if (frm.is_new() && st.options.length < K.MAX_OPTIONS) {
-			$(`<button type="button" class="btn btn-xs btn-default ffl-io-add">${__('+ Option')}</button>`)
+			$(`<button type="button" class="btn btn-xs btn-default ffl-io-add">${__('Add option')}</button>`)
 				.appendTo($box).on('click', () => {
 					st.options.push({ name: '', fixed: false, values: [] });
 					renderOptions(frm);
@@ -536,7 +537,7 @@ if (typeof frappe !== 'undefined' && frappe.ui && frappe.ui.form) (function () {
 			<colgroup><col class="io-c-chk"><col><col><col class="io-c-n"><col class="io-c-n">${slots ? '<col class="io-c-slots">' : ''}</colgroup>
 			<thead>
 				<tr><th class="io-chk"><input type="checkbox" class="io-all" ${on === rows.length ? 'checked' : ''} aria-label="${__('All')}"></th>
-					<th class="io-count">${__('{0} variants', [on])}</th><th>${__('SKU')}</th><th>${__('Price')}</th><th>${__('Cost')}</th>
+					<th class="io-count">${ffl.count(on, 'variant', 'variants')}</th><th>${__('SKU')}</th><th>${__('Price')}</th><th>${__('Cost')}</th>
 					${slots ? `<th>${__('Pre-order')}</th>` : ''}</tr>
 				<tr class="io-fill"><th></th><th></th><th></th>
 					<th class="io-fill-price-th" data-label="${__('Price')}"><input type="number" min="0" step="0.01" class="form-control io-n io-fill-price" value="${esc(st.fill.price)}" aria-label="${__('Price for all')}"></th>
@@ -707,7 +708,7 @@ if (typeof frappe !== 'undefined' && frappe.ui && frappe.ui.form) (function () {
 		const rows = orderedRows(st).map((r) => rowPayload(st, r));
 		return call('create_item_with_options', { item: frm.doc, options: optionsPayload(st), rows }).then((m) => {
 			if (!m) return;
-			frappe.show_alert({ message: __('Saved {0} with {1} variants', [m.template, m.variants.length]), indicator: 'green' });
+			frappe.show_alert({ message: __('Saved {0} with {1}', [esc(m.template), ffl.count(m.variants.length, 'variant', 'variants')]), indicator: 'green' });
 			frm.doc.__unsaved = 0;
 			frappe.model.remove_from_locals(frm.doctype, frm.docname);
 			frappe.set_route('Form', 'Item', m.template);
@@ -724,7 +725,7 @@ if (typeof frappe !== 'undefined' && frappe.ui && frappe.ui.form) (function () {
 			if (!data) { frappe.validated = false; return; }
 			applyState(frm, data);
 			if (data.created && data.created.length) {
-				frappe.show_alert({ message: __('Added {0} variants', [data.created.length]), indicator: 'green' });
+				frappe.show_alert({ message: __('Added {0}', [ffl.count(data.created.length, 'variant', 'variants')]), indicator: 'green' });
 			}
 		});
 	}
@@ -761,7 +762,7 @@ if (typeof frappe !== 'undefined' && frappe.ui && frappe.ui.form) (function () {
 								return;
 							}
 							d.hide();
-							frappe.show_alert({ message: __('Grouped {0} items', [m.variants.length]), indicator: 'green' });
+							frappe.show_alert({ message: __('Grouped {0}', [ffl.count(m.variants.length, 'item', 'items')]), indicator: 'green' });
 							st.loaded = false;
 							render(frm);
 						});

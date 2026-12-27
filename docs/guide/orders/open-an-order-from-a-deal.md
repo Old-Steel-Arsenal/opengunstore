@@ -20,7 +20,7 @@ The **Customer** section on the deal's side panel shows who the deal is with:
 - **Open orders**: their orders on Pending Order, with what they still owe, and their web orders not yet shipped or picked up, with the web order's status
 - **Last orders**: their most recent sales and returns
 
-It never shows an ID number, a date of birth, a 4473 or a background check. Before the deal has a customer, it lists the customers whose email or phone match.
+It never shows an ID number, a date of birth, a 4473 or a background check. Before the deal has a customer, it lists the customers whose email, phone or name match.
 
 ## See what the store has for them
 

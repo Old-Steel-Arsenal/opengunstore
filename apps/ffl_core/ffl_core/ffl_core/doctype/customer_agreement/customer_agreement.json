@@ -309,7 +309,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-10-30 19:00:00.000000",
+ "modified": "2026-12-26 18:00:00",
  "modified_by": "Administrator",
  "module": "FFL Core",
  "name": "Customer Agreement",
@@ -341,5 +341,5 @@
  "title_field": "customer_name",
  "show_title_field_in_link": 0,
  "track_changes": 1,
- "description": "One customer's copy of an agreement: requested, signed (on a tablet, by a link or on paper), void or expired."
+ "description": "One customer's copy of an agreement."
 }

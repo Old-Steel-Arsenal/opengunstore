@@ -26,7 +26,7 @@ The website connection is off until the store sets it up, and it also needs a we
 
 ## Before you start
 
-1. A **System Manager** switches the connection on, in **Settings**, then the **MCP Settings** card. See [Settings](../manager/settings.md). The addresses to give an assistant appear there.
+1. A **System Manager** switches the connection on, in **Settings**, then **MCP Settings** under **FFL & Compliance**. See [Settings](../manager/settings.md). The addresses to give an assistant appear there.
 2. You have your own POS account. A shared login defeats the record of who did what.
 3. You have an assistant that can add a custom connector. See [Connect your assistant](connect.md) for which plans and apps can.
 
@@ -35,9 +35,9 @@ The website connection is off until the store sets it up, and it also needs a we
 !!! warning "It works on the live store"
     The connection points at your store's real POS. A gun the assistant lists is one a customer can buy a minute later. A disposal writes the federal acquisition and disposition record.
 
-- **Read what it says before you say yes.** Before any change, the assistant must tell you what it is about to do and wait. Check the gun, the customer and the amount, then answer.
+- **Read what it says before you say yes.** The assistant has to get your yes before a sale, a payment, a stock or bound-book entry or a listing. Check the gun, the customer and the amount, then answer. See [When it wants to change something](working-with.md#when-it-wants-to-change-something).
 - **Check one answer against the screen** the first time you use it. If the two disagree, stop and tell your manager.
-- **Do not paste in card numbers, passwords or ID numbers.** The POS never hands them to an assistant either.
+- **Do not paste in card numbers, passwords or ID numbers.** The POS never hands card numbers or passwords to an assistant either.
 - **Every call is recorded** under your name in the **Connector Audit Log**, reads included. A System Manager can see it, and the rows can never be deleted.
 
 ## Next

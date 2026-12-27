@@ -1,6 +1,6 @@
 // Marketing Campaign list: the status in its colour, who it goes to, when, and for each row its numbers
 // (ffl_core.api.marketing_campaigns.campaign_list): a progress bar while it is being sent, sent / opened /
-// clicked once it went out. A paused campaign that stopped on an error has a red dot with the error.
+// clicked once it went out. One that is held, stopped or missed its time has a red dot with the reason.
 (function () {
 	'use strict';
 
@@ -63,7 +63,7 @@
 				var $row = $(this);
 				var row = rows[$row.find('[data-name]').first().attr('data-name')];
 				var html = row ? numbers(row) : '';
-				if (html && row.status === 'Paused' && row.last_error) {
+				if (row && row.status !== 'Cancelled' && row.last_error) {
 					html = '<span class="mkt-dot" title="' + esc(row.last_error) + '" aria-label="' + esc(row.last_error) + '"></span>' + html;
 				}
 				$row.find('.mkt-numbers').html(html);

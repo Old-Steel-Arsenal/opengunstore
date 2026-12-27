@@ -352,6 +352,22 @@ class Rejections(CostCorrectionFixtures):
         # no write happened
         self.assertEqual(flt(frappe.db.get_value("Serial No", serial, "purchase_rate")), 300.0)
 
+    def test_rejects_a_customers_gun_in_custody(self):
+        """By its flag or by its warehouse: a transfer or gunsmith gun is never the store's to value."""
+        from ffl_core.api.cost_correction import correct_serial_cost, list_item_serials_for_cost
+        from ffl_core.warehouses import ensure_custody_warehouse
+        custody = ensure_custody_warehouse(self.company)
+        self._receive(OWNED_ITEM, "CCOR-CUST-FLAG", 0)
+        frappe.db.set_value("Serial No", "CCOR-CUST-FLAG", "is_transfer_gun", 1, update_modified=False)
+        self._receive(OWNED_ITEM, "CCOR-CUST-ROOM", 0, warehouse=custody)
+        listed = {r["serial"] for r in list_item_serials_for_cost(OWNED_ITEM)["serials"]}
+        for serial in ("CCOR-CUST-FLAG", "CCOR-CUST-ROOM"):
+            before = frappe.db.count("Stock Reconciliation")
+            with self.assertRaisesRegex(frappe.ValidationError, "customer"):
+                correct_serial_cost(serial, 500.0, "should be blocked")
+            self.assertEqual(frappe.db.count("Stock Reconciliation"), before)
+            self.assertNotIn(serial, listed)
+
     def test_rejects_non_firearm(self):
         from ffl_core.api.cost_correction import correct_serial_cost
         serial = "CCOR-REJ-ACC"

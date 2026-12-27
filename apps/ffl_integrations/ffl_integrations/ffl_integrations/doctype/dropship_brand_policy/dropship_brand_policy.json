@@ -26,7 +26,7 @@
    "fieldtype": "Link",
    "label": "Distributor",
    "options": "Distributor",
-   "description": "Blank applies to every distributor; set applies to this distributor only."
+   "description": "Blank applies to every distributor."
   },
   {
    "fieldname": "column_break_policy",
@@ -41,7 +41,7 @@
    "reqd": 1,
    "in_list_view": 1,
    "in_standard_filter": 1,
-   "description": "To Store: never drop-ship this brand direct to the buyer; Direct OK: allow it despite the distributor's feed flags."
+   "description": "Direct OK ships this brand to the buyer even when the distributor's feed says no."
   },
   {
    "fieldname": "reason",
@@ -59,7 +59,7 @@
   }
  ],
  "links": [],
- "modified": "2026-10-30 12:00:00.000000",
+ "modified": "2026-12-26 18:00:00",
  "modified_by": "Administrator",
  "module": "FFL Integrations",
  "name": "Dropship Brand Policy",

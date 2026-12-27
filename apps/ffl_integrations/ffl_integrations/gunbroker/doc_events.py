@@ -58,7 +58,7 @@ PROBE_CACHE_TTL = 3
 PROBE_CONNECT_TIMEOUT = 1.0
 
 # Fields the gate and the sync task read off a Serial No.
-_GATE_FIELDS = ("item_code", "gb_item_id", "gb_sold_unknown", "gb_bid_locked")
+_GATE_FIELDS = ("item_code", "gb_item_id", "gb_sold_unknown", "gb_bid_locked", "gb_push_pending")
 
 # The probe verdict for a live auction that has a bid. Not "sold" — no order
 # exists and none may ever (the reserve can go unmet) — but the gun is
@@ -123,8 +123,14 @@ def _enqueue_sync(serial_no: str) -> None:
 		serial_no=serial_no)
 
 
+def _on_gunbroker(serial_no: str) -> bool:
+	"""Is this gun listed, or was a listing sent that GunBroker never answered about?"""
+	return bool(frappe.db.get_value("Serial No", serial_no, "gb_item_id")
+		or frappe.db.get_value("Serial No", serial_no, "gb_push_pending"))
+
+
 def _listed_serials(rows) -> list[str]:
-	"""The serials on these document rows that GunBroker currently carries.
+	"""The serials on these document rows that GunBroker carries, or may carry.
 
 	Filtering here rather than in the task keeps a counter sale of five
 	accessories and one un-listed rifle from queueing six pointless jobs.
@@ -132,7 +138,7 @@ def _listed_serials(rows) -> list[str]:
 	out: list[str] = []
 	for row in rows:
 		for serial_no in serials_for_line(row):
-			if frappe.db.get_value("Serial No", serial_no, "gb_item_id"):
+			if _on_gunbroker(serial_no):
 				out.append(serial_no)
 	return out
 
@@ -319,7 +325,7 @@ def on_woo_order_change(doc, method=None) -> None:
 			if not serial_no or serial_no in seen:
 				continue
 			seen.add(serial_no)
-			if frappe.db.get_value("Serial No", serial_no, "gb_item_id"):
+			if _on_gunbroker(serial_no):
 				_enqueue_sync(serial_no)
 	# A web order that reserves (or releases) a gun of a model GunBroker also lists
 	# changes the pool that model's quantity is cut from.
@@ -350,7 +356,7 @@ def on_serial_update(doc, method=None) -> None:
 	"""
 	if _skip():
 		return
-	if not doc.get("gb_item_id"):
+	if not (doc.get("gb_item_id") or doc.get("gb_push_pending")):
 		return
 	changed = [f for f in _SERIAL_WATCHED if doc.has_value_changed(f)]
 	if not changed:
@@ -456,9 +462,8 @@ def _end_model_for_item_change(doc, still_a_gun: bool, why: str = "") -> None:
 		item_code=doc.name, reason=why)
 	notify_admins(
 		_("GunBroker listing for {0} is being ended").format(doc.name),
-		_("{0}: {1}, so its GunBroker model listing (item {2}) is being ended. It "
-		  "will not go back up on its own — send it again by hand if that was a "
-		  "mistake.").format(doc.name, why, doc.get("gb_item_id")),
+		_("{0}: {1}, so its GunBroker listing (item {2}) is being ended. It will not go back up by itself. "
+		  "If this was a mistake, send it to GunBroker again.").format(doc.name, why, doc.get("gb_item_id")),
 		dedup_key=f"gb_model_ended_{doc.name}", window_minutes=1440)
 
 
@@ -695,12 +700,9 @@ def model_sale_verdict(item_code: str, *, selling: int = 1,
 		return None
 	return {"state": "refuse", "item_code": item_code, "unseen": unseen,
 		"message": _(
-			"GunBroker has already sold {0} unit(s) of {1} that have not come through "
-			"as orders yet, and only {2} free gun(s) remain after the orders already "
-			"owed — selling this one at the counter would leave a GunBroker buyer "
-			"without a gun. Wait for the order to come in (it was just requested) or "
-			"cancel this line."
-		).format(unseen, item_code, max(0, free - owed))}
+			"GunBroker has already sold {0} of {1} whose orders are not in yet, and only {2} are free here. "
+			"Selling this one would leave a GunBroker buyer without a gun. Wait for the order to come in, "
+			"or cancel this line.").format(unseen, item_code, max(0, free - owed))}
 
 
 # ---------------------------------------------------------------------------
@@ -766,11 +768,9 @@ def block_sale_of_sold_gb_listing(doc, method=None) -> None:
 	flagged = [sn for sn, state in rows if state.get("gb_sold_unknown")]
 	if flagged:
 		frappe.throw(_(
-			"Serial {0} may already have been sold on GunBroker — the listing has "
-			"gone and the sold list shows the same gun, but the order has not come "
-			"through yet. Check GunBroker before selling it at the counter. If it "
-			"was not sold there, clear the flag on the Serial No first."
-		).format(", ".join(flagged)), title=_("GunBroker sale in doubt"))
+			"Serial {0} may already have been sold on GunBroker. Check GunBroker before you sell it. If it "
+			"was not sold there, clear the flag on the Serial No first.").format(
+			", ".join(flagged)), title=_("GunBroker sale in doubt"))
 
 	# The bid lock is local and costs no request: the sweep or the auction
 	# watch set it when the first bid arrived, and it stays until the auction
@@ -779,20 +779,22 @@ def block_sale_of_sold_gb_listing(doc, method=None) -> None:
 		if state.get("gb_bid_locked")]
 	if promised:
 		frappe.throw(_(
-			"Serial {0} has bids in a GunBroker auction — it is promised to the "
-			"high bidder until the auction ends. Cancel this line."
-		).format(", ".join(promised)), title=_("Promised on GunBroker"))
+			"Serial {0} has bids in a GunBroker auction, so it is promised to the high bidder. Cancel this "
+			"line.").format(", ".join(promised)), title=_("Promised on GunBroker"))
 	listed = [(sn, str(state.get("gb_item_id") or "")) for sn, state in rows
 		if state.get("gb_item_id")]
 	# Guns of a MODEL listing carry no listing of their own: what could already be
 	# sold there is a count, asked of the Item below.
 	models = _model_lines(rows)
-	if not listed and not models:
+	# Sent to GunBroker with no answer yet: it may be for sale there under a number
+	# POS does not know, so there is nothing to ask about and only a warning to give.
+	unresolved = [f"{sn} (listing not confirmed)" for sn, state in rows
+		if state.get("gb_push_pending") and not state.get("gb_item_id")]
+	if not listed and not models and not unresolved:
 		return
 	budget = flt(_settings().get("probe_timeout_seconds") or 3)
 	deadline = time.monotonic() + budget
 	sold: list[str] = []
-	unresolved: list[str] = []
 	for serial_no, item_id in listed:
 		verdict = _probe_item(item_id, budget=deadline - time.monotonic())
 		if verdict["state"] == STATE_BID_LOCKED:
@@ -803,14 +805,12 @@ def block_sale_of_sold_gb_listing(doc, method=None) -> None:
 			unresolved.append(f"{serial_no} (item {item_id})")
 	if promised:
 		frappe.throw(_(
-			"Serial {0} has bids in a GunBroker auction — it is promised to the "
-			"high bidder until the auction ends. Cancel this line."
-		).format(", ".join(promised)), title=_("Promised on GunBroker"))
+			"Serial {0} has bids in a GunBroker auction, so it is promised to the high bidder. Cancel this "
+			"line.").format(", ".join(promised)), title=_("Promised on GunBroker"))
 	if sold:
 		frappe.throw(_(
-			"Serial {0} already has a buyer on GunBroker — do not sell it at the "
-			"counter. Cancel this line."
-		).format(", ".join(sold)), title=_("Already sold on GunBroker"))
+			"Serial {0} already has a buyer on GunBroker. Cancel this line.").format(
+			", ".join(sold)), title=_("Already sold on GunBroker"))
 
 	refusals = []
 	for item_code, count in models.items():
@@ -833,10 +833,8 @@ def block_sale_of_sold_gb_listing(doc, method=None) -> None:
 		# a budget that ran out. Refusing on any of those hands a marketplace
 		# outage the power to close the register.
 		message = _(
-			"Could not confirm on GunBroker whether these guns have been bought: "
-			"{0}. They may have been ended or automatically relisted. The sale has "
-			"NOT been blocked — check GunBroker before handing the gun over."
-		).format(", ".join(unresolved))
+			"GunBroker could not confirm whether these guns have been bought: {0}. The sale is not blocked. "
+			"Check GunBroker before you hand the gun over.").format(", ".join(unresolved))
 		frappe.msgprint(message, title=_("GunBroker not reached"), indicator="orange")
 		safe_log_error("GunBroker pre-sale probe unresolved", message)
 
@@ -864,8 +862,8 @@ def on_serial_renamed(old_name: str, new_name: str) -> None:
 	# that Serial No open. Same posture as every other machine write here.
 	frappe.db.set_value(
 		"Serial No", new_name, "gb_sync_error",
-		f"serial changed — relist required ({old_name} -> {new_name}); "
-		f"GunBroker cannot edit a listing's serial number",
+		f"serial changed from {old_name} to {new_name}. List the gun again: GunBroker cannot edit the "
+		"serial on a listing.",
 		update_modified=False)
 	_enqueue_sync_end(new_name, reason=(
 		f"serial changed from {old_name} to {new_name}"))

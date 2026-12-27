@@ -79,8 +79,6 @@ RETIRED_ALLOWED: list[tuple[str, str, str]] = [
 		"LEGACY_SOURCE_TYPE: rows written before 1.14.0 still carry it, read as update-service"),
 	("apps/ffl_core/ffl_core/tests/test_extension_updates.py", '"osa-api" source type',
 		"tests the legacy name's read and write"),
-	("apps/ffl_core/ffl_core/catalog_tree.py", "osa_category",
-		"LEGACY_JOB_PREFIX: a job queued under its pre-rename id is still a duplicate, for one release"),
 ]
 
 # Every osa_/osa- token under apps/ must be one of these, exactly (case-insensitive).

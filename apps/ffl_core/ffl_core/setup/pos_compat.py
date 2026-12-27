@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import frappe
 from frappe import _
-from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
 
 from ffl_core.roles import COUNTER_ROLES
 
@@ -112,9 +111,9 @@ def _grant(doctype: str, role: str, ptypes: tuple[str, ...], existing: bool) -> 
 
 _ROLE_GRANTS_KEY = "ffl_role_grants_done"  # "doctype|role" of every grant below already dealt with
 # (doctype, role, permissions, add_missing). User decisions 2026-10-08:
-#   POS Invoice report for Sales User -- frappe.desk.query_report runs a report only for someone with
+#   POS Invoice report for Sales User / Sales Manager -- frappe.desk.query_report runs a report only for someone with
 #     report permission on its ref doctype; both 4473 reports point at POS Invoice, where stock ERPNext
-#     gives Sales User read only, so the counter could neither open them nor see their Overview block
+#     gives both read only, so the counter could neither open them nor see their Overview block
 #     or the Pending 4473 card (gun_shop_cards._may_open, the same rule).
 #   FFL Acquisition read + report for Sales User / Sales Manager -- the Transfer pickups report. The
 #     doctype JSON grants it; this only matters on a site whose FFL Acquisition rules are Custom DocPerm.
@@ -126,6 +125,8 @@ _ROLE_GRANTS_KEY = "ffl_role_grants_done"  # "doctype|role" of every grant below
 #     has, short of cancel and delete. Sales User already has the rest the receipt checks (Item read, Account
 #     select) from stock ERPNext; Sales Manager is given nothing. (The new Item's selling price needs no grant: firearm_intake._create_item makes no
 #     Item Price, per-gun priced firearms carry none -- item_hooks.sync_standard_selling_price.)
+#   Sales Taxes and Charges Template read for Accounts User -- the default template names the sales tax
+#     accounts, which a bookkeeper's sales tax roll-forward adds up; stock ERPNext gives select only.
 # add_missing: what to make of a site with Custom DocPerm on the doctype but no level-0 row for the
 # role. False where the stock rules give the role a row (POS Invoice): someone removed it, leave it.
 # True where the stock row is new with this grant (FFL Acquisition): the custom copy predates it.
@@ -135,9 +136,11 @@ _ROLE_GRANTS_KEY = "ffl_role_grants_done"  # "doctype|role" of every grant below
 # A row this makes carries exactly the permissions listed (_grant); a row that exists is only ever added to.
 ROLE_GRANTS = (
 	("POS Invoice", "Sales User", ("report",), False),
+	("POS Invoice", "Sales Manager", ("report",), False),
 	("FFL Acquisition", "Sales User", ("read", "report"), True),
 	("FFL Acquisition", "Sales Manager", ("read", "report"), True),
 	("Serial and Batch Bundle", "Sales User", ("read", "write", "create", "submit"), False),
+	("Sales Taxes and Charges Template", "Accounts User", ("read",), False),
 )
 
 
@@ -239,9 +242,10 @@ def _apply_grants(grants: tuple, record_key: str) -> None:
 
 
 # The doctypes check_perm_drift compares: the ones this module turns into Custom DocPerm for a real need (the
-# counter's POS Profile select, the trade-in's stock bundle, the register's loop). FFL Acquisition grants predate it.
+# counter's POS Profile select, the trade-in's stock bundle, the register's loop, the sales tax template).
+# FFL Acquisition grants predate it.
 _DRIFT_DOCTYPES = ("POS Profile", "Serial and Batch Bundle", "POS Invoice", "POS Opening Entry",
-	"POS Closing Entry", "Sales Invoice", "Item Price")
+	"POS Closing Entry", "Sales Invoice", "Item Price", "Sales Taxes and Charges Template")
 
 
 def _our_grants() -> dict[tuple[str, str], set[str]]:
@@ -372,35 +376,3 @@ def ensure_pos_invoice_mode() -> None:
 	if current == "POS Invoice":
 		return
 	frappe.db.set_single_value("POS Settings", "invoice_type", "POS Invoice")
-
-
-def ensure_pos_invoice_compat_fields() -> None:
-	"""Mirror Sales Invoice's `is_created_using_pos` onto POS Invoice.
-
-	ERPNext 16.17.0's shared `update_multi_mode_option` (sales_invoice.py) reads
-	`doc.is_created_using_pos`, but that field exists only on Sales Invoice — not
-	POS Invoice. So `reset_mode_of_payments` (fired when the POS recalls a Draft
-	via Recent Orders → Edit) raises AttributeError, breaking the resume flow.
-
-	Add the field to POS Invoice (Check, default 0, hidden) so the attribute
-	resolves; it only drives a cosmetic "payment methods refreshed" toast, so the
-	default value is behaviourally neutral. Idempotent. Remove if a later ERPNext
-	adds the field to POS Invoice natively.
-	"""
-	create_custom_fields(
-		{
-			"POS Invoice": [
-				{
-					"fieldname": "is_created_using_pos",
-					"fieldtype": "Check",
-					"label": "Is created using POS",
-					"default": "0",
-					"hidden": 1,
-					"print_hide": 1,
-					"read_only": 1,
-					"insert_after": "is_pos",
-				}
-			]
-		},
-		ignore_validate=True,
-	)

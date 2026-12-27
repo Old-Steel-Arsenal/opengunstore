@@ -124,5 +124,5 @@ def refuse_second_active(code: str) -> None:
 	it before it flips one. Only processors that are ON count against it."""
 	others = [p.label for p in processors() if p.code != code and _is_on(p)]
 	if others:
-		frappe.throw(_("{0} is switched on. Only one card processor can take cards at a time — "
-			"switch it off first.").format(", ".join(others)))
+		frappe.throw(_("{0} is switched on. Switch it off first: only one card processor can take cards.").format(
+			", ".join(others)))

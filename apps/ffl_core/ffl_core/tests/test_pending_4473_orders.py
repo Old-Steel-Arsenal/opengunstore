@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
+from frappe.utils import add_days, getdate, now_datetime
 
 
 class BradyDate(FrappeTestCase):
@@ -146,6 +147,81 @@ class Pending4473Orders(Pending4473Fixtures, FrappeTestCase):
 		self.assertIn("P4473-S1", row["serials"] or "")
 		self.assertTrue(row["brady_date"])  # 3 business days out
 
+	def _parked(self, days_ago: int, **values) -> str:
+		"""A held order from *days_ago*, saved again today: ERPNext dates a draft by its last save."""
+		name = self._draft_invoice("P4473-GUN", serial=f"P4473-AGE-{days_ago}",
+			form_4473=values.pop("form_4473", "Pending"), nics=values.pop("nics", ""))
+		then = add_days(now_datetime(), -days_ago)
+		frappe.db.set_value("POS Invoice", name, {"creation": then, "posting_date": getdate(then), **values},
+			update_modified=False)
+		doc = frappe.get_doc("POS Invoice", name)
+		doc.flags.ignore_permissions = True
+		doc.save()
+		self.assertEqual(getdate(doc.posting_date), getdate())
+		return name
+
+	def _row(self, name: str) -> dict:
+		return next(r for r in self._run() if r["pos_invoice"] == name)
+
+	def test_a_later_save_does_not_restart_days_pending(self):
+		new = self._draft_invoice("P4473-GUN", serial="P4473-AGE-NEW")
+		name = self._parked(16)
+		row = self._row(name)
+		self.assertEqual((row["parked_on"], row["days_pending"]), (add_days(getdate(), -16), 16))
+		queue = [r["pos_invoice"] for r in self._run()]
+		self.assertLess(queue.index(name), queue.index(new), "the longest wait comes first")
+
+	def _nics_answer(self, disposition: str, days_ago: int, nics: str = "Delayed") -> None:
+		from ffl_core.ffl_core.doctype.form_4473_log.form_4473_log import record_4473
+		record_4473(form4473_id=f"{disposition}-{days_ago}", nics_status=nics,
+			fastbound_disposition_id=disposition, completed_on=add_days(now_datetime(), -days_ago))
+
+	def test_brady_counts_from_the_nics_answer_whatever_is_saved_later(self):
+		from ffl_core.ffl_core.report.pending_4473_orders.pending_4473_orders import add_business_days
+		self._nics_answer("P4473-DISP-1", 10)
+		name = self._parked(16, form_4473="Completed", nics="Delayed", fastbound_disposition_id="P4473-DISP-1")
+		self.assertEqual(self._row(name)["brady_date"], add_business_days(add_days(getdate(), -10), 3))
+
+	def test_brady_never_counts_from_a_voided_check_or_an_earlier_form(self):
+		"""Too early a date would let a delayed gun go too soon: a second form is a second check."""
+		from ffl_core.ffl_core.report.pending_4473_orders.pending_4473_orders import add_business_days
+		self._nics_answer("P4473-DISP-2", 12)
+		self._nics_answer("P4473-DISP-2", 5)
+		self._nics_answer("P4473-DISP-2", 2, nics="Cancelled")
+		name = self._parked(16, form_4473="Completed", nics="Delayed", fastbound_disposition_id="P4473-DISP-2")
+		self.assertEqual(self._row(name)["brady_date"], add_business_days(add_days(getdate(), -5), 3))
+
+	def test_brady_without_a_recorded_answer_never_counts_from_the_first_save(self):
+		from ffl_core.ffl_core.report.pending_4473_orders.pending_4473_orders import add_business_days
+		name = self._parked(16, form_4473="Completed", nics="Delayed")
+		self.assertEqual(self._row(name)["brady_date"], add_business_days(getdate(), 3))
+
+	def test_the_abandoned_watch_counts_from_the_start_of_the_4473(self):
+		"""Not from the last save (never overdue), nor from a draft opened long before its 4473."""
+		from ffl_core.api.pending_4473 import overdue_pending_4473
+		started = lambda days: {"ffl_4473_started_at": add_days(now_datetime(), -days)}  # noqa: E731
+		abandoned, fresh = self._parked(16, **started(15)), self._parked(30, **started(0))
+		overdue = {r["pos_invoice"] for r in overdue_pending_4473()}
+		self.assertIn(abandoned, overdue)
+		self.assertNotIn(fresh, overdue)
+
+	def test_starting_a_4473_is_stamped_once_and_a_redo_starts_over(self):
+		from ffl_integrations.fastbound import pos_4473, pos_4473_recovery
+		name = self._draft_invoice("P4473-GUN", serial="P4473-START-1")
+		row = frappe.get_doc("POS Invoice", name).items[0].name
+		stamp = lambda: frappe.db.get_value("POS Invoice", name, "ffl_4473_started_at")  # noqa: E731
+		with patch.object(pos_4473, "paper_4473_mode", return_value=True):
+			pos_4473.start_4473_for_pos_invoice(name, {row: "P4473-START-1"})
+			self.assertEqual(getdate(stamp()), getdate())
+			first = add_days(now_datetime().replace(microsecond=0), -3)
+			frappe.db.set_value("POS Invoice", name, "ffl_4473_started_at", first)
+			pos_4473.start_4473_for_pos_invoice(name, {row: "P4473-START-1"})
+			self.assertEqual(stamp(), first, "a second click is the same 4473")
+			pos_4473_recovery.manager_redo_4473(name, "wrong serial on the form")
+			self.assertIsNone(stamp())
+			pos_4473.start_4473_for_pos_invoice(name, {row: "P4473-START-1"})
+			self.assertEqual(getdate(stamp()), getdate())
+
 	def test_a_bundle_line_shows_its_gun(self):
 		"""The queue aggregated `GROUP_CONCAT(pii.serial_no)`, which is NULL for a
 		v16 line: the Firearms column came out blank and the FastBound probe had
@@ -190,6 +266,24 @@ class Pending4473Orders(Pending4473Fixtures, FrappeTestCase):
 		names = {r["pos_invoice"] for r in rows}
 		self.assertIn(delayed, names)
 		self.assertNotIn(pending, names)
+
+
+class ReportAccess(FrappeTestCase):
+	def test_the_report_is_for_the_managers_its_clear_abandoned_order_is_for(self):
+		"""The same two roles as fastbound.pos_4473._check_manager_perm."""
+		roles = {r.role for r in frappe.get_doc("Report", "Pending 4473 Orders").roles}
+		self.assertLessEqual({"Sales Manager", "System Manager"}, roles)
+
+	def test_a_login_with_only_sales_manager_opens_it(self):
+		from frappe.desk.query_report import run
+
+		email = "p4473-manager@example.com"
+		if not frappe.db.exists("User", email):
+			frappe.get_doc({"doctype": "User", "email": email, "first_name": "P4473", "send_welcome_email": 0,
+				"roles": [{"role": "Sales Manager"}]}).insert(ignore_permissions=True)
+		self.addCleanup(frappe.set_user, "Administrator")
+		frappe.set_user(email)
+		self.assertIn("result", run("Pending 4473 Orders"))
 
 
 # ===========================================================================

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import frappe
+import requests
 from frappe import _
 
 from ffl_core.roles import STOCK_ROLES, SYSTEM_ROLES
@@ -37,6 +38,12 @@ def _skipped_response(result: dict) -> dict:
 	}
 
 
+def _no_answer() -> str:
+	"""What the button says when the request timed out or the connection dropped. A new
+	product may still be on its way; the next press finds and links it."""
+	return _("WooCommerce did not answer. Wait a minute, then try again.")
+
+
 def _variation_outcome(result: dict | None) -> tuple[dict, list]:
 	"""A template push's variants that failed (``{item_code: error}``) and those whose
 	variation id 404s (dangling — for woo_audit_dangling_ids, not a failure)."""
@@ -61,27 +68,36 @@ def _skip_message(reason: str) -> str:
 	"""
 	return {
 		"unpriced": _(
-			"Not sent to WooCommerce: no sell price is set, and the store would "
-			"list this at $0. Set a price first, then send it again."
+			"Not sent to WooCommerce: no sell price is set. Set a price, then send it again."
+		),
+		"disabled": _(
+			"Not sent to WooCommerce: this Item is disabled. Enable it, then send it again."
 		),
 		"delisted": _(
-			"Not sent to WooCommerce: this product was taken off the store by "
-			"hand. Open the Serial No and use 'Send to WooCommerce' there to put "
-			"this specific gun back on sale."
+			"Not sent to WooCommerce: this gun was taken off the store by hand. "
+			"Press Send to WooCommerce on its Serial No to put it back on sale."
 		),
 		# No "…then send it again" here, deliberately: unlike the other two, this
 		# refusal has no operator remedy and must not read as though it does. The
 		# gun belongs to a customer; the only thing that clears it is the gun
 		# ceasing to be a transfer.
 		"transfer_custody": _(
-			"Not sent to WooCommerce: this is a customer's firearm held for an "
-			"FFL transfer, not store inventory. It cannot be listed for sale."
+			"Not sent to WooCommerce: this is a customer's gun held for an FFL "
+			"transfer. It cannot be listed for sale."
 		),
 		# Remedy is the consignment's, not this button's: the gun lists again
 		# once it is back from the partner store.
 		"consigned_out": _(
-			"Not sent to WooCommerce: this firearm is out on consignment at a "
-			"partner dealer. It can be listed again once it is returned to the store."
+			"Not sent to WooCommerce: this gun is out on consignment at a "
+			"partner dealer. It can be listed again once it is back in the store."
+		),
+		"channel_reserved": _(
+			"Not sent to WooCommerce: this gun is sold or has bids on GunBroker. It can "
+			"be listed again if that sale falls through."
+		),
+		"tagged_serial": _(
+			"Not sent to WooCommerce: this gun's serial number is too long for the web "
+			"store. Sell it at the counter."
 		),
 		# No operator remedy on THIS record, deliberately: the fix is not to
 		# "send it again" but to list the whole Item once. A per-serial product
@@ -89,10 +105,8 @@ def _skip_message(reason: str) -> str:
 		# product (the 2026-07-21 flood) — so the message points at the item-level
 		# route, not back at this button.
 		"uniform_item": _(
-			"Not sent to WooCommerce: this Item uses Uniform Pricing, so it is "
-			"listed as a single product with a quantity in stock — individual "
-			"serial numbers are not listed separately. List it from the Item form "
-			"instead."
+			"Not sent to WooCommerce: this Item uses Uniform Pricing, so its guns are "
+			"listed as one product with a quantity. Send it from the Item form."
 		),
 	}.get(reason) or _("Not sent to WooCommerce ({0}).").format(reason)
 
@@ -121,10 +135,7 @@ def _push_serial_list(
 	remove — and it hit exactly the shape of the incident, since a per-serial
 	firearm (both SG 551s) reaches WooCommerce through this function.
 
-	This is the **aggregating** variant — every serial is attempted regardless
-	of earlier failures.  Compare with
-	:func:`ffl_woo_sync.woocommerce.sync.push_all_serials` which is
-	**fail-fast** (re-raises the first per-serial exception immediately).
+	Every serial is attempted, whatever failed before it.
 	"""
 	pushed: list[str] = []
 	errors: list[dict] = []
@@ -233,6 +244,8 @@ def push_item_now(item_code: str, site: str = "retail") -> dict:
 		frappe.throw(_("WooCommerce is not configured: {0}").format(str(exc)))
 	except (WooCommerceError, ValueError) as exc:
 		frappe.throw(_("WooCommerce sync failed: {0}").format(str(exc)))
+	except requests.RequestException:
+		frappe.throw(_no_answer())
 	if result.get("skipped"):
 		return _skipped_response(result)
 	failed, dangling = _variation_outcome(result)
@@ -252,11 +265,8 @@ def push_all_serials(item_code: str, site: str = "retail") -> dict:
 	Uses a single pre-built client and pre-fetched attribute IDs to minimise
 	HTTP round-trips.  Returns per-serial results and any errors encountered.
 
-	.. note:: **Aggregating semantics** — every serial is attempted regardless
-	   of earlier failures; errors are collected and returned rather than
-	   re-raised.  This differs from
-	   :func:`ffl_woo_sync.woocommerce.sync.push_all_serials` which is
-	   fail-fast (re-raises the first per-serial exception immediately).
+	Every serial is attempted, whatever failed before it; errors are collected and
+	returned rather than raised.
 
 	Args:
 	    item_code: The Item whose Active serials to push.
@@ -318,6 +328,8 @@ def delist_item_now(item_code: str, site: str = "retail") -> dict:
 		frappe.throw(_("WooCommerce is not configured: {0}").format(str(exc)))
 	except (WooCommerceError, ValueError) as exc:
 		frappe.throw(_("WooCommerce delist failed: {0}").format(str(exc)))
+	except requests.RequestException:
+		frappe.throw(_no_answer())
 	return {"ok": True, "raw": result}
 
 
@@ -350,6 +362,8 @@ def push_serial_now(serial_no: str, site: str = "retail") -> dict:
 		frappe.throw(_("WooCommerce is not configured: {0}").format(str(exc)))
 	except (WooCommerceError, ValueError) as exc:
 		frappe.throw(_("WooCommerce sync failed: {0}").format(str(exc)))
+	except requests.RequestException:
+		frappe.throw(_no_answer())
 	if result.get("skipped"):
 		return _skipped_response(result)
 	return {
@@ -379,7 +393,9 @@ def delist_serial_now(serial_no: str, site: str = "retail") -> dict:
 		frappe.throw(_("WooCommerce is not configured: {0}").format(str(exc)))
 	except (WooCommerceError, ValueError) as exc:
 		frappe.throw(_("WooCommerce delist failed: {0}").format(str(exc)))
-	# A person hid it: a GunBroker release must not bring it back (channel.serial_channel_return).
+	except requests.RequestException:
+		frappe.throw(_no_answer())
+	# A person hid it: no machine may bring it back (sync.push_serial).
 	frappe.db.set_value("Serial No", serial_no, sync._f(site, "channel_delisted"), 0)
 	return {"ok": True, "raw": result}
 

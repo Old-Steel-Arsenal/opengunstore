@@ -39,8 +39,8 @@ Accounting rules:
     depends on how the cost was originally (mis)booked, which only a human knows.
   * ``posting_date`` is forced to the server's current day; a frozen
     Accounts/Stock period is rejected cleanly with zero writes.
-  * A gun consigned TO us (``Serial No.is_consignment``) is refused
-    server-side, not just hidden in the UI. A gun of ours OUT on
+  * A gun consigned TO us (``Serial No.is_consignment``) or held for a customer
+    (``custody.is_custody_serial``) is refused server-side, not just hidden in the UI. A gun of ours OUT on
     consignment at a dealer is NOT refused — it is still our asset and its
     valuation drives the settlement COGS.
   * The reason is required and stored as a Comment on the reconciliation (the
@@ -71,7 +71,9 @@ import frappe
 from frappe import _
 from frappe.utils import cint, flt, getdate, nowdate, nowtime
 
+from ffl_core.custody import is_custody_serial
 from ffl_core.firearm import is_firearm_item
+from ffl_core.warehouses import custody_warehouse_names
 
 _ROLES = ("Stock Manager", "System Manager")
 _SAVEPOINT = "ffl_correct_serial_cost"
@@ -123,18 +125,18 @@ def correct_serial_cost(serial: str, new_cost, reason: str, payout_was_different
     serial = (serial or "").strip()
     reason = (reason or "").strip()
     if not serial:
-        frappe.throw(_("A serial number is required."))
+        frappe.throw(_("Enter a serial number."))
     if not reason:
-        frappe.throw(_("A reason is required for the audit trail."))
+        frappe.throw(_("Enter a reason for the correction."))
 
     try:
         new_cost = flt(new_cost)
     except (TypeError, ValueError):
-        frappe.throw(_("New cost must be a number."))
+        frappe.throw(_("The new cost must be a number."))
     # Strictly positive. A $0 firearm cost is a write-off/disposal workflow,
     # not a cost correction; a negative cost is nonsense.
     if new_cost <= 0:
-        frappe.throw(_("New cost must be greater than 0 (got {0}).").format(new_cost))
+        frappe.throw(_("The new cost must be greater than 0 (got {0}).").format(new_cost))
     new_cost = flt(new_cost, 2)
 
     sn = frappe.db.get_value(
@@ -146,14 +148,14 @@ def correct_serial_cost(serial: str, new_cost, reason: str, payout_was_different
     if not sn:
         frappe.throw(_("Serial No {0} not found.").format(serial))
     if not is_firearm_item(sn.item_code):
-        frappe.throw(_("Serial No {0} is not a firearm — cost correction is firearm-only.").format(serial))
+        frappe.throw(_("Serial No {0} is not a firearm. Only a firearm's cost can be corrected here.").format(serial))
     if sn.status != "Active":
         frappe.throw(_(
-            "Serial No {0} is {1}, not in stock. Only in-stock (Active) firearms can be "
-            "corrected; an already-sold gun's cost is realised and needs a separate journal entry."
+            "Serial No {0} is {1}, not in stock. Only the cost of a gun in stock can be corrected. For a "
+            "sold gun, ask the bookkeeper for a journal entry."
         ).format(serial, sn.status or _("unknown")))
     if not sn.warehouse:
-        frappe.throw(_("Serial No {0} has no warehouse — it is not in stock.").format(serial))
+        frappe.throw(_("Serial No {0} has no warehouse, so it is not in stock.").format(serial))
     # Owned only, enforced server-side (not merely hidden in the picker).
     #
     # OWNED is a property of the GUN, not of where it is standing. A gun OUT on
@@ -168,8 +170,13 @@ def correct_serial_cost(serial: str, new_cost, reason: str, payout_was_different
     # never store inventory, wherever it is standing.
     if sn.is_consignment:
         frappe.throw(_(
-            "Serial No {0} is a consignment firearm — it is not store inventory and its cost "
-            "cannot be corrected here."
+            "Serial No {0} is a consignment firearm. The store does not own it, so its cost cannot be "
+            "corrected here."
+        ).format(serial))
+    if is_custody_serial(serial):
+        frappe.throw(_(
+            "{0} belongs to a customer, so it has no cost to correct. If the store bought it, cancel "
+            "its receipt and receive it again as a purchase."
         ).format(serial))
 
     company = frappe.db.get_value("Warehouse", sn.warehouse, "company")
@@ -200,17 +207,17 @@ def correct_serial_cost(serial: str, new_cost, reason: str, payout_was_different
     if sn.pay_on_sale and not sn.pay_on_sale_settled and flt(sn.srbnb_cost) <= 0 \
             and flt(sn.purchase_rate) > 0:
         frappe.throw(_(
-            "Serial No {0} is flagged pay-on-sale but has no recorded SRBNB cost while carrying "
-            "a purchase cost of {1}. Its pay-on-sale stamp is incomplete — run the pay-on-sale "
-            "backfill (or set SRBNB Parked Cost on the Serial No) before correcting its cost."
+            "Serial No {0} is a pay-on-sale gun, but what the store owes for it is missing (purchase "
+            "cost {1}). Ask the bookkeeper to set SRBNB Parked Cost on the Serial No, then correct its "
+            "cost."
         ).format(serial, flt(sn.purchase_rate, 2)))
     if srbnb_path:
         from ffl_core.setup.pay_on_sale import srbnb_account
         expense_account = srbnb_account(company)
         if not expense_account:
             frappe.throw(_(
-                "Serial No {0} is a pay-on-sale gun with its cost still in SRBNB, but company "
-                "{1} has no Stock Received But Not Billed account configured."
+                "Serial No {0} is a pay-on-sale gun, and company {1} has no Stock Received But Not "
+                "Billed account. Set that account first."
             ).format(serial, company))
     else:
         expense_account = stock_adj_account
@@ -280,8 +287,7 @@ def correct_serial_cost(serial: str, new_cost, reason: str, payout_was_different
         qty_diff = flt(row.qty) - flt(row.current_qty)
         if abs(qty_diff) > 1e-6:
             frappe.throw(_(
-                "Refusing to proceed: the reconciliation would change quantity by {0} for {1} "
-                "(current {2}). Cost correction must be valuation-only."
+                "Nothing was changed: the correction would also change the quantity of {1} (now {2}) by {0}."
             ).format(qty_diff, serial, flt(row.current_qty)))
 
         sr.submit()
@@ -337,8 +343,8 @@ def correct_serial_cost(serial: str, new_cost, reason: str, payout_was_different
 def list_item_serials_for_cost(item_code: str) -> dict:
     """In-stock, owned serials of a firearm Item, for the correction dialog.
 
-    Read-only. Excludes sold/inactive serials and guns consigned TO us
-    (``is_consignment=1``) — mirrored on the picker. Guns of OURS that are out
+    Read-only. Excludes sold/inactive serials, guns consigned TO us
+    (``is_consignment=1``) and customers' guns held in custody. Guns of OURS that are out
     on consignment at a dealer ARE listed: they stay correctable, and a
     picker that hid them would rebuild the dead end the server guard just
     dropped.
@@ -366,17 +372,17 @@ def list_item_serials_for_cost(item_code: str) -> dict:
 
     rows = frappe.get_all(
         "Serial No",
-        filters={"item_code": item_code, "status": "Active", "is_consignment": 0},
+        filters={"item_code": item_code, "status": "Active", "is_consignment": 0, "is_transfer_gun": 0},
         fields=["name", "warehouse", "purchase_rate"],
         order_by="creation asc",
     )
+    custody = custody_warehouse_names()
+    rows = [r for r in rows if r.warehouse and r.warehouse not in custody]
     wh_company: dict[str, str | None] = {}
     # How each gun's seller was paid, for the whole SKU in a constant number of queries.
-    paid = cd.seller_payments_by_serial([r.name for r in rows if r.warehouse])
+    paid = cd.seller_payments_by_serial([r.name for r in rows])
     serials = []
     for r in rows:
-        if not r.warehouse:
-            continue
         if r.warehouse not in wh_company:
             wh_company[r.warehouse] = frappe.db.get_value("Warehouse", r.warehouse, "company")
         serials.append({
@@ -433,13 +439,12 @@ def _reject_if_period_frozen(company: str, posting_date: str, what: str = "a cos
     acc_frozen = frappe.db.get_value("Company", company, "accounts_frozen_till_date")
     if acc_frozen and today <= getdate(acc_frozen):
         frappe.throw(_(
-            "The accounting period for {0} is frozen through {1}; {3} dated {2} "
-            "cannot be posted."
+            "The books of {0} are frozen through {1}, so {3} dated {2} cannot be posted."
         ).format(company, acc_frozen, posting_date, what))
     stock_frozen = frappe.db.get_single_value("Stock Settings", "stock_frozen_upto")
     if stock_frozen and today <= getdate(stock_frozen):
         frappe.throw(_(
-            "The stock period is frozen through {0}; {2} dated {1} cannot be posted."
+            "Stock is frozen through {0}, so {2} dated {1} cannot be posted."
         ).format(stock_frozen, posting_date, what))
 
 
@@ -467,12 +472,12 @@ def _write_audit_trail(sr, serial: str, old_cost: float, new_cost: float,
     timeline entry cross-referencing the reconciliation number, both owned by the
     real operator."""
     detail = _(
-        "Firearm cost correction: {old} → {new} (Δ {delta}). Reason: {reason}. By {user}."
+        "Firearm cost corrected from {old} to {new} (change {delta}). Reason: {reason}. By {user}."
     ).format(old=flt(old_cost, 2), new=new_cost, delta=flt(new_cost - old_cost, 2),
              reason=reason, user=user)
     sr.add_comment("Comment", detail)
     frappe.get_doc("Serial No", serial).add_comment(
         "Comment",
-        _("Cost corrected {old} → {new} via Stock Reconciliation {reco}. Reason: {reason}. By {user}.")
+        _("Cost corrected from {old} to {new} on Stock Reconciliation {reco}. Reason: {reason}. By {user}.")
         .format(old=flt(old_cost, 2), new=new_cost, reco=sr.name, reason=reason, user=user),
     )

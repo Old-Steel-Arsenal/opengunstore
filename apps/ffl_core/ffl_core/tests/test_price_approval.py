@@ -258,7 +258,7 @@ class Gate(_On):
 		token = _approve(so)["token"]
 		so.items[0].rate = 60
 		so.set(pa.TOKEN_FIELD, token)
-		with self.assertRaisesRegex(pa.PriceApprovalRequired, "Lower than the manager approved"):
+		with self.assertRaisesRegex(pa.PriceApprovalRequired, "lower than the manager approved"):
 			so.insert()
 
 	def test_the_token_is_single_use_and_only_for_who_asked(self):
@@ -521,7 +521,7 @@ class GunFloors(_On):
 			self.assertEqual([(l["serial"], l["rate"]) for l in out["lines"]], [(a, 500)])
 			si.items[1].rate = 500   # the same cut on gun B, same model Item
 			si.set(pa.TOKEN_FIELD, out["token"])
-			with self.assertRaisesRegex(pa.PriceApprovalRequired, "Lower than the manager approved"):
+			with self.assertRaisesRegex(pa.PriceApprovalRequired, "lower than the manager approved"):
 				pa.enforce_price_approval(si)
 			frappe.db.after_rollback.run()   # the refused save rolls back: the token comes back
 			si.items[1].rate = 900
@@ -678,7 +678,7 @@ class Returns(_On):
 		ret.items[0].qty = -2   # more going back than the manager saw
 		ret.run_method("calculate_taxes_and_totals")
 		ret.set(pa.TOKEN_FIELD, token)
-		with self.assertRaisesRegex(pa.PriceApprovalRequired, "More back than the manager approved"):
+		with self.assertRaisesRegex(pa.PriceApprovalRequired, "more than the manager approved"):
 			ret.insert()
 
 	def test_a_managers_own_return_is_recorded(self):
@@ -741,6 +741,155 @@ class WhoSaves(_On):
 	def test_a_savedocs_of_another_doctype_does_not_judge_this_one(self):
 		_request(self, "frappe.desk.form.save.savedocs", doc=json.dumps({"doctype": "Customer"}))
 		_so(rate=10).insert()
+
+
+class OtherDoors(_On):
+	"""A clerk's save of a stored order through the list's Actions > Edit, or of one line by itself."""
+
+	BULK = "frappe.desk.doctype.bulk_update.bulk_update"
+	LINE = "Sales Order Item"
+
+	def setUp(self):
+		super().setUp()
+		frappe.set_user(CLERK)
+		self.so = _so()
+		self.so.insert()
+		self.row = self.so.items[0].name
+		# Frappe's bulk action commits each document and rolls a failed one back.
+		for name in ("commit", "rollback"):
+			p = patch.object(frappe.db, name)
+			p.start()
+			self.addCleanup(p.stop)
+
+	def _rate(self) -> float:
+		return flt(frappe.db.get_value(self.LINE, self.row, "rate"))
+
+	def _edit(self, **data):
+		from frappe.desk.doctype.bulk_update.bulk_update import submit_cancel_or_update_docs
+
+		form = {"doctype": "Sales Order", "docnames": json.dumps([self.so.name]), "action": "update",
+			"data": json.dumps(data)}
+		_request(self, f"{self.BULK}.submit_cancel_or_update_docs", **form)
+		return submit_cancel_or_update_docs(**form)
+
+	def test_the_lists_edit_does_not_lower_a_price(self):
+		self.assertEqual(self._edit(child_table_updates={self.LINE: {"rate": 10}}), [self.so.name])
+		self.assertEqual(self._edit(additional_discount_percentage=90), [self.so.name])
+		self.assertEqual(self._rate(), PRICE)
+		self.assertEqual(self._edit(child_table_updates={self.LINE: {"rate": 120}}), [])
+		self.assertEqual(self._rate(), 120)
+
+	def test_nor_through_the_short_v2_path(self):
+		from frappe.desk.doctype.bulk_update.bulk_update import submit_cancel_or_update_docs
+
+		form = {"doctype": "Sales Order", "docnames": [self.so.name], "action": "update",
+			"data": {"child_table_updates": {self.LINE: {"rate": 10}}}}
+		_request(self, path="/api/v2/method/Bulk Update/submit_cancel_or_update_docs", **form)
+		self.assertEqual(submit_cancel_or_update_docs(**form), [self.so.name])
+
+	def test_nor_does_an_edit_of_many_orders_that_runs_in_a_job(self):
+		from frappe.desk.doctype.bulk_update.bulk_update import _bulk_action
+		from frappe.utils.background_jobs import execute_job
+
+		def edit(rate):
+			with patch.object(frappe.local, "request", None):
+				return execute_job(frappe.local.site, _bulk_action, None, "bulk", {"doctype": "Sales Order",
+					"docnames": [self.so.name], "action": "update", "data": {"child_table_updates": {self.LINE: {
+						"rate": rate}}}}, is_async=False)
+
+		self.assertEqual(edit(10), [self.so.name])
+		self.assertEqual(self._rate(), PRICE)
+		frappe.set_user(MANAGER)   # the job runs as whoever asked for it
+		self.assertEqual(edit(10), [])
+		self.assertEqual(frappe.db.get_value("Sales Order", self.so.name, pa.BY), MANAGER)
+
+	def test_a_line_set_by_frappe_client_is_judged_on_its_order(self):
+		from frappe.client import set_value
+
+		form = {"doctype": self.LINE, "name": self.row, "fieldname": "rate", "value": 10}
+		_request(self, "frappe.client.set_value", **form)
+		with self.assertRaises(pa.PriceApprovalRequired):
+			set_value(**form)
+
+	def _put(self, rate):
+		from frappe.api.v1 import update_doc
+
+		_request(self, path=f"/api/resource/{self.LINE}/{self.row}", method="PUT", data=json.dumps({"rate": rate}))
+		return update_doc(self.LINE, self.row)
+
+	def test_a_line_is_not_saved_by_itself(self):
+		with self.assertRaisesRegex(pa.PriceApprovalRequired, self.so.name):
+			self._put(10)
+		row = {**frappe.get_doc(self.LINE, self.row).as_dict(), "rate": 10}
+		_request(self, "frappe.client.save", doc=json.dumps(row, default=str))
+		with self.assertRaises(pa.PriceApprovalRequired):
+			frappe.get_doc(row).save()
+		self.assertEqual(self._rate(), PRICE)
+
+	def test_a_manager_and_a_store_that_does_not_ask_still_save_one(self):
+		frappe.set_user(MANAGER)
+		self._put(90)
+		self.assertEqual(self._rate(), 90)
+		self.set_single("FFL Settings", pa.SETTING, 0)
+		frappe.set_user(CLERK)
+		self._put(80)
+		self.assertEqual(self._rate(), 80)
+
+	def test_update_items_on_a_submitted_order_still_works(self):
+		"""ERPNext saves the lines one by one there: its code's save, not the client's."""
+		from erpnext.controllers.accounts_controller import update_child_qty_rate
+
+		self.so.submit()
+		form = {"parent_doctype": "Sales Order", "parent_doctype_name": self.so.name, "trans_items": json.dumps([
+			{"docname": self.row, "name": self.row, "item_code": ITEM, "qty": 2, "rate": PRICE}])}
+		_request(self, "erpnext.controllers.accounts_controller.update_child_qty_rate", **form)
+		update_child_qty_rate(**form)
+		self.assertEqual(frappe.db.get_value(self.LINE, self.row, "qty"), 2)
+
+	def _update_items(self, *lines, path=None):
+		"""Update Items on the submitted order, its own line unless one says otherwise."""
+		from erpnext.controllers.accounts_controller import update_child_qty_rate
+
+		if not frappe.db.get_value("Sales Order", self.so.name, "docstatus"):
+			self.so.submit()
+		rows = [{"docname": self.row, "name": self.row, "item_code": ITEM, "qty": 1, "rate": PRICE, **line}
+			for line in lines]
+		form = {"parent_doctype": "Sales Order", "parent_doctype_name": self.so.name, "trans_items": json.dumps(rows)}
+		_request(self, "erpnext.controllers.accounts_controller.update_child_qty_rate", path=path, **form)
+		update_child_qty_rate(**form)
+
+	def test_update_items_does_not_lower_a_price_or_add_a_cheap_line(self):
+		cheap = _priced_item("_Test PA Second", 50)
+		method = "erpnext.controllers.accounts_controller.update_child_qty_rate"
+		for lines in ([{"rate": 10}], [{}, {"docname": None, "name": None, "item_code": cheap, "rate": 5}]):
+			for path in (None, f"/api/v2/method/{method}"):
+				with self.subTest(lines=lines, path=path), \
+						self.assertRaisesRegex(pa.PriceApprovalRequired, "Ask a manager to make this change"):
+					self._update_items(*lines, path=path)
+		self.assertEqual(self._rate(), PRICE)
+
+	def test_update_items_raises_a_price_and_adds_a_line_at_list(self):
+		self._update_items({"rate": 120}, {"docname": None, "name": None, "item_code": _priced_item("_Test PA Second", 50),
+			"rate": 50})
+		self.assertEqual(self._rate(), 120)
+		self.assertEqual(flt(frappe.db.get_value("Sales Order", self.so.name, "grand_total")), 170)
+		self.assertFalse(frappe.db.get_value("Sales Order", self.so.name, pa.BY))
+
+	def test_a_manager_lowers_one_there_and_the_order_says_who(self):
+		self.so.submit()
+		frappe.set_user(MANAGER)
+		self._update_items({"rate": 90})
+		self.assertEqual(self._rate(), 90)
+		self.assertEqual(frappe.db.get_value("Sales Order", self.so.name, pa.BY), MANAGER)
+		self.assertTrue(any("90.00" in c for c in _comments(self.so)))
+		frappe.set_user(CLERK)
+		self._update_items({"rate": 90, "qty": 3})   # keeping the approved price asks nothing
+		self.assertEqual(frappe.db.get_value(self.LINE, self.row, "qty"), 3)
+
+	def test_a_store_that_does_not_ask_leaves_update_items_alone(self):
+		self.set_single("FFL Settings", pa.SETTING, 0)
+		self._update_items({"rate": 10})
+		self.assertEqual(self._rate(), 10)
 
 
 # ------------------------------------------------------------------ builders, end to end

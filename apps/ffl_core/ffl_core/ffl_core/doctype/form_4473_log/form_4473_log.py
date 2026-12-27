@@ -19,7 +19,7 @@ from frappe.utils import now_datetime
 
 class Form4473Log(Document):
 	def on_trash(self):
-		frappe.throw(_("{0} is a 4473 record — it cannot be deleted.").format(self.name))
+		frappe.throw(_("{0} is a 4473 record, so it cannot be deleted.").format(self.name))
 
 
 def record_4473(*, form4473_id: str | None = None, pos_invoices=(), customer: str | None = None,

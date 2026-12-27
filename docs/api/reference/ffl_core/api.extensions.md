@@ -113,7 +113,7 @@ Stage an inspected upload and hand it to the store's agent (background job).
 
 **Returns:** dict: {"extension": id, "job_state": "Staging", "mode": "install" | "upgrade"} — poll list_extensions. An install appears as Staged, then Installing once the agent restarts the store; an upgrade (the id is on this server and the package is a newer version from upload or git) as Staged, then Upgrading. A same-id package that may not upgrade it is refused with the reason, and nothing starts while another extension is being installed, upgraded or removed, or the store is waiting to restart.
 
-<sub>`apps/ffl_core/ffl_core/api/extensions.py:502`</sub>
+<sub>`apps/ffl_core/ffl_core/api/extensions.py:504`</sub>
 
 ## `list_extensions`
 
@@ -247,4 +247,4 @@ was busy, or because the id's last upgrade did not finish, leaves its row as it 
 
 **Returns:** dict | None: {"app", "message"} or None.
 
-<sub>`apps/ffl_core/ffl_core/api/extensions.py:546`</sub>
+<sub>`apps/ffl_core/ffl_core/api/extensions.py:549`</sub>

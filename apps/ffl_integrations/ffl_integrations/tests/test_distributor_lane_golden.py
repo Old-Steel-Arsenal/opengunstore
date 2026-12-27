@@ -4,7 +4,7 @@ Written BEFORE the lane refactor and compared after it: the lane tables,
 destinations and split rules move into ``distributor/lanes.py``, and every value
 below must come out byte-identical. Pure — no site, no HTTP.
 
-Three deliberate edits to the recorded file since, both from the review of that PR:
+Deliberate edits to the recorded file since:
 
 1. ``capabilities`` gained ``to_store`` — the lane a house needs to declare to run
    stocking / procure-to-store orders.
@@ -13,6 +13,8 @@ Three deliberate edits to the recorded file since, both from the review of that 
    ``fds`` (the house refuses it) — now read ``{"refused": …}`` instead of a plan.
 3. The classification message names the catalog's firearm verdict (the service
    class) instead of the house's ``ffl_required`` flag (gun parts, 2026-09-26).
+
+4. The refusals were reworded for the people who read them (plain screens, 2026-12-26).
 
 Anything else that changes here is a behaviour change, not a refactor.
 

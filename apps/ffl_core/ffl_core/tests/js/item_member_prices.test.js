@@ -94,3 +94,69 @@ test('args: a new row takes the picked plan; an edit keeps its row and plan', ()
 	assert.strictEqual(imp.args({ ...values, days: ['Sat', 'Sun'] }, { doctype: 'Item', name: 'AMMO-9' }).days, 'Sat, Sun');
 	assert.strictEqual(imp.args({ ...values, days: [] }, { doctype: 'Item', name: 'AMMO-9' }).days, null);
 });
+
+// The form half, on stand-ins for the section and Frappe's dialog. As in Frappe, a field redrawn by set_df_property
+// shows `value || null`, and a depends_on anywhere in the dialog redraws its required fields.
+test('Edit on a free member price opens with its 0 in the price field', async () => {
+	const tick = () => new Promise((resolve) => { setTimeout(resolve, 5); });
+	const row = { ...direct, benefit_type: 'Fixed price', value: 0, member_price: 0 };
+	let refresh, press, dialog;
+	const $section = { length: 1, attr: () => $section, append: () => $section, insertAfter: () => $section, remove() {},
+		html: () => $section, off: () => $section, on: (event, selector, fn) => { press = fn; } };
+	const $form = { find: () => ({ filter: () => ({ remove() {} }), remove() {} }) };
+	const $parent = { find: () => $section };
+	class Dialog {
+		constructor({ fields }) {
+			dialog = this;
+			this.fields_dict = {};
+			this.drawnHidden = fields.filter((df) => df.hidden).map((df) => df.fieldname);   // a Select drawn hidden stays empty
+			fields.forEach((df) => { this.fields_dict[df.fieldname] = { df, value: null, set_label(label) { df.label = label; } }; });
+			Promise.resolve().then(() => fields.filter((df) => df.default !== undefined).forEach((df) => {
+				this.fields_dict[df.fieldname].value = df.default;
+			})).then(() => fields.forEach((df) => { if (df.onchange && df.default !== undefined) df.onchange(); }))
+				.then(() => this.changed());
+		}
+		changed() {
+			const all = Object.values(this.fields_dict);
+			if (all.some((f) => f.df.depends_on)) all.filter((f) => f.df.reqd).forEach((f) => { f.value = f.value || null; });
+		}
+		change(name, value) {
+			this.fields_dict[name].value = value;
+			this.fields_dict[name].df.onchange();
+			this.changed();
+		}
+		get_value(name) { return this.fields_dict[name].value; }
+		set_df_property(name, key, value) {
+			const field = this.fields_dict[name];
+			field.df[key] = value;
+			field.value = field.value || null;
+		}
+		show() {}
+	}
+	const frappe = {
+		ui: { form: { on: (doctype, handlers) => { if (doctype === 'Item Group') refresh = handlers.refresh; } }, Dialog },
+		user: { has_role: () => true }, utils: { escape_html: (s) => s },
+		call: async () => ({ message: { rows: [row], plans: [{ name: 'Basic' }], can_edit: 1 } }),
+	};
+	const context = { frappe, __: (s) => s, format_currency: money, setTimeout,
+		$: (x) => (x && x.isButton ? { attr: (name) => ({ 'data-act': 'edit', 'data-name': row.name })[name] }
+			: x === 'dashboard' ? $parent : $form) };
+	context.window = context;
+	context.self = context;
+	require('node:vm').runInNewContext(require('node:fs').readFileSync(
+		require.resolve('../../public/js/item_member_prices.js'), 'utf8'), context);
+	refresh({ doctype: 'Item Group', doc: { name: 'Ammunition' }, wrapper: 'form', is_new: () => false,
+		dashboard: { parent: 'dashboard', show() {} } });
+	await tick();
+	press({ currentTarget: { isButton: true } });
+	await tick();
+	assert.strictEqual(dialog.get_value('value'), 0);
+	assert.strictEqual(dialog.fields_dict.value.df.label, 'Member price');
+	assert.ok(!dialog.drawnHidden.includes('uses_period'));
+	assert.ok(dialog.fields_dict.uses_period.df.hidden);
+	dialog.change('uses_per_day', 2);
+	assert.ok(!dialog.fields_dict.uses_period.df.hidden);
+	dialog.change('benefit_type', 'Amount off');
+	assert.strictEqual(dialog.fields_dict.value.df.label, 'Amount off');
+	assert.strictEqual(dialog.get_value('value'), 0);
+});

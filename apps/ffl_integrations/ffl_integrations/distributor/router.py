@@ -71,20 +71,15 @@ FFL_HOLD_REASONS = frozenset({
 REASON_TEXT = {
 	REASON_UNPAID: "not paid on WooCommerce yet",
 	REASON_FFL_MISSING: (
-		"the buyer's transfer FFL has not been captured — a drop-shipped firearm "
-		"ships straight to that licence and the distributor has no cancel API"),
+		"the buyer's transfer FFL has not been captured, and a drop-shipped firearm ships straight to it"),
 	REASON_FFL_UNRESOLVED: (
-		"the buyer's transfer FFL could not be resolved to an ATF record — run "
-		"Verify FFL before this firearm can be ordered"),
+		"the buyer's transfer FFL could not be matched to an ATF record; run Verify FFL first"),
 	REASON_FFL_EXPIRED: (
-		"the buyer's transfer FFL has no valid (unexpired) licence on file — a gun "
-		"must not ship to an expired FFL, and the distributor has no cancel API"),
+		"the buyer's transfer FFL has no valid (unexpired) license on file"),
 	REASON_FFL_INCOMPLETE: (
-		"the buyer's transfer FFL is missing a complete premise address (street + a "
-		"valid state) — required before a firearm ships"),
+		"the buyer's transfer FFL is missing a complete premise address (street and state)"),
 	REASON_SHIP_TO_MISSING: (
-		"the buyer's shipping address is incomplete — a direct shipment needs a "
-		"full destination"),
+		"the buyer's shipping address is incomplete"),
 }
 
 # Deterministic group order. A shuffling plan makes idempotency untestable, and
@@ -508,6 +503,7 @@ def update_order_ffl(do_name: str, ffl_license: str) -> dict:
 	    Distributor order/console roles (this gate is deliberately widened
 	    to the console role).
 	"""
+	from ffl_core.api.manual_order import _counter_ffl_block
 	from ffl_integrations.distributor import api
 
 	# The metabox drives the FDS-hold remedy, so the console role reaches
@@ -519,15 +515,18 @@ def update_order_ffl(do_name: str, ffl_license: str) -> dict:
 	record, reason = validate_fds_destination(
 		frappe._dict(name=do_name, ffl_license=ffl_license))
 	if reason:
-		frappe.throw(frappe._("Cannot update the FFL — {0}.").format(REASON_TEXT[reason]))
+		frappe.throw(frappe._("Cannot update the FFL: {0}.").format(REASON_TEXT[reason]))
 
 	provider = _do_provider(do)
 	if not api.provider_supports(provider, "update_ffl"):
-		frappe.throw(frappe._("This distributor does not support updating the order FFL."))
+		frappe.throw(frappe._("The FFL of an order cannot be changed at this distributor."))
 
 	result = provider.update_order_ffl(do_name, ffl_license)
+	dealer = _counter_ffl_block(record)
 	do.transfer_ffl_license = ffl_license
 	do.transfer_ffl_record = record
+	for field in ("premise_street", "premise_city", "premise_state", "premise_zip"):
+		do.set(f"transfer_ffl_{field}", dealer[field])
 	do.save(ignore_permissions=True)
 	return {"name": do_name, "ffl": ffl_license, "result": result}
 

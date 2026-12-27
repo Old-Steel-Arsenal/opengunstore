@@ -12,7 +12,7 @@
 const SOV_OLD_PICKUP_DAYS = 21;
 const SOV_ROWS_4473 = 5;
 const SOV_WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-const SOV_MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+const SOV_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 function sovMoney(n) {
 	const v = Math.round((Number(n) || 0) * 100) / 100;
@@ -31,13 +31,6 @@ function sovDate(text) {
 	return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12) : null;
 }
 
-// "2026-10-08" -> "THU · OCT 8"
-function sovEyebrow(today) {
-	const d = sovDate(today);
-	if (!d) return '';
-	return `${SOV_WEEKDAYS[d.getDay()].slice(0, 3).toUpperCase()} · ${SOV_MONTHS[d.getMonth()]} ${d.getDate()}`;
-}
-
 function sovWeekday(today) {
 	const d = sovDate(today);
 	return d ? SOV_WEEKDAYS[d.getDay()] : '';
@@ -53,7 +46,7 @@ function sovStarted(when, today) {
 		const y = t ? new Date(t.getFullYear(), t.getMonth(), t.getDate() - 1, 12) : null;
 		const d = sovDate(day);
 		if (y && d && y.getTime() === d.getTime()) return 'Yesterday';
-		return d ? `${SOV_MONTHS[d.getMonth()].charAt(0)}${SOV_MONTHS[d.getMonth()].slice(1).toLowerCase()} ${d.getDate()}` : day;
+		return d ? `${SOV_MONTHS[d.getMonth()]} ${d.getDate()}` : day;
 	}
 	const h = Number(m[4]);
 	return `${h % 12 || 12}:${m[5]} ${h < 12 ? 'AM' : 'PM'}`;
@@ -74,12 +67,6 @@ function sovAgo(when, now) {
 	if (min < 60 * 24) return `${Math.floor(min / 60)} h ago`;
 	const days = Math.floor(min / (60 * 24));
 	return `${days} day${days === 1 ? '' : 's'} ago`;
-}
-
-function sovInitials(name) {
-	const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
-	if (!parts.length) return '?';
-	return ((parts[0][0] || '') + (parts.length > 1 ? parts[parts.length - 1][0] : '')).toUpperCase();
 }
 
 // ---- Open 4473s
@@ -145,7 +132,7 @@ function sovDaysClass(days) {
 
 // ---- sales
 
-// The four sales figures and the bars from the per-day list (oldest first, today last, eight days).
+// The sales figures from the per-day list (oldest first, today last, eight days).
 // Sales today = the report's Net Sales (returns included); Transactions and Avg. ticket count the
 // sales only (the server leaves returns out of transactions / ticket_net). Last week's same day is
 // shown as its whole-day figure, not as a change: today is only part of a day.
@@ -160,7 +147,6 @@ function sovSales(days) {
 		tx,
 		avg: tx ? Math.round(((Number(today.ticket_net) || 0) / tx) * 100) / 100 : 0,
 		lastWeek: last,                     // 0 = no sales that day (or no data)
-		bars: sovBars(list.slice(-7).map((d) => Number(d.net_sales) || 0)),
 	};
 }
 
@@ -169,16 +155,10 @@ function sovNeedRecords(records) {
 	return !records || !!records.error;
 }
 
-// Bar heights in px (4..36) for the seven-day strip; a day with no sales is the 4px stub.
-function sovBars(values) {
-	const max = Math.max(0, ...values);
-	return values.map((v) => (max > 0 && v > 0 ? Math.max(6, Math.round((v / max) * 36)) : 4));
-}
-
 // ---- arriving
 
-// What an order's row says on the right: units received so far as a bar once something came in,
-// otherwise the order's state. The distributor order carries no arrival date.
+// What an order's row says on the right: units received so far once something came in, otherwise
+// the order's state. The distributor order carries no arrival date.
 function sovArrival(o) {
 	const got = Number(o.received) || 0;
 	const of = Number(o.expected) || 0;
@@ -186,34 +166,6 @@ function sovArrival(o) {
 	if (o.status === 'Partially Shipped' || o.status === 'Complete') return { kind: 'status', label: 'Shipped' };
 	if (o.status === 'Hold') return { kind: 'status', label: 'On hold' };
 	return { kind: 'status', label: o.status || '' };
-}
-
-// ---- header sentence
-
-function sovPlural(n, one, many) {
-	return `${n} ${n === 1 ? one : many}`;
-}
-
-// "3 forms open, 5 transfers waiting on pickup, and 2 distributor orders arriving." -- from the blocks
-// this user has; a block they do not have (null), that failed, or that has nothing waiting is not
-// mentioned. When every block they have is clear, it says so.
-function sovSummary(d) {
-	const ok = (b) => b && !b.error;
-	const parts = [];
-	let asked = false;
-	const add = (block, n, one, many, tail) => {
-		if (!ok(block)) return;
-		asked = true;
-		if (n) parts.push(`${sovPlural(n, one, many)} ${tail}`);
-	};
-	add(d.open_4473, d.open_4473 && d.open_4473.rows && d.open_4473.rows.length, 'form', 'forms', 'open');
-	add(d.pickups, d.pickups && d.pickups.total, 'transfer', 'transfers', 'waiting on pickup');
-	add(d.arriving, d.arriving && d.arriving.total, 'distributor order', 'distributor orders', 'arriving');
-	if (ok(d.ad) && !d.ad.off) add(d.ad, (d.ad.retrying || 0) + (d.ad.needs_person || 0), 'A&D record', 'A&D records', 'not in the bound book yet');
-	if (!parts.length) return asked ? 'Nothing is waiting on anyone right now.' : '';
-	const text = parts.length === 1 ? parts[0]
-		: `${parts.slice(0, -1).join(', ')}${parts.length > 2 ? ',' : ''} and ${parts[parts.length - 1]}`;
-	return `${text.charAt(0).toUpperCase()}${text.slice(1)}.`;
 }
 
 // ---- all records
@@ -262,103 +214,61 @@ const SOV_API = 'ffl_core.api.store_overview.get_overview';
 const SOV_REFRESH_MS = 60 * 1000;
 const SOV_CSS = `
 	.sov { container-type: inline-size; padding: 4px 16px 64px; }
-	.sov .sov-body { display: flex; flex-direction: column; gap: 16px; }
-	.sov .sov-records { display: flex; flex-direction: column; gap: 16px; margin-top: 16px; }
-	.sov .sov-eyebrow { font-size: 11px; letter-spacing: .06em; color: var(--text-muted); font-weight: 500; }
-	.sov .sov-lede { color: var(--text-muted); margin-top: 2px; }
-	.sov .sov-card { background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 12px; min-width: 0; }
-	.sov .sov-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
-	.sov .sov-kpi { display: flex; align-items: flex-end; gap: 12px; padding: 14px 16px 13px; }
-	.sov .sov-kpit { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-	.sov .sov-kpil { color: var(--text-muted); }
-	.sov .sov-kpiv { font-size: 28px; line-height: 1.15; font-weight: 600; letter-spacing: -.02em;
-		font-variant-numeric: tabular-nums; margin-top: 4px; color: var(--heading-color, var(--text-color)); }
-	.sov .sov-kpis2 { font-size: 12px; color: var(--text-muted); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-	.sov .sov-up { color: var(--green-600); } .sov .sov-down { color: var(--red-600); }
-	.sov .sov-bars { margin-left: auto; display: flex; align-items: flex-end; gap: 3px; height: 36px; flex: none; }
-	.sov .sov-bar { width: 6px; border-radius: 2px; background: var(--border-color); }
-	.sov .sov-bar.now { background: var(--text-color); }
-	.sov .sov-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
-	.sov .sov-okc { color: var(--green-600); } .sov .sov-warnc { color: var(--orange-600); } .sov .sov-mutec { color: var(--gray-500); }
-	.sov .sov-grid { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; align-items: start; }
+	.sov .sov-body, .sov .sov-records, .sov .sov-col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+	.sov .sov-records { margin-top: 24px; }
+	.sov .sov-card { border: 1px solid var(--border-color); border-radius: var(--border-radius-md); min-width: 0; }
+	.sov .sov-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+	.sov .sov-kpi { padding: 12px 16px; }
+	.sov .sov-kpi + .sov-kpi { border-left: 1px solid var(--border-color); }
+	.sov .sov-kpiv { font-size: 22px; line-height: 1.4; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--heading-color); }
+	.sov .sov-muted { color: var(--text-muted); }
+	.sov .sov-warnc { color: var(--orange-600); }
+	.sov .sov-grid { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; align-items: start; }
 	.sov .sov-grid.sov-one { grid-template-columns: minmax(0, 1fr); }
-	.sov .sov-col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
-	.sov .sov-ch { display: flex; align-items: flex-start; gap: 12px; padding: 14px 16px 12px; }
-	.sov .sov-ct { font-weight: 600; font-size: 14px; line-height: 1.3; color: var(--heading-color, var(--text-color)); }
-	.sov .sov-cs { color: var(--text-muted); font-size: 12px; display: flex; align-items: center; gap: 6px; }
-	.sov .sov-push { margin-left: auto; white-space: nowrap; flex: none; }
-	.sov .sov-tabs { display: inline-flex; gap: 2px; padding: 3px; background: var(--subtle-fg, var(--control-bg)); border-radius: 8px; margin: 0 16px 12px; align-self: flex-start; }
-	.sov .sov-tab { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 6px; color: var(--text-muted);
-		font-weight: 500; cursor: pointer; user-select: none; border: 0; background: transparent; font-size: 13px; }
-	.sov .sov-tab.on { background: var(--card-bg); color: var(--text-color); box-shadow: 0 1px 2px rgba(0,0,0,.07); }
-	.sov .sov-tabn { color: var(--text-light, var(--text-muted)); font-size: 11.5px; }
-	.sov .sov-cardcol { display: flex; flex-direction: column; }
-	.sov .sov-trow { display: grid; grid-template-columns: minmax(0,1.1fr) minmax(0,1.5fr) minmax(0,1.1fr) 84px 96px; gap: 12px;
-		align-items: center; padding: 11px 16px; border-top: 1px solid var(--border-color); }
-	.sov .sov-thead { background: var(--subtle-fg, var(--control-bg)); color: var(--text-muted); font-weight: 500; padding-top: 8px; padding-bottom: 8px; }
-	.sov .sov-who { display: flex; align-items: center; gap: 10px; min-width: 0; }
-	.sov .sov-av { width: 28px; height: 28px; border-radius: 50%; background: var(--subtle-fg, var(--control-bg)); border: 1px solid var(--border-color);
-		display: inline-flex; align-items: center; justify-content: center; font-size: 10px; font-weight: 600; color: var(--text-muted); flex: none; }
+	.sov .sov-ch { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 8px 16px; }
+	.sov .sov-ct { font-weight: 600; font-size: 14px; color: var(--heading-color); }
+	.sov .sov-push { margin-left: auto; display: flex; flex-wrap: wrap; gap: 8px; }
+	.sov .sov-trow, .sov .sov-prow { display: grid; gap: 12px; align-items: center; padding: 10px 16px; border-top: 1px solid var(--border-color); }
+	.sov .sov-trow { grid-template-columns: minmax(0,1fr) minmax(0,1.7fr) 170px 84px 88px; }
+	.sov .sov-prow { grid-template-columns: minmax(0,1fr) minmax(0,1.7fr) minmax(0,1.2fr) 72px; }
+	.sov .sov-thead { color: var(--text-muted); padding-top: 8px; padding-bottom: 8px; }
 	.sov .sov-strong { font-weight: 500; color: var(--text-color); }
-	.sov .sov-trunc { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; max-width: 100%; }
 	.sov .sov-stack { display: flex; flex-direction: column; gap: 2px; min-width: 0; align-items: flex-start; }
-	.sov .sov-mono { font-family: var(--font-family-monospace, monospace); font-size: 11.5px; color: var(--text-muted); white-space: nowrap; }
-	.sov .sov-sub { font-size: 12px; color: var(--text-muted); }
-	.sov .sov-endc { display: flex; justify-content: flex-end; }
-	.sov .sov-pill { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; border: 1px solid var(--border-color);
-		border-radius: 6px; font-size: 12px; font-weight: 500; background: var(--card-bg); white-space: nowrap; color: var(--text-color); }
-	.sov .sov-pill.ok .sov-dot { color: var(--green-600); } .sov .sov-pill.warn .sov-dot { color: var(--orange-600); }
-	.sov .sov-pill.bad .sov-dot { color: var(--red-600); } .sov .sov-pill.mute .sov-dot { color: var(--gray-500); }
-	.sov .sov-empty { padding: 18px 16px; color: var(--text-muted); border-top: 1px solid var(--border-color); }
-	.sov .sov-prow { display: grid; grid-template-columns: 150px minmax(0,1.3fr) minmax(0,1fr) 72px; gap: 12px; align-items: center;
-		padding: 11px 16px; border-top: 1px solid var(--border-color); }
-	.sov .sov-days { text-align: right; font-weight: 500; font-variant-numeric: tabular-nums; }
+	.sov .sov-endc { text-align: right; }
+	.sov .sov-days { text-align: right; font-variant-numeric: tabular-nums; }
 	.sov .sov-days.old { color: var(--orange-600); }
-	.sov .sov-pad { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px 16px; }
-	.sov .sov-rowh { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 2px; }
+	.sov .sov-empty { padding: 14px 16px; color: var(--text-muted); border-top: 1px solid var(--border-color); }
+	.sov .sov-pad { display: flex; flex-direction: column; gap: 10px; padding: 0 16px 16px; }
 	.sov .sov-kv { display: flex; justify-content: space-between; gap: 12px; font-variant-numeric: tabular-nums; }
-	.sov .sov-kvl { color: var(--text-muted); }
+	.sov .sov-kv > :first-child { color: var(--text-muted); }
 	.sov .sov-kvt { border-top: 1px solid var(--border-color); padding-top: 10px; font-weight: 600; }
-	.sov .sov-two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 4px; }
-	.sov .sov-stats { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); border: 1px solid var(--border-color); border-radius: 8px; }
-	.sov .sov-stat { padding: 10px 12px; border-left: 1px solid var(--border-color); }
-	.sov .sov-stat:first-child { border-left: 0; }
-	.sov .sov-statv { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.3; }
-	.sov .sov-arr { display: flex; align-items: center; gap: 12px; padding-top: 10px; border-top: 1px solid var(--border-color); }
-	.sov .sov-arrl { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
-	.sov .sov-prog { height: 4px; border-radius: 2px; background: var(--subtle-fg, var(--control-bg)); overflow: hidden; margin-top: -2px; }
-	.sov .sov-progf { height: 100%; background: var(--text-color); border-radius: 2px; }
-	.sov .sov-rech { display: flex; align-items: center; gap: 16px; margin-top: 16px; flex-wrap: wrap; }
-	.sov .sov-filter { margin-left: auto; width: 260px; max-width: 100%; }
-	.sov .sov-recs { column-width: 170px; column-gap: 20px; padding: 18px 20px 0; }
-	.sov .sov-recg { display: flex; flex-direction: column; gap: 6px; min-width: 0; break-inside: avoid; padding-bottom: 22px; }
-	.sov .sov-recgt { font-size: 12px; color: var(--text-muted); font-weight: 500; margin-bottom: 2px; }
+	.sov .sov-kvt > :first-child { color: inherit; }
+	.sov .sov-arr { border-top: 1px solid var(--border-color); padding-top: 10px; }
+	.sov .sov-two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+	.sov .sov-recs { column-width: 170px; column-gap: 20px; padding: 16px 16px 0; }
+	.sov .sov-recg { display: flex; flex-direction: column; gap: 6px; break-inside: avoid; padding-bottom: 20px; }
 	.sov .sov-rec { color: var(--text-color); width: fit-content; }
-	.sov .sov-rec:hover { text-decoration: underline; text-underline-offset: 3px; }
-	.sov .btn.sov-wide { width: 100%; }
-	.sov .sov-err { padding: 14px 16px; color: var(--text-muted); }
+	.sov .sov-rec:hover { text-decoration: underline; }
 	@container (max-width: 1000px) {
-		.sov .sov-kpis { grid-template-columns: repeat(2, minmax(0,1fr)); }
 		.sov .sov-grid { grid-template-columns: minmax(0,1fr); }
 		.sov .sov-side { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); align-items: start; }
 		.sov .sov-span2 { grid-column: 1 / -1; }
-		.sov .sov-trow { grid-template-columns: minmax(0,1.2fr) minmax(0,1.4fr) minmax(0,1.1fr) 76px 92px; }
-		.sov .sov-prow { grid-template-columns: 120px minmax(0,1.3fr) minmax(0,1fr) 64px; }
 	}
-	@container (max-width: 560px) {
+	@container (max-width: 760px) {
+		.sov .sov-kpis { grid-template-columns: repeat(2, minmax(0,1fr)); }
+		.sov .sov-kpi:nth-child(odd) { border-left: 0; }
+		.sov .sov-kpi:nth-child(n+3) { border-top: 1px solid var(--border-color); }
 		.sov .sov-side { grid-template-columns: minmax(0,1fr); }
-		.sov .sov-kpis { gap: 8px; }
-		.sov .sov-kpi { padding: 12px; }
-		.sov .sov-kpiv { font-size: 22px; }
-		.sov .sov-bars { display: none; }
-		.sov .sov-recs { column-count: 2; column-width: auto; }
-		.sov .sov-filter { width: 100%; margin-left: 0; }
-		.sov .sov-trow { grid-template-columns: minmax(0,1fr) minmax(0,1fr); }
-		.sov .sov-trow > :nth-child(n+3) { display: none; }
-		.sov .sov-prow { grid-template-columns: minmax(0,1fr) 56px; }
-		.sov .sov-prow > :nth-child(2), .sov .sov-prow > :nth-child(3) { display: none; }
+		.sov .sov-trow { grid-template-columns: minmax(0,1fr) 150px 80px; }
+		.sov .sov-trow > :nth-child(2), .sov .sov-trow > :nth-child(4) { display: none; }
+		.sov .sov-prow { grid-template-columns: minmax(0,1fr) minmax(0,1.4fr) 64px; }
+		.sov .sov-prow > :nth-child(3) { display: none; }
+		.sov .sov-ch { flex-wrap: wrap; }
 	}
 `;
+
+// sovNicsPill's class -> frappe.ui.badge's theme.
+const SOV_THEMES = { ok: 'green', warn: 'amber', bad: 'red', mute: 'gray' };
 
 class StoreOverview {
 	constructor(page) {
@@ -374,10 +284,9 @@ class StoreOverview {
 		this.$records = this.$root.find('.sov-records');
 		this.records = null;
 		this.$body.html(`<div class="text-muted">${__('Loading…')}</div>`);
-		this.$root.on('click', '[data-sov-tab]', (e) => { this.tab = $(e.currentTarget).attr('data-sov-tab'); this.render(); });
 		this.$root.on('click', '[data-sov-review]', () => this.showReview());
 		this.$root.on('click', '[data-sov-refresh]', () => this.refresh({ fresh_ad: 1 }));
-		this.$root.on('input', '.sov-filter input', (e) => { this.q = e.target.value; this.renderRecords(); });
+		this.$root.on('input', '.sov-filter', (e) => { this.q = e.target.value; this.renderRecords(); });
 		// Every minute while the page is the one on screen and the tab is visible.
 		this.timer = setInterval(() => {
 			if (document.visibilityState === 'visible' && (frappe.get_route() || [])[0] === 'store-overview') this.refresh();
@@ -427,29 +336,26 @@ class StoreOverview {
 		const kpis = [this.salesTiles(), this.tile4473(), this.tileStock()].join('');
 		const main = [this.card4473(), this.cardPickups()].filter(Boolean).join('');
 		const side = [this.cardDrawer(), this.cardAD(), this.cardArriving()].filter(Boolean).join('');
-		const lede = sovSummary(d);
 		this.$body.html(`
-			<div>
-				<div class="sov-eyebrow">${sovEsc(sovEyebrow(d.today))}</div>
-				${lede ? `<div class="sov-lede">${sovEsc(lede)}</div>` : ''}
-			</div>
-			${kpis ? `<div class="sov-kpis">${kpis}</div>` : ''}
+			${kpis ? `<div class="sov-card sov-kpis">${kpis}</div>` : ''}
 			${main || side ? `<div class="sov-grid${main && side ? '' : ' sov-one'}">
 				${main ? `<div class="sov-col">${main}</div>` : ''}
 				${side ? `<div class="sov-col sov-side">${side}</div>` : ''}
 			</div>` : ''}`);
+		this.drawTabs();
+	}
+
+	header(title, right) {
+		return `<div class="sov-ch"><div class="sov-ct">${sovEsc(title)}</div>${right ? `<div class="sov-push">${right}</div>` : ''}</div>`;
 	}
 
 	error(title) {
-		return `<section class="sov-card"><div class="sov-ch"><div class="sov-ct">${sovEsc(title)}</div></div>
-			<div class="sov-err">${__('This could not be loaded. The rest of the page is up to date.')}</div></section>`;
+		return `<section class="sov-card">${this.header(title)}<div class="sov-empty">${__('Could not be loaded.')}</div></section>`;
 	}
 
-	tile(label, value, sub, extra) {
-		return `<div class="sov-card sov-kpi"><div class="sov-kpit">
-			<div class="sov-kpil">${sovEsc(label)}</div>
-			<div class="sov-kpiv">${value}</div>
-			<div class="sov-kpis2">${sub || '&nbsp;'}</div></div>${extra || ''}</div>`;
+	tile(label, value, sub) {
+		return `<div class="sov-kpi"><div class="sov-muted">${sovEsc(label)}</div>
+			<div class="sov-kpiv">${value}</div><div class="sov-muted">${sub || '&nbsp;'}</div></div>`;
 	}
 
 	salesTiles() {
@@ -458,15 +364,10 @@ class StoreOverview {
 		if (s.error) return this.tile(__('Sales today'), '—', __('Could not be loaded')) + this.tile(__('Transactions'), '—', '');
 		const k = sovSales(s.days);
 		const day = __(sovWeekday(this.data.today));
-		const delta = k.lastWeek
-			? `<span>${__('Last {0}', [day])}</span><span class="sov-strong">${sovMoney(k.lastWeek)}</span>`
-			: `<span>${__('No sales last {0}', [day])}</span>`;
-		const bars = `<div class="sov-bars" title="${__('Last 7 days')}">${k.bars.map((h, i) =>
-			`<span class="sov-bar${i === k.bars.length - 1 ? ' now' : ''}" style="height:${h}px"></span>`).join('')}</div>`;
 		const value = s.report
 			? `<a href="${sovRoute('Report', 'Sales Report')}" style="color:inherit">${sovMoney(k.net)}</a>` : sovMoney(k.net);
-		return this.tile(__('Sales today'), value, delta, bars)
-			+ this.tile(__('Transactions'), String(k.tx), `<span>${__('Avg. ticket')}</span><span class="sov-strong">${sovMoney(k.avg)}</span>`);
+		return this.tile(__('Sales today'), value, k.lastWeek ? __('{0} last {1}', [sovMoney(k.lastWeek), day]) : __('No sales last {0}', [day]))
+			+ this.tile(__('Transactions'), String(k.tx), k.tx ? __('{0} average', [sovMoney(k.avg)]) : '');
 	}
 
 	tile4473() {
@@ -474,9 +375,7 @@ class StoreOverview {
 		if (!b) return '';
 		if (b.error) return this.tile(__('Open 4473s'), '—', __('Could not be loaded'));
 		const delayed = b.rows.filter((r) => r.nics_status === 'Delayed').length;
-		const sub = delayed
-			? `<span class="sov-warnc"><span class="sov-dot"></span></span><span>${__('{0} delayed by NICS', [delayed])}</span>`
-			: `<span class="sov-okc"><span class="sov-dot"></span></span><span>${__('none delayed')}</span>`;
+		const sub = delayed ? `<span class="sov-warnc">${__('{0} delayed by NICS', [delayed])}</span>` : '';
 		return this.tile(__('Open 4473s'), String(b.rows.length), sub);
 	}
 
@@ -488,57 +387,64 @@ class StoreOverview {
 		if (b.consignment) parts.push(__('{0} on consignment', [b.consignment]));
 		if (b.transfers) parts.push(__('{0} customer transfers', [b.transfers]));
 		const value = `<a href="${sovRoute('Report', 'Firearms In Stock')}" style="color:inherit">${b.total}</a>`;
-		return this.tile(__('Firearms in stock'), value, parts.length ? `<span>${sovEsc(parts.join(' · '))}</span>` : '');
+		return this.tile(__('Firearms in stock'), value, sovEsc(parts.join(', ')));
 	}
 
 	card4473() {
 		const b = this.data.open_4473;
 		if (!b) return '';
 		if (b.error) return this.error(__('Open 4473s'));
-		const tabs = sovTabs(b.rows).map((t) => `<button class="sov-tab${t.key === this.tab ? ' on' : ''}" data-sov-tab="${t.key}">
-			<span>${__(t.key)}</span><span class="sov-tabn">${t.n}</span></button>`).join('');
-		const rows = sovTabRows(b.rows, this.tab).map((r) => {
+		const records = b.records
+			? `<a class="btn btn-default btn-sm" href="${sovRoute('Report', 'Form 4473 Records')}">${__('All records')}</a>` : '';
+		return `<section class="sov-card">
+			${this.header(__('Open 4473s'), `<span class="sov-tabs"></span> ${records}`)}
+			<div class="sov-trow sov-thead"><span>${__('Customer')}</span><span>${__('Firearm')}</span><span>${__('NICS')}</span><span>${__('Started')}</span><span></span></div>
+			<div class="sov-4473-rows">${this.rows4473()}</div>
+		</section>`;
+	}
+
+	rows4473() {
+		const b = this.data.open_4473;
+		return sovTabRows(b.rows, this.tab).map((r) => {
 			const gun = sovGunLabel(r.guns);
 			const pill = sovNicsPill(r.nics_status);
-			const sub = r.form_4473_status ? __('4473 {0}', [r.form_4473_status]) : '';
 			return `<div class="sov-trow">
-				<span class="sov-who"><span class="sov-av">${sovEsc(sovInitials(r.customer_name))}</span>
-					<span class="sov-strong sov-trunc">${sovEsc(r.customer_name)}</span></span>
-				<span class="sov-stack"><span class="sov-trunc">${sovEsc(gun.name)}</span>
-					<span class="sov-mono sov-trunc">${gun.serials ? 'SN ' + sovEsc(gun.serials) : ''}</span></span>
-				<span class="sov-stack"><span class="sov-pill ${pill.cls}"><span class="sov-dot"></span><span>${__(pill.label)}</span></span>
-					<span class="sov-sub">${sovEsc(sub)}</span></span>
-				<span class="sov-mono">${sovEsc(sovStarted(r.started, this.data.today))}</span>
+				<span class="sov-strong">${sovEsc(r.customer_name)}</span>
+				<span class="sov-stack"><span>${sovEsc(gun.name)}</span>
+					<span class="sov-muted">${sovEsc(gun.serials)}</span></span>
+				<span class="sov-stack">${frappe.ui.badge.html({ label: __(pill.label), theme: SOV_THEMES[pill.cls] })}
+					<span class="sov-muted">${r.form_4473_status ? sovEsc(__('4473 {0}', [r.form_4473_status])) : ''}</span></span>
+				<span>${sovEsc(sovStarted(r.started, this.data.today))}</span>
 				<span class="sov-endc">${b.can_open ? `<a class="btn btn-default btn-xs" href="${sovRoute('DocType', 'POS Invoice')}/${encodeURIComponent(r.invoice)}">${__(sovRowAction(r.nics_status))}</a>` : ''}</span>
 			</div>`;
-		}).join('');
-		const records = b.records
-			? `<a class="btn btn-default btn-sm sov-push" href="${sovRoute('Report', 'Form 4473 Records')}">${__('All records')}</a>` : '';
-		return `<section class="sov-card sov-cardcol">
-			<div class="sov-ch"><div><div class="sov-ct">${__('Open 4473s')}</div>
-				<div class="sov-cs">${__('Background checks started, firearm not yet transferred.')}</div></div>${records}</div>
-			<div class="sov-tabs">${tabs}</div>
-			<div class="sov-trow sov-thead"><span>${__('Customer')}</span><span>${__('Firearm')}</span><span>${__('NICS')}</span><span>${__('Started')}</span><span></span></div>
-			${rows || `<div class="sov-empty">${__('Nothing in this state.')}</div>`}
-		</section>`;
+		}).join('') || `<div class="sov-empty">${__('None')}</div>`;
+	}
+
+	// The tabs redraw only the rows, so the keyboard focus stays on them.
+	drawTabs() {
+		const b = this.data.open_4473;
+		if (!b || b.error) return;
+		new frappe.ui.TabButtons({
+			label: __('NICS result'), value: this.tab,
+			options: sovTabs(b.rows).map((t) => ({ label: `${__(t.key)} ${t.n}`, value: t.key })),
+			on_change: (value) => { this.tab = value; this.$body.find('.sov-4473-rows').html(this.rows4473()); },
+		}).$el.appendTo(this.$body.find('.sov-tabs'));
 	}
 
 	cardPickups() {
 		const b = this.data.pickups;
 		if (!b) return '';
-		if (b.error) return this.error(__('Waiting on pickup'));
+		if (b.error) return this.error(__('Transfers waiting on pickup'));
 		const rows = b.rows.map((p) => `<div class="sov-prow">
-			<span class="sov-strong sov-trunc">${sovEsc(p.customer)}</span>
-			<span class="sov-stack"><span class="sov-trunc">${sovEsc(p.item_name)}</span><span class="sov-mono">SN ${sovEsc(p.serial)}</span></span>
-			<span class="sov-sub sov-trunc">${p.source_name ? __('from {0}', [sovEsc(p.source_name)]) : ''}</span>
-			<span class="sov-days ${sovDaysClass(p.days_in_store)}">${__('{0} days', [p.days_in_store])}</span>
+			<span class="sov-strong">${sovEsc(p.customer)}</span>
+			<span class="sov-stack"><span>${sovEsc(p.item_name)}</span><span class="sov-muted">${sovEsc(p.serial)}</span></span>
+			<span class="sov-muted">${p.source_name ? __('from {0}', [sovEsc(p.source_name)]) : ''}</span>
+			<span class="sov-days ${sovDaysClass(p.days_in_store)}">${ffl.count(p.days_in_store, 'day', 'days')}</span>
 		</div>`).join('');
 		const all = this.data.links.pickups
-			? `<a class="btn btn-default btn-sm sov-push" href="${sovRoute('Report', 'Pending Transfer Pickups')}">${__('View all {0}', [b.total])}</a>` : '';
-		return `<section class="sov-card sov-cardcol">
-			<div class="sov-ch"><div><div class="sov-ct">${__('Waiting on pickup')}</div>
-				<div class="sov-cs">${__('Inbound FFL transfers logged in, customer not in yet.')}</div></div>${all}</div>
-			${rows || `<div class="sov-empty">${__('No transfer guns waiting.')}</div>`}
+			? `<a class="btn btn-default btn-sm" href="${sovRoute('Report', 'Pending Transfer Pickups')}">${__('View all {0}', [b.total])}</a>` : '';
+		return `<section class="sov-card">${this.header(__('Transfers waiting on pickup'), all)}
+			${rows || `<div class="sov-empty">${__('None')}</div>`}
 		</section>`;
 	}
 
@@ -546,21 +452,19 @@ class StoreOverview {
 		const b = this.data.drawer;
 		if (!b) return '';
 		if (b.error) return this.error(__('Cash drawer'));
-		const status = b.counted
-			? `<span class="sov-pill ok sov-push"><span class="sov-dot"></span><span>${__('Counted')}</span></span>`
-			: `<span class="sov-pill warn sov-push"><span class="sov-dot"></span><span>${__('Not counted')}</span></span>`;
-		const sub = b.open_shifts ? __('{0} register shift(s) open', [b.open_shifts]) : __('Since the last close');
+		const status = b.counted ? { label: __('Counted'), theme: 'green' } : { label: __('Not counted'), theme: 'amber' };
 		const go = this.data.links.cash_drawer
 			? `<div class="sov-two"><a class="btn btn-default" href="/desk/cash-drawer">${__('Cash expense')}</a>
 				<a class="btn btn-default" href="/desk/cash-drawer">${__('Close the day')}</a></div>` : '';
-		return `<section class="sov-card sov-pad">
-			<div class="sov-rowh"><div><div class="sov-ct">${__('Cash drawer')}</div><div class="sov-cs">${sovEsc(sub)}</div></div>${status}</div>
-			<div class="sov-kv"><span class="sov-kvl">${__('Opening')}</span><span>${sovMoney(b.opening)}</span></div>
-			<div class="sov-kv"><span class="sov-kvl">${__('Cash in')}</span><span>${sovMoney(b.cash_in)}</span></div>
-			<div class="sov-kv"><span class="sov-kvl">${__('Paid out')}</span><span>${sovMoney(-b.cash_out)}</span></div>
-			<div class="sov-kv sov-kvt"><span>${__('Expected in drawer')}</span><span>${sovMoney(b.expected)}</span></div>
+		const row = (label, value, cls) => `<div class="sov-kv${cls || ''}"><span>${label}</span><span>${value}</span></div>`;
+		return `<section class="sov-card">${this.header(__('Cash drawer'), frappe.ui.badge.html(status))}<div class="sov-pad">
+			${b.open_shifts ? row(__('Open register shifts'), b.open_shifts) : ''}
+			${row(__('Opening'), sovMoney(b.opening))}
+			${row(__('Cash in'), sovMoney(b.cash_in))}
+			${row(__('Paid out'), sovMoney(-b.cash_out))}
+			${row(__('Expected in drawer'), sovMoney(b.expected), ' sov-kvt')}
 			${go}
-		</section>`;
+		</div></section>`;
 	}
 
 	cardAD() {
@@ -568,36 +472,28 @@ class StoreOverview {
 		if (!b) return '';
 		if (b.error) return this.error(__('A&D'));
 		if (b.off) {
-			return `<section class="sov-card sov-pad"><div class="sov-rowh"><div><div class="sov-ct">${__('A&D')}</div>
-				<div class="sov-cs"><span class="sov-mutec"><span class="sov-dot"></span></span><span>${__('FastBound off')}</span></div></div></div></section>`;
+			return `<section class="sov-card">${this.header(__('A&D'), `<span class="sov-muted">${__('FastBound off')}</span>`)}</section>`;
 		}
 		const open = (b.retrying || 0) + (b.needs_person || 0);
-		const synced = b.synced_at ? __('synced {0}', [sovAgo(b.synced_at, this.data.now || '')]) : __('nothing synced yet');
-		const notLogged = `<div class="sov-statv${b.needs_person ? ' sov-warnc' : ''}">${open}</div>`;
-		const split = open ? `<div class="sov-sub">${__('{0} retrying · {1} need a person', [b.retrying || 0, b.needs_person || 0])}</div>` : '';
-		const review = b.can_review && open
-			? `<button class="btn btn-default sov-wide" data-sov-review="1">${__('Review {0} not logged', [open])}</button>` : '';
-		return `<section class="sov-card sov-pad">
-			<div class="sov-rowh"><div><div class="sov-ct">${__('A&D')}</div>
-				<div class="sov-cs"><span class="${b.needs_person ? 'sov-warnc' : 'sov-okc'}"><span class="sov-dot"></span></span><span>${__('FastBound')} · ${sovEsc(synced)}</span></div></div>
-				<button class="btn btn-default btn-xs sov-push" data-sov-refresh="1" title="${__('Refresh')}">${frappe.utils.icon('refresh', 'xs')}</button></div>
-			<div class="sov-stats">
-				<div class="sov-stat"><div class="sov-statv">${b.acquired}</div><div class="sov-sub">${__('Acquired')}</div></div>
-				<div class="sov-stat"><div class="sov-statv">${b.disposed}</div><div class="sov-sub">${__('Disposed')}</div></div>
-				<div class="sov-stat">${notLogged}<div class="sov-sub">${__('Not logged')}</div></div>
-			</div>
-			${split}${review}
-		</section>`;
+		const row = (label, value) => `<div class="sov-kv"><span>${label}</span><span>${value}</span></div>`;
+		const refresh = `<button class="btn btn-default btn-xs" data-sov-refresh="1" title="${__('Refresh')}" aria-label="${__('Refresh')}">${frappe.utils.icon('refresh', 'xs')}</button>`;
+		return `<section class="sov-card">${this.header(__('A&D'), refresh)}<div class="sov-pad">
+			${row(__('Acquired today'), b.acquired)}
+			${row(__('Disposed today'), b.disposed)}
+			${b.retrying ? row(__('Not logged, will retry'), b.retrying) : ''}
+			${b.needs_person ? row(__('Not logged, needs a person'), `<span class="sov-warnc">${b.needs_person}</span>`) : ''}
+			${row(__('FastBound synced'), b.synced_at ? sovEsc(sovAgo(b.synced_at, this.data.now || '')) : __('never'))}
+			${b.can_review && open ? `<button class="btn btn-default" data-sov-review="1">${__('Review {0} not logged', [open])}</button>` : ''}
+		</div></section>`;
 	}
 
 	showReview() {
 		const recs = (this.data.ad && this.data.ad.records) || [];
 		const row = (r) => `<tr><td><a href="${sovRoute('DocType', r.doctype)}/${encodeURIComponent(r.name)}">${sovEsc(r.name)}</a></td>
-			<td>${r.terminal ? `<span class="indicator-pill orange">${__('Needs a person')}</span>` : `<span class="indicator-pill blue">${__('Will retry')}</span>`}</td>
+			<td>${frappe.ui.badge.html(r.terminal ? { label: __('Needs a person'), theme: 'amber' } : { label: __('Will retry') })}</td>
 			<td class="small text-muted">${sovEsc(r.error || __('Not pushed yet'))}</td></tr>`;
-		const d = new frappe.ui.Dialog({ title: __('Not in the bound book yet'), size: 'large', fields: [{ fieldtype: 'HTML', fieldname: 'list' }] });
-		d.fields_dict.list.$wrapper.html(`<p class="text-muted">${__('Submitted here, not yet written to FastBound (submitted over 15 minutes ago). "Will retry" ones are pushed again by the daily retry; the others need someone to fix the cause and push again.')}</p>
-			<table class="table table-sm"><thead><tr><th>${__('Record')}</th><th>${__('State')}</th><th>${__('Last error')}</th></tr></thead>
+		const d = new frappe.ui.Dialog({ title: __('Not in FastBound yet'), size: 'large', fields: [{ fieldtype: 'HTML', fieldname: 'list' }] });
+		d.fields_dict.list.$wrapper.html(`<table class="table table-sm"><thead><tr><th>${__('Record')}</th><th>${__('State')}</th><th>${__('Last error')}</th></tr></thead>
 			<tbody>${recs.map(row).join('')}</tbody></table>`);
 		d.show();
 	}
@@ -608,20 +504,16 @@ class StoreOverview {
 		if (b.error) return this.error(__('Arriving'));
 		const rows = b.orders.map((o) => {
 			const a = sovArrival(o);
-			const right = a.kind === 'progress'
-				? `<span class="sov-strong">${a.got} <span class="sov-sub">/ ${a.of}</span></span>`
-				: `<span class="sov-sub">${sovEsc(__(a.label))}</span>`;
-			const bar = a.kind === 'progress' ? `<div class="sov-prog"><div class="sov-progf" style="width:${a.pct}%"></div></div>` : '';
-			return `<div class="sov-arr"><div class="sov-arrl"><span class="sov-strong">${sovEsc(o.distributor)}</span>
-				<span class="sov-mono">${sovEsc(o.name)} · ${__('{0} units to come', [o.outstanding])}</span></div>${right}</div>${bar}`;
+			const right = a.kind === 'progress' ? __('{0} of {1} received', [a.got, a.of]) : __(a.label);
+			return `<div class="sov-kv sov-arr"><span class="sov-stack"><span class="sov-strong">${sovEsc(o.distributor)}</span>
+				<span class="sov-muted">${sovEsc(o.name)}</span></span><span class="sov-muted">${sovEsc(right)}</span></div>`;
 		}).join('');
-		const receive = this.data.links.receive ? `<a class="btn btn-primary sov-wide" href="/desk/receive-goods">${__('Receive goods')}</a>` : '';
-		return `<section class="sov-card sov-pad sov-span2">
-			<div><div class="sov-ct">${__('Arriving')}</div><div class="sov-cs">${__('Distributor orders not fully received.')}</div></div>
-			${rows || `<div class="sov-sub">${__('Nothing on the way.')}</div>`}
-			${b.total > b.orders.length ? `<div class="sov-sub">${__('and {0} more', [b.total - b.orders.length])}</div>` : ''}
+		const receive = this.data.links.receive ? `<a class="btn btn-default" href="/desk/receive-goods">${__('Receive goods')}</a>` : '';
+		return `<section class="sov-card sov-span2">${this.header(__('Arriving'))}<div class="sov-pad">
+			${rows || `<div class="sov-muted">${__('None')}</div>`}
+			${b.total > b.orders.length ? `<div class="sov-muted">${__('and {0} more', [b.total - b.orders.length])}</div>` : ''}
 			${receive}
-		</section>`;
+		</div></section>`;
 	}
 
 	drawRecords() {
@@ -630,9 +522,9 @@ class StoreOverview {
 			this.$records.empty();
 			return;
 		}
-		this.$records.html(`<div class="sov-rech"><div class="sov-ct" style="font-size:15px">${__('All records')}</div>
-			<div class="sov-filter"><input type="search" class="form-control input-sm" placeholder="${__('Filter…')}" value="${sovEsc(this.q)}"></div></div>
-			<div class="sov-card sov-recs"></div>`);
+		this.$records.html(`<section class="sov-card">${this.header(__('All records'),
+			`<input type="search" class="form-control input-sm sov-filter" aria-label="${__('Filter records')}" placeholder="${__('Filter')}" value="${sovEsc(this.q)}">`)}
+			<div class="sov-recs"></div></section>`);
 		this.renderRecords();
 	}
 
@@ -641,17 +533,17 @@ class StoreOverview {
 		if (!b || b.error) return;
 		const groups = sovFilterRecords(b, this.q);
 		this.$records.find('.sov-recs').html(groups.length ? groups.map((g) => `<div class="sov-recg">
-			<div class="sov-recgt">${sovEsc(g.title)}</div>
+			<div class="sov-muted">${sovEsc(g.title)}</div>
 			${g.items.map((i) => `<a class="sov-rec" href="${sovEsc(sovRecordHref(i, (o) => frappe.utils.generate_route(o)))}">${sovEsc(i.label)}</a>`).join('')}
-		</div>`).join('') : `<div class="sov-sub">${__('No list matches that filter.')}</div>`);
+		</div>`).join('') : `<div class="sov-muted sov-recg">${__('None')}</div>`);
 	}
 }
 
 // Node (the unit tests) has `module`; the browser does not.
 if (typeof module !== 'undefined' && module.exports) {
 	module.exports = {
-		sovMoney, sovEsc, sovNoNics, sovEyebrow, sovWeekday, sovStarted, sovAgo, sovInitials, sovNicsState, sovNicsPill,
-		sovTabs, sovTabRows, sovRowAction, sovGunLabel, sovDaysClass, sovSales, sovBars, sovArrival,
-		sovSummary, sovFilterRecords, sovRoute, sovRecordHref, sovNeedRecords,
+		sovMoney, sovEsc, sovNoNics, sovWeekday, sovStarted, sovAgo, sovNicsState, sovNicsPill,
+		sovTabs, sovTabRows, sovRowAction, sovGunLabel, sovDaysClass, sovSales, sovArrival,
+		sovFilterRecords, sovRoute, sovRecordHref, sovNeedRecords,
 	};
 }

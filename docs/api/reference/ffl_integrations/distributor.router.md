@@ -23,7 +23,7 @@ to avoid an FDS Hold.
 
 **Permissions:** Distributor API roles.
 
-<sub>`apps/ffl_integrations/ffl_integrations/distributor/router.py:449`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/distributor/router.py:444`</sub>
 
 ## `update_order_ffl`
 
@@ -50,4 +50,4 @@ display and any later disposition read one destination.
 
 **Permissions:** Distributor order/console roles (this gate is deliberately widened to the console role).
 
-<sub>`apps/ffl_integrations/ffl_integrations/distributor/router.py:489`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/distributor/router.py:484`</sub>

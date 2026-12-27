@@ -18,5 +18,5 @@ class SavedCard(Document):
 		# Deleting an Active card would leave the token at the gateway with nothing here
 		# that can remove it.
 		if self.status == "Active":
-			frappe.throw(_("{0} is an active saved card — remove it first, so the card processor "
-				"forgets it too.").format(self.card_summary or self.name))
+			frappe.throw(_("{0} is an active saved card. Remove it first, so the card processor forgets it "
+				"too.").format(self.card_summary or self.name))

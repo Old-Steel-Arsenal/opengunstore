@@ -47,7 +47,7 @@
 			+ '</div>'
 			+ '<div class="invoice-total-date">'
 			+ '<div class="invoice-total">' + esc(fmt(row.grand_total, row.currency)) + '</div>'
-			+ '<button type="button" class="btn btn-xs btn-primary ffl-restore-btn">' + esc(__('Restore')) + '</button>'
+			+ '<button type="button" class="btn btn-xs btn-default ffl-restore-btn">' + esc(__('Restore')) + '</button>'
 			+ '</div>'
 			+ '</div><div class="seperator"></div>';
 	}
@@ -133,7 +133,7 @@
 				var out = (r && r.message) || {};
 				if (!out.name) return;
 				env.alert(out.renamed
-					? __('Restored as {0} (the original number {1} was already taken).', [out.name, out.original_name])
+					? __('Restored as {0}. The number {1} was taken.', [out.name, out.original_name])
 					: __('{0} restored.', [out.name]));
 				// Back to Draft (its onchange refreshes the list), then open the doc.
 				if (list.status_field && typeof list.status_field.set_value === 'function') {

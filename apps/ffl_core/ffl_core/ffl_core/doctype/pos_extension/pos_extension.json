@@ -2,7 +2,7 @@
  "actions": [],
  "autoname": "field:extension_id",
  "creation": "2026-09-12 12:00:00",
- "description": "One row per extension app on this bench: what it is, whether it is installed on this site, and the store's on/off switch. Maintained by ffl_core.extensions.registry.sync; toggled from the Extensions page.",
+ "description": "An extension app on this site. Switch it on or off on the Extensions page.",
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
@@ -73,7 +73,7 @@
    "label": "Enabled",
    "default": "1",
    "in_list_view": 1,
-   "description": "Off stops the extension and hides its POS actions; its data is kept."
+   "description": "Switching it off keeps its data."
   },
   {
    "fieldname": "column_break_state",
@@ -151,7 +151,7 @@
   {
    "fieldname": "license_required",
    "fieldtype": "Check",
-   "label": "Needs a licence (marketplace)",
+   "label": "Needs a license (marketplace)",
    "read_only": 1
   },
   {
@@ -267,7 +267,7 @@
  ],
  "in_create": 1,
  "links": [],
- "modified": "2026-12-02 12:00:00.000000",
+ "modified": "2026-12-26 18:00:00",
  "modified_by": "Administrator",
  "module": "FFL Core",
  "name": "POS Extension",

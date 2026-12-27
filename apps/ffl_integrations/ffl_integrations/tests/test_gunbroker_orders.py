@@ -16,6 +16,8 @@ about what did NOT happen.
 """
 from __future__ import annotations
 
+import threading
+import time
 from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch
 from zoneinfo import ZoneInfo
@@ -23,7 +25,7 @@ from zoneinfo import ZoneInfo
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
-from ffl_integrations.gunbroker import orders
+from ffl_integrations.gunbroker import fulfillment, orders
 from ffl_integrations.gunbroker.client import (
 	GunBrokerClient,
 	GunBrokerConfig,
@@ -31,6 +33,8 @@ from ffl_integrations.gunbroker.client import (
 	utc_stamp,
 )
 from ffl_integrations.tests import gunbroker_fixtures as fx
+from ffl_integrations.tests.gb_model_fixtures import SINGLE, ModelUnitCase
+from ffl_integrations.tests.test_gunbroker_model_accounting import _BookedCase
 from ffl_core.tests.narrow_stubs import answer_only, doctype_is
 
 
@@ -195,7 +199,7 @@ class TestCancellationBeforeInvoicing(_OrderCase):
 		subject, body = sent[0]
 		self.assertIn("refund due", subject)
 		self.assertIn("4471", body)
-		self.assertIn("unreferenced Receive entry reversed by a Pay entry", body)
+		self.assertIn("a Receive entry and a Pay entry, neither against an invoice", body)
 		self.assertIn("following your GunBroker refund procedure", body)
 		# The marker carries the real GunBroker order id, which is what the
 		# cash-basis report matches on, never the POS record name or a placeholder.
@@ -989,3 +993,201 @@ class TestSyncGate(_OrderCase):
 		enqueue = self._patch("frappe.enqueue")
 		orders.sync_orders()
 		enqueue.assert_not_called()
+
+
+class TestABlockedLineIsTriedAgain(_BookedCase):
+	"""Real documents: a gun another channel held when the order was read is held for
+	the GunBroker buyer once that conflict is cleared, without GunBroker touching the
+	order again."""
+
+	def setUp(self):
+		super().setUp()
+		self.gun = self.stock("GBO-HELD", item=SINGLE, woo_reserved=1, woo_order="WOO-7")
+		order = self.paid_order(qty=1, sku=f"{SINGLE}::{self.gun}")
+		self.assertIn("WOO-7", order.lines[0].reservation_error)
+		self.order = order
+		self.alerts.clear()
+
+	def clear_conflict(self):
+		frappe.db.set_value("Serial No", self.gun, {"woo_reserved": 0, "woo_order": ""})
+
+	def poll(self):
+		"""A poll in which GunBroker has nothing new."""
+		self._start(patch.object(orders, "gunbroker_enabled", return_value=True))
+		self._start(patch.object(orders, "GunBrokerClient", MagicMock()))
+		self._start(patch.object(orders, "_collect_rows", return_value=[]))
+		return orders.run_order_sync()
+
+	def test_the_poll_takes_the_hold(self):
+		self.clear_conflict()
+		self.poll()
+		self.order.reload()
+		self.assertEqual(self.held_by(self.gun), (True, self.order.name))
+		self.assertFalse(self.order.lines[0].reservation_error)
+		orders.fire_serial_channel_exit.assert_called_once_with(self.gun, reason="sold")
+
+	def test_a_gunbroker_outage_does_not_stop_it(self):
+		self.clear_conflict()
+		with patch.object(orders, "_record_batch_failure"):
+			self._start(patch.object(orders, "gunbroker_enabled", return_value=True))
+			self._start(patch.object(orders.GunBrokerClient, "from_settings",
+				side_effect=GunBrokerError("down")))
+			orders.run_order_sync()
+		self.assertEqual(self.held_by(self.gun), (True, self.order.name))
+
+	def test_a_line_still_blocked_is_left_as_it_is_and_nobody_is_mailed(self):
+		before = frappe.db.get_value("GunBroker Order", self.order.name, "modified")
+		self.poll()
+		self.assertEqual(self.alerts, [])
+		self.assertEqual(
+			frappe.db.get_value("GunBroker Order", self.order.name, "modified"), before)
+		self.assertEqual(self.held_by(self.gun), (False, ""))
+
+	def test_dispose_goes_through_without_waiting_for_the_poll(self):
+		self.clear_conflict()
+		self.dispose(self.order)
+		self.assertEqual(self.dispositions(self.order), [self.gun])
+
+	def test_dispose_is_still_refused_while_the_conflict_stands(self):
+		with self.assertRaises(frappe.ValidationError) as caught:
+			self.dispose(self.order)
+		self.assertIn("WOO-7", str(caught.exception))
+
+	def test_ship_goes_through_without_waiting_for_the_poll(self):
+		self.clear_conflict()
+		client = MagicMock()
+		client.config = MagicMock(default_parcel_weight_oz=16.0,
+			ship_from_warehouse_id="se-wh-1", store_id=None)
+		client.find_shipment_by_external_id.return_value = None
+		client.create_shipment.return_value = {"shipment_id": "se-777"}
+		with patch.object(fulfillment, "_shipstation_enabled", return_value=True), \
+				patch("ffl_integrations.shipstation.client.ShipStationClient.from_settings",
+					return_value=client):
+			fulfillment.push_gb_shipment(self.order.name)
+		self.assertEqual(self.held_by(self.gun), (True, self.order.name))
+
+
+class TestTheLastErrorIsClearedByAGoodPoll(ModelUnitCase):
+	def test_an_outage_that_is_over_no_longer_shows(self):
+		self._start(patch.object(orders, "gunbroker_enabled", return_value=True))
+		client = self._start(patch.object(orders.GunBrokerClient, "from_settings"))
+		self._start(patch.object(orders, "safe_log_error"))
+		client.side_effect = GunBrokerError("down")
+		orders.run_order_sync()
+		self.assertIn("down", orders.single_raw(orders.SETTINGS_DOCTYPE, "last_sync_error"))
+		client.side_effect = None
+		client.return_value.iter_orders_sold.return_value = []
+		orders.run_order_sync()
+		self.assertFalse(orders.single_raw(orders.SETTINGS_DOCTYPE, "last_sync_error"))
+
+
+class TestThePollAndTheCounterAtOnce(FrappeTestCase):
+	"""Ship or Record Payment commits while the poll waits for the order's row.
+
+	Two real sessions, so the order is committed (and deleted in tearDown)."""
+
+	def setUp(self):
+		super().setUp()
+		self.order_id = str(700000000 + int(frappe.generate_hash(length=6), 16))
+		self.order = frappe.get_doc({"doctype": "GunBroker Order", "gb_order_id": self.order_id,
+			"order_status": "Pending Fulfillment", "order_total": 500}).insert(ignore_permissions=True).name
+		frappe.db.commit()  # the other session must see it
+		self.addCleanup(self._delete)
+		for name in ("notify_admins", "safe_log_error"):
+			patcher = patch.object(orders, name)
+			patcher.start()
+			self.addCleanup(patcher.stop)
+		patcher = patch.object(orders, "safe_commit", side_effect=lambda: frappe.db.commit())
+		patcher.start()  # as in the worker, where every order commits
+		self.addCleanup(patcher.stop)
+
+	def _delete(self):
+		frappe.db.rollback()
+		frappe.delete_doc("GunBroker Order", self.order, force=True, ignore_permissions=True)
+		frappe.db.commit()
+
+	def _counter(self, write):
+		"""Start a second session that holds the order's row, writes and commits a second later."""
+		site, locked = frappe.local.site, threading.Event()
+
+		def run():
+			frappe.init(site=site, sites_path=".")
+			frappe.connect()
+			try:
+				frappe.set_user("Administrator")
+				order = frappe.get_doc("GunBroker Order", self.order, for_update=True)
+				locked.set()
+				time.sleep(1)
+				write(order)
+				frappe.db.commit()
+			finally:
+				locked.set()
+				frappe.destroy()
+
+		thread = threading.Thread(target=run)
+		thread.start()
+		self.addCleanup(thread.join)
+		self.assertTrue(locked.wait(30))
+
+	def _client(self, write):
+		client = MagicMock()
+
+		def get_order(_id):
+			self._counter(write)
+			return fx.order_detail(self.order_id, sku="", serial="", total=500.0)
+
+		client.get_order.side_effect = get_order
+		return client
+
+	def _payment(self, order):
+		order.update({"payment_mode_used": "Zelle", "payment_reference_no": "Z-1", "payment_amount": 500,
+			"payment_received_on": frappe.utils.nowdate()})
+		order.save(ignore_permissions=True)
+
+	def _shipment(self, order):
+		frappe.db.set_value("GunBroker Order", order.name, "shipstation_order_id", "se-1",
+			update_modified=False)
+
+	def _poll(self, write) -> str:
+		frappe.db.get_value("GunBroker Order", self.order, "modified")  # the pass has read before
+		return orders._ingest_with_savepoint(self._client(write), {"orderID": self.order_id}, 0)
+
+	def _now(self, field):
+		frappe.db.rollback()
+		return frappe.db.get_value("GunBroker Order", self.order, field)
+
+	def test_a_payment_recorded_meanwhile_is_kept(self):
+		self.assertEqual(self._poll(self._payment), "ingested")
+		self.assertEqual(self._now("payment_mode_used"), "Zelle")
+		self.assertEqual(self._now("gb_status"), 4)
+
+	def test_a_shipment_opened_meanwhile_is_kept(self):
+		self.assertEqual(self._poll(self._shipment), "ingested")
+		self.assertEqual(self._now("shipstation_order_id"), "se-1")
+		self.assertEqual(self._now("gb_status"), 4)
+
+	def test_nothing_is_lost_where_the_database_does_not_refuse_a_stale_lock(self):
+		frappe.db.sql("SET SESSION innodb_snapshot_isolation = 0")
+		self.addCleanup(frappe.db.sql, "SET SESSION innodb_snapshot_isolation = 1")
+		self.assertEqual(self._poll(self._shipment), "ingested")
+		self.assertEqual(self._now("shipstation_order_id"), "se-1")
+
+	def test_a_failure_after_the_lock_undoes_only_that_order(self):
+		with patch.object(orders, "reserve_order_serials", side_effect=GunBrokerError("no")):
+			self.assertEqual(self._poll(self._shipment), "failed")
+		self.assertEqual(self._now("shipstation_order_id"), "se-1")
+		self.assertFalse(self._now("gb_status"))
+		self.assertIn("no", self._now("sync_error"))
+
+	def test_a_blocked_line_is_retried_while_the_counter_holds_the_order(self):
+		order = frappe.get_doc("GunBroker Order", self.order)
+		order.append("lines", {"gb_item_id": "1", "sku": "", "qty": 1, "reservation_error": "held"})
+		order.save(ignore_permissions=True)
+		frappe.db.commit()  # the other session must see it
+		tried = []
+		real = orders.retry_blocked_lines
+		with patch.object(orders, "retry_blocked_lines",
+				side_effect=lambda name: name == self.order and tried.append(real(name).shipstation_order_id)):
+			self._counter(self._shipment)
+			orders._retry_blocked_orders()
+		self.assertEqual(tried, ["se-1"])

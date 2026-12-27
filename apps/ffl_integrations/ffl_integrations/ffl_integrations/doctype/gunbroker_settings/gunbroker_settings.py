@@ -114,16 +114,14 @@ class GunBrokerSettings(Document):
 			return
 		if raw is None:
 			frappe.msgprint(
-				_("GunBroker is running against the SANDBOX (Sandbox Mode has never "
-				  "been saved on this site, and the default is on). Save this form to "
-				  "record the choice explicitly."),
+				_("GunBroker is in sandbox mode, because Sandbox Mode has never been saved on this site. "
+				  "Save this form to confirm the choice."),
 				indicator="orange", alert=True)
 			return
 		if not self.sandbox_mode:
 			frappe.msgprint(
-				_("<b>GunBroker is pointed at the LIVE marketplace.</b> Listings "
-				  "created from this site are real offers to real buyers, and ending "
-				  "one after somebody has bought it means refunding them."),
+				_("<b>GunBroker is on the live marketplace.</b> Listings from this site are real offers to "
+				  "real buyers. Ending one after it is bought means a refund."),
 				indicator="red", alert=True)
 
 	def _check_webhook_credentials(self):
@@ -161,24 +159,22 @@ class GunBrokerSettings(Document):
 			has_group = bool((row.item_group or "").strip())
 			if has_type == has_group:
 				frappe.throw(
-					_("Category row {0}: fill in EITHER Firearm Type (for guns) OR "
-					  "Item Group (for ammunition, optics and parts) — not {1}."
-					  ).format(row.idx, _("both") if has_type else _("neither")),
-					title=_("Category Row Is Not Mappable"))
+					_("Category row {0}: fill in Firearm Type (for guns) or Item Group (for ammunition, "
+					  "optics and parts). This row has {1}.").format(
+					  row.idx, _("both") if has_type else _("neither")),
+					title=_("Category row is not usable"))
 
 	def _warn_about_shipping_costs(self):
 		if not self.enabled:
 			return
 		if float(self.long_gun_ship_cost or 0) <= 0 or float(self.handgun_ship_cost or 0) <= 0:
 			frappe.msgprint(
-				_("Long gun / handgun shipping is not set. Listing a gun will be "
-				  "refused with 'no shipping cost configured' until both are filled "
-				  "in — a $0 flat rate would mean shipping firearms for free."),
+				_("Long gun / handgun shipping is not set. Guns cannot be listed until both are filled in."),
 				indicator="orange")
 		if float(self.accessory_ship_cost or 0) <= 0:
 			frappe.msgprint(
-				_("Accessory / ammo shipping is not set. Item-level listings "
-				  "(ammunition, optics, parts) will be refused until it is."),
+				_("Accessory / ammo shipping is not set. Ammunition, optics and parts cannot be listed "
+				  "until it is."),
 				indicator="orange")
 
 	def _warn_about_end_strategy(self):
@@ -187,11 +183,9 @@ class GunBrokerSettings(Document):
 		configuration teaches people to ignore warnings."""
 		if self.end_strategy == "Manual Only":
 			frappe.msgprint(
-				_("End Listing Strategy is on the fallback setting. Every gun that "
-				  "leaves stock will have to be ended by hand on GunBroker, and until "
-				  "somebody does it the listing can still be bought. DELETE /Items is "
-				  "authorised for this account — normally this should be 'Delete "
-				  "Endpoint'."),
+				_("'End listings via' is on Manual Only. Every gun that leaves the store must be ended by "
+				  "hand on GunBroker, and can still be bought until it is. This account is authorized to "
+				  "use 'Delete Endpoint'."),
 				indicator="orange")
 
 	def _warn_about_auto_relist(self):
@@ -206,11 +200,9 @@ class GunBrokerSettings(Document):
 		if self.auto_relist in VALID_AUTO_RELIST:
 			return
 		frappe.msgprint(
-			_("<b>Auto-Relist is set to {0}, which will not work.</b> A fixed-price "
-			  "listing must use '4 Relist Fixed Price'. 2 is the auction value and "
-			  "has no effect here — listings would simply stop after their 30 days "
-			  "instead of relisting."
-			  ).format(self.auto_relist or _("(blank)")),
+			_("<b>Auto-Relist is set to {0}, which does not work for a fixed-price listing.</b> Use '4 "
+			  "Relist Fixed Price' (2 is the auction value), or listings stop after 30 days.").format(
+			  self.auto_relist or _("(blank)")),
 			indicator="red", alert=True)
 
 	def _enforce_card_switch(self):
@@ -224,8 +216,7 @@ class GunBrokerSettings(Document):
 			for f in card_fields:
 				self.set(f, 0)
 			frappe.msgprint(
-				_("Card payment methods were cleared: Accept Card Checkout is off, so "
-				  "a buyer could not use them even if the listing offered them."),
+				_("Card payment methods were cleared, because 'Accept cards' is off."),
 				indicator="orange")
 
 	def _require_deposit_account(self):
@@ -240,10 +231,8 @@ class GunBrokerSettings(Document):
 			return
 		if not self.check_deposit_account:
 			frappe.throw(
-				_("Set a Check Deposit Account before enabling GunBroker. Cheques and "
-				  "money orders are the only payment method this phase accepts, and "
-				  "recording one needs a real operating bank account to deposit into "
-				  "— not a clearing account."),
+				_("Set a Check Deposit Account before you switch on GunBroker. Checks and money orders are "
+				  "the only payment accepted, and they need a real bank account to be deposited into."),
 				title=_("GunBroker Settings incomplete"))
 		self._require_real_bank_account()
 
@@ -266,34 +255,25 @@ class GunBrokerSettings(Document):
 
 		if account.get("is_group"):
 			frappe.throw(
-				_("{0} is a group account — postings cannot be made to it. Choose the "
-				  "individual bank account underneath it."
-				  ).format(self.check_deposit_account),
+				_("{0} is a group account. Choose the bank account under it.").format(self.check_deposit_account),
 				title=_("GunBroker Settings incomplete"))
 
 		if (account.get("account_type") or "") != "Bank":
 			frappe.throw(
-				_("{0} is not a Bank account (it is {1}). The Check Deposit Account is "
-				  "where cheques and money orders are actually deposited, so it has to "
-				  "be the real bank account."
-				  ).format(self.check_deposit_account,
+				_("{0} is not a Bank account (it is {1}). Choose the bank account where checks and money "
+				  "orders are deposited.").format(self.check_deposit_account,
 					account.get("account_type") or _("untyped")),
 				title=_("GunBroker Settings incomplete"))
 
 		if self.check_deposit_account in _clearing_accounts(account.get("company")):
 			frappe.throw(
-				_("{0} is a clearing account, not an operating bank account. Money "
-				  "physically deposited at the bank must not be booked through a "
-				  "clearing account — it puts cheque deposits and card settlements in "
-				  "one place and breaks the month-end bank reconciliation. Use the "
-				  "bank account the deposits really go into."
-				  ).format(self.check_deposit_account),
+				_("{0} is a clearing account. Choose the bank account the deposits really go into, or the "
+				  "month-end bank reconciliation will not match.").format(self.check_deposit_account),
 				title=_("GunBroker Settings incomplete"))
 
 	def _warn_about_insecure_footer(self):
 		if "http://" in (self.description_footer or ""):
 			frappe.msgprint(
-				_("The description footer contains a plain http:// link or image. "
-				  "GunBroker serves listings over https, so browsers will block it "
-				  "and buyers will see a broken listing."),
+				_("The description footer contains a plain http:// link or image. Browsers will block it "
+				  "and buyers will see a broken listing. Use https:// instead."),
 				indicator="orange")

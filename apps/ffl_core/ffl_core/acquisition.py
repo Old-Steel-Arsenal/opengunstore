@@ -89,15 +89,14 @@ def record_firearm_acquisition(
 	key = (serial or "").strip()
 	use_box = _("If the gun was made without one, leave the serial blank and tick No serial number.")
 	if key and _serials.is_placeholder(key):
-		frappe.throw(_("{0} means the gun has no serial number. Typing a made-up serial or a "
-			"label instead would put that text in the bound book as the gun's serial.").format(key)
-			+ " " + use_box, title=_("Gun Without a Serial Number"))
+		frappe.throw(_("{0} means the gun has no serial number. A made-up serial or a label typed here would go "
+			"into the bound book as the gun's serial.").format(key)
+			+ " " + use_box, title=_("Gun without a serial number"))
 	ledger = (ledger_serial or "").strip() or (_serials.ledger_serial(key) if key else "")
 	if key and _serials.looks_like_tagged_key(key) and _serials.same_serial(key, ledger):
-		frappe.throw(_("{0} looks like a label the POS gives a gun, not the serial marked on "
-			"the gun. Typed in by hand, it would go into the bound book as the gun's serial. "
-			"Enter the serial exactly as the gun is marked.").format(key)
-			+ " " + use_box, title=_("Not a Serial Number"))
+		frappe.throw(_("{0} looks like a label the POS gives a gun, not the serial marked on the gun. Enter the "
+			"serial exactly as the gun is marked.").format(key)
+			+ " " + use_box, title=_("Not a serial number"))
 
 	existing = _existing(item_code, serial)
 	if existing:
@@ -105,10 +104,10 @@ def record_firearm_acquisition(
 		if (fastbound_id or "").strip() and other_fb and other_fb != fastbound_id.strip():
 			# Two different bound-book entries arriving on one key is a key-allocation
 			# bug upstream; collapsing them would lose a gun from the book.
-			frappe.throw(_("{0} {1} already records serial {2} for FastBound entry {3}; a second "
-				"entry ({4}) can't be booked on the same gun. Nothing was recorded.").format(
+			frappe.throw(_("{0} {1} already records serial {2} for FastBound entry {3}, so a second entry ({4}) "
+				"can't be booked on the same gun. Nothing was recorded.").format(
 				_("FFL Acquisition"), existing, serial, other_fb, fastbound_id),
-				title=_("Two Bound-Book Entries, One Gun"))
+				title=_("Two bound book entries for one gun"))
 		return existing
 
 	doc = frappe.get_doc({
@@ -160,11 +159,11 @@ def _validate_source_matrix(
 	source_id_number: str | None,
 ) -> None:
 	if source_type == "FFL Dealer" and not (source_ffl or "").strip():
-		frappe.throw(_("Source FFL number is required for source type 'FFL Dealer'."))
+		frappe.throw(_("Enter the source FFL number for an FFL dealer."))
 	if source_type in INDIVIDUAL_SOURCES and not (
 		(source_id_type or "").strip() and (source_id_number or "").strip()
 	):
-		frappe.throw(_("ID type and ID number are required for source type '{0}'.").format(source_type))
+		frappe.throw(_("Enter the ID type and ID number for a source of type '{0}'.").format(source_type))
 
 
 def _existing(item_code: str, serial: str) -> str | None:

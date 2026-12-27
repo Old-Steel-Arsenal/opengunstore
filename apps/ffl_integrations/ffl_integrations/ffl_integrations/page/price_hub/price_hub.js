@@ -21,7 +21,7 @@ frappe.pages['price-hub'].on_page_show = function (wrapper) {
 	if (wrapper.app) wrapper.app.shown();
 };
 
-const PERIODS = [[30, '30d'], [90, '90d'], [365, '1y'], [0, 'All']];
+const PERIODS = [[30, '30 days'], [90, '90 days'], [365, '1 year'], [0, 'All']];
 const SERIES_COLORS = ['var(--blue-500)', 'var(--orange-500)', 'var(--green-500)',
 	'var(--purple-500)', 'var(--red-500)', 'var(--cyan-500)'];
 const SIGNALS = [['cost_drop', 'Cost drops'], ['stockout', 'Running out'], ['fast_depletion', 'Selling fast']];
@@ -45,46 +45,40 @@ class PriceHubApp {
 					/* The only result, opened: nothing to choose between, the product takes the row. */
 					.price-hub .cols.solo { grid-template-columns: minmax(0, 1fr); }
 					.price-hub .cols.solo .hits { display: none; }
-					.price-hub .hit { display: flex; gap: 10px; align-items: center; padding: 7px 8px;
-						border-radius: 6px; cursor: pointer; font-size: 13px; }
-					.price-hub .hit:hover, .price-hub .hit.at { background: var(--bg-light-gray); }
-					.price-hub .hit.on { background: var(--control-bg); }
-					.price-hub .hit.out, .price-hub tr.out td { color: var(--text-muted); }
-					.price-hub .img { background: var(--bg-light-gray); border-radius: 6px; flex: none; overflow: hidden; }
+					.price-hub .hit { display: flex; width: 100%; gap: 10px; align-items: center; padding: 8px;
+						border: 0; border-radius: var(--border-radius-md); background: none; text-align: left; }
+					.price-hub .hit:hover, .price-hub .hit.at, .price-hub .hit.on { background: var(--subtle-fg); }
+					.price-hub .hit.out, .price-hub tr.out td, .price-hub .muted { color: var(--text-muted); }
+					.price-hub .img { background: var(--subtle-fg); border-radius: var(--border-radius-md); flex: none; overflow: hidden; }
 					.price-hub .img img { width: 100%; height: 100%; object-fit: contain; display: block; }
 					.price-hub .thumb { width: 40px; height: 40px; }
 					.price-hub .photo { width: 140px; height: 140px; }
 					.price-hub .btn-photo { width: 100%; height: 100%; }
-					.price-hub .muted { color: var(--text-muted); font-size: 12px; }
-					.price-hub .head { display: flex; gap: 16px; margin-bottom: 16px; }
-					.price-hub .head h3 { margin: 0 0 2px; font-size: 17px; font-weight: 600; }
-					.price-hub .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); gap: 8px; }
-					.price-hub .tile { background: var(--bg-light-gray); border-radius: 6px; padding: 8px 12px; }
-					.price-hub .tile b { display: block; font-size: 17px; font-weight: 600; }
-					.price-hub table { width: 100%; border-collapse: collapse; }
-					.price-hub th, .price-hub td { padding: 7px 8px; border-bottom: 1px solid var(--border-color);
-						font-size: 13px; text-align: left; vertical-align: middle; }
+					.price-hub .head { display: flex; flex-wrap: wrap; gap: 16px; margin-bottom: 16px; }
+					.price-hub h3, .price-hub h4 { margin: 0; font-size: 14px; font-weight: 600; }
+					.price-hub .facts { display: flex; flex-wrap: wrap; gap: 8px 32px; font-variant-numeric: tabular-nums; }
+					.price-hub table { width: 100%; }
+					.price-hub th, .price-hub td { padding: 8px; border-bottom: 1px solid var(--border-color); vertical-align: top; }
 					.price-hub th { font-weight: 400; color: var(--text-muted); }
 					.price-hub .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+					.price-hub .offers { overflow-x: auto; }
+					.price-hub .offers .muted { white-space: normal; }
+					@media (max-width: 600px) {
+						.price-hub .wide { display: none; }
+						.price-hub .offers td:last-child { white-space: normal; }
+					}
 					.price-hub .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
-					.price-hub .tag { font-size: 11px; font-weight: 600; border: 1px solid; border-radius: 4px;
-						padding: 0 5px; margin-left: 4px; white-space: nowrap; }
-					.price-hub .tag.good { color: var(--green-600); border-color: var(--green-300); }
-					.price-hub .tag.old { color: var(--text-muted); border-color: var(--border-color); }
-					.price-hub input.qty { width: 58px; display: inline-block; height: 24px; padding: 2px 6px; text-align: right; }
-					.price-hub .bar { display: flex; justify-content: space-between; align-items: center; margin: 22px 0 6px; }
+					.price-hub input.qty { width: 64px; display: inline-block; text-align: right; }
+					.price-hub .bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin: 24px 0 8px; }
 					.price-hub .chart svg { width: 100%; display: block; }
 					.price-hub .chart text { font-size: 11px; fill: var(--text-muted); }
-					.price-hub .readout { min-height: 18px; margin-top: 2px; }
+					.price-hub .readout { min-height: 21px; }
 					.price-hub .readout span { margin-right: 14px; white-space: nowrap; }
-					.price-hub .block { margin-top: 22px; }
-					.price-hub .signals { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 24px; margin-top: 18px; }
-					.price-hub .signals h4 { font-size: 13px; font-weight: 600; margin: 0 0 6px; }
-					.price-hub .signals tr { cursor: pointer; }
-					.price-hub .signals tr:hover td { background: var(--bg-light-gray); }
+					.price-hub .block { margin-top: 24px; }
+					.price-hub .signals { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 24px; margin-top: 16px; }
 				</style>
 				<input type="text" class="form-control search-box" autocomplete="off"
-					placeholder="${__('UPC / distributor SKU / mfg # / manufacturer / model…')}">
+					aria-label="${__('Search catalog')}" placeholder="${__('UPC, SKU, manufacturer or model')}">
 				<div class="signals"></div>
 				<div class="cols"><div class="hits"></div><div class="product"></div></div>
 			</div>`);
@@ -162,16 +156,13 @@ class PriceHubApp {
 		$s.html(SIGNALS.map(([name, title]) => {
 			const rows = this.signals[name] || [];
 			if (!rows.length) return '';
-			const body = rows.map((r, i) => `<tr data-list="${name}" data-i="${i}">
-				<td>${esc(r.name || r.sku)}<div class="muted">${esc(r.distributor)}</div></td>
+			// A product without a UPC is addressed <distributor>:<SKU>, see shown().
+			const body = rows.map((r) => `<tr>
+				<td><a href="/desk/price-hub/${encodeURIComponent(r.upc || `${r.distributor}:${r.sku}`)}">${esc(r.name || r.sku)}</a>
+					<div class="muted">${esc(r.distributor)}</div></td>
 				<td class="num">${signalFigure(name, r)}</td></tr>`).join('');
 			return `<div><h4>${__(title)}</h4><table><tbody>${body}</tbody></table></div>`;
 		}).join(''));
-		$s.find('tr').on('click', (e) => {
-			const r = this.signals[$(e.currentTarget).data('list')][$(e.currentTarget).data('i')];
-			this.$box.val(r.upc || r.sku);
-			this.search(true);
-		});
 	}
 
 	// ------------------------------------------------------------ search
@@ -180,7 +171,13 @@ class PriceHubApp {
 	// the only one, else the first.
 	search(open) {
 		const q = (this.$box.val() || '').trim();
-		if (this._catalogNotice()) return;
+		if (this._catalogNotice()) {
+			// The browser's copy may be old: someone can have set the catalog up since the desk was loaded.
+			ffl.capabilities.refresh().then(() => {
+				if (!ffl.capabilities.isOff('catalog')) this.search(open);
+			});
+			return;
+		}
 		const seq = this._searchSeq = (this._searchSeq || 0) + 1;
 		// Kept until a search comes back: the keystrokes before Enter leave a debounced
 		// search behind, and it is that one's answer which arrives.
@@ -235,12 +232,12 @@ class PriceHubApp {
 		if (!this.rows.length) { $h.html(`<div class="muted">${__('No matches.')}</div>`); return; }
 		$h.html(this.rows.map((row, i) => {
 			const inStock = row.offers.some((o) => o.qty > 0);
-			return `<div class="hit ${ffl_integrations.cart.keyOf(row) === key ? 'on' : ''} ${i === this.at ? 'at' : ''}
+			return `<button type="button" class="hit ${ffl_integrations.cart.keyOf(row) === key ? 'on' : ''} ${i === this.at ? 'at' : ''}
 					${inStock ? '' : 'out'}" data-i="${i}">
 				${image(row.image_url, 'thumb')}
 				<div><div>${esc(row.item_name || row.model || '')}</div>
 					<div class="muted">${inStock ? __('from {0}', [money(row.offers[0].cost)]) : __('Out of stock')}</div></div>
-			</div>`;
+			</button>`;
 		}).join(''));
 		$h.find('.hit').on('click', (e) => this.select(this.rows[$(e.currentTarget).data('i')]));
 	}
@@ -298,43 +295,43 @@ class PriceHubApp {
 		const offers = row.offers.map((o, i) => {
 			const mine = line && line.pick === o.distributor;
 			const s = of(o.distributor);
-			const tags = [
-				i === 0 && o.qty > 0 ? `<span class="tag good">${__('Best')}</span>` : '',
-				s && atLow(s) ? `<span class="tag good">${this.days ? __('{0} low', [period]) : __('Lowest')}</span>` : '',
-				s && (s.state === 'stale' || s.state === 'incomplete') ? `<span class="tag old">${__('Not current')}</span>` : '',
-			].join('');
+			const note = [
+				s && atLow(s) ? (this.days ? __('lowest in {0}', [__(period)]) : __('lowest')) : '',
+				s && (s.state === 'stale' || s.state === 'incomplete') ? __('history not current') : '',
+			].filter(Boolean).join(', ');
 			const byCase = o.units_per_case > 0 && o.case_cost > 0 && o.case_cost < o.cost
 				? `<div class="muted">${__('{0} by the case of {1}', [money(o.case_cost), o.units_per_case])}</div>` : '';
 			return `<tr class="${o.qty > 0 ? '' : 'out'}" data-house="${esc(o.distributor)}">
-				<td style="white-space:nowrap;"><span class="dot" style="background:${color(o.distributor)}"></span>${esc(o.distributor)}
-					${tags ? `<div style="margin:2px 0 0 10px;">${tags}</div>` : ''}</td>
+				<td><span class="dot" style="background:${color(o.distributor)}"></span>${esc(o.distributor)}
+					${note ? `<div class="muted">${note}</div>` : ''}</td>
 				<td class="num">${money(o.cost)}${byCase}</td>
-				<td class="num">${atMap(row.map, o.cost)}</td>
+				<td class="num wide">${atMap(row.map, o.cost)}</td>
 				<td class="num">${o.qty}</td>
 				<td class="num">${orderCell(o, mine ? line.qty : 0, this.qty[o.distributor])}</td>
 			</tr>`;
 		}).join('');
-		const periods = PERIODS.map(([days, label]) => `<button class="btn btn-xs ${days === this.days
-			? 'btn-primary' : 'btn-default'} btn-period" data-days="${days}">${__(label)}</button>`).join(' ');
 		// Drawn at the width it is shown at, so its text is not scaled with it.
 		const width = Math.max(480, Math.round(this.$body.find('.product').width()) || 720);
 		const plot = this.detail ? chart(series, color, width) : null;
+		// The product is drawn again when its history arrives: a keyboard on the periods stays there.
+		const onPeriods = $(document.activeElement).closest('.periods').length > 0;
 		this.$body.find('.product').html(`
 			<div class="head">
-				<div class="img photo">${ffl_integrations.photo.html(row.image_url, row.item_name)}</div>
-				<div style="flex:1; min-width:0;">
+				${row.image_url ? `<div class="img photo">${ffl_integrations.photo.html(row.image_url, row.item_name)}</div>` : ''}
+				<div>
 					<h3>${esc(row.item_name || '')}</h3>
-					<div class="muted" style="margin-bottom:12px;">${esc(row.upc || row.offers[0].sku || '')}</div>
-					<div class="tiles">${tile(__('MAP'), money(row.map))}${tile(__('MSRP'), money(row.msrp))}</div>
+					<div class="muted">${esc(row.upc || row.offers[0].sku || '')}</div>
+					<div class="facts" style="margin-top:12px">${fact(__('MAP'), money(row.map))}${fact(__('MSRP'), money(row.msrp))}</div>
 				</div>
 			</div>
+			<div class="offers">
 			<table><thead><tr><th>${__('Distributor')}</th><th class="num">${__('Cost')}</th>
-				<th class="num">${__('At MAP')}</th><th class="num">${__('Stock')}</th><th></th></tr></thead>
-				<tbody>${offers}</tbody></table>
-			<div class="bar"><span class="muted">${__('Cost history')}${this.shortened
-				? ` · ${__('All is too long to draw, showing 1y')}` : ''}</span><span>${periods}</span></div>
+				<th class="num wide">${__('Margin at MAP')}</th><th class="num">${__('Stock')}</th><th></th></tr></thead>
+				<tbody>${offers}</tbody></table></div>
+			<div class="bar"><h4>${__('Cost history')}</h4>
+				<span>${this.shortened ? __('Too much to draw. Showing 1 year.') : ''}</span><span class="periods"></span></div>
 			<div class="chart">${plot ? plot.html : ''}</div>
-			<div class="readout muted"></div>
+			<div class="readout"></div>
 			${store(d.store)}`);
 		const $p = this.$body.find('.product');
 		ffl_integrations.photo.bind($p);
@@ -347,13 +344,18 @@ class PriceHubApp {
 			this.addToCart($tr.data('house'), Math.max(1, parseInt($tr.find('input.qty').val(), 10) || 1));
 		});
 		$p.find('.btn-undo').on('click', () => this.addToCart(null, -line.qty));
-		$p.find('.btn-period').on('click', (e) => {
-			this.days = $(e.currentTarget).data('days');
-			this.shortened = false;
-			this.detail = Object.assign({}, this.detail, { trend: null });
-			this.renderProduct();
-			this.loadDetail();
+		const tabs = new frappe.ui.TabButtons({
+			label: __('Cost history'), value: this.days, options: PERIODS.map(([value, label]) => ({ value, label: __(label) })),
+			on_change: (days) => {
+				this.days = days;
+				this.shortened = false;
+				this.detail = Object.assign({}, this.detail, { trend: null });
+				this.renderProduct();
+				this.loadDetail();
+			},
 		});
+		$p.find('.periods').append(tabs.$el);
+		if (onPeriods) tabs.selected.el.focus();
 	}
 }
 
@@ -361,8 +363,8 @@ class PriceHubApp {
 // while the distributor has any.
 function orderCell(o, inCart, qty) {
 	const undo = inCart ? `<span class="muted">${__('{0} in cart', [inCart])}</span>
-		<button class="btn btn-xs btn-default btn-undo">${__('Undo')}</button> ` : '';
-	const add = o.qty > 0 ? `<input type="number" min="1" value="${qty || 1}" class="form-control qty">
+		<button class="btn btn-xs btn-default btn-undo">${__('Remove')}</button> ` : '';
+	const add = o.qty > 0 ? `<input type="number" min="1" value="${qty || 1}" class="form-control qty" aria-label="${__('Qty')}">
 		<button class="btn btn-xs btn-default btn-add">${__('Add')}</button>` : '';
 	return undo + add;
 }
@@ -375,17 +377,16 @@ function atLow(s) {
 // What a unit sold at MAP leaves over its cost.
 function atMap(map, cost) {
 	if (!(map > 0) || !(cost > 0)) return '—';
-	return `${money(map - cost)} <span class="muted">${(((map - cost) / map) * 100).toFixed(0)}%</span>`;
+	return `${money(map - cost)}<div class="muted">${(((map - cost) / map) * 100).toFixed(1)}%</div>`;
 }
 
 function signalFigure(name, r) {
+	const pct = Number(r.score).toFixed(1);
 	if (name === 'cost_drop') {
-		return `${money(r.current_value)}<div class="muted">−${money(r.amount)} · ${Number(r.score).toFixed(0)}%</div>`;
+		return `${money(r.current_value)}<div class="muted">${__('down {0} ({1}%)', [money(r.amount), pct])}</div>`;
 	}
-	if (name === 'stockout') {
-		return `${Math.round(r.current_value)} ${__('left')}<div class="muted">${__('{0} days', [Number(r.score).toFixed(1)])}</div>`;
-	}
-	return `${Math.round(r.current_value)} ${__('left')}<div class="muted">−${Math.round(r.amount)} · ${Number(r.score).toFixed(0)}%</div>`;
+	return `${__('{0} left', [Math.round(r.current_value)])}<div class="muted">${name === 'stockout'
+		? __('{0} days of stock', [pct]) : __('{0} gone ({1}%)', [Math.round(r.amount), pct])}</div>`;
 }
 
 // What this store holds, has coming, sells and paid: null when it has no Item for the product.
@@ -396,10 +397,11 @@ function store(s) {
 	const receipts = s.receipts.map((r) => `<tr><td>${frappe.datetime.str_to_user(r.posting_date)}</td>
 		<td>${esc(r.supplier || '')}</td><td class="num">${r.qty}</td><td class="num">${money(r.rate)}</td></tr>`).join('');
 	return `<div class="block">
-		<div class="tiles">${tile(__('On hand'), s.on_hand)}${tile(__('On order'), s.on_order)}
-			${tile(__('Sold 30d / 90d'), `${s.sold_30} / ${s.sold_90}`)}
-			${tile(__('Last paid'), money(paid))}${tile(__('Our price'), s.price > 0 ? money(s.price) : '—')}
-			${tile(__('Margin'), margin)}</div>
+		<h4 style="margin-bottom:12px">${__('This store')}</h4>
+		<div class="facts">${fact(__('On hand'), s.on_hand)}${fact(__('On order'), s.on_order)}
+			${fact(__('Sold in 30 days'), s.sold_30)}${fact(__('Sold in 90 days'), s.sold_90)}
+			${fact(__('Last paid'), money(paid))}${fact(__('Our price'), s.price > 0 ? money(s.price) : '—')}
+			${fact(__('Margin'), margin)}</div>
 		${receipts ? `<table style="margin-top:12px;"><thead><tr><th>${__('Received')}</th><th>${__('From')}</th>
 			<th class="num">${__('Qty')}</th><th class="num">${__('Paid')}</th></tr></thead><tbody>${receipts}</tbody></table>` : ''}
 	</div>`;
@@ -475,8 +477,8 @@ function chart(series, color, W) {
 	return { html, bind };
 }
 
-function tile(label, value) {
-	return `<div class="tile"><span class="muted">${label}</span><b>${value}</b></div>`;
+function fact(label, value) {
+	return `<div><div class="muted">${label}</div>${value}</div>`;
 }
 
 // A catalog image that fails to load leaves its grey box.

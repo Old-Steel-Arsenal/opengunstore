@@ -16,7 +16,7 @@ TAX_TEMPLATE = "Sales Taxes and Charges Template"
 
 def refuse_submit(doc, method=None):
 	"""Quotation before_submit: a quote stays a draft (it can still be printed and emailed)."""
-	frappe.throw(_("A quote stays a draft: send it as it is. Close the sale at the register or with Create Order."),
+	frappe.throw(_("A quote stays a draft, so send it as it is. Close the sale at the register or with Create Order."),
 		title=_("Sell at the register"))
 
 

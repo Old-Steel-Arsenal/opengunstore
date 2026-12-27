@@ -86,7 +86,7 @@
 					var reason = api.reasonText(v.reason, v.note);
 					if (!info.self_approves && !v.approver) return error(__('Pick the manager.'));
 					if (!info.self_approves && !v.secret) return error(authMode === 'pin' ? __('Type the PIN.') : __('Type the password.'));
-					if (!reason) return error(__('Give a reason (Other needs the details).'));
+					if (!reason) return error(v.reason ? __('Type the details.') : __('Pick a reason.'));
 					error('');
 					d.get_primary_btn().prop('disabled', true);
 					info.blocked.reduce(function (p, b) {
@@ -115,9 +115,8 @@
 				d.fields_dict.secret.set_label(m === 'pin' ? __('PIN') : __('Password'));
 				var u = byUser[d.get_value('approver')];
 				d.fields_dict.switch.$wrapper.html(u && u.has_pin && !u.pin_off
-					? '<a href="#" class="small ffl-dh-switch">' + esc(usePassword ? __('Use PIN instead') : __('Use password instead')) + '</a>' : '');
-				d.fields_dict.switch.$wrapper.find('.ffl-dh-switch').on('click', function (e) {
-					e.preventDefault();
+					? '<button type="button" class="btn btn-default btn-xs mb-3 ffl-dh-switch">' + esc(usePassword ? __('Use PIN instead') : __('Use password instead')) + '</button>' : '');
+				d.fields_dict.switch.$wrapper.find('.ffl-dh-switch').on('click', function () {
 					usePassword = !usePassword;
 					d.set_value('secret', '');
 					mode();

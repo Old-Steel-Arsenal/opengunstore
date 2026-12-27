@@ -38,6 +38,6 @@ For lane time, start from the [range board](../range/check-out.md), not the regi
 
 | You see | Fix |
 |---|---|
-| No member badge | Check that you picked the right customer. Then open their page and look at the membership's status |
+| No member badge | Check that you picked the right customer. Then open their page and look at the membership's status. A Banned customer has no member prices |
 | **The total changed to the member price.** | Tell the customer the new total, then press **Complete Order** again |
 | The regular price on a member's line | Their uses are gone, or this product has no member price |

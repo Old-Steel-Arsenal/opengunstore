@@ -474,10 +474,10 @@ def _load_locked(rows, distributor, mode, active, cmp_cols, min_rows, priorities
 	if mode == "snapshot":
 		if staged_n < min_rows:
 			raise ValueError(f"catalog snapshot too small: {staged_n} rows < required "
-				f"floor {min_rows} — refusing the file")
+				f"floor {min_rows}, so the file was refused")
 		if existing >= PARTIAL_FILE_FLOOR and staged_n < existing * PARTIAL_FILE_FRACTION:
 			raise ValueError(f"catalog file looks partial: {staged_n} rows vs {existing} "
-				f"existing offers — refusing the file")
+				f"existing offers, so the file was refused")
 
 	base = _seq_base(distributor)
 	same_oi = " AND ".join(same(f"o.`{c}`", f"i.`{c}`", c) for c in cmp_cols) or "1"
@@ -814,9 +814,9 @@ def load_restrictions(entries, content_hash: str, *, distributor: str,
 				and lines < last_lines * PARTIAL_FILE_FRACTION:
 			message = f"restrictions file looks partial: {lines} lines vs {last_lines} last loaded"
 			if not force:
-				raise ValueError(f"{message} — refusing the file (if the drop is real, a forced "
+				raise ValueError(f"{message}, so the file was refused (if the drop is real, a forced "
 					f"sync loads it: sync.run_lane({distributor!r}, 'restrictions', force=True))")
-			warning = f"{message} — loaded anyway (forced sync)"
+			warning = f"{message}, loaded anyway (forced sync)"
 			_log().warning("catalog %s: %s", distributor, warning)
 		frappe.db.sql("DELETE FROM dc_restriction WHERE distributor = %s", (distributor,))
 		previous = frappe.db.sql("SELECT @@SESSION.group_concat_max_len")[0][0]

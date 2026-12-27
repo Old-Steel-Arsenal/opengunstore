@@ -40,6 +40,7 @@ from frappe.utils import (
 
 from ffl_core.firearm import item_current_price
 from ffl_core.reservations import serial_shelf_state, uniform_sellable_units
+from ffl_core.utils import commit
 from ffl_integrations.gunbroker import item_listings, listings, mapping
 from ffl_integrations.gunbroker.client import (
 	GunBrokerClient,
@@ -116,18 +117,36 @@ def gb_sync_serial_listing_task(serial_no: str) -> None:
 	behind it, and "the gun came back so we put it up for sale again" is not a
 	decision a queue job gets to make. A person presses the button.
 
-	Not sellable → end the listing.
+	Not sellable → end the listing. One that was sent and never answered about is
+	looked for first.
 	"""
 	try:
-		if not frappe.db.get_value("Serial No", serial_no, "gb_item_id"):
+		listed = frappe.db.get_value("Serial No", serial_no, "gb_item_id")
+		if not listed and not frappe.db.get_value("Serial No", serial_no, "gb_push_pending"):
 			return
 		state = serial_shelf_state(serial_no)
 		if state["sellable"]:
+			return
+		if not listed and not _claim_unanswered_push(serial_no):
 			return
 		listings.end_listing(serial_no, reason=_shelf_reason(state))
 	except Exception:  # noqa: BLE001 — a scheduler task never raises
 		safe_log_error(f"GunBroker listing sync failed: {serial_no}",
 			frappe.get_traceback())
+
+
+def _claim_unanswered_push(serial_no: str) -> bool:
+	"""Find the listing an unanswered push created. Returns whether there is one now.
+
+	Anything but exactly one live listing changes nothing: `/ItemsSelling` lags by
+	minutes, so the flag has to stay for the sweep, which waits long enough to conclude.
+	"""
+	found = listings.recover_item_id(serial_no)
+	if found["state"] != "claimed":
+		return False
+	commit()  # the scan took seconds and the push may have written this row since
+	listings._claim_item_id(serial_no, found["item_id"])
+	return True
 
 
 def _shelf_reason(state: dict) -> str:
@@ -250,7 +269,7 @@ def gb_end_listing_task(serial_no: str, reason: str = "") -> None:
 	that has gone wrong.
 	"""
 	try:
-		listings.end_listing(serial_no, reason=reason or "ended by POS")
+		listings.end_listing(serial_no, reason=reason or "ended by POS", by_hand=True)
 	except Exception:  # noqa: BLE001
 		safe_log_error(f"GunBroker end listing task failed: {serial_no}",
 			frappe.get_traceback())
@@ -346,6 +365,9 @@ def sweep_candidates(limit: int = SWEEP_BATCH) -> list[dict]:
 	GunBroker does not relist a gun after a sale or after a delete, so there is
 	nothing left to watch for and re-selecting them would grow this set without
 	bound.
+
+	Unconfirmed ends and pushes go first, then whoever was looked at longest ago
+	(:func:`_mark_visited` moves a gun to the back).
 	"""
 	rows = frappe.db.sql(
 		"""
@@ -357,11 +379,30 @@ def sweep_candidates(limit: int = SWEEP_BATCH) -> list[dict]:
 		WHERE COALESCE(gb_item_id, '') != ''
 		   OR COALESCE(gb_push_pending, 0) = 1
 		   OR COALESCE(gb_end_pending, 0) = 1
-		ORDER BY COALESCE(gb_synced_at, creation) ASC
+		ORDER BY COALESCE(gb_end_pending, 0) DESC, COALESCE(gb_push_pending, 0) DESC,
+		         COALESCE(gb_synced_at, creation) ASC
 		LIMIT %(limit)s
 		""",
 		{"limit": int(limit)}, as_dict=True)
 	return rows
+
+
+def _mark_visited(doctype: str, name: str) -> None:
+	"""Move a listing this round looked at to the back of the queue.
+
+	Only while it holds an item number: on an ended one ``gb_synced_at`` says when it
+	ended, which the relist cool-off and the re-check window count from. Committed row
+	by row, or a long round would hold every gun it visited locked against the counter.
+	"""
+	try:
+		commit()
+		if frappe.db.get_value(doctype, name, "gb_item_id"):
+			frappe.db.set_value(doctype, name, "gb_synced_at", now_datetime(),
+				update_modified=False)
+			commit()
+	except Exception:  # noqa: BLE001 — the queue order must not end the round
+		safe_log_error(f"GunBroker sweep could not mark {name} as visited",
+			frappe.get_traceback())
 
 
 class _Round:
@@ -477,8 +518,7 @@ def _run_sweep() -> None:
 		safe_log_error("GunBroker listing sweep failed", frappe.get_traceback())
 		notify_admins(
 			_("GunBroker listing sweep failed"),
-			_("The hourly GunBroker listing reconcile did not complete. Listings "
-			  "were not checked this round; it runs again in an hour. The Error "
+			_("The hourly check of GunBroker listings did not finish. It runs again in an hour. The Error "
 			  "Log has the details."),
 			# The registered TASK-LEVEL key: `gb_sweep_circuit_break`
 			# is the business branch — GunBroker answered badly five times running —
@@ -505,11 +545,9 @@ def _sweep_round() -> None:
 	for row in sweep_candidates():
 		if rnd.errors >= ERROR_CIRCUIT_BREAK:
 			notify_admins(
-				_("GunBroker sweep stopped early"),
-				_("The GunBroker listing sweep gave up after {0} consecutive "
-				  "unreadable answers. Listings were not reconciled this round; it "
-				  "runs again in an hour."
-				  ).format(ERROR_CIRCUIT_BREAK),
+				_("GunBroker listing check stopped early"),
+				_("GunBroker gave {0} unreadable answers in a row, so its listings were not checked. The "
+				  "check runs again in an hour.").format(ERROR_CIRCUIT_BREAK),
 				dedup_key="gb_sweep_circuit_break", window_minutes=60)
 			return
 		try:
@@ -517,12 +555,14 @@ def _sweep_round() -> None:
 		except Exception:  # noqa: BLE001 — one bad gun must not end the round
 			safe_log_error(f"GunBroker sweep failed for {row.get('name')}",
 				frappe.get_traceback())
+		_mark_visited("Serial No", row["name"])
 
 
 def item_sweep_candidates(limit: int = SWEEP_BATCH) -> list[dict]:
 	"""The item-level listings this round looks at — ammunition, optics and parts,
 	and the MODEL listings of uniform-price guns (a gun priced one by one lists by
-	serial and is the other query's).
+	serial and is the other query's, unless the end of its model listing is still
+	unconfirmed).
 
 	The first three states are the per-gun query's, for the same reason:
 	something GunBroker may still be holding, or a local flag nothing else will
@@ -549,13 +589,15 @@ def item_sweep_candidates(limit: int = SWEEP_BATCH) -> list[dict]:
 		       gb_end_pending, gb_item_history, gb_qty_pushed, gb_delisted,
 		       is_firearm, uniform_sell_price
 		FROM `tabItem`
-		WHERE (COALESCE(is_firearm, 0) = 0 OR COALESCE(uniform_sell_price, 0) = 1)
+		WHERE (COALESCE(is_firearm, 0) = 0 OR COALESCE(uniform_sell_price, 0) = 1
+		       OR COALESCE(gb_end_pending, 0) = 1)
 		  AND (COALESCE(gb_item_id, '') != ''
 		       OR COALESCE(gb_push_pending, 0) = 1
 		       OR COALESCE(gb_end_pending, 0) = 1
 		       OR (COALESCE(gb_item_history, '') != ''
 		           AND gb_synced_at >= %(recheck_from)s))
 		ORDER BY COALESCE(gb_item_id, '') = '' DESC,
+		         COALESCE(gb_end_pending, 0) DESC, COALESCE(gb_push_pending, 0) DESC,
 		         COALESCE(gb_synced_at, creation) ASC
 		LIMIT %(limit)s
 		""",
@@ -599,28 +641,30 @@ def _sweep_items(rnd: _Round) -> None:
 			safe_log_error(
 				f"GunBroker item sweep failed for {row.get('item_code')}",
 				frappe.get_traceback())
+		_mark_visited("Item", row["item_code"])
 	_relist_ended_models()
 
 
 def _relist_ended_models() -> None:
-	"""Put back a MODEL that sold out and has stock again, once its cool-off is over.
+	"""Put back an Item that sold out and has stock again, once its cool-off is over.
 
 	The stock event that normally does this (`doc_events.sync_item_level_listing`)
 	is refused inside the cool-off — a morning's sell-out and an afternoon delivery
 	are one listing, not two — and nothing would ask again until the next movement,
-	which for a model can be days. So the hourly round asks. Only models that have
-	been listed before, were not taken down by hand and are not mid-push;
-	`relist_on_restock` re-checks all of that and the stock, and never buys the paid
-	promotions (a machine does not spend the operator's money).
-	# lazy: bounded by SWEEP_BATCH models; a catalogue of more would need paging.
+	which can be days. So the hourly round asks, for ammunition and parts as for
+	models. Only Items that have been listed before, were not taken down by hand and
+	are not mid-push; `relist_on_restock` re-checks all of that and the stock, and
+	never buys the paid promotions (a machine does not spend the operator's money).
+	# lazy: bounded by SWEEP_BATCH Items in stock; more than that would need paging.
 	"""
 	rows = frappe.db.sql(
 		"""
 		SELECT name FROM `tabItem`
-		WHERE COALESCE(is_firearm, 0) = 1 AND COALESCE(uniform_sell_price, 0) = 1
+		WHERE (COALESCE(is_firearm, 0) = 0 OR COALESCE(uniform_sell_price, 0) = 1)
 		  AND COALESCE(gb_item_id, '') = '' AND COALESCE(gb_item_history, '') != ''
 		  AND COALESCE(gb_delisted, 0) = 0 AND COALESCE(gb_push_pending, 0) = 0
-		  AND COALESCE(disabled, 0) = 0
+		  AND COALESCE(disabled, 0) = 0 AND COALESCE(actual_qty, 0) > 0
+		ORDER BY gb_synced_at
 		LIMIT %(limit)s
 		""", {"limit": SWEEP_BATCH})
 	for (item_code,) in rows:
@@ -652,15 +696,9 @@ def _sweep_one_item(rnd: _Round, row: dict) -> None:
 	live_id = _adopt_item_listing(rnd, item_code, sku, item_id, row)
 
 	if row.get("gb_end_pending"):
-		# The stock behind this listing has gone and the listing is still
-		# buyable. Retrying the end is the whole job; a quantity push on top
-		# would be telling GunBroker how many of something we are not selling.
-		#
-		# Retried even when the adopt above could not settle the number: the end
-		# confirms itself against the item it deletes and follows a relist from
-		# there, so it is safe on a number the scan could not vouch for.
-		item_listings.end_item_listing(
-			item_code, reason=_("swept: the end was never confirmed"))
+		# Settled even when the adopt above could not name the number: the item is
+		# asked directly, and a relist is followed from there.
+		_retry_item_end(rnd, item_code, sku, live_id or item_id, row)
 		return
 
 	if live_id is None:
@@ -680,6 +718,46 @@ def _sweep_one_item(rnd: _Round, row: dict) -> None:
 	if remote_qty is None or remote_qty == local_qty:
 		return
 	item_listings.sync_item_quantity(item_code, client=rnd.client, force=True)
+
+
+def _retry_item_end(rnd: _Round, item_code: str, sku: str, item_id: str,
+		row: dict) -> None:
+	"""Finish an end GunBroker has not confirmed, or call it off.
+
+	The listing is read first: under the Manual Only setting nothing else would ever
+	see that a person ended it on GunBroker.
+
+	An end a person asked for is sent again whatever the stock says. One a sell-out
+	asked for is void once there is stock: the live listing gets the count instead,
+	which clears the flag. A gun Item no longer priced as one product stays down.
+	"""
+	keep_down = item_listings.ending_by_hand(row) or bool(
+		row.get("is_firearm") and not item_listings.is_model(row))
+	listing = _our_listing_state(rnd, item_id)
+	if listing is None:
+		return
+	if listing["successor"] and not listing["live"]:
+		item_listings.claim_item_listing(item_code, listing["successor"], previous=item_id)
+	elif not listing["live"] and not (listing["gone"] and (
+			not rnd.selling.usable or rnd.selling.matches(sku))):
+		# Sold or ended, it is over. A 404 alone is no proof while the SKU is on the
+		# selling list. `_recheck_item_after_end` goes on watching the SKU.
+		item_listings.confirm_item_ended(item_code, item_id,
+			item_listings.item_state(item_code), delisted=keep_down)
+		return
+	if not keep_down:
+		try:
+			quantity = item_listings.listing_quantity(item_code, row)
+		except Exception:  # noqa: BLE001 — a channel that cannot answer: ask next round
+			safe_log_error(f"GunBroker end retry skipped for {item_code}",
+				frappe.get_traceback())
+			return
+		if quantity > 0:
+			item_listings.sync_item_quantity(item_code, client=rnd.client, force=True)
+			return
+	item_listings.end_item_listing(
+		item_code, client=rnd.client, delisted=keep_down,
+		reason=_("the end was never confirmed"))
 
 
 def _check_model_drift(rnd: _Round, item_code: str, sku: str, live_id: str,
@@ -809,9 +887,10 @@ def _our_listing_state(rnd: _Round, item_id: str) -> dict | None:
 		return None
 	rnd.errors = 0
 	if probe["state"] == "gone":
-		return {"live": False, "successor": ""}
+		return {"live": False, "successor": "", "gone": True}
 	item = probe.get("item") or {}
 	return {
+		"gone": False,
 		"live": get_field(item, "isActive", "IsActive") is not False,
 		"successor": listings._numeric_id(
 			get_field(item, "relistedAsItemID", "RelistedAsItemID")),
@@ -860,8 +939,7 @@ def _recheck_item_after_end(rnd: _Round, item_code: str, sku: str,
 	# person took down must stay down.
 	item_listings.end_item_listing(
 		item_code, client=rnd.client, delisted=bool(row.get("gb_delisted")),
-		reason=_("swept: a GunBroker listing appeared under this SKU after the "
-			"last one was ended"))
+		reason=_("a GunBroker listing appeared under this SKU after the last one was ended"))
 
 
 def _remote_quantity(rnd: _Round, sku: str, item_id: str) -> int | None:
@@ -902,11 +980,9 @@ def _resolve_stale_item_push(rnd: _Round, item_code: str, sku: str) -> None:
 		return
 	if state == "unknown":
 		notify_admins(
-			_("GunBroker listing scan unusable"),
-			_("The GunBroker scan for item {0} came back with rows carrying "
-			  "neither a SKU nor an item number, so it cannot say whether the "
-			  "listing exists. Nothing was changed."
-			  ).format(item_code),
+			_("GunBroker listings could not be checked"),
+			_("GunBroker's answer had no SKUs or item numbers, so the POS cannot tell whether item {0} is "
+			  "listed. Nothing was changed.").format(item_code),
 			dedup_key=f"gb_scan_unusable_{item_code}", window_minutes=1440)
 		return
 	# A miss, from a scan that could answer: nothing was created. Clearing the
@@ -966,7 +1042,12 @@ def _sweep_one(rnd: _Round, row: dict) -> None:
 	if not item_id:
 		return
 	state = serial_shelf_state(serial_no)
-	if state["sellable"]:
+	if state["sellable"] and not row.get("gb_end_pending"):
+		return
+	if state["sellable"] and not row.get("gb_delisted"):
+		# POS asked for this end while something held the gun. The gun is back, so
+		# the listing stands.
+		frappe.db.set_value("Serial No", serial_no, "gb_end_pending", 0, update_modified=False)
 		return
 	if _unsellable_because_of_gunbroker(state):
 		# The gun is unsellable BECAUSE GunBroker has a buyer for it. Ending the
@@ -975,7 +1056,10 @@ def _sweep_one(rnd: _Round, row: dict) -> None:
 		# the call fails, raises an end-pending flag and alerts somebody about a
 		# listing that is behaving exactly as it should.
 		return
-	listings.end_listing(serial_no, reason=f"swept: {_shelf_reason(state)}")
+	# A gun still on the shelf gets here only when a person asked for this end, or
+	# the listing itself is wrong, and GunBroker never confirmed it.
+	why = "the end was never confirmed" if state["sellable"] else _shelf_reason(state)
+	listings.end_listing(serial_no, client=rnd.client, reason=f"swept: {why}")
 
 
 def _unsellable_because_of_gunbroker(state: dict) -> bool:
@@ -1037,11 +1121,9 @@ def _resolve_stale_push(rnd: _Round, serial_no: str, sku: str) -> None:
 		return
 	if state == "unknown":
 		notify_admins(
-			_("GunBroker listing scan unusable"),
-			_("The GunBroker scan for serial {0} came back with rows carrying "
-			  "neither a SKU nor an item number, so it cannot say whether the "
-			  "listing exists. Nothing was changed."
-			  ).format(serial_no),
+			_("GunBroker listings could not be checked"),
+			_("GunBroker's answer had no SKUs or item numbers, so the POS cannot tell whether serial {0} is "
+			  "listed. Nothing was changed.").format(serial_no),
 			dedup_key=f"gb_scan_unusable_{serial_no}", window_minutes=1440)
 		return
 	if found.get("sold"):
@@ -1172,8 +1254,8 @@ def _handle_gone(rnd: _Round, serial_no: str, sku: str, item_id: str,
 	_age_out(serial_no, item_id, row,
 		min_hours=GONE_MIN_HOURS,
 		alert_key=f"gb_ended_externally_{serial_no}",
-		why=_("GunBroker has stopped serving item {0} and the SKU is in neither "
-			"the selling nor the sold list.").format(item_id))
+		why=_("GunBroker no longer shows item {0}, and its SKU is in neither the selling nor the sold list.").format(
+			item_id))
 
 
 # ---------------------------------------------------------------------------
@@ -1265,8 +1347,8 @@ def _handle_ok(rnd: _Round, serial_no: str, sku: str, item_id: str, row: dict,
 	_age_out(serial_no, item_id, row,
 		min_hours=ENDED_MIN_HOURS,
 		alert_key=f"gb_ended_externally_{serial_no}",
-		why=_("GunBroker shows item {0} as no longer active, with no sale and no "
-			"relisted listing under the same SKU.").format(item_id))
+		why=_("GunBroker shows item {0} as no longer active, with no sale and no new listing under the same "
+			"SKU.").format(item_id))
 
 
 def _handle_sold(serial_no: str, item_id: str, row: dict) -> None:
@@ -1491,13 +1573,15 @@ def gb_bid_received_task(serial_no: str, bid_count: int = 1, current_bid: float 
 
 
 def _check_price_drift(serial_no: str, item: dict) -> None:
-	"""A live listing whose price is not ours gets marked dirty for the reprice
-	task. Cheap: the item detail is already in hand."""
+	"""A live listing whose price is not ours, or whose last price or title change
+	never landed, goes to the reprice task. Cheap: the item detail is already in hand."""
 	from ffl_core.firearm import effective_serial_price
 
+	row = frappe.db.get_value("Serial No", serial_no,
+		["gb_list_price", "gb_price_dirty"], as_dict=True) or {}
 	remote = flt(get_field(item, "fixedPrice", "FixedPrice") or 0)
-	local = flt(effective_serial_price(serial_no))
-	if local <= 0 or abs(remote - local) <= 0.005:
+	local = mapping.fixed_listing_price(row, effective_serial_price(serial_no))
+	if local <= 0 or (abs(remote - local) <= 0.005 and not row.get("gb_price_dirty")):
 		return
 	frappe.db.set_value("Serial No", serial_no, "gb_price_dirty", 1,
 		update_modified=False)
@@ -1568,11 +1652,9 @@ def _adopt_live_listing(rnd: _Round, serial_no: str, sku: str,
 
 def _alert_unusable_scan(serial_no: str) -> None:
 	notify_admins(
-		_("GunBroker listing scan unusable"),
-		_("A GunBroker scan came back with rows carrying neither a SKU nor an "
-		  "item number, so nothing could be concluded about serial {0}. No fields "
-		  "were changed."
-		  ).format(serial_no),
+		_("GunBroker listings could not be checked"),
+		_("GunBroker's answer had no SKUs or item numbers, so the POS cannot tell whether serial {0} is "
+		  "listed. Nothing was changed.").format(serial_no),
 		dedup_key=f"gb_scan_unusable_{serial_no}", window_minutes=1440)
 
 
@@ -1608,10 +1690,8 @@ def _age_out(serial_no: str, item_id: str, row: dict, *, min_hours: int,
 	if alert_key:
 		notify_admins(
 			_("GunBroker listing for {0} has ended").format(serial_no),
-			_("{0} POS has marked it ENDED and will NOT relist it automatically — "
-			  "somebody has to press Send to GunBroker if it should go back up. "
-			  "Check GunBroker to see what happened."
-			  ).format(why),
+			_("{0} The POS will not relist it. Check GunBroker to see what happened, then click Send to "
+			  "GunBroker if it should go back up.").format(why),
 			dedup_key=alert_key, window_minutes=1440)
 
 
@@ -1674,11 +1754,9 @@ def _mark_sold_unknown(serial_no: str, item_id: str, *, reason: str) -> None:
 	_enqueue_order_sync()
 	notify_admins(
 		_("Serial {0} may have sold on GunBroker").format(serial_no),
-		_("{0} POS has taken it off the shelf and off the other storefronts, and "
-		  "the counter will refuse to sell it. Check GunBroker: if there is an "
-		  "order it will be picked up by the next poll; if there is not, clear the "
-		  "flag on the Serial No."
-		  ).format(reason.capitalize() + "."),
+		_("{0} The POS took it off the shelf and off the other stores, and the counter will not sell it. "
+		  "Check GunBroker. An order there comes in by itself. If there is none, clear the flag on the "
+		  "Serial No.").format(reason.capitalize() + "."),
 		dedup_key=f"gb_sold_unmatched_{serial_no}", window_minutes=1440)
 
 
@@ -1700,9 +1778,8 @@ def _alert_duplicate(doctype: str, name: str, ids: list) -> None:
 	subject = f"{doctype} {name}"
 	notify_admins(
 		_("Duplicate GunBroker listings for {0}").format(name),
-		_("GunBroker has more than one live listing for {0} (items {1}). "
-		  "End the extra one there; POS will not choose between them."
-		  ).format(subject, joined),
+		_("GunBroker has more than one live listing for {0} (items {1}). End the extra one there.").format(
+		  subject, joined),
 		# Shared with the button's own duplicate guard: one situation, one key.
 		dedup_key=listings.dup_listing_key(doctype, name), window_minutes=1440)
 

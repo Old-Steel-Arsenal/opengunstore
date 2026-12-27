@@ -153,7 +153,7 @@ class TestAudienceAndPreview(CampaignTestCase):
 		self.set_single(SETTINGS, "track_opens", 0)
 		with self.assertRaises(frappe.ValidationError) as refused:   # everyone it was sent to "did not open" it
 			make_campaign(tag=tag, not_opened=earlier)
-		self.assertIn("were not recorded", str(refused.exception))
+		self.assertIn("Track opens was off", str(refused.exception))
 		self.set_single(SETTINGS, "track_opens", 1)   # recorded from now on: nobody has opened it yet
 		self.assertEqual(campaigns.pending(make_campaign(tag=tag, not_opened=earlier), 10), [email])
 		sent = make_campaign(tag=tag)   # a campaign of this POS keeps whether its own mail was tracked
@@ -668,6 +668,38 @@ class TestSending(CampaignTestCase):
 		campaigns.schedule(doc.name, _code(doc.name))
 		self.assertEqual(status_of_campaign(doc.name), SCHEDULED)
 		self.assertEqual(frappe.db.get_value(CAMPAIGN, doc.name, "sent_body"), BODY)
+
+	def test_a_scheduled_campaign_a_day_past_its_time_goes_back_to_draft_and_says_so(self):
+		"""Held (mail off) or nobody there to send it (the server down): the offer in it may be over."""
+		for held in (True, False):
+			with self.subTest(held=held):
+				doc, emails = self._campaign(2, scheduled_at=add_to_date(now_datetime(), hours=2))
+				campaigns.schedule(doc.name, _code(doc.name))
+				if held:
+					self.set_single(SETTINGS, "enabled", 0)
+					frappe.db.set_value(CAMPAIGN, doc.name, "scheduled_at", now_datetime() - timedelta(hours=23), update_modified=False)
+					self.assertEqual(campaigns.tick()["campaigns"][doc.name]["status"], SCHEDULED, "late, and still waiting")
+				frappe.db.set_value(CAMPAIGN, doc.name, "scheduled_at", now_datetime() - timedelta(hours=25), update_modified=False)
+				self.assertEqual(campaigns.tick()["campaigns"][doc.name], {"queued": 0, "skipped": 0, "errors": 0, "status": DRAFT})
+				self.set_single(SETTINGS, "enabled", 1)
+				self.assertEqual(campaigns.tick()["campaigns"], {})
+				self.assertEqual(sum(len(queue_rows(e)) for e in emails), 0)
+				late = _doc(doc.name)
+				self.assertEqual((late.status, late.sent_subject, late.sent_body, late.confirmed_by), (DRAFT, None, None, None))
+				self.assertIn("missed its send time", late.last_error)
+				# A new time and a new preview send it, and the note is gone.
+				late.scheduled_at = add_to_date(now_datetime(), hours=2)
+				late.save()
+				campaigns.schedule(doc.name, _code(doc.name))
+				self.assertEqual(frappe.db.get_value(CAMPAIGN, doc.name, ["status", "last_error"]), (SCHEDULED, None))
+				campaigns.cancel(doc.name)
+
+	def test_a_held_campaign_taken_back_to_draft_leaves_the_reason_behind(self):
+		doc, _emails = self._campaign(1, scheduled_at=add_to_date(now_datetime(), hours=2))
+		campaigns.schedule(doc.name, _code(doc.name))
+		frappe.db.set_value(CAMPAIGN, doc.name, "last_error", "Mail was off.", update_modified=False)
+		campaigns.back_to_draft(doc.name)
+		self.assertIsNone(_doc(doc.name).last_error)
 
 	def test_only_a_scheduled_campaign_goes_back_to_draft(self):
 		doc, _emails = self._campaign(2)

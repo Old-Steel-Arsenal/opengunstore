@@ -216,9 +216,8 @@ def build_shipment(sales_invoice: str, config: ShipStationConfig | None = None) 
 		# is nothing for the store to send. Building the shipment anyway would put a
 		# phantom, item-less label on the Orders tab.
 		frappe.throw(_(
-			"{0} has nothing for us to ship — every line is drop-shipped from the "
-			"distributor, which sends it directly."
-		).format(sales_invoice), title=_("Nothing to Ship"))
+			"{0} has nothing for the store to ship. The distributor ships every line directly.").format(
+			sales_invoice), title=_("Nothing to ship"))
 	return shipment_body(env, config)
 
 
@@ -227,8 +226,8 @@ def _require_ship_from(config: ShipStationConfig) -> None:
 		# The live API rejects a shipment carrying neither ship_from nor
 		# warehouse_id — fail fast with the fix instead of a raw 400.
 		raise ShipStationConfigError(
-			"ShipStation Settings: Ship-From Warehouse ID is empty — run Test "
-			"Connection to list your warehouses and paste the default one.")
+			"ShipStation Settings: Ship-From Warehouse ID is empty. Run Test Connection to list your "
+			"warehouses, then paste the default one.")
 
 
 def shipment_body(env: dict, config: ShipStationConfig) -> dict:
@@ -302,8 +301,7 @@ def push_shipment(sales_invoice: str) -> dict:
 		frappe.throw(_("{0} is not a submitted invoice.").format(sales_invoice))
 	if not _enabled():
 		frappe.throw(_(
-			"ShipStation is disabled — configure and enable it in ShipStation "
-			"Settings first."))
+			"ShipStation is switched off. Set it up and switch it on in ShipStation Settings first."))
 
 	already = _locked_push_state("Sales Invoice", si.name)
 	if already:
@@ -325,9 +323,8 @@ def push_shipment(sales_invoice: str) -> dict:
 		# ship_to. create_order clears the auto-filled default address on
 		# pickups, so what's left here really is operator-chosen.
 		frappe.throw(_(
-			"{0} has no destination FFL and no shipping address — add a "
-			"shipping address, or use Mark Shipped for a counter pickup."
-		).format(sales_invoice))
+			"{0} has no destination FFL and no shipping address. Add a shipping address, or use Mark "
+			"Picked Up if the customer collects it.").format(sales_invoice))
 
 	# The stock/COGS leg (Delivery Notes for deferred non-firearm lines)
 	# BEFORE the external call. Ordering trade-offs, both deliberate: a DN
@@ -405,22 +402,28 @@ def _create_or_adopt_and_stamp(doctype: str, name: str, build_body) -> dict:
 	return result
 
 
-def void_shipment(sales_invoice: str) -> dict:
+def void_shipment(name: str, doctype: str = "Sales Invoice") -> dict:
 	"""Void the ShipStation shipment behind a cancelled POS order so staff
 	can't buy a label for a dead sale. NOT whitelisted — called server-side
-	(ffl_core.api.manual_order.cancel_order) via frappe.get_attr. Raises
-	ShipStationError / ShipStationConfigError upward; the caller treats any
-	failure as a warning, never a blocker."""
+	(ffl_core.api.manual_order.cancel_order) via frappe.get_attr, and for a
+	shipment kept on a GunBroker Order. Raises ShipStationError /
+	ShipStationConfigError upward; the caller decides what a failure means.
+	A shipment somebody already voided in ShipStation counts as voided."""
 	fields = frappe.db.get_value(
-		"Sales Invoice", sales_invoice,
+		doctype, name,
 		["shipstation_order_id", "shipstation_status"], as_dict=True) or frappe._dict()
 	shipment_id = (fields.shipstation_order_id or "").strip()
 	if not shipment_id:
 		return {"ok": True, "skipped": "never pushed"}
 	if (fields.shipstation_status or "") == "Cancelled":
 		return {"ok": True, "already": True}
-	ShipStationClient.from_settings().cancel_shipment(shipment_id)
-	frappe.db.set_value("Sales Invoice", sales_invoice,
+	client = ShipStationClient.from_settings()
+	try:
+		client.cancel_shipment(shipment_id)
+	except ShipStationError:
+		if client.find_shipment_by_external_id(name):
+			raise
+	frappe.db.set_value(doctype, name,
 		"shipstation_status", "Cancelled", update_modified=False)
 	return {"ok": True, "voided": True, "shipment_id": shipment_id}
 

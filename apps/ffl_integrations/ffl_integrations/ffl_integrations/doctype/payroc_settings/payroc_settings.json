@@ -38,12 +38,11 @@
   },
   {
    "fieldname": "section_creds",
-   "fieldtype": "Section Break",
-   "label": "Connection"
+   "fieldtype": "Section Break"
   },
   {
    "default": "1",
-   "description": "Uncheck to use a standalone terminal (Credit Card is then recorded as plain money, with no gateway call); reload open tills after changing it.",
+   "description": "Off: staff charge a standalone terminal and only record the payment here. Reload open registers after a change.",
    "fieldname": "enabled",
    "fieldtype": "Check",
    "label": "Enable Payroc Terminal Integration"
@@ -51,7 +50,7 @@
   {
    "default": "1",
    "depends_on": "eval:!doc.enabled",
-   "description": "Standalone-terminal mode only: a Credit Card sale or refund cannot complete without the terminal's approval code (not the batch number or the last 4); turning it off leaves card sales with nothing to match against the terminal's batch report.",
+   "description": "Every card sale and refund needs the approval code from the slip, never the batch number or last 4.",
    "fieldname": "require_card_reference",
    "fieldtype": "Check",
    "label": "Require Card Reference (manual terminal)"
@@ -74,32 +73,31 @@
    "fieldtype": "Column Break"
   },
   {
-   "description": "The gateway terminal number, not the device serial number.",
    "fieldname": "default_terminal",
    "fieldtype": "Data",
    "label": "Gateway Terminal Number"
   },
   {
-   "description": "Leave blank to keep card payments disabled; fill in only when going live.",
+   "description": "Blank keeps card payments off.",
    "fieldname": "device_serial_number",
    "fieldtype": "Data",
    "label": "Device Serial Number"
   },
   {
-   "description": "Charges saved cards (card not present); leave blank to use the Gateway Terminal Number.",
+   "description": "Blank uses the Gateway Terminal Number.",
    "fieldname": "saved_card_terminal",
    "fieldtype": "Data",
    "label": "Saved-Card Terminal Number"
   },
   {
-   "description": "The Gateway Terminal Number's shared secret for Payroc's hosted payment page. Set it to let managers key in a card number on that page (card not present); leave blank to keep keyed entry off.",
+   "description": "Lets managers key in a card number on Payroc's payment page. Blank keeps that off.",
    "fieldname": "payment_page_secret",
    "fieldtype": "Password",
    "label": "Payment Page Secret"
   },
   {
    "default": "0",
-   "description": "Test charges only; uncheck for production.",
+   "description": "Test charges only.",
    "fieldname": "sandbox_mode",
    "fieldtype": "Check",
    "label": "Sandbox Mode"
@@ -148,11 +146,10 @@
   },
   {
    "fieldname": "section_advanced",
-   "fieldtype": "Section Break",
-   "label": "Advanced"
+   "fieldtype": "Section Break"
   },
   {
-   "description": "Required only if the Merchant API Key sits under an ISV integration; otherwise leave blank.",
+   "description": "Only when the API key belongs to an ISV integration.",
    "fieldname": "integration_id",
    "fieldtype": "Data",
    "label": "X-Integration-ID (ISV only)"
@@ -162,7 +159,7 @@
    "fieldtype": "Column Break"
   },
   {
-   "description": "Must end in /merchant; leave blank to use the default for Sandbox Mode.",
+   "description": "Must end in /merchant. Blank follows Sandbox Mode.",
    "fieldname": "base_url_override",
    "fieldtype": "Data",
    "label": "Base URL Override"
@@ -176,7 +173,7 @@
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-11-12 13:00:00.000000",
+ "modified": "2026-12-26 18:00:00",
  "modified_by": "Administrator",
  "module": "FFL Integrations",
  "name": "Payroc Settings",

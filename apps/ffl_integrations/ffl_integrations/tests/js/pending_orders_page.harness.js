@@ -68,12 +68,15 @@ const dialogs = [];
 let responses = {};
 
 const frappe = {
+	boot: { versions: { ffl_core: '1', ffl_integrations: '1', ffl_woo_sync: '1' } },
 	pages: { 'pending-dispositions': {} },
 	ui: {
 		make_app_page: (opts) => ({
 			body: new FakeNode(), wrapper: opts.parent,
-			set_primary_action: () => {},
+			set_secondary_action: () => {},
 		}),
+		badge: { html: ({ label, theme }) => `<span class="es-badge" data-theme="${theme}">${label}</span>` },
+		TabButtons: class { constructor() { this.$el = new FakeNode(); } },
 		Dialog: class {
 			constructor(opts) {
 				this.opts = opts;
@@ -172,7 +175,8 @@ const GB = 'ffl_integrations.gunbroker.fulfillment.list_pending_gb_orders';
 // -------------------------------------------------------------------- driver
 const source = fs.readFileSync(process.argv[2], 'utf8');
 const flt = (v) => Number(v || 0);
-const sandbox = { frappe, $, __, format_currency, flt, window: {}, console };
+const ffl = { count: (n, one, many) => `${n} ${Number(n) === 1 ? one : many}` };
+const sandbox = { frappe, $, __, format_currency, flt, ffl, window: {}, console };
 sandbox.window.ffl = null;
 vm.createContext(sandbox);
 vm.runInContext(source, sandbox, { filename: 'pending_dispositions.js' });
@@ -318,6 +322,32 @@ check('Ship on an undisposed GunBroker card pushes the order, not a null invoice
 	assert(call.args.gunbroker_order === gbRow.gunbroker_order, JSON.stringify(call.args));
 });
 
+check('a GunBroker buyer who picked this store gets Pickup, and never Dispose or Ship', () => {
+	const row = Object.assign({}, gbRow, { stage: 'ready_pickup', channel_stage: 'ready_to_dispose', paid: true,
+		store_pickup: true, pickup_block: '', has_ship_address: false, ship_to_preview: null });
+	const { cards } = render({ gb: [row] });
+	assert(/btn-pickup"/.test(cards[0]) && /In-store pickup/.test(cards[0]), 'no Pickup');
+	assert(!/btn-ship/.test(cards[0]) && !/btn-dispose/.test(cards[0]), 'Ship or Dispose on a pickup');
+	calls.length = 0;
+	app._pickup(row);
+	const call = calls[calls.length - 1];
+	assert(call.method === 'ffl_integrations.gunbroker.pickup.pickup_gb_order'
+		&& call.args.gunbroker_order === row.gunbroker_order, JSON.stringify(call));
+	const open = render({ gb: [Object.assign({}, row, { pickup_invoice: 'ACC-PSINV-1' })] }).cards[0];
+	assert(/btn-pickup-open/.test(open) && !/btn-pickup"/.test(open), 'the open ticket is not offered');
+	const unpaid = render({ gb: [Object.assign({}, row, { paid: false, channel_stage: 'awaiting_payment',
+		pickup_block: 'Record the payment first.' })] }).cards[0];
+	assert(/btn-pickup" disabled/.test(unpaid) && /Record the payment first/.test(unpaid), 'Pickup before payment');
+	const blocked = render({ gb: [Object.assign({}, row, { serial_errors: [{ item_code: 'RIFLE', error: 'On another ticket' }] })] }).cards[0];
+	assert(/btn-pickup" >/.test(blocked) && /then click Pickup/.test(blocked) && !/then dispose/.test(blocked),
+		'Pickup looks at the gun again, so it stays on');
+	const unbooked = render({ gb: [Object.assign({}, row, { disposed: true, needs_disposition: false,
+		sales_invoice: 'ACC-SINV-9', sales_invoice_posted: false })] }).cards[0];
+	assert(/btn-gb-invoice/.test(unbooked) && !/btn-pickup/.test(unbooked) && !/ship from here/.test(unbooked),
+		'the buyer has the gun: only the invoice is left');
+	assert(vm.runInContext('PD_PRIMARY', sandbox).ready_pickup.includes('.btn-gb-invoice'), 'Create Invoice is the next step there');
+});
+
 check('a GunBroker card offers Ship once it has been disposed', () => {
 	// The store buys this label itself, so Ship is the next thing to do —
 	// and by now the dispose has raised the invoice to push.
@@ -326,6 +356,7 @@ check('a GunBroker card offers Ship once it has been disposed', () => {
 		pending_serials: [], disposed_serials: ['SN-G'] });
 	const { cards } = render({ gb: [shipping] });
 	assert(/btn-ship/.test(cards[0]), 'Ship missing — the store buys this label');
+	assert(/class="pill disposed"[^>]*>SN-G</.test(cards[0]), 'the disposed gun has no serial on its pill');
 });
 
 check('an all-antique GunBroker card badges no FFL and ships to the buyer', () => {
@@ -346,7 +377,7 @@ check('an all-antique GunBroker card badges no FFL and ships to the buyer', () =
 	app._confirmDispose(antique);
 	const html = JSON.stringify(dialogs[dialogs.length - 1].opts);
 	assert(/the buyer directly/.test(html), 'dispose dialog still says Ship to FFL on an antique order');
-	assert(!/pushes to FastBound/.test(html), 'dispose dialog promises a FastBound push for an antique');
+	assert(!/bound book and FastBound/.test(html), 'dispose dialog promises a FastBound push for an antique');
 	assert(/No bound-book entry/.test(html), 'dispose dialog does not say the antique skips the bound book');
 });
 
@@ -366,8 +397,8 @@ check('an item-level GunBroker order lists quantities where the serials would be
 	app._confirmDispose(ammo);
 	const html = JSON.stringify(dialogs[dialogs.length - 1].opts);
 	assert(/AMMO-9MM-115/.test(html), 'dispose dialog does not name the item sold');
-	assert(/Item\(s\)/.test(html), 'dispose dialog still calls them Serial(s)');
-	assert(!/pushes to FastBound/.test(html), 'dispose dialog promises a FastBound push for ammunition');
+	assert(/Items:/.test(html), 'dispose dialog still calls them Serial(s)');
+	assert(!/bound book and FastBound/.test(html), 'dispose dialog promises a FastBound push for ammunition');
 	assert(!/undefined/.test(html), 'dispose dialog rendered "undefined"');
 });
 
@@ -378,14 +409,14 @@ check('a regulated GunBroker card still badges its FFL and names the dealer', ()
 	dialogs.length = 0;
 	app._confirmDispose(gbRow);
 	const html = JSON.stringify(dialogs[dialogs.length - 1].opts);
-	assert(/Ship to FFL/.test(html) && /pushes to FastBound/.test(html),
+	assert(/Ship to FFL/.test(html) && /bound book and FastBound/.test(html),
 		'regulated dispose dialog changed');
 });
 
 check('a GunBroker card shows the GunBroker status, not a WC status', () => {
 	const { cards } = render({ gb: [gbRow] });
-	assert(/GB<\/span>|GB: /.test(cards[0]), 'GunBroker status badge missing');
-	assert(!/WC: /.test(cards[0]), 'WooCommerce badge on a GunBroker row');
+	assert(/GunBroker: /.test(cards[0]), 'GunBroker status badge missing');
+	assert(!/WooCommerce: /.test(cards[0]), 'WooCommerce badge on a GunBroker row');
 });
 
 check('the counter card is byte-for-byte what it was (regression)', () => {
@@ -578,7 +609,7 @@ check('an undisposed order is marked shipped but told the bound book is untouche
 	app._confirmShip(shipRow);
 	const d = dialogs[dialogs.length - 1];
 	const html = JSON.stringify(d.opts.fields[0].options);
-	assert(/SHIPPING half/.test(html), `dialog does not warn: ${html.slice(0, 600)}`);
+	assert(/does not write the bound book/.test(html), `dialog does not warn: ${html.slice(0, 600)}`);
 	assert(!d.get_secondary_btn().props || d.get_secondary_btn().props.disabled !== true,
 		'Mark Shipped disabled on an undisposed row — that gate is gone');
 });
@@ -883,6 +914,7 @@ check('counter cards never grow assignment controls, even handed units', () => {
 // The same unit rows on a web card: the gun is picked here or on WooCommerce.
 
 const WEB_ASSIGN = 'ffl_woo_sync.woocommerce.unit_assign.assign_web_unit_serial';
+const WEB_DISPOSE = 'ffl_woo_sync.woocommerce.fulfillment.dispose_web_order';
 const W0 = '777:0';
 const webUnitRow = (units, extra) => Object.assign({}, webRow, {
 	stage: 'ready_ship', pending_serials: [], needs_disposition: true, assign_units: units,
@@ -917,6 +949,30 @@ check('a web unit not yet written to WooCommerce says so', () => {
 		{ pending_serials: [{ item_code: 'CZ75', serial: 'CZ-1' }] })] });
 	assert(/Not on WooCommerce yet/.test(cards[0]), 'the unsynced badge is missing');
 	assert(!/btn-dispose"\s+disabled/.test(cards[0]), 'an unsynced pick should not hold Dispose back');
+});
+
+check('a web refund that names no item is shown before Dispose, and the answer is sent', () => {
+	const dispose = (row) => {
+		calls.length = 0;
+		app._confirmDispose(row);
+		const d = dialogs[dialogs.length - 1];
+		d.values.confirm = 1;
+		d.opts.primary_action(d.values);
+		return { html: JSON.stringify(d.opts.fields), args: lastCall(WEB_DISPOSE).args };
+	};
+	const plain = dispose(webRow);
+	assert(!/refunded on WooCommerce/.test(plain.html) && !('refund_checked' in plain.args), 'asked with no refund');
+	const refunded = dispose(Object.assign({}, webRow, { refund_unmatched: true, refunded_total: 20 }));
+	assert(/\$20\.00 was refunded on WooCommerce/.test(refunded.html), 'the refund is not shown');
+	assert(refunded.args.refund_checked === 1, `wrong arguments: ${JSON.stringify(refunded.args)}`);
+});
+
+check('a blocked GunBroker line is not sent to WooCommerce', () => {
+	const error = 'Held by woo WOO-7. Release the other channel or refund one of them.';
+	const { cards } = render({ gb: [Object.assign({}, gbRow, { paid: true, channel_stage: 'ready_to_dispose',
+		serial_errors: [{ item_code: 'RIFLE', error }] })] });
+	assert(cards[0].includes(error), 'the reason is not on the card');
+	assert(!/WooCommerce order/.test(cards[0]), 'the hint sends staff to WooCommerce');
 });
 
 check('unit labels and serials are escaped', () => {

@@ -51,7 +51,7 @@ test('unticked over stored IDs: the save is stopped and the confirm names the co
 	await fflEraseGate(frm);
 	assert.strictEqual(global.frappe.validated, false);
 	assert.strictEqual(s.confirms.length, 1);
-	assert.match(s.confirms[0].msg, /erases 7 stored ID number\(s\) and date\(s\) of birth/);
+	assert.match(s.confirms[0].msg, /erases all stored ID numbers and dates of birth \(7\)/);
 	assert.match(s.confirms[0].msg, /Attached ID copies, change history and deleted records are kept/);
 	assert.strictEqual(frm.saves, 0);
 });

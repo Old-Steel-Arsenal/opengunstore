@@ -13,8 +13,14 @@ import frappe
 from frappe import _
 from frappe.utils import flt
 
+from ffl_core.api.pending_4473 import stamp_4473_start
 from ffl_core.utils import commit, split_serials
 from ffl_core.compliance.disposition_lock import book_disposition_once
+from ffl_core.compliance.firearm import (
+	_require_disposition_coverage,
+	refuse_another_buyers_4473,
+	regulated_firearm_serials,
+)
 from ffl_core.compliance.mode import paper_4473_mode
 from ffl_core.ffl_core.doctype.form_4473_log.form_4473_log import record_4473
 from ffl_core.roles import COUNTER_4473_ROLES
@@ -122,17 +128,24 @@ def start_4473_for_pos_invoice(
 	# Read the DB — never the incoming doc, which is exactly the stale party.
 	# A genuine redo goes through pos_4473_recovery.manager_redo_4473: manager-gated,
 	# reason-logged, and it cancels the disposition ledger too.
-	if (frappe.db.get_value(doctype, invoice_name, "form_4473_status") or "") == "Completed":
+	form, nics = frappe.db.get_value(doctype, invoice_name, ["form_4473_status", "nics_status"]) or (None, None)
+	if form == "Completed":
+		refuse_another_buyers_4473(doc, regulated_firearm_serials(doc.items))
+		if nics in ("Delayed", "Denied"):
+			# Its guns are on the form, with no disposition yet: nothing to run again.
+			frappe.throw(_("NICS answered {0} on this order's 4473. The firearm cannot leave until that is Proceed. "
+				"This order updates by itself.").format(_(nics)), title=_("4473 already complete"))
+		# A gun added or swapped since is not on that form: the submit gate says what to do for it.
+		_require_disposition_coverage(doc)
 		frappe.throw(
-			_("This order's 4473 is already complete. Click Refresh 4473 to pick up "
-				"the latest status. If it genuinely has to be redone, void the "
-				"disposition in FastBound and have a manager run Redo 4473."),
-			title=_("4473 Already Complete"),
+			_("This order's 4473 is already complete. Click Refresh for its latest status. To redo it, "
+				"void the disposition in FastBound, then have a manager click Redo 4473."),
+			title=_("4473 already complete"),
 		)
 
 	firearm_rows = _firearm_rows(doc)
 	if not firearm_rows:
-		frappe.throw(_("No firearm items in this invoice — 4473 is not needed."))
+		frappe.throw(_("This order has no firearm, so it needs no 4473."))
 
 	_validate_serials(firearm_rows, serial_by_item_row)
 	_stamp_serials_and_save(doc, serial_by_item_row)
@@ -155,14 +168,13 @@ def start_4473_for_pos_invoice(
 		# in a FastBound account whose webhook this site now refuses would split
 		# the record across two books and strand the order at Pending forever.
 		frappe.throw(_(
-			"FastBound is switched off on this site, so a 4473 cannot be started "
-			"there. If this store keeps paper 4473s, switch on FFL Settings → Paper "
-			"4473 Mode and the counter records them instead."),
-			title=_("FastBound Is Switched Off"))
+			"FastBound is switched off, so a 4473 cannot be started there. If this store keeps paper 4473s, "
+			"turn on Paper 4473 Mode in FFL Settings."),
+			title=_("FastBound is switched off"))
 	else:
 		account_num = frappe.db.get_single_value("FastBound Settings", "account_num")
 		if not account_num:
-			frappe.throw(_("FastBound Settings.account_num is not configured."))
+			frappe.throw(_("The Account Number is missing in FastBound Settings."))
 
 		# FastBound's API cannot create a pending 4473 disposition: POST /Dispositions
 		# requires a non-null `type`, and any type makes it a non-4473 disposition
@@ -175,6 +187,8 @@ def start_4473_for_pos_invoice(
 		"form_4473_status": "Pending",
 		"nics_status": "N/A",
 	}, update_modified=False)
+	if doc.get("form_4473_status") != "Pending" or not doc.get("ffl_4473_started_at"):
+		stamp_4473_start(invoice_name, frappe.utils.now_datetime())   # not on a second click
 
 	commit()
 	frappe.publish_realtime(
@@ -193,8 +207,7 @@ def _check_manager_perm() -> None:
 	roles = set(frappe.get_roles())
 	if not (roles & {"Sales Manager", "System Manager"}):
 		frappe.throw(
-			_("Overriding the 4473/NICS gate requires a manager (Sales Manager or "
-				"System Manager)."),
+			_("Only a manager can override the 4473 or NICS check."),
 			frappe.PermissionError,
 		)
 
@@ -226,7 +239,7 @@ def manager_override_4473(invoice_name: str, reason: str) -> dict:
 
 	reason = (reason or "").strip()
 	if not reason:
-		frappe.throw(_("A reason is required to override the 4473/NICS gate."))
+		frappe.throw(_("Enter a reason for the 4473 override."))
 
 	return _book_hand_asserted_4473(
 		invoice_name,
@@ -274,19 +287,20 @@ def _book_hand_asserted_4473(invoice_name: str, *, reason: str, note_prefix: str
 	"""
 	invoice_name = (invoice_name or "").strip()
 	if not frappe.db.exists("POS Invoice", invoice_name):
-		frappe.throw(_("POS Invoice {0} not found.").format(invoice_name))
+		frappe.throw(_("Order {0} not found.").format(invoice_name))
 	doc = frappe.get_doc("POS Invoice", invoice_name)
 	if doc.docstatus == 1:
-		frappe.throw(_("This order is already completed — nothing left to record against it."))
+		frappe.throw(_("This order is already completed, so there is nothing to record on it."))
 
 	firearm_rows = [row for row in (doc.items or []) if is_regulated_firearm_item(row.item_code)]
 	if not firearm_rows:
-		frappe.throw(_("No firearm items in this invoice — {0} is not needed.").format(action))
+		frappe.throw(_("This order has no firearm, so {0} is not needed.").format(action))
 
 	missing = [str(row.idx) for row in firearm_rows if not (row.serial_no or "").strip()]
 	if missing:
 		frappe.throw(_("Enter a serial on every firearm row before {0} (row {1}).").format(
 			verb, ", ".join(missing)))
+	refuse_another_buyers_4473(doc, [s for row in firearm_rows for s in split_serials(row.serial_no)])
 
 	user = frappe.session.user
 	now = frappe.utils.now_datetime()
@@ -398,10 +412,8 @@ def attest_paper_4473(invoice_name: str) -> dict:
 	_check_perm()
 	if not paper_4473_mode():
 		frappe.throw(_(
-			"Paper 4473 Mode is off, so 4473s are expected to come from FastBound. "
-			"Turn it on in FFL Settings if this store keeps paper 4473s; if a "
-			"FastBound 4473 is genuinely stuck, a manager can use the 4473 override "
-			"instead."))
+			"Paper 4473 Mode is off, so 4473s come from FastBound. If this store keeps paper 4473s, turn it "
+			"on in FFL Settings. If a FastBound 4473 is stuck, a manager can override it."))
 	# Paper mode and FastBound can legitimately both be on for a while — during a
 	# migration in either direction. What must NOT happen is a cashier ticking
 	# "paper 4473 done" past an ELECTRONIC 4473 that is genuinely in flight: that
@@ -413,11 +425,9 @@ def attest_paper_4473(invoice_name: str) -> dict:
 	if fastbound_enabled() and (frappe.db.get_value(
 			"POS Invoice", (invoice_name or "").strip(), "fastbound_url") or "").strip():
 		frappe.throw(_(
-			"This order was already sent to FastBound for an electronic 4473, so it "
-			"cannot be closed out with a paper one. Use Refresh 4473 once the form is "
-			"committed there; if it genuinely has to be redone, a manager can run "
-			"Redo 4473."),
-			title=_("Electronic 4473 In Flight"))
+			"This order's 4473 was started in FastBound, so a paper one cannot replace it. Click Refresh "
+			"when the form is finished there. To redo it, have a manager click Redo 4473."),
+			title=_("4473 started in FastBound"))
 	user = frappe.session.user
 	return _book_hand_asserted_4473(
 		invoice_name,
@@ -461,7 +471,8 @@ def start_transfer_for_pos_invoice(
 	    The 4473 kickoff result from start_4473_for_pos_invoice.
 
 	Permissions:
-	    POS 4473 roles (_check_perm).
+	    POS 4473 roles (_check_perm). A store gun, or another customer's gun, needs a manager
+	    (compliance.firearm.refuse_wrong_gun_on_transfer, on save).
 	"""
 	_check_perm()
 
@@ -478,7 +489,7 @@ def start_transfer_for_pos_invoice(
 	# The UI blocks dealer transferees; enforce server-side too — the 4473 gate is
 	# skipped for FFL dealers, so a dealer transfer would bypass compliance.
 	if frappe.db.get_value("Customer", customer, "is_ffl_dealer"):
-		frappe.throw(_("Customer transfers are for individuals — {0} is an FFL dealer.").format(customer))
+		frappe.throw(_("Customer transfers are for individuals. {0} is an FFL dealer.").format(customer))
 
 	# Map each serial to its firearm Item up front. One query for the whole set,
 	# then validate each: it must be a firearm Item AND actually IN STOCK (Serial
@@ -500,10 +511,10 @@ def start_transfer_for_pos_invoice(
 		# through this flow builds the invoice then dead-ends in the 4473 kickoff
 		# (its regulated-only row map is empty), so reject up front with the fix.
 		if is_antique_item(sn.item_code):
-			frappe.throw(_("Serial {0} is an antique firearm — it needs no transfer or 4473. "
-				"Ring it as a normal sale (add the transfer fee as a line item).").format(ser))
+			frappe.throw(_("Serial {0} is an antique firearm, so it needs no transfer or 4473. Ring it as a "
+				"normal sale and add the transfer fee as an item.").format(ser))
 		if sn.status != "Active":
-			frappe.throw(_("Serial {0} isn't in stock (status {1}) — it can't be transferred.").format(
+			frappe.throw(_("Serial {0} is not in stock (status {1}), so it cannot be transferred.").format(
 				ser, sn.status or "—"))
 		serial_item[ser] = sn.item_code
 
@@ -651,15 +662,14 @@ def _fetch_4473_pdf_live(log: str, row) -> bytes:
 	"""The PDF straight from FastBound, for a row with no private copy yet —
 	with a readable refusal for every way that can't work."""
 	if not row.form4473_id:
-		frappe.throw(_("{0} has no signed 4473 PDF on file — a paper 4473, a manager override, "
-			"or a FastBound 4473 whose link never reached the POS.").format(log),
+		frappe.throw(_("{0} has no signed 4473 PDF. It was a paper 4473 or a manager override, or its "
+			"FastBound link never reached the POS.").format(log),
 			title=_("No 4473 PDF"))
 	try:
 		return FastBoundClient.from_settings_fast(timeout=_PDF_TIMEOUT_SECONDS).download_4473_pdf(
 			row.form4473_id)
 	except FastBoundConfigError:
-		frappe.throw(_("FastBound is not enabled or not set up on this site, and this 4473 "
-			"has no copy stored in the POS yet."), title=_("FastBound unavailable"))
+		frappe.throw(_("FastBound is not set up on this site, and the POS has no copy of this 4473 yet."), title=_("FastBound unavailable"))
 	except FastBoundError as exc:
 		if exc.status_code == 404:
 			frappe.throw(_("FastBound could not find this 4473 in the store's account."),

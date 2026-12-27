@@ -10,10 +10,9 @@ the code for it). :func:`send`, in order:
 2. claims the send: a ``Sent`` event keyed ``sent:<campaign>:<email>``, before anything is queued. A
    second call for the same campaign and address finds the key and sends nothing, so a retry or a
    concurrent run never mails anyone twice;
-3. renders the mail inside the store's shell (``base.html``: name, logo, address, phone, unsubscribe
-   link), autoescaped. Its body is a file, ``templates/marketing/<template>.html``, or a stored
-   template (a Marketing Template or a campaign's copy of one), rendered in a sandbox
-   (``ffl_core.marketing.templating``);
+3. renders the mail, a stored template (``templating.Stored``: a Marketing Template or a campaign's copy
+   of one), in a sandbox (``ffl_core.marketing.templating``) and puts it inside the store's shell
+   (``base.html``: name, logo, address, phone, unsubscribe link), autoescaped;
 4. adds tracking when Marketing Settings asks for it (``ffl_core.marketing.track``);
 5. queues it through ``frappe.sendmail`` from the marketing Email Account, with ``List-Unsubscribe``
    headers (see :func:`restore_list_unsubscribe`), the campaign as an Amazon SES message tag
@@ -79,7 +78,6 @@ STORED = "stored"   # the file that puts a stored template's rendered parts in t
 # complaint events (``providers.ses``). Another mail service passes it through as any ``X-`` header.
 SES_TAGS = "X-SES-MESSAGE-TAGS"
 FOOTER_ID = "mkt-footer"   # the shell's footer; the text part builds its own (links do not survive HTML-to-text)
-_TEMPLATE_NAME = re.compile(r"^[a-z0-9_]{1,60}$")
 _env: Environment | None = None
 
 
@@ -88,19 +86,16 @@ class MarketingMailError(frappe.ValidationError):
 	site address for its links)."""
 
 
-def send(contact, mail: str, subject: str | None, template, context: dict | None = None, *,
+def send(contact, mail: str, content: templating.Stored, values: dict | None = None, *,
 		category: str, campaign: str, utm: dict[str, str] | None = None, direct_links: bool = False) -> bool:
 	"""Queue one marketing mail to *contact*; True when it was queued.
 
 	Args:
 	    contact: A Marketing Contact or its email.
 	    mail: Which mail this is (a stable key, e.g. ``new_arrivals``); kept on the events.
-	    subject: The subject line (plain text). Not read for a stored template, which has its own.
-	    template: The body: a file template's name (``templates/marketing/<template>.html``), or a
-	        ``templating.Stored`` (a Marketing Template, or a campaign's copy of one).
-	    context: Values for the template; every one is HTML-escaped where it is printed. For a stored
-	        template these are the send's variables, and the only values it gets besides the
-	        recipient, the store and ``track``.
+	    content: Its subject, preview line and body (a Marketing Template, or a campaign's copy of one).
+	    values: The send's variables, the only values the template gets besides the recipient, the store
+	        and ``track``; every one is HTML-escaped where it is printed.
 	    category: ``marketing`` or ``service`` (who it may reach, see the module docstring).
 	    campaign: This send's key; one mail per campaign and address, ever.
 	    utm: ``utm_*`` parameters for the links the template passes through ``track``.
@@ -122,10 +117,6 @@ def send(contact, mail: str, subject: str | None, template, context: dict | None
 	"""
 	if category not in REACHES:
 		frappe.throw(_("Unknown mail category: {0}").format(frappe.utils.escape_html(str(category))))
-	stored = isinstance(template, templating.Stored)
-	if not stored and (not isinstance(template, str) or not _TEMPLATE_NAME.match(template)
-			or not (TEMPLATES / f"{template}.html").is_file()):
-		frappe.throw(_("No marketing mail template named {0}").format(frappe.utils.escape_html(str(template))))
 	if not campaign or plain_text(campaign, CAMPAIGN_CAP) != campaign:
 		frappe.throw(_("A campaign key is one line of at most {0} characters.").format(CAMPAIGN_CAP))
 	sender = sending_address()
@@ -144,12 +135,7 @@ def send(contact, mail: str, subject: str | None, template, context: dict | None
 	if not claim:   # already sent in this campaign
 		return False
 	try:
-		if stored:
-			subject, html = render_stored(template, context, email=email, campaign=campaign, utm=utm,
-				direct_links=direct_links)
-		else:
-			html = render(template, context, email=email, campaign=campaign, subject=subject, utm=utm,
-				direct_links=direct_links)
+		subject, html = render_stored(content, values, email=email, campaign=campaign, utm=utm, direct_links=direct_links)
 		link = unsubscribe_url(email, campaign)
 		queued = frappe.sendmail(
 			recipients=[email], sender=sender, subject=subject,
@@ -190,7 +176,7 @@ def sending_address() -> str:
 		frappe.throw(_("Email Account {0} does not send mail: enable Outgoing on it.").format(
 			frappe.utils.escape_html(name)), MarketingMailError)
 	if not company_brand(default_company()).get("address_line"):
-		frappe.throw(_("Add the store's address to Company {0}: every marketing email carries it.").format(
+		frappe.throw(_("Add the store's address to Company {0}. Every marketing email carries it.").format(
 			frappe.utils.escape_html(default_company())), MarketingMailError)
 	if not has_site_url():
 		frappe.throw(_("This site's web address is not set, so marketing mail cannot carry working links. "
@@ -245,14 +231,6 @@ def readable_on_white(colour: str) -> str:
 	while 1.05 / (luminance(rgb) + 0.05) < 4.5:
 		rgb = [int(c * 0.95) for c in rgb]
 	return "#" + "".join(f"{c:02x}" for c in rgb)
-
-
-def render(template: str, context: dict | None, *, email: str, campaign: str, subject: str = "",
-		utm: dict[str, str] | None = None, direct_links: bool = False) -> str:
-	"""The full HTML of the file template *template* for *email* in *campaign*: the shell, the body, the
-	links. Every value is HTML-escaped where the template prints it (Jinja autoescape)."""
-	values = {**(context or {}), "subject": subject, **_shell(email, campaign, utm, direct_links=direct_links)}
-	return _jenv().get_template(f"{template}.html").render(values)
 
 
 def render_stored(content: templating.Stored, variables: dict | None, *, email: str, campaign: str,

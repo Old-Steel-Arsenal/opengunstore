@@ -3,7 +3,7 @@
  "autoname": "format:WANT-{#####}",
  "naming_rule": "Expression",
  "creation": "2026-11-10 12:00:00.000000",
- "description": "A customer who wants a gun or product the store does not have in stock. A matching arrival gives the owner a CRM task.",
+ "description": "A gun or product a customer wants that the store does not have. An arrival that matches gives the owner a task.",
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
@@ -45,8 +45,7 @@
    "fieldname": "customer",
    "fieldtype": "Link",
    "label": "Customer",
-   "options": "Customer",
-   "description": "Filled in from the contact when it belongs to one customer."
+   "options": "Customer"
   },
   {
    "fieldname": "deal",
@@ -75,7 +74,7 @@
    "in_standard_filter": 1,
    "label": "Owner",
    "options": "User",
-   "description": "Gets the task when a match arrives. The person who adds the want, if left blank."
+   "description": "Gets the task when a match arrives. Blank is the person who adds the want."
   },
   {
    "fieldname": "section_wanted",
@@ -87,14 +86,14 @@
    "fieldtype": "Data",
    "in_list_view": 1,
    "label": "Keywords",
-   "description": "For example P228 or Mosin 91/30. Every word must appear in the arriving gun's name, brand, model, caliber or description."
+   "description": "For example P228 or Mosin 91/30. A gun must match every word."
   },
   {
    "fieldname": "item",
    "fieldtype": "Link",
    "label": "Item",
    "options": "Item",
-   "description": "Optional: alert when this exact item arrives. Fill in keywords, an item, or both."
+   "description": "Fill in keywords, an item, or both."
   },
   {
    "fieldname": "column_break_budget",
@@ -104,7 +103,7 @@
    "fieldname": "budget",
    "fieldtype": "Currency",
    "label": "Budget",
-   "description": "Shown on the task. Arrivals are not filtered by price."
+   "description": "Arrivals above it still match."
   },
   {
    "fieldname": "notes",
@@ -170,8 +169,7 @@
    "fieldtype": "Data",
    "label": "Matched serial",
    "read_only": 1,
-   "no_copy": 1,
-   "description": "Data, not a link: cancelling the receipt may delete the serial number."
+   "no_copy": 1
   },
   {
    "fieldname": "column_break_match",
@@ -189,13 +187,12 @@
    "fieldtype": "Data",
    "label": "Arrival task",
    "read_only": 1,
-   "no_copy": 1,
-   "description": "The CRM task that new arrivals are added to while it is open."
+   "no_copy": 1
   }
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-11-25 12:00:00.000000",
+ "modified": "2026-12-26 18:00:00",
  "modified_by": "Administrator",
  "module": "FFL Core",
  "name": "CRM Want",

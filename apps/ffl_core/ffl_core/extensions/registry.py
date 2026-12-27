@@ -31,9 +31,6 @@ from ffl_core.extensions.jobs import BUSY_STATES
 
 CORE_APPS = frozenset({"frappe", "erpnext", "ffl_core", "ffl_integrations", "ffl_woo_sync"})
 MANIFEST_HOOK = "gunshop_extension"
-# What sites/extensions.json may tell us about an id; anything
-# else about the extension comes from its own hooks.
-_MANIFEST_FILE_KEYS = ("source", "installed_at", "installed_by")
 
 
 def core_version() -> str:
@@ -76,17 +73,23 @@ def manifest_of(app: str) -> dict | None:
 	return dict(m) if isinstance(m, dict) and m else None
 
 
-def _hooks_literal(app: str, name: str):
-	"""A top-level literal assignment out of apps-ext/<app>/<app>/hooks.py, without importing it (lint's parser)."""
+def _hooks_on_disk(app: str) -> dict:
+	"""{name: syntax tree of its value} of apps-ext/<app>/<app>/hooks.py, without importing it (lint's parser)."""
 	import ast
 
-	from ffl_core.extensions.lint import _hooks_assignments, _literal
+	from ffl_core.extensions.lint import _hooks_assignments
 
 	path = ext_dir(app) / app / "hooks.py"
 	try:
-		node = _hooks_assignments(ast.parse(path.read_text(encoding="utf-8"))).get(name)
+		return _hooks_assignments(ast.parse(path.read_text(encoding="utf-8")))
 	except (OSError, SyntaxError):
-		return None
+		return {}
+
+
+def _hooks_literal(app: str, name: str):
+	from ffl_core.extensions.lint import _literal
+
+	node = _hooks_on_disk(app).get(name)
 	return _literal(node) if node is not None else None
 
 
@@ -173,13 +176,19 @@ def _as_datetime(value):
 
 
 def describe(app: str, manifest: dict, *, installed: set[str], meta: dict | None) -> dict:
-	"""The registry row an extension should have right now (nothing about the switch)."""
+	"""The registry row an extension should have right now (nothing about the switch). ``permissions``:
+	the manifest's, and what its hooks are handed (lint.hook_access), as on the review card."""
+	from ffl_core.extensions.lint import hook_access
+
 	compatible, reason = check_compat(manifest.get("requires_core"))
 	meta = meta or {}
 	try:
-		description = getattr(frappe.get_module(f"{app}.hooks"), "app_description", "")
+		module = frappe.get_module(f"{app}.hooks")
+		description, hooks = getattr(module, "app_description", ""), dir(module)
 	except Exception:
-		description = _hooks_literal(app, "app_description") or ""
+		description, hooks = _hooks_literal(app, "app_description") or "", _hooks_on_disk(app)
+	permissions = list(manifest.get("permissions") or [])
+	permissions += [p for p in hook_access(hooks) if p not in permissions]
 	return {
 		"title": manifest.get("title") or app,
 		"publisher": manifest.get("publisher") or "",
@@ -187,7 +196,7 @@ def describe(app: str, manifest: dict, *, installed: set[str], meta: dict | None
 		"version": version_of(app, manifest),
 		"requires_core": manifest.get("requires_core") or "",
 		"description": str(description or ""),
-		"permissions": json.dumps(list(manifest.get("permissions") or [])),
+		"permissions": json.dumps(permissions),
 		"manifest": json.dumps(manifest, default=str),
 		"homepage": manifest.get("homepage") or "",
 		"support": manifest.get("support") or "",
@@ -293,8 +302,9 @@ def reset_stale_jobs() -> list[str]:
 			message = (f"The store did not restart within 30 minutes, so the upgrade never finished. {migrate_note(record)} "
 				f"{upgrade_ask(record)} {rollback_hint(row.name)}")
 		elif row.job_state == "Staged":
-			message = ("The store did not restart within 30 minutes, so the install never finished. The code is on the server; "
-				f"ask your developer to check the ext-agent timer ({EXTENSIONS_DOC}). Install becomes possible once the store has restarted.")
+			message = ("The store did not restart within 30 minutes, so the install never finished. The code "
+				f"is on the server. Ask your developer to check the ext-agent timer ({EXTENSIONS_DOC}), "
+				"and install it once the store has restarted.")
 		else:
 			message = "The job did not finish within 30 minutes (the background worker may have restarted). Press Refresh and try again."
 		req = pending_request()

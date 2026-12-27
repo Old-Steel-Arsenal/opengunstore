@@ -50,3 +50,59 @@ test('deriveStage: cart vs payment vs welcome vs thankyou', () => {
 	// Stays in thankyou while empty; the receiver's own timer returns to welcome.
 	assert.strictEqual(deriveStage('thankyou', empty), 'thankyou');
 });
+
+test('deriveStage: paid is shown on the payment screen and on the finished sale, not while the cart is built', () => {
+	// ERPNext fills the default payment with the total from the first line on.
+	const doc = { items: [{ item_code: 'X', qty: 1, rate: 100, amount: 100 }], grand_total: 100, paid_amount: 100 };
+	assert.strictEqual(deriveStage('cart', buildSnapshot(doc), false), 'cart');
+	assert.strictEqual(deriveStage('cart', buildSnapshot(doc), true), 'payment');
+	assert.strictEqual(deriveStage('payment', buildSnapshot({ ...doc, docstatus: 1 }), false), 'payment');
+	assert.strictEqual(deriveStage('payment', buildSnapshot({ ...doc, paid_amount: 0 }), true), 'cart');
+});
+
+// ---- the register's sender ----
+
+const { makeDesk, runBlock, tick } = require('./register_harness.js');
+
+// What the customer's screen was last told, with the register driven by hand.
+function display() {
+	const { sandbox } = makeDesk();
+	const sent = [];
+	let poll = null, paying = false;
+	const doc = { items: [], company: 'Shop' };
+	Object.assign(sandbox, {
+		BroadcastChannel: class { postMessage(m) { sent.push(m); } },
+		setInterval: (fn) => { poll = fn; return 1; }, clearInterval() {},
+		open: () => ({ closed: false, focus() {} }),
+		FFLCustomerDisplay: { buildSnapshot, deriveStage },
+		cur_pos: { frm: { doc }, payment: { $component: { is: () => paying } } },
+	});
+	sandbox.document.querySelector = () => null;
+	runBlock("(function () {\n\t'use strict';\n\n\tvar CHANNEL = 'ffl-pos-customer-display'", sandbox);
+	sandbox.fflOpenCustomerDisplay();
+	return (change, onPaymentScreen) => {
+		Object.assign(doc, change);
+		paying = onPaymentScreen;
+		poll();
+		return sent.filter((m) => m.type === 'snapshot').pop().stage;
+	};
+}
+
+const RUNG = { items: [{ item_code: 'X', qty: 1, rate: 100, amount: 100 }], grand_total: 100, paid_amount: 100, docstatus: 0 };
+const EMPTY = { items: [], grand_total: 0, paid_amount: 0, docstatus: 0 };
+
+test('the display: a sale goes from cart to payment to thank you', async () => {
+	const stage = display();
+	assert.strictEqual(stage(RUNG, false), 'cart');
+	assert.strictEqual(stage({}, true), 'payment');
+	assert.strictEqual(stage({ docstatus: 1 }, false), 'payment');
+	assert.strictEqual(stage(EMPTY, false), 'thankyou');
+	await tick();
+});
+
+test('the display: a cart cleared before the payment screen thanks nobody', async () => {
+	const stage = display();
+	assert.strictEqual(stage(RUNG, false), 'cart');
+	assert.strictEqual(stage(EMPTY, false), 'welcome');
+	await tick();
+});

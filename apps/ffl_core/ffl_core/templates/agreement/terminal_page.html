@@ -17,9 +17,9 @@
 
 	<form class="screen screen-message" data-screen="pair" hidden novalidate>
 		<h1>Pair this tablet</h1>
-		<p class="lead">A manager opens the tablet's Signing Terminal record in the POS, clicks <b>Pair a tablet</b>, and types the 6-digit code here.</p>
+		<p class="lead">In the POS, a manager opens this tablet's Signing Terminal and clicks <b>Pair a tablet</b> to get the code.</p>
 		<label class="field pair-field">
-			<span>Pairing code</span>
+			<span>6-digit code</span>
 			<input type="text" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="\d{6}">
 		</label>
 		<p class="problem" data-problem role="alert" hidden></p>
@@ -32,7 +32,7 @@
 		<p class="lead">The store will send your agreement to this tablet.</p>
 		<a class="btn btn-primary form4473-button" data-form4473 target="_blank" rel="noopener" hidden>Start Form 4473</a>
 		<p class="terminal-name" data-terminal></p>
-		<p class="problem" data-offline role="alert" hidden>No connection — waiting for the network…</p>
+		<p class="problem" data-offline role="alert" hidden>No connection. Waiting for the network…</p>
 	</section>
 </main>
 <script src="{{ pad_js }}"></script>

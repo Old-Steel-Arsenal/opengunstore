@@ -8,6 +8,7 @@ from frappe.tests.utils import FrappeTestCase
 
 from ffl_integrations.fastbound import reconcile
 from ffl_integrations.fastbound.client import FastBoundClient, FastBoundConfig, FastBoundError
+from ffl_integrations.tests.fastbound_stub import FastBoundStub
 
 
 def _client():
@@ -440,6 +441,57 @@ class MatchAndScan(FrappeTestCase):
         serials = [d["serial"] for d in payload["divergent"]]
         self.assertIn("RC-SCAN-DIV", serials)
         self.assertNotIn("RC-SCAN-OK", serials)
+
+    def _in_stock(self, serial, item_id, *, consigned_out=0):
+        code = _firearm_item("RC-SCAN", "Pistol")
+        _serial(code, serial, fb_id=item_id, manufacturer="Colt", model_name="1911",
+            caliber="45ACP", firearm_type="Pistol")
+        frappe.db.set_value("Serial No", serial, {"status": "Active", "consigned_out": consigned_out},
+            update_modified=False)
+
+    def _scan(self):
+        """The scan's own event, from the real client against the stub account."""
+        with _p.object(reconcile.frappe, "publish_realtime") as pub:
+            reconcile._run_scan_in_stock_fb_diffs(user="Administrator")
+        return next(c.args[1] for c in pub.call_args_list if c.args[0] == "fb_diff_scan_done")
+
+    def _last_alert(self):
+        return frappe.get_last_doc("Notification Log", {"for_user": "Administrator", "type": "Alert"})
+
+    def test_scan_names_guns_fastbound_lost_disposed_or_numbers_differently(self):
+        twin = {"manufacturer": "Colt", "model": "1911", "caliber": "45ACP", "type": "Pistol"}
+        gone = {"status": {"id": 3, "name": "Disposed"}}
+        with FastBoundStub() as fb:
+            self._in_stock("RC-ISS-OK", fb.add_item(serial="RC-ISS-OK", **twin)["id"])
+            self._in_stock("RC-ISS-LOST", "no-such-item")
+            self._in_stock("RC-ISS-DISP", fb.add_item(serial="RC-ISS-DISP", **twin, **gone)["id"])
+            # Disposed there and in stock here is right for a gun out on consignment.
+            self._in_stock("RC-ISS-CONS", fb.add_item(serial="RC-ISS-CONS", **twin, **gone)["id"], consigned_out=1)
+            self._in_stock("RC-ISS-SER", fb.add_item(serial="RC-ISS-5ER", **twin)["id"])
+            data = self._scan()
+        notes = {i["serial"]: i["note"] for i in data["issues"] if i["serial"].startswith("RC-ISS-")}
+        self.assertEqual(notes, {"RC-ISS-LOST": "no longer in FastBound",
+            "RC-ISS-DISP": "disposed in FastBound", "RC-ISS-SER": "serial RC-ISS-5ER in FastBound"})
+        self.assertEqual((data["checked"], data["error"]), (data["total"], ""))
+        self.assertIn("RC-ISS-LOST: no longer in FastBound", self._last_alert().email_content)
+
+    def test_scan_without_answers_stops_early_and_says_so(self):
+        with FastBoundStub() as fb:
+            for n in range(7):
+                self._in_stock(f"RC-OUT-{n}", fb.add_item(serial=f"RC-OUT-{n}")["id"])
+            fb.fail["GET"] = 401  # the key was revoked: one refusal is enough
+            data = self._scan()
+            self.assertEqual(len(fb.calls), 1)
+            self.assertEqual(data["checked"], 0)
+            self.assertGreaterEqual(data["total"], 7)
+            self.assertIn("401", data["error"])
+            self.assertIn("Checked 0 of", self._last_alert().subject)
+
+            fb.calls.clear()
+            fb.fail["GET"] = 503  # down: give up after a few guns, not after all of them
+            data = self._scan()
+            self.assertEqual(len({c[1] for c in fb.calls}), reconcile._SCAN_GIVE_UP_AFTER)
+            self.assertEqual(data["checked"], 0)
 
 
 class FastBoundErrorTriage(FrappeTestCase):
@@ -965,6 +1017,19 @@ class RetryDispositionPush(FrappeTestCase):
         self.assertEqual(
             set(re.findall(r"'([^']+)'", block.group(1))),
             set(PUSHABLE_DISPOSITION_TYPES))
+
+
+    def test_the_reconcile_button_is_drawn_for_whom_the_server_allows(self):
+        import re
+        from pathlib import Path
+
+        from ffl_core.roles import STOCK_ROLES
+        from ffl_integrations.fastbound.tasks import NOT_IN_BOOK_PREFIX
+
+        js = Path(frappe.get_app_path("ffl_integrations", "public", "js", "fastbound_link.js")).read_text()
+        self.assertEqual(set(re.findall(r"'([^']+)'", re.search(r"LINK_ROLES = \[(.*?)\]", js).group(1))),
+            set(STOCK_ROLES))
+        self.assertEqual(re.search(r"NOT_IN_BOOK = '([^']+)'", js).group(1), NOT_IN_BOOK_PREFIX.strip())
 
 
 class NotInBoundBook(FrappeTestCase):

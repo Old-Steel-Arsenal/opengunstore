@@ -45,20 +45,20 @@ Who the gun came from. The fields shown depend on the source type.
 
 | Field | Shown for |
 |---|---|
-| **Source Name**, **Source Address** | Always. The name is required. |
-| **Source First Name**, **Source Middle Name**, **Source Last Name**, **Source Suffix** | Individual, Trade-in, Estate, Pawn. FastBound records a private seller's name in parts. |
+| **Source Name**, **Source Suffix**, **Source Address** | Always. The name is required. |
+| **Source First Name**, **Source Middle Name**, **Source Last Name** | Individual, Trade-in, Estate, Pawn. FastBound records a private seller's name in parts. |
 | **Source FFL Number** | FFL Dealer only, and required there. Format `1-XX-XXX-XX-XX-XXXXX`. |
 | **ID Type**, **ID Number**, **ID Document** | Individual, Trade-in, Estate, Pawn. The document is stored privately. |
 | **Seller (Customer)** | Individual, Trade-in, Estate, Pawn. Links to the customer record. |
 | **Transfer For (Customer)** | Always. Set when the gun is a customer transfer-in. Feeds Pending Transfer Pickups. |
 
-A dealer source with no license number is refused under **FFL Required**: "Source FFL number is required when source type is 'FFL Dealer'." A private source with no identification is refused under **ID Required**: "ID type and number are required for source type '<type>'."
+A dealer source with no license number is refused under **FFL Required**: "Source FFL number is required when source type is 'FFL Dealer'." A private source with no identification is refused under **ID Required**: `ID type and number are required for source type '<type>'.`
 
 ### Item and FastBound
 
 **Item**, **Serial** and **Cost** name the gun. The serial fills in by itself when the item has exactly one in-stock serial.
 
-**FastBound ID**, **Last Synced** and **FastBound Sync Error** are read-only. An empty FastBound ID on a submitted record means FastBound does not have it yet. See [FastBound](../admin/fastbound.md#failed-pushes).
+**FastBound ID**, **Last Synced** and **FastBound Sync Error** are read-only. An empty FastBound ID on a submitted record means FastBound does not have it yet: see [Failed pushes](../admin/fastbound.md#failed-pushes).
 
 Submitting the record puts the gun in the book. To amend one, cancel it and create a replacement that names the original.
 
@@ -75,24 +75,25 @@ The D side: one record per gun leaving, named `DISP-<year>-<number>`.
 |---|---|
 | `Retail Sale` | A sale to an individual with a 4473. Made by the register, never by hand. |
 | `FFL Transfer` | Sending a gun to another licensee. |
-| `Return` | Sending a gun back to where it came from. |
-| `Scrap` | Destruction. Both witnesses are required. |
+| `Return` | Sending a gun back to the licensee it came from. A purchase return books it for you. |
+| `Scrap`, `Destroyed` | Destruction. Both witnesses are required. |
 | `Gunsmithing` | Work by another licensee. |
 | `Dealer Transfer` | A transfer to a dealer. |
 | `NFA` | An NFA transfer. |
 
-When FastBound is reachable, the list is your FastBound account's own, so you may see more types. `Sale`, `Donation` and `Private Party Transfer` are always removed. Picking one anyway is refused under **Disposition Type Not Supported**: handle that kind of transfer in FastBound.
+On a new record **Disposition Type** starts blank and does not offer `Retail Sale`. Record any type not in the list, such as a donation, in FastBound.
 
-`Retail Sale` is hidden on a new record. Creating one by hand is refused under **4473 Handled by FastBound**: "Retail Sale dispositions are created by FastBound after 4473 + NICS completion — do not create them manually."
+A gun bought from a private person cannot go back on a purchase return. Ring it on the register with its 4473.
 
 ### Destination and item
 
 - **Customer** shows, and is required, for a Retail Sale.
 - **Destination FFL** shows, and is required, for `FFL Transfer`, `Dealer Transfer` and `Return`. It picks a license from the store's [FFL library](ffl-verification.md).
-- For `Scrap`, **Destruction Witnesses** appears, and **Witness 1** and **Witness 2** are both required.
+- For `Scrap` and `Destroyed`, **Destruction Witnesses** appears, and **Witness 1** and **Witness 2** are both required.
 - **Item** and **Serial** name the gun, with optional links to the **Sales Invoice** and **Sales Order**. Changing the item clears a serial that does not belong to it, so a leftover value cannot dispose the wrong gun.
+- **Purchase Receipt** shows on a `Return` that a purchase return booked.
 
-For those three transfer types, **Lookup FFL via ATF** sits on the toolbar. It opens **Lookup Destination FFL via ATF EZ Check** and takes an **FFL Number** in the format `1-99-999-99-9X-99999`, hyphens optional. **Lookup & Use** runs the live ATF check, saves the license to the library and fills the field.
+For those three transfer types, **Lookup FFL via ATF** sits on the toolbar of a draft. Type the **FFL Number** and click **Lookup & Use**. It runs the live ATF check, saves the license to the library and fills the field.
 
 ### Compliance
 
@@ -113,12 +114,14 @@ Creating an override disposition needs Sales Manager or System Manager. With **P
 
 ### A carrier brings a shipment back
 
-On the submitted **FFL Disposition**, a manager can use **Return in Transit** when the carrier brought the firearm back before the receiving dealer took it into their inventory. For a WooCommerce or GunBroker order, the returned serial stays reserved for that order.
+On the submitted **FFL Disposition**, a manager can use **Return in Transit** when the carrier brought the firearm back before the receiving dealer took it into their inventory. The disposition is cancelled and the gun is received back.
 
-Open the cancelled disposition to choose what happens next.
+For a WooCommerce or GunBroker order, the returned serial stays reserved for that order. Open the cancelled disposition to choose what happens next.
 
 - **Re-ship Returned Unit** records a replacement disposition for that serial. Enter the new tracking number, then update the buyer's tracking on the marketplace.
-- **Resolve Refund** links to the order's revenue invoice. Have accounting submit a credit note against that invoice. The credited line must identify the returned serial, and **Update Stock** must be off because the return already posted the receipt. Select that credit note to release the serial.
+- **Resolve Refund** books the credit note and releases the serial. Refund a web order in WooCommerce first. On a GunBroker order, check the amounts and correct them if needed.
+
+When the refund cannot be split onto one gun, **Resolve Refund** asks for a **Credit Note** instead. Accounting makes it against the named invoice, with the returned serial on its line and **Update Stock** off.
 
 ## If submit is refused
 
@@ -129,7 +132,7 @@ Most checks run when you submit, not when you save, so a draft can be staged. A 
 | `Serial No <n> does not exist.` | Receive the gun first, or pick from the in-stock list. |
 | `Serial No <n> belongs to Item <a>, not <b>.` | The serial and the item disagree. Pick the right one. |
 | `Retail Sale disposition requires 4473 status = 'Completed'.` or `NICS status = 'Proceed'` | The form or the check is not done. See [Form 4473 and NICS](4473.md). |
-| `Destination FFL number is required for <type> disposition.` | Pick or look up the receiving dealer. |
+| `Enter the destination FFL number for this <type> disposition.` | Pick or look up the receiving dealer. |
 | `Serial number is required to submit a disposition.` | Pick the gun. |
 
 <figure markdown>
@@ -141,6 +144,6 @@ Most checks run when you submit, not when you save, so a draft can be staged. A 
 
 A gun whose item is marked **Antique** gets no acquisition and no disposition. It is pre-1899 or otherwise exempt, so it never enters the book, nothing goes to FastBound, and there is no 4473 or NICS check at sale. It is still serialized stock and still shows on Firearms In Stock.
 
-**Antique** can only be ticked on an item with no guns in the book. Otherwise it is refused under **Already in Bound Book**: "A gun in the bound book leaves only via a disposition, not by flagging its Item antique."
+**Antique** can only be ticked on an item with no guns in the book. Otherwise it is refused under **Already in Bound Book**.
 
 An antique booked by mistake is refused by FastBound and waits on the Dashboard's **Not logged** list. A Stock Manager or System Manager who has checked it can mark it as not belonging in the book: see [FastBound](../admin/fastbound.md#a-record-that-does-not-belong-in-the-bound-book).

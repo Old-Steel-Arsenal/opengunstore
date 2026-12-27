@@ -190,15 +190,16 @@ def _permissions_text(rec: dict) -> str:
 
 
 def done_text(title: str, rec: dict) -> str:
-	return _("Auto-update: {0} was updated {1} → {2}. {3}").format(title, rec.get("from") or "?", rec.get("to") or "?",
+	return _("Auto-update: {0} was updated from {1} to {2}. {3}").format(
+		title, rec.get("from") or "?", rec.get("to") or "?",
 		_permissions_text(rec))
 
 
 def failed_text(title: str, rec: dict) -> str:
-	text = _("Auto-update: {0} could not be updated {1} → {2}: {3}").format(title, rec.get("from") or "?",
+	text = _("Auto-update: {0} could not be updated from {1} to {2}: {3}").format(title, rec.get("from") or "?",
 		rec.get("to") or "?", (rec.get("message") or "").rstrip("."))
 	perms = f" {_permissions_text(rec)}" if "sha256" in rec else ""      # known only once the package was read
-	return f"{text}.{perms} " + _("It will not try {0} again by itself: update it from the Extensions page once the "
+	return f"{text}.{perms} " + _("It will not try {0} again by itself. Update it on the Extensions page once the "
 		"cause is fixed, or wait for a newer version.").format(rec.get("to") or "?")
 
 

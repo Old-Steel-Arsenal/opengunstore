@@ -240,7 +240,7 @@ def _order(name="WOO-ORD-01379", woo_order_id="4201"):
 class TestQueueExcludesActionlessOrders(FrappeTestCase):
 
 	def _rows(self, serials, *, lines=None, table_exists=False, get_all=None):
-		doc = MagicMock()
+		doc = MagicMock(items_changed="")
 		doc.serials = serials
 		# Give ``lines`` a REAL shape. Left as an auto-MagicMock it is
 		# truthy yet iterates empty — a production-impossible object, so the two
@@ -375,7 +375,7 @@ class TestQueueDropsOnlyProvenActionlessOrders(FrappeTestCase):
 	"""
 
 	def _rows(self, serials, lines, items, *, table_exists=False, get_all=None):
-		doc = MagicMock()
+		doc = MagicMock(items_changed="")
 		doc.serials = serials
 		doc.lines = lines
 		from ffl_woo_sync.woocommerce.fulfillment import list_pending_web_orders
@@ -543,6 +543,7 @@ class TestUnrecognisedLineIsAudited(FrappeTestCase):
 		# assertions would depend on what happens to exist on the test site.
 		with patch.object(webhook, "is_regulated_firearm_item", return_value=False), \
 			 patch.object(webhook, "is_firearm_item", return_value=False), \
+			 patch.object(webhook, "_is_item", return_value=True), \
 			 patch.object(webhook, "_log_error") as mock_err:
 			webhook._process_lines(order, body_lines)
 
@@ -570,6 +571,7 @@ class TestUnrecognisedLineIsAudited(FrappeTestCase):
 		# assertions would depend on what happens to exist on the test site.
 		with patch.object(webhook, "is_regulated_firearm_item", return_value=False), \
 			 patch.object(webhook, "is_firearm_item", return_value=False), \
+			 patch.object(webhook, "_is_item", return_value=True), \
 			 patch.object(webhook, "_log_error") as mock_err:
 			webhook._process_lines(order, body_lines)
 		self.assertEqual(mock_err.call_count, 1)
@@ -590,6 +592,7 @@ class TestUnrecognisedLineIsAudited(FrappeTestCase):
 		# assertions would depend on what happens to exist on the test site.
 		with patch.object(webhook, "is_regulated_firearm_item", return_value=False), \
 			 patch.object(webhook, "is_firearm_item", return_value=False), \
+			 patch.object(webhook, "_is_item", return_value=True), \
 			 patch.object(webhook, "_log_error") as mock_err:
 			webhook._process_lines(order, body_lines)
 		self.assertFalse(mock_err.called)
@@ -606,7 +609,7 @@ class TestQueueTraceIsDiscoverable(FrappeTestCase):
 
 	def test_an_unprovable_order_reaches_error_log(self):
 		from ffl_woo_sync.woocommerce import webhook
-		doc = MagicMock()
+		doc = MagicMock(items_changed="")
 		doc.serials = []
 		doc.lines = [_line("GHOST-SKU-404")]
 		from ffl_woo_sync.woocommerce.fulfillment import list_pending_web_orders
@@ -636,7 +639,7 @@ class TestQueueTraceIsDiscoverable(FrappeTestCase):
 	def test_a_provably_actionless_order_writes_no_error_log(self):
 		"""The ordinary antique/accessory drop is not an incident — no log noise."""
 		from ffl_woo_sync.woocommerce import webhook
-		doc = MagicMock()
+		doc = MagicMock(items_changed="")
 		doc.serials = []
 		doc.lines = [_line("ACC-SLING")]
 		from ffl_woo_sync.woocommerce.fulfillment import list_pending_web_orders

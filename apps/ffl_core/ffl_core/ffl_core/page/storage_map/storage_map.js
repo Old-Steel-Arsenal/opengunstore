@@ -134,7 +134,7 @@ function stgPreviewLabels(zoneName, kind, count) {
 function stgZonePreviewText(name, kind, count, sides, numbering) {
 	const typed = String(name || '').trim();
 	if (kind === 'Open') return typed ? typed : 'e.g. Rack 1';
-	if (!typed) return 'e.g. A + 30 → A1 … A30';
+	if (!typed) return 'e.g. zone A with 30 slots: A1 to A30';
 	const labels = stgPreviewLabels(typed, kind, count);
 	if (!labels.length) return '';
 	const brief = (l) => (l.length > 3 ? `${l.slice(0, 3).join(', ')} … ${l[l.length - 1]}` : l.join(', '));
@@ -478,11 +478,12 @@ function stgpCheckPlan(v, shapes) {
 	if (!(w >= STGP_PLAN_MIN && w <= STGP_PLAN_MAX && h >= STGP_PLAN_MIN && h <= STGP_PLAN_MAX)) {
 		return `A plan is between ${STGP_PLAN_MIN} and ${STGP_PLAN_MAX} feet on each side.`;
 	}
+	const count = (list) => `${list.length} ${list.length === 1 ? 'shape' : 'shapes'}`;
 	const out = (shapes || []).filter((s) => !stgpInside(s, { width: w, height: h }));
-	if (out.length) return `${out.length} shape(s) would be outside the plan. Move them in first.`;
+	if (out.length) return `${count(out)} would be outside the plan. Move everything inside the new size first.`;
 	const big = Math.max(w, h);
 	const long = (shapes || []).filter((s) => s.w > big || s.h > big);
-	return long.length ? `${long.length} shape(s) would be longer than the plan (${big} ft). Shorten them first.` : '';
+	return long.length ? `${count(long)} would be longer than the plan (${big} ft). Shorten what is too long first.` : '';
 }
 
 // Guarded so Node can require the kernel above. Harmless in the browser, where
@@ -530,126 +531,103 @@ class StorageMapApp {
 		this.$body = $(`
 			<div class="stg">
 				<style>
-					.stg { max-width: 1100px; margin: 0 auto; padding: 4px 0 80px; }
-					@media (max-width: 767px) { .stg { padding-inline: 15px; } }
-					.stg .card-box { background: var(--card-bg); border: 1px solid var(--border-color);
-						border-radius: 8px; padding: 14px 16px; margin-bottom: 12px; }
+					.stg { padding: 8px 16px 48px; }
+					.stg .stg-tabs:not(:empty) { margin-bottom: 12px; }
 					.stg .muted { color: var(--text-muted); }
-					.stg .tabs { display: flex; gap: 6px; margin-bottom: 12px; flex-wrap: wrap; }
-					.stg .tabs .btn.active { background: var(--primary); color: #fff; }
-					.stg .zone-head { display: flex; justify-content: space-between; align-items: baseline;
-						margin-bottom: 8px; gap: 12px; flex-wrap: wrap; }
-					.stg .zone-head b { font-size: 15px; }
-					.stg .cells { display: grid; grid-template-columns: repeat(auto-fill, minmax(74px, 1fr)); gap: 6px; }
-					.stg .cell { border: 1px solid var(--border-color); border-radius: 6px; padding: 5px 6px;
-						min-height: 48px; font-size: 12px; cursor: pointer; background: var(--bg-light-gray);
-						overflow: hidden; }
-					.stg .cell b { display: block; font-size: 12px; }
-					.stg .cell .sub { display: block; color: var(--text-muted); font-size: 11px;
-						white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-					.stg .cell.free { background: var(--card-bg); }
-					.stg .cell.gun { background: var(--blue-100, #e3f0fd); border-color: var(--blue-300, #9cc5f2); }
-					.stg .cell.items { background: var(--green-100, #e4f5e9); border-color: var(--green-300, #8fd3a6); }
-					.stg .cell.disabled { opacity: .45; text-decoration: line-through; }
-					.stg .cell.dim { opacity: .25; }
-					.stg .cell.hit { outline: 2px solid var(--primary); }
-					.stg table { width: 100%; border-collapse: collapse; }
-					.stg th, .stg td { padding: 7px 8px; border-bottom: 1px solid var(--border-color);
-						font-size: 13px; vertical-align: middle; text-align: left; }
-					.stg th { background: var(--bg-light-gray); font-weight: 600; }
-					.stg td.num, .stg th.num { text-align: right; }
-					.stg .scan-bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-					.stg .scan-bar input.scan { flex: 1; min-width: 220px; font-size: 18px; padding: 8px 12px; }
-					.stg .scan-bar input.qty { width: 80px; text-align: right; }
-					.stg .dest { display: inline-block; padding: 3px 10px; border-radius: 12px;
-						background: var(--blue-100, #e3f0fd); color: var(--blue-700, #1d4f91); font-weight: 600; }
-					.stg .feedback { min-height: 40px; margin: 10px 0; padding: 9px 12px; border-radius: 6px;
-						font-size: 14px; background: var(--bg-light-gray); }
-					.stg .feedback.ok { background: var(--green-100, #e4f5e9); color: var(--green-700, #1f6b3a); }
-					.stg .feedback.warn { background: var(--yellow-100, #fff5d6); color: var(--yellow-700, #7a5c00); }
-					.stg .feedback.err { background: var(--red-100, #fde8e8); color: var(--red-700, #a12626); }
-					.stg .badge-n { display: inline-block; min-width: 18px; padding: 0 6px; border-radius: 9px;
-						background: var(--orange-100, #ffe9cc); color: var(--orange-700, #8a4b00); font-size: 11px; }
-					.stg a.link-btn { cursor: pointer; }
-					.stg .legend { display: flex; gap: 12px; font-size: 12px; margin: 0 0 10px; flex-wrap: wrap; }
-					.stg .legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px;
-						border: 1px solid var(--border-color); margin-right: 4px; vertical-align: -2px; }
-					.stg .card-box:has(table) { overflow-x: auto; } /* wide tables scroll on a phone */
-					/* Zones on a phone: the action links get their own full-width line under each zone. */
-					@media (max-width: 767px) {
-						.stg table.zones tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) 6em minmax(0, 1.5fr); }
-						.stg table.zones th:last-child { display: none; }
-						.stg table.zones td:not(:last-child) { border-bottom: 0; }
-						.stg table.zones td:last-child { grid-column: 1 / -1; text-align: left; padding-top: 0; }
-					}
-					.stg.wide { max-width: none; padding-inline: 15px; }
-					.stg .plan-bar { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; flex-wrap: wrap; }
-					.stg .plan-tabs { display: flex; gap: 6px; overflow-x: auto; flex: 1 1 200px; min-width: 0;
-						-webkit-overflow-scrolling: touch; padding-bottom: 2px; }
-					.stg .plan-tabs .btn { white-space: nowrap; flex: none; }
-					.stg .plan-tabs .btn.active, .stg .view-mode.active { background: var(--primary); color: #fff; }
-					.stg .plan-bar-end { display: flex; gap: 6px; align-items: center; margin-left: auto; }
-					.stg .canvas { position: relative; height: 70vh; height: calc(100dvh - 300px); min-height: 360px;
-						border: 1px solid var(--border-color); border-radius: 8px; overflow: hidden;
-						background: var(--bg-light-gray); margin-bottom: 12px; user-select: none; -webkit-user-select: none; }
-					.stg .canvas.fit-plan { width: 100%; height: auto; max-height: 70vh;
-						max-height: calc(100dvh - var(--stg-top, 300px)); min-height: 240px; }
-					.stg .canvas.full { position: fixed; inset: 0; z-index: 1030; width: auto; height: auto; max-height: none;
-						aspect-ratio: auto !important; border: 0; border-radius: 0; margin: 0; }
-					.stg .canvas svg { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
-					.stg .zoom-ctl { position: absolute; bottom: 8px; right: 8px; display: flex; gap: 4px; }
-					.stg .zoom-ctl .btn { min-width: 36px; min-height: 36px; font-size: 16px; line-height: 1; }
+					.stg .bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+					.stg .bar .map-search { flex: 1 1 320px; width: auto; }
+					.stg .bar label { display: inline-flex; gap: 6px; align-items: center; margin: 0; }
+					.stg .bar .plan-tabs { max-width: 100%; overflow-x: auto; }
+					.stg .sec-title { font-weight: 600; color: var(--heading-color); margin: 20px 0 8px; }
+					.stg .sec-title .muted { font-weight: 400; margin-left: 8px; }
+					.stg .map-note:not(:empty) { margin-bottom: 8px; }
+					.stg .legend { display: flex; gap: 12px; flex-wrap: wrap; color: var(--text-muted); }
+					.stg .legend i { display: inline-block; width: 14px; height: 14px; border-radius: 3px;
+						border: 1px solid var(--outline-gray-4); margin-right: 6px; vertical-align: -2px; background: var(--card-bg); }
+					.stg .legend i.used { background: var(--surface-blue-3); border-color: var(--outline-blue-4); }
+					.stg .legend i.off { background: var(--surface-gray-3); }
+					.stg .cells { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; }
+					.stg button.cell { display: flex; flex-direction: column; border: 1px solid var(--outline-gray-3); padding: 6px 8px;
+						border-radius: var(--border-radius); text-align: left; color: var(--text-color); background: var(--card-bg); }
+					.stg button.cell:focus-visible { box-shadow: var(--focus-default); outline: 0; }
+					.stg button.cell.gun, .stg button.cell.items { background: var(--surface-blue-3); border-color: var(--outline-blue-4); }
+					.stg button.cell.disabled { background: var(--surface-gray-3); color: var(--text-muted); text-decoration: line-through; }
+					.stg button.cell.dim { background: var(--card-bg); border-color: var(--border-color); color: var(--text-muted); }
+					.stg button.cell.dim b { font-weight: 400; }
+					.stg button.cell.hit { outline: 2px solid var(--text-color); }
+					.stg-table { overflow-x: auto; }
+					.stg-table .table { margin: 0; }
+					.stg-table .table th { color: var(--text-muted); font-weight: 400; border-top: 0; border-bottom-width: 1px; }
+					.stg-table td { vertical-align: middle; }
+					.stg-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+					.stg-table td .btn { white-space: nowrap; }
+					.stg .move-box { max-width: 760px; }
+					.stg .dest-line { font-size: 16px; min-height: 28px; margin-bottom: 8px; color: var(--text-color); }
+					.stg .bar input.scan { flex: 1 1 220px; width: auto; height: 44px; font-size: 18px; }
+					.stg .bar input.qty { width: 80px; height: 44px; text-align: right; }
+					.stg .feedback { padding: 10px 12px; border-radius: var(--border-radius); }
+					.stg .feedback:empty { display: none; }
+					.stg .feedback.ok { background: var(--bg-green); color: var(--text-on-green); }
+					.stg .feedback.warn { background: var(--bg-orange); color: var(--text-on-orange); }
+					.stg .feedback.err { background: var(--bg-red); color: var(--text-on-red); }
+					.stg .canvas { display: flex; flex-direction: column; height: calc(100dvh - 130px); min-height: 360px;
+						border: 1px solid var(--border-color); border-radius: var(--border-radius-md); overflow: hidden;
+						background: var(--subtle-accent); user-select: none; -webkit-user-select: none; }
+					.stg .canvas > svg { flex: 1 1 0; min-height: 0; width: 100%; touch-action: none; cursor: grab; }
+					.stg .canvas.fit-plan { height: auto; min-height: 240px; max-height: calc(100dvh - var(--stg-top, 200px)); }
+					.stg .canvas.fit-plan > svg { flex: 0 1 auto; aspect-ratio: var(--stg-ratio); }
+					.stg .canvas.full { position: fixed; inset: 0; z-index: 1030; max-height: none; border: 0; border-radius: 0; }
+					.stg .canvas.full > svg { flex: 1 1 0; aspect-ratio: auto; }
+					.stg .canvas-foot { display: flex; gap: 8px 16px; align-items: center; justify-content: space-between; flex-wrap: wrap;
+						padding: 6px 12px; border-top: 1px solid var(--border-color); background: var(--card-bg); }
+					.stg .zoom-ctl { display: flex; gap: 4px; margin-left: auto; }
+					.stg .zoom-ctl .btn { min-width: 36px; min-height: 36px; }
 					.stg svg * { vector-effect: non-scaling-stroke; }
-					.stg svg .floor { fill: var(--card-bg); stroke: var(--gray-500, #9aa5b1); stroke-width: 2; }
+					.stg svg .floor { fill: var(--card-bg); stroke: var(--outline-gray-4); stroke-width: 2; }
 					.stg svg .grid-line { fill: none; stroke: var(--border-color); stroke-width: 1; opacity: .6; }
 					.stg svg text { fill: var(--text-color); font-family: inherit; pointer-events: none; }
 					.stg svg text.cs { fill: var(--text-muted); }
-					.stg svg .cell rect { fill: var(--card-bg); stroke: var(--gray-400, #cbd2d9); stroke-width: 1; }
-					.stg svg .cell.gun rect { fill: var(--blue-100, #e3f0fd); stroke: var(--blue-300, #9cc5f2); }
-					.stg svg .cell.items rect { fill: var(--green-100, #e4f5e9); stroke: var(--green-300, #8fd3a6); }
-					.stg svg .cell.gun text, .stg svg .cell.items text { fill: #1f272e; } /* light fills, both themes */
-					.stg svg .cell.gun text.cs, .stg svg .cell.items text.cs { fill: #4c5a67; }
-					.stg svg .cell.disabled { opacity: .45; }
-					.stg svg .cell.dim { opacity: .25; }
-					.stg svg .cell.hit rect { stroke: var(--primary); stroke-width: 3; }
+					.stg svg .cell rect { fill: var(--card-bg); stroke: var(--outline-gray-3); stroke-width: 1; }
+					.stg svg .cell.gun rect, .stg svg .cell.items rect { fill: var(--surface-blue-3); stroke: var(--outline-blue-4); }
+					.stg svg .cell.disabled rect { fill: var(--surface-gray-3); }
+					.stg svg .cell.disabled text { fill: var(--text-muted); text-decoration: line-through; }
+					.stg svg .cell.dim rect { fill: var(--card-bg); stroke: var(--outline-gray-3); }
+					.stg svg .cell.dim text { fill: var(--text-muted); font-weight: 400; }
+					.stg svg .cell.hit rect { stroke: var(--text-color); stroke-width: 3; }
 					.stg svg .view .cell { cursor: pointer; }
-					.stg svg .zone.off { opacity: .45; }
-					.stg svg .zone-box { fill: none; stroke: var(--gray-600, #6c7680); stroke-width: 1.5; }
-					.stg svg .wall { fill: var(--text-color); opacity: .75; }
-					.stg svg .door { fill: var(--card-bg); stroke: var(--gray-600, #6c7680); }
-					.stg svg .door-swing { fill: none; stroke: var(--gray-500, #9aa5b1); stroke-dasharray: 4 3; }
-					.stg svg .area { fill: var(--control-bg, #f4f5f6); stroke: var(--gray-500, #9aa5b1); stroke-dasharray: 6 3; }
+					.stg svg .zone-box { fill: none; stroke: var(--outline-gray-5); stroke-width: 1.5; }
+					.stg svg .wall { fill: var(--text-muted); }
+					.stg svg .door { fill: var(--card-bg); stroke: var(--outline-gray-5); }
+					.stg svg .door-swing { fill: none; stroke: var(--outline-gray-4); stroke-dasharray: 4 3; }
+					.stg svg .area { fill: var(--subtle-fg); stroke: var(--outline-gray-4); stroke-dasharray: 6 3; }
 					.stg svg .label-box { fill: transparent; }
-					.stg svg .edit .label-box { stroke: var(--gray-300, #dfe3e7); stroke-dasharray: 2 3; }
+					.stg svg .edit .label-box { stroke: var(--outline-gray-2); stroke-dasharray: 2 3; }
 					.stg svg .edit .shp { cursor: move; }
-					.stg svg .fr-box { fill: none; stroke: var(--primary); stroke-width: 2; stroke-dasharray: 5 3; }
-					.stg svg .fr-handle, .stg svg .fr-knob { fill: #fff; stroke: var(--primary); stroke-width: 2; }
-					.stg svg .fr-line { stroke: var(--primary); stroke-width: 1.5; }
+					.stg svg .fr-box { fill: none; stroke: var(--text-color); stroke-width: 2; stroke-dasharray: 5 3; }
+					.stg svg .fr-handle, .stg svg .fr-knob { fill: var(--card-bg); stroke: var(--text-color); stroke-width: 2; }
+					.stg svg .fr-line { stroke: var(--text-color); stroke-width: 1.5; }
 					.stg svg .fr-hit { fill: transparent; cursor: pointer; }
-					.stg .unplaced-head { margin: 4px 0 8px; font-weight: 600; }
-					.stg .edit-bar .tools { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 8px; }
-					.stg .edit-bar .tools .btn { min-height: 36px; }
-					.stg .edit-bar .sep { width: 1px; align-self: stretch; background: var(--border-color); margin: 0 2px; }
-					.stg .edit-bar .snap { margin: 0 4px; display: inline-flex; gap: 4px; align-items: center; font-weight: normal; }
+					.stg .tools .btn { min-height: 36px; }
+					.stg .tools .sep { width: 1px; align-self: stretch; background: var(--border-color); }
 					.stg .plan-edit { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 12px; align-items: start; }
-					.stg .plan-edit .canvas { margin-bottom: 0; }
-					.stg .side { background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 8px; padding: 10px 12px; }
-					.stg .side .panel-sec + .panel-sec { border-top: 1px solid var(--border-color); margin-top: 10px; padding-top: 10px; }
-					.stg .side .sec-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; }
-					.stg .side .props { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 8px; margin-bottom: 8px; }
-					.stg .side .props label { font-size: 12px; color: var(--text-muted); margin: 0; font-weight: normal; }
+					.stg .side { background: var(--card-bg); border: 1px solid var(--border-color); border-radius: var(--border-radius-md); padding: 12px; }
+					.stg .side .panel-sec + .panel-sec { border-top: 1px solid var(--border-color); margin-top: 12px; padding-top: 12px; }
+					.stg .side .sec-title { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 0; }
+					.stg .side .props { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+					.stg .side .props label { color: var(--text-muted); margin: 0; }
 					.stg .side .props label.wide { grid-column: 1 / -1; }
 					.stg .side .props input { font-size: 16px; }
-					.stg .side .free-zones { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
-					.stg .side .free-zones .btn, .stg .side .btn { min-height: 34px; }
+					.stg .side .free-zones { display: flex; gap: 6px; flex-wrap: wrap; }
+					.stg .side .btn { min-height: 34px; }
 					.stg .sheet-head { display: none; width: 100%; justify-content: space-between; align-items: center;
-						background: none; border: 0; padding: 0 0 6px; font-weight: 600; color: var(--text-color); }
+						background: none; border: 0; padding: 0; font-weight: 600; color: var(--text-color); }
+					.stg .sheet-head svg { margin: 0; }
 					@media (max-width: 991px) {
 						.stg .plan-edit { display: block; }
-						.stg .plan-edit .canvas { height: 60vh; height: calc(100dvh - 330px); min-height: 300px; }
-						.stg .plan-edit .side { position: sticky; bottom: 0; z-index: 5; margin-top: 8px; max-height: 45vh;
-							overflow-y: auto; box-shadow: 0 -4px 14px rgba(0, 0, 0, .12); }
+						.stg .plan-edit .canvas { height: calc(100dvh - 330px); min-height: 300px; }
+						.stg .plan-edit .side { position: sticky; bottom: 0; z-index: 5; margin-top: 8px; max-height: 45vh; overflow-y: auto; }
 						.stg .sheet-head { display: flex; }
+						.stg .panel-body { margin-top: 10px; }
 						.stg .side.collapsed .panel-body { display: none; }
 					}
 				</style>
@@ -661,8 +639,9 @@ class StorageMapApp {
 
 	// ------------------------------------------------------------- plumbing
 
+	// A real promise: frappe.call gives jQuery's, which has no finally or catch.
 	api(method, args, opts) {
-		return frappe.call(Object.assign({ method: `${STG_API}.${method}`, args: args || {} }, opts || {}))
+		return Promise.resolve(frappe.call(Object.assign({ method: `${STG_API}.${method}`, args: args || {} }, opts || {})))
 			.then((r) => r.message);
 	}
 
@@ -695,34 +674,42 @@ class StorageMapApp {
 	// ------------------------------------------------------------- shell
 
 	render() {
-		this.page.clear_primary_action();
-		this.page.clear_menu();
-		this.$body.toggleClass('wide', !!this.edit || (this.tab === 'map' && this.mode === 'plan' && this.map.plans.length > 0));
-		// Desk's ⌘/Ctrl+S calls the page's save_action: it saves the plan being drawn.
+		// Desk's save shortcut calls the page's save_action: it saves the plan being drawn.
 		this.page.wrapper[0].save_action = this.edit ? () => this.savePlan() : null;
-		if (this.edit) {
-			// While drawing there is no tab row: the only ways out are Save and Cancel.
-			this.$view.html('<div class="stg-tab"></div>');
-			this.$tab = this.$view.find('.stg-tab');
-			return this.renderEditor();
-		}
-		const tabs = [['map', __('Map')], ['move', __('Move')], ['unplaced', __('Not placed')]];
-		if (this.canManage) tabs.push(['zones', __('Zones')]);
-		const need = stgNeedsAttention(this.attention);
-		this.$view.html(`
-			<div class="tabs">${tabs.map(([k, label]) => `
-				<button class="btn btn-sm btn-default tab ${this.tab === k ? 'active' : ''}" data-tab="${k}">${label}${
-					k === 'unplaced' && need ? ` <span class="badge-n">${need}</span>` : ''}</button>`).join('')}</div>
-			<div class="stg-tab"></div>`);
-		this.$view.find('[data-tab]').on('click', (ev) => {
-			this.tab = $(ev.currentTarget).attr('data-tab');
-			if (this._stale) { this._stale = false; this.reload(); } else this.render();
-		});
+		this.$view.html('<div class="stg-tabs"></div><div class="stg-tab"></div>');
 		this.$tab = this.$view.find('.stg-tab');
+		// While drawing there is no tab row: the only ways out are Save and Cancel.
+		if (this.edit) return this.renderEditor();
+		const need = stgNeedsAttention(this.attention);
+		const options = [
+			{ value: 'map', label: __('Map') },
+			{ value: 'move', label: __('Move') },
+			{ value: 'unplaced', label: need ? `${__('Not placed')} ${need}` : __('Not placed') },
+		];
+		if (this.canManage) options.push({ value: 'zones', label: __('Zones') });
+		const { $el } = this.tabButtons(__('View'), options, this.tab, (tab) => {
+			this.tab = tab;
+			if (this._stale) { this._stale = false; this.reload(); } else this.renderTab();
+		});
+		$el.children().each((i, el) => el.setAttribute('data-tab', options[i].value));
+		this.$view.find('.stg-tabs').append($el);
+		this.renderTab();
+	}
+
+	renderTab() {
+		this.page.clear_actions();
 		if (this.tab === 'map') this.renderMap();
 		else if (this.tab === 'move') this.renderMove();
 		else if (this.tab === 'unplaced') this.renderUnplaced();
 		else this.renderZones();
+	}
+
+	tabButtons(label, options, value, on_change) {
+		return new frappe.ui.TabButtons({ label, options, value, on_change });
+	}
+
+	table(head, rows) {
+		return `<div class="stg-table"><table class="table"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
 	}
 
 	reload() {
@@ -730,10 +717,8 @@ class StorageMapApp {
 	}
 
 	noZones() {
-		return `<div class="card-box"><b>${__('No zones yet.')}</b>
-			<div class="muted">${this.canManage
-				? __('Open the Zones tab and create the first one.')
-				: __('Ask a manager to set up the store zones.')}</div></div>`;
+		return `<div class="muted">${__('No zones yet.')} ${this.tab === 'zones' ? ''
+			: this.canManage ? __('Add them on the Zones tab.') : __('Ask a manager to add them.')}</div>`;
 	}
 
 	// ------------------------------------------------------------- map
@@ -741,57 +726,56 @@ class StorageMapApp {
 	renderMap() {
 		if (!this.map.zones.length) return this.$tab.html(this.noZones());
 		const plans = this.map.plans;
-		const showPlan = this.showPlan();
 		this.$tab.html(`
-			<div class="card-box">
-				<input type="text" class="form-control map-search" autocomplete="off"
+			<div class="bar">
+				<input type="search" class="form-control map-search" autocomplete="off" aria-label="${__('Find')}"
 					placeholder="${__('Find a gun by serial or model, or a location by name')}" value="${this.e(this.mapSearch)}">
-				<div class="legend" style="margin-top:10px">
-					<span><i style="background:var(--card-bg)"></i>${__('free')}</span>
-					<span><i style="background:var(--blue-100,#e3f0fd)"></i>${__('firearm')}</span>
-					<span><i style="background:var(--green-100,#e4f5e9)"></i>${__('holds items')}</span>
-					<span><i style="opacity:.45"></i>${__('disabled')}</span>
-				</div>
+				<span class="plan-tabs"></span>
+				<span class="view-mode"></span>
+				${this.canManage ? `<button class="btn btn-sm btn-default new-plan">${plans.length ? `+ ${__('Floor plan')}` : __('Create floor plan')}</button>` : ''}
+				${this.canManage && plans.length ? `<button class="btn btn-sm btn-default edit-plan">${__('Edit layout')}</button>` : ''}
 			</div>
-			${plans.length ? `<div class="plan-bar">
-				<div class="plan-tabs"></div>
-				${this.canManage && showPlan ? `<button class="btn btn-sm btn-default new-plan">+ ${__('Floor plan')}</button>` : ''}
-				<div class="plan-bar-end">
-					<div class="btn-group">
-						<button class="btn btn-sm btn-default view-mode ${showPlan ? 'active' : ''}" data-mode="plan">${__('Plan')}</button>
-						<button class="btn btn-sm btn-default view-mode ${showPlan ? '' : 'active'}" data-mode="list">${__('List')}</button>
-					</div>
-					${showPlan && this.canManage ? `<button class="btn btn-sm btn-primary edit-plan">${__('Edit layout')}</button>` : ''}
-				</div>
-			</div>` : ''}
-			${!plans.length && this.canManage ? `<div class="card-box"><b>${__('Draw the store')}</b>
-				<div class="muted" style="margin:4px 0 8px">${__('Make a floor plan of each room and put the zones where they really are.')}</div>
-				<button class="btn btn-sm btn-primary new-plan">${__('Create floor plan')}</button></div>` : ''}
-			${showPlan ? '<div class="canvas fit-plan"></div>' : ''}
-			<div class="zones"></div>`);
+			<div class="map-body"></div>`);
 		this.$tab.find('.map-search').on('input', (ev) => {
 			this.mapSearch = ev.target.value;
 			clearTimeout(this._searchTimer); // the whole map redraws: once typing pauses
 			this._searchTimer = setTimeout(() => this.paintMap(), 150);
 		});
-		this.$tab.find('.view-mode').on('click', (ev) => {
-			this.mode = $(ev.currentTarget).attr('data-mode');
-			this.render();
-		});
+		this.planTabs = plans.length > 1 ? this.tabButtons(__('Floor plan'),
+			plans.map((p) => ({ value: p.name, label: p.plan_name })), this.planName,
+			(name) => { this.planName = name; this.paintMap(); }) : null;
+		if (this.planTabs) this.$tab.find('.plan-tabs').append(this.planTabs.$el);
+		if (plans.length) this.$tab.find('.view-mode').append(this.tabButtons(__('Show as'),
+			[{ value: 'plan', label: __('Plan') }, { value: 'list', label: __('List') }], this.mode,
+			(mode) => { this.mode = mode; this.renderMapBody(); }).$el);
 		this.$tab.find('.new-plan').on('click', () => this.newPlanDialog());
 		this.$tab.find('.edit-plan').on('click', () => this.startEdit());
+		this.renderMapBody();
+	}
+
+	renderMapBody() {
+		const showPlan = this.showPlan();
+		this.$tab.find('.plan-tabs, .new-plan, .edit-plan').toggle(showPlan || !this.map.plans.length);
+		this.$tab.find('.map-body').html(`<div class="map-note muted"></div>
+			${showPlan ? '<div class="canvas fit-plan"></div>' : this.legend()}<div class="zones"></div>`);
 		if (showPlan) this.mountCanvas(this.$tab.find('.canvas'));
 		this.paintMap();
+	}
+
+	legend() {
+		return `<div class="legend"><span><i></i>${__('Free')}</span><span><i class="used"></i>${__('In use')}</span>
+			<span><i class="off"></i>${__('Disabled')}</span></div>`;
 	}
 
 	showPlan() {
 		return this.map.plans.length > 0 && this.mode === 'plan';
 	}
 
-	// The search, the plan tabs, the canvas and the zone cards: everything that changes as
+	// The search, the plan tabs, the canvas and the zones: everything that changes as
 	// the search box is typed in.
 	paintMap() {
 		this.hits = stgSearchMap(this.map.zones, this.mapSearch);
+		const $note = this.$tab.find('.map-note').text(this.hits && !this.hits.size ? __('No match.') : '');
 		if (!this.showPlan()) return this.paintZones(this.map.zones);
 		const plans = this.map.plans;
 		const by = stgpPlanHits(plans, this.map.zones, this.hits);
@@ -799,43 +783,35 @@ class StorageMapApp {
 		if (this.hits && !by[this.planName]) {
 			const other = plans.find((p) => by[p.name]);
 			if (other) this.planName = other.name;
+			else if (by.none) $note.text(__('Found below the map, in a zone that is on no plan.'));
 		}
-		this.$tab.find('.plan-tabs').html(plans.map((p) => `
-			<button class="btn btn-sm btn-default plan-pill ${p.name === this.planName ? 'active' : ''}" data-plan="${this.e(p.name)}">
-				${this.e(p.plan_name)}${by[p.name] ? ` <span class="badge-n">${by[p.name]}</span>` : ''}</button>`).join(''));
-		this.$tab.find('.plan-pill').on('click', (ev) => {
-			this.planName = $(ev.currentTarget).attr('data-plan');
-			this.paintMap();
-		});
+		if (this.planTabs) {
+			this.planTabs.pills.forEach(({ el, option }) => { el.textContent = by[option.value] ? `${option.label} (${by[option.value]})` : option.label; });
+			this.planTabs.set_value(this.planName, { silent: true });
+		}
 		// Viewing, the canvas takes the plan's own shape (no tall empty band on a phone).
 		const p = this.canvasPlan();
-		this.$tab.find('.canvas.fit-plan').css('aspect-ratio', `${p.width + 2} / ${p.height + 2}`);
+		this.$tab.find('.canvas.fit-plan').css('--stg-ratio', `${p.width + 2} / ${p.height + 2}`);
 		this.fitCanvasHeight();
 		this.paintCanvas();
 		const free = stgpUnplaced(this.map.zones, plans);
-		this.paintZones(free, free.length ? `<div class="unplaced-head">${__('Not on a plan yet')} (${free.length})${
-			by.none ? ` <span class="badge-n">${by.none}</span>` : ''}</div>` : '');
+		this.paintZones(free, free.length ? `<div class="sec-title">${__('Not on a plan yet')} (${free.length})</div>` : '');
 	}
 
+	// A Slots zone is a heading and its slots; an Open zone is one place, so those share a grid.
 	paintZones(zones, head) {
 		const hits = this.hits;
-		const html = (head || '') + zones.map((z) => {
-			const sum = stgZoneSummary(z);
-			const cells = z.locations.map((l) => {
-				const state = stgCellState(l, z.kind);
-				const gun = (l.guns || [])[0];
-				const sub = gun ? this.e(gun.item_name) : (l.qty ? `${l.items} · ${l.qty}` : '');
-				const cls = ['cell', state, hits ? (hits.has(l.name) ? 'hit' : 'dim') : ''].join(' ');
-				return `<div class="${cls}" data-loc="${this.e(l.name)}" title="${this.e(stgCellTitle(l, z.kind))}">
-					<b>${this.e(l.label)}</b><span class="sub">${sub}</span></div>`;
-			}).join('');
-			return `<div class="card-box ${z.disabled ? 'muted' : ''}">
-				<div class="zone-head"><b>${this.e(z.zone_name)}${z.disabled ? ` (${__('disabled')})` : ''}</b>
-					<span class="muted">${z.kind === 'Slots' ? __('One firearm per slot') : __('Holds anything')} · ${sum.text}</span></div>
-				<div class="cells">${cells}</div></div>`;
-		}).join('');
-		const $zones = this.$tab.find('.zones').html(html);
-		$zones.find('.cell').on('click', (ev) => this.showLocation($(ev.currentTarget).attr('data-loc')));
+		const cells = (list) => `<div class="cells">${list.map((l) => {
+			const cls = ['cell', stgCellState(l, l.kind), hits ? (hits.has(l.name) ? 'hit' : 'dim') : ''].join(' ');
+			return `<button type="button" class="${cls}" data-loc="${this.e(l.name)}" title="${this.e(stgCellTitle(l, l.kind))}">
+				<b>${this.e(l.label)}</b><span>${this.e(this.cellSub(l))}</span></button>`;
+		}).join('')}</div>`;
+		const of = (z) => z.locations.map((l) => Object.assign({ kind: z.kind }, l));
+		const open = [].concat(...zones.filter((z) => z.kind !== 'Slots').map(of));
+		const html = (head || '') + zones.filter((z) => z.kind === 'Slots').map((z) => `
+			<div class="sec-title">${this.e(z.zone_name)}<span class="muted">${z.disabled ? __('Disabled') : this.e(stgZoneSummary(z).text)}</span></div>
+			${cells(of(z))}`).join('') + (open.length ? `<div class="sec-title">${__('Cases, racks and safes')}</div>${cells(open)}` : '');
+		this.$tab.find('.zones').html(html).find('.cell').on('click', (ev) => this.showLocation($(ev.currentTarget).attr('data-loc')));
 	}
 
 	// ------------------------------------------------------------- floor plan canvas
@@ -848,12 +824,12 @@ class StorageMapApp {
 		$host.toggleClass('full', !this.edit && !!this.full);
 		$host.html(`<svg xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="none" role="img"
 				aria-label="${__('Floor plan')}"></svg>
-			<div class="zoom-ctl">
-				<button class="btn btn-default btn-sm" data-zoom="in" aria-label="${__('Zoom in')}">+</button>
-				<button class="btn btn-default btn-sm" data-zoom="out" aria-label="${__('Zoom out')}">−</button>
+			<div class="canvas-foot">${this.edit ? '' : this.legend()}<div class="zoom-ctl">
+				<button class="btn btn-default btn-sm" data-zoom="in" title="${__('Zoom in')}" aria-label="${__('Zoom in')}">${frappe.utils.icon('plus', 'sm')}</button>
+				<button class="btn btn-default btn-sm" data-zoom="out" title="${__('Zoom out')}" aria-label="${__('Zoom out')}">${frappe.utils.icon('minus', 'sm')}</button>
 				<button class="btn btn-default btn-sm" data-zoom="fit">${__('Fit')}</button>
 				${this.edit ? '' : `<button class="btn btn-default btn-sm" data-zoom="full">${this.full ? __('Close') : __('Full screen')}</button>`}
-			</div>`);
+			</div></div>`);
 		const svg = this.svg = $host.find('svg')[0];
 		this.ptrs.clear();
 		this.gesture = null;
@@ -1012,7 +988,7 @@ class StorageMapApp {
 		const longest = Math.max(2, ...z.locations.map((l) => String(l.label).length));
 		const cells = (open ? z.locations.slice(0, 1) : z.locations)
 			.map((l, k) => this.cellSvg(l, z, rects[k], s.r, ppf, open, longest)).join('');
-		return `<g class="zone ${z.disabled ? 'off' : ''}" transform="translate(${-W / 2} ${-H / 2})">${cells}
+		return `<g class="zone" transform="translate(${-W / 2} ${-H / 2})">${cells}
 			<rect class="zone-box" x="0" y="0" width="${W}" height="${H}"/></g>${open ? '' : this.zoneNameSvg(s, z, ppf)}`;
 	}
 
@@ -1040,15 +1016,13 @@ class StorageMapApp {
 			// An open zone's name wraps to fill its shape (a long thin case, a square safe), with
 			// what it holds on one more line when there is room.
 			const sub = this.cellSub(l), subPx = 11;
-			const withSub = !!sub && hPx >= 44 && wPx >= 44;
+			const withSub = !!sub && hPx >= 44 && sub.length * subPx * 0.58 <= wPx * 0.9;
 			const fit = stgpFitText(main, wPx, hPx - (withSub ? subPx * 1.6 : 0), 14, 8);
 			if (fit) {
 				const fs = fit.px / ppf * U, subFs = subPx / ppf * U;
-				const chars = Math.floor((wPx * 0.9) / (subPx * 0.58));
 				const block = fit.lines.length * fs * 1.2; // name block, then the line below it: centred as one
 				text = `<g transform="${centre}">${this.linesSvg(fit, ppf, withSub ? -subFs * 0.7 : 0, 'font-weight="600"')}
-					${withSub ? `<text class="cs" y="${block / 2}" font-size="${subFs}" text-anchor="middle" dominant-baseline="central">${
-						this.e(sub.length > chars ? `${sub.slice(0, Math.max(1, chars - 1))}…` : sub)}</text>` : ''}</g>`;
+					${withSub ? `<text class="cs" y="${block / 2}" font-size="${subFs}" text-anchor="middle" dominant-baseline="central">${this.e(sub)}</text>` : ''}</g>`;
 			}
 		}
 		const px = open ? 0 : Math.min(13, hPx * 0.45, (wPx * 0.85) / (longest * 0.6));
@@ -1070,9 +1044,9 @@ class StorageMapApp {
 	cellSub(l) {
 		const guns = l.guns || [], bits = [];
 		if (guns.length === 1) bits.push(guns[0].item_name);
-		else if (guns.length) bits.push(__('{0} firearms', [guns.length]));
-		if (l.qty) bits.push(__('{0} units', [l.qty]));
-		return bits.join(' · ');
+		else if (guns.length) bits.push(ffl.count(guns.length, 'firearm', 'firearms'));
+		if (l.qty) bits.push(ffl.count(l.qty, 'unit', 'units'));
+		return bits.join(', ');
 	}
 
 	// The selected shape's frame: resize handles and the turning knob at a constant size on
@@ -1287,24 +1261,24 @@ class StorageMapApp {
 	renderEditor() {
 		const ed = this.edit;
 		this.hits = null; // the Map tab's search does not dim the drawing
+		this.page.clear_actions();
 		this.page.set_primary_action(__('Save'), () => this.savePlan());
+		this.page.set_secondary_action(__('Cancel'), () => this.cancelEdit());
 		this.$tab.html(`
-			<div class="card-box edit-bar">
-				<div><b>${__('Drawing {0}', [this.e(ed.plan_name)])}</b> <span class="muted">${ed.width} × ${ed.height} ft</span></div>
-				<div class="tools">
-					<button class="btn btn-sm btn-default" data-add="wall">+ ${__('Wall')}</button>
-					<button class="btn btn-sm btn-default" data-add="door">+ ${__('Door')}</button>
-					<button class="btn btn-sm btn-default" data-add="area">+ ${__('Area')}</button>
-					<button class="btn btn-sm btn-default" data-add="label">+ ${__('Label')}</button>
-					<span class="sep"></span>
-					<button class="btn btn-sm btn-default" data-act="undo">${__('Undo')}</button>
-					<button class="btn btn-sm btn-default" data-act="rotate">${__('Rotate 90°')}</button>
-					<button class="btn btn-sm btn-default" data-act="remove">${__('Delete')}</button>
-					<span class="sep"></span>
-					<label class="snap"><input type="checkbox" class="snap-on" ${ed.snap ? 'checked' : ''}> ${__('Snap to ½ ft')}</label>
-					<button class="btn btn-sm btn-default" data-act="settings">${__('Plan settings')}</button>
-					<button class="btn btn-sm btn-default" data-act="cancel">${__('Cancel')}</button>
-				</div>
+			<div class="bar tools">
+				<b>${this.e(ed.plan_name)}</b><span class="muted">${ed.width} × ${ed.height} ft</span>
+				<span class="sep"></span>
+				<button class="btn btn-sm btn-default" data-add="wall">+ ${__('Wall')}</button>
+				<button class="btn btn-sm btn-default" data-add="door">+ ${__('Door')}</button>
+				<button class="btn btn-sm btn-default" data-add="area">+ ${__('Area')}</button>
+				<button class="btn btn-sm btn-default" data-add="label">+ ${__('Label')}</button>
+				<span class="sep"></span>
+				<button class="btn btn-sm btn-default" data-act="undo">${__('Undo')}</button>
+				<button class="btn btn-sm btn-default" data-act="rotate">${__('Rotate 90°')}</button>
+				<button class="btn btn-sm btn-default" data-act="remove">${__('Delete')}</button>
+				<span class="sep"></span>
+				<label><input type="checkbox" class="snap-on" ${ed.snap ? 'checked' : ''}> ${__('Snap to ½ ft')}</label>
+				<button class="btn btn-sm btn-default" data-act="settings">${__('Plan settings')}</button>
 			</div>
 			<div class="plan-edit">
 				<div class="canvas"></div>
@@ -1316,8 +1290,7 @@ class StorageMapApp {
 			if (act === 'undo') this.undo();
 			else if (act === 'rotate') this.rotateSelected();
 			else if (act === 'remove') this.removeSelected();
-			else if (act === 'settings') this.planSettingsDialog();
-			else this.cancelEdit();
+			else this.planSettingsDialog();
 		});
 		this.$tab.find('.snap-on').on('change', (ev) => { ed.snap = ev.target.checked; });
 		this.mountCanvas(this.$tab.find('.canvas'));
@@ -1336,33 +1309,28 @@ class StorageMapApp {
 		const field = (p, label, value, mode) => `<label>${label}<input class="form-control input-sm" data-p="${p}"
 			inputmode="${mode || 'decimal'}" value="${this.e(value)}"></label>`;
 		const props = s ? `<div class="panel-sec">
-				<div class="sec-head"><b>${this.e(title)}</b>
-					<button class="btn btn-xs btn-default remove-sel">${s.type === 'zone' ? __('Take off the plan') : __('Delete')}</button></div>
+				<div class="sec-title">${this.e(title)}</div>
 				<div class="props">
 					${field('w', __('Width (ft)'), s.w)}${field('h', __('Depth (ft)'), s.h)}${field('r', __('Turn (°)'), s.r || 0)}
 					${z && z.kind === 'Slots' ? `<label title="${__('How many lines of slots run along the long side')}">${__('Lines of slots')}<input class="form-control input-sm" data-p="rows"
 						inputmode="numeric" placeholder="${z.slot_lines || __('auto')}" value="${s.rows || ''}"></label>` : ''}
 					${s.type === 'area' || s.type === 'label' ? `<label class="wide">${__('Text')}<input class="form-control input-sm"
 						data-p="text" maxlength="40" value="${this.e(s.text || '')}"></label>` : ''}
-				</div></div>` : '';
-		const zones = `<div class="panel-sec">
-				<div class="sec-head"><b>${__('Zones not on a plan')} (${free.length})</b>
-					${free.length > 1 ? `<button class="btn btn-xs btn-primary place-all">${__('Place all')}</button>` : ''}</div>
-				${free.length ? `<div class="free-zones">${free.map((f) => `<button class="btn btn-xs btn-default place-one"
-						data-zone="${this.e(f.name)}">${this.e(f.zone_name)}</button>`).join('')}</div>
-					<div class="muted small">${__('Tap a zone to put it in the middle of the view, then drag it into place.')}</div>`
-				: `<div class="muted small">${__('Every zone is on a plan.')}</div>`}</div>`;
-		const hint = s ? '' : `<div class="panel-sec muted small">${__('Tap a shape to select it, then drag it to move it or use its handles to resize and turn it.')}</div>`;
+				</div></div>` : `<div class="panel-sec muted">${__('No shape selected.')}</div>`;
+		const zones = free.length ? `<div class="panel-sec">
+				<div class="sec-title">${__('Zones not on a plan')} (${free.length})
+					${free.length > 1 ? `<button class="btn btn-xs btn-default place-all">${__('Place all')}</button>` : ''}</div>
+				<div class="free-zones">${free.map((f) => `<button class="btn btn-xs btn-default place-one"
+					data-zone="${this.e(f.name)}">${this.e(f.zone_name)}</button>`).join('')}</div></div>` : '';
 		const $side = this.$tab.find('.side');
-		$side.html(`<button class="sheet-head" type="button"><span>${s ? __('Shape settings') : __('Zones and shapes')}</span>
-				<span>${ed.sheet ? '▾' : '▴'}</span></button>
-			<div class="panel-body">${props}${zones}${hint}</div>`);
+		$side.html(`<button class="sheet-head" type="button" aria-expanded="${!!ed.sheet}"><span>${s ? __('Shape settings') : __('Zones and shapes')}</span>
+				${frappe.utils.icon(ed.sheet ? 'chevron-down' : 'chevron-up', 'sm')}</button>
+			<div class="panel-body">${props}${zones}</div>`);
 		$side.find('.sheet-head').on('click', () => {
 			ed.sheet = !ed.sheet;
 			$side.toggleClass('collapsed', !ed.sheet);
 			this.paintPanel();
 		});
-		$side.find('.remove-sel').on('click', () => this.removeSelected());
 		$side.find('[data-p]').on('change', (ev) => this.setProp($(ev.currentTarget).attr('data-p'), ev.target.value));
 		$side.find('.place-one').on('click', (ev) => this.placeZone($(ev.currentTarget).attr('data-zone')));
 		$side.find('.place-all').on('click', () => this.placeAll(free));
@@ -1426,7 +1394,7 @@ class StorageMapApp {
 			if (!text || !Number.isFinite(n)) return this.badInput(__('Type a number.'));
 			if (p === 'r') next.r = stgpAngle(n);
 			else if (n >= STGP_MIN && n <= big) next[p] = stgpSnap(n, 0);
-			else return this.badInput(__('Between {0} and {1} feet.', [STGP_MIN, big]));
+			else return this.badInput(__('Type a size from {0} to {1} feet.', [STGP_MIN, big]));
 		}
 		this.change((e) => { e.shapes[e.sel] = next; });
 	}
@@ -1481,7 +1449,7 @@ class StorageMapApp {
 		this.views[plan.name] = stgpFit(plan, b.width, b.height);
 		this.change((e) => { e.shapes = e.shapes.concat(placed); }, null);
 		if (box && placed.some((s) => s.y - s.h / 2 < box.maxY)) {
-			frappe.show_alert({ indicator: 'orange', message: __('Not every zone fitted below the drawing, so some went on top of it. Drag them into place, or make the plan bigger in Plan settings.') }, 8);
+			frappe.show_alert({ indicator: 'orange', message: __('There was not enough room, so some zones are on top of the drawing. Drag them into place.') }, 8);
 		}
 	}
 
@@ -1526,7 +1494,7 @@ class StorageMapApp {
 			secondary_action_label: __('Delete this plan'),
 			secondary_action: () => {
 				d.hide();
-				frappe.confirm(__('Delete the plan {0}? Its zones stay as they are, just on no plan.', [this.e(ed.plan_name)]), () =>
+				frappe.confirm(__('Delete the plan {0}? The drawing is lost. Its zones stay.', [this.e(ed.plan_name)]), () =>
 					this.api('delete_floor_plan', { plan: ed.plan, company: this.map.company }).then(() => {
 						this.edit = null;
 						frappe.show_alert({ message: __('Plan deleted.'), indicator: 'green' }, 5);
@@ -1549,7 +1517,7 @@ class StorageMapApp {
 			this.edit = null;
 			delete this.views[ed.plan];
 			frappe.show_alert({ indicator: 'green', message: r.dropped.length
-				? __('Plan saved. {0} deleted zone(s) were left out.', [r.dropped.length]) : __('Plan saved.') }, 5);
+				? __('Plan saved without {0}.', [ffl.count(r.dropped.length, 'deleted zone', 'deleted zones')]) : __('Plan saved.') }, 5);
 			return this.reload();
 		}, () => { ed.saving = false; });
 	}
@@ -1557,13 +1525,18 @@ class StorageMapApp {
 	cancelEdit() {
 		const leave = () => { delete this.views[this.edit.plan]; this.edit = null; this.reload(); };
 		if (!this.edit.dirty) return leave();
-		frappe.confirm(__('Throw away your changes to this plan?'), leave);
+		frappe.confirm(__('Discard your changes to {0}?', [this.e(this.edit.plan_name)]), leave);
+	}
+
+	// The item's name, with the serial's own details when the name does not already say them.
+	gunName(g) {
+		const details = [g.manufacturer, g.model_name, g.caliber].filter(Boolean).join(' ');
+		return this.e(!details || String(g.item_name).includes(details) ? g.item_name : `${g.item_name} (${details})`);
 	}
 
 	showLocation(name) {
 		this.api('get_location', { location: name }).then((r) => {
-			const guns = r.guns.map((g) => `<tr><td>${this.e(g.serial)}</td><td>${this.e(g.item_name)}</td>
-				<td>${this.e([g.manufacturer, g.model_name, g.caliber].filter(Boolean).join(' '))}</td></tr>`).join('');
+			const guns = r.guns.map((g) => `<tr><td class="text-nowrap">${this.e(g.serial)}</td><td>${this.gunName(g)}</td></tr>`).join('');
 			const items = r.items.map((i) => `<tr><td>${this.e(i.item_name)}</td>
 				<td class="num">${this.e(i.qty)}</td></tr>`).join('');
 			const d = new frappe.ui.Dialog({
@@ -1578,9 +1551,9 @@ class StorageMapApp {
 				} : null,
 			});
 			d.fields_dict.body.$wrapper.html(`
-				${guns ? `<table class="stg"><thead><tr><th>${__('Serial')}</th><th>${__('Item')}</th><th>${__('Details')}</th></tr></thead><tbody>${guns}</tbody></table>` : ''}
-				${items ? `<table class="stg" style="margin-top:8px"><thead><tr><th>${__('Item')}</th><th class="num">${__('Qty')}</th></tr></thead><tbody>${items}</tbody></table>` : ''}
-				${!guns && !items ? `<div class="muted">${__('Nothing in here.')}</div>` : ''}`);
+				${guns ? this.table(`<th>${__('Serial')}</th><th>${__('Item')}</th>`, guns) : ''}
+				${items ? this.table(`<th>${__('Item')}</th><th class="num">${__('Qty')}</th>`, items) : ''}
+				${!guns && !items ? `<div class="muted">${__('Empty')}</div>` : ''}`);
 			d.show();
 		});
 	}
@@ -1589,23 +1562,17 @@ class StorageMapApp {
 
 	renderMove() {
 		if (!this.map.zones.length) return this.$tab.html(this.noZones());
-		this.$tab.html(`
-			<div class="card-box">
-				<div style="margin-bottom:8px">${__('Putting things into')}:
-					<span class="dest-chip">${this.destChip()}</span></div>
-				<div class="scan-bar">
-					<input type="text" class="scan form-control" autocomplete="off" autocapitalize="off"
-						placeholder="${__('Scan a location label first, then scan what goes in it')}">
-					<label class="muted">${__('Qty')} <input type="number" min="1" step="1" value="1" class="qty form-control" style="display:inline-block"></label>
-				</div>
-				<div class="feedback">${this.destination ? __('Ready. Scan a firearm serial or a barcode.') : __('Scan a location label to start.')}</div>
+		this.$tab.html(`<div class="move-box">
+			<div class="dest-line"></div>
+			<div class="bar">
+				<input type="text" class="scan form-control" autocomplete="off" autocapitalize="off" aria-label="${__('Scan')}">
+				<label>${__('Qty')} <input type="number" min="1" step="1" value="1" class="qty form-control"></label>
 			</div>
-			<div class="card-box"><b>${__('This session')}</b><div class="session muted" style="margin-top:6px"></div></div>`);
+			<div class="feedback" role="status"></div>
+			<div class="session"></div></div>`);
 		this.$scan = this.$tab.find('input.scan');
 		this.$feedback = this.$tab.find('.feedback');
-		// Opened with a destination already set (Map's "Put things here", or a
-		// tab switch back): setDestination is the one place that binds 'change'.
-		if (this.destination) this.setDestination(this.destination);
+		this.setDestination(this.destination);
 		this.$scan.on('keydown', (ev) => {
 			if (ev.key !== 'Enter') return;
 			ev.preventDefault();
@@ -1617,17 +1584,12 @@ class StorageMapApp {
 		this.$scan.focus();
 	}
 
-	destChip() {
-		if (!this.destination) return `<span class="muted">${__('no location yet')}</span>`;
-		const zone = this.map.zones.find((z) => z.locations.some((l) => l.name === this.destination));
-		const loc = zone && zone.locations.find((l) => l.name === this.destination);
-		return `<span class="dest">${this.e(loc ? loc.label : this.destination)}</span>
-			<a class="link-btn clear-dest" style="margin-left:8px">${__('change')}</a>`;
-	}
-
+	// The line above the scan box: what to scan next, or where things are going.
 	setDestination(name) {
 		this.destination = name;
-		this.$tab.find('.dest-chip').html(this.destChip());
+		this.$scan.attr('placeholder', name ? __('Serial number or barcode') : '');
+		this.$tab.find('.dest-line').html(name ? `${__('Putting things into')} <b>${this.e(this.locationLabel(name))}</b>
+			<button class="btn btn-xs btn-default clear-dest">${__('Change')}</button>` : __('Scan a location label'));
 		this.$tab.find('.clear-dest').on('click', () => {
 			this.destination = null;
 			this.renderMove();
@@ -1643,13 +1605,10 @@ class StorageMapApp {
 		if (plan.action === 'none') return;
 		if (plan.action === 'destination') {
 			this.setDestination(plan.location);
-			const loc = this.locationLabel(plan.location);
-			this.say('ok', __('Putting things into {0}. Scan what goes in it.', [loc]));
-			return;
+			return this.say('', '');
 		}
 		if (plan.action === 'need_destination') {
-			this.say('warn', __('Scan a location label first (like A5), then scan what goes in it.'));
-			return;
+			return this.say('warn', __('{0} was not moved. Scan a location label first.', [code.trim()]));
 		}
 		this.doMove(plan.to, plan.code, null);
 	}
@@ -1664,19 +1623,21 @@ class StorageMapApp {
 
 	doMove(to, code, fromLocation) {
 		const qty = Number(this.$tab.find('input.qty').val()) || 1;
+		let asking = false;
 		this.api('scan_move', { to_location: to, code, qty, from_location: fromLocation || undefined },
 			{ freeze: false, no_spinner: true }).then((r) => {
 			if (r.result === 'error') return this.say('err', r.message);
 			if (r.result === 'already') return this.say('warn', r.message);
-			if (r.result === 'choose') return this.chooseSource(to, code, r);
+			if (r.result === 'choose') { asking = true; return this.chooseSource(to, code, r); }
 			this.say('ok', r.message);
-			this.session = stgPushSession(this.session, Object.assign({ at: frappe.datetime.now_time() }, r));
+			this.session = stgPushSession(this.session, Object.assign({ at: moment(frappe.datetime.now_time(), 'HH:mm:ss').format('h:mm A') }, r));
 			this.paintSession();
 			this.$tab.find('input.qty').val(1);
 			// The map is not refetched per scan (a scanner fires many a minute): the session list
 			// is already up to date, and the map reloads when another tab is opened.
 			this._stale = true;
-		}).finally(() => this.$scan && this.$scan.focus());
+		}, () => this.say('err', __('{0} was not saved. Scan it again.', [code])))
+			.finally(() => { if (!asking && this.$scan) this.$scan.focus(); });
 	}
 
 	chooseSource(to, code, r) {
@@ -1689,6 +1650,7 @@ class StorageMapApp {
 			],
 			primary_action_label: __('Move'),
 			primary_action: (v) => { d.hide(); this.doMove(to, code, v.from_location); },
+			on_hide: () => this.$scan && this.$scan.focus(),
 		});
 		d.fields_dict.note.$wrapper.html(`<div class="muted">${this.e(r.message)}</div>`);
 		d.show();
@@ -1696,10 +1658,10 @@ class StorageMapApp {
 
 	paintSession() {
 		const $s = this.$tab.find('.session');
-		if (!this.session.length) return $s.text(__('Nothing moved yet.'));
-		$s.html(`<table>${this.session.map((e) => `<tr class="${e.undone ? 'muted' : ''}">
-			<td>${this.e(e.at || '')}</td><td>${this.e(e.message)}${e.undone ? ` (${__('undone')})` : ''}</td>
-			<td class="num">${stgCanUndo(e) ? `<a class="link-btn undo" data-move="${this.e(e.move)}">${__('Undo')}</a>` : ''}</td></tr>`).join('')}</table>`);
+		$s.html(this.session.length ? `<div class="sec-title">${__('This session')}</div>
+			<div class="stg-table"><table class="table">${this.session.map((e) => `<tr class="${e.undone ? 'muted' : ''}">
+			<td class="muted" style="width:90px">${this.e(e.at || '')}</td><td>${this.e(e.message)}${e.undone ? ` (${__('undone')})` : ''}</td>
+			<td class="num">${stgCanUndo(e) ? `<button class="btn btn-xs btn-default undo" data-move="${this.e(e.move)}">${__('Undo')}</button>` : ''}</td></tr>`).join('')}</table></div>` : '');
 		$s.find('.undo').on('click', (ev) => {
 			const move = $(ev.currentTarget).attr('data-move');
 			this.api('undo_move', { move }, { freeze: false, no_spinner: true }).then((r) => {
@@ -1712,7 +1674,7 @@ class StorageMapApp {
 	// ------------------------------------------------------------- not placed
 
 	renderUnplaced() {
-		this.$tab.html(`<div class="card-box muted">${__('Loading…')}</div>`);
+		this.$tab.html(`<div class="muted">${__('Loading…')}</div>`);
 		this.api('get_unassigned').then((u) => {
 			this.unassigned = u;
 			this.paintUnplaced();
@@ -1721,23 +1683,21 @@ class StorageMapApp {
 
 	paintUnplaced() {
 		const u = this.unassigned;
-		const gunRows = u.guns.map((g) => `<tr><td>${this.e(g.serial)}</td><td>${this.e(g.item_name)}</td>
-			<td>${this.e([g.manufacturer, g.model_name, g.caliber].filter(Boolean).join(' '))}</td>
+		const gunRows = u.guns.map((g) => `<tr><td class="text-nowrap">${this.e(g.serial)}</td><td>${this.gunName(g)}</td>
 			<td class="num"><button class="btn btn-xs btn-default place-gun" data-serial="${this.e(g.serial)}">${__('Place')}</button></td></tr>`).join('');
 		const itemRows = u.items.map((i) => `<tr><td>${this.e(i.item_name)}</td><td class="num">${this.e(i.stock)}</td>
 			<td class="num">${this.e(i.unassigned)}</td>
 			<td class="num"><button class="btn btn-xs btn-default place-item" data-item="${this.e(i.item_code)}" data-qty="${this.e(i.unassigned)}">${__('Place')}</button></td></tr>`).join('');
 		const confirmRows = u.to_confirm.map((i) => `<tr><td>${this.e(i.item_name)}</td><td class="num">${this.e(i.over)}</td>
 			<td class="num"><button class="btn btn-xs btn-default confirm-item" data-item="${this.e(i.item_code)}" data-qty="${this.e(i.over)}">${__('Say where from')}</button></td></tr>`).join('');
-		const none = (text) => `<div class="muted">${text}</div>`;
-		this.$tab.html(`
-			<div class="card-box"><b>${__('Sold or shipped without a location')} (${u.to_confirm.length})</b>
-				<div class="muted" style="margin:4px 0 8px">${__('These left the shop with no location recorded; say where each was taken from so the location counts stay right.')}</div>
-				${confirmRows ? `<table><thead><tr><th>${__('Item')}</th><th class="num">${__('Units to confirm')}</th><th></th></tr></thead><tbody>${confirmRows}</tbody></table>` : none(__('Nothing to confirm.'))}</div>
-			<div class="card-box"><b>${__('Firearms not in a location')} (${u.guns.length})</b>
-				${gunRows ? `<table style="margin-top:8px"><thead><tr><th>${__('Serial')}</th><th>${__('Item')}</th><th>${__('Details')}</th><th></th></tr></thead><tbody>${gunRows}</tbody></table>` : none(__('Every firearm is in a location.'))}</div>
-			<div class="card-box"><b>${__('Items not in a location')} (${u.items.length})</b>
-				${itemRows ? `<table style="margin-top:8px"><thead><tr><th>${__('Item')}</th><th class="num">${__('In stock')}</th><th class="num">${__('Not in a location')}</th><th></th></tr></thead><tbody>${itemRows}</tbody></table>` : none(__('Every item is in a location.'))}</div>`);
+		const section = (title, n, head, rows) => (n ? `<div class="sec-title">${title} (${n})</div>${this.table(head, rows)}` : '');
+		this.$tab.html([
+			section(__('Sold or shipped without a location'), u.to_confirm.length,
+				`<th>${__('Item')}</th><th class="num">${__('Units to confirm')}</th><th></th>`, confirmRows),
+			section(__('Firearms not in a location'), u.guns.length, `<th>${__('Serial')}</th><th>${__('Item')}</th><th></th>`, gunRows),
+			section(__('Items not in a location'), u.items.length,
+				`<th>${__('Item')}</th><th class="num">${__('In stock')}</th><th class="num">${__('Not in a location')}</th><th></th>`, itemRows),
+		].join('') || `<div class="muted">${__('Everything is in a location.')}</div>`);
 		this.$tab.find('.place-gun').on('click', (ev) => this.placeDialog({ serial: $(ev.currentTarget).attr('data-serial') }));
 		this.$tab.find('.place-item').on('click', (ev) => {
 			const $b = $(ev.currentTarget);
@@ -1747,6 +1707,11 @@ class StorageMapApp {
 			const $b = $(ev.currentTarget);
 			this.confirmDialog($b.attr('data-item'), Number($b.attr('data-qty')));
 		});
+	}
+
+	itemName(code) {
+		const { items, to_confirm } = this.unassigned;
+		return (items.concat(to_confirm).find((i) => i.item_code === code) || { item_name: code }).item_name;
 	}
 
 	locationField(label, onlyFree) {
@@ -1759,7 +1724,7 @@ class StorageMapApp {
 	placeDialog(what) {
 		const isGun = !!what.serial;
 		const d = new frappe.ui.Dialog({
-			title: isGun ? __('Place {0}', [this.e(what.serial)]) : __('Place {0}', [this.e(what.item)]),
+			title: __('Place {0}', [this.e(what.serial || this.itemName(what.item))]),
 			fields: [this.locationField(__('Location'), isGun)].concat(isGun ? [] : [
 				{ fieldname: 'qty', fieldtype: 'Float', label: __('Quantity'), default: what.qty, reqd: 1 }]),
 			primary_action_label: __('Place'),
@@ -1779,9 +1744,9 @@ class StorageMapApp {
 
 	confirmDialog(item, over) {
 		const d = new frappe.ui.Dialog({
-			title: __('Where were these taken from?'),
+			title: __('Where was {0} taken from?', [this.e(this.itemName(item))]),
 			fields: [
-				this.locationField(__('Location they were taken from'), false),
+				this.locationField(__('Location'), false),
 				{ fieldname: 'qty', fieldtype: 'Float', label: __('Units'), default: over, reqd: 1 },
 			],
 			primary_action_label: __('Confirm'),
@@ -1800,34 +1765,31 @@ class StorageMapApp {
 	renderZones() {
 		this.page.set_primary_action(__('New Zone'), () => this.newZoneDialog(), 'add');
 		if (!this.map.zones.length) return this.$tab.html(this.noZones());
-		const rows = this.map.zones.map((z) => {
-			const sum = stgZoneSummary(z);
-			return `<tr class="${z.disabled ? 'muted' : ''}"><td>${this.e(z.zone_name)}</td>
-				<td>${z.kind === 'Slots' ? __('Slots (one firearm each)') : __('Open (one location, holds anything)')}</td>
-				<td class="num">${z.positions}</td><td>${this.e(sum.text)}</td>
-				<td class="num">${z.kind === 'Slots' ? `<a class="link-btn zone-layout" data-zone="${this.e(z.name)}">${__('Sides & numbering')}</a> · <a class="link-btn add-pos" data-zone="${this.e(z.name)}">${__('Add slots')}</a> · ` : ''}${z.kind === 'Slots' && z.positions > 1 ? `<a class="link-btn remove-pos" data-zone="${this.e(z.name)}">${__('Remove slots')}</a> · ` : ''}<a class="link-btn print-zone" data-zone="${this.e(z.name)}">${__('Print labels')}</a>
-					· <a class="link-btn toggle-zone" data-zone="${this.e(z.name)}" data-disabled="${z.disabled ? 1 : 0}">${z.disabled ? __('Enable') : __('Disable')}</a>
-					· <a class="link-btn delete-zone text-danger" data-zone="${this.e(z.name)}">${__('Delete')}</a></td></tr>`;
-		}).join('');
-		this.$tab.html(`<div class="card-box"><table class="zones"><thead><tr><th>${__('Zone')}</th><th>${__('Kind')}</th>
-			<th class="num">${__('Positions')}</th><th>${__('In use')}</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`);
-		this.$tab.find('.zone-layout').on('click', (ev) => this.layoutDialog($(ev.currentTarget).attr('data-zone')));
-		this.$tab.find('.add-pos').on('click', (ev) => this.addPositionsDialog($(ev.currentTarget).attr('data-zone')));
-		this.$tab.find('.remove-pos').on('click', (ev) => this.removePositionsDialog($(ev.currentTarget).attr('data-zone')));
-		this.$tab.find('.delete-zone').on('click', (ev) => {
-			const zone = this.map.zones.find((z) => z.name === $(ev.currentTarget).attr('data-zone'));
-			frappe.confirm(__('Delete {0} and its {1} position(s)? It must be empty.', [this.e(zone.zone_name), zone.positions]), () =>
-				this.api('delete_zone', { zone: zone.name, company: this.map.company }).then(() => {
-					frappe.show_alert({ message: __('{0} deleted.', [zone.zone_name]), indicator: 'green' }, 5);
-					this.reload();
-				}));
-		});
+		const rows = this.map.zones.map((z) => `<tr class="${z.disabled ? 'muted' : ''}">
+			<td>${this.e(z.zone_name)}${z.disabled ? ` (${__('disabled')})` : ''}</td><td>${__(z.kind)}</td>
+			<td class="num">${z.positions}</td><td class="num">${stgZoneSummary(z).used}</td>
+			<td class="num"><button class="btn btn-xs btn-default print-zone" data-zone="${this.e(z.name)}">${__('Print labels')}</button>
+				<button class="btn btn-xs btn-default zone-menu" data-zone="${this.e(z.name)}">${__('Edit')} ${frappe.utils.icon('chevron-down', 'xs')}</button></td></tr>`).join('');
+		this.$tab.html(this.table(`<th>${__('Zone')}</th><th>${__('Kind')}</th><th class="num">${__('Positions')}</th><th class="num">${__('In use')}</th><th></th>`, rows));
 		this.$tab.find('.print-zone').on('click', (ev) => this.printLabels($(ev.currentTarget).attr('data-zone')));
-		this.$tab.find('.toggle-zone').on('click', (ev) => {
-			const $a = $(ev.currentTarget);
-			this.api('set_disabled', { zone: $a.attr('data-zone'), disabled: Number($a.attr('data-disabled')) ? 0 : 1 })
-				.then(() => this.reload());
+		this.$tab.find('.zone-menu').each((i, el) => {
+			const z = this.map.zones.find((x) => x.name === el.getAttribute('data-zone')), slots = z.kind === 'Slots';
+			new frappe.ui.Dropdown({ trigger: el, align: 'end', options: [
+				...(slots ? [{ label: __('Sides & numbering'), onclick: () => this.layoutDialog(z.name) },
+					{ label: __('Add slots'), onclick: () => this.addPositionsDialog(z.name) }] : []),
+				...(slots && z.positions > 1 ? [{ label: __('Remove slots'), onclick: () => this.removePositionsDialog(z.name) }] : []),
+				{ label: z.disabled ? __('Enable') : __('Disable'), onclick: () => this.api('set_disabled', { zone: z.name, disabled: z.disabled ? 0 : 1 }).then(() => this.reload()) },
+				{ label: __('Delete'), theme: 'red', onclick: () => this.deleteZone(z) },
+			] });
 		});
+	}
+
+	deleteZone(zone) {
+		frappe.confirm(__('Delete zone {0} and its {1}? This cannot be undone.', [this.e(zone.zone_name), ffl.count(zone.positions, 'location', 'locations')]), () =>
+			this.api('delete_zone', { zone: zone.name, company: this.map.company }).then(() => {
+				frappe.show_alert({ message: __('{0} deleted.', [zone.zone_name]), indicator: 'green' }, 5);
+				this.reload();
+			}));
 	}
 
 	newZoneDialog() {
@@ -1838,7 +1800,7 @@ class StorageMapApp {
 				{ fieldtype: 'Column Break' },
 				{ fieldname: 'kind', fieldtype: 'Select', label: __('Kind'), reqd: 1, default: 'Slots',
 					options: 'Slots\nOpen', change: () => paint(),
-					description: __('Slots hold one firearm each; Open holds anything.') },
+					description: __('A slot holds one firearm. An open zone holds anything.') },
 				{ fieldtype: 'Section Break' },
 				{ fieldname: 'count', fieldtype: 'Int', label: __('How many slots'), default: 10,
 					depends_on: "eval:doc.kind=='Slots'", mandatory_depends_on: "eval:doc.kind=='Slots'",
@@ -1894,8 +1856,8 @@ class StorageMapApp {
 			title: __('{0}: sides and numbering', [z.zone_name]),
 			fields: [...this.layoutFields(() => paint(), 'true', z), { fieldname: 'preview', fieldtype: 'HTML' },
 				...(plan ? [{ fieldname: 'override', fieldtype: 'HTML', options: `<div class="text-warning">${__(
-					'On the {0} plan this zone is drawn with {1} lines of slots (set in Edit layout), and that wins over Sides. Clear Lines of slots there to use these.',
-					[this.e(plan.plan_name), rows])}</div>` }] : [])],
+					'The {0} plan draws this zone with {1}, whatever Sides says. To use Sides, clear Lines of slots in Edit layout.',
+					[this.e(plan.plan_name), ffl.count(rows, 'line of slots', 'lines of slots')])}</div>` }] : [])],
 			primary_action_label: __('Save'),
 			primary_action: (v) => {
 				const problem = stgValidateSides(v.sides);
@@ -1953,8 +1915,9 @@ class StorageMapApp {
 		});
 		const paint = () => {
 			const n = Number(d.get_value('count')) || 0;
+			const range = (from, to) => (from === to ? `${zone.zone_name}${to}` : __('{0} to {1}', [`${zone.zone_name}${from}`, `${zone.zone_name}${to}`]));
 			const text = n >= 1 && n <= max
-				? __('Deletes {0}{1}–{0}{2}. {0}1–{0}{3} stay.', [zone.zone_name, zone.positions - n + 1, zone.positions, zone.positions - n])
+				? __('Deletes {0}. Keeps {1}.', [range(zone.positions - n + 1, zone.positions), range(1, zone.positions - n)])
 				: __('Pick 1 to {0}. To remove every slot, delete the zone.', [max]);
 			d.fields_dict.preview.$wrapper.html(`<div class="muted">${this.e(text)}</div>`);
 		};
@@ -1978,17 +1941,17 @@ class StorageMapApp {
 		if (!w) return frappe.msgprint(__('Allow pop-ups to print the labels.'));
 		w.document.write(`<!doctype html><title>${this.e(zone.zone_name)} labels</title><style>
 			body{font-family:sans-serif;margin:8mm} .grid{display:flex;flex-wrap:wrap;gap:4mm}
-			.lab{width:60mm;border:1px dashed #999;padding:3mm;text-align:center;page-break-inside:avoid}
-			.big{font-size:22pt;font-weight:700} .code{font-size:8pt;color:#555} svg{width:100%;height:auto}
+			.lab{width:60mm;border:1px dashed gray;padding:3mm;text-align:center;page-break-inside:avoid}
+			.big{font-size:22pt;font-weight:700} .code{font-size:8pt;color:dimgray} svg{width:100%;height:auto}
 			</style><div class="grid">${labels}</div><script>window.onload=function(){window.print()}<\/script>`);
 		w.document.close();
 	}
 }
 
-// Node loads this file to test the kernel above. The page class and the frappe hooks only
-// exist in the browser, so nothing below runs there.
+// Node loads this file to test the kernel above and the Move tab's scan.
 if (typeof module !== 'undefined' && module.exports) {
 	module.exports = {
+		StorageMapApp,
 		stgNorm,
 		stgBuildIndex,
 		stgResolveLocation,

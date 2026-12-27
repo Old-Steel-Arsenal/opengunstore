@@ -1,18 +1,11 @@
 // Waivers and agreements at the counter (rules: ffl_core/agreements.py).
 //
-//   ffl.agreements.request(customer, template?) — the Request agreement dialog:
-//     • Send to tablet (default once a Signing Terminal is paired): the agreement
-//       opens on the store's signing tablet by itself (ffl_core/signing_terminal.py).
-//     • Show QR code: the store's tablet, or the customer's phone, scans it
-//       and signs on the page /agreement/sign. The link works once, for 72 hours.
-//     • Email link: the same link, sent to the customer's email address.
-//     • Record paper copy (managers): opens the customer's Pending copy, where the
-//       signed scan is attached and recorded.
-//   ffl.agreements.recordPaper(frm) — the paper-copy dialog on a Customer Agreement.
-// The counter panel's agreement chips (customer_flags.js) and the Customer form's
-// Agreements section open request(). ffl.agreements.forSale(frm) — the register's
-// Agreements button: every active agreement for this customer and cart, each
-// Each firearm sold one once for all its guns (one copy, one signature), with a Send per row.
+//   ffl.agreements.request(customer, template?): the Request agreement dialog. Send to tablet (the paired
+//     Signing Terminal, ffl_core/signing_terminal.py), Show QR code or Email link (the page
+//     /agreement/sign, once, for 72 hours), Record paper copy (managers).
+//   ffl.agreements.recordPaper(frm): the paper-copy dialog on a Customer Agreement.
+//   ffl.agreements.forSale(frm): the register's Agreements button. Every active agreement for this
+//     customer and cart; an Each firearm sold one is one copy and one signature for all its guns.
 (function () {
 	if (typeof window === 'undefined' || typeof module === 'object') return;
 	window.ffl = window.ffl || {};
@@ -21,6 +14,8 @@
 	var managers = ['Sales Manager', 'System Manager'];
 	function isManager() { return managers.some(function (r) { return frappe.user.has_role(r); }); }
 
+	function until(datetime) { return moment(datetime).format('MMM D, h:mm A'); }
+
 	function showQr(r, customerName) {
 		var d = new frappe.ui.Dialog({
 			title: __('Scan to sign'),
@@ -28,18 +23,18 @@
 				'<div style="text-align:center">'
 				+ '<p>' + __('{0}: scan with the store tablet or the customer\'s phone.', ['<b>' + esc(customerName) + '</b>']) + '</p>'
 				+ '<img src="' + r.qr_svg + '" alt="QR" style="width:280px; max-width:100%; image-rendering:pixelated">'
-				+ '<p class="text-muted small" style="margin-top:8px">' + __('The link works once, until {0}.', [esc(frappe.datetime.str_to_user(r.token_expires))]) + '</p>'
-				+ '<p><a href="' + esc(r.sign_url) + '" target="_blank" rel="noopener">' + __('Open on this screen') + '</a></p>'
+				+ '<p style="margin-top:8px">' + __('The link works once, until {0}.', [esc(until(r.token_expires))]) + '</p>'
 				+ '</div>' }],
-			primary_action_label: __('Done'),
-			primary_action: function () { d.hide(); },
+			secondary_action_label: __('Done'),
+			secondary_action: function () { d.hide(); },
 		});
+		$('<a class="btn btn-default btn-sm" target="_blank" rel="noopener"></a>').attr('href', r.sign_url)
+			.text(__('Open on this screen')).appendTo(d.custom_actions);
 		d.show();
 		return d;
 	}
 
-	// The pending copy may still have a working link — the customer could be signing
-	// on the tablet right now. Ask before a new link cancels it.
+	// The customer may be signing on the open link right now: ask before a new one cancels it.
 	// extra: {firearms: [{serial_no, price}]} for an agreement signed for each firearm sold;
 	// {reference_doctype, reference_name} for one signed for a record (Per document).
 	function send(customer, template, deliver, replace, terminal, extra) {
@@ -52,8 +47,8 @@
 				var m = r.message || {};
 				if (!m.link_open) return m;
 				return new Promise(function (resolve) {
-					frappe.confirm(__('A signing link for this agreement is still open (until {0}); the customer may be signing it now. Make a new one? The open link will stop working.',
-						[esc(frappe.datetime.str_to_user(m.token_expires))]),
+					frappe.confirm(__('The customer may be signing now: a link is open until {0}. Make a new one? The open one stops working.',
+						[esc(until(m.token_expires))]),
 					function () { resolve(send(customer, template, deliver, true, terminal, extra)); });
 				});
 			});
@@ -107,10 +102,6 @@
 				fields.push({ fieldtype: 'Select', fieldname: 'terminal', label: __('Signing tablet'),
 					options: terminals.map(function (t) { return t.name; }), default: pickTerminal(terminals) });
 			}
-			fields.push({ fieldtype: 'HTML', fieldname: 'help', options: '<p class="text-muted small">'
-				+ (tablets ? __('Send to tablet: it opens on the store tablet for the customer to sign.') + ' ' : '')
-				+ __('Show QR code: the customer scans it with a tablet or their phone. Email link: they sign from home.')
-				+ (manager ? ' ' + __('Record paper copy: attach a copy the customer signed on paper.') : '') + '</p>' });
 			var showQrCode = function (v) {
 				send(customer, v.template, 'qr', false, null, extra).then(function (r) {
 					d.hide();
@@ -149,7 +140,7 @@
 				d.add_custom_action(__('Email link'), function () {
 					var v = d.get_values();
 					if (v) emailLink(v);
-				});
+				}, 'mr-2');
 			}
 			if (manager) {
 				d.add_custom_action(__('Record paper copy'), function () {
@@ -172,8 +163,6 @@
 		var d = new frappe.ui.Dialog({
 			title: __('Record paper copy'),
 			fields: [
-				{ fieldtype: 'HTML', options: '<p class="text-muted small">'
-					+ __('Attach a scan or photo of the paper the customer signed. It is kept private.') + '</p>' },
 				{ fieldtype: 'Attach', fieldname: 'file_url', label: __('Signed paper'), reqd: 1 },
 				{ fieldtype: 'Data', fieldname: 'signer_name', label: __('Name as signed'), reqd: 1,
 					default: frm.doc.customer_name },
@@ -208,16 +197,22 @@
 			.map(function (r) { return { item_code: r.item_code, serial_no: r.serial_no || '', rate: r.rate || 0 }; });
 	}
 
-	function gunLabel(g) { return (g.item_name || g.item_code ? (g.item_name || g.item_code) + ' · ' : '') + __('serial {0}', [g.serial_no]); }
+	function gunLabel(g) { return (g.item_name || g.item_code ? (g.item_name || g.item_code) + ', ' : '') + __('serial {0}', [g.serial_no]); }
+
+	// The rows as a list: each agreement and its guns not signed yet.
+	function unsignedList(rows) {
+		return '<ul>' + (rows || []).map(function (row) {
+			var guns = (row.firearms || []).filter(function (g) { return g.state !== 'signed'; });
+			return '<li><b>' + esc(row.template) + '</b>' + (guns.length ? ': ' + esc(guns.map(gunLabel).join('; ')) : '') + '</li>';
+		}).join('') + '</ul>';
+	}
 
 	var STATE = {
-		signed: [__('Signed'), 'green'], expiring: [__('Expires soon'), 'yellow'], pending: [__('Sent, not signed'), 'yellow'],
-		expired: [__('Expired'), 'orange'], missing: [__('Not signed'), 'gray'],
+		signed: [__('Signed'), 'green'], expiring: [__('Expires soon'), 'amber'], pending: [__('Sent, not signed'), 'amber'],
+		expired: [__('Expired'), 'amber'], missing: [__('Not signed'), 'gray'],
 	};
 
-	// The register's Agreements button: every active agreement and where this customer
-	// stands for this cart — an Each firearm sold one once per gun. Each row sends it
-	// (tablet / QR / email) through request().
+	// The register's Agreements button; each row's Send goes through request().
 	function forSale(frm) {
 		var customer = frm.doc.customer;
 		if (!customer) { frappe.msgprint(__('Pick the customer first.')); return; }
@@ -228,7 +223,7 @@
 				sale: frm.doc.__islocal ? null : frm.doc.name } }).then(function (r) {
 				var rows = (r.message || {}).rows || [];
 				if (!rows.length) {
-					d.fields_dict.rows.$wrapper.html('<p class="text-muted">' + __('No agreements are switched on. Add one under Customers → Agreement templates.') + '</p>');
+					d.fields_dict.rows.$wrapper.html('<p class="text-muted">' + __('No agreements are switched on. Add one in Agreement templates.') + '</p>');
 					return;
 				}
 				var html = rows.map(function (row, i) {
@@ -236,15 +231,15 @@
 					var done = row.state === 'signed' || row.state === 'expiring';
 					var guns = row.firearms || [];
 					var gun = guns.length ? guns.map(function (g) {
-						return '<div class="small text-muted">' + esc(gunLabel(g)) + (g.state === 'signed' ? ' · ' + esc(__('Signed')) : '') + '</div>';
+						return '<div class="small text-muted">' + esc(gunLabel(g)) + (g.state === 'signed' ? ' (' + esc(__('Signed')) + ')' : '') + '</div>';
 					}).join('')
-						: (row.scope === 'Each firearm sold' ? '<div class="small text-muted">' + __('Signed for each firearm sold; no gun with a serial in the cart yet.') + '</div>' : '');
-					var needs = row.required ? ' <span class="indicator-pill red">' + __('This sale needs it') + '</span>' : '';
+						: (row.scope === 'Each firearm sold' ? '<div class="small text-muted">' + __('Signed for each gun. Add the gun to the cart first.') + '</div>' : '');
+					var needs = row.required && !done ? ' <span class="text-danger">' + __('This sale needs it') + '</span>' : '';
 					var act = (row.scope === 'Each firearm sold' && !guns.length) || done ? ''
-						: '<button class="btn btn-xs btn-primary" data-ffl-send="' + i + '">' + __('Send') + '</button>';
+						: '<button class="btn btn-xs ' + (needs ? 'btn-primary' : 'btn-default') + '" data-ffl-send="' + i + '">' + __('Send') + '</button>';
 					return '<div style="display:flex; align-items:center; justify-content:space-between; gap:12px; padding:8px 0; border-bottom:1px solid var(--border-color)">'
 						+ '<div><b>' + esc(row.template) + '</b>' + needs + gun + '</div>'
-						+ '<div style="display:flex; align-items:center; gap:8px; white-space:nowrap"><span class="indicator-pill ' + st[1] + '">' + esc(st[0]) + '</span>' + act + '</div></div>';
+						+ '<div style="display:flex; align-items:center; gap:8px; white-space:nowrap">' + frappe.ui.badge.html({ label: st[0], theme: st[1] }) + act + '</div></div>';
 				}).join('');
 				// Something this sale's items need is unsigned: a manager can let this one sale go
 				// without it (never an every-sale or extension agreement: the server refuses those).
@@ -288,13 +283,8 @@
 			users.forEach(function (u) { byUser[u.user] = u; });
 			return new Promise(function (resolve) {
 				var done = false;
-				// What the manager is approving: each agreement, and the unsigned guns it is for.
-				var list = (rows || []).map(function (row) {
-					var guns = (row.firearms || []).filter(function (g) { return g.state !== 'signed'; });
-					return '<li><b>' + esc(row.template) + '</b>' + (guns.length ? ' — ' + esc(guns.map(gunLabel).join('; ')) : '') + '</li>';
-				}).join('');
 				var fields = [{ fieldtype: 'HTML', fieldname: 'intro', options: '<p>' + esc(__('{0} can buy without signing:', [customerName || customer]))
-					+ '</p><ul>' + list + '</ul><p class="text-muted small">' + esc(__('It is recorded on the sale.')) + '</p>' }];
+					+ '</p>' + unsignedList(rows) }];
 				if (!info.self) fields.push(
 					{ fieldtype: 'Select', fieldname: 'approver', label: __('Manager'), reqd: 1,
 						options: [{ value: '', label: '' }].concat(users.map(function (u) { return { value: u.user, label: u.full_name }; })),
@@ -309,7 +299,7 @@
 						var args = { customer: customer, items: cartOf(frm), sale: frm.doc.__islocal ? null : frm.doc.name,
 							reason: v.reason || '' };
 						if (!info.self) {
-							if (!v.approver) return error(__('Pick the manager approving.'));
+							if (!v.approver) return error(__('Pick the manager.'));
 							if (!v.secret) return error(currentMode() === 'pin' ? __('Type the PIN.') : __('Type the password.'));
 							args.approver = v.approver;
 							args[currentMode() === 'pin' ? 'pin' : 'password'] = v.secret;
@@ -333,9 +323,8 @@
 					d.fields_dict.secret.set_label(currentMode() === 'pin' ? __('PIN') : __('Password'));
 					var u = byUser[d.get_value('approver')];
 					d.fields_dict.switch.$wrapper.html(u && u.has_pin && !u.pin_off
-						? '<a href="#" class="small ffl-skip-switch">' + esc(usePassword ? __('Use PIN instead') : __('Use password instead')) + '</a>' : '');
-					d.fields_dict.switch.$wrapper.find('.ffl-skip-switch').on('click', function (e) {
-						e.preventDefault();
+						? '<button type="button" class="btn btn-default btn-xs mb-3 ffl-skip-switch">' + esc(usePassword ? __('Use PIN instead') : __('Use password instead')) + '</button>' : '');
+					d.fields_dict.switch.$wrapper.find('.ffl-skip-switch').on('click', function () {
 						usePassword = !usePassword;
 						d.set_value('secret', '');
 						mode();
@@ -375,11 +364,7 @@
 					return true;
 				});
 				if (!fresh.length) return;
-				var list = fresh.map(function (row) {
-					var guns = (row.firearms || []).filter(function (g) { return g.state !== 'signed'; });
-					return '<li><b>' + esc(row.template) + '</b>' + (guns.length ? ' — ' + esc(guns.map(gunLabel).join('; ')) : '') + '</li>';
-				}).join('');
-				frappe.confirm('<p>' + __('This sale needs:') + '</p><ul>' + list + '</ul><p>' + __('Open Agreements to send them?') + '</p>',
+				frappe.confirm('<p>' + __('This sale needs:') + '</p>' + unsignedList(fresh) + '<p>' + __('Open Agreements to send them?') + '</p>',
 					function () { forSale(frm); });
 			}, function () { /* a hint; the submit gate holds */ });
 		}, 600);

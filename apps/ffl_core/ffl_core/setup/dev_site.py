@@ -4,7 +4,7 @@ and Phase 1 development workflows depend on.
 Idempotent — safe to re-run.
 
 Run inside the bench container:
-    bench --site dev.localhost execute scripts.setup_dev_site.run
+    bench --site dev.localhost execute ffl_core.setup.dev_site.run
 
 Used by:
 - Local dev after `make dev-bench-init` (one-shot)
@@ -82,6 +82,7 @@ def _stock_settings() -> None:
 
 	serial_tracking.ensure()
 	frappe.db.set_single_value("Stock Settings", "auto_create_serial_and_batch_bundle_for_inward", 1)
+	frappe.db.set_single_value("Stock Settings", "auto_insert_price_list_rate_if_missing", 0)  # as store_setup
 
 
 def _firearm_item_groups() -> None:

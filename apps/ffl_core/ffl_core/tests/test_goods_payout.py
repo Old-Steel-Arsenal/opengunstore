@@ -380,6 +380,24 @@ class GoodsCases:
 		self._as(self.manager, api.record_goods_payout, pr.name, "Cash")
 		self.assertEqual(self._expected(), flt(before - 50, 2))
 
+	def test_a_cost_correction_after_a_serial_correction_still_finds_the_payment(self):
+		"""The receipt and the drawer hold the serial as text: a corrected serial must not hide what was already paid."""
+		from ffl_core.api import cost_correction, serial_correction
+
+		serial = self._gun_serial()
+		pr = self._purchase([("GP-GUN", 2, 300, [serial, f"{serial}1"])])
+		cd.record_goods_payout(pr.name, "Cash")
+		before = self._expected()
+		with patch("ffl_integrations.integration_gate.fastbound_enabled", return_value=False):
+			first = serial_correction.correct_serial(serial, self._gun_serial(), "mistyped")["new_serial"]
+			cost_correction.correct_serial_cost(first, 350, "seller was paid 350", payout_was_different=1)
+			self.assertEqual(self._expected(), flt(before - 50, 2))
+			second = serial_correction.correct_serial(first, self._gun_serial(), "mistyped again")["new_serial"]
+			cost_correction.correct_serial_cost(second, 360, "seller was paid 360", payout_was_different=1)
+		self.assertEqual(self._expected(), flt(before - 60, 2))
+		# Only that gun's line changed, not the one whose serial merely starts with it.
+		self.assertEqual(frappe.db.get_value("Purchase Receipt Item", {"parent": pr.name}, "serial_no"), f"{second}\n{serial}1")
+
 	def test_an_amendment_takes_the_payment_over(self):
 		"""Cancel + amend at the same amount moves the standing payment to the amendment (its receipt and
 		its once-per-receipt key), with a note; no money moves."""

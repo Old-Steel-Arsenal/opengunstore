@@ -26,14 +26,16 @@ from __future__ import annotations
 
 import frappe
 from frappe import _
-from frappe.utils import add_to_date, flt, now_datetime, nowdate
+from frappe.utils import add_to_date, cint, flt, now_datetime, nowdate
 
 from ffl_core.marketplace_accounts import refund_remarks_rule
+from ffl_core.utils import count
 from ffl_integrations.gunbroker.orders import (
 	CANCELLED_STATUS,
 	MAX_CONSECUTIVE_FAILURES,
 	REFUND_STATUS,
 	RETURNED_STATUS,
+	UNWOUND_STATUSES,
 )
 from ffl_integrations.integration_gate import gunbroker_enabled
 from ffl_integrations.notifications import notify_admins, safe_log_error
@@ -107,7 +109,7 @@ def disposed_no_si() -> list[str]:
 	"""
 	rows = frappe.db.sql(
 		"""
-		SELECT o.name, o.sales_invoice
+		SELECT o.name, o.sales_invoice, o.gb_status, o.refund_handled_at
 		FROM `tabGunBroker Order` o
 		WHERE o.order_status = 'Transferred'
 		  AND COALESCE(
@@ -125,16 +127,20 @@ def disposed_no_si() -> list[str]:
 			["docstatus", "name"], as_dict=True)
 		if not invoice:
 			out.append(f"{row.name} (invoice {row.sales_invoice} no longer exists)")
+		elif invoice.docstatus == 2 and cint(row.get("gb_status")) in UNWOUND_STATUSES:
+			# Taken off the books because the sale was undone: an invoice again would book it twice.
+			if not row.get("refund_handled_at"):
+				out.append(f"{row.name}: invoice {row.sales_invoice} was cancelled after a refund. When the refund "
+					"is booked, fill in Refund Handled At on the GunBroker Order.")
 		elif invoice.docstatus == 2:
 			# Not a Draft, and the difference matters: telling somebody to run
 			# Create Invoice on a cancelled one walks them into re-deriving the
 			# amendment they are part way through writing.
-			out.append(f"{row.name} — invoice {row.sales_invoice} was cancelled. "
-				"Submit its amendment in the form, then run Create Invoice on "
-				"the order to re-accrue the fee and re-apply the receipt")
+			out.append(f"{row.name}: invoice {row.sales_invoice} was cancelled. Submit its amendment, then "
+				"click Create Invoice on the order to book the fee and the receipt again.")
 		elif invoice.docstatus != 1:
-			out.append(f"{row.name} (invoice {row.sales_invoice} is still Draft — "
-				f"see the Error Log for why it could not be posted)")
+			out.append(f"{row.name}: invoice {row.sales_invoice} is still a draft. The Error Log says why "
+				"it was not posted.")
 	return out
 
 
@@ -182,13 +188,12 @@ def si_no_fee_je() -> list[str]:
 	out = []
 	for r in rows:
 		if r.state == "none":
-			out.append(f"{r.name} — no fee accrual. Run Create Invoice on the order.")
+			out.append(f"{r.name}: no seller fee booked. Click Create Invoice on the order.")
 			continue
 		out.append(
-			f"{r.name} — its accrual {r.fee_accrual_je} is {r.state}, and the "
-			"order still points at it, so an amendment will re-accrue nothing. "
-			"Ask a System Manager to clear Fee Accrual Journal Entry, then run "
-			"Create Invoice on the order.")
+			f"{r.name}: its fee entry {r.fee_accrual_je} is {r.state}, but the order still points at it. "
+			"Ask a System Manager to clear Fee Accrual Journal Entry, then click Create Invoice on the "
+			"order.")
 	return out
 
 
@@ -255,6 +260,9 @@ def paid_not_disposed() -> list[str]:
 	this row came back every morning for ever — the same illness the chargeback
 	stamp was added to cure, and an alert that never stops is one people stop
 	reading, including on the day a real one joins the list.
+
+	Nor is a cancelled order whose invoice stands here (a pickup undone, then refunded): its
+	receipt is on that invoice, and `status_conflict` asks for the refund.
 	"""
 	days = int(frappe.db.get_single_value(SETTINGS_DOCTYPE, "stale_paid_days") or 7)
 	rows = frappe.db.sql(
@@ -264,6 +272,8 @@ def paid_not_disposed() -> list[str]:
 		FROM `tabGunBroker Order`
 		WHERE (COALESCE(payment_mode_used, '') != '' OR payment_received = 1)
 		  AND order_status != 'Transferred'
+		  AND NOT (order_status = 'Cancelled' AND EXISTS (SELECT 1 FROM `tabSales Invoice` si
+		        WHERE si.name = `tabGunBroker Order`.sales_invoice AND si.docstatus = 1))
 		  AND COALESCE(payment_received_on, DATE(payment_received_at), DATE(creation))
 		      < %(cutoff)s
 		ORDER BY COALESCE(payment_received_on, DATE(payment_received_at),
@@ -275,20 +285,18 @@ def paid_not_disposed() -> list[str]:
 		if _refund_settled(r):
 			continue
 		if (r.order_status or "") == "Cancelled":
-			line = (f"{r.name} — CANCELLED on GunBroker, refund not dealt with "
-				f"({r.payment_amount} banked on {r.payment_received_on or '—'}, "
-				f"cheque {r.payment_reference_no or '—'}). "
+			line = (f"{r.name}: cancelled on GunBroker, refund not recorded ({r.payment_amount} banked on "
+				f"{r.payment_received_on or '—'}, check {r.payment_reference_no or '—'}). "
 				+ _("Book the refund following your GunBroker refund procedure."))
 			if r.get("gb_order_id"):
 				line += " " + refund_remarks_rule(r.gb_order_id, receive_too=True)
 			out.append(line + " " + _("When it is booked, fill in Refund Handled At on the GunBroker Order."))
 		elif (r.payment_mode_used or "").strip():
-			out.append(f"{r.name} — recorded in POS: {r.payment_amount} banked on "
-				f"{r.payment_received_on or '—'}, cheque "
-				f"{r.payment_reference_no or '—'} ({r.payment_mode_used})")
+			out.append(f"{r.name}: recorded in POS, {r.payment_amount} banked on "
+				f"{r.payment_received_on or '—'}, check {r.payment_reference_no or '—'} "
+				f"({r.payment_mode_used})")
 		else:
-			out.append(f"{r.name} — GunBroker says paid, nothing recorded in POS "
-				"(no amount, no cheque number, nothing on the ledger)")
+			out.append(f"{r.name}: GunBroker says paid, nothing recorded in POS")
 	return out
 
 
@@ -353,11 +361,9 @@ def accrual_on_cancelled_si() -> list[str]:
 		        WHERE rev.reversal_of = o.fee_accrual_je AND rev.docstatus = 1)
 		""", as_dict=True)
 	return [
-		f"{r.name} — invoice {r.sales_invoice} is cancelled and its fee accrual "
-		f"{r.fee_accrual_je} is still posted. Reverse the journal, then ask a "
-		"System Manager to clear Fee Accrual Journal Entry on the order — the "
-		"field is read-only, and while it is set an amendment will not "
-		"re-accrue the fee."
+		f"{r.name}: invoice {r.sales_invoice} is cancelled, but its fee entry {r.fee_accrual_je} is still "
+		"posted. Reverse the entry, then ask a System Manager to clear Fee Accrual Journal Entry on the "
+		"order."
 		for r in rows]
 
 
@@ -429,13 +435,13 @@ def _subjects() -> dict[str, str]:
 	return {
 		"auction_unsold": _("whose auction ended without a sale"),
 		"disposed_no_si": _("shipped with no invoice"),
-		"si_no_fee_je": _("invoiced with no live fee accrual"),
+		"si_no_fee_je": _("invoiced with no seller fee booked"),
 		"si_outstanding": _("invoiced and still unpaid"),
 		"paid_not_disposed": _("paid and not shipped"),
 		"status_conflict": _(
 			"returned, refunded or cancelled but still booked as revenue"),
 		"accrual_on_cancelled_si": _(
-			"cancelled with the seller fee still accrued"),
+			"cancelled with the seller fee still booked"),
 		"chargeback": _("charged back"),
 		"stuck_sync": _("failing to sync"),
 	}
@@ -444,48 +450,30 @@ def _subjects() -> dict[str, str]:
 def _why() -> dict[str, str]:
 	return {
 		"auction_unsold": _(
-			"The auction ran out with no bids, or the reserve was not met. Nothing "
-			"is wrong and nothing has been relisted: press Send to GunBroker on "
-			"the serial to run it again, as an auction or at a fixed price."),
+			"The auction ended with no bids or below the reserve. To list the gun again, click Send to "
+			"GunBroker on the serial."),
 		"disposed_no_si": _(
-			"The guns left under a booked disposition and there is no Sales "
-			"Invoice, so the sale is missing from gross receipts and the stock "
-			"has gone out against no revenue. Run Create Invoice on the order."),
+			"The guns left, but the sale has no invoice, so it is missing from the books. Click Create "
+			"Invoice on the order."),
 		"si_no_fee_je": _(
-			"The sale is posted and there is no live accrual for GunBroker's "
-			"seller fee, so channel profit reads high and the monthly statement "
-			"will not reconcile. Either none was ever raised, or one was "
-			"reversed or cancelled by hand and the order still points at it — "
-			"which also stops an amendment re-accruing. Each line says which."),
+			"The sale is posted without GunBroker's seller fee, so profit reads too high. Each line says "
+			"what to do."),
 		"si_outstanding": _(
-			"The invoice is posted and still owed money. Either nobody recorded "
-			"what was banked — POS will not invent a receipt — or the payment "
-			"came up short of the total."),
+			"The invoice is posted but not paid in full. Either the payment was not recorded, or it was "
+			"less than the total."),
 		"paid_not_disposed": _(
-			"The money is in the bank and nothing has been booked for it. Until "
-			"the order is disposed there is no invoice and no receipt, so this "
-			"sits off the ledger entirely."),
+			"The money is in the bank, but it is not on the books until the order is disposed."),
 		"status_conflict": _(
-			"GunBroker has unwound this order and the revenue is still on our "
-			"books. Returned (12), Refund Order (13) AND Cancelled (6) all count "
-			"here — a cancellation after the invoice was posted leaves exactly "
-			"the same hole as a refund does. Nothing is reversed automatically, "
-			"because which entries are right depends on whether the gun came "
-			"back. Book the refund following your GunBroker refund procedure; "
-			"each line below carries the Remarks text its Payment Entries need."),
+			"GunBroker cancelled, returned or refunded these orders, but the sale is still on the books. "
+			"Nothing is reversed automatically, because it depends on whether the gun came back. Book the "
+			"refund following your GunBroker refund procedure, with the Remarks text each line gives."),
 		"accrual_on_cancelled_si": _(
-			"The invoice is cancelled and the seller-fee accrual behind it is "
-			"still posted, so channel profit reads low and the GunBroker "
-			"statement will not reconcile. Automatic reversal failed here — it "
-			"is deliberately never allowed to block a cancel — and nothing else "
-			"reports a cancelled invoice, which is why this check exists. "
-			"Reverse the journal by hand, then have a System Manager clear Fee "
-			"Accrual Journal Entry on the order: the field is read-only, and "
-			"while it points at a journal an amendment re-accrues nothing."),
-		"chargeback": _("The buyer's bank has reclaimed the money."),
+			"The invoice is cancelled, but GunBroker's seller fee is still booked, so profit reads too low. "
+			"Each line says what to do."),
+		"chargeback": _("The buyer's bank has taken the money back."),
 		"stuck_sync": _(
-			"The order poll has failed on this order repeatedly and has stepped "
-			"over it so later sales keep flowing. It will not fix itself."),
+			"These orders failed to sync several times and are now skipped, so later sales keep coming in. "
+			"Open each one and fix it."),
 	}
 
 
@@ -494,9 +482,9 @@ _SERIAL_KINDS = ("auction_unsold",)
 
 
 def _alert(kind: str, rows: list[str]) -> None:
-	noun = _("serial(s)") if kind in _SERIAL_KINDS else _("order(s)")
+	number = count(len(rows), "serial", "serials") if kind in _SERIAL_KINDS else count(len(rows), "order", "orders")
 	notify_admins(
-		_("GunBroker: {0} {1} {2}").format(len(rows), noun, _subjects().get(kind, kind)),
-		_("{0}\n\nAs at {1}:\n\n{2}").format(
+		_("GunBroker: {0} {1}").format(number, _subjects().get(kind, kind)),
+		_("{0}\n\nAs of {1}:\n\n{2}").format(
 			_why().get(kind, ""), nowdate(), "\n".join(f"  - {r}" for r in rows)),
 		dedup_key=f"gb_audit_{kind}", window_minutes=1440)

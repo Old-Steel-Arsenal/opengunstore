@@ -23,8 +23,11 @@ moved. Issuing again would double-decrement.
 from __future__ import annotations
 
 import frappe
+from frappe import _
 
-from ffl_core.firearm import issue_serial
+from ffl_core.firearm import is_regulated_firearm_item, issue_serial
+from ffl_core.roles import FIREARM_ISSUE_ROLES
+from ffl_core.serials import serials_for_line
 
 
 # Disposition types that 'move stock out' on submit. Anything not in this set
@@ -126,3 +129,17 @@ def _should_issue_stock(doc) -> bool:
 	if hasattr(doc, "stock_entry") and (doc.stock_entry or "").strip():
 		return False
 	return True
+
+
+def refuse_a_firearm_taken_out_by_hand(doc, method: str | None = None) -> None:
+	"""Stock Entry before_submit: only a manager takes a regulated firearm out of stock by hand, because it
+	leaves with no 4473 and no bound-book exit. The POS's own issues (a disposition's, a correction's) are
+	written with ``ignore_permissions`` and pass."""
+	if doc.flags.ignore_permissions or set(FIREARM_ISSUE_ROLES) & set(frappe.get_roles()):
+		return
+	guns = [row for row in doc.items if row.s_warehouse and not row.t_warehouse and is_regulated_firearm_item(row.item_code)]
+	if guns:
+		frappe.throw(_("Only a manager can take a firearm out of stock by hand ({0}). Sell it at the register, or "
+			"record where it went on an FFL Disposition.").format(
+			", ".join(serial for row in guns for serial in serials_for_line(row) or [row.item_code])),
+			title=_("Manager needed"))

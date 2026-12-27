@@ -30,7 +30,7 @@ Every clearing account must reach zero or be explained.
 | Woo Clearing | Web takings not yet settled | The WooCommerce settlement report |
 | GunBroker Clearing | Card channel only | Zero while the store takes checks and money orders |
 
-- [ ] Resolve every **Payroc: … card charge(s) no longer captured at the gateway** alert from the month. Each charge voided or refunded outside the POS also has a comment on its invoice. See [Card voids and refunds](../manager/card-refunds.md).
+- [ ] Resolve every **Payroc: … card charges voided or reversed outside the POS** alert from the month. Each of those charges also has a comment on its invoice. See [Card voids and refunds](../manager/card-refunds.md).
 - [ ] Check the card payments ledger. It lists every Payroc payment and refund for a date range, counter and web, matched to what the POS recorded, and flags a payment the POS never recorded, a different amount, or a charge voided or refunded in the Payroc portal.
 - [ ] Tie out GunBroker checks in transit against the sum of the **Banked Amount** column on item 3 of the Cash Basis Adjustments report. Do not use the sum of order totals, and do not net refunds out of it. See [For the bookkeeper](bookkeeper-month-end.md#gunbroker-checks-in-transit).
 
@@ -87,7 +87,9 @@ When everything above is done, advance the closing date to the end of the month 
 !!! warning "Locking changes what refunds can do"
     A WooCommerce refund on an order inside a frozen period cannot reconcile, and the job fails with an error log. Unfreeze, run the refund reconciliation, then freeze again.
 
-    A backfilled delivery note dated into a frozen period fails the same way. That is why step 5 sends it to the correction date.
+    A backfilled delivery note dated into a frozen period fails the same way, so step 5 sends it to the correction date.
+
+A GunBroker order whose gun left in a closed month but is invoiced later is dated today, and the alert recipients get an email naming it. Give the accountant that order: its sale belongs to the closed month.
 
 ## 8. The GunBroker channel
 
@@ -113,5 +115,5 @@ The POS has no refund button for a GunBroker sale. GunBroker files the sales tax
     The Cash Basis Adjustments report recognizes a refund only by that mark. Without it the order stays on the paid-but-not-disposed list and the year's gross receipts are overstated. Put two order numbers in one remark and both orders are counted at full value, and both are understated.
 
 - Cancel the invoice only. Cancelling a Sales Invoice unlinks its payment entry rather than voiding it, so leave the payment alone. The one exception is a bounced or forged check, where the money never arrived: start by cancelling the payment entry.
-- A whole-gun return also needs a bound book acquisition from the receiving FFL at the original purchase cost. Without it the book says the gun is still with someone else.
+- A whole-gun return also needs a bound book acquisition from the receiving FFL, or from the buyer if they picked it up here, at the original purchase cost. Without it the book says the gun is still with someone else.
 - **A chargeback** is booked as a loss against the clearing account. Then fill in **Chargeback Handled At** on the GunBroker Order, or the daily audit reports it again every day.

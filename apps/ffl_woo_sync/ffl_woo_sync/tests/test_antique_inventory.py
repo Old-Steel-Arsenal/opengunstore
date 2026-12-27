@@ -36,6 +36,18 @@ from frappe.tests.utils import FrappeTestCase
 ANTIQUE = "Finnish M39 Antique"
 MODERN = "GLOCK-19"
 
+_IS_ITEM = patch("ffl_woo_sync.woocommerce.webhook._is_item", return_value=True)
+
+
+def setUpModule():
+	# These doubles sell SKUs that are no Item on the site; a SKU that is none has its own tests on
+	# real documents (test_web_fulfillment.SkuWithoutAnItem).
+	_IS_ITEM.start()
+
+
+def tearDownModule():
+	_IS_ITEM.stop()
+
 
 def _order_doc(woo_order_id="4201"):
 	"""A pre-insert order doc, the shape ``_process_lines`` mutates."""
@@ -442,7 +454,7 @@ class TestDisposeRefusesAntiques(FrappeTestCase):
 				_srow(item_code=MODERN, confirmed_serial="SN-9", woo_line_id="8"),
 			])
 		except Exception as exc:  # noqa: BLE001 — any later failure is fine here
-			self.assertNotIn("antique unit", str(exc).lower())
+			self.assertNotIn("antique with no serial", str(exc).lower())
 
 	def test_a_regulated_order_is_not_refused_by_the_antique_guard(self):
 		"""Regression: the guard must not swallow ordinary orders. This one gets past
@@ -491,6 +503,7 @@ class TestQueueIgnoresAntiqueSerialRows(FrappeTestCase):
 		doc = MagicMock()
 		doc.serials = serials
 		doc.lines = lines
+		doc.items_changed = ""
 		real_get_value = frappe.db.get_value
 
 		def _get_value(doctype, name=None, *args, **kwargs):
