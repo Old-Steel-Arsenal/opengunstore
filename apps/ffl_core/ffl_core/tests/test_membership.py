@@ -570,8 +570,8 @@ class PaymentReversed(_Base):
 		self.assertEqual(getdate(self._doc(m).term_end), date(2027, 11, 14))
 		self._bounce(si, "2026-11-22")
 		with patch("ffl_core.membership.nowdate", return_value="2026-11-22"):
-			ms.discard_membership(m, "never paid")
-		self.assertEqual(frappe.db.get_value("Sales Invoice", si, "docstatus"), 2)
+			ms.discard_membership(m, "check bounced")
+		self.assertEqual(frappe.db.get_value("Sales Invoice", si, ["docstatus", "outstanding_amount"]), (1, 16.44))   # 8 days served
 
 	def test_a_part_payment_that_goes_back_counts_too(self):
 		m, si = _sell(self.customer, self.simple.name)
