@@ -109,7 +109,7 @@ apps/ffl_integrations/ffl_integrations/tests/test_ss_ffl_email.py  8
 apps/ffl_integrations/ffl_integrations/tests/test_ss_provider.py  1
 apps/ffl_integrations/ffl_integrations/tests/test_storage_gunbroker.py  2
 apps/ffl_integrations/ffl_integrations/tests/test_webhook_4473_endpoint.py  1
-apps/ffl_integrations/ffl_integrations/tests/test_webhook_nics_trigger.py  4
+apps/ffl_integrations/ffl_integrations/tests/test_webhook_nics_trigger.py  2
 apps/ffl_integrations/ffl_integrations/tests/test_webhook_serial_mismatch_alarm.py  9
 apps/ffl_woo_sync/ffl_woo_sync/tests/test_antique_inventory.py  5
 apps/ffl_woo_sync/ffl_woo_sync/tests/test_antique_no_ffl.py  16

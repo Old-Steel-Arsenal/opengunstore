@@ -6,6 +6,8 @@ from unittest.mock import patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
+from ffl_core.tests.narrow_stubs import answer_only, doctype_is
+
 
 class TestWebhookEnqueuesNicsCleared(FrappeTestCase):
 	def _data(self):
@@ -21,7 +23,7 @@ class TestWebhookEnqueuesNicsCleared(FrappeTestCase):
 	@patch("ffl_integrations.fastbound.webhook.frappe.enqueue")
 	@patch("ffl_integrations.fastbound.webhook.frappe.publish_realtime")
 	@patch("ffl_integrations.fastbound.webhook.frappe.db.set_value")
-	@patch("ffl_integrations.fastbound.webhook.frappe.db.get_value", return_value="Delayed")
+	@answer_only("frappe.db.get_value", doctype_is("POS Invoice"), return_value="Delayed")
 	@patch("ffl_integrations.fastbound.webhook.frappe.get_all")
 	@patch("ffl_integrations.fastbound.webhook.now_datetime")
 	def test_enqueues_on_delayed_to_proceed(self, _now, mock_get_all, _gv, _sv, _pr, mock_enqueue, _did, _sync):
@@ -37,7 +39,7 @@ class TestWebhookEnqueuesNicsCleared(FrappeTestCase):
 	@patch("ffl_integrations.fastbound.webhook.frappe.enqueue")
 	@patch("ffl_integrations.fastbound.webhook.frappe.publish_realtime")
 	@patch("ffl_integrations.fastbound.webhook.frappe.db.set_value")
-	@patch("ffl_integrations.fastbound.webhook.frappe.db.get_value", return_value="N/A")
+	@answer_only("frappe.db.get_value", doctype_is("POS Invoice"), return_value="N/A")
 	@patch("ffl_integrations.fastbound.webhook.frappe.get_all")
 	@patch("ffl_integrations.fastbound.webhook.now_datetime")
 	def test_no_enqueue_when_not_previously_delayed(self, _now, mock_get_all, _gv, _sv, _pr, mock_enqueue, _did, _sync):
