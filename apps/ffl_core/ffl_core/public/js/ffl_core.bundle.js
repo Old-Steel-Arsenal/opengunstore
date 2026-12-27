@@ -4876,7 +4876,10 @@ frappe.provide('frappe.ui.form');
 		// outright, so this also keeps the cashier from hitting that error).
 		const now = await refresh4473FromServer(frm, { silent: true });
 		if ((frm.doc.form_4473_status || 'N/A') === 'Completed') {
-			show4473Complete(frm, (now.missing || []).length && now.state !== 'fastbound_only'
+			// Delayed or Denied: the guns are on the form, only not disposed yet.
+			show4473Complete(frm, ['Delayed', 'Denied'].includes(frm.doc.nics_status)
+				? __('NICS answered {0} on this order\'s 4473. The firearm cannot leave until that is Proceed. This order updates by itself.', [__(frm.doc.nics_status)])
+				: (now.missing || []).length && now.state !== 'fastbound_only'
 				? __('Serial {0} is not on the completed 4473. Run a new 4473 for it in FastBound. This order then updates by itself.', [now.missing.join(', ')])
 				: __('This order already has a completed 4473. To redo it, void the FastBound disposition first.'));
 			return;

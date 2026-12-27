@@ -2428,6 +2428,18 @@ class CardReturnSubmitGuard(FrappeTestCase):
         self.assertEqual(self._submit(name), 1)
 
     @patch("ffl_integrations.payroc.adapter.PayrocClient")
+    def test_a_screen_opened_before_the_portal_refund_does_not_erase_it(self, cc):
+        name = self._return(cc)
+        old = frappe.get_doc("POS Invoice", name).as_dict()          # the cashier's open return
+        frappe.db.set_value("POS Invoice", name, "card_refund_reference", "UNKNOWN-OUTCOME", update_modified=False)
+        confirm_out_of_band_refund(name, "PORTAL-9", "x")
+        ret = frappe.get_doc(old)
+        ret.flags.ignore_permissions = True
+        ret.submit()
+        self.assertEqual(frappe.db.get_value("POS Invoice", name, ["docstatus", "card_oob_refund_reference"]),
+            (1, "PORTAL-9"))
+
+    @patch("ffl_integrations.payroc.adapter.PayrocClient")
     def test_a_return_paid_back_in_cash_submits(self, cc):
         name = self._return(cc)
         ret = frappe.get_doc("POS Invoice", name)

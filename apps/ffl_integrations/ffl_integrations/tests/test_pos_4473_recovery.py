@@ -1246,6 +1246,20 @@ class TheBuyerOnThe4473(SettingsSandbox, _CounterBase):
 				"disposition": {"id": "RCV-SECOND-DISP"}, "items": [{"serial": serial}]})
 		self.assertEqual(_pay(name).docstatus, 1)
 
+	def test_a_delayed_or_denied_buyer_is_not_sent_to_a_second_4473(self):
+		from ffl_integrations.fastbound.pos_4473 import start_4473_for_pos_invoice
+		inv = frappe.get_doc({"doctype": "POS Invoice", "company": COMPANY, "pos_profile": PROFILE,
+			"customer": self.cust.name, "items": [self._gun_row()]})
+		inv.set_missing_values()
+		inv.flags.ignore_permissions = True
+		inv.insert()
+		for nics in ("Delayed", "Denied"):
+			inv.db_set({"form_4473_status": "Completed", "nics_status": nics})
+			with self.assertRaises(frappe.ValidationError) as ctx:
+				start_4473_for_pos_invoice(inv.name, {})
+			self.assertIn(f"NICS answered {nics}", str(ctx.exception))
+			self.assertNotIn("Run a new 4473", str(ctx.exception))
+
 	def _dealer(self) -> str:
 		ffl = "1-99-888-01-4D-" + frappe.generate_hash(length=5).upper()
 		frappe.get_doc({"doctype": "ATF FFL Record", "ffl_number": ffl, "licensee_name": f"Counter Dealer {ffl}"}

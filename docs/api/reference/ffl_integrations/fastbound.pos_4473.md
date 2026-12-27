@@ -47,7 +47,7 @@ disposition per gun, not two.
 
 **Permissions:** POS 4473 roles (_check_perm).
 
-<sub>`apps/ffl_integrations/ffl_integrations/fastbound/pos_4473.py:369`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/fastbound/pos_4473.py:374`</sub>
 
 ## `manager_override_4473`
 
@@ -76,7 +76,7 @@ FastBound bound book separately.
 
 **Returns:** {ok, dispositions: [names], n_firearms}
 
-<sub>`apps/ffl_integrations/ffl_integrations/fastbound/pos_4473.py:211`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/fastbound/pos_4473.py:216`</sub>
 
 ## `start_4473_for_pos_invoice`
 
@@ -129,7 +129,7 @@ customer is charged only the per-gun Transfer Fee; the guns are already theirs.
 
 **Permissions:** POS 4473 roles (_check_perm). A store gun, or another customer's gun, needs a manager (compliance.firearm.refuse_wrong_gun_on_transfer, on save).
 
-<sub>`apps/ffl_integrations/ffl_integrations/fastbound/pos_4473.py:437`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/fastbound/pos_4473.py:442`</sub>
 
 ## `view_4473_pdf`
 
@@ -150,4 +150,4 @@ Every view is written to Access Log.
 
 **Returns:** None — the response body is the PDF (``Content-Type: application/pdf``, shown inline).
 
-<sub>`apps/ffl_integrations/ffl_integrations/fastbound/pos_4473.py:618`</sub>
+<sub>`apps/ffl_integrations/ffl_integrations/fastbound/pos_4473.py:623`</sub>

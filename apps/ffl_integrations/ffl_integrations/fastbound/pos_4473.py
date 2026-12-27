@@ -128,9 +128,14 @@ def start_4473_for_pos_invoice(
 	# Read the DB — never the incoming doc, which is exactly the stale party.
 	# A genuine redo goes through pos_4473_recovery.manager_redo_4473: manager-gated,
 	# reason-logged, and it cancels the disposition ledger too.
-	if (frappe.db.get_value(doctype, invoice_name, "form_4473_status") or "") == "Completed":
-		# A gun added or swapped since is not on that form: the submit gate says what to do for it.
+	form, nics = frappe.db.get_value(doctype, invoice_name, ["form_4473_status", "nics_status"]) or (None, None)
+	if form == "Completed":
 		refuse_another_buyers_4473(doc, regulated_firearm_serials(doc.items))
+		if nics in ("Delayed", "Denied"):
+			# Its guns are on the form, with no disposition yet: nothing to run again.
+			frappe.throw(_("NICS answered {0} on this order's 4473. The firearm cannot leave until that is Proceed. "
+				"This order updates by itself.").format(_(nics)), title=_("4473 already complete"))
+		# A gun added or swapped since is not on that form: the submit gate says what to do for it.
 		_require_disposition_coverage(doc)
 		frappe.throw(
 			_("This order's 4473 is already complete. Click Refresh for its latest status. To redo it, "

@@ -421,6 +421,7 @@ _SERVER_OWNED_SCALARS = (
     "card_instruction_id",
     "card_refund_reference",
     "card_refunded_amount",
+    "card_oob_refund_reference",
     "card_attempt",
     "card_status",
     "card_charged_amount",

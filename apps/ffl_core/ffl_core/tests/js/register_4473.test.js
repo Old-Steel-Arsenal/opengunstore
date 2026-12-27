@@ -240,6 +240,12 @@ test('a gun added after the 4473: the 4473 button names it and the way on', asyn
 	assert.match(await click({ state: 'fb_unreachable', missing: ['SN2'] }, paper), /SN2.*Redo 4473/);
 	assert.match(await click({ state: 'completed', missing: [] }, {}), /already has a completed 4473/);
 	assert.match(await click({ state: 'fastbound_only', missing: ['SN2'] }, {}), /already has a completed 4473/);
+	// Delayed and Denied book no disposition: every gun is missing, and none needs another form.
+	for (const nics_status of ['Delayed', 'Denied']) {
+		const said = await click({ state: 'not_ready', missing: ['SN1'], nics_status }, {});
+		assert.match(said, new RegExp(`NICS answered ${nics_status}`));
+		assert.doesNotMatch(said, /new 4473/);
+	}
 });
 
 // What a completed electronic 4473 leaves on the order, and what is stored once a manager re-opened it.
