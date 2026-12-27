@@ -5,8 +5,10 @@ python3 -m unittest discover -s scripts/ci -p 'test_*.py'
 import os
 import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -80,7 +82,6 @@ class Planning(unittest.TestCase):
 class History(unittest.TestCase):
 	def test_own_measurements_win_and_the_committed_ones_fill_the_gaps(self):
 		"""A CI cache can be evicted, or hold one shard's modules only: the split must not fall back to test counts."""
-		from unittest import mock
 		with tempfile.TemporaryDirectory() as tmp:
 			base, own = Path(tmp, "base.json"), Path(tmp, "own.json")
 			base.write_text('{"a": 100, "b": 5}')
@@ -118,6 +119,29 @@ class UpgradeSeed(unittest.TestCase):
 		apps = Path(__file__).resolve().parents[2] / "apps"
 		listed = seed.listed(seed.LIST.read_text())
 		self.assertEqual([m for m in listed if m not in pt.discover(apps, ["ffl_core", "ffl_integrations", "ffl_woo_sync"])], [])
+		for name in seed.KEEP:
+			module, _, cls = name.rpartition(".")
+			with self.subTest(kept=name):
+				self.assertIn(module, listed)
+				self.assertIn(f"\nclass {cls}(", (apps / module.split(".")[0] / Path(*module.split("."))).with_suffix(".py").read_text())
+
+	def test_only_a_kept_class_commits_where_the_framework_rolls_back(self):
+		ran = []
+
+		def _rollback_db():
+			ran.append("rollback")
+
+		db = types.SimpleNamespace(commit=lambda: ran.append("commit"))
+		add = vars(unittest.TestCase)["addClassCleanup"]
+		with mock.patch.object(unittest.TestCase, "addClassCleanup", add), \
+			mock.patch.dict(sys.modules, {"frappe": types.SimpleNamespace(db=db)}):
+			pw.keep_writes({"a.tests.test_x.Kept"})
+			for name in ("Kept", "Other"):
+				case = type(name, (unittest.TestCase,), {"__module__": "a.tests.test_x"})
+				case.addClassCleanup(_rollback_db)
+				case.addClassCleanup(ran.append, "settings restored")
+				case.doClassCleanups()
+		self.assertEqual(ran, ["settings restored", "commit", "settings restored", "rollback"])
 
 
 class Shards(unittest.TestCase):
@@ -134,7 +158,6 @@ class Shards(unittest.TestCase):
 		import contextlib
 		import io
 		import json
-		from unittest import mock
 		out = io.StringIO()
 		with mock.patch.dict(os.environ, {"GITHUB_OUTPUT": ""}), contextlib.redirect_stdout(out):
 			self.assertEqual(pt.plan_main(["--apps-dir", root, "--apps", "a b", *args]), 0)
