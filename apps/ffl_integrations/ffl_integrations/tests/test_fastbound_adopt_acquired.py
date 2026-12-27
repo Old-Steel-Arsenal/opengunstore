@@ -264,18 +264,18 @@ class AdoptedEntryMatchesTheRecord(FrappeTestCase):
 				source_address="1 Wrong St, Springfield TX 75024")
 			self._push(acq.name)
 			self._cancel(acq)
-			acq = self._amend(acq, source_address="99 Right Ave, Plano TX 75025")
+			acq = self._amend(acq, source_address="99 Right Ave, Franklin TX 75025")
 			row, comments, bells = self._push(acq.name)
 			self.assertEqual(fb.sent("PUT", "Contacts"), [])
 			self.assertTrue(row.fastbound_id)
-			self.assertIn("address: 1 Wrong St, Springfield, TX, 75024 in FastBound, 99 Right Ave, Plano, TX, 75025 here",
+			self.assertIn("address: 1 Wrong St, Springfield, TX, 75024 in FastBound, 99 Right Ave, Franklin, TX, 75025 here",
 				comments[0])
 			self.assertEqual(bells, [f"A&D book: FastBound has a different address for {acq.name}"])
 
 			# Written another way, or not known here: no difference.
 			(contact,) = fb.contacts
-			contact.update(premiseAddress1="99 RIGHT AVE.", premiseCity="PLANO", premiseZipCode="75025-1234")
-			for address, state in (("99 Right Ave, Plano TX 75025", "TX"), ("", "NV")):
+			contact.update(premiseAddress1="99 RIGHT AVE.", premiseCity="FRANKLIN", premiseZipCode="75025-1234")
+			for address, state in (("99 Right Ave, Franklin TX 75025", "TX"), ("", "NV")):
 				contact["premiseState"] = state
 				self._cancel(acq)
 				acq = self._amend(acq, source_address=address)
