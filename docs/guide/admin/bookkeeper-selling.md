@@ -83,6 +83,7 @@ A membership invoice cannot be cancelled from the invoice ("… is the invoice o
 
 - A declined renewal's invoice is voided. An unconfirmed renewal invoice stays open and is never charged again automatically.
 - Cancelling the Payment Entry of a membership takes back what it paid for: a sign-up returns to Pending, and a renewal to its last paid period. Recording the payment again restores it while that period lasts.
+- If that membership is then dropped or ended, the days it ran stay owed on the invoice. A credit note takes off the rest, with its tax. Collect what is left on the invoice, or write it off once the membership has ended.
 - A credit note that brings an unpaid invoice to zero voids it. An unpaid sign-up ends, and a renewal's period is billed again.
 
 ## Card payments on a counter order
