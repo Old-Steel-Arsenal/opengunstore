@@ -570,8 +570,8 @@ class PaymentReversed(_Base):
 		self.assertEqual(getdate(self._doc(m).term_end), date(2027, 11, 14))
 		self._bounce(si, "2026-11-22")
 		with patch("ffl_core.membership.nowdate", return_value="2026-11-22"):
-			ms.discard_membership(m, "never paid")
-		self.assertEqual(frappe.db.get_value("Sales Invoice", si, "docstatus"), 2)
+			ms.discard_membership(m, "check bounced")
+		self.assertEqual(frappe.db.get_value("Sales Invoice", si, ["docstatus", "outstanding_amount"]), (1, 16.44))   # 8 days served
 
 	def test_a_part_payment_that_goes_back_counts_too(self):
 		m, si = _sell(self.customer, self.simple.name)
@@ -664,6 +664,161 @@ class PaymentReversed(_Base):
 		log = {"method": f"Membership {m} not updated on a cancelled payment"}
 		self.assertTrue(frappe.db.exists("Error Log", log))
 		frappe.db.delete("Error Log", log)                        # MyISAM: not rolled back
+
+
+class EndedUnpaid(_Base):
+	"""A membership that ends after its payment was cancelled (cpa members-12): the days served stay
+	owed, the rest is credited with its tax."""
+
+	def _on(self, day):
+		return patch("ffl_core.membership.nowdate", return_value=day)
+
+	def _bounced(self, plan, start, bounce, **kw):
+		"""A sign-up from *start*, paid, whose payment is cancelled on *bounce*."""
+		m, si = _sell(self.customer, plan.name, start=start, **kw)
+		_pay(si)
+		with self._on(bounce):
+			frappe.get_doc("Payment Entry", {"docstatus": 1, "party": self.customer}).cancel()
+		return m, si
+
+	def _renewed(self, plan, bounce):
+		"""A monthly member from 11-01 whose first renewal (12-01 to 12-31) is paid and bounces."""
+		m, si = _sell(self.customer, plan.name, start="2026-11-01")
+		_pay(si)
+		with self._on("2026-12-01"):
+			renewal = ms.invoice_renewal(m)["sales_invoice"]
+		_pay(renewal)
+		with self._on(bounce):
+			frappe.get_last_doc("Payment Entry", {"docstatus": 1, "party": self.customer}).cancel()
+		return m, renewal
+
+	def _ends(self, m, day, drop=False):
+		with self._on(day):
+			ms.discard_membership(m, "check bounced") if drop else ms.cancel_membership(m, "check bounced", end_now=1, refund_amount=0)
+		return self._row(m)
+
+	def _row(self, m):
+		return frappe.get_doc(ms.DOCTYPE, m).invoices[-1]
+
+	def _owed(self, si):
+		return flt(frappe.db.get_value("Sales Invoice", si, "outstanding_amount"), 2)
+
+	def test_a_yearly_sign_up_owes_the_days_served(self):
+		plan = _plan(period=ms.YEARLY, price=650, fee=0)
+		for start, bounce, end, net in (("2026-11-01", "2026-12-10", "2026-12-20", 578.77),
+				("2026-12-01", "2026-12-10", "2026-12-15", 632.19)):          # the month it was billed in, too
+			self.customer = _customer().name
+			m, si = self._bounced(plan, start, bounce)
+			row = self._ends(m, end, drop=True)
+			note = frappe.get_doc("Sales Invoice", row.credit_note)
+			self.assertEqual((row.status, -note.net_total, getdate(note.posting_date)), (ms.UNPAID, net, getdate(end)))
+			self.assertEqual(frappe.db.get_value("Sales Invoice", si, "docstatus"), 1)
+			owed = flt(frappe.db.get_value("Sales Invoice", si, "grand_total")) + flt(note.grand_total)
+			self.assertEqual(self._owed(si), flt(owed, 2))
+			self.assertAlmostEqual(owed, 650 - net, places=2)
+			# Paying what is left settles the row and brings nobody back.
+			_pay(si)
+			self.assertEqual((self._row(m).status, frappe.db.get_value(ms.DOCTYPE, m, "status")), (ms.PAID, ms.CANCELLED))
+
+	def test_the_days_of_grace_count_after_a_payment_that_was_cancelled(self):
+		plan = _plan(price=50, fee=0, grace_enabled=1, grace_days=7)
+		for bounce, end, owed in (("2026-12-05", "2026-12-06", 9.68), ("2026-12-05", "2026-12-20", 11.29),
+				("2026-12-10", "2026-12-20", 16.13)):                       # 6, 7 and 10 of 31 days
+			self.customer = _customer().name
+			m, renewal = self._renewed(plan, bounce)
+			self._ends(m, end)
+			self.assertEqual(self._owed(renewal), owed, (bounce, end))
+
+	def test_a_period_served_whole_is_owed_whole(self):
+		m, si = self._bounced(_plan(price=50, fee=0), "2026-11-01", "2026-12-10")
+		row = self._ends(m, "2026-12-12", drop=True)
+		self.assertEqual((row.status, row.credit_note, self._owed(si)), (ms.UNPAID, None, 50))
+
+	def test_a_fee_for_the_term_is_owed_by_its_own_dates(self):
+		plan = _plan(price=50, fee=60, term_months=12)
+		for bounce, owed in (("2026-11-10", 18.31), ("2026-12-10", 54.93)):
+			self.customer = _customer().name
+			m, si = self._bounced(plan, "2026-11-01", bounce, auto_renew=1)
+			self._ends(m, "2026-12-20", drop=True)
+			self.assertEqual(self._owed(si), owed, bounce)
+
+	def test_nobody_paid_nothing_is_owed(self):
+		"""Never paid, benefits during the grace included; and a payment booked and taken off the same day."""
+		plan = _plan(price=50, fee=0, grace_enabled=1, grace_days=7)
+		m, si = _sell(self.customer, plan.name, start="2026-11-01")
+		_pay(si)
+		with self._on("2026-12-01"):
+			renewal = ms.invoice_renewal(m)["sales_invoice"]
+		self.assertEqual(self._ends(m, "2026-12-06").status, ms.CANCELLED)
+		self.assertEqual(frappe.db.get_value("Sales Invoice", renewal, "docstatus"), 2)
+		self.customer = _customer().name
+		m, si = _sell(self.customer, plan.name, start="2026-11-01")
+		_pay(si)
+		entry = frappe.get_doc("Payment Entry", {"docstatus": 1, "party": self.customer})
+		entry.db_set("creation", "2026-11-01 10:00:00", update_modified=False)
+		with self._on("2026-11-01"):
+			frappe.get_doc("Payment Entry", entry.name).cancel()
+		self.assertEqual(self._ends(m, "2026-11-20", drop=True).status, ms.CANCELLED)
+		self.assertEqual(frappe.db.get_value("Sales Invoice", si, "docstatus"), 2)
+
+	def test_the_period_before_a_rejoin_is_credited_by_its_own_days(self):
+		m, renewal = self._renewed(_plan(price=50, fee=0), "2026-12-10")      # no grace: Suspended
+		with self._on("2027-02-01"):
+			rejoin = ms.invoice_renewal(m)["sales_invoice"]
+		self.assertNotEqual(rejoin, renewal)
+		_pay(rejoin)
+		with self._on("2027-02-05"):
+			ms.cancel_membership(m, "moved")                             # at the end of the period paid
+		self.assertEqual(self._owed(renewal), 16.13)
+		rows = {r.sales_invoice: r.status for r in frappe.get_doc(ms.DOCTYPE, m).invoices}
+		self.assertEqual((rows[renewal], rows[rejoin]), (ms.UNPAID, ms.PAID))
+
+	def test_cancelling_again_after_the_credit_note_ends_it_today(self):
+		m, renewal = self._renewed(_plan(price=50, fee=0), "2026-12-10")
+		with self._on("2027-02-01"):
+			_pay(ms.invoice_renewal(m)["sales_invoice"])
+		with self._on("2027-02-05"):
+			ms.cancel_membership(m, "moved")
+		with self._on("2027-02-08"):
+			ms.cancel_membership(m, "today after all", end_now=1, refund_amount=0)
+		self.assertEqual((frappe.db.get_value(ms.DOCTYPE, m, "status"), self._owed(renewal)), (ms.CANCELLED, 16.13))
+
+	def test_an_older_month_with_money_on_it_does_not_hold_up_the_cancel(self):
+		"""Part of November was paid in good money and part bounced while December runs. A row from before
+		served_until was kept is left owed the same way."""
+		for legacy in (False, True):
+			self.customer = _customer().name
+			m, si = _sell(self.customer, _plan(price=50, fee=0).name, start="2026-11-01")
+			if legacy:
+				_pay(si)
+			else:
+				_pay(si, amount=30)
+				_pay(si)
+			with self._on("2026-12-01"):
+				_pay(ms.invoice_renewal(m)["sales_invoice"])
+			entry = frappe.get_all("Payment Entry Reference", filters={"reference_name": si, "docstatus": 1},
+				pluck="parent", order_by="creation asc")[0]
+			with self._on("2026-12-10"):
+				frappe.get_doc("Payment Entry", entry).cancel()
+			if legacy:
+				frappe.db.set_value(ms.INVOICE_ROW, {"parent": m, "sales_invoice": si}, "served_until", None)
+			owed = self._owed(si)
+			with self._on("2026-12-12"):
+				ms.cancel_membership(m, "moved")
+			self.assertEqual((owed, self._owed(si)), ((50, 50) if legacy else (30, 30)))
+			self.assertEqual(frappe.get_doc(ms.DOCTYPE, m).invoices[0].status, ms.UNPAID)
+
+	def test_the_income_left_is_the_days_served(self):
+		m, si = self._bounced(_plan(period=ms.YEARLY, price=650, fee=0), "2026-11-01", "2026-12-10")
+		from erpnext.accounts.deferred_revenue import convert_deferred_revenue_to_income
+		process = frappe.get_doc({"doctype": "Process Deferred Accounting", "company": COMPANY, "type": "Income",
+			"posting_date": "2026-11-30", "start_date": "2026-11-01", "end_date": "2026-11-30"}).insert()
+		convert_deferred_revenue_to_income(process.name, "2026-11-01", "2026-11-30")
+		note = self._ends(m, "2026-12-20", drop=True).credit_note
+		convert_deferred_revenue_to_income(process.name, "2026-12-01", "2026-12-31")
+		total = {a: sum(c - d for d, c in (_gl(si, a), _gl(note, a))) for a in (self.deferred, self.income)}
+		self.assertAlmostEqual(total[self.income], 71.23, places=2)
+		self.assertAlmostEqual(total[self.deferred], 0, places=2)
 
 
 class Cancel(_Base):

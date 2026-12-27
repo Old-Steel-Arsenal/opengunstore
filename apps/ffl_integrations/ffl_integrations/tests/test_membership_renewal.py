@@ -574,6 +574,22 @@ class MembershipRenewal(_CardOnFileBase):
 		doc = self._doc(m)
 		self.assertEqual((doc.status, doc.auto_renew, doc.saved_card), (ms.ACTIVE, 1, card))
 
+	def test_a_declined_retry_keeps_the_invoice_of_a_renewal_that_was_served(self, cc):
+		client = cc.from_settings.return_value
+		m, _card = self._member(plan=self.grace_plan)
+		with _on("2026-12-15"):
+			si = ms.invoice_renewal(m)["sales_invoice"]
+		_pay(si)
+		with _on("2026-12-16"):                          # the check bounces inside the grace days
+			frappe.get_last_doc("Payment Entry", {"docstatus": 1, "party": self._doc(m).customer}).cancel()
+		self._decline_all(client)
+		for day in ("2026-12-16", "2026-12-17"):
+			with _on(day):
+				self.assertEqual(ms.renew_memberships().get(ms.DECLINED), 1)
+			(row,) = self._renewals(m)
+			self.assertEqual((row.sales_invoice, row.status, row.credit_note), (si, ms.UNPAID, None))
+			self.assertEqual(frappe.db.get_value("Sales Invoice", si, "docstatus"), 1)
+
 	# ---------------------------------------------------------------- a cancelled payment of a charge that stands
 
 	def _cancelled_payment(self, m, day):

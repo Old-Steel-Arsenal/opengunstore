@@ -1,7 +1,7 @@
 {
  "actions": [],
  "creation": "2026-10-27 12:00:00.000000",
- "modified": "2026-10-28 12:00:00.000000",
+ "modified": "2026-12-27 12:00:00.000000",
  "modified_by": "Administrator",
  "doctype": "DocType",
  "engine": "InnoDB",
@@ -15,6 +15,7 @@
   "period_start",
   "period_end",
   "status",
+  "served_until",
   "credit_note"
  ],
  "fields": [
@@ -48,6 +49,12 @@
    "default": "Unpaid",
    "read_only": 1,
    "in_list_view": 1
+  },
+  {
+   "fieldname": "served_until",
+   "fieldtype": "Date",
+   "label": "Served Until",
+   "read_only": 1
   },
   {
    "fieldname": "credit_note",

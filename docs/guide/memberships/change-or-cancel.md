@@ -55,6 +55,10 @@ When you end a membership today and something the customer paid for still runs, 
 
 The system does not work out the amount and does not charge a fee for leaving early. Follow your store's own rules. For a card, [refund the same amount to it](../manager/card-refunds.md#refund-part-or-all-of-a-charge). For anything else, ask your bookkeeper to record the payment.
 
+## End a membership after a bounced check
+
+When the payment was cancelled in the books and you drop or end the membership, the customer still owes the days it ran. A message shows the invoice and the amount. When the customer pays it, ask your bookkeeper to record the payment.
+
 ## Move a customer to another plan
 
 There is no button to switch plans. Cancel the old one and sell the new one.
