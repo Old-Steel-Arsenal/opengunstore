@@ -370,7 +370,7 @@ class _Si(SimpleNamespace):
 def _si(rows, name="ACC-SINV-TEST-7", update_stock=0):
 	return _Si(name=name, items=rows, update_stock=update_stock,
 		posting_date="2026-08-22", posting_time="10:02:41",
-		woo_online_order="WOO-ORD-01782", po_no="5122")
+		woo_online_order="WOO-ORD-90006", po_no="9122")
 
 
 class _StubDN:

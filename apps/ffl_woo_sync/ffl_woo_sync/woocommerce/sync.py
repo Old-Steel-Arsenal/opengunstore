@@ -145,7 +145,7 @@ CHANNEL_RESERVED = "channel_reserved"
 # At a partner FFL on consignment (`ffl_core.warehouses.is_consigned_out`: the
 # `consigned_out` flag OR a consignment warehouse). Active the whole time it is
 # away, so only reconcile Pass 3b ever took its page down — and the listing flow
-# could publish it again at stock 1 (7237k / 157598, consigned 2026-09-16, pushed
+# could publish it again at stock 1 (9237k / 900598, consigned 2026-09-16, pushed
 # later). Same shape and rank as CHANNEL_RESERVED: `_relist` cannot lift it, a
 # CREATE or a full push is refused, and a machine (`pos_fields_only`) update of an
 # existing product passes only because its payload is stock 0 + draft — which is

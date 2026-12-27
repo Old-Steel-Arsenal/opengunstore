@@ -69,8 +69,8 @@ def is_awaiting_procurement_row(doc, row) -> bool:
 def canonical_serial_no(serial: str | None) -> str | None:
 	"""The Serial No's name exactly as stored, or None when no such record.
 
-	MariaDB matches Link values case-insensitively, so a cashier's ``1976ON-4786``
-	resolves to the stored ``1976on-4786`` and passes validation — but ERPNext
+	MariaDB matches Link values case-insensitively, so a cashier's ``1901ON-9786``
+	resolves to the stored ``1901on-9786`` and passes validation — but ERPNext
 	builds the Serial and Batch Bundle from the STORED name and later compares
 	it to ``row.serial_no`` with a case-sensitive Python ``==``
 	(stock_controller.validate_serial_nos_and_batches_with_bundle). The
@@ -159,7 +159,7 @@ def require_one_firearm_per_line(doc, method: str | None = None) -> None:
 	4473 + per-serial bound-book disposition. A line with qty>1 — or multiple
 	newline-joined serials — silently breaks that: the completed 4473 can't
 	match the line and the sale stalls at form_4473_status=Pending (incident
-	a past invoice: 2× CZ 75 rung on one line, serial_no "J4940\\n7805C").
+	a past invoice: 2× CZ 75 rung on one line, serial_no "J9940\\n9805C").
 
 	Enforce the invariant at the counter, on EVERY validate (Draft saves too),
 	so the malformed line never persists — the cashier splits it while building
@@ -585,7 +585,7 @@ def _require_disposition_coverage(doc) -> None:
 	Completed.
 	"""
 	# A qty>1 line carries its serials newline-joined — split so each gun is
-	# checked for its OWN disposition, never the raw "J4940\n7805C" string.
+	# checked for its OWN disposition, never the raw "J9940\n9805C" string.
 	needed = set(regulated_firearm_serials(getattr(doc, "items", None)))
 	if not needed:
 		return

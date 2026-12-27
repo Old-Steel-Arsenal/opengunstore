@@ -49,7 +49,7 @@ def tearDownModule():
 	_IS_ITEM.stop()
 
 
-def _order_doc(woo_order_id="4201"):
+def _order_doc(woo_order_id="9201"):
 	"""A pre-insert order doc, the shape ``_process_lines`` mutates."""
 	doc = MagicMock()
 	doc.name = None  # _process_lines runs BEFORE insert
@@ -70,7 +70,7 @@ def _wc_line(sku, line_id=7, qty=1, total="1795"):
 		"subtotal": total, "total": total, "total_tax": "0", "meta_data": []}
 
 
-def _srow(item_code=ANTIQUE, confirmed_serial="205745", lane="local", woo_line_id="7"):
+def _srow(item_code=ANTIQUE, confirmed_serial="900745", lane="local", woo_line_id="7"):
 	return frappe._dict({
 		"item_code": item_code, "confirmed_serial": confirmed_serial,
 		"woo_line_id": woo_line_id, "unit_index": 0, "stock_hold_serial": "",
@@ -103,14 +103,14 @@ class TestAntiqueGetsASerialRow(FrappeTestCase):
 		both buy Woo product 1671 because nothing ever dropped its stock to 0.
 		"""
 		order, to_reserve = self._run(
-			f"{ANTIQUE}::205745", is_regulated=False, is_firearm=True)
+			f"{ANTIQUE}::900745", is_regulated=False, is_firearm=True)
 		self.assertEqual(len(order.serials), 1, "an antique unit must have a serial row")
 		row = order.serials[0]
 		self.assertEqual(row["item_code"], ANTIQUE)
-		self.assertEqual(row["confirmed_serial"], "205745",
+		self.assertEqual(row["confirmed_serial"], "900745",
 			"the per-gun SKU's serial must land on the row — the Sales Invoice needs it")
 		self.assertEqual(row["fulfillment"], "local")
-		self.assertEqual(to_reserve, ["205745"], "the gun must be soft-reserved")
+		self.assertEqual(to_reserve, ["900745"], "the gun must be soft-reserved")
 
 	def test_an_accessory_still_writes_no_serial_row(self):
 		"""Regression: the gate narrowed by exactly one case (antiques) and no more."""
@@ -139,7 +139,7 @@ class TestAntiqueGetsASerialRow(FrappeTestCase):
 			 patch.object(webhook, "_serial_availability", return_value=("", "")), \
 			 patch.object(webhook, "_log_error"):
 			lane.return_value = {"lane": webhook.LANE_LOCAL, "distributor": "", "sku": ""}
-			webhook._process_lines(order, [_wc_line(f"{ANTIQUE}::205745")])
+			webhook._process_lines(order, [_wc_line(f"{ANTIQUE}::900745")])
 		self.assertIs(lane.call_args.kwargs["is_firearm"], False,
 			"_line_source must be told the ANTIQUE is not a regulated firearm")
 
@@ -200,7 +200,7 @@ class TestAutoClearRoutesAntiquesToRetirement(FrappeTestCase):
 	def _enqueued(self, serials, antiques=(ANTIQUE,)):
 		from ffl_woo_sync.woocommerce import webhook
 		order = frappe._dict({
-			"name": "WOO-ORD-01379", "order_status": "Transferred",
+			"name": "WOO-ORD-90002", "order_status": "Transferred",
 			"serials": list(serials),
 		})
 		# The antique-vs-revenue branch lives in revenue.web_completion_job now
@@ -243,7 +243,7 @@ class TestRetireAntiqueWebOrder(FrappeTestCase):
 
 	def _order(self, serials=None):
 		return frappe._dict({
-			"name": "WOO-ORD-01379", "woo_order_id": "4201", "site": "retail",
+			"name": "WOO-ORD-90002", "woo_order_id": "9201", "site": "retail",
 			"order_status": "Transferred",
 			"serials": list(serials) if serials is not None else [_srow()],
 			"lines": [frappe._dict({"item_code": ANTIQUE, "woo_line_id": "7", "qty": 1,
@@ -309,17 +309,17 @@ class TestRetireAntiqueWebOrder(FrappeTestCase):
 
 	def test_the_gun_is_issued_out_of_its_own_warehouse(self):
 		_, _, issue, _, _ = self._run(self._order())
-		self.assertEqual(issue.call_args.args, (ANTIQUE, "205745", "Stores - TSA"))
-		self.assertIn("4201", issue.call_args.kwargs["remarks"],
+		self.assertEqual(issue.call_args.args, (ANTIQUE, "900745", "Stores - TSA"))
+		self.assertIn("9201", issue.call_args.kwargs["remarks"],
 			"the audit note must name the order that took the gun")
 
 	def test_the_listing_is_retired_with_the_realized_price(self):
 		"""The SOLD page shows 'Sold for $X' — it must be the real figure, so the
 		realized price is threaded through exactly as the disposition path does."""
 		_, _, _, delist, _ = self._run(self._order())
-		self.assertEqual(delist.call_args.args[0], [(ANTIQUE, "205745")])
+		self.assertEqual(delist.call_args.args[0], [(ANTIQUE, "900745")])
 		self.assertEqual(delist.call_args.args[1], "retail")
-		self.assertEqual(delist.call_args.args[2], {"205745": 1795.0})
+		self.assertEqual(delist.call_args.args[2], {"900745": 1795.0})
 
 	def test_an_already_issued_gun_is_not_issued_twice_but_is_still_retired(self):
 		"""Idempotency on retry. The stock guard mirrors
@@ -330,7 +330,7 @@ class TestRetireAntiqueWebOrder(FrappeTestCase):
 		_, calls, issue, delist, _ = self._run(self._order(), sn_status="Consumed")
 		self.assertFalse(issue.called, "must not double-issue")
 		self.assertTrue(delist.called, "the listing still has to be retired")
-		self.assertEqual(delist.call_args.args[0], [(ANTIQUE, "205745")])
+		self.assertEqual(delist.call_args.args[0], [(ANTIQUE, "900745")])
 		self.assertEqual(calls, ["delist", "invoice"])
 
 	def test_revenue_is_booked_through_the_production_entry_point(self):
@@ -406,7 +406,7 @@ class TestDisposeRefusesAntiques(FrappeTestCase):
 	def _dispose(self, serials):
 		from ffl_woo_sync.woocommerce import fulfillment
 		order = frappe._dict({
-			"name": "WOO-ORD-01379", "woo_order_id": "4201", "site": "retail",
+			"name": "WOO-ORD-90002", "woo_order_id": "9201", "site": "retail",
 			"order_status": "Pending Fulfillment", "woo_status": "completed",
 			"serials": list(serials), "lines": [],
 		})
@@ -414,7 +414,7 @@ class TestDisposeRefusesAntiques(FrappeTestCase):
 			 patch("frappe.get_doc", return_value=order), \
 			 patch.object(fulfillment, "is_antique_item",
 				side_effect=lambda ic: ic == ANTIQUE):
-			return fulfillment.dispose_web_order("WOO-ORD-01379")
+			return fulfillment.dispose_web_order("WOO-ORD-90002")
 
 	def test_an_antique_only_order_is_refused_with_an_accurate_reason(self):
 		"""Booking an FFL Disposition for an antique would write into the A&D book a
@@ -450,7 +450,7 @@ class TestDisposeRefusesAntiques(FrappeTestCase):
 		"""The companion — the guard must not swallow an order that is ready."""
 		try:
 			self._dispose([
-				_srow(confirmed_serial="205745"),
+				_srow(confirmed_serial="900745"),
 				_srow(item_code=MODERN, confirmed_serial="SN-9", woo_line_id="8"),
 			])
 		except Exception as exc:  # noqa: BLE001 — any later failure is fine here
@@ -481,8 +481,8 @@ def _item_row(*, is_firearm=0, item_group="Accessories", is_antique=0):
 
 def _queue_order():
 	return frappe._dict({
-		"name": "WOO-ORD-01379", "site": "retail", "woo_status": "completed",
-		"woo_order_id": "4201", "customer_name": "Web Buyer", "atf_ffl_record": "",
+		"name": "WOO-ORD-90002", "site": "retail", "woo_status": "completed",
+		"woo_order_id": "9201", "customer_name": "Web Buyer", "atf_ffl_record": "",
 		"ffl_license": "", "ffl_business_name": "", "ffl_expiration": "",
 		"creation": "2026-07-29 10:00:00", "currency": "USD", "order_total": 1795.0,
 		"total_tax": 0.0, "shipping_total": 0.0, "discount_total": 0.0,
@@ -587,7 +587,7 @@ class TestQueueIgnoresAntiqueSerialRows(FrappeTestCase):
 		"""The companion: once the antique names its rifle it is out of the way
 		again, exactly as before."""
 		rows = self._rows(
-			[_srow(confirmed_serial="205745"),
+			[_srow(confirmed_serial="900745"),
 			 _srow(item_code=MODERN, confirmed_serial="SN-9", woo_line_id="8")],
 			[_line(ANTIQUE), _line(MODERN, woo_line_id="8")],
 			{ANTIQUE: _item_row(is_firearm=1, item_group="Rifle", is_antique=1),
@@ -623,7 +623,7 @@ class TestQueueIgnoresAntiqueSerialRows(FrappeTestCase):
 		"""The companion: a resolved antique owes nothing, so it must keep falling
 		straight through as before."""
 		rows = self._rows(
-			[_srow(confirmed_serial="205745")], [_line(ANTIQUE)],
+			[_srow(confirmed_serial="900745")], [_line(ANTIQUE)],
 			{ANTIQUE: _item_row(is_firearm=1, item_group="Rifle", is_antique=1)},
 		)
 		self.assertEqual(rows, [])

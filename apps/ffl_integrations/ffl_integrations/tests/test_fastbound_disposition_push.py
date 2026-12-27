@@ -230,7 +230,7 @@ class ReacquiredInFastBound(FrappeTestCase):
 
 
 class PendingDispositionConflict(FrappeTestCase):
-	"""DISP-2026-02000: an abandoned FastBound 4473 wizard left an UNCOMMITTED
+	"""DISP-2026-90002: an abandoned FastBound 4473 wizard left an UNCOMMITTED
 	disposition holding item 00843. Every later push for that gun 400'd with
 	"Item 00843 has already been added to another disposition" — a message that
 	names the item and not its owner, so finding the culprit took a manual hunt

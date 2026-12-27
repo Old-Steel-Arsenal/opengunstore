@@ -659,7 +659,7 @@ def _announce_commitment_changes(before: dict[str, int], after: dict[str, int]) 
 
 def is_masked_licence(value: str | None) -> bool:
 	"""GunBroker's API hides the middle of the receiving dealer's licence
-	(``1-54-XXX-XX-XX-27865``). A real licence never carries an X: county,
+	(``1-54-XXX-XX-XX-99865``). A real licence never carries an X: county,
 	type and the sequence are digits, and the expiry code is a digit and a
 	month letter A-L."""
 	return "X" in normalize_licence(value)

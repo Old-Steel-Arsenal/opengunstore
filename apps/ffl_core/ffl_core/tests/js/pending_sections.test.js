@@ -49,9 +49,9 @@ test('search matches customer, order reference and serial, case-insensitively', 
 });
 
 test('search finds a distributor order by its name or the web reference quoted on the phone', () => {
-	const web = { source: 'woo', distributor_orders: [{ name: 'DO-2610-0002', web_ref: '3203100' }] };
+	const web = { source: 'woo', distributor_orders: [{ name: 'DO-2610-0002', web_ref: '9203100' }] };
 	const counter = { source: 'sales_invoice', legs: { distributor_orders: [{ name: 'DO-2610-0001', web_ref: '3199001' }] } };
-	assert.ok(pdMatchesQuery(web, '3203100'));
+	assert.ok(pdMatchesQuery(web, '9203100'));
 	assert.ok(pdMatchesQuery(web, 'do-2610-0002'));
 	assert.ok(pdMatchesQuery(counter, '3199001'));
 	assert.ok(!pdMatchesQuery(web, '3199001'));

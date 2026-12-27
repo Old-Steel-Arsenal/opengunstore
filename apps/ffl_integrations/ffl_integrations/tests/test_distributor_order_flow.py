@@ -181,13 +181,13 @@ class TestPollApply(unittest.TestCase):
 	# the door. DO-YYMM-0001: the same state a poll earlier, then shipped.
 	INVOICED_AWAITING_SHIPMENT = {
 		"Cost": "$871.00", "NFA": "N", "UPCcode": "0022188904888", "Invoiced": 1,
-		"InvoiceQty": "1,0,", "Invoices": "4022788888,", "DateShipped": "Pending,",
-		"TrackingNum": "Pending,", "SerialNum": "SDY7734,SubTooHigh,",
+		"InvoiceQty": "1,0,", "Invoices": "4999788888,", "DateShipped": "Pending,",
+		"TrackingNum": "Pending,", "SerialNum": "SDY9734,SubTooHigh,",
 		"PartNum": "SW14670", "ASNQty": "-1", "Warehouse": ""}
 	SHIPPED = {
 		"Cost": "$22.99", "NFA": "N", "UPCcode": "0873750002996", "Invoiced": 1,
-		"InvoiceQty": "1,", "Invoices": "4022784238,", "DateShipped": "20260916,",
-		"TrackingNum": "9400151903965205304949,", "SerialNum": "",
+		"InvoiceQty": "1,", "Invoices": "4999784238,", "DateShipped": "20260916,",
+		"TrackingNum": "9400150000000000004949,", "SerialNum": "",
 		"PartNum": "MPIMAG980", "ASNQty": "1", "Warehouse": "Texas"}
 
 	def test_invoiced_awaiting_shipment_is_not_shipped(self):
@@ -199,8 +199,8 @@ class TestPollApply(unittest.TestCase):
 		self.assertEqual(line["invoiced_qty"], 0)
 		self.assertEqual(line["tracking_numbers"], [])
 		self.assertEqual(line["date_shipped"], [])
-		self.assertEqual(line["serials"], ["SDY7734"])
-		self.assertEqual(line["invoices"], ["4022788888"])
+		self.assertEqual(line["serials"], ["SDY9734"])
+		self.assertEqual(line["invoices"], ["4999788888"])
 		res = tasks.compute_do_updates(lines, status)
 		self.assertEqual(res["lines"]["SW14670"]["line_status"], "Acked")
 		self.assertEqual(res["lines"]["SW14670"]["tracking_numbers"], "")
@@ -217,17 +217,17 @@ class TestPollApply(unittest.TestCase):
 		res = tasks.compute_do_updates(polled, normalize_order_status({"Items": [self.SHIPPED]}))
 		self.assertEqual(res["status"], "Complete")
 		self.assertEqual(res["lines"]["MPIMAG980"]["line_status"], "Shipped")
-		self.assertEqual(res["lines"]["MPIMAG980"]["tracking_numbers"], "9400151903965205304949")
+		self.assertEqual(res["lines"]["MPIMAG980"]["tracking_numbers"], "9400150000000000004949")
 		self.assertEqual(res["lines"]["MPIMAG980"]["serials"], "")
 
 	def test_shipped_serial_survives_a_later_blank_serial_echo(self):
 		# The pending poll echoed the gun's serial; a shipped row that echoes ""
 		# must not wipe it (the receive page pre-fills from it).
-		lines = [_do_line("SW14670", wish_qty=1, ack_qty=1, serials="SDY7734")]
+		lines = [_do_line("SW14670", wish_qty=1, ack_qty=1, serials="SDY9734")]
 		shipped = dict(self.INVOICED_AWAITING_SHIPMENT, DateShipped="20260918,",
 			TrackingNum="1Z999AA10123456784,", SerialNum="")
 		res = tasks.compute_do_updates(lines, normalize_order_status({"Items": [shipped]}))
-		self.assertEqual(res["lines"]["SW14670"]["serials"], "SDY7734")
+		self.assertEqual(res["lines"]["SW14670"]["serials"], "SDY9734")
 		self.assertEqual(res["status"], "Complete")
 
 

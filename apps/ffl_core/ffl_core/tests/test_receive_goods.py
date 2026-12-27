@@ -275,7 +275,7 @@ class ReceiveGoodsCreate(ReceiveGoodsFixtures):
 		inherit_serial_firearm_attrs before_save hook — so create_receive must
 		stamp them onto the serial explicitly, exactly like manufacturer/importer.
 
-		Regression for received firearms (e.g. 08SM13461) showing a blank
+		Regression for received firearms (e.g. 08SM90461) showing a blank
 		model/caliber on their Serial No while the model SKU Item carried them."""
 		code = "RG-MODELCAL"
 		_ensure_item(code, item_group="Rifle", has_serial_no=1)
@@ -629,22 +629,22 @@ class ReceiveGoodsCreate(ReceiveGoodsFixtures):
 		serials coexist in the table.
 
 		The Service-Needed pill reads the serial from a DOM data attribute; jQuery
-		coerces a numeric-looking name (e.g. "1393829") to a JS Number, so the
+		coerces a numeric-looking name (e.g. "9000829") to a JS Number, so the
 		serial reaches the server as an int. Without coercion back to str,
 		frappe.db.exists compares an integer against the varchar `name` column,
 		forcing MySQL to numerify every row — which errors (1292) on the first
 		non-numeric serial. We seed BOTH a numeric and a non-numeric serial so the
 		int path would blow up, then call the toggle with an int and expect success.
 		"""
-		for sn in ("F01086", "1393829"):
+		for sn in ("F01086", "9000829"):
 			if not frappe.db.exists("Serial No", sn):
 				frappe.get_doc({
 					"doctype": "Serial No", "serial_no": sn, "item_code": "RG-FIREARM",
 				}).insert(ignore_permissions=True)
-		res = toggle_serial_service_need(int("1393829"), 1)  # int — mimics jQuery coercion
+		res = toggle_serial_service_need(int("9000829"), 1)  # int — mimics jQuery coercion
 		self.assertTrue(res["ok"])
 		self.assertEqual(res["needs_service"], 1)
-		self.assertEqual(frappe.db.get_value("Serial No", "1393829", "needs_service"), 1)
+		self.assertEqual(frappe.db.get_value("Serial No", "9000829", "needs_service"), 1)
 
 	def test_individual_receive_records_individual_acquisition(self):
 		"""Receiving from an individual: no FFL supplier; acquisition is

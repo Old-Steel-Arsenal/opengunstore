@@ -33,7 +33,7 @@ def _row(**kw):
 
 class TestClassify(FrappeTestCase):
     def test_sold_and_listed_needs_an_archive(self):
-        """The SP000279 shape: sold, still has a WC product, no sold meta yet."""
+        """The SP900279 shape: sold, still has a WC product, no sold meta yet."""
         row = _row(status="Delivered", woo_product_id="279", woo_delisted=1)
         self.assertEqual(backfill.classify(row), backfill.ARCHIVE)
 
@@ -224,18 +224,18 @@ class TestConsumedIsSoldInBackfill(FrappeTestCase):
         self.assertIs(backfill._SOLD_STATUS, sync.SOLD_STATUS)
 
     def test_classifies_a_web_sold_listed_serial_as_archive(self):
-        row = _row(name="348S", status="Consumed", woo_product_id="WC-348")
+        row = _row(name="901S", status="Consumed", woo_product_id="WC-901")
         self.assertEqual(backfill.classify(row), backfill.ARCHIVE)
 
     def test_classifies_a_web_sold_drafted_serial_as_archive(self):
         """The prod shape: routed to delist by the bug, so it carries
         delisted=1 AND a sold status."""
-        row = _row(name="348S", status="Consumed", woo_product_id="WC-348",
+        row = _row(name="901S", status="Consumed", woo_product_id="WC-901",
                    woo_delisted=1)
         self.assertEqual(backfill.classify(row), backfill.ARCHIVE)
 
     def test_classifies_an_unlisted_web_sold_serial_as_never_listed(self):
-        row = _row(name="348S", status="Consumed", woo_product_id="")
+        row = _row(name="901S", status="Consumed", woo_product_id="")
         self.assertEqual(backfill.classify(row), backfill.NEVER_LISTED)
 
     def test_enumeration_selects_every_sold_status(self):

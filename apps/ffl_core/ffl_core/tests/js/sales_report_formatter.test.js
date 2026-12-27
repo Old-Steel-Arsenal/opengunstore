@@ -24,15 +24,15 @@ function cell(fieldname, row) {
 for (const v of ['Order', 'Order Detail']) {
 	test(`${v}: the Order Ref of a gun sold twice still renders`, () => {
 		view = v;
-		const row = { row_kind: 'order', order_ref: '2134', serials: 'SN1', double_sale: true };
-		assert.strictEqual(cell('order_ref', row), '#2134');
+		const row = { row_kind: 'order', order_ref: '9134', serials: 'SN1', double_sale: true };
+		assert.strictEqual(cell('order_ref', row), '#9134');
 		assert.strictEqual(cell('order_ref', { ...row, order_ref: '' }), '<span class="text-muted">—</span>');
 	});
 }
 
 test('Order: the Serial cell carries the sold-twice mark, once on the row', () => {
 	view = 'Order';
-	const row = { order_ref: '2134', serials: 'SN1', double_sale: true };
+	const row = { order_ref: '9134', serials: 'SN1', double_sale: true };
 	assert.ok(cell('serials', row).includes(MARK));
 	assert.ok(!cell('serials', { ...row, double_sale: false }).includes(MARK));
 });

@@ -77,7 +77,7 @@ function od_rows_one_order() {
 		  gross_merch: 2236.50, trade_in_net: 0, total: 2281.50, cost: 1724.87, profit: 511.63,
 		  sales_tax: 0, shipping: 45, missing_cost: false, tax_mismatch: false },
 		{ row_kind: 'product', invoice: 'INV1', item_code: 'CZ-SHADOW2', item_name: 'CZ Shadow 2',
-		  serial_no: 'B00323', category: 'Handguns', qty: 1, unit_price: 1724.87, net_amount: 1724.87,
+		  serial_no: 'B90323', category: 'Handguns', qty: 1, unit_price: 1724.87, net_amount: 1724.87,
 		  cost: 1724.87, profit: 0, is_consignment: false, is_trade_in: false, missing_cost: false },
 		{ row_kind: 'product', invoice: 'INV1', item_code: 'RMR-TYPE2', item_name: 'RMR Type 2',
 		  serial_no: '', category: 'Optics', qty: 1, unit_price: 511.63, net_amount: 511.63,
@@ -276,7 +276,7 @@ test('parse serials splits on ";" and trims, dropping blanks', () => {
 test('parse serials tolerates empty / null / single', () => {
 	assert.deepStrictEqual(sr_parse_serials(''), []);
 	assert.deepStrictEqual(sr_parse_serials(null), []);
-	assert.deepStrictEqual(sr_parse_serials('F7550'), ['F7550']);
+	assert.deepStrictEqual(sr_parse_serials('F9550'), ['F9550']);
 });
 
 // ------------------------------------------------------ serial summary
@@ -286,7 +286,7 @@ test('serial summary: empty → em dash, not truncated', () => {
 });
 
 test('serial summary: single serial shows in full, no title', () => {
-	assert.deepStrictEqual(sr_serial_summary('F7550'), { text: 'F7550', title: '', truncated: false });
+	assert.deepStrictEqual(sr_serial_summary('F9550'), { text: 'F9550', title: '', truncated: false });
 });
 
 test('serial summary: multiple → "first +N more" + comma-joined title', () => {
@@ -304,8 +304,8 @@ test('order ref: blank (POS sale) → em dash, muted', () => {
 });
 
 test('order ref: a Woo number gets a single "#" prefix', () => {
-	assert.deepStrictEqual(sr_order_ref_display('2134'), { text: '#2134', muted: false });
-	assert.deepStrictEqual(sr_order_ref_display('#2134'), { text: '#2134', muted: false }); // no double #
+	assert.deepStrictEqual(sr_order_ref_display('9134'), { text: '#9134', muted: false });
+	assert.deepStrictEqual(sr_order_ref_display('#9134'), { text: '#9134', muted: false }); // no double #
 });
 
 // ---------------------------------------------------- quick-range preset
@@ -528,8 +528,8 @@ test('flag counts: aggregates path == data-scan path (Order Detail parity, no di
 // ---------------------- n1: order_ref strips ALL leading # ----------------------
 
 test('order ref: strips ALL leading # then re-prefixes once (n1)', () => {
-	assert.deepStrictEqual(sr_order_ref_display('##2134'), { text: '#2134', muted: false });
-	assert.deepStrictEqual(sr_order_ref_display('###2134'), { text: '#2134', muted: false });
+	assert.deepStrictEqual(sr_order_ref_display('##9134'), { text: '#9134', muted: false });
+	assert.deepStrictEqual(sr_order_ref_display('###9134'), { text: '#9134', muted: false });
 });
 
 // ---------------------- prepare_columns throw is swallowed ----------------------

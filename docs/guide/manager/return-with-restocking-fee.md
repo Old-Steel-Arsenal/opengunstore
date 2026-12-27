@@ -40,7 +40,7 @@ If your store asks for a manager on returns, the manager approves at **Checkout*
 
 A connected assistant can do the same return. Send it the receipt number, or a photo of the receipt, and say what to do:
 
-> Return the selector switch from receipt ACC-PSINV-2026-00123. Keep a 15% restocking fee and refund the rest to the original card.
+> Return the selector switch from receipt ACC-PSINV-2026-90123. Keep a 15% restocking fee and refund the rest to the original card.
 
 1. The assistant reads the sale and tells you the refund, what the store keeps and which card gets the money.
 2. Check the item, the amounts and the card against the receipt. Correct anything that is wrong.

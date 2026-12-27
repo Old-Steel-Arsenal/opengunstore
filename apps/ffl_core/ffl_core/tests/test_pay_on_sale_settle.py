@@ -279,7 +279,7 @@ class SettleDirect(FrappeTestCase):
 
     def test_multi_serial_line_settles_every_serial(self):
         # Web-order fulfilment (dispose_web_order) builds ONE line with qty=2+ and
-        # both serials in it ("01378\n01821"). Each gun owes its own supplier its
+        # both serials in it ("90378\n90821"). Each gun owes its own supplier its
         # own parked cost, so each gets its own Dr SRBNB / Cr Creditors pair —
         # taking only the line's first serial silently under-settled the rest.
         a = self._ensure_serial(self._testMethodName + "-A", pay_on_sale=1,

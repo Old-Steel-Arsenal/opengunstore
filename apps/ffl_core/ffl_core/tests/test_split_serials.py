@@ -4,7 +4,7 @@ field into individual serials.
 A ``POS Invoice Item.serial_no`` (or any serialized line) can carry MULTIPLE
 serials joined by newlines when qty>1 — ERPNext core semantics. Treating that
 whole string as one serial is the past invoice bug (2× CZ 75 on one
-line, serial_no "J4940\\n7805C"). Every 4473 / A&D call site must split through
+line, serial_no "J9940\\n9805C"). Every 4473 / A&D call site must split through
 this one helper so they can't drift.
 """
 from __future__ import annotations
@@ -20,7 +20,7 @@ class SplitSerials(FrappeTestCase):
 	def test_two_newline_joined_serials(self):
 		from ffl_core.utils import split_serials
 		# The incident shape: two guns on one POS Invoice line.
-		self.assertEqual(split_serials("J4940\n7805C"), ["J4940", "7805C"])
+		self.assertEqual(split_serials("J9940\n9805C"), ["J9940", "9805C"])
 
 	def test_strips_whitespace_and_drops_blank_tokens(self):
 		from ffl_core.utils import split_serials

@@ -287,7 +287,7 @@ class ReportAccess(FrappeTestCase):
 
 
 # ===========================================================================
-# DISP-2026-02000 — the parked order nobody came back for
+# DISP-2026-90002 — the parked order nobody came back for
 # ===========================================================================
 
 MOD = "ffl_core.api.pending_4473"
@@ -430,7 +430,7 @@ class NoCronDeletesAnAbandoned4473(FrappeTestCase):
 
 
 class FastBoundPendingColumn(FrappeTestCase):
-	"""The other half of DISP-2026-02000: the abandoned wizard's disposition is
+	"""The other half of DISP-2026-90002: the abandoned wizard's disposition is
 	invisible from POS — the bound book still reads available — until the gun's
 	next real disposition 400s against it."""
 

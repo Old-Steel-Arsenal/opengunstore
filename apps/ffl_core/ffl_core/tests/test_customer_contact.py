@@ -105,7 +105,7 @@ class CustomerEmailPhone(FrappeTestCase):
 
 	def test_a_legacy_phone_does_not_block_a_save(self):
 		doc = _customer(ffl_phone="5125550104")
-		legacy = "937-626-0217 ext 2 (work, after 5pm only)"   # older data the Phone check would refuse
+		legacy = "555-555-0117 ext 2 (work, after 5pm only)"   # older data the Phone check would refuse
 		frappe.db.set_value("Contact", doc.customer_primary_contact, "mobile_no", legacy)
 		frappe.db.set_value("Customer", doc.name, {"mobile_no": legacy, "ffl_phone": legacy})
 		_save(doc.name, customer_details="note")

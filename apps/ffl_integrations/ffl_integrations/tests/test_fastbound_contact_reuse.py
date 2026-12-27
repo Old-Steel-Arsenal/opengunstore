@@ -44,7 +44,7 @@ class FBContactReuse(FrappeTestCase):
 		)
 		return FastBoundClient(cfg, session=object())
 
-	def _individual_acquisition(self, suffix: str, customer: str = "Haoquan Wang") -> str:
+	def _individual_acquisition(self, suffix: str, customer: str = "Alex Example") -> str:
 		from ffl_core.acquisition import record_firearm_acquisition
 		if not frappe.db.exists("Customer Group", "FFL Test CG"):
 			frappe.get_doc({
@@ -92,11 +92,11 @@ class FBContactReuse(FrappeTestCase):
 		fflNumber), so we paginate and match client-side, returning the one hit."""
 		client = self._client()
 		pages = [{"contacts": [
-			{"id": "c1", "firstName": "Haoquan", "lastName": "Wang"},
+			{"id": "c1", "firstName": "Alex", "lastName": "Example"},
 			{"id": "c2", "firstName": "Jane", "lastName": "Doe"},
 		]}]
 		with patch.object(client, "_request", side_effect=pages):
-			found = client.find_contact_by_name("Haoquan", "Wang")
+			found = client.find_contact_by_name("Alex", "Example")
 		self.assertEqual(found["id"], "c1")
 
 	def test_find_contact_by_name_ambiguous_raises(self):
@@ -104,12 +104,12 @@ class FBContactReuse(FrappeTestCase):
 		to guess which seller rather than link the bound book to the wrong person."""
 		client = self._client()
 		pages = [{"contacts": [
-			{"id": "c1", "firstName": "Haoquan", "lastName": "Wang"},
-			{"id": "c2", "firstName": "haoquan", "lastName": "WANG"},
+			{"id": "c1", "firstName": "Alex", "lastName": "Example"},
+			{"id": "c2", "firstName": "alex", "lastName": "EXAMPLE"},
 		]}]
 		with patch.object(client, "_request", side_effect=pages):
 			with self.assertRaises(FastBoundError):
-				client.find_contact_by_name("Haoquan", "Wang")
+				client.find_contact_by_name("Alex", "Example")
 
 	def test_individual_push_references_existing_contact(self):
 		"""When the seller already has a FastBound contact (here found by name —
