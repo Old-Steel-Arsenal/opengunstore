@@ -505,7 +505,7 @@ def normalize_place_response(resp: dict) -> dict:
 
 # RSR invoices before the parcel leaves and fills check-order's CSVs with
 # placeholders meanwhile: Invoiced 1, DateShipped/TrackingNum "Pending,",
-# SerialNum "SDY7734,SubTooHigh," (live 2026-09-17, DO-YYMM-0004); the real
+# SerialNum "SDY9734,SubTooHigh," (live 2026-09-17, DO-YYMM-0004); the real
 # number replaces "Pending" once it ships. Never store them as values.
 RSR_PLACEHOLDERS = {"PENDING", "SUBTOOHIGH"}
 
@@ -618,7 +618,7 @@ def normalize_shipment(invoice_no: str, resp: dict, account: str) -> dict:
 	"""get-shipment → the ``distributor.invoices`` shape. The response carries no
 	PO and no header totals, only check-order-shaped Items whose Invoices /
 	InvoiceQty / DateShipped / TrackingNum are parallel per-invoice CSVs
-	(live-verified 2026-09-29: ``"4022784237,"``), read by position; an invoice can
+	(live-verified 2026-09-29: ``"4999784237,"``), read by position; an invoice can
 	occupy several slots of one item (one per serialized unit), all summed. An item
 	not on this invoice (other invoice, or not shipped yet) is skipped. No freight
 	figure is exposed here, so ``freight`` is None (unknown)."""
@@ -631,7 +631,7 @@ def normalize_shipment(invoice_no: str, resp: dict, account: str) -> dict:
 		invoices = _slots(ln.get("Invoices"))
 		# One slot per shipment entry, and a serialized item gets one slot PER UNIT:
 		# two NFA units on one invoice read "X,X," / InvoiceQty "1,1," / SerialNum
-		# "A,B," (live-verified 2026-09-29, invoice 4022814113). Sum every slot.
+		# "A,B," (live-verified 2026-09-29, invoice 4999814113). Sum every slot.
 		slots = [i for i, v in enumerate(invoices) if v == invoice_no]
 		if not slots:
 			continue

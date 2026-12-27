@@ -2000,7 +2000,7 @@ def _handle_order_created(body: dict) -> None:
 
 def _suggest_instock_serial(entered: str, item_code: str, order_name: str) -> str | None:
 	"""The in-stock Serial No the dealer probably MEANT when ``entered`` was
-	rejected — the U283116-vs-B283116 class of typo (a misread stamp letter,
+	rejected — the U903116-vs-B903116 class of typo (a misread stamp letter,
 	stray dash/space, or wrong case). Two tiers, each accepted only on a UNIQUE
 	match so we never steer staff toward the wrong gun:
 

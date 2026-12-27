@@ -195,7 +195,7 @@ class TestEnvelope(ReplyCase):
 
 	def test_a_gunbroker_reply_keeps_its_msgid(self):
 		lead = _lead()
-		subject = "Question regarding GunBroker.com Item #1219067857 (Do not remove MsgId: H1gweZbRzl)"
+		subject = "Question regarding GunBroker.com Item #9999067857 (Do not remove MsgId: H1gweZbRzl)"
 		_mail(lead, "-- BEGIN MESSAGE FROM USER ---\nWould you take $500?\n-- END MESSAGE FROM USER ---\n\nItem Number: 1",
 			sender=f"jsmith42 <{gunbroker.SENDER}>", subject=subject)
 		with drafting():

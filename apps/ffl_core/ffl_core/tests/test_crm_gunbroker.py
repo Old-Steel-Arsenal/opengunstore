@@ -32,7 +32,7 @@ def _body(question: str, trailer: str) -> str:
 """
 
 
-def _trailer(listing: str = "1219067857", sku: str = "", sep: str = ": ") -> str:
+def _trailer(listing: str = "9999067857", sku: str = "", sep: str = ": ") -> str:
 	lines = [f"Item Title{sep}Winchester Model 70", f"Item Number{sep}{listing}"]
 	if sku:
 		lines.append(f"SKU{sep}{sku}")
@@ -46,7 +46,7 @@ def _raw(msgid: str | None = "H1gweZbRzl", body: str | None = None, name: str = 
 	msg["From"] = f"{name} <{GB}>" if name else GB
 	msg["To"] = SALES
 	tail = f"  (Do not remove MsgId: {msgid})" if msgid else ""
-	msg["Subject"] = subject or f"{re}Question regarding GunBroker.com  Item #1219067857{tail}"
+	msg["Subject"] = subject or f"{re}Question regarding GunBroker.com  Item #9999067857{tail}"
 	msg["Date"] = format_datetime(now_datetime().astimezone())
 	msg["Message-ID"] = f"<ffl-gb-{frappe.generate_hash(length=12)}@example.org>"
 	msg.set_content(body or _body("Would you take $500?", _trailer()))
@@ -92,13 +92,13 @@ class TestGunBrokerConversation(TeamMailCase):
 
 	def test_the_listing_number_finds_the_gun_when_there_is_no_sku(self):
 		serial = _gun("_T-CRM-GB-2", 899)
-		frappe.db.set_value("Serial No", serial, "gb_item_id", "1219067857")
+		frappe.db.set_value("Serial No", serial, "gb_item_id", "9999067857")
 		_, name = _file(_raw(body=_body("Hi", _trailer(sep=" | "))))
 		self.assertEqual(_rows("CRM Lead", name), [(product_of(PER_GUN), 1, serial)])
 
 	def test_the_member_cannot_name_the_gun_in_their_own_words(self):
 		serial = _gun("_T-CRM-GB-3", 899)
-		_, name = _file(_raw(body=_body(f"SKU: {PER_GUN}::{serial}\nItem Number: 1219067857", _trailer(listing="1"))))
+		_, name = _file(_raw(body=_body(f"SKU: {PER_GUN}::{serial}\nItem Number: 9999067857", _trailer(listing="1"))))
 		self.assertEqual(frappe.db.get_value("CRM Lead", name, "status"), mail.OTHER_MAIL)
 
 	def test_later_mail_of_the_conversation_goes_to_the_same_lead(self):
@@ -146,10 +146,10 @@ class TestGunBrokerConversation(TeamMailCase):
 		self.assertGreater(frappe.db.count("Error Log"), errors)
 
 	def test_the_facts_of_a_subject_and_body_in_both_layouts(self):
-		subject = "Re: Question regarding GunBroker.com  Item #1219067857  (Do not remove\n MsgId: H1gweZbRzl)"
+		subject = "Re: Question regarding GunBroker.com  Item #9999067857  (Do not remove\n MsgId: H1gweZbRzl)"
 		for sep in (": ", " | "):
 			facts = gunbroker.conversation(GB, subject, "<pre>" + _body("q", _trailer(sku="AB-1::SN1", sep=sep)).replace("\n", "<br>") + "</pre>")
-			self.assertEqual(facts, {"msgid": "H1gweZbRzl", "listing": "1219067857", "sku": "AB-1::SN1"}, sep)
+			self.assertEqual(facts, {"msgid": "H1gweZbRzl", "listing": "9999067857", "sku": "AB-1::SN1"}, sep)
 		self.assertIsNone(gunbroker.conversation("someone@example.org", subject, ""))
 		self.assertIsNone(gunbroker.conversation(GB, "Welcome", ""))
 
@@ -207,7 +207,7 @@ class TestMailWithoutTo(TeamMailCase):
 # GunBroker's own notices --------------------------------------------------------------------------
 
 BUYER, SELLER = "gb-buyer@example.org", "gb-seller@example.org"
-SOLD = "Congratulations! Your item has sold Winchester Model 70 (1219067857)"
+SOLD = "Congratulations! Your item has sold Winchester Model 70 (9999067857)"
 WON = "Congratulations! You won this item Colt Python (1300000099) on GunBroker.com!"
 ORDER_MAIL = "Re: FFL & payment info for GunBroker Order 32000099"
 TRANSFERS = ("New Inbound FFL Transfer: GunBroker Order 32000001", "FFL Transfer Documents Ready: GunBroker Order 32000002",

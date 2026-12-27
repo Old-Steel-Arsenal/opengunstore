@@ -42,7 +42,7 @@ def _srow(item_code="GLOCK-19", woo_line_id="7", unit_index=0,
 
 
 def _order_doc(order_status="Pending Fulfillment", serials=None,
-		woo_order_id="1893", name="WOO-ORD-01488"):
+		woo_order_id="9893", name="WOO-ORD-90003"):
 	return frappe._dict({
 		"name": name, "woo_order_id": woo_order_id,
 		"order_status": order_status,
@@ -88,26 +88,26 @@ class TestApplySerialsFromWoo(FrappeTestCase):
 			_SERIAL_META_KEY, _apply_serials_from_woo)
 		row = _srow(woo_line_id="575")
 		line_items = [{"id": 575, "meta_data": [
-			{"key": _SERIAL_META_KEY, "value": ["C2322"]}]}]
+			{"key": _SERIAL_META_KEY, "value": ["C9322"]}]}]
 		with patch(f"{WEBHOOK}._fetch_order_serials_and_status") as mock_fetch, \
 			 patch(f"{WEBHOOK}._apply_dealer_serial", return_value=True) as mock_apply:
 			changed = _apply_serials_from_woo(_order_doc(serials=[row]), line_items)
 		self.assertTrue(changed)
 		mock_fetch.assert_not_called()
-		self.assertEqual(mock_apply.call_args[0][2], "C2322")
+		self.assertEqual(mock_apply.call_args[0][2], "C9322")
 
 	def test_no_body_falls_back_to_the_rest_refetch(self):
 		"""The sweep has no webhook body at all — the serial Woo still holds is
 		read straight from the REST API."""
 		from ffl_woo_sync.woocommerce.webhook import _apply_serials_from_woo
-		row = _srow(woo_line_id="575", reservation_error="already reserved (WOO-ORD-01491)")
+		row = _srow(woo_line_id="575", reservation_error="already reserved (WOO-ORD-90004)")
 		with patch(f"{WEBHOOK}._fetch_order_serials_and_status",
-				return_value=({"575": ["C2322"]}, "processing")) as mock_fetch, \
+				return_value=({"575": ["C9322"]}, "processing")) as mock_fetch, \
 			 patch(f"{WEBHOOK}._apply_dealer_serial", return_value=True) as mock_apply:
 			changed = _apply_serials_from_woo(_order_doc(serials=[row]))
 		self.assertTrue(changed)
-		mock_fetch.assert_called_once_with("1893")
-		self.assertEqual(mock_apply.call_args[0][2], "C2322")
+		mock_fetch.assert_called_once_with("9893")
+		self.assertEqual(mock_apply.call_args[0][2], "C9322")
 
 	def test_order_already_terminal_on_woo_is_skipped_and_reported(self):
 		"""POS only learns an order died THROUGH A WEBHOOK, and this sweep exists
@@ -115,9 +115,9 @@ class TestApplySerialsFromWoo(FrappeTestCase):
 		long dead on Woo — re-pinning it would reserve a sellable gun to a refunded
 		order and delist it, with nothing left to release it."""
 		from ffl_woo_sync.woocommerce.webhook import _apply_serials_from_woo
-		row = _srow(woo_line_id="575", reservation_error="already reserved (WOO-ORD-01491)")
+		row = _srow(woo_line_id="575", reservation_error="already reserved (WOO-ORD-90004)")
 		with patch(f"{WEBHOOK}._fetch_order_serials_and_status",
-				return_value=({"575": ["C2322"]}, "refunded")), \
+				return_value=({"575": ["C9322"]}, "refunded")), \
 			 patch(f"{WEBHOOK}._apply_dealer_serial") as mock_apply, \
 			 patch(f"{WEBHOOK}._log_error") as mock_log:
 			changed = _apply_serials_from_woo(_order_doc(serials=[row]))
@@ -158,7 +158,7 @@ class TestApplySerialsFromWoo(FrappeTestCase):
 		rows = [_srow(woo_line_id="575", unit_index=0),
 				_srow(woo_line_id="575", unit_index=1)]
 		with patch(f"{WEBHOOK}._fetch_order_serials_and_status",
-				return_value=({"575": ["C2322"]}, "processing")), \
+				return_value=({"575": ["C9322"]}, "processing")), \
 			 patch(f"{WEBHOOK}._apply_dealer_serial", return_value=True) as mock_apply:
 			_apply_serials_from_woo(_order_doc(serials=rows))
 		self.assertEqual(mock_apply.call_count, 1)
@@ -194,7 +194,7 @@ class TestRetryStuckSerialReservations(FrappeTestCase):
 		from ffl_woo_sync.woocommerce.tasks import _AGED_ALERT_KEY
 		frappe.cache().delete_value(_AGED_ALERT_KEY)
 
-	def _rows(self, name="WOO-ORD-01488", site="retail", woo_order_id="4503"):
+	def _rows(self, name="WOO-ORD-90003", site="retail", woo_order_id="9503"):
 		return [{"name": name, "site": site, "woo_order_id": woo_order_id}]
 
 	def _sql(self, stuck=None, aged=None):
@@ -215,13 +215,13 @@ class TestRetryStuckSerialReservations(FrappeTestCase):
 		self.assertEqual(out["checked"], 0)
 
 	def test_cleared_conflict_pins_the_serial_and_saves(self):
-		"""The 2026-08-07 case: C2322 was released hours ago — the retry re-applies
+		"""The 2026-08-07 case: C9322 was released hours ago — the retry re-applies
 		it and the order leaves 'awaiting serial'."""
 		from ffl_woo_sync.woocommerce.tasks import retry_stuck_serial_reservations
 		order = _pinned(0)
 
 		def _apply(o, fetched=None):
-			o.serials = [frappe._dict({"confirmed_serial": "C2322"})]
+			o.serials = [frappe._dict({"confirmed_serial": "C9322"})]
 			return True
 
 		with answer_only("frappe.db.sql", query_on("tabWoo Online Order Serial"), side_effect=self._sql(self._rows())), \
@@ -552,10 +552,10 @@ class TestStuckQueryAgainstTheDatabase(FrappeTestCase):
 		from ffl_woo_sync.woocommerce import tasks
 		from ffl_woo_sync.woocommerce.webhook import _NO_STOCK_REASON
 
-		conflict = "Serial 'C2322' is already reserved for another web order (WOO-ORD-X)"
+		conflict = "Serial 'C9322' is already reserved for another web order (WOO-ORD-X)"
 		want = self._make("Pending Fulfillment", conflict)
 		disposed = self._make("Transferred", conflict)
-		has_serial = self._make("Pending Fulfillment", conflict, confirmed_serial="C2150")
+		has_serial = self._make("Pending Fulfillment", conflict, confirmed_serial="C9150")
 		dropship = self._make("Pending Fulfillment", conflict, fulfillment="direct")
 		out_of_stock = self._make(
 			"Pending Fulfillment", f"{_NO_STOCK_REASON} for 'CZ85' to hold stock")

@@ -661,7 +661,7 @@ def reassign_serial_to_item(serial: str, target_item: str) -> dict:
 	frappe.db.set_value("Serial No", serial, "item_code", target_item, update_modified=False)
 	# In at what it went out at — the ledger's valuation, not Serial No.purchase_rate. The
 	# two can differ (a cost typed on the Serial No form after the receipt), and receiving at
-	# purchase_rate revalues the gun into Stock Adjustment (229580, 2026-10-08: out at 1512,
+	# purchase_rate revalues the gun into Stock Adjustment (900580, 2026-10-08: out at 1512,
 	# in at 1050.63).
 	value = frappe.db.get_value("Stock Entry Detail", {"parent": issue}, "valuation_rate")
 	_create_stock_receipt(

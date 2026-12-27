@@ -14,7 +14,7 @@ def split_serials(raw: str | None) -> list[str]:
 	"""Split an ERPNext ``serial_no`` field into individual serials.
 
 	A serialized line with qty>1 carries its serials NEWLINE-joined (ERPNext
-	core convention, e.g. ``"J4940\\n7805C"``). The 4473 / A&D pipeline assumes
+	core convention, e.g. ``"J9940\\n9805C"``). The 4473 / A&D pipeline assumes
 	one gun per line and elsewhere read the whole field as a single serial —
 	that is the past invoice bug (a completed 4473 could not match a
 	two-gun line, and a manager override booked a disposition whose ``serial``

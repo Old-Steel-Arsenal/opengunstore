@@ -64,7 +64,7 @@ _FULL_ITEM_PAYLOAD = {
 
 _FULL_SERIAL_PAYLOAD = {
     "name": "POS Serial Listing Title",
-    "sku": "SG551::410054",
+    "sku": "SG551::900054",
     "type": "simple",
     "status": "publish",
     "regular_price": "5400.00",
@@ -79,7 +79,7 @@ _FULL_SERIAL_PAYLOAD = {
     "attributes": [{"name": "Condition", "options": ["Grade A"]}],
     "meta_data": [
         {"key": "_firearm_product", "value": "yes"},
-        {"key": "_osa_serial", "value": "410054"},
+        {"key": "_osa_serial", "value": "900054"},
         {"key": "_osa_sold_at", "value": ""},
         {"key": "_osa_sold_price", "value": ""},
     ],
@@ -274,7 +274,7 @@ class TestPushSerialPosFieldsOnly(_PatchNow):
              patch("frappe.db.get_value",
                    side_effect=_serial_gv(woo_product_id=woo_product_id)), \
              patch("frappe.db.set_value"):
-            sync.push_serial("410054", client=client, attr_ids={}, _retries=0,
+            sync.push_serial("900054", client=client, attr_ids={}, _retries=0,
                              pos_fields_only=pos_fields_only)
         return client, mock_cat
 
@@ -303,7 +303,7 @@ class TestPushSerialPosFieldsOnly(_PatchNow):
         payload = client.create_product.call_args[0][0]
         self.assertIn("description", payload)
         self.assertIn("name", payload)
-        self.assertEqual(payload["sku"], "SG551::410054")
+        self.assertEqual(payload["sku"], "SG551::900054")
 
     def test_default_push_still_sends_the_full_payload(self):
         client, _cat = self._run(pos_fields_only=False)
@@ -357,7 +357,7 @@ class TestAllowlistCoversTheRealBuilders(FrappeTestCase):
 
     def test_serial_builder_splits_exactly_into_owned_and_content(self):
         payload = mapping.build_serial_product_payload(
-            item_code="SG551", serial_no="410054", item_name="SG 551",
+            item_code="SG551", serial_no="900054", item_name="SG 551",
             description="line", sell_price=5400.0, is_antique=False,
             is_used=True, condition_grade="Grade A", caliber="5.56",
             upc="012345678905", manufacturer="SIG", model_name="551",
@@ -380,7 +380,7 @@ class TestAllowlistCoversTheRealBuilders(FrappeTestCase):
         serial (no clear_sold) — the probe must hold for
         the degenerate emission set too."""
         payload = mapping.build_serial_product_payload(
-            item_code="SG551", serial_no="410054", item_name="SG 551",
+            item_code="SG551", serial_no="900054", item_name="SG 551",
             description="", sell_price=5400.0, is_antique=True,
             is_used=True, condition_grade="", caliber="",
             upc="", manufacturer="", model_name="",

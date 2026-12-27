@@ -3,7 +3,7 @@
 A per-serial gun's WooCommerce page currently has a nondeterministic fate: it
 either goes ``draft`` (→ 404, dropping accrued rankings/backlinks) or lingers as
 a "zombie" (``publish`` + out-of-stock, with a ``{site}_delisted=1`` sentinel that
-makes reconcile skip it forever — the live SP000279 case).
+makes reconcile skip it forever — the live SP900279 case).
 
 This suite pins the deterministic replacement:
 
@@ -250,7 +250,7 @@ class TestArchiveSerialSold(_PatchClock):
     def test_clears_delisted_flag(self):
         """The two sentinels are mutually exclusive: an archived product is
         PUBLISHED, so leaving delisted=1 would be a lie (and is exactly the
-        contradiction that made reconcile skip SP000279 forever)."""
+        contradiction that made reconcile skip SP900279 forever)."""
         client = _make_client()
         with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No", "Warehouse"), return_value="77"), \
              patch("frappe.db.set_value") as mock_sv:
@@ -267,7 +267,7 @@ class TestArchiveSerialSold(_PatchClock):
 
     def test_still_archives_an_already_drafted_serial(self):
         """The skip guard lives in the ROUTER, never here — and that
-        boundary is load-bearing. SP000279 is `Delivered AND delisted=1`, so a
+        boundary is load-bearing. SP900279 is `Delivered AND delisted=1`, so a
         sink-level guard would refuse exactly the serials the backfill
         exists to rescue, silently turning the owner-confirmed path into a
         no-op. The routing layer declines to archive automatically; the operator
@@ -275,7 +275,7 @@ class TestArchiveSerialSold(_PatchClock):
         client = _make_client()
         with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No", "Warehouse"), return_value="279"), \
              patch("frappe.db.set_value") as mock_sv:
-            sync.archive_serial_sold("SP000279", client=client, _retries=0)
+            sync.archive_serial_sold("SP900279", client=client, _retries=0)
         client.update_product.assert_called_once()
         self.assertEqual(mock_sv.call_args[0][2]["woo_sold_archived"], 1)
 
@@ -304,7 +304,7 @@ class TestArchiveSerialSold(_PatchClock):
 
 class TestSoldAwarePayload(FrappeTestCase):
     """A post-sale gallery/detail edit enqueues push_serial_task, whose payload
-    carried ``status: publish`` and republished SP000279. Re-pushing a sold gun
+    carried ``status: publish`` and republished SP900279. Re-pushing a sold gun
     must be SAFE, not resurrecting."""
 
     def _mock_serial(self, **kwargs):
@@ -618,13 +618,13 @@ class TestReconcilePass3Arms(Pass3ArmsHelpers):
         self.assertEqual(filters.get("woo_delisted"), 0)
 
     def test_pass3_leaves_a_drafted_sold_serial_to_the_backfill(self):
-        """The SP000279 shape (Delivered AND delisted=1) must match NEITHER arm.
+        """The SP900279 shape (Delivered AND delisted=1) must match NEITHER arm.
 
         Asserted by evaluating the row against the queries' real filters rather
         than by restating the filter literals — it is the exclusion that matters,
         not how it happens to be spelled."""
         _c, mock_ga, _arch, _del, _sv = self._run()
-        zombie = {"name": "SP000279", "status": "Delivered", "woo_product_id": "WC-279",
+        zombie = {"name": "SP900279", "status": "Delivered", "woo_product_id": "WC-900279",
                   "woo_delisted": 1, "woo_sold_archived": 0, "consigned_out": 0, "is_transfer_gun": 0}
         for archive in (True, False):
             call = self._arm(mock_ga, archive=archive)
@@ -718,7 +718,7 @@ def _hidden_store():
 class TestCounterSaleRouting(_PatchClock):
     """ERPNext v16 flips Serial No status with a direct QB UPDATE that never
     fires on_update, so the stock-ledger hook is the ONLY exit signal a counter
-    sale produces. It is how SP000279 got drafted in the first place."""
+    sale produces. It is how SP900279 got drafted in the first place."""
 
     def _run(self, **serial_state):
         from ffl_woo_sync.woocommerce import tasks
@@ -795,9 +795,9 @@ class TestCounterSaleRouting(_PatchClock):
         arch.assert_not_called()
         delist.assert_not_called()
 
-    # ── EXIT_SKIP reality check + the 1020 race (serial 7008, 2026-09-03) ──
+    # ── EXIT_SKIP reality check + the 1020 race (serial 9708, 2026-09-03) ──
 
-    def _run_pulled(self, store, *, product_id="WC-7008"):
+    def _run_pulled(self, store, *, product_id="WC-9708"):
         """Delivered + woo_delisted=1 (route says EXIT_SKIP); `store` is what
         WC answers for the page."""
         from ffl_woo_sync.woocommerce import tasks
@@ -814,19 +814,19 @@ class TestCounterSaleRouting(_PatchClock):
              patch("ffl_woo_sync.woocommerce.sync._client", return_value=store), \
              patch("ffl_core.reservations.counter_holds", return_value={}), \
              answer_only("frappe.db.get_value", doctype_is("Item", "Serial No", "Warehouse"), side_effect=_gv):
-            tasks.sync_serial_listing_task("SN-7008", site="retail")
+            tasks.sync_serial_listing_task("SN-9708", site="retail")
         return arch, delist, store
 
     def test_stale_delisted_flag_on_a_live_page_still_archives(self):
-        """Serial 7008: POS said delisted=1, the store said publish + stock 1
+        """Serial 9708: POS said delisted=1, the store said publish + stock 1
         (the relist PUT went out before its write-back lost a 1020). Trusting
         the flag left a sold gun buyable and every reconcile arm skipped it.
         The store's answer wins: archive, which also clears the stale flag."""
         store = MagicMock()
         store.get_product.return_value = {"status": "publish", "stock_quantity": 1}
         arch, delist, store = self._run_pulled(store)
-        store.get_product.assert_called_once_with("WC-7008")
-        arch.assert_called_once_with("SN-7008", client=store, site="retail")
+        store.get_product.assert_called_once_with("WC-9708")
+        arch.assert_called_once_with("SN-9708", client=store, site="retail")
         delist.assert_not_called()
 
     def test_genuinely_hidden_page_is_left_alone(self):
@@ -881,7 +881,7 @@ class TestCounterSaleRouting(_PatchClock):
     def test_deadlock_is_handed_back_to_the_job_runner(self):
         """The 1020 must NOT be swallowed into an Error Log: raise
         RetryBackgroundJobError so execute_job re-runs the decision on the
-        committed row. Swallowing it is how 7008's exit routing never ran."""
+        committed row. Swallowing it is how 9708's exit routing never ran."""
         from ffl_woo_sync.woocommerce import tasks
 
         with patch("ffl_woo_sync.woocommerce.sync.push_serial",
@@ -908,7 +908,7 @@ class TestCounterSaleRouting(_PatchClock):
             with self.assertRaises(frappe.RetryBackgroundJobError):
                 tasks.sync_serial_listing_task("SN-RACE", site="retail")
 
-    def test_the_7008_race_through_a_real_push_serial(self):
+    def test_the_9708_race_through_a_real_push_serial(self):
         """The actual mechanism, not a mocked push: the WC PUT lands, then
         push_serial's own write-back hits 1020 on the stale snapshot, its inner
         `except` tries to stamp sync_error on the SAME snapshot and hits 1020
@@ -922,7 +922,7 @@ class TestCounterSaleRouting(_PatchClock):
              patch("ffl_woo_sync.woocommerce.sync.other_channel_reservation",
                    return_value=None), \
              patch("ffl_woo_sync.woocommerce.mapping.serial_to_product_payload",
-                   return_value={"sku": "GUN-1::SN-7008", "status": "publish",
+                   return_value={"sku": "GUN-1::SN-9708", "status": "publish",
                                  "stock_quantity": 1}), \
              patch("ffl_core.reservations.counter_holds", return_value={}), \
              answer_only("frappe.db.get_value", doctype_is("Item", "Serial No", "Warehouse"), side_effect=_gv_factory(
@@ -932,7 +932,7 @@ class TestCounterSaleRouting(_PatchClock):
              patch("frappe.db.set_value", side_effect=boom) as mock_sv, \
              patch("frappe.log_error") as log:
             with self.assertRaises(frappe.RetryBackgroundJobError):
-                tasks.sync_serial_listing_task("SN-7008", site="retail")
+                tasks.sync_serial_listing_task("SN-9708", site="retail")
         client.update_product.assert_called_once()   # the PUT had gone out
         self.assertEqual(mock_sv.call_count, 2)      # write-back, then sync_error stamp
         log.assert_not_called()
@@ -1266,7 +1266,7 @@ class TestReconcileArmsCoverConsumed(Pass3ArmsHelpers):
         """The property that was broken in prod, asserted against the queries'
         real filters rather than their literals."""
         _c, mock_ga, _arch, _del, _sv = self._run()
-        web_sold = {"name": "348S", "status": "Consumed", "woo_product_id": "WC-348",
+        web_sold = {"name": "901S", "status": "Consumed", "woo_product_id": "WC-901",
                     "woo_delisted": 0, "woo_sold_archived": 0, "consigned_out": 0, "is_transfer_gun": 0}
         archive_call = self._arm(mock_ga, archive=True)
         delist_call = self._arm(mock_ga, archive=False)

@@ -390,7 +390,7 @@ class ScanReceiveQueueActions(FrappeTestCase):
 
 class WebOrderDistributorLegs(FrappeTestCase):
 	"""A web order's card shows its distributor orders like a counter card does,
-	each with the house's web reference (WOO-ORD-02418 / RSR 3203100, 2026-10-10:
+	each with the house's web reference (WOO-ORD-90007 / RSR 9203100, 2026-10-10:
 	the order was placed but the card never said so)."""
 
 	def test_web_rows_read_their_distributor_orders(self):

@@ -412,3 +412,18 @@ test('a staged row saved in the line editor is checked, and the next gun scanned
 	assert.deepStrictEqual(p.app.lines.map((l) => l.serials), [['S1'], ['S2']]);
 	assert.strictEqual(unchecked(), 0);
 });
+
+test('Add to Receipt straight from the serial box: the serial is read and checked against the open orders first', async () => {
+	const other = { kind: 'do', do_name: 'DO-2', line_name: 'L2', serials: ['S2'] };
+	const p = await open({ auto: { 'ffl_integrations.distributor.receive_bridge.match_incoming': () => ({ candidates: [other] }) } });
+	await p.card(gun('GUN9'));
+	p.app.pending.do_meta = { kind: 'do', do_name: 'DO-1', line_name: 'L1', serials: ['S1'] };
+	const box = p.app.pending.serialsCtrl;
+	const change = box.df.change;
+	box.df.change = () => {};          // the browser runs it after the click
+	await box.set_value('S2');
+	await p.app._addPending();
+	await tick();
+	assert.deepStrictEqual(p.app.lines.map((l) => [l.serials, l.do_line]), [[['S2'], 'L2']]);
+	assert.doesNotThrow(change);
+});

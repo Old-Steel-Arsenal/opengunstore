@@ -58,3 +58,32 @@ test('a commitment runs to its term end, to a paid period that is not over, or e
 	assert.deepStrictEqual(await cancelDialog(late).submit({ when: 'term_end' }), { when: 'term_end' });
 	assert.deepStrictEqual(await cancelDialog(late).submit({ when: 'now' }), { when: 'now', refund_amount: 0 });
 });
+
+// Take payment on a late renewal; pay(values) presses the button and answers how the terminal was asked to charge.
+async function takePayment({ canSave = 1, offer = { state: 'signed' }, signed = true } = {}) {
+	const { sandbox, seen } = makeDesk({ server: (method) => (method === 'invoice_renewal'
+		? { sales_invoice: 'SI-1', outstanding: 30, auto_renew: 0, can_save_card: canSave } : {}) });
+	const charges = [];
+	sandbox.frappe.ui.form = { on() {} };
+	sandbox.frappe.boot = { ffl_card_processor: { enabled: 1 } };
+	sandbox.frappe.datetime = { get_today: () => '2026-12-26', str_to_user: (d) => d };
+	Object.assign(sandbox.ffl, { chargeSalesInvoice: async (...args) => { charges.push(args); },
+		cardOnFile: { offer: async () => offer, ensureSigned: async () => signed, field: () => ({ fieldname: 'save_card' }) } });
+	vm.runInNewContext(SOURCE, sandbox);
+	await sandbox.ffl.memberships.act('pay', { customer: 'C1', refresh() {} }, { name: 'MEM-1', plan: 'Gold' });
+	const [d] = seen.dialogs;
+	return { box: Array.from(d.config.fields).find((f) => f.fieldname === 'save_card'),
+		pay: async (values) => { await d.config.primary_action(values); return JSON.parse(JSON.stringify(charges)); } };
+}
+
+test('a late renewal paid on the terminal can keep the card for the next ones', async () => {
+	const p = await takePayment();
+	assert.strictEqual(p.box.default, 1);
+	assert.deepStrictEqual(await p.pay({ mode: 'Credit Card', save_card: 1 }), [['SI-1', 30, { saveCard: 1 }]]);
+	assert.deepStrictEqual(await (await takePayment()).pay({ mode: 'Credit Card', save_card: 0 }), [['SI-1', 30, null]]);
+	assert.deepStrictEqual(await (await takePayment()).pay({ mode: 'Cash', save_card: 1 }), [], 'cash never charges the card');
+	assert.deepStrictEqual(await (await takePayment({ signed: false })).pay({ mode: 'Credit Card', save_card: 1 }), [],
+		'no charge before the authorization is signed');
+	assert.strictEqual((await takePayment({ canSave: 0 })).box, undefined);
+	assert.strictEqual((await takePayment({ offer: null })).box, undefined);
+});

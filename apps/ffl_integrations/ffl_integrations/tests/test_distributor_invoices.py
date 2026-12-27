@@ -17,9 +17,9 @@ from ffl_integrations.tests.test_distributor_integration import _Base
 # get-shipment, trimmed from the live capture (Items only; no PO, no totals).
 RSR_SHIPMENT = {"Status": "OK", "StatusCode": "00", "Items": [
 	{"ASNQty": "1", "Cost": "30.07", "UPCcode": "815835015408", "Invoiced": 1,
-		"InvoiceQty": "1,", "Invoices": "4022784237,", "DateShipped": "20260916,",
-		"TrackingNum": "543092672687,", "SerialNum": ",", "PartNum": "CMMG55CA601"},
-	{"Cost": "$7.13", "Invoiced": 2, "InvoiceQty": "1,2,", "Invoices": "4022784236,4022784237,",
+		"InvoiceQty": "1,", "Invoices": "4999784237,", "DateShipped": "20260916,",
+		"TrackingNum": "999092672687,", "SerialNum": ",", "PartNum": "CMMG55CA601"},
+	{"Cost": "$7.13", "Invoiced": 2, "InvoiceQty": "1,2,", "Invoices": "4999784236,4999784237,",
 		"DateShipped": "20260915,20260916,", "TrackingNum": "111,222,", "SerialNum": "SN1,",
 		"PartNum": "CMMG55CA9CB"},
 	{"Cost": "5", "InvoiceQty": "3,", "Invoices": "4022780000,", "PartNum": "OTHER"},
@@ -31,40 +31,40 @@ RSR_SHIPMENT = {"Status": "OK", "StatusCode": "00", "Items": [
 RSR_SPLIT = {"Items": [{"Cost": "10", "Invoiced": 3, "Invoices": "A1,B2,", "InvoiceQty": "1,2,",
 	"TrackingNum": ",222,", "DateShipped": ",20260917,", "PartNum": "SPLIT"}]}
 
-SS_HEADER = {"S1CUST": "100001", "S1DATE": "2026-09-16T12:00:00+00:00", "S1INV": "23937563",
+SS_HEADER = {"S1CUST": "100001", "S1DATE": "2026-09-16T12:00:00+00:00", "S1INV": "99937563",
 	"PONBR": "DO-YYMM-0002                  ", "INVGS": "80.11", "TAX": "0.00"}
 SS_DETAIL = [
-	{"SINV": "23937563", "SLIN": "1", "SINUM": "114289",
+	{"SINV": "99937563", "SLIN": "1", "SINUM": "114289",
 		"IDESC": "MAGPUL MAG556-MCT  PMAG 30 AR/M4 GEN M3 WINDOW 556", "SQTY": "5",
 		"SPRC": "13.03", "SGROS": "68.58", "ORDNO": "12428127"},
-	{"SINV": "23937563", "SLIN": "2", "SINUM": "64098", "IDESC": "*SHIPPING - FLAT RATE 2*",
+	{"SINV": "99937563", "SLIN": "2", "SINUM": "64098", "IDESC": "*SHIPPING - FLAT RATE 2*",
 		"SQTY": "1", "SPRC": "10.95", "SGROS": "11.53", "ORDNO": "12428127"},
 ]
-SS_TRACKING = [{"INVNO": "23937563", "TRACKNO": "877287938009                  "}]
+SS_TRACKING = [{"INVNO": "99937563", "TRACKNO": "999287938009                  "}]
 
 
 class TestNormalisers(unittest.TestCase):
 	def test_rsr_shipment_bills_only_this_invoice_at_its_position(self):
-		inv = normalize_shipment("4022784237", RSR_SHIPMENT, "dealer")
+		inv = normalize_shipment("4999784237", RSR_SHIPMENT, "dealer")
 		self.assertEqual([(l["sku"], l["qty"], l["unit_cost"]) for l in inv["lines"]],
 			[("CMMG55CA601", 1, 30.07), ("CMMG55CA9CB", 2, 7.13)])
 		self.assertEqual(inv["total"], round(30.07 + 2 * 7.13, 2))
-		self.assertEqual(inv["tracking_numbers"], ["543092672687", "222"])
+		self.assertEqual(inv["tracking_numbers"], ["999092672687", "222"])
 		self.assertEqual(inv["invoice_date"], "2026-09-16")
 		self.assertIsNone(inv["freight"])
 		# Serials only pair to an invoice on a single-invoice row.
 		self.assertEqual([l["serials"] for l in inv["lines"]], ["", ""])
 
 	def test_rsr_serialized_units_on_one_invoice_are_summed(self):
-		# Live 2026-09-29, invoice 4022814113: two NFA units, one slot each.
+		# Live 2026-09-29, invoice 4999814113: two NFA units, one slot each.
 		resp = {"Items": [{"Cost": "785.00", "Invoiced": 2, "InvoiceQty": "1,1,",
-			"Invoices": "4022814113,4022814113,", "DateShipped": "20260925,20260925,",
-			"TrackingNum": "542839851575,542839851575,", "SerialNum": "UZ1021,UZ1024,",
+			"Invoices": "4999814113,4999814113,", "DateShipped": "20260925,20260925,",
+			"TrackingNum": "999839851575,999839851575,", "SerialNum": "UZ9021,UZ9024,",
 			"PartNum": "Q-SIL-TB-QUICKIE-762", "UPCcode": "810152962107"}]}
-		inv = normalize_shipment("4022814113", resp, "dealer")
+		inv = normalize_shipment("4999814113", resp, "dealer")
 		line = inv["lines"][0]
 		self.assertEqual((line["qty"], line["amount"], inv["total"]), (2, 1570.0, 1570.0))
-		self.assertEqual((line["serials"], line["tracking_number"]), ("UZ1021,UZ1024", "542839851575"))
+		self.assertEqual((line["serials"], line["tracking_number"]), ("UZ9021,UZ9024", "999839851575"))
 		# Mixed row: serials follow this invoice's slots only.
 		mixed = {"Items": [{"Cost": "10", "InvoiceQty": "1,1,1,", "Invoices": "A,B,A,",
 			"SerialNum": "S1,S2,S3,", "PartNum": "P"}]}
@@ -86,7 +86,7 @@ class TestNormalisers(unittest.TestCase):
 		self.assertEqual((inv["total"], inv["freight"], inv["fees"]), (80.11, 11.53, 0))
 		self.assertEqual([(l["sku"], l["qty"], l["amount"]) for l in inv["lines"]],
 			[("114289", 5, 68.58)])
-		self.assertEqual(inv["tracking_numbers"], ["877287938009"])
+		self.assertEqual(inv["tracking_numbers"], ["999287938009"])
 
 	def test_ss_invoice_keeps_every_order_it_bills(self):
 		detail = SS_DETAIL + [{**SS_DETAIL[0], "SLIN": "3", "ORDNO": "12400000"},

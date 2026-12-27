@@ -113,7 +113,7 @@ class TestSerialBuilderAntiqueMeta(FrappeTestCase):
 	def _payload(self, **kwargs):
 		defaults = dict(
 			item_code="Finnish M39 Antique",
-			serial_no="205745",
+			serial_no="900745",
 			item_name="Finnish M39 Antique",
 			description="Pre-1899 rifle",
 			sell_price=1840.0,
@@ -125,7 +125,7 @@ class TestSerialBuilderAntiqueMeta(FrappeTestCase):
 		return build_serial_product_payload(**defaults)
 
 	def test_antique_serial_is_not_an_ffl_product(self):
-		"""The original order itself: SKU 'Finnish M39 Antique::205745' pushed Requires-FFL."""
+		"""The original order itself: SKU 'Finnish M39 Antique::900745' pushed Requires-FFL."""
 		self.assertEqual(_meta(self._payload(is_antique=True))["_firearm_product"], "no")
 
 	def test_regulated_serial_is_still_an_ffl_product(self):
@@ -143,7 +143,7 @@ class TestSerialBuilderAntiqueMeta(FrappeTestCase):
 
 	def test_antique_keeps_its_serial_meta(self):
 		"""The per-gun _osa_serial is orthogonal to the FFL flag."""
-		self.assertEqual(_meta(self._payload(is_antique=True))["_osa_serial"], "205745")
+		self.assertEqual(_meta(self._payload(is_antique=True))["_osa_serial"], "900745")
 
 
 # ===========================================================================
@@ -166,7 +166,7 @@ class TestLoadersThreadAntique(FrappeTestCase):
 
 	def _mock_serial(self, **kwargs):
 		serial = MagicMock()
-		serial.name = kwargs.get("name", "205745")
+		serial.name = kwargs.get("name", "900745")
 		serial.item_code = kwargs.get("item_code", "Finnish M39 Antique")
 		serial.status = kwargs.get("status", "Active")
 		serial.image_gallery = kwargs.get("image_gallery", [])
@@ -195,13 +195,13 @@ class TestLoadersThreadAntique(FrappeTestCase):
 	# Holds are not what these tests are about: none.
 	def test_serial_loader_reads_antique_flag_from_the_parent_item(self):
 		"""The exact original path: per-serial antique → one WC product per gun."""
-		serial = self._mock_serial(name="205745", item_code="Finnish M39 Antique",
+		serial = self._mock_serial(name="900745", item_code="Finnish M39 Antique",
 			sell_price=1840.0, condition_grade="Good", woo_reserved=0)
 		item = self._mock_item(item_code="Finnish M39 Antique", is_firearm=1,
 			is_antique=1, is_used=1, uniform_sell_price=0, standard_rate=0.0)
 		with patch("frappe.get_doc", side_effect=[serial, item]), _no_counter_holds():
-			payload = serial_to_product_payload("205745")
-		self.assertEqual(payload["sku"], "Finnish M39 Antique::205745")
+			payload = serial_to_product_payload("900745")
+		self.assertEqual(payload["sku"], "Finnish M39 Antique::900745")
 		self.assertEqual(_meta(payload)["_firearm_product"], "no")
 
 	def test_serial_loader_regulated_firearm_unchanged(self):
@@ -226,7 +226,7 @@ def _srow(item_code="GLOCK-19", confirmed_serial="", woo_line_id="7", unit_index
 	})
 
 
-def _order(name="WOO-ORD-01379", woo_order_id="4201"):
+def _order(name="WOO-ORD-90002", woo_order_id="9201"):
 	return frappe._dict({
 		"name": name, "site": "retail", "woo_status": "processing",
 		"woo_order_id": woo_order_id, "customer_name": "Web Buyer",
@@ -293,7 +293,7 @@ class TestQueueExcludesActionlessOrders(FrappeTestCase):
 		simply not an ACTION item; see test_antique_inventory.)"""
 		rows = self._rows([_srow(item_code="GLOCK-19", confirmed_serial="SN-MIX")])
 		self.assertEqual(len(rows), 1)
-		self.assertEqual(rows[0]["woo_online_order"], "WOO-ORD-01379")
+		self.assertEqual(rows[0]["woo_online_order"], "WOO-ORD-90002")
 		self.assertTrue(rows[0]["needs_disposition"])
 		self.assertEqual(rows[0]["pending_serials"],
 			[{"item_code": "GLOCK-19", "serial": "SN-MIX"}])
@@ -334,7 +334,7 @@ class TestQueueExcludesActionlessOrders(FrappeTestCase):
 			[],
 			table_exists=True,
 			get_all=[
-				[_order()],  # the order under test: WOO-ORD-01379
+				[_order()],  # the order under test: WOO-ORD-90002
 				[frappe._dict({"source_name": "WOO-ORD-SOMEONE-ELSE", "order_type": "Procure To Store",
 					"receive_status": "Received"})],
 			],
@@ -447,7 +447,7 @@ class TestQueueDropsOnlyProvenActionlessOrders(FrappeTestCase):
 		may well be a gun. POS cannot prove it is actionless → it must stay on screen."""
 		rows = self._rows([], [_line("GHOST-SKU-404")], {})
 		self.assertEqual(len(rows), 1)
-		self.assertEqual(rows[0]["woo_online_order"], "WOO-ORD-01379")
+		self.assertEqual(rows[0]["woo_online_order"], "WOO-ORD-90002")
 
 	def test_one_bad_line_among_good_ones_keeps_the_order_visible(self):
 		"""A mixed basket must not be dropped because the RESOLVABLE lines looked
@@ -514,7 +514,7 @@ class TestUnrecognisedLineIsAudited(FrappeTestCase):
 	One Error Log per affected order, naming the WC line ids.
 	"""
 
-	def _order_doc(self, woo_order_id="4201"):
+	def _order_doc(self, woo_order_id="9201"):
 		doc = MagicMock()
 		doc.name = None  # _process_lines runs BEFORE insert — there is no name yet
 		doc.woo_order_id = woo_order_id
@@ -553,7 +553,7 @@ class TestUnrecognisedLineIsAudited(FrappeTestCase):
 		# ...and the skipped line is now auditable in Desk.
 		self.assertTrue(mock_err.called, "a skipped blank-SKU line must reach Error Log")
 		blob = " ".join(str(v) for v in mock_err.call_args.kwargs.values())
-		self.assertIn("4201", blob)   # the WooCommerce order id
+		self.assertIn("9201", blob)   # the WooCommerce order id
 		self.assertIn("8", blob)      # the WooCommerce line id that was dropped
 
 	def test_one_error_log_per_order_not_one_per_line(self):
@@ -632,8 +632,8 @@ class TestQueueTraceIsDiscoverable(FrappeTestCase):
 		self.assertEqual(len(rows), 1)  # still visible in the queue
 		self.assertTrue(mock_err.called, "the trace must reach Error Log, not only a logger")
 		blob = " ".join(str(v) for v in mock_err.call_args.kwargs.values())
-		self.assertIn("WOO-ORD-01379", blob)   # the POS order
-		self.assertIn("4201", blob)            # the WooCommerce order id
+		self.assertIn("WOO-ORD-90002", blob)   # the POS order
+		self.assertIn("9201", blob)            # the WooCommerce order id
 		self.assertIn("GHOST-SKU-404", blob)   # the reason
 
 	def test_a_provably_actionless_order_writes_no_error_log(self):

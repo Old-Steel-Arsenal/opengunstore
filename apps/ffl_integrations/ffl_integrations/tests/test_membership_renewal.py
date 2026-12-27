@@ -277,6 +277,57 @@ class MembershipRenewal(_CardOnFileBase):
 		self.assertEqual((doc.status, getdate(doc.current_period_start)), (ms.ACTIVE, date(2026, 12, 15)))
 		self.assertEqual(client.charge_stored_credential.call_count, 1)
 
+	def _pay_on_the_reader(self, client, m, day, amount=None):
+		"""Take payment on the late renewal with Save this card ticked; returns (invoice, the new card)."""
+		with _on(day), patch("ffl_integrations.payments.api._integration_ready", return_value=True), \
+				patch("ffl_integrations.payments.api._check_perm"):
+			inv = ms.invoice_renewal(m)
+			self.assertEqual((inv["can_save_card"], inv["auto_renew"]), (1, 0))      # offered, never forced
+			client.create_payment_instruction.return_value = {"paymentInstructionId": "PI-L1", "status": "IN_PROGRESS"}
+			api.charge_sales_invoice(inv["sales_invoice"], save_card=1)
+			cof = client.create_payment_instruction.call_args.kwargs["credential_on_file"]
+			self._approve(client, _payment("REF-L1", amount or inv["outstanding"], token="TOKEN-NEW",
+				reference=cof["merchantReference"]))
+			api.poll_sales_invoice_charge(inv["sales_invoice"], "PI-L1")
+		return inv["sales_invoice"], frappe.db.get_value(saved_cards.SAVED_CARD, {"merchant_reference": cof["merchantReference"]})
+
+	def test_a_new_card_saved_with_a_late_payment_takes_over_the_renewals(self, cc):
+		client = cc.from_settings.return_value
+		self._decline_all(client)
+		m, declined = self._member(plan=self.grace_plan)         # a plan with no term
+		with _on("2026-12-15"):
+			ms.renew_memberships()
+		_si, new = self._pay_on_the_reader(client, m, "2026-12-15")
+		doc = self._doc(m)
+		self.assertTrue(new and new != declined)
+		self.assertEqual((doc.status, doc.saved_card), (ms.ACTIVE, new))
+
+	def test_a_card_picked_after_that_stays(self, cc):
+		"""The new card was good for a part only: another is picked, and pays the rest."""
+		client = cc.from_settings.return_value
+		self._decline_all(client)
+		m, _old = self._member(plan=self.grace_plan)
+		with _on("2026-12-15"):
+			ms.renew_memberships()
+		_si, new = self._pay_on_the_reader(client, m, "2026-12-15", amount=10)
+		self.assertEqual(self._doc(m).saved_card, new)
+		picked = self._card(self._doc(m).customer, token="TOKEN-3")
+		ms.change_card(m, picked)
+		self._approve_all(client)
+		with _on("2026-12-16"):
+			self.assertEqual(ms.retry_renewal(m)["outcome"], ms.RENEWED)
+		self.assertEqual((self._doc(m).status, self._doc(m).saved_card), (ms.ACTIVE, picked))
+
+	def test_a_member_with_no_card_left_is_offered_to_save_one(self, cc):
+		m, card = self._member()
+		frappe.db.set_value(saved_cards.SAVED_CARD, card, "status", saved_cards.REMOVED)
+		row = next(r for r in ms.get_memberships(self._doc(m).customer)["memberships"] if r["name"] == m)
+		self.assertTrue(row["needs_card"])
+		with _on("2026-12-15"):
+			self.assertEqual((ms.invoice_renewal(m)["can_save_card"], ms.invoice_renewal(m)["auto_renew"]), (1, 0))
+			ms.set_auto_renew(m, 0)
+			self.assertEqual(ms.invoice_renewal(m)["can_save_card"], 0)
+
 	# ---------------------------------------------------------------- unknown outcome
 
 	def test_unknown_outcome_is_never_charged_again_and_needs_attention(self, cc):
@@ -522,6 +573,22 @@ class MembershipRenewal(_CardOnFileBase):
 			_pay(si)
 		doc = self._doc(m)
 		self.assertEqual((doc.status, doc.auto_renew, doc.saved_card), (ms.ACTIVE, 1, card))
+
+	def test_a_declined_retry_keeps_the_invoice_of_a_renewal_that_was_served(self, cc):
+		client = cc.from_settings.return_value
+		m, _card = self._member(plan=self.grace_plan)
+		with _on("2026-12-15"):
+			si = ms.invoice_renewal(m)["sales_invoice"]
+		_pay(si)
+		with _on("2026-12-16"):                          # the check bounces inside the grace days
+			frappe.get_last_doc("Payment Entry", {"docstatus": 1, "party": self._doc(m).customer}).cancel()
+		self._decline_all(client)
+		for day in ("2026-12-16", "2026-12-17"):
+			with _on(day):
+				self.assertEqual(ms.renew_memberships().get(ms.DECLINED), 1)
+			(row,) = self._renewals(m)
+			self.assertEqual((row.sales_invoice, row.status, row.credit_note), (si, ms.UNPAID, None))
+			self.assertEqual(frappe.db.get_value("Sales Invoice", si, "docstatus"), 1)
 
 	# ---------------------------------------------------------------- a cancelled payment of a charge that stands
 

@@ -254,7 +254,7 @@ class TestShippedUndisposedAlert(FrappeTestCase):
 
 
 # ---------------------------------------------------------------------------
-# DISP-2026-02000 — the PER-SERIAL half of the same registry
+# DISP-2026-90002 — the PER-SERIAL half of the same registry
 # ---------------------------------------------------------------------------
 
 class TestSerialPayloadHonoursCounterHolds(FrappeTestCase):

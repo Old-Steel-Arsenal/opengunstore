@@ -912,7 +912,7 @@ class RetryDispositionPush(FrappeTestCase):
     """`push_disposition_to_fastbound` was a @frappe.task and nothing else: a
     failed push had no way back but the daily `reconcile_failed_pushes`, i.e. up
     to 24 h with a firearm out of the building and no bound-book entry. That is
-    where DISP-2026-02000 sat after its obstacle had already been cleared.
+    where DISP-2026-90002 sat after its obstacle had already been cleared.
     """
 
     ROW = {"docstatus": 1, "fastbound_id": "", "disposition_type": "FFL Transfer"}
@@ -1034,7 +1034,7 @@ class RetryDispositionPush(FrappeTestCase):
 
 class NotInBoundBook(FrappeTestCase):
     """mark_not_in_bound_book: a record a person has checked off the bound book (an antique
-    booked by mistake, DISP-2026-02131) leaves the retry, the stuck digest and the Dashboard."""
+    booked by mistake, DISP-2026-90003) leaves the retry, the stuck digest and the Dashboard."""
 
     def _disposition(self, name, **fields):
         from ffl_integrations.fastbound.client import TRANSFER_DISPOSITION_TYPES

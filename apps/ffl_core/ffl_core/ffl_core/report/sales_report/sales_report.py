@@ -231,7 +231,7 @@ def _columns():
 
 # po_no is ERPNext's standard "Customer's Purchase Order"; ffl_woo_sync stamps it
 # with the Woo storefront order number (revenue.py: si.po_no = order.woo_order_id),
-# e.g. "2134". is_ffl_transfer is a POS-Invoice-ONLY custom marker (a counter 4473
+# e.g. "9134". is_ffl_transfer is a POS-Invoice-ONLY custom marker (a counter 4473
 # transfer of a customer's own gun — no merchandise sold). Both are fetched per
 # doctype ONLY when the field actually exists there, so a field present on one
 # document type but not the other (is_ffl_transfer isn't on Sales Invoice) is a
@@ -1538,7 +1538,7 @@ def _order_facts(h, lines, item_meta) -> dict:
 	pick-up invoice releases it (−100 → the work's full amount). deposit_net comes out
 	of the net, the same way a trade-in allowance does.
 
-	order_ref: Woo storefront order # ("2134"), "" for a POS/counter sale; falls
+	order_ref: Woo storefront order # ("9134"), "" for a POS/counter sale; falls
 	back to the WOO-ORD doc name, then the GunBroker order, when po_no is blank.
 	"""
 	groups = sorted({
@@ -1653,8 +1653,8 @@ def _build_rows(headers, lines_by_invoice, item_meta, serial_cost, product_type,
 			# C: disambiguation / redesign data for the Order view's new
 			# columns (final presentation is the FE's call; BE only
 			# guarantees the data is on the row).
-			#   order_ref  Woo storefront order # ("2134"), "" for a POS/counter sale
-			#              (FE renders "#2134" / "—"); falls back to the WOO-ORD doc
+			#   order_ref  Woo storefront order # ("9134"), "" for a POS/counter sale
+			#              (FE renders "#9134" / "—"); falls back to the WOO-ORD doc
 			#              name when po_no is blank.
 			#   serials    the invoice's serials aggregated across its lines, "; "-joined.
 			#   category_detail  sorted item groups ", "-joined — the Mixed tooltip

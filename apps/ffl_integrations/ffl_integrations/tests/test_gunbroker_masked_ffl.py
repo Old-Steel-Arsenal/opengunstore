@@ -16,8 +16,8 @@ from ffl_integrations.atf.ez_check import EZCheckResult, EZCheckUnavailable
 from ffl_integrations.gunbroker import orders
 from ffl_integrations.tests import gunbroker_fixtures as fx
 
-MASKED = "1-54-XXX-XX-XX-27865"
-FULL = "1-54-820-01-8G-27865"
+MASKED = "1-54-XXX-XX-XX-99865"
+FULL = "1-54-999-01-8G-99865"
 SEARCH = "ffl_integrations.atf.data_service_provider.search_remote"
 
 
@@ -32,17 +32,17 @@ class TestUnmask(FrappeTestCase):
 		self.assertFalse(orders.is_masked_licence(""))
 
 	def test_the_one_licence_that_fits_near_the_ship_to_zip_is_taken(self):
-		rows = [_row("1-54-820-01-8G-11111"), _row(FULL), _row("2-54-820-01-8G-27865")]
+		rows = [_row("1-54-999-01-8G-11111"), _row(FULL), _row("2-54-999-01-8G-99865")]
 		with patch(SEARCH, return_value=rows) as search:
 			self.assertEqual(orders.unmask_licence(MASKED, "22980-5718"), FULL)
 		self.assertEqual(search.call_args.kwargs["zip_code"], "22980-5718")
 
 	def test_two_fits_leave_it_masked(self):
-		with patch(SEARCH, return_value=[_row(FULL), _row("1-54-111-07-9A-27865")]):
+		with patch(SEARCH, return_value=[_row(FULL), _row("1-54-111-07-9A-99865")]):
 			self.assertEqual(orders.unmask_licence(MASKED, "22980"), MASKED)
 
 	def test_no_fit_leaves_it_masked(self):
-		with patch(SEARCH, return_value=[_row("1-54-820-01-8G-11111")]):
+		with patch(SEARCH, return_value=[_row("1-54-999-01-8G-11111")]):
 			self.assertEqual(orders.unmask_licence(MASKED, "22980"), MASKED)
 
 	def test_the_service_down_leaves_it_masked(self):

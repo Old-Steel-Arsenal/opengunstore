@@ -984,6 +984,7 @@ app: `ffl_core` · module: FFL Core · child table
 | `period_start` | Date | Period Start |  |  |
 | `period_end` | Date | Period End |  |  |
 | `status` | Select | Status |  | Unpaid, Paid, Cancelled |
+| `served_until` | Date | Served Until |  |  |
 | `credit_note` | Link | Credit Note |  | Sales Invoice |
 
 ## Membership Member

@@ -335,7 +335,7 @@ class RequireDispositionCoverageSplitsMultiSerial(FrappeTestCase):
 	"""_require_disposition_coverage must treat a newline-joined serial_no as
 	MULTIPLE serials (a past incident): build `needed` per split
 	serial so each gun's own per-serial disposition satisfies the gate. Reading
-	the whole "J4940\\n7805C" string as one serial made the gate query for a
+	the whole "J9940\\n9805C" string as one serial made the gate query for a
 	serial that never exists — it would block a fully-covered two-gun sale."""
 
 	@classmethod
@@ -357,32 +357,32 @@ class RequireDispositionCoverageSplitsMultiSerial(FrappeTestCase):
 
 	def test_coverage_queried_with_split_serials(self):
 		from ffl_core.compliance import firearm as compliance
-		doc = self._pos_doc("J4940\n7805C")
+		doc = self._pos_doc("J9940\n9805C")
 		with patch.object(compliance, "covered_serials_for_invoice",
-				return_value={"J4940", "7805C"}) as cov:
+				return_value={"J9940", "9805C"}) as cov:
 			compliance._require_disposition_coverage(doc)  # both covered → must not raise
 		# The gate must ask about BOTH split serials, never the raw joined string.
 		called = cov.call_args.args[1]
-		self.assertEqual(set(called), {"J4940", "7805C"})
+		self.assertEqual(set(called), {"J9940", "9805C"})
 
 	def test_missing_one_split_serial_blocks_and_names_it(self):
 		from ffl_core.compliance import firearm as compliance
-		doc = self._pos_doc("J4940\n7805C")
-		# Only J4940 covered → 7805C uncovered → must raise, naming the real serial.
+		doc = self._pos_doc("J9940\n9805C")
+		# Only J9940 covered → 9805C uncovered → must raise, naming the real serial.
 		with patch.object(compliance, "covered_serials_for_invoice",
-				return_value={"J4940"}):
+				return_value={"J9940"}):
 			with self.assertRaises(frappe.ValidationError) as ctx:
 				compliance._require_disposition_coverage(doc)
 		msg = str(ctx.exception)
-		self.assertIn("7805C", msg)
-		self.assertNotIn("J4940\n7805C", msg)  # the raw joined string is never a "serial"
+		self.assertIn("9805C", msg)
+		self.assertNotIn("J9940\n9805C", msg)  # the raw joined string is never a "serial"
 
 
 class OneFirearmPerLine(FrappeTestCase):
 	"""Safeguard: a regulated-firearm POS line ringing >1 gun (qty>1 OR multiple
 	newline-joined serials) is rejected at validate, so the 4473 pipeline's
 	one-gun-per-line invariant holds at the source (a past incident:
-	2× CZ 75 on one line, serial_no "J4940\\n7805C")."""
+	2× CZ 75 on one line, serial_no "J9940\\n9805C")."""
 
 	@classmethod
 	def setUpClass(cls):
@@ -413,16 +413,16 @@ class OneFirearmPerLine(FrappeTestCase):
 	def test_blocks_two_serials_on_one_line(self):
 		from ffl_core.compliance.firearm import require_one_firearm_per_line
 		with self.assertRaises(frappe.ValidationError):
-			require_one_firearm_per_line(self._doc(("FFL-TEST-GUN", "J4940\n7805C", 1)))
+			require_one_firearm_per_line(self._doc(("FFL-TEST-GUN", "J9940\n9805C", 1)))
 
 	def test_allows_single_firearm_per_line(self):
 		from ffl_core.compliance.firearm import require_one_firearm_per_line
-		require_one_firearm_per_line(self._doc(("FFL-TEST-GUN", "J4940", 1)))  # must not raise
+		require_one_firearm_per_line(self._doc(("FFL-TEST-GUN", "J9940", 1)))  # must not raise
 
 	def test_allows_two_single_qty_firearm_lines(self):
 		from ffl_core.compliance.firearm import require_one_firearm_per_line
 		require_one_firearm_per_line(
-			self._doc(("FFL-TEST-GUN", "J4940", 1), ("FFL-TEST-GUN", "7805C", 1)))  # must not raise
+			self._doc(("FFL-TEST-GUN", "J9940", 1), ("FFL-TEST-GUN", "9805C", 1)))  # must not raise
 
 	def test_allows_qty_two_non_firearm_line(self):
 		from ffl_core.compliance.firearm import require_one_firearm_per_line
