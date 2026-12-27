@@ -563,7 +563,7 @@ def _find_draft_invoices_for_serials(serials: list[str]) -> dict[str, list[str]]
 
 	Case contract: matching is CASE-INSENSITIVE (both sides ``.casefold()``),
 	restoring the historical ``serial_no IN (...)`` behavior — the column's
-	``*_ci`` collation folded case, so ``j4940`` (FastBound) matched a stored
+	``*_ci`` collation folded case, so ``j9940`` (FastBound) matched a stored
 	``J9940``. Our serials round-trip through FastBound from the same source, so
 	a case-only difference is not a real distinct gun; treating it as a miss
 	would strand the exact sale this fix exists to unstick (lead-ratified, M1).

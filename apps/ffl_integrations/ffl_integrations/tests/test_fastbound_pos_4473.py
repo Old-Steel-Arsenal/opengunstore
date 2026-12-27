@@ -1437,7 +1437,7 @@ class FBMultiGunCoverage(SettingsSandbox, FrappeTestCase):
 
 	def test_find_matches_serial_case_insensitively(self):
 		"""Restore the historical case-insensitive collation match. FastBound
-		may return a serial in a different case than we store (j4940 vs J9940);
+		may return a serial in a different case than we store (j9940 vs J9940);
 		the matcher must still find the line and return OUR stored serial."""
 		ser = "MgCiCASE7"
 		_stock_serial(ser, MULTIGUN_ITEM, self.company, self.warehouse)
