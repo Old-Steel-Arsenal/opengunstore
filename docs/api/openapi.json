@@ -23441,7 +23441,7 @@
           "ffl_core"
         ],
         "summary": "Add a person to a family or group membership: they get its benefits (member prices, uses,",
-        "description": "the member badge) from now on, on their own customer record. The holder is still the one\ninvoiced and charged.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:1021`",
+        "description": "the member badge) from now on, on their own customer record. The holder is still the one\ninvoiced and charged.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:1031`",
         "operationId": "ffl_core.membership.add_member",
         "responses": {
           "200": {
@@ -23501,7 +23501,7 @@
           "ffl_core"
         ],
         "summary": "Cancel a membership. By default it runs to the end of what it is paid for and is not renewed;",
-        "description": "a membership committed to a term (a year billed monthly) runs, and keeps being charged, to its\nterm end. Ending it sooner is the manager's choice: ``when`` = period_end stops charging after\nthe period already paid, now ends it today: the current invoice's deferred lines get today as\ntheir service stop date, so what is still deferred becomes income today. The invoice itself is\nnever cancelled. Ending today needs the refund decided at the same time (cpa): ``refund_amount``\n(0 = nothing given back, the reason says why) makes a credit note dated today, before any\nmonth-end books what is left; it stands on the customer's account until it is paid out.\nNothing is charged for ending a term early.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:1204`",
+        "description": "a membership committed to a term (a year billed monthly) runs, and keeps being charged, to its\nterm end. Ending it sooner is the manager's choice: ``when`` = period_end stops charging after\nthe period already paid, now ends it today: the current invoice's deferred lines get today as\ntheir service stop date, so what is still deferred becomes income today. The invoice itself is\nnever cancelled. Ending today needs the refund decided at the same time (cpa): ``refund_amount``\n(0 = nothing given back, the reason says why) makes a credit note dated today, before any\nmonth-end books what is left; it stands on the customer's account until it is paid out.\nNothing is charged for ending a term early.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:1214`",
         "operationId": "ffl_core.membership.cancel_membership",
         "responses": {
           "200": {
@@ -23568,7 +23568,7 @@
           "ffl_core"
         ],
         "summary": "Charge a membership's renewals to another of the customer's cards saved for recurring",
-        "description": "charges.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:1178`",
+        "description": "charges.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:1188`",
         "operationId": "ffl_core.membership.change_card",
         "responses": {
           "200": {
@@ -23621,7 +23621,7 @@
           "ffl_core"
         ],
         "summary": "Drop a Pending membership the customer did not pay for. Its unpaid invoice is cancelled —",
-        "description": "refused once any payment or card charge touched it.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:1360`",
+        "description": "refused once any payment or card charge touched it.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:1370`",
         "operationId": "ffl_core.membership.discard_membership",
         "responses": {
           "200": {
@@ -23674,7 +23674,7 @@
           "ffl_core"
         ],
         "summary": "A customer's memberships and the plans on sale, for the Customer form's Memberships panel.",
-        "description": "A membership whose invoice has since been paid another way is settled here.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager / Accounts User / Accounts Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:845`",
+        "description": "A membership whose invoice has since been paid another way is settled here.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager / Accounts User / Accounts Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:855`",
         "operationId": "ffl_core.membership.get_memberships",
         "responses": {
           "200": {
@@ -23770,11 +23770,11 @@
           "ffl_core"
         ],
         "summary": "The overdue renewal's invoice (the open one, else a new one for the next period from the",
-        "description": "original due date), for the counter to take payment by any tender. Paid: Active again.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:1938`",
+        "description": "original due date), for the counter to take payment by any tender. Paid: Active again.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:1948`",
         "operationId": "ffl_core.membership.invoice_renewal",
         "responses": {
           "200": {
-            "description": "{sales_invoice, outstanding, customer, auto_renew: 1 only for a commitment with no card to charge (the counter then charges the terminal and saves the card), else 0}.",
+            "description": "{sales_invoice, outstanding, customer, auto_renew: 1 only for a commitment with no card to charge (the counter then charges the terminal and saves the card), else 0; can_save_card: 1 when it renews by card, so a card paying now can take over the renewals}.",
             "content": {
               "application/json": {
                 "schema": {
@@ -23818,7 +23818,7 @@
           "ffl_core"
         ],
         "summary": "Memberships a manager should look at: Past Due, Suspended, a renewal charge the gateway never",
-        "description": "confirmed, a renewal the job could not charge, sign-ups still unpaid after a few days, and\nrenewals coming up whose verification runs out before them.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:1998`",
+        "description": "confirmed, a renewal the job could not charge, sign-ups still unpaid after a few days, and\nrenewals coming up whose verification runs out before them.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:2010`",
         "operationId": "ffl_core.membership.needs_attention",
         "responses": {
           "200": {
@@ -23848,7 +23848,7 @@
           "ffl_core"
         ],
         "summary": "One page of the Memberships page's member list, by customer name.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager / Accounts User / Accounts Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:2266`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager / Accounts User / Accounts Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:2278`",
         "operationId": "ffl_core.membership.page_members",
         "responses": {
           "200": {
@@ -23915,7 +23915,7 @@
           "ffl_core"
         ],
         "summary": "Everything the Memberships page shows above the member list, in one round trip.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager / Accounts User / Accounts Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:2216`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager / Accounts User / Accounts Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:2228`",
         "operationId": "ffl_core.membership.page_overview",
         "responses": {
           "200": {
@@ -23945,7 +23945,7 @@
           "ffl_core"
         ],
         "summary": "Take a person off a family or group membership. Their benefits end at once; their place is",
-        "description": "free for someone else. A sale already priced for them is refused at completion and priced again.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:1078`",
+        "description": "free for someone else. A sale already priced for them is refused at completion and priced again.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:1088`",
         "operationId": "ffl_core.membership.remove_member",
         "responses": {
           "200": {
@@ -23998,7 +23998,7 @@
           "ffl_core"
         ],
         "summary": "Charge a membership's saved card now for its overdue renewal (Past Due, Suspended, or Active",
-        "description": "past its period end). Paid: Active again, the new period starting at the original due date. A\ncard charge still waiting for the gateway's answer is looked up, never sent again.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:1909`",
+        "description": "past its period end). Paid: Active again, the new period starting at the original due date. A\ncard charge still waiting for the gateway's answer is looked up, never sent again.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:1919`",
         "operationId": "ffl_core.membership.retry_renewal",
         "responses": {
           "200": {
@@ -24046,7 +24046,7 @@
           "ffl_core"
         ],
         "summary": "Turn a membership's auto-renew on or off. On needs a card saved for recurring charges",
-        "description": "(the membership's own, else the customer's default one); a membership ending at period end\nis a manager's cancellation and stays off.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:1123`",
+        "description": "(the membership's own, else the customer's default one); a membership ending at period end\nis a manager's cancellation and stays off.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:1133`",
         "operationId": "ffl_core.membership.set_auto_renew",
         "responses": {
           "200": {
@@ -32036,7 +32036,7 @@
           "ffl_integrations"
         ],
         "summary": "Charge a customer's saved card against a submitted Sales Invoice (merchant-initiated).",
-        "description": "Refused before the gateway when the card was removed or is another customer's, the invoice\nis not submitted or owes nothing, or the amount exceeds the balance. The approval books a\nPayment Entry exactly like a terminal payment; a decline books nothing. An answer that never\ncame back locks the invoice against another saved-card charge until a later call looks the\ncharge up at the gateway and records it.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_integrations/ffl_integrations/payments/saved_cards.py:519`",
+        "description": "Refused before the gateway when the card was removed or is another customer's, the invoice\nis not submitted or owes nothing, or the amount exceeds the balance. The approval books a\nPayment Entry exactly like a terminal payment; a decline books nothing. An answer that never\ncame back locks the invoice against another saved-card charge until a later call looks the\ncharge up at the gateway and records it.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_integrations/ffl_integrations/payments/saved_cards.py:522`",
         "operationId": "ffl_integrations.payments.saved_cards.charge_saved_card",
         "responses": {
           "200": {
@@ -32092,7 +32092,7 @@
           "ffl_integrations"
         ],
         "summary": "A customer's active saved cards — summary, expiry, default — for the Customer form and the",
-        "description": "Charge saved card picker. Never the token.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Accounts Manager / System Manager\n\nSource: `apps/ffl_integrations/ffl_integrations/payments/saved_cards.py:287`",
+        "description": "Charge saved card picker. Never the token.\n\n**Auth (derived from code):** Roles: Sales User / Sales Manager / Accounts Manager / System Manager\n\nSource: `apps/ffl_integrations/ffl_integrations/payments/saved_cards.py:290`",
         "operationId": "ffl_integrations.payments.saved_cards.list_saved_cards",
         "responses": {
           "200": {
@@ -32140,7 +32140,7 @@
           "ffl_integrations"
         ],
         "summary": "Close an unconfirmed saved-card charge as not charged, after a manager checked the",
-        "description": "processor's portal. Looks it up once more first and records it if the gateway now has it;\nrefused while the charge is younger than the lookup grace period.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_integrations/ffl_integrations/payments/saved_cards.py:470`",
+        "description": "processor's portal. Looks it up once more first and records it if the gateway now has it;\nrefused while the charge is younger than the lookup grace period.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_integrations/ffl_integrations/payments/saved_cards.py:473`",
         "operationId": "ffl_integrations.payments.saved_cards.release_saved_card_charge",
         "responses": {
           "200": {
@@ -32193,7 +32193,7 @@
           "ffl_integrations"
         ],
         "summary": "Remove a saved card: the card processor forgets it, then the record turns Removed.",
-        "description": "A gateway failure leaves the card Active and says so. A Removed card can never be charged.\nWhen the default card goes, the newest remaining card becomes the default.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_integrations/ffl_integrations/payments/saved_cards.py:546`",
+        "description": "A gateway failure leaves the card Active and says so. A Removed card can never be charged.\nWhen the default card goes, the newest remaining card becomes the default.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_integrations/ffl_integrations/payments/saved_cards.py:549`",
         "operationId": "ffl_integrations.payments.saved_cards.remove_saved_card",
         "responses": {
           "200": {

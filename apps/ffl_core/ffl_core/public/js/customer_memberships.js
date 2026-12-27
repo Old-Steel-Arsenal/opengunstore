@@ -341,11 +341,14 @@
 		const owed = flt(inv.outstanding);
 		if (owed <= 0.005) return ctx.refresh();
 		if (inv.auto_renew) return chargeAndSave(ctx, m, si, owed);
-		return tender(ctx, si, owed);
+		return tender(ctx, si, owed, inv.can_save_card);
 	}
 
-	function tender(ctx, si, owed) {
+	// canSave: the membership renews by card, so a card charged here can be kept for the renewals.
+	async function tender(ctx, si, owed, canSave) {
 		const tr = window.ffl && window.ffl.tenderReference;
+		const cof = window.ffl && window.ffl.cardOnFile;
+		const offer = canSave && terminalLive() && cof ? await cof.offer(ctx.customer) : null;
 		const d = new frappe.ui.Dialog({
 			title: __('Membership payment {0}', [si]),
 			fields: [
@@ -353,6 +356,8 @@
 				{ fieldtype: 'Select', fieldname: 'mode', label: __('Payment Method'), reqd: 1,
 					options: ['Cash', cardMop(), 'Zelle', 'ACH', 'Check/Money Order'].join('\n'), default: terminalLive() ? cardMop() : 'Cash' },
 				...(tr && tr.fields ? tr.fields({ terminal: true }) : []),
+				...(offer ? [{ ...cof.field(), label: __('Save this card for renewals'), default: 1,
+					depends_on: `eval:doc.mode==${JSON.stringify(cardMop())} && !doc.charged_outside` }] : []),
 			],
 			primary_action_label: __('Take payment'),
 			primary_action: async (v) => {
@@ -361,7 +366,9 @@
 					// Card on the live terminal: the server books the Payment Entry on approval. Anything
 					// else (cash, Zelle, a card already taken elsewhere) is the counter's Record Payment.
 					if (v.mode === cardMop() && terminalLive() && !v.charged_outside) {
-						await window.ffl.chargeSalesInvoice(si, owed);
+						const save = offer && v.save_card;
+						if (save && !(await cof.ensureSigned(ctx.customer, offer, ctx.customer_name))) return ctx.refresh();
+						await window.ffl.chargeSalesInvoice(si, owed, save ? { saveCard: 1 } : undefined);
 					} else {
 						await frappe.call({ method: 'ffl_core.api.manual_order.record_payment', freeze: true,
 							args: { sales_invoice: si, mode_of_payment: v.mode, amount: owed, transaction_number: v.transaction_number || '' } });
