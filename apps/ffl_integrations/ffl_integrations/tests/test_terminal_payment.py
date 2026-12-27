@@ -364,8 +364,10 @@ class TerminalPaymentTest(BuildOrderMixin, FrappeTestCase):
 
 	def test_another_payment_with_the_same_approval_code_is_not_taken_for_the_charge(self, cc, _p, _r):
 		"""Approval codes are short and repeat: another order's, another card charge's or a check's is not it."""
+		from ffl_integrations.tests.test_gunbroker_record_payment import _ensure_mode_account
 		client = cc.from_settings.return_value
 		si, outstanding, ref = self._unbooked_charge(client, amount=40)
+		_ensure_mode_account(manual_order.CHECK_MONEY_ORDER, frappe.db.get_value("Sales Invoice", si, "company"))
 		self._start(client, si, amount=None)          # books the charge
 		first = self._records(si)[0].payment_entry
 		self.assertEqual(frappe.db.get_value("Payment Entry", first, "reference_no"), ref)

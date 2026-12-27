@@ -87,6 +87,8 @@ class ALostRowGoesBackToTheEvent(FrappeTestCase):
 		from ffl_integrations.fastbound.client import FastBoundClient, FastBoundConfigError
 		from ffl_integrations.tests.site_fixtures import another_session, ensure_ffl_supplier
 
+		with another_session():
+			frappe.new_doc("Stock Entry").set_new_name()   # the series exists: a new site has none to lock
 		token = frappe.generate_hash(length=8)
 		item, serial, fb_id = f"_T-LOST-{token}", f"LOST{token}", f"FB-{token}"
 		frappe.get_doc({"doctype": "Item", "item_code": item, "item_name": item, "item_group": "All Item Groups",

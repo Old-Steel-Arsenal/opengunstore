@@ -14,7 +14,9 @@ from unittest.mock import patch
 from urllib.parse import parse_qsl, unquote, urlsplit
 
 import frappe
+from frappe.utils.password import get_decrypted_password, remove_encrypted_password, set_encrypted_password
 
+SETTINGS = "FastBound Settings"
 ACCOUNT = "STUB"
 
 # What PUT /Items/{id} does not touch; every other field it omits becomes null.
@@ -70,6 +72,8 @@ class FastBoundStub:
 		self._before = frappe.db.get_singles_dict("FastBound Settings")
 		self._settings({"enabled": 1, "account_num": ACCOUNT, "request_timeout_seconds": 5,
 			"base_url": f"http://127.0.0.1:{self.server.server_port}"})
+		self._key = get_decrypted_password(SETTINGS, SETTINGS, "api_key", raise_exception=False)
+		set_encrypted_password(SETTINGS, SETTINGS, "stub-key", "api_key")
 		# The client's and the adapter's back-off, without the waiting.
 		self._sleep = patch("time.sleep")
 		self._sleep.start()
@@ -79,6 +83,10 @@ class FastBoundStub:
 		self._sleep.stop()
 		self._settings({k: self._before.get(k) for k in
 			("enabled", "account_num", "request_timeout_seconds", "base_url")})
+		if self._key:
+			set_encrypted_password(SETTINGS, SETTINGS, self._key, "api_key")
+		else:
+			remove_encrypted_password(SETTINGS, SETTINGS, "api_key")
 		self.stop()
 
 	def stop(self) -> None:
