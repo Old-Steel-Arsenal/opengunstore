@@ -354,6 +354,14 @@ class TestQueueCancelPayload(CancelOrderFixtures):
 		self.assertEqual(row["last_payment_mode"], "Cash")
 		self.assertEqual(row["sales_orders"], [])
 
+	def test_a_tender_on_the_invoice_itself_is_the_refund_default(self):
+		"""Paid in full when it was created: the tender is a payment row, with no Payment Entry."""
+		si = self._ship(self._stocked_serial("CO-Q2"), update_stock=0)
+		for mode, amount in (("Cash", 20), ("Zelle", 80)):
+			frappe.get_doc({"doctype": "Sales Invoice Payment", "parent": si.name, "parenttype": "Sales Invoice",
+				"parentfield": "payments", "mode_of_payment": mode, "amount": amount}).db_insert()
+		self.assertEqual(manual_order._last_payment_mode(si.name), "Zelle")
+
 
 if __name__ == "__main__":
 	unittest.main()

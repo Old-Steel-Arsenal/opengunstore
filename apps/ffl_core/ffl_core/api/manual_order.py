@@ -2969,8 +2969,8 @@ def get_order_for_edit(sales_invoice: str) -> dict:
 
 
 def _last_payment_mode(si_name: str) -> str | None:
-	"""Mode of the most recent submitted Receive Payment Entry referencing this
-	invoice — the Cancel dialog's refund-mode default."""
+	"""How the customer last paid this invoice — the refund-mode default: its most
+	recent submitted Receive Payment Entry, else the largest tender on the invoice itself."""
 	rows = frappe.get_all(
 		"Payment Entry",
 		filters=[
@@ -2980,7 +2980,10 @@ def _last_payment_mode(si_name: str) -> str | None:
 		],
 		fields=["mode_of_payment"],
 		order_by="posting_date desc, creation desc",
-		limit=1)
+		limit=1) or frappe.get_all(
+		"Sales Invoice Payment",
+		filters={"parent": si_name, "parenttype": "Sales Invoice", "amount": (">", 0)},
+		fields=["mode_of_payment"], order_by="amount desc", limit=1)
 	return rows[0].mode_of_payment if rows else None
 
 
