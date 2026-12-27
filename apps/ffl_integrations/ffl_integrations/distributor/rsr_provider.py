@@ -271,11 +271,9 @@ class RSRProvider(RemoteCatalogMixin, DistributorProvider):
 		also proves its FTPS feed login."""
 		import frappe
 
-		from ffl_integrations.catalog_local import is_local
+		from ffl_integrations.distributor import local_catalog
 
-		checks = [self.catalog_health_check()]
-		if is_local():
-			checks.append(self.feed_login_check())
+		checks = [self.catalog_health_check(), *local_catalog.feed_checks("rsr")]
 
 		s = frappe.get_cached_doc("RSR Settings")
 		if not s.api_enabled:
@@ -318,24 +316,6 @@ class RSRProvider(RemoteCatalogMixin, DistributorProvider):
 			except Exception as exc:
 				checks.append({"label": label, "ok": False, "detail": str(exc)})
 		return {"checks": checks}
-
-	@staticmethod
-	def feed_login_check() -> dict:
-		"""The local catalog's FTPS feed: log in and list the feed directory,
-		download nothing. The detail never carries a credential."""
-		from ffl_integrations.catalog_local.drivers import rsr as feed
-
-		label = "Catalog feed (FTPS)"
-		try:
-			creds = feed.credentials()
-			if creds is None:
-				return {"label": label, "ok": False, "detail": "The catalog is Local, but RSR "
-					"Settings › Catalog feed has no FTP username and password."}
-			info = feed.FtpsTransport(creds).probe()
-		except Exception as exc:  # noqa: BLE001 — one leg reports, the others still run
-			return {"label": label, "ok": False, "detail": str(exc)}
-		return {"label": label, "ok": True,
-			"detail": f"Logged in; {info['files']} files in {info['directory']}/."}
 
 	# ---------------------------------------------------------- plumbing
 

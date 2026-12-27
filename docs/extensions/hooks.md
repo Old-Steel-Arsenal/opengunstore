@@ -265,6 +265,7 @@ Declarable only by an extension whose manifest has `first_party` (lint). They de
 | `map_mode_for_item` | `(item_code, brand) -> str`; the answer `Always show in cart` also rides an Item with no MAP (empty `_osa_map_price`), so the storefront hides its price | `MAP is minimum price`; a failure raises into the push |
 | `distributor_listing_push_failed` | `(item_code, site, error)` | logged |
 | `woo_order_cancelled` | `(woo_online_order_name)` | logged; the order stays cancelled |
+| `gunshop_local_catalog` | `() -> provider \| None`: the catalog of a site set to **Catalog source** = Local. `backend()` answers the reads of `remote_catalog` in the shapes of `tests/catalog_stub.CatalogStub`; `status()`, `lane_health(house)` and `sync_now(house)` serve the Distributors page; `feed_checks(house)` adds Test Connection rows; `credentials_saved(house)` hears a saved login. First non-None wins | the site has no catalog (`catalog` is off) and the Distributors page says what to install; a failure is logged and counts as no provider |
 | `override_whitelisted_methods` | Frappe's hook, `{old path: new path}`: only to keep an endpoint that moved from the core into the extension answering at its old path | — |
 | `auth_hooks` | Frappe's hook: authenticates a request | — |
 

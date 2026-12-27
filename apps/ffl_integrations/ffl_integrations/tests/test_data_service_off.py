@@ -24,14 +24,11 @@ from frappe.tests.utils import FrappeTestCase
 
 from ffl_integrations import catalog_master as cm
 from ffl_integrations import data_service as ds
-from ffl_integrations.catalog_local import store
 from ffl_integrations.data_service import client
 from ffl_integrations.distributor import api, catalog, hub, remote_catalog
-from ffl_integrations.tests import catalog_stub, catalog_testhouse
+from ffl_integrations.tests import catalog_stub, local_catalog_stub
 from ffl_integrations.tests.catalog_stub import data_service_configured
-from ffl_integrations.tests.catalog_testhouse import CODE, make_row
 
-LOCAL = "ffl_integrations.catalog_local.is_local"
 APP = pathlib.Path(__file__).resolve().parents[1]
 # The real readers, before _Case patches them for the rest of each test.
 REAL_SERVICE = ds._service_configured
@@ -94,9 +91,7 @@ class _Case(FrappeTestCase):
 		if catalog_mode == "data_service":
 			catalog_stub.install()   # the stub stands in for a configured service
 		elif catalog_mode == "local":
-			p = mock.patch(LOCAL, return_value=True)
-			p.start()
-			self.addCleanup(p.stop)
+			self.local = local_catalog_stub.use(self)
 		ds.clear_capabilities()
 
 	def error_logs(self) -> int:
@@ -205,8 +200,8 @@ class TestCapabilities(_Case):
 
 	def test_a_local_catalog_has_no_tree(self):
 		self._service_configured.return_value = True
-		with mock.patch(LOCAL, return_value=True):
-			caps = ds.capabilities()
+		local_catalog_stub.use(self)
+		caps = ds.capabilities()
 		self.assertEqual((caps["catalog"], caps["category_tree"], caps["extension_updates"]),
 			("local", "off", "data_service"))
 
@@ -298,9 +293,7 @@ class TestGuard(_Case):
 		# the endpoint guards (quote, ensure_dropship_item, promote) do not refuse either
 		self.assertEqual(ds.require(ds.CATALOG), ds.UNKNOWN)
 		self.mode("local")
-		from ffl_integrations.catalog_local.backend import LocalCatalog
-
-		self.assertIsInstance(remote_catalog._backend(), LocalCatalog)
+		self.assertIs(remote_catalog._backend(), self.local.catalog)
 
 	def test_an_on_capability_returns_its_source(self):
 		self._service_configured.return_value = True
@@ -442,14 +435,12 @@ class TestJobsWithEverythingOff(_Case):
 
 	def _tick(self):
 		from ffl_core.extensions import updates
-		from ffl_integrations.catalog_local import sync
 		from ffl_integrations.distributor import tasks
 
 		cm.scheduled()
 		watch = tasks.check_feed_staleness()
-		local = sync.tick()
 		ext = updates.check()
-		return watch, local, ext
+		return watch, ext
 
 	def test_three_ticks_log_nothing_enqueue_nothing_and_clean_up_once(self):
 		from ffl_integrations.distributor import tasks
@@ -473,9 +464,8 @@ class TestJobsWithEverythingOff(_Case):
 		self.assertEqual(len(writes), 1)   # the cleanup, on the first tick only
 		self.assertEqual(frappe.db.get_single_value(cm.SETTINGS, "category_mirror_issues"), 0)
 		self.assertFalse(frappe.db.get_single_value(cm.SETTINGS, "category_mirror_report"))
-		watch, local, ext = results[-1]
+		watch, ext = results[-1]
 		self.assertTrue(watch["off"])
-		self.assertEqual(local, {"skipped": "not_local"})
 		self.assertEqual(ext, {"checked": False, "offered": {}})
 
 	def test_is_feed_stale_has_nothing_to_judge_without_a_drop_ship_house(self):
@@ -539,126 +529,6 @@ class TestCatalogMasterSplit(_Case):
 		frappe.db.set_single_value(cm.SETTINGS, "category_mirror", cm.MODE_REPORT)
 		self.mode("local")
 		self.assertEqual(self._tick(), (0, 0))
-
-
-class _LocalFollowFixtures(_Case):
-	"""A local test house, its Items and the follower's baseline (no tests here)."""
-
-	def setUp(self):
-		super().setUp()
-		catalog_testhouse.purge()
-		catalog_testhouse.install(CODE)
-		self.addCleanup(catalog_testhouse.uninstall)
-		self.addCleanup(catalog_testhouse.purge)      # commits: runs after the rollback below
-		self.addCleanup(frappe.db.rollback)
-		frappe.cache().delete_value(cm.FeedLegalMarks.KEY)
-		self.addCleanup(frappe.cache().delete_value, cm.FeedLegalMarks.KEY)
-		self.group = "Misc Accessory" if frappe.db.exists("Item Group", "Misc Accessory") else "All Item Groups"
-
-	def _item(self, code, upc):
-		if frappe.db.exists("Item", code):
-			frappe.delete_doc("Item", code, ignore_permissions=True, force=True)
-		frappe.get_doc({"doctype": "Item", "item_code": code, "item_name": code, "upc": upc,
-			"item_group": self.group, "stock_uom": "Nos", "is_stock_item": 1,
-			"has_serial_no": 0, "is_firearm": 0}).insert(ignore_permissions=True)
-
-	def _baseline(self, cursor):
-		"""After the store's last commit: these writes roll back with the test."""
-		frappe.db.delete("Error Log", {"method": ("like", "Catalog category: D1-%")})
-		frappe.db.set_single_value(cm.SETTINGS, {"category_mirror": cm.MODE_APPLY,
-			"category_products_cursor": cursor, "category_products_baselined": 1})
-
-	def _review_log(self, item):
-		rows = frappe.get_all("Error Log", filters={"method": f"Catalog category: {item} needs review"},
-			fields=["error"], order_by="creation desc")
-		self.assertEqual(len(rows), 1, f"one review entry for {item}")
-		return rows[0].error
-
-
-class TestLocalFollowsAnFflFlagChangeLikeTheDataService(_LocalFollowFixtures):
-	"""A feed change of an FFL flag reaches the Item the same way in both
-	modes — the owner is told, nothing about the firearm is changed by itself."""
-
-	def test_both_modes_report_the_same_firearm_difference(self):
-		upc_local = upc("99990000007")
-		# The local catalog: the house unflags, then flags the product (both loads commit,
-		# so they come first; nothing after them commits).
-		store.load_catalog(iter([make_row(7, upc=upc_local, ffl_required=False)]), distributor=CODE)
-		with mock.patch(LOCAL, return_value=True):
-			ds.clear_capabilities()
-			head = cm.feed_head()
-			store.load_catalog(iter([make_row(7, upc=upc_local, ffl_required=True)]), distributor=CODE)
-			self._baseline(head)
-			self._item("D1-LOCAL-FLAG", upc_local)
-			with mock.patch.object(catalog, "houses", return_value=[{"name": "Test House", "provider": CODE}]), \
-					mock.patch.object(client, "_request", side_effect=AssertionError("reached the client")):
-				local = cm.follow_product_changes()
-		local_log = self._review_log("D1-LOCAL-FLAG")
-
-		# The Data Service (stub): the master's legal answer flips the same way.
-		self.mode("data_service")
-		cm.upsert_nodes([{"slug": "accessories-other", "name": "Other Accessories", "level": 1}])  # mirrored
-		upc_ds = upc("70000000091")
-		stub = catalog_stub.seed_catalog([{"rsr_stock_number": "D1-DS-FLAG", "upc": upc_ds,
-			"short_description": "D1 FLAG WIDGET", "ffl_required": 0, "department_number": "13"}])
-		stub.set_master(upc_ds, "accessories-other", is_firearm=False)
-		self._baseline(stub.products_changes("")["cursor"])
-		self._item("D1-DS-FLAG", upc_ds)
-		frappe.db.set_value("Item", "D1-DS-FLAG", "catalog_category", "accessories-other")
-		stub.set_master(upc_ds, "accessories-other", is_firearm=True)
-		service = cm.follow_product_changes()
-		service_log = self._review_log("D1-DS-FLAG")
-
-		self.assertEqual((local["issues"], service["issues"]), (1, 1))
-		self.assertEqual(local_log, service_log)
-		self.assertIn("firearm=True", local_log)
-		for code in ("D1-LOCAL-FLAG", "D1-DS-FLAG"):   # never applied
-			self.assertEqual(frappe.db.get_value("Item", code, ["is_firearm", "item_group"]), (0, self.group))
-
-	def test_a_difference_is_reported_once_per_conclusion(self):
-		"""The local feed names a product again on every price / quantity change: the
-		same difference is not reported again; an agreement resets it."""
-		item = frappe._dict(name="D1-DEDUPE", item_name="D1-DEDUPE", item_group=self.group,
-			catalog_category=None, is_firearm=0, has_serial_no=0)
-
-		def product(ffl, qty=1, cost=10.0):
-			return {"category": None, "legal": None, "offers": [{"house": CODE, "legal": None,
-				"ffl_required": ffl, "product_class": "", "qty": qty, "cost": cost}]}
-
-		def page(prod, row=item):
-			"""One follower page: plan, then the marks recorded after its commit."""
-			marks = cm.FeedLegalMarks()
-			change = cm._feed_legal_change(row, prod, marks)
-			marks.flush()
-			return change
-
-		self.assertTrue(page(product(True)))
-		self.assertIsNone(page(product(True, qty=9, cost=12.5)))   # price / qty
-		self.assertIsNone(page(product(False)))                    # agrees again
-		self.assertTrue(page(product(True)))                       # a new difference
-		self.assertIsNone(page(product(True), frappe._dict(item, has_serial_no=1)))
-		# filed by the master: its answer stands, unless a difference is on record
-		filed = frappe._dict(item, name="D1-FILED", catalog_category="accessories-other")
-		self.assertIsNone(page(product(True), filed))
-		marks = cm.FeedLegalMarks()
-		marks.mark("D1-FILED", "old")
-		marks.flush()
-		self.assertTrue(page(product(True), filed))                # re-checked while on record
-		self.assertIsNone(page(product(False), filed))             # agreement clears it
-		self.assertNotIn("D1-FILED", cm.FeedLegalMarks().stored)
-
-	def test_an_unchanged_flag_reports_nothing(self):
-		code = upc("99990000008")
-		store.load_catalog(iter([make_row(8, upc=code, ffl_required=False)]), distributor=CODE)
-		with mock.patch(LOCAL, return_value=True):
-			ds.clear_capabilities()
-			self._baseline("")
-			before = self.error_logs()
-			self._item("D1-LOCAL-SAME", code)
-			with mock.patch.object(catalog, "houses", return_value=[{"name": "Test House", "provider": CODE}]):
-				out = cm.follow_product_changes()
-		self.assertEqual(out["issues"], 0)
-		self.assertEqual(self.error_logs(), before)
 
 
 # ---------------------------------------------------------------- the grep check
@@ -881,7 +751,7 @@ class TestNothingReachesTheClientUnguarded(FrappeTestCase):
 class TestFollowUpCapabilityEdges(_Case):
 	def test_an_unreadable_catalog_source_is_unknown_never_off(self):
 		"""Item 2: a hiccup reading catalog_source is not a confirmed "not Local"."""
-		from ffl_integrations import catalog_local
+		from ffl_integrations.distributor import local_catalog
 
 		real = frappe.db.get_single_value
 
@@ -891,8 +761,8 @@ class TestFollowUpCapabilityEdges(_Case):
 			return real(doctype, field, *a, **k)
 
 		with mock.patch.object(frappe.db, "get_single_value", side_effect=flaky):
-			self.assertIsNone(catalog_local.is_local(strict=True))
-			self.assertFalse(catalog_local.is_local())          # the other callers' contract
+			self.assertIsNone(local_catalog.is_local(strict=True))
+			self.assertFalse(local_catalog.is_local())          # the other callers' contract
 			for name in (ds.CATALOG, ds.CATEGORY_TREE):
 				ds.clear_capabilities()
 				self.assertEqual(ds.capability(name), ds.UNKNOWN, name)
@@ -1083,80 +953,3 @@ class TestWatchdogOnlyForHousesWithAFeed(_Case):
 			self.assertFalse(tasks.is_feed_stale("RSR"))
 		notify.assert_called_once()
 		self.assertIn("Distributor feed check failed", notify.call_args[0][0])
-
-
-class TestLocalFollowerCostAndDedupe(_LocalFollowFixtures):
-	"""Items 4 and 7: the local follower reads offers in one batch a page for the
-	Items it checks, keeps its digests in one cache value (one read a tick, one write
-	a page, no delete when nothing is stored), and records a report only after its
-	Error Log row and the page commit went through."""
-
-	def _local_page(self, rows, items):
-		"""Load ``rows`` after a baseline and create ``items`` [(code, upc, extra)]."""
-		store.load_catalog(iter([make_row(n, **dict(r, ffl_required=False)) for n, r in rows]),
-			distributor=CODE)
-		head = cm.feed_head()
-		store.load_catalog(iter([make_row(n, **r) for n, r in rows]), distributor=CODE)
-		self._baseline(head)
-		for code, code_upc, extra in items:
-			self._item(code, code_upc)
-			if extra:
-				frappe.db.set_value("Item", code, extra)
-		return head
-
-	def _run(self):
-		with mock.patch.object(catalog, "houses", return_value=[{"name": "Test House", "provider": CODE}]), \
-				mock.patch.object(client, "_request", side_effect=AssertionError("reached the client")):
-			return cm.follow_product_changes()
-
-	def test_one_batch_and_one_cache_value_a_page(self):
-		u = [upc(f"9999000002{i}") for i in range(4)]
-		with mock.patch(LOCAL, return_value=True):
-			ds.clear_capabilities()
-			head = self._local_page([(20 + i, {"upc": u[i], "ffl_required": True}) for i in range(4)], [
-				("D1-COST-A", u[0], None), ("D1-COST-B", u[1], None),
-				("D1-COST-SER", u[2], {"has_serial_no": 1}),
-				("D1-COST-FILED", u[3], None)])
-			frappe.db.sql("UPDATE `tabItem` SET catalog_category='accessories-other' WHERE name='D1-COST-FILED'")
-			cache = frappe.cache()
-			batch = mock.Mock(wraps=catalog.batch)
-			with mock.patch.object(catalog, "batch", batch), \
-					mock.patch.object(cache, "get_value", wraps=cache.get_value) as get, \
-					mock.patch.object(cache, "set_value", wraps=cache.set_value) as put, \
-					mock.patch.object(cache, "delete_value", wraps=cache.delete_value) as delete:
-				out = self._run()
-			self.assertEqual(out["issues"], 2)                          # A and B only
-			self.assertEqual(batch.call_count, 1)                       # one page, one read
-			self.assertEqual(sorted(batch.call_args[0][0]), sorted([u[0], u[1]]))
-			mark_key = cm.FeedLegalMarks.KEY
-			self.assertEqual([c for c in get.call_args_list if c.args[:1] == (mark_key,)], [mock.call(mark_key)])
-			self.assertEqual(len([c for c in put.call_args_list if c.args[:1] == (mark_key,)]), 1)
-			self.assertFalse([c for c in delete.call_args_list if mark_key in str(c)])
-			self.assertEqual(sorted(cm.FeedLegalMarks().stored), ["D1-COST-A", "D1-COST-B"])
-
-			# The same products again (a price change): nothing reported, nothing written.
-			self._baseline(head)
-			with mock.patch.object(cache, "set_value", wraps=cache.set_value) as put, \
-					mock.patch.object(cache, "delete_value", wraps=cache.delete_value) as delete:
-				self.assertEqual(self._run()["issues"], 0)
-			self.assertFalse([c for c in put.call_args_list if c.args[:1] == (mark_key,)])
-			self.assertFalse([c for c in delete.call_args_list if mark_key in str(c)])
-
-	def test_a_report_is_recorded_only_after_it_is_logged_and_committed(self):
-		code_upc = upc("99990000031")
-		with mock.patch(LOCAL, return_value=True):
-			ds.clear_capabilities()
-			head = self._local_page([(31, {"upc": code_upc, "ffl_required": True})],
-				[("D1-ORDER", code_upc, None)])
-			with mock.patch.object(cm.frappe, "log_error", side_effect=RuntimeError("log down")), \
-					self.assertRaises(RuntimeError):
-				self._run()
-			self.assertNotIn("D1-ORDER", cm.FeedLegalMarks().stored)
-			self._baseline(head)
-			with mock.patch.object(cm, "commit", side_effect=RuntimeError("commit failed")), \
-					self.assertRaises(RuntimeError):
-				self._run()
-			self.assertNotIn("D1-ORDER", cm.FeedLegalMarks().stored)
-			self._baseline(head)
-			self.assertEqual(self._run()["issues"], 1)                 # still reported
-			self.assertIn("D1-ORDER", cm.FeedLegalMarks().stored)

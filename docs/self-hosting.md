@@ -209,7 +209,7 @@ Paper mode does not change what the law requires. The paper 4473 must still be c
 
 Enter these in Desk. They live in Settings documents in the database (and travel with its backups); they are never committed:
 1. **FastBound Settings**: Account number, API key, Base URL (`https://cloud.fastbound.com`; it has no default, and FastBound stays off while it is blank), Audit user, Webhook secret. Skip this if you use [paper 4473s](#selling-firearms-fastbound-or-paper-4473).
-2. **Distributor settings** (RSR Settings, Sports South Settings, Lipseys Settings): account credentials and ordering options. The distributor catalog comes from the Data Service or the optional local catalog; see [data-service.md](data-service.md).
+2. **Distributor settings** (RSR Settings, Sports South Settings, Lipseys Settings): account credentials and ordering options. The distributor catalog comes from the Data Service or the optional OSA Local Catalog extension; see [data-service.md](data-service.md).
 3. **WooCommerce Settings**: store URL, consumer key and secret, webhook secret, then **Enable sync** (off by default). A store that collects an excise tax also fills **Excise tax rate IDs**: without it, the invoice of a web order with two or more tax rates stays a draft.
 4. **Data Service Settings** (optional): endpoint, client id and secret, if you use a Data Service; see [data-service.md](data-service.md).
 

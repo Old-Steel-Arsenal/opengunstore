@@ -366,7 +366,7 @@ An optional connection to a hosted catalog service. The POS works without it. Co
 
 | Field | What it is |
 |---|---|
-| **Catalog source** | **Data Service**, or **Local** |
+| **Catalog source** | **Data Service**, or **Local**. Shows only with the OSA Local Catalog extension |
 | **Endpoint** | The service's base address, with no trailing path |
 | **Client ID** | Issued by the service operator; identifies this store |
 | **Secret** | This store's key, stored encrypted |

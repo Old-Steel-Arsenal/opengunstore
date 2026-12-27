@@ -2,7 +2,7 @@
 
 The POS reads products, stock and prices from a **catalog service** over
 HTTPS, and this document is the contract that service must honour. A hosted
-Data Service implements it. The POS's built-in local catalog
+Data Service implements it. The POS's local catalog extension
 (`docs/data-service.md`) downloads the distributors' feeds itself and answers
 the same reads. Anyone can stand up their own service (for a scraper or a CSV,
 for example), and the POS reads it without a code change once it passes the
@@ -111,7 +111,7 @@ shapes, types, scoping, limits, the unknown-SKU/UPC behaviours and the health
 fields. Every check must pass before pointing a store at the service. The same
 runner runs in the POS test suite against the in-memory reference
 (`ffl_integrations/tests/catalog_stub.py`), so the contract and the reference
-cannot drift apart unnoticed. The 1.1 shapes are in openapi.json, and the POS's local catalog is held to the
+cannot drift apart unnoticed. The 1.1 shapes are in openapi.json, and the local catalog extension is held to the
 reference stub's shapes for every method by its own test suite.
 
 ## Pointing the POS at a service

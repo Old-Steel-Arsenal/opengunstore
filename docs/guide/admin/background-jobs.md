@@ -14,7 +14,7 @@ Some things happen without anyone clicking. Every job below runs on the server's
 | Daily | Membership close-out, FastBound push and delete retries, FastBound list refresh, stuck-record digest, GunBroker audit, item quantity self-heal, sale price refresh, abandoned 4473 alert, pending-orders digest, card charge check, Sports South credit poll, extension update check, database backup check |
 | Hourly | Stale trade-in draft alert, signed 4473 PDF copies, GunBroker listing sweep, distributor invoice pull, storage location sweep, extension auto-update (when on) |
 | Every 30 minutes | Distributor order poll |
-| Every 15 minutes | Register consolidation safety net, feed staleness watchdog, category mirror, local catalog sync, GunBroker order poll, GunBroker end-listing confirmation, auction bid watch, departed guns off the website |
+| Every 15 minutes | Register consolidation safety net, feed staleness watchdog, category mirror, GunBroker order poll, GunBroker end-listing confirmation, auction bid watch, departed guns off the website |
 | Every 10 minutes | GunBroker tracking poll, unfinished card charge check, CRM spam folder check, CRM sent mail read |
 | Every 2 hours | WooCommerce reconcile, order audit, serial reservation retry, shipped-undisposed check, web revenue backstop, web pre-order check |
 
@@ -123,8 +123,6 @@ An order raises an alert when it is still open after fourteen days, was short-sh
 **Sports South credits, daily.** The system reads yesterday's Sports South credit memos, folds the short units onto their distributor orders and alerts for the customer refund.
 
 **Feed staleness watchdog, every fifteen minutes.** Each distributor's quantity feed is checked against a 90-minute threshold. Past it, the system emails once per distributor that the published quantities can no longer be trusted. A feed that cannot be read at all counts as stale.
-
-**Local catalog sync, every fifteen minutes.** With **Catalog source** set to **Local** on Data Service Settings, each distributor feed that is due is queued on the catalog worker. Otherwise it does nothing.
 
 **Category mirror, every fifteen minutes.** The shared category list is copied in and matched to item groups and website categories, per the **Mode** on Data Service Settings. See [Integrations](integrations.md#data-service-settings).
 
