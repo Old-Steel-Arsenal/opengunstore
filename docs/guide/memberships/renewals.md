@@ -21,7 +21,7 @@ Members who pay yearly or for a whole term get a reminder email first. Monthly m
 2. Click **Take payment**.
 3. Choose how the customer pays and finish.
 
-To charge later renewals to another saved card, click **Change card**.
+To charge later renewals to a new card, pay on the card reader and leave **Save this card for renewals** ticked. For another card already saved, click **Change card**.
 
 A **Past Due** member keeps the same renewal dates. A **Suspended** member starts again on the day they pay, and is not charged for the time in between.
 
@@ -69,7 +69,7 @@ For managers. Click **Renewal settings** on the Memberships page.
 
 | You see | Fix |
 |---|---|
-| **No saved card** | Click **Save card** if the customer has another saved card. If not, their next payment on the card reader saves one |
+| **No saved card** | Click **Save card** if the customer has another saved card. If not, take the next payment on the card reader with **Save this card for renewals** ticked |
 | **Verification needed** | [Check the customer's proof](verification.md), then take the payment |
 | A warning that renewals are not charged automatically | Turn on **Charge renewals automatically** |
 | A paid member is **Suspended** or **Pending** again | Their payment was cancelled in the books. Ask your bookkeeper before you charge again |

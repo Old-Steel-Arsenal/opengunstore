@@ -273,6 +273,9 @@ def _create_saved_card(p, res, token, reference, row_doctype, row, customer, sou
 		_link(row_doctype, row.name, existing)
 		return existing
 	_link(row_doctype, row.name, doc.name)
+	if source_doctype == "Sales Invoice":
+		from ffl_core.membership import use_saved_card
+		use_saved_card(source_name, doc.name)
 	return doc.name
 
 

@@ -767,6 +767,16 @@ def _activate(doc, row) -> None:
 				row.sales_invoice)
 
 
+def use_saved_card(sales_invoice: str, card: str) -> None:
+	"""A card was just saved while paying *sales_invoice* (payments/saved_cards.py): the membership
+	that invoice belongs to renews on it from now on, also when its old card is still on file.
+	Called once, as the card is saved, so a card picked afterwards (:func:`change_card`) stays."""
+	name = frappe.db.get_value(INVOICE_ROW, {"parenttype": DOCTYPE, "sales_invoice": sales_invoice}, "parent")
+	customer = name and frappe.db.get_value(DOCTYPE, {"name": name, "auto_renew": 1, "status": ("in", LIVE)}, "customer")
+	if customer and _usable_card(card, customer):
+		frappe.db.set_value(DOCTYPE, name, "saved_card", card)
+
+
 def _card_saved_by(sales_invoice: str, customer: str) -> str | None:
 	"""The recurring-use card the invoice's terminal charge saved, if any."""
 	if not frappe.db.exists("DocType", "Card Terminal Payment"):
@@ -815,7 +825,7 @@ def _row(doc) -> dict:
 		"can_refund": bool(_running_invoices(doc, getdate(nowdate()))),
 		"name": doc.name, "plan": doc.plan, "status": doc.status, "price": flt(plan.price),
 		"billing_period": plan.billing_period, "term_months": cint(doc.get("term_months")),
-		"plan_term_months": cint(plan.term_months), "needs_card": _needs_card(doc, plan),
+		"plan_term_months": cint(plan.term_months), "needs_card": _needs_card(doc),
 		"committed": is_committed(terms_of(doc, plan)), "term_start": doc.get("term_start"), "term_end": doc.get("term_end"),
 		"cancel_at_term_end": cint(doc.get("cancel_at_term_end")), "start_date": doc.start_date,
 		"current_period_start": doc.current_period_start, "current_period_end": doc.current_period_end,
@@ -831,11 +841,11 @@ def _row(doc) -> dict:
 			if unpaid else 0}
 
 
-def _needs_card(doc, plan=None) -> bool:
-	"""A running commitment with no card it can be charged on: its next charge is taken at the
-	counter, where the payment saves the card (:func:`invoice_renewal`)."""
+def _needs_card(doc) -> bool:
+	"""A running membership that renews with no card it can be charged on: its next charge is taken
+	at the counter, where the payment can save the card (:func:`invoice_renewal`)."""
 	return doc.status in (ACTIVE, PAST_DUE, SUSPENDED) and bool(cint(doc.auto_renew)) \
-		and is_committed(terms_of(doc, plan)) and not _usable_card(doc.saved_card, doc.customer)
+		and not _usable_card(doc.saved_card, doc.customer)
 
 
 def _needs_verification(doc, plan, overdue: bool) -> list[str]:
@@ -2018,7 +2028,8 @@ def invoice_renewal(membership: str) -> dict:
 
 	Returns:
 	    {sales_invoice, outstanding, customer, auto_renew: 1 only for a commitment with no card to
-	    charge (the counter then charges the terminal and saves the card), else 0}.
+	    charge (the counter then charges the terminal and saves the card), else 0; can_save_card: 1
+	    when it renews by card, so a card paying now can take over the renewals}.
 	"""
 	frappe.only_for(COUNTER_ROLES)
 	doc = _locked(membership)
@@ -2041,7 +2052,8 @@ def invoice_renewal(membership: str) -> dict:
 		row = doc.append("invoices", {"sales_invoice": si.name, "period_start": start, "period_end": end,
 			"status": UNPAID})
 		_save(doc)
-	return {"sales_invoice": row.sales_invoice, "customer": doc.customer, "auto_renew": 1 if _needs_card(doc) else 0,
+	return {"sales_invoice": row.sales_invoice, "customer": doc.customer, "can_save_card": cint(doc.auto_renew),
+		"auto_renew": 1 if _needs_card(doc) and is_committed(terms_of(doc)) else 0,
 		"outstanding": flt(frappe.db.get_value("Sales Invoice", row.sales_invoice, "outstanding_amount"))}
 
 
