@@ -3187,6 +3187,7 @@ frappe.provide('frappe.ui.form');
 			? `<button type="button" class="btn btn-default btn-sm ffl-keyed-open">${__('Open payment page')}</button>` : readerLine;
 		const dlg = new frappe.ui.Dialog({
 			title: keyedUrl ? __('Waiting for the payment page') : __('Waiting for terminal'),
+			static: true,   // only Cancel closes it: hidden, the charge would go on with no way to stop it
 			fields: [{
 				fieldname: 'msg', fieldtype: 'HTML',
 				options: `
@@ -3204,11 +3205,6 @@ frappe.provide('frappe.ui.form');
 			primary_action: () => { if (onCancel) onCancel(); },
 		});
 		dlg.show();
-		// Only the explicit Cancel button dismisses — hide the X and block
-		// backdrop/keyboard close so a stray click can't orphan the terminal.
-		dlg.$wrapper.find('.modal-header .close').hide();
-		dlg.$wrapper.attr('data-keyboard', 'false');
-		dlg.$wrapper.off('click.bs.modal');
 		dlg.$wrapper.find('.ffl-keyed-open').on('click', (e) => { e.preventDefault(); if (onReopen) onReopen(); });
 		dlg.$wrapper.find('.ffl-card-reader-switch').on('click', (e) => { e.preventDefault(); if (onSwitch) onSwitch(); });
 		return dlg;
@@ -4053,13 +4049,13 @@ frappe.provide('frappe.ui.form');
 
 		const dlg = new frappe.ui.Dialog({
 			title: __('Refunding to card'),
+			static: true,
 			fields: [{
 				fieldname: 'm', fieldtype: 'HTML',
 				options: `<p style="text-align:center;padding:18px;">${__('Refunding ${0} to the original card…', [amount.toFixed(2)])}</p>`,
 			}],
 		});
 		dlg.show();
-		dlg.$wrapper.find('.modal-header .close').hide();
 		try {
 			const r = await frappe.call({
 				method: 'ffl_integrations.payments.api.refund_pos_invoice',

@@ -19,6 +19,10 @@ function make(term) {
 			this.onScreen = 0;
 			this.searches = [];
 		}
+		attach_shortcuts() {
+			frappe.ui.keys.on('ctrl+i', () => {});
+			frappe.ui.keys.on('enter', () => { this.entered = (this.entered || 0) + 1; });
+		}
 		render_item_list(items) { this.onScreen = (items || []).length; }
 		load_items_data() { this.render_item_list(FULL); }
 		filter_items({ search_term }) {
@@ -68,4 +72,25 @@ test('an empty answer is an empty list; patching twice wraps once', () => {
 	const once = s.constructor.prototype.render_item_list;
 	guard.patch(s.constructor);
 	assert.strictEqual(s.constructor.prototype.render_item_list, once);
+});
+
+test('Enter adds the found item from the search box or a scan, not from another field', () => {
+	const handlers = {};
+	const on = (key, fn) => { handlers[key] = fn; };
+	global.frappe = { ui: { keys: { on } } };
+	try {
+		const s = make('i3');
+		const box = { tagName: 'INPUT' };
+		s.search_field.$input = [box];
+		s.attach_shortcuts();
+		assert.strictEqual(frappe.ui.keys.on, on, 'the wrap is off again');
+		assert.ok(handlers['ctrl+i']);
+		for (const tagName of ['INPUT', 'TEXTAREA', 'SELECT']) handlers.enter({ target: { tagName } });
+		assert.strictEqual(s.entered, undefined);
+		handlers.enter({ target: box });
+		handlers.enter({ target: { tagName: 'BODY' } });
+		assert.strictEqual(s.entered, 2);
+	} finally {
+		delete global.frappe;
+	}
 });

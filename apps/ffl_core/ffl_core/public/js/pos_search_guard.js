@@ -3,8 +3,10 @@
 // ERPNext's Enter handler clicks every `.item-wrapper` on screen when `this.items` holds one
 // item. `load_items_data` (run when a customer is picked) redraws the grid with the full list
 // but leaves `this.items` as the last search set it, so Enter then added all 40 cards: in-stock
-// ones to the cart, the rest as "Not Available" popups. Two wraps on ItemSelector's prototype:
+// ones to the cart, the rest as "Not Available" popups. The handler also listens to the whole page:
+// Enter in an amount or on a customer added one more of the card. Wraps on ItemSelector's prototype:
 //
+// • attach_shortcuts: Enter typed into another field is that field's.
 // • render_item_list: `this.items` is always the list on screen.
 // • load_items_data: with a search still typed, reload that search instead of the full list.
 (function (root, factory) {
@@ -17,6 +19,23 @@
 	function patch(Cls) {
 		if (!Cls || !Cls.prototype || Cls.prototype.__fflSearchGuard) return;
 		Cls.prototype.__fflSearchGuard = true;
+
+		var shortcuts = Cls.prototype.attach_shortcuts;
+		Cls.prototype.attach_shortcuts = function () {
+			var keys = frappe.ui.keys, on = keys.on, self = this;
+			keys.on = function (key, handler) {
+				return on.call(keys, key, key !== 'enter' ? handler : function (e) {
+					var at = e && e.target, search = self.search_field && self.search_field.$input;
+					if (at && /^(INPUT|TEXTAREA|SELECT)$/.test(at.tagName) && !(search && at === search[0])) return;
+					return handler.apply(this, arguments);
+				});
+			};
+			try {
+				return shortcuts.apply(this, arguments);
+			} finally {
+				keys.on = on;
+			}
+		};
 
 		var render = Cls.prototype.render_item_list;
 		Cls.prototype.render_item_list = function (items) {
