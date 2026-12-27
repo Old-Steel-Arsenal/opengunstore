@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "OpenGunstore API",
-    "version": "2.5.1",
+    "version": "2.6.0",
     "description": "RPC API of the OpenGunstore custom apps (Frappe/ERPNext v16): ffl_core, ffl_integrations, ffl_woo_sync.\n\nAll endpoints are Frappe *whitelisted methods* invoked as `/api/method/<dotted.path>`. Unless an endpoint declares explicit HTTP verbs, it is documented here as POST (Frappe also accepts GET for read-only calls; always POST mutations). Arguments may be sent as JSON body, form data, or query string — JSON body is recommended.\n\nEvery operation carries an **Auth (derived from code)** line statically resolved from the role gate the function actually executes; the prose Permissions note adds semantics the machine can't infer.\n\nStandard CRUD on DocTypes is served by Frappe's REST layer (`/api/resource/<DocType>`) — see docs/api/frappe-rest.md; the custom DocTypes are modelled under components.schemas and listed in reference/doctypes.md."
   },
   "servers": [
@@ -25873,7 +25873,7 @@
           "ffl_integrations"
         ],
         "summary": "The site's capabilities, for desk pages that refresh without a reload.",
-        "description": "**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\n**Permissions:** Any signed-in user (it names features, no data).\n\nSource: `apps/ffl_integrations/ffl_integrations/data_service/__init__.py:209`",
+        "description": "**Auth (derived from code):** Any authenticated user — no explicit role gate at function entry (deliberate open reads document this in Permissions).\n\n**Permissions:** Any signed-in user (it names features, no data).\n\nSource: `apps/ffl_integrations/ffl_integrations/data_service/__init__.py:212`",
         "operationId": "ffl_integrations.data_service.get_capabilities",
         "responses": {
           "200": {
@@ -26774,7 +26774,7 @@
           "ffl_integrations"
         ],
         "summary": "Everything the distributor-hub page renders, in one round trip.",
-        "description": "Heartbeats are guarded per provider — a dead catalog service greys that\nprovider's health line instead of blanking the page.\n\n**Auth (derived from code):** Roles: System Manager / Purchase Manager / Purchase User / Stock Manager\n\n**Permissions:** Hub read roles.\n\nSource: `apps/ffl_integrations/ffl_integrations/distributor/hub.py:41`",
+        "description": "Heartbeats are guarded per provider — a dead catalog service greys that\nprovider's health line instead of blanking the page.\n\n**Auth (derived from code):** Roles: System Manager / Purchase Manager / Purchase User / Stock Manager\n\n**Permissions:** Hub read roles.\n\nSource: `apps/ffl_integrations/ffl_integrations/distributor/hub.py:40`",
         "operationId": "ffl_integrations.distributor.hub.overview",
         "responses": {
           "200": {
@@ -26804,7 +26804,7 @@
           "ffl_integrations"
         ],
         "summary": "Persist a FULL permutation of distributor names as priorities 1..N.",
-        "description": "Partial lists are rejected — a missing row would silently keep a stale\npriority that may collide with the new ones.\n\n**Auth (derived from code):** Roles: System Manager / Purchase Manager\n\n**Permissions:** Hub write roles.\n\nSource: `apps/ffl_integrations/ffl_integrations/distributor/hub.py:192`",
+        "description": "Partial lists are rejected — a missing row would silently keep a stale\npriority that may collide with the new ones.\n\n**Auth (derived from code):** Roles: System Manager / Purchase Manager\n\n**Permissions:** Hub write roles.\n\nSource: `apps/ffl_integrations/ffl_integrations/distributor/hub.py:191`",
         "operationId": "ffl_integrations.distributor.hub.reorder",
         "responses": {
           "200": {
@@ -26851,7 +26851,7 @@
           "ffl_integrations"
         ],
         "summary": "Queue every lane of one house's local catalog now (the hub's Sync now).",
-        "description": "Each lane's schedule is skipped; no guard is: a short, truncated or shrunk\nfeed file is refused as on a scheduled run.\n\n**Auth (derived from code):** Roles: System Manager\n\nSource: `apps/ffl_integrations/ffl_integrations/distributor/hub.py:247`",
+        "description": "Each lane's schedule is skipped; no guard is: a short, truncated or shrunk\nfeed file is refused as on a scheduled run.\n\n**Auth (derived from code):** Roles: System Manager\n\nSource: `apps/ffl_integrations/ffl_integrations/distributor/hub.py:246`",
         "operationId": "ffl_integrations.distributor.hub.sync_now",
         "responses": {
           "200": {
@@ -26899,7 +26899,7 @@
           "ffl_integrations"
         ],
         "summary": "Run the provider's live connection probe for one distributor.",
-        "description": "Read-role gated: it is a diagnostic with no order-side effects\n(providers keep probes read-only).\n\n**Auth (derived from code):** Roles: System Manager / Purchase Manager / Purchase User / Stock Manager\n\n**Permissions:** Hub read roles.\n\nSource: `apps/ffl_integrations/ffl_integrations/distributor/hub.py:224`",
+        "description": "Read-role gated: it is a diagnostic with no order-side effects\n(providers keep probes read-only).\n\n**Auth (derived from code):** Roles: System Manager / Purchase Manager / Purchase User / Stock Manager\n\n**Permissions:** Hub read roles.\n\nSource: `apps/ffl_integrations/ffl_integrations/distributor/hub.py:223`",
         "operationId": "ffl_integrations.distributor.hub.test_connection",
         "responses": {
           "200": {
@@ -26947,7 +26947,7 @@
           "ffl_integrations"
         ],
         "summary": "Flip one routing flag on one distributor.",
-        "description": "Doc-level write permission enforced on top of the role gate (a Purchase\nManager without a doc share still passes — doctype perms grant write —\nbut User Permissions are honoured).\n\n**Auth (derived from code):** Roles: System Manager / Purchase Manager\n\n**Permissions:** Hub write roles + doc-level write check.\n\nSource: `apps/ffl_integrations/ffl_integrations/distributor/hub.py:164`",
+        "description": "Doc-level write permission enforced on top of the role gate (a Purchase\nManager without a doc share still passes — doctype perms grant write —\nbut User Permissions are honoured).\n\n**Auth (derived from code):** Roles: System Manager / Purchase Manager\n\n**Permissions:** Hub write roles + doc-level write check.\n\nSource: `apps/ffl_integrations/ffl_integrations/distributor/hub.py:163`",
         "operationId": "ffl_integrations.distributor.hub.toggle_flag",
         "responses": {
           "200": {
@@ -29023,7 +29023,7 @@
           "ffl_integrations"
         ],
         "summary": "Settings toolbar: catalog health for every enabled house through the",
-        "description": "site-wide service (or this site's own tables when the catalog source is\nLocal), recording the contract version on the Status tab.\n\n**Auth (derived from code):** Roles: System Manager\n\n**Permissions:** System Manager.\n\nSource: `apps/ffl_integrations/ffl_integrations/ffl_integrations/doctype/data_service_settings/data_service_settings.py:105`",
+        "description": "site-wide service (or this site's own tables when the catalog source is\nLocal), recording the contract version on the Status tab.\n\n**Auth (derived from code):** Roles: System Manager\n\n**Permissions:** System Manager.\n\nSource: `apps/ffl_integrations/ffl_integrations/ffl_integrations/doctype/data_service_settings/data_service_settings.py:117`",
         "operationId": "ffl_integrations.ffl_integrations.doctype.data_service_settings.data_service_settings.test_connection",
         "responses": {
           "200": {

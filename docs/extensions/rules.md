@@ -79,7 +79,7 @@ Any other top-level name in `hooks.py` fails the lint, except Frappe metadata ke
 
 ### First party
 
-`first_party` is accepted only from `publisher_id` `"osa"` **and** an id on the list shipped with the core (`FIRST_PARTY_IDS` in `ffl_core/extensions/lint.py`): `osa_ai`, `osa_ca_compliant`, `osa_consignment`, `osa_dropship`, `osa_range` (lint). No third-party id can be added without a core release. First-party extensions may also call core functions that the [stable surface](hooks.md#the-stable-surface) leaves out (dealer-transfer dispositions, custody flags, the consignment warehouses, settlement invoicing, the ShipStation client) and register the first-party hooks; reading the bound book does not make them derive `compliance_read`. Every other rule applies unchanged.
+`first_party` is accepted only from `publisher_id` `"osa"` **and** an id on the list shipped with the core (`FIRST_PARTY_IDS` in `ffl_core/extensions/lint.py`): `osa_ai`, `osa_ca_compliant`, `osa_consignment`, `osa_dropship`, `osa_local_catalog`, `osa_range` (lint). No third-party id can be added without a core release. First-party extensions may also call core functions that the [stable surface](hooks.md#the-stable-surface) leaves out (dealer-transfer dispositions, custody flags, the consignment warehouses, settlement invoicing, the ShipStation client) and register the first-party hooks; reading the bound book does not make them derive `compliance_read`. `osa_local_catalog` also keeps its feeds in SQL tables of its own and signs in to the distributors with the logins on the core's settings pages. Every other rule applies unchanged.
 
 ## Endpoints
 

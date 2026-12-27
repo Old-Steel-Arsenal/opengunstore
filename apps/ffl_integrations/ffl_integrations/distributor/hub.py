@@ -15,8 +15,7 @@ from __future__ import annotations
 
 import frappe
 
-from ffl_integrations.catalog_local import sync as catalog_sync
-from ffl_integrations.distributor import dropship_hooks
+from ffl_integrations.distributor import dropship_hooks, local_catalog
 from ffl_integrations.distributor.api import get_provider, get_providers, has_remote_catalog
 
 READ_ROLES = ("System Manager", "Purchase Manager", "Purchase User", "Stock Manager")
@@ -96,7 +95,7 @@ def overview() -> dict:
 		except Exception as exc:  # noqa: BLE001 — a failed probe only degrades the health row
 			health_by_provider[code] = {"error": str(exc)}
 
-	local = catalog_sync.status()
+	local = local_catalog.status()
 	order_counts: dict = {}
 	for dist, status, n in frappe.db.sql(
 			"""select distributor, status, count(*) from `tabDistributor Order`
@@ -121,7 +120,7 @@ def overview() -> dict:
 		r["summary"] = _card_summary(r, facts_by_provider.get(r.provider) or {})
 		r["orders"] = order_counts.get(
 			r.name, {"draft": 0, "in_flight": 0, "attention": 0})
-		r["catalog_lanes"] = catalog_sync.lane_health(r.provider) if local["local"] else None
+		r["catalog_lanes"] = local_catalog.lane_health(r.provider)
 
 	return {
 		"distributors": rows,
@@ -257,11 +256,12 @@ def sync_now(distributor: str) -> dict:
 	    {enqueued: [lane sources], deduplicated: [lane sources already queued or running], worker_running}.
 	"""
 	frappe.only_for("System Manager")
-	from ffl_integrations.catalog_local import is_local
-
-	if not is_local():
+	if not local_catalog.is_local():
 		frappe.throw(frappe._("Sync now is for a local catalog (Data Service Settings › Catalog source = Local)."))
 	code = frappe.db.get_value("Distributor", distributor, "provider")
 	if not code:
 		frappe.throw(frappe._("Unknown distributor '{0}'.").format(distributor))
-	return catalog_sync.sync_now(code)
+	catalog = local_catalog.provider()
+	if catalog is None:
+		frappe.throw(local_catalog.missing_message())
+	return catalog.sync_now(code)

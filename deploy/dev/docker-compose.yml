@@ -68,7 +68,7 @@ services:
     profiles: ["catalog"]
     image: docker.io/frappe/bench:latest
     container_name: ${CONTAINER_PREFIX:-gunstore}-queue-catalog
-    command: bash -lc 'cd /workspace/frappe-bench && env/bin/python -m ffl_integrations.catalog_local.declare_queue sites/common_site_config.json && exec bench worker --queue catalog'
+    command: bash -lc 'cd /workspace/frappe-bench && env/bin/python -m ffl_integrations.distributor.catalog_queue sites/common_site_config.json && exec bench worker --queue catalog'
     restart: unless-stopped
     depends_on:
       frappe:

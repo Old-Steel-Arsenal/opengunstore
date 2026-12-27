@@ -24,7 +24,7 @@ The catalog comes from one of two sources, set in **Data Service Settings** as *
 
 | Catalog source | What it is |
 |---|---|
-| **Local** | The system downloads each distributor's feed with your own dealer account and keeps the catalog in your database |
+| **Local** | The OSA Local Catalog extension downloads each distributor's feed with your own dealer account and keeps the catalog in your database |
 | **Data Service** | A subscription catalog with a curated category tree, cleaned-up titles and descriptions, and one product list across distributors |
 
 Connect each distributor first. See [Distributor setup](distributors.md) and [Integrations](integrations.md).

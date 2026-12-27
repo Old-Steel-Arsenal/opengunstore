@@ -5,9 +5,9 @@ which catalog this request reads:
 - tests: the in-memory stub (tests/catalog_stub.py); reaching the network
   without one raises CatalogStubMissing so an unmigrated test fails with
   instructions;
-- ``Data Service Settings.catalog_source`` = Local: ``LocalCatalog``, this
-  site's own tables (ffl_integrations/catalog_local) — then no catalog call
-  reaches ``data_service/client.py``;
+- ``Data Service Settings.catalog_source`` = Local: the local catalog extension's
+  backend, this site's own tables (``distributor/local_catalog.py``) — then no
+  catalog call reaches ``data_service/client.py``;
 - the catalog capability is off FOR THIS READ (no Local catalog, and no service
   the read would go to: the house's own for a named house, else Data Service
   Settings): ``CapabilityOff`` (``data_service.require``), quietly — callers that
@@ -68,9 +68,9 @@ def _backend(house: str | None = None):
 	else:
 		value = require(CATALOG, notify=False, house=house or None)
 	if value == LOCAL:
-		from ffl_integrations.catalog_local.backend import LocalCatalog
+		from ffl_integrations.distributor import local_catalog
 
-		return LocalCatalog()
+		return local_catalog.provider().backend()
 	return None
 
 

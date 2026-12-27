@@ -22,8 +22,8 @@ services:
   queue-short: *ext_volume
   queue-long: *ext_volume
   scheduler: *ext_volume
-  # The local distributor catalog's worker (Data Service Settings › Catalog
-  # source = Local): one worker on its own `catalog` queue, so an hour-long
+  # The local distributor catalog's worker (the osa_local_catalog extension, Data
+  # Service Settings › Catalog source = Local): one worker on its own `catalog` queue, so an hour-long
   # snapshot never sits in front of short/default/long jobs. OPT-IN: a store on
   # the Data Service never starts it; a Local store sets COMPOSE_PROFILES=catalog
   # in deploy/prod/.env (see .env.example). Spelled out rather than `extends:
@@ -43,7 +43,7 @@ services:
     command:
       - bash
       - -c
-      - env/bin/python -m ffl_integrations.catalog_local.declare_queue sites/common_site_config.json && exec bench worker --queue catalog
+      - env/bin/python -m ffl_integrations.distributor.catalog_queue sites/common_site_config.json && exec bench worker --queue catalog
     volumes:
       - sites:/home/frappe/frappe-bench/sites
       - apps-ext:/home/frappe/frappe-bench/apps-ext

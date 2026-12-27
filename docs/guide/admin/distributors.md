@@ -71,7 +71,7 @@ On order covers Queued, Placed, Acknowledged and Partially Shipped. Need attenti
 
 The last three can read "never". When the provider cannot be reached, **Catalog** shows the error in red. With catalog reads off for a house, both feed rows are gone. With no catalog at all, a notice at the top of the page says so.
 
-When Data Service Settings has **Catalog source** set to **Local**, further rows show **Local catalog** with the offers loaded and, for each feed, when it last succeeded, how many rows it read and whether the last run failed.
+When Data Service Settings has **Catalog source** set to **Local**, further rows show **Local catalog** (the OSA Local Catalog extension) with the offers loaded and, for each feed, when it last succeeded, how many rows it read and whether the last run failed.
 
 ### The buttons
 

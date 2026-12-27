@@ -16,12 +16,12 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 
 from ffl_core.tests.settings_sandbox import SettingsSandbox
-from ffl_integrations.catalog_local import sync as catalog_sync
 from ffl_integrations.distributor import hub, rsr_provider
 from ffl_integrations.distributor.api import _default_distributor_name
 from ffl_integrations.distributor.base import DistributorProvider
 from ffl_integrations.patches import backfill_distributor_priority
 from ffl_integrations.tests import catalog_stub
+from ffl_integrations.tests.local_catalog_stub import IS_LOCAL, PROVIDER, FakeLocalCatalog
 from ffl_integrations.tests.site_fixtures import snapshot_single_values
 
 DIST_A = "HUB-DC-A"
@@ -348,17 +348,15 @@ class HubLocalCatalog(FrappeTestCase):
 		self.addCleanup(cleanup)
 
 	def test_overview_shows_lane_health_only_for_a_local_catalog(self):
-		with mock.patch("ffl_integrations.catalog_local.sync.is_local", return_value=False):
+		with mock.patch(IS_LOCAL, return_value=False):
 			out = hub.overview()
 		for row in out["distributors"]:
 			self.assertIsNone(row["catalog_lanes"])
 		self.assertFalse(out["can_sync_now"])
-		with mock.patch("ffl_integrations.catalog_local.sync.is_local", return_value=True), \
-				mock.patch.object(catalog_sync, "worker_running", return_value=True):
+		with mock.patch(IS_LOCAL, return_value=True), mock.patch(PROVIDER, return_value=FakeLocalCatalog()):
 			out = hub.overview()
 		row = next(r for r in out["distributors"] if r["name"] == self.LOCAL_RSR)
-		self.assertEqual([ln["lane"] for ln in row["catalog_lanes"]["lanes"]],
-			["catalog", "deleted", "quantity", "restrictions", "case_price"])
+		self.assertEqual(row["catalog_lanes"], FakeLocalCatalog().lane_health("rsr"))
 		self.assertTrue(out["can_sync_now"])
 
 	def test_sync_now_is_system_manager_only_and_local_only(self):
@@ -373,12 +371,11 @@ class HubLocalCatalog(FrappeTestCase):
 		with self.assertRaises(frappe.PermissionError):
 			hub.sync_now(self.LOCAL_RSR)
 		frappe.set_user("Administrator")
-		with mock.patch("ffl_integrations.catalog_local.is_local", return_value=False), \
+		with mock.patch(IS_LOCAL, return_value=False), \
 				self.assertRaises(frappe.ValidationError):
 			hub.sync_now(self.LOCAL_RSR)
-		with mock.patch("ffl_integrations.catalog_local.is_local", return_value=True), \
-				mock.patch.object(catalog_sync, "sync_now",
-					return_value={"enqueued": [], "deduplicated": [], "worker_running": True}) as queue:
+		fake = FakeLocalCatalog()
+		with mock.patch(IS_LOCAL, return_value=True), mock.patch(PROVIDER, return_value=fake):
 			out = hub.sync_now(self.LOCAL_RSR)
-		queue.assert_called_once_with("rsr")
+		self.assertEqual(fake.calls, [("sync_now", "rsr")])
 		self.assertTrue(out["worker_running"])
