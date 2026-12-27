@@ -141,7 +141,7 @@ jobs:
   # is never tagged.
   # One suite for all three apps, balanced across the whole of it by measured time
   # (scripts/ci/parallel_tests.py): on a self-hosted runner one job with 10 workers, on
-  # GitHub-hosted 3 shards of 4 workers (the plan job splits the modules once, so the
+  # GitHub-hosted 6 shards of 4 workers (the plan job splits the modules once, so the
   # shards are disjoint and complete).
   # use_cache=true reuses a cached frappe+erpnext bench on this CD path; the
   # daily ci.yml run stays uncached so it keeps catching upstream drift.
@@ -151,9 +151,10 @@ jobs:
   # No extension leg here: first-party extensions are tested by the maintainers' deployment
   # pipeline, which calls this repo's _app-tests.yml with its own list and token
   # (inputs documented in _app-tests.yml; docs/extensions/testing.md, "First-party extensions").
-  # On GitHub-hosted runners (4 cores, so 4 workers each) the suite is split across 3 jobs:
-  # ~14 min of tests in one job become ~5 min in each, next to the ~4 min every job spends on
-  # its bench and site. One self-hosted runner with 10 workers needs no shards.
+  # On GitHub-hosted runners (4 cores, so 4 workers each) the suite is split across 6 jobs:
+  # ~90 min of module time in all, next to the ~2.5 min every job spends on its bench and site.
+  # The longest module (over 2 min) is the floor, so many more jobs would not help.
+  # One self-hosted runner with 10 workers needs no shards.
   # A push to main that reuses a release PR's tested image (reuse-image) skips it.
   tests:
     needs: [reuse-image, framework-change]
@@ -169,7 +170,7 @@ jobs:
       use_cache: true
       # ~8 min of tests serially; 10 sites on a self-hosted runner bring them near 2 min.
       workers: 10
-      shards: ${{ ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNS_ON_TEST) && 1 || 3 }}
+      shards: ${{ ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNS_ON_TEST) && 1 || 6 }}
       # Variable unset (public repo, fork) = a GitHub-hosted runner; _app-tests.yml caps the
       # workers to its cores there. The cold hosted bench + site build need the longer limit.
       runner: ${{ ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNS_ON_TEST) || '"ubuntu-latest"' }}
