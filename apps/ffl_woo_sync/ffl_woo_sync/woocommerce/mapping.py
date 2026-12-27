@@ -2220,7 +2220,7 @@ def serial_stock_inputs(serial, site: str = "retail", *, item=None) -> dict:
         counter_held=bool(counter_holds(serial.item_code).get(serial_no)),
         # At a partner FFL on consignment (flag or location — the two-key rule):
         # Active, but not ours to sell here. Without it a consigned gun pushed by
-        # the listing flow went out publish + stock 1 (7237k / 157598, 2026-10).
+        # the listing flow went out publish + stock 1 (9237k / 900598, 2026-10).
         consigned_out=is_consigned_out(
             consigned_out=serial.get("consigned_out"), warehouse=serial.get("warehouse")),
         # A gun of a switched-off model cannot be sold: its page stays up at stock 0.

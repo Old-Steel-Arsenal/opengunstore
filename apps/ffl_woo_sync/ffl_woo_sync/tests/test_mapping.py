@@ -1474,7 +1474,7 @@ class TestCanonicalModel(FrappeTestCase):
 
     def test_bare_m1_in_30_carbine_is_left_alone(self):
         # The one real exception in the book: an IBM M1 Carbine whose as-marked
-        # model IS "M1" (serial 3898544).  The A&D record is correct and must
+        # model IS "M1" (serial 9008544).  The A&D record is correct and must
         # not be edited to suit the shop, so the display layer corroborates
         # against the rest of the record instead of folding blind.
         for cal in (".30 Carbine", "30 CARBINE", " .30 carbine ", "7.62x33"):
@@ -1594,11 +1594,11 @@ class TestBuilderModelNormalization(FrappeTestCase):
         self.assertEqual(slugs["pa_model"], "U.S.CARBINE M1")
 
     def test_per_serial_bare_m1_carbine_is_not_pushed_as_a_garand(self):
-        # Regression lock for serial 3898544 (IBM M1 Carbine, bound-book model
+        # Regression lock for serial 9008544 (IBM M1 Carbine, bound-book model
         # "M1", .30 Carbine).  Without the guard this lands on the shop as
         # "M1 Garand" — a carbine inside the Garand filter and landing page.
         p = build_serial_product_payload(
-            item_code="M1CARBINE-30", serial_no="3898544",
+            item_code="M1CARBINE-30", serial_no="9008544",
             item_name="M1 .30 Carbine", description="", sell_price=1195.0,
             is_used=True, condition_grade="Good", caliber=".30 Carbine",
             image_srcs=[], model_name="M1",
@@ -1611,7 +1611,7 @@ class TestBuilderModelNormalization(FrappeTestCase):
         # seven Item siblings use.  The caliber signal is gone; item code and
         # name still say carbine, so it must still not become a Garand.
         p = build_serial_product_payload(
-            item_code="M1CARBINE-30", serial_no="3898544",
+            item_code="M1CARBINE-30", serial_no="9008544",
             item_name="M1 .30 Carbine", description="", sell_price=1195.0,
             is_used=True, condition_grade="Good", caliber=".30",
             image_srcs=[], model_name="M1",

@@ -2,7 +2,7 @@
 
 FastBound's DELETE /Dispositions/{id} removes the disposition record but can
 leave the item status=Disposed with a dangling dispositionId (observed in
-prod 2026-07-07: DISP-2026-00986 stayed Disposed after a successful DELETE).
+prod 2026-07-07: DISP-2026-90001 stayed Disposed after a successful DELETE).
 delete_disposition_from_fastbound must verify the item landed back in
 inventory and undispose it when needed. HTTP + frappe.db are mocked — no
 live calls, no DB writes.
@@ -62,7 +62,7 @@ def _db_get_value(doctype, name, fieldname, *args, **kwargs):
 	if doctype == "FFL Disposition" and fieldname == "fastbound_id":
 		return "fb-gone"
 	if doctype == "FFL Disposition" and fieldname == "serial":
-		return "SN-75314"
+		return "SN-90314"
 	if doctype == "Serial No" and fieldname == "fastbound_item_id":
 		return "fbitem-1"
 	return None

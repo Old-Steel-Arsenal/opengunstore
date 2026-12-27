@@ -5592,7 +5592,7 @@ frappe.provide('frappe.ui.form');
 						const $a = $(this);
 						// .attr() (not .data()): jQuery's .data() coerces a numeric-
 						// looking value to a JS Number, so a numeric Serial No name
-						// (e.g. "1393829") would be sent as an int and make the server
+						// (e.g. "9000829") would be sent as an int and make the server
 						// compare an integer against the varchar `name` column —
 						// MySQL then errors (1292) on the first non-numeric serial.
 						const serial = $a.attr('data-serial');
@@ -5658,7 +5658,7 @@ frappe.provide('frappe.ui.form');
 						const $a = $(this);
 						// .attr() (not .data()): jQuery's .data() coerces a numeric-
 						// looking value to a JS Number, so a numeric Serial No name
-						// (e.g. "1393829") would be sent as an int and make the server
+						// (e.g. "9000829") would be sent as an int and make the server
 						// compare an integer against the varchar `name` column —
 						// MySQL then errors (1292) on the first non-numeric serial.
 						const serial = $a.attr('data-serial');

@@ -126,7 +126,7 @@ class TestListPendingWebOrders(FrappeTestCase):
 			"ffl_business_name": "ALAMO", "ffl_expiration": "9C",
 			"creation": "2026-06-23 17:49:10"})]
 		doc = MagicMock()
-		doc.serials = [_srow(confirmed_serial="U484472")]
+		doc.serials = [_srow(confirmed_serial="U904472")]
 		msgs_before = len(frappe.message_log)
 		with patch("frappe.only_for"), \
 			 answer_only("frappe.get_all", doctype_is("Distributor Order", "Woo Online Order"), return_value=orders), \
@@ -232,7 +232,7 @@ class TestPendingWebOrderDistributorLegs(FrappeTestCase):
 		from ffl_woo_sync.woocommerce.fulfillment import list_pending_web_orders
 		orders = [frappe._dict({
 			"dropship_status": dropship_status,
-			"name": "WOO-ORD-TS", "woo_status": "awaiting-stock", "woo_order_id": "15353",
+			"name": "WOO-ORD-TS", "woo_status": "awaiting-stock", "woo_order_id": "99353",
 			"customer_name": "Test Buyer", "atf_ffl_record": "", "ffl_license": "9-99-999-01-9B-00001",
 			"ffl_business_name": "Test Dealer", "ffl_expiration": "2027-04-30",
 			"creation": "2026-10-09 22:46:48"})]
@@ -256,12 +256,12 @@ class TestPendingWebOrderDistributorLegs(FrappeTestCase):
 		rows = self._rows([frappe._dict(row)], [{
 			"source_name": "WOO-ORD-TS", "name": "DO-2610-0002", "distributor": "RSR",
 			"status": "Placed", "order_type": "Procure To Store",
-			"receive_status": "Not Received", "web_ref": "3203100"}])
+			"receive_status": "Not Received", "web_ref": "9203100"}])
 		self.assertEqual(len(rows), 1)
 		self.assertEqual(rows[0]["distributor_orders"], [{
 			"name": "DO-2610-0002", "distributor": "RSR", "status": "Placed",
 			"order_type": "Procure To Store", "receive_status": "Not Received",
-			"web_ref": "3203100"}])
+			"web_ref": "9203100"}])
 		self.assertTrue(rows[0]["to_store"])
 		self.assertFalse(rows[0]["arrived"])
 		# Awaiting, but the serial is the distributor's to bring — not Woo's.

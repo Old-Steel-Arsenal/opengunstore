@@ -527,7 +527,7 @@ class WebhookLikeEscape(FrappeTestCase):
 
 	def test_like_escape_leaves_plain_serial_untouched(self):
 		from ffl_integrations.fastbound.webhook import _like_escape
-		self.assertEqual(_like_escape("J4940"), "J4940")
+		self.assertEqual(_like_escape("J9940"), "J9940")
 
 
 class FB4473Gate(FrappeTestCase):
@@ -793,7 +793,7 @@ class FBMultiGunCoverage(SettingsSandbox, FrappeTestCase):
 
 		Guns were added to the 4473 in two passes (14:27 and 14:36); the
 		form4473.completed payload carried only the first one, so the second gun
-		(FIT0039) never got a Retail Sale disposition and Complete Order was
+		(FIT9039) never got a Retail Sale disposition and Complete Order was
 		refused by the submit gate — with the card already charged.
 
 		The test above this one covers the same shape but patches
@@ -1437,7 +1437,7 @@ class FBMultiGunCoverage(SettingsSandbox, FrappeTestCase):
 
 	def test_find_matches_serial_case_insensitively(self):
 		"""Restore the historical case-insensitive collation match. FastBound
-		may return a serial in a different case than we store (j4940 vs J4940);
+		may return a serial in a different case than we store (j4940 vs J9940);
 		the matcher must still find the line and return OUR stored serial."""
 		ser = "MgCiCASE7"
 		_stock_serial(ser, MULTIGUN_ITEM, self.company, self.warehouse)
@@ -1455,7 +1455,7 @@ class FBMultiGunCoverage(SettingsSandbox, FrappeTestCase):
 		LIKE prefilter is only a superset; the exact-token check rejects it. And
 		firing the handler for the substring mints no disposition and no flip."""
 		line_ser = "MG-N2-J49400"   # what's on the invoice line
-		req_ser = "MG-N2-J4940"     # FB request — a prefix substring, must not hit
+		req_ser = "MG-N2-J9940"     # FB request — a prefix substring, must not hit
 		disp_id = "FB-MG-DISP-N2"
 		_stock_serial(line_ser, MULTIGUN_ITEM, self.company, self.warehouse)
 		inv_name = self._draft_invoice_one_firearm_line(line_ser)

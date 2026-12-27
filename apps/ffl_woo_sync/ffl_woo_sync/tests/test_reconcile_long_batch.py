@@ -331,7 +331,7 @@ class ReconcileRunsOnTheLongQueue(FrappeTestCase):
 
 
 class AConsignedGunIsNeverPublished(FrappeTestCase):
-	"""7237k / 157598: consigned out 2026-09-16, then published at stock 1 by the
+	"""9237k / 900598: consigned out 2026-09-16, then published at stock 1 by the
 	listing flow. Same rank as CHANNEL_RESERVED: only a machine update of an
 	existing product — which can only take the page down — gets through."""
 

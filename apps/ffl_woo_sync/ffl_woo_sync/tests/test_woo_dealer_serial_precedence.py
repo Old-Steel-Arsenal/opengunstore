@@ -12,8 +12,8 @@ dealer-CONFIRMED pin. So a staff pick lost to a neighbouring order's guess, and
 because a placeholder is only released when its own order gets a serial, the
 refusals could chain into a deadlock no retry could break:
 
-    order A wants MOR0002985  → held (placeholder) by order B
-    order B wants 9130104914  → held (placeholder) by order C
+    order A wants MOR9002985  → held (placeholder) by order B
+    order B wants 9000104914  → held (placeholder) by order C
     order C wants nothing     → never releases
 
 Seen in production. Three rifles on the shelf, three paid orders, zero actual
@@ -151,8 +151,8 @@ class TestEvictableHoldLookup(FrappeTestCase):
 
 	def test_a_pos_placeholder_is_evictable(self):
 		from ffl_woo_sync.woocommerce.webhook import _evictable_hold
-		holder = _make_order(serials=[{"stock_hold_serial": "MOR0002985"}])
-		hold = _evictable_hold("MOR0002985", ITEM, holder.name)
+		holder = _make_order(serials=[{"stock_hold_serial": "MOR9002985"}])
+		hold = _evictable_hold("MOR9002985", ITEM, holder.name)
 		self.assertIsNotNone(hold)
 		self.assertEqual(hold["site"], "retail")
 		self.assertEqual(hold["item_code"], ITEM)
@@ -161,23 +161,23 @@ class TestEvictableHoldLookup(FrappeTestCase):
 	def test_a_dealer_confirmed_pin_is_never_evictable(self):
 		"""The one case this guard exists for: two orders naming the same gun."""
 		from ffl_woo_sync.woocommerce.webhook import _evictable_hold
-		holder = _make_order(serials=[{"confirmed_serial": "MOR0002985"}])
-		self.assertIsNone(_evictable_hold("MOR0002985", ITEM, holder.name))
+		holder = _make_order(serials=[{"confirmed_serial": "MOR9002985"}])
+		self.assertIsNone(_evictable_hold("MOR9002985", ITEM, holder.name))
 
 	def test_a_hold_on_an_order_that_left_the_queue_is_not_evictable(self):
 		"""A disposed/cancelled order's reservation is stale, not swappable —
 		moving it would quietly rewrite a gun onto an order already booked."""
 		from ffl_woo_sync.woocommerce.webhook import _evictable_hold
-		holder = _make_order(serials=[{"stock_hold_serial": "MOR0002985"}],
+		holder = _make_order(serials=[{"stock_hold_serial": "MOR9002985"}],
 			order_status="Transferred")
-		self.assertIsNone(_evictable_hold("MOR0002985", ITEM, holder.name))
+		self.assertIsNone(_evictable_hold("MOR9002985", ITEM, holder.name))
 
 	def test_a_reservation_with_no_matching_row_is_not_evictable(self):
 		"""Dangling `Serial No.woo_order` with nothing behind it is a data fault.
 		Refusing keeps the anomaly visible instead of silently reassigning."""
 		from ffl_woo_sync.woocommerce.webhook import _evictable_hold
 		holder = _make_order(serials=[{"stock_hold_serial": "SOMETHING-ELSE"}])
-		self.assertIsNone(_evictable_hold("MOR0002985", ITEM, holder.name))
+		self.assertIsNone(_evictable_hold("MOR9002985", ITEM, holder.name))
 
 	def test_a_hold_belonging_to_a_different_item_is_not_evictable(self):
 		"""A mistyped serial can name another model's rifle. Without this
@@ -185,24 +185,24 @@ class TestEvictableHoldLookup(FrappeTestCase):
 		matched, then handed a replacement of OUR model."""
 		from ffl_woo_sync.woocommerce.webhook import _evictable_hold
 		holder = _make_order(
-			serials=[{"stock_hold_serial": "MOR0002985", "item_code": OTHER_ITEM}],
+			serials=[{"stock_hold_serial": "MOR9002985", "item_code": OTHER_ITEM}],
 			item_code=OTHER_ITEM)
-		self.assertIsNone(_evictable_hold("MOR0002985", ITEM, holder.name))
+		self.assertIsNone(_evictable_hold("MOR9002985", ITEM, holder.name))
 
 	def test_a_dropship_row_is_not_evictable(self):
 		"""A drop-shipped unit holds no local stock — there is nothing to move."""
 		from ffl_woo_sync.woocommerce.webhook import _evictable_hold
 		holder = _make_order(serials=[
-			{"stock_hold_serial": "MOR0002985", "fulfillment": "direct"}])
-		self.assertIsNone(_evictable_hold("MOR0002985", ITEM, holder.name))
+			{"stock_hold_serial": "MOR9002985", "fulfillment": "direct"}])
+		self.assertIsNone(_evictable_hold("MOR9002985", ITEM, holder.name))
 
 	def test_the_holders_own_site_is_reported(self):
 		"""The eviction notice and the replacement's push go to the store the
 		evicted order came from: the hold reports that order's own site."""
 		from ffl_woo_sync.woocommerce.webhook import _evictable_hold
-		holder = _make_order(serials=[{"stock_hold_serial": "MOR0002985"}],
+		holder = _make_order(serials=[{"stock_hold_serial": "MOR9002985"}],
 			site="retail")
-		self.assertEqual(_evictable_hold("MOR0002985", ITEM, holder.name)["site"],
+		self.assertEqual(_evictable_hold("MOR9002985", ITEM, holder.name)["site"],
 			"retail")
 
 
@@ -402,8 +402,8 @@ class TestEvictionAgainstTheDatabase(FrappeTestCase):
 		g1 = self._serial("QAP-CHAIN-0001")   # order A's placeholder
 		g2 = self._serial("QAP-CHAIN-0002")   # order C's placeholder
 		g3 = self._serial("QAP-CHAIN-0003")   # order B's placeholder
-		tail = _make_order(serials=[{"stock_hold_serial": g2}], woo_order_id="4875")
-		middle = _make_order(serials=[{"stock_hold_serial": g3}], woo_order_id="4879")
+		tail = _make_order(serials=[{"stock_hold_serial": g2}], woo_order_id="99875")
+		middle = _make_order(serials=[{"stock_hold_serial": g3}], woo_order_id="99879")
 		head = _make_order(serials=[{"stock_hold_serial": g1}], woo_order_id="4786")
 		for serial, owner in ((g1, head.name), (g2, tail.name), (g3, middle.name)):
 			frappe.db.set_value("Serial No", serial,
@@ -440,7 +440,7 @@ class TestApplyDealerSerialPrecedence(FrappeTestCase):
 			 patch(f"{WEBHOOK}._reserve_serial") as mock_res, \
 			 patch(f"{WEBHOOK}._queue_wc_order_note"), \
 			 patch(f"{WEBHOOK}._log_error"):
-			changed = _apply_dealer_serial(_order(), row, "MOR0002985")
+			changed = _apply_dealer_serial(_order(), row, "MOR9002985")
 		self.assertTrue(changed)
 		self.assertIn("already reserved for another web order", row.reservation_error)
 		self.assertIn("WOO-ORD-OTHER", row.reservation_error)
@@ -456,7 +456,7 @@ class TestApplyDealerSerialPrecedence(FrappeTestCase):
 			 patch(f"{WEBHOOK}._reserve_serial"), \
 			 patch(f"{WEBHOOK}._release_serial") as mock_rel, \
 			 patch(f"{WEBHOOK}._enqueue_serial_or_item_push"):
-			_apply_dealer_serial(_order(), row, "MOR0002985")
+			_apply_dealer_serial(_order(), row, "MOR9002985")
 		self.assertEqual(mock_ev.call_args.kwargs["preferred_replacement"], "MINE-1")
 		self.assertEqual(mock_ev.call_args.kwargs["new_owner"], "WOO-ORD-MINE")
 		# Handed over — releasing it would strip the reservation made on the
@@ -471,7 +471,7 @@ class TestApplyDealerSerialPrecedence(FrappeTestCase):
 			 patch(f"{WEBHOOK}._reserve_serial"), \
 			 patch(f"{WEBHOOK}._release_serial") as mock_rel, \
 			 patch(f"{WEBHOOK}._enqueue_serial_or_item_push"):
-			_apply_dealer_serial(_order(), row, "MOR0002985")
+			_apply_dealer_serial(_order(), row, "MOR9002985")
 		mock_rel.assert_called_once_with("MINE-1", site="retail")
 
 	def test_eviction_is_not_attempted_against_our_own_hold(self):
@@ -483,7 +483,7 @@ class TestApplyDealerSerialPrecedence(FrappeTestCase):
 			 patch(f"{WEBHOOK}._reserve_serial"), \
 			 patch(f"{WEBHOOK}._release_serial") as mock_rel, \
 			 patch(f"{WEBHOOK}._enqueue_serial_or_item_push"):
-			_apply_dealer_serial(_order(), row, "MOR0002985")
+			_apply_dealer_serial(_order(), row, "MOR9002985")
 		mock_ev.assert_not_called()
 		mock_rel.assert_called_once_with("MINE-1", site="retail")
 
@@ -495,7 +495,7 @@ class TestApplyDealerSerialPrecedence(FrappeTestCase):
 			 patch(f"{WEBHOOK}._evict_placeholder_hold") as mock_ev, \
 			 patch(f"{WEBHOOK}._reserve_serial"), \
 			 patch(f"{WEBHOOK}._enqueue_serial_or_item_push"):
-			_apply_dealer_serial(_order(), row, "MOR0002985")
+			_apply_dealer_serial(_order(), row, "MOR9002985")
 		mock_ev.assert_not_called()
 
 	def test_the_item_mutex_is_taken_before_the_serial_is_locked(self):
@@ -510,7 +510,7 @@ class TestApplyDealerSerialPrecedence(FrappeTestCase):
 			 patch(f"{WEBHOOK}._evict_placeholder_hold", return_value=None), \
 			 patch(f"{WEBHOOK}._queue_wc_order_note"), \
 			 patch(f"{WEBHOOK}._log_error"):
-			_apply_dealer_serial(_order(), _srow(), "MOR0002985")
+			_apply_dealer_serial(_order(), _srow(), "MOR9002985")
 		self.assertEqual(seen[0], f"item:{ITEM}")
 		self.assertEqual(seen[1], "lock:Serial No")
 
@@ -524,7 +524,7 @@ class TestApplyDealerSerialPrecedence(FrappeTestCase):
 			 patch(f"{WEBHOOK}._evict_placeholder_hold", return_value=None), \
 			 patch(f"{WEBHOOK}._queue_wc_order_note"), \
 			 patch(f"{WEBHOOK}._log_error"):
-			_apply_dealer_serial(_order(), row, "MOR0002985")
+			_apply_dealer_serial(_order(), row, "MOR9002985")
 		self.assertTrue(mock_get.call_args.kwargs.get("for_update"))
 
 
@@ -579,9 +579,9 @@ class TestCreatePathPrecedence(FrappeTestCase):
 		with answer_only("frappe.db.get_value", doctype_is("Serial No"), return_value={
 				"woo_reserved": 1, "woo_order": "WOO-ORD-OTHER"}), \
 			 patch(f"{WEBHOOK}._evict_placeholder_hold", return_value="X1") as mock_ev:
-			self.assertEqual(_evict_blocking_hold("MOR0002985", ITEM), "X1")
+			self.assertEqual(_evict_blocking_hold("MOR9002985", ITEM), "X1")
 		self.assertEqual(mock_ev.call_args[0][:3],
-			("MOR0002985", ITEM, "WOO-ORD-OTHER"))
+			("MOR9002985", ITEM, "WOO-ORD-OTHER"))
 		# No new_owner: the order has no name until it is inserted.
 		self.assertEqual(mock_ev.call_args.kwargs["new_owner"], "")
 
@@ -590,7 +590,7 @@ class TestCreatePathPrecedence(FrappeTestCase):
 		with answer_only("frappe.db.get_value", doctype_is("Serial No"), return_value={
 				"woo_reserved": 0, "woo_order": ""}), \
 			 patch(f"{WEBHOOK}._evict_placeholder_hold") as mock_ev:
-			self.assertIsNone(_evict_blocking_hold("MOR0002985", ITEM))
+			self.assertIsNone(_evict_blocking_hold("MOR9002985", ITEM))
 		mock_ev.assert_not_called()
 
 	def test_an_unknown_serial_is_left_to_the_validator(self):
@@ -612,9 +612,9 @@ class TestPickerExclusion(FrappeTestCase):
 		from ffl_woo_sync.woocommerce.webhook import _pick_oldest_unreserved_serial
 		with answer_only("frappe.get_all", doctype_is("Sales Invoice Item", "Serial No"), return_value=[]) as mock_all, \
 			 patch(f"{WEBHOOK}.custody_warehouse_names", return_value=set()):
-			_pick_oldest_unreserved_serial(ITEM, exclude={"MOR0002985"})
+			_pick_oldest_unreserved_serial(ITEM, exclude={"MOR9002985"})
 		self.assertEqual(mock_all.call_args.kwargs["filters"]["name"],
-			("not in", ["MOR0002985"]))
+			("not in", ["MOR9002985"]))
 
 	def test_without_an_exclusion_the_filter_is_unchanged(self):
 		from ffl_woo_sync.woocommerce.webhook import _pick_oldest_unreserved_serial

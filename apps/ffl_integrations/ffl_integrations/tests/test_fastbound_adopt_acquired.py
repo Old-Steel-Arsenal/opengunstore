@@ -49,11 +49,11 @@ class FBAdoptAcquired(FrappeTestCase):
 		case FastBound ignores the ?serial= filter like it does ?fflNumber=)."""
 		client = self._client()
 		pages = [{"items": [
-			{"id": "it-1", "serial": "865829", "disposed": False, "deleted": False},
+			{"id": "it-1", "serial": "905829", "disposed": False, "deleted": False},
 			{"id": "it-2", "serial": "999999", "disposed": False, "deleted": False},
 		]}]
 		with patch.object(client, "_request", side_effect=pages):
-			found = client.find_item_by_serial("865829")
+			found = client.find_item_by_serial("905829")
 		self.assertEqual(found["id"], "it-1")
 
 	def test_find_item_by_serial_prefers_in_stock_over_disposed(self):
@@ -61,23 +61,23 @@ class FBAdoptAcquired(FrappeTestCase):
 		adopt the in-stock (non-disposed) one, unambiguously."""
 		client = self._client()
 		pages = [{"items": [
-			{"id": "old", "serial": "865829", "disposed": True, "deleted": False},
-			{"id": "new", "serial": "865829", "disposed": False, "deleted": False},
+			{"id": "old", "serial": "905829", "disposed": True, "deleted": False},
+			{"id": "new", "serial": "905829", "disposed": False, "deleted": False},
 		]}]
 		with patch.object(client, "_request", side_effect=pages):
-			found = client.find_item_by_serial("865829")
+			found = client.find_item_by_serial("905829")
 		self.assertEqual(found["id"], "new")
 
 	def test_find_item_by_serial_ambiguous_raises(self):
 		"""Two in-stock items with the same serial is ambiguous — don't guess."""
 		client = self._client()
 		pages = [{"items": [
-			{"id": "a", "serial": "865829", "disposed": False},
-			{"id": "b", "serial": "865829", "disposed": False},
+			{"id": "a", "serial": "905829", "disposed": False},
+			{"id": "b", "serial": "905829", "disposed": False},
 		]}]
 		with patch.object(client, "_request", side_effect=pages):
 			with self.assertRaises(FastBoundError):
-				client.find_item_by_serial("865829")
+				client.find_item_by_serial("905829")
 
 	def _ffl_dealer_acquisition(self, serial: str) -> str:
 		from ffl_core.acquisition import record_firearm_acquisition
@@ -100,23 +100,23 @@ class FBAdoptAcquired(FrappeTestCase):
 		FastBound). The push adopts the live item + its acquisition id instead of
 		failing — returning the same shape a fresh push would, so the task stamps
 		fastbound_id + Serial No.fastbound_item_id and clears the error."""
-		a = self._ffl_dealer_acquisition("865829")
+		a = self._ffl_dealer_acquisition("905829")
 		doc = frappe.get_doc("FFL Acquisition", a)
 		client = self._client()
 		err = FastBoundError(
 			'POST Acquisitions/CreateAndCommit → 400: {"errors":[{"message":'
-			'"ITHACA GUN CO, INC. M1911A1 U.S.ARMY Pistol .45 ACP/Auto 865829 '
+			'"ITHACA GUN CO, INC. M1911A1 U.S.ARMY Pistol .45 ACP/Auto 905829 '
 			'has already been acquired."}]}',
 			status_code=400,
 		)
 		with patch.object(client, "_resolve_existing_contact_id", return_value=None), \
 				patch.object(client, "find_item_by_serial",
-					return_value={"id": "it-865829", "serial": "865829", "disposed": False, "deleted": False}), \
+					return_value={"id": "it-905829", "serial": "905829", "disposed": False, "deleted": False}), \
 				patch.object(client, "find_acquisition_id_by_item", return_value="acq-xyz"), \
 				patch.object(client, "_request", side_effect=err):
 			result = client.post_acquisition(doc)
 		self.assertEqual(result["acquisitionId"], "acq-xyz")
-		self.assertEqual(result["items"], [{"fbItemId": "it-865829", "serial": "865829"}])
+		self.assertEqual(result["items"], [{"fbItemId": "it-905829", "serial": "905829"}])
 
 	def test_record_acquisition_push_stamps_acquisition_and_serials(self):
 		"""The one write-back both push paths (async task + Receive Goods sync push)

@@ -1,6 +1,6 @@
 """A gun with no price must never reach the storefront.
 
-INCIDENT (2026-07-19).  SG 551 serials 410054 / 415635 were received without a
+INCIDENT (2026-07-19).  SG 551 serials 900054 / 905635 were received without a
 ``sell_price``.  Serial No.sell_price is a NOT-NULL Currency column, so "never
 set" reads as **0.00** — and the per-serial push published them at that price.
 WooCommerce will happily sell a $5,400 rifle for nothing.  Staff trashed the two
@@ -78,7 +78,7 @@ class _Base(FrappeTestCase):
         p.start()
         self.addCleanup(p.stop)
         m = patch("ffl_woo_sync.woocommerce.mapping.serial_to_product_payload",
-                  return_value={"sku": "SG551::410054", "status": "publish"})
+                  return_value={"sku": "SG551::900054", "status": "publish"})
         m.start()
         self.addCleanup(m.stop)
         mi = patch("ffl_woo_sync.woocommerce.mapping.item_to_product_payload",
@@ -101,7 +101,7 @@ class TestUnpricedSerialIsNotPublished(_Base):
                         "item_code": "SG551", "sell_price": 0},
                 item={"uniform_sell_price": 0, "standard_rate": 0})), \
              patch("frappe.db.set_value"):
-            sync.push_serial("410054", client=client, attr_ids={}, _retries=0)
+            sync.push_serial("900054", client=client, attr_ids={}, _retries=0)
         client.create_product.assert_not_called()
 
     def test_unpriced_serial_is_never_updated_to_publish(self):
@@ -113,7 +113,7 @@ class TestUnpricedSerialIsNotPublished(_Base):
                         "item_code": "SG551", "sell_price": 0},
                 item={"uniform_sell_price": 0, "standard_rate": 0})), \
              patch("frappe.db.set_value"):
-            sync.push_serial("410054", client=client, attr_ids={}, _retries=0)
+            sync.push_serial("900054", client=client, attr_ids={}, _retries=0)
         published = [c for c in client.update_product.call_args_list
                      if c.args[1].get("status") == "publish"]
         self.assertFalse(published, "an unpriced serial was pushed as published")
@@ -127,7 +127,7 @@ class TestUnpricedSerialIsNotPublished(_Base):
                         "item_code": "SG551", "sell_price": 0},
                 item={"uniform_sell_price": 0, "standard_rate": 0})), \
              patch("frappe.db.set_value"):
-            sync.push_serial("410054", client=client, attr_ids={}, _retries=0)
+            sync.push_serial("900054", client=client, attr_ids={}, _retries=0)
         client.update_product.assert_called_once_with(
             "1143", {"status": "draft", "stock_quantity": 0})
 
@@ -140,7 +140,7 @@ class TestUnpricedSerialIsNotPublished(_Base):
                         "item_code": "SG551", "sell_price": 0},
                 item={"uniform_sell_price": 0, "standard_rate": 0})), \
              patch("frappe.db.set_value") as mock_sv:
-            sync.push_serial("410054", client=client, attr_ids={}, _retries=0)
+            sync.push_serial("900054", client=client, attr_ids={}, _retries=0)
         written = [c for c in mock_sv.call_args_list if "woo_sync_error" in str(c)]
         self.assertTrue(written, "no woo_sync_error was written")
         self.assertIn("price", str(written[0]).lower())
@@ -154,7 +154,7 @@ class TestUnpricedSerialIsNotPublished(_Base):
                         "item_code": "SG551", "sell_price": 0},
                 item={"uniform_sell_price": 0, "standard_rate": 0})), \
              patch("frappe.db.set_value"):
-            result = sync.push_serial("410054", client=client, attr_ids={}, _retries=0)
+            result = sync.push_serial("900054", client=client, attr_ids={}, _retries=0)
         self.assertEqual(result.get("skipped"), "unpriced")
 
     def test_relist_cannot_override_the_price_guard(self):
@@ -168,7 +168,7 @@ class TestUnpricedSerialIsNotPublished(_Base):
                         "item_code": "SG551", "sell_price": 0},
                 item={"uniform_sell_price": 0, "standard_rate": 0})), \
              patch("frappe.db.set_value"):
-            result = sync.push_serial("410054", client=client, attr_ids={},
+            result = sync.push_serial("900054", client=client, attr_ids={},
                                       _retries=0, _relist=True)
         self.assertEqual(result.get("skipped"), "unpriced")
         published = [c for c in client.update_product.call_args_list
@@ -183,7 +183,7 @@ class TestUnpricedSerialIsNotPublished(_Base):
                         "item_code": "SG551", "sell_price": -5},
                 item={"uniform_sell_price": 0, "standard_rate": 0})), \
              patch("frappe.db.set_value"):
-            result = sync.push_serial("410054", client=client, attr_ids={}, _retries=0)
+            result = sync.push_serial("900054", client=client, attr_ids={}, _retries=0)
         self.assertEqual(result.get("skipped"), "unpriced")
 
     def test_a_priced_serial_still_publishes(self):
@@ -194,8 +194,8 @@ class TestUnpricedSerialIsNotPublished(_Base):
                         "item_code": "SG551", "sell_price": 5400, "woo_sold_archived": 0},
                 item={"uniform_sell_price": 0, "standard_rate": 0})), \
              patch("frappe.db.set_value"):
-            sync.push_serial("410054", client=client, attr_ids={}, _retries=0)
-        client.update_product.assert_called_once_with("1143", {"sku": "SG551::410054",
+            sync.push_serial("900054", client=client, attr_ids={}, _retries=0)
+        client.update_product.assert_called_once_with("1143", {"sku": "SG551::900054",
                                                                "status": "publish"})
 
 
@@ -254,7 +254,7 @@ class TestTheReasonNeverClaimsMoreThanHappened(_Base):
                 item={"uniform_sell_price": 0, "standard_rate": 0})), \
              patch("frappe.db.set_value") as mock_sv:
             try:
-                sync.push_serial("410054", client=client, attr_ids={}, _retries=0)
+                sync.push_serial("900054", client=client, attr_ids={}, _retries=0)
             except RuntimeError:
                 pass
         return [str(c) for c in mock_sv.call_args_list]

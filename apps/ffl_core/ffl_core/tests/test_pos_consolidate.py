@@ -923,8 +923,8 @@ class WarnOwnerShiftMismatch(unittest.TestCase):
 
 
 class SerialCaseCanonical(FrappeTestCase):
-	"""A past incident: line serial '1976ON-4786' vs stored
-	'1976on-4786' — MariaDB let the Link through, ERPNext's case-sensitive
+	"""A past incident: line serial '1901ON-9786' vs stored
+	'1901on-9786' — MariaDB let the Link through, ERPNext's case-sensitive
 	bundle check killed consolidation on every retry."""
 
 	@classmethod

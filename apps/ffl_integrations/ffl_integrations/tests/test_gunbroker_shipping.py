@@ -149,7 +149,7 @@ class TestSelection(_ShippingCase):
 		# checks it against a live label before anything is sent.
 		rows = [frappe._dict({"name": "E", "sales_invoice": "SI-E",
 			"shipping_flag_pushed_at": None, "tracking_pushed_at": None,
-			"gb_ship_writeback_pending": 0, "tracking_number": "879313497280"})]
+			"gb_ship_writeback_pending": 0, "tracking_number": "999313497280"})]
 		with answer_only("frappe.get_all", doctype_is("GunBroker Order", "Sales Invoice"), return_value=rows), \
 				patch.object(shipping, "_invoices_with_a_shipment", return_value=set()):
 			self.assertEqual(shipping.pending_writeback_orders(), ["E"])
@@ -466,11 +466,11 @@ class TestFetchLabel(_ShippingCase):
 	def test_a_label_bought_on_another_shipstation_order_is_found_by_tracking(self):
 		# The 2026-11 case: staff built the order in ShipStation by hand, so the
 		# POS shipment never got a label and the poll waited forever.
-		found, ss = self._fetch(self._order(tracking_number="879313497280"),
+		found, ss = self._fetch(self._order(tracking_number="999313497280"),
 			shipment_id="se-empty", by_shipment=[],
-			by_tracking=[{"tracking_number": "879313497280", "carrier_code": "fedex"}])
-		self.assertEqual(found, ("879313497280", "fedex", ""))
-		ss.labels_for_tracking.assert_called_once_with("879313497280")
+			by_tracking=[{"tracking_number": "999313497280", "carrier_code": "fedex"}])
+		self.assertEqual(found, ("999313497280", "fedex", ""))
+		ss.labels_for_tracking.assert_called_once_with("999313497280")
 
 	def test_an_entered_number_with_no_live_label_sends_nothing(self):
 		found, _ss = self._fetch(self._order(tracking_number="TYPO"), shipment_id="",

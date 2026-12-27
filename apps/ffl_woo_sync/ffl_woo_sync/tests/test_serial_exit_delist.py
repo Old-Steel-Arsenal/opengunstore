@@ -14,7 +14,7 @@ Since the SOLD-archive lifecycle, "retires" routes
 through sync.route_serial_exit: a gun that SOLD keeps a live page at stock 0
 (archive), while one that merely left stock is drafted (delist). This hook is
 the counter/POS sale's only exit signal, so it is where that distinction has to
-hold — SP000279 was drafted through exactly this path.
+hold — SP900279 was drafted through exactly this path.
 """
 from __future__ import annotations
 
@@ -200,7 +200,7 @@ class TestListingSyncTask(FrappeTestCase):
 			push.assert_not_called()
 
 	def test_a_parked_POS_sale_keeps_its_page_at_stock_zero(self):
-		"""DISP-2026-02000's other side. A Draft POS Invoice hold is neither a
+		"""DISP-2026-90002's other side. A Draft POS Invoice hold is neither a
 		departure nor a sale — the gun is on the shelf and the order is cancelled
 		often — so it rides the pending-web-order lane: stock 0, page intact.
 

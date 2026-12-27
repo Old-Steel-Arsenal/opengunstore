@@ -25,7 +25,8 @@ The only paths never read are SKIP_PREFIXES/SKIP_NAMES: legal text, release note
 vendored assets and the two guard files.
 
 Fixtures use ``_Test Store A/B``, abbreviations ``TSA/TSB``, ``example.com``,
-555 phone numbers and the ``9-99-999-...`` / ``1-99-888-...`` licence pattern.
+555 phone numbers, the ``9-99-999-...`` / ``1-99-888-...`` licence pattern and record numbers
+under 100 or from 90000 (``WOO-ORD-90001``).
 """
 from __future__ import annotations
 
@@ -54,6 +55,9 @@ RESIDUE: dict[str, str] = {
 	"75075": r"\b75075\b",
 	"xuanji86": r"\bxuanji86\b",
 	"osa-logo": r"\bosa-logo\b",
+	# The number of a record a store has: 100 to 8999. Make one up under 100, or from 90000.
+	"record number": r"\b(?:DISP|ACQ|WOO-ORD|ACC-[A-Z]+|MAT-[A-Z]+|CRM-[A-Z]+|SAL-[A-Z]+|PUR-[A-Z]+|POS-[A-Z]+|CDC)"
+		r"(?:-20\d\d)?-(?:00[1-9]\d\d|0[1-8]\d{3})\b",
 }
 
 # Never read: legal text, release notes, vendored assets and the guard's own files.

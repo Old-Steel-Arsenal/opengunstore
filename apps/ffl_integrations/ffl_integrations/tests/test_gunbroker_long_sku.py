@@ -18,7 +18,7 @@ from ffl_integrations.tests import gunbroker_fixtures as fx
 
 # The real case: 51 characters as ``item_code::serial``.
 LONG_CODE = "DAVIDE PEDERSOLI S.TRAPDOOR CARBINE .45-70"
-SERIAL = "TD04739"
+SERIAL = "TD94739"
 
 
 class TestSerialSku(FrappeTestCase):

@@ -68,12 +68,12 @@ class BuildersAlwaysEmitTheTrio(FrappeTestCase):
 
     def test_serial_builder_emits_values_and_clearing(self):
         priced = build_serial_product_payload(
-            item_code="SG551", serial_no="410054", item_name="SG 551",
+            item_code="SG551", serial_no="900054", item_name="SG 551",
             sell_price=5400.0, sale_price=4900.0,
         )
         self.assertEqual(priced["sale_price"], "4900.00")
         cleared = build_serial_product_payload(
-            item_code="SG551", serial_no="410054", item_name="SG 551",
+            item_code="SG551", serial_no="900054", item_name="SG 551",
             sell_price=5400.0,
         )
         for key, blank in _CLEARED.items():

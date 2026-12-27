@@ -64,7 +64,7 @@ def get_all_double(answer, *, held: dict | None = None):
     the database would: rows carrying the flag come back, rows without it do
     not, and a list of bare names yields nothing (a name cannot be reserved by
     itself). That keeps a fixture as the single description of the world, so a
-    test that already writes `_sn("B283116", woo_reserved=1, woo_order="…")`
+    test that already writes `_sn("B903116", woo_reserved=1, woo_order="…")`
     needs no second statement of the same fact — and one that says nothing about
     channels goes on meaning "no channel holds anything", which is what the
     counter-hold, custody and picker suites all mean. The channel dimension has

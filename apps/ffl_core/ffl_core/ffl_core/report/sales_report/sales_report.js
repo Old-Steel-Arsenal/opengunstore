@@ -461,7 +461,7 @@ function sr_open_column_picker() {
 
 // Order-view column fieldnames for the two disambiguation columns the BE adds
 // in _columns(). Keys are a FROZEN contract:
-//   order_ref — the bare Woo order # ("2134"), "" for a POS sale; this formatter
+//   order_ref — the bare Woo order # ("9134"), "" for a POS sale; this formatter
 //               adds the "#" prefix / em-dash presentation.
 //   serials   — the invoice's serials aggregated, "; "-joined ("SNA; SNB").
 // Only decorated in the Order view — the product views' own serial_no column is
