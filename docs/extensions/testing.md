@@ -75,7 +75,7 @@ jobs:
     timeout-minutes: 60
     env:
       EXT_ID: acme_hello          # your extension id (the folder next to pyproject.toml)
-      CORE_REF: v2.4.5            # the OpenGunstore release to test against
+      CORE_REF: v2.5.0            # the OpenGunstore release to test against
     services:
       mariadb:
         image: mariadb:11.8
