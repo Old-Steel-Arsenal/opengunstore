@@ -773,6 +773,41 @@ class EndedUnpaid(_Base):
 		rows = {r.sales_invoice: r.status for r in frappe.get_doc(ms.DOCTYPE, m).invoices}
 		self.assertEqual((rows[renewal], rows[rejoin]), (ms.UNPAID, ms.PAID))
 
+	def test_cancelling_again_after_the_credit_note_ends_it_today(self):
+		m, renewal = self._renewed(_plan(price=50, fee=0), "2026-12-10")
+		with self._on("2027-02-01"):
+			_pay(ms.invoice_renewal(m)["sales_invoice"])
+		with self._on("2027-02-05"):
+			ms.cancel_membership(m, "moved")
+		with self._on("2027-02-08"):
+			ms.cancel_membership(m, "today after all", end_now=1, refund_amount=0)
+		self.assertEqual((frappe.db.get_value(ms.DOCTYPE, m, "status"), self._owed(renewal)), (ms.CANCELLED, 16.13))
+
+	def test_an_older_month_with_money_on_it_does_not_hold_up_the_cancel(self):
+		"""Part of November was paid in good money and part bounced while December runs. A row from before
+		served_until was kept is left owed the same way."""
+		for legacy in (False, True):
+			self.customer = _customer().name
+			m, si = _sell(self.customer, _plan(price=50, fee=0).name, start="2026-11-01")
+			if legacy:
+				_pay(si)
+			else:
+				_pay(si, amount=30)
+				_pay(si)
+			with self._on("2026-12-01"):
+				_pay(ms.invoice_renewal(m)["sales_invoice"])
+			entry = frappe.get_all("Payment Entry Reference", filters={"reference_name": si, "docstatus": 1},
+				pluck="parent", order_by="creation asc")[0]
+			with self._on("2026-12-10"):
+				frappe.get_doc("Payment Entry", entry).cancel()
+			if legacy:
+				frappe.db.set_value(ms.INVOICE_ROW, {"parent": m, "sales_invoice": si}, "served_until", None)
+			owed = self._owed(si)
+			with self._on("2026-12-12"):
+				ms.cancel_membership(m, "moved")
+			self.assertEqual((owed, self._owed(si)), ((50, 50) if legacy else (30, 30)))
+			self.assertEqual(frappe.get_doc(ms.DOCTYPE, m).invoices[0].status, ms.UNPAID)
+
 	def test_the_income_left_is_the_days_served(self):
 		m, si = self._bounced(_plan(period=ms.YEARLY, price=650, fee=0), "2026-11-01", "2026-12-10")
 		from erpnext.accounts.deferred_revenue import convert_deferred_revenue_to_income

@@ -1290,12 +1290,17 @@ def cancel_membership(membership: str, reason: str, end_now=0, when: str | None 
 
 def _void_open_renewals(doc, reason: str) -> None:
 	"""Cancelling a membership with an invoice nobody paid: that invoice goes too
-	(:func:`_end_unpaid`). Refused while money or a card charge touched it."""
+	(:func:`_end_unpaid`). Refused while money or a card charge touched the one still to run; an older
+	one like that stays owed as it is."""
 	for row in doc.get("invoices") or []:
-		if row.status != UNPAID:
+		if row.status != UNPAID or row.credit_note:      # credited: an earlier cancel settled it
 			continue
 		si = frappe.get_doc("Sales Invoice", row.sales_invoice)
 		if si.docstatus != 1:
+			continue
+		if row.period_end and doc.current_period_end and getdate(row.period_end) <= getdate(doc.current_period_end) \
+				and (_touched(si) or (not row.served_until and _payment_cancelled(si.name))):
+			# The second: its payment was cancelled before served_until was kept (2.5.0), and that time was given.
 			continue
 		if _touched(si):
 			frappe.throw(_("{0} has a payment or a card charge on it. Finish the payment or resolve the card charge "
