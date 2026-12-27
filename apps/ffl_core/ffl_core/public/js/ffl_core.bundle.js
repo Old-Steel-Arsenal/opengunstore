@@ -3187,6 +3187,7 @@ frappe.provide('frappe.ui.form');
 			? `<button type="button" class="btn btn-default btn-sm ffl-keyed-open">${__('Open payment page')}</button>` : readerLine;
 		const dlg = new frappe.ui.Dialog({
 			title: keyedUrl ? __('Waiting for the payment page') : __('Waiting for terminal'),
+			static: true,   // only Cancel closes it: hidden, the charge would go on with no way to stop it
 			fields: [{
 				fieldname: 'msg', fieldtype: 'HTML',
 				options: `
@@ -3204,11 +3205,6 @@ frappe.provide('frappe.ui.form');
 			primary_action: () => { if (onCancel) onCancel(); },
 		});
 		dlg.show();
-		// Only the explicit Cancel button dismisses — hide the X and block
-		// backdrop/keyboard close so a stray click can't orphan the terminal.
-		dlg.$wrapper.find('.modal-header .close').hide();
-		dlg.$wrapper.attr('data-keyboard', 'false');
-		dlg.$wrapper.off('click.bs.modal');
 		dlg.$wrapper.find('.ffl-keyed-open').on('click', (e) => { e.preventDefault(); if (onReopen) onReopen(); });
 		dlg.$wrapper.find('.ffl-card-reader-switch').on('click', (e) => { e.preventDefault(); if (onSwitch) onSwitch(); });
 		return dlg;
@@ -3271,8 +3267,10 @@ frappe.provide('frappe.ui.form');
 		window.ffl.cardOnFile.report(m);
 	}
 
+	// Bootstrap drops a hide that comes while the dialog is still opening, and an answer can be that quick.
 	function hideDialog(dlg) {
-		if (dlg.$wrapper && dlg.$wrapper.is(':visible')) dlg.hide();
+		if (dlg.display === false) dlg.$wrapper.one('shown.bs.modal', () => dlg.hide());
+		else if (dlg.$wrapper && dlg.$wrapper.is(':visible')) dlg.hide();
 	}
 
 	// Best-effort cancel of an in-flight instruction. The server reconciles a
@@ -3672,7 +3670,7 @@ frappe.provide('frappe.ui.form');
 					await new Promise((r) => setTimeout(r, keyedUrl ? 3000 : 1500));
 					continue;
 				}
-				dlg.hide();
+				hideDialog(dlg);
 				page.close();
 				if (m.ok) {
 					// Backend stamped card_unique_reference — reload so
@@ -4051,21 +4049,12 @@ frappe.provide('frappe.ui.form');
 			return { skip: false, ok: false };   // the server said why
 		}
 
-		const dlg = new frappe.ui.Dialog({
-			title: __('Refunding to card'),
-			fields: [{
-				fieldname: 'm', fieldtype: 'HTML',
-				options: `<p style="text-align:center;padding:18px;">${__('Refunding ${0} to the original card…', [amount.toFixed(2)])}</p>`,
-			}],
-		});
-		dlg.show();
-		dlg.$wrapper.find('.modal-header .close').hide();
 		try {
 			const r = await frappe.call({
 				method: 'ffl_integrations.payments.api.refund_pos_invoice',
 				args: { return_invoice_name: frm.doc.name },
+				freeze: true, freeze_message: __('Refunding ${0} to the original card…', [amount.toFixed(2)]),
 			});
-			dlg.hide();
 			const m = (r && r.message) || {};
 			// Not configured / original not gateway-charged — the return submits
 			// normally; the card refund is handled manually on the terminal.
@@ -4077,7 +4066,6 @@ frappe.provide('frappe.ui.form');
 			}
 			return { skip: false, ok: false };
 		} catch (err) {
-			dlg.hide();
 			if (!(err && err._server_messages)) {
 				frappe.msgprint({
 					title: __('Refund error'), indicator: 'red',

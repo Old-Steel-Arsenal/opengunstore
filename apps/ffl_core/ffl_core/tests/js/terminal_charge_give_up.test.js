@@ -58,3 +58,18 @@ test('a plain cancel still says so', async () => {
 	assert.strictEqual(res.ok, false);
 	assert.match(msgprints.join(), /was cancelled/);
 });
+
+test('a dialog whose answer beat its opening is closed once it is open', () => {
+	const start = BUNDLE.indexOf('function hideDialog(dlg)');
+	const sandbox = {};
+	vm.runInNewContext(`${BUNDLE.slice(start, BUNDLE.indexOf('\n\t}', start) + 3)}; this.hideDialog = hideDialog;`, sandbox);
+	const events = {};
+	let hidden = 0;
+	const dlg = { display: false, hide() { hidden += 1; }, $wrapper: { is: () => true, one: (e, fn) => { events[e] = fn; } } };
+	sandbox.hideDialog(dlg);
+	assert.strictEqual(hidden, 0);
+	events['shown.bs.modal']();
+	assert.strictEqual(hidden, 1);
+	sandbox.hideDialog({ ...dlg, display: true });
+	assert.strictEqual(hidden, 2);
+});

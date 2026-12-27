@@ -952,6 +952,8 @@ class ReceiveGoodsApp {
 		const mine = new Set(p.do_meta.serials || []);
 		const unknown = typed.filter((s) => !mine.has(s));
 		if (!unknown.length) { this._serialNote(''); return; }
+		const say = (text) => (p.line
+			? frappe.show_alert({ message: frappe.utils.escape_html(text), indicator: 'orange' }, 7) : this._serialNote(text));
 		frappe.call({
 			method: 'ffl_integrations.distributor.receive_bridge.match_incoming',
 			args: { item_code: p.item_code },
@@ -960,11 +962,14 @@ class ReceiveGoodsApp {
 					.find((c) => !(rgCandKind(p.do_meta) === 'do' && c.do_name === p.do_meta.do_name)
 						&& (c.serials || []).some((s) => unknown.includes(s)));
 				if (other) {
-					this._serialNote(__('Serial {0} is on order {1}. This gun was moved to that order.', [unknown[0], other.do_name]));
-					p.bucket = rgCandBucket(other); p.do_line = other.line_name; p.do_meta = other;
+					const at = p.line || p;   // the answer can come after Add to Receipt
+					if (p.line && !this.lines.includes(p.line)) return;
+					say(__('Serial {0} is on order {1}. This gun was moved to that order.', [unknown[0], other.do_name]));
+					at.bucket = rgCandBucket(other); at.do_line = other.line_name; at.do_meta = other;
 					this.session.choices[p.item_code] = other;
+					if (p.line) this._renderLines();
 				} else if (mine.size) {
-					this._serialNote(__('This serial is not on the distributor\'s invoice for this order. Check the box label.'));
+					say(__('This serial is not on the distributor\'s invoice for this order. Check the box label.'));
 				}
 			},
 		});
@@ -1572,8 +1577,8 @@ class ReceiveGoodsApp {
 			this.pending.serialsCtrl = fp('#p-serials', {
 				label: this._serialsLabel(item), fieldtype: 'Small Text', fieldname: 'serials', reqd: 1,
 				change: () => {
-					const raw = this.pending.serialsCtrl.get_value() || '';
-					this.pending.serials = raw.split('\n').map(s => s.trim()).filter(Boolean);
+					if (!this.pending) return;   // Add to Receipt was clicked first, and read them itself
+					this._readSerials();
 					this._checkSerialsAgainstOrder();
 				},
 			});
@@ -1728,9 +1733,16 @@ class ReceiveGoodsApp {
 		this.fields.scan.set_focus?.();
 	}
 
+	_readSerials() {
+		const p = this.pending;
+		p.serials = (p.serialsCtrl.get_value() || '').split('\n').map((s) => s.trim()).filter(Boolean);
+		return p.serials;
+	}
+
 	async _addPending() {
 		const p = this.pending;
 		if (!p || this._lineInUse()) return;
+		if (p.serialsCtrl && p.serials.join() !== this._readSerials().join()) this._checkSerialsAgainstOrder();   // a click straight from the box comes before its change
 		if (!(p.qty > 0)) { frappe.msgprint(__('Enter a quantity.')); return; }
 		// The server decides (_resolve_line_cost); asked here while the card is still open.
 		const zc = p.zeroCost ? p.zeroCost.read() : {};
@@ -1769,6 +1781,7 @@ class ReceiveGoodsApp {
 				zero_cost_reason: zc.zero_cost_reason || '', zero_cost_note: zc.zero_cost_note || '',
 				storage_location: p.storage_location || '',
 			});
+			p.line = staged;
 			this._rememberLocation(p);
 			this.pending = null;
 			this.$body.find('#pending-area').empty();
@@ -1816,6 +1829,7 @@ class ReceiveGoodsApp {
 			antique_locked: p.antique_locked ? 1 : 0,
 			storage_location: p.storage_location || '',
 		});
+		p.line = this.lines[this.lines.length - 1];
 		this._rememberLocation(p);
 		this.pending = null;
 		this.$body.find('#pending-area').empty();
