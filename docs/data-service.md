@@ -36,5 +36,5 @@ An experimental alternative to the hosted catalog for a new self-hosted store: t
 - **Catalog source** on Data Service Settings shows only while the extension is on, or once it is set to **Local**.
 - A site set to **Local** without the extension, or with it switched off, has no catalog. The Distributors page says what to install.
 - Moving from Local to a Data Service is supported. Fill in the connection first: the save checks that the service answers, and every registered change-feed cursor is cleared. The other way is refused once the site holds a cursor.
-- Before 2.6.0 the local catalog was part of the core. After the upgrade, install the extension: it takes over the tables and their rows.
+- Before 2.6.0 the local catalog was part of the core. Install the extension right after the upgrade: it takes over the tables and their rows. Until then every drop-ship house counts as stale, and the drop-ship extension publishes 0 stock if its zero-stock setting is on.
 - The core's side is `ffl_integrations/distributor/local_catalog.py` ([`gunshop_local_catalog`](extensions/hooks.md#first-party-only)). The sync runs on a worker of its own, the opt-in `queue-catalog` service. The core declares its queue (`ffl_integrations/distributor/catalog_queue.py`), because an extension may not write the server's configuration.

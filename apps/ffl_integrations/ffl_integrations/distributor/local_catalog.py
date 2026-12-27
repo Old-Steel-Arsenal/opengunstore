@@ -38,10 +38,26 @@ def is_local(strict: bool = False) -> bool | None:
 
 
 def provider():
-	"""The local catalog itself; None when its extension is missing or switched off.
-	One that fails to load raises: read as "missing", it would look like a site that
-	never had a catalog."""
-	return next((p for p in (frappe.get_attr(path)() for path in frappe.get_hooks(HOOK)) if p is not None), None)
+	"""The local catalog itself; None when its extension is missing, switched off or fails to
+	load (logged at most once an hour: every catalog read and desk boot asks)."""
+	for path in frappe.get_hooks(HOOK):
+		try:
+			answer = frappe.get_attr(path)()
+		except Exception:  # noqa: BLE001 — a broken extension must not take the settings pages down
+			_warn(path)
+			continue
+		if answer is not None:
+			return answer
+	return None
+
+
+def _warn(path: str) -> None:
+	from ffl_integrations.notifications import safe_log_error
+
+	key = f"{HOOK}_failed"
+	if not frappe.cache().get_value(key):
+		frappe.cache().set_value(key, 1, expires_in_sec=3600)
+		safe_log_error(f"{HOOK} provider failed: {path}", frappe.get_traceback())
 
 
 def missing_message() -> str:

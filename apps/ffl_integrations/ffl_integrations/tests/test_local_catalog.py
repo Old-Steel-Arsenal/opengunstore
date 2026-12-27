@@ -74,6 +74,23 @@ class TestWithAndWithoutTheExtension(_Case):
 				patch.object(frappe, "get_attr", side_effect={"x.off": lambda: None, "x.on": lambda: on}.get):
 			self.assertIs(local_catalog.provider(), on)
 
+	def test_one_that_fails_to_load_reads_as_missing_and_is_logged_once(self):
+		real = frappe.get_hooks
+		key = f"{local_catalog.HOOK}_failed"
+		frappe.cache().delete_value(key)
+		self.addCleanup(frappe.cache().delete_value, key)
+
+		def hooks(hook=None, *a, **kw):
+			return ["no_such_app.provider"] if hook == local_catalog.HOOK else real(hook, *a, **kw)
+
+		with patch.object(frappe, "get_hooks", side_effect=hooks), patch(IS_LOCAL, return_value=True), \
+				patch("ffl_integrations.notifications.safe_log_error") as log:
+			ds.clear_capabilities()
+			self.assertEqual(ds.capabilities()["catalog"], ds.OFF)
+			frappe.get_single("Data Service Settings").run_method("onload")
+			self.assertIn("OSA Local Catalog", local_catalog.status()["warning"])
+		log.assert_called_once()
+
 	def test_the_hook_is_first_party(self):
 		from ffl_core.extensions.lint import FIRST_PARTY_HOOKS, FIRST_PARTY_IDS
 
