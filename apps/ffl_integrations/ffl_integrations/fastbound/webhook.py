@@ -376,7 +376,7 @@ def _fetch_4473_disposition_items(disposition_id: str) -> list:
 	to whatever the event payload happened to carry. When guns are added to a 4473 in
 	more than one pass, form4473.completed can carry only some of them and the
 	late-added gun ends up with no Retail Sale disposition — the sale then dies at the
-	submit gate with the card already charged (FIT0039
+	submit gate with the card already charged (FIT9039
 	was added at 14:36, the payload held only U360725). So ask the relation from the
 	other side: which bound-book items carry this dispositionId.
 
@@ -556,15 +556,15 @@ def _find_draft_invoices_for_serials(serials: list[str]) -> dict[str, list[str]]
 
 	A POS Invoice Item line can carry MULTIPLE serials newline-joined (ERPNext
 	qty>1 semantics), so an exact `serial_no IN (...)` match would miss a two-gun
-	line entirely ("J4940\\n7805C"). Pre-filter
+	line entirely ("J9940\\n9805C"). Pre-filter
 	with an (escaped) LIKE superset, then split each line and keep only the target
 	serials that are exact tokens — so a serial that is merely a substring of
 	another line's serial can never false-hit.
 
 	Case contract: matching is CASE-INSENSITIVE (both sides ``.casefold()``),
 	restoring the historical ``serial_no IN (...)`` behavior — the column's
-	``*_ci`` collation folded case, so ``j4940`` (FastBound) matched a stored
-	``J4940``. Our serials round-trip through FastBound from the same source, so
+	``*_ci`` collation folded case, so ``j9940`` (FastBound) matched a stored
+	``J9940``. Our serials round-trip through FastBound from the same source, so
 	a case-only difference is not a real distinct gun; treating it as a miss
 	would strand the exact sale this fix exists to unstick (lead-ratified, M1).
 	The returned serial is always OUR stored line serial, so downstream mints the
@@ -620,7 +620,7 @@ def _record_disposition_audit(*, invoice_name: str, serials: list[str],
 
 	A single POS Invoice Item line can carry multiple serials newline-joined
 	(qty>1), so split each line and mint one disposition per gun — each paired
-	with its own item_code, never one whose `serial` is the raw "J4940\\n7805C"
+	with its own item_code, never one whose `serial` is the raw "J9940\\n9805C"
 	string."""
 	wanted_cf = {s.casefold() for s in serials if s}
 	if not wanted_cf:
@@ -759,7 +759,7 @@ def _handle_form4473_completed(data: dict) -> None:
 	#
 	# The payload's own `items` is not trustworthy on its own: when guns are added to a
 	# 4473 in more than one pass, form4473.completed can carry only the earlier batch
-	# (a past invoice — FIT0039 was added at 14:36, the payload held only
+	# (a past invoice — FIT9039 was added at 14:36, the payload held only
 	# U360725). The bound-book lookup is the authoritative side, but it can come back
 	# short too (FastBound unreachable, filter degraded, replication lag). So take the
 	# union and let it drive EVERYTHING downstream — the invoice match, the doc-level
@@ -1008,7 +1008,7 @@ def _handle_disposition_committed(data: dict) -> None:
 	# P5: once coverage has run, warn LOUDLY if a
 	# linked POS Invoice still has a firearm serial with no matching Retail Sale
 	# disposition — the serial on the invoice line doesn't match the serial the 4473
-	# was run on (a mistyped/swapped serial, H5123 vs V2689). The submit hard-gate
+	# was run on (a mistyped/swapped serial, H9123 vs V9689). The submit hard-gate
 	# (_require_disposition_coverage) is the guarantee; this surfaces the mismatch
 	# EARLY so staff fix it before Complete Order rather than discovering it at submit.
 	if names:
@@ -1058,7 +1058,7 @@ def _alert_invoice_serial_coverage(disposition_id: str, invoice_names: list[str]
 	early alarm on any firearm serial that has NO matching committed Retail Sale
 	disposition — i.e. the serial on the invoice line doesn't match the serial the
 	4473 was run on (a mistyped/swapped serial: a past incident,
-	H5123 vs V2689). Best-effort early warning; the submit hard-gate
+	H9123 vs V9689). Best-effort early warning; the submit hard-gate
 	(_require_disposition_coverage) is the guarantee."""
 	# The SAME predicate the submit gate uses — the alarm is just an earlier preview
 	# of the gate, so they share covered_serials_for_invoice and can't drift.
@@ -1214,7 +1214,7 @@ def _sync_fb_direct_disposal_stock(disposition_id: str, data: dict,
 			if is_4473:
 				# NEVER-linked 4473 mismatch: a 4473 (retail) disposition with NO linked
 				# invoice and a serial on NO open invoice. A 4473 sale MUST go through POS,
-				# so this is a suspected mistyped/swapped serial (H5123 vs V2689) — alarm +
+				# so this is a suspected mistyped/swapped serial (H9123 vs V9689) — alarm +
 				# HOLD; a human reconciles against FastBound. We never auto-dispose a
 				# possibly-mistyped retail serial (under-sync is the safe direction).
 				_raise_direct_4473_no_invoice_alarm(disposition_id, t["serial"])

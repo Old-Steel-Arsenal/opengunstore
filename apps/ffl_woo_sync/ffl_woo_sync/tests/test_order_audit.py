@@ -208,14 +208,14 @@ class TestWebRevenueBackstop(FrappeTestCase):
 		return [c.kwargs.get("title") for c in m.log.call_args_list]
 
 	def test_books_each_unbooked_order_through_its_completion_job_and_logs_the_miss(self):
-		m = self._run(unbooked=["WOO-ORD-01782", "WOO-ORD-01735"])
-		self.assertEqual(m.result["booked"], ["WOO-ORD-01782", "WOO-ORD-01735"])
+		m = self._run(unbooked=["WOO-ORD-90006", "WOO-ORD-90005"])
+		self.assertEqual(m.result["booked"], ["WOO-ORD-90006", "WOO-ORD-90005"])
 		self.assertEqual(m.result["failed"], [])
 		self.assertEqual([c.args[0] for c in m.booker.call_args_list],
-			["WOO-ORD-01782", "WOO-ORD-01735"])
+			["WOO-ORD-90006", "WOO-ORD-90005"])
 		self.assertEqual(m.commit.call_count, 2)
 		m.rollback.assert_not_called()
-		self.assertIn("Web revenue backstop booked WOO-ORD-01782", self._titles(m))
+		self.assertIn("Web revenue backstop booked WOO-ORD-90006", self._titles(m))
 
 	def test_an_order_the_primary_job_already_booked_is_not_reported_as_a_miss(self):
 		# The row lock serialises an overlap: the second caller sees "exists".
@@ -260,18 +260,18 @@ class TestWebRevenueBackstop(FrappeTestCase):
 		self.assertEqual(m.once.call_args.kwargs["title"], "Web revenue backstop failed: WOO-ORD-BAD")
 
 	def test_issues_the_stock_leg_of_invoices_missing_a_delivery_note(self):
-		m = self._run(undelivered=["ACC-SINV-00330"])
-		self.assertEqual(m.result["delivered"], ["ACC-SINV-00330"])
-		self.assertEqual(m.leg.call_args[0][0].name, "ACC-SINV-00330")
+		m = self._run(undelivered=["ACC-SINV-90330"])
+		self.assertEqual(m.result["delivered"], ["ACC-SINV-90330"])
+		self.assertEqual(m.leg.call_args[0][0].name, "ACC-SINV-90330")
 		m.commit.assert_called_once()
-		self.assertIn("Web stock backstop delivered ACC-SINV-00330", self._titles(m))
+		self.assertIn("Web stock backstop delivered ACC-SINV-90330", self._titles(m))
 
 	def test_a_stock_leg_that_could_not_issue_is_not_counted_as_delivered(self):
 		# deliver_web_stock_lines never raises — it alerts and returns [] — so the
 		# invoice simply stays a candidate for the next run.
-		m = self._run(undelivered=["ACC-SINV-00331"], deliver=lambda si: [])
+		m = self._run(undelivered=["ACC-SINV-90331"], deliver=lambda si: [])
 		self.assertEqual(m.result["delivered"], [])
-		self.assertNotIn("Web stock backstop delivered ACC-SINV-00331", self._titles(m))
+		self.assertNotIn("Web stock backstop delivered ACC-SINV-90331", self._titles(m))
 
 	def test_noop_when_nothing_is_owed(self):
 		m = self._run()

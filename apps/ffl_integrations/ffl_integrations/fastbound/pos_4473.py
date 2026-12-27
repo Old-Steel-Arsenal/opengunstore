@@ -307,7 +307,7 @@ def _book_hand_asserted_4473(invoice_name: str, *, reason: str, note_prefix: str
 	created: list[str] = []
 	# A firearm line can carry multiple serials newline-joined (qty>1) — split so
 	# each gun gets its OWN disposition, never one whose `serial` is the raw
-	# "J4940\n7805C" string. Idempotency (a partial
+	# "J9940\n9805C" string. Idempotency (a partial
 	# webhook sync, a re-clicked override, a double-tapped checkbox) is enforced
 	# under an advisory lock so a double click can't double-mint (ledger #1).
 	for row in firearm_rows:

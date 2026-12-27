@@ -76,7 +76,7 @@ class TestReconcileRespectsAHandTrashedProduct(FrappeTestCase):
         with patch("ffl_woo_sync.woocommerce.client.WooCommerceClient.from_settings",
                    return_value=client), \
              answer_only("frappe.get_all", doctype_is("Item", "Sales Invoice Item", "Serial No"), side_effect=_serial_rows([
-                 frappe._dict(name="410054", woo_product_id="1143",
+                 frappe._dict(name="900054", woo_product_id="1143",
                               woo_reserved=0, item_code="SG551")])), \
              patch("ffl_woo_sync.woocommerce.sync.effective_serial_price",
                    return_value=price), \
@@ -140,7 +140,7 @@ class TestUnpricedIsCheckedBeforeHidden(FrappeTestCase):
         with patch("ffl_woo_sync.woocommerce.client.WooCommerceClient.from_settings",
                    return_value=client), \
              answer_only("frappe.get_all", doctype_is("Item", "Sales Invoice Item", "Serial No"), side_effect=_serial_rows([
-                 frappe._dict(name="410054", woo_product_id="1143",
+                 frappe._dict(name="900054", woo_product_id="1143",
                               woo_reserved=0, item_code="SG551")])), \
              patch("ffl_woo_sync.woocommerce.sync.effective_serial_price",
                    return_value=0.0), \
@@ -164,7 +164,7 @@ class TestUnpricedIsCheckedBeforeHidden(FrappeTestCase):
         with patch("ffl_woo_sync.woocommerce.client.WooCommerceClient.from_settings",
                    return_value=client), \
              answer_only("frappe.get_all", doctype_is("Item", "Sales Invoice Item", "Serial No"), side_effect=_serial_rows([
-                 frappe._dict(name="410054", woo_product_id="1143",
+                 frappe._dict(name="900054", woo_product_id="1143",
                               woo_reserved=0, item_code="SG551")])), \
              patch("ffl_woo_sync.woocommerce.sync.effective_serial_price",
                    return_value=0.0), \
@@ -185,7 +185,7 @@ class TestHandoffToTheMergedGuard(FrappeTestCase):
     without the other, and they were written days apart against different
     incidents — exactly the kind of join that rots silently. The chain is
     therefore pinned end to end, using the real incident's data: SG 551 serials
-    410054 / 415635, Woo products 955 / 956, hand-trashed on 2026-07-19 and
+    900054 / 905635, Woo products 955 / 956, hand-trashed on 2026-07-19 and
     revived by the 00:00 CT sweep *after* the guard was already live in prod — because
     the guard reads the POS flag, and nobody had set it.
     """
@@ -205,7 +205,7 @@ class TestHandoffToTheMergedGuard(FrappeTestCase):
                    return_value=5400.0), \
              patch("frappe.db.set_value") as mock_sv:
             mock_ga.side_effect = _serial_rows([
-                frappe._dict(name="415635", woo_product_id="956",
+                frappe._dict(name="905635", woo_product_id="956",
                              woo_reserved=0, item_code="SG551")])
             from ffl_woo_sync.woocommerce.tasks import _run_reconcile
             _run_reconcile()
@@ -237,7 +237,7 @@ class TestHandoffToTheMergedGuard(FrappeTestCase):
 
         with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No"), side_effect=_gv), \
              patch("frappe.db.set_value") as mock_sv:
-            result = sync.push_serial("415635", client=client, attr_ids={}, _retries=0)
+            result = sync.push_serial("905635", client=client, attr_ids={}, _retries=0)
         self.assertEqual(result.get("skipped"), "delisted")
         client.update_product.assert_not_called()
         mock_sv.assert_not_called()
@@ -260,10 +260,10 @@ class TestHandoffToTheMergedGuard(FrappeTestCase):
 
         with patch("ffl_woo_sync.woocommerce.sync._now", return_value="2026-07-19 12:00:00"), \
              patch("ffl_woo_sync.woocommerce.mapping.serial_to_product_payload",
-                   return_value={"sku": "SG551::415635", "status": "publish"}), \
+                   return_value={"sku": "SG551::905635", "status": "publish"}), \
              answer_only("frappe.db.get_value", doctype_is("Item", "Serial No"), side_effect=_gv), \
              patch("frappe.db.set_value") as mock_sv:
-            sync.push_serial("415635", client=client, attr_ids={}, _retries=0, _relist=True)
+            sync.push_serial("905635", client=client, attr_ids={}, _retries=0, _relist=True)
         client.update_product.assert_called_once()
         self.assertEqual(mock_sv.call_args[0][2]["woo_delisted"], 0)
 
@@ -286,7 +286,7 @@ class TestHandoffToTheMergedGuard(FrappeTestCase):
 
         with answer_only("frappe.db.get_value", doctype_is("Item", "Serial No"), side_effect=_gv), \
              patch("frappe.db.set_value"):
-            result = sync.push_serial("415635", client=client, attr_ids={}, _retries=0, _relist=True)
+            result = sync.push_serial("905635", client=client, attr_ids={}, _retries=0, _relist=True)
         self.assertEqual(result.get("skipped"), "unpriced")
         published = [c for c in client.update_product.call_args_list
                      if c.args[1].get("status") == "publish"]
@@ -310,7 +310,7 @@ class TestTheUnpricedDraftConverges(FrappeTestCase):
         with patch("ffl_woo_sync.woocommerce.client.WooCommerceClient.from_settings",
                    return_value=client), \
              answer_only("frappe.get_all", doctype_is("Item", "Sales Invoice Item", "Serial No"), side_effect=_serial_rows([
-                 frappe._dict(name="410054", woo_product_id="1143",
+                 frappe._dict(name="900054", woo_product_id="1143",
                               woo_reserved=0, item_code="SG551")])), \
              patch("ffl_woo_sync.woocommerce.sync.effective_serial_price",
                    return_value=0.0), \

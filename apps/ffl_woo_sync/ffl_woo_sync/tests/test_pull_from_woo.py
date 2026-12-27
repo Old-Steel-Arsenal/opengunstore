@@ -255,7 +255,7 @@ class TestPullItem(_PullBase):
 class TestPullSerial(_PullBase):
     def test_description_stored_as_plain_text(self):
         product = _wc_payload(description="<p>Line one</p><br>Line two &amp; Co")
-        _result, doc, mock_price = self._run("SG551::410054", product=product)
+        _result, doc, mock_price = self._run("SG551::900054", product=product)
         self.assertEqual(doc.doctype, "Serial No")
         self.assertEqual(doc.description, "Line one\n\nLine two & Co")
         self.assertEqual(doc.sell_price, 129.99)
@@ -268,14 +268,14 @@ class TestPullSerial(_PullBase):
         firearm.serial_sell_price — writing it would be a silent no-op
         reported as success."""
         result, doc, _price = self._run(
-            "SG551::410054", values={("Item", "uniform_sell_price"): 1})
+            "SG551::900054", values={("Item", "uniform_sell_price"): 1})
         self.assertFalse(hasattr(doc, "sell_price"))
         self.assertNotIn("sell_price", result["updated"])
         self.assertIn("uniform", result["price_note"])
 
     def test_sku_parent_mismatch_is_refused(self):
         with self.assertRaises(frappe.ValidationError):
-            self._run("OTHER-ITEM::410054")
+            self._run("OTHER-ITEM::900054")
 
 
 class TestPullRefusals(_PullBase):
@@ -412,7 +412,7 @@ class TestPullSale(_PullBase):
 
     def test_serial_adopts_the_sale_trio(self):
         product = _wc_payload(sale_price="99.00")
-        _result, doc, _price = self._run("SG551::410054", product=product)
+        _result, doc, _price = self._run("SG551::900054", product=product)
         self.assertEqual(doc.sale_sell_price, 99.0)
 
     def test_uniform_parent_skips_the_sale_with_a_note(self):
@@ -420,7 +420,7 @@ class TestPullSale(_PullBase):
         firearm.serial_sale_fields ignores the serial's own sale tag."""
         product = _wc_payload(sale_price="99.00")
         result, doc, _price = self._run(
-            "SG551::410054", product=product,
+            "SG551::900054", product=product,
             values={("Item", "uniform_sell_price"): 1})
         self.assertFalse(hasattr(doc, "sale_sell_price"))
         self.assertIn("uniform", result["sale_note"])

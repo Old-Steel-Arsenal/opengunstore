@@ -695,7 +695,7 @@ class Pos4473Recovery(FrappeTestCase):
 			frappe.db.set_value("POS Invoice", inv, "docstatus", 0, update_modified=False)
 			self._cleanup(inv, ser)
 
-	# --------------------------------------- DISP-2026-02000: abandoned orders
+	# --------------------------------------- DISP-2026-90002: abandoned orders
 
 	def _fb(self, rows, *, error=None, delete_raises=None, after=None):
 		"""Stand in for FastBound: `_probe_fastbound` answers `rows`, and the

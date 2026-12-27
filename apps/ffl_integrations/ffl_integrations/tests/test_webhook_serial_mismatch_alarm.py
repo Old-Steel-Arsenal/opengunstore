@@ -1,6 +1,6 @@
 """P5 — when a committed disposition is linked to
 a POS Invoice whose firearm line serial does NOT match the serial the 4473 was run
-on (H5123 vs V2689), the webhook currently, SILENTLY, routes the unmatched serial
+on (H9123 vs V9689), the webhook currently, SILENTLY, routes the unmatched serial
 to the direct-disposal stock sync. It must instead raise an early, loud alarm
 (Error Log + invoice comment + realtime nudge to POS) so staff catch it before
 submit — and it must NOT auto-dispose a serial that belongs to a linked retail
@@ -53,7 +53,7 @@ class SerialMismatchAlarm(FrappeTestCase):
 		disposition → loud alarm: Error Log + invoice comment + realtime."""
 		from ffl_integrations.fastbound import webhook as fb
 		gd = MagicMock()
-		with patch.object(fb, "_invoice_firearm_serials", return_value={"V2689"}), \
+		with patch.object(fb, "_invoice_firearm_serials", return_value={"V9689"}), \
 		     patch.object(fb.frappe, "get_all", return_value=[]), \
 		     patch.object(fb, "_log_error") as log, \
 		     patch.object(fb.frappe, "publish_realtime") as rt, \
@@ -66,14 +66,14 @@ class SerialMismatchAlarm(FrappeTestCase):
 		gd.add_comment.assert_called_once()
 		rt.assert_called_once()
 		# The uncovered serial must appear in the realtime payload for the POS nudge.
-		self.assertIn("V2689", str(rt.call_args))
+		self.assertIn("V9689", str(rt.call_args))
 
 	def test_no_alarm_when_every_invoice_serial_is_covered(self):
 		"""The normal path: the invoice's firearm serial IS covered by a Retail
 		Sale disposition → no alarm at all."""
 		from ffl_integrations.fastbound import webhook as fb
-		with patch.object(fb, "_invoice_firearm_serials", return_value={"V2689"}), \
-		     patch.object(fb.frappe, "get_all", return_value=["V2689"]), \
+		with patch.object(fb, "_invoice_firearm_serials", return_value={"V9689"}), \
+		     patch.object(fb.frappe, "get_all", return_value=["V9689"]), \
 		     patch.object(fb, "_log_error") as log, \
 		     patch.object(fb.frappe, "publish_realtime") as rt, \
 		     patch.object(fb.frappe, "get_doc") as gd:
@@ -87,7 +87,7 @@ class SerialMismatchAlarm(FrappeTestCase):
 class DirectDisposalSkipsLinkedSale(FrappeTestCase):
 	"""A disposition LINKED to a POS Invoice is a retail sale — the POS owns its
 	stock-out, so it must never be routed to the direct-disposal stock sync (that
-	silent routing is exactly how H5123 was wrongly headed out of stock)."""
+	silent routing is exactly how H9123 was wrongly headed out of stock)."""
 
 	def setUp(self):
 		super().setUp()
@@ -111,14 +111,14 @@ class DirectDisposalSkipsLinkedSale(FrappeTestCase):
 
 # is4473 with NO linked/matching invoice — the "never-linked" mismatch variant.
 # Realistic anonymized committed payload (top-level is4473:true + type:"Sale" + items[]).
-_DATA_4473 = _committed_payload("FB-DISP-4473-NOINV", [("FB-IT-1", "H5123-X")],
+_DATA_4473 = _committed_payload("FB-DISP-4473-NOINV", [("FB-IT-1", "H9123-X")],
 	is4473=True, type_="Sale")
-_TARGET_4473 = {"serial": "H5123-X", "item_code": "GUN-X", "warehouse": "WH-1", "fb_id": "FB-IT-1"}
+_TARGET_4473 = {"serial": "H9123-X", "item_code": "GUN-X", "warehouse": "WH-1", "fb_id": "FB-IT-1"}
 
 
 class DirectDisposal4473NoInvoice(FrappeTestCase):
 	"""The 'never-linked' variant: a single-gun 4473 whose serial was mistyped on
-	the invoice (invoice line V2689, 4473 run on H5123) never links to any invoice,
+	the invoice (invoice line V9689, 4473 run on H9123) never links to any invoice,
 	so form4473.completed can't match it. When disposition.committed's is4473 gun
 	reaches the direct-disposal path with NO linked invoice and NO open invoice
 	carrying it, it must HOLD + alarm — never silently auto-dispose a possibly-
@@ -146,7 +146,7 @@ class DirectDisposal4473NoInvoice(FrappeTestCase):
 		mock_issue.assert_not_called()
 		# Alarmed loudly.
 		log.assert_called()
-		self.assertIn("H5123-X", str(log.call_args))
+		self.assertIn("H9123-X", str(log.call_args))
 
 	@patch("ffl_core.firearm.issue_serial", return_value="STE-OK")
 	@patch("ffl_integrations.fastbound.webhook._serial_on_open_pos_invoice", return_value=False)
@@ -166,14 +166,14 @@ class DirectDisposal4473NoInvoice(FrappeTestCase):
 		that derived is_4473=True (e.g. from a retail committed row) forces HOLD."""
 		from ffl_integrations.fastbound import webhook as fb
 		frappe.set_user("Guest")
-		payload = {"items": [{"id": "FB-IT-1", "serial": "H5123-X"}]}  # NO is4473 flag
+		payload = {"items": [{"id": "FB-IT-1", "serial": "H9123-X"}]}  # NO is4473 flag
 		with patch.object(fb.frappe, "get_all", return_value=[]), \
 		     patch.object(fb, "_log_error") as log, \
 		     patch.object(fb.frappe, "publish_realtime"):
 			fb._sync_fb_direct_disposal_stock("FB-DISP-NOFLAG", payload, is_4473=True)
 		mock_issue.assert_not_called()          # HELD
 		log.assert_called()                     # alarmed
-		self.assertIn("H5123-X", str(log.call_args))
+		self.assertIn("H9123-X", str(log.call_args))
 
 
 class CommittedDerivesIs4473(FrappeTestCase):

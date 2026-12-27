@@ -40,14 +40,14 @@ class TestGuardRefusalsAreReportedNotCountedAsSuccess(FrappeTestCase):
         with answer_only("frappe.db.get_value", doctype_is("Item"),
                    return_value={"is_firearm": 1, "uniform_sell_price": 0}), \
              patch("ffl_woo_sync.woocommerce.client_api.WooCommerceClient") as MockWC, \
-             answer_only("frappe.get_all", doctype_is("Serial No"), return_value=["410054", "415635"]), \
+             answer_only("frappe.get_all", doctype_is("Serial No"), return_value=["900054", "905635"]), \
              patch("ffl_woo_sync.woocommerce.sync.push_serial") as mock_ps:
             MockWC.from_settings.return_value = mock_client
             mock_ps.return_value = push_result
             return push_item_now("SG551")
 
     def test_a_refused_serial_is_not_counted_as_pushed(self):
-        result = self._run_aggregate({"skipped": "delisted", "serial_no": "410054"})
+        result = self._run_aggregate({"skipped": "delisted", "serial_no": "900054"})
         self.assertEqual(result["pushed"], [])
         self.assertEqual(len(result["skipped"]), 2)
 
@@ -63,7 +63,7 @@ class TestGuardRefusalsAreReportedNotCountedAsSuccess(FrappeTestCase):
         the per-gun route that does."""
         result = self._run_aggregate({"skipped": "delisted"})
         entry = result["skipped"][0]
-        self.assertEqual(entry["serial_no"], "410054")
+        self.assertEqual(entry["serial_no"], "900054")
         self.assertEqual(entry["reason"], "delisted")
         self.assertIn("Serial No", entry["message"])
 
@@ -75,14 +75,14 @@ class TestGuardRefusalsAreReportedNotCountedAsSuccess(FrappeTestCase):
         """Regression guard: the ordinary path must stay green."""
         result = self._run_aggregate({"id": 999})
         self.assertTrue(result["ok"])
-        self.assertEqual(result["pushed"], ["410054", "415635"])
+        self.assertEqual(result["pushed"], ["900054", "905635"])
         self.assertEqual(result["skipped"], [])
 
     def test_single_gun_whitelist_path_reports_the_refusal(self):
         """The other half of major-1: push_serial_now on a refused gun."""
         with patch("ffl_woo_sync.woocommerce.sync.push_serial",
-                   return_value={"skipped": "unpriced", "serial_no": "410054"}):
-            result = push_serial_now("410054")
+                   return_value={"skipped": "unpriced", "serial_no": "900054"}):
+            result = push_serial_now("900054")
         self.assertFalse(result["ok"])
         self.assertEqual(result["skipped"], "unpriced")
         self.assertEqual(result["woo_product_id"], "")

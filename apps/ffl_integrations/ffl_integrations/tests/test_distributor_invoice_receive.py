@@ -735,7 +735,7 @@ class TestInvoiceReceiveReview(_InvoiceBase):
 		self.assertIn("already", str(ctx.exception))
 
 	def test_the_upc_is_its_own_field(self):
-		line = normalize_shipment("4022784237", RSR_SHIPMENT, "dealer")["lines"][0]
+		line = normalize_shipment("4999784237", RSR_SHIPMENT, "dealer")["lines"][0]
 		self.assertEqual(line["upc"], "815835015408")
 		self.assertEqual(normalize_invoice({"S1INV": "1"}, [{"SINUM": "5", "SQTY": "1", "SGROS": "1",
 			"IDESC": "X", "ORDNO": "3"}], [])["lines"][0].get("upc", ""), "")

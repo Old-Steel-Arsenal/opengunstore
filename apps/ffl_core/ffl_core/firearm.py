@@ -795,7 +795,7 @@ def toggle_serial_service_need(serial: str, value: int | str) -> dict:
 	"""
 	frappe.has_permission("Serial No", "write", throw=True)
 	# Force a string. A client caller can hand us a non-string serial: jQuery's
-	# .data('serial') coerces a numeric-looking Serial No name (e.g. "1393829")
+	# .data('serial') coerces a numeric-looking Serial No name (e.g. "9000829")
 	# to a JS Number, which arrives here as an int. frappe.db.exists/get_value
 	# would then compare an integer against the varchar `name` column, making
 	# MySQL coerce every row and error (1292 Truncated incorrect DECIMAL value)

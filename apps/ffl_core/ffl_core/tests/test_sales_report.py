@@ -273,13 +273,13 @@ class SalesReportLogic(FrappeTestCase):
 		# are distinguishable. Real repro: a past invoice.
 		rows = _build_rows(
 			[_hdr("W120", voucher_type="Sales Invoice", net=578.99, total=626.76,
-				po_no="2134", woo_online_order="WOO-ORD-01122")],
-			{"W120": [_line("CZ75", qty=1, net=578.99, serial="F7550")]},
+				po_no="9134", woo_online_order="WOO-ORD-90001")],
+			{"W120": [_line("CZ75", qty=1, net=578.99, serial="F9550")]},
 			{"CZ75": {"is_firearm": 1, "valuation_rate": 0.0, "item_group": "Pistol"}},
-			{"F7550": 446.80}, "")
+			{"F9550": 446.80}, "")
 		r = _data(rows)[0]
-		self.assertEqual(r.get("order_ref"), "2134")   # bare value; FE renders "#2134"
-		self.assertEqual(r.get("serials"), "F7550")
+		self.assertEqual(r.get("order_ref"), "9134")   # bare value; FE renders "#9134"
+		self.assertEqual(r.get("serials"), "F9550")
 
 	def test_order_ref_falls_back_to_woo_online_order(self):
 		# order_ref = po_no or woo_online_order or "": a web SI with no po_no still
@@ -944,16 +944,16 @@ class SalesReportProductRows(FrappeTestCase):
 		# expression as the Order view — for the FE pass-through (Web shows the Woo
 		# #, POS shows ""). Added to the parent order row ONLY: the flat product
 		# child rows are unchanged (not added there).
-		web = _phdr("SW", net=578.99, total=626.76, po_no="2134", woo_online_order="WOO-ORD-01122")
+		web = _phdr("SW", net=578.99, total=626.76, po_no="9134", woo_online_order="WOO-ORD-90001")
 		pos = _phdr("PC", voucher_type="POS Invoice", date="2026-06-16", net=100.0, total=108.0)
-		lines = {"SW": [_pline("r_w", "CZ75", 1, 578.99, serial="F7550")],
+		lines = {"SW": [_pline("r_w", "CZ75", 1, 578.99, serial="F9550")],
 			"PC": [_pline("r_p", "AMMO", 1, 100.0)]}
 		meta = {"CZ75": {"is_firearm": 1, "valuation_rate": 0.0, "item_group": "Pistol"},
 			"AMMO": {"is_firearm": 0, "valuation_rate": 30.0, "item_group": "Ammunition"}}
-		rows = self._rows([web, pos], lines, meta, {"F7550": 446.80},
+		rows = self._rows([web, pos], lines, meta, {"F9550": 446.80},
 			{"SW": [], "PC": []}, {"SW": [], "PC": []}, detail=True)
 		orders = {r["invoice"]: r for r in rows if r.get("row_kind") == "order"}
-		self.assertEqual(orders["SW"].get("order_ref"), "2134")   # Web → Woo storefront #
+		self.assertEqual(orders["SW"].get("order_ref"), "9134")   # Web → Woo storefront #
 		self.assertEqual(orders["PC"].get("order_ref"), "")        # POS → blank (FE "—")
 		# the exemption stays scoped: flat product CHILD rows do NOT gain order_ref.
 		self.assertNotIn("order_ref", next(r for r in rows if r.get("row_kind") == "product"))

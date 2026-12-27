@@ -53,7 +53,7 @@ def _srow(item_code=LISTING, confirmed_serial="", stock_hold_serial="",
 	})
 
 
-def _order(name="WOO-ORD-00001", woo_order_id="4951"):
+def _order(name="WOO-ORD-00001", woo_order_id="9951"):
 	o = MagicMock()
 	o.name = name
 	o.woo_order_id = woo_order_id
@@ -74,7 +74,7 @@ class TestSerialIdentityProblem(FrappeTestCase):
 	it (only `wrong_item` may re-bucket, only the others take a typo suggestion),
 	so a wrong kind is a wrong action, not just a wrong message."""
 
-	def _problem(self, sn, item_code=LISTING, serial="RMN092762"):
+	def _problem(self, sn, item_code=LISTING, serial="RMN902762"):
 		from ffl_woo_sync.woocommerce.webhook import _serial_identity_problem
 		return _serial_identity_problem(serial, sn, item_code)
 
@@ -86,7 +86,7 @@ class TestSerialIdentityProblem(FrappeTestCase):
 	def test_unknown_serial_says_it_does_not_exist(self):
 		kind, reason = self._problem(None)
 		self.assertEqual(kind, "unknown")
-		self.assertIn("RMN092762", reason)
+		self.assertIn("RMN902762", reason)
 		# Must NOT send staff to Reassign Item — there is nothing to reassign.
 		self.assertNotIn("Reassign", reason)
 
@@ -133,7 +133,7 @@ class TestApplyDealerSerialCrossItem(FrappeTestCase):
 		# test holds whichever worker / order it runs in.
 		frappe.get_meta("Serial No")
 
-	def _apply(self, *, sn, sells_through, row=None, serial="RMN092762"):
+	def _apply(self, *, sn, sells_through, row=None, serial="RMN902762"):
 		"""Run _apply_dealer_serial with the two lookups it makes on the mismatch
 		path stubbed, and hand back (changed, row, enqueue mock)."""
 		from ffl_woo_sync.woocommerce.webhook import _apply_dealer_serial
@@ -157,7 +157,7 @@ class TestApplyDealerSerialCrossItem(FrappeTestCase):
 			enqueue.call_args[0][0],
 			"ffl_woo_sync.woocommerce.tasks.rebucket_and_apply_serial_task")
 		kwargs = enqueue.call_args[1]
-		self.assertEqual(kwargs["serial_no"], "RMN092762")
+		self.assertEqual(kwargs["serial_no"], "RMN902762")
 		self.assertEqual(kwargs["target_item"], LISTING)
 		self.assertEqual(kwargs["woo_online_order"], "WOO-ORD-00001")
 		# Carried so a failed move can re-flag THIS row instead of leaving the
@@ -174,7 +174,7 @@ class TestApplyDealerSerialCrossItem(FrappeTestCase):
 		staff. Telling them to reconcile something POS is already fixing is how a
 		second person starts hand-moving the same gun."""
 		_, row, _, _ = self._apply(sn=_sn(item_code=POOL), sells_through=LISTING)
-		self.assertIn("RMN092762", row.reservation_error)
+		self.assertIn("RMN902762", row.reservation_error)
 		self.assertNotIn("must reconcile", row.reservation_error)
 		self.assertNotIn("Reassign Item", row.reservation_error)
 
@@ -235,8 +235,8 @@ class TestApplyDealerSerialCrossItem(FrappeTestCase):
 			 patch(f"{WEBHOOK}._queue_wc_order_note"), \
 			 patch(f"{WEBHOOK}._log_error"), \
 			 patch("frappe.enqueue") as enqueue:
-			first = _apply_dealer_serial(_order(), row, "RMN092762")
-			second = _apply_dealer_serial(_order(), row, "RMN092762")
+			first = _apply_dealer_serial(_order(), row, "RMN902762")
+			second = _apply_dealer_serial(_order(), row, "RMN902762")
 		self.assertTrue(first)
 		self.assertFalse(second)
 		self.assertEqual(enqueue.call_count, 2)
@@ -249,7 +249,7 @@ class TestApplyDealerSerialCrossItem(FrappeTestCase):
 			 patch(f"{WEBHOOK}._sells_through") as sells_through, \
 			 patch(f"{WEBHOOK}._reserve_serial"), \
 			 patch(f"{WEBHOOK}._enqueue_serial_or_item_push"):
-			_apply_dealer_serial(_order(), _srow(), "RMN092762")
+			_apply_dealer_serial(_order(), _srow(), "RMN902762")
 		sells_through.assert_not_called()
 
 
@@ -310,7 +310,7 @@ class TestRebucketAndApplySerialTask(FrappeTestCase):
 			 patch("frappe.log_error") as log_error, \
 			 patch("frappe.db.rollback") as rollback:
 			tasks.rebucket_and_apply_serial_task(
-				serial_no="RMN092762", target_item=LISTING,
+				serial_no="RMN902762", target_item=LISTING,
 				woo_online_order="WOO-ORD-00001", serial_row_name="row0001",
 				site="retail")
 		return frappe._dict(reassign=reassign, order=order, apply_=apply_,
@@ -318,7 +318,7 @@ class TestRebucketAndApplySerialTask(FrappeTestCase):
 
 	def test_moves_the_gun_then_re_applies_the_serial(self):
 		r = self._run()
-		r.reassign.assert_called_once_with("RMN092762", LISTING)
+		r.reassign.assert_called_once_with("RMN902762", LISTING)
 		r.apply_.assert_called_once()
 		r.order.save.assert_called_once()
 		r.log_error.assert_not_called()

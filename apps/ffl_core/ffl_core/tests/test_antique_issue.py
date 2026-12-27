@@ -20,14 +20,14 @@ class TestIssueAntiqueSerial(FrappeTestCase):
 		with patch("frappe.db.get_value", return_value=row), \
 				patch.object(firearm, "is_antique_item", return_value=antique), \
 				patch.object(firearm, "issue_serial", return_value="MAT-STE-0001") as issue:
-			result = firearm.issue_antique_serial("205745", remarks="GunBroker Order #1")
+			result = firearm.issue_antique_serial("900745", remarks="GunBroker Order #1")
 		return result, issue
 
 	def test_an_antique_on_the_shelf_is_issued_out_of_its_own_warehouse(self):
 		row = frappe._dict(item_code="M39-ANTIQUE", warehouse="Stores - TSA", status="Active")
 		result, issue = self._run(row=row)
 		self.assertEqual(result, "MAT-STE-0001")
-		self.assertEqual(issue.call_args.args, ("M39-ANTIQUE", "205745", "Stores - TSA"))
+		self.assertEqual(issue.call_args.args, ("M39-ANTIQUE", "900745", "Stores - TSA"))
 		self.assertEqual(issue.call_args.kwargs["remarks"], "GunBroker Order #1")
 
 	def test_a_gun_that_already_left_is_not_issued_twice(self):

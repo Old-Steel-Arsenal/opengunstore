@@ -496,7 +496,7 @@ class FastBoundImporter(FrappeTestCase):
 	def test_reassign_receives_the_gun_at_the_value_it_left_at(self):
 		"""A cost typed on the Serial No form after the receipt leaves purchase_rate off the
 		ledger. Reassign must carry the gun across at its ledger value, so the two legs net to
-		zero, and keep the serial's own purchase_rate (229580, 2026-10-08: out at 1512, in at
+		zero, and keep the serial's own purchase_rate (900580, 2026-10-08: out at 1512, in at
 		1050.63, $461.37 into Stock Adjustment)."""
 		sfx = self._testMethodName
 		gun = {

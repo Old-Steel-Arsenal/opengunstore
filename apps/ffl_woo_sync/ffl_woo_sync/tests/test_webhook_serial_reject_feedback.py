@@ -4,7 +4,7 @@ When a dealer-entered serial is rejected (not in stock / wrong item / held by
 another order), the rejection must not die silently in the Error Log:
 
 - _suggest_instock_serial: offer the in-stock serial whose normalized form or
-  digits match the entered one (the U283116-vs-B283116 misread class of typo).
+  digits match the entered one (the U903116-vs-B903116 misread class of typo).
 - _apply_dealer_serial: embed the suggestion in reservation_error, post a
   WooCommerce order note so the person who typed the serial sees the rejection,
   and stay idempotent — the same rejection re-delivered by the next webhook
@@ -33,7 +33,7 @@ def _srow(item_code="GLOCK-19", confirmed_serial="", stock_hold_serial="",
 	})
 
 
-def _order(name="WOO-ORD-00001", woo_order_id="1893"):
+def _order(name="WOO-ORD-00001", woo_order_id="9893"):
 	o = MagicMock()
 	o.name = name
 	o.woo_order_id = woo_order_id
@@ -58,58 +58,58 @@ def setUpModule():
 
 class TestSuggestInstockSerial(FrappeTestCase):
 	def test_unique_digit_match_suggested(self):
-		"""U283116 typed, B283116 in stock — digits match uniquely → suggest it."""
+		"""U903116 typed, B903116 in stock — digits match uniquely → suggest it."""
 		from ffl_woo_sync.woocommerce.webhook import _suggest_instock_serial
-		with answer_only("frappe.get_all", doctype_is("Distributor Order", "Serial No", "Woo Online Order"), side_effect=get_all_double([_sn("B283116"), _sn("B275219")])):
+		with answer_only("frappe.get_all", doctype_is("Distributor Order", "Serial No", "Woo Online Order"), side_effect=get_all_double([_sn("B903116"), _sn("B905219")])):
 			self.assertEqual(
-				_suggest_instock_serial("U283116", "P228-A", "WOO-ORD-00001"),
-				"B283116")
+				_suggest_instock_serial("U903116", "P228-A", "WOO-ORD-00001"),
+				"B903116")
 
 	def test_normalized_alnum_match_beats_digit_match(self):
-		"""'b-283116' normalizes to B283116 exactly → suggested even when another
+		"""'b-903116' normalizes to B903116 exactly → suggested even when another
 		serial shares the digits (exact-normalized match is unambiguous)."""
 		from ffl_woo_sync.woocommerce.webhook import _suggest_instock_serial
-		with answer_only("frappe.get_all", doctype_is("Distributor Order", "Serial No", "Woo Online Order"), side_effect=get_all_double([_sn("B283116"), _sn("U283116")])):
+		with answer_only("frappe.get_all", doctype_is("Distributor Order", "Serial No", "Woo Online Order"), side_effect=get_all_double([_sn("B903116"), _sn("U903116")])):
 			self.assertEqual(
-				_suggest_instock_serial("b-283116", "P228-A", "WOO-ORD-00001"),
-				"B283116")
+				_suggest_instock_serial("b-903116", "P228-A", "WOO-ORD-00001"),
+				"B903116")
 
 	def test_ambiguous_digit_match_returns_none(self):
 		from ffl_woo_sync.woocommerce.webhook import _suggest_instock_serial
-		with answer_only("frappe.get_all", doctype_is("Distributor Order", "Serial No", "Woo Online Order"), side_effect=get_all_double([_sn("B283116"), _sn("C283116")])):
-			self.assertIsNone(_suggest_instock_serial("U283116", "P228-A", "WOO-ORD-00001"))
+		with answer_only("frappe.get_all", doctype_is("Distributor Order", "Serial No", "Woo Online Order"), side_effect=get_all_double([_sn("B903116"), _sn("C903116")])):
+			self.assertIsNone(_suggest_instock_serial("U903116", "P228-A", "WOO-ORD-00001"))
 
 	def test_no_match_returns_none(self):
 		from ffl_woo_sync.woocommerce.webhook import _suggest_instock_serial
 		with answer_only("frappe.get_all", doctype_is("Distributor Order", "Serial No", "Woo Online Order"), side_effect=get_all_double([_sn("B111111")])):
-			self.assertIsNone(_suggest_instock_serial("U283116", "P228-A", "WOO-ORD-00001"))
+			self.assertIsNone(_suggest_instock_serial("U903116", "P228-A", "WOO-ORD-00001"))
 
 	def test_candidate_reserved_by_other_order_excluded(self):
 		"""A digit-matching serial held by ANOTHER web order must not be suggested."""
 		from ffl_woo_sync.woocommerce.webhook import _suggest_instock_serial
 		with answer_only("frappe.get_all", doctype_is("Distributor Order", "Serial No", "Woo Online Order"), side_effect=get_all_double([
-				_sn("B283116", woo_reserved=1, woo_order="WOO-ORD-OTHER")])):
-			self.assertIsNone(_suggest_instock_serial("U283116", "P228-A", "WOO-ORD-00001"))
+				_sn("B903116", woo_reserved=1, woo_order="WOO-ORD-OTHER")])):
+			self.assertIsNone(_suggest_instock_serial("U903116", "P228-A", "WOO-ORD-00001"))
 
 	def test_candidate_held_by_this_order_included(self):
 		"""The order's own stock-hold placeholder IS a valid suggestion."""
 		from ffl_woo_sync.woocommerce.webhook import _suggest_instock_serial
 		with answer_only("frappe.get_all", doctype_is("Distributor Order", "Serial No", "Woo Online Order"), side_effect=get_all_double([
-				_sn("B283116", woo_reserved=1, woo_order="WOO-ORD-00001")])):
+				_sn("B903116", woo_reserved=1, woo_order="WOO-ORD-00001")])):
 			self.assertEqual(
-				_suggest_instock_serial("U283116", "P228-A", "WOO-ORD-00001"),
-				"B283116")
+				_suggest_instock_serial("U903116", "P228-A", "WOO-ORD-00001"),
+				"B903116")
 
 	def test_a_customer_or_consigned_out_gun_is_never_suggested(self):
 		"""The dealer path refuses those guns, so a hint pointing at one steers a
 		typo onto a customer's transfer gun or a gun at a partner FFL."""
 		from ffl_woo_sync.woocommerce.webhook import _suggest_instock_serial
 		double = get_all_double([
-			frappe._dict(name="B283116", warehouse="Customer Custody - FT")])
+			frappe._dict(name="B903116", warehouse="Customer Custody - FT")])
 		with answer_only("frappe.get_all", doctype_is("Distributor Order", "Serial No", "Woo Online Order"), side_effect=double) as ga, \
 			 patch("ffl_woo_sync.woocommerce.webhook.custody_warehouse_names",
 				 return_value={"Customer Custody - FT"}):
-			self.assertIsNone(_suggest_instock_serial("U283116", "P228-A", "WOO-ORD-00001"))
+			self.assertIsNone(_suggest_instock_serial("U903116", "P228-A", "WOO-ORD-00001"))
 		filters = ga.call_args_list[0].kwargs["filters"]
 		self.assertEqual(filters["is_transfer_gun"], 0)
 		self.assertEqual(filters["consigned_out"], 0)
@@ -131,18 +131,18 @@ class TestApplyDealerSerialRejectFeedback(FrappeTestCase):
 		row = _srow(item_code="P228-A")
 		with answer_only("frappe.db.get_value", doctype_is("Serial No"), return_value=None), \
 			 patch("ffl_woo_sync.woocommerce.webhook._suggest_instock_serial",
-				 return_value="B283116"), \
+				 return_value="B903116"), \
 			 patch("ffl_woo_sync.woocommerce.webhook._queue_wc_order_note") as mock_note, \
 			 patch("ffl_woo_sync.woocommerce.webhook._log_error"):
-			changed = _apply_dealer_serial(_order(), row, "U283116")
+			changed = _apply_dealer_serial(_order(), row, "U903116")
 		self.assertTrue(changed)
-		self.assertIn("U283116", row.reservation_error)
-		self.assertIn("B283116", row.reservation_error)
+		self.assertIn("U903116", row.reservation_error)
+		self.assertIn("B903116", row.reservation_error)
 		mock_note.assert_called_once()
 		note_text = mock_note.call_args[0][1]
-		self.assertIn("U283116", note_text)
-		self.assertIn("B283116", note_text)
-		self.assertEqual(mock_note.call_args[0][0], "1893")
+		self.assertIn("U903116", note_text)
+		self.assertIn("B903116", note_text)
+		self.assertEqual(mock_note.call_args[0][0], "9893")
 
 	def test_same_rejection_is_idempotent_no_second_note(self):
 		"""The next order.updated re-delivers the same bad serial: no change, no
@@ -154,8 +154,8 @@ class TestApplyDealerSerialRejectFeedback(FrappeTestCase):
 				 return_value=None), \
 			 patch("ffl_woo_sync.woocommerce.webhook._queue_wc_order_note") as mock_note, \
 			 patch("ffl_woo_sync.woocommerce.webhook._log_error"):
-			first = _apply_dealer_serial(_order(), row, "U283116")
-			second = _apply_dealer_serial(_order(), row, "U283116")
+			first = _apply_dealer_serial(_order(), row, "U903116")
+			second = _apply_dealer_serial(_order(), row, "U903116")
 		self.assertTrue(first)
 		self.assertFalse(second)
 		self.assertEqual(mock_note.call_count, 1)
@@ -169,7 +169,7 @@ class TestApplyDealerSerialRejectFeedback(FrappeTestCase):
 				 return_value=None), \
 			 patch("ffl_woo_sync.woocommerce.webhook._queue_wc_order_note") as mock_note, \
 			 patch("ffl_woo_sync.woocommerce.webhook._log_error"):
-			first = _apply_dealer_serial(_order(), row, "U283116")
+			first = _apply_dealer_serial(_order(), row, "U903116")
 			second = _apply_dealer_serial(_order(), row, "U999999")
 		self.assertTrue(first)
 		self.assertTrue(second)
@@ -189,7 +189,7 @@ class TestApplyDealerSerialRejectFeedback(FrappeTestCase):
 			 patch("ffl_woo_sync.woocommerce.webhook._enqueue_serial_or_item_push"), \
 			 patch("ffl_woo_sync.woocommerce.webhook._queue_wc_order_note"), \
 			 patch("ffl_woo_sync.woocommerce.webhook._log_error"):
-			changed = _apply_dealer_serial(_order(), row, "B275219")
+			changed = _apply_dealer_serial(_order(), row, "B905219")
 		return changed, row, reserve
 
 	def test_a_customers_transfer_gun_is_never_pinned(self):
@@ -217,7 +217,7 @@ class TestApplyDealerSerialRejectFeedback(FrappeTestCase):
 	def test_an_ordinary_shelf_gun_is_still_pinned(self):
 		changed, row, reserve = self._not_ours()
 		self.assertTrue(changed)
-		self.assertEqual(row.confirmed_serial, "B275219")
+		self.assertEqual(row.confirmed_serial, "B905219")
 		reserve.assert_called_once()
 
 	def test_reserved_by_other_order_rejection_idempotent_and_noted(self):
@@ -228,8 +228,8 @@ class TestApplyDealerSerialRejectFeedback(FrappeTestCase):
 				"woo_reserved": 1, "woo_order": "WOO-ORD-OTHER"}), \
 			 patch("ffl_woo_sync.woocommerce.webhook._queue_wc_order_note") as mock_note, \
 			 patch("ffl_woo_sync.woocommerce.webhook._log_error"):
-			first = _apply_dealer_serial(_order(), row, "B275219")
-			second = _apply_dealer_serial(_order(), row, "B275219")
+			first = _apply_dealer_serial(_order(), row, "B905219")
+			second = _apply_dealer_serial(_order(), row, "B905219")
 		self.assertTrue(first)
 		self.assertFalse(second)
 		self.assertEqual(mock_note.call_count, 1)
@@ -261,16 +261,16 @@ class TestPostWcOrderNote(FrappeTestCase):
 		client = MagicMock()
 		with patch("ffl_woo_sync.woocommerce.client.WooCommerceClient.from_settings",
 				return_value=client) as mock_from:
-			webhook._post_wc_order_note("1893", "POS: serial rejected", "retail")
+			webhook._post_wc_order_note("9893", "POS: serial rejected", "retail")
 		mock_from.assert_called_once_with("retail")
-		client.create_order_note.assert_called_once_with("1893", "POS: serial rejected")
+		client.create_order_note.assert_called_once_with("9893", "POS: serial rejected")
 
 	def test_client_failure_logs_and_swallows(self):
 		from ffl_woo_sync.woocommerce import webhook
 		with patch("ffl_woo_sync.woocommerce.client.WooCommerceClient.from_settings",
 				side_effect=RuntimeError("boom")), \
 			 patch("ffl_woo_sync.woocommerce.webhook._log_error") as mock_log:
-			webhook._post_wc_order_note("1893", "note", "retail")  # must not raise
+			webhook._post_wc_order_note("9893", "note", "retail")  # must not raise
 		mock_log.assert_called_once()
 
 
@@ -286,9 +286,9 @@ class TestClientCreateOrderNote(FrappeTestCase):
 			consumer_secret="cs", timeout=5)
 		client = WooCommerceClient(cfg, session=MagicMock())
 		with patch.object(client, "post", return_value={"id": 1}) as mock_post:
-			client.create_order_note("1893", "hello")
+			client.create_order_note("9893", "hello")
 		mock_post.assert_called_once_with(
-			"orders/1893/notes", json={"note": "hello", "customer_note": False})
+			"orders/9893/notes", json={"note": "hello", "customer_note": False})
 
 
 # ---------------------------------------------------------------------------
@@ -298,7 +298,7 @@ class TestClientCreateOrderNote(FrappeTestCase):
 class TestPendingQueueSerialErrors(FrappeTestCase):
 	def _orders(self):
 		return [frappe._dict({
-			"name": "WOO-ORD-1", "woo_status": "completed", "woo_order_id": "1893",
+			"name": "WOO-ORD-1", "woo_status": "completed", "woo_order_id": "9893",
 			"customer_name": "Noah", "atf_ffl_record": "", "ffl_license": "3-37-x",
 			"ffl_business_name": "BERGER", "ffl_expiration": "2027-04-30",
 			"creation": "2026-07-08 01:28:34"})]
@@ -307,7 +307,7 @@ class TestPendingQueueSerialErrors(FrappeTestCase):
 		from ffl_woo_sync.woocommerce.fulfillment import list_pending_web_orders
 		doc = MagicMock()
 		doc.serials = [_srow(item_code="P228-A",
-			reservation_error="Dealer-entered serial 'U283116' is not a valid in-stock serial")]
+			reservation_error="Dealer-entered serial 'U903116' is not a valid in-stock serial")]
 		with patch("frappe.only_for"), \
 			 answer_only("frappe.get_all", doctype_is("Distributor Order", "Serial No", "Woo Online Order"), side_effect=get_all_double(self._orders())), \
 			 answer_only("frappe.get_doc", doctype_is("Woo Online Order"), return_value=doc), \
@@ -316,7 +316,7 @@ class TestPendingQueueSerialErrors(FrappeTestCase):
 		self.assertTrue(rows[0]["awaiting_serial"])
 		self.assertEqual(rows[0]["serial_errors"], [{
 			"item_code": "P228-A",
-			"error": "Dealer-entered serial 'U283116' is not a valid in-stock serial"}])
+			"error": "Dealer-entered serial 'U903116' is not a valid in-stock serial"}])
 
 	def test_no_error_yields_empty_serial_errors(self):
 		from ffl_woo_sync.woocommerce.fulfillment import list_pending_web_orders
