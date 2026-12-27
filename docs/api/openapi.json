@@ -23774,7 +23774,7 @@
         "operationId": "ffl_core.membership.invoice_renewal",
         "responses": {
           "200": {
-            "description": "{sales_invoice, outstanding, customer, auto_renew: 1 only for a commitment with no card to charge (the counter then charges the terminal and saves the card), else 0}.",
+            "description": "{sales_invoice, outstanding, customer, auto_renew: 1 only for a commitment with no card to charge (the counter then charges the terminal and saves the card), else 0; can_save_card: 1 when it renews by card, so a card paying now can take over the renewals}.",
             "content": {
               "application/json": {
                 "schema": {
@@ -23818,7 +23818,7 @@
           "ffl_core"
         ],
         "summary": "Memberships a manager should look at: Past Due, Suspended, a renewal charge the gateway never",
-        "description": "confirmed, a renewal the job could not charge, sign-ups still unpaid after a few days, and\nrenewals coming up whose verification runs out before them.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:1998`",
+        "description": "confirmed, a renewal the job could not charge, sign-ups still unpaid after a few days, and\nrenewals coming up whose verification runs out before them.\n\n**Auth (derived from code):** Roles: Sales Manager / System Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:2000`",
         "operationId": "ffl_core.membership.needs_attention",
         "responses": {
           "200": {
@@ -23848,7 +23848,7 @@
           "ffl_core"
         ],
         "summary": "One page of the Memberships page's member list, by customer name.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager / Accounts User / Accounts Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:2266`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager / Accounts User / Accounts Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:2268`",
         "operationId": "ffl_core.membership.page_members",
         "responses": {
           "200": {
@@ -23915,7 +23915,7 @@
           "ffl_core"
         ],
         "summary": "Everything the Memberships page shows above the member list, in one round trip.",
-        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager / Accounts User / Accounts Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:2216`",
+        "description": "**Auth (derived from code):** Roles: Sales User / Sales Manager / Stock Manager / System Manager / Accounts User / Accounts Manager\n\nSource: `apps/ffl_core/ffl_core/membership.py:2218`",
         "operationId": "ffl_core.membership.page_overview",
         "responses": {
           "200": {

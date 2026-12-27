@@ -142,7 +142,7 @@ original due date), for the counter to take payment by any tender. Paid: Active 
 |---|---|---|---|---|
 | `membership` | string | yes | — | Membership name (Past Due, Suspended, or Active past its period end). |
 
-**Returns:** {sales_invoice, outstanding, customer, auto_renew: 1 only for a commitment with no card to charge (the counter then charges the terminal and saves the card), else 0}.
+**Returns:** {sales_invoice, outstanding, customer, auto_renew: 1 only for a commitment with no card to charge (the counter then charges the terminal and saves the card), else 0; can_save_card: 1 when it renews by card, so a card paying now can take over the renewals}.
 
 <sub>`apps/ffl_core/ffl_core/membership.py:1938`</sub>
 
@@ -159,7 +159,7 @@ renewals coming up whose verification runs out before them.
 
 **Returns:** {renewals_on: whether the daily renewal job runs, rows: [{membership, customer, customer_name, plan, status, reason, detail, current_period_end, term_end, committed, sales_invoice, outstanding, can_retry, can_cancel, can_refund, can_drop}]}. ``can_refund``: ending it today can give money back, because something paid for still runs.
 
-<sub>`apps/ffl_core/ffl_core/membership.py:1998`</sub>
+<sub>`apps/ffl_core/ffl_core/membership.py:2000`</sub>
 
 ## `page_members`
 
@@ -178,7 +178,7 @@ One page of the Memberships page's member list, by customer name.
 
 **Returns:** {rows: [{name, customer, customer_name, plan, status, next_charge_date, ends_on, auto_renew, card_summary, members: how many family or group members share it}], more: whether another page follows}. A search also finds the memberships a matching member shares.
 
-<sub>`apps/ffl_core/ffl_core/membership.py:2266`</sub>
+<sub>`apps/ffl_core/ffl_core/membership.py:2268`</sub>
 
 ## `page_overview`
 
@@ -190,7 +190,7 @@ Everything the Memberships page shows above the member list, in one round trip.
 
 **Returns:** {plans: [{name, active, billing_period, term_months, committed, price, fees: [{label, amount, charge}], auto_renew_default, grace_enabled, grace_days, terms_template, description, max_members (people per membership, the holder included), members, benefits: one line per member benefit, eligibility: the verification categories it asks for}], totals: {active, monthly, renewing_soon, attention}, attention: the Needs attention answer (managers only, else null), can_manage: may act on memberships, can_edit_plans: may create and change plans}. ``monthly`` is what the Active and Past Due members bill per month (a yearly price counts a twelfth, a Whole term price its months); ``renewing_soon`` counts auto-renewing Active members charged in the next 7 days.
 
-<sub>`apps/ffl_core/ffl_core/membership.py:2216`</sub>
+<sub>`apps/ffl_core/ffl_core/membership.py:2218`</sub>
 
 ## `remove_member`
 

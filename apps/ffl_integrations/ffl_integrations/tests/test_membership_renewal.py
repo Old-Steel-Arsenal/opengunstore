@@ -277,6 +277,34 @@ class MembershipRenewal(_CardOnFileBase):
 		self.assertEqual((doc.status, getdate(doc.current_period_start)), (ms.ACTIVE, date(2026, 12, 15)))
 		self.assertEqual(client.charge_stored_credential.call_count, 1)
 
+	def test_a_new_card_saved_with_a_late_payment_takes_over_the_renewals(self, cc):
+		client = cc.from_settings.return_value
+		self._decline_all(client)
+		m, declined = self._member()                     # a plan with no term
+		with _on("2026-12-15"):
+			ms.renew_memberships()
+			inv = ms.invoice_renewal(m)
+		self.assertEqual((inv["can_save_card"], inv["auto_renew"]), (1, 0))      # offered, never forced
+		cust = self._doc(m).customer
+		new = self._card(cust, token="TOKEN-NEW")
+		frappe.get_doc({"doctype": api.TERMINAL_PAYMENT, "sales_invoice": inv["sales_invoice"], "customer": cust,
+			"amount": 30, "status": "CHARGED", "save_card": 1, "saved_card": new}).insert(ignore_permissions=True)
+		with _on("2026-12-15"):
+			_pay(inv["sales_invoice"])
+		doc = self._doc(m)
+		self.assertEqual((doc.status, doc.saved_card), (ms.ACTIVE, new))
+		self.assertNotEqual(declined, new)
+
+	def test_a_member_with_no_card_left_is_offered_to_save_one(self, cc):
+		m, card = self._member()
+		frappe.db.set_value(saved_cards.SAVED_CARD, card, "status", saved_cards.REMOVED)
+		row = next(r for r in ms.get_memberships(self._doc(m).customer)["memberships"] if r["name"] == m)
+		self.assertTrue(row["needs_card"])
+		with _on("2026-12-15"):
+			self.assertEqual((ms.invoice_renewal(m)["can_save_card"], ms.invoice_renewal(m)["auto_renew"]), (1, 0))
+			ms.set_auto_renew(m, 0)
+			self.assertEqual(ms.invoice_renewal(m)["can_save_card"], 0)
+
 	# ---------------------------------------------------------------- unknown outcome
 
 	def test_unknown_outcome_is_never_charged_again_and_needs_attention(self, cc):
